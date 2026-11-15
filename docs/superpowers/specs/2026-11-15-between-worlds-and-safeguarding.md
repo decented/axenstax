@@ -70,7 +70,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   features may depend on having a Keep**,
   on purpose, as the reason to run one. Storing things on public relays is a stopgap of unknown life, never the
   design. A Keep is shared with **chosen contacts the owner knows**, not with every contact and never broadly.
-  In time a community is a network of Keeps. Which features depend on a Keep is decided feature by feature (§5
+  In time a community is a network of Keeps. Decided so far: the Library Great Work needs a Keep; the railway
+  does not, and gains an always-open line from one (B26). Which features depend on a Keep is decided feature by feature (§5
   for the railway); nothing AxeNStax runs is ever in that path.
 - **B26 [O]. An arch does not need a Keep; a Keep makes the line always open.** Two players, in one house or far
   apart, may join their worlds for an afternoon: the line runs while both worlds are up. (The owner first said

@@ -24,6 +24,8 @@ stages, standing, `Boons`, the calls J1 to J22). Not built. Tags as there: **[O]
   present at a step). Nothing is self-reported.
 - **W13 [P]. No villager entity is required** for any step (J20). A solo player gets a "villager hand" allowance as
   a rule, and villagers are drawn doing it where they exist.
+- **W15 [O]. The Library needs a Keep.** It is the first feature that fully depends on a player's own always-on
+  hardware (between-worlds spec, B25).
 - **W14 [O]. A Great Work comes in two sizes** (§3.5): a lesser one a player can raise alone, and the full one
   that needs at least two real players. A lesser Work can become the full one later.
 
@@ -194,7 +196,7 @@ A gift is a rule that holds while the Work stands and the place is alive.
 |---|---|---|
 | The Lighthouse (id 1), built first | Safe nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks |
 | The Station (id 2) | A line to another world | lets the place hold Gate arches. Specified in `2026-11-15-between-worlds-and-safeguarding.md` |
-| The Library (id 3) | The place's Plans, open to all | a block where every Plan first drawn in the place is kept; anyone admitted may take a copy. Needs Plan bodies on the authority (same spec, §2) |
+| The Library (id 3) | The place's Plans, open to all | a block where every Plan first drawn in the place is kept; anyone admitted may take a copy. Needs Plan bodies on the authority (same spec, §2). **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Site Board shows it greyed with "A Library needs a Keep to stand on." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
 Only the Lighthouse is fully specified for building now. Ids 2 to 4 are reserved; each gets its own definition file
