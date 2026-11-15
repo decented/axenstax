@@ -36,8 +36,8 @@ spec's proposal, chosen where the conversation left a gap; it is the default.
 - **J9 [O]. Loss is plain obsolescence.** Nothing softens it. A hand-made thing matters only to whoever cares. §6.2.
 - **J10 [O]. "Of this place" is subtly visible.** §7.4.
 - **J11 [O]. What stays scarce: places, other people's time (most of all), firsts, living things.** §10.
-- **J12 [P]. Built things never rot; machines idle, they do not break; living things need care; use is upkeep.**
-  The owner asked whether things should decay and did not object to this answer; it is not a confirmed decision. §9.
+- **J12 [O]. Built things never rot; machines idle, they do not break; living things need care; use is upkeep.**
+  Proposed in answer to the owner's question on decay and accepted by the owner on 2026-11-15. §9.
 - **J13 [O]. Welcome, but never block.** People of a place can speed a newcomer's standing; they cannot stop it.
   Accepted as a starting point to be judged in play. §7.3.
 - **J14 [D]. The first turn is food, felt in the body** (food fills more, hunger comes slower, healing is faster).
