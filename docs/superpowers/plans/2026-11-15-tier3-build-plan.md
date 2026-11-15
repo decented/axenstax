@@ -107,7 +107,7 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 387 to 390, field 66 | **review** |
 | S10 | Machine admin, grants, limits, approved contacts | B §7.3 to §7.5, §7.7, §7.8 | none | none (profile files, an optional system record) | **review** |
 | S11 | Maker's mark, world names, Plan files, folio, refused marks | B §3 | S6, S10 | fields 67, 68 | **review** |
-| S12 | The Station Work and the railway Gate (contacts only) | B §4, §5.1 to §5.5; W §3.7 | S9, S10, S11 | blocks 391, 392, field 69, join field | **review** |
+| S12 | The Station Work and the railway Gate (Keep worlds only) | B §4, §5.1 to §5.5; W §3.7 | S9, S10, S11, **and the Keep being finished** (its own work, outside this plan) | blocks 391, 392, field 69, join field | **review** |
 | S13 | Letters and visas | B §5.6 | S10, S12 | two local files, offer field | **review** |
 | S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
 | S15 | Guests on a shared machine | B §7.6 | S10 | none (travelled grants in the guest's own profile) | **review** |
@@ -293,7 +293,8 @@ with concrete numbers from the code: sizes, counts, waits).
 - [ ] Client `Transit`: background preparation on the run-up, per-viewer lamp, `begin_transit`, the failure path
       back to the lobby with a return button.
 - [ ] The admin's "Railway travel" limit honoured. Forbidden symbols for web.
-- [ ] Two-machine owner test (two home hosts who are each other's contacts).
+- [ ] The arch runs only in a Keep world (B26); dark lamp and the plain line elsewhere.
+- [ ] Owner test between two Keeps whose owners have chosen each other.
 
 ### S13. Letters and visas
 - [ ] B §5.6 as written, opened per player by `TravelBeyondContacts`.
