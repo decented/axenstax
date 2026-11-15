@@ -72,8 +72,11 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   design. A Keep is shared with **chosen contacts the owner knows**, not with every contact and never broadly.
   In time a community is a network of Keeps. Which features depend on a Keep is decided feature by feature (§5
   for the railway); nothing AxeNStax runs is ever in that path.
-- **B26 [O]. Only the arch depends on a Keep.** Rails, track and carts work in every world and are good for it as
-  they are. The Gate arch, the one piece that joins two worlds, works only in a world that lives on a Keep (§5.1).
+- **B26 [O]. An arch does not need a Keep; a Keep makes the line always open.** Two players, in one house or far
+  apart, may join their worlds for an afternoon: the line runs while both worlds are up. (The owner first said
+  arches depend on Keeps, then revised it the same day.) An arch in a world that lives on a Keep **looks slightly
+  different**, so a rider can tell a line that is always there from one that is there while its host plays.
+  Rails, track and carts work in every world as they do now.
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
@@ -217,13 +220,14 @@ A player who goes from world A to world B is an ordinary joiner in B:
 ### 5.1 Parts
 - **`GATE_ARCH`** (block 391; reuses stone-brick layers): a frame 3 wide and 4 tall over one `TRACK` cell. It is the
   gift of the Station Great Work: a place may hold as many arches as it has finished Stations (at most 4).
-- **An arch works only in a world that lives on a Keep (owner, B26).** A line needs both ends standing, and a
-  world hosted from a player's own computer is only there while they play. So both ends of a line are Keep
-  worlds [P: the owner said arches depend on Keeps; "both ends" is this spec's reading]. In any other world an
-  arch can be built and looks right, its lamp stays dark, and looking at it says "A line needs a Keep to run
-  from." Rails, track and carts are untouched everywhere. Who may ride in is the Keep owner's choice from their
-  contacts (B25). **Verify at slice start** how a world learns it is running on a Keep (`--keep-world`) and that
-  the join made by a crossing can use the Keep's own way in.
+- **Two kinds of line, one arch block (owner, B26).** An arch works in any world. A line runs while both of its
+  worlds are up: between two worlds hosted from players' own computers that is while both are playing; an end
+  that lives on a Keep is always up. **A Keep arch looks slightly different** [P for the detail]: the same frame
+  with a lit keystone at the top of the arch and a lamp that burns steadily; an ordinary arch has a plain
+  keystone and a lamp that is lit only while the far world is up. It is the same block, drawn from whether its
+  world is running on a Keep, so moving a world onto a Keep changes its arches with no rebuilding. **Verify at
+  slice start** how a world learns it is running on a Keep (`--keep-world`), and how a crossing joins a Keep
+  world (its own way in, with the owner's chosen contacts, B25).
 - **`SIGNAL_LAMP`** (block 392; reuses the lamp layers): stands beside the track at the start of the run-up.
 - **The run-up**: at least 16 straight, level `TRACK` cells leading to the arch. At powered-rail speed that is about
   5 seconds, which is the time the client uses to reach the other world.
@@ -554,7 +558,8 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 - A Plan drawn in single-player with no sign-in still gets a mark; its world records the local seat as maker.
 - Washing covers Plans. A world archive given to someone else still shows whatever the world's builds show; export
   strips the keys and name tables (§1), not the buildings.
-- The railway joins Keep worlds only, so it waits for the Keep to be finished and in ordinary players' hands.
+- A line between two worlds hosted from players' own computers runs only while both are up. A Keep end is always
+  up; that part waits for the Keep to be finished and in ordinary players' hands.
 - A crossing takes as long as a join does today; on a slow link the 16-cell run-up may not be enough and the lamp
   stays red until the answer arrives (a longer run-up helps, and is a thing a host can build).
 - The admin controls stop where §7.10 says they stop, and the admin page says so.
