@@ -26,7 +26,7 @@ safe by default for every player.
 5. **Every Great Work needs at least two real players** (W §3.5).
 6. **Typed chat with people who are not contacts is an admin line, off by default** (owner, B22). This replaces
    the September ruling.
-7. **A family with no identity app has no in-game admin** (B §7.9); the PIN lock is withdrawn. A child with no
+7. **A family with no identity app has no in-game admin** (B §7.9, confirmed by the owner); no PIN lock. A child with no
    persona cannot play online by contact or chat at all.
 8. **A name travels only when the admin turns that line on** (owner). Every step up is its own line, off by
    default; there is no "open everything". No parent link is ever proved to the game.

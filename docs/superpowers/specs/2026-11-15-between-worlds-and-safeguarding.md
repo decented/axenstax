@@ -36,7 +36,7 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
 - **B11 [P]. The first railway needs no new trust machinery.** A Gate is a doorway to the join-by-contact that is
   already built. Host-signed letters and visas are a later slice (§5.6).
 - **B12 [O]. One install, one safe default, steps up by signature.** No separate adult edition (§7.1).
-- **B13 [P]. Withdrawn.** The PIN Family lock of the first draft is replaced by the machine admin (§7.3, §7.9).
+- **B13 [O]. Withdrawn.** The PIN Family lock of the first draft is replaced by the machine admin (§7.3, §7.9).
 - **B14 [O]. Every install can have an admin**, set through sign-in, in the same place as install and settings.
   Changes to what a player may do are signed by the admin: once, always, or revoked. Least friction for an adult
   with their own signer. The word is "admin".
