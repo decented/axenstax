@@ -30,7 +30,8 @@ safe by default for every player.
    persona cannot play online by contact or chat at all.
 8. **A name travels only when the admin turns that line on** (owner). Every step up is its own line, off by
    default; there is no "open everything". No parent link is ever proved to the game.
-9. **Joining a server by address stays open by default**, as today, with an admin switch to turn it off.
+9. **A server is reached through contacts or a Keep** (owner, B24); read as applying on every machine. Local
+   network play is left as it is.
 10. **Voice is parked** (owner): specified and built after everything else here and the Keep.
 11. **Existing worlds may start the turn once, by choice** (T §2.4).
 12. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct.
@@ -260,7 +261,8 @@ with concrete numbers from the code: sizes, counts, waits).
       with unchanged behaviour; every capability is its own line (the `Sats` slot is reserved only: build no page line, request or
       test for it, and leave the existing flag as it is); no bulk grant exists; remove the
       unused `is_child` field from the contact row.
-- [ ] Limits: the nine switches, each wired at its entry points, per player and machine-wide.
+- [ ] The contacts-or-Keep join rule (B24) on every join path, with the server's operator proof checked.
+- [ ] Limits: the eight switches, each wired at its entry points, per player and machine-wide.
 - [ ] New-persona approval, the look-alike warning, the interim approved-contacts list and its switch.
 - [ ] The admin page in Settings (beside sign-in), the hosting panel page and operator doc (B §7.7), the "For
       grown-ups" guide page (B §7.8). Update `CLAUDE.md`, Spec 08 and the world-chat foundation doc (B §7.9).

@@ -62,6 +62,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   is parent-controlled. It matters only on a server whose operator has enabled that layer.
   **Not to be built now (owner):** Bitcoin is very low priority while the game turns to plenty. The slot in the
   capability list is reserved and nothing else is done for it.
+- **B24 [O]. A server is reached through contacts or a Keep.** No joining a stranger's server by typing its
+  address; the way in is the operator being a contact (§7.5).
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
@@ -398,6 +400,16 @@ online play with contacts, typed chat with contacts, washed Plans in and out, th
 | `Sats` | the existing guardian flag for the optional operator layer, on a server whose operator has enabled it; nothing in the game is convertible | an admin, as its own line, off by default (owner, B23) |
 | `ChatAnyone` | typed chat with people in the same world who are not contacts | an admin, as its own line, off by default (owner, B22). The world's operator must also allow it; an operator can only tighten. |
 
+**A server is reached through a contact or a Keep, never by a bare address (owner, B24).** A player may join a
+world only when the persona that hosts or operates it is one of their contacts (for a non-admin player, an
+approved contact, §7.4), or it is a Keep of theirs or of such a contact. An address is only the route; the server
+must prove it is run by that persona before the join goes ahead (the built signed server identity; **verify at
+slice start** that every join path, including a direct address and the WebSocket path, checks it). To use a new
+server a player adds its operator as a contact, which on a child's machine is the admin's one approval per
+friend. So there is no separate "join by address" line. This spec reads the rule as applying on every machine;
+if it was meant for administered machines only, the direct-address path stays for a machine with no admin. Play
+on the local network, between machines in one house, is unchanged [P].
+
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
 scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
 shows something readable. `Once` lasts until the game closes. Grants are kept in `<data root>/profile/grants.json`
@@ -405,7 +417,7 @@ shows something readable. `Once` lasts until the game closes. Grants are kept in
 The event kind is picked from the unused range at build; it is never published to a relay by the game.
 
 **Limits (tightening, per player or for the whole machine).** The admin page carries the switches the withdrawn
-Family lock had, now signed and not PIN-guarded: play in other people's worlds; join a server by address; host
+Family lock had, now signed and not PIN-guarded: play in other people's worlds; host
 for others; railway travel; bring Plans in from files; send Plans out to files; typed chat (`Blocked`; the
 existing tightening file is folded in); the Grown-up panel; guests (§7.6). All default to allowed.
 
@@ -508,7 +520,8 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 `every_capability_is_denied_without_a_grant`, `no_code_outside_the_verifier_can_make_a_grant`,
 `an_install_with_no_admin_offers_no_step_up`, `a_new_persona_cannot_sign_in_until_an_admin_approves`,
 `a_grant_signed_by_a_non_admin_is_ignored`, `once_ends_when_the_game_closes`, `a_revoked_grant_stops_at_once`,
-`chat_with_strangers_is_off_until_its_own_line_is_on`, `an_operator_can_still_tighten_chat`,
+`chat_with_strangers_is_off_until_its_own_line_is_on`, `an_operator_can_still_tighten_chat`, `a_server_whose_operator_is_not_a_contact_cannot_be_joined`,
+`a_server_that_cannot_prove_its_operator_is_refused`,
 `there_is_no_grant_that_opens_more_than_one_line`, `a_limit_can_only_turn_things_off`,
 `the_system_record_wins_over_a_per_user_one`, `a_look_alike_name_is_called_out`, `a_play_pairing_cannot_sign_a_claim_or_a_grant`,
 `an_unapproved_contact_is_not_admitted`, `a_guest_with_no_grant_has_the_local_game_only`,
