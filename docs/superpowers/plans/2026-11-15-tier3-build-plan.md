@@ -117,6 +117,11 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S17 | No storage on servers the player does not own | B §1a | none to remove public storage; backup to a Keep needs **the Keep finished** | none | **review** |
 | S16 | Voice | V | **PARKED** (owner): after the rest of this plan and the Keep | — | — |
 
+**Order (owner, 2026-11-15).** (1) The first tester build: S0, S1, S2, S3, S4, none of which needs a Keep.
+(2) Finish the Keep, its own work outside this plan, while that build is being played. (3) The later slices, which
+can then use the Keep where they need it (the Library, carried guest profiles, backups, the Keep arch). (4) Voice,
+specified afresh and built last.
+
 S0, S6 and S10 depend on nothing and can each be built at any time. The playable order is S0, S1, S2, S3, S4: after
 S4 a tester can found a place, turn Food, Wood and Stone, feel all three freedoms a guest gets, and watch a place
 slip. That is the first build to put in front of a player.
