@@ -37,7 +37,8 @@ safe by default for every player.
    network play is left as it is.
 10. **Voice is parked** (owner): specified and built after everything else here and the Keep.
 11. **Existing worlds get no turn and no migration** (owner; T §2.4). The turn is for new worlds.
-12. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct.
+12. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct. Owner: start with
+    them and adjust after testing.
 
 ## Global constraints (every task implicitly includes these)
 
