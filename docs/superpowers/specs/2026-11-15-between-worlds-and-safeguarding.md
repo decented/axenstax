@@ -54,6 +54,10 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
 - **B21 [O]. No parent link is ever proved to the game.** Nothing may imply that an identity key belongs to a
   child. A key is a key. The game stores grants and lists of keys, never a relationship. (The unused advisory
   `is_child` field on a contact row is removed by the slice that builds this.)
+- **B22 [O]. Typed chat with people who are not contacts is one more admin line, off by default.** A parent who
+  judges a child old enough and responsible enough may turn it on (a friend of a friend on a server is a fair
+  case). This knowingly replaces the 2026-09-28 ruling that chat could not be raised by a signature a person can
+  name for themselves; the slice that builds it updates `CLAUDE.md` and the world-chat foundation doc.
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
@@ -288,7 +292,7 @@ runs no line, no station list and no index of worlds.
 - **4, positioning**: the copy is travel and building ("a line to another world"), never friends, follows or feeds.
 - **Grokster corollary**: the default is the safe one for everyone; there is no tick-box, flag, file or build that
   lifts B5 or B8. Raising happens only by a grant signed in the admin's own signer (§7.5), and the documentation
-  says plainly where those controls stop (§7.10). Typed chat with strangers is not raisable at all.
+  says plainly where those controls stop (§7.10).
 
 ## 7. Safeguarding and family controls (B9, B12 to B19)
 
@@ -388,7 +392,7 @@ online play with contacts, typed chat with contacts, washed Plans in and out, th
 | `NameTravels` | attach a name to a Plan that leaves a world; claim past marks (§3.4) | an admin |
 | `TravelBeyondContacts` | letters and one-hop visas (§5.6) | an admin |
 | `Sats` | the existing guardian flag for the optional operator layer; nothing in the game is convertible | **nobody yet**: unchanged from today. The admin's grant is its natural home when the owner opens it; that is a separate owner decision. |
-| `ChatAnyone` | typed chat with people who are not contacts | **nobody** [P, owner to confirm]: stays closed for everyone, as today. This keeps the 2026-09-28 ruling that a signature a person can name for themselves does not raise chat. Since no parent link will ever be proved (B21), opening it would mean making it one more admin line; that is the owner's call. |
+| `ChatAnyone` | typed chat with people in the same world who are not contacts | an admin, as its own line, off by default (owner, B22). The world's operator must also allow it; an operator can only tighten. |
 
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
 scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
@@ -482,7 +486,7 @@ AxeNStax-specific one:
 |---|---|
 | Plans leaving a world | washed and marked by default; a name with `NameTravels` |
 | Railway | contacts' worlds by default; letters and one-hop visas with `TravelBeyondContacts` |
-| Typed chat above `Approved` | nobody |
+| Typed chat above `Approved` | off by default; the admin's own line, and the operator's allowance |
 | Sats | nobody by default; the admin's grant; owner policy separately |
 
 ## 9. Tests
@@ -500,7 +504,8 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 `every_capability_is_denied_without_a_grant`, `no_code_outside_the_verifier_can_make_a_grant`,
 `an_install_with_no_admin_offers_no_step_up`, `a_new_persona_cannot_sign_in_until_an_admin_approves`,
 `a_grant_signed_by_a_non_admin_is_ignored`, `once_ends_when_the_game_closes`, `a_revoked_grant_stops_at_once`,
-`chat_with_strangers_cannot_be_granted`, `a_limit_can_only_turn_things_off`,
+`chat_with_strangers_is_off_until_its_own_line_is_on`, `an_operator_can_still_tighten_chat`,
+`there_is_no_grant_that_opens_more_than_one_line`, `a_limit_can_only_turn_things_off`,
 `the_system_record_wins_over_a_per_user_one`, `a_look_alike_name_is_called_out`, `a_play_pairing_cannot_sign_a_claim_or_a_grant`,
 `an_unapproved_contact_is_not_admitted`, `a_guest_with_no_grant_has_the_local_game_only`,
 `a_travelled_grant_from_an_unknown_signer_is_ignored`, `a_travelled_grant_expires`,

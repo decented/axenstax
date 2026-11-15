@@ -24,8 +24,8 @@ safe by default for every player.
 4. **A member roll at the Hearth and a deed list on a Work's plaque show names** (T §7.4, W §4.2). This revises
    "never shown per person" to "never a number about a person".
 5. **Every Great Work needs at least two real players** (W §3.5).
-6. **Typed chat with strangers stays closed for everyone**, and the admin can only switch chat off (B §7.5). This
-   keeps the September ruling; say so if the admin should be able to open it.
+6. **Typed chat with people who are not contacts is an admin line, off by default** (owner, B22). This replaces
+   the September ruling.
 7. **A family with no identity app has no in-game admin** (B §7.9); the PIN lock is withdrawn. A child with no
    persona cannot play online by contact or chat at all.
 8. **A name travels only when the admin turns that line on** (owner). Every step up is its own line, off by
@@ -257,7 +257,7 @@ with concrete numbers from the code: sizes, counts, waits).
       system record (Linux and Windows writers behind one trait; read order system then user), recovery text.
 - [ ] `capability.rs`: the enum, `can`, the signed grant (private constructor, signature verifier), `Once` and
       `Standing`, revoke, the request and "don't ask again"; move the sats and comms BRIDGE readers behind it
-      with unchanged behaviour; `ChatAnyone` and `Sats` have no granting path; no bulk grant exists; remove the
+      with unchanged behaviour; `Sats` has no granting path; no bulk grant exists; remove the
       unused `is_child` field from the contact row.
 - [ ] Limits: the nine switches, each wired at its entry points, per player and machine-wide.
 - [ ] New-persona approval, the look-alike warning, the interim approved-contacts list and its switch.
