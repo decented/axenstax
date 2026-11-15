@@ -1,7 +1,7 @@
 # Living World, Tier 3: Great Works, the blimp, and who did what
 
 Status: BUILD SPEC, 2026-11-15. Companion to `2026-11-15-living-world-tier3-the-turn.md` (read that first: Places,
-stages, standing, `Boons`, the calls J1 to J22). Not built. Tags as there: **[O]** owner-decided, **[D]** delegated,
+stages, standing, `Boons`, the calls J1 to J23). Not built. Tags as there: **[O]** owner-decided, **[D]** delegated,
 **[P]** proposal and default.
 
 ## 0. Calls taken
@@ -10,8 +10,9 @@ stages, standing, `Boons`, the calls J1 to J22). Not built. Tags as there: **[O]
 - **W2 [O]. A blimp, shared, that people rig off.** Held by lines to masts; builders clip on and hang beneath it.
 - **W3 [O]. It stays where it is parked.** It does not follow a builder.
 - **W4 [O]. One winch system moves it and keeps it safe in a storm**, improving in steps: hand, powered, automatic.
-- **W5 [O]. A Great Work is a large shared build no one person can raise, which then gives the place something for
-  good.** The Lighthouse is built first.
+- **W5 [O]. A Great Work is a large shared build that gives the place something for good.** A lesser Work one
+  player can raise with villager hands; the full Work needs at least two real players (W14). The Lighthouse is
+  built first.
 - **W6 [O]. No count and no ranking of who did most.** Recognition is by deeds, listed like the credits of a film,
   and by thanks.
 - **W7 [O]. A thanks is a keepsake.** It can be given on the day or left at the plaque at any time, and it waits.
@@ -118,9 +119,10 @@ Textures reuse existing layers (fence post, iron, wool). The blimp is a model, n
 ## 3. Great Works
 
 ### 3.1 What one is
-A Great Work is a large build that belongs to a Place, is raised in stages by the people of the place, cannot be
-finished by one person alone, and when finished gives the place a lasting **gift**. One Work may be under way in a
-Place at a time. A finished Work stays for good (J12).
+A Great Work is a large build that belongs to a Place, is raised in stages by the people of the place, and when
+finished gives the place a lasting **gift**. One player alone can finish the lesser Work; the full Work needs at
+least two real players (§3.5). One Work may be under way in a Place at a time. Each Work is raised once in a
+Place (a lesser Work can be raised again together, §3.5), and a finished Work stays for good (J12).
 
 ### 3.2 The definition (W11)
 One JSON file per Work under `assets/works/`, loaded and linted at build time (`works_lint`, modelled on
@@ -161,7 +163,7 @@ stacked by the stage's offset.
 | `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
 | `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
 
-### 3.5 Two sizes: alone, and together (W13, owner 2026-11-15)
+### 3.5 Two sizes: alone, and together (W13, W14, owner 2026-11-15)
 Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person
 still gives what cannot be had alone. (The first draft required two real players for every Work; the owner
 replaced that with two sizes.)
@@ -169,12 +171,14 @@ replaced that with two sizes.)
 - **The lesser Work (one player is enough).** For `Keystones` and `Raise`, each world day the place stays alive
   adds one "villager hand", up to the number the step still lacks. A hand fills a keystone socket that the player
   has crafted and placed a Keystone beside, and counts as one body at a Raise. The player must still set at least
-  one keystone and be at the Raise themselves. A Work completed with any villager hand in a keystone socket or at
-  the Raise stands as the **lesser** Work.
-- **The full Work (at least two real players).** Every keystone set by a different real player and every hand at
-  the Raise a real player. With the Lighthouse (4 keystones, a Raise of 4) a full Work on a small server uses
-  villager hands for at most half of each step (2 and 2), and the rest must be real, different players; a step
-  filled entirely by real players is always full.
+  one keystone and be at the Raise themselves. Any Work completed with fewer than two real players stands as the
+  **lesser** Work.
+- **The full Work (at least two real players).** A full Work has at least two real players and no step filled by
+  more than half villager hands. Every other keystone is set by a different real player, and every other hand at
+  the Raise is a real, different player. With the Lighthouse (4 keystones, a Raise of 4) a full Work on a small
+  server uses villager hands for at most half of each step (2 and 2), and the rest must be real, different
+  players; a step filled entirely by real players is always full. A Work with two real players but more than half
+  of a step in villager hands stands as the lesser Work.
 - **A lesser Work can become the full one later.** Nothing is torn down. When a second real player is of the
   place, the Foundation Stone offers "Raise it again together": the villager-set keystones are reset one by one by
   real players, and a new Raise is held. The plaque keeps the first raising's line.
@@ -227,7 +231,7 @@ Work's name, the day it was finished, and the deed list as lines of names, like 
 only to a player who opens it (`BlockView::WorkPlaque`, names by current roster name, capped at 16 names a line and
 the line "and others" beyond). Players without a verified key appear as "a traveller".
 
-This shows named people. It is a record of what was done at one build in one world, not a score; §6 records it
+This shows named people. It is a record of what was done at one build in one world, not a score; §5 records it
 against the hard lines.
 
 ### 4.3 Thanks (W7, W8)
@@ -280,7 +284,8 @@ place." Requests: `ItemAction::Work { stone, op }` appended (`Pick(id)`, `Raise`
 
 Pure: `the_blimp_cannot_be_sent_outside_the_masts`, `a_rig_moves_at_its_slowest_winch`, `a_blimp_left_up_in_a_storm_ends_tangled_and_nothing_is_lost`,
 `a_storm_winch_hauls_down_and_returns`, `a_line_never_passes_through_a_block`, `a_second_keystone_by_the_same_player_is_refused`,
-`a_placed_leaf_block_is_not_a_grown_thing`, `villager_hands_never_reach_the_whole_step`, `every_work_needs_two_real_players`,
+`a_placed_leaf_block_is_not_a_grown_thing`, `villager_hands_never_reach_the_whole_step`,
+`a_work_raised_alone_is_the_lesser_work`, `a_full_work_needs_two_real_players`,
 `a_thanks_cannot_name_its_giver`, `one_thanks_per_person_per_work`, `no_deed_carries_a_number` (exhaustive destructure),
 `works_lint_fails_an_unknown_field_and_a_money_word`.
 

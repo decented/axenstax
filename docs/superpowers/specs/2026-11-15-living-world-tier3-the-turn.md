@@ -251,7 +251,7 @@ columns and their `eco`, and stores one `land` kind. It weights the base `need` 
 | Farmland | mostly plains, savanna | 0.75 | 1.25 | 1.0 | variety, because one crop blights |
 | Woodland | mostly forest, taiga, jungle | 1.0 | 0.5 | 1.25 | tending a grove |
 | Upland | mostly mountains, stone at the surface | 1.25 | 1.0 | 0.5 | working stone |
-| Village | a worldgen village | 1.0 | 1.0 | 1.0 | starts with houses and fields; needs people (it has no founder, so its first members must earn standing) |
+| Village | a worldgen village | 1.0 | 1.0 | 1.0 | starts with houses and fields; needs people (it has no founder, so its first members must reach standing) |
 | Stripped | mean `eco` below 0.25 at founding | 1.0 | 1.0 | 1.0 | cannot rise at all until its Life passes 0.45: regrowth first (the Grey Quarry trial is this, as a lesson) |
 | Mixed | none of the above | 1.0 | 1.0 | 1.0 | |
 
@@ -452,7 +452,7 @@ already count kinds and not heads:
 - **Life** counts distinct builders in a column (the built `b` term, which saturates at 8) and the kinds of living
   thing, so a place built and planted by several hands is more alive, and a more alive place rises and resists slip.
 - **Capacity** counts kinds (crop families, tree species, animal species), which a group covers more easily.
-- **Great Works** need different people for keystones and for the raising (companion spec).
+- **Great Works**: the full Work needs different people for keystones and for the raising (companion spec).
 - **Plans**: each person's folio brings designs the place did not have (between-worlds spec).
 More hands also get the building done sooner, in the ordinary way, with no rule helping.
 

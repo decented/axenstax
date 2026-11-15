@@ -3,8 +3,7 @@
 Status: BUILD SPEC, 2026-11-15. Companion to `2026-11-15-living-world-tier3-the-turn.md` and
 `2026-11-15-living-world-tier3-works-and-blimp.md`. Not built. Tags: **[O]** owner-decided, **[D]** delegated,
 **[P]** proposal and default. Revised later the same day: §7 and §8 now describe the **machine admin** and signed
-grants (the owner's single-install decisions), which removes the upstream block the first draft carried. Voice is
-parked (B19).
+grants (the owner's single-install decisions); nothing here waits on the identity layer. Voice is parked (B19).
 
 The principle (owner, 2026-11-15): **only people and ideas cross between worlds, never materials.** Every world
 holds all it needs to reach plenty by itself. Moving people and know-how is what speeds it up.
@@ -41,29 +40,30 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   Changes to what a player may do are signed by the admin: once, always, or revoked. Least friction for an adult
   with their own signer. The word is "admin".
 - **B15 [O]. The whole-computer lock is optional.**
-- **B16 [O]. Guests.** The machine admin decides whether guests are allowed. A guest loads their own profile and
-  worlds, must be a contact of a child of that machine, and gets anything beyond the local game only from their
-  own parent, never from the host and never automatically. A parent's grant counts on someone else's machine only
-  if that machine's admin knows the parent ("I know Sam's mum").
-- **B17 [O]. Until the identity layer offers it, only contacts an admin has signed off count** for a child's
-  worlds and for guest sign-in; a look-alike name with a different key is called out.
+- **B16 [O]. Guests.** The machine admin decides whether guests are allowed: Off, Local game only, or Local game
+  plus the guest's own grants (default: Local game only). A guest must be an approved contact of a player on that
+  machine. A guest's profile, worlds and travelled grants come only from the guest's own Keep; with no Keep the
+  guest plays the local game. Anything beyond the local game comes only from a grant signed at home by the guest's
+  own admin, never from the host and never automatically. Such a grant counts on someone else's machine only if
+  its signer is in that machine's admin's "admins I know" list ("I know Sam's mum"; keys only).
+- **B17 [O]. Interim: only contacts an admin has signed off count** for a non-admin player's online play and
+  joining and for guest sign-in; a look-alike name with a different key is called out.
 - **B18 [O]. The principle: facilitate, do not enforce.** The parent is responsible for what a child installs and
   for the child's identity. Permission requests go to the right person.
-- **B20 [O]. Every step up is its own line item, off by default.** There is never an "open everything", for a
-  child or an adult. A name on a travelling Plan is one such line: off unless the admin turns that line on.
+- **B20 [O]. Every step up is its own line item, off by default.** There is never an "open everything", for
+  anyone. A name on a travelling Plan is one such line: off unless the admin turns that line on.
 - **B21 [O]. No parent link is ever proved to the game.** Nothing may imply that an identity key belongs to a
   child. A key is a key. The game stores grants and lists of keys, never a relationship. (The unused advisory
   `is_child` field on a contact row is removed by the slice that builds this.)
-- **B22 [O]. Typed chat with people who are not contacts is one more admin line, off by default.** A parent who
-  judges a child old enough and responsible enough may turn it on (a friend of a friend on a server is a fair
+- **B22 [O]. Typed chat with people who are not contacts is one more admin line, off by default.** An admin who
+  judges a player old enough and responsible enough may turn it on (a friend of a friend on a server is a fair
   case). This knowingly replaces the 2026-09-28 ruling that chat could not be raised by a signature a person can
   name for themselves; the slice that builds it updates `CLAUDE.md` and the world-chat foundation doc.
-- **B23 [O]. The Bitcoin switch is an admin line, off by default**, in keeping with the earlier decision that it
-  is parent-controlled. It matters only on a server whose operator has enabled that layer.
-  **Not to be built now (owner):** Bitcoin is very low priority while the game turns to plenty. The slot in the
-  capability list is reserved and nothing else is done for it.
-- **B24 [O]. A server is reached through contacts or a Keep.** No joining a stranger's server by typing its
-  address; the way in is the operator being a contact (§7.5).
+- **B23 [O]. The Bitcoin switch is a reserved slot only.** `Sats` keeps its name in the capability list and
+  nothing else is done for it: no admin line, no grant path, no request, no test and no work. The existing flag
+  is left alone. (Owner: Bitcoin is very low priority while the game turns to plenty.)
+- **B24 [O]. A server is reached through contacts or a Keep, on every machine.** No joining a stranger's server
+  by typing its address; the way in is the operator being a contact, or a Keep (§7.5).
 - **B25 [O]. Lean into a player's own hardware (the Keep).** A Keep is the owner's always-on box; the transport
   the game already uses for hosted play (Fray) is part of it, and so is Bothy, the owner's identity and backup
   service; a person's Stash lives in it when they have one, and it runs the owner's private relay. **Some
@@ -93,7 +93,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
 
 ## 1. Privacy fixes that stand alone (slice S0)
 
-These are defects today, independent of everything else, and are built first.
+These are defects today, independent of everything else. Items 1 to 5 are slice S0 and are built first; §1a is
+slice S17 and waits for the Keep only for its backup path.
 
 1. **World export strips the owner.** `world_archive::pack_world_for_export` clears `WorldMeta.owner_pubkey` and
    `WorldMeta.published_to` (the handover copy already does: `handover/checkpoint/mod.rs` `transfer_metadata`).
@@ -113,7 +114,7 @@ These are defects today, independent of everything else, and are built first.
 5. **A test pins that a Plan's author field is empty** on every production constructor, so the "Tip" button on a
    plaque (which appears only for a non-empty author) can never be reached by a mark.
 
-### 1a. No storage on servers the player does not own (B27)
+### 1a. No storage on servers the player does not own (B27, slice S17)
 **Read first, then decide the edits:** where the built world backup ("Keep in your Stash", the Stash client) and
 any profile or contacts sync put their data today, and which of those are a player's own machine, a Keep, or a
 public server. Then: remove or disable every path that stores on a public server; keep the handshake and sign-in
@@ -123,7 +124,7 @@ stored anywhere is fetched or deleted by the game on the player's behalf without
 `nothing_is_stored_on_a_server_the_player_does_not_own` (a list of every outbound write, each classed as
 handshake, sign-in, direct to a host, or the player's own Keep).
 
-## 2. Plan bodies on the authority (slice PB)
+## 2. Plan bodies on the authority (slice S6)
 
 Today a host never holds a joiner's Plan: its shadow keeps a 32-byte marker, and the body stays on the joiner's
 machine. Open Plans (B2), crews for joiners, the Library and a joiner's own exports all need the host to hold bodies.
@@ -239,7 +240,8 @@ A player who goes from world A to world B is an ordinary joiner in B:
 
 ### 5.1 Parts
 - **`GATE_ARCH`** (block 391; reuses stone-brick layers): a frame 3 wide and 4 tall over one `TRACK` cell. It is the
-  gift of the Station Great Work: a place may hold as many arches as it has finished Stations (at most 4).
+  gift of the Station Great Work: a place with a finished Station may hold up to 4 arches (a Work is raised once
+  in a Place, W §3.1).
 - **Two kinds of line, one arch block (owner, B26).** An arch works in any world. A line runs while both of its
   worlds are up: between two worlds hosted from players' own computers that is while both are playing; an end
   that lives on a Keep is always up. **A Keep arch looks slightly different** [P for the detail]: the same frame
@@ -292,8 +294,8 @@ A player who goes from world A to world B is an ordinary joiner in B:
   online", as today.
 - If the rider is someone else, it is the ordinary crossing above: A must be running, and the rider must be A's
   contact.
-- A rider who came into a world on an invite link and is not that host's contact cannot come back by rail; the lamp
-  is red for them and the invite link is their way in, as today.
+- A rider who is the one persona an invite link was made for, and is not that host's contact, cannot come back by
+  rail; the lamp is red for them and the invite link is their way in, as today.
 
 Walking through the arch does nothing. Mobs, items and empty carts do nothing.
 
@@ -305,6 +307,9 @@ joiner is placed standing at the arch.
 ### 5.5 What is on the wire
 - Offer payload (kind 20900, sealed, runtime key to runtime key): one appended optional field `arriving_from`.
 - Answer payload (20901): refusal reason `NoLine` appended.
+- `ItemAction::Gate { cell, op }` appended (`SetDestination(persona key)`, `ClearDestination`). The authority
+  accepts it only from the host or a member with operator rights, and only for a key that is one of the host's
+  contacts at Kin or Kith; the arch's block entity then holds the key (§5.2).
 - `JoinRequest`: `arriving_from: Option<[u8;32]>` appended, so the authority can place the joiner. One
   `PROTOCOL_VERSION` bump. No relay sees any of it (it rides inside the existing sealed payloads and the direct
   connection), and no game traffic touches a relay.
@@ -356,32 +361,32 @@ install** (B12). Who may do what is decided on the machine, by signature, as bel
 
 ### 7.2 What the game can and cannot see (checked against the identity app's source, 2026-11-15)
 - A player is an identity key and a signed display name. Nothing says adult, child or whose child.
-- In the identity app a parent makes a child's persona and **the child's key stays on the parent's device**. So a
-  child's sign-in, and anything the game asks the child's persona to sign, already arrives on the parent's phone,
-  wherever the child is sitting. The parent also approves the child's contacts there.
+- In the identity app a persona can be made with its key **kept on another device**. A sign-in for it, and
+  anything the game asks it to sign, then arrives on that device, wherever the player is sitting. Contacts for it
+  may be approved there too.
 - The app's signer offers allow once, allow always, deny, and later disconnect. **"Always" is per app and covers
   every kind of signature that app may ask for**, unless the app limited itself to named kinds when it paired. A
-  person approving their own request sees which app is asking and a kind number, not the words; a parent
-  approving a child's request does see the words. A few sensitive kinds are never auto-signed.
+  person approving their own request sees which app is asking and a kind number, not the words; a signer
+  approving a request made for another persona does see the words. A few sensitive kinds are never auto-signed.
 - **Anyone can make a standalone persona with a name and nothing else**, there or with any other standard signer.
-  The game cannot tell that persona from an adult's. No published link ties a child to a parent in a form a game
-  can check.
-- Consequence: the game's own controls must work on **who signed what**, and must hold even when a persona has no
-  parent behind it.
+  The game cannot tell that persona from an adult's. No published link ties a persona to anyone responsible
+  for it in a form a game can check.
+- Consequence: the game's own controls must work on **who signed what**, and must hold even when nobody is
+  behind a persona.
 
 ### 7.3 The machine admin (B14)
 Every install has zero or more **admins**. An admin is a persona; the word matches the dedicated server's admin.
 
 - **Claiming.** The first persona to sign in on an install with no admin is asked "Who looks after this copy of
   the game?" with two answers: "I do" and "Not now". "I do" asks that persona's signer to sign an admin claim
-  (readable text: "I look after AxeNStax on <device name>"). For a child's persona made by a parent, that request
-  lands on the parent's phone like any other. Until an admin exists, every player has the ordinary default (§7.5)
+  (readable text: "I look after AxeNStax on <device name>"). If that persona's signer is on another device, the
+  request lands there like any other. Until an admin exists, every player has the ordinary default (§7.5)
   and no step up is available to anyone.
 - **Least friction for an adult alone, but never a blanket yes (owner, B20).** Sign in and answer "I do". Each
   step up is then **its own line on the admin page, off until that line is switched on**, one signature each.
   There is no "open everything" button, for anyone: an adult may not want every one of them either.
-- **More than one admin.** An admin may add another (two parents). Adding or removing an admin needs an existing
-  admin's signature. Either admin's signature is enough for a grant.
+- **More than one admin.** An admin may add another (two grown-ups who look after the machine). Adding or
+  removing an admin needs an existing admin's signature. Either admin's signature is enough for a grant.
 - **Where the record lives.** `<data root>/profile/admin.json` (0600): admin identity keys, an install id (random,
   never sent anywhere), the signed claims, and the admin's signed list of **admins I know** (§7.6).
 - **Two pairings, kept apart (so "always" cannot quietly open things).** A player's ordinary sign-in pairing asks
@@ -406,26 +411,27 @@ Every install has zero or more **admins**. An admin is a persona; the word match
 - **After an update.** An existing install has no admin until someone claims it. It keeps working exactly as
   before; the question is asked once at the next sign-in.
 - **The admin's own seat.** An admin option, "Ask on my phone each time I play here", ends the admin's session
-  when the game closes, so a child cannot carry on as the parent.
+  when the game closes, so the next person to sit down is not the admin.
 
 ### 7.4 Players on an administered machine
 - **A new persona cannot sign in until an admin approves it** (one signature, "<name>, <short key> may play
   here"). This is on from the moment an install has an admin, with no exception for a machine whose other players
-  use local seats. A second persona a child made alone therefore goes nowhere on that machine.
+  use local seats. A persona made on the side therefore goes nowhere on that machine.
 - **Look-alike warning.** If a persona's display name matches one already known on the machine or in a player's
   contacts but the key differs, every surface that shows it says "A different person from the <name> you know"
   and shows the short key. (Name clashes already get a key suffix in multiplayer; this builds on it.)
 - **Approved contacts (interim, B17).** For a player who is not an admin, only contacts an admin has signed off
   count for online admission, for joining, and for guest sign-in. One approval per friend. A switch on the admin
   page ("New contacts need my yes", on by default for non-admin players) turns it off for families whose identity
-  app already does this. It is retired when contact approval can be read from the identity layer.
-- **Players with no persona** (a young child on a local seat) hold the ordinary default and can be given nothing
-  more, because there is nothing to attach a grant to. An admin's limits (§7.5) still apply to them.
+  app already does this. It can be retired if contact approval becomes readable from the identity layer.
+- **Players with no persona** (someone on a local seat) hold the local-play default only, with no online play by
+  contact and no chat, and can be given nothing more, because there is nothing to attach a grant to. An admin's
+  limits (§7.5) still apply to them.
 
 ### 7.5 Capabilities, grants and limits (replaces the capability resolver of the first draft)
 
 ```
-enum Capability { NameTravels, TravelBeyondContacts, Sats, ChatAnyone }   // append-only; voice adds two later
+enum Capability { NameTravels, TravelBeyondContacts, Sats, ChatAnyone }   // append-only; Sats is a reserved slot
 fn can(player: &PlayerRef, cap: Capability, ctx: &PolicyCtx) -> bool
 ```
 
@@ -438,7 +444,7 @@ online play with contacts, typed chat with contacts, washed Plans in and out, th
 |---|---|---|
 | `NameTravels` | attach a name to a Plan that leaves a world; claim past marks (§3.4) | an admin |
 | `TravelBeyondContacts` | letters and one-hop visas (§5.6) | an admin |
-| `Sats` | the existing guardian flag for the optional operator layer, on a server whose operator has enabled it; nothing in the game is convertible | an admin, as its own line, off by default (owner, B23) |
+| `Sats` | a reserved slot only: no admin line, no grant path, no request (owner, B23) | nobody; nothing is built |
 | `ChatAnyone` | typed chat with people in the same world who are not contacts | an admin, as its own line, off by default (owner, B22). The world's operator must also allow it; an operator can only tighten. |
 
 **A server is reached through a contact or a Keep, never by a bare address (owner, B24).** A player may join a
@@ -447,11 +453,10 @@ approved contact, §7.4), or it is a Keep of theirs or of such a contact. An add
 must prove it is run by that persona before the join goes ahead (the built signed server identity; **verify at
 slice start** that every join path, including a direct address, a room code, a Keep link and the WebSocket path,
 checks it). A room code or an invite link is likewise only a way to find a world: it admits nobody the host or
-Keep owner has not chosen from their contacts (B25), so a link passed on to a stranger does nothing. To use a new
-server a player adds its operator as a contact, which on a child's machine is the admin's one approval per
-friend. So there is no separate "join by address" line. This spec reads the rule as applying on every machine;
-if it was meant for administered machines only, the direct-address path stays for a machine with no admin. Play
-on the local network, between machines in one house, is unchanged [P].
+Keep owner has not chosen (a contact, or the one persona an invite was made for, B25), so a link passed on to a
+stranger does nothing. To use a new server a player adds its operator as a contact, which on an administered
+machine is the admin's one approval per friend. So there is no separate "join by address" line. The rule applies
+on every machine, administered or not. Play on the local network, between machines in one house, is unchanged.
 
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
 scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
@@ -462,12 +467,14 @@ The event kind is picked from the unused range at build; it is never published t
 **Limits (tightening, per player or for the whole machine).** The admin page carries the switches the withdrawn
 Family lock had, now signed and not PIN-guarded: play in other people's worlds; host
 for others; railway travel; bring Plans in from files; send Plans out to files; typed chat (`Blocked`; the
-existing tightening file is folded in); the Grown-up panel; guests (§7.6). All default to allowed.
+existing tightening file is folded in); the Grown-up panel; guests (§7.6). All default to allowed, except guests,
+which default to Local game only.
 
 **The resolver.** `can = granted(by an admin of this machine, or a travelled grant accepted under §7.6)
 && !limited(by an admin) && allowed(by the operator of this world)`. Default deny for every step-up capability.
-`PlayerSlot.charter_allows_sats` and `charter::comms_level` become thin readers of `can`, with behaviour unchanged
-until a grant exists. The grant type has a private constructor; only the signature verifier can make one.
+`charter::comms_level` becomes a thin reader of `can`, with behaviour unchanged until a grant exists.
+`PlayerSlot.charter_allows_sats` is left as it is (B23). The grant type has a private constructor; only the
+signature verifier can make one.
 
 **Requests.** A player who lacks a capability sees "Ask" beside the locked thing. The request goes to the admin's
 signer over the admin pairing, which may ask for grant signatures and nothing else. The admin answers once,
@@ -477,31 +484,32 @@ answer.
 **A shared screen.** Anything every seat can see or hear takes the tightest seat's permissions.
 
 ### 7.6 Guests on someone else's machine (B16)
-Two keys, each held by the right person. The host admin controls the machine; the guest's own parent controls
-the guest.
+Two keys, each held by the right person. The host admin controls the machine; the guest's own admin controls
+what the guest may do.
 
 - **The machine admin decides whether guests are allowed at all**: Off, Local game only, or Local game plus what
   the guest's own grants allow. Default: Local game only.
 - **A guest must be an approved contact of a player who lives on that machine** (§7.4).
 - **A guest's profile, worlds and travelled grants come from the guest's own Keep, and from nowhere else**
   (owner, 2026-11-15). Their Stash lives there, on their family's hardware. Nothing of a guest's is fetched from
-  a public relay, so a child's grants never rest on someone else's server, sealed or not. A guest with no Keep
+  a public relay, so a guest's grants never rest on someone else's server, sealed or not. A guest with no Keep
   signs in and plays the local game on the host's machine, with nothing carried over. **At sign-out the guest's
   profile, worlds and grants are removed from the host machine.** **Verify at slice start** how a signed-in
   persona reaches its own Keep from another machine.
 - **The host can never raise a guest's permissions.** Anything beyond the local game comes only from a grant the
   guest carries, signed at home by their own admin (scope "home", which lets it travel; it is kept in the
   guest's own Stash on their Keep).
-- **"I know Sam's mum" (owner).** A travelled grant counts on this machine **only if the persona that signed it
-  is one this machine's admin knows**. A grant signed by a key the host admin does not know is ignored, which is
-  what defeats a child signing for themselves with a second key. Because the admin is usually not signed in when
-  a guest arrives, the check is against a list the admin has signed into the admin record, **admins I know**,
-  filled from the admin's own contacts (one tap each). The list holds identity keys and nothing about who they are to anyone: it is
+- **"I know Sam's mum" (owner).** A travelled grant counts on this machine **only if its signer is in the host
+  admin's "admins I know" list**. A grant signed by a key the host admin does not know is ignored, which is what
+  defeats a guest signing for themselves with a second key. Because the admin is usually not signed in when a
+  guest arrives, the check is against a list the admin has signed into the admin record, filled from the admin's
+  own contacts (one tap each). The list holds identity keys and nothing about who they are to anyone: it is
   "people whose say-so I accept on my machine". This rule is permanent (B21), not an interim.
 - **Travelled grants expire** (30 days) and are renewed at home by the admin's signer, because a revoke cannot
   reach a friend's machine.
-- **A standing grant given while the child is away** applies to that machine only. (v1 has no route for a new
-  request to reach a parent from someone else's machine; anything new waits until the child is home. §8.)
+- **A standing grant given while the guest is away from home** applies to that machine only. (v1 has no route for
+  a new request to reach the guest's own admin from someone else's machine; anything new waits until the guest
+  is home. §8.)
 - With no accepted grant, a guest has the local game only. This holds for everyone, adults included.
 
 ### 7.7 Operator settings (for whoever hosts)
@@ -518,39 +526,40 @@ them up", never "safe for children out of the box", and never ahead of the relea
 ### 7.9 What this revises
 - B5: a name now travels when an admin has granted `NameTravels`, not only when the identity layer vouches.
 - B8: travel beyond contacts opens by an admin's grant.
-- B13: the PIN Family lock is withdrawn. A family with no identity app has no in-game admin; a child with no
+- B13: the PIN Family lock is withdrawn. A family with no identity app has no in-game admin; a player with no
   persona cannot play online by contact or chat at all, and the computer's own accounts are the control.
 - `CLAUDE.md` (the comms-policy debt entry and the "gated at a real capability boundary" wording), Spec 08 and
   the world-chat foundation doc are updated by the slice that builds this.
 
 ### 7.10 Where it stops (stated on the admin page and in §10)
-- On a machine no grown-up has set up, a child with a persona of their own can claim admin. The controls for that
-  are the computer's administrator account and, on a phone, the guardian's device controls.
+- On a machine nobody has set up, any player with a persona of their own can claim admin. The controls for that
+  are the computer's administrator account and, on a phone, the device's own controls.
 - Without the whole-computer lock, deleting the game's data resets the admin. A phone has no such lock; there
-  the guardian's device controls are what keep the game's data in place.
+  the device's own controls are what keep the game's data in place.
 - An admin whose signer is set to always allow the permissions pairing has, in effect, switched the asking off.
-- A modified build ignores all of it. Control of what is installed is the parent's.
+- A modified build ignores all of it. Control of what is installed belongs to whoever looks after the machine.
 
-## 8. What needs the identity layer, and what ships without it
+## 8. Possible later improvements
 
 Nothing in §7 waits on a new feature from the identity layer. **A proof that a persona sits under a parent is
 not wanted, now or later (owner, B21):** it would mark an identity key as a child's. A key is a key and may be
 used for anything. Four things would make §7 stronger, each a general-purpose feature and never an
 AxeNStax-specific one:
 
-| Wanted | Until then |
+| Wanted | Meanwhile |
 |---|---|
-| One persona asking another to sign (a child's new request reaching the parent from a friend's machine) | new requests wait until the child is home |
-| Parent-approved contacts readable by a game | the interim approved-contacts list (§7.4) |
+| One persona asking another to sign (a new request reaching a guest's own admin from a friend's machine) | new requests wait until the guest is home |
+| Approved contacts readable by a game | the interim approved-contacts list (§7.4) |
 | A signer that shows the words of a permission request to the person approving their own | the game's own screen and check phrase (§7.3) |
 | Permission requests that are never auto-signed | the separate permissions pairing and its plain warning (§7.3) |
+
+What ships now:
 
 | Feature | Ships |
 |---|---|
 | Plans leaving a world | washed and marked by default; a name with `NameTravels` |
 | Railway | contacts' worlds by default; letters and one-hop visas with `TravelBeyondContacts` |
 | Typed chat above `Approved` | off by default; the admin's own line, and the operator's allowance |
-| Sats | off by default; the admin's own line, on an operator-enabled server |
 
 ## 9. Tests
 
@@ -568,13 +577,16 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 `an_install_with_no_admin_offers_no_step_up`, `a_new_persona_cannot_sign_in_until_an_admin_approves`,
 `a_grant_signed_by_a_non_admin_is_ignored`, `once_ends_when_the_game_closes`, `a_revoked_grant_stops_at_once`,
 `chat_with_strangers_is_off_until_its_own_line_is_on`, `an_operator_can_still_tighten_chat`, `a_server_whose_operator_is_not_a_contact_cannot_be_joined`,
+`a_room_code_or_link_admits_nobody_the_host_has_not_chosen`,
 `a_server_that_cannot_prove_its_operator_is_refused`,
 `there_is_no_grant_that_opens_more_than_one_line`, `a_limit_can_only_turn_things_off`,
 `the_system_record_wins_over_a_per_user_one`, `a_look_alike_name_is_called_out`, `a_play_pairing_cannot_sign_a_claim_or_a_grant`,
 `an_unapproved_contact_is_not_admitted`, `a_guest_with_no_grant_has_the_local_game_only`,
+`a_guest_with_no_keep_plays_the_local_game_only`,
 `a_travelled_grant_from_an_unknown_signer_is_ignored`, `a_travelled_grant_expires`,
 `a_guest_leaves_nothing_behind_at_sign_out`, `a_shared_screen_takes_the_tightest_seat`,
-`the_web_build_contains_no_plan_file_or_gate_code` (forbidden-symbol entries).
+`the_web_build_contains_no_plan_file_or_gate_code` (forbidden-symbol entries),
+`nothing_is_stored_on_a_server_the_player_does_not_own` (§1a).
 
 ## 10. Known limits
 
@@ -587,4 +599,4 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 - A crossing takes as long as a join does today; on a slow link the 16-cell run-up may not be enough and the lamp
   stays red until the answer arrives (a longer run-up helps, and is a thing a host can build).
 - The admin controls stop where §7.10 says they stop, and the admin page says so.
-- A child's new request cannot reach a parent from a friend's machine in v1 (§7.6).
+- A new request for a guest cannot reach the guest's own admin from a friend's machine in v1 (§7.6).

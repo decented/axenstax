@@ -2,7 +2,7 @@
 
 Status: READY TO BUILD, not started. 2026-11-15. Nothing in this plan is built until the owner says "build it"; when
 they do, start at S0 and work down. Revised later on 2026-11-15: the PIN Family lock is replaced by the machine
-admin and signed grants, which unblocks S13 and S14, and guests (S15) are added. Voice (S16) is **parked by the
+admin and signed grants, and guests (S15) are added. Voice (S16) is **parked by the
 owner** until the rest of this plan and the Keep are settled.
 
 **Specs** (read the one a slice names before starting it):
@@ -29,11 +29,11 @@ safe by default for every player.
    hands, and the full one that needs at least two real players, with a greater gift and a fuller plaque.
 6. **Typed chat with people who are not contacts is an admin line, off by default** (owner, B22). This replaces
    the September ruling.
-7. **A family with no identity app has no in-game admin** (B §7.9, confirmed by the owner); no PIN lock. A child with no
-   persona cannot play online by contact or chat at all.
+7. **A family with no identity app has no in-game admin** (B §7.9, confirmed by the owner); no PIN lock. A player
+   with no persona cannot play online by contact or chat at all.
 8. **A name travels only when the admin turns that line on** (owner). Every step up is its own line, off by
    default; there is no "open everything". No parent link is ever proved to the game.
-9. **A server is reached through contacts or a Keep** (owner, B24); read as applying on every machine. Local
+9. **A server is reached through contacts or a Keep** (owner, B24); this applies on every machine. Local
    network play is left as it is.
 10. **Voice is parked** (owner): specified and built after everything else here and the Keep.
 11. **Existing worlds get no turn and no migration** (owner; T §2.4). The turn is for new worlds.
@@ -45,9 +45,9 @@ safe by default for every player.
 - **Red lines** (`CLAUDE.md`): no directory; no AxeNStax-operated server or relay in any path; no central data; never
   positioned as a social product; no bypass path for a safeguard. Each spec has its own red-line section; a slice
   that touches networking, identity, discovery, data or public copy re-checks it before merge.
-- **The web taster stays anonymous and offline.** Nothing from S6, S10 to S16 may appear in the wasm bundle; add
-  each new native-only symbol to `tools/smoke/forbidden-symbol.mjs`. Places, Works and freedoms (S1 to S5, S7 to
-  S9) are gameplay and do compile for web single-player.
+- **The web taster stays anonymous and offline.** Nothing from S6, S10 to S15 and S17 may appear in the wasm
+  bundle; add each new native-only symbol to `tools/smoke/forbidden-symbol.mjs`. Places, Works and freedoms (S1 to
+  S5, S7 to S9) are gameplay and do compile for web single-player.
 - **One simulation, four paths.** Every authority rule must run standalone (client `GameState`), on a lending
   host and `--solo-hosted` (inside the authority window), on a dedicated server, and as a Keep's world
   (`--keep-world`, which has no clock or randomness of its own: rules count ticks and nothing else, and their
@@ -82,14 +82,14 @@ safe by default for every player.
 
 | Thing | Allocation |
 |---|---|
-| Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Gas Works, 386 Mast (S8); 387 Foundation Stone, 388 Keystone, 389 Work Plaque, 390 Ribbon (S9); 391 Gate Arch, 392 Signal Lamp (S12) |
+| Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Gas Works, 386 Mast (S8); 387 Foundation Stone, 388 Keystone, 389 Work Plaque, 390 Ribbon (S9); 391 Gate Arch, 392 Signal Lamp (S12); the Library block (S18) takes the next free id after 392 at merge time |
 | `WorldSave` fields | 64 `places` (S1); 65 `blimps` (S8); 66 `works` (S9); 67 `plan_makers`, 68 `plan_marks` (S11); 69 `gates` (S12) |
 | `WorldMeta` | `pace` (S1) |
-| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 reserved for voice (parked) |
+| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 reserved, parked, do not use |
 | `EntityKind` | 40 `Blimp` (S8) |
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
 | `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks`, `Winch` (S8) |
-| `ItemAction` | `Hearth` (S2), `PlanCopy` (S6), `Blimp` (S8), `Work` (S9), `Gate` (S12) |
+| `ItemAction` | `Hearth` (S2), `PlanCopy` (S6), `Blimp` (S8), `Work` (S9), `Gate` (S12; set or clear an arch's destination, B §5.5) |
 | `PROTOCOL_VERSION`, save layout revision | one bump each per slice that adds a block, field or wire item; take the next number at merge time |
 
 If slices land in a different order, keep each slice's ids as allocated here.
@@ -115,16 +115,17 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
 | S15 | Guests on a shared machine | B §7.6 | S10; carried profiles and grants need **the Keep finished** (local-game guests do not) | none | **review** |
 | S17 | No storage on servers the player does not own | B §1a | none to remove public storage; backup to a Keep needs **the Keep finished** | none | **review** |
+| S18 | The Library | W §3.7; B §2 | **the Keep finished**, S6, S9 | one block id; Work id 3 in field 66 | **review** |
 | S16 | Voice | V | **PARKED** (owner): after the rest of this plan and the Keep | — | — |
 
 **Order (owner, 2026-11-15).** (1) The first tester build: S0, S1, S2, S3, S4, none of which needs a Keep.
 (2) Finish the Keep, its own work outside this plan, while that build is being played. (3) The later slices, which
-can then use the Keep where they need it (the Library, carried guest profiles, backups, the Keep arch). (4) Voice,
-specified afresh and built last.
+can then use the Keep where they need it (the Library, S18; carried guest profiles, backups, the Keep
+arch). (4) Voice, specified afresh and built last.
 
-S0, S6 and S10 depend on nothing and can each be built at any time. The playable order is S0, S1, S2, S3, S4: after
-S4 a tester can found a place, turn Food, Wood and Stone, feel all three freedoms a guest gets, and watch a place
-slip. That is the first build to put in front of a player.
+S0, S6 and S10 depend on nothing, and neither does S17's removal half, so each can be built at any time. The
+playable order is S0, S1, S2, S3, S4: after S4 a tester can found a place, turn Food, Wood and Stone, feel all
+three freedoms a guest gets, and watch a place slip. That is the first build to put in front of a player.
 
 ---
 
@@ -144,7 +145,7 @@ slip. That is the first build to put in front of a player.
 - [ ] Delete `/ws publish`, `CommandResult::PublishOverrideSet`, its executor arm and `beacon_publish`; keep the
       read-only catalogue constants. Add the forbidden symbol.
 - [ ] Sanitise Plan and plaque text on display (roster-name sanitiser, 32 characters).
-- [ ] Add `no_production_plan_has_an_author` and `the_tip_button_cannot_appear_for_an_empty_author`.
+- [ ] Add `no_production_plan_has_an_author` and `the_tip_button_cannot_appear_for_a_marked_plan`.
 - [ ] Spec 02 (export), Spec 08 (privacy) and the safety page sentence about exported worlds, in the release that
       ships it.
 
@@ -256,7 +257,7 @@ with concrete numbers from the code: sizes, counts, waits).
 
 ### S9. Great Works and the Lighthouse
 - [ ] `works/` engine: JSON definitions, `works_lint`, the four step kinds, `SimSystem::Works`, field 66.
-- [ ] Blocks 387 to 390; the Site Board row; the Foundation Stone window with the two-players notice.
+- [ ] Blocks 387 to 390; the Site Board row; the Foundation Stone window with the two-sizes statement.
 - [ ] The Lighthouse definition and its three bundled stage Plans; the `SafeNights` gift and the beam.
 - [ ] Deed recording, the Work Plaque, thanks, Ribbons, visitors' garlands; export rule.
 - [ ] "Lent a hand" deed for standing (S2).
@@ -270,9 +271,9 @@ with concrete numbers from the code: sizes, counts, waits).
 - [ ] `admin.rs`: the record, the claim, add and remove, the "ask on my phone each time" option, the optional
       system record (Linux and Windows writers behind one trait; read order system then user), recovery text.
 - [ ] `capability.rs`: the enum, `can`, the signed grant (private constructor, signature verifier), `Once` and
-      `Standing`, revoke, the request and "don't ask again"; move the sats and comms BRIDGE readers behind it
-      with unchanged behaviour; every capability is its own line (the `Sats` slot is reserved only: build no page line, request or
-      test for it, and leave the existing flag as it is); no bulk grant exists; remove the
+      `Standing`, revoke, the request and "don't ask again"; move the comms BRIDGE reader behind it with
+      unchanged behaviour; every capability is its own line (the `Sats` slot is reserved only: build no page line,
+      request or test for it, and leave the existing flag as it is); no bulk grant exists; remove the
       unused `is_child` field from the contact row.
 - [ ] The contacts-or-Keep join rule (B24) on every join path, with the server's operator proof checked.
 - [ ] Limits: the eight switches, each wired at its entry points, per player and machine-wide.
@@ -288,7 +289,7 @@ with concrete numbers from the code: sizes, counts, waits).
 - [ ] `.axeplan` read and write, the folio, "Draw from your folio"; the admin's file limits honoured.
 - [ ] `refused-marks.txt`, `plans_from_outside`, descendants refused.
 - [ ] "Show this is mine" inside one world.
-- [ ] Web: none of it compiled in; forbidden symbols added.
+- [ ] Web: none of it compiled in; forbidden symbols added; `the_web_build_contains_no_plan_file_or_gate_code`.
 
 ### S12. The Station and the Gate
 - [ ] **Read first:** the join handshake, sidecar saves, contacts storage and visible-identity sections of the
@@ -296,6 +297,7 @@ with concrete numbers from the code: sizes, counts, waits).
       `online_prep`, `online_join`, `online_admission`, `world_exit::leave_world`, `contacts.rs` and the sidecar
       save before writing code, and correct B §5 where the code differs.
 - [ ] The Station Work definition (id 2) and its gift (arches allowed).
+- [ ] `ItemAction::Gate`: set or clear an arch's destination, host only, contacts only (B §5.5).
 - [ ] The host-with-guests refusal, the home line file and the way home (B §5.3).
 - [ ] Blocks 391 and 392, `World.gates` (field 69), destination picked from the host's contacts, per-viewer naming.
 - [ ] `arriving_from` in the offer, `NoLine` in the answer, the join field; arrival seating in a cart.
@@ -317,23 +319,36 @@ with concrete numbers from the code: sizes, counts, waits).
       `leave_world` and sign-out, to see what must be wiped. Local-game guests can be built before the Keep is
       finished; carried profiles and grants cannot.
 - [ ] The guest policy (Off, Local only, Local plus grants); guest sign-in gated on an approved contact.
-- [ ] Travelled grants: scope "home", 30-day expiry, renewal, accepted only when the signer is in the machine
-      admin's contacts; the tightest-seat rule.
-- [ ] Wipe at sign-out. Tests: the four guest tests in B §9.
+- [ ] Travelled grants: scope "home", 30-day expiry, renewal, accepted only when the signer is in the host
+      admin's "admins I know" list (keys only); the tightest-seat rule.
+- [ ] Wipe at sign-out. Tests: the B §9 list from
+      `a_guest_with_no_grant_has_the_local_game_only` to `a_shared_screen_takes_the_tightest_seat`. A guest's
+      profile, worlds and travelled grants come only from the guest's own Keep; with no Keep the guest plays the
+      local game.
 
 ### S17. No storage on servers the player does not own
 - [ ] The read-first survey of B §1a, written into the spec as a table before any edit.
 - [ ] Remove or disable public storage paths; keep handshake and sign-in; the backup switch points at a Keep or is
-      absent. The outbound-writes test.
+      absent. The outbound-writes test, `nothing_is_stored_on_a_server_the_player_does_not_own` (B §9).
+
+### S18. The Library (needs the Keep finished, S6 and S9)
+- [ ] Work id 3 definition and its gift (W §3.7): a Library block where every Plan first drawn in the place is
+      kept; anyone admitted may take a copy through `ItemAction::PlanCopy` with a Library slot as the source
+      (B §2). It uses the authority's `plan_store` from S6.
+- [ ] Offered only in a world that lives on a Keep (B25). In any other world the Site Board shows it greyed with
+      "A Library needs a Keep to stand on."
+- [ ] The Library's list holds Plans, never names: a Plan's maker shows only as the two-word mark (B §3).
+- [ ] Tests: a Library in a Keep world lets an admitted joiner take a copy; a world not on a Keep cannot start it;
+      an exported world keeps the Library and drops any names.
 
 ### S16. Voice (parked)
 Do not build. The owner parked voice until the rest of this plan and the Keep are settled; it is then specified
 afresh from the parked draft and built as its own piece of work.
 
 ## How detailed this plan is
-S0 to S4 have files, tasks and done-when and can be handed to a builder as written. S5 to S15 are task outlines
-against a full spec; each needs its file list and done-when written by the session that starts it, after a short
-re-read of the code it touches (the engine will have moved by then).
+S0 to S4 have files, tasks and done-when and can be handed to a builder as written. S5 to S15, S17 and S18 are
+task outlines against a full spec; each needs its file list and done-when written by the session that starts it,
+after a short re-read of the code it touches (the engine will have moved by then).
 
 ## What to tell the owner at each merge
 Per slice: what a player can now do, in two lines; the build (deb, AppImage, APK and web all carry gameplay
