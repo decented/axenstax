@@ -294,6 +294,10 @@ with concrete numbers from the code: sizes, counts, waits).
       back to the lobby with a return button.
 - [ ] The admin's "Railway travel" limit honoured. Forbidden symbols for web.
 - [ ] The arch runs only in a Keep world (B26); dark lamp and the plain line elsewhere.
+- [ ] **Rewrite B §5.2 to §5.5 first:** they were written for worlds hosted from a player's own computer
+      (the host-with-guests refusal, the home line, joining by contact). On a Keep the world stays up when its
+      owner rides out, and the way in is the Keep's. Re-read the Keep join code and correct the spec before
+      building.
 - [ ] Owner test between two Keeps whose owners have chosen each other.
 
 ### S13. Letters and visas
