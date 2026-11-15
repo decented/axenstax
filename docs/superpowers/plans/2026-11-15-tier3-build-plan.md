@@ -161,7 +161,9 @@ places), `tick_determinism_lint.rs`, `sim_digest.rs`, `world_archive.rs`, `serve
 **Done when:** the T §14 pure tests and these integration tests pass: `food_fills_more_and_hunger_comes_slower_in_a_camp_for_a_joiner_and_a_host_seat`,
 `a_place_view_carries_a_stage_and_bits_and_nothing_that_names_anyone`, `a_world_saved_before_places_loads_with_no_turn`,
 `the_places_system_runs_standalone_lent_and_dedicated`, `a_creative_spell_freezes_a_place_and_does_not_pump_it`;
-`./check.sh` green; a Sprint world played by hand reaches Camp in about 12 minutes with a mixed farm and a kitchen.
+`./check.sh` green; in a Sprint world played by hand, a place reaches Camp within about 15 minutes of a mixed farm
+(three crop families, two kinds of animal) and a kitchen standing (rise time 12 minutes at exactly the need, plus
+up to a minute for the recount; sooner with more variety).
 
 ### S2. Standing
 
@@ -214,10 +216,12 @@ with concrete numbers from the code: sizes, counts, waits).
       `a_joiner_can_auto_build_once_the_host_holds_the_body`.
 
 ### S7. Crews
-- [ ] `ConstructionAnchorData.crew`; pace 4 (6 with three present); free-class cells need no materials; villager
-      site animation where villagers exist; works with none on a dedicated server.
+- [ ] `ConstructionAnchorData.crew`; pace 4, never scaled by head count; free-class cells need no materials;
+      villager site animation where villagers exist; works with none on a dedicated server.
 
 ### S8. Gas Works and the blimp
+- [ ] **Verify first:** whether a body in a riding seat may place and break blocks. If not, add a seat kind that
+      allows edits before anything else in this slice.
 - [ ] Block 385 and the Air rung. Block 386 Mast and the three winches.
 - [ ] `EntityKind::Blimp`, rigs, reach (convex hull), target and parking, `SimSystem::Blimps`, field 65.
 - [ ] The seat: clip on, line length and swing, line stops at solid cells, no fall damage while clipped; the
@@ -252,7 +256,12 @@ with concrete numbers from the code: sizes, counts, waits).
 - [ ] Web: none of it compiled in; forbidden symbols added.
 
 ### S12. The Station and the Gate
+- [ ] **Read first:** the join handshake, sidecar saves, contacts storage and visible-identity sections of the
+      as-built identity survey were not read when this plan was written; S12 leans on all four. Re-survey
+      `online_prep`, `online_join`, `online_admission`, `world_exit::leave_world`, `contacts.rs` and the sidecar
+      save before writing code, and correct B §5 where the code differs.
 - [ ] The Station Work definition (id 2) and its gift (arches allowed).
+- [ ] The host-with-guests refusal, the home line file and the way home (B §5.3).
 - [ ] Blocks 391 and 392, `World.gates` (field 69), destination picked from the host's contacts, per-viewer naming.
 - [ ] `arriving_from` in the offer, `NoLine` in the answer, the join field; arrival seating in a cart.
 - [ ] Client `Transit`: background preparation on the run-up, per-viewer lamp, `begin_transit`, the failure path
@@ -263,6 +272,11 @@ with concrete numbers from the code: sizes, counts, waits).
 ### S13 and S14. Blocked
 Do not build. Unblocked only when the identity layer offers a general-purpose, offline-verifiable proof of
 adulthood or of a guardian's scoped grant (B §8). The engine seam for it is S10's verifier trait.
+
+## How detailed this plan is
+S0 to S4 have files, tasks and done-when and can be handed to a builder as written. S5 to S12 are task outlines
+against a full spec; each needs its file list and done-when written by the session that starts it, after a short
+re-read of the code it touches (the engine will have moved by then).
 
 ## What to tell the owner at each merge
 Per slice: what a player can now do, in two lines; the build (deb, AppImage, APK and web all carry gameplay

@@ -30,13 +30,14 @@ spec's proposal, chosen where the conversation left a gap; it is the default.
 - **J5 [O]. A slow tide plus the players' push.** The world drifts towards plenty at the rate the pace sets; what the
   players build brings it sooner. Never a countdown shown to the player. §4.4.
 - **J6 [O]. The turn is a rolling wave**, by material and by place. Places differ. §3, §4.
-- **J7 [O]. More players make a place richer, not just faster.** No bonus per head. §7.
+- **J7 [O]. More players make a place richer, not just faster.** No bonus per head, anywhere. §7.6.
 - **J8 [O]. A place can slip back.** Slipping is always slower than rising, speeds up with scarcity behaviour, is
   feedback to the world, and must not be a tool for a player who wants to wreck things. §4.5.
 - **J9 [O]. Loss is plain obsolescence.** Nothing softens it. A hand-made thing matters only to whoever cares. §6.2.
 - **J10 [O]. "Of this place" is subtly visible.** §7.4.
 - **J11 [O]. What stays scarce: places, other people's time (most of all), firsts, living things.** §10.
-- **J12 [O]. Built things never rot; machines idle, they do not break; living things need care; use is upkeep.** §9.
+- **J12 [P]. Built things never rot; machines idle, they do not break; living things need care; use is upkeep.**
+  The owner asked whether things should decay and did not object to this answer; it is not a confirmed decision. §9.
 - **J13 [O]. Welcome, but never block.** People of a place can speed a newcomer's standing; they cannot stop it.
   Accepted as a starting point to be judged in play. §7.3.
 - **J14 [D]. The first turn is food, felt in the body** (food fills more, hunger comes slower, healing is faster).
@@ -58,6 +59,9 @@ spec's proposal, chosen where the conversation left a gap; it is the default.
   rules on the place; villagers show them where villagers exist. A dedicated server spawns no village population
   today, and every slice must work there. §8.
 - **J21 [P]. Standing is a yes or no per place, held by the world, never a number and never carried anywhere.** §7.
+- **J23 [P]. A place asks for what it lacks, and places differ by their land.** The Hearth and the place's Site
+  Boards show what the place is short of, worked out by the authority; nobody assigns it. A place's needs are
+  weighted by the land it was founded on. §4.7.
 - **J22 [P]. Creative worlds, flat worlds, the Workshop and trial arenas have no turn.** Creative already has no
   limits to lift, and the other three are authored spaces. §2.3.
 
@@ -171,11 +175,12 @@ A rung cannot start Turning until the rung below is Plentiful (Food has no rung 
 legible: the cheap things have turned and the rare ones have not.
 
 ### 4.2 Capacity and need
-Each rung has a `capacity` (an integer, §5) recounted for a loaded Place once per world day and whenever one of its
-Works blocks is placed or broken. Each rung has a base `need` (§5). The effective need is
+Each rung has a `capacity` (an integer, §5) recounted for a loaded Place every 1,200 ticks (one minute) and whenever
+one of its Works blocks is placed or broken. Each rung has a base `need` (§5), weighted by the place's land (§4.7).
+The effective need is
 
 ```
-need_eff = max(1, round(need * pace_need * (1 - tide)))        pace_need: Sprint 0.5, Steady 1.0, Saga 2.0
+need_eff = max(1, round(need * land * pace_need * (1 - tide)))  pace_need: Sprint 0.5, Steady 1.0, Saga 2.0
 supply   = clamp(capacity / need_eff, 0, 2)
 ```
 
@@ -236,6 +241,29 @@ Wood alone (Food and Wood Plentiful, Stone not) gives free wood placement but th
 needs both its rung Plentiful **and** the place alive; in a quiet place the freedoms are suspended, not lost, and
 the Hearth says "This place has gone quiet."
 
+### 4.7 What a place asks, and how places differ (J23)
+**Land.** When a Place is founded (or first loaded, for a village place) the authority samples the biome of its 81
+columns and their `eco`, and stores one `land` kind. It weights the base `need` of the rungs:
+
+| Land | Rule of thumb | Food | Wood | Stone | What it teaches |
+|---|---|---|---|---|---|
+| Farmland | mostly plains, savanna | 0.75 | 1.25 | 1.0 | variety, because one crop blights |
+| Woodland | mostly forest, taiga, jungle | 1.0 | 0.5 | 1.25 | tending a grove |
+| Upland | mostly mountains, stone at the surface | 1.25 | 1.0 | 0.5 | working stone |
+| Village | a worldgen village | 1.0 | 1.0 | 1.0 | starts with houses and fields; needs people (it has no founder, so its first members must earn standing) |
+| Stripped | mean `eco` below 0.25 at founding | 1.0 | 1.0 | 1.0 | cannot rise at all until its Life passes 0.45: regrowth first (the Grey Quarry trial is this, as a lesson) |
+| Mixed | none of the above | 1.0 | 1.0 | 1.0 | |
+
+Iron and Air are 1.0 everywhere. `land` is saved and never changes.
+
+**Asks.** The capacity count already knows what is missing. The authority turns the gaps of the current rung, and a
+quiet place's Life gap, into at most three **asks**, picked from a fixed, numbered list (no free text), for example
+"More kinds of crop", "A kitchen", "Animals", "A grove for the mill", "Somewhere green", "Open ground", "Fill the
+shelf". They appear in the Hearth window under "This place is short of", and as rows on every Site Board in the
+place that the authority ticks itself when the gap closes (a hand tick is refused on these rows). A village bell
+shows the same. Nothing is assigned to a person and nothing is rewarded per ask; closing the gaps is what moves the
+rung.
+
 ## 5. Works: what gives a place capacity
 
 Design rules for every Works block: it does a real job the player can watch (items come out); it idles when not
@@ -277,8 +305,8 @@ A mixed farm with a kitchen reaches 12 comfortably; a single huge wheat field re
   cap 2.
 
 ### 5.6 Counting
-`places::capacity::count(world, place) -> [u16; 5]`, pure, runs on the authority once per world day per loaded Place
-and on any Works block change. "Produced in the last world day" is one bit per Works block entity
+`places::capacity::count(world, place) -> ([u16; 5], Gaps)`, pure, runs on the authority every 1,200 ticks per
+loaded Place and on any Works block change, and also returns the gaps that §4.7 turns into asks. "Produced in the last world day" is one bit per Works block entity
 (`worked_today`, with the day it was set), written by the machine when it puts out an item. The crop-family counts
 reuse `bloom::kinds::crop_family`; the animal count is an ECS pass like the wildlife census.
 
@@ -309,17 +337,20 @@ it on the authority. A joiner is still told its hunger; nothing new on the wire 
 The material classes are fixed lists in `places::materials` (pure, tested exhaustively against the block registry
 so a new block must be classed or explicitly left out):
 - **Wood**: every log, planks, stairs, slab, fence, door, trapdoor, ladder, sign and stick-built block of the seven
-  wood species; chests and crafting tables.
+  wood species.
 - **Stone**: stone, cobblestone, the stone and cobblestone building variants, bricks made of them, gravel, sand
   and glass are left out (they are not what a Stone Mill makes).
-- **Iron**: iron block, iron bars, iron door, rails (`TRACK`), hoppers, and other blocks whose recipe is iron only.
+- **Iron**: iron block, iron bars, iron door, rails (`TRACK`), and other blocks whose recipe is iron only.
+- **Never in a class**: any block with a block entity (chests, furnaces, hoppers, crafting stations, Works), so a
+  container is never free and never vanishes.
 
 Rules, inside a place where the class is in `free`:
 1. **Placing a block of the class takes nothing from the stack.** The player must be holding at least one (the
    mills really make them, so there are plenty). The stack is the pattern.
-2. **Breaking a block of the class drops nothing.** (So a free block can never be turned back into an item and
-   carried out. Blocks placed before the turn drop nothing either: the material has stopped mattering here, which is
-   J9's obsolescence made literal.)
+2. **Breaking a player-placed block of the class drops nothing** (the chunk's existing placed bit). So a free block
+   can never be turned back into an item and carried out. Blocks placed by hand before the turn drop nothing either:
+   the material has stopped mattering here, which is J9's obsolescence made literal. **Natural** blocks (a tree that
+   grew, stone in the ground) drop as they always did, so logs for a recipe are still cut from trees.
 3. **A Plan build needs no materials for cells of the class** (`plan::lock_materials_for_mode` skips them when the
    anchor is in the place), and returns none for them.
 4. Crafting, smelting, chests and item entities are untouched. Items made by the mills are real and may be carried
@@ -414,11 +445,21 @@ kind of fact as a name on a door; it is not a score. §12 records it as a revisi
   Commons protection.
 - Nothing else. A guest may build, plant, eat, feast and use every freedom from §6.1 to §6.3.
 
+### 7.6 Richer, not faster (J7)
+No rule in this tier gives a bonus for the number of players. What more people bring is variety, through rules that
+already count kinds and not heads:
+- **Life** counts distinct builders in a column (the built `b` term, which saturates at 8) and the kinds of living
+  thing, so a place built and planted by several hands is more alive, and a more alive place rises and resists slip.
+- **Capacity** counts kinds (crop families, tree species, animal species), which a group covers more easily.
+- **Great Works** need different people for keystones and for the raising (companion spec).
+- **Plans**: each person's folio brings designs the place did not have (between-worlds spec).
+More hands also get the building done sooner, in the ordinary way, with no rule helping.
+
 ## 8. Crews
 
 In a place at Village stage, a member's Plan build is raised by the place's crew:
-- **Pace**: the construction anchor places 4 cells per machine beat (built: 2), rising to 6 when three or more
-  players are present in the place.
+- **Pace**: the construction anchor places 4 cells per machine beat (built: 2). The pace does not rise with the
+  number of players (J7).
 - **Materials**: per §6.2 rule 3; cells outside the free classes are still locked from the builder's inventory.
 - **No fee.** The sats-fee Builder commission (`builder.rs`) is untouched and stays client-only; crews are a rule on
   the ordinary construction anchor (`ConstructionAnchorData.crew: bool`, set at `plan::start_build` from
@@ -477,7 +518,7 @@ SavedPlace {
   key: (i32, i32), hearth: Option<(i32, i32, i32)>,   // None for a village place
   life: u16,                                     // permille
   rungs: [SavedRung; 5],                         // progress permille: u16, plentiful: bool
-  capacity: [u16; 5], counted_day: u32,
+  land: u8, capacity: [u16; 5], counted_tick: u64, asks: [u8; 3],
   eco_day_start: u16, lived_days: u16,
   members: Vec<AuthorKey>,                       // sorted
   deeds: Vec<(AuthorKey, u8, u32)>,              // key, deed bits, last lived day
@@ -590,7 +631,8 @@ Integration (`test_integration/places.rs`, `TestHost`): `food_fills_more_and_hun
 - The authority's Life and each client's `BloomField` are two runs of one formula over slightly different inputs
   (the client adds co-presence and the Feast surge), so the colour can lead or lag the rule by a little. Unifying
   them (clients drawing from the authority's Life) is a later slice.
-- Capacity is recounted once a world day, so a new mill counts from the next day.
+- Capacity is recounted once a minute; a Works block's `worked_today` bit is day-grained, so a mill that stops
+  still counts until the next world day.
 - A Place's edge is a chunk line and can cut through a build. The Hearth window shows the edge on request (a brief
   outline of particles).
 - Dedicated servers show no villagers, so greetings and crew figures are absent there until villager population

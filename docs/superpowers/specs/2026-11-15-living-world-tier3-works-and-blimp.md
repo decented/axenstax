@@ -80,8 +80,12 @@ Textures reuse existing layers (fence post, iron, wool). The blimp is a model, n
   floor that hangs 6 blocks below and counts as solid ground while the blimp is parked), a **Hoist** (a chest that
   rides between the ground and the blimp on a line: 27 slots, the cart-cargo model), a **Lantern** (light level 14
   under the blimp). They are blimp state, not blocks, and fall away as items if the blimp comes down.
-- The blimp moves only when nobody is clipped on, so a parked blimp is a steady thing to build from, and "who is at
-  the winch" is a real job (the winch-hand lowers and raises a Hoist and re-parks between lifts).
+- **The blimp can be moved while people hang from it**: they ride along, at no more than 0.05 blocks/tick whatever
+  the winch. So one person works the winch and shifts the others to the next part of the build, raises and lowers
+  the Hoist, and re-parks; "who is at the winch" is a real job (W3: it still never follows anyone by itself).
+- **To verify before building**: that a body held in a riding seat may place and break blocks. The seat model was
+  built for carts and steeds; if edits are refused while seated, the blimp needs its own seat kind that allows
+  them.
 
 ### 2.5 Storms (W4)
 "Storming" is `tick_counter < weather.storm_until`.
@@ -270,7 +274,7 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
 
 ## 7. Known limits
 
-- A blimp cannot move while anyone is clipped on; a builder who wants to shift must unclip or ask the winch-hand.
+- A hanging builder cannot move the blimp themselves; somebody at a Mast has to.
 - Lines are drawn straight; there is no sag or collision for the mooring lines (only for a hanging player's line).
 - Works are bundled content at this tier. Player-devised Works (a Plan promoted to a Work) are a later slice and
   are where "Devised by" and "Reworked the design" start to carry names.

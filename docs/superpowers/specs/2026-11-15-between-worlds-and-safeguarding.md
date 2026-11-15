@@ -24,8 +24,9 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   their world. Only what a person signed themselves can travel.
 - **B7 [O]. Worlds join by railway.** A Gate arch at the end of a straight run of track, crossed at speed; a signal
   lamp; ordinary ground behind the arch; both hosts build an end and the line runs only while both agree.
-- **B8 [O]. By default a player may visit only worlds hosted by their own contacts.** Friend-of-a-friend travel is
-  a step up that needs the same vouching as B5.
+- **B8 [P]. By default a player may visit only worlds hosted by their own contacts.** Friend-of-a-friend travel is
+  a step up that needs the same vouching as B5. (Proposed to the owner alongside B5; the owner's confirmation was
+  of the washing order, so this is the default, not a recorded decision.)
 - **B9 [O]. Safeguarding is built in, not bolted on**, and is in place before anything carries a name out of a
   world and before the railway.
 - **B10 [P]. The mark lives beside the Plan, never inside it.** `PlanData` does not change. (Its hash covers the
@@ -83,17 +84,21 @@ machine. Open Plans (B2), crews for joiners, the Library and a joiner's own expo
 ## 3. The maker's mark and where names live (B4, B5, B6, B10)
 
 ### 3.1 In the world: names
-- `World.plan_makers: BTreeMap<PlanHash, AuthorKey>`: the content hash of a Plan first captured in this world, and
-  who captured it. Written by the authority at capture (`plan_mint`). Saved as **`WorldSave` field 67,
+- `World.plan_makers: BTreeMap<DesignHash, AuthorKey>`: the design hash (§3.2) of a Plan first captured in this
+  world, and who captured it. Written by the authority at capture (`plan_mint`). Saved as **`WorldSave` field 67,
   `plan_makers`**; names players, so **world export drops it**.
 - The plaque and the Plan's inspect window show "Drawn here by <roster name>" when the hash is in the table and
   the viewer is in this world. `PlanData.author_npub` and every `DerivationLink.author_npub` stay empty, always.
 
 ### 3.2 Leaving the world: the mark
+- **The design hash.** `plan::design_hash(plan) = SHA-256("AxeNStax/plan-design/v1" || version || width || depth ||
+  height || cells)`: the blocks and the size, and nothing a person typed. (The built `content_hash` also covers the
+  name, the author field and the licence, so it cannot be used here.) `plan_makers` and `plan_marks` are keyed by
+  the design hash.
 - When a Plan is captured, the **maker's client** makes a fresh secp256k1 key pair for that one Plan. The **mark** is
   `{ pubkey: [u8;32], sig: [u8;64] }`, a BIP-340 signature by that key over
-  `SHA-256("AxeNStax/plan-mark/v1" || content_hash)`. The secret half is written to
-  `<data root>/profile/plan_marks.json` (0600), keyed by content hash, and never leaves the device.
+  `SHA-256("AxeNStax/plan-mark/v1" || design_hash)`. The secret half is written to
+  `<data root>/profile/plan_marks.json` (0600), keyed by design hash, and never leaves the device.
 - The public mark is sent with the mint and kept in `World.plan_marks: BTreeMap<PlanHash, Mark>` (**`WorldSave`
   field 68**, no identity in it, kept by export). A Plan captured before this slice, or on a build with no key
   support, has no mark and travels unmarked.
@@ -104,9 +109,12 @@ machine. Open Plans (B2), crews for joiners, the Library and a joiner's own expo
 
 ### 3.3 The Plan file
 `.axeplan`: `magic "AXPL" | version u8 = 1 | PlanData (bincode, unchanged layout) | mark: Option<Mark> | ancestor_marks: Vec<Option<Mark>>`.
-The Plan's name inside `PlanData` travels with it (it is part of the hash), but §3.5 governs whether it is shown.
-Maximum file size 512 KiB. Reading uses the bounded decoder, verifies every present mark against the recomputed
-content hash, and drops (never refuses on) a mark that fails.
+**Every text field is blanked on write**: `PlanData.name`, each `DerivationLink.plan_name`, every `author_npub`, and
+`authored_in`; `captured_at` is zeroed. So the file holds blocks, sizes, hashes and marks, and no word anyone typed.
+(The blanked copy has a different built `content_hash` from the named original; that is expected, and is why the
+mark and the maker table use the design hash.) Maximum file size 512 KiB. Reading uses the bounded decoder, blanks
+the same fields again on read (a hand-edited file cannot smuggle text in), verifies every present mark against the
+recomputed design hash, and drops (never refuses on) a mark that fails.
 
 - **Save to file**: on a Plan's inspect window, native only (`rfd`). The file carries no name, no key and no world.
 - **Open a Plan file**: at a Drafting Table, native only. Costs 1 Blueprint Paper. While joined, the body is
@@ -124,9 +132,10 @@ recorded in `plan_makers`). Attaching a persona name to a Plan file that travels
 capability exists.
 
 ### 3.5 Text that crosses
-A Plan from outside (its hash is not in this world's `plan_makers`) is shown by a **generated name** (two words
-from its hash) and not by the name inside it. The holder may rename their own copy locally. So a Plan cannot carry
-a written message into a world, and the comms ceiling is not bypassed by Plan names. (A design can still draw a
+A Plan file has no name in it (§3.3). A Plan read from a file, or drawn from a folio, is shown by a **generated
+name** (two words from its design hash). The holder may name their own copy; that name lives in this world and is
+blanked again if the Plan is saved to a file. Inside one world a Plan keeps the name its maker gave it, as today.
+So a Plan cannot carry a written message between worlds, and the comms ceiling is not bypassed by Plan names. (A design can still draw a
 symbol in blocks; that is what §3.6 is for.)
 
 ### 3.6 What a host can refuse
@@ -196,6 +205,23 @@ A player who goes from world A to world B is an ordinary joiner in B:
 6. On red the cart parks at the buffer and nothing else happens.
 7. If the join fails after leaving (the other end dropped in that second), the player lands in the lobby with the
    notice "The line closed. You're back at the station." and a one-press return to the world they left.
+
+**A host leaving their own world.** Leaving a world you are hosting stops it, so:
+- If other players are in it, the host's lamp is red: "You're hosting. Others are here." A host cannot ride out
+  from under their guests. (Keeping a world running while its owner travels needs a dedicated server or a second
+  device, which is the operator's choice, as today.)
+- If the host is alone, crossing saves and closes the world exactly as leaving does, and records a **home line** on
+  the device: `profile/home_lines.json`, `{ other host's persona -> the world I left }`.
+
+**The way home.** An arch in world B naming host A is also A's own way home:
+- If the rider **is** the persona the arch names, no join is needed. The lamp is green when the device has a home
+  line for B's host, and crossing leaves B and loads that local world, placing the rider in a cart at its arch that
+  names B's host (or at the world's spawn if the arch is gone). Hosting again is the player's own press of "Host
+  online", as today.
+- If the rider is someone else, it is the ordinary crossing above: A must be running, and the rider must be A's
+  contact.
+- A rider who came into a world on an invite link and is not that host's contact cannot come back by rail; the lamp
+  is red for them and the invite link is their way in, as today.
 
 Walking through the arch does nothing. Mobs, items and empty carts do nothing.
 
@@ -337,7 +363,9 @@ deliberately does not invent one.
 ## 9. Tests
 
 `an_exported_world_names_nobody` (the archive grep of §1), `no_production_plan_has_an_author`,
-`the_tip_button_cannot_appear_for_a_marked_plan`, `a_plan_file_carries_blocks_and_a_mark_and_no_name_or_key`,
+`the_tip_button_cannot_appear_for_a_marked_plan`, `a_plan_file_carries_blocks_and_a_mark_and_no_name_or_key` (write a
+Plan named with a marker string, then grep the file bytes for it), `a_hand_edited_name_in_a_plan_file_is_blanked_on_read`,
+`a_host_cannot_ride_out_from_under_their_guests`, `the_way_home_loads_the_world_the_rider_left`,
 `a_bad_mark_is_dropped_not_refused`, `two_plans_by_one_maker_share_nothing_in_their_marks`,
 `a_plan_from_outside_shows_a_generated_name`, `a_refused_mark_blocks_its_descendants`,
 `a_wrong_marker_upload_is_closed_and_counted`, `anyone_admitted_can_take_a_copy_from_a_plaque`,
