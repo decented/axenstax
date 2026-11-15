@@ -2,13 +2,14 @@
 
 Status: READY TO BUILD, not started. 2026-11-15. Nothing in this plan is built until the owner says "build it"; when
 they do, start at S0 and work down. Revised later on 2026-11-15: the PIN Family lock is replaced by the machine
-admin and signed grants, which unblocks S13 and S14, and guests (S15) and voice (S16) are added.
+admin and signed grants, which unblocks S13 and S14, and guests (S15) are added. Voice (S16) is **parked by the
+owner** until the rest of this plan and the Keep are settled.
 
 **Specs** (read the one a slice names before starting it):
 - T: `docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md`
 - W: `docs/superpowers/specs/2026-11-15-living-world-tier3-works-and-blimp.md`
 - B: `docs/superpowers/specs/2026-11-15-between-worlds-and-safeguarding.md`
-- V: `docs/superpowers/specs/2026-11-15-voice.md`
+- V: `docs/superpowers/specs/2026-11-15-voice.md` (parked draft)
 
 **Goal:** a world that starts scarce and turns plentiful place by place through what its players build, with open
 Plans, shared Great Works, and travel between self-hosted worlds that moves people and ideas and never materials,
@@ -30,12 +31,9 @@ safe by default for every player.
 8. **A name travels on an admin's grant** (B5 as revised). Put to the owner twice and not objected to; not said
    in so many words.
 9. **Joining a server by address stays open by default**, as today, with an admin switch to turn it off.
-10. **Voice** (V): does not depend on a Keep; sealed so the host cannot listen; push to talk; nearby only (48
-    blocks); off by default.
+10. **Voice is parked** (owner): specified and built after everything else here and the Keep.
 11. **Existing worlds may start the turn once, by choice** (T §2.4).
 12. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct.
-13. **Where voice sits.** It needs S10 and nothing else, so it can be built straight after S0 if it is wanted in
-    the first tester build; otherwise it follows the order below.
 
 ## Global constraints (every task implicitly includes these)
 
@@ -79,7 +77,7 @@ safe by default for every player.
 | Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Gas Works, 386 Mast (S8); 387 Foundation Stone, 388 Keystone, 389 Work Plaque, 390 Ribbon (S9); 391 Gate Arch, 392 Signal Lamp (S12) |
 | `WorldSave` fields | 64 `places` (S1); 65 `blimps` (S8); 66 `works` (S9); 67 `plan_makers`, 68 `plan_marks` (S11); 69 `gates` (S12) |
 | `WorldMeta` | `pace` (S1) |
-| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 `VoiceKey` (S16); voice frames are datagrams, not packets |
+| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 reserved for voice (parked) |
 | `EntityKind` | 40 `Blimp` (S8) |
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
 | `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks`, `Winch` (S8) |
@@ -108,9 +106,9 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S13 | Letters and visas | B §5.6 | S10, S12 | two local files, offer field | **review** |
 | S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
 | S15 | Guests on a shared machine | B §7.6 | S10 | none (travelled grants in the guest's own profile) | **review** |
-| S16 | Voice | V | S10 | packet 82, datagrams, one protocol bump | **review** |
+| S16 | Voice | V | **PARKED** (owner): after the rest of this plan and the Keep | — | — |
 
-S0, S6 and S10 depend on nothing (and S16 needs only S10) and can each be built at any time. The playable order is S0, S1, S2, S3, S4: after
+S0, S6 and S10 depend on nothing and can each be built at any time. The playable order is S0, S1, S2, S3, S4: after
 S4 a tester can found a place, turn Food, Wood and Stone, feel all three freedoms a guest gets, and watch a place
 slip. That is the first build to put in front of a player.
 
@@ -303,18 +301,12 @@ with concrete numbers from the code: sizes, counts, waits).
       admin's contacts; the tightest-seat rule.
 - [ ] Wipe at sign-out. Tests: the four guest tests in B §9.
 
-### S16. Voice
-- [ ] **Read first:** the transport crate's datagram support and the hosted path's lossy channel; the audio
-      library's input side on Linux, Windows and Android; whether the voice codec binding cross-builds. Correct V
-      §2 where the code differs before writing any of it.
-- [ ] Capture, encode, jitter buffer, playback with direction and distance.
-- [ ] `VoiceKey` (packet 82), sealing, rekey on a lost listener; host forwarding by range and the four-speaker cap.
-- [ ] Push to talk on keys and touch, the marks, mute, the master switch, the locked state and "Ask".
-- [ ] Operator switch; the shared-screen rule; forbidden symbols for web.
-- [ ] Tests: the V §8 list. Owner test on two machines and with a phone.
+### S16. Voice (parked)
+Do not build. The owner parked voice until the rest of this plan and the Keep are settled; it is then specified
+afresh from the parked draft and built as its own piece of work.
 
 ## How detailed this plan is
-S0 to S4 have files, tasks and done-when and can be handed to a builder as written. S5 to S16 are task outlines
+S0 to S4 have files, tasks and done-when and can be handed to a builder as written. S5 to S15 are task outlines
 against a full spec; each needs its file list and done-when written by the session that starts it, after a short
 re-read of the code it touches (the engine will have moved by then).
 

@@ -3,8 +3,8 @@
 Status: BUILD SPEC, 2026-11-15. Companion to `2026-11-15-living-world-tier3-the-turn.md` and
 `2026-11-15-living-world-tier3-works-and-blimp.md`. Not built. Tags: **[O]** owner-decided, **[D]** delegated,
 **[P]** proposal and default. Revised later the same day: §7 and §8 now describe the **machine admin** and signed
-grants (the owner's single-install decisions), which removes the upstream block the first draft carried. Voice has
-its own spec, `2026-11-15-voice.md`.
+grants (the owner's single-install decisions), which removes the upstream block the first draft carried. Voice is
+parked (B19).
 
 The principle (owner, 2026-11-15): **only people and ideas cross between worlds, never materials.** Every world
 holds all it needs to reach plenty by itself. Moving people and know-how is what speeds it up.
@@ -49,8 +49,9 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   worlds and for guest sign-in; a look-alike name with a different key is called out.
 - **B18 [O]. The principle: facilitate, do not enforce.** The parent is responsible for what a child installs and
   for the child's identity. Permission requests go to the right person.
-- **B19 [O]. Voice is added**, as its own permission, hearing and speaking separate, approved contacts only
-  (`2026-11-15-voice.md`).
+- **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
+  contacts only. It is specified and built after the rest of this work and the Keep are settled
+  (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
 
 ## 1. Privacy fixes that stand alone (slice S0)
 
@@ -368,7 +369,7 @@ Every install has zero or more **admins**. An admin is a persona; the word match
 ### 7.5 Capabilities, grants and limits (replaces the capability resolver of the first draft)
 
 ```
-enum Capability { NameTravels, TravelBeyondContacts, VoiceHear, VoiceSpeak, Sats, ChatAnyone }   // append-only
+enum Capability { NameTravels, TravelBeyondContacts, Sats, ChatAnyone }   // append-only; voice adds two later
 fn can(player: &PlayerRef, cap: Capability, ctx: &PolicyCtx) -> bool
 ```
 
@@ -381,7 +382,6 @@ online play with contacts, typed chat with contacts, washed Plans in and out, th
 |---|---|---|
 | `NameTravels` | attach a name to a Plan that leaves a world; claim past marks (§3.4) | an admin |
 | `TravelBeyondContacts` | letters and one-hop visas (§5.6) | an admin |
-| `VoiceHear`, `VoiceSpeak` | voice with approved contacts (voice spec) | an admin |
 | `Sats` | the existing guardian flag for the optional operator layer; nothing in the game is convertible | **nobody yet**: unchanged from today. The admin's grant is its natural home when the owner opens it; that is a separate owner decision. |
 | `ChatAnyone` | typed chat with people who are not contacts | **nobody yet** [P, owner to confirm]: stays closed for everyone, as today, until the identity layer can prove a parent link. This keeps the 2026-09-28 ruling that a signature a person can name for themselves does not raise chat. |
 
@@ -434,7 +434,7 @@ the guest.
 
 ### 7.7 Operator settings (for whoever hosts)
 Collected on one hosting panel page and as documented flags: require sign-in (built), allow and block lists
-(built), chat level (built), voice allowed or off, `standing_deeds`, `plans_from_outside`, `refused-marks.txt`,
+(built), chat level (built), `standing_deeds`, `plans_from_outside`, `refused-marks.txt`,
 letters and visa rules (when built). An operator can only tighten. The operator doc states what is not enforced.
 
 ### 7.8 What the game tells a grown-up
@@ -476,7 +476,6 @@ general-purpose feature and never an AxeNStax-specific one:
 |---|---|
 | Plans leaving a world | washed and marked by default; a name with `NameTravels` |
 | Railway | contacts' worlds by default; letters and one-hop visas with `TravelBeyondContacts` |
-| Voice | off by default; contacts only, with `VoiceHear` / `VoiceSpeak` |
 | Typed chat above `Approved` | nobody |
 | Sats | nobody by default; the admin's grant; owner policy separately |
 
