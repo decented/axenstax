@@ -199,7 +199,7 @@ A gift is a rule that holds while the Work stands and the place is alive.
 | Work | Gift | Rule |
 |---|---|---|
 | The Lighthouse (id 1), built first | Safe nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks |
-| The Station (id 2) | A line to another world | lets the place hold Gate arches. Specified in `2026-11-15-between-worlds-and-safeguarding.md` |
+| The Station (id 2) | The place becomes a junction | a world can hold one working Gate arch without it; a finished Station lets its place hold up to 4 more (lesser Work: 2 more). Specified in `2026-11-15-between-worlds-and-safeguarding.md` §5.1 |
 | The Library (id 3) | The place's Plans, open to all | a block where every Plan first drawn in the place is kept; anyone admitted may take a copy. Needs Plan bodies on the authority (same spec, §2). **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Site Board shows it greyed with "A Library needs a Keep to stand on." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 

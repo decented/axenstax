@@ -110,7 +110,7 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 387 to 390, field 66 | **review** |
 | S10 | Machine admin, grants, limits, approved contacts | B §7.3 to §7.5, §7.7, §7.8 | none | none (profile files, an optional system record) | **review** |
 | S11 | Maker's mark, world names, Plan files, folio, refused marks | B §3 | S6, S10 | fields 67, 68 | **review** |
-| S12 | The Station Work and the railway Gate | B §4, §5.1 to §5.5; W §3.7 | S9, S10, S11 (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 391, 392, field 69, join field | **review** |
+| S12 | The railway Gate (one arch per world), then the Station Work (a junction) | B §4, §5.1 to §5.5; W §3.7 | S10, S11 for the arch; S9 for the Station (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 391, 392, field 69, join field | **review** |
 | S13 | Letters and visas | B §5.6 | S10, S12 | two local files, offer field | **review** |
 | S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
 | S15 | Guests on a shared machine | B §7.6 | S10; carried profiles and grants need **the Keep finished** (local-game guests do not) | none | **review** |
@@ -296,7 +296,9 @@ with concrete numbers from the code: sizes, counts, waits).
       as-built identity survey were not read when this plan was written; S12 leans on all four. Re-survey
       `online_prep`, `online_join`, `online_admission`, `world_exit::leave_world`, `contacts.rs` and the sidecar
       save before writing code, and correct B §5 where the code differs.
-- [ ] The Station Work definition (id 2) and its gift (arches allowed).
+- [ ] The crafted arch and the one-working-arch-per-world rule (B28); this part needs S10 and S11 only, not S9,
+      so two friends can join worlds before any Great Work exists.
+- [ ] The Station Work definition (id 2) and its gift (4 more arches for its place, 2 for a lesser Work); needs S9.
 - [ ] `ItemAction::Gate`: set or clear an arch's destination, host only, contacts only (B §5.5).
 - [ ] The host-with-guests refusal, the home line file and the way home (B §5.3).
 - [ ] Blocks 391 and 392, `World.gates` (field 69), destination picked from the host's contacts, per-viewer naming.

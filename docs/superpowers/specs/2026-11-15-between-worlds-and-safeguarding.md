@@ -87,6 +87,9 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   their chosen contacts. Consequence for what is built: the world backup switch on the worlds screen ("Keep in
   your Stash") backs up to the player's own Keep or does nothing; any path that stores on a public server is
   removed by the slice that takes this up (§1a).
+- **B28 [O]. A simple arch early, the Station for a junction.** Any two friends can join their worlds from the
+  first day with one arch each; the Station Great Work lets a place hold several lines and become a junction in
+  a network.
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
@@ -239,9 +242,15 @@ A player who goes from world A to world B is an ordinary joiner in B:
 ## 5. The railway Gate (B7, B8, B11)
 
 ### 5.1 Parts
-- **`GATE_ARCH`** (block 391; reuses stone-brick layers): a frame 3 wide and 4 tall over one `TRACK` cell. It is the
-  gift of the Station Great Work: a place with a finished Station may hold up to 4 arches (a Work is raised once
-  in a Place, W §3.1).
+- **`GATE_ARCH`** (block 391; reuses stone-brick layers): a frame 3 wide and 4 tall over one `TRACK` cell.
+- **One line early, a junction later (owner, B28).** The arch is an ordinary crafted block (stone bricks and
+  track; the recipe is set at build) that anyone can make from the first day, in any world, whether or not it
+  has Places or the turn. **A world may hold one working arch on that footing: one line to one friend's world.**
+  That is enough for two friends to join their worlds for an afternoon. **A Station** (the Great Work, W §3.7)
+  is what makes a place a junction: a place with a finished Station may hold up to 4 more working arches (a Work
+  is raised once in a Place, W §3.1). A further arch built without that allowance looks right and stays dark,
+  and looking at it says "One line runs from here. A Station lets a place hold more." The numbers (1 and 4) are
+  first guesses [P].
 - **Two kinds of line, one arch block (owner, B26).** An arch works in any world. A line runs while both of its
   worlds are up: between two worlds hosted from players' own computers that is while both are playing; an end
   that lives on a Keep is always up. **A Keep arch looks slightly different** [P for the detail]: the same frame
@@ -571,7 +580,8 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 `a_plan_from_outside_shows_a_generated_name`, `a_refused_mark_blocks_its_descendants`,
 `a_wrong_marker_upload_is_closed_and_counted`, `anyone_admitted_can_take_a_copy_from_a_plaque`,
 `a_joiner_can_auto_build_once_the_host_holds_the_body`, `nothing_in_the_inventory_crosses_a_gate`,
-`the_lamp_is_red_for_a_rider_who_does_not_know_the_host`, `a_line_needs_an_arch_at_both_ends`,
+`the_lamp_is_red_for_a_rider_who_does_not_know_the_host`, `a_line_needs_an_arch_at_both_ends`, `a_world_holds_one_working_arch_without_a_station`,
+`a_station_lets_its_place_hold_more_arches`,
 `a_failed_crossing_lands_in_the_lobby_with_a_way_back`, `walking_through_the_arch_does_nothing`,
 `every_capability_is_denied_without_a_grant`, `no_code_outside_the_verifier_can_make_a_grant`,
 `an_install_with_no_admin_offers_no_step_up`, `a_new_persona_cannot_sign_in_until_an_admin_approves`,
