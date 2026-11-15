@@ -257,7 +257,7 @@ with concrete numbers from the code: sizes, counts, waits).
       system record (Linux and Windows writers behind one trait; read order system then user), recovery text.
 - [ ] `capability.rs`: the enum, `can`, the signed grant (private constructor, signature verifier), `Once` and
       `Standing`, revoke, the request and "don't ask again"; move the sats and comms BRIDGE readers behind it
-      with unchanged behaviour; `Sats` has no granting path; no bulk grant exists; remove the
+      with unchanged behaviour; every capability is its own line; no bulk grant exists; remove the
       unused `is_child` field from the contact row.
 - [ ] Limits: the nine switches, each wired at its entry points, per player and machine-wide.
 - [ ] New-persona approval, the look-alike warning, the interim approved-contacts list and its switch.

@@ -58,6 +58,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   judges a child old enough and responsible enough may turn it on (a friend of a friend on a server is a fair
   case). This knowingly replaces the 2026-09-28 ruling that chat could not be raised by a signature a person can
   name for themselves; the slice that builds it updates `CLAUDE.md` and the world-chat foundation doc.
+- **B23 [O]. The Bitcoin switch is an admin line, off by default**, in keeping with the earlier decision that it
+  is parent-controlled. It matters only on a server whose operator has enabled that layer.
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
@@ -391,7 +393,7 @@ online play with contacts, typed chat with contacts, washed Plans in and out, th
 |---|---|---|
 | `NameTravels` | attach a name to a Plan that leaves a world; claim past marks (§3.4) | an admin |
 | `TravelBeyondContacts` | letters and one-hop visas (§5.6) | an admin |
-| `Sats` | the existing guardian flag for the optional operator layer; nothing in the game is convertible | **nobody yet**: unchanged from today. The admin's grant is its natural home when the owner opens it; that is a separate owner decision. |
+| `Sats` | the existing guardian flag for the optional operator layer, on a server whose operator has enabled it; nothing in the game is convertible | an admin, as its own line, off by default (owner, B23) |
 | `ChatAnyone` | typed chat with people in the same world who are not contacts | an admin, as its own line, off by default (owner, B22). The world's operator must also allow it; an operator can only tighten. |
 
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
@@ -487,7 +489,7 @@ AxeNStax-specific one:
 | Plans leaving a world | washed and marked by default; a name with `NameTravels` |
 | Railway | contacts' worlds by default; letters and one-hop visas with `TravelBeyondContacts` |
 | Typed chat above `Approved` | off by default; the admin's own line, and the operator's allowance |
-| Sats | nobody by default; the admin's grant; owner policy separately |
+| Sats | off by default; the admin's own line, on an operator-enabled server |
 
 ## 9. Tests
 
