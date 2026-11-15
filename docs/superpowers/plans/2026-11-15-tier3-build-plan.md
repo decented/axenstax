@@ -48,9 +48,12 @@ safe by default for every player.
 - **The web taster stays anonymous and offline.** Nothing from S6, S10 to S16 may appear in the wasm bundle; add
   each new native-only symbol to `tools/smoke/forbidden-symbol.mjs`. Places, Works and freedoms (S1 to S5, S7 to
   S9) are gameplay and do compile for web single-player.
-- **One simulation, three paths.** Every authority rule must run standalone (client `GameState`), on a lending
-  host and `--solo-hosted` (inside the authority window), and on a dedicated server. A slice is not done until an
-  integration test proves all three. No rule may depend on a villager entity existing (T J20).
+- **One simulation, four paths.** Every authority rule must run standalone (client `GameState`), on a lending
+  host and `--solo-hosted` (inside the authority window), on a dedicated server, and as a Keep's world
+  (`--keep-world`, which has no clock or randomness of its own: rules count ticks and nothing else, and their
+  state must survive a Keep checkpoint and restore). A Keep's world runs with nobody in it; a place nobody is
+  near holds steady (T J8), so an empty Keep neither rises nor slips. A slice is not done until an
+  integration test proves the first three, and a Keep-world test is added once restore is wired there. No rule may depend on a villager entity existing (T J20).
 - **Joiners.** Every rule that changes what a body may do is decided by the authority and predicted by the client
   from what it was told. Mirror and Strict inventory modes must both agree. No new believed-items path.
 - **Append-only.** New blocks after the last id; `WorldSave` fields appended last, `#[serde(default)]`, with the
