@@ -110,7 +110,7 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S12 | The Station Work and the railway Gate | B §4, §5.1 to §5.5; W §3.7 | S9, S10, S11 (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 391, 392, field 69, join field | **review** |
 | S13 | Letters and visas | B §5.6 | S10, S12 | two local files, offer field | **review** |
 | S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
-| S15 | Guests on a shared machine | B §7.6 | S10 | none (travelled grants in the guest's own profile) | **review** |
+| S15 | Guests on a shared machine | B §7.6 | S10; carried profiles and grants need **the Keep finished** (local-game guests do not) | none | **review** |
 | S16 | Voice | V | **PARKED** (owner): after the rest of this plan and the Keep | — | — |
 
 S0, S6 and S10 depend on nothing and can each be built at any time. The playable order is S0, S1, S2, S3, S4: after
@@ -304,8 +304,9 @@ with concrete numbers from the code: sizes, counts, waits).
 - [ ] A name field on the Plan file, written only with `NameTravels`; public claiming of past marks (B §3.4).
 
 ### S15. Guests on a shared machine
-- [ ] **Read first:** how a profile and worlds load from a Stash on native today (the sync may be parked), and
-      `leave_world` and sign-out, to see what must be wiped.
+- [ ] **Read first:** how a signed-in persona reaches its own Keep and its Stash from another machine, and
+      `leave_world` and sign-out, to see what must be wiped. Local-game guests can be built before the Keep is
+      finished; carried profiles and grants cannot.
 - [ ] The guest policy (Off, Local only, Local plus grants); guest sign-in gated on an approved contact.
 - [ ] Travelled grants: scope "home", 30-day expiry, renewal, accepted only when the signer is in the machine
       admin's contacts; the tightest-seat rule.

@@ -70,8 +70,9 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   features may depend on having a Keep**,
   on purpose, as the reason to run one. Storing things on public relays is a stopgap of unknown life, never the
   design. A Keep is shared with **chosen contacts the owner knows**, not with every contact and never broadly.
-  In time a community is a network of Keeps. Decided so far: the Library Great Work needs a Keep; the railway
-  does not, and gains an always-open line from one (B26). Which features depend on a Keep is decided feature by feature (§5
+  In time a community is a network of Keeps. Decided so far: the Library Great Work needs a Keep; carrying your
+  profile and grants to someone else's machine needs a Keep (§7.6); the railway does not, and gains an
+  always-open line from one (B26). Which features depend on a Keep is decided feature by feature (§5
   for the railway); nothing AxeNStax runs is ever in that path.
 - **B26 [O]. An arch does not need a Keep; a Keep makes the line always open.** Two players, in one house or far
   apart, may join their worlds for an afternoon: the line runs while both worlds are up. (The owner first said
@@ -464,11 +465,15 @@ the guest.
 - **The machine admin decides whether guests are allowed at all**: Off, Local game only, or Local game plus what
   the guest's own grants allow. Default: Local game only.
 - **A guest must be an approved contact of a player who lives on that machine** (§7.4).
-- A guest loads their own profile and worlds from their own Stash (as far as that sync is built; verify at slice
-  start). **At sign-out the guest's profile, worlds and grants are removed from the host machine.**
+- **A guest's profile, worlds and travelled grants come from the guest's own Keep, and from nowhere else**
+  (owner, 2026-11-15). Their Stash lives there, on their family's hardware. Nothing of a guest's is fetched from
+  a public relay, so a child's grants never rest on someone else's server, sealed or not. A guest with no Keep
+  signs in and plays the local game on the host's machine, with nothing carried over. **At sign-out the guest's
+  profile, worlds and grants are removed from the host machine.** **Verify at slice start** how a signed-in
+  persona reaches its own Keep from another machine.
 - **The host can never raise a guest's permissions.** Anything beyond the local game comes only from a grant the
-  guest carries, signed at home by their own admin (scope "home", which lets it travel; it is stored in the
-  guest's own encrypted profile and never placed on a relay in the clear).
+  guest carries, signed at home by their own admin (scope "home", which lets it travel; it is kept in the
+  guest's own Stash on their Keep).
 - **"I know Sam's mum" (owner).** A travelled grant counts on this machine **only if the persona that signed it
   is one this machine's admin knows**. A grant signed by a key the host admin does not know is ignored, which is
   what defeats a child signing for themselves with a second key. Because the admin is usually not signed in when
