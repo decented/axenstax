@@ -114,6 +114,7 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S13 | Letters and visas | B §5.6 | S10, S12 | two local files, offer field | **review** |
 | S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
 | S15 | Guests on a shared machine | B §7.6 | S10; carried profiles and grants need **the Keep finished** (local-game guests do not) | none | **review** |
+| S17 | No storage on servers the player does not own | B §1a | none to remove public storage; backup to a Keep needs **the Keep finished** | none | **review** |
 | S16 | Voice | V | **PARKED** (owner): after the rest of this plan and the Keep | — | — |
 
 S0, S6 and S10 depend on nothing and can each be built at any time. The playable order is S0, S1, S2, S3, S4: after
@@ -314,6 +315,11 @@ with concrete numbers from the code: sizes, counts, waits).
 - [ ] Travelled grants: scope "home", 30-day expiry, renewal, accepted only when the signer is in the machine
       admin's contacts; the tightest-seat rule.
 - [ ] Wipe at sign-out. Tests: the four guest tests in B §9.
+
+### S17. No storage on servers the player does not own
+- [ ] The read-first survey of B §1a, written into the spec as a table before any edit.
+- [ ] Remove or disable public storage paths; keep handshake and sign-in; the backup switch points at a Keep or is
+      absent. The outbound-writes test.
 
 ### S16. Voice (parked)
 Do not build. The owner parked voice until the rest of this plan and the Keep are settled; it is then specified

@@ -79,6 +79,14 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   arches depend on Keeps, then revised it the same day.) An arch in a world that lives on a Keep **looks slightly
   different**, so a rider can tell a line that is always there from one that is there while its host plays.
   Rails, track and carts work in every world as they do now.
+- **B27 [O]. Public relays introduce people; they never hold anything.** No world, profile, grant, Plan or
+  backup is stored on a server the player does not own. A person's things live on their own machine or on their
+  own Keep. The short sealed handshake that lets two players find each other, and sign-in, may still pass over the
+  player's chosen public relays, because nothing rests there; without that, a person with no Keep could not play
+  online with a friend at all. When a Keep exists, its private relay carries that handshake for its owner and
+  their chosen contacts. Consequence for what is built: the world backup switch on the worlds screen ("Keep in
+  your Stash") backs up to the player's own Keep or does nothing; any path that stores on a public server is
+  removed by the slice that takes this up (§1a).
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
@@ -104,6 +112,16 @@ These are defects today, independent of everything else, and are built first.
    characters removed, 32 characters shown).
 5. **A test pins that a Plan's author field is empty** on every production constructor, so the "Tip" button on a
    plaque (which appears only for a non-empty author) can never be reached by a mark.
+
+### 1a. No storage on servers the player does not own (B27)
+**Read first, then decide the edits:** where the built world backup ("Keep in your Stash", the Stash client) and
+any profile or contacts sync put their data today, and which of those are a player's own machine, a Keep, or a
+public server. Then: remove or disable every path that stores on a public server; keep the handshake and sign-in
+paths; point the backup at the player's Keep (the built labels already expect "Back up to my Keep"); where no
+Keep is set, the switch is absent and the world card says the world lives on this machine only. Nothing already
+stored anywhere is fetched or deleted by the game on the player's behalf without their asking. Test:
+`nothing_is_stored_on_a_server_the_player_does_not_own` (a list of every outbound write, each classed as
+handshake, sign-in, direct to a host, or the player's own Keep).
 
 ## 2. Plan bodies on the authority (slice PB)
 
