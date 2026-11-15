@@ -24,6 +24,8 @@ stages, standing, `Boons`, the calls J1 to J22). Not built. Tags as there: **[O]
   present at a step). Nothing is self-reported.
 - **W13 [P]. No villager entity is required** for any step (J20). A solo player gets a "villager hand" allowance as
   a rule, and villagers are drawn doing it where they exist.
+- **W14 [O]. A Great Work comes in two sizes** (§3.5): a lesser one a player can raise alone, and the full one
+  that needs at least two real players. A lesser Work can become the full one later.
 
 ## 1. The Gas Works (rung 4, Air)
 
@@ -157,14 +159,27 @@ stacked by the stage's offset.
 | `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
 | `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
 
-### 3.5 Alone, and on a small server (W13)
-- **Solo allowance**: for `Keystones` and `Raise`, each world day the place stays alive adds one "villager hand" (up
-  to half the number the step asks, rounded down). A hand fills a keystone socket that a player has crafted and
-  placed a Keystone beside, and counts as one body at a Raise. Worked example, the Lighthouse: 4 keystones allow 2
-  villager hands, the player sets 1, and the fourth must be set by a second real player; the Raise of 4 allows 2
-  hands and so also needs 2 real players. **Every Work needs at least two real players in total**, though not on
-  the same day for keystones. This is the point of a Great Work (J11), and the Foundation Stone window says so
-  before the Work is begun.
+### 3.5 Two sizes: alone, and together (W13, owner 2026-11-15)
+Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person
+still gives what cannot be had alone. (The first draft required two real players for every Work; the owner
+replaced that with two sizes.)
+
+- **The lesser Work (one player is enough).** For `Keystones` and `Raise`, each world day the place stays alive
+  adds one "villager hand", up to the number the step still lacks. A hand fills a keystone socket that the player
+  has crafted and placed a Keystone beside, and counts as one body at a Raise. The player must still set at least
+  one keystone and be at the Raise themselves. A Work completed with any villager hand in a keystone socket or at
+  the Raise stands as the **lesser** Work.
+- **The full Work (at least two real players).** Every keystone set by a different real player and every hand at
+  the Raise a real player. With the Lighthouse (4 keystones, a Raise of 4) a full Work on a small server uses
+  villager hands for at most half of each step (2 and 2), and the rest must be real, different players; a step
+  filled entirely by real players is always full.
+- **A lesser Work can become the full one later.** Nothing is torn down. When a second real player is of the
+  place, the Foundation Stone offers "Raise it again together": the villager-set keystones are reset one by one by
+  real players, and a new Raise is held. The plaque keeps the first raising's line.
+- **What differs.** The gift (§3.7) is smaller for a lesser Work; the plaque of a lesser Work names its maker and
+  "the hands of the village", where a full Work's plaque lists every person's deeds (§4.2). The Foundation Stone
+  window states both before the Work is begun, in plain words, with no pressure to wait.
+- A definition gives both gift sizes (`gift_lesser`, `gift_full`); `works_lint` fails a Work that lacks either.
 - `hands` in a definition may not exceed 8.
 
 ### 3.6 Raising day
@@ -177,7 +192,7 @@ A gift is a rule that holds while the Work stands and the place is alive.
 
 | Work | Gift | Rule |
 |---|---|---|
-| The Lighthouse (id 1), built first | Safe nights reach further | the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all); the lamp is a light source visible from 256 blocks (a beam drawn client-side) |
+| The Lighthouse (id 1), built first | Safe nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks |
 | The Station (id 2) | A line to another world | lets the place hold Gate arches. Specified in `2026-11-15-between-worlds-and-safeguarding.md` |
 | The Library (id 3) | The place's Plans, open to all | a block where every Plan first drawn in the place is kept; anyone admitted may take a copy. Needs Plan bodies on the authority (same spec, §2) |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |

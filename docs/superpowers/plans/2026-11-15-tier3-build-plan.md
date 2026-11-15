@@ -20,10 +20,13 @@ safe by default for every player.
 1. **Editions: settled by the owner, one install.** No record existed of a decision for an 18+ build and an
    under-18 build. What a player may do is decided on the machine by the admin's signature (B §7).
 2. **The Place is 9 x 9 chunks round a Hearth** (T J16), and worldgen villages are Places from the start.
+   Owner: fine for now, to be judged in play.
 3. **"Free" means no cost to place and no drop when broken, inside the place** (T J19); nothing is conjured.
+   Owner: accepted, to be tested.
 4. **A member roll at the Hearth and a deed list on a Work's plaque show names** (T §7.4, W §4.2). This revises
-   "never shown per person" to "never a number about a person".
-5. **Every Great Work needs at least two real players** (W §3.5).
+   "never shown per person" to "never a number about a person". Confirmed by the owner.
+5. **A Great Work comes in two sizes** (owner; W §3.5): a lesser one a player can raise alone with villager
+   hands, and the full one that needs at least two real players, with a greater gift and a fuller plaque.
 6. **Typed chat with people who are not contacts is an admin line, off by default** (owner, B22). This replaces
    the September ruling.
 7. **A family with no identity app has no in-game admin** (B §7.9, confirmed by the owner); no PIN lock. A child with no
