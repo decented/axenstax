@@ -36,7 +36,7 @@ safe by default for every player.
 9. **A server is reached through contacts or a Keep** (owner, B24); read as applying on every machine. Local
    network play is left as it is.
 10. **Voice is parked** (owner): specified and built after everything else here and the Keep.
-11. **Existing worlds may start the turn once, by choice** (T §2.4).
+11. **Existing worlds get no turn and no migration** (owner; T §2.4). The turn is for new worlds.
 12. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct.
 
 ## Global constraints (every task implicitly includes these)
@@ -155,8 +155,8 @@ places), `tick_determinism_lint.rs`, `sim_digest.rs`, `world_archive.rs`, `serve
       `tide`, `capacity::food` (T §5.1), stage (T §4.6), `Boons` and `boons_at`. All the pure tests of T §14 that
       do not need a world.
 - [ ] `WorldMeta.pace` end to end: field, `WorldMeta::new`, create dialog, fork, archive, `apply_meta_rules`,
-      `WorldRules`, digest, `--pace`; the two immutability tests (T §2.2); the one-time "start the turn" for an
-      existing world (T §2.4).
+      `WorldRules`, digest, `--pace`; the two immutability tests (T §2.2). No migration and no offer for an
+      existing world (T §2.4): it loads with no turn.
 - [ ] Block 381 Hearth: registration, recipe, catalogue card, placement refusal on overlap, break rule, founder.
       Layout revision and protocol bump, pins, Spec 02 sentence.
 - [ ] Village places: a Place per village anchor at generation and for already-populated villages on load.

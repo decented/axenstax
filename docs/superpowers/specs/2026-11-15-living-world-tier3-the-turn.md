@@ -113,10 +113,11 @@ materials' rise times when capacity sits exactly at the need; a keen group does 
 keeps its pace and its place state, but while the world's play mode is Creative every freedom is moot and the
 Places system pauses (state frozen, not reset), so a visit to Creative cannot be used to pump a place.
 
-### 2.4 Existing worlds
-A world saved before this tier loads with `pace = 0`. The world detail card offers, once, "Start the turn in this
-world" with the three paces; choosing writes the pace and can never be undone or repeated (a second one-way door,
-like `ever_creative`). This is the only write path outside creation and it is listed in the test of §2.2.
+### 2.4 Existing worlds (owner, 2026-11-15)
+**No migration.** Nobody is relying on the worlds that exist today, so nothing is carried over and there is no
+"start the turn" offer. A world saved before this tier still loads and plays as it did, with `pace = 0`: no
+Places, no turn, and its generated villages stay ordinary villages. The turn exists only in worlds created from
+this tier on. Pace has exactly one write path, creation, and the test of §2.2 says so.
 
 ## 3. Places
 
