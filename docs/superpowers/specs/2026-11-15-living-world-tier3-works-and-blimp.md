@@ -1,0 +1,278 @@
+# Living World, Tier 3: Great Works, the blimp, and who did what
+
+Status: BUILD SPEC, 2026-11-15. Companion to `2026-11-15-living-world-tier3-the-turn.md` (read that first: Places,
+stages, standing, `Boons`, the calls J1 to J22). Not built. Tags as there: **[O]** owner-decided, **[D]** delegated,
+**[P]** proposal and default.
+
+## 0. Calls taken
+
+- **W1 [O]. Working at height needs physics, not magic.** No free flight in a survival world.
+- **W2 [O]. A blimp, shared, that people rig off.** Held by lines to masts; builders clip on and hang beneath it.
+- **W3 [O]. It stays where it is parked.** It does not follow a builder.
+- **W4 [O]. One winch system moves it and keeps it safe in a storm**, improving in steps: hand, powered, automatic.
+- **W5 [O]. A Great Work is a large shared build no one person can raise, which then gives the place something for
+  good.** The Lighthouse is built first.
+- **W6 [O]. No count and no ranking of who did most.** Recognition is by deeds, listed like the credits of a film,
+  and by thanks.
+- **W7 [O]. A thanks is a keepsake.** It can be given on the day or left at the plaque at any time, and it waits.
+- **W8 [O]. A keepsake stays in the world where it was earned.**
+- **W9 [D]. What a Great Work costs**: the right spot, hands together, hand-made keystones, something grown.
+- **W10 [P]. The blimp is a seat**, like a cart or a horse: the authority pins a hanging body each tick. Ordinary
+  movement cannot do this, and the joiner speed check would fight it.
+- **W11 [P]. A Great Work is data**: a JSON definition per Work, linted like trials, so a new Work is content.
+- **W12 [P]. Deeds are recorded by the authority from things it already knows** (who placed which block, who was
+  present at a step). Nothing is self-reported.
+- **W13 [P]. No villager entity is required** for any step (J20). A solo player gets a "villager hand" allowance as
+  a rule, and villagers are drawn doing it where they exist.
+
+## 1. The Gas Works (rung 4, Air)
+
+- **Block 385, `GAS_WORKS`.** Recipe: 4 iron blocks, 1 Bloomery, 2 copper ingots, 2 glass. A `PowerDevice` consumer.
+  When powered and fuelled (any furnace fuel) it holds gas: `worked_today` is set each world day it ran for at
+  least 2,000 ticks. Capacity for the Air rung: `+3` per working Gas Works, cap 2 (`need = 6`).
+- It makes no item. Its output is the place's Air rung and the lift of the place's blimps.
+
+## 2. The blimp
+
+### 2.1 Parts
+| Part | Id | What it is |
+|---|---|---|
+| `MAST` | block 386 | A post at least 6 blocks tall (the block must have 5 of itself or fence posts beneath it). Recipe: 3 logs, 2 iron ingots. Holds one winch. |
+| `WINCH` | `PowerDeviceKind::Winch`, on the Mast block | Three kinds, set by what is crafted onto the Mast: Hand (a Hand Crank), Powered (cable-fed), Storm (Powered plus a Weather Vane: 1 copper ingot, 1 iron ingot). |
+| Blimp | `EntityKind::Blimp = 40` | One per rig. Crafted item "Blimp Envelope" (12 wool or cloth, 4 leads, 1 iron ingot), used on a Mast to float it. |
+| Line | no entity | Drawn client-side from each Mast top to the blimp, and from the blimp to each hanging player. |
+
+Textures reuse existing layers (fence post, iron, wool). The blimp is a model, not a block.
+
+### 2.2 The rig
+- A **rig** is one blimp and the 3 to 6 Masts it is moored to. A Mast joins a rig when a player uses a Lead on the
+  Mast while the rig's blimp is within 48 blocks; a Mast belongs to one rig.
+- All Masts of a rig must be in one Place, and the place must have `Boons.air` (Town, alive). Otherwise the blimp
+  will not float ("The gas works is idle.").
+- **Reach**: the blimp's anchor point may be anywhere inside the convex hull of the Mast tops (in x and z), at a
+  height from 4 blocks above the lowest Mast top to 40 blocks above it, and never above y 250.
+- At most 4 rigs per Place.
+
+### 2.3 Moving it (W3, W4)
+- The blimp has a `target` (x, y, z) and moves towards it in a straight line at the rig's winch speed. It is
+  **parked** when it reaches the target and stays there.
+- A member of the place sets the target from any Mast of the rig: a small map of the hull with the blimp and a
+  height slider. Guests cannot.
+- Winch speed is that of the slowest winch in the rig:
+
+| Winch | Speed | Needs |
+|---|---|---|
+| Hand | 0.05 blocks/tick while a player holds the crank at any Mast; with nobody at a crank, 0.02 ("a villager hand", W13) | nothing |
+| Powered | 0.2 blocks/tick | every Mast energised |
+| Storm | as Powered, plus §2.5 | every Mast energised |
+
+### 2.4 Hanging and building (W2, W10)
+- A member within 4 blocks below the blimp's underside, or standing on a Mast top, uses the blimp to **clip on**. Up
+  to 6 bodies per blimp.
+- A clipped body is a **seat** in the existing riding model (`ServerPlayer.riding`, `riding.rs`): the authority
+  pins it each tick at `blimp anchor + offset`, where `offset` is the player's own line: length 2 to 24 blocks
+  (jump = shorten, sneak = lengthen, 0.15 blocks/tick) and a horizontal swing of up to 3 blocks from directly below
+  (move keys, 0.1 blocks/tick). The line never passes through a solid block: the offset stops at the last free
+  cell.
+- A clipped body places and breaks blocks with its normal reach. It takes no fall damage while clipped. Unclipping
+  (the use key again) drops it; a fall from there is an ordinary fall.
+- **Rigging**: a member may hang up to 4 of these from a parked blimp with a Lead: a **Platform** (a 3 x 3 slab
+  floor that hangs 6 blocks below and counts as solid ground while the blimp is parked), a **Hoist** (a chest that
+  rides between the ground and the blimp on a line: 27 slots, the cart-cargo model), a **Lantern** (light level 14
+  under the blimp). They are blimp state, not blocks, and fall away as items if the blimp comes down.
+- The blimp moves only when nobody is clipped on, so a parked blimp is a steady thing to build from, and "who is at
+  the winch" is a real job (the winch-hand lowers and raises a Hoist and re-parks between lifts).
+
+### 2.5 Storms (W4)
+"Storming" is `tick_counter < weather.storm_until`.
+- **Storm winch**: when a storm begins the blimp is hauled to its lowest reach above the nearest Mast and held;
+  clipped bodies are set down first. When the storm ends it returns to its last target.
+- **Hand or Powered winch, hauled down by a player before the storm**: safe. Any member may press "Haul down" at a
+  Mast at any time.
+- **Left up in a storm**: after 200 ticks of storm the blimp is **adrift**: clipped bodies are set down on the
+  ground below, rigging falls as items, and the blimp slides at 0.1 blocks/tick to the downwind edge of its reach
+  (the wind direction is the existing 8-point value) and settles on the ground there, **tangled**. Nothing is
+  destroyed. A member re-floats it by using it with a Lead in hand (the Lead is not used up), which takes 100 ticks.
+- If the place loses `Boons.air` (it slipped, or went quiet), every blimp in it comes down gently where it is and
+  waits; it floats again by itself when `air` returns.
+
+### 2.6 State and wire
+- Save: `WorldSave` field 65, `blimps: Option<Vec<SavedBlimp>>` (`place: PlaceKey`, `masts: Vec<(i32,i32,i32)>`,
+  `pos`, `target`, `state: Parked | Moving | Down | Adrift | Tangled`, `rigging: Vec<Rigging>`, hoist cargo).
+  Clipped bodies are not saved; a loaded blimp has nobody on it.
+- `SimSystem::Blimps` (authority, every tick; `sim_lend` count, owner Server), after `Power`, before player seats
+  are followed.
+- Wire: `EntityKind::Blimp = 40` in `entity_broadcast` (position, state in `state`, rigging bits in `flags2`);
+  `ItemAction::Blimp { rig, op }` appended (`ClipOn`, `Unclip`, `SetTarget(x,y,z)`, `HaulDown`, `Refloat`,
+  `Rig(kind)`, `Unrig(index)`); the seat rides the existing `own_riding`. One `PROTOCOL_VERSION` bump.
+- Joined client: draws lines and the hull map from the entity and the Mast blocks it has been pushed.
+
+## 3. Great Works
+
+### 3.1 What one is
+A Great Work is a large build that belongs to a Place, is raised in stages by the people of the place, cannot be
+finished by one person alone, and when finished gives the place a lasting **gift**. One Work may be under way in a
+Place at a time. A finished Work stays for good (J12).
+
+### 3.2 The definition (W11)
+One JSON file per Work under `assets/works/`, loaded and linted at build time (`works_lint`, modelled on
+`trials_lint`: unknown fields fail, every step kind is known, every text passes the money-word lint, every block
+named exists). Shape:
+
+```
+{ "id": 1, "name": "The Lighthouse",
+  "needs_stage": "Town",
+  "site": { "kind": "HighGround", "min_height_above_sea": 12, "clear_radius": 6 },
+  "footprint": [13, 13], "height": 40,
+  "stages": [
+    { "name": "Footing",  "plan": "lighthouse_footing",  "steps": [ {"kind":"Build"} ] },
+    { "name": "Tower",    "plan": "lighthouse_tower",    "steps": [ {"kind":"Build"}, {"kind":"Keystones","count":4} ] },
+    { "name": "Garden",   "steps": [ {"kind":"Grown","kinds":3,"cells":24} ] },
+    { "name": "Lamp room","plan": "lighthouse_lamp",     "steps": [ {"kind":"Build"}, {"kind":"Raise","hands":4} ] }
+  ],
+  "gift": { "kind": "SafeNights", "extra_columns": 6 } }
+```
+
+`id` is append-only (u8). Stage plans are bundled Plans (`plan_registry`), each within the built 32 x 32 x 32 limit,
+stacked by the stage's offset.
+
+### 3.3 Starting one
+- A member of a Town-stage place uses a **Foundation Stone** (block 387: 4 stone bricks, 1 Blueprint Paper) on the
+  ground. The window lists the Works; picking one checks the `site` rule against the spot and shows why if it fails
+  ("It needs high ground." / "It needs clear ground round it.").
+- The Work also appears as a row on every Site Board in the place ("Raise the Lighthouse", job id appended to
+  `Job`), ticked by the authority when the Work completes, not by hand.
+- Cancelling: a member may break the Foundation Stone while the Work is in its first stage; later it refuses
+  ("The work is too far along to abandon.").
+
+### 3.4 The four kinds of step (W9)
+| Step | What it asks | How the authority knows |
+|---|---|---|
+| `Build` | the stage's Plan stands, cell for cell | the construction anchor completing (crews raise it at §8 pace of the first spec; hand placement also counts: the stage is done when every cell matches) |
+| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 388) is crafted by hand at a crafting table: 4 stone bricks, 1 of any dye, 1 gem or copper ingot |
+| `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
+| `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
+
+### 3.5 Alone, and on a small server (W13)
+- **Solo allowance**: for `Keystones` and `Raise`, each world day the place stays alive adds one "villager hand" (up
+  to half the number the step asks, rounded down). A hand fills a keystone socket that a player has crafted and
+  placed a Keystone beside, and counts as one body at a Raise. Worked example, the Lighthouse: 4 keystones allow 2
+  villager hands, the player sets 1, and the fourth must be set by a second real player; the Raise of 4 allows 2
+  hands and so also needs 2 real players. **Every Work needs at least two real players in total**, though not on
+  the same day for keystones. This is the point of a Great Work (J11), and the Foundation Stone window says so
+  before the Work is begun.
+- `hands` in a definition may not exceed 8.
+
+### 3.6 Raising day
+When a `Raise` step completes: the Lamp (or the Work's final piece) is placed by the authority, every body present
+gets the existing Feast effect once (a Feast surge at the spot, `World::note_feast` with the number present), the
+place's Life gains a people surge, and each player present who is of the place is recorded "at the raising".
+
+### 3.7 Gifts
+A gift is a rule that holds while the Work stands and the place is alive.
+
+| Work | Gift | Rule |
+|---|---|---|
+| The Lighthouse (id 1), built first | Safe nights reach further | the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all); the lamp is a light source visible from 256 blocks (a beam drawn client-side) |
+| The Station (id 2) | A line to another world | lets the place hold Gate arches. Specified in `2026-11-15-between-worlds-and-safeguarding.md` |
+| The Library (id 3) | The place's Plans, open to all | a block where every Plan first drawn in the place is kept; anyone admitted may take a copy. Needs Plan bodies on the authority (same spec, §2) |
+| The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
+
+Only the Lighthouse is fully specified for building now. Ids 2 to 4 are reserved; each gets its own definition file
+and a short spec when it is built.
+
+## 4. Who did what (W6, W12)
+
+### 4.1 Deeds
+For each Work the authority keeps a **deed list**: `(DeedKind, part: u8, AuthorKey)`, appended when the thing
+happens, deduplicated.
+
+| Deed on the plaque | Recorded when |
+|---|---|
+| Devised by | the Plan's maker, if this is a player-devised Work (later; bundled Works show "A work of the old builders") |
+| Chose it | the member who picked it at the Foundation Stone |
+| Laid the <stage> | each player who is the recorded author of at least 32 blocks of that stage's Plan (hand-placed), or who started that stage's crew build |
+| Set a keystone | each player who set one |
+| Grew the garden | each player who planted at least 4 of the cells that counted |
+| Worked the winch | each player who set a blimp target or held a crank while a stage of this Work was under way within the rig's reach, at least 10 times |
+| Reworked the design | (later, with player-devised Works) the maker of a Plan in the lineage |
+| At the raising | each member present at a Raise |
+
+No deed carries a number. A player appears once per line. The order within a line is the order the deeds happened.
+
+### 4.2 The plaque
+A finished Work places a **Work Plaque** (block 389; reuses the Architect Plaque layer). Its window shows the
+Work's name, the day it was finished, and the deed list as lines of names, like the credits of a film. It is sent
+only to a player who opens it (`BlockView::WorkPlaque`, names by current roster name, capped at 16 names a line and
+the line "and others" beyond). Players without a verified key appear as "a traveller".
+
+This shows named people. It is a record of what was done at one build in one world, not a score; §6 records it
+against the hard lines.
+
+### 4.3 Thanks (W7, W8)
+- Anyone on the deed list may leave **one thanks per Work**, for **one other person on the list**, for **one part**
+  (chosen from the Work's stages and deed kinds: "for the lamp room", "for the winch"). Never to oneself. No free
+  text. It cannot be changed or withdrawn once left.
+- **On raising day** the plaque window opens for everyone present with the thanks page first. **Later**, any time,
+  at the plaque. So nobody has to be there on the day.
+- A thanks **waits** at the plaque. When its receiver is within 8 blocks of the plaque, only they see a small light
+  on it; using the plaque shows "Someone left you thanks" and the list: giver's name, the part, the day.
+- **The keepsake**: for each thanks received, the receiver may place one **Ribbon** (block 390; reuses a banner
+  layer) anywhere they may build. The Ribbon's block entity holds the thanks (`work id`, `part`, `from` name as it
+  was that day, `day`); its window shows "Thanks from <name>, for the <part> of <work>." A Ribbon drops nothing
+  when broken and can be re-placed from the plaque. It is a thing of this world and is never an item, so it cannot
+  be carried anywhere (W8), and world export drops it (it names a person).
+- **Visitors' thanks**: anyone admitted who is not on the deed list may thank **the Work** once: the plaque gains a
+  garland (up to 8 garlands drawn; no number shown, and nothing is recorded but a count capped at 255).
+- Villagers do not give keepsakes.
+
+### 4.4 State
+`WorldSave` field 66, `works: Option<SavedWorks>`:
+
+```
+SavedWork { id: u8, place: PlaceKey, stone: (i32,i32,i32), stage: u8, step: u8, started_day: u32, finished_day: Option<u32>,
+            sockets_filled: Vec<(u8, AuthorKey)>, hands_used: u8,
+            deeds: Vec<(u8 kind, u8 part, AuthorKey)>,
+            thanks: Vec<Thanks { from: AuthorKey, to: AuthorKey, part: u8, day: u32, from_name: String }>,
+            garlands: u8 }
+```
+
+The structure (`id`, `place`, `stage`, `finished_day`, `garlands`) is kept by world export; `sockets_filled`,
+`deeds` and `thanks` name players and are dropped, after which the plaque reads "Raised by the people of this
+place." Requests: `ItemAction::Work { stone, op }` appended (`Pick(id)`, `Raise`, `Thank { to_index, part }`,
+`ThankWork`, `PlaceRibbon { thanks_index, cell }`). `SimSystem::Works` on the 20-tick cadence.
+
+## 5. Red-line check
+
+- **1 and 2**: nothing here touches discovery or networking.
+- **3**: deed lists and thanks live in the world save on the operator's machine, are shown only inside that world
+  to people the host admitted, are dropped on export, and never go to a relay or to AxeNStax.
+- **4**: thanks are picked from fixed parts, with no free text, so the plaque is not a message board (the Tier 2
+  T9 rule). There is no feed, follower or like count; a garland count is capped and never shown as a number.
+- **Hard lines** (first spec, §12): a deed list names people, which the Tier 2 line "never shown per person" did
+  not allow. The revised line is: *no number about a person, anywhere; a record of named deeds at one Work is
+  allowed, shown only at that Work*. Spec 05 §16, `docs/player-guide/who-built-it.md` and the safety page sentence
+  "a world does remember which signed-in player placed each block" are edited when the slice ships, to say that a
+  finished Work shows who helped.
+
+## 6. Tests
+
+Pure: `the_blimp_cannot_be_sent_outside_the_masts`, `a_rig_moves_at_its_slowest_winch`, `a_blimp_left_up_in_a_storm_ends_tangled_and_nothing_is_lost`,
+`a_storm_winch_hauls_down_and_returns`, `a_line_never_passes_through_a_block`, `a_second_keystone_by_the_same_player_is_refused`,
+`a_placed_leaf_block_is_not_a_grown_thing`, `villager_hands_never_reach_the_whole_step`, `every_work_needs_two_real_players`,
+`a_thanks_cannot_name_its_giver`, `one_thanks_per_person_per_work`, `no_deed_carries_a_number` (exhaustive destructure),
+`works_lint_fails_an_unknown_field_and_a_money_word`.
+
+Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `a_guest_cannot_clip_on_or_move_the_blimp`,
+`a_clipped_joiner_is_pinned_by_the_authority_and_passes_the_speed_check`, `the_blimp_comes_down_when_the_place_goes_quiet_and_floats_again`,
+`a_thanks_left_today_is_found_by_its_receiver_next_week`, `an_exported_world_keeps_the_lighthouse_and_drops_the_names`,
+`the_lighthouse_makes_the_country_round_safe_at_night`, `a_dedicated_server_with_no_villagers_can_finish_a_work`.
+
+## 7. Known limits
+
+- A blimp cannot move while anyone is clipped on; a builder who wants to shift must unclip or ask the winch-hand.
+- Lines are drawn straight; there is no sag or collision for the mooring lines (only for a hanging player's line).
+- Works are bundled content at this tier. Player-devised Works (a Plan promoted to a Work) are a later slice and
+  are where "Devised by" and "Reworked the design" start to carry names.
+- The solo allowance needs the place to stay alive over days; a Sprint world still needs real days of play.
+- Deed thresholds (32 blocks, 4 plantings, 10 winch moves) are first guesses to be tuned in play.
