@@ -64,6 +64,14 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   capability list is reserved and nothing else is done for it.
 - **B24 [O]. A server is reached through contacts or a Keep.** No joining a stranger's server by typing its
   address; the way in is the operator being a contact (§7.5).
+- **B25 [O]. Lean into a player's own hardware (the Keep).** A Keep is the owner's always-on box; the transport
+  the game already uses for hosted play (Fray) is part of it, and so is Bothy, the owner's identity and backup
+  service; a person's Stash lives in it when they have one, and it is likely to run the owner's private relay
+  (still being settled). **Some features may depend on having a Keep**,
+  on purpose, as the reason to run one. Storing things on public relays is a stopgap of unknown life, never the
+  design. A Keep is shared with **chosen contacts the owner knows**, not with every contact and never broadly.
+  In time a community is a network of Keeps. Which features depend on a Keep is decided feature by feature (§5
+  for the railway); nothing AxeNStax runs is ever in that path.
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
@@ -404,7 +412,9 @@ online play with contacts, typed chat with contacts, washed Plans in and out, th
 world only when the persona that hosts or operates it is one of their contacts (for a non-admin player, an
 approved contact, §7.4), or it is a Keep of theirs or of such a contact. An address is only the route; the server
 must prove it is run by that persona before the join goes ahead (the built signed server identity; **verify at
-slice start** that every join path, including a direct address and the WebSocket path, checks it). To use a new
+slice start** that every join path, including a direct address, a room code, a Keep link and the WebSocket path,
+checks it). A room code or an invite link is likewise only a way to find a world: it admits nobody the host or
+Keep owner has not chosen from their contacts (B25), so a link passed on to a stranger does nothing. To use a new
 server a player adds its operator as a contact, which on a child's machine is the admin's one approval per
 friend. So there is no separate "join by address" line. This spec reads the rule as applying on every machine;
 if it was meant for administered machines only, the direct-address path stays for a machine with no admin. Play
