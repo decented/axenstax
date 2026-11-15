@@ -1,13 +1,14 @@
 # Living World Tier 3 and Between Worlds: build plan
 
 Status: READY TO BUILD, not started. 2026-11-15. Nothing in this plan is built until the owner says "build it"; when
-they do, start at S0 and work down. Slices S13 and S14 are blocked upstream and are listed so nobody builds round
-the block.
+they do, start at S0 and work down. Revised later on 2026-11-15: the PIN Family lock is replaced by the machine
+admin and signed grants, which unblocks S13 and S14, and guests (S15) and voice (S16) are added.
 
 **Specs** (read the one a slice names before starting it):
 - T: `docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md`
 - W: `docs/superpowers/specs/2026-11-15-living-world-tier3-works-and-blimp.md`
 - B: `docs/superpowers/specs/2026-11-15-between-worlds-and-safeguarding.md`
+- V: `docs/superpowers/specs/2026-11-15-voice.md`
 
 **Goal:** a world that starts scarce and turns plentiful place by place through what its players build, with open
 Plans, shared Great Works, and travel between self-hosted worlds that moves people and ideas and never materials,
@@ -15,15 +16,22 @@ safe by default for every player.
 
 ## Owner calls (the spec picked a default for each; change any before its slice starts)
 
-1. **Editions.** No record exists of a decision for an 18+ build and an under-18 build. The spec keeps one build
-   with one safe default and steps up through an identity capability (B §7.1). The only second build it could
-   support is a locked family build, not an adult one. Default: one build.
+1. **Editions: settled by the owner, one install.** No record existed of a decision for an 18+ build and an
+   under-18 build. What a player may do is decided on the machine by the admin's signature (B §7).
 2. **The Place is 9 x 9 chunks round a Hearth** (T J16), and worldgen villages are Places from the start.
 3. **"Free" means no cost to place and no drop when broken, inside the place** (T J19); nothing is conjured.
 4. **A member roll at the Hearth and a deed list on a Work's plaque show names** (T §7.4, W §4.2). This revises
    "never shown per person" to "never a number about a person".
 5. **Every Great Work needs at least two real players** (W §3.5).
-6. **The Family lock is a device lock that only tightens** (B §7.3), offered honestly as that.
+6. **Typed chat with strangers stays closed for everyone**, and the admin can only switch chat off (B §7.5). This
+   keeps the September ruling; say so if the admin should be able to open it.
+9. **A family with no identity app has no in-game admin** (B §7.9); the PIN lock is withdrawn. A child with no
+   persona cannot play online by contact or chat at all.
+10. **A name travels on an admin's grant** (B5 as revised). Put to the owner twice and not objected to; not said
+    in so many words.
+11. **Joining a server by address stays open by default**, as today, with an admin switch to turn it off.
+12. **Voice** (V): does not depend on a Keep; sealed so the host cannot listen; push to talk; nearby only (48
+    blocks); off by default.
 7. **Existing worlds may start the turn once, by choice** (T §2.4).
 8. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct.
 
@@ -32,7 +40,7 @@ safe by default for every player.
 - **Red lines** (`CLAUDE.md`): no directory; no AxeNStax-operated server or relay in any path; no central data; never
   positioned as a social product; no bypass path for a safeguard. Each spec has its own red-line section; a slice
   that touches networking, identity, discovery, data or public copy re-checks it before merge.
-- **The web taster stays anonymous and offline.** Nothing from S6, S10 to S14 may appear in the wasm bundle; add
+- **The web taster stays anonymous and offline.** Nothing from S6, S10 to S16 may appear in the wasm bundle; add
   each new native-only symbol to `tools/smoke/forbidden-symbol.mjs`. Places, Works and freedoms (S1 to S5, S7 to
   S9) are gameplay and do compile for web single-player.
 - **One simulation, three paths.** Every authority rule must run standalone (client `GameState`), on a lending
@@ -69,7 +77,7 @@ safe by default for every player.
 | Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Gas Works, 386 Mast (S8); 387 Foundation Stone, 388 Keystone, 389 Work Plaque, 390 Ribbon (S9); 391 Gate Arch, 392 Signal Lamp (S12) |
 | `WorldSave` fields | 64 `places` (S1); 65 `blimps` (S8); 66 `works` (S9); 67 `plan_makers`, 68 `plan_marks` (S11); 69 `gates` (S12) |
 | `WorldMeta` | `pace` (S1) |
-| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6) |
+| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 `VoiceKey` (S16); voice frames are datagrams, not packets |
 | `EntityKind` | 40 `Blimp` (S8) |
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
 | `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks`, `Winch` (S8) |
@@ -92,13 +100,15 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S7 | Crews | T §8 | S5, S6 | anchor field | check |
 | S8 | Gas Works and the blimp | W §1, §2 | S5, S2 | blocks 385, 386, entity 40, field 65 | **review** |
 | S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 387 to 390, field 66 | **review** |
-| S10 | Capability resolver and the Family lock | B §7.2 to §7.5 | none | none (a profile file) | **review** |
+| S10 | Machine admin, grants, limits, approved contacts | B §7.3 to §7.5, §7.7, §7.8 | none | none (profile files, an optional system record) | **review** |
 | S11 | Maker's mark, world names, Plan files, folio, refused marks | B §3 | S6, S10 | fields 67, 68 | **review** |
 | S12 | The Station Work and the railway Gate (contacts only) | B §4, §5.1 to §5.5; W §3.7 | S9, S10, S11 | blocks 391, 392, field 69, join field | **review** |
-| S13 | Letters and visas | B §5.6 | **BLOCKED**: upstream capability (B §8) | — | — |
-| S14 | Names that travel; public claiming | B §3.4, §8 | **BLOCKED**: upstream capability (B §8) | — | — |
+| S13 | Letters and visas | B §5.6 | S10, S12 | two local files, offer field | **review** |
+| S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
+| S15 | Guests on a shared machine | B §7.6 | S10 | none (travelled grants in the guest's own profile) | **review** |
+| S16 | Voice | V | S10 | packet 82, datagrams, one protocol bump | **review** |
 
-S0, S6 and S10 depend on nothing and can each be built at any time. The playable order is S0, S1, S2, S3, S4: after
+S0, S6 and S10 depend on nothing (and S16 needs only S10) and can each be built at any time. The playable order is S0, S1, S2, S3, S4: after
 S4 a tester can found a place, turn Food, Wood and Stone, feel all three freedoms a guest gets, and watch a place
 slip. That is the first build to put in front of a player.
 
@@ -238,19 +248,26 @@ with concrete numbers from the code: sizes, counts, waits).
 - [ ] "Lent a hand" deed for standing (S2).
 - [ ] An `docs/authoring/works.md` guide in the shape of the trials guide.
 
-### S10. Capability resolver and the Family lock
-- [ ] `capability.rs`: the enum, `can`, the private-constructor grant, the verifier trait with a test-only
-      implementation; move the sats and comms BRIDGE readers behind it with unchanged behaviour.
-- [ ] `family.rs` and the Family settings page: PIN (salted hash, 0600), the seven switches, each wired at its
-      entry points; the Grown-up panel checkbox moves here; the plain-words panel text.
-- [ ] Hosting panel page and operator doc for B §7.4. The "For grown-ups" guide page (B §7.5).
-- [ ] Tests: `every_capability_is_denied_without_a_grant`, `no_code_outside_the_verifier_can_make_a_grant`,
-      `the_family_lock_can_only_turn_things_off`, `deleting_the_family_file_returns_to_the_safe_default`.
+### S10. Machine admin, grants, limits, approved contacts
+- [ ] **Read first:** `native_signin.rs` (what the pairing can be asked to sign, and whether a second, grant-only
+      pairing with the admin's signer can be held beside the player's), `contacts.rs`, `online_admission.rs`,
+      `comms.rs` and the tightening policy file, the Grown-up panel setting.
+- [ ] `admin.rs`: the record, the claim, add and remove, the "ask on my phone each time" option, the optional
+      system record (Linux and Windows writers behind one trait; read order system then user), recovery text.
+- [ ] `capability.rs`: the enum, `can`, the signed grant (private constructor, signature verifier), `Once` and
+      `Standing`, revoke, the request and "don't ask again"; move the sats and comms BRIDGE readers behind it
+      with unchanged behaviour; `ChatAnyone` has no granting path.
+- [ ] Limits: the nine switches, each wired at its entry points, per player and machine-wide.
+- [ ] New-persona approval, the look-alike warning, the interim approved-contacts list and its switch.
+- [ ] The admin page in Settings (beside sign-in), the hosting panel page and operator doc (B §7.7), the "For
+      grown-ups" guide page (B §7.8). Update `CLAUDE.md`, Spec 08 and the world-chat foundation doc (B §7.9).
+- [ ] Tests: the B §9 list from `every_capability_is_denied_without_a_grant` to
+      `an_unapproved_contact_is_not_admitted`. Test PINs, where any signer under test needs one, are 123456.
 
 ### S11. Maker's mark and Plan files
 - [ ] `plan_mark.rs`: key generation, sign, verify, two-word names, the local secrets file.
 - [ ] Fields 67 and 68; "Drawn here by" on plaques; generated names for Plans from outside.
-- [ ] `.axeplan` read and write, the folio, "Draw from your folio"; Family-lock switches honoured.
+- [ ] `.axeplan` read and write, the folio, "Draw from your folio"; the admin's file limits honoured.
 - [ ] `refused-marks.txt`, `plans_from_outside`, descendants refused.
 - [ ] "Show this is mine" inside one world.
 - [ ] Web: none of it compiled in; forbidden symbols added.
@@ -266,15 +283,35 @@ with concrete numbers from the code: sizes, counts, waits).
 - [ ] `arriving_from` in the offer, `NoLine` in the answer, the join field; arrival seating in a cart.
 - [ ] Client `Transit`: background preparation on the run-up, per-viewer lamp, `begin_transit`, the failure path
       back to the lobby with a return button.
-- [ ] Family-lock "Railway travel" honoured. Forbidden symbols for web.
+- [ ] The admin's "Railway travel" limit honoured. Forbidden symbols for web.
 - [ ] Two-machine owner test (two home hosts who are each other's contacts).
 
-### S13 and S14. Blocked
-Do not build. Unblocked only when the identity layer offers a general-purpose, offline-verifiable proof of
-adulthood or of a guardian's scoped grant (B §8). The engine seam for it is S10's verifier trait.
+### S13. Letters and visas
+- [ ] B §5.6 as written, opened per player by `TravelBeyondContacts`.
+
+### S14. Names that travel
+- [ ] A name field on the Plan file, written only with `NameTravels`; public claiming of past marks (B §3.4).
+
+### S15. Guests on a shared machine
+- [ ] **Read first:** how a profile and worlds load from a Stash on native today (the sync may be parked), and
+      `leave_world` and sign-out, to see what must be wiped.
+- [ ] The guest policy (Off, Local only, Local plus grants); guest sign-in gated on an approved contact.
+- [ ] Travelled grants: scope "home", 30-day expiry, renewal, accepted only when the signer is in the machine
+      admin's contacts; the tightest-seat rule.
+- [ ] Wipe at sign-out. Tests: the four guest tests in B §9.
+
+### S16. Voice
+- [ ] **Read first:** the transport crate's datagram support and the hosted path's lossy channel; the audio
+      library's input side on Linux, Windows and Android; whether the voice codec binding cross-builds. Correct V
+      §2 where the code differs before writing any of it.
+- [ ] Capture, encode, jitter buffer, playback with direction and distance.
+- [ ] `VoiceKey` (packet 82), sealing, rekey on a lost listener; host forwarding by range and the four-speaker cap.
+- [ ] Push to talk on keys and touch, the marks, mute, the master switch, the locked state and "Ask".
+- [ ] Operator switch; the shared-screen rule; forbidden symbols for web.
+- [ ] Tests: the V §8 list. Owner test on two machines and with a phone.
 
 ## How detailed this plan is
-S0 to S4 have files, tasks and done-when and can be handed to a builder as written. S5 to S12 are task outlines
+S0 to S4 have files, tasks and done-when and can be handed to a builder as written. S5 to S16 are task outlines
 against a full spec; each needs its file list and done-when written by the session that starts it, after a short
 re-read of the code it touches (the engine will have moved by then).
 
