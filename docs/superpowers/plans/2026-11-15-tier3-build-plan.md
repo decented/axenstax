@@ -25,15 +25,17 @@ safe by default for every player.
 5. **Every Great Work needs at least two real players** (W §3.5).
 6. **Typed chat with strangers stays closed for everyone**, and the admin can only switch chat off (B §7.5). This
    keeps the September ruling; say so if the admin should be able to open it.
-9. **A family with no identity app has no in-game admin** (B §7.9); the PIN lock is withdrawn. A child with no
+7. **A family with no identity app has no in-game admin** (B §7.9); the PIN lock is withdrawn. A child with no
    persona cannot play online by contact or chat at all.
-10. **A name travels on an admin's grant** (B5 as revised). Put to the owner twice and not objected to; not said
-    in so many words.
-11. **Joining a server by address stays open by default**, as today, with an admin switch to turn it off.
-12. **Voice** (V): does not depend on a Keep; sealed so the host cannot listen; push to talk; nearby only (48
+8. **A name travels on an admin's grant** (B5 as revised). Put to the owner twice and not objected to; not said
+   in so many words.
+9. **Joining a server by address stays open by default**, as today, with an admin switch to turn it off.
+10. **Voice** (V): does not depend on a Keep; sealed so the host cannot listen; push to talk; nearby only (48
     blocks); off by default.
-7. **Existing worlds may start the turn once, by choice** (T §2.4).
-8. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct.
+11. **Existing worlds may start the turn once, by choice** (T §2.4).
+12. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct.
+13. **Where voice sits.** It needs S10 and nothing else, so it can be built straight after S0 if it is wanted in
+    the first tester build; otherwise it follows the order below.
 
 ## Global constraints (every task implicitly includes these)
 
@@ -251,7 +253,8 @@ with concrete numbers from the code: sizes, counts, waits).
 ### S10. Machine admin, grants, limits, approved contacts
 - [ ] **Read first:** `native_signin.rs` (what the pairing can be asked to sign, and whether a second, grant-only
       pairing with the admin's signer can be held beside the player's), `contacts.rs`, `online_admission.rs`,
-      `comms.rs` and the tightening policy file, the Grown-up panel setting.
+      `comms.rs` and the tightening policy file, the Grown-up panel setting. Contacts are stored per install today,
+      not per persona: decide what that means for siblings on one machine before building the approved list.
 - [ ] `admin.rs`: the record, the claim, add and remove, the "ask on my phone each time" option, the optional
       system record (Linux and Windows writers behind one trait; read order system then user), recovery text.
 - [ ] `capability.rs`: the enum, `can`, the signed grant (private constructor, signature verifier), `Once` and

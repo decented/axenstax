@@ -302,7 +302,10 @@ install** (B12). Who may do what is decided on the machine, by signature, as bel
 - In the identity app a parent makes a child's persona and **the child's key stays on the parent's device**. So a
   child's sign-in, and anything the game asks the child's persona to sign, already arrives on the parent's phone,
   wherever the child is sitting. The parent also approves the child's contacts there.
-- The app's signer offers allow once, allow always, deny, and later disconnect. "Always" is per app.
+- The app's signer offers allow once, allow always, deny, and later disconnect. **"Always" is per app and covers
+  every kind of signature that app may ask for**, unless the app limited itself to named kinds when it paired. A
+  person approving their own request sees which app is asking and a kind number, not the words; a parent
+  approving a child's request does see the words. A few sensitive kinds are never auto-signed.
 - **Anyone can make a standalone persona with a name and nothing else**, there or with any other standard signer.
   The game cannot tell that persona from an adult's. No published link ties a child to a parent in a form a game
   can check.
@@ -323,7 +326,18 @@ Every install has zero or more **admins**. An admin is a persona; the word match
 - **More than one admin.** An admin may add another (two parents). Adding or removing an admin needs an existing
   admin's signature. Either admin's signature is enough for a grant.
 - **Where the record lives.** `<data root>/profile/admin.json` (0600): admin identity keys, an install id (random,
-  never sent anywhere), and the signed claims.
+  never sent anywhere), the signed claims, and the admin's signed list of **parents I know** (§7.6).
+- **Two pairings, kept apart (so "always" cannot quietly open things).** A player's ordinary sign-in pairing asks
+  the signer for the play kinds only, by name, so it can never be used to sign an admin claim or a grant, whatever
+  the signer is set to. Claims and grants go over a separate **permissions pairing** with the admin's signer,
+  which asks for those kinds only. The admin page says in plain words: "If you set your signer to always allow
+  this one, every request made on this machine is approved without asking you. Choose 'ask me each time' unless
+  you are the only person who uses it." An adult alone may choose always; that is the low-friction path.
+  **Verify at slice start** whether the identity app's existing never-auto-signed permission-statement kind fits
+  a grant; if it does, use it, and every grant is then a real prompt whatever the signer is set to.
+- **What the admin is shown.** Because a signer may show only a kind number, the game shows the full request on
+  its own screen first (who, what, once or always) with a four-word check phrase, and the same phrase is the
+  grant's readable content. An admin who cannot see the game's screen should answer no.
 - **The whole-computer lock (optional, B15).** An admin may choose "Lock this for the whole computer". The record
   is then written to a system location only the computer's administrator can change (Linux: under `/etc/axenstax/`
   through the system's privilege prompt; Windows: a machine-wide folder with administrator-only write). Every
@@ -339,8 +353,8 @@ Every install has zero or more **admins**. An admin is a persona; the word match
 
 ### 7.4 Players on an administered machine
 - **A new persona cannot sign in until an admin approves it** (one signature, "<name>, <short key> may play
-  here"). This is on from the moment an install has an admin who is not its only player. A second persona a child
-  made alone therefore goes nowhere on that machine.
+  here"). This is on from the moment an install has an admin, with no exception for a machine whose other players
+  use local seats. A second persona a child made alone therefore goes nowhere on that machine.
 - **Look-alike warning.** If a persona's display name matches one already known on the machine or in a player's
   contacts but the key differs, every surface that shows it says "A different person from the <name> you know"
   and shows the short key. (Name clashes already get a key suffix in multiplayer; this builds on it.)
@@ -368,7 +382,7 @@ online play with contacts, typed chat with contacts, washed Plans in and out, th
 | `NameTravels` | attach a name to a Plan that leaves a world; claim past marks (§3.4) | an admin |
 | `TravelBeyondContacts` | letters and one-hop visas (§5.6) | an admin |
 | `VoiceHear`, `VoiceSpeak` | voice with approved contacts (voice spec) | an admin |
-| `Sats` | the existing guardian flag for the optional operator layer; nothing in the game is convertible | an admin |
+| `Sats` | the existing guardian flag for the optional operator layer; nothing in the game is convertible | **nobody yet**: unchanged from today. The admin's grant is its natural home when the owner opens it; that is a separate owner decision. |
 | `ChatAnyone` | typed chat with people who are not contacts | **nobody yet** [P, owner to confirm]: stays closed for everyone, as today, until the identity layer can prove a parent link. This keeps the 2026-09-28 ruling that a signature a person can name for themselves does not raise chat. |
 
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
@@ -407,9 +421,11 @@ the guest.
   guest carries, signed at home by their own admin (scope "home", which lets it travel; it is stored in the
   guest's own encrypted profile and never placed on a relay in the clear).
 - **"I know Sam's mum" (owner).** A travelled grant counts on this machine **only if the persona that signed it
-  is in this machine's admin's own contacts**. A grant signed by a key the host admin does not know is ignored,
-  which is what defeats a child signing for themselves with a second key. This is replaced by a proof from the
-  identity layer when one exists (§8).
+  is one this machine's admin knows**. A grant signed by a key the host admin does not know is ignored, which is
+  what defeats a child signing for themselves with a second key. Because the admin is usually not signed in when
+  a guest arrives, the check is against a list the admin has signed into the admin record, **parents I know**,
+  filled from the admin's own contacts (one tap each). This is replaced by a proof from the identity layer when
+  one exists (§8).
 - **Travelled grants expire** (30 days) and are renewed at home by the admin's signer, because a revoke cannot
   reach a friend's machine.
 - **A standing grant given while the child is away** applies to that machine only. (v1 has no route for a new
@@ -438,14 +454,14 @@ them up", never "safe for children out of the box", and never ahead of the relea
 ### 7.10 Where it stops (stated on the admin page and in §10)
 - On a machine no grown-up has set up, a child with a persona of their own can claim admin. The controls for that
   are the computer's administrator account and, on a phone, the guardian's device controls.
-- Without the whole-computer lock, deleting the game's data resets the admin. On Android there is no such lock;
-  the guardian-controls app blocks installs, but removing an app or clearing its data is blocked only while the
-  phone is locked (checked in its source 2026-11-15; passed to that project as a gap).
+- Without the whole-computer lock, deleting the game's data resets the admin. A phone has no such lock; there
+  the guardian's device controls are what keep the game's data in place.
+- An admin whose signer is set to always allow the permissions pairing has, in effect, switched the asking off.
 - A modified build ignores all of it. Control of what is installed is the parent's.
 
 ## 8. What needs the identity layer, and what ships without it
 
-Nothing in §7 needs a new feature from the identity layer. Two things would make it stronger, each a
+Nothing in §7 waits on a new feature from the identity layer. Five things would make it stronger, each a
 general-purpose feature and never an AxeNStax-specific one:
 
 | Wanted | Until then |
@@ -453,6 +469,8 @@ general-purpose feature and never an AxeNStax-specific one:
 | A proof a game can check that a persona sits under a named parent | "I know Sam's mum" (§7.6); `ChatAnyone` stays closed |
 | One persona asking another to sign (a child's new request reaching the parent from a friend's machine) | new requests wait until the child is home |
 | Parent-approved contacts readable by a game | the interim approved-contacts list (§7.4) |
+| A signer that shows the words of a permission request to the person approving their own | the game's own screen and check phrase (§7.3) |
+| Permission requests that are never auto-signed | the separate permissions pairing and its plain warning (§7.3) |
 
 | Feature | Ships |
 |---|---|
@@ -478,7 +496,7 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 `an_install_with_no_admin_offers_no_step_up`, `a_new_persona_cannot_sign_in_until_an_admin_approves`,
 `a_grant_signed_by_a_non_admin_is_ignored`, `once_ends_when_the_game_closes`, `a_revoked_grant_stops_at_once`,
 `chat_with_strangers_cannot_be_granted`, `a_limit_can_only_turn_things_off`,
-`the_system_record_wins_over_a_per_user_one`, `a_look_alike_name_is_called_out`,
+`the_system_record_wins_over_a_per_user_one`, `a_look_alike_name_is_called_out`, `a_play_pairing_cannot_sign_a_claim_or_a_grant`,
 `an_unapproved_contact_is_not_admitted`, `a_guest_with_no_grant_has_the_local_game_only`,
 `a_travelled_grant_from_an_unknown_signer_is_ignored`, `a_travelled_grant_expires`,
 `a_guest_leaves_nothing_behind_at_sign_out`, `a_shared_screen_takes_the_tightest_seat`,
