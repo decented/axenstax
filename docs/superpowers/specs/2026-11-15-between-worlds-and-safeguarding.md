@@ -20,8 +20,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   identity key. It carries a one-off maker's mark.
 - **B5 [O]. Washed by default for everyone**, adults included, because the game never collects age. A name attaches
   to a Plan that travels only by a deliberate, signed step up. (First recorded as "only when upstream identity can
-  vouch for an adult or a guardian's agreement"; revised the same day to **a grant signed by the machine's admin**,
-  §7.5, put to the owner and not objected to.)
+  vouch for an adult or a guardian's agreement"; revised by the owner the same day to **off by default, turned
+  on as its own line by the machine's admin**, §7.5, B20.)
 - **B6 [O]. What a world says about itself is not trusted elsewhere.** Keepsakes, standing and build counts stay in
   their world. Only what a person signed themselves can travel.
 - **B7 [O]. Worlds join by railway.** A Gate arch at the end of a straight run of track, crossed at speed; a signal
@@ -49,6 +49,11 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   worlds and for guest sign-in; a look-alike name with a different key is called out.
 - **B18 [O]. The principle: facilitate, do not enforce.** The parent is responsible for what a child installs and
   for the child's identity. Permission requests go to the right person.
+- **B20 [O]. Every step up is its own line item, off by default.** There is never an "open everything", for a
+  child or an adult. A name on a travelling Plan is one such line: off unless the admin turns that line on.
+- **B21 [O]. No parent link is ever proved to the game.** Nothing may imply that an identity key belongs to a
+  child. A key is a key. The game stores grants and lists of keys, never a relationship. (The unused advisory
+  `is_child` field on a contact row is removed by the slice that builds this.)
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
@@ -321,13 +326,13 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   (readable text: "I look after AxeNStax on <device name>"). For a child's persona made by a parent, that request
   lands on the parent's phone like any other. Until an admin exists, every player has the ordinary default (§7.5)
   and no step up is available to anyone.
-- **Least friction for an adult alone.** Sign in, answer "I do", then "Open everything for me": one signed grant
-  that lists every grantable capability, standing. If their signer is set to always allow this app they are never
-  asked again.
+- **Least friction for an adult alone, but never a blanket yes (owner, B20).** Sign in and answer "I do". Each
+  step up is then **its own line on the admin page, off until that line is switched on**, one signature each.
+  There is no "open everything" button, for anyone: an adult may not want every one of them either.
 - **More than one admin.** An admin may add another (two parents). Adding or removing an admin needs an existing
   admin's signature. Either admin's signature is enough for a grant.
 - **Where the record lives.** `<data root>/profile/admin.json` (0600): admin identity keys, an install id (random,
-  never sent anywhere), the signed claims, and the admin's signed list of **parents I know** (§7.6).
+  never sent anywhere), the signed claims, and the admin's signed list of **admins I know** (§7.6).
 - **Two pairings, kept apart (so "always" cannot quietly open things).** A player's ordinary sign-in pairing asks
   the signer for the play kinds only, by name, so it can never be used to sign an admin claim or a grant, whatever
   the signer is set to. Claims and grants go over a separate **permissions pairing** with the admin's signer,
@@ -383,7 +388,7 @@ online play with contacts, typed chat with contacts, washed Plans in and out, th
 | `NameTravels` | attach a name to a Plan that leaves a world; claim past marks (§3.4) | an admin |
 | `TravelBeyondContacts` | letters and one-hop visas (§5.6) | an admin |
 | `Sats` | the existing guardian flag for the optional operator layer; nothing in the game is convertible | **nobody yet**: unchanged from today. The admin's grant is its natural home when the owner opens it; that is a separate owner decision. |
-| `ChatAnyone` | typed chat with people who are not contacts | **nobody yet** [P, owner to confirm]: stays closed for everyone, as today, until the identity layer can prove a parent link. This keeps the 2026-09-28 ruling that a signature a person can name for themselves does not raise chat. |
+| `ChatAnyone` | typed chat with people who are not contacts | **nobody** [P, owner to confirm]: stays closed for everyone, as today. This keeps the 2026-09-28 ruling that a signature a person can name for themselves does not raise chat. Since no parent link will ever be proved (B21), opening it would mean making it one more admin line; that is the owner's call. |
 
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
 scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
@@ -423,9 +428,9 @@ the guest.
 - **"I know Sam's mum" (owner).** A travelled grant counts on this machine **only if the persona that signed it
   is one this machine's admin knows**. A grant signed by a key the host admin does not know is ignored, which is
   what defeats a child signing for themselves with a second key. Because the admin is usually not signed in when
-  a guest arrives, the check is against a list the admin has signed into the admin record, **parents I know**,
-  filled from the admin's own contacts (one tap each). This is replaced by a proof from the identity layer when
-  one exists (§8).
+  a guest arrives, the check is against a list the admin has signed into the admin record, **admins I know**,
+  filled from the admin's own contacts (one tap each). The list holds identity keys and nothing about who they are to anyone: it is
+  "people whose say-so I accept on my machine". This rule is permanent (B21), not an interim.
 - **Travelled grants expire** (30 days) and are renewed at home by the admin's signer, because a revoke cannot
   reach a friend's machine.
 - **A standing grant given while the child is away** applies to that machine only. (v1 has no route for a new
@@ -461,12 +466,13 @@ them up", never "safe for children out of the box", and never ahead of the relea
 
 ## 8. What needs the identity layer, and what ships without it
 
-Nothing in §7 waits on a new feature from the identity layer. Five things would make it stronger, each a
-general-purpose feature and never an AxeNStax-specific one:
+Nothing in §7 waits on a new feature from the identity layer. **A proof that a persona sits under a parent is
+not wanted, now or later (owner, B21):** it would mark an identity key as a child's. A key is a key and may be
+used for anything. Four things would make §7 stronger, each a general-purpose feature and never an
+AxeNStax-specific one:
 
 | Wanted | Until then |
 |---|---|
-| A proof a game can check that a persona sits under a named parent | "I know Sam's mum" (§7.6); `ChatAnyone` stays closed |
 | One persona asking another to sign (a child's new request reaching the parent from a friend's machine) | new requests wait until the child is home |
 | Parent-approved contacts readable by a game | the interim approved-contacts list (§7.4) |
 | A signer that shows the words of a permission request to the person approving their own | the game's own screen and check phrase (§7.3) |

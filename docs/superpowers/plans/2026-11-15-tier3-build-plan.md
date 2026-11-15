@@ -28,8 +28,8 @@ safe by default for every player.
    keeps the September ruling; say so if the admin should be able to open it.
 7. **A family with no identity app has no in-game admin** (B §7.9); the PIN lock is withdrawn. A child with no
    persona cannot play online by contact or chat at all.
-8. **A name travels on an admin's grant** (B5 as revised). Put to the owner twice and not objected to; not said
-   in so many words.
+8. **A name travels only when the admin turns that line on** (owner). Every step up is its own line, off by
+   default; there is no "open everything". No parent link is ever proved to the game.
 9. **Joining a server by address stays open by default**, as today, with an admin switch to turn it off.
 10. **Voice is parked** (owner): specified and built after everything else here and the Keep.
 11. **Existing worlds may start the turn once, by choice** (T §2.4).
@@ -257,7 +257,8 @@ with concrete numbers from the code: sizes, counts, waits).
       system record (Linux and Windows writers behind one trait; read order system then user), recovery text.
 - [ ] `capability.rs`: the enum, `can`, the signed grant (private constructor, signature verifier), `Once` and
       `Standing`, revoke, the request and "don't ask again"; move the sats and comms BRIDGE readers behind it
-      with unchanged behaviour; `ChatAnyone` has no granting path.
+      with unchanged behaviour; `ChatAnyone` and `Sats` have no granting path; no bulk grant exists; remove the
+      unused `is_child` field from the contact row.
 - [ ] Limits: the nine switches, each wired at its entry points, per player and machine-wide.
 - [ ] New-persona approval, the look-alike warning, the interim approved-contacts list and its switch.
 - [ ] The admin page in Settings (beside sign-in), the hosting panel page and operator doc (B §7.7), the "For
