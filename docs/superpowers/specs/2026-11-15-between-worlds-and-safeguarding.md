@@ -60,6 +60,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   name for themselves; the slice that builds it updates `CLAUDE.md` and the world-chat foundation doc.
 - **B23 [O]. The Bitcoin switch is an admin line, off by default**, in keeping with the earlier decision that it
   is parent-controlled. It matters only on a server whose operator has enabled that layer.
+  **Not to be built now (owner):** Bitcoin is very low priority while the game turns to plenty. The slot in the
+  capability list is reserved and nothing else is done for it.
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
