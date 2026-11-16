@@ -78,11 +78,9 @@ impl World {
         self.places.hearth_cleared(cell, lived_day);
     }
 
-    /// The Places step's village sweep (T §3.2): a Village Place for every worldgen village
-    /// anchor that has none, in sorted grid order. Authority only, and only in a world with a
-    /// pace; returns how many it made.
-    // BRIDGE: called by the Places step (S1 step 4) — replace this allow with the call.
-    #[allow(dead_code)]
+    /// The Places system's village sweep (T §3.2, `places_phase::run`): a Village Place for every
+    /// worldgen village anchor that has none, in sorted grid order. Authority only, and only in a
+    /// world with a pace; returns how many it made.
     pub fn make_village_places(&mut self) -> usize {
         if self.pace == 0 || self.village_anchors.is_empty() {
             return 0;
