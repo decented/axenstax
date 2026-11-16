@@ -64,6 +64,11 @@ struct ServerConfig {
 /// `None` when neither is given. Any other word is an error: the server refuses to
 /// start rather than guess (T §2.2).
 pub(crate) fn pace_choice(args: &[String]) -> Result<Option<u8>, String> {
+    // A `--pace` that is given must carry a word: a bare one at the end of the line, or an
+    // empty one, is a malformed option, never the default.
+    if args.iter().any(|a| a == "--pace") && cli_value(args, "--pace").is_none_or(|w| w.trim().is_empty()) {
+        return Err("refusing to start: --pace needs one of sprint, steady, saga".to_string());
+    }
     let word = resolve(args, "--pace", "AXENSTAX_PACE", "");
     if word.is_empty() {
         return Ok(None);

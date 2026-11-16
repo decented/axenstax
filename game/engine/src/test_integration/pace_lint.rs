@@ -73,32 +73,132 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The module name a `mod NAME;` line declares, if it is one.
 fn declared_module(line: &str) -> Option<&str> {
-    let rest = line.trim_start();
-    let rest = rest.strip_prefix("pub(crate) ").or_else(|| rest.strip_prefix("pub(super) ")).or_else(|| rest.strip_prefix("pub ")).unwrap_or(rest);
+    let rest = strip_vis(line.trim_start());
     let name = rest.strip_prefix("mod ")?.split(';').next()?;
     (rest.contains(';') && !name.contains(['{', ' '])).then_some(name.trim())
 }
 
-/// The files that hold test code: the module files declared under `#[cfg(test)]`,
-/// found from the declaring file's own path (`a/b.rs` declares into `a/b/`, a `mod.rs`
-/// or `lib.rs` into its own directory), and every file under `test_integration/`.
-fn test_files(files: &[PathBuf]) -> BTreeSet<PathBuf> {
-    let mut out = BTreeSet::new();
-    for file in files {
-        let text = std::fs::read_to_string(file).expect("read");
-        let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        let dir = if matches!(stem, "mod" | "lib" | "main") { file.parent().unwrap().to_path_buf() } else { file.with_extension("") };
-        let lines: Vec<&str> = text.lines().collect();
-        for (i, line) in lines.iter().enumerate() {
-            let t = line.trim_start();
-            if !(t.starts_with("#[cfg(test)]") || t.starts_with("#[cfg(all(test")) {
-                continue;
+/// The name of an inline module a `mod NAME {` line opens, if it is one.
+fn opened_module(line: &str) -> Option<&str> {
+    let name = strip_vis(line.trim_start()).strip_prefix("mod ")?.split('{').next()?.trim();
+    (line.contains('{') && !name.contains([';', ' ']) && !name.is_empty()).then_some(name)
+}
+
+fn strip_vis(rest: &str) -> &str {
+    rest.strip_prefix("pub(crate) ").or_else(|| rest.strip_prefix("pub(super) ")).or_else(|| rest.strip_prefix("pub ")).unwrap_or(rest)
+}
+
+/// `#[path = "x.rs"]` on an attribute line.
+fn path_attribute(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix("#[path")?.trim_start().strip_prefix('=')?.trim_start().strip_prefix('"')?;
+    rest.split('"').next()
+}
+
+fn is_cfg_test(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with("#[cfg(test)]") || t.starts_with("#[cfg(all(test")
+}
+
+/// The braces of a code line, with string literals and the char literals `'{'` and `'}'`
+/// blanked so that they do not count.
+fn brace_delta(code: &str) -> i64 {
+    let code = code.replace("'{'", "").replace("'}'", "");
+    let mut delta = 0;
+    let mut in_str = false;
+    let mut chars = code.chars();
+    while let Some(c) = chars.next() {
+        match (in_str, c) {
+            (true, '\\') => {
+                chars.next();
             }
-            // The declaration follows, past any further attribute lines.
-            let Some(next) = lines[i + 1..].iter().find(|l| !l.trim_start().starts_with("#[")) else { continue };
-            if let Some(name) = declared_module(next) {
-                out.insert(dir.join(format!("{name}.rs")));
-                out.insert(dir.join(name).join("mod.rs"));
+            (true, '"') => in_str = false,
+            (false, '"') => in_str = true,
+            (false, '{') => delta += 1,
+            (false, '}') => delta -= 1,
+            _ => {}
+        }
+    }
+    delta
+}
+
+/// One `mod NAME;` declaration found in a file: the files it can resolve to (`NAME.rs` or
+/// `NAME/mod.rs`, or the `#[path]` file) and whether the declaration is itself test-only
+/// (a `#[cfg(test)]` on it or on an inline module around it).
+#[derive(Debug, PartialEq)]
+struct Decl {
+    files: Vec<PathBuf>,
+    test: bool,
+}
+
+/// Every out-of-line module `text` (the file at `file`) declares. A file's children live in
+/// its own directory (`a/b.rs` into `a/b/`, a `mod.rs`, `lib.rs` or `main.rs` into its
+/// directory), through any inline modules around the declaration; a `#[path]` outside an
+/// inline module is relative to the declaring file's directory, inside one it follows the
+/// inline modules' directory (the Rust reference's rule).
+fn declarations(file: &Path, text: &str) -> Vec<Decl> {
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let own_dir = file.parent().unwrap().to_path_buf();
+    let child_dir = if matches!(stem, "mod" | "lib" | "main") { own_dir.clone() } else { file.with_extension("") };
+    // (inline module name, cfg(test) on it, brace depth inside it)
+    let mut inline: Vec<(String, bool, i64)> = Vec::new();
+    let mut depth = 0i64;
+    let (mut cfg_test, mut path_attr): (bool, Option<String>) = (false, None);
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let code = raw.split("//").next().unwrap_or("");
+        let t = code.trim_start();
+        if t.is_empty() {
+            continue;
+        }
+        if is_cfg_test(t) {
+            cfg_test = true;
+        } else if let Some(p) = path_attribute(t) {
+            path_attr = Some(p.to_string());
+        }
+        if t.starts_with("#[") {
+            continue;
+        }
+        if let Some(name) = declared_module(t) {
+            let mut dir = child_dir.clone();
+            for (n, _, _) in &inline {
+                dir.push(n);
+            }
+            let files = match &path_attr {
+                Some(p) if inline.is_empty() => vec![own_dir.join(p)],
+                Some(p) => vec![dir.join(p)],
+                None => vec![dir.join(format!("{name}.rs")), dir.join(name).join("mod.rs")],
+            };
+            out.push(Decl { files, test: cfg_test || inline.iter().any(|(_, test, _)| *test) });
+        } else if let Some(name) = opened_module(t) {
+            inline.push((name.to_string(), cfg_test, depth + 1));
+        }
+        cfg_test = false;
+        path_attr = None;
+        depth += brace_delta(code);
+        while inline.last().is_some_and(|(_, _, d)| depth < *d) {
+            inline.pop();
+        }
+    }
+    out
+}
+
+/// The files that hold test code: the module files declared under `#[cfg(test)]`, and,
+/// transitively, every file such a file declares in turn (`test_game_harness/tests/*.rs` are
+/// test code because `test_game_harness.rs` declares them inside its `#[cfg(test)]` block).
+/// `test_integration/` is all test code and is skipped by the caller.
+fn test_files(files: &[PathBuf]) -> BTreeSet<PathBuf> {
+    let decls: Vec<(PathBuf, Vec<Decl>)> =
+        files.iter().map(|f| (f.clone(), declarations(f, &std::fs::read_to_string(f).expect("read")))).collect();
+    let mut out = BTreeSet::new();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (file, ds) in &decls {
+            let file_is_test = out.contains(file);
+            for d in ds.iter().filter(|d| d.test || file_is_test) {
+                for f in &d.files {
+                    grew |= out.insert(f.clone());
+                }
             }
         }
     }
@@ -109,12 +209,17 @@ fn is_ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// Does `rest` (what follows a `pace:`) begin a type, not a value?
+/// Does `rest` (what follows a `pace:`) begin a type, not a value? A type is one of the listed
+/// forms and then ends (`,` `)` `;` `=` `}` `>` or the end of the line); `u8::from(true)`,
+/// `u8::MAX` and `u8::try_from(x)?` are values that begin with a type's name.
 fn starts_a_type(rest: &str) -> bool {
     let rest = rest.trim_start();
-    ["u8", "&mut u8", "&u8", "Option<u8>"]
-        .iter()
-        .any(|t| rest.strip_prefix(t).is_some_and(|after| !after.starts_with(is_ident)))
+    ["&mut u8", "Option<u8>", "&u8", "u8"].iter().any(|t| {
+        rest.strip_prefix(t).is_some_and(|after| {
+            let after = after.trim_start();
+            after.is_empty() || after.starts_with([',', ')', ';', '=', '}', '>'])
+        })
+    })
 }
 
 /// Does this line of code assign a pace (`.pace =`, not `==`) or initialise a `pace:` field?
@@ -178,6 +283,56 @@ fn the_pace_lint_reads_a_line_as_the_spec_says() {
     ] {
         assert!(!writes_a_pace(read), "{read}");
     }
+}
+
+#[test]
+fn the_pace_lint_tells_a_type_from_an_expression_that_starts_with_one() {
+    for value in [
+        "WorldMeta { pace: u8::from(true), ..meta }",
+        "pace: u8::MAX,",
+        "pace: u8::try_from(x).unwrap_or(0),",
+        "pace: Option::<u8>::None,",
+        "pace: u8 as u8 + 1,",
+    ] {
+        assert!(writes_a_pace(value), "{value}");
+    }
+    for ty in ["pace: u8,", "pace: u8 }", "fn f(pace: u8) {", "pace: &mut u8)", "pace: &u8;", "pace: Option<u8>,", "let pace: u8 = 3;"] {
+        assert!(!writes_a_pace(ty), "{ty}");
+    }
+}
+
+/// `declarations` finds each module's file the way rustc does, and flags the test-only ones.
+#[test]
+fn the_pace_lint_follows_modules_declared_under_test_through_path_attributes() {
+    let src = "mod prod;\n#[cfg(test)]\nmod unit;\n#[cfg(test)]\nmod tests {\n    #[path = \"quest.rs\"]\n    mod quest;\n    mod plain;\n}\n#[cfg(test)]\n#[path = \"side_tests.rs\"]\nmod side;\nfn f() { let s = \"{\"; }\nmod late;\n";
+    let ds = declarations(Path::new("src/harness.rs"), src);
+    let p = |s: &str| PathBuf::from(s);
+    let want = vec![
+        Decl { files: vec![p("src/harness/prod.rs"), p("src/harness/prod/mod.rs")], test: false },
+        Decl { files: vec![p("src/harness/unit.rs"), p("src/harness/unit/mod.rs")], test: true },
+        Decl { files: vec![p("src/harness/tests/quest.rs")], test: true },
+        Decl { files: vec![p("src/harness/tests/plain.rs"), p("src/harness/tests/plain/mod.rs")], test: true },
+        Decl { files: vec![p("src/side_tests.rs")], test: true },
+        Decl { files: vec![p("src/harness/late.rs"), p("src/harness/late/mod.rs")], test: false },
+    ];
+    assert_eq!(ds, want);
+    // A `mod.rs` and a `lib.rs` declare into their own directory.
+    assert_eq!(declarations(Path::new("src/a/mod.rs"), "#[cfg(test)]\nmod t;\n")[0].files[0], p("src/a/t.rs"));
+    assert_eq!(declarations(Path::new("src/lib.rs"), "#[cfg(test)]\nmod t;\n")[0].files[0], p("src/t.rs"));
+}
+
+/// Test-only status is transitive: what a test-only file declares is test code too.
+#[test]
+fn the_pace_lint_treats_the_whole_test_harness_tree_as_test_code() {
+    let src = src_dir();
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let tests = test_files(&files);
+    for name in ["test_game_harness/tests/export_import.rs", "test_game_harness/tests/authorship.rs", "joiner_stage_tests.rs"] {
+        assert!(tests.contains(&src.join(name)), "{name} is test code");
+    }
+    assert!(!tests.contains(&src.join("hosted_server.rs")));
+    assert!(!tests.contains(&src.join("menu.rs")));
 }
 
 #[test]
@@ -270,6 +425,11 @@ fn an_unknown_pace_is_refused() {
     assert_eq!(crate::server_main::pace_choice(&args(&["--pace", "saga"])), Ok(Some(3)));
     let why = crate::server_main::pace_choice(&args(&["--pace", "fast"])).expect_err("the server refuses to start");
     assert!(why.contains("refusing to start"), "{why}");
+    // A `--pace` with no value, or an empty one, refuses even where the environment names none.
+    for bad in [&["--pace"][..], &["--pace", ""], &["--pace", "  "], &["--world", "w", "--pace"]] {
+        let why = crate::server_main::pace_choice(&args(bad)).expect_err("a malformed --pace refuses");
+        assert!(why.contains("refusing to start"), "{bad:?}: {why}");
+    }
     assert_eq!(crate::keep_world::asked_pace(None), Ok(None));
     assert_eq!(crate::keep_world::asked_pace(Some("")), Ok(None));
     assert_eq!(crate::keep_world::asked_pace(Some("sprint")), Ok(Some(1)));
