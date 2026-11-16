@@ -3097,6 +3097,10 @@ pub struct ServerAnnouncePacket {
 ///   same version. The wire shape of `WorldRules` changed, so a v101 peer cannot
 ///   decode a `JoinAccept`; the bump refuses it at join. A `pace` above 3 refuses
 ///   the join as malformed on the client.
+///
+///   Block 381, the Hearth (step 3 of the slice), is part of this same version: an
+///   older peer would read the id as AIR. `EditRefusal::NotOfThisPlace` is host-internal
+///   (a refused edit is sent back as any other is) and changes no packet.
 pub const PROTOCOL_VERSION: u32 = 102;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this

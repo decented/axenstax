@@ -301,6 +301,7 @@ mod shelf; // Living world Tier 2 S6 — the Commons Shelf, its fill byte and bl
 mod blight; // Living world Tier 2 S8 — monoculture blight on big single-crop fields (spec §8).
 mod region_people; // Living world Tier 2 S10 — joiners are told b and u per region (spec §10).
 mod places; // Living world Tier 3 S1 — Places: the pure core (Tier 3 spec §3, §4, §5.1, §6, §11).
+mod places_edit; // Living world Tier 3 S1 — judging and applying a Hearth edit on a World (Tier 3 spec §3.1, §7.5).
 mod places_save; // Living world Tier 3 S1 — WorldSave field 64: capture, restore, the export and handover identity rules (Tier 3 spec §11.2).
 mod places_client; // Living world Tier 3 S1 — the joined client's map of Places (Tier 3 spec §11.3).
 mod use_record; // Living world Tier 2 S3 — lived days and nights slept per region (spec §3).

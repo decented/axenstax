@@ -190,6 +190,8 @@ pub(super) static BLOCK_NAMES: &[(&[&str], BlockId)] = &[
     (&["site_board", "siteboard"], block::SITE_BOARD),
     // Off-hand slice 4 — the hand lantern.
     (&["lantern", "hand_lantern"], block::LANTERN),
+    // Tier 3 S1 — the Hearth.
+    (&["hearth"], block::HEARTH),
     // Smelting + redstone-equivalent blocks — added so Trials challenge kits
     // (Smith / Engineer) can hand them out. The engine-managed PISTON_HEAD is
     // deliberately NOT giveable.

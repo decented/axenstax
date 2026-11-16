@@ -263,6 +263,7 @@ const GOLDEN: &[(&str, Expect)] = &[
     ("shelf", Expect::Block(block::COMMONS_SHELF)),
     ("site_board", Expect::Block(block::SITE_BOARD)),
     ("siteboard", Expect::Block(block::SITE_BOARD)),
+    ("hearth", Expect::Block(block::HEARTH)),
     ("furnace", Expect::Block(block::FURNACE)),
     ("furnace_lit", Expect::Block(block::FURNACE_LIT)),
     ("lit_furnace", Expect::Block(block::FURNACE_LIT)),

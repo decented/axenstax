@@ -278,6 +278,19 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
   one whose days ran out meanwhile is forgotten on the first step after Creative ends (§2.3, state frozen).
 - A Place is one of three kinds, saved as such: **Hearth** (founded by a player), **Village** (§3.2) or **Removed**.
 
+**As built (S1, the Hearth, step 3).** One authority function judges a Hearth edit: `places::hearth::judge_placement`
+and `judge_break` (pure), reached through `places_edit::judge`, which a seat's placement and break arms in
+`game_loop.rs` and a joiner's `HostedServer::validate_block_edit` (then `apply_edit_world`) both call, with the
+standing key of whoever acts (`places::standing::standing_key`: `Local(seat)`, the verified npub, or `None`). A
+refused Hearth leaves neither a block nor a Place. The table is told of a cleared Hearth by `World::set_block`
+itself (a break by any seat, a joiner's applied edit, an operator's `worldedit::write_cell`), so no Place stands
+without its Hearth in play; a removed Place keeps no `hearth` cell and a restore sets the new one. A removed Place
+whose three lived days have run out but that no step has forgotten yet no longer holds its land or can be
+restored (outside Creative, where the system is frozen and it is still kept). A `FIRE` edit over any Hearth is
+refused to every joiner (`EditRefusal::Protected`). A `--no-lend` host, whose server copy has its own unmirrored
+table, treats a joiner's Hearth as an ordinary block (BRIDGE, deleted with `--no-lend`, as for Plots). A joined
+client does no judging of its own yet (step 5): a refused edit reaches it as the block sent back.
+
 ### 3.2 Village places
 In a world whose pace is not 0, every worldgen village becomes a Place. Worldgen places no bell: the key is the chunk
 column of the village's generated anchor (`World::village_anchors`, the `anchor_world` that `village_gen` records as

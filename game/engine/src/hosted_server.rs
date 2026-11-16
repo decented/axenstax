@@ -6191,6 +6191,19 @@ impl HostedServer {
                 let author = self.joiner_author_key(i);
                 self.server.world.record_author(bc.x, bc.y, bc.z, author.as_ref());
             }
+            // Tier 3 S1 — a Hearth a joiner placed founds, restores or becomes a village's
+            // hearth, as `validate_block_edit` judged it a moment ago on this same table
+            // (the same function, `places_edit::judge`); the founder is its standing key.
+            // A Hearth it broke already took its Place with it (`World::set_block`).
+            if bc.new_block == crate::block::HEARTH && !self.mirrors_host_plots() {
+                let key = self.joiner_standing_key(i);
+                let cell = (bc.x, bc.y, bc.z);
+                if let Ok(edit) = crate::places_edit::judge(
+                    &self.server.world, cell, old_block, bc.new_block, key.as_ref(), self.server.play_mode.is_creative(),
+                ) {
+                    crate::places_edit::apply(&mut self.server.world, edit, cell, key.as_ref());
+                }
+            }
             // Living world Tier 2 S5 — a verified joiner's Plot Marker claims a
             // Plot in its npub's name (the validator has already refused one
             // that overlaps another's); a guest's stays a plain block. Breaking
@@ -6900,8 +6913,45 @@ impl HostedServer {
             if !economy_owner_allows(&self.server.world, cell, current, npub.as_deref()) {
                 return Err(EditRefusal::EconomyOwner);
             }
+            self.judge_hearth_edit(i, bc, current)?;
         }
         Ok(())
+    }
+
+    /// Tier 3 S1 (§3.1, §7.5) — a joiner's Hearth edit, judged by `places_edit::judge`, the one
+    /// authority function a seat's arms ask too, with the joiner's standing key. Fire, a break and
+    /// a placement:
+    /// * a `FIRE` edit over a Hearth is refused for everyone (`Protected`): it holds against every
+    ///   fire (Creative bypasses nothing a joiner could ask for here, as with bedrock);
+    /// * placing a Hearth is restore / village hearth / founding, or refused (`Claimed` for the
+    ///   land and capacity refusals, `NotOfThisPlace` for a joiner with no verified key);
+    /// * breaking the Hearth a standing Place names follows the break rule (`NotOfThisPlace`),
+    ///   Creative bypassing.
+    ///
+    /// BRIDGE: a `--no-lend` host's server copy has its own table that nothing mirrors, like its
+    /// Plots, so there a joiner's Hearth is an ordinary block — delete with `--no-lend`.
+    fn judge_hearth_edit(&self, i: usize, bc: &protocol::BlockChange, current: crate::block::BlockId) -> Result<(), EditRefusal> {
+        if bc.new_block == current {
+            return Ok(());
+        }
+        if bc.new_block == crate::block::FIRE && crate::places::protect::is_place_block(current) {
+            return Err(EditRefusal::Protected);
+        }
+        if self.mirrors_host_plots() {
+            return Ok(());
+        }
+        let key = self.joiner_standing_key(i);
+        let creative = self.server.play_mode.is_creative();
+        crate::places_edit::judge(&self.server.world, (bc.x, bc.y, bc.z), current, bc.new_block, key.as_ref(), creative)
+            .map(|_| ())
+            .map_err(|why| if why.is_claim() { EditRefusal::Claimed } else { EditRefusal::NotOfThisPlace })
+    }
+
+    /// Tier 3 S1 (§7.1) — the standing key of server player `i`'s body: its verified npub, or
+    /// `None` for a joiner with no verified key.
+    pub(super) fn joiner_standing_key(&self, i: usize) -> Option<crate::authorship::AuthorKey> {
+        let npub = self.server.players.get(i).and_then(|sp| verified_npub(sp.verified_pubkey));
+        crate::places::standing::standing_key(crate::places::standing::Body::Joiner { npub: npub.as_deref() })
     }
 
     /// Living world S2 — the author key of server player `i`: its verified npub,
@@ -7892,6 +7942,11 @@ pub(crate) enum EditRefusal {
     /// (`authorship`, Tier 2 §2.1). Host-internal like the rest: the joiner
     /// only sees the authoritative block come back.
     SomeoneElsesBuild,
+    /// Tier 3 S1 (§3.1, §7.5) — a Hearth edit that a place refuses a joiner: breaking the Hearth
+    /// of a place it is not of (or not yet, or past the Camp stage), or founding or restoring a
+    /// place with no verified key. Host-internal like the rest: the joiner only sees the
+    /// authoritative block come back (a seat's own refusal carries the right line).
+    NotOfThisPlace,
 }
 
 impl EditRefusal {
@@ -7910,6 +7965,7 @@ impl EditRefusal {
             | EditRefusal::EconomyOwner
             | EditRefusal::Protected
             | EditRefusal::Claimed
+            | EditRefusal::NotOfThisPlace
             | EditRefusal::SomeoneElsesBuild => {
                 ItemNote::NotHere
             }

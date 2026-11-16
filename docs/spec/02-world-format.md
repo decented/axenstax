@@ -2358,7 +2358,7 @@ against the slice before allocating.
       2026-11-16: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
       `weather_clear_until` 62, `player_offhands` 63, `places` 64) +
-      `SAVE_LAYOUT_REVISION` (9 today; see the block-ids bullets below) = 73. The current `SAVE_FORMAT_VERSION` is `73` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `SAVE_LAYOUT_REVISION` (10 today; see the block-ids bullets below) = 74. The current `SAVE_FORMAT_VERSION` is `74` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
@@ -2556,6 +2556,19 @@ against the slice before allocating.
       arithmetic: field count 64 + revision 9 = 73; `FOOTER_FIELD_COUNTS` gains `(73, [64])` and keeps `(72, [63])`;
       the revision does not move for this field (S1's Hearth block, 381, takes the next revision). The chunk
       records of free provenance (S3) and the interrupted-save check are later steps.
+    - **Layout revision 10 and the Hearth (format 74, Tier 3 S1, 2026-11-16).** Block id 381, `HEARTH`
+      (`places/`; solid, not transparent, the furnace's layers because the atlas is full at 512; not
+      flammable, not a falling block; mined by hand in about the time of cobblestone, a pickaxe's work;
+      drops itself; crafted from 8 cobblestone round 1 campfire), follows the Lantern at 380, so the
+      revision moves to 10 (an older build would read the id as AIR and save a hole, the reason for
+      revisions 4 to 9). No `WorldSave` field was added: the Place table is field 64, one field for the whole
+      slice, and a Place names its Hearth by cell (`SavedPlace.hearth`). Footer arithmetic: field count 64 +
+      revision 10 = 74; `FOOTER_FIELD_COUNTS` gains `(74, [64])` and keeps `(73, [64])`. A Hearth is a
+      placed block: its Place is founded, restored or made a village's hearth by the placement and Removed
+      or cleared by whatever clears the cell (`World::set_block` tells the table, so a break by any seat,
+      a joiner's edit and an operator's `/fill` all remove the Place in the same call: no Place stands
+      without its Hearth in play). A Hearth no standing Place names (a pace-0 world, a Hearth left by a
+      save cut short) is an ordinary block. See the Tier 3 spec §3.1 and §7.5.
     - **The off-hand slot and field 63 (format 71, 2026-11-13).** A local player's off-hand item
       (`PlayerSlot.offhand: Option<ItemStack>`, beside the armour, not slot 36 of the inventory) is saved as the
       appended field 63, `WorldSave.player_offhands: Option<Vec<SavedSlot>>`, element `i` = local player `i`'s

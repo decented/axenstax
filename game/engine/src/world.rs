@@ -2689,6 +2689,11 @@ impl World {
             if (was == block::SITE_BOARD) != (block == block::SITE_BOARD) {
                 self.site_boards.remove(&(x, y, z));
             }
+            // Living world Tier 3 S1 — a Hearth gone from its cell, by any path (a
+            // break, an operator's fill), takes its Place with it at once (T §3.1, §7.5).
+            if was == block::HEARTH && block != block::HEARTH {
+                self.hearth_cleared((x, y, z));
+            }
             // C3b-fix-d (A-L5) — a table gone, for a server's table grace.
             if was == block::CRAFTING_TABLE
                 && let Some(log) = self.tables_gone.as_mut()

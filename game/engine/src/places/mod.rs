@@ -14,11 +14,15 @@
 
 pub mod boons;
 pub mod capacity;
+pub mod hearth;
 pub mod land;
+pub mod protect;
 pub mod saved;
 pub mod scan;
+pub mod standing;
 pub mod state;
 pub mod step;
+pub mod village;
 
 #[cfg(test)]
 mod tests;

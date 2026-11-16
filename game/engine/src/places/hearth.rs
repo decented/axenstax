@@ -1,0 +1,223 @@
+//! Placing and breaking a Hearth (Tier 3 spec §3.1): the judgement and its effect on the table.
+//!
+//! One authority function judges a Hearth edit, [`judge_placement`] and [`judge_break`], and
+//! both paths call it: a local seat's placement and break arms, and a joiner's edit through
+//! `HostedServer::validate_block_edit` / `apply_edit_world`. It reads the table and answers;
+//! [`apply_placement`] makes the answer true. Pure: no `World`.
+
+use crate::authorship::AuthorKey;
+
+use super::standing::{self, BreakRefusal};
+use super::state::{Cell, FoundRefusal, Place, PlaceKey, PlaceKind, Places, MAX_PLACES, REMOVED_KEPT_DAYS};
+
+/// "This place has a hearth." (a village that already has one).
+pub const TOAST_HAS_HEARTH: &str = "This place has a hearth.";
+/// "This land is claimed." (the existing Commons toast, one text).
+pub const TOAST_CLAIMED: &str = crate::commons::CLAIMED_TOAST;
+/// "This world can't hold another place."
+pub const TOAST_FULL: &str = "This world can't hold another place.";
+/// What a joiner with no verified key is told when it tries to found a place (its own client; S1 step 5).
+pub const TOAST_SIGN_IN: &str = "Sign in to found a place.";
+/// A Hamlet or above: the hearth is the place's now.
+pub const TOAST_BELONGS: &str = "This hearth belongs to the place now.";
+/// A member of fewer than three lived days.
+pub const TOAST_NOT_YET: &str = "Not yet. New people of a place wait three days.";
+/// Anyone else.
+pub const TOAST_GUEST: &str = "Only people of this place can change that.";
+
+/// What placing a Hearth does (T §3.1's order, the first match deciding).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// Step 1: a kept Removed Place at this column is restored as it was.
+    Restore(PlaceKey),
+    /// Step 2: inside a village Place with no hearth, this becomes its hearth.
+    Village(PlaceKey),
+    /// Step 3: a new founding with the next incarnation.
+    Found(PlaceKey),
+}
+
+/// Why a Hearth edit is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    HasHearth,
+    Claimed,
+    Full,
+    /// A founding or restore needs a standing key and the placer has none.
+    NoKey,
+    Belongs,
+    NotYet,
+    Guest,
+}
+
+impl Refusal {
+    /// The line a local seat is shown.
+    pub const fn toast(self) -> &'static str {
+        match self {
+            Refusal::HasHearth => TOAST_HAS_HEARTH,
+            Refusal::Claimed => TOAST_CLAIMED,
+            Refusal::Full => TOAST_FULL,
+            Refusal::NoKey => TOAST_SIGN_IN,
+            Refusal::Belongs => TOAST_BELONGS,
+            Refusal::NotYet => TOAST_NOT_YET,
+            Refusal::Guest => TOAST_GUEST,
+        }
+    }
+
+    /// A placement refusal a joiner's edit reports as `EditRefusal::Claimed`; the rest are
+    /// `EditRefusal::NotOfThisPlace`.
+    pub const fn is_claim(self) -> bool {
+        matches!(self, Refusal::HasHearth | Refusal::Claimed | Refusal::Full)
+    }
+}
+
+impl From<BreakRefusal> for Refusal {
+    fn from(r: BreakRefusal) -> Self {
+        match r {
+            BreakRefusal::Belongs => Refusal::Belongs,
+            BreakRefusal::NotYet => Refusal::NotYet,
+            BreakRefusal::Guest => Refusal::Guest,
+        }
+    }
+}
+
+/// A removed Place whose kept days ran out but that no Places step has forgotten yet. Outside
+/// Creative it counts as gone (a placement may found over it); in Creative the whole system is
+/// frozen, so it is still kept.
+fn expired(place: &Place, lived_day: u32, creative: bool) -> bool {
+    !creative && place.removed() && lived_day.saturating_sub(place.removed_lived_day) >= REMOVED_KEPT_DAYS
+}
+
+/// The column key of a Hearth cell.
+pub fn key_of(cell: Cell) -> PlaceKey {
+    PlaceKey::new(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2))
+}
+
+/// Judge placing a Hearth at `cell`: `Ok(None)` when it is an ordinary block (a world with no
+/// pace), else the placement, else the refusal. `key` is the placer's standing key
+/// ([`standing::standing_key`]): steps 1 and 3 need one, step 2 does not.
+pub fn judge_placement(
+    places: &Places,
+    pace: u8,
+    cell: Cell,
+    key: Option<&AuthorKey>,
+    lived_day: u32,
+) -> Result<Option<Placement>, Refusal> {
+    if pace == 0 {
+        return Ok(None);
+    }
+    let at = key_of(cell);
+    let live = |p: &&Place| !expired(p, lived_day, places.creative);
+    // 1. Its column is the key of a Removed Place still kept.
+    if places.places.get(&at).filter(live).is_some_and(|p| p.removed()) {
+        return if key.is_some() { Ok(Some(Placement::Restore(at))) } else { Err(Refusal::NoKey) };
+    }
+    // 2. Inside a village Place's footprint.
+    if let Some(p) = places.place_at_column(at.cx, at.cz).filter(live)
+        && p.kind == PlaceKind::Village
+    {
+        return if p.hearth.is_some() { Err(Refusal::HasHearth) } else { Ok(Some(Placement::Village(p.key))) };
+    }
+    // 3. A new founding.
+    if key.is_none() {
+        return Err(Refusal::NoKey);
+    }
+    let reach = (super::state::FOOTPRINT - 1) as i32;
+    let lo = PlaceKey::new(at.cx.saturating_sub(reach), i32::MIN);
+    let hi = PlaceKey::new(at.cx.saturating_add(reach), i32::MAX);
+    if places.places.range(lo..=hi).any(|(k, p)| at.overlaps(*k) && live(&p)) {
+        return Err(Refusal::Claimed);
+    }
+    let held = places.places.values().filter(|p| live(p)).count();
+    if held >= MAX_PLACES || places.next_incarnation == u32::MAX {
+        return Err(Refusal::Full);
+    }
+    Ok(Some(Placement::Found(at)))
+}
+
+/// Make a judged placement true, once its block stands at `cell`. A restore takes no new
+/// incarnation and gives the placer nothing; step 2 founds nothing; step 3 founds with the
+/// next incarnation and the placer as founder and first member on `lived_day`. Returns whether
+/// the table changed as judged (it always does for a placement judged just before, on the same table).
+pub fn apply_placement(
+    places: &mut Places,
+    placement: Placement,
+    cell: Cell,
+    key: Option<&AuthorKey>,
+    lived_day: u32,
+) -> bool {
+    if !places.creative {
+        places.expire_removed(lived_day);
+    }
+    match placement {
+        Placement::Restore(at) => match places.places.get_mut(&at) {
+            Some(p) if p.removed() => {
+                p.kind = PlaceKind::Hearth;
+                p.hearth = Some(cell);
+                p.removed_lived_day = 0;
+                true
+            }
+            _ => false,
+        },
+        Placement::Village(at) => match places.places.get_mut(&at) {
+            Some(p) if p.kind == PlaceKind::Village && p.hearth.is_none() => {
+                p.hearth = Some(cell);
+                true
+            }
+            _ => false,
+        },
+        Placement::Found(at) => match places.found_hearth(at, key.cloned(), cell, lived_day) {
+            Ok(_) => true,
+            Err(FoundRefusal::Claimed | FoundRefusal::Full) => false,
+        },
+    }
+}
+
+/// What breaking the Hearth at `cell` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Break {
+    /// No standing Place names this Hearth: an ordinary block.
+    Ordinary,
+    /// The Place it names loses it (a village keeps its Place; a founded Place becomes Removed).
+    Allowed(PlaceKey),
+}
+
+/// Judge breaking the Hearth at `cell`: only a Hearth a standing Place names is protected. The
+/// founder, or a member of three lived days, may, while the place is Wild or Camp; Creative bypasses.
+pub fn judge_break(
+    places: &Places,
+    cell: Cell,
+    key: Option<&AuthorKey>,
+    lived_day: u32,
+    creative: bool,
+) -> Result<Break, Refusal> {
+    let Some(place) = super::protect::standing_hearth_at(places, cell) else {
+        return Ok(Break::Ordinary);
+    };
+    if creative {
+        return Ok(Break::Allowed(place.key));
+    }
+    standing::break_rule(place, key, lived_day).map(|()| Break::Allowed(place.key)).map_err(Refusal::from)
+}
+
+impl Places {
+    /// The Hearth at `cell` is gone, by whatever path: the standing Place that names it loses it
+    /// at once. A founded Place becomes Removed on `lived_day` (kept three lived days, its state
+    /// as it was); a village's hearth becomes `None` and the village stays. Idempotent.
+    pub fn hearth_cleared(&mut self, cell: Cell, lived_day: u32) -> Option<PlaceKey> {
+        let key = super::protect::standing_hearth_at(self, cell).map(|p| (p.key, p.kind))?;
+        match key.1 {
+            PlaceKind::Village => {
+                if let Some(p) = self.places.get_mut(&key.0) {
+                    p.hearth = None;
+                }
+            }
+            _ => {
+                self.remove_place(key.0, lived_day);
+                if let Some(p) = self.places.get_mut(&key.0) {
+                    p.hearth = None;
+                }
+            }
+        }
+        Some(key.0)
+    }
+}

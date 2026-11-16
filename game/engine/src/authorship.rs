@@ -471,7 +471,20 @@ impl crate::GameState {
     /// block another author built. Creative bypasses; a joined client's table
     /// is empty (its server judges), so it never refuses here.
     pub(crate) fn commons_blocks_local_edit(&mut self, pidx: usize, cell: [i32; 3]) -> bool {
-        if self.is_creative || self.world.authors.is_empty() {
+        if self.is_creative {
+            return false;
+        }
+        // Tier 3 §7.5 — the same sites refuse an edit of the Hearth a standing Place names
+        // when the break rule would (a tool, a bucket or a block over it).
+        let there = self.world.get_block(cell[0], cell[1], cell[2]);
+        if there == crate::block::HEARTH
+            && !self.joined()
+            && let Err(why) = self.judge_hearth_edit(pidx, cell, there, crate::block::AIR)
+        {
+            self.toast = Some((why.toast().to_string(), web_time::Instant::now() + std::time::Duration::from_secs(2)));
+            return true;
+        }
+        if self.world.authors.is_empty() {
             return false;
         }
         let who = self.author_for_seat(pidx);
@@ -483,6 +496,20 @@ impl crate::GameState {
             web_time::Instant::now() + std::time::Duration::from_secs(2),
         ));
         true
+    }
+
+    /// Tier 3 S1 — a local seat's Hearth edit (a placement of one, or turning the block `old` that
+    /// stands at `cell` into `new`) through the one authority function (`places_edit::judge`), with
+    /// the seat's standing key. Creative bypasses the break rule.
+    pub(crate) fn judge_hearth_edit(
+        &self,
+        pidx: usize,
+        cell: [i32; 3],
+        old: crate::block::BlockId,
+        new: crate::block::BlockId,
+    ) -> Result<crate::places_edit::HearthEdit, crate::places::hearth::Refusal> {
+        let key = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
+        crate::places_edit::judge(&self.world, (cell[0], cell[1], cell[2]), old, new, key.as_ref(), self.is_creative)
     }
 
     /// The author key a local seat's placements are recorded under. `None` on a

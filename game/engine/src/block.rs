@@ -688,6 +688,13 @@ pub const SITE_BOARD: BlockId = 379;
 /// top of a block and hangs from the underside of one (a state bit stamped at
 /// placement); it has no support rule and no collision, like a torch. Drops itself.
 pub const LANTERN: BlockId = 380;
+// Living World Tier 3, S1 (2026-11-16). Spec: docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md §3.1.
+/// The Hearth (`places/`): placed by hand, it founds a Place (the 9 x 9 chunk columns round it)
+/// in a world that has a pace, or becomes a village's hearth. Furnace layers; not flammable,
+/// not a falling block, blast-proof and never moved by a piston (`places::protect`). Breaking
+/// it is the founder's, or a member's of three lived days, while the place is Wild or Camp.
+/// A Hearth no standing Place names is an ordinary block that drops itself.
+pub const HEARTH: BlockId = 381;
 
 /// The planted-sapling block for a species. Symmetric counterpart to
 /// `species_for_sapling` (which IS live, via `is_sapling_block`); this forward
@@ -3472,6 +3479,14 @@ impl BlockRegistry {
             color: [0.93, 0.74, 0.30],
             tex_top: TEX_PAINT_SOLID_BASE + 1, tex_bottom: TEX_PAINT_SOLID_BASE + 1, tex_side: TEX_PAPER_LANTERN_YELLOW,
         });
+        // Tier 3 S1: the Hearth reuses the furnace's layers (the atlas is full at 512).
+        debug_assert_eq!(blocks.len(), HEARTH as usize, "the Hearth follows the Lantern");
+        blocks.push(BlockDef { // 381 HEARTH
+            name: "genesis:hearth",
+            solid: true, transparent: false, gravity: false,
+            color: [0.50, 0.46, 0.43],
+            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_FURNACE_TOP, tex_side: TEX_FURNACE_SIDE_UNLIT,
+        });
 
         Self { blocks, leaves_fast: false }
     }
@@ -4071,13 +4086,18 @@ mod tests {
         assert!(reg.is_known(SITE_BOARD));
         assert!(reg.is_solid(SITE_BOARD));
         assert_eq!(reg.mine_drop(SITE_BOARD), crate::item::ItemStack::new_block(SITE_BOARD, 1), "a board drops itself");
-        // Off-hand slice 4: the Lantern (380) follows the Site Board and is the last registered id.
+        // Off-hand slice 4: the Lantern (380) follows the Site Board.
         assert_eq!(SITE_BOARD + 1, LANTERN);
         assert!(reg.is_known(LANTERN));
         assert!(!reg.is_solid(LANTERN) && reg.is_transparent(LANTERN), "light passes and you walk through it, like a torch");
         assert_eq!(reg.light_emission(LANTERN), 15);
         assert_eq!(reg.mine_drop(LANTERN), crate::item::ItemStack::new_block(LANTERN, 1), "a lantern drops itself");
-        assert!(!reg.is_known(LANTERN + 1));
+        // Tier 3 S1: the Hearth (381) follows the Lantern and is the last registered id.
+        assert_eq!(LANTERN + 1, HEARTH);
+        assert!(reg.is_known(HEARTH) && reg.is_solid(HEARTH) && !reg.is_transparent(HEARTH));
+        assert!(!flammable(HEARTH) && !reg.get(HEARTH).gravity, "a Hearth neither burns nor falls");
+        assert_eq!(reg.mine_drop(HEARTH), crate::item::ItemStack::new_block(HEARTH, 1), "a Hearth drops itself");
+        assert!(!reg.is_known(HEARTH + 1));
         assert!(!reg.is_known(u16::MAX));
     }
 

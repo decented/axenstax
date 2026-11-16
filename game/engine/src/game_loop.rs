@@ -12657,6 +12657,20 @@ impl super::GameState {
                             self.players[pidx].breaking_pos = None;
                             self.players[pidx].break_progress = 0;
                         }
+                        // Tier 3 S1 (§3.1, §7.5) — the Hearth a standing Place names breaks only
+                        // for its founder, or a member of three lived days, while the place is
+                        // Wild or Camp (Creative bypasses): the toast says which refusal.
+                        let hearth_break_blocked = blk == block::HEARTH
+                            && !self.joined()
+                            && match self.judge_hearth_edit(pidx, [pos[0], pos[1], pos[2]], blk, block::AIR) {
+                                Ok(_) => false,
+                                Err(why) => {
+                                    self.toast = Some((why.toast().to_string(), Instant::now() + Duration::from_secs(2)));
+                                    self.players[pidx].breaking_pos = None;
+                                    self.players[pidx].break_progress = 0;
+                                    true
+                                }
+                            };
                         // Spec 36 — releasing a plot: if the broken block is
                         // a PLOT_MARKER the player owns (or creative), drop
                         // its PlotData. Non-owner breaking a foreign marker
@@ -12686,6 +12700,7 @@ impl super::GameState {
                             && !auction_anti_grief_blocked
                             && !plot_break_blocked
                             && !commons_break_blocked
+                            && !hearth_break_blocked
                             && !plot_marker_break_blocked
                             && blk != block::BEDROCK
                             && self.play_mode.can_edit_world()
@@ -16998,7 +17013,15 @@ impl super::GameState {
                                 // or sent (it used to be placed, then undone
                                 // and refunded — a take and a refund the server
                                 // never saw). Single-player and joined alike.
+                                // Tier 3 S1 (§3.1) — a Hearth is judged here, before the item is taken,
+                                // by the same authority function a joiner's edit is (`places_edit::judge`);
+                                // a joined client leaves it to its server.
+                                let hearth_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::HEARTH) && !self.joined())
+                                    .then(|| self.judge_hearth_edit(pidx, [place_x, place_y, place_z], existing, block::HEARTH));
                                 let refusal = match self.players[pidx].placeable_id_for(hand) {
+                                    Some(block::HEARTH) if matches!(hearth_judged, Some(Err(_))) => {
+                                        hearth_judged.and_then(|j| j.err()).map(|why| (why.toast(), 3))
+                                    }
                                     // C3d run 21 (run-18 review L4) — joined, a top
                                     // above the world is refused too (before: a Mirror
                                     // half door, a Strict corrected refusal per click).
@@ -17095,6 +17118,13 @@ impl super::GameState {
                                     let author = self.author_for_seat(pidx);
                                     self.world
                                         .place_player_block_as(place_x, place_y, place_z, block_to_place, author.as_ref());
+                                    // Tier 3 S1 — a Hearth now stands: restore, village hearth or founding, as judged.
+                                    if block_to_place == block::HEARTH
+                                        && let Some(Ok(edit)) = hearth_judged
+                                    {
+                                        let key = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
+                                        crate::places_edit::apply(&mut self.world, edit, (place_x, place_y, place_z), key.as_ref());
+                                    }
                                     // A placed fluid is a source: its meta byte is 0
                                     // (`fluids::is_source_meta`), whatever was left there.
                                     // (The block went in above, flagged placed with its

@@ -1361,6 +1361,19 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Decoration,
     ));
 
+    // Tier 3 S1 — Hearth: 8 cobblestone round 1 campfire → 1.
+    out.push(card(
+        "Hearth",
+        ItemStack::new_block(block::HEARTH, 1),
+        vec![blk(block::COBBLESTONE, 8), blk(block::CAMPFIRE_UNLIT, 1)],
+        grid(&[
+            (0, 0, cobble), (0, 1, cobble), (0, 2, cobble),
+            (1, 0, cobble), (1, 1, CraftSlot::Block(block::CAMPFIRE_UNLIT)), (1, 2, cobble),
+            (2, 0, cobble), (2, 1, cobble), (2, 2, cobble),
+        ]),
+        RecipeCategory::Stations,
+    ));
+
     // Living world Tier 2 S7 — Site Board: a column of three planks between
     // two posts of sticks → 1.
     out.push(card(
@@ -1713,7 +1726,8 @@ mod tests {
         // 352 as of the Tier 2 integration: the Commons Shelf and the Site Board together.
         // 353 as of the off-hand release (slice 4): + the Lantern.
         // 354 as of the off-hand release (slice 5): + the Shield.
-        assert_eq!(all_cards().len(), 354, "catalogue size changed to {}", all_cards().len());
+        // 355 as of Tier 3 S1: + the Hearth.
+        assert_eq!(all_cards().len(), 355, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't

@@ -311,6 +311,8 @@ pub fn block_hardness(block_id: BlockId) -> f32 {
         block::GRAVEL => 0.6,
         block::STONE => 10.0,               // playtest-tuned: 10s
         block::COBBLESTONE => 2.0,
+        // Tier 3 S1 — a Hearth is eight cobblestone and a fire: it breaks like cobblestone.
+        block::HEARTH => 2.0,
         // Every log (any species, the tapped rubber log too) takes oak's
         // owner-tuned 4.5 s by hand; one rule, not one entry per species.
         id if block::is_any_log_block(id) => 4.5,   // playtest-tuned: 4.5s
@@ -389,7 +391,7 @@ pub fn break_work(block_id: BlockId, harvestable: bool, was_player_placed: bool)
 /// Best tool type for a block.
 pub fn best_tool_for(block_id: BlockId) -> Option<ToolType> {
     match block_id {
-        block::STONE | block::COBBLESTONE | block::SANDSTONE | block::COMMONS_STONE
+        block::STONE | block::COBBLESTONE | block::SANDSTONE | block::COMMONS_STONE | block::HEARTH
         | block::COAL_ORE | block::IRON_ORE | block::DIAMOND_ORE
         | block::COAL_BLOCK | block::IRON_BLOCK | block::DIAMOND_BLOCK
         | block::DEEPSLATE_COAL_ORE
@@ -2203,6 +2205,14 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
             && matches!(grid[min_r + 1][min_c + 1], CraftSlot::Block(b) if block::is_sapling_block(b))
         {
             return Some(ItemStack::new_block(block::COMMONS_STONE, 1));
+        }
+        // Tier 3 S1 — Hearth: 8 cobblestone round 1 campfire (the unlit one is what a
+        // campfire drops; a lit one is accepted too) → 1 Hearth. Neither the Furnace (an
+        // empty centre) nor the Commons Stone (a sapling centre) has a campfire there.
+        if ring_cobble
+            && matches!(grid[min_r + 1][min_c + 1], CraftSlot::Block(b) if b == block::CAMPFIRE_UNLIT || b == block::CAMPFIRE)
+        {
+            return Some(ItemStack::new_block(block::HEARTH, 1));
         }
     }
 
