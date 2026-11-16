@@ -1316,6 +1316,14 @@ the host's last `align_local_rules`. A column's crop counts are every `blight::c
 kitchen is a Campfire, Oven or Furnace (lit or not) with a chest holding any food item within 8 blocks on each
 axis, in any column; the animals counted are living cows, sheep, pigs and chickens (`Health` above 0) by the
 position of the authority's own ECS. The census and the Feast and Commons lists are read once per step.
+Step 4b: an owning server's flag is also set by `GameServer::sync_places_creative` before `HostedServer::tick`
+takes in a joiner's packets (a lent world's is its host client's, left alone), so an inbound edit is judged in the
+mode that is current; Shelf enumeration and the Commons list read evicted columns too (`chunk_for_block_read`,
+`World::commons_areas_held`), and every heat source counts (no cap). The restore check of §11.2 is
+`places_save::restore` calling the same `sweep_hearths` and `sweep_lighters` the step starts with: it judges a cell
+only in a column the world holds (live or evicted). Every load reads all saved chunk files before it applies the
+record, so an unheld column there is one no chunk file was written for (or a Keep restore's stale file it dropped); the
+first Places step's sweep then makes the same check once that column is loaded.
 
 **Restore must not change the future.** An uninterrupted run and a run that is saved and restored, or Keep
 checkpointed and restored through the `authority_checkpoint` API, make identical later decisions: the same columns

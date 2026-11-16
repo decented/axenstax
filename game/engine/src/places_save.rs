@@ -60,6 +60,15 @@ pub fn restore(world: &mut World, save: &WorldSave) {
         world.shelf_days.insert(cell, DayMark { day: day.day, start_fill: day.start_fill });
     }
     world.places = places;
+    // Interrupted saves (T §11.2): the chunks are in, so a Hearth the record names that a
+    // later chunk write broke is gone: its Place is Removed on the record's lived day (a village's
+    // `hearth` becomes `None`), and a keg-lighter row whose keg does not burn is dropped. A cell
+    // whose chunk column is not held cannot be judged (it reads as air, which is no evidence):
+    // the first Places step's sweep makes the same check once the column is loaded, so no Place
+    // stands without its Hearth past its first step in a loaded column. After a whole save
+    // both find nothing.
+    crate::places_phase::sweep_hearths(world);
+    crate::places_phase::sweep_lighters(world);
 }
 
 /// World export (T §11.2, "Identity"): every founder `None`, and the members,

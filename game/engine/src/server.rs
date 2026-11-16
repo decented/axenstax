@@ -4036,6 +4036,8 @@ impl GameServer {
             }
             std::fs::create_dir_all(&chunks_dir)
                 .map_err(|e| format!("mkdir {}: {e}", chunks_dir.display()))?;
+            #[cfg(test)]
+            crate::save::save_cut(0)?;
             // Every held chunk, pristine columns included, unlike the client's
             // save (`World::saved_chunks`): the Keep checkpoint binds each held
             // section to its file and its restore generates nothing (Spec 02
@@ -4046,7 +4048,12 @@ impl GameServer {
                 let path = chunks_dir.join(format!("{cx}_{cy}_{cz}.chunk"));
                 match crate::save::write_atomic_nosync(&path, &chunk.as_bytes()) {
                     // Known on disk from here: a later save may delete it once mined out.
-                    Ok(()) => self.world.note_disk_chunk((cx, cy, cz)),
+                    Ok(()) => {
+                        self.world.note_disk_chunk((cx, cy, cz));
+                        // Test only: the process is killed after this many chunk files, before world.dat.
+                        #[cfg(test)]
+                        crate::save::save_cut(chunk_attempts - chunk_failures)?;
+                    }
                     Err(e) => {
                         log::error!("Server save: chunk write failed ({}): {e}", path.display());
                         chunk_failures += 1;

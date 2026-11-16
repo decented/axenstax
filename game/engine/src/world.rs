@@ -1468,8 +1468,7 @@ impl World {
         any
     }
 
-    /// True if the column has chunks in the evicted store. Test-only today.
-    #[cfg(test)]
+    /// True if the column has chunks in the evicted store.
     pub fn is_column_evicted(&self, cx: i32, cz: i32) -> bool {
         self.evicted_columns.contains(&(cx, cz))
     }

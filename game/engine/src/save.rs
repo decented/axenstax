@@ -1774,6 +1774,26 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// Test hook: a later save (not a first one) stops after this many chunk files are
+/// written, on this thread, before `world.dat` (the commit point), as if the process were
+/// killed there: `write_world_folder_at`, `autosave_world_with` and the server's
+/// `commit_world_files`. `Some(0)` stops before the first chunk file.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    pub(crate) static SAVE_CUT_AFTER_CHUNKS: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// `Err` when the test hook says a save stops once `written` chunk files are written.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn save_cut(written: usize) -> Result<(), String> {
+    if SAVE_CUT_AFTER_CHUNKS.with(|c| c.get()) == Some(written) {
+        Err(format!("save cut short after {written} chunk file(s) (test)"))
+    } else {
+        Ok(())
+    }
+}
+
 /// `Err` when the test hook says a first save stops at `at`.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn first_save_cut(at: FirstSaveCut) -> Result<(), String> {
@@ -2268,6 +2288,10 @@ fn write_world_folder_at(
     // never new block-entity state over old block data.
     let chunks_dir = dir.join("chunks");
     fs::create_dir_all(&chunks_dir).map_err(|e| format!("mkdir: {e}"))?;
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let mut written = 0usize;
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    save_cut(written)?;
     for ((cx, cy, cz), chunk) in world.saved_chunks() {
         if chunk.is_empty() {
             continue;
@@ -2277,6 +2301,11 @@ fn write_world_folder_at(
         let bytes = chunk.as_bytes();
         write_atomic_nosync(&path, &bytes).map_err(|e| format!("write chunk {filename}: {e}"))?;
         world.note_disk_chunk((cx, cy, cz));
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        {
+            written += 1;
+            save_cut(written)?;
+        }
     }
     sync_dir(&chunks_dir);
 
@@ -5125,6 +5154,8 @@ pub(crate) fn autosave_world_with(
         let gone = chunks_dir.join(format!("{cx}_{cy}_{cz}.chunk"));
         let _ = crate::save_fence::commit_quiet(&gone, || fs::remove_file(&gone).map_err(|e| e.to_string()));
     }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    save_cut(0)?;
     for (cx, cy, cz) in to_write {
         if let Some(chunk) = world.persistable_chunk(cx, cy, cz) {
             let filename = format!("{cx}_{cy}_{cz}.chunk");
@@ -5132,6 +5163,8 @@ pub(crate) fn autosave_world_with(
                 .map_err(|e| format!("write autosave chunk {filename}: {e}"))?;
             world.note_disk_chunk((cx, cy, cz));
             saved += 1;
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            save_cut(saved as usize)?;
         }
     }
     // One directory fsync for all chunk renames (review S2), then world.dat as the

@@ -25,16 +25,18 @@ pub const fn is_step_tick(tick_counter: u64) -> bool {
     tick_counter.is_multiple_of(STEP_TICKS)
 }
 
-/// Is the chunk column of `cell` loaded? A Hearth or keg in a column nobody has loaded cannot be
-/// judged gone: it reads as air.
+/// Does the world hold the chunk column of `cell` (live, or in the evicted store, which reads
+/// through)? A Hearth or keg in a column nobody has loaded cannot be judged gone: it reads as air.
 fn column_loaded(world: &World, cell: Cell) -> bool {
-    world.column_holds_blocks(cell.0.div_euclid(CHUNK_SIZE as i32), cell.2.div_euclid(CHUNK_SIZE as i32))
+    let (cx, cz) = (cell.0.div_euclid(CHUNK_SIZE as i32), cell.2.div_euclid(CHUNK_SIZE as i32));
+    world.column_holds_blocks(cx, cz) || world.is_column_evicted(cx, cz)
 }
 
 /// The backstop for a Hearth cleared by a path that did not tell the table: every standing Place
 /// whose Hearth cell (in a loaded column) holds no Hearth loses it now, as `World::set_block`
-/// would have made it. Returns how many Places changed.
-fn sweep_hearths(world: &mut World) -> usize {
+/// would have made it. Returns how many Places changed. Also the restore check of T §11.2,
+/// "Interrupted saves" (`places_save::restore`).
+pub(crate) fn sweep_hearths(world: &mut World) -> usize {
     let lost: Vec<Cell> = world
         .places
         .places
@@ -57,7 +59,7 @@ fn keg_burns(world: &World, cell: Cell) -> bool {
 
 /// Drop every keg-lighter row whose cell (in a loaded column) holds no burning Blasting Keg.
 /// (The table is empty until S2 writes it.) Returns how many rows went.
-fn sweep_lighters(world: &mut World) -> usize {
+pub(crate) fn sweep_lighters(world: &mut World) -> usize {
     let stale: Vec<Cell> = world
         .places
         .lighters
