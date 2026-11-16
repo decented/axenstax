@@ -840,8 +840,8 @@ Tended), and its recorded author is still that player; a cell that fails is drop
 - the **earned** deeds (`earned` in the pending row) are in the save record and survive a save and load for as long
   as their row lasts (expiry and export still remove a row). **Every load discards all unearned Built and Tended
   eligibility, however old**: fifteen blocks placed over several days and still short of the threshold count for
-  nothing after a restart, and the guest builds or plants afresh. So a load can delay admission by any amount, and
-  the Hearth window's "to be of this place" line (§7.4) shows only what this run has seen;
+  nothing after a restart, and the guest builds or plants afresh. So a load can delay admission by any amount. No
+  progress towards a deed is shown to anyone (§7.4), so there is no figure for a restart to contradict;
 - nothing a mismatch between chunk files and the save record leaves can earn a deed, in either direction, because
   after any load the seen set is empty: a cell that came back under a player's name is not one this run saw;
 - blocks that stood before the place was founded, or that a piston or a fall brought in, are in no seen set and
