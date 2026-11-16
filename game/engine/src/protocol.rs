@@ -183,6 +183,12 @@ pub enum PacketType {
     /// delivery `seq`. Bits and a coarse step only, never a name, a key or a progress value. A
     /// server never acts on one a client sends.
     PlaceState = 80,
+    /// Both ways (protocol v102, Tier 3 S1): the private Hearth window. Client to server a
+    /// `hearth_wire::HearthRequest` (open, refresh or close the view of a Hearth, under the
+    /// client's own incarnation of that view); server to client a `hearth_wire::HearthReply`
+    /// (a body, or `None` for closed), sent to the player who opened it and to nobody else.
+    /// Tag 81 is held for the Plan upload (Tier 3 S6).
+    HearthView = 82,
 }
 
 /// The payload of [`PacketType::KeepPass`]: the Keep's runtime public key and the
@@ -3114,6 +3120,13 @@ pub struct ServerAnnouncePacket {
 ///   coarse step, never a name, a key or a progress value. The first packet of a connection
 ///   is the one full snapshot; then changed-only, each packet numbered with the joiner's own
 ///   `seq`. An older peer drops the unknown tag, but the bump refuses it at join first.
+///
+///   Packet 82, `HearthView` (step 5b), both ways: the private Hearth window, outside the typed
+///   action queue (served on arrival in both inventory modes). Client to server
+///   `HearthRequest { hearth, op: Open | Refresh | Close, incarnation }`, the incarnation
+///   allocated by the client per view (1 for the first `Open` of a connection); server to client
+///   `HearthReply { hearth, incarnation, view: Option<HearthViewBody> }`, `None` meaning closed.
+///   A full body is about 3 KiB: at most 64 names and 16 guests, each name 32 bytes.
 pub const PROTOCOL_VERSION: u32 = 102;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
@@ -3199,6 +3212,7 @@ pub fn deserialize_header(data: &[u8]) -> Option<(PacketType, &[u8])> {
         78 => PacketType::KeepPass,
         79 => PacketType::RegionPeople,
         80 => PacketType::PlaceState,
+        82 => PacketType::HearthView,
         _ => return None,
     };
     Some((tag, &data[1..]))
@@ -4845,7 +4859,9 @@ mod tests {
         assert_eq!(deserialize_header(&[78, 0]).map(|(p, _)| p), Some(PacketType::KeepPass), "the Keep's return pass");
         assert_eq!(deserialize_header(&[79, 0]).map(|(p, _)| p), Some(PacketType::RegionPeople), "the people terms (v100)");
         assert_eq!(deserialize_header(&[80, 0]).map(|(p, _)| p), Some(PacketType::PlaceState), "the Places (v102)");
-        assert_eq!(deserialize_header(&[81, 0]), None, "no tag after the Places");
+        assert_eq!(deserialize_header(&[81, 0]), None, "tag 81 is held for the Plan upload");
+        assert_eq!(deserialize_header(&[82, 0]).map(|(p, _)| p), Some(PacketType::HearthView), "the Hearth window (v102)");
+        assert_eq!(deserialize_header(&[83, 0]), None, "no tag after the Hearth window");
     }
 
     /// The Keep's return pass (tag 78): 64 bytes after the tag, host key then secret, and

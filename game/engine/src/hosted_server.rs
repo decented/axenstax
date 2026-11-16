@@ -71,6 +71,7 @@ mod strict_attack;
 mod strict_interact;
 mod strict_door;
 mod feast; // Living world S3 — the authority's half of the Feast.
+mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
 mod site_board; // Living world Tier 2 S7 — the authority's half of the Site Board.
 mod strict_item;
 mod strict_drop;
@@ -639,6 +640,10 @@ pub struct HostedServer {
     /// the connection's one full snapshot went, and what each key was last told as. Reset with
     /// the slot's chunk push, so every connection starts with a full snapshot.
     place_sent: Vec<crate::places_wire::PlaceSent>,
+    /// Per-slot Hearth window (Tier 3 S1, `hearth_wire`, packet 82): the one open view and the
+    /// highest `Open` incarnation taken. Reset wherever `place_sent` is, so a new connection
+    /// starts again from incarnation 1, and dropped with the slot (T §11.2, "Lifetime").
+    hearth_slots: Vec<crate::hearth_wire::HearthSlot>,
     /// `--chunk-sync`: which chunks a joiner is pushed (`touched` by default,
     /// Phase B2b; `all` pushes everything, B2a).
     chunk_sync: crate::chunk_push::ChunkSync,
@@ -1211,6 +1216,7 @@ impl HostedServer {
                 .collect(),
             people_sent: (0..num_local_players).map(|_| Default::default()).collect(),
             place_sent: (0..num_local_players).map(|_| Default::default()).collect(),
+            hearth_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
             // Tests count verdicts, never time them: the time cap would make
@@ -1778,6 +1784,7 @@ impl HostedServer {
         self.chunk_pushes.push(crate::chunk_push::ClientChunkPush::default());
         self.people_sent.push(Default::default());
         self.place_sent.push(Default::default());
+        self.hearth_slots.push(Default::default());
         self.num_local_players += 1;
     }
 
@@ -2413,7 +2420,8 @@ impl HostedServer {
         #[cfg(not(target_arch = "wasm32"))]
         self.keep_holds.remove(&i);
         self.awaiting_join_request.remove(&i);
-        // TODO(Tier 3 S1, the Hearth window step): drop this slot's open Hearth view here (T §11.2, "Lifetime").
+        // Tier 3 S1 (T §11.2, "Lifetime"): the slot's open Hearth view goes with it (the reset
+        // below, where the transport is replaced; a new connection starts again from 1).
         // The wear this seat's blocks owe is queued before ANY snapshot of its window
         // (the death settlement below, the leave save): it may leave in the inbound
         // pass after the tick it blocked in, before the end-of-tick queue ran.
@@ -2492,6 +2500,7 @@ impl HostedServer {
             self.chunk_pushes[i] = crate::chunk_push::ClientChunkPush::default();
             self.people_sent[i] = Default::default();
             self.place_sent[i] = Default::default();
+            self.hearth_slots[i] = Default::default();
         }
         log::info!("Slot {i} released");
         was_joined.then(|| {
@@ -4732,6 +4741,7 @@ impl HostedServer {
                 self.chunk_pushes[j] = crate::chunk_push::ClientChunkPush::default();
                 self.people_sent[j] = Default::default();
                 self.place_sent[j] = Default::default();
+                self.hearth_slots[j] = Default::default();
                 j
             }
             None => {
@@ -4747,6 +4757,7 @@ impl HostedServer {
                 self.chunk_pushes.push(crate::chunk_push::ClientChunkPush::default());
                 self.people_sent.push(Default::default());
                 self.place_sent.push(Default::default());
+                self.hearth_slots.push(Default::default());
                 self.transports.len() - 1
             }
         };
@@ -5301,6 +5312,7 @@ impl HostedServer {
                             crate::chunk_push::ClientChunkPush::new(req.render_distance);
                         self.people_sent[i] = Default::default();
                         self.place_sent[i] = Default::default();
+                        self.hearth_slots[i] = Default::default();
 
                         // Record the joining client's announced skin reference
                         // on its (already-created, at transport-accept time)
@@ -5887,6 +5899,16 @@ impl HostedServer {
                             continue;
                         };
                         self.handle_chat_say_packet(i, &say.text);
+                    }
+                    // Tier 3 S1 (§11.3) — a joiner's Hearth window request: outside the typed
+                    // action order, served on arrival in both inventory modes (like a chat line).
+                    protocol::PacketType::HearthView => {
+                        if !self.handshake_done[i] || self.disconnected[i] {
+                            continue;
+                        }
+                        if let Ok(req) = protocol::safe_deserialize::<crate::hearth_wire::HearthRequest>(payload) {
+                            self.handle_hearth_request(i, &req);
+                        }
                     }
                     protocol::PacketType::Disconnect => {
                         // `release_slot` is idempotent, so a duplicate
@@ -7490,6 +7512,9 @@ impl HostedServer {
                     let pkt = protocol::serialize_packet(protocol::PacketType::PlaceState, &packet);
                     self.transports[i].send_to_client(&pkt);
                 }
+                // Tier 3 S1 (§11.3) — and its open Hearth view, if any: closed (`None`) when it can
+                // no longer look, else a fresh body when anything in it changed, once per 20 ticks.
+                self.tick_hearth_view(i);
             }
         }
     }

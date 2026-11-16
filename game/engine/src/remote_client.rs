@@ -494,6 +494,13 @@ pub struct RemoteClient {
     /// Tier 3 S1 (§3.1) — this join's `JoinRequest` carried no `auth_event`: the server has no
     /// verified key for this client, so it founds no Place and the client does not try.
     keyless: bool,
+    /// Tier 3 S1 (§11.3) — the private Hearth window's state: the counter that allocates the
+    /// incarnation of each view this connection asks for, the open view, and what the last
+    /// views said of each place. Part of the connection, so a new one starts from 1.
+    hearth: crate::hearth_wire::HearthClient,
+    /// Test-only: the `HearthReply` packets this client has taken in, whatever they said.
+    #[cfg(test)]
+    hearth_replies_seen: u32,
     pub state: ConnectionState,
     /// The sequence number (`InputPacket.tick`) the NEXT input goes out with:
     /// 1, 2, 3… per connection. The ONE input counter of a joined session —
@@ -922,6 +929,9 @@ impl RemoteClient {
             region_people: Default::default(),
             remote_places: Default::default(),
             keyless: req_keyless,
+            hearth: Default::default(),
+            #[cfg(test)]
+            hearth_replies_seen: 0,
             pending_joined_world: None,
             join: JoinFlow::Sent,
             roster: HashMap::new(),
@@ -1009,6 +1019,9 @@ impl RemoteClient {
             region_people: Default::default(),
             remote_places: Default::default(),
             keyless: false,
+            hearth: Default::default(),
+            #[cfg(test)]
+            hearth_replies_seen: 0,
             pending_joined_world: None,
             join: JoinFlow::AwaitingChallenge { base, driver: Some(driver) },
             roster: HashMap::new(),
@@ -1674,6 +1687,19 @@ impl RemoteClient {
                             self.remote_places.receive(crate::places_wire::to_delivery(packet));
                         }
                     }
+                    // Tier 3 S1 (§11.3): the answer to this client's Hearth window request. Only a
+                    // reply to the open view's own incarnation counts; any other is ignored.
+                    PacketType::HearthView => {
+                        #[cfg(test)]
+                        {
+                            self.hearth_replies_seen += 1;
+                        }
+                        if let Ok(reply) = protocol::safe_deserialize::<crate::hearth_wire::HearthReply>(payload)
+                            && self.hearth.receive(reply, self.tick) != crate::hearth_wire::Received::Ignored
+                        {
+                            changed = true;
+                        }
+                    }
                     _ => {
                         // Unknown or unexpected packet type
                     }
@@ -1738,6 +1764,11 @@ impl RemoteClient {
             log::warn!("Server link closed: {reason}");
             self.state = ConnectionState::Failed(reason);
             changed = true;
+        }
+
+        // Tier 3 S1 (§11.3): an open Hearth view not heard of for a while is asked for again.
+        if let Some(req) = self.hearth.refresh_due(self.tick) {
+            self.send_hearth_request(&req);
         }
 
         changed
@@ -2158,6 +2189,61 @@ impl RemoteClient {
     /// The Places this server has told this client of (Tier 3 S1, §11.3).
     pub fn remote_places(&self) -> &crate::places_client::RemotePlaces<crate::places_wire::PlaceView> {
         &self.remote_places
+    }
+
+    /// Ask the server for the Hearth window of the Hearth at `cell` (Tier 3 S1, §11.3): a new
+    /// view incarnation from this connection's counter, which replaces any view that was open.
+    /// The window shows once the server answers with a body; a `None` answer closes it.
+    pub fn open_hearth(&mut self, cell: [i32; 3]) {
+        let req = self.hearth.open(cell, self.tick);
+        self.send_hearth_request(&req);
+    }
+
+    /// The window closed: tell the server, once, if a view was open.
+    pub fn close_hearth(&mut self) {
+        if let Some(req) = self.hearth.close() {
+            self.send_hearth_request(&req);
+        }
+    }
+
+    fn send_hearth_request(&mut self, req: &crate::hearth_wire::HearthRequest) {
+        if matches!(self.state, ConnectionState::Connected { .. }) {
+            self.transport.send_to_server(&protocol::serialize_packet(PacketType::HearthView, req));
+        }
+    }
+
+    /// The Hearth the window is open at (shown, or waiting for the server's first answer).
+    pub fn hearth_open_cell(&self) -> Option<[i32; 3]> {
+        self.hearth.open_cell()
+    }
+
+    /// The body the Hearth window shows, once the server has sent it.
+    pub fn hearth_body(&self) -> Option<&crate::hearth_wire::HearthViewBody> {
+        self.hearth.body()
+    }
+
+    /// What this client last learned of the place whose Hearth is at `cell` from a Hearth view
+    /// (the line a refused Hearth break shows is picked from it).
+    pub fn hearth_known(&self, cell: [i32; 3]) -> Option<crate::hearth_wire::Known> {
+        self.hearth.known_for(cell)
+    }
+
+    /// Test-only: send a raw Hearth request, as a modified or lagging client could.
+    #[cfg(test)]
+    pub(crate) fn send_hearth_request_for_test(&mut self, req: &crate::hearth_wire::HearthRequest) {
+        self.transport.send_to_server(&protocol::serialize_packet(PacketType::HearthView, req));
+    }
+
+    /// Test-only: how many Hearth replies this client has taken in.
+    #[cfg(test)]
+    pub(crate) fn hearth_replies_seen(&self) -> u32 {
+        self.hearth_replies_seen
+    }
+
+    /// Test-only: the open view's incarnation.
+    #[cfg(test)]
+    pub(crate) fn hearth_open_incarnation(&self) -> Option<u64> {
+        self.hearth.open_incarnation()
     }
 
     /// Does this client's `JoinRequest` carry no `auth_event` (Tier 3 S1, §3.1)? Then the server
