@@ -300,6 +300,8 @@ mod path_wear; // Living world Tier 2 S3 — grass walked over often becomes a W
 mod shelf; // Living world Tier 2 S6 — the Commons Shelf, its fill byte and bloom's tended-shelf term (spec §6).
 mod blight; // Living world Tier 2 S8 — monoculture blight on big single-crop fields (spec §8).
 mod region_people; // Living world Tier 2 S10 — joiners are told b and u per region (spec §10).
+mod places; // Living world Tier 3 S1 — Places: the pure core (Tier 3 spec §3, §4, §5.1, §6, §11).
+mod places_client; // Living world Tier 3 S1 — the joined client's map of Places (Tier 3 spec §11.3).
 mod use_record; // Living world Tier 2 S3 — lived days and nights slept per region (spec §3).
 mod gardener_lines; // Living world Tier 2 S9 — Satoshi's lines for a Worn Path and a Blighted Crop (spec §11).
 mod succession; // Living world Tier 2 S5 — last seen and Plots passing on (spec §5).

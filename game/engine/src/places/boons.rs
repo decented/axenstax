@@ -1,0 +1,118 @@
+//! The four freedoms' one question (T §3.3, §6): `boons_at` and `safe_at`, over
+//! the Place table. Pure: block coordinates in, answers out.
+
+use super::state::{PlaceKey, Place, Places, Rung, Stage};
+
+/// The material classes a free placement can waive (T §6.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Material {
+    Wood,
+    Stone,
+    Iron,
+}
+
+impl Material {
+    const fn rung(self) -> Rung {
+        match self {
+            Self::Wood => Rung::Wood,
+            Self::Stone => Rung::Stone,
+            Self::Iron => Rung::Iron,
+        }
+    }
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Wood => 1,
+            Self::Stone => 2,
+            Self::Iron => 4,
+        }
+    }
+}
+
+/// A set of free material classes: bits Wood 1, Stone 2, Iron 4.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MaterialSet(pub u8);
+
+impl MaterialSet {
+    pub const fn contains(self, m: Material) -> bool {
+        self.0 & m.bit() != 0
+    }
+    pub fn insert(&mut self, m: Material) {
+        self.0 |= m.bit();
+    }
+}
+
+/// What a column of the world is granted (T §6). `safe` is never stored: it is
+/// always `safe_at(..).is_some()`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Boons {
+    pub fed: bool,
+    pub free: MaterialSet,
+    pub safe: bool,
+    pub crews: bool,
+    pub air: bool,
+}
+
+/// A Place is safe when it stands, is alive and its stage is Hamlet or above (T §6.3).
+fn is_safe(place: &Place) -> bool {
+    !place.removed() && place.alive() && place.stage() >= Stage::Hamlet
+}
+
+/// The Place whose safety covers a column (T §3.3): the Place whose footprint
+/// holds it, when that Place is safe; otherwise, among the safe Places whose halo
+/// covers it, the one with the lowest key. A safe footprint wins over any halo.
+pub fn safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
+    let (cx, cz) = (PlaceKey::column_of(x), PlaceKey::column_of(z));
+    if let Some(p) = places.place_at_column(cx, cz)
+        && is_safe(p)
+    {
+        return Some(p.key);
+    }
+    places
+        .halos
+        .iter()
+        .filter(|h| h.min.0 <= cx && cx <= h.max.0 && h.min.1 <= cz && cz <= h.max.1)
+        .filter(|h| places.places.get(&h.source).is_some_and(is_safe))
+        .map(|h| h.source)
+        .min()
+}
+
+/// The live Place a column is in, when the turn is on for it: not Removed, and
+/// the world is not in Creative.
+fn live_place_at(places: &Places, pace: u8, x: i32, z: i32) -> Option<&Place> {
+    if pace == 0 || places.creative {
+        return None;
+    }
+    places
+        .place_at_column(PlaceKey::column_of(x), PlaceKey::column_of(z))
+        .filter(|p| !p.removed())
+}
+
+/// Whether a class is free at a column: its rung is Plentiful and the Place is
+/// alive (T §6). False outside every Place, in a quiet, removed or unmeasured
+/// Place, and in a Creative or pace-0 world.
+pub fn class_free_at(places: &Places, pace: u8, x: i32, z: i32, class: Material) -> bool {
+    live_place_at(places, pace, x, z)
+        .is_some_and(|p| p.alive() && p.rungs[class.rung().index()].is_plentiful())
+}
+
+/// The single question every call site asks (T §6).
+pub fn boons_at(places: &Places, pace: u8, x: i32, z: i32) -> Boons {
+    let safe = safe_at(places, x, z).is_some();
+    let Some(p) = live_place_at(places, pace, x, z).filter(|p| p.alive()) else {
+        return Boons { safe, ..Boons::default() };
+    };
+    let mut free = MaterialSet::default();
+    for m in [Material::Wood, Material::Stone, Material::Iron] {
+        if p.rungs[m.rung().index()].is_plentiful() {
+            free.insert(m);
+        }
+    }
+    let stage = p.stage();
+    Boons {
+        fed: p.rungs[Rung::Food.index()].is_plentiful(),
+        free,
+        safe,
+        crews: stage >= Stage::Village,
+        air: stage >= Stage::Town,
+    }
+}

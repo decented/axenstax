@@ -1,0 +1,525 @@
+//! The Place table and what one Place holds (Tier 3 spec §3, §4.1, §4.6, §11.2).
+//!
+//! Integers only, `BTreeMap`s only: nothing here is a float or a hash map, so a
+//! saved and restored table steps exactly as an uninterrupted one does. Every
+//! field the step reads has a saved home in [`super::saved`]. Pure: no `World`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::authorship::AuthorKey;
+
+use super::land::Land;
+
+/// A block cell, `(x, y, z)`.
+pub type Cell = (i32, i32, i32);
+
+/// The most Places a world holds, removed ones included (T §3.1).
+pub const MAX_PLACES: usize = 1024;
+/// A footprint is 9 x 9 chunk columns.
+pub const FOOTPRINT: usize = 9;
+/// Columns in a footprint.
+pub const FOOTPRINT_COLUMNS: usize = 81;
+/// Columns either side of the centre.
+const HALF: i64 = 4;
+/// Life at or above this (permille) is alive (T §3.4).
+pub const ALIVE_PERMILLE: u16 = 450;
+/// A removed Place is kept this many lived days (T §3.1).
+pub const REMOVED_KEPT_DAYS: u32 = 3;
+/// `SavedColumn.marks`: a kitchen stands in the column.
+pub const MARK_KITCHEN: u8 = 1;
+/// `SavedColumn.marks`: a Feast Marker stands in the column.
+pub const MARK_FEAST: u8 = 2;
+/// The `eco` byte of a column no scan has read.
+pub const ECO_UNSCANNED: u8 = 255;
+/// Highest `eco` and `aim` byte (`round(x * 250)`).
+pub const ECO_MAX: u8 = 250;
+/// A progress value of 1.0, in billionths.
+pub const FULL: u32 = 1_000_000_000;
+/// Below this a Plentiful rung is no longer Plentiful, and from this a rung is Turning.
+pub const HALF_FULL: u32 = 500_000_000;
+
+/// A Place's key: the chunk column of its Hearth. Ordered by `cx`, then `cz`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PlaceKey {
+    pub cx: i32,
+    pub cz: i32,
+}
+
+impl PlaceKey {
+    pub const fn new(cx: i32, cz: i32) -> Self {
+        Self { cx, cz }
+    }
+    pub const fn from_tuple(t: (i32, i32)) -> Self {
+        Self { cx: t.0, cz: t.1 }
+    }
+    pub const fn to_tuple(self) -> (i32, i32) {
+        (self.cx, self.cz)
+    }
+
+    /// The chunk column a block coordinate lies in.
+    pub const fn column_of(block: i32) -> i32 {
+        block.div_euclid(16)
+    }
+
+    /// The chunk column `index` (0 to 80) of this footprint: x, then z, from
+    /// the low corner. `None` for a column that would leave the `i32` range.
+    pub fn column_at(self, index: usize) -> Option<(i32, i32)> {
+        if index >= FOOTPRINT_COLUMNS {
+            return None;
+        }
+        let dx = (index / FOOTPRINT) as i64 - HALF;
+        let dz = (index % FOOTPRINT) as i64 - HALF;
+        Some((i32::try_from(i64::from(self.cx) + dx).ok()?, i32::try_from(i64::from(self.cz) + dz).ok()?))
+    }
+
+    /// The index of a chunk column within this footprint, if it is one of the 81.
+    pub fn index_of(self, cx: i32, cz: i32) -> Option<usize> {
+        let dx = i64::from(cx) - i64::from(self.cx) + HALF;
+        let dz = i64::from(cz) - i64::from(self.cz) + HALF;
+        let n = FOOTPRINT as i64;
+        ((0..n).contains(&dx) && (0..n).contains(&dz)).then(|| (dx * n + dz) as usize)
+    }
+
+    pub fn contains_column(self, cx: i32, cz: i32) -> bool {
+        self.index_of(cx, cz).is_some()
+    }
+
+    /// Two 9 x 9 footprints overlap when the keys are within 8 on both axes.
+    pub fn overlaps(self, other: PlaceKey) -> bool {
+        let reach = (FOOTPRINT - 1) as i64;
+        (i64::from(self.cx) - i64::from(other.cx)).abs() <= reach
+            && (i64::from(self.cz) - i64::from(other.cz)).abs() <= reach
+    }
+}
+
+/// The three kinds of Place, saved as `0, 1, 2`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceKind {
+    /// Founded by a player.
+    Hearth,
+    /// A worldgen village.
+    Village,
+    /// Its Hearth was broken; kept for 3 lived days.
+    Removed,
+}
+
+impl PlaceKind {
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Hearth => 0,
+            Self::Village => 1,
+            Self::Removed => 2,
+        }
+    }
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Hearth),
+            1 => Some(Self::Village),
+            2 => Some(Self::Removed),
+            _ => None,
+        }
+    }
+}
+
+/// The ladder (T §4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rung {
+    Food,
+    Wood,
+    Stone,
+    Iron,
+    Air,
+}
+
+impl Rung {
+    pub const ALL: [Rung; 5] = [Rung::Food, Rung::Wood, Rung::Stone, Rung::Iron, Rung::Air];
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+    /// The base need (T §5.1 to §5.5).
+    pub const fn base_need(self) -> u32 {
+        match self {
+            Self::Food => 12,
+            Self::Wood => 8,
+            Self::Stone => 8,
+            Self::Iron => 9,
+            Self::Air => 6,
+        }
+    }
+    /// The rise weight in tenths (T §4.3).
+    pub const fn w10(self) -> u64 {
+        match self {
+            Self::Food | Self::Wood => 10,
+            Self::Stone => 15,
+            Self::Iron => 20,
+            Self::Air => 25,
+        }
+    }
+    /// The rung that must be Plentiful before this one can rise.
+    pub const fn below(self) -> Option<Rung> {
+        match self {
+            Self::Food => None,
+            Self::Wood => Some(Self::Food),
+            Self::Stone => Some(Self::Wood),
+            Self::Iron => Some(Self::Stone),
+            Self::Air => Some(Self::Iron),
+        }
+    }
+}
+
+/// The three states of a material in a place (T §4.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RungPhase {
+    Scarce,
+    Turning,
+    Plentiful,
+}
+
+/// One rung of one Place: progress in billionths and the Plentiful latch. The
+/// phase is derived from these two and stored nowhere.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RungState {
+    pub progress: u32,
+    pub plentiful: bool,
+}
+
+impl RungState {
+    pub const fn phase(&self) -> RungPhase {
+        if self.plentiful {
+            RungPhase::Plentiful
+        } else if self.progress >= HALF_FULL {
+            RungPhase::Turning
+        } else {
+            RungPhase::Scarce
+        }
+    }
+    pub const fn is_plentiful(&self) -> bool {
+        self.plentiful
+    }
+
+    /// Apply the latch after `progress` moved (T §4.3): Plentiful from 10^9, and
+    /// only below 500,000,000 does it let go.
+    pub fn relatch(&mut self) {
+        if self.progress >= FULL {
+            self.plentiful = true;
+        } else if self.progress < HALF_FULL {
+            self.plentiful = false;
+        }
+    }
+}
+
+/// The one coarse step of a Turning rung (T §11.3): 0 unless Turning, then
+/// `min(3, (progress - 500,000,000) / 125,000,000)`. Clients only map it to words.
+pub fn step_of(rung: &RungState) -> u8 {
+    match rung.phase() {
+        RungPhase::Turning => ((rung.progress - HALF_FULL) / 125_000_000).min(3) as u8,
+        _ => 0,
+    }
+}
+
+/// A place's name for its highest unbroken run of Plentiful rungs (T §4.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    Wild,
+    Camp,
+    Hamlet,
+    Village,
+    Town,
+}
+
+/// The stage of a set of rungs: the run from Food upward, Wood alone still Camp.
+pub fn stage_of(rungs: &[RungState; 5]) -> Stage {
+    let run = rungs.iter().take_while(|r| r.is_plentiful()).count();
+    match run {
+        0 => Stage::Wild,
+        1 | 2 => Stage::Camp,
+        3 => Stage::Hamlet,
+        4 => Stage::Village,
+        _ => Stage::Town,
+    }
+}
+
+/// What a scan keeps of one column (T §3.4, `SavedColumn`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Column {
+    /// The built life term as `round(eco * 250)`; 255 = never scanned.
+    pub eco: u8,
+    /// The column's target, stored the same way.
+    pub aim: u8,
+    /// Crop cells per `blight::CropKind`, each saturated at 16.
+    pub crops: [u8; 10],
+    /// Kitchen 1, Feast 2.
+    pub marks: u8,
+}
+
+impl Column {
+    pub const UNSCANNED: Column = Column { eco: ECO_UNSCANNED, aim: 0, crops: [0; 10], marks: 0 };
+
+    pub const fn scanned(&self) -> bool {
+        self.eco != ECO_UNSCANNED
+    }
+}
+
+/// A member row (T §7.1, `SavedMember`). S2 fills the rules; S1 only holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub joined_seq: u32,
+    pub joined_lived_day: u32,
+    pub last_name: String,
+}
+
+/// A pending-standing row (T §7.2, `SavedPending`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pending {
+    pub earned: u8,
+    pub welcomed: bool,
+    pub gave_day: u32,
+    pub gave_net: i32,
+    pub last_deed_lived_day: u32,
+    pub last_name: String,
+}
+
+/// A Works machine's record, keyed by its cell (T §5.6). S3 fills it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Machine {
+    pub kind: u8,
+    pub last_output_tick: Option<u64>,
+    pub timer: u32,
+    pub grove: u8,
+}
+
+/// One Commons Shelf's day baseline (`shelf::DayMark`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShelfDay {
+    pub day: u32,
+    pub start_fill: u8,
+}
+
+/// A coverage a later gift adds outside a footprint (the Lighthouse, W §3.7):
+/// the columns `min..=max` are covered on behalf of `source`. Never saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Halo {
+    pub source: PlaceKey,
+    pub min: (i32, i32),
+    pub max: (i32, i32),
+}
+
+/// One Place (T §11.2, `SavedPlace`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub key: PlaceKey,
+    pub kind: PlaceKind,
+    pub incarnation: u32,
+    pub founder: Option<AuthorKey>,
+    pub hearth: Option<Cell>,
+    pub removed_lived_day: u32,
+    /// `None` until the first wrap decides it (saved 255).
+    pub land: Option<Land>,
+    pub life: u16,
+    pub life_rem: i16,
+    pub life_known: bool,
+    pub was_alive: bool,
+    pub cursor: u8,
+    pub wrapped: bool,
+    pub columns: [Column; FOOTPRINT_COLUMNS],
+    pub rungs: [RungState; 5],
+    pub capacity: [u16; 5],
+    /// `None`: a recount is due.
+    pub counted_tick: Option<u64>,
+    pub asks: [u8; 3],
+    pub day_marked: u32,
+    pub eco_mark: u16,
+    pub eco_mark_prev: u16,
+    pub strain2: u8,
+    pub ballast15: u8,
+    pub members: BTreeMap<AuthorKey, Member>,
+    pub next_seq: u32,
+    pub pending: BTreeMap<AuthorKey, Pending>,
+}
+
+impl Place {
+    pub fn new(key: PlaceKey, kind: PlaceKind, incarnation: u32) -> Self {
+        Self {
+            key,
+            kind,
+            incarnation,
+            founder: None,
+            hearth: None,
+            removed_lived_day: 0,
+            land: None,
+            life: 0,
+            life_rem: 0,
+            life_known: false,
+            was_alive: false,
+            cursor: 0,
+            wrapped: false,
+            columns: [Column::UNSCANNED; FOOTPRINT_COLUMNS],
+            rungs: [RungState::default(); 5],
+            capacity: [0; 5],
+            counted_tick: None,
+            asks: [0; 3],
+            day_marked: 0,
+            eco_mark: 0,
+            eco_mark_prev: 0,
+            strain2: 2,
+            ballast15: 15,
+            members: BTreeMap::new(),
+            next_seq: 0,
+            pending: BTreeMap::new(),
+        }
+    }
+
+    /// Alive: Life is known and at least 450 (T §3.4).
+    pub const fn alive(&self) -> bool {
+        self.life_known && self.life >= ALIVE_PERMILLE
+    }
+    /// Quiet: Life is below 450 or unknown.
+    pub const fn quiet(&self) -> bool {
+        !self.alive()
+    }
+    pub const fn removed(&self) -> bool {
+        matches!(self.kind, PlaceKind::Removed)
+    }
+    pub fn stage(&self) -> Stage {
+        stage_of(&self.rungs)
+    }
+    pub fn scanned_columns(&self) -> usize {
+        self.columns.iter().filter(|c| c.scanned()).count()
+    }
+    /// The integer mean of `aim * 4` over the scanned columns (summed in `u32`).
+    pub fn aim_mean(&self) -> Option<u32> {
+        self.mean_of(|c| c.aim)
+    }
+    /// The mean `eco` of the scanned columns, in permille.
+    pub fn eco_mean_permille(&self) -> Option<u32> {
+        self.mean_of(|c| c.eco)
+    }
+    fn mean_of(&self, byte: impl Fn(&Column) -> u8) -> Option<u32> {
+        let (sum, n) = self
+            .columns
+            .iter()
+            .filter(|c| c.scanned())
+            .fold((0u32, 0u32), |(s, n), c| (s + u32::from(byte(c)) * 4, n + 1));
+        (n > 0).then(|| sum / n)
+    }
+    /// `was_alive` is set the first time Life is alive and never cleared.
+    pub fn note_alive(&mut self) {
+        if self.alive() {
+            self.was_alive = true;
+        }
+    }
+}
+
+/// Why a Hearth cannot found a Place (T §3.1 step 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoundRefusal {
+    /// "This land is claimed."
+    Claimed,
+    /// "This world can't hold another place."
+    Full,
+}
+
+/// The world's Place table (T §11.2, `SavedPlaces`, without the pace: the
+/// world's pace is passed to the step and to `to_saved`, never held here).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Places {
+    /// Runtime: the world is in Creative this tick. Not saved.
+    pub creative: bool,
+    pub lived_ticks: u64,
+    pub next_incarnation: u32,
+    pub scan_after: Option<PlaceKey>,
+    pub places: BTreeMap<PlaceKey, Place>,
+    pub machines: BTreeMap<Cell, Machine>,
+    pub crews: BTreeSet<Cell>,
+    pub shelf_days: BTreeMap<Cell, ShelfDay>,
+    pub lighters: BTreeMap<Cell, AuthorKey>,
+    /// Runtime: the halo list `safe_at` consults. Empty until S9.
+    pub halos: Vec<Halo>,
+}
+
+impl Default for Places {
+    fn default() -> Self {
+        Self {
+            creative: false,
+            lived_ticks: 0,
+            next_incarnation: 1,
+            scan_after: None,
+            places: BTreeMap::new(),
+            machines: BTreeMap::new(),
+            crews: BTreeSet::new(),
+            shelf_days: BTreeMap::new(),
+            lighters: BTreeMap::new(),
+            halos: Vec::new(),
+        }
+    }
+}
+
+impl Places {
+    /// The Place (of any kind) whose footprint holds a chunk column.
+    pub fn place_at_column(&self, cx: i32, cz: i32) -> Option<&Place> {
+        let lo = PlaceKey::new(cx.saturating_sub(HALF as i32), i32::MIN);
+        let hi = PlaceKey::new(cx.saturating_add(HALF as i32), i32::MAX);
+        self.places.range(lo..=hi).map(|(_, p)| p).find(|p| p.key.contains_column(cx, cz))
+    }
+
+    /// Is any Place of any kind, a removed one included, overlapping this footprint?
+    pub fn overlaps_any(&self, key: PlaceKey) -> bool {
+        let reach = (FOOTPRINT - 1) as i32;
+        let lo = PlaceKey::new(key.cx.saturating_sub(reach), i32::MIN);
+        let hi = PlaceKey::new(key.cx.saturating_add(reach), i32::MAX);
+        self.places.range(lo..=hi).any(|(k, _)| key.overlaps(*k))
+    }
+
+    /// Found a new Hearth Place (T §3.1 step 3): refused when its footprint
+    /// overlaps any Place, when the world holds `MAX_PLACES`, or when
+    /// `next_incarnation` is spent. The founder is a member from that moment.
+    /// Returns the new incarnation.
+    pub fn found_hearth(
+        &mut self,
+        key: PlaceKey,
+        founder: Option<AuthorKey>,
+        hearth: Cell,
+        lived_day: u32,
+    ) -> Result<u32, FoundRefusal> {
+        if self.overlaps_any(key) {
+            return Err(FoundRefusal::Claimed);
+        }
+        if self.places.len() >= MAX_PLACES || self.next_incarnation == u32::MAX {
+            return Err(FoundRefusal::Full);
+        }
+        let incarnation = self.next_incarnation;
+        self.next_incarnation = incarnation.saturating_add(1);
+        let mut place = Place::new(key, PlaceKind::Hearth, incarnation);
+        place.hearth = Some(hearth);
+        if let Some(f) = &founder {
+            let row = Member { joined_seq: place.next_seq, joined_lived_day: lived_day, last_name: String::new() };
+            place.next_seq = place.next_seq.saturating_add(1);
+            place.members.insert(f.clone(), row);
+        }
+        place.founder = founder;
+        self.places.insert(key, place);
+        Ok(incarnation)
+    }
+
+    /// A broken Hearth makes the Place Removed on the given lived day (T §3.1).
+    pub fn remove_place(&mut self, key: PlaceKey, lived_day: u32) -> bool {
+        match self.places.get_mut(&key) {
+            Some(p) if !p.removed() => {
+                p.kind = PlaceKind::Removed;
+                p.removed_lived_day = lived_day;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Forget every removed Place kept `REMOVED_KEPT_DAYS` lived days or more.
+    pub fn expire_removed(&mut self, lived_day: u32) -> usize {
+        let before = self.places.len();
+        self.places.retain(|_, p| {
+            !(p.removed() && lived_day.saturating_sub(p.removed_lived_day) >= REMOVED_KEPT_DAYS)
+        });
+        before - self.places.len()
+    }
+}

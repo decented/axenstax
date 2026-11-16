@@ -1,0 +1,30 @@
+//! Places: the land a Hearth claims, and the turn it makes (Living World Tier 3,
+//! spec `2026-11-15-living-world-tier3-the-turn.md` §3, §4, §5.1, §6, §11).
+//!
+//! This is the pure core: the Place table, the integer step, Life's scan and
+//! ease, capacity, the land table and asks, the boons and `safe_at`, and the
+//! saved layout. No `World`, no `GameState`, no I/O; it compiles for the web
+//! build too. Integers and `BTreeMap`s only (nothing here is a float, a hash map
+//! or a clock), so a saved and restored table steps exactly as an uninterrupted
+//! one does.
+
+// BRIDGE: the engine wiring (World::places, the Places step phase, field 64) —
+// replace when S1's next steps call these items; then this allow goes.
+#![allow(dead_code)]
+
+pub mod boons;
+pub mod capacity;
+pub mod land;
+pub mod saved;
+pub mod scan;
+pub mod state;
+pub mod step;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_client;
+#[cfg(test)]
+mod tests_life;
+#[cfg(test)]
+mod tests_saved;
