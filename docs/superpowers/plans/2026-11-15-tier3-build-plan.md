@@ -44,21 +44,29 @@ safe by default for every player.
    later is; nothing is conjured. Owner: accepted, to be tested. (A block someone paid for drops as it always did:
    the spec's proposal, T §6.2.)
 4. **A member roll at the Hearth and a deed list on a Work's plaque show names** (T §7.4, W §4.2). This revises
-   "never shown per person" to "never a number about a person". Confirmed by the owner.
+   "never shown per person" to "never a number about a person". Confirmed by the owner for the roll and the
+   plaque; the present-guest list, the villager greeting and the keepsake's "from" are the spec's own [P] (T §7.4).
 5. **A Great Work comes in two sizes** (owner; W §3.5): a lesser one a player can raise alone with villager
    hands, and the full one that needs at least two real players, with a greater gift and a fuller plaque.
 6. **Typed chat with people who are not contacts is an admin line, off by default** (owner, B22). This replaces
    the September ruling.
-7. **A family with no identity app has no in-game admin** (B §7.9, confirmed by the owner); no PIN lock. A player
+7. **A household with no identity app has no in-game admin** (B §7.9, confirmed by the owner); no PIN lock. A player
    with no persona cannot play online by contact or chat at all.
 8. **A name travels only when the admin turns that line on** (owner). Every step up is its own line, off by
    default; there is no "open everything". No parent link is ever proved to the game.
 9. **A server is reached through contacts or a Keep** (owner, B24); this applies on every machine. Local
-   network play is left as it is.
+   network play is left as it is [P]: the owner has not confirmed the local-network exception (T J26, B §7.5). A
+   player with no verified key exists only on the local network and on local split-screen seats.
 10. **Voice is parked** (owner): specified and built after everything else here and the Keep.
 11. **Existing worlds get no turn and no migration** (owner; T §2.4). The turn is for new worlds.
 12. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct. Owner: start with
     them and adjust after testing.
+13. **Existing rules this tier changes.** T §0, under "Existing rules this tier changes", lists thirteen changes to
+    behaviour that is built today (E1 to E13). Each is a [P] default that the owner has not been asked; decide each
+    before the slice that builds it.
+14. **Other [P] calls put to the owner:** the one guest rule (T J24), what the game keeps to judge a deed (T J25),
+    the local-network exception (T J26), that a Creative or flat world never turns (T J22), the approval of a new
+    persona (B §7.4) and the host's exception to open Plans (B2).
 
 ## Global constraints (every task implicitly includes these)
 
@@ -93,7 +101,9 @@ safe by default for every player.
   a new module is registered in `lib.rs`, a new integration file in `test_integration/mod.rs`.
 - **Identity-bearing save data is dropped by world export.** Every new field says which of its parts name players.
 - **Copy.** UK English. No money or earning word on any text surface (`copy_lint`). Player copy says "plenty",
-  "short", "of this place", "guest"; never "abundance", "scarcity", "economy", "anonymous" or "untraceable".
+  "short", "of this place", "guest"; never "abundance", "scarcity", "economy", "anonymous" or "untraceable", and
+  never "safe" or "cannot be harmed" of a
+  place (it says "quiet nights"; internal names such as `safe` stay).
   `copy_lint` scans only top-level `*_ui.rs` files and `menu.rs` by itself: a slice that puts player strings
   anywhere else adds that file to its list. Public copy claims only what is built and verified (no "a place cannot
   be harmed": T §7.5 says what is protected).
@@ -124,7 +134,7 @@ safe by default for every player.
 | Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Gas Works, 386 Mast (S8); 387 Foundation Stone, 388 Keystone, 389 Work Plaque, 390 Ribbon (S9); 391 Gate Arch, 392 Signal Lamp (S12); the Library block (S18) takes the next free id after 392 at merge time |
 | `WorldSave` fields | 64 `places` (S1, its whole layout: T §11.2); 65 `blimps` (S8); 66 `works` (S9); 67 `plan_makers`, 68 `plan_marks` (S11); 69 `gates` (S12) |
 | `WorldMeta` | `pace` (S1) |
-| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it) |
+| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it); 83 the Work Plaque view (S9), reserved |
 | Wire fields | `WorldRules.pace` (S1); `InputPacket.edit_free`, and an appended `free` on `ActionIntent::Edit` and on `ActionIntent::DoorPlace` (S3) |
 | `EntityKind` | 40 `Blimp` (S8) |
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
@@ -171,8 +181,11 @@ front of a player.
 
 Each of S0 to S4 merges on its own, and the game is whole after each. After S1 a place turns Food, its founder
 belongs to it and alone may break its Hearth, and everyone else is a guest who can never become more. After S2
-others become of the place by deeds and welcome, and guests may not break, blast or burn members' blocks. After S3
-Wood and Stone turn, free blocks appear, and mills work as machines in every world. After S4 a Hamlet is safe.
+others become of the place by deeds and welcome, and the guest rule holds: "Inside a place, in Survival, a guest
+may place blocks but may not break, harvest, blast or
+burn a block another player placed; people of the place may." After S3
+Wood and Stone turn, free blocks appear, and mills work as machines in every world. After S4 a Hamlet has quiet
+nights: no night spawns, no chasing and no contact damage.
 
 ---
 
@@ -183,10 +196,13 @@ Wood and Stone turn, free blocks appear, and mills work as machines in every wor
 `game_loop.rs` (publish arm), `open_stash.rs`, `plan_ui.rs`, `vendor_ui.rs`, `lib.rs`,
 `tools/smoke/forbidden-symbol.mjs`, tests.
 
-- [ ] Write the failing test `an_exported_world_names_nobody` exactly as B §1 item 2 describes it: one of every row
-      in B §1's table, a fixed test key in its hex and `npub1` forms, Plans with empty authors; decompress every
-      archive member and inspect the decoded records; first `pack_world` (which must show every marker), then
-      `pack_world_for_export` (which must show none, and each row in its export form).
+- [ ] Write the failing test `an_exported_world_names_nobody` (shorthand: it proves keys and name tables are removed
+      from the records, nothing about signs or buildings) exactly as B §1 item 2 describes it: one of every row in
+      B §1's table except the field-64 row (that field lands with S1, whose
+      `an_exported_world_keeps_the_turn_and_drops_the_founder` covers it), a fixed test key in its hex and `npub1`
+      forms, Plans with empty authors; decompress every archive member and inspect the decoded records; first
+      `pack_world` (which must show every marker), then `pack_world_for_export` (which must show none, and each row
+      in its export form).
 - [ ] The Plan author preflight (B §1 item 2): an exhaustive walk of `WorldSave` over every `PlanData` and
       `DerivationLink` it holds; any non-empty `author_npub` refuses the export with the plain line, before anything
       is packed. Test `an_export_with_a_plan_author_is_refused`, one holder at a time, apart from the empty-author
@@ -340,7 +356,8 @@ T §7.5), `worldedit.rs` (a Hearth written over is broken), `test_integration/ti
   incarnation; a delayed view of the old one is ignored),
   `leaving_and_reentering_a_place_with_no_change_shows_it_again` (a `gone`, then the same incarnation at a higher
   `seq`; a delayed copy of the `gone` arriving after is ignored),
-  `a_place_view_carries_a_stage_and_bits_and_nothing_that_names_anyone`,
+  `a_place_view_carries_a_stage_and_bits_and_nothing_that_names_anyone` (and a step 0 to 3 for the Turning rung,
+  never a progress value or a percentage),
   `the_hearth_view_goes_only_to_the_player_who_opened_it_and_closes_out_of_reach`,
   `a_stale_hearth_reply_or_close_is_ignored` (a reply to a replaced view, a `Close` of an old incarnation),
   `a_joiner_cannot_break_a_founders_hearth`, `a_joiner_with_no_key_founds_no_place_but_sets_a_village_hearth` (its
@@ -370,7 +387,11 @@ paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs` (Feasted), `serv
 
 - [ ] Deed checks at the day mark (T §7.2), in its order: close older Gave days, count Built and Tended from the
       authorship table and the provenance map, counting only cells in the row's runtime seen set (filled in
-      `note_author`, never saved, empty after every load), then admit. Feasted from a Feast's shares. "Lent a hand" is wired in
+      `note_author`, never saved, empty after every load) and the cells marked kept, then admit. A cell in a guest's
+      seen set that someone other than that guest breaks, harvests or replaces before the day mark is marked kept at
+      that moment (at the sites that clear or change its author), counts once for that guest at the day mark and is
+      then dropped; a cell the guest clears themselves stops counting. Feasted from a Feast's shares. "Lent a
+      hand" is wired in
       S9.
 - [ ] The Shelf hook (T §7.2) after a committed op in Mirror, Strict and the local window: close an older day first,
       then apply the actual delta (`i32`, saturating); no-op and refused ops count nothing; a transfer by a guest with
@@ -385,17 +406,21 @@ paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs` (Feasted), `serv
 - [ ] `ItemAction::Hearth { cell, op: Welcome { token } }` in Mirror and Strict, routed, judged, replayed and
       answered as T §11.3 says; `places::standing::welcome` for local seats; both token variants validated as T §11.3
       says; membership never predicted.
-- [ ] The Hearth view's roll (members in join order, sanitised names, "a traveller" for a name never seen, cap 64)
+- [ ] The Hearth view's roll (members alphabetically by the name shown, sanitised names, "a traveller" for a name
+      never seen, cap 64; `joined_seq` and `next_seq` are reserved and read by nothing)
       and guests (bodies with a standing key, local seats included; tokens, cap 16).
-- [ ] The guest rule [P] (T §7.5): network (`remote_authored_allows`), local sites, Plan stamp; inside a place no
-      blast clears an authored block; `places::protect::spares_from_fire` checked in `FireSystem::ignite` before it
+- [ ] The guest rule [P] (T §7.5, J24), stated word for word: "Inside a place, in Survival, a guest may place blocks
+      but may not break, harvest, blast or burn a block another player placed; people of the place may." Sites:
+      network (`remote_authored_allows`), local sites and the Plan stamp; inside a place no blast clears an
+      authored block; `places::protect::spares_from_fire` checked in `FireSystem::ignite` before it
       writes (so the hand arm, dispensers, lava and lightning all pass it), in the spread step's fuel list, and in
       `validate_block_edit` for a joiner's `FIRE` edit over a spared cell (`EditRefusal::Protected`, both modes);
       pistons and falls carry the author.
 - [ ] Villager greeting (new client presentation from `you_are_member`); toast and lit Hearth on joining.
 - [ ] Export empties founders, members and pending (already from S1; extend the test to rows S2 fills); handover
       turns seat keys into the source's npub.
-- [ ] Guide page "Guests and people of a place"; revise `who-built-it.md`; the Tier 2 notes of T §12.
+- [ ] Guide page "Guests and people of a place" (it states the J24 sentence above word for word); revise
+      `who-built-it.md`; the Tier 2 notes of T §12.
 
 **Done when** these pass, all in `./check.sh` unless marked:
 - Authority (`TestHost`): `two_deeds_make_a_guest_of_the_place_and_a_welcome_makes_it_one`,
@@ -419,13 +444,16 @@ paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs` (Feasted), `serv
   `a_guests_keg_and_fire_clear_no_authored_block_in_a_place`,
   `a_dispenser_aimed_at_authored_planks_lights_nothing_and_wears_nothing`,
   `fire_beside_only_authored_fuel_burns_out`, `a_piston_moves_an_authored_block_with_its_author`,
-  `a_pending_row_is_dropped_after_thirty_lived_days`.
+  `a_pending_row_is_dropped_after_thirty_lived_days`,
+  `a_member_cannot_undo_a_guests_deed_by_breaking_it` (a guest builds 16 paid blocks and plants 8 crops; before the
+  day mark a member breaks some and pulls up some: the deed still counts once at that day mark and the cells are
+  then dropped; a cell the guest clears themselves does not count; after a save and load the kept marks are gone).
 - Joined (real `HostedServer` and `RemoteClient`, Mirror and Strict):
   `a_welcome_from_a_mirror_and_a_strict_member_lands_once`, `a_welcome_with_a_stale_token_is_refused`,
   `a_welcome_token_from_before_a_reconnect_is_refused`, `a_replayed_welcome_returns_the_same_result`,
   `a_guest_joiner_cannot_break_a_members_block_in_a_place`,
   `a_joiners_flint_on_authored_planks_in_a_place_is_refused_and_undone` (a member joiner too),
-  `the_hearth_view_lists_members_in_join_order_and_present_guests_only`.
+  `the_hearth_view_lists_members_alphabetically_and_present_guests_only`.
 - Save: `an_exported_world_keeps_the_turn_and_drops_the_members` (every member, pending row and name gone from the
   decoded archive).
 - Lent (the lend window): `a_host_seat_welcomes_a_second_local_seat` (`AuthorKey::Local` keys, `GuestToken::Seat`).
@@ -631,6 +659,11 @@ standing. Write the test sheet with concrete numbers from the code: sizes, count
 ### S9. Great Works and the Lighthouse
 - [ ] `works/` engine: JSON definitions, `works_lint`, the four step kinds, `SimSystem::Works`, field 66.
 - [ ] Blocks 387 to 390; the Site Board row; the Foundation Stone window with the two-sizes statement.
+- [ ] The two-size engine rule (W §3.5): the villager-hand allowance for `Keystones` and `Raise` (one hand a world day
+      the place stays alive, never more than half of a step for a full Work), the lesser and full outcomes, and
+      "Raise it again together".
+- [ ] `gift_lesser` and `gift_full` in every definition, with `works_lint` failing a Work that lacks either; the
+      Lighthouse's both sizes (W §3.7).
 - [ ] The Lighthouse definition and its three bundled stage Plans; the `SafeNights` gift and the beam.
 - [ ] Deed recording, the Work Plaque, thanks, Ribbons, visitors' garlands; export rule.
 - [ ] "Lent a hand" deed for standing (S2).

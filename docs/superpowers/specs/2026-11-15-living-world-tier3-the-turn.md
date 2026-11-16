@@ -43,8 +43,11 @@ spec's proposal, chosen where the conversation left a gap; it is the default.
 - **J11 [O]. What stays scarce: places, other people's time (most of all), firsts, living things.** §10.
 - **J12 [O]. Built things never rot; machines idle, they do not break; living things need care; use is upkeep.**
   Proposed in answer to the owner's question on decay and accepted by the owner on 2026-11-15. §9.
-- **J13 [O]. Welcome, but never block.** People of a place can speed a newcomer's standing; they cannot stop it.
-  Accepted as a starting point to be judged in play. §7.3.
+- **J13 [O]. Welcome, but never block.** People of a place can speed a newcomer's standing; they cannot stop it:
+  a cell of a guest's deed that someone else breaks before the day mark still counts for the guest, once (§7.2).
+  Accepted as a starting point to be judged in play. Known limits, which are not people of the place: a server
+  restart discards the unearned part of Built and Tended (§7.2), an operator may set `standing_deeds` high (§7.2), and
+  a player with no verified key never reaches standing (§7.1). §7.3.
 - **J14 [D]. The first turn is food, felt in the body** (food fills more, hunger comes slower, healing is faster).
   Then wood, stone, iron, each through a machine the players built. §5, §6.1.
 - **J15 [D]. The four freedoms** are what a turned place gives: from hunger, from hauling, from fear, to build big.
@@ -69,7 +72,49 @@ spec's proposal, chosen where the conversation left a gap; it is the default.
   Boards show what the place is short of, worked out by the authority; nobody assigns it. A place's needs are
   weighted by the land it was founded on. §4.7.
 - **J22 [P]. Creative worlds, flat worlds, the Workshop and trial arenas have no turn.** Creative already has no
-  limits to lift, and the other three are authored spaces. §2.3.
+  limits to lift, and the other three are authored spaces. The owner's decision on existing worlds (§2.4) covers
+  only worlds that already exist; that a world made Creative or flat never turns, whatever the pace, is this
+  spec's own call, put to the owner. §2.3.
+- **J24 [P]. One sentence for what a guest may break, used word for word wherever the rule is stated.** "Inside a
+  place, in Survival, a guest may place blocks but may not break, harvest, blast or burn a block another player
+  placed; people of the place may." Put to the owner, awaiting an answer; the default until then. §7.5.
+- **J25 [P]. What the game keeps to judge a deed.** The game keeps, on the host's machine only, the working figures
+  it needs to judge a deed (a day's net gift, which kinds are earned, the cells seen this run); they are never shown
+  to anyone, never sent to any client, dropped on export and when a row expires, and are not a score. For the
+  owner: decision E allows no per-person number, and these are numbers kept about a person that nobody sees. §7.2,
+  §12.
+- **J26 [P]. The local-network exception.** A player with no verified key exists only on the local network and on
+  local split-screen seats. A guest-open server can be reached only on the local network, or by a signed-in player
+  whose contact operates it (B §7.5). The owner has not confirmed the local-network exception. §7.1.
+
+### Existing rules this tier changes
+Each of these changes something that is built today. None was put to the owner; each is a [P] call, the default until
+the owner decides it, and the plan's owner-call list points here.
+
+- **E1 [P].** Pistons and falling blocks keep a block's author and free provenance, revising Tier 2's "a block that
+  moves lands anonymous" (§7.5, §12).
+- **E2 [P].** Inside a place, in Survival, no blast clears an authored block, so a player's own TNT or a creeper
+  cannot clear the player's own build either (§7.5).
+- **E3 [P].** Fire spares authored flammable blocks: `FireSystem::ignite` refuses, spread skips them, dispensers,
+  lava and lightning ignite differently, and a joiner's `FIRE` edit is refused with `EditRefusal::Protected`, whose
+  built meaning is bedrock (§7.5).
+- **E4 [P].** The Commons break rule, built for a Commons Stone's footprint, applies place-wide to guests; a guest can
+  no longer harvest another player's crops (§7.5).
+- **E5 [P].** The Hearth and every Works block are blast-proof, never moved by a piston and not flammable, everywhere,
+  in pace-0 worlds too (§3.1, §5).
+- **E6 [P].** `growth::advance_saplings` clears the placed bit, author and provenance on the cells it writes (§5.2).
+- **E7 [P].** `apply_edit_world` stops calling `set_placed` and `record_author` for a tap, till, salt or grow judged
+  legal, changing who counts as the author of a joiner's tilled or tapped block (§6.2).
+- **E8 [P].** A death inside a safe place keeps the inventory, makes no grave and respawns at the place's Hearth, not
+  the bed, with a 200-tick anti-loop (§6.3).
+- **E9 [P].** In a safe place night spawns stop, hostiles lose their targets, contact damage stops and no raid is
+  rolled or one warned is called off, changing Tier 2's raid system (§6.3).
+- **E10 [P].** A Plan stamp skips cells already standing and authored unless the build's starter is the author or a
+  member, and a Works cell of a Plan is placed only if its placement rule holds (§7.5).
+- **E11 [P].** Each Commons Shelf's day baseline (`shelf::DayMark`, runtime only in Tier 2) is now saved (§11.1,
+  §11.2).
+- **E12 [P].** Crews place 4 cells a beat (built: 2) for members in a Village-stage place (§8).
+- **E13 [P].** Blueprint Paper is free to a player taking a copy of a Plan in a place where Wood is free (B §2).
 
 ## 1. Words
 
@@ -80,7 +125,9 @@ spec's proposal, chosen where the conversation left a gap; it is the default.
 - **Life**: the authority's measure of how alive a place is (§3.4). It is the Tier 1 and 2 bloom formula, run by the
   authority over the place.
 - **Tide**: the world-wide drift towards plenty (§4.4).
-- **Of this place / guest**: a player's standing in one place (§7).
+- **Of this place / guest**: a player's standing in one place (§7). "Guest" in these specs means only that: a person
+  not of the place. The other two uses are always written in full: a "guest sign-in" (a player with no verified
+  key, §7.1) and B §7.6's "guest on a shared machine".
 - **Works**: the machines that give a place its capacity (§5).
 
 Player-facing copy never uses "abundance", "scarcity", "economy" or any money word. It says "plenty", "plentiful",
@@ -184,12 +231,14 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
   needs the key too because the client cannot tell a removed Place's column from open land.
 - A Place may contain Plots and Commons; they keep their own rules.
 - The player who places it is its **founder**: saved as `SavedPlace.founder` (their standing key, §7.1), and a member
-  of the place from that moment, first on its roll (§7). The founder is that field, never inferred from the join
-  order: after an export it is `None` and the place's first member is whoever reaches standing first (§7.2).
+  of the place from that moment (§7). The founder is that field, never inferred from the join order: after an
+  export it is `None` and the place's first member is whoever reaches standing first (§7.2).
 - **Breaking it**: only the founder, or a member who has been of the place for at least 3 lived days (§7.5), and only
   while the place is Wild or Camp (§4.6). A Hamlet or above refuses with "This hearth belongs to the place now.";
-  anyone else is refused with "Only people of this place can change that." Creative bypasses, as Commons protection
-  does. This rule is for the Hearth a standing Place names; a Hearth no standing Place names is an ordinary
+  a member of fewer than 3 lived days is refused with "Not yet. New people of a place wait three days."; anyone else
+  is refused with "Only people of this place can change that." (one refusal, `EditRefusal::NotOfThisPlace`; the
+  client picks the line from `you_are_member`). Creative bypasses, as Commons protection does. This rule is for
+  the Hearth a standing Place names; a Hearth no standing Place names is an ordinary
   block: it founds nothing and opens no Place window. That covers a Hearth in a pace-0 world and one left by a save
   cut short (§11.2, "Interrupted saves").
 - **A broken Hearth** makes the Place *removed*: it gives no freedoms and is not stepped, but it keeps its footprint
@@ -418,8 +467,11 @@ sign say.
 | Town | + Air | + the blimp and a Great Work (companion spec) |
 
 Wood alone (Food and Wood Plentiful, Stone not) gives free wood placement but the stage is still Camp. A freedom
-needs both its rung Plentiful **and** the place alive; in a quiet place the freedoms are suspended, not lost, and
-the Hearth says "This place has gone quiet."
+needs both its rung Plentiful **and** the place alive; in a quiet place the freedoms are suspended, not lost. The
+Hearth says "This place has gone quiet." only after the place's Life has been known and then fell: Life is known,
+below 450, and has reached 450 at some time since the place was founded (a saved flag, `was_alive`, set the first
+time it does). A place that has never been alive, new or not yet measured, shows no such line; it shows what it is
+short of (§4.7).
 
 ### 4.7 What a place asks, and how places differ (J23)
 **Land.** When a Place's scan cursor first wraps (§3.4), the authority decides one `land` kind, saves it, and never
@@ -788,7 +840,9 @@ believed-items path.
   - **What this means, plainly.** A death inside a safe place, or from S9 inside a Lighthouse's halo, brings the
     body back at that place's Hearth with everything it carried, from any depth (a mine under the place counts, since
     height does not matter, §3.3), and the respawn refills health, hunger and breath as every respawn does
-    (`PlayerCombat::respawn`). That is a way home, and it is accepted: it is what "safe" means here.
+    (`PlayerCombat::respawn`). That is a way home, accepted by this spec; the owner has not been asked (E8). It is
+    what
+  the internal name `safe` means here; player copy says "quiet nights" (§12).
   Fall, drowning, lava and starvation still kill.
 
 ### 6.4 To build big (`crews` at Village, `air` at Town)
@@ -801,12 +855,16 @@ A guest has the first three freedoms in full (J15). `crews` and `air` are for pe
 
 ### 7.1 What it is
 For each Place the world keeps its **members**: rows keyed by `AuthorKey` (a verified npub, or a local seat), each
-with the order it joined in, the lived day it joined on, and the last name the world saw for it (§11.2). A player
-whose key has a row is **of this place**; everyone else there is a **guest**. It is a yes or no. It has no level and
-no score, it is held by this world only, and it is never sent to any other world or service (J21).
+with the lived day it joined on, the last name the world saw for it (§11.2), and a reserved join number that no rule
+or screen reads. A player whose key has a row is **of this place**; everyone else there is a **guest**. It is a yes
+or no. It has no level and no score, it is held by this world only, and it is never sent to any other world or
+service (J21).
 
-A player with no verified key (a guest sign-in on a guest-open server) has no key to record, so stays a guest
-everywhere. Local seats use their seat key, `AuthorKey::Local(seat)`, in single-player, on a lending host and
+A player with no verified key exists only on the local network (a guest sign-in on a guest-open server there) and on
+local split-screen seats [P: the owner has not confirmed the local-network exception, J26]. A guest-open server can
+be reached only on the local network, or by a signed-in player whose contact operates it (B §7.5), so no player
+joins a stranger's server with no key. A player with no verified key and no seat has no key to record, so stays a
+guest everywhere. Local seats use their seat key, `AuthorKey::Local(seat)`, in single-player, on a lending host and
 `--solo-hosted`, split-screen seats after seat 0 included (they have no verified identity of their own, and need
 none here). This standing key is the one §11.3 uses for the guest list and Welcome.
 
@@ -832,11 +890,20 @@ Built or Tended only if it is in that player's **seen set**: cells where `note_a
 qualifying placement or planting by that player, in that place, since the world was last loaded. The seen set is
 runtime state only: it is never saved, never checkpointed, never handed over, and starts empty at every load and
 restore. It is kept per pending row, at most 32 cells for Built and 16 for Tended. When a set is full, `note_author`
-first drops from it every cell that no longer qualifies (the same test the day mark uses) and then adds the new
+first drops from it every cell that no longer qualifies (the same test the day mark uses; a kept cell, below, still
+qualifies) and then adds the new
 cell if there is room; if every cell still qualifies the new one is not added, which costs nothing, since the set
-already holds more than the threshold. At the day mark a cell counts when it is
+already holds more than the threshold. At the day mark a cell counts when it is marked kept (below), or it is
 in the seen set, still holds a block of the kind seen (a paid, player-placed block for Built; a crop or sapling for
-Tended), and its recorded author is still that player; a cell that fails is dropped from the set. What follows:
+Tended), and its recorded author is still that player; a cell that fails is dropped from the set.
+
+**People of a place cannot undo a guest's deed (J13).** When someone other than that guest breaks, harvests or
+replaces a cell that is in the guest's seen set before the day mark, the authority marks the cell **kept** in the
+runtime seen set at that moment, at the same sites that clear or change a cell's author for another player's edit. At
+the next day mark a kept cell counts for that guest as standing, once, whatever the cell now holds, and is then
+dropped from the set. A cell the guest clears or changes themselves stops counting, as above. Kept marks are runtime
+only, like the rest of the set: never saved, and lost at every load. The test is
+`a_member_cannot_undo_a_guests_deed_by_breaking_it`. What follows:
 - the **earned** deeds (`earned` in the pending row) are in the save record and survive a save and load for as long
   as their row lasts (expiry and export still remove a row). **Every load discards all unearned Built and Tended
   eligibility, however old**: fifteen blocks placed over several days and still short of the threshold count for
@@ -903,9 +970,9 @@ authority decides every welcome; the client never predicts one (§11.3).
 
 ### 7.4 How it shows (J10)
 - **The Hearth's roll.** The Hearth window (a village's hearth's too) has a page "People of this place" listing
-  members in the order they joined, with no numbers: by their current roster name when they are present, else by the
-  last name the world saw for them, else "a traveller" (a member the world has never seen by name) [P]. Guests are
-  not listed.
+  members alphabetically by the name shown (never by seniority), with no numbers: by their current roster name when
+  they are present, else by the last name the world saw for them, else "a traveller" (a member the world has never
+  seen by name) [P]. Guests are not listed on the roll.
 - **Villagers greet.** Where villagers exist, a villager within 6 blocks of a member, at most once per villager per
   world day, shows a speech line "Good to see you, <name>."; a guest gets "Welcome, traveller." No such line exists
   today: the lines, the cooldown and drawing them over the villager are new client presentation, run from the member
@@ -913,9 +980,17 @@ authority decides every welcome; the client never predicts one (§11.3).
 - **The player's own sign.** On becoming of a place: one toast, "You are of this place now.", and the Hearth lights.
 - Nothing floats over a player's head, nothing is shown on the roster or the inspect view, and a guest carries no
   mark.
+- No progress towards a deed is shown to anyone: no count, no bar, no hint of how near a guest is.
 
-This is the one place this tier shows something about a named person. It is a membership roll of a place, the same
-kind of fact as a name on a door; it is not a score. §12 records it as a revision of "never shown per person".
+Every surface in this tier that shows a name against a person is this list, and none of them carries a number:
+1. the Hearth roll (above);
+2. the present-guest list in the Hearth window (§7.3, §11.3) [P];
+3. the villager greeting, "Good to see you, <name>." (above) [P];
+4. a Work's plaque, the deed list (W §4.2);
+5. the keepsake Ribbon's "from <name>" (W §4.3) [P].
+The owner approved names on the roll and the plaque; the other three are this spec's own, put to the owner. The roll
+is a membership list of a place, the same kind of fact as a name on a door; none of these is a score. §12 records
+them as a revision of "never shown per person".
 
 ### 7.5 What standing gates, and what a place protects
 Standing gates:
@@ -923,10 +998,13 @@ Standing gates:
 - **Breaking a Hearth or a Works block** inside the place: only the founder, or a member who has been of the place for
   at least 3 lived days (the member row's join day against the world's lived-day counter); a Hearth only while the
   place is Wild or Camp (§3.1). Becoming a member does not at once allow demolition. A refused break gets the new
-  `EditRefusal::NotOfThisPlace` (a joiner) or the toast "Only people of this place can change that." (a seat).
-- **[P, the owner may change this] Breaking a block another player authored**, inside the place, in Survival: a
-  guest may not; a member may. This is the built Commons rule (`World::commons_protects`) applied place-wide to
-  guests. It also means a guest may not harvest a crop a member planted.
+  `EditRefusal::NotOfThisPlace` (a joiner) or the toast (a seat): "Only people of this place can change that." for a
+  guest, and "Not yet. New people of a place wait three days." for a member of fewer than 3 lived days.
+- **The guest rule [P, J24].** "Inside a place, in Survival, a guest may place blocks but may not break, harvest,
+  blast or burn a block another player placed; people of the place may." Here "placed" means a block with a recorded
+  author, whoever the author is, so another guest's block and a crop a member planted are covered alike. This is the
+  built Commons rule (`World::commons_protects`) applied place-wide to guests. For blasts and fire the table below is
+  what is built: it spares an authored block from every blast and every fire, whoever sets it (E2, E3).
 Creative bypasses all of it, as with Commons protection. A guest may still place, plant, eat, feast, use every
 freedom of §6.1 to §6.3, and break natural blocks and their own.
 
@@ -976,8 +1054,9 @@ the edge. This tier does not promise that a place cannot be harmed; it protects 
 ### 7.6 Richer, not faster (J7)
 No rule in this tier gives a bonus for the number of players. What more people bring is variety, through rules that
 already count kinds and not heads:
-- **Life** counts distinct builders in a column (the built `b` term, which saturates at 8) and the kinds of living
-  thing, so a place built and planted by several hands is more alive, and a more alive place rises and resists slip.
+- **Life** counts distinct builders in a column (the built Tier 2 `b` term, which saturates at 8; that cap is Tier 2's
+  and not a rule of this tier) and the kinds of living thing, so a place built and planted by several hands is
+  more alive, and a more alive place rises and resists slip.
 - **Capacity** counts kinds (crop families, tree species, animal species), which a group covers more easily.
 - **Great Works**: the full Work needs different people for keystones and for the raising (companion spec).
 - **Plans**: each person's folio brings designs the place did not have (between-worlds spec).
@@ -1111,22 +1190,28 @@ SavedPlace {
   removed_lived_day: u32,                      // kind Removed: the lived day its Hearth was broken
   land: u8,                                    // §4.7: 0 to 5; 255 = not yet decided
   life: u16, life_rem: i16, life_known: bool,  // §3.4
+  was_alive: bool,                             // §4.6: Life has reached 450 since founding; set once, never cleared
   cursor: u8, wrapped: bool,                   // §3.4: next column to scan, 0 to 80
   columns: Vec<SavedColumn>,                   // exactly 81: x, then z, from the footprint's low corner
   rungs: [SavedRung; 5],                       // SavedRung { progress: u32 (billionths), plentiful: bool }
   capacity: [u16; 5], counted_tick: Option<u64>, asks: [u8; 3],   // counted_tick None: recount due; asks 0: none
   day_marked: u32, eco_mark: u16, eco_mark_prev: u16, strain2: u8, ballast15: u8,
   members: Vec<SavedMember>,                   // sorted by key
-  next_seq: u32,
+  next_seq: u32,                               // reserved with joined_seq: read by no rule or screen
   pending: Vec<SavedPending>,                  // sorted by key
 }
 SavedColumn { eco: u8, aim: u8, crops: [u8; 10], marks: u8 }  // eco 255 = never scanned; each crops count 0 to 16
                                                                // (§5.1); marks: kitchen 1, Feast 2
 SavedMember { key: AuthorKey, joined_seq: u32, joined_lived_day: u32, last_name: String }  // name: at most 32
-                                                                                           // bytes, sanitised
+                                                                                           // bytes, sanitised;
+                                                                                           // joined_seq reserved:
+                                                                                           // the 3-day rule reads
+                                                                                           // joined_lived_day
 SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_net: i32,
                last_deed_lived_day: u32, last_name: String }   // name as members'; empty: never seen (§7.2)
                                                                // the seen sets of §7.2 are runtime only
+                                                               // gave_net, earned and the seen sets are the working
+                                                               // figures of J25
 ```
 
 - **Encoding**: serde derives for arrays of at most 32 elements, so the 81 columns are a `Vec` whose length the
@@ -1262,7 +1347,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
 ```
 PlaceStatePacket { seq: u32, full: bool, places: Vec<PlaceView>, gone: Vec<PlaceGone> }   // at most 64 of each
 PlaceView { cx: i32, cz: i32, incarnation: u32, hearth_y: i16, stage: u8, alive: bool, plentiful: u8 (bits),
-            free: u8 (bits), safe: bool, fed: bool, turning: u8 (rung or 255), progress: u8 (0 to 255),
+            free: u8 (bits), safe: bool, fed: bool, turning: u8 (rung or 255), step: u8 (0 to 3),
             you_are_member: bool }
 PlaceGone { cx: i32, cz: i32, incarnation: u32 }
 ```
@@ -1306,10 +1391,17 @@ PlaceGone { cx: i32, cz: i32, incarnation: u32 }
 - **Changes**: after that, changed-only. The server keeps per joiner the last view it sent for each key in interest,
   with its incarnation (`PlaceSent.told`, as `PeopleSent.told`), and sends a view when it differs. A change to
   `stage`, `alive`, `plentiful`, `free`, `safe`, `fed` or `you_are_member` goes out on the next Places step (20
-  ticks); a change to `progress` alone at most once per 200 ticks.
+  ticks); a change to `step` alone at most once per 200 ticks.
 - **Gone**: when a told key's Place is removed or forgotten, or leaves the joiner's interest, a `gone` with the
   incarnation it was told under is sent once and the key leaves `told`. If the Place comes back into interest, or a
   removed one is restored, it is told afresh as a new view with a higher `seq`.
+
+`step` is the one coarse step of the Turning rung (never a bar and never a number): the authority works it out
+from the
+rung's `progress` as `min(3, (progress - 500,000,000) / 125,000,000)`, and the client shows it in words, 0 "just
+begun", 1 "under way", 2 "well on", 3 "nearly there" (the rung is Turning only from 500,000,000, §4.3). It is
+meaningful only for the rung `turning` names; the wire carries the step and never the progress value, so a player
+cannot work out a time to plenty (J5). The step is 0 whenever no rung is Turning.
 
 No name and no key is in it. A test destructures `PlaceView` exhaustively and pins its serialised size (its bincode
 bytes, as the `RegionPeople` test pins its own; not `size_of`).
@@ -1358,9 +1450,9 @@ client to server: HearthRequest { hearth: [i32; 3], op: Open | Refresh | Close, 
 server to client: HearthReply   { hearth: [i32; 3], incarnation: u64, view: Option<HearthViewBody> }  // None: closed
 HearthViewBody {
   stage: u8, alive: bool, quiet_line: bool,
-  materials: [(state: u8, bar: u8); 5],        // Short, Turning (bar 0 to 255), Plentiful
+  materials: [(state: u8, step: u8); 5],       // Short, Turning (step 0 to 3, as PlaceView), Plentiful
   asks: [u8; 3], free: u8 (bits),
-  members: Vec<Text<32>>, more_members: bool,  // at most 64 names, then "and others"
+  members: Vec<Text<32>>, more_members: bool,  // at most 64 names, alphabetical, then "and others"
   guests: Vec<(token: GuestToken, name: Text<32>)>,  // at most 16
   you_are_member: bool, may_welcome: bool,
 }
@@ -1415,17 +1507,19 @@ GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
     terminal result through `receive_typed_action`'s duplicate path (`ActionResults::repeat`).
 
 ### 11.4 What the player sees
-- The **Hearth window** (packet 82): the place's stage, the five materials each as Short, Turning (with a plain bar)
-  or Plentiful, which classes are free (from S3), "This place has gone quiet." when it has, what the place is short
-  of (§4.7), the roll, and from S2 the present guests with a Welcome button for members. Every name shown passes the
+- The **Hearth window** (packet 82): the place's stage, the five materials each as Short, Turning (one of four steps
+  in words: "just begun", "under way", "well on", "nearly there"; never a bar or a number) or Plentiful, which
+  classes are free (from S3), "This place has gone quiet." only when `quiet_line` is set (§4.6), what the place is
+  short of (§4.7), the roll, and from S2 the present guests with a Welcome button for members. Every name shown
+  passes the
   shared sanitiser S0 adds (`display_text::sanitise`: control and bidirectional characters removed, then cut at a
   character boundary to 32 characters and 32 bytes).
 - **Satoshi** gains lines for the first Camp, the first slip, and the first walk out of a turned place into a
   scarce one.
 - **Crossing a Place's edge**: a two-word toast at most once a minute, "Entering <stage>" / "Leaving <stage>", and
   the HUD hunger bar gains a small leaf while `fed` applies.
-- The F3 Grown-up panel gains a "Places" block: count of Places by stage, the tide as a percentage, the pace. These
-  are world figures, never a person's.
+- The F3 Grown-up panel gains a "Places" block: count of Places by stage, the same four steps for any Turning
+  material (no tide figure and no percentage), the pace. These are world figures, never a person's.
 - Every new string passes `copy_lint`. Its automatic scan covers only top-level `*_ui.rs` files and `menu.rs`, so the
   strings in `places/`, `places_client.rs` and `satoshi.rs` are added to its list by name.
 
@@ -1434,9 +1528,12 @@ GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
 The old hard line was "bloom output is presentation only". The new hard lines, binding on every slice:
 
 1. **The turn belongs to a place, never a person.** Capacity, progress, Life and every freedom are properties of a
-   Place. No player has a turn score, a contribution count or a rank.
-2. **Standing is a yes or no per place.** It is shown only as a roll of names at that place's Hearth. It never
-   leaves the world.
+   Place. No player has a turn score, a contribution count or a rank. The game keeps, on the host's machine only, the
+   working figures it needs to judge a deed (a day's net gift, which kinds are earned, the cells seen this run); they
+   are never shown to anyone, never sent to any client, dropped on export and when a row expires, and are not a score
+   (J25).
+2. **Standing is a yes or no per place.** It is shown only as names, on the surfaces §7.4 lists, none with a number.
+   It never leaves the world.
 3. **Nothing is convertible.** No freedom, stage or standing can be traded, sold or turned into anything.
 4. **The Hearth is the authority on a place's state.** The colour on screen is each client's own impression, drawn
    by its `BloomField` from slightly different inputs (co-presence, the Feast surge, what it has loaded, region by
@@ -1473,7 +1570,10 @@ Edits each slice must make as it lands (S1 makes the first group; later slices t
   `tools/sites/project/templates/built.html`): the safety page's sentence that the game shows aliveness "never as a
   number about a person" stays true; add nothing about the turn until the slice is live (red line 4: copy never runs
   ahead of code). Site edits are a separate change from the engine slice and go out with the release that ships it.
-  No copy, in the game or out of it, says a place cannot be harmed: it says what §7.5 protects.
+  No copy, in the game or out of it, says a place cannot be harmed: it says what §7.5 protects. Player-facing words
+  never call a place "safe" or "safe from" anything: the rules cover night spawns, chasing and melee contact only,
+  so the copy says "quiet nights" (internal names such as `safe`, `safe_at` and `SafeNights` stay). Each
+  slice's build brief names "safe" and "cannot be harmed" as banned player words.
 
 ## 13. Red-line check (this spec)
 
@@ -1556,7 +1656,10 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - Dedicated servers show no villagers, so greetings and crew figures are absent there until villager population
   reaches dedicated servers. They schedule no raids either.
 - Crews and "Lent a hand" wait on companion slices.
-- Guests without a verified key can never hold standing, found a place or restore a removed one.
+- A player with no verified key (only on the local network, J26) can never hold standing, found a place or restore a
+  removed one.
+- A guest can still be delayed on the way to standing by a server restart (§7.2) or by an operator setting
+  `standing_deeds` high; people of the place cannot stop it (J13).
 - A save cut short, or a server save with a failed chunk write, leaves chunk files and the save record from different
   saves (§11.2, "Interrupted saves"). As built, a block placed since the last commit can then come back twice (in its
   chunk and in the old inventory), a block broken since can be lost or come back, and a mined-out chunk whose file

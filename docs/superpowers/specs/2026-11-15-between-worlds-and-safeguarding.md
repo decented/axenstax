@@ -1,4 +1,4 @@
-# Between worlds, and safeguarding: open Plans, the maker's mark, the railway Gate, family controls
+# Between worlds, and safeguarding: open Plans, the maker's mark, the railway Gate, household controls
 
 Status: BUILD SPEC, 2026-11-15. Companion to `2026-11-15-living-world-tier3-the-turn.md` and
 `2026-11-15-living-world-tier3-works-and-blimp.md`. Not built. Tags: **[O]** owner-decided, **[D]** delegated,
@@ -12,7 +12,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
 
 - **B1 [O]. People and ideas cross; materials never do.**
 - **B2 [O]. Plans are always open.** Anyone who can see a built thing may take its Plan. There is no option to close
-  a Plan and no time limit.
+  a Plan and no time limit. [P] The one exception is a host's own world, not the maker's choice: a host may refuse a
+  listed mark's Plans there, and a dedicated server refuses Plans from outside by default (§3.6); put to the owner.
 - **B3 [O]. No AxeNStax catalogue.** Plans spread as built things seen in worlds, as files passed between people,
   and as libraries that players host. A forked "library world" is fine.
 - **B4 [O]. A name stays in its world; a mark travels.** A Plan that leaves a world carries no name and no
@@ -25,9 +26,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   their world. Only what a person signed themselves can travel.
 - **B7 [O]. Worlds join by railway.** A Gate arch at the end of a straight run of track, crossed at speed; a signal
   lamp; ordinary ground behind the arch; both hosts build an end and the line runs only while both agree.
-- **B8 [P]. By default a player may visit only worlds hosted by their own contacts.** Friend-of-a-friend travel is
-  a step up that needs an admin's grant, as B5. (Proposed to the owner alongside B5; the owner's confirmation was
-  of the washing order, so this is the default, not a recorded decision.)
+- **B8 [O]. By default a player may visit only worlds hosted by their own contacts.** Friend-of-a-friend travel is
+  a step up that needs an admin's grant, as B5.
 - **B9 [O]. Safeguarding is built in, not bolted on**, and is in place before anything carries a name out of a
   world and before the railway.
 - **B10 [P]. The mark lives beside the Plan, never inside it.** `PlanData` does not change. (Its hash covers the
@@ -59,11 +59,13 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   judges a player old enough and responsible enough may turn it on (a friend of a friend on a server is a fair
   case). This knowingly replaces the 2026-09-28 ruling that chat could not be raised by a signature a person can
   name for themselves; the slice that builds it updates `CLAUDE.md` and the world-chat foundation doc.
-- **B23 [O]. The Bitcoin switch is a reserved slot only.** `Sats` keeps its name in the capability list and
-  nothing else is done for it: no admin line, no grant path, no request, no test and no work. The existing flag
-  is left alone. (Owner: Bitcoin is very low priority while the game turns to plenty.)
+- **B23 [O]. The Bitcoin switch is a reserved slot only.** `Sats` exists only as a variant of the capability enum,
+  denied like every other step up by the generic deny test; nothing else is done for it: no admin line, no grant
+  path, no request, no test of its own and no work. The existing flag is left alone. (Owner: Bitcoin is very low
+  priority while the game turns to plenty.)
 - **B24 [O]. A server is reached through contacts or a Keep, on every machine.** No joining a stranger's server
-  by typing its address; the way in is the operator being a contact, or a Keep (§7.5).
+  by typing its address; the way in is the operator being a contact, or a Keep (§7.5). [P] The one exception is play
+  on the local network, which the owner has not confirmed (§7.5).
 - **B25 [O]. Lean into a player's own hardware (the Keep).** A Keep is the owner's always-on box; the transport
   the game already uses for hosted play (Fray) is part of it, and so is Bothy, the owner's identity and backup
   service; a person's Stash lives in it when they have one, and it runs the owner's private relay. **Some
@@ -106,7 +108,8 @@ slice S17 and waits for the Keep only for its backup path.
    Handover also reads the owner: the checkpoint import's `validate_metadata` refuses metadata that already names
    one, and its receipt compares it with the successor persona. Export sanitisation stays separate from handover
    metadata and receipt validation and changes neither.
-2. **A world archive handed to someone else names nobody in its records.** (Free text a player typed and pictures a
+2. **A world archive handed to someone else has its keys and name tables removed from its records.** (Free text a
+   player typed and pictures a
    player drew, such as signs, waypoint names, exhibit labels and exhibit images, are theirs and travel as they are;
    §10 says so.) Export does **not** reuse the handover neutralisation: that keeps identities on purpose
    (`handover::live::eligibility::neutralise` turns local seat 0 into the source's npub and leaves npubs as they
@@ -127,7 +130,7 @@ slice S17 and waits for the Keep only for its backup path.
    | Plan bodies and plaque chains (`PlanData.author_npub`, `DerivationLink.author_npub`) | nothing in production (item 5 pins it), but a loaded save is not bound by that: `plan_store` accepts any body whose marker matches, and `plan::content_hash` covers the author | not rewritten, because a Plan's hash covers the field (B10). Instead export is **refused** when any of these fields is non-empty (the preflight below) |
    | Block authors (`block_authors`), Plot last-seen times (`plot_succession`) | keys and seats | dropped, as built |
    | `WorldMeta.world_override` | an override set's `author_npub`; nothing writes the field in production today | dropped [P] |
-   | Place founders, members, pending deeds, welcomes, last names (field 64, from S1) | keys and names | founders set to `None`, the lists emptied (T §11.2) |
+   | Place founders, members, pending deeds, welcomes, last names (field 64, from S1) | keys and names | founders set to `None`, the lists emptied (T §11.2); this row is built and tested by S1, not S0 |
 
    Raid-kill tallies and raid contribution rows are kept: they hold seat numbers, not identities. Joiner records
    (`joiners/`) and the handover folder are never in an archive, which holds only `world_meta.json`, `world.dat`,
@@ -158,7 +161,10 @@ slice S17 and waits for the Keep only for its backup path.
    Production never writes an author, so ordinary play never meets the refusal; it exists so that a hand-made or
    future save cannot leak one. The rule stands until a migration that moves authors out of the hashed fields exists.
 
-   The test `an_exported_world_names_nobody` builds a world holding one of every row above, each naming a fixed test
+   The test `an_exported_world_names_nobody` (the name is shorthand: it proves that keys and name tables are removed
+   from the records, and claims nothing about signs, labels, pictures or buildings, §10) builds a world holding one of
+   every row above except the last, whose field does not exist until S1 (S1's
+   `an_exported_world_keeps_the_turn_and_drops_the_founder` covers it), each naming a fixed test
    key in its hex and `npub1` forms where the type can hold one, plus `owner_pubkey` and `published_to`; its Plans,
    chains and plaques carry empty authors, as production writes them. It decompresses every member of the archive
    and inspects the decoded records: `world_meta.json` through serde, `world.dat` through the save decoder, and each
@@ -210,7 +216,8 @@ machine. Open Plans (B2), crews for joiners, the Library and a joiner's own expo
 - **Download**: `ItemAction::PlanCopy { source }` where `source` is a plaque cell, a laid blueprint cell or a
   Library slot. The authority checks reach and admission, then sends the body by the same chunks, and grants the
   marker item to the joiner's shadow. Costs the taker 1 Blueprint Paper. In a place where Wood is free the paper is
-  free too, as an explicit item-cost exemption this slice writes for `PlanCopy`, where the paper is charged: it asks
+  free too [P, E13 in T §0: this changes what a copy costs and is put to the owner], as an explicit item-cost
+  exemption this slice writes for `PlanCopy`, where the paper is charged: it asks
   `places::class_free_at(world, x, z, Wood)` at the source cell, the one shared predicate that `places::free_here`
   and the `free` bits of `Boons` are built on (T §6), because `free` itself waives only the cost of placing a block.
   S6 depends on nothing, so it may land before S3: built before S3, it always charges the paper; after S3, it uses
@@ -282,7 +289,8 @@ symbol in blocks; that is what §3.6 is for.)
   is refused on upload, and standing copies' plaques stop offering copies. Marks are listed by their two words or
   hex.
 - Operator policy `plans_from_outside: host | members | anyone`, default **`anyone` on a home host** (its joiners
-  are already the host's contacts) and **`host` on a dedicated server**.
+  are already the host's contacts) and **`host` on a dedicated server**. Both are the host's choice about their own
+  world, never the maker's (the exception to B2).
 - Removing a build is the ordinary block edit; the host is always allowed to.
 
 ### 3.7 Who can link a mark to a person (stated plainly)
@@ -318,8 +326,9 @@ A player who goes from world A to world B is an ordinary joiner in B:
   track; the recipe is set at build) that anyone can make from the first day, in any world, whether or not it
   has Places or the turn. **A world may hold one working arch on that footing: one line to one friend's world.**
   That is enough for two friends to join their worlds for an afternoon. **A Station** (the Great Work, W §3.7)
-  is what makes a place a junction: a place with a finished Station may hold up to 4 more working arches (a Work
-  is raised once in a Place, W §3.1). A further arch built without that allowance looks right and stays dark,
+  is what makes a place a junction: a place with a finished Station may hold up to 4 more working arches (2 for a
+  lesser Work; a Work is raised once in a Place, W §3.1). A further arch built without that allowance looks right
+  and stays dark,
   and looking at it says "One line runs from here. A Station lets a place hold more." The numbers (1 and 4) are
   first guesses [P].
 - **Two kinds of line, one arch block (owner, B26).** An arch works in any world. A line runs while both of its
@@ -336,12 +345,13 @@ A player who goes from world A to world B is an ordinary joiner in B:
 - **The buffer**: the cell under the arch. A cart that is not crossing parks there, as at any terminus.
 
 ### 5.2 Naming the other end
-- The host (a member of the place, on the host's own machine or with operator rights) sets the arch's
+- The host, or whoever has operator rights (in a turned place, a member too), sets the arch's
   **destination**: one of the host's own contacts at Kin or Kith. The arch stores that contact's persona key in its
   block entity (`World.gates`, **`WorldSave` field 69**, names a person, **dropped by world export**).
 - The arch shows the contact's pet name **only to a viewer who has that contact**; everyone else sees "A line to
   another world."
-- **Both ends**: the line is open only if the destination host has an arch whose destination is this host (§5.4).
+- **Both ends**: the line is open only if the destination host has an arch whose destination is this host (§5.3,
+  step 3).
 
 ### 5.3 Riding through
 1. A player rides a cart onto the run-up. Their client checks, locally: is the destination in **my** contacts at Kin
@@ -388,7 +398,8 @@ joiner is placed standing at the arch.
 - Offer payload (kind 20900, sealed, runtime key to runtime key): one appended optional field `arriving_from`.
 - Answer payload (20901): refusal reason `NoLine` appended.
 - `ItemAction::Gate { cell, op }` appended (`SetDestination(persona key)`, `ClearDestination`). The authority
-  accepts it only from the host or a member with operator rights, and only for a key that is one of the host's
+  accepts it only from the host or whoever has operator rights (in a turned place, a member too), and only for a
+  key that is one of the host's
   contacts at Kin or Kith; the arch's block entity then holds the key (§5.2).
 - `JoinRequest`: `arriving_from: Option<[u8;32]>` appended, so the authority can place the joiner. One
   `PROTOCOL_VERSION` bump. No relay sees any of it (it rides inside the existing sealed payloads and the direct
@@ -423,10 +434,10 @@ runs no line, no station list and no index of worlds.
   are unlinkable keys; secrets stay on the maker's device (0600); letters stay on the two machines concerned.
 - **4, positioning**: the copy is travel and building ("a line to another world"), never friends, follows or feeds.
 - **Grokster corollary**: the default is the safe one for everyone; there is no tick-box, flag, file or build that
-  lifts B5 or B8. Raising happens only by a grant signed in the admin's own signer (§7.5), and the documentation
-  says plainly where those controls stop (§7.10).
+  lifts B5 or B8. Raising happens only by a grant signed in the admin's own signer (§7.5), and the operator's
+  reference says plainly where those controls stop (§7.10).
 
-## 7. Safeguarding and family controls (B9, B12 to B19)
+## 7. Safeguarding and household controls (B9, B12 to B19)
 
 Revised 2026-11-15 after the owner's decisions on a single install. The earlier PIN "Family lock" is withdrawn
 (B13) and replaced by the **machine admin**. The rule that runs through all of it (owner): **the parent is
@@ -496,7 +507,8 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   when the game closes, so the next person to sit down is not the admin.
 
 ### 7.4 Players on an administered machine
-- **A new persona cannot sign in until an admin approves it** (one signature, "<name>, <short key> may play
+- **A new persona cannot sign in until an admin approves it** [P: not among the owner's decisions; put to the owner]
+  (one signature, "<name>, <short key> may play
   here"). This is on from the moment an install has an admin, with no exception for a machine whose other players
   use local seats. A persona made on the side therefore goes nowhere on that machine.
 - **Look-alike warning.** If a persona's display name matches one already known on the machine or in a player's
@@ -504,7 +516,7 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   and shows the short key. (Name clashes already get a key suffix in multiplayer; this builds on it.)
 - **Approved contacts (interim, B17).** For a player who is not an admin, only contacts an admin has signed off
   count for online admission, for joining, and for guest sign-in. One approval per friend. A switch on the admin
-  page ("New contacts need my yes", on by default for non-admin players) turns it off for families whose identity
+  page ("New contacts need my yes", on by default for non-admin players) turns it off for households whose identity
   app already does this. It can be retired if contact approval becomes readable from the identity layer.
 - **Players with no persona** (someone on a local seat) hold the local-play default only, with no online play by
   contact and no chat, and can be given nothing more, because there is nothing to attach a grant to. An admin's
@@ -538,7 +550,10 @@ checks it). A room code or an invite link is likewise only a way to find a world
 Keep owner has not chosen (a contact, or the one persona an invite was made for, B25), so a link passed on to a
 stranger does nothing. To use a new server a player adds its operator as a contact, which on an administered
 machine is the admin's one approval per friend. So there is no separate "join by address" line. The rule applies
-on every machine, administered or not. Play on the local network, between machines in one house, is unchanged.
+on every machine, administered or not. [P: the owner has not confirmed the local-network exception] Play on the
+local network, between machines in one house, is unchanged. A player with no verified key exists only on the local
+network and on local split-screen seats, and a guest-open server can be reached only on the local network, or by a
+signed-in player whose contact operates it; there is no case of joining a stranger's server with no key.
 
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
 scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
@@ -566,14 +581,16 @@ answer.
 **A shared screen.** Anything every seat can see or hear takes the tightest seat's permissions.
 
 ### 7.6 Guests on someone else's machine (B16)
-Two keys, each held by the right person. The host admin controls the machine; the guest's own admin controls
+("Guest" here is a visitor on a shared machine. It is not the "guest" of a Place, T §7, who is a person not yet of
+that place.) Two keys, each held by the right person. The host admin controls the machine; the guest's own admin
+controls
 what the guest may do.
 
 - **The machine admin decides whether guests are allowed at all**: Off, Local game only, or Local game plus what
   the guest's own grants allow. Default: Local game only.
 - **A guest must be an approved contact of a player who lives on that machine** (§7.4).
 - **A guest's profile, worlds and travelled grants come from the guest's own Keep, and from nowhere else**
-  (owner, 2026-11-15). Their Stash lives there, on their family's hardware. Nothing of a guest's is fetched from
+  (owner, 2026-11-15). Their Stash lives there, on their own hardware. Nothing of a guest's is fetched from
   a public relay, so a guest's grants never rest on someone else's server, sealed or not. A guest with no Keep
   signs in and plays the local game on the host's machine, with nothing carried over. **At sign-out the guest's
   profile, worlds and grants are removed from the host machine.** **Verify at slice start** how a signed-in
@@ -597,26 +614,30 @@ what the guest may do.
 ### 7.7 Operator settings (for whoever hosts)
 Collected on one hosting panel page and as documented flags: require sign-in (built), allow and block lists
 (built), chat level (built), `standing_deeds`, `plans_from_outside`, `refused-marks.txt`,
-letters and visa rules (when built). An operator can only tighten. The operator doc states what is not enforced.
+letters and visa rules (when built). An operator can only tighten safeguards. The operator doc states what is not
+enforced.
 
 ### 7.8 What the game tells a grown-up
 A plain "For grown-ups" page in the player guide and in Settings: what leaves this device (nothing to AxeNStax;
 your identity key to the hosts you join), what other players in a world can see, what a Plan file contains, what
-the admin controls do, and where they stop (§7.10). Site and guide copy says "controls for the grown-up who sets
+the admin controls do, and one line on recovery: "If you lose your signer, whoever administers this computer can
+reset the game's admin." The list of where the controls stop (§7.10) is for this spec and the operator's reference
+and is not put on a player-facing page. Site and guide copy says "controls for the grown-up who sets
 them up", never "safe for children out of the box", and never ahead of the release that ships them.
 
 ### 7.9 What this revises
 - B5: a name now travels when an admin has granted `NameTravels`, not only when the identity layer vouches.
 - B8: travel beyond contacts opens by an admin's grant.
-- B13: the PIN Family lock is withdrawn. A family with no identity app has no in-game admin; a player with no
+- B13: the PIN Family lock is withdrawn. A household with no identity app has no in-game admin; a player with no
   persona cannot play online by contact or chat at all, and the computer's own accounts are the control.
 - `CLAUDE.md` (the comms-policy debt entry and the "gated at a real capability boundary" wording), Spec 08 and
   the world-chat foundation doc are updated by the slice that builds this.
 
-### 7.10 Where it stops (stated on the admin page and in §10)
+### 7.10 Where it stops (for this spec and the operator's reference; no player-facing page carries this list)
 - On a machine nobody has set up, any player with a persona of their own can claim admin. The controls for that
   are the computer's administrator account and, on a phone, the device's own controls.
-- Without the whole-computer lock, deleting the game's data resets the admin. A phone has no such lock; there
+- Without the whole-computer lock, the admin record sits in the game's own per-user data, so whoever can change
+  that data can reset the admin. A phone has no such lock; there
   the device's own controls are what keep the game's data in place.
 - An admin whose signer is set to always allow the permissions pairing has, in effect, switched the asking off.
 - A modified build ignores all of it. Control of what is installed belongs to whoever looks after the machine.
@@ -687,5 +708,6 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
   up; that part waits for the Keep to be finished and in ordinary players' hands.
 - A crossing takes as long as a join does today; on a slow link the 16-cell run-up may not be enough and the lamp
   stays red until the answer arrives (a longer run-up helps, and is a thing a host can build).
-- The admin controls stop where §7.10 says they stop, and the admin page says so.
+- The admin controls stop where §7.10 says they stop; this spec and the operator's reference say so, and the admin
+  page carries only the one recovery line of §7.3.
 - A new request for a guest cannot reach the guest's own admin from a friend's machine in v1 (§7.6).

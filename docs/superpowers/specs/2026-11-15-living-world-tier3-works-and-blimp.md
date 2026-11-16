@@ -193,22 +193,24 @@ replaced that with two sizes.)
 
 ### 3.6 Raising day
 When a `Raise` step completes: the Lamp (or the Work's final piece) is placed by the authority, every body present
-gets the existing Feast effect once (a Feast surge at the spot, `World::note_feast` with the number present), the
-place's Life gains a people surge, and each player present who is of the place is recorded "at the raising".
+gets the existing Feast effect once (a Feast surge at the spot through `World::note_feast`, the same size whatever the
+number present), the place's Life gains a people surge of one fixed size, and each player present who is of the
+place is recorded "at the raising".
 
 ### 3.7 Gifts
 A gift is a rule that holds while the Work stands and the place is alive.
 
 | Work | Gift | Rule |
 |---|---|---|
-| The Lighthouse (id 1), built first | Safe nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks. A death in the halo keeps everything and returns the body at this place's Hearth (T §6.3) |
+| The Lighthouse (id 1), built first | Quiet nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks. A death in the halo keeps everything and returns the body at this place's Hearth (T §6.3) |
 | The Station (id 2) | The place becomes a junction | a world can hold one working Gate arch without it; a finished Station lets its place hold up to 4 more (lesser Work: 2 more). Specified in `2026-11-15-between-worlds-and-safeguarding.md` §5.1 |
 | The Library (id 3) | The place's Plans, open to all | a block where every Plan first drawn in the place is kept; anyone admitted may take a copy. Needs Plan bodies on the authority (same spec, §2). **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Site Board shows it greyed with "A Library needs a Keep to stand on." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
 Only the Lighthouse is fully specified for building now. Ids 2 to 4 are reserved; each gets its own definition file
 and a short spec when it is built. The Lighthouse's wider safety is a halo answered by `places::safe_at` (T §3.3),
-the same seam S4 builds, which returns the source Place, so no call site changes when it lands: a safe footprint
+the seam S1 builds (with an empty halo list; S9 fills it), which returns the source Place, so no call site changes
+when it lands: a safe footprint
 wins over any halo, and where halos overlap the Place with the lowest key is the source (T §3.3).
 
 ## 4. Who did what (W6, W12)
@@ -234,7 +236,7 @@ No deed carries a number. A player appears once per line. The order within a lin
 A finished Work places a **Work Plaque** (block 389; reuses the Architect Plaque layer). Its window shows the
 Work's name, the day it was finished, and the deed list as lines of names, like the credits of a film. It is sent
 only to a player who opens it, as a private, request-scoped view on the pattern of the Hearth view (T §11.3), never
-as one of the block views streamed to everyone holding a chunk; S9 takes its own packet tag. Names are by current
+as one of the block views streamed to everyone holding a chunk; S9 takes packet tag 83. Names are by current
 roster name, sanitised as the Hearth's are, capped at 16 names a line and the line "and others" beyond. Players
 without a verified key appear as "a traveller".
 
@@ -283,7 +285,11 @@ place." Requests: `ItemAction::Work { stone, op }` appended (`Pick(id)`, `Raise`
   T9 rule). There is no feed, follower or like count; a garland count is capped and never shown as a number.
 - **Hard lines** (first spec, §12): a deed list names people, which the Tier 2 line "never shown per person" did
   not allow. The revised line is: *no number about a person, anywhere; a record of named deeds at one Work is
-  allowed, shown only at that Work*. Spec 05 §16, `docs/player-guide/who-built-it.md` and the safety page sentence
+  allowed, shown only at that Work*. What the game keeps to judge a deed is the first spec's J25 sentence word for
+  word: the game keeps, on the host's machine only, the working figures it needs to judge a deed (a day's net gift,
+  which kinds are earned, the cells seen this run); they are never shown to anyone, never sent to any client,
+  dropped on export and when a row expires, and are not a score. Spec 05 §16, `docs/player-guide/who-built-it.md`
+  and the safety page sentence
   "a world does remember which signed-in player placed each block" are edited when the slice ships, to say that a
   finished Work shows who helped.
 
