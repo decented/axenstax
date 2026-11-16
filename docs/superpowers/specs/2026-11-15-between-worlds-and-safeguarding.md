@@ -220,7 +220,7 @@ machine. Open Plans (B2), crews for joiners, the Library and a joiner's own expo
 - **Download**: `ItemAction::PlanCopy { source }` where `source` is a plaque cell, a laid blueprint cell or a
   Library slot. The authority checks reach and admission, then sends the body by the same chunks, and grants the
   marker item to the joiner's shadow. Costs the taker 1 Blueprint Paper. In a place where Wood is free the paper is
-  free too [P, E13 in T §0: this changes what a copy costs and is put to the owner], as an explicit item-cost
+  free too [D, E13 in T §0: this changes what a copy costs; delegated to this spec by the owner, 2026-11-16], as an explicit item-cost
   exemption this slice writes for `PlanCopy`, where the paper is charged: it asks
   `places::class_free_at(world, x, z, Wood)` at the source cell, the one shared predicate that `places::free_here`
   and the `free` bits of `Boons` are built on (T §6), because `free` itself waives only the cost of placing a block.
