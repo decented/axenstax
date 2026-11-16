@@ -36,6 +36,8 @@ const SAVE_BEFORE_DAY_MARK: u64 = 23_980;
 /// A full wrap of the scan order is 81 steps (1,620 ticks): each run lasts past one.
 const END_OF_FIRST: u64 = SAVE_BEFORE_RECOUNT + 1_700;
 const END_OF_SECOND: u64 = SAVE_BEFORE_DAY_MARK + 1_700;
+/// The first rung's progress each Place starts with: no crop, animal or Works block supplies it, so it falls.
+const SEEDED_PROGRESS: u32 = 900_000_000;
 /// The Y the platforms, Hearths and Shelves are on.
 const Y: i32 = 201;
 
@@ -134,6 +136,8 @@ fn the_run() -> TestHost {
             w.set_block((key.cx + dx) * 16 + 3, Y, key.cz * 16 + 3, block::STONE);
         }
         super::places::place_hearth(w, hearth, &founder).expect("the Hearth founds a Place");
+        // A rung part-way up, so the fall each step (which reads the Place's `strain2`) is a state to compare.
+        w.places.places.get_mut(&key).expect("the Place").rungs[0].progress = SEEDED_PROGRESS;
         if i > 0 {
             let cell = shelf_of(i);
             w.place_player_block(cell.0, cell.1, cell.2, block::COMMONS_SHELF);
@@ -200,12 +204,36 @@ fn a_saved_and_restored_world_makes_the_same_later_decisions() {
     let mut a = the_run();
     // (name, run, the tick it ends at)
     let mut restored: Vec<(&str, TestHost, u64)> = Vec::new();
+    // What the uninterrupted run held at each save: (Life, first rung's progress) per Place.
+    let mut at_save: Vec<[(u16, u32); 3]> = Vec::new();
+    let held = |a: &TestHost| KEYS.map(|k| {
+        let p = &a.server.world.places.places[&k];
+        (p.life, p.rungs[0].progress)
+    });
     for tick in START + 1..=END_OF_SECOND {
         step(&mut a, tick);
         for (_, r, end) in restored.iter_mut() {
             if tick <= *end {
                 step(r, tick);
             }
+        }
+        // The saves are where they say: a recount is due on the very next step, and the day turns on it.
+        let counted = |a: &TestHost| KEYS.map(|k| a.server.world.places.places[&k].counted_tick);
+        let day_marked = |a: &TestHost| KEYS.map(|k| a.server.world.places.places[&k].day_marked);
+        if tick == SAVE_BEFORE_RECOUNT {
+            for (key, c) in KEYS.into_iter().zip(counted(&a)) {
+                let due = c.expect("counted at its first step") + 1_200;
+                assert!(due > tick && due <= tick + 20, "{key:?}: the recount is due on the next step, counted {c:?}");
+            }
+        }
+        if tick == SAVE_BEFORE_RECOUNT + 20 {
+            assert!(counted(&a).iter().all(|c| *c == Some(tick)), "the step after the first save recounts");
+        }
+        if tick == SAVE_BEFORE_DAY_MARK {
+            assert_eq!(day_marked(&a), [0; 3], "no day mark yet: the day turns at the next step");
+        }
+        if tick == SAVE_BEFORE_DAY_MARK + 20 {
+            assert_eq!(day_marked(&a), [1; 3], "the day mark is taken on the step after the second save");
         }
         if tick % 20 == 0 {
             for (label, r, end) in &restored {
@@ -217,6 +245,7 @@ fn a_saved_and_restored_world_makes_the_same_later_decisions() {
         if tick == SAVE_BEFORE_RECOUNT || tick == SAVE_BEFORE_DAY_MARK {
             let first = tick == SAVE_BEFORE_RECOUNT;
             let bytes = persist_and_checkpoint(&mut a);
+            at_save.push(held(&a));
             // Save and load: the folder the save wrote, opened as a restart opens it.
             let l = loaded();
             // Checkpoint and restore: the Keep's own API.
@@ -248,6 +277,13 @@ fn a_saved_and_restored_world_makes_the_same_later_decisions() {
         assert!(p.columns.iter().filter(|c| c.scanned()).count() >= 81, "{key:?}: every column scanned");
     }
     assert!(is_looted(shelf_bytes(&a)[0]) && is_looted(shelf_bytes(&a)[1]), "both Shelves fell to 60: looted");
+    let end = held(&a);
+    assert_eq!(at_save.len(), 2);
+    for (i, key) in KEYS.into_iter().enumerate() {
+        assert!(end[i].1 < at_save[1][i].1 && at_save[1][i].1 < at_save[0][i].1, "{key:?}: the rung kept falling after each save");
+        assert!(w.places.places[&key].life_known, "{key:?}: Life is known");
+    }
+    assert!(end != at_save[1] && end != at_save[0], "Life and progress moved after each save");
     let strain = |i: usize| w.places.places[&KEYS[i]].strain2;
     assert!(strain(1) > strain(0) && strain(2) > strain(0), "a looted Shelf strains the Place at its day mark");
     let _ = world_dir(NAME);

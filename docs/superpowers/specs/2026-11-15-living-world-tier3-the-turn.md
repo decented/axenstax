@@ -1322,8 +1322,9 @@ mode that is current; Shelf enumeration and the Commons list read evicted column
 `World::commons_areas_held`), and every heat source counts (no cap). The restore check of §11.2 is
 `places_save::restore` calling the same `sweep_hearths` and `sweep_lighters` the step starts with: it judges a cell
 only in a column the world holds (live or evicted). Every load reads all saved chunk files before it applies the
-record, so an unheld column there is one no chunk file was written for (or a Keep restore's stale file it dropped); the
-first Places step's sweep then makes the same check once that column is loaded.
+record (a file that fails to decode is set aside and its chunk regenerates), so an unheld column there is one no chunk
+file was written for (or a Keep restore's stale file it dropped); the first Places step's sweep then makes the same
+check once that column is loaded (the sweep does not run in Creative, so it waits for Survival).
 
 **Restore must not change the future.** An uninterrupted run and a run that is saved and restored, or Keep
 checkpointed and restored through the `authority_checkpoint` API, make identical later decisions: the same columns
