@@ -75,9 +75,9 @@ spec's proposal, chosen where the conversation left a gap; it is the default.
   limits to lift, and the other three are authored spaces. The owner's decision on existing worlds (§2.4) covers
   only worlds that already exist; that a world made Creative or flat never turns, whatever the pace, is this
   spec's own call, put to the owner. §2.3.
-- **J24 [P]. One sentence for what a guest may break, used word for word wherever the rule is stated.** "Inside a
+- **J24 [O]. One sentence for what a guest may break, used word for word wherever the rule is stated.** "Inside a
   place, in Survival, a guest may place blocks but may not break, harvest, blast or burn a block another player
-  placed; people of the place may." Put to the owner, awaiting an answer; the default until then. §7.5.
+  placed; people of the place may." Confirmed by the owner, 2026-11-16. §7.5.
 - **J25 [P]. What the game keeps to judge a deed.** The game keeps, on the host's machine only, the working figures
   it needs to judge a deed (a day's net gift, which kinds are earned, the cells seen this run); they are never shown
   to anyone, never sent to any client, dropped on export and when a row expires, and are not a score. For the
@@ -1000,7 +1000,7 @@ Standing gates:
   place is Wild or Camp (§3.1). Becoming a member does not at once allow demolition. A refused break gets the new
   `EditRefusal::NotOfThisPlace` (a joiner) or the toast (a seat): "Only people of this place can change that." for a
   guest, and "Not yet. New people of a place wait three days." for a member of fewer than 3 lived days.
-- **The guest rule [P, J24].** "Inside a place, in Survival, a guest may place blocks but may not break, harvest,
+- **The guest rule [O, J24].** "Inside a place, in Survival, a guest may place blocks but may not break, harvest,
   blast or burn a block another player placed; people of the place may." Here "placed" means a block with a recorded
   author, whoever the author is, so another guest's block and a crop a member planted are covered alike. This is the
   built Commons rule (`World::commons_protects`) applied place-wide to guests. For blasts and fire the table below is
