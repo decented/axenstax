@@ -635,6 +635,10 @@ pub struct HostedServer {
     /// like `chunk_pushes` and reset with them: what each joiner was last told
     /// of builders and use per region, and when it may be told again.
     people_sent: Vec<crate::region_people::PeopleSent>,
+    /// Per-slot Places state (Tier 3 S1, `places_wire`, packet 80): the delivery `seq`, whether
+    /// the connection's one full snapshot went, and what each key was last told as. Reset with
+    /// the slot's chunk push, so every connection starts with a full snapshot.
+    place_sent: Vec<crate::places_wire::PlaceSent>,
     /// `--chunk-sync`: which chunks a joiner is pushed (`touched` by default,
     /// Phase B2b; `all` pushes everything, B2a).
     chunk_sync: crate::chunk_push::ChunkSync,
@@ -1206,6 +1210,7 @@ impl HostedServer {
                 .map(|_| crate::chunk_push::ClientChunkPush::default())
                 .collect(),
             people_sent: (0..num_local_players).map(|_| Default::default()).collect(),
+            place_sent: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
             // Tests count verdicts, never time them: the time cap would make
@@ -1772,6 +1777,7 @@ impl HostedServer {
         self.entity_interest.push(Default::default());
         self.chunk_pushes.push(crate::chunk_push::ClientChunkPush::default());
         self.people_sent.push(Default::default());
+        self.place_sent.push(Default::default());
         self.num_local_players += 1;
     }
 
@@ -2485,6 +2491,7 @@ impl HostedServer {
             self.entity_interest[i] = Default::default();
             self.chunk_pushes[i] = crate::chunk_push::ClientChunkPush::default();
             self.people_sent[i] = Default::default();
+            self.place_sent[i] = Default::default();
         }
         log::info!("Slot {i} released");
         was_joined.then(|| {
@@ -4724,6 +4731,7 @@ impl HostedServer {
                 self.entity_interest[j] = Default::default();
                 self.chunk_pushes[j] = crate::chunk_push::ClientChunkPush::default();
                 self.people_sent[j] = Default::default();
+                self.place_sent[j] = Default::default();
                 j
             }
             None => {
@@ -4738,6 +4746,7 @@ impl HostedServer {
                 self.entity_interest.push(Default::default());
                 self.chunk_pushes.push(crate::chunk_push::ClientChunkPush::default());
                 self.people_sent.push(Default::default());
+                self.place_sent.push(Default::default());
                 self.transports.len() - 1
             }
         };
@@ -5291,6 +5300,7 @@ impl HostedServer {
                         self.chunk_pushes[i] =
                             crate::chunk_push::ClientChunkPush::new(req.render_distance);
                         self.people_sent[i] = Default::default();
+                        self.place_sent[i] = Default::default();
 
                         // Record the joining client's announced skin reference
                         // on its (already-created, at transport-accept time)
@@ -7465,6 +7475,21 @@ impl HostedServer {
                     let pkt = protocol::serialize_packet(protocol::PacketType::RegionPeople, &packet);
                     self.transports[i].send_to_client(&pkt);
                 }
+                // Tier 3 S1 (§11.3) — and the Places in its interest: the Places with a column it
+                // has been pushed, the first packet of its connection a full snapshot, then
+                // changed-only and `gone` (`places_wire::PlaceSent::plan`; seq per connection).
+                // Local seats read the table themselves and are sent none.
+                let standing = self.joiner_standing_key(i);
+                let planned = self.place_sent[i].plan(
+                    self.server_tick,
+                    &self.server.world.places,
+                    self.chunk_pushes[i].sent_columns().map(|(cx, cz, _)| (cx, cz)),
+                    standing.as_ref(),
+                );
+                for packet in planned {
+                    let pkt = protocol::serialize_packet(protocol::PacketType::PlaceState, &packet);
+                    self.transports[i].send_to_client(&pkt);
+                }
             }
         }
     }
@@ -7697,6 +7722,12 @@ impl HostedServer {
     #[cfg(test)]
     pub(crate) fn people_sent_for_test(&self, slot: usize) -> &crate::region_people::PeopleSent {
         &self.people_sent[slot]
+    }
+
+    /// Test-only: what slot `slot` has been told of Places (Tier 3 S1).
+    #[cfg(test)]
+    pub(crate) fn place_sent_for_test(&self, slot: usize) -> &crate::places_wire::PlaceSent {
+        &self.place_sent[slot]
     }
 
     /// Test-only: slot `slot`'s chunk-push state.

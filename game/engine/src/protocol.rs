@@ -177,6 +177,12 @@ pub enum PacketType {
     /// at most every 10 s, for regions the joiner has been pushed. A server
     /// never acts on one a client sends.
     RegionPeople = 79,
+    /// Server → Client only (protocol v102, Tier 3 S1): the Places in this joiner's interest
+    /// (`places_wire::PlaceStatePacket`): the first packet of every connection is a full snapshot,
+    /// then changed-only views and `gone` entries, each packet numbered with the joiner's own
+    /// delivery `seq`. Bits and a coarse step only, never a name, a key or a progress value. A
+    /// server never acts on one a client sends.
+    PlaceState = 80,
 }
 
 /// The payload of [`PacketType::KeepPass`]: the Keep's runtime public key and the
@@ -3101,6 +3107,13 @@ pub struct ServerAnnouncePacket {
 ///   Block 381, the Hearth (step 3 of the slice), is part of this same version: an
 ///   older peer would read the id as AIR. `EditRefusal::NotOfThisPlace` is host-internal
 ///   (a refused edit is sent back as any other is) and changes no packet.
+///
+///   Packet 80, `PlaceState` (step 5a), server to client: `PlaceStatePacket { seq, full,
+///   places: Vec<PlaceView>, gone: Vec<PlaceGone> }` (at most 64 of each list per packet),
+///   the Places in the joiner's interest. A `PlaceView` is 23 bincode bytes of bits and a
+///   coarse step, never a name, a key or a progress value. The first packet of a connection
+///   is the one full snapshot; then changed-only, each packet numbered with the joiner's own
+///   `seq`. An older peer drops the unknown tag, but the bump refuses it at join first.
 pub const PROTOCOL_VERSION: u32 = 102;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
@@ -3185,6 +3198,7 @@ pub fn deserialize_header(data: &[u8]) -> Option<(PacketType, &[u8])> {
         77 => PacketType::QuestView,
         78 => PacketType::KeepPass,
         79 => PacketType::RegionPeople,
+        80 => PacketType::PlaceState,
         _ => return None,
     };
     Some((tag, &data[1..]))
@@ -4830,7 +4844,8 @@ mod tests {
         }
         assert_eq!(deserialize_header(&[78, 0]).map(|(p, _)| p), Some(PacketType::KeepPass), "the Keep's return pass");
         assert_eq!(deserialize_header(&[79, 0]).map(|(p, _)| p), Some(PacketType::RegionPeople), "the people terms (v100)");
-        assert_eq!(deserialize_header(&[80, 0]), None, "no tag after the people terms");
+        assert_eq!(deserialize_header(&[80, 0]).map(|(p, _)| p), Some(PacketType::PlaceState), "the Places (v102)");
+        assert_eq!(deserialize_header(&[81, 0]), None, "no tag after the Places");
     }
 
     /// The Keep's return pass (tag 78): 64 bytes after the tag, host key then secret, and

@@ -53,7 +53,7 @@ pub struct Boons {
 }
 
 /// A Place is safe when it stands, is alive and its stage is Hamlet or above (T §6.3).
-fn is_safe(place: &Place) -> bool {
+pub fn is_safe(place: &Place) -> bool {
     !place.removed() && place.alive() && place.stage() >= Stage::Hamlet
 }
 
@@ -95,12 +95,14 @@ pub fn class_free_at(places: &Places, turn: u8, x: i32, z: i32, class: Material)
         .is_some_and(|p| p.alive() && p.rungs[class.rung().index()].is_plentiful())
 }
 
-/// The single question every call site asks (T §6).
-pub fn boons_at(places: &Places, turn: u8, x: i32, z: i32) -> Boons {
-    let safe = safe_at(places, x, z).is_some();
-    let Some(p) = live_place_at(places, turn, x, z).filter(|p| p.alive()) else {
+/// What a standing, alive Place grants, whatever the world's mode (T §6): the answer `boons_at`
+/// gives inside it, and the one the authority tells a joiner (`PlaceView`). `safe` is the Place's
+/// own (`is_safe`); a Place that is not alive grants nothing but that.
+pub fn place_boons(p: &Place) -> Boons {
+    let safe = is_safe(p);
+    if !p.alive() {
         return Boons { safe, ..Boons::default() };
-    };
+    }
     let mut free = MaterialSet::default();
     for m in [Material::Wood, Material::Stone, Material::Iron] {
         if p.rungs[m.rung().index()].is_plentiful() {
@@ -115,4 +117,13 @@ pub fn boons_at(places: &Places, turn: u8, x: i32, z: i32) -> Boons {
         crews: stage >= Stage::Village,
         air: stage >= Stage::Town,
     }
+}
+
+/// The single question every call site asks (T §6).
+pub fn boons_at(places: &Places, turn: u8, x: i32, z: i32) -> Boons {
+    let safe = safe_at(places, x, z).is_some();
+    let Some(p) = live_place_at(places, turn, x, z).filter(|p| p.alive()) else {
+        return Boons { safe, ..Boons::default() };
+    };
+    Boons { safe, ..place_boons(p) }
 }

@@ -303,8 +303,9 @@ mod tests {
             assert_eq!(deserialize_header(&[byte]).map(|(t, _)| t), Some(tag), "later tag {byte} appends without changing C3d");
         }
         assert_eq!(deserialize_header(&[78]).map(|(t, _)| t), Some(PacketType::KeepPass), "the Keep's return pass keeps tag 78");
-        assert_eq!(deserialize_header(&[79]).map(|(t, _)| t), Some(PacketType::RegionPeople), "the people terms (v100) are the last tag");
-        assert!(deserialize_header(&[80]).is_none(), "no tag past the people terms");
+        assert_eq!(deserialize_header(&[79]).map(|(t, _)| t), Some(PacketType::RegionPeople), "the people terms (v100) keep tag 79");
+        assert_eq!(deserialize_header(&[80]).map(|(t, _)| t), Some(PacketType::PlaceState), "the Places (v102) are the last tag");
+        assert!(deserialize_header(&[81]).is_none(), "no tag past the Places");
     }
 
     /// C3d run 19 — the `ToggleBlock` layout with its appended
