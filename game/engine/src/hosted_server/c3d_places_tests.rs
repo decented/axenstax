@@ -234,3 +234,34 @@ fn a_strict_joiners_client_predicts_a_claimed_land_before_it_takes_or_sends_anyt
     assert_eq!((p.kind, p.hearth), (PlaceKind::Hearth, Some((cell[0], cell[1], cell[2]))));
     assert!(p.founder.is_some());
 }
+
+/// T §3.1, Strict: a refused break of a Hearth reaches the client as its action's `Refused` receipt
+/// and the journaled edit, which names the cell (the line is then picked from what it knows of the
+/// place). A break that goes through, and a refused placement, name no cell.
+#[test]
+fn a_strict_joiners_refused_hearth_break_is_named_by_its_receipt_and_a_good_break_is_not() {
+    let cell = CELLS[0];
+    let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&[0x55; 32]).unwrap()).public_key().to_bytes();
+    let mut j = strict("break-receipt", Some(pk));
+    j.place(cell, 0);
+    j.hs.tick();
+    for _ in 0..10 { j.pump(); }
+    assert!(j.rc.refused_hearth_breaks.is_empty(), "an accepted placement names nothing");
+    // As a stranger (a guest of the place) its break is refused.
+    j.hs.server.players[j.i].verified_pubkey = Some([0x56; 32]);
+    j.harvest(cell, 1);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Refused));
+    for _ in 0..10 { j.pump(); }
+    assert_eq!(j.rc.refused_hearth_breaks, vec![cell], "the refused break is named by the journaled edit");
+    j.rc.refused_hearth_breaks.clear();
+    // Back as the founder the break goes through and names nothing.
+    j.hs.server.players[j.i].verified_pubkey = Some(pk);
+    j.harvest(cell, 1);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted));
+    for _ in 0..10 { j.pump(); }
+    assert!(j.rc.refused_hearth_breaks.is_empty());
+}

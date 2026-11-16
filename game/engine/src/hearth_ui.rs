@@ -94,6 +94,28 @@ pub const fn use_opens_hearth(use_pressed: bool, cursor_captured: bool, modal_op
     use_pressed && cursor_captured && !modal_open && a_standing_place_names_it
 }
 
+/// Does anything hold seat's input, so a Use press must not open a Hearth? The seat's own modal
+/// panels (`seat_modal_open`), EVERY per-seat dialog (`PlayerSlot::hud_dialog_open`: a bounty board,
+/// a tip jar, a repair bench, a pack, a shared container, a market hub, ...), and `global_focus`:
+/// for the keyboard seat, chat, the map, a text field or any other window that wants the input.
+/// A controller seat's intent always reports its cursor as captured, so the cursor flag alone
+/// never stops it: this does.
+pub fn seat_holds_focus(slot: &crate::player_slot::PlayerSlot, seat_modal_open: bool, global_focus: bool) -> bool {
+    seat_modal_open || slot.hud_dialog_open() || global_focus
+}
+
+/// Where seat's Hearth window goes, in egui points: its centre (a little above the middle of the
+/// seat's viewport) and the rectangle it is kept inside. `viewport` is in physical pixels, as the
+/// game passes it; split-screen seats get their own halves, so two windows never share a place.
+pub fn window_placement(viewport: &crate::screen::ViewportRect, pixels_per_point: f32) -> (egui::Pos2, egui::Rect) {
+    let ppp = pixels_per_point.max(1.0);
+    let bounds = egui::Rect::from_min_size(
+        egui::pos2(viewport.x as f32 / ppp, viewport.y as f32 / ppp),
+        egui::vec2(viewport.width as f32 / ppp, viewport.height as f32 / ppp),
+    );
+    (bounds.center() + egui::vec2(0.0, -40.0), bounds)
+}
+
 /// The one hint that names the gesture: it reads the Use binding, whatever it is bound to.
 pub fn use_hint(bindings: &Bindings) -> String {
     format!("Open this again with {} on the Hearth.", bindings.hint(Action::Use))
@@ -113,7 +135,14 @@ pub fn break_refused_line(known: Option<crate::hearth_wire::Known>) -> &'static 
 }
 
 /// Draw the window for `body`. `Closed` on Done or the window's close button.
-pub fn draw_hearth_ui(ctx: &egui::Context, player_index: usize, body: &HearthViewBody, bindings: &Bindings) -> HearthUiOutcome {
+pub fn draw_hearth_ui(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    body: &HearthViewBody,
+    bindings: &Bindings,
+) -> HearthUiOutcome {
+    let (centre, bounds) = window_placement(viewport, ctx.pixels_per_point());
     let mut outcome = HearthUiOutcome::InProgress;
     let mut window_open = true;
 
@@ -122,7 +151,9 @@ pub fn draw_hearth_ui(ctx: &egui::Context, player_index: usize, body: &HearthVie
         .open(&mut window_open)
         .resizable(false)
         .collapsible(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -40.0))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(centre)
+        .constrain_to(bounds)
         .show(ctx, |ui| {
             ui.set_min_width(300.0);
             if body.quiet_line {
@@ -207,8 +238,71 @@ mod tests {
         let ctx = egui::Context::default();
         let bindings = Bindings::defaults();
         let mut out = HearthUiOutcome::Closed;
-        let _ = ctx.run(egui::RawInput::default(), |ctx| out = draw_hearth_ui(ctx, 0, &body(1), &bindings));
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| out = draw_hearth_ui(ctx, &full, 0, &body(1), &bindings));
         assert_eq!(out, HearthUiOutcome::InProgress);
+    }
+
+    #[test]
+    fn two_split_screen_seats_get_windows_inside_their_own_viewports() {
+        use crate::screen::ViewportRect;
+        let (left, right) = (ViewportRect { x: 0, y: 0, width: 800, height: 720 }, ViewportRect { x: 800, y: 0, width: 800, height: 720 });
+        let ((lc, lb), (rc, rb)) = (window_placement(&left, 1.0), window_placement(&right, 1.0));
+        assert!(lb.contains(lc) && rb.contains(rc), "each centre is inside its own viewport");
+        assert!(lb.max.x <= rb.min.x, "the viewports do not overlap");
+        assert!((rc.x - lc.x - 800.0).abs() < 0.01, "the windows are a viewport apart, not on the screen's middle");
+        // At 2 points per pixel the rectangle is in points, as egui draws.
+        let (c2, b2) = window_placement(&right, 2.0);
+        assert_eq!((b2.min.x, b2.width()), (400.0, 400.0));
+        assert!(b2.contains(c2));
+
+        // Drawn for real, each seat's window sits inside its own half.
+        let ctx = egui::Context::default();
+        let bindings = Bindings::defaults();
+        let raw = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1600.0, 720.0))),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            let _ = ctx.run(raw(), |ctx| {
+                draw_hearth_ui(ctx, &left, 0, &body(1), &bindings);
+                draw_hearth_ui(ctx, &right, 1, &body(2), &bindings);
+            });
+        }
+        let area = |i: usize| ctx.memory(|m| m.area_rect(egui::Id::new(("hearth_window", i)))).expect("the window was shown");
+        assert!(lb.contains_rect(area(0)), "seat 0's window {:?} is inside {:?}", area(0), lb);
+        assert!(rb.contains_rect(area(1)), "seat 1's window {:?} is inside {:?}", area(1), rb);
+    }
+
+    /// A controller seat's intent always has its cursor captured, so a Use press reached the old
+    /// guard with only `seat_modal_open` to stop it, which omits the bounty board, the tip jar, the
+    /// repair bench, a market hub or a dispenser. The complete per-seat dialog predicate stops it.
+    #[test]
+    fn a_controller_seat_with_any_panel_open_cannot_open_a_hearth() {
+        use crate::player_slot::PlayerSlot;
+        let cursor_captured = true; // a controller's intent says so whatever is on screen
+        let opens = |slot: &PlayerSlot, seat_modal: bool, global: bool| {
+            use_opens_hearth(true, cursor_captured, seat_holds_focus(slot, seat_modal, global), true)
+        };
+        let slot = PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
+        assert!(opens(&slot, false, false), "nothing open: the press opens it");
+        assert!(!opens(&slot, true, false), "the seat's own modal");
+        assert!(!opens(&slot, false, true), "chat, a text field or another window has the focus");
+        let cell = Some((1, 2, 3));
+        let panels: [(&str, fn(&mut PlayerSlot, Option<(i32, i32, i32)>)); 5] = [
+            ("bounty board", |s, c| s.open_bounty_board = c),
+            ("tip jar", |s, c| s.open_tip_jar = c),
+            ("repair bench", |s, c| s.open_repair_bench = c),
+            ("market hub", |s, c| s.open_market_hub = c),
+            ("dispenser", |s, c| s.open_dispenser = c),
+        ];
+        for (name, set) in panels {
+            let mut slot = PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
+            set(&mut slot, cell);
+            assert!(!opens(&slot, false, false), "{name} open: the Hearth stays shut");
+            set(&mut slot, None);
+            assert!(opens(&slot, false, false), "{name} closed again");
+        }
     }
 
     #[test]

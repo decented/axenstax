@@ -101,6 +101,13 @@ impl<V> RemotePlaces<V> {
             _ => None,
         }
     }
+    /// The `seq` a live view was heard under (a tombstone and an unknown key answer `None`).
+    pub fn seq_of(&self, key: PlaceKey) -> Option<u32> {
+        match self.entries.get(&key) {
+            Some(Entry { seq, slot: Slot::View(_), .. }) => Some(*seq),
+            _ => None,
+        }
+    }
     /// Is a key held as a tombstone, and under which incarnation and `seq`?
     pub fn tombstone(&self, key: PlaceKey) -> Option<(u32, u32)> {
         match self.entries.get(&key) {

@@ -8,8 +8,10 @@
 //!   and when. It lives beside the joiner's `PlaceSent` and is reset at every site that resets it
 //!   (a released slot, a new connection), so a new connection starts again from incarnation 1.
 //! * [`HearthClient`] is the joined client's half: the counter that allocates incarnations, the
-//!   open view, and the last stage and membership it was told for each Place (the line a refused
-//!   Hearth break shows is picked from it).
+//!   open view, and the last stage and membership it was told for each Place, with the Place's
+//!   incarnation and the `PlaceState` `seq` it was heard under (the line a refused Hearth break
+//!   shows is picked from it; `RemoteClient::hearth_known` drops it when the Place is gone or
+//!   replaced and lets newer `PlaceState` data win).
 //!
 //! The wire carries names and bits only: every name is already sanitised and bounded, a body
 //! holds no key and no progress value, and the guest list is bounded at 16 (S2 fills it).
@@ -19,6 +21,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::action_wire::BoundedList;
+use crate::places::state::PlaceKey;
 use crate::quest_wire::Text;
 
 /// At most this many names on the roll in one body, alphabetical, then "and others".
@@ -230,6 +233,16 @@ pub struct Known {
     pub you_are_member: bool,
 }
 
+/// What the client cached of one Place from a Hearth view: what it learned, the Place's
+/// incarnation then and the `PlaceState` `seq` the map held for it then (so a later `PlaceState`
+/// is known to be newer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cached {
+    pub known: Known,
+    pub incarnation: u32,
+    pub seq: u32,
+}
+
 #[derive(Debug)]
 struct ClientOpen {
     cell: [i32; 3],
@@ -257,18 +270,13 @@ pub enum Received {
 pub struct HearthClient {
     next: u64,
     open: Option<ClientOpen>,
-    known: BTreeMap<(i32, i32), Known>,
+    known: BTreeMap<PlaceKey, Cached>,
 }
 
 impl Default for HearthClient {
     fn default() -> Self {
         Self { next: 1, open: None, known: BTreeMap::new() }
     }
-}
-
-/// The chunk column a Hearth's cell lies in: the key of its Place.
-fn column_of(cell: [i32; 3]) -> (i32, i32) {
-    (cell[0].div_euclid(16), cell[2].div_euclid(16))
 }
 
 impl HearthClient {
@@ -297,8 +305,11 @@ impl HearthClient {
         Some(HearthRequest { hearth: o.cell, op: HearthOp::Refresh, incarnation: o.incarnation })
     }
 
-    /// Take a reply. Only one for the open view's Hearth and incarnation counts.
-    pub fn receive(&mut self, reply: HearthReply, tick: u64) -> Received {
+    /// Take a reply. Only one for the open view's Hearth and incarnation counts. `place` is the
+    /// Place the client's map holds for the Hearth's column right now (key, incarnation and the
+    /// `seq` it was heard under), or `None` when the map holds none: what a body says is cached
+    /// only for a Place the client knows, under that incarnation.
+    pub fn receive(&mut self, reply: HearthReply, tick: u64, place: Option<(PlaceKey, u32, u32)>) -> Received {
         let Some(o) = &mut self.open else { return Received::Ignored };
         if o.cell != reply.hearth || o.incarnation != reply.incarnation {
             return Received::Ignored;
@@ -309,7 +320,10 @@ impl HearthClient {
                 Received::Closed
             }
             Some(body) if body.validate().is_ok() => {
-                self.known.insert(column_of(o.cell), Known { stage: body.stage, you_are_member: body.you_are_member });
+                if let Some((key, incarnation, seq)) = place {
+                    let known = Known { stage: body.stage, you_are_member: body.you_are_member };
+                    self.known.insert(key, Cached { known, incarnation, seq });
+                }
                 o.body = Some(body);
                 o.heard_tick = tick;
                 Received::Updated
@@ -334,10 +348,9 @@ impl HearthClient {
         self.open.as_ref().and_then(|o| o.body.as_ref())
     }
 
-    /// What this client last learned of the Place whose Hearth is at `cell`: from the open view,
-    /// else from the last one it was shown for that Place.
-    pub fn known_for(&self, cell: [i32; 3]) -> Option<Known> {
-        self.known.get(&column_of(cell)).copied()
+    /// What this client last learned of the Place `key` from a Hearth view, as it was cached.
+    pub fn cached(&self, key: PlaceKey) -> Option<Cached> {
+        self.known.get(&key).copied()
     }
 }
 
@@ -370,10 +383,10 @@ mod tests {
         assert_eq!(c.open_cell(), Some([1, 2, 3]));
         // A reply to the replaced view is dropped; one for the open view is shown.
         let stale = HearthReply { hearth: [1, 2, 3], incarnation: 1, view: Some(body()) };
-        assert_eq!(c.receive(stale, 6), Received::Ignored);
+        assert_eq!(c.receive(stale, 6, None), Received::Ignored);
         assert!(c.body().is_none());
         let ok = HearthReply { hearth: [1, 2, 3], incarnation: 2, view: Some(body()) };
-        assert_eq!(c.receive(ok, 7), Received::Updated);
+        assert_eq!(c.receive(ok, 7, None), Received::Updated);
         assert!(c.body().is_some());
         // The close carries the open view's own number; the counter moves on, never back.
         assert_eq!(c.close().map(|r| (r.op, r.incarnation)), Some((HearthOp::Close, 2)));
@@ -385,11 +398,11 @@ mod tests {
     fn a_reply_after_the_view_died_or_for_another_hearth_is_ignored() {
         let mut c = HearthClient::default();
         let reply = |hearth, incarnation| HearthReply { hearth, incarnation, view: Some(body()) };
-        assert_eq!(c.receive(reply([0, 0, 0], 1), 0), Received::Ignored, "nothing open");
+        assert_eq!(c.receive(reply([0, 0, 0], 1), 0, None), Received::Ignored, "nothing open");
         c.open([0, 0, 0], 0);
-        assert_eq!(c.receive(reply([9, 0, 0], 1), 0), Received::Ignored, "another Hearth");
-        assert_eq!(c.receive(HearthReply { hearth: [0, 0, 0], incarnation: 1, view: None }, 0), Received::Closed);
-        assert_eq!(c.receive(reply([0, 0, 0], 1), 0), Received::Ignored, "after it closed");
+        assert_eq!(c.receive(reply([9, 0, 0], 1), 0, None), Received::Ignored, "another Hearth");
+        assert_eq!(c.receive(HearthReply { hearth: [0, 0, 0], incarnation: 1, view: None }, 0, None), Received::Closed);
+        assert_eq!(c.receive(reply([0, 0, 0], 1), 0, None), Received::Ignored, "after it closed");
     }
 
     #[test]
@@ -398,15 +411,20 @@ mod tests {
         c.open([40, 70, -20], 0);
         let mut bad = body();
         bad.stage = 9;
+        let key = PlaceKey::new(2, -2);
         let r = HearthReply { hearth: [40, 70, -20], incarnation: 1, view: Some(bad) };
-        assert_eq!(c.receive(r, 1), Received::Ignored);
-        assert_eq!(c.known_for([40, 70, -20]), None);
+        assert_eq!(c.receive(r, 1, Some((key, 7, 3))), Received::Ignored);
+        assert_eq!(c.cached(key), None);
         let r = HearthReply { hearth: [40, 70, -20], incarnation: 1, view: Some(body()) };
-        assert_eq!(c.receive(r, 1), Received::Updated);
+        assert_eq!(c.receive(r.clone(), 1, None), Received::Updated, "shown, but not cached for a Place the map does not hold");
+        assert_eq!(c.cached(key), None);
+        c.open([40, 70, -20], 2);
+        let r = HearthReply { incarnation: 2, ..r };
+        assert_eq!(c.receive(r, 3, Some((key, 7, 3))), Received::Updated);
         c.close();
-        // A cell in the same chunk column is the same Place.
-        assert_eq!(c.known_for([41, 64, -19]), Some(Known { stage: 1, you_are_member: true }));
-        assert_eq!(c.known_for([400, 64, 0]), None);
+        // Kept under the Place's incarnation and the `PlaceState` seq it was heard under.
+        assert_eq!(c.cached(key), Some(Cached { known: Known { stage: 1, you_are_member: true }, incarnation: 7, seq: 3 }));
+        assert_eq!(c.cached(PlaceKey::new(25, 0)), None);
     }
 
     #[test]

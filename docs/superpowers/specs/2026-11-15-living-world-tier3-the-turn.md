@@ -1772,7 +1772,11 @@ built: the window's guests section is its place, and `HearthViewBody.guests` and
 - **Opening it, and gesture hints.** Keys and buttons resolve through `keybindings::Bindings`, where the old
   right click is the Use action and may be bound to a keyboard key or a side mouse button. The Hearth therefore
   opens through the existing `Action::Use` path on the block, with no new key; Welcome stays an egui button in the
-  window; any hint that names a gesture reads `Bindings::hint(Action::Use)`; and the hand strike (§7.5) is reached
+  window, and no panel or focus may be holding the seat's input: the complete per-seat dialog predicate
+  (`PlayerSlot::hud_dialog_open`), the seat's modal panels and, for the keyboard seat, chat, a text field and the
+  global focus gates (a controller seat's cursor always reads as captured, so the cursor flag alone is not the guard);
+  each seat's window is placed and constrained inside that seat's own viewport, so split-screen windows never overlap;
+  any hint that names a gesture reads `Bindings::hint(Action::Use)`; and the hand strike (§7.5) is reached
   by Use, whatever it is bound to. Opening and striking must work with Use on a keyboard key and on a side mouse
   button, and must be suppressed while a text field, chat or a modal has focus, as the binding contexts do for every
   other use. S1 to S4 add no new bindable action. A later slice that adds one lists its registration sites: the
@@ -1936,6 +1940,11 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - A joiner's client is not told of Removed Places. A Hearth whose footprint overlaps a Removed Place the joiner cannot
   see is refused by the authority and, in Mirror, lost as any refused Mirror placement is (Strict gets its window
   correction back). The same holds for a Place that changed between the client's last `PlaceState` and its click.
+- A Mirror joiner's refused-break line is a guess: Mirror has no refusal identity, so its client says why when the
+  server sends a Hearth back into the cell of that seat's own most recent break within five seconds. The line can be
+  wrong when another player restores a Hearth at the same cell within five seconds of the joiner's successful break.
+  A Strict joiner's line comes from its action's `Refused` receipt for a typed break of a Hearth (the receipt carries
+  no reason, but a Hearth break the client could make is refused only for standing).
 - On a `--no-lend` host a joiner can neither place nor break a Hearth: that host's server keeps a second copy of the
   world whose Place table the host's rules never see. The host's own seats are unaffected (BRIDGE, deleted with
   `--no-lend`).

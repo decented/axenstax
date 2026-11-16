@@ -201,9 +201,20 @@ impl RemoteClient {
             } else {
                 None
             };
+            // Tier 3 S1 (§3.1) — a Strict seat's refused break of a Hearth: the receipt names the
+            // action, the journal holds the edit (a Hearth to air), and the game loop says why.
+            let refused_hearth_break = if receipt.fate == crate::action_identity::ActionFate::Refused {
+                journal.actions().find(|a| a.header == receipt.action).and_then(|a| hearth_break_cell(&a.intent))
+            } else {
+                None
+            };
             if let Err(error) = journal.retire_receipt(receipt, self.events_applied, receipt.action.seq) {
                 self.state = ConnectionState::Failed(format!("Invalid applied action receipt: {error:?}"));
                 break;
+            }
+            if let Some(cell) = refused_hearth_break {
+                if self.refused_hearth_breaks.len() >= 4 { self.refused_hearth_breaks.remove(0); }
+                self.refused_hearth_breaks.push(cell);
             }
             if let Some(seq) = released {
                 if self.released_requests.len() >= crate::joiner_actions::MAX_PENDING { self.released_requests.remove(0); }
@@ -233,6 +244,17 @@ fn unanswered_request(intent: &[u8]) -> Option<u32> {
         crate::action_wire::ActionIntent::Interact(p) => Some(p.seq),
         // C3d run 24 — and of a typed eat or creative give.
         crate::action_wire::ActionIntent::Item(p) if matches!(p.action, protocol::ItemAction::Shoot { .. } | protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. }) => Some(p.seq),
+        _ => None,
+    }
+}
+
+/// Tier 3 S1 — the cell of a journaled typed edit that breaks a Hearth (the client acted on a
+/// Hearth and sent air), else `None`.
+fn hearth_break_cell(intent: &[u8]) -> Option<[i32; 3]> {
+    match crate::action_wire::ActionPacket::decode(intent).ok()?.intent {
+        crate::action_wire::ActionIntent::Edit { change, old, .. } if change.new_block == crate::block::AIR && old.0 == crate::block::HEARTH => {
+            Some([change.x, change.y, change.z])
+        }
         _ => None,
     }
 }

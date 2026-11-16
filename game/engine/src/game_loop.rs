@@ -4737,6 +4737,21 @@ impl super::GameState {
             || (i == 0 && self.director_active())
     }
 
+    /// Tier 3 S1 — anything that holds seat `pidx`'s input, so its Use press must not open a Hearth
+    /// window: the seat's modal panels, every per-seat dialog (a controller seat's cursor always
+    /// reads as captured), and for the keyboard seat the chat, map or other full-screen panels and
+    /// whatever egui wants the keyboard or pointer for.
+    fn hearth_open_blocked(&self, pidx: usize) -> bool {
+        let global = pidx == 0
+            && (self.p0_ui_modal_open()
+                || gameplay_input_suppressed(
+                    false,
+                    self.renderer.egui.wants_keyboard_input(),
+                    self.renderer.egui.wants_pointer_input(),
+                ));
+        crate::hearth_ui::seat_holds_focus(&self.players[pidx], self.seat_modal_open(pidx), global)
+    }
+
     /// Review 5, should-fix 2 — does seat `pidx`'s use press end on this frame?
     /// Whenever the seat is not holding use in play: the button up or the cursor free,
     /// dead, seated, a panel over its view ([`Self::seat_modal_open`], and player 0's
@@ -15620,7 +15635,7 @@ impl super::GameState {
                         && crate::hearth_ui::use_opens_hearth(
                             intent.place_block,
                             intent.cursor_captured,
-                            self.seat_modal_open(pidx),
+                            self.hearth_open_blocked(pidx),
                             self.hearth_names_a_place([pos[0], pos[1], pos[2]]),
                         )
                     {
@@ -20296,7 +20311,7 @@ impl super::GameState {
             } else if let Some(hearth_cell) = self.players[pidx].open_hearth {
                 // Living world Tier 3 S1 — the Hearth window (`hearth_ui`): a local seat's body
                 // is built in place, a joiner's is the server's.
-                self.draw_hearth_window(pidx, hearth_cell);
+                self.draw_hearth_window(pidx, hearth_cell, &screen.viewport);
             } else if let Some(board_pos) = self.players[pidx].open_bounty_board {
                 // Spec 33 Phase 8 — Mob Bounty Board dialog. Server-
                 // issued; one row per active bounty + Claim button.
@@ -24225,6 +24240,10 @@ impl super::GameState {
         let Some(client) = self.remote_client.as_mut() else { return };
         for seq in client.released_requests.drain(..) {
             self.joiner_actions.release(seq);
+        }
+        // Tier 3 S1 (§3.1) — a Strict seat's refused Hearth break says why.
+        for cell in std::mem::take(&mut client.refused_hearth_breaks) {
+            self.note_hearth_break_refused(cell);
         }
     }
 

@@ -473,6 +473,10 @@ pub struct RemoteClient {
     /// `JoinerActions` records (`GameState::release_retired_requests`).
     /// Bounded by `joiner_actions::MAX_PENDING` (the oldest goes first).
     pub released_requests: Vec<u32>,
+    /// Tier 3 S1 (§3.1) — the cells of a Strict seat's typed Hearth breaks whose `Refused` receipt
+    /// retired (at most 4, the oldest goes first): the game loop drains them and says why
+    /// (`GameState::release_retired_requests`). Mirror has no such receipt.
+    pub refused_hearth_breaks: Vec<[i32; 3]>,
     pack_flight: Option<pack::PackFlight>,
     pub(crate) quest_view: Option<crate::quest_wire::QuestView>,
     pub(crate) quest_note: Option<crate::quest_wire::QuestNote>,
@@ -906,6 +910,7 @@ impl RemoteClient {
             action_receipts: std::collections::VecDeque::with_capacity(crate::action_journal::MAX_ACTIONS),
             refill_refused: false,
             released_requests: Vec::new(),
+            refused_hearth_breaks: Vec::new(),
             pack_flight: None,
             quest_view: None,
             quest_note: None,
@@ -996,6 +1001,7 @@ impl RemoteClient {
             action_receipts: std::collections::VecDeque::with_capacity(crate::action_journal::MAX_ACTIONS),
             refill_refused: false,
             released_requests: Vec::new(),
+            refused_hearth_breaks: Vec::new(),
             pack_flight: None,
             quest_view: None,
             quest_note: None,
@@ -1695,7 +1701,15 @@ impl RemoteClient {
                             self.hearth_replies_seen += 1;
                         }
                         if let Ok(reply) = protocol::safe_deserialize::<crate::hearth_wire::HearthReply>(payload)
-                            && self.hearth.receive(reply, self.tick) != crate::hearth_wire::Received::Ignored
+                            && {
+                                // The Place the map holds for the Hearth's column now: what the body
+                                // says is cached under its incarnation (`hearth_known`).
+                                let place = self
+                                    .remote_places
+                                    .live_at_column(reply.hearth[0].div_euclid(16), reply.hearth[2].div_euclid(16))
+                                    .map(|(key, incarnation, _)| (key, incarnation, self.remote_places.seq_of(key).unwrap_or(0)));
+                                self.hearth.receive(reply, self.tick, place) != crate::hearth_wire::Received::Ignored
+                            }
                         {
                             changed = true;
                         }
@@ -2222,10 +2236,18 @@ impl RemoteClient {
         self.hearth.body()
     }
 
-    /// What this client last learned of the place whose Hearth is at `cell` from a Hearth view
-    /// (the line a refused Hearth break shows is picked from it).
+    /// What this client knows of the place whose Hearth is at `cell` (the line a refused Hearth
+    /// break shows is picked from it). The place is the live one the map holds for the cell's
+    /// column, so a place that is gone answers nothing. What a Hearth view last said of it counts
+    /// only under the same incarnation (a replaced place is another place) and only while no
+    /// `PlaceState` newer than that view has arrived; otherwise the map's own view answers.
     pub fn hearth_known(&self, cell: [i32; 3]) -> Option<crate::hearth_wire::Known> {
-        self.hearth.known_for(cell)
+        let (key, incarnation, v) = self.remote_places.live_at_column(cell[0].div_euclid(16), cell[2].div_euclid(16))?;
+        let seq = self.remote_places.seq_of(key).unwrap_or(0);
+        match self.hearth.cached(key) {
+            Some(c) if c.incarnation == incarnation && c.seq >= seq => Some(c.known),
+            _ => Some(crate::hearth_wire::Known { stage: v.stage, you_are_member: v.you_are_member }),
+        }
     }
 
     /// Test-only: send a raw Hearth request, as a modified or lagging client could.

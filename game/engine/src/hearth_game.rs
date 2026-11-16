@@ -16,18 +16,23 @@ use crate::GameState;
 /// server refusing that break (seconds).
 const REFUSED_BREAK_WINDOW_SECS: u64 = 5;
 
+/// Does a live Place a joined client was told of contain the cell's column and have a Hearth at
+/// this height? The Place is the map's live-at-column lookup, never the key of the cell's own
+/// column: a village's Hearth may stand outside its anchor column. The authority checks the exact
+/// cell when it is asked.
+pub(crate) fn joined_hearth_named(places: &crate::places_client::RemotePlaces<crate::places_wire::PlaceView>, cell: [i32; 3]) -> bool {
+    places
+        .live_at_column(cell[0].div_euclid(16), cell[2].div_euclid(16))
+        .is_some_and(|(_, _, v)| v.hearth_y != i16::MIN && i32::from(v.hearth_y) == cell[1])
+}
+
 impl GameState {
     /// Does a standing Place name the Hearth at `cell`, as far as this client knows? A local
     /// seat reads the table itself; a joined seat reads the Places it has been told of (the
     /// authority decides again when it is asked).
     pub(crate) fn hearth_names_a_place(&self, cell: [i32; 3]) -> bool {
         match self.remote_client.as_ref() {
-            Some(rc) => {
-                let key = crate::places::state::PlaceKey::new(cell[0].div_euclid(16), cell[2].div_euclid(16));
-                rc.remote_places()
-                    .view(key)
-                    .is_some_and(|(_, v)| i32::from(v.hearth_y) == cell[1])
-            }
+            Some(rc) => joined_hearth_named(rc.remote_places(), cell),
             None => crate::places::protect::standing_hearth_at(&self.world.places, (cell[0], cell[1], cell[2])).is_some(),
         }
     }
@@ -97,7 +102,7 @@ impl GameState {
 
     /// Draw seat `pidx`'s Hearth window. A joined seat shows nothing until the server's body
     /// arrives.
-    pub(crate) fn draw_hearth_window(&mut self, pidx: usize, cell: (i32, i32, i32)) {
+    pub(crate) fn draw_hearth_window(&mut self, pidx: usize, cell: (i32, i32, i32), viewport: &crate::screen::ViewportRect) {
         let c = [cell.0, cell.1, cell.2];
         let body = if self.joined() && pidx == 0 {
             self.remote_client.as_ref().and_then(|rc| rc.hearth_body().cloned())
@@ -105,21 +110,25 @@ impl GameState {
             self.local_hearth_body(pidx, c)
         };
         let Some(body) = body else { return };
-        let outcome = hearth_ui::draw_hearth_ui(&self.renderer.egui.ctx, pidx, &body, self.input.bindings());
+        let outcome = hearth_ui::draw_hearth_ui(&self.renderer.egui.ctx, viewport, pidx, &body, self.input.bindings());
         if outcome == HearthUiOutcome::Closed {
             self.close_hearth_window(pidx);
         }
     }
 
-    /// A joined seat is breaking the Hearth at `cell`: remember it, so a Hearth the server sends
-    /// back there is read as a refusal and says why.
+    /// A Mirror seat is breaking the Hearth at `cell`: remember it (its own most recent break
+    /// only), so a Hearth the server sends back there is read as a refusal and says why. Strict
+    /// needs no such guess: its refusal is a receipt (`note_hearth_break_refused`).
     pub(crate) fn note_hearth_break_tried(&mut self, pidx: usize, cell: [i32; 3]) {
-        self.players[pidx].hearth_break_tried = Some((cell, web_time::Instant::now()));
+        if self.remote_client.as_ref().is_some_and(|rc| rc.inventory_mode == crate::action_identity::InventoryMode::Mirror) {
+            self.players[pidx].hearth_break_tried = Some((cell, web_time::Instant::now()));
+        }
     }
 
-    /// The server sent a Hearth into `cell`, where this client's copy holds none: when this seat
-    /// tried to break it a moment ago, that was refused, and the line is picked from what the
-    /// client knows of the place (`hearth_ui::break_refused_line`).
+    /// The server sent a Hearth into `cell`, where this Mirror client's copy holds none: when this
+    /// seat tried to break exactly that cell a moment ago, that was refused. Mirror has no refusal
+    /// identity, so this is a heuristic (it can be wrong when another player restores a Hearth at
+    /// the same cell within five seconds of a successful break; T §15).
     pub(crate) fn note_hearth_sent_back(&mut self, cell: [i32; 3]) {
         let Some(p) = self.players.first_mut() else { return };
         let Some((tried, at)) = p.hearth_break_tried else { return };
@@ -127,13 +136,19 @@ impl GameState {
             return;
         }
         p.hearth_break_tried = None;
-        // From the window it was shown, else from what it was told of the place (`PlaceState`).
-        let known = self.remote_client.as_ref().and_then(|rc| {
-            rc.hearth_known(cell).or_else(|| {
-                let key = crate::places::state::PlaceKey::new(cell[0].div_euclid(16), cell[2].div_euclid(16));
-                rc.remote_places().view(key).map(|(_, v)| crate::hearth_wire::Known { stage: v.stage, you_are_member: v.you_are_member })
-            })
-        });
+        self.say_hearth_break_refused(cell);
+    }
+
+    /// A Strict seat's typed Hearth break was refused (its action's `Refused` receipt retired).
+    pub(crate) fn note_hearth_break_refused(&mut self, cell: [i32; 3]) {
+        self.say_hearth_break_refused(cell);
+    }
+
+    /// The line, picked from what the client knows of the place: the open view or the last one it
+    /// was shown (for the same incarnation, unless a newer `PlaceState` says more), else the
+    /// `PlaceState` view (`RemoteClient::hearth_known`).
+    fn say_hearth_break_refused(&mut self, cell: [i32; 3]) {
+        let known = self.remote_client.as_ref().and_then(|rc| rc.hearth_known(cell));
         self.toast = Some((
             hearth_ui::break_refused_line(known).to_string(),
             web_time::Instant::now() + std::time::Duration::from_secs(2),

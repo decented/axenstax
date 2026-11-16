@@ -233,3 +233,96 @@ fn bare_client() -> (ChannelServerTransport, RemoteClient) {
     let rc = RemoteClient::from_transport(Box::new(client), build_join_request_guest("Me", 0), None);
     (srv, rc)
 }
+
+/// A synthetic `PlaceView` for a Place whose Hearth stands at height 70.
+fn place_view(key: PlaceKey, incarnation: u32, stage: u8, village: bool, you_are_member: bool) -> crate::places_wire::PlaceView {
+    crate::places_wire::PlaceView {
+        cx: key.cx,
+        cz: key.cz,
+        incarnation,
+        hearth_y: 70,
+        stage,
+        village,
+        alive: true,
+        plentiful: 0,
+        free: 0,
+        safe: false,
+        fed: false,
+        turning: 255,
+        step: 0,
+        you_are_member,
+    }
+}
+
+fn tell(srv: &ChannelServerTransport, rc: &mut RemoteClient, seq: u32, full: bool, views: Vec<crate::places_wire::PlaceView>, gone: Vec<crate::places_wire::PlaceGone>) {
+    srv.send_to_client(&protocol::serialize_packet(PacketType::PlaceState, &crate::places_wire::PlaceStatePacket { seq, full, places: views, gone }));
+    rc.poll();
+}
+
+/// A village whose Hearth stands in a column beside its anchor: a joined client finds the Place that
+/// contains the cell's column (not a key of that column) and asks to open the window; the authority
+/// answers with the body.
+#[test]
+fn a_village_hearth_outside_its_anchor_column_opens_for_a_joiner() {
+    let (_g, mut hs, mut a, slot) = rig("hv-village-outside", true);
+    let c = cell_beside(&hs, slot, 2, 0, 0);
+    let cell = cell3(c);
+    let column = key_of(c);
+    let anchor = PlaceKey::new(column.cx - 1, column.cz);
+    let mut village = Place::new(anchor, PlaceKind::Village, 1);
+    village.hearth = Some(c);
+    hs.server.world.set_block(c.0, c.1, c.2, crate::block::HEARTH);
+    hs.server.world.places.places.insert(anchor, village);
+    run(&mut hs, &mut [&mut a], 30);
+    assert!(a.rc.remote_places().view(column).is_none(), "no Place is keyed at the Hearth's own column");
+    let (key, _, v) = a.rc.remote_places().live_at_column(column.cx, column.cz).expect("told of the village");
+    assert_eq!((key, v.village), (anchor, true));
+    assert!(crate::hearth_game::joined_hearth_named(a.rc.remote_places(), cell), "its Hearth is named by the Place that contains the column");
+    assert!(!crate::hearth_game::joined_hearth_named(a.rc.remote_places(), [cell[0], cell[1] + 1, cell[2]]), "not at another height");
+
+    a.rc.open_hearth(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    assert!(a.rc.hearth_body().is_some(), "the authority answers the window for the village's Hearth");
+    assert!(a.rc.hearth_known(cell).is_some(), "and the client knows the place by the cell's column");
+}
+
+/// What a client keeps of a place from a Hearth view follows the Place: it is dropped when the map's
+/// view of the key changes incarnation or the Place is gone, and a newer `PlaceState` wins.
+#[test]
+fn what_a_hearth_view_taught_the_client_follows_the_place_incarnation_and_newer_place_state() {
+    use crate::hearth_wire::Known;
+    use crate::places_wire::PlaceGone;
+    let (srv, mut rc) = bare_client();
+    let anchor = PlaceKey::new(0, 0);
+    let cell = [19, 70, 4]; // column (1, 0): the village's Hearth is outside its anchor column
+    tell(&srv, &mut rc, 1, true, vec![place_view(anchor, 5, 0, true, false)], vec![]);
+    assert_eq!(rc.hearth_known(cell), Some(Known { stage: 0, you_are_member: false }), "from PlaceState alone");
+
+    // A Hearth view says more (a member, a Camp): it is cached under the place's incarnation.
+    let mut body = view_body(&Place::new(anchor, PlaceKind::Village, 5), &ViewInputs { viewer: None, current_name: &|_| None, guests: Vec::new() });
+    (body.stage, body.you_are_member) = (1, true);
+    rc.open_hearth(cell);
+    srv.send_to_client(&protocol::serialize_packet(PacketType::HearthView, &HearthReply { hearth: cell, incarnation: 1, view: Some(body) }));
+    rc.poll();
+    assert_eq!(rc.hearth_known(cell), Some(Known { stage: 1, you_are_member: true }), "the view, still the newest word");
+    rc.close_hearth();
+    assert_eq!(rc.hearth_known(cell), Some(Known { stage: 1, you_are_member: true }), "kept after the window closes");
+
+    // A newer PlaceState (the place reached Hamlet) wins over the older cached view.
+    tell(&srv, &mut rc, 2, false, vec![place_view(anchor, 5, 2, true, true)], vec![]);
+    assert_eq!(rc.hearth_known(cell), Some(Known { stage: 2, you_are_member: true }), "newer PlaceState data wins");
+
+    // The Place is replaced (a new incarnation): nothing cached of the old one applies.
+    rc.open_hearth(cell);
+    let mut body = view_body(&Place::new(anchor, PlaceKind::Village, 5), &ViewInputs { viewer: None, current_name: &|_| None, guests: Vec::new() });
+    (body.stage, body.you_are_member) = (3, true);
+    srv.send_to_client(&protocol::serialize_packet(PacketType::HearthView, &HearthReply { hearth: cell, incarnation: 2, view: Some(body) }));
+    rc.poll();
+    assert_eq!(rc.hearth_known(cell), Some(Known { stage: 3, you_are_member: true }), "a fresh view of the same place");
+    tell(&srv, &mut rc, 3, false, vec![place_view(anchor, 6, 0, true, false)], vec![]);
+    assert_eq!(rc.hearth_known(cell), Some(Known { stage: 0, you_are_member: false }), "a new incarnation: the old knowledge is dropped");
+
+    // The Place is gone: nothing is known of it.
+    tell(&srv, &mut rc, 4, false, vec![], vec![PlaceGone { cx: 0, cz: 0, incarnation: 6 }]);
+    assert_eq!(rc.hearth_known(cell), None, "a place that is gone answers nothing");
+}
