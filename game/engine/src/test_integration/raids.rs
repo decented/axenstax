@@ -213,6 +213,7 @@ fn save_load_round_trip_preserves_active_raid_and_treasury() {
         site_boards: None,
         weather_clear_until: None,
         player_offhands: None,
+        places: None,
     };
     let bytes = bincode::serialize(&save).expect("serialize");
     let back: crate::save::WorldSave = bincode::deserialize(&bytes).expect("deserialize");
@@ -496,6 +497,7 @@ fn raid_kills_round_trip_through_world_save() {
         site_boards: None,
         weather_clear_until: None,
         player_offhands: None,
+        places: None,
     };
     let bytes = bincode::serialize(&save).expect("serialize");
     let back: crate::save::WorldSave = bincode::deserialize(&bytes).expect("deserialize");

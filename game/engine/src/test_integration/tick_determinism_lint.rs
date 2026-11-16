@@ -137,7 +137,7 @@ fn forbidden_word(line: &str) -> Option<&'static str> {
 /// item under `#[cfg(test)]` / `#[cfg(all(test, ...))]` skipped (a one-line
 /// item to its `;`, a block item to its matching `}`). Yields
 /// `(1-based line number, code)`.
-fn production_lines(src: &str) -> Vec<(usize, String)> {
+pub(super) fn production_lines(src: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut lines = src.lines().enumerate().peekable();
     while let Some((n, raw)) = lines.next() {

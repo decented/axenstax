@@ -45,7 +45,7 @@ pub(crate) fn key_npub() -> String {
 }
 
 // ---------------------------------------------------------------------------
-// The fixture: one of every row of B §1's table except the field-64 row
+// The fixture: one of every row of B §1's table, field 64 included
 // ---------------------------------------------------------------------------
 
 /// A Plan as production writes one: an empty author, an empty author on every
@@ -284,6 +284,10 @@ pub(crate) fn fixture() -> Fixture {
         last_running: 1_800_000_100,
     });
 
+    // Tier 3 field 64: a turn at Steady, one Hearth with a founder, a member and a pending row,
+    // a keg's lighter, a machine record and a crew.
+    save.places = Some(places_with_names(&npub));
+
     // A chunk member, and an exhibit with its image.
     let mut world = World::new();
     world.set_block(3, 80, 3, block::SANDSTONE);
@@ -297,6 +301,30 @@ pub(crate) fn fixture() -> Fixture {
     }];
     let images = vec![ExhibitImage { image_ref: "art.png".into(), bytes: IMAGE_BYTES.to_vec() }];
     Fixture { meta, save, world, images }
+}
+
+/// Field 64 as an owner's world holds it: everything in it that names a player names `npub`.
+pub(crate) fn places_with_names(npub: &str) -> crate::places::saved::SavedPlaces {
+    use crate::authorship::AuthorKey;
+    use crate::places::state::{Machine, Member, Pending, Place, PlaceKey, PlaceKind, Places};
+    let who = AuthorKey::Npub(npub.to_string());
+    let mut place = Place::new(PlaceKey::new(2, 3), PlaceKind::Hearth, 4);
+    place.founder = Some(who.clone());
+    place.hearth = Some((40, 64, 56));
+    place.life = 640;
+    place.members.insert(who.clone(), Member { joined_seq: 0, joined_lived_day: 2, last_name: "Goose".into() });
+    place.next_seq = 1;
+    place.pending.insert(
+        AuthorKey::Local(0),
+        Pending { earned: 1, welcomed: false, gave_day: 3, gave_net: 4, last_deed_lived_day: 3, last_name: "Gander".into() },
+    );
+    let mut places = Places { lived_ticks: 4_321, next_incarnation: 5, ..Places::default() };
+    places.scan_after = Some(PlaceKey::new(2, 3));
+    places.places.insert(PlaceKey::new(2, 3), place);
+    places.machines.insert((9, 64, 9), Machine { kind: 1, last_output_tick: Some(77), timer: 3, grove: 0 });
+    places.crews.insert((11, 64, 11));
+    places.lighters.insert((12, 64, 12), who);
+    places.to_saved(2)
 }
 
 // ---------------------------------------------------------------------------
@@ -425,6 +453,8 @@ fn an_exported_world_names_nobody() {
     );
     assert!(kept.save.block_authors.is_some(), "row block authors");
     assert!(kept.save.plot_succession.is_some(), "row Plot last-seen times");
+    let places = kept.save.places.as_ref().expect("row Places");
+    assert_eq!(places.places[0].founder, Some(crate::authorship::AuthorKey::Npub(npub.clone())), "row Places founder");
     // The records really do hold the key in both forms, so the backstop below means something.
     assert!(contains(&kept.members["world.dat"], &npub), "world.dat holds the npub");
     assert!(contains(&kept.members["world_meta.json"], &hex), "world_meta.json holds the hex");
@@ -461,6 +491,9 @@ fn an_exported_world_names_nobody() {
     );
     assert!(shared.save.block_authors.is_none(), "row block authors");
     assert!(shared.save.plot_succession.is_none(), "row Plot last-seen times");
+    let places = shared.save.places.as_ref().expect("row Places: the turn is kept");
+    assert!(places.places[0].founder.is_none() && places.places[0].members.is_empty() && places.places[0].pending.is_empty(), "row Places: founder, members and pending rows");
+    assert!(places.lighters.is_empty(), "row Places: keg lighters");
 
     // Plan bodies and plaque chains are not rewritten (a Plan's hash covers its author).
     assert_eq!(shared.save.chests[0].data.slots[0], plan_stack(), "row Plan body: untouched");
@@ -662,4 +695,52 @@ fn the_tip_button_is_not_drawn_for_a_link_with_no_author() {
     assert!(!crate::plan_ui::tip_button_drawn(false, &unsigned));
     // Tips visible and an author: drawn.
     assert!(crate::plan_ui::tip_button_drawn(true, &signed));
+}
+
+// ---------------------------------------------------------------------------
+// an_exported_world_keeps_the_turn_and_drops_the_founder
+// ---------------------------------------------------------------------------
+
+/// T §11.2, "Identity": an export sets every founder to `None` and empties the members, the pending
+/// rows and the keg lighters; the pace, the Place table (its Life, incarnation and hearth), the
+/// machine records and the crews name nobody and stay. The owner's own copy keeps all of it. The
+/// pace rides in `world_meta.json` and in the carrier alike. An import brings nothing back, and a
+/// hand-made archive's keys are dropped the same way.
+#[test]
+fn an_exported_world_keeps_the_turn_and_drops_the_founder() {
+    let (hex, npub) = (key_hex(), key_npub());
+    let mut f = fixture();
+    f.meta.pace = 2;
+    let own_blob = pack_world(&f.meta, &f.save, &f.world, &f.images).expect("owner persistence");
+    let kept = decode(&own_blob);
+    let own = kept.save.places.as_ref().expect("the owner's copy");
+    assert!(contains(&kept.members["world.dat"], &npub), "the owner's world.dat names the founder");
+    assert!(own.places[0].founder.is_some() && !own.places[0].members.is_empty() && !own.lighters.is_empty());
+
+    let exported = pack_world_for_export(&f.meta, f.save, &f.world, &f.images).expect("export");
+    let shared = decode(&exported);
+    assert_eq!(shared.meta.pace, 2, "the pace travels in the meta");
+    let places = shared.save.places.as_ref().expect("the turn stays in the archive");
+    assert_eq!(places.pace, 2, "and in the carrier");
+    assert_eq!(places.places.len(), 1);
+    let place = &places.places[0];
+    assert_eq!(place.founder, None, "the founder is dropped");
+    assert!(place.members.is_empty() && place.pending.is_empty(), "no member and no pending row");
+    assert!(places.lighters.is_empty(), "a keg still burning goes off with no lighter");
+    let own = own.clone();
+    assert_eq!((place.key, place.kind, place.incarnation, place.hearth, place.life), (own.places[0].key, own.places[0].kind, own.places[0].incarnation, own.places[0].hearth, own.places[0].life), "the Place itself is kept");
+    assert_eq!((places.lived_ticks, places.next_incarnation, places.scan_after), (own.lived_ticks, own.next_incarnation, own.scan_after));
+    assert_eq!(places.machines, own.machines, "the machine records are kept");
+    assert_eq!(places.crews, own.crews, "and the crews");
+    for (name, bytes) in &shared.members {
+        assert!(!contains(bytes, &hex) && !contains(bytes, &npub), "{name} names the founder");
+    }
+
+    // An import takes it as it is, and a hand-made file's keys are dropped too.
+    let (_, imported, _) = crate::world_archive::unpack_world_for_import(&exported, &mut World::new()).expect("import");
+    assert_eq!(imported.places, shared.save.places);
+    let (_, hand_made, _) = crate::world_archive::unpack_world_for_import(&own_blob, &mut World::new()).expect("import");
+    let places = hand_made.places.expect("the turn stays");
+    assert!(places.places[0].founder.is_none() && places.places[0].members.is_empty() && places.lighters.is_empty());
+    assert_eq!(places.machines.len(), 1);
 }
