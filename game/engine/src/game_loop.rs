@@ -6334,6 +6334,11 @@ impl super::GameState {
         if self.handover_holds_play() {
             return;
         }
+        // Tier 3 T §11.1 — the Places system sees this tick's play mode from its first
+        // moment (`boons_at`, the guest rule, `places::protect::spares`), not only on a
+        // Places step. A lent world's server leaves it to this client, whose play mode
+        // is the world's (`GameServer::tick`).
+        self.world.places.creative = self.is_creative;
         // Spec 40 — apply a pending "Reset Workshop" wipe now that the Workshop
         // world is fully loaded and we're ticking in Playing. A single platform-
         // agnostic hook: the native and WASM load paths complete at different
@@ -6835,6 +6840,25 @@ impl super::GameState {
             // is closed to joiners, so its time does not count toward a Plot
             // owner's 60 days (the next hosted run shifts the gap, see
             // `succession::Succession::note_running`).
+        }
+        // Living world Tier 3 S1 — the Places system, every 20 ticks, for a world with a
+        // pace. A joined client keeps no Place table (its server does); a lent world's is
+        // its server's, inside the authority window (`SimSystem::Places`).
+        if !joined
+            && self.world.pace != 0
+            && crate::places_phase::is_step_tick(self.tick_counter)
+            && self.sim_runs(SimSystem::Places)
+        {
+            let bodies: Vec<glam::Vec3> =
+                self.players.iter().filter(|slot| !slot.combat.dead).map(|slot| slot.player.pos).collect();
+            crate::places_phase::run(
+                &mut self.world,
+                &self.ecs,
+                &self.biome_gen,
+                &self.registry,
+                &bodies,
+                self.tick_counter,
+            );
         }
         // Living world Tier 2 S5 — Satoshi's line, once per seat per session, the
         // first time it walks into a Commons that was a joiner's Plot. A joined

@@ -80,6 +80,28 @@ const TICK_PATH_FILES: &[&str] = &[
     "authority_checkpoint/players.rs",
     "authority_checkpoint/manifest.rs",
     "authority_checkpoint/restore.rs",
+    // Tier 3 S1 — the Places system and everything it reads: the table steps on the tick
+    // counter and integers only (T §11.1). Every production file of `places/` by name
+    // (the lint does not recurse; the `tests*.rs` files are `#[cfg(test)]` modules).
+    "places/boons.rs",
+    "places/capacity.rs",
+    "places/hearth.rs",
+    "places/land.rs",
+    "places/mod.rs",
+    "places/protect.rs",
+    "places/saved.rs",
+    "places/scan.rs",
+    "places/standing.rs",
+    "places/state.rs",
+    "places/step.rs",
+    "places/village.rs",
+    "places_edit.rs",
+    "places_phase.rs",
+    "places_reads.rs",
+    "places_save.rs",
+    "bloom/scan.rs",
+    "bloom/eco.rs",
+    "bloom/natural.rs",
 ];
 
 /// `(file, text the line contains)` — the sanctioned uses, none of them on the
@@ -249,6 +271,21 @@ fn the_tick_lint_lists_the_species_and_sim_phases() {
         assert!(files.iter().any(|f| f == name), "{name} is not covered: {files:?}");
     }
     assert!(!files.iter().any(|f| f.ends_with("_tests.rs")), "{files:?}");
+}
+
+/// Tier 3 S1 — every production file of `places/` is on the list by name: a new one that
+/// is not fails here rather than going unscanned (the lint does not recurse).
+#[test]
+fn every_production_file_of_places_is_covered() {
+    let files = covered_files();
+    for entry in std::fs::read_dir(src_dir().join("places")).expect("read src/places") {
+        let name = entry.expect("dir entry").file_name().to_string_lossy().into_owned();
+        if name.starts_with("tests") || !name.ends_with(".rs") {
+            continue;
+        }
+        let path = format!("places/{name}");
+        assert!(files.contains(&path), "{path} is not covered by the tick determinism lint");
+    }
 }
 
 /// The scanner itself: a new use is caught, comments and test items are not.

@@ -2108,6 +2108,13 @@ impl GameServer {
             !self.lent || (self.column_refill_per_tick == 0 && self.column_streamer.is_none()),
             "a lent world must not be streamed or refilled by its server"
         );
+        // Tier 3 T §11.1 — the Places system sees this tick's play mode from its first
+        // moment, not only on a Places step. A lent world's is its host client's, which
+        // sets it at the start of its own tick (its play mode is the world's; this
+        // server's copy is only as fresh as the last `align_local_rules`).
+        if !self.lent {
+            self.world.places.creative = self.is_creative;
+        }
         // First, so nothing below streams round a body past the limit.
         self.hold_bodies_in_range();
         // Review D2b MEDIUM-1 — before anything else this tick: a joiner who
@@ -2372,6 +2379,29 @@ impl GameServer {
                 },
             );
             self.pending_block_changes.extend(passed);
+        }
+
+        // Living world Tier 3 S1 — the Places system, every 20 ticks, in a world with a pace:
+        // on a dedicated server (a Keep's world included: it counts ticks and nothing else)
+        // and inside a lending host's window, over every present, living body.
+        if self.world.pace != 0
+            && crate::places_phase::is_step_tick(self.tick_counter)
+            && self.runs(SimSystem::Places)
+        {
+            let bodies: Vec<Vec3> = self
+                .players
+                .iter()
+                .filter(|sp| sp.is_present_and_alive())
+                .map(|sp| sp.player.pos)
+                .collect();
+            crate::places_phase::run(
+                &mut self.world,
+                &self.ecs,
+                &self.biome_gen,
+                &self.registry,
+                &bodies,
+                self.tick_counter,
+            );
         }
 
         // D4 slice 3 — the mob simulation (`sim_mobs`), phases 1-7 here and

@@ -132,10 +132,14 @@ pub enum SimSystem {
     /// day once a second. Every body is in the server's `players` (a lending
     /// host's own seats too), so a lent world's is the server's.
     UseRecord,
+    /// Living world Tier 3 S1 — the Places system (`places_phase::run`), once every
+    /// 20 ticks and only in a world with a pace: every body is in the server's
+    /// `players` (a lending host's own seats too), so a lent world's is the server's.
+    Places,
 }
 
 impl SimSystem {
-    pub const COUNT: usize = 29;
+    pub const COUNT: usize = 30;
 
     pub const ALL: [SimSystem; Self::COUNT] = [
         SimSystem::ActiveTicks,
@@ -167,6 +171,7 @@ impl SimSystem {
         SimSystem::Hoppers,
         SimSystem::Projectiles,
         SimSystem::UseRecord,
+        SimSystem::Places,
     ];
 
     /// The side that runs this system while the world is lent (module docs).
@@ -200,13 +205,14 @@ impl SimSystem {
             | SimSystem::Machines
             | SimSystem::Hoppers
             | SimSystem::Projectiles
-            | SimSystem::UseRecord => SimSide::Server,
+            | SimSystem::UseRecord
+            | SimSystem::Places => SimSide::Server,
         }
     }
 
     /// Runs on every tick of a lent world (the rest run on a cadence: the
     /// 4-tick block sims, the 400-tick spawn cycle, the hideout sweep, whose
-    /// client copy runs every 20 ticks).
+    /// client copy runs every 20 ticks, and the Places system, every 20).
     pub const fn every_tick(self) -> bool {
         !matches!(
             self,
@@ -218,6 +224,7 @@ impl SimSystem {
                 | SimSystem::Population
                 | SimSystem::Machines
                 | SimSystem::Hoppers
+                | SimSystem::Places
         )
     }
 
@@ -611,6 +618,8 @@ mod tests {
             (SimSystem::Population, Server),
             // Living world Tier 2 S3 — the use record and path wear.
             (SimSystem::UseRecord, Server),
+            // Living world Tier 3 S1 — the Places system, a cadence system of the server's.
+            (SimSystem::Places, Server),
             (SimSystem::Breeding, Server),
             (SimSystem::Species, Server),
             (SimSystem::Tethers, Server),
