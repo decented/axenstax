@@ -417,12 +417,17 @@ pub struct WorldRules {
     pub fire_spread_enabled: bool,
     /// `WorldMeta.keep_inventory` (#47).
     pub keep_inventory: bool,
+    /// `WorldMeta.pace` (Tier 3, T §2.2): 0 no turn, 1 Sprint, 2 Steady, 3 Saga.
+    /// Appended last (v102). A joined client only predicts with it; a value above
+    /// 3 refuses the join as malformed (`remote_client::join_pace_refusal`).
+    pub pace: u8,
 }
 
 impl Default for WorldRules {
-    /// A fresh world's rules (the `WorldMeta::new` defaults).
+    /// A fresh world's rules (the `WorldMeta::new` defaults), with an explicit
+    /// no-turn pace rather than a read of `WorldMeta::new` (T §2.2).
     fn default() -> Self {
-        Self::from_meta(&crate::save::WorldMeta::new(""))
+        Self { pace: 0, ..Self::from_meta(&crate::save::WorldMeta::new("")) }
     }
 }
 
@@ -439,6 +444,7 @@ impl WorldRules {
             explosives_enabled: meta.explosives_enabled,
             fire_spread_enabled: meta.fire_spread_enabled,
             keep_inventory: meta.keep_inventory,
+            pace: meta.pace,
         }
     }
 
@@ -454,6 +460,7 @@ impl WorldRules {
         meta.explosives_enabled = self.explosives_enabled;
         meta.fire_spread_enabled = self.fire_spread_enabled;
         meta.keep_inventory = self.keep_inventory;
+        meta.pace = self.pace;
     }
 }
 
@@ -3083,7 +3090,14 @@ pub struct ServerAnnouncePacket {
 ///   off-hand: `InputPacket` and `PlayerState` append `held_tool`, `off_kind`,
 ///   `off_id`, `off_tool` ([`HeldWire`]). Every shape above changed, so a v100
 ///   peer cannot decode them; the bump refuses it at join.
-pub const PROTOCOL_VERSION: u32 = 101;
+///
+/// - v102 (2026-11-16, Tier 3 S1, the Places slice): S1 (Tier 3 places):
+///   `WorldRules.pace` (a `u8`, appended last: 0 no turn, 1 Sprint, 2 Steady, 3
+///   Saga); packets 80 PlaceState and 82 HearthView and block 381 follow in the
+///   same version. The wire shape of `WorldRules` changed, so a v101 peer cannot
+///   decode a `JoinAccept`; the bump refuses it at join. A `pace` above 3 refuses
+///   the join as malformed on the client.
+pub const PROTOCOL_VERSION: u32 = 102;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3293,7 +3307,8 @@ mod tests {
         // v100 — living world Tier 2 S6: block id 378 (Commons Shelf), `ChestTier::Shelf`, no packet change.
         // v100 — living world Tier 2 S7: Site Board (379), ItemAction::SiteBoard, BlockView::SiteBoard.
         // v101 — off-hand plan slice 2: the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
-        assert_eq!(super::PROTOCOL_VERSION, 101);
+        // v102 — Tier 3 S1: `WorldRules.pace` (packets 80 and 82 and block 381 follow in the same version).
+        assert_eq!(super::PROTOCOL_VERSION, 102);
     }
 
     #[test]
@@ -4070,7 +4085,8 @@ mod tests {
         // v100 (living world Tier 2 S7): block id 379 (Site Board); ItemAction::SiteBoard (= 15); BlockView::SiteBoard (= 5).
         // v101 (off-hand review 4, appended before any build): `EntityUpdate.flags2` (`entity_flags2::BREED_BLOCKED`, `OWN_PET`).
         // v101 (off-hand plan slice 2): the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
-        assert_eq!(PROTOCOL_VERSION, 101);
+        // v102 (Tier 3 S1, the Places slice): `WorldRules.pace`, appended last.
+        assert_eq!(PROTOCOL_VERSION, 102);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -4096,6 +4112,7 @@ mod tests {
                 explosives_enabled: false,
                 fire_spread_enabled: false,
                 keep_inventory: true,
+                pace: 2,
             },
             worldgen_version: 9,
             chunk_note_radius: 0,

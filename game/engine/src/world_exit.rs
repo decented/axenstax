@@ -613,6 +613,7 @@ impl crate::GameState {
         self.island_return = None;
         self.pending_workshop_for_skin = false;
         self.region_broadcast_queue.clear();
+        // TODO(Tier 3 S1, the Hearth window step): clear the Hearth window and the edge toasts here (T §11.2, "Lifetime").
         // Spec 40 — the wardrobe is a GLOBAL asset, flushed whatever happened
         // to the world (the debounce may not have fired yet).
         if self.wardrobe_dirty {

@@ -47,6 +47,9 @@ pub enum MenuDialog {
         water_depth: u8,      // 1–8, only used when ground == "water"
         time_lock: String,    // "cycle"|"day"|"night"
         mobs_enabled: bool,
+        /// The turn's pace (Tier 3, T §2.1): 1 Sprint, 2 Steady (the default), 3 Saga.
+        /// Offered, and written to the new world, only where the world has a turn (§2.3).
+        pace_pick: u8,
     },
     Edit { world_idx: usize, name: String, description: String },
     /// Delete this world? A two-button confirm (Cancel focused, Delete by click or tap only);
@@ -333,7 +336,30 @@ pub(crate) fn new_create_dialog() -> MenuDialog {
         water_depth: 3,
         time_lock: "cycle".to_string(),
         mobs_enabled: true,
+        pace_pick: DEFAULT_CREATE_PACE,
     }
+}
+
+/// The Create dialog's default pace: Steady (T §2.1).
+const DEFAULT_CREATE_PACE: u8 = 2;
+
+/// The create screen's three paces: value, name, one line (T §2.1).
+const PACE_CHOICES: [(u8, &str, &str); 3] = [
+    (1, "Sprint", "An evening. Things change fast."),
+    (2, "Steady", "A few weeks of evenings."),
+    (3, "Saga", "A long story. Months."),
+];
+
+/// The name of a pace value on a world card (T §2.1), `None` for 0: a world with no turn.
+pub(crate) fn pace_name(pace: u8) -> Option<&'static str> {
+    PACE_CHOICES.iter().find(|c| c.0 == pace).map(|c| c.1)
+}
+
+/// Does a world made with these create-dialog choices have a turn? Not a Creative world,
+/// a Blank Canvas one, the Workshop or a trial arena (T §2.3): the dialog offers no pace
+/// there and writes 0.
+fn create_has_a_turn(creative: bool, world_type: &str) -> bool {
+    !creative && world_type != "flat"
 }
 
 /// Persistent menu state held in GameMode::Menu.
@@ -894,6 +920,7 @@ impl MenuState {
                                 pop_secret: None,
                                 // Display-only, like `seed`: the real generator comes from the blob meta.
                                 worldgen_version: crate::biome::LEGACY_GENERATOR,
+                                pace: 0, // display-only, like `seed`: the real pace comes from the blob meta
                             });
                         }
                     });
@@ -945,6 +972,7 @@ impl MenuState {
                             pop_secret: None,
                             // Display-only, like `seed`: the real generator comes from the blob meta.
                             worldgen_version: crate::biome::LEGACY_GENERATOR,
+                                pace: 0, // display-only, like `seed`: the real pace comes from the blob meta
                         },
                         size_bytes: e.size,
                         cloud_only: false,
@@ -1072,6 +1100,7 @@ impl MenuState {
                                 pop_secret: None,
                                 // Display-only, like `seed`: the real generator comes from the blob meta.
                                 worldgen_version: crate::biome::LEGACY_GENERATOR,
+                                pace: 0, // display-only, like `seed`: the real pace comes from the blob meta
                             },
                             size_bytes: e.size,
                             cloud_only: true,
@@ -2121,7 +2150,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
     // Draw any active dialog on top
     match state.dialog.clone() {
         MenuDialog::Create { name, seed, creative, commands_enabled, cloud_save,
-                             world_type, ground, water_depth, time_lock, mobs_enabled } => {
+                             world_type, ground, water_depth, time_lock, mobs_enabled, pace_pick } => {
             let mut creative_flag = creative;
             let mut commands_flag = commands_enabled;
             let mut cloud_flag = cloud_save;
@@ -2130,11 +2159,12 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
             let mut water_depth_flag = water_depth;
             let mut time_lock_flag = time_lock;
             let mut mobs_flag = mobs_enabled;
+            let mut pace_flag = pace_pick;
             let result = draw_create_dialog(
                 ctx, &name, &seed,
                 &mut creative_flag, &mut commands_flag, &mut cloud_flag,
                 &mut world_type_flag, &mut ground_flag, &mut water_depth_flag,
-                &mut time_lock_flag, &mut mobs_flag,
+                &mut time_lock_flag, &mut mobs_flag, &mut pace_flag,
             );
             match result {
                 DialogResult::Update(new_name, new_seed) => {
@@ -2144,7 +2174,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                         cloud_save: cloud_flag,
                         world_type: world_type_flag, ground: ground_flag,
                         water_depth: water_depth_flag, time_lock: time_lock_flag,
-                        mobs_enabled: mobs_flag,
+                        mobs_enabled: mobs_flag, pace_pick: pace_flag,
                     };
                 }
                 DialogResult::Confirm(name_val, seed_val) => {
@@ -2195,6 +2225,8 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     // (matches their day/night-lock + mobs-off "build undisturbed"
                     // profile — you shouldn't lose your kit to a parkour fall).
                     meta.keep_inventory = world_type_flag == "flat";
+                    // Tier 3 §2.2 — the one place the lobby writes a pace. Creative, Blank Canvas: no turn (§2.3).
+                    meta.pace = if create_has_a_turn(creative_flag, &world_type_flag) { pace_flag.clamp(1, 3) } else { 0 };
                     // Satoshi onboarding — host the guide only in a NEW, NORMAL
                     // Survival/Creative world (never flat/gallery, never
                     // Adventure/Spectator). game_mode is survival/creative here
@@ -3197,6 +3229,7 @@ fn draw_create_dialog(
     water_depth: &mut u8,
     time_lock: &mut String,
     mobs_enabled: &mut bool,
+    pace: &mut u8,
 ) -> DialogResult {
     let mut name_buf = name.to_string();
     let mut seed_buf = seed.to_string();
@@ -3213,6 +3246,7 @@ fn draw_create_dialog(
     let mut water_depth_buf = *water_depth;
     let mut time_lock_buf = time_lock.clone();
     let mut mobs_buf = *mobs_enabled;
+    let mut pace_buf = *pace;
 
     let _result = draw_dialog_frame(ctx, "Create New World", TITLE_COLOR, CARD_BORDER, |ui| {
         // Moonshot Phase A — one muted flavour line seeding the founding-myth
@@ -3394,6 +3428,33 @@ fn draw_create_dialog(
             });
         }
 
+        // ── Pace (Tier 3, T §2.1): the one setting, fixed when the world is made ──
+        ui.add_space(14.0);
+        ui.label(egui::RichText::new("PACE").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
+        ui.add_space(4.0);
+        if create_has_a_turn(creative_buf, &world_type_buf) {
+            ui.horizontal(|ui| {
+                for (value, name, _) in PACE_CHOICES {
+                    let selected = pace_buf == value;
+                    let fg = if selected { egui::Color32::from_rgb(143, 199, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
+                    if ui.add(egui::Button::new(egui::RichText::new(name).size(14.0).color(fg))
+                        .min_size(egui::vec2(114.0, 36.0))
+                        .fill(if selected { egui::Color32::from_rgb(35, 60, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
+                        .corner_radius(egui::CornerRadius::same(6))
+                    ).clicked() {
+                        pace_buf = value;
+                    }
+                }
+            });
+            if let Some((_, _, line)) = PACE_CHOICES.iter().find(|c| c.0 == pace_buf) {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(*line).size(12.0).color(egui::Color32::from_rgb(160, 160, 175)));
+            }
+            ui.label(egui::RichText::new("Chosen now; it cannot be changed later.").size(11.0).color(egui::Color32::from_rgb(120, 120, 140)));
+        } else {
+            ui.label(egui::RichText::new("This kind of world has no turn.").size(12.0).color(egui::Color32::from_rgb(120, 120, 140)));
+        }
+
         // Commands toggle (T / `/` chat overlay enables /give /time /gamemode
         // /tp /seed /clear /help when ON). Default: ON. Per-world setting,
         // stored in WorldMeta.commands_enabled.
@@ -3500,6 +3561,7 @@ fn draw_create_dialog(
     *water_depth = water_depth_buf;
     *time_lock = time_lock_buf;
     *mobs_enabled = mobs_buf;
+    *pace = pace_buf;
 
     if confirmed {
         DialogResult::Confirm(name_buf, seed_buf)

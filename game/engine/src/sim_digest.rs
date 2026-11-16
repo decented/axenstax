@@ -59,7 +59,10 @@
 //!   `override_registry`, `player_wardrobe`, `workshop`,
 //!   `is_workshop`, `beacon_browse_cache`, `render_hidden`.
 //! - Config mirrored from the world's meta at entry: `world_type`, `ground`,
-//!   `water_depth`, `time_lock`, `mobs_enabled`, `keep_inventory`, `generator`.
+//!   `water_depth`, `time_lock`, `mobs_enabled`, `keep_inventory`, `generator`. Also
+//!   `pace` (Tier 3 T §2.2), except that it is digested anyway, inside the Places
+//!   record it is saved with (below).
+//! - `places_memo`: the Places scan's session-only memo of natural tops.
 //! - `sim_tally`: a diagnostic count.
 //!
 //! **`Chunk`.** `mesh_dirty` and `persist` (runtime flags; `persist` shows
@@ -349,6 +352,24 @@ impl GameServer {
         e.bytes(&bincode::serialize(&succession).expect("plot succession encodes"));
         // Living world Tier 2 S7 — each Site Board's list (a sorted map, canonical).
         e.bytes(&bincode::serialize(&crate::site_board::to_saved(&w.site_boards)).expect("site boards encode"));
+        // Living world Tier 3 S1 — the Place table, the machine records, the crews, the
+        // keg lighters and the Shelf day baselines, as the save would write them (sorted,
+        // canonical), at the world's pace. The scan memo and the free-cell masks of S3
+        // are not world-state here: the memo is session only.
+        // The field a save would write (`None` at pace 0 with no machine or crew: the
+        // Shelf baselines are then runtime only and not digested), and the pace itself.
+        e.u8(w.pace);
+        e.bytes(&bincode::serialize(&crate::places_save::capture(w)).expect("places encode"));
+        // Free provenance (S3 fills it): a sorted map of 4,096-bit masks.
+        e.u64(w.free_cells.len() as u64);
+        for (cell, mask) in &w.free_cells {
+            e.i32(cell.0);
+            e.i32(cell.1);
+            e.i32(cell.2);
+            for word in mask {
+                e.u64(*word);
+            }
+        }
         e.u64(w.total_work);
         e.u32(self.pop_epoch);
         e.debug(&self.column_streamer);

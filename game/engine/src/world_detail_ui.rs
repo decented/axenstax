@@ -84,6 +84,10 @@ pub(crate) fn draw(
                 if meta.version > 0 {
                     facts.push(format!("Version {}", meta.version));
                 }
+                // Tier 3 T §2.2: the pace, shown and never changed here. No word for a world with no turn.
+                if let Some(name) = crate::menu::pace_name(meta.pace) {
+                    facts.push(format!("Pace {name}"));
+                }
                 ui.label(egui::RichText::new(facts.join("  \u{00B7}  ")).size(m.body()).color(brand::MUTED_TEXT));
                 ui.add_space(m.px(14.0));
 

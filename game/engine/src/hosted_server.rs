@@ -2405,6 +2405,7 @@ impl HostedServer {
         #[cfg(not(target_arch = "wasm32"))]
         self.keep_holds.remove(&i);
         self.awaiting_join_request.remove(&i);
+        // TODO(Tier 3 S1, the Hearth window step): drop this slot's open Hearth view here (T §11.2, "Lifetime").
         // The wear this seat's blocks owe is queued before ANY snapshot of its window
         // (the death settlement below, the leave save): it may leave in the inbound
         // pass after the tick it blocked in, before the end-of-tick queue ran.

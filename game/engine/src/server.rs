@@ -1514,6 +1514,7 @@ impl GameServer {
             explosives_enabled: self.explosives_enabled,
             fire_spread_enabled: self.fire_spread_enabled,
             keep_inventory: self.world.keep_inventory,
+            pace: self.world.pace,
         }
     }
 
@@ -3938,6 +3939,7 @@ impl GameServer {
             site_boards: crate::site_board::to_saved(&self.world.site_boards),
             weather_clear_until: self.saved_clock().clear_hold_for_save(),
             player_offhands: None,
+            places: crate::places_save::capture(&self.world),
             exhibits: self.world.exhibits.clone(),
             composters: self
                 .world

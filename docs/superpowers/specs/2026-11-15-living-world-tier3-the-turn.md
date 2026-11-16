@@ -173,7 +173,8 @@ materials' rise times when capacity sits exactly at the need; a keen group does 
 - **No command, menu, console or admin action may change it.** There is no `/pace`. Pace is written only on these
   paths, and the immutability test names each one:
   - **creation**: the create dialog (`menu.rs`); a dedicated server's fresh world (`server_main.rs`, its `is_new`
-    block, from `--pace sprint|steady|saga` or `AXENSTAX_PACE`); a fresh Keep world (`keep_world.rs`, its `is_new`
+    block, from `--pace sprint|steady|saga` or `AXENSTAX_PACE`; Steady when neither is given, and none for a
+    Creative or flat world, §2.3); a fresh Keep world (`keep_world.rs`, its `is_new`
     block: `AXENSTAX_PACE` if set, else Steady [P]). The Workshop and trial arenas leave it 0 (§2.3);
   - **copies**: `save::fork_world` copies the source's value into the struct it builds; archive unpack, the
     handover import and the handover retained copy carry it inside the metadata they copy;
@@ -186,13 +187,19 @@ materials' rise times when capacity sits exactly at the need; a keen group does 
 - A first test walks the command registry and fails if any command name or alias is `pace`. A second,
   `only_the_named_paths_write_the_pace`, reads the engine source the way `tick_determinism_lint` does (production
   code only: `#[cfg(test)]` items skipped and `//` comments stripped; every `.rs` file under `src/`, walked
-  recursively). It fails on any line that assigns a pace (`.pace =`, not `==`) or initialises a `pace:` field, unless
-  that line is on its allowlist: entries of file and exact line text, each with a comment saying why, and an entry
-  that no longer matches exactly one line fails, as `ALLOWED` does there. The allowlist holds the write paths above
+  recursively). It fails on any line that assigns a pace (`.pace =`, not `==`) or initialises a `pace:` field (a
+  declaration, `pace: u8`, is not an initialisation), unless that line is on its allowlist: entries of file and exact
+  line text, each with a comment saying why, and an entry that no longer matches exactly the lines it names fails,
+  as `ALLOWED` does there (an entry names one line, or a stated count where identical lines must be listed: the
+  web lobby's three display-only list entries). The allowlist holds the write paths above
   (the create dialog, the two `is_new` blocks, `fork_world`, `recovered_meta`, `apply_to_meta`) and the carriers that
-  must copy the value without deciding it: `WorldMeta::new`, `WorldRules::default` (its explicit 0, below),
-  `WorldRules::from_meta` (the wire record), `World::apply_meta_rules` (the simulation's copy), and the save capture
-  that builds `SavedPlaces` (`save.rs`). Test code (`#[cfg(test)]` items and `test_integration/`) is not scanned. A
+  must copy the value without deciding it: `WorldMeta::new` and `WorldMeta::from_folder` (a world with no meta file),
+  the web lobby's display-only list entries, `WorldRules::default` (its explicit 0, below),
+  `WorldRules::from_meta` (the wire record), `GameServer::world_rules` (the same record built from the live
+  world), `World::new` (0 until `apply_meta_rules`) and `World::apply_meta_rules` (the simulation's copy). The
+  save capture that builds `SavedPlaces` reads `World::pace` and writes no `pace:` line of its own
+  (`Places::to_saved(world_pace)`), so it needs no entry. Test code (`#[cfg(test)]` items, the module files they
+  declare such as `tests.rs`, and `test_integration/`) is not scanned. A
   `pace` that is not the world's (a local in `places/`) is named otherwise, so the lint never needs an exception for
   it.
 - **Unknown values are refused**: a `world_meta.json` whose pace is above 3 is refused as a world from a newer

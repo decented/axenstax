@@ -53,6 +53,34 @@ struct ServerConfig {
     /// each joiner is pushed. `touched` (the default: only columns that differ
     /// from generation; the joiner generates the rest) or `all`.
     chunk_sync: crate::chunk_push::ChunkSync,
+    /// `--pace` / `AXENSTAX_PACE` (Tier 3 T §2.2): the pace a freshly-bootstrapped world is
+    /// made with (1 Sprint, 2 Steady, 3 Saga); `None` = not given, which is Steady. Set by
+    /// [`boot_preflight`], which refuses to start on any other word. Ignored, with a
+    /// logged line, for a world that already exists: a world's pace is fixed.
+    new_pace: Option<u8>,
+}
+
+/// The pace the operator asked for (`--pace sprint|steady|saga`, else `AXENSTAX_PACE`),
+/// `None` when neither is given. Any other word is an error: the server refuses to
+/// start rather than guess (T §2.2).
+pub(crate) fn pace_choice(args: &[String]) -> Result<Option<u8>, String> {
+    let word = resolve(args, "--pace", "AXENSTAX_PACE", "");
+    if word.is_empty() {
+        return Ok(None);
+    }
+    crate::save::pace_from_word(&word)
+        .map(Some)
+        .ok_or_else(|| format!("refusing to start: --pace / AXENSTAX_PACE {word:?} is not one of sprint, steady, saga"))
+}
+
+/// The pace a fresh world is written with (T §2.2, §2.3): Steady unless asked, and none
+/// for a Creative or flat world, which has no turn.
+fn new_world_pace(cfg: &ServerConfig) -> u8 {
+    if cfg.world_type == "flat" || cfg.game_mode == "creative" {
+        0
+    } else {
+        cfg.new_pace.unwrap_or(2)
+    }
 }
 
 /// `--key value` CLI lookup (overrides env). Returns the value following `--key`.
@@ -124,6 +152,7 @@ fn parse_config(args: &[String]) -> ServerConfig {
         autosave_secs,
         sim_distance,
         chunk_sync,
+        new_pace: None,
     }
 }
 
@@ -409,7 +438,8 @@ fn boot_preflight(args: &[String], dir: &std::path::Path, env: &BootEnv) -> Resu
     // So must a policy it can't read: nothing is created or opened on a guess.
     let policy_files =
         load_access_policy(args, dir, env).map_err(|e| format!("refusing to start: access policy: {e}"))?;
-    let cfg = parse_config(args);
+    let mut cfg = parse_config(args);
+    cfg.new_pace = pace_choice(args)?;
 
     // v66 — the addresses WebSocket joins must be addressed to (relay
     // protection, Spec 08 §9.0.1 T-JOIN-RELAY). A typo or no address at all
@@ -951,6 +981,8 @@ pub fn run(args: &[String]) {
         meta.world_type = cfg.world_type.clone();
         meta.ground = cfg.ground.clone();
         meta.water_depth = cfg.water_depth;
+        // Tier 3 T §2.2 — the one place a dedicated server writes a pace.
+        meta.pace = new_world_pace(&cfg);
         if let Some(s) = cfg.seed {
             meta.seed = s;
         }
@@ -963,6 +995,11 @@ pub fn run(args: &[String]) {
             cfg.world,
             meta.seed,
             meta.game_mode
+        );
+    } else if cfg.new_pace.is_some() {
+        log::info!(
+            "world '{}' already exists: --pace / AXENSTAX_PACE ignored, a world's pace is fixed when it is made",
+            cfg.world
         );
     }
 

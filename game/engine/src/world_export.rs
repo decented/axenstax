@@ -110,12 +110,14 @@ fn scrub_save(save: &mut WorldSave) {
     let WorldSave {
         plots, vendors, tip_jars, auctions, market_hubs, saved_mobs, players, construction_anchors,
         architect_plaques, block_authors, plot_succession,
+        // Tier 3 field 64: founders, members, pending rows and keg lighters name players
+        // and are dropped below; the turn state, machine records and crews name nobody.
+        places,
         // Nothing below names a player. Raid-kill tallies and raid contribution
         // rows hold seat numbers, not identities, and are kept (B §1). Plans and
         // plaque chains are not rewritten (a Plan's hash covers its author): the
         // preflight has already refused any that name one. A bound personal
-        // snapshot cannot be archived at all (`pack_world` refuses it). Place
-        // founders and members (field 64) arrive with S1, which adds its row.
+        // snapshot cannot be archived at all (`pack_world` refuses it).
         seed: _, player_x: _, player_y: _, player_z: _, player_health: _, hotbar_slot: _,
         inventory: _, campfires: _, furnaces: _, drying_racks: _, hives: _, chests: _,
         latent_prints: _, village_anchors: _, populated_villages: _, village_bells: _,
@@ -179,4 +181,5 @@ fn scrub_save(save: &mut WorldSave) {
     // and times: they never leave the machine in a shared file.
     *block_authors = None;
     *plot_succession = None;
+    crate::places_save::scrub_for_export(places);
 }

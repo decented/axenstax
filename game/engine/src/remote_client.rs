@@ -150,6 +150,15 @@ pub fn join_generator_refusal(accept: &protocol::JoinAcceptPacket) -> Option<Str
         .map(|_| format!("{HOST_NEWER_GENERATOR} (terrain generator v{})", accept.generator))
 }
 
+/// Why a `JoinAccept` must be refused over its pace (T §2.2), if it must: a
+/// value above 3 is malformed, never played as some other pace.
+pub fn join_pace_refusal(rules: &protocol::WorldRules) -> Option<String> {
+    (rules.pace > crate::save::PACE_MAX).then(|| HOST_BAD_PACE.to_string())
+}
+
+/// Shown when the host's `JoinAccept` carries a pace no build has.
+pub const HOST_BAD_PACE: &str = "The host sent a malformed world description, so we didn't join. Try another game.";
+
 /// Shown when the host's world uses a terrain generator this build lacks.
 pub const HOST_NEWER_GENERATOR: &str =
     "This world was made by a newer version of the game. Update to join it";
@@ -1109,6 +1118,7 @@ impl RemoteClient {
                             // A world made with a terrain generator this build
                             // doesn't have would generate with the wrong one.
                             let refusal = refusal.or_else(|| join_generator_refusal(&accept));
+                            let refusal = refusal.or_else(|| join_pace_refusal(&accept.world_rules));
 
                             if let Some(reason) = refusal {
                                 log::warn!("Refusing server (identity): {reason}");

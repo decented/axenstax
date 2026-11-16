@@ -315,6 +315,14 @@ pub fn neutralise(save: &mut WorldSave, source_npub: &str) -> Result<(), Refusal
     if save.players.iter().any(|p| !p.tamed_pets.is_empty()) {
         return Err(Refusal("This world has old-style pet records this version can't move yet."));
     }
+    // Tier 3 §11.2: a Place's founder, members, pending rows and a keg's lighter name
+    // players by seat key. The source's seat 0 becomes its npub, as its blocks'
+    // authorship does above; another seat has no proven identity and refuses.
+    if crate::places_save::neutralise(&mut save.places, source_npub).is_err() {
+        return Err(Refusal(
+            "Something here belongs to a split-screen player, who has no proven identity to carry it.",
+        ));
+    }
     // The host's own map pins and guide progress are its local UI state:
     // they stay in its own world, never on the copy the recipient hosts.
     save.waypoints.clear();
@@ -467,6 +475,69 @@ mod tests {
         assert!(before.is_some());
         neutralise(&mut s, SOURCE).unwrap();
         assert_eq!(s.site_boards, before, "a crew's job lists travel with the world, unchanged");
+    }
+
+    /// Tier 3 §11.2: a Place's founder, member, pending and lighter keys are the source's seat keys,
+    /// and a transfer copy carries them as the source's npub, as block authorship does. The turn
+    /// itself and the machine records travel unchanged. A key of another seat has no proven
+    /// identity: the copy is refused.
+    #[test]
+    fn handover_neutralise_maps_place_seat_keys_to_the_source_npub_and_refuses_another_seat() {
+        use crate::authorship::AuthorKey;
+        use crate::places::state::{Machine, Member, Pending, Place, PlaceKey, PlaceKind};
+        let me = AuthorKey::Npub(SOURCE.to_string());
+        let other = AuthorKey::Npub("npub1other".to_string());
+        let member = |day| Member { joined_seq: 0, joined_lived_day: day, last_name: String::new() };
+        let pending = |earned| Pending { earned, welcomed: false, gave_day: 0, gave_net: 0, last_deed_lived_day: 0, last_name: String::new() };
+        let world_with = |founder: AuthorKey| {
+            let mut w = crate::world::World::new();
+            w.pace = 2;
+            let mut place = Place::new(PlaceKey::new(0, 0), PlaceKind::Hearth, 1);
+            place.founder = Some(founder);
+            place.members.insert(AuthorKey::Local(0), member(3));
+            place.members.insert(me.clone(), member(1));
+            place.members.insert(other.clone(), member(2));
+            place.pending.insert(AuthorKey::Local(0), pending(1));
+            place.pending.insert(other.clone(), pending(2));
+            w.places.places.insert(PlaceKey::new(0, 0), place);
+            w.places.lighters.insert((2, 64, 2), AuthorKey::Local(0));
+            w.places.machines.insert((3, 64, 3), Machine { kind: 0, last_output_tick: None, timer: 1, grove: 0 });
+            w.places.crews.insert((4, 64, 4));
+            w
+        };
+        let save_of = |w: &crate::world::World| {
+            let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(4.0, 70.0, 4.0), 1.0);
+            crate::save::build_world_save(w, &[slot], 42, &[], &[], None, None).unwrap()
+        };
+
+        let mut s = save_of(&world_with(AuthorKey::Local(0)));
+        neutralise(&mut s, SOURCE).unwrap();
+        let places = s.places.expect("the turn travels");
+        assert_eq!(places.pace, 2);
+        let place = &places.places[0];
+        assert_eq!(place.founder, Some(me.clone()), "the founder is the source's npub");
+        let members: Vec<_> = place.members.iter().map(|m| (m.key.clone(), m.joined_lived_day)).collect();
+        assert_eq!(members, vec![(other.clone(), 2), (me.clone(), 1)], "seat 0 and the npub it became are one member, the earlier row kept, in key order");
+        let pending: Vec<_> = place.pending.iter().map(|q| (q.key.clone(), q.earned)).collect();
+        assert_eq!(pending, vec![(other.clone(), 2), (me.clone(), 1)]);
+        assert_eq!(places.lighters.iter().map(|l| (l.cell, l.key.clone())).collect::<Vec<_>>(), vec![((2, 64, 2), me.clone())], "the lighter's seat key");
+        assert_eq!((places.machines.len(), places.crews.len()), (1, 1), "the machines and crews travel unchanged");
+        assert!(!crate::places_save::names_a_seat(&Some(places.clone())), "no seat number is left for the recipient's import to refuse");
+
+        // Another seat's key refuses the copy, wherever it sits.
+        for case in 0..4 {
+            let mut s = save_of(&world_with(me.clone()));
+            let saved = s.places.as_mut().unwrap();
+            let split = AuthorKey::Local(1);
+            match case {
+                0 => saved.places[0].founder = Some(split),
+                1 => saved.places[0].members[0].key = split,
+                2 => saved.places[0].pending[0].key = split,
+                _ => saved.lighters.push(crate::places::saved::SavedLighter { cell: (9, 64, 9), key: split }),
+            }
+            let refusal = neutralise(&mut s, SOURCE).expect_err("a split-screen seat has no proven identity");
+            assert!(refusal.0.contains("split-screen"), "case {case}: {}", refusal.0);
+        }
     }
 
     #[test]

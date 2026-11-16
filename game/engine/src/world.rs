@@ -929,6 +929,27 @@ pub struct World {
     /// transient: never persisted or sent, so a reload forgets it (and the
     /// feast on a reloaded world can be held again that day). Sorted map.
     pub feast_days: std::collections::BTreeMap<(i32, i32), u32>,
+    /// Tier 3 T §2.2 — runtime mirror of `WorldMeta.pace` (0 none, 1 Sprint, 2
+    /// Steady, 3 Saga): the simulation's copy, written only by
+    /// [`World::apply_meta_rules`]. A world cleared or reset keeps it (it is the
+    /// world's setting, not its state).
+    pub pace: u8,
+    /// Tier 3 T §11.2 — the Place table, `lived_ticks`, `next_incarnation`,
+    /// `scan_after`, the machine records, `crews` and the keg lighters: world
+    /// state, saved as `WorldSave.places`. Its own `shelf_days` stays empty:
+    /// each Shelf's day baseline lives in [`World::shelf_days`] and is joined to
+    /// the saved form at capture and put back at restore (`places_save`).
+    /// Emptied by [`World::clear`]; a generation twin inherits none of it.
+    pub places: crate::places::state::Places,
+    /// Tier 3 T §6.2, §11.2 — free provenance: chunk position to a 4,096-bit
+    /// mask (64 `u64`, the shape of `Chunk.placed`), held only beside a held chunk
+    /// and only on placed cells. Empty until S3 fills it; emptied by
+    /// [`World::clear`]; a generation twin inherits none.
+    pub free_cells: std::collections::BTreeMap<(i32, i32, i32), [u64; crate::chunk::PLACED_WORDS]>,
+    /// Tier 3 T §3.4 — the Places scan's memo of natural tops. Session only: never
+    /// saved, digested or sent, emptied by [`World::clear`], and it never decides
+    /// what is scanned or found (a missing top is generated at once).
+    pub places_memo: crate::bloom::natural::NaturalCache,
 }
 
 /// The most feasts [`World::feast_events`] holds undrained.
@@ -1046,6 +1067,10 @@ impl World {
             pop_exposure: AHashMap::new(),
             feast_events: Vec::new(),
             feast_days: std::collections::BTreeMap::new(),
+            pace: 0,
+            places: crate::places::state::Places::default(),
+            free_cells: std::collections::BTreeMap::new(),
+            places_memo: crate::bloom::natural::NaturalCache::default(),
         }
     }
 
@@ -1570,6 +1595,10 @@ impl World {
         self.time_lock = meta.time_lock.clone();
         self.mobs_enabled = meta.mobs_enabled;
         self.keep_inventory = meta.keep_inventory;
+        // Tier 3 T §2.2 — the simulation's copy of the pace. Every load path
+        // refuses a pace above 3 first (`WorldMeta::runnable`); a value that
+        // slipped through would play as no turn.
+        self.pace = if meta.pace <= crate::save::PACE_MAX { meta.pace } else { 0 };
         // Every load path refuses an unknown generator before its meta gets
         // here (`save::read_world_meta`, `world_archive::unpack_world`,
         // `JoinedWorld::from_accept`).
@@ -2177,6 +2206,12 @@ impl World {
         self.feast_days.clear();
         // Runtime-only per-world marks (a new world starts every shelf's day afresh).
         self.shelf_days.clear();
+        // Tier 3 T §11.2 — Places, machine records, crews, lighters, free provenance
+        // and the scan memo go beside the authorship table: a reset or a world change
+        // starts with none. (`pace` is the world's setting and stays.)
+        self.places = crate::places::state::Places::default();
+        self.free_cells.clear();
+        self.places_memo.clear();
         self.build_skips.clear();
         // Plan registry deliberately preserved — engine-bundled
         // content is constant across world resets.

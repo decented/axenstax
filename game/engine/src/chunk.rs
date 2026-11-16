@@ -11,7 +11,7 @@ pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 
 /// Number of `u64` words in the per-voxel "player-placed" bitmask
 /// (one bit per voxel). `CHUNK_VOLUME / 64`.
-const PLACED_WORDS: usize = CHUNK_VOLUME / 64;
+pub(crate) const PLACED_WORDS: usize = CHUNK_VOLUME / 64;
 /// Serialized byte length of the placed mask (`CHUNK_VOLUME / 8`).
 /// Internal to the chunk codec — not part of the crate API.
 const PLACED_MASK_BYTES: usize = CHUNK_VOLUME / 8;

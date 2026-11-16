@@ -2354,11 +2354,11 @@ against the slice before allocating.
       have made new saves unreadable to shipped builds, and a 4-byte header magic
       collides with a legacy save's leading `seed: u32`; an 8-byte trailing magic
       at the very end of a footer-less save is not a realistic collision.
-    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (63 since the off-hand slot,
-      2026-11-13: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
+    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (64 since Tier 3 S1's `places` field,
+      2026-11-16: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
-      `weather_clear_until` 62, `player_offhands` 63) +
-      `SAVE_LAYOUT_REVISION` (9 today; see the block-ids bullets below) = 72. The current `SAVE_FORMAT_VERSION` is `72` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `weather_clear_until` 62, `player_offhands` 63, `places` 64) +
+      `SAVE_LAYOUT_REVISION` (9 today; see the block-ids bullets below) = 73. The current `SAVE_FORMAT_VERSION` is `73` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
@@ -2524,6 +2524,38 @@ against the slice before allocating.
       release's shield (`ToolType::Shield`, an appended variant inside the nested item save) lands in this same
       revision 9: one bump for the one release. The look needs no save: the standing and hanging shells are
       render-only micro-models painted from existing texture layers (Spec 03 §5.10). See Spec 05 §4.
+    - **Tier 3 S1: the Places table and field 64 (format 73, 2026-11-16).** `WorldSave.places:
+      Option<places::saved::SavedPlaces>`, the appended field 64, carries everything the turn keeps: the world's
+      `pace` (restoring a torn `world_meta.json`: `save::recovered_meta` reads it from here), `lived_ticks`,
+      `next_incarnation`, `scan_after`, the Place table (`places`, sorted by key; one `SavedPlace` holds its 81 saved
+      columns, five rungs, Life, members and pending rows), the Works machine records (`machines`), the crews
+      (`crews`), each Commons Shelf's day baseline (`shelf_days`: `shelf::DayMark`) and the keg lighters
+      (`lighters`). The whole layout is in the Tier 3 spec §11.2 and lands in S1 with later slices' rows present and
+      empty, so S2 moves no save number. It is **present** whenever the pace is not 0 (even with no Place yet, since
+      it carries the pace) and whenever `machines` or `crews` is not empty at any pace; never for `shelf_days`
+      alone (a pace-0 world keeps its Shelf baselines runtime only, as built), and `lighters` is written only where
+      the pace is not 0 (`places_save::capture`). A world saved before it (any footer up to 72, no `pace` key in
+      `world_meta.json`) opens with `pace` 0, no Place and no turn, and its next save writes no carrier unless a
+      machine row asks for one; there is no migration and no offer (T §2.4). **Restore** (`places_save::restore`,
+      from `apply_world_save_state`, after the chunks are in): an invalid row (a bad kind, a footprint that is not 81
+      columns, a cursor, Life or strain out of range, a name past 32 bytes, a repeated key) is a warned drop, never a
+      refusal; a Shelf baseline goes back only onto a cell that holds a Commons Shelf and only with a start fill of
+      at most 127, so a Shelf looted after a restore is looted as in a run that never stopped (a save, a load, and a
+      Keep checkpoint and restore all agree). **Identity:** `founder`, every member and pending key and every lighter
+      name players. World export (`world_export::scrub_for_export`) sets each founder to `None` and empties
+      the members, the pending rows and the lighters, keeping the pace, the table, the machine records and the
+      crews, which name nobody; an import drops them from a hand-made archive too. A handover's transfer copy keeps
+      them with the source's seat-0 key turned into its npub (`places_save::neutralise`, as
+      `SavedAuthorship::neutralise` does for blocks; a member row made equal to another by the mapping is kept once,
+      the earlier joiner's) and is **refused** if any other (split-screen) seat is named. Nothing nested grew:
+      `PowerDeviceData` is untouched, and a save written before field 64 that holds power devices loads whole
+      (`an_old_save_with_power_devices_still_loads_after_field_64`). **Lifetime:** `World::places`, `free_cells`
+      and the Places scan memo are emptied by `World::clear` beside the authorship table, and a generation twin
+      inherits none (`a_new_world_entered_at_the_same_coordinates_holds_no_places`). `WorldMeta.pace` is appended
+      last, `#[serde(default)]`, and a value above 3 refuses the world as one from a newer build. Footer
+      arithmetic: field count 64 + revision 9 = 73; `FOOTER_FIELD_COUNTS` gains `(73, [64])` and keeps `(72, [63])`;
+      the revision does not move for this field (S1's Hearth block, 381, takes the next revision). The chunk
+      records of free provenance (S3) and the interrupted-save check are later steps.
     - **The off-hand slot and field 63 (format 71, 2026-11-13).** A local player's off-hand item
       (`PlayerSlot.offhand: Option<ItemStack>`, beside the armour, not slot 36 of the inventory) is saved as the
       appended field 63, `WorldSave.player_offhands: Option<Vec<SavedSlot>>`, element `i` = local player `i`'s

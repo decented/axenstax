@@ -346,6 +346,17 @@ pub(crate) fn serve_bounded(
     code
 }
 
+/// The pace `AXENSTAX_PACE` asks for (`None`: not set or empty). Any other word than
+/// sprint, steady or saga is an error, which refuses to start (T §2.2).
+pub(crate) fn asked_pace(value: Option<&str>) -> Result<Option<u8>, String> {
+    match value.filter(|w| !w.is_empty()) {
+        Some(word) => crate::save::pace_from_word(word)
+            .map(Some)
+            .ok_or_else(|| format!("AXENSTAX_PACE {word:?} is not one of sprint, steady, saga")),
+        None => Ok(None),
+    }
+}
+
 /// Open (or create, with a random seed) the world and its server, as the
 /// dedicated server's boot does, minus everything an operator configures.
 fn open_world(
@@ -358,13 +369,21 @@ fn open_world(
     if let Some(why) = crate::save::world_open_refusal(world) {
         return Err(format!("world '{world}': {why}"));
     }
+    // Tier 3 T §2.2: `AXENSTAX_PACE` (sprint|steady|saga) for a fresh world, else
+    // Steady; any other word refuses to start.
+    let asked = asked_pace(std::env::var("AXENSTAX_PACE").ok().as_deref())?;
     let is_new = crate::world_open::is_new_world(world)
         .map_err(|why| crate::world_open::server_refusal_message(world, &why))?;
+    if !is_new && asked.is_some() {
+        log::info!("keep world: '{world}' already exists: AXENSTAX_PACE ignored, a world's pace is fixed when it is made");
+    }
     if is_new {
         // `WorldMeta::new` gives a random seed and a survival world on normal
         // terrain: the dedicated server's defaults.
         let mut meta = crate::save::WorldMeta::new(world);
         meta.display_name = WORLD_DISPLAY_NAME.to_string();
+        // Tier 3 T §2.2 — the one place a Keep world writes a pace.
+        meta.pace = asked.unwrap_or(2);
         crate::save::save_world_meta(world, &meta).map_err(|e| format!("cannot write the new world's meta: {e}"))?;
         log::info!("keep world: created '{world}' (seed {})", meta.seed);
     }

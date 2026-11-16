@@ -442,6 +442,17 @@ pub struct WorldSave {
     /// wire. APPEND LAST.
     #[serde(default)]
     pub player_offhands: Option<Vec<SavedSlot>>,
+    /// The Places table and what rides with it (Tier 3 S1, `places`, T §11.2): the
+    /// world's pace, `lived_ticks`, the Places, the machine records, `crews`, each
+    /// Commons Shelf's day baseline and the keg lighters. Its whole layout is in
+    /// `places::saved`. `Some` whenever the pace is not 0, and whenever `machines` or
+    /// `crews` is not empty (any pace); never for `shelf_days` alone
+    /// (`places_save::capture`). Names players (founders, members, pending rows,
+    /// lighters): world export drops them and a handover's transfer copy maps them to
+    /// the source's npub. Never on the wire. An invalid row is a warned drop, never a
+    /// refusal. APPEND LAST.
+    #[serde(default)]
+    pub places: Option<crate::places::saved::SavedPlaces>,
 }
 
 impl WorldSave {
@@ -478,6 +489,8 @@ impl WorldSave {
             weather_clear_until: _,
             // Index-aligned to `players` (already in player order).
             player_offhands: _,
+            // Already canonical (`Places::to_saved` walks BTreeMaps; the shelf baselines are sorted by cell).
+            places: _,
         } = self;
         if let Some(ru) = region_use {
             ru.regions.sort_by_key(|(key, _)| *key);
@@ -1033,6 +1046,7 @@ impl LegacyWorldSave {
             site_boards: None,
             weather_clear_until: None,
             player_offhands: None,
+            places: None,
             // Legacy saves predate Spec 34 — no tip jars.
             tip_jars: Vec::new(),
             auctions: Vec::new(),
@@ -2441,6 +2455,7 @@ pub fn build_world_save(
         authority_clock: authority_clock.cloned(),
         weather_clear_until: authority_clock.and_then(|c| c.clear_hold_for_save()),
         player_offhands: serialize_offhands(players),
+        places: crate::places_save::capture(world),
         block_authors: world.authors.to_saved(),
         region_use: world.use_record.to_saved(),
         plan_builds: world.plan_builds.to_saved(),
@@ -2700,6 +2715,7 @@ pub fn save_world(
         authority_clock: authority_clock.cloned(),
         weather_clear_until: authority_clock.and_then(|c| c.clear_hold_for_save()),
         player_offhands: serialize_offhands(players),
+        places: crate::places_save::capture(world),
         block_authors: world.authors.to_saved(),
         region_use: world.use_record.to_saved(),
         plan_builds: world.plan_builds.to_saved(),
@@ -3025,6 +3041,7 @@ fn deserialize_world_save_tolerant_reporting(
         site_boards: tail.field(&mut cur, "site_boards"),
         weather_clear_until: tail.field(&mut cur, "weather_clear_until"),
         player_offhands: tail.field(&mut cur, "player_offhands"),
+        places: tail.field(&mut cur, "places"),
     };
     // The clock's `/weather clear` hold lives in the appended field; fold it
     // into the clock every reader looks at (one place on read, `save` builds
@@ -3057,6 +3074,7 @@ fn absent_tail_encoded_len(s: &WorldSave, read: u32) -> Option<usize> {
             61 => size(bincode::serialized_size(&s.site_boards))?,
             62 => size(bincode::serialized_size(&s.weather_clear_until))?,
             63 => size(bincode::serialized_size(&s.player_offhands))?,
+            64 => size(bincode::serialized_size(&s.places))?,
             _ => return None,
         };
         Some(total + n)
@@ -3644,6 +3662,9 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     // surge table is not saved: a reload forgets which boards lifted bloom today.
     world.site_boards = save.site_boards.as_ref().map(crate::site_board::from_saved).unwrap_or_default();
     world.site_board_days.clear();
+    // Living world Tier 3 S1 — restore the Place table, the machine records, the crews
+    // and the Shelf baselines (field 64). An older save (no field) holds no Place.
+    crate::places_save::restore(world, save);
     // Spec 37 Market Hubs — restore discovery zones (plain serde).
     world.market_hubs = save.market_hubs.clone();
     // Spec 33 Mob Bounty Board — restore the rotation + id allocator
@@ -3983,6 +4004,37 @@ pub struct WorldMeta {
     /// Appended last.
     #[serde(default = "default_worldgen_legacy")]
     pub worldgen_version: u32,
+    /// The world's pace (Tier 3, T §2.1): 0 none (every world made before the
+    /// turn, and the worlds of §2.3), 1 Sprint, 2 Steady, 3 Saga. Chosen when
+    /// the world is made and never changed: `no_command_can_write_the_pace` and
+    /// `only_the_named_paths_write_the_pace` pin every path that writes it. A
+    /// value above [`PACE_MAX`] is a world from a newer build and is refused
+    /// ([`WorldMeta::runnable`]). Mirrored into `WorldSave.places.pace` so a
+    /// torn meta's rebuild keeps it. Appended last.
+    #[serde(default)]
+    pub pace: u8,
+}
+
+/// The highest pace value this build knows (Saga, T §2.1).
+pub const PACE_MAX: u8 = 3;
+
+/// A pace word (`--pace`, `AXENSTAX_PACE`) as its value: `sprint` 1,
+/// `steady` 2, `saga` 3, any case; every other word is `None`.
+pub fn pace_from_word(word: &str) -> Option<u8> {
+    match word.trim().to_ascii_lowercase().as_str() {
+        "sprint" => Some(1),
+        "steady" => Some(2),
+        "saga" => Some(3),
+        _ => None,
+    }
+}
+
+/// The refusal for a pace this build does not know.
+pub fn unknown_pace_refusal(pace: u8) -> String {
+    format!(
+        "this world was made with pace {pace}, which this version of the game does not have: \
+         update the game to open it"
+    )
 }
 
 /// The generator every world saved before `WorldMeta.worldgen_version`
@@ -4067,12 +4119,25 @@ impl WorldMeta {
             pop_secret: Some(crate::proof_of_play::gen_world_secret()),
             // A brand-new world gets the newest terrain generator.
             worldgen_version: crate::biome::Generator::for_new_world().version(),
+            // No turn until a creation path chooses one (T §2.2).
+            pace: 0,
         }
     }
 
     /// This world's terrain generator, or why this build can't run it.
     pub fn generator(&self) -> Result<crate::biome::Generator, String> {
         crate::biome::Generator::from_version(self.worldgen_version)
+    }
+
+    /// Why this build must refuse this world, if it must: a pace above
+    /// [`PACE_MAX`] or a terrain generator it lacks, both signs of a world from
+    /// a newer build. Every gate that admits a world calls this, not
+    /// [`Self::generator`] alone.
+    pub fn runnable(&self) -> Result<crate::biome::Generator, String> {
+        if self.pace > PACE_MAX {
+            return Err(unknown_pace_refusal(self.pace));
+        }
+        self.generator()
     }
 
     /// Derive the [`PublishBadge`] for the lobby card. Cheap — a version
@@ -4158,6 +4223,8 @@ impl WorldMeta {
             pop_secret: None,
             // A world with no world_meta.json predates the generator field.
             worldgen_version: crate::biome::LEGACY_GENERATOR,
+            // A world with no world_meta.json predates the turn (T §2.4).
+            pace: Default::default(),
         }
     }
 
@@ -4236,7 +4303,7 @@ fn read_world_meta(folder_name: &str) -> Result<(WorldMeta, Option<MetaDamage>),
         Ok(data) => match serde_json::from_slice::<WorldMeta>(&data) {
             // A generator this build doesn't have refuses the world (the lobby
             // shows why; nothing is generated, written or quarantined).
-            Ok(meta) => return meta.generator().map(|_| (meta, None)),
+            Ok(meta) => return meta.runnable().map(|_| (meta, None)),
             Err(e) => {
                 // A newer build may write meta this build can't parse: refuse the
                 // world rather than quarantine and rebuild it (Spec 02 §8.4).
@@ -4263,7 +4330,7 @@ fn read_world_meta(folder_name: &str) -> Result<(WorldMeta, Option<MetaDamage>),
                 if let Some(version) = recorded {
                     meta.worldgen_version = version;
                 }
-                meta.generator()?;
+                meta.runnable()?;
                 return Ok((meta, None));
             }
             if let Some(newer) = save_refusal_in(&dir) {
@@ -4283,7 +4350,7 @@ fn read_world_meta(folder_name: &str) -> Result<(WorldMeta, Option<MetaDamage>),
             })
         })?;
     let mut meta = recovered_meta(folder_name, &dat_path, &save);
-    meta.generator()?;
+    meta.runnable()?;
     meta.pop_secret = salvaged_secret;
     Ok((meta, Some(damage)))
 }
@@ -4437,6 +4504,8 @@ fn recovered_meta(folder_name: &str, dat_path: &std::path::Path, save: &WorldSav
     // The generator survives in world.dat (absent in saves written before the
     // field: those were all v2).
     meta.worldgen_version = save.worldgen_version.unwrap_or(crate::biome::LEGACY_GENERATOR);
+    // The pace survives in the Places carrier (no carrier: no turn, as a pace-0 world).
+    meta.pace = save.places.as_ref().map_or(0, |p| p.pace);
     meta.cheats_used = true;
     meta.pure_survival = false;
     meta.genesis_block_found = true;
@@ -4474,7 +4543,7 @@ pub fn load_world_meta(folder_name: &str) -> WorldMeta {
 fn unrunnable_generator_in(dir: &std::path::Path) -> Option<(WorldMeta, String)> {
     let data = fs::read(dir.join("world_meta.json")).ok()?;
     let meta = serde_json::from_slice::<WorldMeta>(&data).ok()?;
-    let why = meta.generator().err()?;
+    let why = meta.runnable().err()?;
     Some((meta, why))
 }
 
@@ -4494,7 +4563,7 @@ fn meta_write_blocked(dir: &std::path::Path) -> Option<String> {
             Err(e) => Some(format!("existing world_meta.json is damaged ({e})")),
             // A newer build's world: this build would replace its meta with one
             // it can only fill from placeholders (seed 42, v2, no PoP secret).
-            Ok(meta) => meta.generator().err(),
+            Ok(meta) => meta.runnable().err(),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             has_quarantined_sibling(dir, "world_meta.json")
@@ -4786,6 +4855,8 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
             seed: source_meta.seed,
             // ...and its generator, or its unvisited terrain would seam.
             worldgen_version: source_meta.worldgen_version,
+            // ...and its pace: the copied world.dat holds the Place table that runs on it.
+            pace: source_meta.pace,
             // A fork is a fresh world for proof-of-play: its lifetime work +
             // world-clock + Genesis start from zero, matching the
             // genesis_block_found reset above.
@@ -4988,6 +5059,7 @@ pub(crate) fn autosave_world_with(
         authority_clock: authority_clock.cloned(),
         weather_clear_until: authority_clock.and_then(|c| c.clear_hold_for_save()),
         player_offhands: serialize_offhands(players),
+        places: crate::places_save::capture(world),
         block_authors: world.authors.to_saved(),
         region_use: world.use_record.to_saved(),
         plan_builds: world.plan_builds.to_saved(),
@@ -5516,6 +5588,7 @@ pub(crate) fn minimal_world_save_for_tests(seed: u32) -> WorldSave {
             site_boards: None,
             weather_clear_until: None,
             player_offhands: None,
+            places: None,
     }
 }
 
@@ -5754,6 +5827,7 @@ mod tests {
             site_boards: None,
             weather_clear_until: None,
             player_offhands: None,
+            places: None,
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -6050,6 +6124,7 @@ mod tests {
             satoshi_enabled: false,
             pop_secret: None,
             worldgen_version: 2,
+            pace: 2,
         };
         let json = serde_json::to_string(&meta).unwrap();
         let back: WorldMeta = serde_json::from_str(&json).unwrap();
@@ -6274,6 +6349,7 @@ mod tests {
             site_boards: None,
             weather_clear_until: None,
             player_offhands: None,
+            places: None,
         };
         let mut bytes = bincode::serialize(&save).unwrap();
         bytes.extend_from_slice(&[0xFFu8; 16]); // pretend: a future field's bytes
@@ -6547,6 +6623,7 @@ mod tests {
             None::<crate::site_board::SavedSiteBoards>,
             None::<u64>,
             None::<Vec<SavedSlot>>,
+            None::<crate::places::saved::SavedPlaces>,
         ))
         .unwrap() as usize;
         bytes.truncate(bytes.len() - (8 * 15 + 2 + satoshi_bytes + option_tail_bytes));
@@ -7226,6 +7303,7 @@ mod tests {
             site_boards: None,
             weather_clear_until: None,
             player_offhands: None,
+            places: None,
         };
         assert_eq!(save.face_overlays.len(), 1, "one wallpaper face");
         assert_eq!(save.face_blueprints.len(), 1, "one blueprint face");
@@ -7338,6 +7416,7 @@ mod tests {
             site_boards: None,
             weather_clear_until: None,
             player_offhands: None,
+            places: None,
         };
 
         // Encode, then decode through the REAL production path.
@@ -7525,6 +7604,7 @@ mod tests {
             site_boards: None,
             weather_clear_until: None,
             player_offhands: None,
+            places: None,
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -8162,10 +8242,10 @@ mod tests {
         let dir = world_dir("w");
         fs::create_dir_all(&dir).unwrap();
         save_world_meta("w", &WorldMeta::new("w")).unwrap();
-        // Cut `rig_clips` mid-length-prefix (the eleven `Option`s after it are one
-        // byte each, so 12 lands one byte into its prefix).
+        // Cut `rig_clips` mid-length-prefix (the twelve `Option`s after it are one
+        // byte each, so 13 lands one byte into its prefix).
         let mut bytes = bincode::serialize(&minimal_world_save_for_tests(9)).unwrap();
-        bytes.truncate(bytes.len() - 12);
+        bytes.truncate(bytes.len() - 13);
         fs::write(dir.join("world.dat"), &bytes).unwrap();
 
         let mut world = World::new();
@@ -8283,14 +8363,14 @@ mod tests {
     fn older_version_footer_is_stripped_before_the_tail_decode() {
         // Accepted c280f41f wrote 52 fields, layout revision 0, footer 52.
         // Its last field was rig_clips; the later optional positional fields are
-        // local_personal, quest_world, worldgen_version, authority_clock, block_authors, region_use, plan_builds, plot_succession, site_boards, weather_clear_until and player_offhands. No new nested mob carrier enters this fixture.
-        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 63, "re-find the known 52-field fixture if another field appends");
+        // local_personal, quest_world, worldgen_version, authority_clock, block_authors, region_use, plan_builds, plot_succession, site_boards, weather_clear_until, player_offhands and places. No new nested mob carrier enters this fixture.
+        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 64, "re-find the known 52-field fixture if another field appends");
         let mut save = minimal_world_save_for_tests(9);
         save.rig_clips = vec![crate::anim_set::AnimClip::Bounce];
         assert!(save.saved_mobs.is_empty());
         assert!(save.local_personal.is_none());
-        let appended_none = bincode::serialize(&(&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession, &save.site_boards, &save.weather_clear_until, &save.player_offhands)).unwrap();
-        assert_eq!(appended_none, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "the eleven appended optional fields each encode None as one byte");
+        let appended_none = bincode::serialize(&(&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession, &save.site_boards, &save.weather_clear_until, &save.player_offhands, &save.places)).unwrap();
+        assert_eq!(appended_none, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "the twelve appended optional fields each encode None as one byte");
         let mut bytes = bincode::serialize(&save).unwrap();
         assert!(bytes.ends_with(&appended_none));
         bytes.truncate(bytes.len() - appended_none.len());
@@ -8376,6 +8456,17 @@ mod tests {
         save.plan_builds = Some(crate::plan_builds::SavedPlanBuilds { rows: vec![([1; 32], 2, 0), ([2; 32], 0, 3)] });
         save.plot_succession = Some(crate::succession::SavedSuccession { last_seen: vec![("npub1owner".into(), 1_800_000_000)], passed_on: vec![(8, 64, 8)], last_running: 1_800_000_100 });
         save.site_boards = Some(crate::site_board::SavedSiteBoards { boards: vec![((8, 64, 8), vec![(3, false), (5, true)])] });
+        save.places = Some(crate::places::saved::SavedPlaces {
+            pace: 2,
+            lived_ticks: 9,
+            next_incarnation: 2,
+            scan_after: Some((1, 2)),
+            places: Vec::new(),
+            machines: Vec::new(),
+            crews: vec![(8, 64, 8)],
+            shelf_days: Vec::new(),
+            lighters: Vec::new(),
+        });
         save
     }
 
@@ -8386,8 +8477,9 @@ mod tests {
         let save = save_with_populated_tail(seed);
         let mut expected = save_with_populated_tail(seed);
         let mut body = bincode::serialize(&save).unwrap();
-        for index in (n + 1..=63).rev() {
+        for index in (n + 1..=64).rev() {
             let len = match index {
+                64 => { expected.places = None; bincode::serialize(&save.places).unwrap().len() }
                 63 => { expected.player_offhands = None; bincode::serialize(&save.player_offhands).unwrap().len() }
                 62 => { expected.weather_clear_until = None; bincode::serialize(&save.weather_clear_until).unwrap().len() }
                 61 => { expected.site_boards = None; bincode::serialize(&save.site_boards).unwrap().len() }
@@ -8400,7 +8492,7 @@ mod tests {
                 54 => { expected.quest_world = None; bincode::serialize(&save.quest_world).unwrap().len() }
                 53 => { expected.local_personal = None; bincode::serialize(&save.local_personal).unwrap().len() }
                 52 => { expected.rig_clips = Vec::new(); bincode::serialize(&save.rig_clips).unwrap().len() }
-                other => panic!("fixture only knows fields 52..=63, not {other}"),
+                other => panic!("fixture only knows fields 52..=64, not {other}"),
             };
             body.truncate(body.len() - len);
         }
@@ -8438,8 +8530,8 @@ mod tests {
     /// the older footers lose nothing.
     #[test]
     fn a_footer_71_save_from_before_the_lantern_and_a_footer_70_save_from_0_2_37_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 72, "the build under test writes footer 72");
-        for (version, fields) in [(71u32, 63u32), (70, 62)] {
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 73, "the build under test writes footer 73");
+        for (version, fields) in [(72u32, 63u32), (71, 63), (70, 62)] {
             let (expected, body) = writer_with_fields(41, fields);
             let (back, damaged) = read_world_save_reporting(&with_footer(body, version))
                 .unwrap_or_else(|e| panic!("a footer-{version} save must load: {e}"));
@@ -8456,7 +8548,7 @@ mod tests {
         // footer one past this build's is the newer-version refusal.
         let (_, body) = writer_with_fields(42, 63);
         assert!(read_world_save(&with_footer(body.clone(), 71)).is_ok());
-        assert!(read_world_save(&with_footer(body, 73)).err().expect("a newer footer is refused").is_newer_version());
+        assert!(read_world_save(&with_footer(body, 74)).err().expect("a newer footer is refused").is_newer_version());
     }
 
     #[test]
@@ -8467,6 +8559,70 @@ mod tests {
         assert!(!damaged);
         assert_eq!(bincode::serialize(&back).unwrap(), bincode::serialize(&save).unwrap());
         assert_eq!(back.worldgen_version, Some(3));
+    }
+
+    /// `power_devices` (field 41) holds `PowerDeviceData` nested in a positional `Vec`, so a
+    /// longer element would shift every byte after it. Field 64 grew nothing nested: a save
+    /// written before it, holding devices of every shape and rows in every field that
+    /// follows, reads back whole, device by device and field by field, and then restores.
+    #[test]
+    fn an_old_save_with_power_devices_still_loads_after_field_64() {
+        use crate::meta::Facing;
+        use crate::power::{GateOp, PowerDeviceData, PowerDeviceKind};
+        let mut battery = PowerDeviceData::new(PowerDeviceKind::Battery, Facing::East);
+        battery.on = true;
+        battery.charge = 1_234;
+        let mut gate = PowerDeviceData::new(PowerDeviceKind::LogicGate, Facing::North);
+        gate.gate_op = GateOp::Xor;
+        let mut keg = PowerDeviceData::new(PowerDeviceKind::BlastingKeg, Facing::Up);
+        keg.charge = crate::power::KEG_FUSE_TICKS;
+        let mut mirror = PowerDeviceData::new(PowerDeviceKind::Mirror, Facing::West);
+        mirror.mirror_turn = true;
+        let steam = PowerDeviceData::new(PowerDeviceKind::SteamGenerator, Facing::South);
+        let wind = PowerDeviceData::new(PowerDeviceKind::Windmill, Facing::Down);
+
+        let mut save = save_with_populated_tail(61);
+        save.power_devices = [battery, gate, keg, mirror, steam, wind]
+            .into_iter()
+            .enumerate()
+            .map(|(i, data)| SavedPowerDevice { x: i as i32, y: 64 + i as i32, z: -(i as i32), data })
+            .collect();
+        // Rows in every field the devices sit in front of.
+        save.signs = vec![SavedSign { x: 3, y: 64, z: 3, data: crate::sign::SignData { text: "after the devices".into() } }];
+        save.item_frames = vec![SavedItemFrame { x: 4, y: 64, z: 4, data: Default::default() }];
+        save.locked_slots = vec![3, 9, 17];
+        save.composters = vec![SavedComposter { x: 5, y: 64, z: 5, data: Default::default() }];
+        save.dispensers = vec![SavedDispenser { x: 6, y: 64, z: 6, data: Default::default() }];
+        save.block_meta = vec![(1, 64, 1, 3), (2, 64, 2, 4)];
+        // What a build from before field 64 wrote: this save with field 64 absent.
+        save.places = None;
+        let mut old = bincode::serialize(&save).unwrap();
+        assert_eq!(old.pop(), Some(0), "an absent field 64 is one None byte");
+        let (back, damaged) = read_world_save_reporting(&with_footer(old, 72)).expect("a footer-72 save loads");
+        assert!(!damaged, "no damage reported");
+        assert!(back.places.is_none(), "the field reads as absent");
+        // Every device, in order, and every field after them.
+        assert_eq!(back.power_devices.len(), 6);
+        for (i, (got, sent)) in back.power_devices.iter().zip(&save.power_devices).enumerate() {
+            assert_eq!((got.x, got.y, got.z), (sent.x, sent.y, sent.z), "device {i} cell");
+            assert_eq!(bincode::serialize(&got.data).unwrap(), bincode::serialize(&sent.data).unwrap(), "device {i}");
+            assert_eq!(format!("{:?}", got.data), format!("{:?}", sent.data), "device {i}");
+        }
+        assert_eq!(back.power_devices[0].data.charge, 1_234);
+        assert_eq!(back.power_devices[1].data.gate_op, GateOp::Xor);
+        assert!(back.power_devices[3].data.mirror_turn);
+        assert_eq!(back.signs[0].data.text, "after the devices");
+        assert_eq!(back.item_frames.len(), 1);
+        assert_eq!(back.locked_slots, vec![3, 9, 17]);
+        assert_eq!(back.composters.len(), 1);
+        assert_eq!(back.dispensers.len(), 1);
+        assert_eq!(back.block_meta, vec![(1, 64, 1, 3), (2, 64, 2, 4)]);
+        assert_eq!(bincode::serialize(&back).unwrap(), bincode::serialize(&save).unwrap(), "the whole save, byte for byte");
+
+        let mut world = World::new();
+        apply_world_save_state(&mut world, &back);
+        assert_eq!(world.places, crate::places::state::Places::default(), "no Place from an older save");
+        assert_eq!(world.iter_power_devices().count(), 6, "every device is restored");
     }
 
     fn assert_refused_as_truncated(bytes: &[u8], what: &str) {
@@ -8512,7 +8668,7 @@ mod tests {
     #[test]
     fn regression_padded_or_unknown_footer_bodies_are_still_refused() {
         let seed = 24;
-        let (_, body) = writer_with_fields(seed, 63);
+        let (_, body) = writer_with_fields(seed, 64);
         // Trailing bytes past the last field (not the footer) are not a clean body.
         let mut padded = body.clone();
         padded.push(0);

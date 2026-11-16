@@ -133,6 +133,8 @@ pub(super) fn save_holds_a_plan_author(save: &WorldSave) -> bool {
         // hash, never by a body; the rest hold regions, seats and job numbers.
         // `block_authors` and `plot_succession` are dropped by the scrub.
         block_authors: _, region_use: _, plan_builds: _, plot_succession: _, site_boards: _,
+        // Field 64 holds the Place table (cells, counts, keys): no Plan, no item.
+        places: _,
     } = save;
 
     inventory.iter().any(saved_slot_names_an_author)

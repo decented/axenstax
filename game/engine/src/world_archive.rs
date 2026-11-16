@@ -118,6 +118,8 @@ pub fn unpack_world_for_import(
     // and a hand-made file's seat keys would otherwise become the importer's.
     save.block_authors = None;
     save.plot_succession = None;
+    // Tier 3 §11.2 — likewise no founder, member or lighter key from a hand-made file.
+    crate::places_save::scrub_for_export(&mut save.places);
     Ok((meta, save, images))
 }
 
@@ -292,7 +294,7 @@ fn unpack_world_inner(
                 .map_err(|e| format!("world_meta.json is damaged ({e})"))?;
             // A world made by a terrain generator this build doesn't have is
             // refused, never generated with another one.
-            m.generator()?;
+            m.runnable()?;
             meta = Some(m);
         } else if path == "world.dat" {
             // Tolerant decode shared with the native load paths. Cloud/Stash
@@ -497,6 +499,7 @@ pub(crate) mod tests {
             site_boards: None,
             weather_clear_until: None,
             player_offhands: None,
+            places: None,
         }
     }
 
