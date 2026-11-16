@@ -189,8 +189,9 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
 - **Breaking it**: only the founder, or a member who has been of the place for at least 3 lived days (§7.5), and only
   while the place is Wild or Camp (§4.6). A Hamlet or above refuses with "This hearth belongs to the place now.";
   anyone else is refused with "Only people of this place can change that." Creative bypasses, as Commons protection
-  does. This rule is for the Hearth a standing Place names; a Hearth no standing Place names, which only a save cut
-  short can leave, is an ordinary block (§11.2, "Interrupted saves").
+  does. This rule is for the Hearth a standing Place names; a Hearth no standing Place names is an ordinary
+  block: it founds nothing and opens no Place window. That covers a Hearth in a pace-0 world and one left by a save
+  cut short (§11.2, "Interrupted saves").
 - **A broken Hearth** makes the Place *removed*: it gives no freedoms and is not stepped, but it keeps its footprint
   (no other Hearth may overlap it) and still counts towards `MAX_PLACES`. Its saved state is kept for 3 lived days
   (the world's lived-day counter in `use_record`, which counts days on which anyone was present anywhere). A Hearth
@@ -815,8 +816,8 @@ the two that count blocks are checked at the place's next day mark (§4.5), agai
 
 | Deed | Counts when |
 |---|---|
-| Built | at the day mark, at least 16 blocks stand in the place of which the player is the recorded author and which were paid for (no free provenance, §6.2) |
-| Tended | at the day mark, at least 8 crops or saplings stand in the place of which the player is the recorded author (planting records the author, as building does) |
+| Built | at the day mark, at least 16 blocks stand in the place of which the player is the recorded author and which were paid for (no free provenance, §6.2), **and** the player's pending row has recorded at least 16 such placements (`built_seen`) |
+| Tended | at the day mark, at least 8 crops or saplings stand in the place of which the player is the recorded author (planting records the author, as building does), **and** the player's pending row has recorded at least 8 such plantings (`tended_seen`) |
 | Gave | the player's gift to the Commons Shelves in the place in one day, net of what they took out of them that day, reached 4 items |
 | Feasted | the player held, or was a guest at, a Feast in the place (recorded when the Feast is held, from its shares) |
 | Lent a hand | the player took part in a step of a Great Work in the place (companion spec, slice S9) |
@@ -824,6 +825,15 @@ the two that count blocks are checked at the place's next day mark (§4.5), agai
 Built and Tended are counted afresh at each day mark from the authorship table and the provenance map, so free
 blocks earn nothing, and pulling crops up and planting them again earns nothing more than leaving them. Feasted and
 Lent a hand are recorded when they happen.
+
+**A deed needs both halves.** The count of standing cells comes from the chunks; `built_seen` and `tended_seen`
+come from the pending row in the save record, raised by one (saturating) each time `note_author` (below) accepts
+a qualifying placement or planting by that player in that place. The deed is earned on `min(standing, seen)`
+reaching the threshold. The two are saved in different files, so after a save cut short (§11.2) they can disagree,
+and the smaller always wins: a cell that came back under a player's name without that player having placed it
+there, as far as the record knows, earns that player nothing. Blocks that stood before the place was founded, or
+that a piston or a fall brought in, were never seen by the row and so earn no deed either; a deed is something done
+in the place.
 
 **Gave** keeps one running net per pending row, for one day at a time: `gave_day` (the day, `tick_counter /
 24,000`, as the day mark counts days) and `gave_net` (an `i32`, changed only by `saturating_add` and
@@ -847,23 +857,23 @@ paid placement (no free provenance) or a planting of a crop or sapling, inside t
 Creative, that records the guest as its author. The row starts with no deed earned, `last_deed_lived_day` the lived
 day it is made, and `last_name` the guest's current sanitised roster name; the deeds themselves are still earned
 only at the day mark. The hook, `places::standing::note_author(world, cell, key, name, free)`, sits beside every
-`World::record_author` call that names its actor: the local placement and planting arms in `game_loop.rs`,
+`World::record_author` call that names its actor (it also raises the row's `built_seen` or `tended_seen`): the local placement and planting arms in `game_loop.rs`,
 `HostedServer::apply_edit_world` for a joiner (Mirror and Strict), and the Plan stamp for the build's starter
 (`plan::tick_build_reporting`). Its `free` argument is the placement's own free decision: S2 passes `false`, S3 the
 decision it has just made at that site (§6.2), so a free placement makes no row.
 
 A pending row's `last_name` is the guest's sanitised roster name, written when the row is made if the guest is
 connected, and refreshed on every Places step at which the guest's body is present in the place (only when it
-changed). A row is made while its guest is away only for blocks that stood in the place before it was founded or
-came in by a piston or a fall (made at a day mark), or by a Plan cell that lands after its starter has left; it
-starts with an empty name and gets one the next time they are seen. When a pending row becomes a member row, the
+changed). A row is made while its guest is away only by a Plan cell that lands after its starter has left; it
+starts with an empty name and gets one the next time they are seen. Blocks that stood in the place before it was
+founded, or came in by a piston or a fall, make no row, since they can earn no deed. When a pending row becomes a member row, the
 member row takes its `last_name`.
 
 A guest becomes of the place on reaching `standing_deeds` different kinds. Default **2**. An operator may set 1 to 4
 (`--standing-deeds`, `AXENSTAX_STANDING_DEEDS`, or the hosting panel); it is a server policy, not world state. The
 founder is of the place at once. In a village place, and in a Hearth place whose founder and members an export
 dropped (§11.2), the first player to reach standing there is its first member; nobody becomes its founder. Standing
-can be reached at a day mark while the guest is away (Built and Tended are counted from what stands): the new member
+can be reached at a day mark while the guest is away (Built and Tended are counted from what stands and what the row saw): the new member
 row then carries the name the pending row last saw.
 
 The world keeps, per place, a pending row for each guest who has done a deed, a Shelf transfer, or a placement or
@@ -1099,7 +1109,8 @@ SavedColumn { eco: u8, aim: u8, crops: [u8; 10], marks: u8 }  // eco 255 = never
 SavedMember { key: AuthorKey, joined_seq: u32, joined_lived_day: u32, last_name: String }  // name: at most 32
                                                                                            // bytes, sanitised
 SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_net: i32,
-               last_deed_lived_day: u32, last_name: String }   // name as members'; empty: never seen (§7.2)
+               last_deed_lived_day: u32, last_name: String,    // name as members'; empty: never seen (§7.2)
+               built_seen: u16, tended_seen: u16 }             // qualifying placements the row saw; saturating
 ```
 
 - **Encoding**: serde derives for arrays of at most 32 elements, so the 81 columns are a `Vec` whose length the
@@ -1200,7 +1211,8 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   exceptions, each of which gives more than the save that was cut short would have, and none of which closes without
   a link between a chunk and the record, or staged saves (§15):
   1. a cell someone else re-built since the commit keeps its earlier author, who may then break it under the guest
-     rule and count it towards Built;
+     rule. It earns that author no deed: Built and Tended also need the row's own `built_seen` and `tended_seen`
+     (§7.2), which come from the record, so a mismatch can never admit anyone or give demolition rights;
   2. a member's block placed since the commit comes back with no author, so a guest may break it;
   3. a Hearth placed since the commit comes back with no Place, so anyone may break it;
   4. a Works block re-placed at the same cell since the commit keeps the old record, and with it capacity.
@@ -1210,7 +1222,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   |---|---|---|---|
   | Free provenance (S3) | each chunk's own file | nothing: each chunk file comes back whole. A free block a piston or a fall moved across a chunk border can come back in both chunks, or in neither | none needed: both copies of a moved free block drop nothing. No paid block stops dropping and no free bit is lost |
   | A Place's Hearth cell (S1, `SavedPlace.hearth`) | the record; the block in a chunk | a Hearth broken since the commit: the record names a cell that holds no Hearth | at every restore, after the chunks are in (`save::apply_world_save_state`), a Hearth Place whose `hearth` cell holds no Hearth is made Removed on the record's lived day, restorable for 3 lived days as any removed Place; a village Place's `hearth` that names no Hearth becomes `None`. In play no Place stands without its Hearth either: every path that can clear a Hearth's cell removes the Place at once (a break, §3.1, and an operator's `worldedit::write_cell`, §7.5), and the first thing every Places step does is the same check over every standing Place, a sweep for any route nobody has found, as the machine step sweeps orphaned records. So after a whole save the restore check finds nothing |
-  | A Hearth no standing Place names (S1) | a chunk | a Hearth placed since the commit (its founding is not in the record), or, after a failed chunk write, one whose Place the record already holds as Removed | it founds nothing, opens no window and counts in no rule; it is broken by hand as an ordinary placed block and drops itself; placed again, it is judged as any placement (§3.1) |
+  | A Hearth no standing Place names (S1) | a chunk | a Hearth placed since the commit (its founding is not in the record), or, after a failed chunk write, one whose Place the record already holds as Removed; also, with no save cut short at all, a Hearth in a pace-0 world and one an operator's world-edit command wrote | it founds nothing, opens no window and counts in no rule; it is broken by hand as an ordinary placed block and drops itself; placed again, it is judged as any placement (§3.1) |
   | Machine records (S3, `SavedMachine`; its device in field 41) | the record; the block in a chunk | a record whose cell no longer holds its Works block, or holds one of another kind; a Works block with no record | at every restore a record whose cell holds no Works block of its kind is dropped, and so is a Works-kind power device there; a Works block with no record gets a fresh one (§5.6) and, if it has no device, a fresh device of its kind; `capacity::count` counts only a record whose cell holds its kind. A mill of the same kind re-placed at the same cell since the commit keeps the old record and counts as working until that record's last output is 24,000 ticks old, as the last commit counted it: capacity only, never an item, a permission or membership (§15) |
   | Scan bytes, Life, capacity, rungs, asks, the day mark (S1) | the record | they describe the chunks as last scanned and counted | they roll back with the record to what the last commit held, and the next sweep and recount (§3.4, §4.2) measure the chunks as they stand |
   | Founder, members, pending rows and Welcomes, incarnations, `lived_ticks`, `scan_after` (S1, S2) | the record | none: they describe no cell | they roll back whole, so an admission or a Welcome since the commit is lost, never gained |
@@ -1484,6 +1496,8 @@ Pure: `a_place_is_the_nine_by_nine_columns_round_its_hearth`, `two_hearths_canno
 `plentiful_holds_until_progress_falls_below_half`, `saga_progress_never_stalls_at_the_smallest_step`,
 `life_reaches_its_aim_from_a_gap_of_one_permille`, `life_rem_is_cleared_when_the_gap_changes_sign`,
 `a_restored_place_state_steps_exactly_as_an_uninterrupted_one`,
+`a_cell_that_came_back_under_a_guests_name_earns_no_deed`,
+`blocks_that_stood_before_the_place_was_founded_earn_no_deed`,
 `scan_slots_follow_the_saved_order_whether_or_not_a_column_is_loaded`,
 `a_crop_count_past_255_is_saved_as_16_and_still_counts`, `the_fall_is_never_worked_where_half_the_need_is_met`,
 `a_place_that_grew_greener_adds_no_strain`, `need_eff_at_saga_on_upland_does_not_overflow`,

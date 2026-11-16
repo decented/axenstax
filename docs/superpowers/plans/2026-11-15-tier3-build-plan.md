@@ -352,7 +352,8 @@ paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs` (Feasted), `serv
 (`standing_deeds`), `hearth_ui.rs`, villager presentation, tests.
 
 - [ ] Deed checks at the day mark (T §7.2), in its order: close older Gave days, count Built and Tended from the
-      authorship table and the provenance map, then admit. Feasted from a Feast's shares. "Lent a hand" is wired in
+      authorship table and the provenance map and take the smaller of that and the row's `built_seen` or
+      `tended_seen` (raised in `note_author`), then admit. Feasted from a Feast's shares. "Lent a hand" is wired in
       S9.
 - [ ] The Shelf hook (T §7.2) after a committed op in Mirror, Strict and the local window: close an older day first,
       then apply the actual delta (`i32`, saturating); no-op and refused ops count nothing; a transfer by a guest with
@@ -388,6 +389,11 @@ paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs` (Feasted), `serv
   `a_guest_who_left_is_admitted_at_the_day_mark_under_the_name_last_seen` (Built and Tended only: the guest builds
   16 paid blocks and plants 8 crops, then leaves before any day mark, with no Shelf transfer, Feast or Welcome to make
   a row; admitted under the name it had when it placed),
+  `a_cell_that_came_back_under_a_guests_name_earns_no_deed` (a guest with Built only and 24 paid stone blocks at
+  the last commit; a member replaces eight with saplings; the chunks are written and the save is cut before
+  `world.dat`; after recovery the guest is not admitted at the next day mark, nor after a further whole save and
+  reload, and has no new right to break anything),
+  `blocks_that_stood_before_the_place_was_founded_earn_no_deed`,
   `the_first_member_after_an_export_is_no_founder`,
   `a_new_member_cannot_break_the_hearth_for_three_lived_days`,
   `a_guests_keg_and_fire_clear_no_authored_block_in_a_place`,
