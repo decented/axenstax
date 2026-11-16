@@ -269,6 +269,7 @@ pub fn inside_a_live_place(places: &RemotePlaces<PlaceView>, x: i32, z: i32) -> 
 /// * else, if the new 9 x 9 footprint would overlap a live Place it was told of: `TOAST_CLAIMED`;
 /// * else (open land): a `keyless` client (its `JoinRequest` carried no `auth_event`) answers
 ///   `TOAST_SIGN_IN`, a keyed one places.
+///
 /// It never sees a Removed Place, so the authority can still refuse what this lets through.
 pub fn hearth_placement_refusal(
     keyless: bool,
