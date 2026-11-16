@@ -1439,10 +1439,14 @@ pub(crate) fn draw_my_servers_column_inner(
     m: &crate::ui_safe_area::Metrics,
 ) -> MenuAction {
     fn short_npub(s: &str) -> String {
-        if s.len() > 18 {
-            format!("{}…{}", &s[..12], &s[s.len() - 4..])
+        let clean = crate::display_text::sanitise(s, 128, 256);
+        let count = clean.chars().count();
+        if count > 18 {
+            let head: String = clean.chars().take(12).collect();
+            let tail: String = clean.chars().skip(count - 4).collect();
+            format!("{head}…{tail}")
         } else {
-            s.to_string()
+            clean
         }
     }
 

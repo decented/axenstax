@@ -393,7 +393,9 @@ pub fn show_capture_dialog(
 
             // Save-As checkbox — only renders when a parent was detected.
             if pending.parent_match.is_some() {
-                let parent_label = parent_name.unwrap_or("an existing plan");
+                let parent_label = parent_name
+                    .map(crate::display_text::sanitise_line)
+                    .unwrap_or_else(|| "an existing plan".to_string());
                 ui.horizontal(|ui| {
                     ui.add_space(20.0);
                     if ui

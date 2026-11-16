@@ -218,7 +218,10 @@ the client game's break arm in Survival, is the GPU-harness test
 (trimming kept, so `sanitise_handle` behaves as before) with `sanitise_line` for Plan and plaque lines; plan_ui,
 vendor_ui and the village bell no longer slice a string by byte index, and every Plan name, author and commissioner
 line they and the plaque, the build prompt and the build and tip toasts draw passes through `display_text::sanitise_line`
-or `display_text::short_author` (sanitise, then shorten) first. Item 5: `plan_ui::tip_button_drawn` is the
+or `display_text::short_author` (sanitise, then shorten) first. The review's second pass added the rest: the bell's Tip
+toast (`short_author`), `Item::name` for a Plan (display only; the stored name and the Plan hash are unchanged), the
+derivative checkbox, the build-guide heading and toasts, the plaque-built toast, and the two abbreviated-npub helpers
+(`friends_ui::short_npub`, the lobby's server column), which now sanitise and cut by characters. Item 5: `plan_ui::tip_button_drawn` is the
 one predicate. Every caller of the funnel shows the line or logs it and writes no file: the native Save-As and
 transfer-folder paths show `Export failed: <line>`, the replay snapshot toasts and logs it, the web Backup now
 reports its result on the lobby status line (it only logged before), and the web profile export returns the line

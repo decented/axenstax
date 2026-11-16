@@ -26,10 +26,16 @@ pub fn your_address_lead() -> &'static str {
 /// still reads as an npub) and the last four characters (so two are
 /// distinguishable at a glance). Never hex — [[feedback_npub_only_display]].
 pub fn short_npub(npub: &str) -> String {
-    if npub.len() > 22 {
-        format!("{}…{}", &npub[..14], &npub[npub.len() - 4..])
+    // Sanitised first, then cut by characters: a byte slice panics inside a
+    // multi-byte character, and an npub reaches here from a contact or an invite.
+    let clean = crate::display_text::sanitise(npub, 128, 256);
+    let count = clean.chars().count();
+    if count > 22 {
+        let head: String = clean.chars().take(14).collect();
+        let tail: String = clean.chars().skip(count - 4).collect();
+        format!("{head}…{tail}")
     } else {
-        npub.to_string()
+        clean
     }
 }
 
@@ -569,6 +575,17 @@ mod tests {
         assert!(s.ends_with(&NPUB[NPUB.len() - 4..]), "tail preserved: {s}");
         assert!(s.contains('…'));
         assert!(s.len() < NPUB.len());
+    }
+
+    #[test]
+    fn short_npub_never_cuts_inside_a_multibyte_character() {
+        // A hostile contact or invite string: byte 14 and the tail fall inside
+        // a multi-byte character, and hidden characters ride along.
+        let hostile = format!("npub1\u{202E}{}\u{3042}\u{1F600}\u{1F600}", "a".repeat(30));
+        let s = short_npub(&hostile);
+        assert!(s.starts_with("npub1aaaa") && s.contains('…'), "{s:?}");
+        assert!(s.chars().all(|c| c != '\u{202E}'), "{s:?}");
+        assert!(s.ends_with('\u{1F600}'), "{s:?}");
     }
 
     #[test]
