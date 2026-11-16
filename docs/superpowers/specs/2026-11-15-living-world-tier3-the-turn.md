@@ -1298,6 +1298,22 @@ next. `tick_determinism_lint` (`test_integration/tick_determinism_lint.rs`) read
 recurse into directories, so every production file of `places/` and `bloom/scan.rs`, `bloom/eco.rs` and
 `bloom/natural.rs` are added to its file list by name.
 
+**As built (S1, the system, step 4a).** One function, `places_phase::run` (`places_phase.rs`), is the system on every
+path; `places_reads::WorldReads` is its `ScanSource` and `StepReads` over the authority's own world, ECS and living
+bodies. Standalone calls it from `GameState::tick` next to the use-record phase; a lending host and `--solo-hosted`,
+a dedicated server and a Keep's world call it from `GameServer::tick` at the use-record phase (a lent world's tick
+is the authority window; the host client's `sim_runs` never runs it); all gated by `world.pace != 0`, the tick
+counter's every-20th beat and `SimSystem::Places`. The call order is the spec's with one reading: the Hearth and keg
+sweeps, then village Places, then the pure step, which adds `lived_ticks`, expires removed Places and scans, so a
+village whose anchor overlaps a removed Place that expires on this very step is founded on the next. The Hearth and
+keg sweeps judge a cell only in a loaded column (an unloaded column reads as air, which is no evidence). Creative
+returns before any of it, the sweeps and village founding included. Every path sets `places.creative` at the start
+of its tick, except a lent server, whose host client sets it: a lent server's own play mode is only as fresh as
+the host's last `align_local_rules`. A column's crop counts are every `blight::crop_kind` cell at any height; a
+kitchen is a Campfire, Oven or Furnace (lit or not) with a chest holding any food item within 8 blocks on each
+axis, in any column; the animals counted are living cows, sheep, pigs and chickens (`Health` above 0) by the
+position of the authority's own ECS. The census and the Feast and Commons lists are read once per step.
+
 **Restore must not change the future.** An uninterrupted run and a run that is saved and restored, or Keep
 checkpointed and restored through the `authority_checkpoint` API, make identical later decisions: the same columns
 scanned at the same steps, the same Life, progress, states and asks at every later step. What makes that hold: the

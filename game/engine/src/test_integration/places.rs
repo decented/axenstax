@@ -14,10 +14,10 @@ use crate::plan::{ConstructionAnchorData, PlanData};
 use crate::test_harness::{TestConfig, TestHost};
 use crate::world::World;
 
-const FOUNDER: AuthorKey = AuthorKey::Local(0);
+pub(super) const FOUNDER: AuthorKey = AuthorKey::Local(0);
 
 /// A fresh authority whose world has a pace (Steady).
-fn host(pace: u8) -> TestHost {
+pub(super) fn host(pace: u8) -> TestHost {
     let mut h = TestHost::start_with(TestConfig::default());
     h.server.world.pace = pace;
     h
@@ -33,7 +33,7 @@ pub(super) fn place_hearth(w: &mut World, cell: Cell, who: &AuthorKey) -> Result
 }
 
 /// Break a Hearth the way a seat does: judged first, the cell cleared second.
-fn break_hearth(w: &mut World, cell: Cell, who: Option<&AuthorKey>, creative: bool) -> Result<HearthEdit, Refusal> {
+pub(super) fn break_hearth(w: &mut World, cell: Cell, who: Option<&AuthorKey>, creative: bool) -> Result<HearthEdit, Refusal> {
     let edit = places_edit::judge(w, cell, block::HEARTH, block::AIR, who, creative)?;
     w.set_block(cell.0, cell.1, cell.2, block::AIR);
     Ok(edit)
@@ -44,7 +44,7 @@ fn lived_day(w: &World) -> u32 {
 }
 
 /// Advance the world's lived-day counter to `n` (a player present on `n` distinct world days).
-fn lived_days(w: &mut World, n: u32) {
+pub(super) fn lived_days(w: &mut World, n: u32) {
     for _ in 0..n {
         let next = 1000 + w.use_record.lived_day() + 1;
         w.use_record.begin_day(next);

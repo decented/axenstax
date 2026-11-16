@@ -329,12 +329,12 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
       Hearth row of T §7.5's table (network, local, blast immunity, piston, fire, both Plan stamp rows); removed
       Places, restore (even at `MAX_PLACES`) and expiry. Layout revision and protocol bump, block-count pin, Spec 02
       sentence.
-- [ ] Village Places (T §3.2), only in a world whose pace is not 0, each with the next incarnation.
-- [ ] Active places (T §3.5); scanning and Life (T §3.4): three slots a step in the saved order (`scan_after`, the
+- [x] Village Places (T §3.2), only in a world whose pace is not 0, each with the next incarnation.
+- [x] Active places (T §3.5); scanning and Life (T §3.4): three slots a step in the saved order (`scan_after`, the
       cursors), a slot spent on an unloaded column too, every scanned column read against a natural top generated at
       once when the Places memo lacks it; add every `places/` production file and `bloom/scan.rs`, `bloom/eco.rs`,
       `bloom/natural.rs` to the determinism lint by name.
-- [ ] `SimSystem::Places` on all three paths (T §11.1): `COUNT` 29 to 30, `ALL`, `lent_owner` = Server, the
+- [x] `SimSystem::Places` on all three paths (T §11.1): `COUNT` 29 to 30, `ALL`, `lent_owner` = Server, the
       `every_tick` exclusion list, the tally tripwire; `World::places.creative` set at the start of every tick on
       every path; `lived_ticks`; the day mark (a day other than `day_marked`); the recount (`counted_tick` `None` or
       1,200 ticks old) with the land decision at the first wrap and the asks; rung stepping; the Creative pause.
