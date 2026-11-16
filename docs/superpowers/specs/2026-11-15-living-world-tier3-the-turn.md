@@ -273,8 +273,9 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
   placed again on the same column within that time restores it as it was: founder, members, pending rows, rungs and
   incarnation; it is restored even when the world is at `MAX_PLACES`. Whoever places it gains no standing by doing so
   and is a member only if they already were [P]. After 3 lived days (`lived_day.saturating_sub(removed_lived_day) >=
-  3`) the Place is forgotten. Expiry is checked on every Places step for every removed Place, whether anyone is near
-  or not.
+  3`) the Place is forgotten. Outside Creative, expiry is checked on every Places step for every removed Place,
+  whether anyone is near or not; while the world's play mode is Creative it is paused with the rest of the system and
+  one whose days ran out meanwhile is forgotten on the first step after Creative ends (§2.3, state frozen).
 - A Place is one of three kinds, saved as such: **Hearth** (founded by a player), **Village** (§3.2) or **Removed**.
 
 ### 3.2 Village places
@@ -373,8 +374,9 @@ recount, rise, slip, the day mark and the deed checks (§7.2) run only for an ac
 is not in Creative (§2.3). Whether a column is loaded is never the test: a dedicated server keeps its spawn column
 loaded with nobody connected (`server_stream`), and a Place there holds steady. A place nobody stands in holds steady
 (J8, "a region you've simply left alone holds steady"), so an empty server or an empty Keep neither rises nor slips.
-Village founding (§3.2) and the expiry of removed Places (§3.1) are not stepping, and run whether a Place is active
-or not.
+Outside Creative, village founding (§3.2) and the expiry of removed Places (§3.1) are not stepping, and run whether a
+Place is active or not. While the world's play mode is Creative the Places system pauses entirely, those two included
+(§2.3, state frozen, not reset).
 
 ## 4. The turn
 
