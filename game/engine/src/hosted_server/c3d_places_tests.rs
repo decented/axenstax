@@ -84,3 +84,49 @@ fn a_strict_verified_joiner_founds_a_place_and_a_guest_cannot_break_it() {
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), AIR);
     assert!(j.hs.server.world.places.places[&key_of(cell)].removed());
 }
+
+/// Review fix (a): a lending host switched to Creative reaches a Strict joiner through the Hearth
+/// gate's mode (`hearth_creative`, the host-written flag), and Strict's classifier gets the same
+/// one: the placement takes the existing Creative refusal, a rule refusal with no item taken, even
+/// though the server's own `play_mode` still says Survival.
+#[test]
+fn a_creative_lending_hosts_strict_joiner_placing_a_hearth_takes_the_creative_refusal_and_no_item() {
+    let cell = CELLS[0];
+    let secret = [0x53; 32];
+    let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&secret).unwrap()).public_key().to_bytes();
+    let mut j = strict("lent-creative", Some(pk));
+    // The mode a lending host's Hearth gate reads: the host-written flag, not the server's own mode.
+    j.hs.host_world = super::HostWorld::Lent;
+    j.hs.server.lent = true;
+    j.hs.server.world.places.creative = true;
+    assert!(!j.hs.server.play_mode.is_creative(), "the server's own mode is still Survival");
+    j.place(cell, 0);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Refused), "the Creative class is refused");
+    assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (0, 1), "a rule refusal");
+    j.assert_honest("a Creative lent Hearth");
+    assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), AIR, "no block on the server");
+    assert!(j.hs.server.world.places.places.is_empty(), "and no Place");
+    assert_eq!(j.held(&Item::Block(HEARTH)), 2, "no item taken");
+}
+
+/// Review fix (b): fire over a Hearth is `Protected` and counts as a stale-world refusal (T §7.5);
+/// the other `Protected` refusals are untouched (they match only that case).
+#[test]
+fn a_strict_fire_over_a_hearth_is_a_stale_world_refusal() {
+    let cell = CELLS[0];
+    let mut j = strict("fire", None);
+    // A Hearth stands on the server only: the client's copy is stale (it sees open air), so its
+    // typed fire edit is honest and the server's current cell decides.
+    j.hs.server.world.set_block(cell[0], cell[1], cell[2], HEARTH);
+    j.inv.set_slot(2, Some(ItemStack::new_block(crate::block::FIRE, 1)));
+    j.hs.server.players[j.i].inventory.set_slot(2, Some(ItemStack::new_block(crate::block::FIRE, 1)));
+    j.place(cell, 2);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Refused), "fire over a Hearth is refused");
+    assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0), "as a stale-world refusal");
+    j.assert_honest("fire over a Hearth");
+    assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), HEARTH, "the Hearth stands");
+}

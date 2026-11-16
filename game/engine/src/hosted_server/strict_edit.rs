@@ -65,13 +65,21 @@ impl HostedServer {
             let kind = match why {
                 EditRefusal::NotOfThisPlace => RefusalKind::StaleWorld,
                 EditRefusal::Claimed if change.new_block == crate::block::HEARTH => RefusalKind::StaleWorld,
+                // T §7.5: fire over a Hearth the client's preflight cannot know is protected.
+                // Any other `Protected` refusal stays a rule refusal.
+                EditRefusal::Protected
+                    if change.new_block == crate::block::FIRE
+                        && crate::places::protect::is_place_block(self.server.world.get_block(change.x, change.y, change.z)) =>
+                {
+                    RefusalKind::StaleWorld
+                }
                 _ => RefusalKind::Rule,
             };
             return self.refuse_strict_edit(i, action, change, budget, &format!("{why:?}"), kind);
         }
         let old = self.server.world.get_block(change.x, change.y, change.z);
         let old_meta = self.server.world.meta_at(change.x, change.y, change.z);
-        let edit = judge(old, change, mined, slot, held.as_ref(), self.server.play_mode.is_creative(), Some(crate::strict_edits::Received { meta: old_meta, seen }));
+        let edit = judge(old, change, mined, slot, held.as_ref(), self.hearth_creative(), Some(crate::strict_edits::Received { meta: old_meta, seen }));
         let (direct, grants, yielded): (Box<dyn FnOnce(&mut crate::window::WindowMut)>, Vec<crate::item::ItemStack>, bool) = match edit {
             StrictEdit::Refuse(why) => {
                 let kind = if why == crate::strict_edits::DRIFT { RefusalKind::StaleWorld } else { RefusalKind::Rule };
