@@ -142,12 +142,12 @@ fn the_presence_rule_of_field_64() {
     // Every list is sorted, whatever order the world made them in.
     w.pace = 2;
     w.places.places.insert(PlaceKey::new(5, 5), a_place(5, 5));
-    w.places.places.insert(PlaceKey::new(-3, 9), a_place(-3, 9));
+    w.places.places.insert(PlaceKey::new(-4, 9), a_place(-4, 9));
     w.places.machines.insert((9, 64, 9), a_machine());
     w.places.machines.insert((-2, 64, 0), a_machine());
     w.shelf_days.insert((-8, 70, 1), DayMark { day: 0, start_fill: 40 });
     let full = capture(&w).unwrap();
-    assert_eq!(full.places.iter().map(|p| p.key).collect::<Vec<_>>(), vec![(-3, 9), (5, 5)]);
+    assert_eq!(full.places.iter().map(|p| p.key).collect::<Vec<_>>(), vec![(-4, 9), (5, 5)]);
     assert_eq!(full.machines.iter().map(|m| m.cell).collect::<Vec<_>>(), vec![(-2, 64, 0), (9, 64, 9)]);
     assert_eq!(full.shelf_days.iter().map(|d| d.cell).collect::<Vec<_>>(), vec![(-8, 70, 1), POS]);
 }
@@ -190,7 +190,7 @@ fn the_place_table_survives_a_save_and_a_save_of_the_restore_is_the_same() {
     s.world.places.next_incarnation = 3;
     s.world.places.scan_after = Some(PlaceKey::new(5, 5));
     s.world.places.places.insert(PlaceKey::new(5, 5), a_place(5, 5));
-    s.world.places.places.insert(PlaceKey::new(-3, 9), a_place(-3, 9));
+    s.world.places.places.insert(PlaceKey::new(-4, 9), a_place(-4, 9));
     s.world.places.crews.insert((1, 64, 1));
     s.try_save().unwrap();
     let first = saved_world_save("r");
