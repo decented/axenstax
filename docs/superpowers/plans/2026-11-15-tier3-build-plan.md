@@ -19,19 +19,56 @@ safe by default for every player.
 
 ## Before the first slice (read this first)
 
-- **Bring the branch up to date.** These documents were written and checked against the code as it stood at the
-  0.2.40 release. The main branch has since moved (0.2.41: logs keep their tree's kind and any planks craft where
-  the kind of wood does not matter; rebindable keys; other playtest fixes). The numbers this plan allocates from
-  were checked again and are unchanged (last block 380, 63 save fields, layout revision 9, protocol 101, last
-  packet tag 79, 29 simulation systems), but line numbers quoted in the specs will have shifted. Merge the main
-  branch into this one before S0 and resolve by taking main's code and this branch's documents.
-- **Re-check S3 against the wood change before building it**: the free Wood class ("every log"), which planks a
-  Sawmill puts out for which tree, and the recipe-book and "any planks" matcher. Correct T §5.2 and §6.2 where the
-  code now differs.
+- **The branch is up to date.** These documents were first written against the 0.2.40 release. The main branch has
+  since moved (0.2.41: logs keep their tree's kind and any planks craft where the kind of wood does not matter;
+  rebindable keys; a death buries the off-hand; other playtest fixes). It is merged into this branch, and the code in
+  this tree is release 0.2.41. The allocation baseline was verified against it:
+
+  | Quantity | Value at 0.2.41 |
+  |---|---|
+  | Last block id; registry entries including air | 380 (Lantern); 381 |
+  | `WorldSave` fields; layout revision; save format | 63; 9; 72 |
+  | `PROTOCOL_VERSION`; last packet tag; last `EntityKind` | 101; 79 (`RegionPeople`); 39 (`Projectile`) |
+  | `SimSystem` count; atlas layers | 29; 512 (highest index 511) |
+  | Wood species; grove bits | 7; bits 0 to 6 |
+
+  Blocks 381 to 383, field 64, tags 80 and 82 and entity 40 are still free, and the chunk lengths 8,192 and 8,704 and
+  the proposed 9,216 are unaffected. A grave now holds 37 slots, but that is a list length and not a save-layout
+  change. Line numbers quoted in the specs may have drifted again; find a function by its name.
+- **The wood baseline (0.2.41, checked against the code; T §5.2, §5.4, §6.2).** Logs keep their tree's kind, so S3
+  starts from these facts and not from a re-check:
+  - The Sawmill's output reuses `block::species_for_log` (it reads both rubber states) and `planks_block_for`: four
+    planks of the tree's species per log.
+  - The grove has seven bits, Oak 0 to Rubber 6.
+  - Every species log block and a tapped rubber log is in the Wood class. Mining a species log now yields that log
+    block (a tapped rubber log yields the plain rubber log), not a `GreenLog` material. The legacy `GreenLog`,
+    `SeasonedLog` and `KilnDriedLog` stay species-neutral and craft and place as oak.
+  - Crafting substitution (any planks where the kind does not matter) does not make Plan materials or placed block
+    ids interchangeable: a Plan cell stays an exact species.
+  - S3's tests broaden the paid and free drop fixtures and the 64-log-tree fixture across species. The electricity
+    tests already use oak block items in place of `GreenLog`.
+  - The Bloomery's "any furnace fuel" inherits the new values: every species log burns 30 seconds and smoky, every
+    species of planks 12 seconds, leaves 1 second.
+  - Needing no change: the Sawmill output, the grove mask, per-cell free placement, exact-species Plan cells and the
+    no-yield rule for a free rubber log.
+- **Input and recipes (0.2.41; T §11.4, §3.1, §5.2).** Keys and buttons now resolve through `keybindings::Bindings`.
+  S0 to S4 add **no new bindable action**: the Hearth opens, and the hand strike is reached, through the existing
+  `Action::Use`, whatever it is bound to. A slice that adds one later lists every site it touches: the `ACTION_TABLE`
+  row with a stable id, the resized table and `Action::ALL` with the default-parity fixture, `press_action` in
+  `input.rs`, the persisted overrides in `graphics_settings.rs`, the reference rows in `controls.rs`, the context
+  synchronisation in `game_loop.rs`, capture and routing in `lib.rs`, and, for a toggled panel, the `OpenPanels` and
+  `mouse_toggle_closes_panel` mapping. Recipes are added to `match_recipe_exact` in `crafting.rs`, each with its
+  catalogue card (S1 and S3 say which).
+- **Gates of the new tests.** No new `check.sh` step or standalone lint was added by 0.2.41. The binding-table,
+  default and conflict tests, and the recipe and window tests this plan adds, run through the existing library-test
+  gate and extend the registries named above. There is no pinned total item count; the block-count pin still takes
+  the increments this plan names.
 - **How this plan was checked.** Slices S0 to S4 went through seven rounds of independent review against the code
-  and were each judged ready. After the seventh, S2 grew: the owner's rule for blasts and fire in a place needs hand
-  lighting of kegs and flammable blocks, which is unreachable as built (T §7.5, E14), and the keg-lighter record
-  and the kept-credit hooks were added. That part has not been reviewed against the code; review it before S2.
+  and were each judged ready. A further check of S0 to S4 against what changed in the code between 0.2.40 and 0.2.41
+  found the changes now written into S1 to S4. After the seventh round, S2 grew: the owner's rule for blasts and
+  fire in a place needs hand lighting of kegs and flammable blocks, which is unreachable as built (T §7.5, E14), and
+  the keg-lighter record and the kept-credit hooks were added. That part has not been reviewed against the code;
+  review it before S2.
   **Nothing after S4 has been checked against the code**, including the admin, guest, storage and railway slices
   decided the same day. Before any of S5 to S18 is built it gets the same treatment:
   detail it against the code, have it reviewed independently, and repeat until it comes back clean. Expect several
@@ -220,8 +257,10 @@ nights: no night spawns, no chasing and no contact damage.
       in its export form).
 - [ ] The Plan author preflight (B §1 item 2): an exhaustive walk of `WorldSave` over every `PlanData` and
       `DerivationLink` it holds; any non-empty `author_npub` refuses the export with the plain line, before anything
-      is packed. Test `an_export_with_a_plan_author_is_refused`, one holder at a time, apart from the empty-author
-      fixture above.
+      is packed. A grave's stacks now include index 36, the off-hand (a grave holds 37 slots since 0.2.41), so the
+      walk iterates the whole saved list and never assumes the inventory's length: an old 36-entry grave is walked too.
+      Test `an_export_with_a_plan_author_is_refused`, one holder at a time, apart from the empty-author fixture above,
+      and including a Plan with an author in a grave's off-hand slot (index 36) and one in an old 36-entry grave.
 - [ ] `pack_world_for_export`: clear `owner_pubkey` and `published_to`; apply B §1's table row by row (local seat 0
       where the type has one, the claim removed where it has none). Do not call the handover `neutralise`.
       `unpack_world_for_import` accepts the result as it is.
@@ -252,22 +291,23 @@ the web build, import each into the other, and open a plaque. No save or wire nu
 **Files (new):** `places/{mod,state,scan,capacity,step,boons,village,standing,protect,tests}.rs` (`standing.rs`
 holds the founder row and the break rule now; S2 fills it out), `places_client.rs` (the `RemotePlaces` map, edge
 toasts, the Hearth view client), `hearth_ui.rs`, `test_integration/places.rs`, `test_integration/places_joined.rs`.
-**Files (changed):** `lib.rs`, `test_integration/mod.rs`, `block.rs`, `crafting.rs` and the catalogue (Hearth),
-`save.rs` (field 64, `recovered_meta`, `fork_world`, `sort_unordered_rows`, the tail reader and tail-size table, the
-restore reconciliation in `apply_world_save_state`, the test-only save cut), `shelf.rs` (the day baselines saved),
-`test_integration/commons_shelf.rs` (its "runtime only" assertion kept for a pace-0 world, where it still holds),
-`save_format.rs`, `world.rs` (`apply_meta_rules`, `World::places`, `World::free_cells`, `World::clear`), `menu.rs`
-(create dialog, world detail), `protocol.rs` (`WorldRules.pace`, packets 80 and 82), `sim_lend.rs`, `server.rs`,
-`game_loop.rs` (standalone phase, HUD leaf, local eat, the local break and placement arms, the `places.creative`
-flag), `hosted_server.rs` (per-joiner `PlaceSent` planning modelled on `region_people`; `validate_block_edit`; the
-Hearth view; slot release clearing the view), `remote_client.rs` (`RemotePlaces` beside `region_people`),
-`world_exit.rs` (`leave_world` clears the Hearth window and edge toasts), `bloom/natural.rs` (the Places scan reuses
-`NaturalRegion::generate`), `combat.rs` and `item_actions.rs` (the `fed` argument), `health_sync.rs`,
-`hosted_server/strict_item.rs` (`fed` on Strict eating), `explosion.rs`, `piston.rs`, `plan.rs` (the Hearth rows of
-T §7.5), `worldedit.rs` (a Hearth written over is broken), `test_integration/tick_determinism_lint.rs`,
-`copy_lint.rs`, `sim_digest.rs`, `world_archive.rs`, `handover/live/eligibility.rs`, `server_main.rs` (`--pace`),
-`keep_world.rs`, `satoshi.rs` (three lines), `tally_ui.rs` (Places block),
-`test_integration/authority_checkpoint_mutation.rs`, `test_integration/building_variants.rs`.
+**Files (changed):** `lib.rs`, `test_integration/mod.rs`, `block.rs`, `crafting.rs` (the Hearth recipe, added to
+`match_recipe_exact`), `crafting_catalogue.rs` (its card), `save.rs` (field 64, `recovered_meta`, `fork_world`,
+`sort_unordered_rows`, the tail reader and tail-size table, the restore reconciliation in `apply_world_save_state`,
+the test-only save cut), `shelf.rs` (the day baselines saved), `test_integration/commons_shelf.rs` (its "runtime only"
+assertion kept for a pace-0 world, where it still holds), `save_format.rs`, `world.rs` (`apply_meta_rules`,
+`World::places`, `World::free_cells`, `World::clear`), `menu.rs` (create dialog, world detail), `protocol.rs`
+(`WorldRules.pace`, packets 80 and 82), `sim_lend.rs`, `server.rs`, `game_loop.rs` (standalone phase, HUD leaf, local
+eat, the local break and placement arms, the `places.creative` flag), `hosted_server.rs` (per-joiner `PlaceSent`
+planning modelled on `region_people`; `validate_block_edit`; the Hearth view; slot release clearing the view),
+`remote_client.rs` (`RemotePlaces` beside `region_people`), `world_exit.rs` (`leave_world` clears the Hearth window
+and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::generate`), `combat.rs` and
+`item_actions.rs` (the `fed` argument), `health_sync.rs`, `hosted_server/strict_item.rs` (`fed` on Strict eating),
+`explosion.rs`, `piston.rs`, `plan.rs` (the Hearth rows of T §7.5), `worldedit.rs` (a Hearth written over is broken),
+`test_integration/tick_determinism_lint.rs`, `copy_lint.rs`, `sim_digest.rs`, `world_archive.rs`,
+`handover/live/eligibility.rs`, `server_main.rs` (`--pace`), `keep_world.rs`, `satoshi.rs` (three lines),
+`tally_ui.rs` (Places block), `test_integration/authority_checkpoint_mutation.rs`,
+`test_integration/building_variants.rs`.
 
 - [ ] Pure core first, with tests and no engine wiring: `PlaceKey`, `Place` and its three kinds, `Rung`, the integer
       step with the widths and checked arithmetic of T §4.2 to §4.5 and §11.2, the tide, Life's ease with its
@@ -325,7 +365,9 @@ T §7.5), `worldedit.rs` (a Hearth written over is broken), `test_integration/ti
 - [ ] Packet 82 and the Hearth window (T §11.3, §11.4): request, reply, the client-allocated view incarnation and
       its stale-message rules, reach, refresh, close, size bounds; `GuestToken` as its two variants; the same body
       built for local seats through `places::standing::view_body`, with no packet; the roll shows the founder; the
-      guest list is empty until S2.
+      guest list is empty until S2. The window opens through the existing `Action::Use` path on the Hearth, with no new
+      bindable action and no new shortcut; the gesture hint reads `Bindings::hint(Action::Use)`, never a literal
+      key or button name. Welcome (S2) stays a button inside the window.
 - [ ] Freedom from hunger: `fed` through every call site T §6.1 lists (local eat, local metabolism, Mirror
       `serve_eat` and metabolism, Strict `serve_strict_eat`); HUD leaf.
 - [ ] Edge toasts, Satoshi lines, Grown-up panel block; `copy_lint` covers `places/`, `places_client.rs`,
@@ -381,6 +423,10 @@ T §7.5), `worldedit.rs` (a Hearth written over is broken), `test_integration/ti
   `a_joiner_cannot_break_a_founders_hearth`, `a_joiner_with_no_key_founds_no_place_but_sets_a_village_hearth` (its
   client places nothing, takes nothing and shows the line; a founding sent anyway is refused and undone; inside a
   village Place its Hearth becomes the village's hearth).
+- Input (the existing library-test gate where the binding table can be driven without a window, and otherwise
+  `HeadlessGame`): `the_hearth_opens_with_use_rebound_to_a_key_and_to_a_side_mouse_button` (default, a keyboard key
+  and a side mouse button; the window does not open while another panel, chat or a text field holds focus or a modal
+  is up, and the hint names the bound key or button).
 - Client (`HeadlessGame`, run locally, not in the gate): `game_harness_places_step_standalone_and_solo_hosted`,
   `game_harness_a_fed_seat_eats_more_and_hungers_slower`, `game_harness_a_seat_cannot_break_anothers_hearth`,
   `game_harness_two_local_seats_open_the_hearth_window` (standalone and `--solo-hosted`: the founder seat and a
@@ -429,9 +475,10 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
       placement and planting arms, `apply_edit_world`, the Plan stamp), passed the placement's free decision (`false`
       until S3, which passes its own); `standing_deeds` operator setting and
       hosting-panel control; the 3-lived-day rule for breaking a Hearth now covers every member.
-- [ ] `ItemAction::Hearth { cell, op: Welcome { token } }` in Mirror and Strict, routed, judged, replayed and
-      answered as T §11.3 says; `places::standing::welcome` for local seats; both token variants validated as T §11.3
-      says; membership never predicted.
+- [ ] `ItemAction::Hearth { cell, op: Welcome { token } }` in Mirror and Strict, routed, judged, replayed and answered
+      as T §11.3 says (Welcome is a button in the Hearth window, not a key or a new bindable action);
+      `places::standing::welcome` for local seats; both token variants validated as T §11.3 says; membership never
+      predicted.
 - [ ] The Hearth view's roll (members alphabetically by the name shown, sanitised names, "a traveller" for a name
       never seen, cap 64; `joined_seq` and `next_seq` are reserved, read by nothing and never gate admission; the
       3-day rule reads `joined_lived_day` only)
@@ -443,14 +490,21 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
       including when a guest sets it off indirectly. Kept credit covers direct teardown by another player and
       member-lit destruction; Plan stamps and movement are excluded; help reused across different cells can earn a
       deed with nothing left standing, which is accepted as cooperation (T §7.2).
-- [ ] Hand lighting first (T §7.5, E14): the local keg and flame arms move out of `game_loop.rs`'s campfire branch,
-      where they never run today, into arms of their own; `tool_uses::flint_lights` answers a keg and a flammable
-      block; the flame is set on the struck block itself; a Mirror joiner's strike is `ItemAction::UseBlock` through
-      the `send_light` path, served by `HostedServer::serve_strike` at the top of `serve_block_use` (judged as a
-      block use, the campfire lighting's believed-tool bound, refusal `NotHere`); no packet, wire field or note
-      added. The selected hand is passed through `send_light`, the request's construction (which fixes `Hand::Main`
-      today) and the dispatch to `serve_block_use` and `serve_strike` (which drops it today), and that hand's lighter
-      is the one read, claimed and worn, in the local arms and in the authority alike. A guest's strike on a keg
+- [ ] Hand lighting first (T §7.5, E14), verified unchanged after 0.2.41: the local keg and flame arms move out of
+      `game_loop.rs`'s campfire branch (the branch at about line 15800; the keg arm at 15913 and the flammable-block
+      arm at 15942 sit inside it), where they never run today, into arms of their own; `tool_uses::flint_lights`
+      (`tool_uses.rs:49`) answers a keg and a flammable block; the flame is set on the struck block itself; a Mirror
+      joiner's strike is `ItemAction::UseBlock` through the `send_light` path (`game_loop.rs:23483`), served by
+      `HostedServer::serve_strike`, a new function that is proposed here and does not exist yet, at the top of
+      `serve_block_use` (`hosted_server.rs:3527`; judged as a block use, the campfire lighting's believed-tool bound,
+      refusal `NotHere`); no packet, wire field or note added. The selected hand is passed through `send_light`, the
+      request's construction (`send_block_request` fixes `Hand::Main` today, at `game_loop.rs:23501` and `:23508`)
+      and the dispatch to `serve_block_use` and `serve_strike` (the dispatch at `hosted_server.rs:2903` drops it
+      today), and that hand's lighter is the one read, claimed and worn, in the local arms and in the authority
+      alike. `UseKind::of_block` (`block_use.rs:48`) still names no keg, and `judge_block_use`
+      (`hosted_server.rs:3777`) rejects a keg before its reach checks, so `serve_strike` does its own judging, as a
+      block use is judged (alive, reach, `remote_may_touch`). The strike is reached by `Action::Use`, whatever it is
+      bound to (no new bindable action). A guest's strike on a keg
       another player placed is refused. A Strict seat's client sends no strike (`shot_goes_typed`), since a legacy
       `ItemAction` closes a Strict session; it gains no block use here (T §15). This is an explicit Mirror-and-local-only
       exception to the parity rule above: typed routing, validation against the tool the server holds and terminal
@@ -539,15 +593,21 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
 - Lent (the lend window): `a_host_seat_welcomes_a_second_local_seat` (`AuthorKey::Local` keys, `GuestToken::Seat`),
   `a_lent_host_seat_strikes_with_a_lighter_in_the_off_hand` (both lighter types in the off-hand with a non-lighter
   main hand; also run for a local seat standalone).
+- Input (the existing library-test gate where the binding table can be driven without a window, and otherwise
+  `HeadlessGame`): `the_hand_strike_follows_use_rebound_to_a_key_and_to_a_side_mouse_button` and
+  `the_hearth_and_the_strike_ignore_use_while_focus_or_a_modal_holds_the_input` (default, a keyboard key and a side
+  mouse button: the Hearth opens and the lighter strikes with Use as bound, and neither fires while a text field,
+  chat or a modal has focus; a binding conflict swaps within a context as built).
 - Client (`HeadlessGame`, run locally, not in the gate): `game_harness_a_guest_seat_cannot_break_a_members_block`,
   `game_harness_a_seat_welcomes_another_seat_standalone_and_solo_hosted`,
-  `game_harness_a_seat_lights_a_keg_and_a_plank_by_hand` (the lifted arms reached by a click, standalone and
-  `--solo-hosted`).
+  `game_harness_a_seat_lights_a_keg_and_a_plank_by_hand` (the lifted arms reached by Use, whatever it is bound to,
+  standalone and `--solo-hosted`).
 - `./check.sh` green.
 
 ### S3. Sawmill, Stone Mill, freedom from hauling
 
-**Files:** `places/materials.rs`, `places/capacity.rs`, `places/protect.rs`, `block.rs`, `power.rs`, `sim_machines.rs`,
+**Files:** `places/materials.rs`, `places/capacity.rs`, `places/protect.rs`, `block.rs`, `crafting.rs` (the two mill
+recipes in `match_recipe_exact`), `crafting_catalogue.rs` (their cards), `power.rs`, `sim_machines.rs`,
 `growth.rs`, `break_drops.rs`, `world.rs` (`free_cells`), `piston.rs`, `falling_blocks.rs`, `player_slot.rs`,
 `game_loop.rs` (`take_for_placement`, the local door arm), `rubber.rs` (`apply_tap` refuses a free cell),
 `use_edits.rs` (`UseKind::transforms_in_place`), `joiner_inventory.rs`, `strict_edits.rs`, `strict_doors.rs`,
@@ -562,19 +622,25 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
 `authority_checkpoint/manifest.rs`, `authority_checkpoint/record_set.rs`, `sim_digest.rs`, and the wire rename in
 `chunk.rs`, `chunk_push.rs`, `chunk_intake.rs`, `chunk_verdict.rs`; tests.
 
-- [ ] `places/materials.rs` class lists and the exhaustive registry test.
-- [ ] Blocks 382 and 383 with the machine checklist: registered in `block.rs` (layout revision, block-count pin,
-      catalogue, recipes), not flammable, blast-proof and piston-immune everywhere; both power registries,
-      `block::is_power_block` and `power::device_kind_for_block`; `PowerDeviceKind` gains `Sawmill`, `StoneMill`
-      (appended); the power device and the machine record (T §5.6, §11.2) made at every site T §5.6 lists (the local
-      place arm, `finish_edit_world`, the Plan stamp, `worldedit::write_cell`, the save restore) and dropped with the
-      device, plus the machine step's sweep of orphaned records; at every restore a record whose cell holds no Works
-      block of its kind is dropped, and `capacity::count` counts only a record whose cell holds its kind (T §11.2,
-      "Interrupted saves"); the cycle in `sim_machines::step` on every path, in
-      every world whatever its pace, at 600 and 100 ticks, in loaded chunks only; output to a chest below, or through
-      one hopper to the chest below it, staged whole into a clone and committed with the felling only if it all fits
-      (T §5); felled and replanted cells through the machine phase's change list;
-      `every_power_block_maps_to_a_device_kind` extended.
+- [ ] `places/materials.rs` class lists and the exhaustive registry test. Wood is every species log block, a tapped
+      rubber log, planks and the wooden variants of the seven species (the baseline above).
+- [ ] The Sawmill's four planks accept any species of planks, mixtures included, through the existing `match_recipe`
+      wrapper (it tries the exact table, then reads species logs and planks as oak and accepts only an output that
+      does not depend on species). Planks, wooden variants and fence posts are species-bearing outputs and keep exact
+      matching. The recipe book and Fill from bag reuse `affordable_grid`, and the client and the authority choose the
+      same window grid.
+- [ ] Blocks 382 and 383 with the machine checklist: registered in `block.rs` (layout revision, block-count pin),
+      their recipes added to `match_recipe_exact` in `crafting.rs` with matching catalogue cards, not flammable,
+      blast-proof and piston-immune everywhere; both power registries, `block::is_power_block` and
+      `power::device_kind_for_block`; `PowerDeviceKind` gains `Sawmill`, `StoneMill` (appended); the power device and
+      the machine record (T §5.6, §11.2) made at every site T §5.6 lists (the local place arm, `finish_edit_world`,
+      the Plan stamp, `worldedit::write_cell`, the save restore) and dropped with the device, plus the machine step's
+      sweep of orphaned records; at every restore a record whose cell holds no Works block of its kind is dropped, and
+      `capacity::count` counts only a record whose cell holds its kind (T §11.2, "Interrupted saves"); the cycle in
+      `sim_machines::step` on every path, in every world whatever its pace, at 600 and 100 ticks, in loaded chunks
+      only; output to a chest below, or through one hopper to the chest below it, staged whole into a clone and
+      committed with the felling only if it all fits (T §5); felled and replanted cells through the machine phase's
+      change list; `every_power_block_maps_to_a_device_kind` extended.
 - [ ] The Sawmill's felling rule (T §5.2: the same Place as the mill, none for none; the grove bitmask at every beat)
       and the Stone Mill's natural-stone rule (T §5.3) on every placement path; sapling growth clears the placed bit,
       author and provenance on the cells it writes.
@@ -612,13 +678,19 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
       `class_free_at`) and its test.
 
 **Done when** these pass, all in `./check.sh` unless marked:
+- Recipes (pure and window): the Sawmill recipe for each plank species and for mixed planks, asserting the same output
+  and count through `match_recipe`, `can_craft` (the catalogue's affordability) and window autofill, with the client
+  and authority grids equal. The existing `birch_in_place_of_oak_never_silently_stops_a_recipe` sweep in
+  `crafting_catalogue.rs` covers the new oak-based cards without change, and the mixed-species guard in the
+  `crafting.rs` tests stays green.
 - Pure: `every_block_is_classed_or_explicitly_left_out`,
   `paid_cells_counts_only_cells_whose_destination_is_not_free`, `two_mills_over_one_wood_count_one_species`,
   `transforms_in_place_names_tap_till_salt_and_grow_only`,
   `chunk_records_of_three_lengths_decode_and_any_other_is_damaged`, `chunk_files_use_the_record_codec`.
-- Authority (`TestHost`): `a_free_block_takes_nothing_to_place_and_drops_nothing_when_broken`,
-  `a_free_block_drops_nothing_after_the_place_slips_or_its_hearth_goes`,
-  `a_free_block_pushed_out_of_the_place_by_a_piston_still_drops_nothing`, `a_paid_block_drops_as_it_always_did`,
+- Authority (`TestHost`): `a_free_block_takes_nothing_to_place_and_drops_nothing_when_broken` (each species of log
+  and of planks), `a_free_block_drops_nothing_after_the_place_slips_or_its_hearth_goes`,
+  `a_free_block_pushed_out_of_the_place_by_a_piston_still_drops_nothing`, `a_paid_block_drops_as_it_always_did` (for
+  every species log: the block itself, and the plain rubber log from a tapped one),
   `free_provenance_survives_every_chunk_writer_and_reader` (a manual save, a first save, an autosave, the server's
   save, a Keep checkpoint and restore, an export and import, the web save, a handover pack and import),
   `an_interrupted_save_never_reads_a_free_block_as_paid` (free blocks placed, some broken and replaced by paid ones
@@ -639,8 +711,8 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   later still none; broken: nothing; saved and loaded: still free),
   `a_sawmill_never_fells_a_player_built_or_free_tree_or_reaches_into_a_plot`,
   `a_sawmill_fells_a_tree_grown_from_a_planted_sapling`, `a_mill_never_reaches_across_a_place_edge`,
-  `a_sixty_four_log_tree_fills_four_stacks_or_is_left_standing` (room for all 256 planks: felled; room in fragments
-  that add up: felled; one plank short: nothing felled, nothing written),
+  `a_sixty_four_log_tree_fills_four_stacks_or_is_left_standing` (run for each species; room for all 256 planks:
+  felled; room in fragments that add up: felled; one plank short: nothing felled, nothing written),
   `a_mill_outputs_through_one_hopper_into_the_chest_below`, `a_mill_with_a_full_chest_idles`,
   `an_unpowered_mill_counts_nothing_in_the_worlds_first_minute`,
   `a_mill_counts_for_24000_ticks_after_its_last_output_whatever_the_clock_says`,
@@ -676,8 +748,13 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
       `game_loop.rs`) and to `GameServer::mob_targets` for local seats and joiners (T §6.3).
 - [ ] Spawn skip at every position `tick_mob_spawning` would use, pack members included; the raid rules; no contact
       damage on the three paths.
-- [ ] Safe death: the death sweep asks `safe_at` once and keeps the source Place; inventory kept and no grave on
-      both paths; the joiner's replacement carries its current correction debt; grants settled once.
+- [ ] Safe death: the death sweep asks `safe_at` once and keeps the source Place; a safe death bypasses `death::bury`
+      entirely on both paths (the local death loop and `handle_joiner_deaths`), so the bag and the off-hand are both
+      kept, with no grave and nothing scattered; the cursor, crafting grid and armour keep their existing treatment;
+      the joiner's replacement carries its current correction debt; grants settled once. Outside a safe place an
+      ordinary death is unchanged from 0.2.41: `death::bury` puts the bag and the off-hand into a 37-slot grave
+      (a joiner keeps a Plan wherever it is held, bag or off-hand), and the existing ordinary-death tests stay as
+      they are.
 - [ ] The Hearth return (T §6.3): `hearth_return` stored at death and kept across the respawn delay;
       `spawn_safety::hearth_respawn_point` returning `Option<Vec3>` tried first, then the ordinary bed respawn on
       `None`, on the 200-tick anti-loop, or when the Place is gone; cleared at respawn, on leaving and on slot
@@ -692,7 +769,8 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `no_raid_is_rolled_for_a_safe_village`, `a_raid_warning_is_called_off_when_its_village_becomes_safe`.
 - Joined (real `HostedServer` and `RemoteClient`, Mirror and Strict):
   `dying_in_a_hamlet_keeps_everything_and_makes_no_grave` (with Mirror correction debt owed and a terminal grant
-  pending; then the server restarts and the joiner rejoins: the debt is still owed and the grant was settled once),
+  pending, and a non-Plan item in the off-hand that survives the death with no grave and no scattered items; then the
+  server restarts and the joiner rejoins: the debt is still owed and the grant was settled once),
   `a_safe_death_returns_the_body_at_the_hearth_not_the_bed`,
   `a_death_deep_under_a_hamlet_returns_at_its_hearth_with_everything_and_refilled`,
   `the_hearth_chosen_at_death_is_kept_through_the_respawn_delay` (the body dies in a Hamlet, which slips below
@@ -701,7 +779,14 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `dying_again_within_200_ticks_of_a_hearth_return_sends_the_body_to_its_bed`,
   `a_joiner_is_not_hit_by_a_hostile_in_a_hamlet`.
 - Client (`HeadlessGame`, run locally, not in the gate): `game_harness_a_standalone_seat_is_not_chased_in_a_hamlet`,
-  `game_harness_a_standalone_safe_death_keeps_the_inventory`.
+  `game_harness_a_standalone_safe_death_keeps_the_inventory` (with a non-Plan item in the off-hand: it survives, and
+  no grave and no scattered item appear).
+- Ordinary death and the keep-inventory path, kept as covered today and not weakened
+  (`test_integration/death_window.rs`):
+  `a_joiners_off_hand_item_goes_into_the_grave_and_the_armour_stays`,
+  `a_keep_inventory_world_keeps_a_joiners_off_hand` and
+  `with_no_safe_grave_cell_the_off_hand_item_scatters_with_the_rest`; and, in `HeadlessGame` and run locally,
+  `game_harness_offhand_f_swaps_the_hands_and_death_buries_the_off_hand`.
 - `./check.sh` green.
 
 **This is the first build for a tester.** Before it is released (the Gates constraint above): the Android script

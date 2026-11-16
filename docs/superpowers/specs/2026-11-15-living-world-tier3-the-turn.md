@@ -221,10 +221,10 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
 ## 3. Places
 
 ### 3.1 The Hearth
-- **Block 381, `HEARTH`.** Crafted: 8 cobblestone round 1 campfire. Placed by hand only: a Plan build skips a Hearth
-  cell, as it skips a Commons-refused one (§7.5). Texture: reuses the furnace layers (the atlas is full at 512). It is
-  blast-proof, no piston moves it, it does not burn (not `block::flammable`) and it does not fall (§7.5 lists every
-  path).
+- **Block 381, `HEARTH`.** Crafted: 8 cobblestone round 1 campfire (a recipe added to `match_recipe_exact` in
+  `crafting.rs`, with its catalogue card). Placed by hand only: a Plan build skips a Hearth cell, as it skips a
+  Commons-refused one (§7.5). Texture: reuses the furnace layers (the atlas is full at 512). It is blast-proof, no
+  piston moves it, it does not burn (not `block::flammable`) and it does not fall (§7.5 lists every path).
 - In a world whose pace is not 0, placing a Hearth founds a Place: the **9 x 9 chunk columns** centred on the
   Hearth's column (144 x 144 blocks, all heights). Key `PlaceKey = (cx, cz)`, the Hearth's column. In a pace-0 world
   it is an ordinary block and founds nothing [P].
@@ -591,7 +591,9 @@ full), and at Saga the Food rung waits for the tide on every land (18 to 30), as
 crop counted (most 17).
 
 ### 5.2 Wood (rung 1), `need = 8`
-- **Block 382, `SAWMILL`.** Recipe: 4 planks, 2 cobblestone, 1 iron ingot, 2 sticks. Every 600 ticks while powered
+- **Block 382, `SAWMILL`.** Recipe: 4 planks, 2 cobblestone, 1 iron ingot, 2 sticks, added to `match_recipe_exact`
+  with its catalogue card; the four planks may be of any species, mixtures included, through the existing
+  `match_recipe` wrapper, and the recipe book and Fill from bag reuse `affordable_grid`. Every 600 ticks while powered
   (its record's `timer`), it takes a beat: it records its grove (below), then fells one grown tree if one is eligible
   and its destination can take the whole output (§5):
   - **Where**: trunks rooted within 6 blocks of the mill horizontally (a 13 x 13 column square centred on it), in
@@ -609,10 +611,11 @@ crop counted (most 17).
   - **Which tree**: the eligible root nearest the mill by squared horizontal distance, ties broken by lower x, then
     lower z, then lower y [P].
   - **What happens**: the tree's logs are cleared to air (its leaves are left to the built leaf decay), a sapling of
-    the same species is set at the root cell, and the logs go to the destination as **planks of the tree's species,
-    4 per log** (a tapped rubber log counts as a rubber log). Output and felling commit together or not at all (§5).
-    The planks are real items: production, not conjuring. The cleared and replanted cells go out through the machine
-    phase's cell-change list, as a piston's do.
+    the same species is set at the root cell, and the logs go to the destination as **planks of the tree's species, 4
+    per log** (a tapped rubber log counts as a rubber log; the species comes from `block::species_for_log`, which
+    reads both rubber states, and the planks from `planks_block_for`, as the 0.2.41 wood change built them). Output
+    and felling commit together or not at all (§5). The planks are real items: production, not conjuring. The cleared
+    and replanted cells go out through the machine phase's cell-change list, as a piston's do.
   - Sapling growth (`growth::advance_saplings`) clears the placed bit, the author and any provenance on the cells it
     writes, so a tree grown from a sapling a player planted is a grown tree [P]. Today the root log keeps the
     sapling's placed bit, because writing air over the sapling clears the author but not the bit.
@@ -633,8 +636,9 @@ crop counted (most 17).
 
 ### 5.4 Iron (rung 3), `need = 9`
 - **Block 384, `BLOOMERY`.** Recipe: 8 bricks or stone bricks round 1 furnace, plus 2 copper ingots. Must have a
-  Stone Mill within 16 blocks (its ore feed) and fuel (any furnace fuel in its slot; charcoal counts). When powered
-  and fuelled it yields 1 iron ingot every 400 ticks.
+  Stone Mill within 16 blocks (its ore feed) and fuel (any furnace fuel in its slot; charcoal counts; a species log
+  burns 30 seconds and smoky, planks 12 seconds and leaves 1 second, as the furnace's fuel rule now reads them). When
+  powered and fuelled it yields 1 iron ingot every 400 ticks.
 - Capacity: `+3` per Bloomery that is working (§5.6), cap 3.
 
 ### 5.5 Air (rung 4), `need = 6`
@@ -707,8 +711,10 @@ A joiner is still told its hunger; nothing new on the wire for this freedom.
 ### 6.2 From hauling (`free`: Wood, Stone or Iron Plentiful)
 The material classes are fixed lists in `places::materials` (pure, tested exhaustively against the block registry
 so a new block must be classed or explicitly left out):
-- **Wood**: every log, planks, stairs, slab, fence, door, trapdoor, ladder, sign and stick-built block of the seven
-  wood species.
+- **Wood**: every species log block (a tapped rubber log included), planks, stairs, slab, fence, door, trapdoor,
+  ladder, sign and stick-built block of the seven wood species. The legacy `GreenLog`, `SeasonedLog` and
+  `KilnDriedLog` are species-neutral materials and not blocks. Crafting substitution (any planks where the kind of
+  wood does not matter) makes no Plan material or placed block id interchangeable: a Plan cell stays an exact species.
 - **Stone**: stone, cobblestone, the stone and cobblestone building variants, bricks made of them, gravel, sand
   and glass are left out (they are not what a Stone Mill makes).
 - **Iron**: iron block, iron bars, iron door, rails (`TRACK`), and other blocks whose recipe is iron only.
@@ -842,14 +848,17 @@ believed-items path.
 - **Dying in the place keeps everything.** When a body dies, the death sweep asks `places::safe_at` at the death
   position once and keeps the answer, the source Place (§3.3: the place itself, or from S9 the Place whose halo
   covers the spot). If it is `Some`:
-  - **the inventory is kept and no grave is made.** Local seats: the death loop in `game_loop.rs` takes the branch
-    it already takes in a `keep_inventory` world. Joiners: `HostedServer::handle_joiner_deaths` settles terminal
-    grants once (`settle_terminal_grants`, as now), takes the `keep_inventory` branch (no `death::split_window`, no
-    grave), and sends the replacement window (`send_inventory_sync`) carrying the copy's **current correction debt**
-    instead of the empty debt it sends today. The old life's obligations survive the death, so a death in a safe
-    place cannot clear them. The cursor, crafting grid, off-hand and armour are kept, as on every death today;
-    in-flight Strict actions are superseded and requests wait for the respawn, as on every death today. A joiner
-    save written afterwards carries the debt as built (v2).
+  - **the inventory and the off-hand are kept and no grave is made.** A safe death bypasses `death::bury` entirely,
+    on both paths. Local seats: the death loop in `game_loop.rs` takes the branch it already takes in a
+    `keep_inventory` world, which never calls `death::bury`. Joiners: `HostedServer::handle_joiner_deaths` settles
+    terminal grants once (`settle_terminal_grants`, as now), skips `death::bury` (so neither the bag nor the off-hand
+    is moved and no grave is made), and sends the replacement window (`send_inventory_sync`) carrying the copy's
+    **current correction debt** instead of the empty debt it sends today. The old life's obligations survive the
+    death, so a death in a safe place cannot clear them. The bag and the off-hand are both kept; the cursor, crafting
+    grid and armour keep the treatment they have today. Outside a safe place an ordinary death is unchanged: since
+    0.2.41 `death::bury` puts the bag and the off-hand into a grave of 37 slots (index 36 is the off-hand), and a
+    joiner keeps a Plan wherever it is held. In-flight Strict actions are superseded and requests wait for the
+    respawn, as on any death. A joiner save written afterwards carries the debt as built (v2).
   - **the body comes back at the source Place's Hearth, not at its bed.** The death sweep stores the destination on
     the body when it dies, `hearth_return: Option<HearthReturn { place: PlaceKey, incarnation: u32 }>` (on the
     `PlayerSlot` for a seat, on the `ServerPlayer` for a joiner; memory only), and the respawn uses that, whatever
@@ -1073,14 +1082,18 @@ as the next paragraphs allow [O]. "In Survival" below reads `World::places.creat
 at the start of its tick from its own play mode (the `World::trial_running` pattern; never saved), which `boons_at`
 reads too.
 
-**Hand lighting (E14 [P]).** As built, flint and steel and the Magnesium Firestarter light only a campfire. The
-local arms for a keg (`is_fas && target_blk == block::BLASTING_KEG`) and for a flammable block sit inside the
-campfire branch of `game_loop.rs` (`target_blk == block::CAMPFIRE || target_blk == block::CAMPFIRE_UNLIT`), so they
-never run; `tool_uses::flint_lights` answers only an unlit campfire; and the server has no keg or flame request
-(`UseKind::of_block` names no keg, so `judge_block_use` refuses one with `NotThatBlock`). Today a keg's fuse starts
+**Hand lighting (E14 [P]).** As built, flint and steel and the Magnesium Firestarter light only a campfire. This was
+verified unchanged after 0.2.41, and the figures below are the line numbers at that release. The local arms for a keg
+(`is_fas && target_blk == block::BLASTING_KEG`, `game_loop.rs:15913`) and for a flammable block (`:15942`) sit inside
+the campfire branch of `game_loop.rs` (`target_blk == block::CAMPFIRE || target_blk == block::CAMPFIRE_UNLIT`, about
+line 15800), so they never run; `tool_uses::flint_lights` (`tool_uses.rs:49`) answers only an unlit campfire; and the
+server has no keg or flame request (`UseKind::of_block`, `block_use.rs:48`, names no keg, so `judge_block_use`,
+`hosted_server.rs:3777`, refuses one with `NotThatBlock` before its reach checks). The 0.2.41 campfire changes concern
+fuel and smoke, not reachability. Today a keg's fuse starts
 only from a fire event beside it (`FireSystem::tick`), a rising power edge (the `BlastingKeg` arm of the device
 recompute in `power.rs`: a lever, button, plate or the Plunger Detonator) or another keg's blast (`resolve_blast`'s
-chain arm, `CHAIN_FUSE_TICKS`). S2 makes the strike real, with no packet, wire field or note added:
+chain arm, `CHAIN_FUSE_TICKS`). S2 makes the strike real, with no packet, wire field or note added, and with no new
+bindable action: the click is the existing `Action::Use`, whatever it is bound to (§11.4):
 - **Local seats.** The two arms move out of the campfire branch into arms of their own, and `tool_uses::flint_lights`
   answers a keg and a flammable block too, so the hand chooser (`hands.rs`) sends the click to them, with the hand it
   chose, off-hand included. Each arm first hands a joined client's strike to the request below, as the campfire arm
@@ -1090,11 +1103,13 @@ chain arm, `CHAIN_FUSE_TICKS`). S2 makes the strike real, with no packet, wire f
   reads, claims and wears the lighter in the selected hand, never the main hotbar slot's by default. Flint and steel
   wears only when the strike took; the Firestarter never wears.
 - **A Mirror joiner.** Its client sends the strike as `ItemAction::UseBlock` at the cell, through the request path
-  `send_light` already uses (`Asked::Light`); it predicts nothing and changes nothing until the outcome. The selected
-  hand is passed through `send_light`, the request's construction (which today fixes `Hand::Main`) and the dispatch
-  to `serve_block_use` and `serve_strike` (which today drops it), so the claimed item, its claim and its wear are
-  those of that hand's lighter. The authority serves it in `HostedServer::serve_strike`, a branch at the top of
-  `serve_block_use` (as the Feast's is), taken when the claimed item is flint and steel or the Firestarter
+  `send_light` already uses (`Asked::Light`, `game_loop.rs:23483`); it predicts nothing and changes nothing until the
+  outcome. The selected hand is passed through `send_light`, the request's construction (`send_block_request`, which
+  today fixes `Hand::Main` at `game_loop.rs:23501` and `:23508`) and the dispatch to `serve_block_use` and
+  `serve_strike` (the dispatch at `hosted_server.rs:2903`, which today drops it), so the claimed item, its claim and
+  its wear are those of that hand's lighter. The authority serves it in `HostedServer::serve_strike`, a new function
+  that is proposed here and does not exist yet: a branch at the top of `serve_block_use` (`hosted_server.rs:3527`,
+  which takes no hand today; as the Feast's branch is), taken when the claimed item is flint and steel or the Firestarter
   (`block_use::lighter_of`, not a stick) and the cell holds a keg or a flammable block. It is judged as a block use is
   (alive, reach, `remote_may_touch`), with the believed-tool bound the campfire lighting uses, and lights as the local
   arms do; flint and steel wears through the outcome only when the strike took, and a lit fire reaches everyone as a
@@ -1667,6 +1682,18 @@ GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
   passes the
   shared sanitiser S0 adds (`display_text::sanitise`: control and bidirectional characters removed, then cut at a
   character boundary to 32 characters and 32 bytes).
+- **Opening it, and gesture hints.** Keys and buttons resolve through `keybindings::Bindings`, where the old
+  right click is the Use action and may be bound to a keyboard key or a side mouse button. The Hearth therefore
+  opens through the existing `Action::Use` path on the block, with no new key; Welcome stays an egui button in the
+  window; any hint that names a gesture reads `Bindings::hint(Action::Use)`; and the hand strike (§7.5) is reached
+  by Use, whatever it is bound to. Opening and striking must work with Use on a keyboard key and on a side mouse
+  button, and must be suppressed while a text field, chat or a modal has focus, as the binding contexts do for every
+  other use. S1 to S4 add no new bindable action. A later slice that adds one lists its registration sites: the
+  action table row with a stable id and the resized table and `Action::ALL` with the default-parity fixture, the
+  exhaustive `press_action` in `input.rs`, the persisted overrides in `graphics_settings.rs`, the reference rows in
+  `controls.rs`, the context synchronisation in `game_loop.rs`, capture and routing in `lib.rs`, and, for a toggled
+  panel, the `OpenPanels` and `mouse_toggle_closes_panel` mapping. Esc and F1 to F12 stay fixed and Tab cannot be
+  newly bound.
 - **Satoshi** gains lines for the first Camp, the first slip, and the first walk out of a turned place into a
   scarce one.
 - **Crossing a Place's edge**: a two-word toast at most once a minute, "Entering <stage>" / "Leaving <stage>", and

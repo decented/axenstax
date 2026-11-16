@@ -155,15 +155,17 @@ slice S17 and waits for the Keep only for its backup path.
    `DerivationLink` the save holds and refuses the export (an `Err` with a plain line the caller shows: "This world
    can't be shared yet: a Plan in it names who drew it.") if any `author_npub` is non-empty. The walk destructures
    `WorldSave` exhaustively, as `WorldSave::sort_unordered_rows` does, so a field added later must say whether it
-   holds a Plan, and it visits: every item stack the save holds (each player row's inventory, armour, off-hand,
-   crafting grid and cursor, every container, grave, vendor stock, auction lot and item frame), each `Item::Plan`'s
-   author and chain; the laid
-   blueprints (`face_blueprints`, `FaceAttachment::Blueprint`); `latent_prints`; `construction_anchors` (their Plan);
-   and every Architect Plaque's chain (`architect_plaques`). `WorldMeta.world_override`, whose designs also carry
-   authors, is dropped by the table before the walk. Every caller of the funnel (item 1's list, the web's included)
-   gets the same refusal and writes no file; a caller with no player at the screen (a replay snapshot) logs the line.
-   Production never writes an author, so ordinary play never meets the refusal; it exists so that a hand-made or
-   future save cannot leak one. The rule stands until a migration that moves authors out of the hashed fields exists.
+   holds a Plan, and it visits (a grave's stacks now include index 36, the off-hand, because since 0.2.41 a grave
+   holds 37 slots; the walk iterates the whole saved list and never assumes the inventory's length, so a grave saved
+   before then, with 36 entries, is walked too): every item stack the save holds (each player row's inventory, armour,
+   off-hand, crafting grid and cursor, every container, every grave, vendor stock, auction lot and item frame), each
+   `Item::Plan`'s author and chain; the laid blueprints (`face_blueprints`, `FaceAttachment::Blueprint`);
+   `latent_prints`; `construction_anchors` (their Plan); and every Architect Plaque's chain (`architect_plaques`).
+   `WorldMeta.world_override`, whose designs also carry authors, is dropped by the table before the walk. Every caller
+   of the funnel (item 1's list, the web's included) gets the same refusal and writes no file; a caller with no player
+   at the screen (a replay snapshot) logs the line. Production never writes an author, so ordinary play never meets
+   the refusal; it exists so that a hand-made or future save cannot leak one. The rule stands until a migration that
+   moves authors out of the hashed fields exists.
 
    The test `an_exported_world_names_nobody` (the name is shorthand: it proves that keys and name tables are removed
    from the records, and claims nothing about signs, labels, pictures or buildings, §10) builds a world holding one of
@@ -176,8 +178,9 @@ slice S17 and waits for the Keep only for its backup path.
    present, one assertion per row; then packs it with `pack_world_for_export` and proves each marker is gone and each
    row has the export form above. Searching the compressed archive's bytes proves nothing and is not the test.
    A separate test, `an_export_with_a_plan_author_is_refused`, takes the same fixture and, one holder at a time (a
-   Plan in a chest, in a player row, a laid blueprint, a latent print, a construction anchor, a plaque chain link),
-   sets one `author_npub` to the test key: each export is refused with the plain line and writes nothing.
+   Plan in a chest, in a player row, in a grave's off-hand slot (index 36), in an old 36-entry grave, a laid
+   blueprint, a latent print, a construction anchor, a plaque chain link), sets one `author_npub` to the test key:
+   each export is refused with the plain line and writes nothing.
 3. **The dormant public skin-publish path is removed.** `/ws publish` (`commands/builtins/workshop.rs`),
    `CommandResult::PublishOverrideSet`, its executor arm and the `beacon_publish` extern are deleted; they are
    unreachable in the shipped web build (the site stubs make them throw) and are the only code that would write a
