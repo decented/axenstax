@@ -816,8 +816,8 @@ the two that count blocks are checked at the place's next day mark (§4.5), agai
 
 | Deed | Counts when |
 |---|---|
-| Built | at the day mark, at least 16 blocks stand in the place of which the player is the recorded author and which were paid for (no free provenance, §6.2), **and** the player's pending row has recorded at least 16 such placements (`built_seen`) |
-| Tended | at the day mark, at least 8 crops or saplings stand in the place of which the player is the recorded author (planting records the author, as building does), **and** the player's pending row has recorded at least 8 such plantings (`tended_seen`) |
+| Built | at the day mark, at least 16 blocks stand in the place of which the player is the recorded author and which were paid for (no free provenance, §6.2) **and that this run of the world saw that player place** (below) |
+| Tended | at the day mark, at least 8 crops or saplings stand in the place of which the player is the recorded author (planting records the author, as building does) **and that this run of the world saw that player plant** (below) |
 | Gave | the player's gift to the Commons Shelves in the place in one day, net of what they took out of them that day, reached 4 items |
 | Feasted | the player held, or was a guest at, a Feast in the place (recorded when the Feast is held, from its shares) |
 | Lent a hand | the player took part in a step of a Great Work in the place (companion spec, slice S9) |
@@ -826,14 +826,22 @@ Built and Tended are counted afresh at each day mark from the authorship table a
 blocks earn nothing, and pulling crops up and planting them again earns nothing more than leaving them. Feasted and
 Lent a hand are recorded when they happen.
 
-**A deed needs both halves.** The count of standing cells comes from the chunks; `built_seen` and `tended_seen`
-come from the pending row in the save record, raised by one (saturating) each time `note_author` (below) accepts
-a qualifying placement or planting by that player in that place. The deed is earned on `min(standing, seen)`
-reaching the threshold. The two are saved in different files, so after a save cut short (§11.2) they can disagree,
-and the smaller always wins: a cell that came back under a player's name without that player having placed it
-there, as far as the record knows, earns that player nothing. Blocks that stood before the place was founded, or
-that a piston or a fall brought in, were never seen by the row and so earn no deed either; a deed is something done
-in the place.
+**Only what this run saw can earn a deed.** Authorship is kept by cell and does not say what block the author
+placed, and a save cut short can bring a cell back under the wrong name (§11.2). So a standing cell counts towards
+Built or Tended only if it is in that player's **seen set**: cells where `note_author` (below) accepted a
+qualifying placement or planting by that player, in that place, since the world was last loaded. The seen set is
+runtime state only: it is never saved, never checkpointed, never handed over, and starts empty at every load and
+restore. It is kept per pending row, at most 32 cells for Built and 16 for Tended (a further cell replaces
+nothing; enough to reach each threshold with room for a few to be broken). At the day mark a cell counts when it is
+in the seen set, still holds a block of the kind seen (a paid, player-placed block for Built; a crop or sapling for
+Tended), and its recorded author is still that player; a cell that fails is dropped from the set. What follows:
+- the **earned** deeds (`earned` in the pending row) are in the save record and survive everything; only progress
+  towards a block-counting deed that has not yet met a day mark is lost by a restart, and the guest builds or
+  plants again. On Steady that is at most one world day of work;
+- nothing a mismatch between chunk files and the save record leaves can earn a deed, in either direction, because
+  after any load the seen set is empty: a cell that came back under a player's name is not one this run saw;
+- blocks that stood before the place was founded, or that a piston or a fall brought in, are in no seen set and
+  earn no deed. A deed is something done in the place.
 
 **Gave** keeps one running net per pending row, for one day at a time: `gave_day` (the day, `tick_counter /
 24,000`, as the day mark counts days) and `gave_net` (an `i32`, changed only by `saturating_add` and
@@ -857,7 +865,7 @@ paid placement (no free provenance) or a planting of a crop or sapling, inside t
 Creative, that records the guest as its author. The row starts with no deed earned, `last_deed_lived_day` the lived
 day it is made, and `last_name` the guest's current sanitised roster name; the deeds themselves are still earned
 only at the day mark. The hook, `places::standing::note_author(world, cell, key, name, free)`, sits beside every
-`World::record_author` call that names its actor (it also raises the row's `built_seen` or `tended_seen`): the local placement and planting arms in `game_loop.rs`,
+`World::record_author` call that names its actor (it also adds the cell to the row's seen set): the local placement and planting arms in `game_loop.rs`,
 `HostedServer::apply_edit_world` for a joiner (Mirror and Strict), and the Plan stamp for the build's starter
 (`plan::tick_build_reporting`). Its `free` argument is the placement's own free decision: S2 passes `false`, S3 the
 decision it has just made at that site (§6.2), so a free placement makes no row.
@@ -873,7 +881,7 @@ A guest becomes of the place on reaching `standing_deeds` different kinds. Defau
 (`--standing-deeds`, `AXENSTAX_STANDING_DEEDS`, or the hosting panel); it is a server policy, not world state. The
 founder is of the place at once. In a village place, and in a Hearth place whose founder and members an export
 dropped (§11.2), the first player to reach standing there is its first member; nobody becomes its founder. Standing
-can be reached at a day mark while the guest is away (Built and Tended are counted from what stands and what the row saw): the new member
+can be reached at a day mark while the guest is away (Built and Tended are counted from what stands and what this run saw): the new member
 row then carries the name the pending row last saw.
 
 The world keeps, per place, a pending row for each guest who has done a deed, a Shelf transfer, or a placement or
@@ -1043,7 +1051,9 @@ scan order is saved (`scan_after` and each Place's cursor); every scan reads its
 generates when its memo lacks one, so the memo never decides anything (§3.4); everything else the step reads is
 saved, including each Commons Shelf's day and starting fill (`shelf::DayMark`, runtime only as built, saved from S1
 in `shelf_days`, §11.2), which decides whether a Shelf turns looted and so a later scan's aim and `strain2`. Four
-inputs are not world state, and the promise holds only while they are equal in both runs, which the test makes so:
+inputs are not world state, and the promise holds only while they are equal in both runs, which the test makes so
+(a fifth, by design, is never carried over: unassessed progress towards Built and Tended, §7.2, is lost at every
+load, so the restored run can admit a guest a day later than the uninterrupted one, and never sooner):
 - which columns are loaded (both runs keep every footprint column loaded, as a server does round a body standing in
   the place once streaming settles);
 - the wildlife census (the test runs with mobs off, because the save does not keep untamed animals and they
@@ -1109,8 +1119,8 @@ SavedColumn { eco: u8, aim: u8, crops: [u8; 10], marks: u8 }  // eco 255 = never
 SavedMember { key: AuthorKey, joined_seq: u32, joined_lived_day: u32, last_name: String }  // name: at most 32
                                                                                            // bytes, sanitised
 SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_net: i32,
-               last_deed_lived_day: u32, last_name: String,    // name as members'; empty: never seen (§7.2)
-               built_seen: u16, tended_seen: u16 }             // qualifying placements the row saw; saturating
+               last_deed_lived_day: u32, last_name: String }   // name as members'; empty: never seen (§7.2)
+                                                               // the seen sets of §7.2 are runtime only
 ```
 
 - **Encoding**: serde derives for arrays of at most 32 elements, so the 81 columns are a `Vec` whose length the
@@ -1211,8 +1221,8 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   exceptions, each of which gives more than the save that was cut short would have, and none of which closes without
   a link between a chunk and the record, or staged saves (§15):
   1. a cell someone else re-built since the commit keeps its earlier author, who may then break it under the guest
-     rule. It earns that author no deed: Built and Tended also need the row's own `built_seen` and `tended_seen`
-     (§7.2), which come from the record, so a mismatch can never admit anyone or give demolition rights;
+     rule. It earns that author no deed: Built and Tended count only cells this run saw the player place (§7.2),
+     and that set is empty after every load, so a mismatch can never admit anyone or give demolition rights;
   2. a member's block placed since the commit comes back with no author, so a guest may break it;
   3. a Hearth placed since the commit comes back with no Place, so anyone may break it;
   4. a Works block re-placed at the same cell since the commit keeps the old record, and with it capacity.
@@ -1496,8 +1506,6 @@ Pure: `a_place_is_the_nine_by_nine_columns_round_its_hearth`, `two_hearths_canno
 `plentiful_holds_until_progress_falls_below_half`, `saga_progress_never_stalls_at_the_smallest_step`,
 `life_reaches_its_aim_from_a_gap_of_one_permille`, `life_rem_is_cleared_when_the_gap_changes_sign`,
 `a_restored_place_state_steps_exactly_as_an_uninterrupted_one`,
-`a_cell_that_came_back_under_a_guests_name_earns_no_deed`,
-`blocks_that_stood_before_the_place_was_founded_earn_no_deed`,
 `scan_slots_follow_the_saved_order_whether_or_not_a_column_is_loaded`,
 `a_crop_count_past_255_is_saved_as_16_and_still_counts`, `the_fall_is_never_worked_where_half_the_need_is_met`,
 `a_place_that_grew_greener_adds_no_strain`, `need_eff_at_saga_on_upland_does_not_overflow`,
