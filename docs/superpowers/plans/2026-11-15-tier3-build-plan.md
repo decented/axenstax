@@ -346,7 +346,7 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
       never); export rule (founders `None`, members and pending emptied); handover rule (founder, member and pending
       keys mapped alike); the "saved before Places" test; an old save holding power devices still loading. Free
       provenance has no row here: S3 saves it in the chunk records (T §11.2).
-- [ ] Interrupted saves (T §11.2): at every restore, after the chunks are in, a Hearth Place whose Hearth cell holds
+- [x] Interrupted saves (T §11.2): at every restore, after the chunks are in, a Hearth Place whose Hearth cell holds
       no Hearth is made Removed on the record's lived day and a village's `hearth` naming none becomes `None`; the
       same check first in every Places step, and `worldedit::write_cell` over a Hearth breaks it at once (T §7.5), so
       no Place stands without its Hearth and the restore check finds nothing after a whole save; a Hearth no
