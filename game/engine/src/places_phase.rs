@@ -32,18 +32,36 @@ fn column_loaded(world: &World, cell: Cell) -> bool {
     world.column_holds_blocks(cx, cz) || world.is_column_evicted(cx, cz)
 }
 
+/// Which cells a sweep may judge. The ordinary in-step sweep judges only cells in a loaded
+/// column (an unloaded column reads as air, which is no evidence). The restore-time check
+/// (`places_save::restore`, T §11.2 "Interrupted saves") runs after every saved chunk file has
+/// been read, so a column that is not in memory has no chunk file: it regenerates from worldgen,
+/// which never places a Hearth or a Blasting Keg, so its cells are missing, not unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SweepScope {
+    /// The Places step: unloaded columns are skipped.
+    LoadedColumns,
+    /// The restore check: an absent column counts as air.
+    AfterRestore,
+}
+
+impl SweepScope {
+    fn judges(self, world: &World, cell: Cell) -> bool {
+        self == Self::AfterRestore || column_loaded(world, cell)
+    }
+}
+
 /// The backstop for a Hearth cleared by a path that did not tell the table: every standing Place
-/// whose Hearth cell (in a loaded column) holds no Hearth loses it now, as `World::set_block`
-/// would have made it. Returns how many Places changed. Also the restore check of T §11.2,
-/// "Interrupted saves" (`places_save::restore`).
-pub(crate) fn sweep_hearths(world: &mut World) -> usize {
+/// whose Hearth cell (in a column the scope judges) holds no Hearth loses it now, as
+/// `World::set_block` would have made it. Returns how many Places changed.
+pub(crate) fn sweep_hearths(world: &mut World, scope: SweepScope) -> usize {
     let lost: Vec<Cell> = world
         .places
         .places
         .values()
         .filter(|p| !p.removed())
         .filter_map(|p| p.hearth)
-        .filter(|&c| column_loaded(world, c) && world.get_block(c.0, c.1, c.2) != block::HEARTH)
+        .filter(|&c| scope.judges(world, c) && world.get_block(c.0, c.1, c.2) != block::HEARTH)
         .collect();
     let lived_day = world.use_record.lived_day();
     lost.into_iter().filter(|&c| world.places.hearth_cleared(c, lived_day).is_some()).count()
@@ -57,15 +75,15 @@ fn keg_burns(world: &World, cell: Cell) -> bool {
             .is_some_and(|d| d.kind == crate::power::PowerDeviceKind::BlastingKeg && d.charge > 0)
 }
 
-/// Drop every keg-lighter row whose cell (in a loaded column) holds no burning Blasting Keg.
-/// (The table is empty until S2 writes it.) Returns how many rows went.
-pub(crate) fn sweep_lighters(world: &mut World) -> usize {
+/// Drop every keg-lighter row whose cell (in a column the scope judges) holds no burning
+/// Blasting Keg. (The table is empty until S2 writes it.) Returns how many rows went.
+pub(crate) fn sweep_lighters(world: &mut World, scope: SweepScope) -> usize {
     let stale: Vec<Cell> = world
         .places
         .lighters
         .keys()
         .copied()
-        .filter(|&c| column_loaded(world, c) && !keg_burns(world, c))
+        .filter(|&c| scope.judges(world, c) && !keg_burns(world, c))
         .collect();
     for c in &stale {
         world.places.lighters.remove(c);
@@ -88,8 +106,8 @@ pub fn run(
     if world.pace == 0 || world.places.creative {
         return;
     }
-    sweep_hearths(world);
-    sweep_lighters(world);
+    sweep_hearths(world, SweepScope::LoadedColumns);
+    sweep_lighters(world, SweepScope::LoadedColumns);
     world.make_village_places();
     let ctx = StepCtx {
         turn: world.pace,

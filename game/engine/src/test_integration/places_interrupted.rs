@@ -169,6 +169,44 @@ fn an_interrupted_save_after_breaking_a_hearth_loads_its_place_removed() {
     }
 }
 
+/// The column's last block is gone, so the save deletes its chunk file; cut at 0 (after the stale
+/// deletion, before any chunk write and `world.dat`), the old record names a Hearth whose column
+/// has no chunk file at all: it regenerates from worldgen, which places none, so the restore
+/// check counts it missing (review of step 4b, finding 1).
+#[test]
+fn a_hearth_column_with_no_surviving_blocks_is_missing_at_restore() {
+    let _root = WorldsRootGuard::new("places-cut-empty-column");
+    for site in SITES {
+        let mut rig = founded_and_saved(site, "empty");
+        let saved_day = rig.world().use_record.lived_day();
+        let before = rig.world().places.places[&KEY].clone();
+        // Nothing left in the column: the stone beside the Hearth, then the Hearth itself.
+        rig.world().set_block(CELL.0 + 1, CELL.1, CELL.2, block::AIR);
+        break_hearth(rig.world(), CELL, Some(&FOUNDER), false).expect("the founder breaks it");
+        rig.save_cut_after(0);
+
+        let w = rig.load();
+        let (cx, cz) = (CELL.0.div_euclid(16), CELL.2.div_euclid(16));
+        assert!(!w.column_holds_blocks(cx, cz), "{site:?}: the column's chunk file went with the save");
+        assert_eq!(w.get_block(CELL.0, CELL.1, CELL.2), block::AIR);
+        let p = &w.places.places[&KEY];
+        assert!(p.removed(), "{site:?}: a Hearth whose column has no chunk file is missing, not unknown");
+        assert_eq!((p.hearth, p.removed_lived_day), (None, saved_day), "{site:?}: on the record's lived day");
+        assert_eq!((p.incarnation, p.members.len()), (before.incarnation, 2), "{site:?}: kept as it was");
+
+        // The restore check itself, on a world with no chunk at all: the Place goes, and so does a lighter row.
+        let mut v = World::new();
+        v.pace = 2;
+        v.places.places.insert(KEY, before.clone());
+        v.places.lighters.insert((CELL.0, CELL.1, CELL.2 + 2), FOUNDER);
+        let mut record = save::minimal_world_save_for_tests(9);
+        record.places = crate::places_save::capture(&v);
+        crate::places_save::restore(&mut v, &record);
+        assert!(v.places.places[&KEY].removed(), "{site:?}: no chunk at all");
+        assert!(v.places.lighters.is_empty(), "{site:?}: no keg in a column with no chunk");
+    }
+}
+
 #[test]
 fn a_hearth_no_standing_place_names_founds_nothing_and_breaks_as_a_block() {
     let _root = WorldsRootGuard::new("places-cut-orphan");
