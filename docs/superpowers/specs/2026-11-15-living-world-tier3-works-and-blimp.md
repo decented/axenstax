@@ -33,9 +33,12 @@ stages, standing, `Boons`, the calls J1 to J23). Not built. Tags as there: **[O]
 ## 1. The Gas Works (rung 4, Air)
 
 - **Block 385, `GAS_WORKS`.** Recipe: 4 iron blocks, 1 Bloomery, 2 copper ingots, 2 glass. A `PowerDevice` consumer.
-  When powered and fuelled (any furnace fuel) it holds gas: `worked_today` is set each world day it ran for at
-  least 2,000 ticks. Capacity for the Air rung: `+3` per working Gas Works, cap 2 (`need = 6`).
-- It makes no item. Its output is the place's Air rung and the lift of the place's blimps.
+  When powered and fuelled (any furnace fuel) it holds gas. Capacity for the Air rung: `+3` per working Gas Works,
+  cap 2 (`need = 6`).
+- It makes no item. Its output is the place's Air rung and the lift of the place's blimps. For the one "working"
+  rule of T §5.6 a charge of gas stands in for an item: each time it completes 2,000 powered and fuelled ticks (its
+  Works record's `timer`), it stamps `last_output_tick`, and it counts for 24,000 ticks of the world tick counter
+  after that [P].
 
 ## 2. The blimp
 
@@ -204,7 +207,9 @@ A gift is a rule that holds while the Work stands and the place is alive.
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
 Only the Lighthouse is fully specified for building now. Ids 2 to 4 are reserved; each gets its own definition file
-and a short spec when it is built.
+and a short spec when it is built. The Lighthouse's wider safety is a halo answered by `places::safe_at` (T §3.3),
+the same seam S4 builds, so no call site changes when it lands; where a halo overlaps another place's footprint,
+safe wins.
 
 ## 4. Who did what (W6, W12)
 
@@ -228,8 +233,10 @@ No deed carries a number. A player appears once per line. The order within a lin
 ### 4.2 The plaque
 A finished Work places a **Work Plaque** (block 389; reuses the Architect Plaque layer). Its window shows the
 Work's name, the day it was finished, and the deed list as lines of names, like the credits of a film. It is sent
-only to a player who opens it (`BlockView::WorkPlaque`, names by current roster name, capped at 16 names a line and
-the line "and others" beyond). Players without a verified key appear as "a traveller".
+only to a player who opens it, as a private, request-scoped view on the pattern of the Hearth view (T §11.3), never
+as one of the block views streamed to everyone holding a chunk; S9 takes its own packet tag. Names are by current
+roster name, sanitised as the Hearth's are, capped at 16 names a line and the line "and others" beyond. Players
+without a verified key appear as "a traveller".
 
 This shows named people. It is a record of what was done at one build in one world, not a score; §5 records it
 against the hard lines.

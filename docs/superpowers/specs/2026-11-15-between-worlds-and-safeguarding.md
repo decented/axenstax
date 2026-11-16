@@ -99,23 +99,62 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
 These are defects today, independent of everything else. Items 1 to 5 are slice S0 and are built first; §1a is
 slice S17 and waits for the Keep only for its backup path.
 
-1. **World export strips the owner.** `world_archive::pack_world_for_export` clears `WorldMeta.owner_pubkey` and
-   `WorldMeta.published_to` (the handover copy already does: `handover/checkpoint/mod.rs` `transfer_metadata`).
-   `owner_pubkey` has one production reader, `WorldMeta::claim_owner`, which fills an empty owner on the importer's
-   next signed-in save, so nothing breaks.
-2. **World export neutralises the other identity-bearing rows**: Plot, Vendor, Tip Jar, Auction and Market Hub
-   owners of kind `Npub`, pet owners, the host's `players` rows' keys, and plaque `BuilderCredit.commissioner_npub`
-   are rewritten to the importer-neutral form the handover copy uses for seats (`SavedAuthorship::neutralise` is the
-   precedent). A test packs a world containing one of each and greps the archive bytes for the 64-hex key and the
-   `npub1` string: neither may appear.
+1. **World export strips the owner.** `world_archive::pack_world_for_export` is the one export funnel: native
+   `export_world_native` (Save-As, the transfer folder, replay snapshots, publish) and the web's
+   `strip_secret_from_archive` both go through it. It clears `WorldMeta.owner_pubkey` and `WorldMeta.published_to`.
+   Ordinary signed-in saving then claims the empty owner (`WorldMeta::claim_owner`) on the importer's next save.
+   Handover also reads the owner: the checkpoint import's `validate_metadata` refuses metadata that already names
+   one, and its receipt compares it with the successor persona. Export sanitisation stays separate from handover
+   metadata and receipt validation and changes neither.
+2. **A world archive handed to someone else names nobody.** Export does **not** reuse the handover neutralisation:
+   that keeps identities on purpose (`handover::live::eligibility::neutralise` turns local seat 0 into the source's
+   npub and leaves npubs as they are). Export gives the copy to whoever opens it: where a type already has an
+   encoding for "the local seat", every owner becomes local seat 0; where it has none, the claim is removed. No save
+   or wire number moves. Per type:
+
+   | Row | What names someone | What export does |
+   |---|---|---|
+   | Plot (`plots`) | `PlotOwner::Npub` | every owner becomes `PlotOwner::LocalPlayer(0)` |
+   | Vendor (`vendors`) | `VendorOwner::Npub` | every owner becomes `VendorOwner::LocalPlayer(0)` |
+   | Tip Jar (`tip_jars`) | `TipJarOwner::Npub` | every owner becomes `TipJarOwner::LocalPlayer(0)` |
+   | Auction (`auctions`) | `AuctionOwner::Npub`; a bid is held by seat number | the owner becomes `LocalPlayer(0)`; a standing bid is removed (`high_bidder` `None`, `high_bid` and `held_sats` 0); the lot stays, and a started auction ends with no bid, which returns the lot to the owner |
+   | Market Hub (`market_hubs`) | `HubOwner::Npub` | every owner becomes `HubOwner::LocalPlayer(0)` |
+   | Pets (`saved_mobs`: Wolf, Nostrich, Companion, Companion2) | `OwnershipData.owner_pubkey`, a key in hex or `local-player-N` | a non-empty owner becomes `local-player-0` (`tameable::local_owner_key(0)`) |
+   | Kept steeds (`saved_mobs`: Steed, Steed2, Steed3) | `HorseData.kept_by` (a seat); Steed3's `SteedKeeper::Npub` | `kept_by` `Some(_)` becomes `Some(0)`; `SteedKeeper::Npub` becomes `SteedKeeper::LegacyLocal(0)` |
+   | Legacy pets in player rows (`players[].tamed_pets`) | as pets and steeds | as pets and steeds |
+   | Construction anchors and Architect Plaques | `BuilderCredit.commissioner_npub` (written today as `local-player-N`) | becomes `local-player-0` |
+   | Plan bodies and plaque chains (`PlanData.author_npub`, `DerivationLink.author_npub`) | nothing in production (item 5 pins it) | left byte for byte: a Plan's hash covers the field (B10) |
+   | Block authors (`block_authors`), Plot last-seen times (`plot_succession`) | keys and seats | dropped, as built |
+   | `WorldMeta.world_override` | an override set's `author_npub`; nothing writes the field in production today | dropped [P] |
+   | Place members, pending deeds, welcomes, last names (field 64, from S1) | keys and names | emptied (T §11.2) |
+
+   Raid-kill tallies and raid contribution rows are kept: they hold seat numbers, not identities. On a dedicated
+   server nothing is local seat 0, so these things are in effect unowned there. Joiner records (`joiners/`) and the
+   handover folder are never in an archive, which holds only `world_meta.json`, `world.dat`, chunks and exhibit
+   images. Free text a player typed (signs, waypoint names, exhibit labels) is not rewritten (§10).
+
+   The test `an_exported_world_names_nobody` builds a world holding one of every row above, each naming a fixed test
+   key in its hex and `npub1` forms where the type can hold one, plus `owner_pubkey` and `published_to`. It
+   decompresses every member of the archive and inspects the decoded records: `world_meta.json` through serde,
+   `world.dat` through the save decoder, and each chunk and exhibit member's bytes. It first packs the fixture with
+   `pack_world` and proves each identity marker is present, one assertion per row; then packs it with
+   `pack_world_for_export` and proves each marker is gone and each row has the export form above. Searching the
+   compressed archive's bytes proves nothing and is not the test.
 3. **The dormant public skin-publish path is removed.** `/ws publish` (`commands/builtins/workshop.rs`),
    `CommandResult::PublishOverrideSet`, its executor arm and the `beacon_publish` extern are deleted; they are
    unreachable in the shipped web build (the site stubs make them throw) and are the only code that would write a
    player's key into a public post. `tools/smoke/forbidden-symbol.mjs` gains `axenstax_openstash_publish`.
-4. **Plan and plaque text is sanitised on display** with the roster-name sanitiser (control and bidirectional
-   characters removed, 32 characters shown).
-5. **A test pins that a Plan's author field is empty** on every production constructor, so the "Tip" button on a
-   plaque (which appears only for a non-empty author) can never be reached by a mark.
+4. **Plan and plaque text is sanitised on display.** The roster sanitiser (`hosted_server::sanitise_handle`) is
+   private, native-only and counts characters, while Plan and plaque displays compile for the web too. S0 adds one
+   shared, cross-platform function, `display_text::sanitise(text, max_chars, max_bytes)`: control and bidirectional
+   characters removed first, then the text cut at a character boundary to both limits. `sanitise_handle` calls it.
+   Names use 32 characters and 32 bytes (the wire's cap); Plan and plaque lines 32 characters and 128 bytes [P].
+   No display code slices a string by byte index (the plaque's commissioner line does today and can split a
+   character).
+5. **A test pins that a Plan's author field is empty** on every production constructor. The "Tip" button on a plaque
+   is today drawn whenever tips are visible and merely disabled for an empty author; S0 makes it not drawn at all for
+   an empty author [P], through one predicate (`tips_visible && !link.author_npub.is_empty()`) that the test calls,
+   so the button can never be reached by a mark.
 
 ### 1a. No storage on servers the player does not own (B27, slice S17)
 **Read first, then decide the edits:** where the built world backup ("Keep in your Stash", the Stash client) and
@@ -142,8 +181,9 @@ machine. Open Plans (B2), crews for joiners, the Library and a joiner's own expo
   one strike (three strikes: no more uploads this session).
 - **Download**: `ItemAction::PlanCopy { source }` where `source` is a plaque cell, a laid blueprint cell or a
   Library slot. The authority checks reach and admission, then sends the body by the same chunks, and grants the
-  marker item to the joiner's shadow. Costs the taker 1 Blueprint Paper (in a place where `Boons.free` includes
-  Wood, paper is free too).
+  marker item to the joiner's shadow. Costs the taker 1 Blueprint Paper. In a place where Wood is free the paper is
+  free too, as an explicit item-cost exemption this slice writes for `PlanCopy`; it is never read from `Boons.free`,
+  which covers placing and breaking blocks only (T §6).
 - **Take a copy** (B2): every Architect Plaque and Work Plaque window gains the button for anyone who can open it.
   The `PlanLicense` field is kept in the data for layout stability and is no longer read by any rule or shown.
 - With bodies on the authority, the refusal `JOINED_AUTO_BUILD_TOAST` is removed: a joiner's auto-build starts a
@@ -572,8 +612,11 @@ What ships now:
 
 ## 9. Tests
 
-`an_exported_world_names_nobody` (the archive grep of §1), `no_production_plan_has_an_author`,
-`the_tip_button_cannot_appear_for_a_marked_plan`, `a_plan_file_carries_blocks_and_a_mark_and_no_name_or_key` (write a
+`an_exported_world_names_nobody` (§1 item 2: every member decompressed, decoded records inspected, an unsanitised
+pack shown to carry each marker first), `an_imported_export_is_claimed_by_its_first_signed_in_save`,
+`no_production_plan_has_an_author`, `the_tip_button_is_not_drawn_for_a_link_with_no_author`,
+`sanitise_cuts_at_a_character_boundary_within_both_limits`,
+`a_plan_file_carries_blocks_and_a_mark_and_no_name_or_key` (write a
 Plan named with a marker string, then grep the file bytes for it), `a_hand_edited_name_in_a_plan_file_is_blanked_on_read`,
 `a_host_cannot_ride_out_from_under_their_guests`, `the_way_home_loads_the_world_the_rider_left`,
 `a_bad_mark_is_dropped_not_refused`, `two_plans_by_one_maker_share_nothing_in_their_marks`,

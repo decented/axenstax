@@ -3,7 +3,8 @@
 Status: READY TO BUILD, not started. 2026-11-15. Nothing in this plan is built until the owner says "build it"; when
 they do, start at S0 and work down. Revised later on 2026-11-15: the PIN Family lock is replaced by the machine
 admin and signed grants, and guests (S15) are added. Voice (S16) is **parked by the
-owner** until the rest of this plan and the Keep are settled.
+owner** until the rest of this plan and the Keep are settled. Reworked again after an independent readiness review
+of S0 to S4: the slice sections below, T and B §1 now carry every contract those slices need.
 
 **Specs** (read the one a slice names before starting it):
 - T: `docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md`
@@ -21,8 +22,9 @@ safe by default for every player.
    under-18 build. What a player may do is decided on the machine by the admin's signature (B §7).
 2. **The Place is 9 x 9 chunks round a Hearth** (T J16), and worldgen villages are Places from the start.
    Owner: fine for now, to be judged in play.
-3. **"Free" means no cost to place and no drop when broken, inside the place** (T J19); nothing is conjured.
-   Owner: accepted, to be tested.
+3. **"Free" means no cost to place inside the place, and a block placed free never drops** (T J19), wherever it
+   later is; nothing is conjured. Owner: accepted, to be tested. (A block someone paid for drops as it always did:
+   the spec's proposal, T §6.2.)
 4. **A member roll at the Hearth and a deed list on a Work's plaque show names** (T §7.4, W §4.2). This revises
    "never shown per person" to "never a number about a person". Confirmed by the owner.
 5. **A Great Work comes in two sizes** (owner; W §3.5): a lesser one a player can raise alone with villager
@@ -51,18 +53,32 @@ safe by default for every player.
 - **One simulation, four paths.** Every authority rule must run standalone (client `GameState`), on a lending
   host and `--solo-hosted` (inside the authority window), on a dedicated server, and as a Keep's world
   (`--keep-world`, which has no clock or randomness of its own: rules count ticks and nothing else, and their
-  state must survive a Keep checkpoint and restore). A Keep's world runs with nobody in it; a place nobody is
-  near holds steady (T J8), so an empty Keep neither rises nor slips. A slice is not done until an
-  integration test proves the first three, and a Keep-world test is added once restore is wired there. No rule may depend on a villager entity existing (T J20).
+  state must survive a Keep checkpoint and restore). A Keep's world runs with nobody in it; a Place with no body
+  standing in it is not stepped (T §3.5), so an empty Keep neither rises nor slips. A slice is not done until tests
+  prove the first three paths, each with the harness T §14 names for it (`TestHost` for the authority, the lend
+  window for a lending host, a real `HostedServer` and `RemoteClient` for joiners in both inventory modes,
+  `HeadlessGame` for the client). The checkpoint half is tested now through the `authority_checkpoint` API; a
+  test through `--keep-world` itself is added once its runner calls that API. No rule may depend on a villager
+  entity existing (T J20).
+- **Harnesses that are not in the gate.** `HeadlessGame` tests are `#[ignore]` (they need a GPU) and `./check.sh`
+  does not run them. A slice that adds one runs it locally (`cargo test --lib -- --ignored game_harness`, one
+  build at a time) and says at merge that it did; done-when clauses list them apart from the gate.
 - **Joiners.** Every rule that changes what a body may do is decided by the authority and predicted by the client
   from what it was told. Mirror and Strict inventory modes must both agree. No new believed-items path.
 - **Append-only.** New blocks after the last id; `WorldSave` fields appended last, `#[serde(default)]`, with the
   field-count tripwire, footer row, digest, checkpoint, export and handover decisions; packet tags and enum
   variants appended; `PROTOCOL_VERSION` bumped with a note. Follow the built procedures (add a block, add a field,
-  add a protocol field) and edit the Spec 02 sentence the test checks.
+  add a protocol field) and edit the Spec 02 sentence the test checks. Never grow a struct that sits nested
+  inside an earlier field (`PowerDeviceData`, `ConstructionAnchorData`, `PlayerSaveData`): bincode is positional,
+  and a longer element shifts every later byte; use a side table in a new field instead. The sites a new field
+  touches are named in T §11.2; a new block also moves the block-count pin (`test_integration/building_variants.rs`);
+  a new module is registered in `lib.rs`, a new integration file in `test_integration/mod.rs`.
 - **Identity-bearing save data is dropped by world export.** Every new field says which of its parts name players.
 - **Copy.** UK English. No money or earning word on any text surface (`copy_lint`). Player copy says "plenty",
   "short", "of this place", "guest"; never "abundance", "scarcity", "economy", "anonymous" or "untraceable".
+  `copy_lint` scans only top-level `*_ui.rs` files and `menu.rs` by itself: a slice that puts player strings
+  anywhere else adds that file to its list. Public copy claims only what is built and verified (no "a place cannot
+  be harmed": T §7.5 says what is protected).
 - **Specs are the source of truth.** Each slice appends an `**As built (Sx).**` paragraph to its spec section and
   updates the numbered specs (01, 02, 04, 05, 06, 08), `CLAUDE.md`, the player guide and the AI guide per T §12.
   Site copy under `tools/sites/` changes only with the release that ships the slice, never ahead of it.
@@ -70,7 +86,12 @@ safe by default for every player.
   `// BRIDGE: <what it becomes> — replace when <trigger>`; never build on a bridge.
 - **This laptop crashes when the CPU is maxed.** One cargo job at a time: `CARGO_BUILD_JOBS=4 nice -n 10 cargo …`,
   own `CARGO_TARGET_DIR`, `CARGO_INCREMENTAL=0`, `TMPDIR` on the main disk. `./check.sh` in the foreground, green
-  before merge. Ask any other running session before a compile.
+  before merge. Ask any other running session before a compile. One build at a time also covers packaging.
+- **Gates.** Each slice's gate is `./check.sh` (native clippy, build and tests, and the wasm bundle; it builds no
+  Android and no installer). Before a tester build is released, separately from any slice: the existing Android
+  script (`tools/packaging/android/build-apk.sh`, which uses no Gradle) and an on-device check of the Hearth window
+  and Welcome; and a split-screen check of two seats with different standing in one place (one a member, one a
+  guest: the roll, the guest list, the break rule and the free classes as each seat sees them).
 - **Git.** One worktree per slice. Path-restricted commits (`git add <paths>`), never `-A`. No force-push. No AI
   attribution, session links or model names in commits, PRs or docs. No absolute host paths in the tree.
 - **Tests that set a PIN use 123456.**
@@ -83,13 +104,15 @@ safe by default for every player.
 | Thing | Allocation |
 |---|---|
 | Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Gas Works, 386 Mast (S8); 387 Foundation Stone, 388 Keystone, 389 Work Plaque, 390 Ribbon (S9); 391 Gate Arch, 392 Signal Lamp (S12); the Library block (S18) takes the next free id after 392 at merge time |
-| `WorldSave` fields | 64 `places` (S1); 65 `blimps` (S8); 66 `works` (S9); 67 `plan_makers`, 68 `plan_marks` (S11); 69 `gates` (S12) |
+| `WorldSave` fields | 64 `places` (S1, its whole layout: T §11.2); 65 `blimps` (S8); 66 `works` (S9); 67 `plan_makers`, 68 `plan_marks` (S11); 69 `gates` (S12) |
 | `WorldMeta` | `pace` (S1) |
-| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 reserved, parked, do not use |
+| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it) |
+| Wire fields | `WorldRules.pace` (S1); `InputPacket.edit_free` and the Strict typed edit's `free` (S3) |
 | `EntityKind` | 40 `Blimp` (S8) |
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
 | `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks`, `Winch` (S8) |
 | `ItemAction` | `Hearth` (S2), `PlanCopy` (S6), `Blimp` (S8), `Work` (S9), `Gate` (S12; set or clear an arch's destination, B §5.5) |
+| `EditRefusal` | `NotOfThisPlace` (S1); `NotFree` (S3) |
 | `PROTOCOL_VERSION`, save layout revision | one bump each per slice that adds a block, field or wire item; take the next number at merge time |
 
 If slices land in a different order, keep each slice's ids as allocated here.
@@ -99,13 +122,13 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | # | Slice | Spec | Depends on | Save / wire | Review |
 |---|---|---|---|---|---|
 | S0 | Privacy fixes | B §1 | none | none | **review** |
-| S1 | Places, pace, Life, the Food turn, freedom from hunger | T §2 to §4, §5.1, §6.1, §11 | none | block 381, field 64, packet 80, `WorldRules.pace` | **review** |
-| S2 | Standing: deeds, welcome, the roll, Works protection | T §7 | S1 | extends field 64, `ItemAction::Hearth`, `BlockView::Hearth` | **review** |
-| S3 | Sawmill, Stone Mill, freedom from hauling | T §5.2, §5.3, §6.2 | S1 | blocks 382, 383 | **review** |
+| S1 | Places, pace, Life, the Food turn, freedom from hunger, the Hearth and its founder | T §2 to §4, §5.1, §5.6, §6.1, §7.5 (Hearth rows), §11 | none | block 381, field 64 (whole layout), packets 80 and 82, `WorldRules.pace`, `EditRefusal::NotOfThisPlace` | **review** |
+| S2 | Standing: deeds, welcome, the roll, the guest rule | T §7 | S1 | `ItemAction::Hearth`; fills rows S1 reserved, no save number moves | **review** |
+| S3 | Sawmill, Stone Mill, freedom from hauling | T §5.2, §5.3, §6.2, §11.3 (prediction) | S2 | blocks 382, 383; `edit_free` and the Strict edit's `free`; `EditRefusal::NotFree` | **review** |
 | S4 | Freedom from fear | T §6.3 | S3 | none | **review** |
 | S5 | Bloomery and the Village stage | T §5.4 | S3 | block 384 | check |
 | S6 | Plan bodies on the authority; take a copy; joiner auto-build | B §2 | none | packet 81, `ItemAction::PlanCopy` | **review** |
-| S7 | Crews | T §8 | S5, S6 | anchor field | check |
+| S7 | Crews | T §8 | S5, S6 | the `crews` list S1 reserved in field 64 | check |
 | S8 | Gas Works and the blimp | W §1, §2 | S5, S2 | blocks 385, 386, entity 40, field 65 | **review** |
 | S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 387 to 390, field 66 | **review** |
 | S10 | Machine admin, grants, limits, approved contacts | B §7.3 to §7.5, §7.7, §7.8 | none | none (profile files, an optional system record) | **review** |
@@ -127,110 +150,252 @@ S0, S6 and S10 depend on nothing, and neither does S17's removal half, so each c
 playable order is S0, S1, S2, S3, S4: after S4 a tester can found a place, turn Food, Wood and Stone, feel all
 three freedoms a guest gets, and watch a place slip. That is the first build to put in front of a player.
 
+Each of S0 to S4 merges on its own, and the game is whole after each. After S1 a place turns Food, its founder
+belongs to it and alone may break its Hearth, and everyone else is a guest who can never become more. After S2
+others become of the place by deeds and welcome, and guests may not break members' blocks. After S3 Wood and
+Stone turn and free blocks appear. After S4 a Hamlet is safe.
+
 ---
 
 ### S0. Privacy fixes
 
-**Files:** `world_archive.rs`, `save.rs` (neutralise helpers), `commands/builtins/workshop.rs`,
-`commands/dispatch.rs`, `game_loop.rs` (publish arm), `open_stash.rs`, `plan_ui.rs`, `vendor_ui.rs`,
+**Files:** `world_archive.rs` (the export transformation), `display_text.rs` (new: the shared sanitiser),
+`hosted_server.rs` (`sanitise_handle` calls it), `commands/builtins/workshop.rs`, `commands/dispatch.rs`,
+`game_loop.rs` (publish arm), `open_stash.rs`, `plan_ui.rs`, `vendor_ui.rs`, `lib.rs`,
 `tools/smoke/forbidden-symbol.mjs`, tests.
 
-- [ ] Write the failing test `an_exported_world_names_nobody`: build a world holding a Plot, Vendor, Tip Jar,
-      Auction, Market Hub and pet each owned by an npub, a host player row, a commissioner plaque, and
-      `owner_pubkey` + `published_to`; pack for export; assert the archive bytes contain neither the 64-hex key nor
-      its `npub1` form.
-- [ ] `pack_world_for_export`: clear `owner_pubkey` and `published_to`; neutralise each owner row (reuse the
-      handover copy's neutral form); `unpack_world_for_import` tolerates the neutral form.
-- [ ] Confirm by test that the importer's first signed-in save claims the world (`claim_owner`).
+- [ ] Write the failing test `an_exported_world_names_nobody` exactly as B §1 item 2 describes it: one of every row
+      in B §1's table, a fixed test key in its hex and `npub1` forms; decompress every archive member and inspect the
+      decoded records; first `pack_world` (which must show every marker), then `pack_world_for_export` (which must
+      show none, and each row in its export form).
+- [ ] `pack_world_for_export`: clear `owner_pubkey` and `published_to`; apply B §1's table row by row (local seat 0
+      where the type has one, the claim removed where it has none). Do not call the handover `neutralise`.
+      `unpack_world_for_import` accepts the result as it is.
+- [ ] Confirm by test that the importer's first signed-in save claims the world (`claim_owner`), and that the
+      handover checkpoint tests are untouched (export never runs on a handover path).
 - [ ] Delete `/ws publish`, `CommandResult::PublishOverrideSet`, its executor arm and `beacon_publish`; keep the
       read-only catalogue constants. Add the forbidden symbol.
-- [ ] Sanitise Plan and plaque text on display (roster-name sanitiser, 32 characters).
-- [ ] Add `no_production_plan_has_an_author` and `the_tip_button_cannot_appear_for_a_marked_plan`.
+- [ ] `display_text::sanitise(text, max_chars, max_bytes)` per B §1 item 4; Plan and plaque text use it; no display
+      code slices a string by byte index (the commissioner line in `plan_ui` today does).
+- [ ] Add `no_production_plan_has_an_author` and `the_tip_button_is_not_drawn_for_a_link_with_no_author` (B §1 item
+      5: the predicate is one function the test calls).
 - [ ] Spec 02 (export), Spec 08 (privacy) and the safety page sentence about exported worlds, in the release that
       ships it.
 
-**Done when:** the new tests pass and `./check.sh` is green. No save or wire number moves.
+**Done when:** these pass, all in `./check.sh`: `an_exported_world_names_nobody` (unit, `world_archive`),
+`an_imported_export_is_claimed_by_its_first_signed_in_save`, `no_production_plan_has_an_author`,
+`the_tip_button_is_not_drawn_for_a_link_with_no_author`, `sanitise_cuts_at_a_character_boundary_within_both_limits`,
+and the forbidden-symbol check; `./check.sh` is green. Manual, once, at merge: export a world from native and from
+the web build, import each into the other, and open a plaque. No save or wire number moves.
 
-### S1. Places, pace, Life, the Food turn, freedom from hunger
+### S1. Places, pace, Life, the Food turn, freedom from hunger, the Hearth and its founder
 
-**Files (new):** `places/{mod,state,capacity,step,boons,tests}.rs`, `places_client.rs` (the `RemotePlaces` map and
-edge toasts), `hearth_ui.rs`, `test_integration/places.rs`. **Files (changed):** `block.rs`, `crafting.rs` and the
-catalogue (Hearth), `save.rs`, `save_format.rs`, `world.rs` (`apply_meta_rules`, the table), `menu.rs` (create
-dialog, world detail), `protocol.rs` (`WorldRules.pace`, packet 80), `sim_lend.rs`, `server.rs`, `game_loop.rs`
-(standalone phase, HUD leaf), `hosted_server.rs` (per-joiner `PlaceState` planning, modelled on `region_people`),
-`remote_client.rs`, `combat.rs` and `item_actions.rs` (`fed` argument), `health_sync.rs`, `village_gen.rs` (village
-places), `tick_determinism_lint.rs`, `sim_digest.rs`, `world_archive.rs`, `server_main.rs` (`--pace`), `satoshi.rs`
-(three lines), `tally_ui.rs` (Places block).
+**Files (new):** `places/{mod,state,scan,capacity,step,boons,village,standing,protect,tests}.rs` (`standing.rs`
+holds the founder row and the break rule now; S2 fills it out), `places_client.rs` (the `RemotePlaces` map, edge
+toasts, the Hearth view client), `hearth_ui.rs`, `test_integration/places.rs`, `test_integration/places_joined.rs`.
+**Files (changed):** `lib.rs`, `test_integration/mod.rs`, `block.rs`, `crafting.rs` and the catalogue (Hearth),
+`save.rs` (field 64, `recovered_meta`, `fork_world`, `sort_unordered_rows`, the tail reader and tail-size table),
+`save_format.rs`, `world.rs` (`apply_meta_rules`), `menu.rs` (create dialog, world detail), `protocol.rs`
+(`WorldRules.pace`, packets 80 and 82), `sim_lend.rs`, `server.rs`, `game_loop.rs` (standalone phase, HUD leaf,
+local eat, the local break and placement arms), `hosted_server.rs` (per-joiner `PlaceState` planning modelled on
+`region_people`; `validate_block_edit`; the Hearth view), `remote_client.rs`, `combat.rs` and `item_actions.rs` (the
+`fed` argument), `health_sync.rs`, `hosted_server/strict_item.rs` (`fed` on Strict eating), `explosion.rs`,
+`piston.rs`, `fire.rs`, `plan.rs` (the Hearth rows of T §7.5), `test_integration/tick_determinism_lint.rs`,
+`copy_lint.rs`, `sim_digest.rs`, `world_archive.rs`, `handover/live/eligibility.rs`, `server_main.rs` (`--pace`),
+`keep_world.rs`, `satoshi.rs` (three lines), `tally_ui.rs` (Places block),
+`test_integration/authority_checkpoint_mutation.rs`, `test_integration/building_variants.rs`.
 
-- [ ] Pure core first, with tests and no engine wiring: `PlaceKey`, `Place`, `Rung`, `step` (T §4.3 to §4.5),
-      `tide`, `capacity::food` (T §5.1), stage (T §4.6), `Boons` and `boons_at`. All the pure tests of T §14 that
-      do not need a world.
-- [ ] `WorldMeta.pace` end to end: field, `WorldMeta::new`, create dialog, fork, archive, `apply_meta_rules`,
-      `WorldRules`, digest, `--pace`; the two immutability tests (T §2.2). No migration and no offer for an
-      existing world (T §2.4): it loads with no turn.
-- [ ] Block 381 Hearth: registration, recipe, catalogue card, placement refusal on overlap, break rule, founder.
-      Layout revision and protocol bump, pins, Spec 02 sentence.
-- [ ] Village places: a Place per village anchor at generation and for already-populated villages on load.
-- [ ] Authority Life: run `bloom::scan` and `bloom::eco` over a loaded Place one column per 8 ticks; people term
-      from authority tables; ease; add `places/` and the two bloom files to the determinism lint.
-- [ ] `SimSystem::Places` on all three paths; `lived_ticks`; daily capacity recount; rung stepping; pause in
-      Creative; no stepping of unloaded Places.
-- [ ] Save field 64 (members and deeds empty in this slice), every writer and reader, digest, checkpoint, export
-      rule, footer, tripwire, the "saved before Places" test.
-- [ ] Packet 80 and the joiner's `RemotePlaces`; the exhaustive-destructure size test.
-- [ ] Freedom from hunger: `fed` through `eat` and `tick_metabolism` at the local, lent-host and joiner call
-      sites; HUD leaf.
-- [ ] Hearth window (stage, five materials, quiet line), edge toasts, Satoshi lines, Grown-up panel block.
+- [ ] Pure core first, with tests and no engine wiring: `PlaceKey`, `Place` and its three kinds, `Rung`, the integer
+      step (T §4.2 to §4.5), the tide, Life's ease with its remainder (T §3.4), `capacity::food` (T §5.1), stage
+      (T §4.6), `Boons`, `boons_at`, `safe_at`. All the pure tests of T §14 except the S3 one.
+- [ ] `WorldMeta.pace` on every path T §2.2 names, and only those; unknown values refused; `recovered_meta` reads
+      it from field 64; the two immutability tests. No migration and no offer for an existing world (T §2.4): it
+      loads with no turn.
+- [ ] Block 381 Hearth: registration, recipe, catalogue card, the placement refusals (overlap, `MAX_PLACES`) and the
+      village hearth (T §3.1, §3.2); the founder's member row, saved; the full break rule (T §3.1, §7.5: founder or
+      member of 3 lived days, Wild or Camp only); `EditRefusal::NotOfThisPlace`; every Hearth row of T §7.5's table
+      (network, local, blast immunity, piston, fire, Plan stamp); removed Places, restore and expiry. Layout revision
+      and protocol bump, block-count pin, Spec 02 sentence.
+- [ ] Village Places (T §3.2), only in a world whose pace is not 0.
+- [ ] Active places (T §3.5); scanning and Life (T §3.4), with the scan's own budget; add every `places/` production
+      file and `bloom/scan.rs`, `bloom/eco.rs` to the determinism lint by name.
+- [ ] `SimSystem::Places` on all three paths (T §11.1): `COUNT` 29 to 30, `ALL`, `lent_owner` = Server, the
+      `every_tick` exclusion list, the tally tripwire; `lived_ticks`; the day mark; the recount; rung stepping; the
+      Creative pause.
+- [ ] Field 64 with its whole layout (T §11.2), every row S2 and S3 will fill present and empty; every site T §11.2
+      names; digest; checkpoint row; export rule (members and pending emptied); handover rule; the "saved before
+      Places" test; an old save holding power devices still loading.
+- [ ] Packet 80 and the joiner's `RemotePlaces` (T §11.3): revision, full snapshot on join and world change, `gone`,
+      the client clearing its map; the serialised-size test.
+- [ ] Packet 82 and the Hearth window (T §11.3, §11.4): request, reply, reach, refresh, close, size bounds; the roll
+      shows the founder; the guest list is empty until S2.
+- [ ] Freedom from hunger: `fed` through every call site T §6.1 lists (local eat, local metabolism, Mirror
+      `serve_eat` and metabolism, Strict `serve_strict_eat`); HUD leaf.
+- [ ] Edge toasts, Satoshi lines, Grown-up panel block; `copy_lint` covers `places/`, `places_client.rs`,
+      `satoshi.rs`.
 - [ ] Docs per T §12 (the "presentation only" revisions land here).
 
-**Done when:** the T §14 pure tests and these integration tests pass: `food_fills_more_and_hunger_comes_slower_in_a_camp_for_a_joiner_and_a_host_seat`,
-`a_place_view_carries_a_stage_and_bits_and_nothing_that_names_anyone`, `a_world_saved_before_places_loads_with_no_turn`,
-`the_places_system_runs_standalone_lent_and_dedicated`, `a_creative_spell_freezes_a_place_and_does_not_pump_it`;
-`./check.sh` green; in a Sprint world played by hand, a place reaches Camp within about 15 minutes of a mixed farm
-(three crop families, two kinds of animal) and a kitchen standing (rise time 12 minutes at exactly the need, plus
-up to a minute for the recount; sooner with more variety).
+**Done when** these pass, all in `./check.sh` unless marked:
+- Pure: the T §14 pure list, S3's excepted.
+- Authority (`TestHost`): `the_places_system_runs_on_a_dedicated_server`,
+  `an_empty_dedicated_server_with_its_spawn_place_loaded_neither_rises_nor_slips`,
+  `a_creative_spell_freezes_a_place_and_does_not_pump_it`,
+  `a_saved_and_restored_world_makes_the_same_later_decisions` (save and load, and checkpoint and restore through the
+  `authority_checkpoint` API; mobs off), `a_village_becomes_a_place_and_a_hearth_cannot_overlap_it`,
+  `a_hearth_inside_a_village_place_becomes_its_hearth`,
+  `a_broken_hearth_is_restored_within_three_lived_days_and_then_forgotten`,
+  `a_hearth_survives_a_keg_a_piston_and_fire`, `a_world_at_max_places_refuses_a_hearth`.
+- Save: `a_world_saved_before_places_loads_with_no_turn`, `a_torn_meta_gets_its_pace_back_from_the_places_field`,
+  `an_old_save_with_power_devices_still_loads_after_field_64`,
+  `an_exported_world_keeps_the_turn_and_drops_the_founder` (each archive member decoded).
+- Lent (the lend window): `the_places_system_runs_once_inside_the_lend_window`,
+  `a_lent_worlds_place_state_reaches_its_joiner`.
+- Joined (real `HostedServer` and `RemoteClient`, Mirror and Strict):
+  `food_fills_more_and_hunger_comes_slower_in_a_camp_for_a_mirror_and_a_strict_joiner` (feeding, healing, the regen
+  cost, and a timer crossing the edge),
+  `place_state_sends_a_full_snapshot_on_join_and_gone_when_a_place_is_forgotten`,
+  `a_delayed_place_state_never_undoes_a_newer_one`,
+  `a_place_view_carries_a_stage_and_bits_and_nothing_that_names_anyone`,
+  `the_hearth_view_goes_only_to_the_player_who_opened_it_and_closes_out_of_reach`,
+  `a_joiner_cannot_break_a_founders_hearth`.
+- Client (`HeadlessGame`, run locally, not in the gate): `game_harness_places_step_standalone_and_solo_hosted`,
+  `game_harness_a_fed_seat_eats_more_and_hungers_slower`, `game_harness_a_seat_cannot_break_anothers_hearth`.
+- `./check.sh` green.
+- Manual, in a Sprint world played by hand: a place reaches Camp within about 10 minutes of a mixed farm (three crop
+  kinds, two kinds of animal) and a kitchen standing in a green place. On Mixed land at Sprint the Food `need_eff`
+  is 6; capacity 10 gives supply 1.67 and a rise of 7.2 minutes, plus up to 27 s for the first sweep (Life is
+  unknown until it wraps) and up to a minute for the first recount; sooner with a Feast or more variety.
 
 ### S2. Standing
 
-- [ ] Deed detection on the authority from existing events: authorship counts (Built), planting (Tended), Shelf
-      deposits (Gave), Feast guest lists (Feasted). "Lent a hand" is wired in S9.
-- [ ] Members, pending deeds, welcome; `standing_deeds` operator setting and hosting-panel control.
-- [ ] `ItemAction::Hearth { cell, op: Welcome(guest index) }`; `BlockView::Hearth` roll (sanitised names, cap 64).
-- [ ] `EditRefusal::NotOfThisPlace` for the Hearth (and, from S3, Works blocks); Creative bypass.
-- [ ] Villager greeting line (client presentation from `you_are_member`); toast and lit Hearth on joining.
-- [ ] Export drops `members`, `deeds`, `welcomed`; handover neutralises seats.
-- [ ] Guide page "Guests and people of a place"; revise `who-built-it.md`.
+**Files:** `places/standing.rs`, `places/protect.rs`, `hosted_server.rs` (`remote_authored_allows`, the Hearth view's
+roll and guests), `hosted_server/actions.rs` and `hosted_server/strict_item.rs` (`serve_strict_hearth`),
+`strict_requests.rs` (`route_item`), `item_actions.rs` (the Mirror Hearth action), `protocol.rs`
+(`ItemAction::Hearth`), `game_loop.rs` (the local break path and `commons_blocks_local_edit` sites), `authorship.rs`,
+`world.rs` (`set_placed`'s comment and the author carry), `piston.rs`, `falling_blocks.rs`, `explosion.rs`, `fire.rs`,
+`plan.rs`, `shelf.rs` and the three container paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs`
+(Feasted), `server_main.rs` and the hosting panel (`standing_deeds`), `hearth_ui.rs`, villager presentation, tests.
 
-**Done when:** `two_deeds_make_a_guest_of_the_place_and_a_welcome_makes_it_one`, `a_guest_cannot_break_a_hearth_and_a_member_can`,
-`an_exported_world_keeps_the_turn_and_drops_the_members` pass; check green.
+- [ ] Deed checks at the day mark (T §7.2): Built and Tended from the authorship table and the provenance map, Gave
+      from the Shelf hook's same-day net, Feasted from a Feast's shares. "Lent a hand" is wired in S9.
+- [ ] Member rows and pending rows (T §11.2) filled; `standing_deeds` operator setting and hosting-panel control;
+      the 3-lived-day rule for breaking a Hearth now covers every member.
+- [ ] `ItemAction::Hearth { cell, op: Welcome { token } }` in Mirror and Strict, routed, judged, replayed and
+      answered as T §11.3 says; tokens from `attach_gen`; membership never predicted.
+- [ ] The Hearth view's roll (members in join order, sanitised names, cap 64) and guests (tokens, cap 16).
+- [ ] The guest rule [P] (T §7.5): network (`remote_authored_allows`), local sites, Plan stamp; inside a place no
+      blast or fire clears an authored block; pistons and falls carry the author.
+- [ ] Villager greeting (new client presentation from `you_are_member`); toast and lit Hearth on joining.
+- [ ] Export empties members and pending (already from S1; extend the test to rows S2 fills); handover turns seat
+      keys into the source's npub.
+- [ ] Guide page "Guests and people of a place"; revise `who-built-it.md`; the Tier 2 notes of T §12.
+
+**Done when** these pass, all in `./check.sh` unless marked:
+- Authority (`TestHost`): `two_deeds_make_a_guest_of_the_place_and_a_welcome_makes_it_one`,
+  `replanting_earns_no_more_than_planting_once`, `giving_and_taking_back_at_a_shelf_earns_no_deed`,
+  `a_new_member_cannot_break_the_hearth_for_three_lived_days`,
+  `a_guests_keg_and_fire_clear_no_authored_block_in_a_place`, `a_piston_moves_an_authored_block_with_its_author`,
+  `a_pending_row_is_dropped_after_thirty_lived_days`.
+- Joined (real `HostedServer` and `RemoteClient`, Mirror and Strict):
+  `a_welcome_from_a_mirror_and_a_strict_member_lands_once`, `a_welcome_with_a_stale_token_is_refused`,
+  `a_welcome_token_from_before_a_reconnect_is_refused`, `a_replayed_welcome_returns_the_same_result`,
+  `a_guest_joiner_cannot_break_a_members_block_in_a_place`,
+  `the_hearth_view_lists_members_in_join_order_and_present_guests_only`.
+- Save: `an_exported_world_keeps_the_turn_and_drops_the_members` (every member, pending row and name gone from the
+  decoded archive).
+- Client (`HeadlessGame`, run locally, not in the gate): `game_harness_a_guest_seat_cannot_break_a_members_block`.
+- `./check.sh` green.
 
 ### S3. Sawmill, Stone Mill, freedom from hauling
 
+**Files:** `places/materials.rs`, `places/capacity.rs`, `places/protect.rs`, `block.rs`, `power.rs`, `sim_machines.rs`,
+`growth.rs`, `break_drops.rs`, `world.rs` (`free_cells`), `piston.rs`, `falling_blocks.rs`, `player_slot.rs`,
+`game_loop.rs` (`take_for_placement`), `joiner_inventory.rs`, `strict_edits.rs`, `strict_doors.rs`,
+`hosted_server/strict_edit.rs`, `hosted_server.rs` (Mirror correction events), `protocol.rs` (`edit_free`, the Strict
+edit's `free`), `remote_client.rs`, `plan.rs`, `plan_ui.rs`, `hearth_ui.rs`, `test_integration/electricity.rs`,
+tests.
+
 - [ ] `places/materials.rs` class lists and the exhaustive registry test.
-- [ ] Blocks 382 and 383 as `PowerDevice` consumers: felling and replanting (reusing leaf decay and
-      `tree_shapes`), the natural-stone rule, output to the container below, `worked_today`.
-- [ ] `capacity::wood`, `capacity::stone`; rung order gate.
-- [ ] `places::free_here` at every site in T §6.2: client take sites, Mirror `check_placement(_hand)`, Strict
-      `place_window`, `break_drops::break_yield`, `plan::lock_materials_for_mode`. One integration test drives the
-      same placement through Mirror and Strict and asserts identical inventories and digests.
+- [ ] Blocks 382 and 383 with the machine checklist: registered in `block.rs` (layout revision, block-count pin,
+      catalogue, recipes); both power registries, `block::is_power_block` and `power::device_kind_for_block`;
+      `PowerDeviceKind` gains `Sawmill`, `StoneMill` (appended); the power device made and removed where every power
+      device is; the Works record (T §11.2) made on placement, dropped on break, restored on load; the cycle in
+      `sim_machines::step` (every path) at 600 and 100 ticks, in loaded chunks only; output into the container below
+      only when it can take the whole cycle (T §5); felled and replanted cells through the machine phase's change
+      list; `every_power_block_maps_to_a_device_kind` extended.
+- [ ] The Sawmill's felling rule (T §5.2) and the Stone Mill's natural-stone rule (T §5.3); sapling growth clears
+      the placed bit, author and provenance on the cells it writes.
+- [ ] `capacity::wood`, `capacity::stone`, with the one "working" rule (T §5.6); rung order gate.
+- [ ] Free provenance (`World::free_cells`, field 64): set, cleared, carried and read as T §6.2 says.
+- [ ] `places::free_here` at every site of T §6.2, passed through reservation, prediction, execution and recovery:
+      ordinary blocks, auto-refill, compound doors, the Mirror off-hand; the Strict main-hand rule kept.
+- [ ] Plan builds pay per cell (T §6.2): `places::paid_cells` in `start_build`, the material check and the
+      preview; each cell decided when placed; cancel refunds only what is still locked.
+- [ ] The free claim and its one rule (T §11.3): `InputPacket.edit_free`, the Strict edit's `free`; claimed paid is
+      accepted as paid; claimed free where the cell is not free is refused (Mirror `EditRefusal::NotFree`, Strict
+      stale refusal). Protocol bump.
+- [ ] Works blocks get every Works row of T §7.5's table; the break rule of T §7.5.
 - [ ] Hearth window shows which classes are free; a brief note on the hotbar the first time a free block is placed.
 
-**Done when:** `a_free_block_takes_nothing_to_place_and_drops_nothing_when_broken`, `the_joiner_shadow_and_the_client_agree_on_a_free_placement_in_mirror_and_in_strict`,
-`every_block_is_classed_or_explicitly_left_out`, `a_guest_cannot_break_a_mill_and_a_member_can` pass; check green.
+**Done when** these pass, all in `./check.sh` unless marked:
+- Pure: `every_block_is_classed_or_explicitly_left_out`,
+  `paid_cells_counts_only_cells_whose_destination_is_not_free`.
+- Authority (`TestHost`): `a_free_block_takes_nothing_to_place_and_drops_nothing_when_broken`,
+  `a_free_block_drops_nothing_after_the_place_slips_or_its_hearth_goes`,
+  `a_free_block_pushed_out_of_the_place_by_a_piston_still_drops_nothing`, `a_paid_block_drops_as_it_always_did`,
+  `free_provenance_survives_save_checkpoint_and_export`, `a_plan_build_over_the_edge_pays_only_for_cells_outside`,
+  `cancelling_a_plan_build_refunds_only_paid_cells`, `a_plan_build_whose_place_slips_skips_unpaid_cells`,
+  `a_sawmill_never_fells_a_player_built_or_free_tree_or_reaches_into_a_plot`,
+  `a_sawmill_fells_a_tree_grown_from_a_planted_sapling`, `a_mill_with_a_full_chest_idles`,
+  `a_mill_counts_for_24000_ticks_after_its_last_output_whatever_the_clock_says`,
+  `an_old_save_with_power_devices_loads_with_the_new_kinds`, `free_blocks_earn_no_built_deed`,
+  `a_guest_cannot_break_a_mill_and_a_member_of_three_days_can`, `a_mill_survives_a_guests_keg_and_a_piston`.
+- Joined (real `HostedServer` and `RemoteClient`, Mirror and Strict):
+  `the_joiner_shadow_and_the_client_agree_on_a_free_placement_in_mirror_and_in_strict` (identical inventories and
+  digests), `a_free_claim_made_stale_by_a_slip_is_refused_in_mirror_and_in_strict` and
+  `a_paid_claim_made_stale_by_a_rise_is_accepted_as_paid_in_mirror_and_in_strict` (each with `PlaceState` delayed
+  and the edit in flight; both copies of the window end equal),
+  `a_door_and_a_mirror_off_hand_placement_are_free_in_a_free_place`.
+- Client (`HeadlessGame`, run locally, not in the gate): `game_harness_free_placement_with_auto_refill_standalone`.
+- `./check.sh` green.
 
 ### S4. Freedom from fear
 
-- [ ] `places::targetable_pos` generalising the spawn-protection idiom; apply to the brigand pre-pass and
-      `mob_ai` target lists on every path.
-- [ ] Spawn skip in `tick_mob_spawning`; raid skip; hostile-contact no-damage on host seats and joiners.
-- [ ] Death in a safe place keeps the inventory and makes no grave (local and joiner paths).
+**Files:** `places/boons.rs` (`targetable_pos`), `spawning.rs`, `game_loop.rs` (standalone targets, the
+`HostileContacts` arm, `tick_mob_attacks`, the local death loop and respawn), `server.rs` (`mob_targets`,
+`tick_player_hazards`, `respawn_player`), `raid.rs`, `hosted_server/death.rs`, tests.
 
-**Done when:** `no_hostile_spawns_or_chases_in_a_hamlet`, `dying_in_a_hamlet_keeps_everything_and_makes_no_grave`
-pass on standalone, lent and dedicated; check green. **This is the first build for a tester** (write the test sheet
-with concrete numbers from the code: sizes, counts, waits).
+- [ ] `places::targetable_pos`; apply it to the standalone target lists (the brigand pre-pass and `mob_ai` in
+      `game_loop.rs`) and to `GameServer::mob_targets` for local seats and joiners (T §6.3).
+- [ ] Spawn skip at every position `tick_mob_spawning` would use, pack members included; the raid rules; no contact
+      damage on the three paths.
+- [ ] Safe death: inventory kept and no grave on both paths; the joiner's replacement carries its current
+      correction debt; grants settled once; the Hearth return with its anti-loop rule (T §6.3).
+
+**Done when** these pass, all in `./check.sh` unless marked:
+- Authority (`TestHost`): `no_hostile_spawns_or_chases_in_a_hamlet` (every hyena pack member's position checked),
+  `a_hostile_already_chasing_loses_its_target_at_the_edge`, `day_wildlife_is_unchanged_in_a_hamlet`.
+- Lent (the lend window): `a_lending_hosts_seat_is_not_chased_in_a_hamlet`.
+- Raids (the `raid` functions on a `World`, as `test_integration/raids.rs` drives them; raids are scheduled by a
+  standalone client and a lending host's client, not inside the lend window):
+  `no_raid_is_rolled_for_a_safe_village`, `a_raid_warning_is_called_off_when_its_village_becomes_safe`.
+- Joined (real `HostedServer` and `RemoteClient`, Mirror and Strict):
+  `dying_in_a_hamlet_keeps_everything_and_makes_no_grave` (with Mirror correction debt owed and a terminal grant
+  pending; then the server restarts and the joiner rejoins: the debt is still owed and the grant was settled once),
+  `a_safe_death_returns_the_body_at_the_hearth_not_the_bed`, `a_hearth_beside_lava_sends_the_body_to_its_bed`,
+  `a_joiner_is_not_hit_by_a_hostile_in_a_hamlet`.
+- Client (`HeadlessGame`, run locally, not in the gate): `game_harness_a_standalone_seat_is_not_chased_in_a_hamlet`,
+  `game_harness_a_standalone_safe_death_keeps_the_inventory`.
+- `./check.sh` green.
+
+**This is the first build for a tester.** Before it is released (the Gates constraint above): the Android script
+and an on-device check of the Hearth window and Welcome, and the split-screen check of two seats with different
+standing. Write the test sheet with concrete numbers from the code: sizes, counts, waits.
 
 ### S5. Bloomery and the Village stage
 - [ ] Block 384, fuel slot, the Stone Mill adjacency rule, `capacity::iron`, the Iron class becoming free.
+- [ ] The asks as Site Board rows the authority ticks itself, a hand tick on them refused (T §4.7); until this
+      slice the asks show only in the Hearth window.
 
 ### S6. Plan bodies on the authority
 - [ ] Authority `plan_store` with caps and reference-aware eviction.
@@ -241,8 +406,9 @@ with concrete numbers from the code: sizes, counts, waits).
       `a_joiner_can_auto_build_once_the_host_holds_the_body`.
 
 ### S7. Crews
-- [ ] `ConstructionAnchorData.crew`; pace 4, never scaled by head count; free-class cells need no materials;
-      villager site animation where villagers exist; works with none on a dedicated server.
+- [ ] The crew flag as a row in field 64's `crews` list (reserved in S1; `ConstructionAnchorData` must not grow);
+      pace 4, never scaled by head count; free-class cells per T §6.2's Plan-build rule; villager site animation
+      where villagers exist; works with none on a dedicated server.
 
 ### S8. Gas Works and the blimp
 - [ ] **Verify first:** whether a body in a riding seat may place and break blocks. If not, add a seat kind that
@@ -345,7 +511,8 @@ with concrete numbers from the code: sizes, counts, waits).
 
 ### S16. Voice (parked)
 Do not build. The owner parked voice until the rest of this plan and the Keep are settled; it is then specified
-afresh from the parked draft and built as its own piece of work.
+afresh from the parked draft and built as its own piece of work. The draft's `VoiceKey` tag 82 now belongs to the
+Hearth view (S1); voice takes the next free tag when it is specified.
 
 ## How detailed this plan is
 S0 to S4 have files, tasks and done-when and can be handed to a builder as written. S5 to S15, S17 and S18 are
@@ -353,5 +520,7 @@ task outlines against a full spec; each needs its file list and done-when writte
 after a short re-read of the code it touches (the engine will have moved by then).
 
 ## What to tell the owner at each merge
-Per slice: what a player can now do, in two lines; the build (deb, AppImage, APK and web all carry gameplay
-slices); what to look for in play; any number that looked wrong.
+Per slice: what a player can now do, in two lines; which checks ran (`./check.sh`, and any `HeadlessGame` tests run
+locally); what to look for in play; any number that looked wrong. Packaged builds (deb, AppImage, APK and web all
+carry gameplay slices) are made for a tester release, not per slice, one build at a time, with the Android and
+split-screen checks of the Gates constraint.
