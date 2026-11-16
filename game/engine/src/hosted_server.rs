@@ -95,6 +95,8 @@ mod c3d_client_edit_tests;
 #[cfg(test)]
 mod c3d_refusal_correction_tests;
 #[cfg(test)]
+mod c3d_places_tests;
+#[cfg(test)]
 mod c3d_client_shot_tests;
 #[cfg(test)]
 mod c3d_client_attack_tests;
