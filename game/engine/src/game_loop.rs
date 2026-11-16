@@ -4601,7 +4601,7 @@ impl super::GameState {
         if pidx == 0 {
             self.toast = Some((
                 match res {
-                    Ok(_) => format!("Building «{}»…", plan.name),
+                    Ok(_) => format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)),
                     Err(_) => "Couldn't build that here.".to_string(),
                 },
                 Instant::now() + std::time::Duration::from_secs(3),
@@ -8838,7 +8838,12 @@ impl super::GameState {
                             ));
                             for (i, r) in rows.iter().enumerate() {
                                 self.chat.push_log(crate::commands::ChatLine::system(
-                                    format!("  {i}. {} — {} ({} bytes)", r.label, r.author_npub, r.size),
+                                    format!(
+                                        "  {i}. {} — {} ({} bytes)",
+                                        crate::display_text::sanitise_line(&r.label),
+                                        crate::display_text::short_author(&r.author_npub, 64),
+                                        r.size
+                                    ),
                                     tick,
                                 ));
                             }
@@ -20921,7 +20926,7 @@ impl super::GameState {
                                         format!(
                                             "Tipped {} sat to {}…",
                                             payout.credited,
-                                            crate::plan::short_npub(&link.author_npub, 12),
+                                            crate::display_text::short_author(&link.author_npub, 12),
                                         ),
                                         Instant::now() + Duration::from_secs(3),
                                     ));
@@ -23337,7 +23342,7 @@ impl super::GameState {
         }
         if result.plan_inserted {
             self.toast = Some((
-                format!("Captured «{}» — saved", result.committed_plan.name),
+                format!("Captured «{}» — saved", crate::display_text::sanitise_line(&result.committed_plan.name)),
                 Instant::now() + Duration::from_secs(3),
             ));
             // UX polish sweep Task 1 — capture-commit burst

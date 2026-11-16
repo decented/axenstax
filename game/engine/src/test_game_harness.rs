@@ -192,6 +192,9 @@ mod tests {
     #[path = "authorship.rs"]
     mod authorship;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "export_import.rs"]
+    mod export_import;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "use_record.rs"]
     mod use_record;
     #[cfg(not(target_arch = "wasm32"))]

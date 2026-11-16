@@ -517,7 +517,7 @@ fn draw_plan_buyer_view(
     let author_label = plan
         .derivation_chain
         .first()
-        .map(|link| link.author_npub.clone())
+        .map(|link| crate::display_text::sanitise_line(&link.author_npub))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Anonymous".to_string());
     ui.label(format!("Author: {author_label}"));

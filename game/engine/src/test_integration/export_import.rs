@@ -1,13 +1,17 @@
 //! Spec "Between Worlds and Safeguarding" §1 items 1 and 2, the joined half: what
 //! an exported world gives, and takes, once someone imports it.
 //!
-//! The first test runs a real `HostedServer` with a verified joiner over the
+//! The first test runs a real `HostedServer` and a real `RemoteClient` over the
 //! channel transport (`TestHost` does not run `HostedServer::validate_block_edit`).
-//! The joiner signs in as the very key the export used to name, so a scrub that
-//! missed a row would let it through; a control run on an unscrubbed archive proves
-//! the test would notice.
+//! The client signs its join request with the very key the export used to name,
+//! so the server verifies the identity through the production handshake; a scrub
+//! that missed a row would let its breaks through. A control run on an unscrubbed
+//! archive proves the test would notice. The host's own break of a block in the
+//! imported Plot needs the client game's break arm, so it is driven in
+//! `test_game_harness/tests/export_import.rs` (needs a GPU adapter).
 
-use super::joiner_authority::{block_changes_seen, cell_beside, join_guest, send_edits, start_open_server};
+use super::joiner_authority::{cell_beside, start_open_server};
+use super::push_joiner::Joiner;
 use crate::auction::{AuctionData, AuctionOwner};
 use crate::block;
 use crate::hosted_server::{EditRefusal, HostedServer};
@@ -19,10 +23,22 @@ use crate::tip_jar::{TipJarData, TipJarOwner};
 use crate::vendor::{VendorData, VendorOwner};
 use crate::world::World;
 use crate::world_archive::{pack_world, pack_world_for_export, unpack_world_for_import};
-use crate::world_export::tests::{fixture, key_npub};
+use crate::world_export::tests::fixture;
 
-/// The key the export used to name: the old owner of every claim.
-const OLD_OWNER: [u8; 32] = [0x42; 32];
+/// The secret of the key the export used to name: the old owner of every claim.
+/// The joiner signs its join request with it.
+const OLD_OWNER_SECRET: [u8; 32] = [0x42; 32];
+
+/// The old owner's public key (what the server verifies the joiner as).
+fn old_owner() -> [u8; 32] {
+    nostr::Keys::new(nostr::SecretKey::from_slice(&OLD_OWNER_SECRET).expect("a valid secret"))
+        .public_key()
+        .to_bytes()
+}
+
+fn old_owner_npub() -> String {
+    crate::hosted_server::pubkey_to_npub(&old_owner())
+}
 
 /// The cells of one scene, all within a few blocks of the joiner.
 #[derive(Clone, Copy)]
@@ -48,7 +64,7 @@ fn scene(hs: &HostedServer, slot: usize) -> Scene {
 
 /// A save whose every claim names the old owner by npub, at the scene's cells.
 fn old_owners_save(s: &Scene) -> WorldSave {
-    let npub = key_npub();
+    let npub = old_owner_npub();
     let mut save = crate::world_archive::tests::minimal_world_save(1);
     save.plots = vec![PlotData::from_marker(PlotOwner::Npub(npub.clone()), s.marker.0, s.marker.1, s.marker.2)];
     save.vendors = vec![SavedVendor {
@@ -85,6 +101,30 @@ fn verdict(hs: &HostedServer, slot: usize, cell: (i32, i32, i32)) -> Result<(), 
     hs.validate_block_edit(slot, &breaking(cell), protocol::ItemRef::Empty.to_wire(), 0)
 }
 
+/// The client breaks `cell`: its own input, with the edit, over the wire; one
+/// server tick; then the client takes in what came back.
+fn wire_break(j: &mut Joiner, hs: &mut HostedServer, cell: (i32, i32, i32)) {
+    let mut input = j.input();
+    let at = hs.server.players[j.slot].player.pos;
+    (input.x, input.y, input.z) = (at.x, at.y, at.z);
+    input.block_changes.push(breaking(cell));
+    j.rc.send_input(&input).expect("connected");
+    hs.tick();
+    j.take_in();
+}
+
+/// Let the join's chunk push finish, acknowledging as the game loop does.
+fn settle(j: &mut Joiner, hs: &mut HostedServer) {
+    for _ in 0..60 {
+        j.ack();
+        hs.tick();
+        if j.take_in() == 0 && j.rc.personal_ready() {
+            return;
+        }
+    }
+    panic!("the join never settled");
+}
+
 struct Outcome {
     plot: Result<(), EditRefusal>,
     economy: Vec<(&'static str, Result<(), EditRefusal>)>,
@@ -98,8 +138,10 @@ struct Outcome {
 /// the old owner's key, and try every break.
 fn run(exported: bool, tag: &str) -> Outcome {
     let mut hs = start_open_server(tag);
-    let (client, slot) = join_guest(&mut hs, "Visitor");
-    hs.server.players[slot].verified_pubkey = Some(OLD_OWNER);
+    let mut j = Joiner::join_signed(&mut hs, 2, OLD_OWNER_SECRET);
+    let slot = j.slot;
+    assert_eq!(hs.server.players[slot].verified_pubkey, Some(old_owner()), "verified by the signed handshake");
+    settle(&mut j, &mut hs);
     let s = scene(&hs, slot);
     let blocks = [
         (s.inside_plot, block::STONE),
@@ -117,14 +159,13 @@ fn run(exported: bool, tag: &str) -> Outcome {
     let imported_plots = save.plots.clone();
     let imported_vendor_owner = save.vendors[0].data.owner.clone();
     crate::save::apply_world_save_state(&mut hs.server.world, &save);
-    let _ = block_changes_seen(&client);
+    j.changes_seen.clear();
 
     // The Plot: judged in a Survival world (Creative bypasses build protection).
     hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
     let plot = verdict(&hs, slot, s.inside_plot);
     let mut standing = Vec::new();
-    send_edits(&hs, &client, slot, 1, &[(s.inside_plot, block::AIR)]);
-    hs.tick();
+    wire_break(&mut j, &mut hs, s.inside_plot);
     standing.push(("plot cell", hs.server.world.get_block(s.inside_plot.0, s.inside_plot.1, s.inside_plot.2) == block::STONE));
 
     // The five economy blocks: judged where the Plot gate is out of the way, so
@@ -150,8 +191,7 @@ fn run(exported: bool, tag: &str) -> Outcome {
     .into_iter()
     .enumerate()
     {
-        send_edits(&hs, &client, slot, 2 + i as u64, &[(cell, block::AIR)]);
-        hs.tick();
+        wire_break(&mut j, &mut hs, cell);
         standing.push((name, hs.server.world.get_block(cell.0, cell.1, cell.2) == original));
     }
     Outcome { plot, economy, imported_plots, imported_vendor_owner, standing }
@@ -178,14 +218,10 @@ fn an_imported_export_gives_no_joiner_the_old_owners_claims() {
     assert!(out.standing.iter().all(|(_, up)| *up), "every refused break leaves its block standing: {:?}", out.standing);
 
     // Everything the table handed to local seat 0 belongs to seat 0 of whoever
-    // imports it: the host's seat 0 breaks a block in the same Plot; another
-    // seat and a joiner do not.
+    // imports it. (The host's own BREAK in that Plot, through the client game's
+    // break arm, is `game_harness_an_imported_exports_plot_is_the_hosts_to_break`.)
     assert_eq!(out.imported_plots.len(), 1);
-    let plot = &out.imported_plots[0];
-    assert_eq!(plot.owner, PlotOwner::LocalPlayer(0));
-    let (x, z) = (plot.marker.0, plot.marker.2);
-    assert!(!crate::plot::is_in_foreign_plot(&out.imported_plots, x, z, 0), "the host's seat 0 may build in the Plot");
-    assert!(crate::plot::is_in_foreign_plot(&out.imported_plots, x, z, 1), "another seat may not");
+    assert_eq!(out.imported_plots[0].owner, PlotOwner::LocalPlayer(0));
     assert_eq!(out.imported_vendor_owner, Some(VendorOwner::LocalPlayer(0)));
     assert!(out.imported_vendor_owner.as_ref().is_some_and(|o| o.is_local(0)), "the host's seat 0 owns the Vendor");
 }
@@ -193,6 +229,8 @@ fn an_imported_export_gives_no_joiner_the_old_owners_claims() {
 /// The importer's first signed-in save claims the world (`WorldMeta::claim_owner`,
 /// called by every `save_world` with the current persona). An export carries no
 /// owner, so it is claimed; an unscrubbed archive would have kept the old one.
+/// This drives the ordinary save (`save::save_world`) with a persona set, so
+/// it fails if `claim_owner` leaves the save path.
 /// Export never runs on a handover path: the handover checkpoint tests (run with
 /// this slice) are untouched.
 #[test]
@@ -210,20 +248,35 @@ fn an_imported_export_is_claimed_by_its_first_signed_in_save() {
     let kept = crate::native_world_io::import_world_native(&old).expect("import the unscrubbed archive");
     assert_eq!(crate::save::load_world_meta(&kept).owner_pubkey, f.meta.owner_pubkey);
 
-    // The export arrives with no owner, and the first signed-in save claims it.
+    // The export arrives with no owner.
     let name = crate::native_world_io::import_world_native(&shared).expect("import the export");
-    let mut meta = crate::save::load_world_meta(&name);
-    assert_eq!(meta.owner_pubkey, None, "an exported world arrives unowned");
-    assert!(meta.published_to.is_none(), "and unpublished");
-    meta.claim_owner(None);
-    assert_eq!(meta.owner_pubkey, None, "a guest's save claims nothing");
-    let importer = "ab".repeat(32);
-    meta.claim_owner(Some(&importer));
-    crate::save::save_world_meta(&name, &meta).expect("save");
-    assert_eq!(crate::save::load_world_meta(&name).owner_pubkey.as_deref(), Some(importer.as_str()), "the importer owns it");
+    assert_eq!(crate::save::load_world_meta(&name).owner_pubkey, None, "an exported world arrives unowned");
+    assert!(crate::save::load_world_meta(&name).published_to.is_none(), "and unpublished");
 
+    // The importer opens it and saves, as the game does: `save::save_world`, the
+    // ordinary save (the autosave shares its body, `save_world_at`), which stamps
+    // `claim_owner(current persona)` on the world's meta.
+    let save_as = |persona: Option<&str>| {
+        let mut world = World::new();
+        let (loaded, _) = crate::save::load_world(&name, &mut world).expect("load the imported world");
+        let seat = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.5, 80.0, 0.5), 1.0);
+        crate::save::with_signed_in_persona(persona, || {
+            crate::save::save_world(&name, &world, std::slice::from_ref(&seat), loaded.seed, &[], &[], None, None)
+        })
+        .expect("save");
+    };
+    // A guest's save claims nothing.
+    save_as(None);
+    assert_eq!(crate::save::load_world_meta(&name).owner_pubkey, None, "a guest's save claims nothing");
+    // The first signed-in save claims it.
+    let importer = "ab".repeat(32);
+    save_as(Some(&importer));
+    assert_eq!(
+        crate::save::load_world_meta(&name).owner_pubkey.as_deref(),
+        Some(importer.as_str()),
+        "the importer owns it"
+    );
     // And a later, different persona does not take it from them.
-    let mut again = crate::save::load_world_meta(&name);
-    again.claim_owner(Some(&"cd".repeat(32)));
-    assert_eq!(again.owner_pubkey.as_deref(), Some(importer.as_str()));
+    save_as(Some(&"cd".repeat(32)));
+    assert_eq!(crate::save::load_world_meta(&name).owner_pubkey.as_deref(), Some(importer.as_str()));
 }

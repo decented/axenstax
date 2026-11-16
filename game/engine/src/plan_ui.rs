@@ -728,9 +728,13 @@ pub fn plaque_lines(chain: &[crate::plan::DerivationLink], counts: Option<crate:
         let head = if own.author_npub.is_empty() {
             "A local Plan".to_string()
         } else {
-            let shown = crate::plan::short_npub(&own.author_npub, 12);
+            let shown = crate::display_text::short_author(&own.author_npub, 12);
             // An ellipsis only where something was cut off.
-            let cut = if shown.len() < own.author_npub.len() { "\u{2026}" } else { "" };
+            let cut = if shown.chars().count() < crate::display_text::sanitise_line(&own.author_npub).chars().count() {
+                "\u{2026}"
+            } else {
+                ""
+            };
             format!("From a Plan by {shown}{cut}")
         };
         let after = if earlier.is_empty() {
@@ -873,7 +877,7 @@ pub fn show_plaque_dialog(
                     } else {
                         // By characters, never by byte index: a hand-made save's
                         // commissioner line can hold a multibyte character.
-                        format!("{}…", crate::plan::short_npub(&credit.commissioner_npub, 12))
+                        format!("{}…", crate::display_text::short_author(&credit.commissioner_npub, 12))
                     };
                     ui.label(
                         egui::RichText::new(format!(
@@ -925,7 +929,7 @@ pub fn show_plaque_dialog(
                     let author = if link.author_npub.is_empty() {
                         "(unsigned)".to_string()
                     } else {
-                        format!("{}…", crate::plan::short_npub(&link.author_npub, 12))
+                        format!("{}…", crate::display_text::short_author(&link.author_npub, 12))
                     };
                     ui.label(
                         egui::RichText::new(format!(
@@ -1015,6 +1019,24 @@ mod tests {
         assert!(plaque_lines(&[], None).is_empty());
         // A short author is shown whole, with no ellipsis.
         assert_eq!(plaque_lines(&[plaque_link("Hut", "npub1abc")], None), vec!["From a Plan by npub1abc"]);
+    }
+
+    #[test]
+    fn a_hidden_character_in_a_plan_name_or_author_never_reaches_the_plaque_lines() {
+        // From a save or the wire: bidi override, newline, zero-width and isolate
+        // characters, among the first 12 characters of the author and in the names.
+        let author = "npub1\u{202E}ab\ncd\u{200B}ef\u{2066}ghijklmnop";
+        let chain = [plaque_link("Ha\u{202E}ll\n", ""), plaque_link("To\u{200F}wer", author)];
+        let lines = plaque_lines(&chain, None);
+        assert_eq!(lines, vec!["From a Plan by npub1abcdefg\u{2026}, after Hall"]);
+        for line in &lines {
+            assert!(
+                !line.chars().any(|c| c.is_control() || ('\u{200B}'..='\u{200F}').contains(&c) || ('\u{202A}'..='\u{202E}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c)),
+                "no hidden character reaches the displayed line: {line:?}"
+            );
+        }
+        // The drawing code's author helper (credit, chain and Bell lines) agrees.
+        assert_eq!(crate::display_text::short_author(author, 12), "npub1abcdefg");
     }
 
     #[test]

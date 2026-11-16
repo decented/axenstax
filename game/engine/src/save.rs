@@ -49,8 +49,30 @@ pub fn current_owner_pubkey() -> Option<String> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        #[cfg(test)]
+        if let Some(persona) = OWNER_PERSONA_OVERRIDE.with(|o| o.borrow().clone()) {
+            return persona;
+        }
         crate::signet::native_signer::current_owner_pubkey()
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    /// A test's own signed-in persona for the saves on this thread (the real one
+    /// is a process-global, which parallel tests would race on).
+    static OWNER_PERSONA_OVERRIDE: std::cell::RefCell<Option<Option<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` on this thread as if `persona` (hex pubkey, `None` for a guest) were
+/// signed in: every [`current_owner_pubkey`] read inside `f` answers with it.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn with_signed_in_persona<T>(persona: Option<&str>, f: impl FnOnce() -> T) -> T {
+    let prev = OWNER_PERSONA_OVERRIDE.with(|o| o.replace(Some(persona.map(str::to_string))));
+    let out = f();
+    OWNER_PERSONA_OVERRIDE.with(|o| *o.borrow_mut() = prev);
+    out
 }
 
 /// Map an optional persona pubkey to the **local-world storage namespace**.

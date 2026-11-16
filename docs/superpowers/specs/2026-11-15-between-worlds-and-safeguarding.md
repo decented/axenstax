@@ -206,13 +206,19 @@ the table row by row, then `pack_world`. It does not call `handover::live::eligi
 `no_production_plan_has_an_author` and `the_tip_button_is_not_drawn_for_a_link_with_no_author` in
 `world_export/tests.rs`; `an_imported_export_gives_no_joiner_the_old_owners_claims` and
 `an_imported_export_is_claimed_by_its_first_signed_in_save` in `test_integration/export_import.rs` (the joined test
-needed `HostedServer::validate_block_edit` visible to the crate, and judges the five economy blocks in a Creative
-world, where the Plot gate is out of the way, because a Plot Marker inside its own Plot is otherwise refused as
-`ForeignPlot` first). Item 3: `/ws publish`, `PublishOverrideSet`, its game-loop arm, `beacon_publish_pending` and
+runs a real `HostedServer` and a real `RemoteClient` that signs its join request with the old owner's key, so the
+server verifies the identity through the production handshake; it needed `HostedServer::validate_block_edit` visible
+to the crate, and judges the five economy blocks in a Creative world, where the Plot gate is out of the way, because
+a Plot Marker inside its own Plot is otherwise refused as `ForeignPlot` first; the claim test drives `save::save_world`
+with a persona set and fails if `claim_owner` leaves that path). The host's own break in the imported Plot, through
+the client game's break arm in Survival, is the GPU-harness test
+`game_harness_an_imported_exports_plot_is_the_hosts_to_break` (`#[ignore]`, run locally). Item 3: `/ws publish`, `PublishOverrideSet`, its game-loop arm, `beacon_publish_pending` and
 `beacon_publish` are deleted, and `axenstax_openstash_publish` is on the web-bundle list of
 `forbidden-symbol.mjs` only (the site's `cloud.js` keeps its throwing stub). Item 4: `display_text::sanitise`
 (trimming kept, so `sanitise_handle` behaves as before) with `sanitise_line` for Plan and plaque lines; plan_ui,
-vendor_ui and the village bell no longer slice a string by byte index. Item 5: `plan_ui::tip_button_drawn` is the
+vendor_ui and the village bell no longer slice a string by byte index, and every Plan name, author and commissioner
+line they and the plaque, the build prompt and the build and tip toasts draw passes through `display_text::sanitise_line`
+or `display_text::short_author` (sanitise, then shorten) first. Item 5: `plan_ui::tip_button_drawn` is the
 one predicate. Every caller of the funnel shows the line or logs it and writes no file: the native Save-As and
 transfer-folder paths show `Export failed: <line>`, the replay snapshot toasts and logs it, the web Backup now
 reports its result on the lobby status line (it only logged before), and the web profile export returns the line

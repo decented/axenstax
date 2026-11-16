@@ -45,9 +45,32 @@ pub fn sanitise_line(text: &str) -> String {
     sanitise(text, LINE_MAX_CHARS, LINE_MAX_BYTES)
 }
 
+/// An author or commissioner npub as shown on a screen: sanitised FIRST
+/// (hidden characters out, byte limit held), then shortened to `max` characters.
+/// Never shorten before sanitising: a cut could keep hidden characters and
+/// lose visible ones.
+pub fn short_author(npub: &str, max: usize) -> String {
+    sanitise(npub, max.min(LINE_MAX_CHARS), LINE_MAX_BYTES)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_author_drops_hidden_characters_before_shortening() {
+        // Hidden characters sit inside the first 12 characters; they must not
+        // reach the display, nor spend its budget.
+        let hostile = "npub1\u{202E}ab\ncd\u{200B}ef\u{2066}ghijklmnop";
+        let shown = short_author(hostile, 12);
+        assert_eq!(shown, "npub1abcdefg");
+        assert!(shown.chars().all(|c| !hidden(c)), "no hidden character survives: {shown:?}");
+        // A multibyte author line is cut on a character boundary.
+        let wide = format!("{}{}", "a".repeat(5), "\u{3042}".repeat(10));
+        assert_eq!(short_author(&wide, 12).chars().count(), 12);
+        // Only hidden characters leave nothing to show.
+        assert_eq!(short_author("\u{202E}\u{200F}", 12), "");
+    }
 
     #[test]
     fn sanitise_cuts_at_a_character_boundary_within_both_limits() {

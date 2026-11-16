@@ -380,7 +380,7 @@ pub fn draw_build_choice(
             ui.vertical_centered(|ui| {
                 ui.add_space(14.0);
                 ui.label(
-                    egui::RichText::new(format!("How do you want «{plan_name}» built?"))
+                    egui::RichText::new(format!("How do you want «{}» built?", crate::display_text::sanitise_line(plan_name)))
                         .size(18.0)
                         .strong()
                         .color(egui::Color32::from_rgb(230, 220, 150)),

@@ -359,7 +359,7 @@ specific one" — see §6 for what that implies for your arena.
 | `CookAtCampfire` | A cooked item is taken OFF a campfire. | Unfiltered. |
 | `TameMob` | A companion tame (cat/parrot/fox, `companion::tame_food`) OR a wolf bone-tame succeeds — two separate fire sites, same event. | Unfiltered — no species filter (see below). |
 | `VendorSale` | A Vendor trade/barter settles (either the plan-buy path or the direct swap path). | Unfiltered. |
-| `WorkshopPublish` | The player confirms publishing a Workshop reskin/reshape. | Unfiltered. |
+| `WorkshopPublish` | **Retired: never fires.** The variant is kept only so old scenario files still parse; do not author an objective on it (it can never complete). | Unfiltered. |
 | `ClaimPlot` | A plot claim marker is planted. | Unfiltered. |
 | `GainMaterial { material }` | A `MaterialId` (e.g. a Satori gem) enters the inventory. | `material` is a required, always-matched filter (no `None` option) — but no bundled Explorer Challenge currently uses this event; see the JSON shape below before you author the first one. |
 | `KillMob` | The player lands the attributed killing blow on a mob. | Unfiltered — genuinely ANY mob death counts (this is intentional, not a gap). |

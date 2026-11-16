@@ -133,7 +133,7 @@ pub fn show_bell_dialog(
                             ui.horizontal(|ui| {
                                 ui.add_space(16.0);
                                 ui.label(
-                                    egui::RichText::new(&house.plan_name)
+                                    egui::RichText::new(crate::display_text::sanitise_line(&house.plan_name))
                                         .size(14.0)
                                         .strong()
                                         .color(egui::Color32::from_rgb(220, 220, 220)),
@@ -164,7 +164,7 @@ pub fn show_bell_dialog(
                                         let credit = if architect_known {
                                             format!(
                                                 "by {}…",
-                                                crate::plan::short_npub(&house.architect_npub, 12),
+                                                crate::display_text::short_author(&house.architect_npub, 12),
                                             )
                                         } else {
                                             "(unsigned)".to_string()

@@ -25,6 +25,7 @@ use crate::hosted_server::{HostedServer, RemoteTransport};
 use crate::protocol::{self, BlockChange};
 use crate::remote_client::{build_join_request_guest, RemoteClient};
 use crate::state_outbox::ChunkCoord;
+use crate::transport::ClientTransport;
 use crate::world::World;
 
 /// WebSocket + 0 remote slots: no accept thread, no sockets, the open
@@ -109,12 +110,38 @@ impl Joiner {
         Self::join_inner(hs, render_distance, mismatch, true, tick)
     }
 
+    /// [`Self::join`] as a signed-in player: the join request carries a real
+    /// kind-22242 auth event signed with `secret` over the host's challenge, so
+    /// the server verifies the identity through the production handshake
+    /// (`resolve_join_identity`) and sets `verified_pubkey` itself.
+    pub fn join_signed(hs: &mut HostedServer, render_distance: u8, secret: [u8; 32]) -> Self {
+        let binding = Some([19; 32]);
+        let client = hs.attach_test_remote_with_binding(binding);
+        let pkt = client.try_recv_from_server().expect("the server's challenge");
+        let (kind, bytes) = protocol::deserialize_header(&pkt).expect("a framed packet");
+        assert_eq!(kind, protocol::PacketType::Challenge);
+        let challenge: protocol::ChallengePacket = protocol::safe_deserialize(bytes).expect("a challenge");
+        let keys = nostr::Keys::new(nostr::SecretKey::from_slice(&secret).expect("a valid secret"));
+        let mut req = build_join_request_guest("Joiner", 0);
+        req.render_distance = render_distance;
+        req.auth_event = Some(
+            pollster::block_on(crate::signet::native_signer::build_join_auth_event(
+                &keys,
+                &challenge.nonce_hex,
+                &crate::signet::join_origin(binding),
+            ))
+            .expect("a signed join event"),
+        );
+        let rc = RemoteClient::from_transport(Box::new(client), req, None);
+        Self::finish_join(hs, rc, render_distance, true, HostedServer::tick)
+    }
+
     fn join_inner(
         hs: &mut HostedServer,
         render_distance: u8,
         mismatch: bool,
         generate_on_note: bool,
-        mut tick: impl FnMut(&mut HostedServer),
+        tick: impl FnMut(&mut HostedServer),
     ) -> Self {
         let client = hs.attach_test_remote();
         let mut req = build_join_request_guest("Joiner", 0);
@@ -123,6 +150,16 @@ impl Joiner {
             req.worldgen_version = crate::world::worldgen_fingerprint() ^ 1;
         }
         let rc = RemoteClient::from_transport(Box::new(client), req, None);
+        Self::finish_join(hs, rc, render_distance, generate_on_note, tick)
+    }
+
+    fn finish_join(
+        hs: &mut HostedServer,
+        rc: RemoteClient,
+        render_distance: u8,
+        generate_on_note: bool,
+        mut tick: impl FnMut(&mut HostedServer),
+    ) -> Self {
         tick(hs);
         let mut j = Joiner {
             rc,
