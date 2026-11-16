@@ -5,7 +5,7 @@ they do, start at S0 and work down. Revised later on 2026-11-15: the PIN Family 
 admin and signed grants, and guests (S15) are added. Voice (S16) is **parked by the
 owner** until the rest of this plan and the Keep are settled. Reworked again after an independent readiness review
 of S0 to S4, and once more after a second review: the slice sections below, T and B §1 now carry every contract
-those slices need.
+those slices need. Updated on 2026-11-16 with the owner's decisions of that day (the owner calls below, T §0).
 
 **Specs** (read the one a slice names before starting it):
 - T: `docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md`
@@ -28,9 +28,12 @@ safe by default for every player.
 - **Re-check S3 against the wood change before building it**: the free Wood class ("every log"), which planks a
   Sawmill puts out for which tree, and the recipe-book and "any planks" matcher. Correct T §5.2 and §6.2 where the
   code now differs.
-- **How this plan was checked.** Slices S0 to S4 went through six rounds of independent review against the code
-  and were each judged ready. **Nothing after S4 has been checked against the code**, including the admin, guest,
-  storage and railway slices decided the same day. Before any of S5 to S18 is built it gets the same treatment:
+- **How this plan was checked.** Slices S0 to S4 went through seven rounds of independent review against the code
+  and were each judged ready. After the seventh, S2 grew: the owner's rule for blasts and fire in a place needs hand
+  lighting of kegs and flammable blocks, which is unreachable as built (T §7.5, E14), and the keg-lighter record
+  and the kept-credit hooks were added. That part has not been reviewed against the code; review it before S2.
+  **Nothing after S4 has been checked against the code**, including the admin, guest, storage and railway slices
+  decided the same day. Before any of S5 to S18 is built it gets the same treatment:
   detail it against the code, have it reviewed independently, and repeat until it comes back clean. Expect several
   rounds.
 
@@ -45,7 +48,8 @@ safe by default for every player.
    the spec's proposal, T §6.2.)
 4. **A member roll at the Hearth and a deed list on a Work's plaque show names** (T §7.4, W §4.2). This revises
    "never shown per person" to "never a number about a person". Confirmed by the owner for the roll and the
-   plaque; the present-guest list, the villager greeting and the keepsake's "from" are the spec's own [P] (T §7.4).
+   plaque, and on 2026-11-16 for the other three: the present-guest list with Welcome, villagers greeting members by
+   name, and the keepsake's "from" (T §7.4).
 5. **A Great Work comes in two sizes** (owner; W §3.5): a lesser one a player can raise alone with villager
    hands, and the full one that needs at least two real players, with a greater gift and a fuller plaque.
 6. **Typed chat with people who are not contacts is an admin line, off by default** (owner, B22). This replaces
@@ -54,19 +58,29 @@ safe by default for every player.
    with no persona cannot play online by contact or chat at all.
 8. **A name travels only when the admin turns that line on** (owner). Every step up is its own line, off by
    default; there is no "open everything". No parent link is ever proved to the game.
-9. **A server is reached through contacts or a Keep** (owner, B24); this applies on every machine. Local
-   network play is left as it is [P]: the owner has not confirmed the local-network exception (T J26, B §7.5). A
-   player with no verified key exists only on the local network and on local split-screen seats.
+9. **A server is reached through contacts or a Keep** (owner, B24); this applies on every machine. **Play on the
+   local network is off by default on a machine that has an admin**, as its own line the admin turns on, `LanPlay`;
+   a machine with no admin is unchanged (owner, 2026-11-16; B29, B §7.5, T J26). A player with no verified key exists
+   only on the local network and on local split-screen seats. Built in S10.
 10. **Voice is parked** (owner): specified and built after everything else here and the Keep.
 11. **Existing worlds get no turn and no migration** (owner; T §2.4). The turn is for new worlds.
 12. **Numbers** (needs, rise times, deed thresholds) are first guesses for play to correct. Owner: start with
     them and adjust after testing.
-13. **Existing rules this tier changes.** T §0, under "Existing rules this tier changes", lists thirteen changes to
-    behaviour that is built today (E1 to E13). Each is a [P] default that the owner has not been asked; decide each
-    before the slice that builds it.
-14. **Other [P] calls put to the owner:** the one guest rule (T J24), what the game keeps to judge a deed (T J25),
-    the local-network exception (T J26), that a Creative or flat world never turns (T J22), the approval of a new
-    persona (B §7.4) and the host's exception to open Plans (B2).
+13. **Existing rules this tier changes** (T §0, E1 to E14). Settled on 2026-11-16: the owner decided E1 (moved
+    blocks keep their author and free mark), E2 and E3 (blasts and fire inside a place: only a keg or a flame a
+    person of the place lit by hand harms player-built blocks there), E5 for blasts and fire (the Hearth and Works
+    blocks proof against both, for everyone) and E8 (a safe death returns the body at the Hearth with its things,
+    from a mine beneath too); the rest the owner delegated to the spec, which keeps its defaults. E14 (hand lighting
+    made reachable, which E2 and E3 need) is the spec's own [P].
+14. **Other calls, settled on 2026-11-16:** the one guest rule (T J24, owner), what the game keeps to judge a deed
+    (T J25, owner), and, delegated to the spec: blueprint paper free where Wood has turned, crews placing twice as
+    many cells a beat at Village stage, a warned raid called off when its village becomes safe, a mill never felling
+    across its place's edge and free to fill a Commons Shelf, only food crops counting towards Food (T §5.1: the
+    fields term now caps at four kinds), farm animals left unsaved so the Food animal count resets on reload, and an
+    operator setting 1 to 4 deeds.
+15. **Still awaiting the owner:** that a Creative or flat world never turns (T J22), the approval of a new persona
+    (B §7.4), the host's exception to open Plans (B2), and staging every save's chunk files against `world.dat`, an
+    engine change outside this tier (T §15).
 
 ## Global constraints (every task implicitly includes these)
 
@@ -256,10 +270,11 @@ T §7.5), `worldedit.rs` (a Hearth written over is broken), `test_integration/ti
 
 - [ ] Pure core first, with tests and no engine wiring: `PlaceKey`, `Place` and its three kinds, `Rung`, the integer
       step with the widths and checked arithmetic of T §4.2 to §4.5 and §11.2, the tide, Life's ease with its
-      remainder and sign rule (T §3.4), the scan-slot order (T §3.4), `capacity::food` with the saturated crop counts
-      (T §5.1), the land table and the ask list and priority (T §4.7), stage (T §4.6), `Boons`, `boons_at`, `safe_at`
-      returning `Option<PlaceKey>` (T §3.3, halo list empty), and the client map's incarnation-then-sequence rule
-      with tombstones and floor (T §11.3). All the pure tests of T §14 except the S3 ones.
+      remainder and sign rule (T §3.4), the scan-slot order (T §3.4), `capacity::food` with the saturated crop counts,
+      reading only the four food kinds, cap four (T §5.1), the land table and the ask list and priority (T §4.7),
+      stage (T §4.6), `Boons`, `boons_at`, `safe_at` returning `Option<PlaceKey>` (T §3.3, halo list empty), and the
+      client map's incarnation-then-sequence rule with tombstones and floor (T §11.3). All the pure tests of T §14
+      except the S3 ones.
 - [ ] `WorldMeta.pace` on every path T §2.2 names, and only those; unknown values refused; `recovered_meta` reads
       it from field 64; `no_command_can_write_the_pace`, and `only_the_named_paths_write_the_pace` with its allowlist
       of write sites and carriers (T §2.2). No migration and no offer for an existing world (T §2.4): it loads with
@@ -283,7 +298,8 @@ T §7.5), `worldedit.rs` (a Hearth written over is broken), `test_integration/ti
       every path; `lived_ticks`; the day mark (a day other than `day_marked`); the recount (`counted_tick` `None` or
       1,200 ticks old) with the land decision at the first wrap and the asks; rung stepping; the Creative pause.
 - [ ] Field 64 with its whole layout (T §11.2), every row S2 and S3 will fill present and empty
-      (`next_incarnation`, `scan_after`, `incarnation`, `founder`, `machines`, the pending `last_name`); `shelf_days`
+      (`next_incarnation`, `scan_after`, `incarnation`, `founder`, `machines`, the pending `last_name`, `lighters`,
+      which export empties and handover maps as it does the member keys); `shelf_days`
       filled now (each Shelf's `DayMark`, restored only onto a cell that holds a Shelf); every site T §11.2 names;
       digest; checkpoint row; the presence rule (pace not 0, or `machines` or `crews` not empty; `shelf_days` alone
       never); export rule (founders `None`, members and pending emptied); handover rule (founder, member and pending
@@ -303,7 +319,8 @@ T §7.5), `worldedit.rs` (a Hearth written over is broken), `test_integration/ti
       per-key rule, tombstones with the 2,048 cap and the floor, full snapshot first on every connection (one per
       connection; a waiting client holds up to 256 packets and applies them after it in `seq` order; a duplicate or
       older full snapshot is ignored before anything is dropped), `gone` on removal, forgetting and leaving interest;
-      the serialised-size test.
+      the serialised-size test (`PlaceView` is 23 bincode bytes, T §11.3); one helper, `places::state::step_of`,
+      builds the step for `PlaceView` and the Hearth view (0 unless Turning), and clients only map it to words.
 - [ ] Packet 82 and the Hearth window (T §11.3, §11.4): request, reply, the client-allocated view incarnation and
       its stale-message rules, reach, refresh, close, size bounds; `GuestToken` as its two variants; the same body
       built for local seats through `places::standing::view_body`, with no packet; the roll shows the founder; the
@@ -380,19 +397,27 @@ roll and guests), `hosted_server/actions.rs` and `hosted_server/strict_item.rs` 
 `strict_requests.rs` (`route_item`), `item_actions.rs` (the Mirror Hearth action), `protocol.rs`
 (`ItemAction::Hearth`), `game_loop.rs` (the local break path and `commons_blocks_local_edit` sites; the row hook in
 the placement and planting arms), `authorship.rs`,
-`world.rs` (`set_placed`'s comment and the author carry), `piston.rs`, `falling_blocks.rs`, `explosion.rs`, `fire.rs`
-(the protected-fuel check in `FireSystem::ignite` and the spread step), `plan.rs`, `shelf.rs` and the three container
-paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs` (Feasted), `server_main.rs` and the hosting panel
-(`standing_deeds`), `hearth_ui.rs`, villager presentation, tests.
+`world.rs` (`set_placed`'s comment and the author carry), `piston.rs`, `falling_blocks.rs`, `worldedit.rs`
+(`forget_cells`), `explosion.rs` (`resolve_blast` and `detonate_keg_core` take the lighter), `fire.rs` (`ignite` takes
+the lighter; the spread step; the keg row), `power.rs` (the keg row at a power edge), `sim_machines.rs` (the lighter
+taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a flammable block), `block_use.rs`,
+`dispenser.rs` and `sim_clock.rs` (`ignite` with `None`; lava's call is inside `fire.rs`),
+`plan.rs`, `shelf.rs` and the three container paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs`
+(Feasted), `server_main.rs` and the hosting panel (`standing_deeds`), `hearth_ui.rs`, villager presentation, `save.rs`
+(the lighter rows dropped at restore), tests.
 
 - [ ] Deed checks at the day mark (T §7.2), in its order: close older Gave days, count Built and Tended from the
       authorship table and the provenance map, counting only cells in the row's runtime seen set (filled in
-      `note_author`, never saved, empty after every load) and the cells marked kept, then admit. A cell in a guest's
-      seen set that someone other than that guest breaks, harvests or replaces before the day mark is marked kept at
-      that moment (at the sites that clear or change its author), counts once for that guest at the day mark and is
-      then dropped; a cell the guest clears themselves stops counting. Feasted from a Feast's shares. "Lent a
-      hand" is wired in
-      S9.
+      `note_author`, never saved, empty after every load) and the cells marked kept, then admit. Kept credit has one
+      source (T §7.2, and the last column of T §7.5's table): `places::standing::note_cleared(world, cell, by)`,
+      called
+      just before an accepted hand edit at the local break and edit sites and in `apply_edit_world` (Mirror and
+      Strict), and before a blast lit by a person of the place or that person's strike clears the cell, marks a
+      still-qualifying cell in another player's seen set kept; it counts once at the next day mark and is then
+      dropped. A member clearing it at the guest's request is accepted. The guest's own edit takes the cell out of the
+      set. Pistons, falls, the Plan stamp and `worldedit::write_cell` call `places::standing::forget_cells` for the
+      cells they vacate and fill, so movement and anything with no identified actor give no kept credit and no new
+      eligibility. Feasted from a Feast's shares. "Lent a hand" is wired in S9.
 - [ ] The Shelf hook (T §7.2) after a committed op in Mirror, Strict and the local window: close an older day first,
       then apply the actual delta (`i32`, saturating); no-op and refused ops count nothing; a transfer by a guest with
       no row makes one.
@@ -407,20 +432,36 @@ paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs` (Feasted), `serv
       answered as T §11.3 says; `places::standing::welcome` for local seats; both token variants validated as T §11.3
       says; membership never predicted.
 - [ ] The Hearth view's roll (members alphabetically by the name shown, sanitised names, "a traveller" for a name
-      never seen, cap 64; `joined_seq` and `next_seq` are reserved and read by nothing)
+      never seen, cap 64; `joined_seq` and `next_seq` are reserved, read by nothing and never gate admission; the
+      3-day rule reads `joined_lived_day` only)
       and guests (bodies with a standing key, local seats included; tokens, cap 16).
-- [ ] The guest rule [P] (T §7.5, J24), stated word for word: "Inside a place, in Survival, a guest may place blocks
+- [ ] The guest rule [O] (T §7.5, J24), stated word for word: "Inside a place, in Survival, a guest may place blocks
       but may not break, harvest, blast or burn a block another player placed; people of the place may." Sites:
-      network (`remote_authored_allows`), local sites and the Plan stamp; inside a place no blast clears an
-      authored block; `places::protect::spares_from_fire` checked in `FireSystem::ignite` before it
-      writes (so the hand arm, dispensers, lava and lightning all pass it), in the spread step's fuel list, and in
-      `validate_block_edit` for a joiner's `FIRE` edit over a spared cell (`EditRefusal::Protected`, both modes);
-      pistons and falls carry the author.
+      network (`remote_authored_allows`), local sites and the Plan stamp; pistons and falls carry the author.
+- [ ] Hand lighting first (T §7.5, E14): the local keg and flame arms move out of `game_loop.rs`'s campfire branch,
+      where they never run today, into arms of their own; `tool_uses::flint_lights` answers a keg and a flammable
+      block; the flame is set on the struck block itself; a Mirror joiner's strike is `ItemAction::UseBlock` through
+      the `send_light` path, served by `HostedServer::serve_strike` at the top of `serve_block_use` (judged as a
+      block use, the campfire lighting's believed-tool bound, refusal `NotHere`); no packet, wire field or note
+      added. A guest's strike on a keg another player placed is refused. A Strict seat's client sends no strike
+      (`shot_goes_typed`), since a legacy `ItemAction` closes a Strict session; it gains no block use here (T §15).
+- [ ] Blasts and fire inside a place [O] (T §7.5, E2, E3): one predicate, `places::protect::spares(world, cell, by)`,
+      asked per cell of that cell's Place when the blast or flame resolves. `World::places.lighters` written or
+      cleared at every site that starts a fuse (the two strike sites write the striker's key, the chain arm the
+      blast's lighter, the power edge and the fire event clear it), taken in `sim_machines::step` for each keg
+      `tick_keg_fuses_bounded` returns and passed through `detonate_keg_core` to `resolve_blast`, dropped at every
+      Places step and restore when its keg no longer burns, saved in field 64's `lighters` (laid out in S1).
+      `resolve_blast` leaves standing what `spares` with the lighter, always clears its centre keg and chains kegs as
+      built; `FireSystem::ignite` takes `by` (the striker's key, `None` for the dispenser, lava and lightning) and
+      the spread step uses `None`; `validate_block_edit` refuses a joiner's `FIRE` edit over a cell `spares(.., None)`
+      (`EditRefusal::Protected`, both modes). A guest's strike on a player-built block in a place is refused with
+      nothing worn.
 - [ ] Villager greeting (new client presentation from `you_are_member`); toast and lit Hearth on joining.
-- [ ] Export empties founders, members and pending (already from S1; extend the test to rows S2 fills); handover
-      turns seat keys into the source's npub.
-- [ ] Guide page "Guests and people of a place" (it states the J24 sentence above word for word); revise
-      `who-built-it.md`; the Tier 2 notes of T §12.
+- [ ] Export empties founders, members, pending and lighters (already from S1; extend the test to rows S2 fills);
+      handover turns seat keys into the source's npub, lighter keys included.
+- [ ] Guide page "Guests and people of a place" (it states the J24 sentence above word for word, and what a keg or
+      a flame lit by hand does in a place); revise `who-built-it.md` and `explosives.md`; Spec 05's ignition line; the
+      Tier 2 notes of T §12.
 
 **Done when** these pass, all in `./check.sh` unless marked:
 - Authority (`TestHost`): `two_deeds_make_a_guest_of_the_place_and_a_welcome_makes_it_one`,
@@ -441,24 +482,41 @@ paths (the Shelf hook), `feast.rs` and `hosted_server/feast.rs` (Feasted), `serv
   `blocks_that_stood_before_the_place_was_founded_earn_no_deed`,
   `the_first_member_after_an_export_is_no_founder`,
   `a_new_member_cannot_break_the_hearth_for_three_lived_days`,
-  `a_guests_keg_and_fire_clear_no_authored_block_in_a_place`,
+  `a_members_hand_lit_keg_clears_their_own_wall_in_their_place` (and a wall in a neighbouring place they are not of
+  stands), `a_guests_hand_lit_keg_clears_no_authored_block_and_is_used_up` (the guest's own keg; a strike on a keg a
+  member placed is refused and wears nothing),
+  `a_dispenser_lit_keg_clears_no_authored_block` (the dispenser's flame beside the keg lights it: no lighter),
+  `a_keg_set_off_by_a_blast_inherits_its_lighter` (a member's hand-lit keg chains a second, which clears the wall; a
+  keg lit by power chains one, which spares it), `spread_fire_spares_authored_blocks_whoever_lit_the_first_flame`,
+  `a_members_strike_burns_the_one_authored_block_it_was_set_on` (the planks beside it stand),
+  `a_guests_strike_on_an_authored_block_is_refused_and_wears_nothing`,
+  `a_hand_lit_fuse_keeps_its_lighter_across_a_save_and_restart` (saved mid-fuse, the server restarted, the lighter
+  gone from the world: the wall still clears; a row whose keg was broken mid-fuse is dropped at the restore),
   `a_dispenser_aimed_at_authored_planks_lights_nothing_and_wears_nothing`,
   `fire_beside_only_authored_fuel_burns_out`, `a_piston_moves_an_authored_block_with_its_author`,
   `a_pending_row_is_dropped_after_thirty_lived_days`,
   `a_member_cannot_undo_a_guests_deed_by_breaking_it` (a guest builds 16 paid blocks and plants 8 crops; before the
   day mark a member breaks some and pulls up some: the deed still counts once at that day mark and the cells are
-  then dropped; a cell the guest clears themselves does not count; after a save and load the kept marks are gone).
+  then dropped; a cell the guest clears themselves does not count; after a save and load the kept marks are gone),
+  `a_member_clearing_a_guests_build_at_their_request_still_counts` (by hand, and with a keg the member lit by hand),
+  `machinery_a_guest_sets_off_earns_no_kept_credit` (the guest's own pistons push its 16 blocks and its saplings grow
+  into trees before the day mark: no Built or Tended, and the cells the blocks land in earn nothing).
 - Joined (real `HostedServer` and `RemoteClient`, Mirror and Strict):
   `a_welcome_from_a_mirror_and_a_strict_member_lands_once`, `a_welcome_with_a_stale_token_is_refused`,
   `a_welcome_token_from_before_a_reconnect_is_refused`, `a_replayed_welcome_returns_the_same_result`,
   `a_guest_joiner_cannot_break_a_members_block_in_a_place`,
-  `a_joiners_flint_on_authored_planks_in_a_place_is_refused_and_undone` (a member joiner too),
+  `a_mirror_joiners_strike_is_served_with_its_key` (Mirror only: a member joiner's hand-lit keg clears its wall and
+  its strike burns its planks; a guest joiner's strike on them is refused with nothing worn; a keyless joiner's keg
+  spares them), `a_joiners_fire_edit_over_authored_planks_is_refused_and_undone` (a modified client's `FIRE` edit, a
+  member joiner too),
   `the_hearth_view_lists_members_alphabetically_and_present_guests_only`.
 - Save: `an_exported_world_keeps_the_turn_and_drops_the_members` (every member, pending row and name gone from the
   decoded archive).
 - Lent (the lend window): `a_host_seat_welcomes_a_second_local_seat` (`AuthorKey::Local` keys, `GuestToken::Seat`).
 - Client (`HeadlessGame`, run locally, not in the gate): `game_harness_a_guest_seat_cannot_break_a_members_block`,
-  `game_harness_a_seat_welcomes_another_seat_standalone_and_solo_hosted`.
+  `game_harness_a_seat_welcomes_another_seat_standalone_and_solo_hosted`,
+  `game_harness_a_seat_lights_a_keg_and_a_plank_by_hand` (the lifted arms reached by a click, standalone and
+  `--solo-hosted`).
 - `./check.sh` green.
 
 ### S3. Sawmill, Stone Mill, freedom from hauling
@@ -678,7 +736,9 @@ standing. Write the test sheet with concrete numbers from the code: sizes, count
       system record (Linux and Windows writers behind one trait; read order system then user), recovery text.
 - [ ] `capability.rs`: the enum, `can`, the signed grant (private constructor, signature verifier), `Once` and
       `Standing`, revoke, the request and "don't ask again"; move the comms BRIDGE reader behind it with
-      unchanged behaviour; every capability is its own line (the `Sats` slot is reserved only: build no page line,
+      unchanged behaviour; the `LanPlay` line (owner, 2026-11-16; B29, B §7.5): play on the local network, hosting
+      or joining there, off by default on a machine that has an admin, allowed with no grant on a machine with none;
+      every capability is its own line (the `Sats` slot is reserved only: build no page line,
       request or test for it, and leave the existing flag as it is); no bulk grant exists; remove the
       unused `is_child` field from the contact row.
 - [ ] The contacts-or-Keep join rule (B24) on every join path, with the server's operator proof checked.
