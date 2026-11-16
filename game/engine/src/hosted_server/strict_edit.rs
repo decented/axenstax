@@ -59,7 +59,15 @@ impl HostedServer {
         let held = self.server.players[i].inventory.slot(slot).map(|s| s.item.clone());
         let held_wire = held.as_ref().map_or((protocol::item_kind::EMPTY, 0), |item| crate::inventory::item_to_ref(item).to_wire());
         if let Err(why) = self.validate_block_edit(i, change, held_wire, slot) {
-            return self.refuse_strict_edit(i, action, change, budget, &format!("{why:?}"), RefusalKind::Rule);
+            // Tier 3 S1 (§3.1) — a refused Hearth edit is a stale-world refusal and one window
+            // correction: the place the client's keyless preflight cannot see (step 5) decided.
+            // `Claimed` is also a Commons Stone's or a Plot Marker's, so it counts only for a Hearth placed.
+            let kind = match why {
+                EditRefusal::NotOfThisPlace => RefusalKind::StaleWorld,
+                EditRefusal::Claimed if change.new_block == crate::block::HEARTH => RefusalKind::StaleWorld,
+                _ => RefusalKind::Rule,
+            };
+            return self.refuse_strict_edit(i, action, change, budget, &format!("{why:?}"), kind);
         }
         let old = self.server.world.get_block(change.x, change.y, change.z);
         let old_meta = self.server.world.meta_at(change.x, change.y, change.z);

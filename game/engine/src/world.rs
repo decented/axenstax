@@ -2660,6 +2660,12 @@ impl World {
             chunk.mark_persist();
         }
         chunk.set(lx, ly, lz, block);
+        // Living world Tier 3 S1 — a Hearth gone from its cell, by any path (a break, an
+        // operator's fill, and world-gen too: a void-column repair writing over one), takes its
+        // Place with it at once (T §3.1, §7.5). Outside `edit` on purpose; one id compare.
+        if was == block::HEARTH && block != block::HEARTH {
+            self.hearth_cleared((x, y, z));
+        }
         if edit {
             self.mark_edited((x, y, z));
             // Living world S2 — a cell that becomes empty (a break, a blast, a
@@ -2688,11 +2694,6 @@ impl World {
             // break it was never told of, cannot come back to life).
             if (was == block::SITE_BOARD) != (block == block::SITE_BOARD) {
                 self.site_boards.remove(&(x, y, z));
-            }
-            // Living world Tier 3 S1 — a Hearth gone from its cell, by any path (a
-            // break, an operator's fill), takes its Place with it at once (T §3.1, §7.5).
-            if was == block::HEARTH && block != block::HEARTH {
-                self.hearth_cleared((x, y, z));
             }
             // C3b-fix-d (A-L5) — a table gone, for a server's table grace.
             if was == block::CRAFTING_TABLE
@@ -5186,6 +5187,39 @@ mod tests {
         w.clear();
         assert!(!w.is_column_evicted(0, 0));
         assert_eq!(w.persistable_chunks().count(), 0);
+    }
+
+    /// Tier 3 S1 (T §3.1, §7.5) — a Hearth overwritten by a world-generation write (a void-column
+    /// repair rerunning generation over it) takes its Place with it, as a break does; a write that
+    /// leaves the Hearth alone does not.
+    #[test]
+    fn a_hearth_overwritten_by_world_generation_takes_its_place_with_it() {
+        use crate::places::state::{Place, PlaceKey, PlaceKind};
+        let mut w = World::new();
+        w.pace = 2;
+        let founded = (40, 64, 40);
+        let village = (300, 64, 300);
+        for c in [founded, village] {
+            w.set_block(c.0, c.1, c.2, crate::block::HEARTH);
+        }
+        let fk = PlaceKey::new(2, 2);
+        w.places.found_hearth(fk, Some(crate::authorship::AuthorKey::Local(0)), founded, 3).unwrap();
+        let vk = PlaceKey::new(18, 18);
+        let mut v = Place::new(vk, PlaceKind::Village, 1);
+        v.hearth = Some(village);
+        w.places.places.insert(vk, v);
+
+        w.worldgen_depth += 1;
+        // The same block again is no transition.
+        w.set_block(founded.0, founded.1, founded.2, crate::block::HEARTH);
+        assert!(!w.places.places[&fk].removed(), "a write that leaves the Hearth is nothing");
+        w.set_block(founded.0, founded.1, founded.2, crate::block::STONE);
+        w.set_block(village.0, village.1, village.2, crate::block::CAMPFIRE);
+        w.worldgen_depth -= 1;
+
+        assert!(w.places.places[&fk].removed(), "a founded Place is Removed");
+        assert_eq!(w.places.places[&fk].hearth, None);
+        assert_eq!((w.places.places[&vk].kind, w.places.places[&vk].hearth), (PlaceKind::Village, None), "a village stays, hearthless");
     }
 
     // ── Spec 02 §7.5 — read-through / write-through to evicted chunks ──

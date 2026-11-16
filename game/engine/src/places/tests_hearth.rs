@@ -45,25 +45,25 @@ fn a_standing_key_is_the_seat_or_the_verified_npub_and_a_keyless_joiner_has_none
 fn placing_a_hearth_founds_a_place_with_the_next_incarnation_and_the_founder_as_its_first_member() {
     let mut t = Places::default();
     let cell = cell_in(5, -3);
-    let j = judge_placement(&t, 2, cell, Some(&ME), 4).unwrap();
+    let j = judge_placement(&t, 2, cell, Some(&ME), 4, t.creative).unwrap();
     assert_eq!(j, Some(Placement::Found(PlaceKey::new(5, -3))));
-    assert!(apply_placement(&mut t, j.unwrap(), cell, Some(&ME), 4));
+    assert!(apply_placement(&mut t, j.unwrap(), cell, Some(&ME), 4, false));
     let p = &t.places[&PlaceKey::new(5, -3)];
     assert_eq!((p.kind, p.incarnation, p.hearth, p.founder.clone()), (PlaceKind::Hearth, 1, Some(cell), Some(ME)));
     assert_eq!(p.members[&ME].joined_lived_day, 4, "a member from that moment, on the world's lived day");
     assert_eq!(t.next_incarnation, 2);
     // The next founding takes the next incarnation.
     let far = cell_in(40, 40);
-    let j = judge_placement(&t, 2, far, Some(&AuthorKey::Local(1)), 4).unwrap().unwrap();
-    assert!(apply_placement(&mut t, j, far, Some(&AuthorKey::Local(1)), 4));
+    let j = judge_placement(&t, 2, far, Some(&AuthorKey::Local(1)), 4, t.creative).unwrap().unwrap();
+    assert!(apply_placement(&mut t, j, far, Some(&AuthorKey::Local(1)), 4, false));
     assert_eq!(t.places[&PlaceKey::new(40, 40)].incarnation, 2);
 }
 
 #[test]
 fn in_a_world_with_no_pace_a_hearth_is_an_ordinary_block() {
     let t = Places::default();
-    assert_eq!(judge_placement(&t, 0, cell_in(0, 0), Some(&ME), 1), Ok(None));
-    assert_eq!(judge_placement(&t, 0, cell_in(0, 0), None, 1), Ok(None), "no key needed to place a block");
+    assert_eq!(judge_placement(&t, 0, cell_in(0, 0), Some(&ME), 1, t.creative), Ok(None));
+    assert_eq!(judge_placement(&t, 0, cell_in(0, 0), None, 1, t.creative), Ok(None), "no key needed to place a block");
 }
 
 #[test]
@@ -71,10 +71,10 @@ fn two_hearths_cannot_claim_the_same_land() {
     let t = founded(0, 0);
     // The same column, and any column within eight of it, overlap: "This land is claimed."
     for (cx, cz) in [(0, 0), (8, 8), (-8, 3), (4, -8)] {
-        assert_eq!(judge_placement(&t, 2, cell_in(cx, cz), Some(&ME), 1), Err(Refusal::Claimed), "({cx}, {cz})");
+        assert_eq!(judge_placement(&t, 2, cell_in(cx, cz), Some(&ME), 1, t.creative), Err(Refusal::Claimed), "({cx}, {cz})");
     }
     // Nine away is free.
-    assert!(matches!(judge_placement(&t, 2, cell_in(9, 0), Some(&ME), 1), Ok(Some(Placement::Found(_)))));
+    assert!(matches!(judge_placement(&t, 2, cell_in(9, 0), Some(&ME), 1, t.creative), Ok(Some(Placement::Found(_)))));
     assert_eq!(Refusal::Claimed.toast(), "This land is claimed.");
     assert!(Refusal::Claimed.is_claim() && Refusal::Full.is_claim() && Refusal::HasHearth.is_claim());
     assert!(!Refusal::NoKey.is_claim() && !Refusal::Guest.is_claim());
@@ -85,12 +85,12 @@ fn a_removed_place_keeps_its_footprint_until_it_is_forgotten() {
     let mut t = founded(0, 0);
     assert!(t.remove_place(PlaceKey::new(0, 0), 2));
     // Another Hearth overlapping a removed Place is refused as claimed.
-    assert_eq!(judge_placement(&t, 2, cell_in(3, 3), Some(&ME), 3), Err(Refusal::Claimed));
+    assert_eq!(judge_placement(&t, 2, cell_in(3, 3), Some(&ME), 3, t.creative), Err(Refusal::Claimed));
     // Past its three lived days (and outside Creative) it no longer holds the land, even before a step forgets it.
-    assert!(matches!(judge_placement(&t, 2, cell_in(3, 3), Some(&ME), 5), Ok(Some(Placement::Found(_)))));
+    assert!(matches!(judge_placement(&t, 2, cell_in(3, 3), Some(&ME), 5, t.creative), Ok(Some(Placement::Found(_)))));
     // In Creative the system is frozen: it still holds.
     t.creative = true;
-    assert_eq!(judge_placement(&t, 2, cell_in(3, 3), Some(&ME), 50), Err(Refusal::Claimed));
+    assert_eq!(judge_placement(&t, 2, cell_in(3, 3), Some(&ME), 50, t.creative), Err(Refusal::Claimed));
 }
 
 #[test]
@@ -104,22 +104,22 @@ fn a_full_world_refuses_a_new_hearth_but_not_a_restore_or_a_village_hearth() {
         }
     }
     assert_eq!(t.places.len(), MAX_PLACES);
-    assert_eq!(judge_placement(&t, 2, cell_in(1000, 1000), Some(&ME), 1), Err(Refusal::Full));
+    assert_eq!(judge_placement(&t, 2, cell_in(1000, 1000), Some(&ME), 1, t.creative), Err(Refusal::Full));
     assert_eq!(Refusal::Full.toast(), "This world can't hold another place.");
     // A Removed Place at MAX_PLACES restores, even so.
     let key = PlaceKey::new(0, 0);
     t.places.get_mut(&key).unwrap().kind = PlaceKind::Removed;
-    assert_eq!(judge_placement(&t, 2, cell_in(0, 0), Some(&ME), 1), Ok(Some(Placement::Restore(key))));
+    assert_eq!(judge_placement(&t, 2, cell_in(0, 0), Some(&ME), 1, t.creative), Ok(Some(Placement::Restore(key))));
     // And a village with no hearth takes one.
     let v = PlaceKey::new(9, 9);
-    assert_eq!(judge_placement(&t, 2, cell_in(9, 9), Some(&ME), 1), Ok(Some(Placement::Village(v))));
+    assert_eq!(judge_placement(&t, 2, cell_in(9, 9), Some(&ME), 1, t.creative), Ok(Some(Placement::Village(v))));
 }
 
 #[test]
 fn a_spent_incarnation_counter_refuses_a_new_hearth() {
     let mut t = Places::default();
     t.next_incarnation = u32::MAX;
-    assert_eq!(judge_placement(&t, 2, cell_in(0, 0), Some(&ME), 1), Err(Refusal::Full));
+    assert_eq!(judge_placement(&t, 2, cell_in(0, 0), Some(&ME), 1, t.creative), Err(Refusal::Full));
 }
 
 #[test]
@@ -138,9 +138,9 @@ fn restoring_a_place_takes_no_new_incarnation_and_keeps_everything_and_gives_the
     // Someone else, with a key, places a Hearth on the same column, anywhere in it, on lived day 4.
     let stranger = npub("npub1stranger");
     let cell = (5, 70, 9);
-    let j = judge_placement(&t, 2, cell, Some(&stranger), 4).unwrap().unwrap();
+    let j = judge_placement(&t, 2, cell, Some(&stranger), 4, t.creative).unwrap().unwrap();
     assert_eq!(j, Placement::Restore(key));
-    assert!(apply_placement(&mut t, j, cell, Some(&stranger), 4));
+    assert!(apply_placement(&mut t, j, cell, Some(&stranger), 4, false));
     let p = &t.places[&key];
     assert_eq!((p.kind, p.incarnation, p.hearth), (PlaceKind::Hearth, before.incarnation, Some(cell)));
     assert_eq!((&p.founder, &p.members, &p.pending, &p.rungs), (&before.founder, &before.members, &before.pending, &before.rungs));
@@ -152,15 +152,15 @@ fn restoring_a_place_takes_no_new_incarnation_and_keeps_everything_and_gives_the
 fn a_founding_or_a_restore_needs_a_standing_key_but_a_village_hearth_does_not() {
     let mut t = founded(0, 0);
     // Step 3 (a founding) refused without a key, whatever else is true.
-    assert_eq!(judge_placement(&t, 2, cell_in(30, 30), None, 1), Err(Refusal::NoKey));
+    assert_eq!(judge_placement(&t, 2, cell_in(30, 30), None, 1, t.creative), Err(Refusal::NoKey));
     assert_eq!(Refusal::NoKey.toast(), "Sign in to found a place.");
     // Step 1 (a restore) too.
     t.remove_place(PlaceKey::new(0, 0), 1);
-    assert_eq!(judge_placement(&t, 2, cell_in(0, 0), None, 1), Err(Refusal::NoKey));
+    assert_eq!(judge_placement(&t, 2, cell_in(0, 0), None, 1, t.creative), Err(Refusal::NoKey));
     // Step 2: a village's hearth, with no key.
     let v = PlaceKey::new(20, 20);
     t.places.insert(v, Place::new(v, PlaceKind::Village, 5));
-    assert_eq!(judge_placement(&t, 2, cell_in(22, 18), None, 1), Ok(Some(Placement::Village(v))));
+    assert_eq!(judge_placement(&t, 2, cell_in(22, 18), None, 1, t.creative), Ok(Some(Placement::Village(v))));
 }
 
 #[test]
@@ -169,18 +169,18 @@ fn a_hearth_inside_a_village_place_becomes_its_hearth_or_is_refused() {
     let v = PlaceKey::new(0, 0);
     t.places.insert(v, Place::new(v, PlaceKind::Village, 1));
     let cell = cell_in(-3, 2);
-    let j = judge_placement(&t, 2, cell, Some(&ME), 1).unwrap().unwrap();
+    let j = judge_placement(&t, 2, cell, Some(&ME), 1, t.creative).unwrap().unwrap();
     assert_eq!(j, Placement::Village(v));
-    assert!(apply_placement(&mut t, j, cell, Some(&ME), 1));
+    assert!(apply_placement(&mut t, j, cell, Some(&ME), 1, false));
     assert_eq!(t.places[&v].hearth, Some(cell));
     assert!(t.places[&v].members.is_empty() && t.places[&v].founder.is_none(), "it gives no standing");
     assert_eq!(t.next_incarnation, 1, "it takes no capacity or incarnation");
     // A second one is refused: "This place has a hearth."
-    assert_eq!(judge_placement(&t, 2, cell_in(1, 1), Some(&ME), 1), Err(Refusal::HasHearth));
+    assert_eq!(judge_placement(&t, 2, cell_in(1, 1), Some(&ME), 1, t.creative), Err(Refusal::HasHearth));
     assert_eq!(Refusal::HasHearth.toast(), "This place has a hearth.");
     // A Hearth whose footprint only overlaps the village (its column outside it) is refused as claimed.
-    assert_eq!(judge_placement(&t, 2, cell_in(5, 0), Some(&ME), 1), Err(Refusal::Claimed));
-    assert_eq!(judge_placement(&t, 2, cell_in(4, -4), Some(&ME), 1), Err(Refusal::HasHearth), "the far corner is still inside");
+    assert_eq!(judge_placement(&t, 2, cell_in(5, 0), Some(&ME), 1, t.creative), Err(Refusal::Claimed));
+    assert_eq!(judge_placement(&t, 2, cell_in(4, -4), Some(&ME), 1, t.creative), Err(Refusal::HasHearth), "the far corner is still inside");
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn a_hearth_gone_removes_a_founded_place_and_clears_a_villages_hearth() {
     let v = PlaceKey::new(30, 30);
     t.places.insert(v, Place::new(v, PlaceKind::Village, 9));
     let vcell = cell_in(31, 29);
-    assert!(apply_placement(&mut t, Placement::Village(v), vcell, None, 1));
+    assert!(apply_placement(&mut t, Placement::Village(v), vcell, None, 1, false));
     assert_eq!(t.hearth_cleared(cell_in(0, 0), 7), Some(PlaceKey::new(0, 0)));
     let p = &t.places[&PlaceKey::new(0, 0)];
     assert_eq!((p.kind, p.removed_lived_day, p.hearth), (PlaceKind::Removed, 7, None));
@@ -297,4 +297,29 @@ fn no_village_becomes_a_place_at_max_places() {
 fn a_village_anchor_is_keyed_by_its_chunk_column() {
     assert_eq!(anchor_key([-1, 64, 16]), PlaceKey::new(-1, 1));
     assert_eq!(anchor_key([15, 64, 0]), PlaceKey::new(0, 0));
+}
+
+#[test]
+fn a_placement_is_judged_and_applied_in_the_callers_mode_not_the_tables_flag() {
+    // The tick writes `places.creative` at its start; a path that judges between a mode switch and
+    // the next tick must still see its own mode (T §2.3: in Creative nothing expires).
+    let key = PlaceKey::new(0, 0);
+    let make = || {
+        let mut t = founded(0, 0);
+        assert!(t.remove_place(key, 2));
+        t
+    };
+    // Creative asked, flag still false: three lived days on, the removed Place is still kept and restores.
+    let t = make();
+    assert!(!t.creative);
+    assert_eq!(judge_placement(&t, 2, cell_in(0, 0), Some(&ME), 50, true), Ok(Some(Placement::Restore(key))));
+    let mut t = make();
+    assert!(apply_placement(&mut t, Placement::Restore(key), cell_in(0, 0), Some(&ME), 50, true));
+    assert_eq!((t.places[&key].kind, t.places[&key].incarnation), (PlaceKind::Hearth, 1), "the same incarnation, nothing expired");
+    // Survival asked, flag set the other way: it has expired, a new Place may be founded over it, and applying forgets it.
+    let mut t = make();
+    t.creative = true;
+    assert!(matches!(judge_placement(&t, 2, cell_in(0, 0), Some(&ME), 50, false), Ok(Some(Placement::Found(_)))));
+    assert!(!apply_placement(&mut t, Placement::Restore(key), cell_in(0, 0), Some(&ME), 50, false));
+    assert!(!t.places.contains_key(&key), "forgotten");
 }

@@ -28,7 +28,7 @@ pub(super) fn place_hearth(w: &mut World, cell: Cell, who: &AuthorKey) -> Result
     let old = w.get_block(cell.0, cell.1, cell.2);
     let edit = places_edit::judge(w, cell, old, block::HEARTH, Some(who), false)?;
     w.place_player_block_as(cell.0, cell.1, cell.2, block::HEARTH, Some(who));
-    places_edit::apply(w, edit, cell, Some(who));
+    places_edit::apply(w, edit, cell, Some(who), false);
     Ok(edit)
 }
 

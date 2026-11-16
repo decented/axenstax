@@ -287,8 +287,11 @@ itself (a break by any seat, a joiner's applied edit, an operator's `worldedit::
 without its Hearth in play; a removed Place keeps no `hearth` cell and a restore sets the new one. A removed Place
 whose three lived days have run out but that no step has forgotten yet no longer holds its land or can be
 restored (outside Creative, where the system is frozen and it is still kept). A `FIRE` edit over any Hearth is
-refused to every joiner (`EditRefusal::Protected`). A `--no-lend` host, whose server copy has its own unmirrored
-table, treats a joiner's Hearth as an ordinary block (BRIDGE, deleted with `--no-lend`, as for Plots). A joined
+refused to every joiner (`EditRefusal::Protected`). On a `--no-lend` host a joiner can neither place nor break a
+Hearth: both are refused `EditRefusal::NotOfThisPlace` (BRIDGE, deleted with `--no-lend`; §15). The Place changes only
+once the Hearth block stands in its cell (`places_edit::apply`, on every path), and a placement above or below the
+world is refused before the item is taken. The play mode a Hearth edit is judged in is the caller's, never a flag the
+tick writes. A Strict seat's refused Hearth edit is a stale-world refusal and one window correction. A joined
 client does no judging of its own yet (step 5): a refused edit reaches it as the block sent back.
 
 ### 3.2 Village places
@@ -1884,6 +1887,9 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - Crews and "Lent a hand" wait on companion slices.
 - A player with no verified key (only on the local network, J26) can never hold standing, found a place or restore a
   removed one.
+- On a `--no-lend` host a joiner can neither place nor break a Hearth: that host's server keeps a second copy of the
+  world whose Place table the host's rules never see. The host's own seats are unaffected (BRIDGE, deleted with
+  `--no-lend`).
 - A Strict seat has no block use as built (its campfire click closes its session), so it lights no keg or flame by
   hand until Strict block uses land, and S2's strike sends nothing from it (§7.5); a Mirror joiner and every local
   seat can. This is an explicit exception to the plan's Mirror and Strict parity rule: typed routing, validation

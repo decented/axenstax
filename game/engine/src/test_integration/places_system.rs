@@ -232,6 +232,34 @@ fn a_broken_hearth_is_restored_within_three_lived_days_and_then_forgotten() {
 }
 
 #[test]
+fn a_hearth_the_world_drops_founds_restores_and_becomes_nothing() {
+    // A cell above the top (or below the bottom) holds no block: `World::set_block` drops the write, so
+    // the placement judged fine changes no Place (the local arm refuses it before taking the item;
+    // `places_edit::apply` is the second line, on every path).
+    let mut h = host(2);
+    lived_days(&mut h.server.world, 4);
+    for y in [crate::world::WORLD_HEIGHT, -1] {
+        let cell = (40, y, 40);
+        assert_eq!(place_hearth(&mut h.server.world, cell, &FOUNDER), Ok(HearthEdit::Place(Placement::Found(KEY))));
+        assert_eq!(h.server.world.get_block(cell.0, cell.1, cell.2), block::AIR, "no block stands there (y {y})");
+        assert!(h.server.world.places.places.is_empty(), "so no Place is founded (y {y})");
+    }
+    // A removed Place is not restored by a Hearth that never stood.
+    let low = (40, 64, 40);
+    place_hearth(&mut h.server.world, low, &FOUNDER).unwrap();
+    break_hearth(&mut h.server.world, low, Some(&FOUNDER), false).unwrap();
+    let top = (40, crate::world::WORLD_HEIGHT, 40);
+    assert_eq!(place_hearth(&mut h.server.world, top, &FOUNDER), Ok(HearthEdit::Place(Placement::Restore(KEY))));
+    assert!(place(&h, KEY).removed(), "still Removed");
+    // And a village's hearth stays unset.
+    let village = PlaceKey::new(25, 25);
+    h.server.world.places.places.insert(village, Place::new(village, PlaceKind::Village, 1));
+    let above = (400, crate::world::WORLD_HEIGHT, 400);
+    assert_eq!(place_hearth(&mut h.server.world, above, &FOUNDER), Ok(HearthEdit::Place(Placement::Village(village))));
+    assert_eq!(place(&h, village).hearth, None);
+}
+
+#[test]
 fn a_recount_marked_due_runs_on_the_next_step_in_a_young_world() {
     let mut h = host(2);
     stand(&mut h, HOME);

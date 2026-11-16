@@ -94,19 +94,23 @@ pub fn key_of(cell: Cell) -> PlaceKey {
 
 /// Judge placing a Hearth at `cell`: `Ok(None)` when it is an ordinary block (a world with no
 /// pace), else the placement, else the refusal. `key` is the placer's standing key
-/// ([`standing::standing_key`]): steps 1 and 3 need one, step 2 does not.
+/// ([`standing::standing_key`]): steps 1 and 3 need one, step 2 does not. `creative` is the play
+/// mode of the path that asks, passed in rather than read from `places.creative` (which the tick
+/// writes at its start, so a path that judges between a mode switch and the next tick would see
+/// the old mode): in Creative nothing expires.
 pub fn judge_placement(
     places: &Places,
     pace: u8,
     cell: Cell,
     key: Option<&AuthorKey>,
     lived_day: u32,
+    creative: bool,
 ) -> Result<Option<Placement>, Refusal> {
     if pace == 0 {
         return Ok(None);
     }
     let at = key_of(cell);
-    let live = |p: &&Place| !expired(p, lived_day, places.creative);
+    let live = |p: &&Place| !expired(p, lived_day, creative);
     // 1. Its column is the key of a Removed Place still kept.
     if places.places.get(&at).filter(live).is_some_and(|p| p.removed()) {
         return if key.is_some() { Ok(Some(Placement::Restore(at))) } else { Err(Refusal::NoKey) };
@@ -138,14 +142,16 @@ pub fn judge_placement(
 /// incarnation and gives the placer nothing; step 2 founds nothing; step 3 founds with the
 /// next incarnation and the placer as founder and first member on `lived_day`. Returns whether
 /// the table changed as judged (it always does for a placement judged just before, on the same table).
+/// `creative` is the same mode [`judge_placement`] was given: in Creative nothing expires.
 pub fn apply_placement(
     places: &mut Places,
     placement: Placement,
     cell: Cell,
     key: Option<&AuthorKey>,
     lived_day: u32,
+    creative: bool,
 ) -> bool {
-    if !places.creative {
+    if !creative {
         places.expire_removed(lived_day);
     }
     match placement {

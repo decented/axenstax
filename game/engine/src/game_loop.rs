@@ -17028,7 +17028,10 @@ impl super::GameState {
                                     Instant::now() + Duration::from_secs(2),
                                 ));
                             }
-                            if !overlaps_any_player && !plot_place_blocked && !commons_place_blocked && !on_rail && !sapling_blocked && self.play_mode.can_edit_world() {
+                            // Tier 3 S1 (§3.1) — a cell above or below the world holds no block (`World::set_block`
+                            // drops the write), so it is refused here, before the item is taken.
+                            let in_world = (0..crate::world::WORLD_HEIGHT).contains(&place_y);
+                            if !overlaps_any_player && !plot_place_blocked && !commons_place_blocked && !on_rail && !sapling_blocked && in_world && self.play_mode.can_edit_world() {
                                 let hotbar = self.players[pidx].hotbar_slot;
                                 // C3c-1 — check first: a door with no headroom,
                                 // or a Plot Marker whose claim would overlap
@@ -17142,12 +17145,12 @@ impl super::GameState {
                                     let author = self.author_for_seat(pidx);
                                     self.world
                                         .place_player_block_as(place_x, place_y, place_z, block_to_place, author.as_ref());
-                                    // Tier 3 S1 — a Hearth now stands: restore, village hearth or founding, as judged.
+                                    // Tier 3 S1 — a Hearth now stands (`apply` checks it does): restore, village hearth or founding, as judged.
                                     if block_to_place == block::HEARTH
                                         && let Some(Ok(edit)) = hearth_judged
                                     {
                                         let key = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
-                                        crate::places_edit::apply(&mut self.world, edit, (place_x, place_y, place_z), key.as_ref());
+                                        crate::places_edit::apply(&mut self.world, edit, (place_x, place_y, place_z), key.as_ref(), self.is_creative);
                                     }
                                     // A placed fluid is a source: its meta byte is 0
                                     // (`fluids::is_source_meta`), whatever was left there.

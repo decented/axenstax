@@ -41,6 +41,7 @@ fn a_strict_keyless_joiners_hearth_is_refused_corrected_and_founds_nothing() {
     let action = j.newest_header();
     j.hs.tick();
     assert_eq!(fate(&j, action), Some(ActionFate::Refused), "a keyless founding is refused");
+    assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0), "a stale-world refusal, not a rule one");
     j.assert_honest("a keyless Hearth");
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), AIR, "no block on the server");
     assert_eq!(j.world.get_block(cell[0], cell[1], cell[2]), AIR, "the client's guess is undone");
@@ -68,6 +69,7 @@ fn a_strict_verified_joiner_founds_a_place_and_a_guest_cannot_break_it() {
     let action = j.newest_header();
     j.hs.tick();
     assert_eq!(fate(&j, action), Some(ActionFate::Refused), "a guest's break is refused");
+    assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0), "a stale-world refusal, not a rule one");
     j.assert_honest("a refused break");
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), HEARTH, "the Hearth stands on the server");
     assert_eq!(j.world.get_block(cell[0], cell[1], cell[2]), HEARTH, "and the client's guess is put back");

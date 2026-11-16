@@ -30,7 +30,8 @@ pub enum HearthEdit {
 }
 
 /// Judge the edit that turns the block `old` at `cell` into `new`, by someone with standing key
-/// `key` (`places::standing::standing_key`). `creative` bypasses the break rule only.
+/// `key` (`places::standing::standing_key`). `creative` is the play mode of the path that asks:
+/// it bypasses the break rule, and in it a removed Place never expires (T §2.3).
 pub fn judge(
     world: &World,
     cell: Cell,
@@ -41,7 +42,7 @@ pub fn judge(
 ) -> Result<HearthEdit, Refusal> {
     let lived_day = world.use_record.lived_day();
     if new == block::HEARTH && old != block::HEARTH {
-        return Ok(match hearth::judge_placement(&world.places, world.pace, cell, key, lived_day)? {
+        return Ok(match hearth::judge_placement(&world.places, world.pace, cell, key, lived_day, creative)? {
             Some(p) => HearthEdit::Place(p),
             None => HearthEdit::None,
         });
@@ -55,12 +56,18 @@ pub fn judge(
     Ok(HearthEdit::None)
 }
 
-/// Make a judged placement true (its Hearth block already stands at `cell`). A judged break
-/// needs nothing: the table was told when the cell changed.
-pub fn apply(world: &mut World, edit: HearthEdit, cell: Cell, key: Option<&AuthorKey>) {
+/// Make a judged placement true, once its Hearth block stands at `cell`: nothing is done unless
+/// the cell holds a Hearth, so a write the world dropped (a cell above its top) founds, restores
+/// or becomes nothing, on every path that calls this. `creative` is the mode the placement was
+/// judged in. A judged break needs nothing: the table was told when the cell changed.
+pub fn apply(world: &mut World, edit: HearthEdit, cell: Cell, key: Option<&AuthorKey>, creative: bool) {
     if let HearthEdit::Place(p) = edit {
+        if world.get_block(cell.0, cell.1, cell.2) != block::HEARTH {
+            log::warn!("places: a judged Hearth placement at {cell:?} found no Hearth standing; no Place changes");
+            return;
+        }
         let lived_day = world.use_record.lived_day();
-        if !hearth::apply_placement(&mut world.places, p, cell, key, lived_day) {
+        if !hearth::apply_placement(&mut world.places, p, cell, key, lived_day, creative) {
             log::warn!("places: a judged Hearth placement at {cell:?} no longer held; it stands as an ordinary block");
         }
     }

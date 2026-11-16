@@ -257,3 +257,78 @@ fn in_a_world_with_no_pace_a_joiners_hearth_is_an_ordinary_block() {
     assert!(hs.server.world.places.places.is_empty());
     assert_eq!(verdict(&hs, slot, &edit(cell, block::AIR)), Ok(()), "and breaks it as one");
 }
+
+/// Tier 3 S1 (T §2.3) — a removed Place is kept, not forgotten, while the world is Creative, whatever
+/// the lived days: a joiner placing a Hearth on its column after three days restores the same incarnation.
+/// The mode is switched the real way and the server ticked (its production writer of the flag); the
+/// Survival run is the control that does expire.
+#[test]
+fn a_creative_spell_keeps_a_removed_place_for_the_joiner_who_places_a_hearth_after_three_lived_days() {
+    for creative in [true, false] {
+        let (_g, mut hs, mut j, slot) = rig(if creative { "spell-creative" } else { "spell-survival" }, true);
+        let cell = cell_beside(&hs, slot, 2, 0, 0);
+        wire(&mut j, &mut hs, edit(cell, block::HEARTH));
+        let key = key_of(cell);
+        let incarnation = hs.server.world.places.places[&key].incarnation;
+        wire(&mut j, &mut hs, edit(cell, block::AIR));
+        assert!(hs.server.world.places.places[&key].removed());
+        if creative {
+            hs.server.set_play_mode(crate::play_mode::PlayMode::Creative);
+        }
+        for _ in 0..25 {
+            hs.tick();
+        }
+        assert_eq!(hs.server.world.places.creative, creative, "the production writer set the flag");
+        super::places::lived_days(&mut hs.server.world, 4);
+        wire(&mut j, &mut hs, edit(cell, block::HEARTH));
+        assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::HEARTH);
+        let p = &hs.server.world.places.places[&key];
+        assert_eq!(p.kind, PlaceKind::Hearth);
+        if creative {
+            assert_eq!(p.incarnation, incarnation, "restored: the same incarnation, nothing expired");
+        } else {
+            assert_ne!(p.incarnation, incarnation, "Survival: the days ran out, a new place is founded");
+        }
+    }
+}
+
+/// Tier 3 S1 (T §3.1, §15) — on a `--no-lend` host (an owning server with a local seat, whose copy of the
+/// world holds a Place table the host's rules never see) a joiner can neither place nor break a Hearth:
+/// both are refused `NotOfThisPlace` and sent back; the host's own Place is untouched. BRIDGE test: delete
+/// with `--no-lend`. (Strict cannot be selected on such a host: `c3d_strict_cannot_be_selected_on_a_no_lend_host`.)
+#[test]
+fn a_no_lend_hosts_joiner_can_neither_place_nor_break_a_hearth() {
+    use super::joiner_authority::{block_changes_seen, join_guest, send_edits, start_open_server};
+    for mode in [crate::play_mode::PlayMode::Survival, crate::play_mode::PlayMode::Creative] {
+        let _g = WorldsRootGuard::new(&format!("places-no-lend-{}", mode.is_creative()));
+        let mut hs = start_open_server("places-no-lend");
+        assert!(hs.mirrors_host_plots(), "an owning server with a host seat");
+        let (client, slot) = join_guest(&mut hs, "Visitor");
+        hs.server.players[slot].verified_pubkey = Some(nostr::Keys::new(nostr::SecretKey::from_slice(&SECRET).unwrap()).public_key().to_bytes());
+        hs.server.set_play_mode(mode);
+        hs.server.world.pace = 2;
+        let there = cell_beside(&hs, slot, 2, 0, 0);
+        let key = founded_by_the_host(&mut hs, there);
+        let elsewhere = cell_beside(&hs, slot, -2, 0, 0);
+        let _ = block_changes_seen(&client);
+
+        let breaking = edit(there, block::AIR);
+        assert_eq!(verdict(&hs, slot, &breaking), Err(EditRefusal::NotOfThisPlace), "{mode:?}: a break");
+        send_edits(&hs, &client, slot, 1, &[(there, block::AIR)]);
+        hs.tick();
+        assert_eq!(hs.server.world.get_block(there.0, there.1, there.2), block::HEARTH, "the Hearth stands");
+        assert_eq!(hs.server.world.places.places[&key].kind, PlaceKind::Hearth, "and so does the host's Place");
+        assert!(
+            block_changes_seen(&client).iter().any(|c| (c.x, c.y, c.z) == there && c.new_block == block::HEARTH),
+            "the refused break is sent back"
+        );
+
+        let placing = edit(elsewhere, block::HEARTH);
+        assert_eq!(verdict(&hs, slot, &placing), Err(EditRefusal::NotOfThisPlace), "{mode:?}: a placement");
+        send_edits(&hs, &client, slot, 2, &[(elsewhere, block::HEARTH)]);
+        hs.tick();
+        assert_eq!(hs.server.world.get_block(elsewhere.0, elsewhere.1, elsewhere.2), block::AIR, "no block");
+        assert_eq!(hs.server.world.places.places.len(), 1, "and no second Place");
+        assert!(!hs.server.world.places.places[&key].removed());
+    }
+}

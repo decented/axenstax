@@ -6197,13 +6197,13 @@ impl HostedServer {
             // hearth, as `validate_block_edit` judged it a moment ago on this same table
             // (the same function, `places_edit::judge`); the founder is its standing key.
             // A Hearth it broke already took its Place with it (`World::set_block`).
+            // (A `--no-lend` host's joiner never gets here with a Hearth: refused above.)
             if bc.new_block == crate::block::HEARTH && !self.mirrors_host_plots() {
                 let key = self.joiner_standing_key(i);
                 let cell = (bc.x, bc.y, bc.z);
-                if let Ok(edit) = crate::places_edit::judge(
-                    &self.server.world, cell, old_block, bc.new_block, key.as_ref(), self.server.play_mode.is_creative(),
-                ) {
-                    crate::places_edit::apply(&mut self.server.world, edit, cell, key.as_ref());
+                let creative = self.hearth_creative();
+                if let Ok(edit) = crate::places_edit::judge(&self.server.world, cell, old_block, bc.new_block, key.as_ref(), creative) {
+                    crate::places_edit::apply(&mut self.server.world, edit, cell, key.as_ref(), creative);
                 }
             }
             // Living world Tier 2 S5 — a verified joiner's Plot Marker claims a
@@ -6930,8 +6930,9 @@ impl HostedServer {
     /// * breaking the Hearth a standing Place names follows the break rule (`NotOfThisPlace`),
     ///   Creative bypassing.
     ///
-    /// BRIDGE: a `--no-lend` host's server copy has its own table that nothing mirrors, like its
-    /// Plots, so there a joiner's Hearth is an ordinary block — delete with `--no-lend`.
+    /// BRIDGE: a `--no-lend` host's server keeps a second copy of the world whose Place table the
+    /// host's rules never see (nothing mirrors it, like its Plots), so there a joiner can neither
+    /// place nor break a Hearth: both are refused `NotOfThisPlace` — delete with `--no-lend`.
     fn judge_hearth_edit(&self, i: usize, bc: &protocol::BlockChange, current: crate::block::BlockId) -> Result<(), EditRefusal> {
         if bc.new_block == current {
             return Ok(());
@@ -6940,13 +6941,25 @@ impl HostedServer {
             return Err(EditRefusal::Protected);
         }
         if self.mirrors_host_plots() {
-            return Ok(());
+            // BRIDGE: delete with `--no-lend`.
+            return if (bc.new_block == crate::block::HEARTH) != (current == crate::block::HEARTH) {
+                Err(EditRefusal::NotOfThisPlace)
+            } else {
+                Ok(())
+            };
         }
         let key = self.joiner_standing_key(i);
-        let creative = self.server.play_mode.is_creative();
-        crate::places_edit::judge(&self.server.world, (bc.x, bc.y, bc.z), current, bc.new_block, key.as_ref(), creative)
+        crate::places_edit::judge(&self.server.world, (bc.x, bc.y, bc.z), current, bc.new_block, key.as_ref(), self.hearth_creative())
             .map(|_| ())
             .map_err(|why| if why.is_claim() { EditRefusal::Claimed } else { EditRefusal::NotOfThisPlace })
+    }
+
+    /// Tier 3 S1 (T §2.3) — the play mode a joiner's Hearth edit is judged in, current for the
+    /// path it runs on rather than read from a flag the tick writes: a lent world's mode is its
+    /// host client's, which sets `places.creative` at its tick start (this server's own
+    /// `play_mode` is only aligned for a local-only host); an owning server's is its own.
+    fn hearth_creative(&self) -> bool {
+        if self.lends_host_world() { self.server.world.places.creative } else { self.server.play_mode.is_creative() }
     }
 
     /// Tier 3 S1 (§7.1) — the standing key of server player `i`'s body: its verified npub, or
