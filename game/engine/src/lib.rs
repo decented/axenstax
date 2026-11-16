@@ -681,6 +681,9 @@ mod wasm_auth;
 // Cross-platform archive helpers (pack/unpack + dedupe_world_name).
 // No cfg gate — compiles on native and wasm32.
 mod world_archive;
+// Cross-platform: the world export scrub and the Plan author preflight that run
+// before `world_archive::pack_world` on every share path (Spec "Between Worlds" §1).
+mod world_export;
 // Cross-platform: the one sanitiser for Plan, plaque and handle display text.
 mod display_text;
 // Native-only world export / import: bridges world_archive <-> on-disk folders.

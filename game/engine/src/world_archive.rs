@@ -84,28 +84,23 @@ pub fn exhibit_bytes_for<'a>(images: &'a [ExhibitImage], image_ref: &str) -> Opt
 /// an absurd archive; unpack is separately bounded by the decompression gate.
 const MAX_EXHIBIT_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 
-/// Pack a world for SHARING (export, replay, backup download): identical to
-/// [`pack_world`] but with the Proof-of-Play `pop_secret` stripped. The secret
-/// is host-only (Spec 06 §2.2): a shared file must never let its recipients
-/// map the original host's Satori drops. The block-author table is stripped
-/// too (Tier 2 S2: who built what is the owner's, never exported). Only the owner's own persistence
-/// (the web IndexedDB blob and the encrypted Stash blob) keeps it — that path
-/// calls [`pack_world`] directly.
+/// Pack a world for SHARING (export, replay, backup download): the one export
+/// funnel. [`crate::world_export::scrub_for_export`] runs first (the Plan author
+/// preflight, then the scrub of every key and name table: owner, publish record,
+/// Plots, Vendors, Tip Jars, Auctions, Market Hubs, pets, steeds, builder credits,
+/// the author table, the Plot last-seen times and the Proof-of-Play `pop_secret`;
+/// Spec "Between Worlds" §1), then [`pack_world`]. The refusal is an `Err` holding
+/// [`crate::world_export::PLAN_AUTHOR_REFUSAL`], and nothing is packed. Only the
+/// owner's own persistence (the web IndexedDB blob and the encrypted Stash blob)
+/// keeps the secret, the owner and the tables: that path calls [`pack_world`]
+/// directly.
 pub fn pack_world_for_export(
     meta: &WorldMeta,
     mut save: WorldSave,
     world: &World,
     exhibit_images: &[ExhibitImage],
 ) -> Result<Vec<u8>, String> {
-    let mut shared = meta.clone();
-    shared.pop_secret = None;
-    // Living world S2 — the per-block author table (who placed which block, by
-    // npub) is the owner's own record and never leaves the machine in a shared
-    // file; the blocks arrive anonymous.
-    save.block_authors = None;
-    // Living world Tier 2 S5 — nor when each Plot owner was last here: it holds
-    // npubs and times. (The Plots themselves export as they always did.)
-    save.plot_succession = None;
+    let shared = crate::world_export::scrub_for_export(meta, &mut save)?;
     pack_world(&shared, &save, world, exhibit_images)
 }
 
@@ -370,7 +365,7 @@ pub fn dedupe_world_name(name: &str, existing: &[String]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::block;
 
@@ -437,7 +432,7 @@ mod tests {
     // -----------------------------------------------------------------------
 
     /// Build the smallest valid WorldSave that bincode will accept.
-    fn minimal_world_save(seed: u32) -> WorldSave {
+    pub(crate) fn minimal_world_save(seed: u32) -> WorldSave {
         WorldSave {
             seed,
             player_x: 0.0,

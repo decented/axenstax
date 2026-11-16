@@ -8189,7 +8189,11 @@ impl super::GameState {
         // superseded, so a crash mid-recording can't roll the world back to it
         // (review 2026-10-06).
         self.save_live_world()?;
-        let blob = crate::native_world_io::export_world_native(&self.world_name)?;
+        // The export funnel may refuse (a Plan names who drew it): the toast
+        // shows the line, and the log keeps it, since no one may be looking.
+        let blob = crate::native_world_io::export_world_native(&self.world_name).inspect_err(|e| {
+            log::warn!("Replay snapshot not taken: {e}");
+        })?;
         let players: Vec<crate::protocol::PlayerState> = self
             .players
             .iter()

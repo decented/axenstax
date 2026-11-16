@@ -588,7 +588,12 @@ const ECONOMY_UI_FILES: &[&str] = &[
     "village_bell_ui.rs",
 ];
 
-/// Every egui text-surface source file: `src/*_ui.rs` and `src/menu.rs`.
+/// Other source files that hold text a player reads but are not `*_ui.rs`: the
+/// export refusal line (`world_export.rs`), shown by every caller of the funnel.
+const OTHER_TEXT_FILES: &[&str] = &["world_export.rs"];
+
+/// Every egui text-surface source file: `src/*_ui.rs`, `src/menu.rs` and the
+/// files in [`OTHER_TEXT_FILES`].
 fn ui_source_files() -> Vec<(String, String)> {
     let dir = manifest_dir().join("src");
     let rd = std::fs::read_dir(&dir)
@@ -597,7 +602,7 @@ fn ui_source_files() -> Vec<(String, String)> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            (name.ends_with("_ui.rs") || name == "menu.rs").then(|| {
+            (name.ends_with("_ui.rs") || name == "menu.rs" || OTHER_TEXT_FILES.contains(&name.as_str())).then(|| {
                 let text = std::fs::read_to_string(e.path())
                     .unwrap_or_else(|err| panic!("copy_lint: cannot read {name} ({err})"));
                 (name, text)

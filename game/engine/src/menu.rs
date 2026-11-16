@@ -1255,6 +1255,20 @@ fn kick_off_profile_export() -> std::rc::Rc<std::cell::RefCell<Option<Result<Str
     slot
 }
 
+/// Kick off one world's backup download (the card's Backup button). Returns a
+/// slot the caller polls via `poll_profile_export`: `Ok` = a status line,
+/// `Err` = the plain reason nothing was written.
+#[cfg(target_arch = "wasm32")]
+fn kick_off_world_backup(pubkey: String, folder: String) -> std::rc::Rc<std::cell::RefCell<Option<Result<String, String>>>> {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot_clone = slot.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = crate::wasm_save::export_world_wasm(pubkey, folder).await;
+        *slot_clone.borrow_mut() = Some(result);
+    });
+    slot
+}
+
 // ---------------------------------------------------------------------------
 // Main Menu
 // ---------------------------------------------------------------------------
@@ -1314,7 +1328,10 @@ pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action:
         CardAction::Backup => {
             let pubkey = crate::save::wasm_storage_key();
             let folder = state.worlds[idx].folder_name.clone();
-            wasm_bindgen_futures::spawn_local(crate::wasm_save::export_world_wasm(pubkey, folder));
+            // The result (a saved backup, or the export funnel's refusal) lands on
+            // the same status line as "Export everything".
+            state.import_status = Some("Packing your backup…".to_string());
+            state.profile_export = Some(kick_off_world_backup(pubkey, folder));
         }
         #[cfg(not(target_arch = "wasm32"))]
         CardAction::Export => {

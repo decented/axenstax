@@ -18,6 +18,7 @@ pub mod rubber;
 pub mod bounty;
 pub mod repair;
 pub mod plot;
+mod export_import; // Spec "Between Worlds" S0 — an exported world gives no joiner the old owner's claims, and the importer's first signed-in save claims it.
 mod authorship; // Living world Tier 2 S2 — who built a block: save, Commons protection, Plan starters.
 mod commons_shelf; // Living world Tier 2 S6 — the Commons Shelf: local, hopper, save, recipe and item-list halves.
 mod blight; // Living world Tier 2 S8 — blight: joiner, creative and trial gates, save round trip, break.

@@ -532,14 +532,17 @@ pub fn wardrobe_remember_set_wasm(on: bool) { js_wardrobe_remember_set(on); }
 // ---------------------------------------------------------------------------
 
 /// Trigger a browser download of the packed world blob (`<name>.axeworld`).
-/// Fire-and-forget: callers drive this via `spawn_local`, so failures are
-/// logged rather than surfaced.
+/// Returns the status line to show the player: `Ok` when the download was
+/// handed to the browser, `Err` with a plain reason when it was not (a world
+/// that can't be shared yet, with the export funnel's refusal line, writes no
+/// file at all).
 #[cfg(target_arch = "wasm32")]
-pub async fn export_world_wasm(pubkey: String, name: String) {
+pub async fn export_world_wasm(pubkey: String, name: String) -> Result<String, String> {
     // The IndexedDB blob is owner persistence and carries the host-only PoP
-    // secret; a download is a share, so re-pack it stripped (Spec 06 §2.2)
-    // and hand the bytes to the generic download bridge.
-    let result: Result<(), String> = async {
+    // secret; a download is a share, so re-pack it through the export funnel
+    // (secret, owner and name tables stripped; Spec 06 §2.2, Spec "Between
+    // Worlds" §1) and hand the bytes to the generic download bridge.
+    let result: Result<String, String> = async {
         let blob = load_world_wasm(&pubkey, &name)
             .await?
             .ok_or_else(|| format!("world not found: {name}"))?;
@@ -549,12 +552,13 @@ pub async fn export_world_wasm(pubkey: String, name: String) {
         js_profile_download(format!("{name}.axeworld"), u8)
             .await
             .map_err(jsval_err)?;
-        Ok(())
+        Ok(format!("Saved a backup of '{name}'."))
     }
     .await;
-    if let Err(e) = result {
+    if let Err(e) = &result {
         log::warn!("Export world failed: {e}");
     }
+    result
 }
 
 // ---------------------------------------------------------------------------
@@ -608,6 +612,12 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
                     name: e.name.clone(),
                     bytes,
                 }),
+                // The export funnel's refusal (a Plan names who drew it): the same
+                // plain line, and no bundle is written at all.
+                Err(err) if err == crate::world_export::PLAN_AUTHOR_REFUSAL => {
+                    log::warn!("Profile export refused for world '{}': {err}", e.name);
+                    return Err(format!("{err} ({})", e.name));
+                }
                 Err(err) => {
                     skipped += 1;
                     log::warn!("Profile export: couldn't re-pack world '{}': {err}", e.name);

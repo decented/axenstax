@@ -6799,7 +6799,7 @@ impl HostedServer {
     /// legitimate placements. Make it refuse (and send the block back) when
     /// the remaining gains reach the server (inventory authority merges 2-3,
     /// the `ServerPlayer` vs `PlayerSlot` debt in CLAUDE.md).
-    fn validate_block_edit(
+    pub(crate) fn validate_block_edit(
         &self,
         i: usize,
         bc: &protocol::BlockChange,
