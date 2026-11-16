@@ -93,6 +93,9 @@ pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut 
     // sweep fills — removed after the write, a `/we` hive never filled).
     world.set_meta(key, 0);
     world.block_entities.remove(&key);
+    // Tier 3 §7.5 — an operator's write is not protected, but a Hearth written over is a broken
+    // Hearth: `set_block` tells the Place table in this same call, so the Place is Removed (or a
+    // village's hearth cleared) on this tick and no Place stands without its Hearth.
     world.set_block(x, y, z, new);
     if let Some(kind) = crate::power::device_kind_for_block(new) {
         world.insert_power_device(

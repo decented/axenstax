@@ -44,7 +44,9 @@ pub fn facing_from_look(fx: f32, fy: f32, fz: f32) -> Facing {
 /// fluids, bedrock, pistons, crops, etc. — so a push can never corrupt anything.
 pub fn is_pushable(id: BlockId) -> bool {
     use block::*;
-    matches!(
+    // Tier 3 §7.5 — a Hearth (and the Works blocks) is never moved, whatever else the list says.
+    !crate::places::protect::is_place_block(id)
+        && matches!(
         id,
         STONE | COBBLESTONE | DIRT | GRASS | SAND | GRAVEL | SANDSTONE
             | LIMESTONE | MARBLE | GRANITE | SLATE

@@ -1513,6 +1513,15 @@ pub fn tick_build_reporting(
             next_index += 1;
             continue;
         }
+        // Tier 3 §7.5 — a Hearth is founded by hand only: a Plan's Hearth cell is always
+        // skipped, and a cell already holding a standing Place's Hearth is skipped as a
+        // Commons-protected one is. Both cost no material (the item comes back with the
+        // leftovers).
+        if crate::places::protect::plan_skips(&world.places, cell.block_id, (wx, wy, wz), world.get_block(wx, wy, wz)) {
+            skipped.push(cell.block_id);
+            next_index += 1;
+            continue;
+        }
         // Living world S2 (Tier 2 §2.1) — nor may it stamp over a block someone
         // else built inside a Commons: skipped the same way, at no material cost
         // (the items come back with the other leftovers).
@@ -1684,7 +1693,11 @@ pub fn complete_build(
     }
     let Some(plaque_y) = (0..8)
         .map(|dy| ay + 1 + dy)
-        .find(|&y| !world.commons_protects(plaque_x, y, plaque_z, starter.as_ref()))
+        .find(|&y| {
+            !world.commons_protects(plaque_x, y, plaque_z, starter.as_ref())
+                // Nor does it replace a Hearth or any block a place protects (Tier 3 §7.5).
+                && !crate::places::protect::is_place_block(world.get_block(plaque_x, y, plaque_z))
+        })
     else {
         return Some(CompletedBuild { plaque: None, leftovers });
     };
