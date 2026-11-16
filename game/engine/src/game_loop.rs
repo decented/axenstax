@@ -12158,7 +12158,7 @@ impl super::GameState {
                                 self.toast = Some((
                                     format!(
                                         "Build guide for «{}» laid — gather the blocks shown, then build along.",
-                                        plan.name
+                                        crate::display_text::sanitise_line(&plan.name)
                                     ),
                                     Instant::now() + Duration::from_secs(4),
                                 ));
@@ -18881,7 +18881,7 @@ impl super::GameState {
                             self.toast = Some((
                                 format!(
                                     "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
-                                    plan.name,
+                                    crate::display_text::sanitise_line(&plan.name),
                                     mode.label()
                                 ),
                                 Instant::now() + std::time::Duration::from_secs(4),
@@ -20986,8 +20986,7 @@ impl super::GameState {
                                     format!(
                                         "Tipped {} sat to {}…",
                                         payout.credited,
-                                        &h.architect_npub
-                                            [..h.architect_npub.len().min(12)],
+                                        crate::display_text::short_author(&h.architect_npub, 12),
                                     )
                                 };
                                 self.toast = Some((

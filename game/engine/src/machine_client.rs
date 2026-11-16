@@ -206,7 +206,7 @@ impl GameState {
         }
         if batch.building_completed {
             self.toast = Some((
-                format!("\u{1F4DC} «{}» built — plaque placed", batch.build_name),
+                format!("\u{1F4DC} «{}» built — plaque placed", crate::display_text::sanitise_line(&batch.build_name)),
                 Instant::now() + Duration::from_secs(4),
             ));
         }

@@ -671,7 +671,7 @@ pub fn draw_build_guide_panel(
     registry: &crate::block::BlockRegistry,
     inventory: Option<&crate::inventory::Inventory>,
 ) {
-    let name = guide.name.as_str();
+    let name = crate::display_text::sanitise_line(&guide.name);
     let cells = guide.cells.as_slice();
     let origin = guide.origin;
     let statuses = crate::build_guide::verify(cells, origin, |x, y, z| world.get_block(x, y, z));

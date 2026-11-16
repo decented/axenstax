@@ -659,7 +659,8 @@ impl Item {
                     .join(" ")
             }
             Item::Tool(t) => t.name().to_string(),
-            Item::Plan(p) => p.name.clone(),
+            // Display only: the stored name and the Plan hash are untouched.
+            Item::Plan(p) => crate::display_text::sanitise_line(&p.name),
             Item::Armour(a) => crate::armour::armour_label(a.slot, a.material).to_string(),
             Item::Material(m) => match m {
                 MaterialId::Bellows => "Bellows".to_string(),
@@ -1845,6 +1846,22 @@ mod tests {
         ] {
             assert_eq!(Item::Material(m).max_stack(), 64, "{:?} should stack to 64", m);
         }
+    }
+
+    #[test]
+    fn a_plan_name_is_sanitised_for_display_only() {
+        let registry = crate::block::BlockRegistry::new();
+        let hostile = format!("Evil\nName\u{202E}{}", "\u{3042}".repeat(200));
+        let plan = crate::plan::PlanData { name: hostile.clone(), ..crate::plan::PlanData::render_stub(true) };
+        let hash = crate::plan::content_hash(&plan);
+        let shown = Item::Plan(plan.clone()).name(&registry);
+        assert!(shown.starts_with("EvilName"), "hidden characters out: {shown:?}");
+        assert!(shown.chars().all(|c| !c.is_control() && c != '\u{202E}'), "{shown:?}");
+        assert!(shown.chars().count() <= crate::display_text::LINE_MAX_CHARS, "{shown:?}");
+        assert!(shown.len() <= crate::display_text::LINE_MAX_BYTES, "{shown:?}");
+        // Display only: the stored name and the Plan hash are untouched.
+        assert_eq!(plan.name, hostile);
+        assert_eq!(crate::plan::content_hash(&plan), hash);
     }
 
     #[test]
