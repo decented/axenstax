@@ -959,6 +959,13 @@ impl super::GameState {
                     // own still duplicated power sim would darken the
                     // host's lit wire the moment anything nearby dirtied
                     // the network.
+                    // Tier 3 S1 (§3.1): a Hearth sent into a cell where this client's copy holds none,
+                    // just after this seat tried to break it, is a refused break: the line says why.
+                    if bc.new_block == crate::block::HEARTH
+                        && self.world.get_block(bc.x, bc.y, bc.z) != crate::block::HEARTH
+                    {
+                        self.note_hearth_sent_back([bc.x, bc.y, bc.z]);
+                    }
                     if self.world.apply_remote_block_change(bc) {
                         self.rebuild_chunk_at(bc.x, bc.y, bc.z);
                     }

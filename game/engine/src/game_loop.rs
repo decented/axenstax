@@ -4713,6 +4713,7 @@ impl super::GameState {
             || self.players[i].open_chest.is_some()
             || self.players[i].open_sign.is_some()
             || self.players[i].open_site_board.is_some()
+            || self.players[i].open_hearth.is_some()
             || self.players[i].explorer_state.is_some()
             // Spec 40 — the Workshop painter (player 0) is a modal editor.
             || (i == 0 && self.workshop_painter.open)
@@ -8311,6 +8312,7 @@ impl super::GameState {
                 || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
                 || p.open_sign.is_some()
                 || p.open_site_board.is_some()
+                || p.open_hearth.is_some()
                 || p.explorer_state.is_some()
         })
     }
@@ -8439,6 +8441,12 @@ impl super::GameState {
         }
         if p.open_site_board.is_some() {
             p.open_site_board = None;
+            return true;
+        }
+        if p.open_hearth.is_some() {
+            p.open_hearth = None;
+            // A joiner's view is closed with the server on the next frame (`close_hearth_window`
+            // runs when the draw finds the seat's window gone).
             return true;
         }
         if p.explorer_state.is_some() {
@@ -11816,6 +11824,7 @@ impl super::GameState {
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_site_board.is_some()
+                    || self.players[pidx].open_hearth.is_some()
                 {
                     // No-op; the workstation UI's own 'E' handler
                     // already closed it this frame.
@@ -12695,6 +12704,11 @@ impl super::GameState {
                                     true
                                 }
                             };
+                        // A joined seat's break is the server's to judge (`NotOfThisPlace`): the
+                        // attempt is noted, so a Hearth sent back there says why (`hearth_ui`).
+                        if blk == block::HEARTH && self.joined() {
+                            self.note_hearth_break_tried(pidx, [pos[0], pos[1], pos[2]]);
+                        }
                         // Spec 36 — releasing a plot: if the broken block is
                         // a PLOT_MARKER the player owns (or creative), drop
                         // its PlotData. Non-owner breaking a foreign marker
@@ -15601,6 +15615,21 @@ impl super::GameState {
                         self.players[pidx].open_site_board = Some((pos[0], pos[1], pos[2]));
                         self.players[pidx].place_cooldown = 8;
                         if pidx == 0 { self.release_cursor(); }
+                        continue;
+                    } else if target_blk == block::HEARTH
+                        && crate::hearth_ui::use_opens_hearth(
+                            intent.place_block,
+                            intent.cursor_captured,
+                            self.seat_modal_open(pidx),
+                            self.hearth_names_a_place([pos[0], pos[1], pos[2]]),
+                        )
+                    {
+                        // Living world Tier 3 S1 — Use on a Hearth that a standing Place names
+                        // opens its window, through the same `Action::Use` as every other block
+                        // (whatever it is bound to). A Hearth no standing Place names is an
+                        // ordinary block and falls through to placing.
+                        self.open_hearth_window(pidx, [pos[0], pos[1], pos[2]]);
+                        self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::OAK_SIGN {
                         // Wave 2c — right-click a placed Sign to re-edit its text.
@@ -18524,6 +18553,9 @@ impl super::GameState {
                 crate::screen::ScreenContent::LocalPlayer(idx) => *idx,
             };
             if pidx >= self.players.len() { continue; }
+            // Tier 3 S1 (§11.3) — the Hearth window stays true: closed on death, out of reach or
+            // when the place goes, and the server told when a joined seat's window is gone.
+            self.sync_hearth_window(pidx);
             // Audit 2026-09-27 / review W4 S4 — the sats-only economy dialogs
             // open only while sats are on for this server AND player (never
             // on web). Closed here, before any dialog draws.
@@ -20260,6 +20292,10 @@ impl super::GameState {
                         }
                     }
                 }
+            } else if let Some(hearth_cell) = self.players[pidx].open_hearth {
+                // Living world Tier 3 S1 — the Hearth window (`hearth_ui`): a local seat's body
+                // is built in place, a joiner's is the server's.
+                self.draw_hearth_window(pidx, hearth_cell);
             } else if let Some(board_pos) = self.players[pidx].open_bounty_board {
                 // Spec 33 Phase 8 — Mob Bounty Board dialog. Server-
                 // issued; one row per active bounty + Claim button.

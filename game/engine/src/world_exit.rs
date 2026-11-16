@@ -613,7 +613,13 @@ impl crate::GameState {
         self.island_return = None;
         self.pending_workshop_for_skin = false;
         self.region_broadcast_queue.clear();
-        // TODO(Tier 3 S1, the Hearth window step): clear the Hearth window and the edge toasts here (T §11.2, "Lifetime").
+        // Tier 3 S1 (T §11.2, "Lifetime"): the Hearth window and the refused-break note go with the
+        // world (a joined client's own view state goes with its connection, dropped below).
+        // TODO(Tier 3 S1, step 6): clear the edge toasts here too, once they exist.
+        for p in &mut self.players {
+            p.open_hearth = None;
+            p.hearth_break_tried = None;
+        }
         // Spec 40 — the wardrobe is a GLOBAL asset, flushed whatever happened
         // to the world (the debounce may not have fired yet).
         if self.wardrobe_dirty {

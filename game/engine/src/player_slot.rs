@@ -288,6 +288,16 @@ pub struct PlayerSlot {
     /// player has open. None = no board window showing. Set on right-click;
     /// cleared on Done / Esc / the block going.
     pub open_site_board: Option<(i32, i32, i32)>,
+    /// Living world Tier 3 S1 — world-space position of the Hearth whose window the player has
+    /// open (`hearth_ui`). None = no Hearth window showing. Set on Use of a Hearth that a standing
+    /// Place names; cleared on Done / Esc / walking out of reach / death / the block going. A
+    /// joiner's body is the server's (`RemoteClient::hearth_body`), a local seat's is built in
+    /// place (`places::standing::view_body`).
+    pub open_hearth: Option<(i32, i32, i32)>,
+    /// Tier 3 S1 (§3.1) — a joined seat's last attempt to break a Hearth: the cell and when. A
+    /// Hearth the server then sends back at that cell is a refused break, and the client shows
+    /// the line its knowledge of the place picks (`hearth_ui::break_refused_line`).
+    pub hearth_break_tried: Option<([i32; 3], web_time::Instant)>,
     /// Spec 33 Mob Bounty Board — world-space position of a
     /// BOUNTY_BOARD the player has open. None = no bounty UI is
     /// showing. Set on right-click; cleared on Close / Esc / break.
@@ -415,6 +425,7 @@ impl PlayerSlot {
             || self.open_chest.is_some()
             || self.open_sign.is_some()
             || self.open_site_board.is_some()
+            || self.open_hearth.is_some()
             || self.open_bounty_board.is_some()
             || self.open_tip_jar.is_some()
             || self.open_repair_bench.is_some()
@@ -444,6 +455,7 @@ impl PlayerSlot {
         self.open_chest = None;
         self.open_sign = None;
         self.open_site_board = None;
+        self.open_hearth = None;
         self.open_bounty_board = None;
         self.open_tip_jar = None;
         self.open_repair_bench = None;
@@ -524,6 +536,8 @@ impl PlayerSlot {
             was_in_water: false,
             open_sign: None,
             open_site_board: None,
+            open_hearth: None,
+            hearth_break_tried: None,
             open_bounty_board: None,
             open_tip_jar: None,
             open_repair_bench: None,
