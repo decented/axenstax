@@ -215,6 +215,12 @@ fn an_invalid_row_is_dropped_never_a_panic() {
     saved.places.push(bad(&|p| {
         p.members.push(SavedMember { key: AuthorKey::Local(0), joined_seq: 0, joined_lived_day: 0, last_name: "x".repeat(33) })
     }));
+    saved.places.push(bad(&|p| p.life_rem = 360));
+    saved.places.push(bad(&|p| p.life_rem = -2_400));
+    saved.places.push(bad(&|p| p.asks = [13, 0, 0]));
+    saved.places.push(bad(&|p| p.asks = [255, 0, 0]));
+    saved.places.push(bad(&|p| p.eco_mark = 1_001));
+    saved.places.push(bad(&|p| p.eco_mark_prev = 65_535));
     saved.places.push(good.clone()); // a second row for the first key
     saved.machines.push(SavedMachine { cell: (0, 0, 0), kind: 4, last_output_tick: None, timer: 0, grove: 0 });
     saved.shelf_days.push(SavedShelfDay { cell: (0, 0, 0), day: 0, start_fill: 128 });
@@ -326,4 +332,113 @@ fn the_saved_tails_keep_their_order_in_the_bytes() {
     let mut want = cell;
     want.extend(local7);
     assert_eq!(bincode::serialize(&l).unwrap(), want);
+}
+
+fn at(cx: i32, cz: i32) -> SavedPlace {
+    SavedPlace { key: (cx, cz), ..sample_place() }
+}
+
+fn saved_with(places: Vec<SavedPlace>) -> SavedPlaces {
+    SavedPlaces { places, ..Places::default().to_saved(1) }
+}
+
+#[test]
+fn a_life_remainder_the_ease_cannot_leave_is_dropped() {
+    // Going up the remainder is below 360, going down it is above -2,400 (T 3.4).
+    let with = |rem: i16| {
+        let mut p = at(0, 0);
+        p.life_rem = rem;
+        Places::from_saved(saved_with(vec![p])).0.places.len()
+    };
+    assert_eq!((with(359), with(-2_399), with(0)), (1, 1, 1));
+    assert_eq!((with(360), with(2_399), with(-2_400), with(i16::MAX), with(i16::MIN)), (0, 0, 0, 0, 0));
+    // The input of the review: life 500, rem 2,399 would ease past its aim.
+    let mut p = at(0, 0);
+    (p.life, p.life_rem, p.life_known) = (500, 2_399, true);
+    assert!(Places::from_saved(saved_with(vec![p])).0.places.is_empty());
+}
+
+#[test]
+fn a_row_over_an_accepted_footprint_is_dropped_and_the_earlier_key_wins() {
+    let (t, _) = Places::from_saved(saved_with(vec![at(0, 0), at(1, 0), at(8, 8), at(9, 0), at(0, 9), at(9, 9)]));
+    let kept: Vec<_> = t.places.keys().map(|k| k.to_tuple()).collect();
+    assert_eq!(kept, vec![(0, 0), (0, 9), (9, 0), (9, 9)], "(1,0) and (8,8) overlap (0,0); 9 apart does not");
+    // Rows out of key order: still the earlier key (the lower one) that stands.
+    let (t, _) = Places::from_saved(saved_with(vec![at(1, 0), at(0, 0)]));
+    assert_eq!(t.places.keys().map(|k| k.to_tuple()).collect::<Vec<_>>(), vec![(0, 0)]);
+    // A Removed Place still holds its footprint, and loses to an earlier key like any.
+    let mut removed = at(0, 0);
+    removed.kind = PlaceKind::Removed.code();
+    let (t, _) = Places::from_saved(saved_with(vec![removed.clone(), at(1, 0)]));
+    assert_eq!(t.places.len(), 1);
+    assert!(t.places[&key(0, 0)].removed());
+    let (t, _) = Places::from_saved(saved_with(vec![at(-1, 0), removed]));
+    assert_eq!(t.places.len(), 1, "a removed row over an accepted Place is dropped");
+    assert!(!t.places[&key(-1, 0)].removed());
+}
+
+#[test]
+fn a_table_past_max_places_drops_the_rest_and_removed_places_count() {
+    let rows: Vec<SavedPlace> = (0..MAX_PLACES as i32 + 1)
+        .map(|i| {
+            let mut p = at(9 * i, 0);
+            if i % 2 == 1 {
+                p.kind = PlaceKind::Removed.code();
+            }
+            p
+        })
+        .collect();
+    let (t, _) = Places::from_saved(saved_with(rows));
+    assert_eq!(t.places.len(), MAX_PLACES);
+    assert!(t.places.contains_key(&key(9 * (MAX_PLACES as i32 - 1), 0)), "the earlier keys stand");
+    assert!(!t.places.contains_key(&key(9 * MAX_PLACES as i32, 0)), "the 1,025th is dropped");
+    assert_eq!(t.places.values().filter(|p| p.removed()).count(), MAX_PLACES / 2);
+}
+
+#[test]
+fn an_ask_outside_the_list_or_a_mark_above_1000_drops_the_row() {
+    let with = |f: &dyn Fn(&mut SavedPlace)| {
+        let mut p = at(0, 0);
+        f(&mut p);
+        Places::from_saved(saved_with(vec![p])).0.places.len()
+    };
+    assert_eq!(with(&|p| p.asks = [12, 0, 1]), 1, "ids 0 to 12 are the list, built or not");
+    assert_eq!(with(&|p| p.eco_mark = 1_000), 1);
+    assert_eq!(with(&|p| p.eco_mark_prev = 1_000), 1);
+    assert_eq!(with(&|p| p.asks = [0, 13, 0]), 0);
+    assert_eq!(with(&|p| p.asks = [255, 0, 0]), 0);
+    assert_eq!(with(&|p| p.eco_mark = 65_535), 0);
+    assert_eq!(with(&|p| p.eco_mark_prev = 1_001), 0);
+}
+
+#[test]
+fn a_duplicate_nested_row_is_dropped_and_the_first_stands() {
+    let a = AuthorKey::Local(1);
+    let b = AuthorKey::Local(2);
+    let member = |key: &AuthorKey, day: u32| SavedMember { key: key.clone(), joined_seq: 0, joined_lived_day: day, last_name: String::new() };
+    let pending = |key: &AuthorKey, earned: u8| SavedPending {
+        key: key.clone(),
+        earned,
+        welcomed: false,
+        gave_day: 0,
+        gave_net: 0,
+        last_deed_lived_day: 0,
+        last_name: String::new(),
+    };
+    let mut p = at(0, 0);
+    p.members = vec![member(&a, 1), member(&a, 2), member(&b, 3)];
+    p.pending = vec![pending(&a, 1), pending(&a, 2), pending(&b, 3)];
+    let mut saved = saved_with(vec![p]);
+    let cell = (4, 5, 6);
+    saved.lighters = vec![SavedLighter { cell, key: a.clone() }, SavedLighter { cell, key: b.clone() }];
+    saved.crews = vec![(1, 2, 3), (1, 2, 3), (4, 5, 6)];
+    let (t, _) = Places::from_saved(saved);
+    let place = &t.places[&key(0, 0)];
+    assert_eq!(place.members.len(), 2);
+    assert_eq!(place.members[&a].joined_lived_day, 1, "the first row stands");
+    assert_eq!(place.pending.len(), 2);
+    assert_eq!(place.pending[&a].earned, 1);
+    assert_eq!(t.lighters.len(), 1);
+    assert_eq!(t.lighters[&cell], a);
+    assert_eq!(t.crews.len(), 2);
 }

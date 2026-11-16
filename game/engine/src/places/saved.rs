@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::authorship::AuthorKey;
 
-use super::land::Land;
+use super::land::{Land, ASK_IN_BUILD};
+use super::scan::{TAU_DOWN, TAU_UP};
 use super::state::{
     Column, Machine, Member, Pending, Place, PlaceKey, PlaceKind, Places, RungState, ShelfDay,
-    ECO_MAX, ECO_UNSCANNED, FOOTPRINT_COLUMNS, FULL,
+    ECO_MAX, ECO_UNSCANNED, FOOTPRINT_COLUMNS, FULL, MAX_PLACES,
 };
 
 /// Longest `last_name`, in bytes.
@@ -147,7 +148,12 @@ impl Places {
     }
 
     /// The table a saved form holds, and the pace it carried. Every invalid row
-    /// is dropped with a warning; the later of two rows with one key is dropped.
+    /// is dropped with a warning. Rows are taken in key order (a stable sort of
+    /// the saved list, which is sorted already), so the earlier key wins: the
+    /// later of two rows with one key, a row whose footprint overlaps an
+    /// accepted Place of any kind (a Removed one included), and any row past
+    /// `MAX_PLACES` are dropped. Duplicate nested rows (members, pending,
+    /// lighters, crews) are warned drops too.
     pub fn from_saved(saved: SavedPlaces) -> (Places, u8) {
         let mut out = Places {
             lived_ticks: saved.lived_ticks,
@@ -155,13 +161,23 @@ impl Places {
             scan_after: saved.scan_after.map(PlaceKey::from_tuple),
             ..Places::default()
         };
-        for row in saved.places {
+        let mut rows = saved.places;
+        rows.sort_by_key(|r| r.key);
+        for row in rows {
             let key = PlaceKey::from_tuple(row.key);
             match restore_place(row) {
-                Ok(place) if !out.places.contains_key(&key) => {
+                Ok(_) if out.places.contains_key(&key) => {
+                    log::warn!("places: dropped a second row for key {key:?}");
+                }
+                Ok(_) if out.places.len() >= MAX_PLACES => {
+                    log::warn!("places: dropped the row for key {key:?}: the table holds {MAX_PLACES} Places");
+                }
+                Ok(_) if out.overlaps_any(key) => {
+                    log::warn!("places: dropped the row for key {key:?}: its footprint overlaps another Place");
+                }
+                Ok(place) => {
                     out.places.insert(key, place);
                 }
-                Ok(_) => log::warn!("places: dropped a second row for key {key:?}"),
                 Err(why) => log::warn!("places: dropped the row for key {key:?}: {why}"),
             }
         }
@@ -175,7 +191,11 @@ impl Places {
                 Machine { kind: m.kind, last_output_tick: m.last_output_tick, timer: m.timer, grove: m.grove },
             );
         }
-        out.crews = saved.crews.into_iter().collect();
+        for cell in saved.crews {
+            if !out.crews.insert(cell) {
+                log::warn!("places: dropped a second crew row at {cell:?}");
+            }
+        }
         for d in saved.shelf_days {
             if d.start_fill > 127 || out.shelf_days.contains_key(&d.cell) {
                 log::warn!("places: dropped a shelf baseline at {:?}", d.cell);
@@ -184,7 +204,11 @@ impl Places {
             out.shelf_days.insert(d.cell, ShelfDay { day: d.day, start_fill: d.start_fill });
         }
         for l in saved.lighters {
-            out.lighters.entry(l.cell).or_insert(l.key);
+            if out.lighters.contains_key(&l.cell) {
+                log::warn!("places: dropped a second lighter row at {:?}", l.cell);
+                continue;
+            }
+            out.lighters.insert(l.cell, l.key);
         }
         (out, saved.pace)
     }
@@ -258,8 +282,15 @@ fn restore_place(row: SavedPlace) -> Result<Place, &'static str> {
     if row.life > 1_000 {
         return Err("life above 1,000");
     }
-    if i32::from(row.life_rem).abs() >= 2_400 {
+    // The ease leaves |rem| < tau: tau is 360 going up and 2,400 going down (T §3.4).
+    if !(-(TAU_DOWN - 1)..=TAU_UP - 1).contains(&i32::from(row.life_rem)) {
         return Err("life remainder out of range");
+    }
+    if row.asks.iter().any(|&a| usize::from(a) >= ASK_IN_BUILD.len()) {
+        return Err("an ask that is not in the list");
+    }
+    if row.eco_mark > 1_000 || row.eco_mark_prev > 1_000 {
+        return Err("an ecological mark above 1,000");
     }
     if row.rungs.iter().any(|r| r.progress > FULL) {
         return Err("progress above 10^9");
@@ -304,22 +335,32 @@ fn restore_place(row: SavedPlace) -> Result<Place, &'static str> {
     place.strain2 = row.strain2;
     place.ballast15 = row.ballast15;
     for m in row.members {
-        place.members.entry(m.key).or_insert(Member {
-            joined_seq: m.joined_seq,
-            joined_lived_day: m.joined_lived_day,
-            last_name: m.last_name,
-        });
+        if place.members.contains_key(&m.key) {
+            log::warn!("places: dropped a second member row in {:?}", place.key);
+            continue;
+        }
+        place.members.insert(
+            m.key,
+            Member { joined_seq: m.joined_seq, joined_lived_day: m.joined_lived_day, last_name: m.last_name },
+        );
     }
     place.next_seq = row.next_seq;
     for q in row.pending {
-        place.pending.entry(q.key).or_insert(Pending {
-            earned: q.earned,
-            welcomed: q.welcomed,
-            gave_day: q.gave_day,
-            gave_net: q.gave_net,
-            last_deed_lived_day: q.last_deed_lived_day,
-            last_name: q.last_name,
-        });
+        if place.pending.contains_key(&q.key) {
+            log::warn!("places: dropped a second pending row in {:?}", place.key);
+            continue;
+        }
+        place.pending.insert(
+            q.key,
+            Pending {
+                earned: q.earned,
+                welcomed: q.welcomed,
+                gave_day: q.gave_day,
+                gave_net: q.gave_net,
+                last_deed_lived_day: q.last_deed_lived_day,
+                last_name: q.last_name,
+            },
+        );
     }
     Ok(place)
 }

@@ -152,3 +152,21 @@ fn tombstones_past_the_cap_raise_the_floor() {
     small.clear();
     assert!(small.is_waiting() && small.is_empty() && small.floor() == 0);
 }
+
+#[test]
+fn held_packets_are_applied_in_sequence_order_not_arrival_order() {
+    // Cap 2. In sequence order (2 view B, 3 gone A, 4 gone C, 5 gone D) the cap drops
+    // A's tombstone, then C's, and B stays live. In arrival order the cap would
+    // raise the floor to 4 before B (seq 2) and A's gone (seq 3) were applied,
+    // so both would be skipped and A would stay live: only the sort tells them apart.
+    let mut m = RemotePlaces::with_cap(2);
+    m.receive(gone(4, &[(3, 1)]));
+    m.receive(gone(5, &[(4, 1)]));
+    m.receive(views(2, false, &[(2, 1, "B")]));
+    m.receive(gone(3, &[(1, 1)]));
+    assert!(m.is_waiting() && m.held_len() == 4);
+    m.receive(views(1, true, &[(1, 1, "A")]));
+    assert_eq!(m.view(k(2)), Some((1, &"B")), "B is live");
+    assert_eq!(m.view(k(1)), None, "A is gone");
+    assert_eq!(m.tombstone(k(1)), None, "A's tombstone was the lowest seq and went first");
+}

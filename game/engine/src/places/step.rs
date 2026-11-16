@@ -76,10 +76,19 @@ pub fn rise(need_eff: u32, s: u32, w10: u64, unit: u64) -> u64 {
     num.checked_div(den).unwrap_or(0)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test only: how many times `fall` has been worked on this thread, so a
+    /// test can see that a branch the spec says never works it does not.
+    pub(super) static FALL_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// `fall` in billionths, in `u128`, rounded down:
 /// `10^9 * dt * (need_eff - 2s) * strain2 * 15 * 10 / (need_eff * 2 * ballast15 * 4 * w10 * unit)`.
 /// Only meaningful where `2s < need_eff`; elsewhere it is 0 rather than a wrap.
 pub fn fall(need_eff: u32, s: u32, strain2: u8, ballast15: u8, w10: u64, unit: u64) -> u64 {
+    #[cfg(test)]
+    FALL_CALLS.with(|n| n.set(n.get() + 1));
     let Some(gap) = need_eff.checked_sub(s.saturating_mul(2)).filter(|g| *g > 0) else { return 0 };
     let num = 1_000_000_000u128
         * u128::from(STEP_TICKS)
@@ -190,8 +199,10 @@ pub struct StepCtx {
 /// One Places step (T §11.1, "Each run"), in its order: add to `lived_ticks`,
 /// expire removed Places, spend the 3 scan slots, then for each active Place in
 /// key order ease Life, take the day mark, recount when due and step the rungs.
-/// Pace 0 and Creative step nothing. (The Hearth-cell check, village founding
-/// and keg lighters need the world and are done by the caller before this.)
+/// Pace 0 and Creative step nothing, and the expiry of removed Places is part
+/// of that (T §2.3: state frozen). (The Hearth-cell check, village founding and
+/// keg lighters need the world and are done by the caller before this; the
+/// caller skips them while `Places::creative` is set, village founding too.)
 pub fn step_places(places: &mut Places, ctx: &StepCtx, reads: &mut dyn StepReads) {
     let Some(unit) = unit_ticks(ctx.turn) else { return };
     if places.creative {

@@ -413,14 +413,25 @@ fn the_fall_is_never_worked_where_half_the_need_is_met() {
             }
         }
     }
-    // The step holds there, quiet or not.
+    // The step holds there, quiet or not, and never works `fall` out: a hold
+    // branch that called it would pass the progress check, because `fall` is 0
+    // there, so the call count is what proves the spec's "never worked".
+    let fall_calls = || super::step::FALL_CALLS.with(|n| n.get());
     for alive in [true, false] {
         for supply in [2u32, 3] {
             let mut rungs = [RungState { progress: 600_000_000, plentiful: true }; 5];
+            let before = fall_calls();
             step_rungs(&mut rungs, &[supply; 5], &[4; 5], alive, 6, 15, unit);
             assert!(rungs.iter().all(|r| r.progress == 600_000_000), "supply {supply} of 4, alive {alive}");
+            assert_eq!(fall_calls(), before, "supply {supply} of 4, alive {alive}: fall was worked out");
         }
     }
+    // The counter does see a fall: below half the need it is worked out, once a rung.
+    let mut rungs = [RungState { progress: 600_000_000, plentiful: true }; 5];
+    let before = fall_calls();
+    step_rungs(&mut rungs, &[1; 5], &[4; 5], true, 6, 15, unit);
+    assert_eq!(fall_calls(), before + 5, "the counter is live");
+    assert!(rungs.iter().all(|r| r.progress < 600_000_000));
     let mut rungs = [RungState { progress: 600_000_000, plentiful: true }; 5];
     step_rungs(&mut rungs, &[4; 5], &[4; 5], false, 6, 15, unit);
     assert!(rungs.iter().all(|r| r.progress == 600_000_000), "a quiet place holds even at full supply");
