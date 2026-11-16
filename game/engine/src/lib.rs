@@ -681,6 +681,8 @@ mod wasm_auth;
 // Cross-platform archive helpers (pack/unpack + dedupe_world_name).
 // No cfg gate — compiles on native and wasm32.
 mod world_archive;
+// Cross-platform: the one sanitiser for Plan, plaque and handle display text.
+mod display_text;
 // Native-only world export / import: bridges world_archive <-> on-disk folders.
 // Uses std::fs, so wasm32 must not compile it.
 #[cfg(not(target_arch = "wasm32"))]

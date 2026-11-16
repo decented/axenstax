@@ -164,8 +164,7 @@ pub fn show_bell_dialog(
                                         let credit = if architect_known {
                                             format!(
                                                 "by {}…",
-                                                &house.architect_npub
-                                                    [..house.architect_npub.len().min(12)],
+                                                crate::plan::short_npub(&house.architect_npub, 12),
                                             )
                                         } else {
                                             "(unsigned)".to_string()

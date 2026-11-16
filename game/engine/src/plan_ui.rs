@@ -557,7 +557,7 @@ pub fn show_inspect_dialog(
             ui.vertical_centered(|ui| {
                 ui.add_space(14.0);
                 ui.label(
-                    egui::RichText::new(format!("\u{1F4DC} {}", plan.name))
+                    egui::RichText::new(format!("\u{1F4DC} {}", crate::display_text::sanitise_line(&plan.name)))
                         .size(22.0)
                         .strong()
                         .color(egui::Color32::from_rgb(230, 200, 120)),
@@ -736,7 +736,7 @@ pub fn plaque_lines(chain: &[crate::plan::DerivationLink], counts: Option<crate:
         let after = if earlier.is_empty() {
             String::new()
         } else {
-            let names: Vec<&str> = earlier.iter().map(|l| l.plan_name.as_str()).collect();
+            let names: Vec<String> = earlier.iter().map(|l| crate::display_text::sanitise_line(&l.plan_name)).collect();
             format!(", after {}", names.join(", "))
         };
         lines.push(format!("{head}{after}"));
@@ -759,6 +759,14 @@ pub fn plaque_lines(chain: &[crate::plan::DerivationLink], counts: Option<crate:
         }
     }
     lines
+}
+
+/// Is the plaque's "Tip" button drawn for `link`? Only when tips are visible AND
+/// the link names an author: an unsigned link has no recipient, so the button is
+/// not drawn at all (Spec "Between Worlds" §1 item 5). The drawing code calls
+/// this one predicate, so a test of it is a test of what the player can reach.
+pub fn tip_button_drawn(tips_visible: bool, link: &crate::plan::DerivationLink) -> bool {
+    tips_visible && !link.author_npub.is_empty()
 }
 
 /// Render the Architect's Plaque attribution dialog. Shows the
@@ -858,21 +866,19 @@ pub fn show_plaque_dialog(
                     let village_clause = credit
                         .village_name
                         .as_deref()
-                        .map(|n| format!(" of {n}"))
+                        .map(|n| format!(" of {}", crate::display_text::sanitise_line(n)))
                         .unwrap_or_default();
                     let commissioner = if credit.commissioner_npub.is_empty() {
                         "an unsigned commissioner".to_string()
                     } else {
-                        format!(
-                            "{}…",
-                            &credit.commissioner_npub
-                                [..credit.commissioner_npub.len().min(12)]
-                        )
+                        // By characters, never by byte index: a hand-made save's
+                        // commissioner line can hold a multibyte character.
+                        format!("{}…", crate::plan::short_npub(&credit.commissioner_npub, 12))
                     };
                     ui.label(
                         egui::RichText::new(format!(
                             "Built by {}{village_clause} for {commissioner}",
-                            credit.villager_name
+                            crate::display_text::sanitise_line(&credit.villager_name)
                         ))
                         .size(12.0)
                         .italics()
@@ -908,7 +914,7 @@ pub fn show_plaque_dialog(
                 ui.horizontal(|ui| {
                     ui.add_space(36.0);
                     ui.label(
-                        egui::RichText::new(format!("{arrow}  {}", link.plan_name))
+                        egui::RichText::new(format!("{arrow}  {}", crate::display_text::sanitise_line(&link.plan_name)))
                             .size(14.0)
                             .strong()
                             .color(egui::Color32::from_rgb(220, 220, 220)),
@@ -930,26 +936,21 @@ pub fn show_plaque_dialog(
                         .italics()
                         .color(egui::Color32::from_rgb(160, 160, 180)),
                     );
-                    // Spec 25 Phase 7 — per-architect tip button.
-                    // Disabled when (a) the link is unsigned (no
-                    // recipient address) or (b) the player can't
-                    // send sats (Charter / server-policy off).
-                    if !tips_visible {
+                    // Spec 25 Phase 7 — per-architect tip button. Not drawn at
+                    // all for an unsigned link (no recipient address, so no
+                    // mark can ever reach it; B §1 item 5) or when tips are
+                    // hidden; dimmed when the player can't send sats
+                    // (Charter / server-policy off).
+                    if !tip_button_drawn(tips_visible, link) {
                         return;
                     }
-                    let can_tip = tip_eligible && !link.author_npub.is_empty();
                     let btn = egui::Button::new(egui::RichText::new("Tip 1 sat").size(11.0));
-                    let resp = ui.add_enabled(can_tip, btn);
+                    let resp = ui.add_enabled(tip_eligible, btn);
                     if resp.clicked() {
                         outcome = PlaqueDialogOutcome::TipLink(i);
                     }
-                    if !can_tip {
-                        let reason = if link.author_npub.is_empty() {
-                            "Architect is unsigned — no tip target."
-                        } else {
-                            "Bitcoin disabled for this account / server."
-                        };
-                        resp.on_hover_text(reason);
+                    if !tip_eligible {
+                        resp.on_hover_text("Bitcoin disabled for this account / server.");
                     }
                 });
             }

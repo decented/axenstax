@@ -8184,17 +8184,8 @@ const MAX_HANDLE_CHARS: usize = 32;
 /// [`MAX_HANDLE_CHARS`]. Applied to verified handles and guest names alike.
 #[cfg(not(target_arch = "wasm32"))]
 fn sanitise_handle(raw: &str) -> String {
-    fn hidden(c: char) -> bool {
-        c.is_control()
-            || matches!(c,
-                '\u{200B}'..='\u{200F}'   // zero-width space/joiners, LRM/RLM
-                | '\u{202A}'..='\u{202E}' // bidi embeddings/overrides
-                | '\u{2060}'..='\u{2069}' // word joiner … bidi isolates
-                | '\u{061C}'              // Arabic letter mark
-                | '\u{FEFF}')             // BOM / zero-width no-break space
-    }
-    let cleaned: String = raw.chars().filter(|c| !hidden(*c)).collect();
-    cleaned.trim().chars().take(MAX_HANDLE_CHARS).collect::<String>().trim().to_string()
+    // 32 characters and 32 bytes: the wire's cap on a name.
+    crate::display_text::sanitise(raw, MAX_HANDLE_CHARS, MAX_HANDLE_CHARS)
 }
 
 /// A guest's (unverified) name. It is **always** marked ` (guest)` — not only on

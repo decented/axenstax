@@ -1,0 +1,86 @@
+//! One shared sanitiser for player-typed text that is drawn on a screen
+//! (Plan names, plaque lines, display handles). Cross-platform: it compiles
+//! for the web build too, where Plan and plaque displays live.
+//!
+//! The rule (Spec "Between Worlds and Safeguarding" §1 item 4): control and
+//! bidirectional characters come out first, then the text is cut at a
+//! character boundary so the result fits BOTH a character limit and a byte
+//! limit. Nothing here ever slices a string by byte index.
+
+/// Display lines for a Plan or a plaque (characters).
+pub const LINE_MAX_CHARS: usize = 32;
+/// Display lines for a Plan or a plaque (bytes).
+pub const LINE_MAX_BYTES: usize = 128;
+
+/// Is `c` one that could reorder or hide text, or that draws nothing: a control
+/// character, a bidi embedding, override or isolate, a zero-width character, a
+/// directional mark or the byte-order mark.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{200B}'..='\u{200F}'   // zero-width space/joiners, LRM/RLM
+            | '\u{202A}'..='\u{202E}' // bidi embeddings/overrides
+            | '\u{2060}'..='\u{2069}' // word joiner ... bidi isolates
+            | '\u{061C}'              // Arabic letter mark
+            | '\u{FEFF}')             // BOM / zero-width no-break space
+}
+
+/// `text` with hidden characters removed, trimmed, and cut at a character
+/// boundary to at most `max_chars` characters and at most `max_bytes` bytes
+/// (whichever is shorter), trimmed again so a cut never leaves trailing space.
+pub fn sanitise(text: &str, max_chars: usize, max_bytes: usize) -> String {
+    let cleaned: String = text.chars().filter(|c| !hidden(*c)).collect();
+    let mut out = String::new();
+    for (chars, c) in cleaned.trim().chars().enumerate() {
+        if chars == max_chars || out.len() + c.len_utf8() > max_bytes {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim().to_string()
+}
+
+/// [`sanitise`] with the Plan and plaque display limits.
+pub fn sanitise_line(text: &str) -> String {
+    sanitise(text, LINE_MAX_CHARS, LINE_MAX_BYTES)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitise_cuts_at_a_character_boundary_within_both_limits() {
+        // Hidden characters go first, so they never spend the budget.
+        assert_eq!(sanitise("Buil\u{202E}der", 32, 32), "Builder");
+        assert_eq!(sanitise("a\nb\u{200B}c\u{2066}d", 32, 32), "abcd");
+        assert_eq!(sanitise("\u{202E}\u{200F}", 32, 32), "");
+        // The character limit.
+        assert_eq!(sanitise(&"x".repeat(100), 32, 128).chars().count(), 32);
+        // The byte limit cuts inside no character: 20 three-byte characters
+        // are 60 bytes, so a 32-byte limit keeps 10 whole characters (30).
+        let wide = "\u{3042}".repeat(20);
+        let cut = sanitise(&wide, 32, 32);
+        assert_eq!(cut, "\u{3042}".repeat(10));
+        assert!(cut.len() <= 32 && cut.chars().count() <= 32);
+        // A four-byte character that would straddle the limit is dropped whole.
+        let emoji = format!("{}{}", "a".repeat(30), "\u{1F600}");
+        assert_eq!(sanitise(&emoji, 32, 32), "a".repeat(30));
+        // Both limits hold on every prefix length of a mixed string.
+        let mixed = "a\u{e9}\u{3042}\u{1F600}".repeat(12);
+        for chars in 0..40 {
+            for bytes in 0..60 {
+                let s = sanitise(&mixed, chars, bytes);
+                assert!(s.chars().count() <= chars && s.len() <= bytes, "{chars}/{bytes}: {s:?}");
+                assert!(mixed.starts_with(&s), "a cut keeps a prefix");
+            }
+        }
+        // Trimming: a cut never leaves trailing space, and leading space is free.
+        assert_eq!(sanitise("  Builder  ", 32, 32), "Builder");
+        assert_eq!(sanitise("ab cd", 3, 32), "ab");
+        // Zero limits give nothing, never a panic.
+        assert_eq!(sanitise("anything", 0, 0), "");
+        // The Plan and plaque limits.
+        assert_eq!(sanitise_line(&"y".repeat(200)).chars().count(), LINE_MAX_CHARS);
+    }
+}
