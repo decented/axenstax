@@ -2448,6 +2448,18 @@ against the slice before allocating.
       Plot at once; (5) *identities and times*: an export (`pack_world_for_export`, which the web Backup download
       also takes) and an import both drop the whole field, a handover's transfer copy keeps it, and it is never on
       the wire or shown. See `docs/superpowers/specs/2026-11-09-living-world-tier2.md` §5.
+    - **World export scrub (slice S0, no save or wire number moves).** `world_archive::pack_world_for_export` is the
+      one export funnel (native Save-As, the transfer folder, replay snapshots, the web Backup download and profile
+      export). It calls `world_export::scrub_for_export`: first the Plan author preflight, which refuses the export
+      (`Err(world_export::PLAN_AUTHOR_REFUSAL)`, nothing packed) when any `PlanData` or `DerivationLink` the save
+      holds, in any item stack (a grave's whole saved list, 36 or 37 entries), laid blueprint, latent print,
+      construction anchor, plaque chain or steed pack, names an author; then the scrub, which clears
+      `WorldMeta.owner_pubkey`, `published_to` and `world_override` and hands every Plot, Vendor, Tip Jar, Auction,
+      Market Hub, pet, kept steed, legacy pet in a player row and builder credit to local seat 0 (an Auction's standing
+      bid is removed), beside the existing `pop_secret`, `block_authors` and `plot_succession` strips. Both walks
+      destructure `WorldSave` with no `..`, so a field added later must say whether it names anyone. Free text and
+      pictures a player made travel as they are. `unpack_world_for_import` is unchanged. The importer's first
+      signed-in save claims the unowned world (`WorldMeta::claim_owner`).
     - **Layout revision 7 and the Blighted Crop (format 66, living world Tier 2 S8, 2026-11-09).** Block id
       377, `BLIGHTED_CROP` (a crop taken by blight: a plant, non-solid and transparent, on the
       wheat stage-2 texture layer, drawn ash grey since 2026-11-12, Spec 03 §7.5a; breaks to nothing; never "placed", so it carries no author), follows the

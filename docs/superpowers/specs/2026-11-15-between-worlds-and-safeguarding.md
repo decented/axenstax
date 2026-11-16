@@ -197,6 +197,32 @@ slice S17 and waits for the Keep only for its backup path.
    an empty author [P], through one predicate (`tips_visible && !link.author_npub.is_empty()`) that the test calls,
    so the button can never be reached by a mark.
 
+**As built (S0).** The export funnel is still `world_archive::pack_world_for_export`, which now calls one function,
+`world_export::scrub_for_export` (new module `world_export.rs`, cross-platform, with `world_export/plan_authors.rs`
+for the preflight): the Plan author preflight first (an exhaustive destructure of `WorldSave`, as
+`sort_unordered_rows` does; `Err(world_export::PLAN_AUTHOR_REFUSAL)`, exactly the line in item 2), then the scrub of
+the table row by row, then `pack_world`. It does not call `handover::live::eligibility::neutralise`, and
+`unpack_world_for_import` is unchanged. Tests: `an_exported_world_names_nobody`, `an_export_with_a_plan_author_is_refused`,
+`no_production_plan_has_an_author` and `the_tip_button_is_not_drawn_for_a_link_with_no_author` in
+`world_export/tests.rs`; `an_imported_export_gives_no_joiner_the_old_owners_claims` and
+`an_imported_export_is_claimed_by_its_first_signed_in_save` in `test_integration/export_import.rs` (the joined test
+needed `HostedServer::validate_block_edit` visible to the crate, and judges the five economy blocks in a Creative
+world, where the Plot gate is out of the way, because a Plot Marker inside its own Plot is otherwise refused as
+`ForeignPlot` first). Item 3: `/ws publish`, `PublishOverrideSet`, its game-loop arm, `beacon_publish_pending` and
+`beacon_publish` are deleted, and `axenstax_openstash_publish` is on the web-bundle list of
+`forbidden-symbol.mjs` only (the site's `cloud.js` keeps its throwing stub). Item 4: `display_text::sanitise`
+(trimming kept, so `sanitise_handle` behaves as before) with `sanitise_line` for Plan and plaque lines; plan_ui,
+vendor_ui and the village bell no longer slice a string by byte index. Item 5: `plan_ui::tip_button_drawn` is the
+one predicate. Every caller of the funnel shows the line or logs it and writes no file: the native Save-As and
+transfer-folder paths show `Export failed: <line>`, the replay snapshot toasts and logs it, the web Backup now
+reports its result on the lobby status line (it only logged before), and the web profile export returns the line
+and writes no bundle. Corrections to this section: (a) a grave, a player row and the other holders are walked
+as item 2 says, but a save holds no crafting grid or cursor (they are runtime-only), so there is nothing to walk
+there; the walk also covers furnaces, composters, dispensers, carts, power-device fuel, a construction anchor's
+locked materials and both steed packs, which the list did not name; (b) the `workshop-publish` Trial listened for
+the event only `/ws publish` fired, so it is retired with the command (its JSON, list rows and hint texts are
+removed; the `WorkshopPublish` event variant stays so an old scenario still parses).
+
 ### 1a. No storage on servers the player does not own (B27, slice S17)
 **Read first, then decide the edits:** where the built world backup ("Keep in your Stash", the Stash client) and
 any profile or contacts sync put their data today, and which of those are a player's own machine, a Keep, or a

@@ -1578,6 +1578,19 @@ Where possible, analytics use aggregated data rather than individual records:
 # - Active moderation cases
 ```
 
+#### 12.2.3 Exported worlds
+
+A world archive handed to someone else (`.axeworld` Save-As, the transfer folder, a web backup or profile
+download) has its keys and name tables removed from its records before it is packed: the owner, the publish
+record, Plot, Vendor, Tip Jar, Auction and Market Hub owners, pet and steed owners and builder credits become the
+local seat of whoever opens it, and the per-block author table and Plot last-seen times are dropped
+(`world_export::scrub_for_export`). It claims nothing about signs, labels or pictures a player made, which travel
+as they are. An export is refused, with a plain line and no file, while any Plan in the world names who drew it
+(a Plan's content hash covers its author, so the field cannot be rewritten); production never writes one. To a
+joiner a `LocalPlayer` owner is never its own, so an imported world's claims stay protected until its importer
+acts. The public skin-publish path (`/ws publish`) was removed, and Plan and plaque text is sanitised on display
+(`display_text::sanitise`).
+
 ### 12.3 Data Retention Policy
 
 ```
