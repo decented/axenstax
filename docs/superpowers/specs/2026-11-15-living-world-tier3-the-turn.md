@@ -831,13 +831,17 @@ placed, and a save cut short can bring a cell back under the wrong name (§11.2)
 Built or Tended only if it is in that player's **seen set**: cells where `note_author` (below) accepted a
 qualifying placement or planting by that player, in that place, since the world was last loaded. The seen set is
 runtime state only: it is never saved, never checkpointed, never handed over, and starts empty at every load and
-restore. It is kept per pending row, at most 32 cells for Built and 16 for Tended (a further cell replaces
-nothing; enough to reach each threshold with room for a few to be broken). At the day mark a cell counts when it is
+restore. It is kept per pending row, at most 32 cells for Built and 16 for Tended. When a set is full, `note_author`
+first drops from it every cell that no longer qualifies (the same test the day mark uses) and then adds the new
+cell if there is room; if every cell still qualifies the new one is not added, which costs nothing, since the set
+already holds more than the threshold. At the day mark a cell counts when it is
 in the seen set, still holds a block of the kind seen (a paid, player-placed block for Built; a crop or sapling for
 Tended), and its recorded author is still that player; a cell that fails is dropped from the set. What follows:
-- the **earned** deeds (`earned` in the pending row) are in the save record and survive everything; only progress
-  towards a block-counting deed that has not yet met a day mark is lost by a restart, and the guest builds or
-  plants again. On Steady that is at most one world day of work;
+- the **earned** deeds (`earned` in the pending row) are in the save record and survive a save and load for as long
+  as their row lasts (expiry and export still remove a row). **Every load discards all unearned Built and Tended
+  eligibility, however old**: fifteen blocks placed over several days and still short of the threshold count for
+  nothing after a restart, and the guest builds or plants afresh. So a load can delay admission by any amount, and
+  the Hearth window's "to be of this place" line (§7.4) shows only what this run has seen;
 - nothing a mismatch between chunk files and the save record leaves can earn a deed, in either direction, because
   after any load the seen set is empty: a cell that came back under a player's name is not one this run saw;
 - blocks that stood before the place was founded, or that a piston or a fall brought in, are in no seen set and
@@ -1052,8 +1056,10 @@ generates when its memo lacks one, so the memo never decides anything (§3.4); e
 saved, including each Commons Shelf's day and starting fill (`shelf::DayMark`, runtime only as built, saved from S1
 in `shelf_days`, §11.2), which decides whether a Shelf turns looted and so a later scan's aim and `strain2`. Four
 inputs are not world state, and the promise holds only while they are equal in both runs, which the test makes so
-(a fifth, by design, is never carried over: unassessed progress towards Built and Tended, §7.2, is lost at every
-load, so the restored run can admit a guest a day later than the uninterrupted one, and never sooner):
+(a fifth, by design, is never carried over: unearned progress towards Built and Tended, §7.2, is lost at every
+load, so the moment a guest is admitted may differ between the two runs. Cells that came back from a save earn no
+deed by themselves in either run. The restore-equivalence tests leave pending block-deed progress out and keep the
+other conditions):
 - which columns are loaded (both runs keep every footprint column loaded, as a server does round a body standing in
   the place once streaming settles);
 - the wildlife census (the test runs with mobs off, because the save does not keep untamed animals and they
