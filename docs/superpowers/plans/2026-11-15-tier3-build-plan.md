@@ -104,7 +104,8 @@ safe by default for every player.
   does not run them. A slice that adds one runs it locally (`cargo test --lib -- --ignored game_harness`, one
   build at a time) and says at merge that it did; done-when clauses list them apart from the gate.
 - **Joiners.** Every rule that changes what a body may do is decided by the authority and predicted by the client
-  from what it was told. Mirror and Strict inventory modes must both agree. No new believed-items path.
+  from what it was told. Mirror and Strict inventory modes must both agree, with one recorded exception: S2's hand
+  strike is Mirror and local only until Strict block uses land (T §7.5, §15). No new believed-items path.
 - **Append-only.** New blocks after the last id; `WorldSave` fields appended last, `#[serde(default)]`, with the
   field-count tripwire, footer row, digest, checkpoint, export and handover decisions; packet tags and enum
   variants appended; `PROTOCOL_VERSION` bumped with a note. Follow the built procedures (add a block, add a field,
@@ -437,22 +438,35 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
       and guests (bodies with a standing key, local seats included; tokens, cap 16).
 - [ ] The guest rule [O] (T §7.5, J24), stated word for word: "Inside a place, in Survival, a guest may place blocks
       but may not break, harvest, blast or burn a block another player placed; people of the place may." Sites:
-      network (`remote_authored_allows`), local sites and the Plan stamp; pistons and falls carry the author.
+      network (`remote_authored_allows`), local sites and the Plan stamp; pistons and falls carry the author. A
+      clarifying line follows it, and the sentence itself is unchanged: a detonating keg always consumes itself,
+      including when a guest sets it off indirectly. Kept credit covers direct teardown by another player and
+      member-lit destruction; Plan stamps and movement are excluded; help reused across different cells can earn a
+      deed with nothing left standing, which is accepted as cooperation (T §7.2).
 - [ ] Hand lighting first (T §7.5, E14): the local keg and flame arms move out of `game_loop.rs`'s campfire branch,
       where they never run today, into arms of their own; `tool_uses::flint_lights` answers a keg and a flammable
       block; the flame is set on the struck block itself; a Mirror joiner's strike is `ItemAction::UseBlock` through
       the `send_light` path, served by `HostedServer::serve_strike` at the top of `serve_block_use` (judged as a
       block use, the campfire lighting's believed-tool bound, refusal `NotHere`); no packet, wire field or note
-      added. A guest's strike on a keg another player placed is refused. A Strict seat's client sends no strike
-      (`shot_goes_typed`), since a legacy `ItemAction` closes a Strict session; it gains no block use here (T §15).
+      added. The selected hand is passed through `send_light`, the request's construction (which fixes `Hand::Main`
+      today) and the dispatch to `serve_block_use` and `serve_strike` (which drops it today), and that hand's lighter
+      is the one read, claimed and worn, in the local arms and in the authority alike. A guest's strike on a keg
+      another player placed is refused. A Strict seat's client sends no strike (`shot_goes_typed`), since a legacy
+      `ItemAction` closes a Strict session; it gains no block use here (T §15). This is an explicit Mirror-and-local-only
+      exception to the parity rule above: typed routing, validation against the tool the server holds and terminal
+      replay of a strike stay deferred with Strict block uses.
 - [ ] Blasts and fire inside a place [O] (T §7.5, E2, E3): one predicate, `places::protect::spares(world, cell, by)`,
       asked per cell of that cell's Place when the blast or flame resolves. `World::places.lighters` written or
       cleared at every site that starts a fuse (the two strike sites write the striker's key, the chain arm the
       blast's lighter, the power edge and the fire event clear it), taken in `sim_machines::step` for each keg
-      `tick_keg_fuses_bounded` returns and passed through `detonate_keg_core` to `resolve_blast`, dropped at every
-      Places step and restore when its keg no longer burns, saved in field 64's `lighters` (laid out in S1).
-      `resolve_blast` leaves standing what `spares` with the lighter, always clears its centre keg and chains kegs as
-      built; `FireSystem::ignite` takes `by` (the striker's key, `None` for the dispenser, lava and lightning) and
+      `tick_keg_fuses_bounded` returns and passed through `detonate_keg_core` to `resolve_blast`, cleared when its
+      keg is removed (with the drop at every Places step and restore, when its keg no longer burns, as the
+      fallback), saved in field 64's `lighters` (laid out in S1). After an interrupted save a same-cell replacement
+      keg can inherit the last committed fuse and lighter, a named exception (T §11.2 "Interrupted saves", §15).
+      `resolve_blast` chains the neighbouring kegs before it asks `spares`, leaves standing what `spares` with the
+      lighter, and always consumes its centre keg; it awards blast kept credit only when its lighter is currently of
+      the affected Place, so a centre keg consumed by a blast whose lighter is not (a guest's, or none) loses its
+      eligibility without credit; `FireSystem::ignite` takes `by` (the striker's key, `None` for the dispenser, lava and lightning) and
       the spread step uses `None`; `validate_block_edit` refuses a joiner's `FIRE` edit over a cell `spares(.., None)`
       (`EditRefusal::Protected`, both modes). A guest's strike on a player-built block in a place is refused with
       nothing worn.
@@ -487,11 +501,17 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
   member placed is refused and wears nothing),
   `a_dispenser_lit_keg_clears_no_authored_block` (the dispenser's flame beside the keg lights it: no lighter),
   `a_keg_set_off_by_a_blast_inherits_its_lighter` (a member's hand-lit keg chains a second, which clears the wall; a
-  keg lit by power chains one, which spares it), `spread_fire_spares_authored_blocks_whoever_lit_the_first_flame`,
+  keg lit by power chains one, which spares it; and a guest's chain consumes another guest's authored centre keg:
+  the keg is used up, its author is awarded no kept credit and the cell leaves the seen set, whereas a member's chain
+  through the same keg awards kept credit), `spread_fire_spares_authored_blocks_whoever_lit_the_first_flame`,
   `a_members_strike_burns_the_one_authored_block_it_was_set_on` (the planks beside it stand),
   `a_guests_strike_on_an_authored_block_is_refused_and_wears_nothing`,
   `a_hand_lit_fuse_keeps_its_lighter_across_a_save_and_restart` (saved mid-fuse, the server restarted, the lighter
-  gone from the world: the wall still clears; a row whose keg was broken mid-fuse is dropped at the restore),
+  gone from the world: the wall still clears; a row whose keg was broken mid-fuse is cleared when it is broken),
+  `a_keg_replaced_at_the_same_cell_after_a_save_cut_short_inherits_only_the_last_commits_fuse_and_lighter` (the
+  keg broken and a new one placed before the chunks are written and the save is cut before `world.dat`: the
+  replacement resumes the committed fuse with the committed lighter, and nothing more),
+  `a_checkpoint_restore_keeps_a_burning_kegs_lighter`,
   `a_dispenser_aimed_at_authored_planks_lights_nothing_and_wears_nothing`,
   `fire_beside_only_authored_fuel_burns_out`, `a_piston_moves_an_authored_block_with_its_author`,
   `a_pending_row_is_dropped_after_thirty_lived_days`,
@@ -509,10 +529,16 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
   its strike burns its planks; a guest joiner's strike on them is refused with nothing worn; a keyless joiner's keg
   spares them), `a_joiners_fire_edit_over_authored_planks_is_refused_and_undone` (a modified client's `FIRE` edit, a
   member joiner too),
+  `a_mirror_joiner_strikes_with_a_lighter_in_the_off_hand` (both lighter types, flint and steel and the Firestarter,
+  in the off-hand with a non-lighter main hand: the strike is sent, served, claimed and, for flint and steel, worn
+  from the off-hand), `a_strict_seat_sends_no_strike_and_nothing_happens` (a Strict client test: no request, no
+  prediction, no wear and no disconnect, whichever hand holds the lighter),
   `the_hearth_view_lists_members_alphabetically_and_present_guests_only`.
 - Save: `an_exported_world_keeps_the_turn_and_drops_the_members` (every member, pending row and name gone from the
   decoded archive).
-- Lent (the lend window): `a_host_seat_welcomes_a_second_local_seat` (`AuthorKey::Local` keys, `GuestToken::Seat`).
+- Lent (the lend window): `a_host_seat_welcomes_a_second_local_seat` (`AuthorKey::Local` keys, `GuestToken::Seat`),
+  `a_lent_host_seat_strikes_with_a_lighter_in_the_off_hand` (both lighter types in the off-hand with a non-lighter
+  main hand; also run for a local seat standalone).
 - Client (`HeadlessGame`, run locally, not in the gate): `game_harness_a_guest_seat_cannot_break_a_members_block`,
   `game_harness_a_seat_welcomes_another_seat_standalone_and_solo_hosted`,
   `game_harness_a_seat_lights_a_keg_and_a_plank_by_hand` (the lifted arms reached by a click, standalone and

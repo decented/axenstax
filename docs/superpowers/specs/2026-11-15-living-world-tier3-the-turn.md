@@ -933,7 +933,11 @@ the next day mark a kept cell counts for that guest, once, whatever the cell the
 set. That includes a member clearing the guest's cells at the guest's own request, which is accepted: a member
 helping a newcomer is the same in spirit as a Welcome (§7.3). A person of the place who clears the cell with a keg
 they lit by hand, or sets it alight by hand (§7.5), is the identified actor too, and the cell is kept the same way
-[P]. Every other change ends the cell's eligibility, with no kept credit:
+[P]. So kept credit covers direct teardown by another player and destruction by a person of the place's hand-lit
+keg or flame, and no more: Plan stamps and movement are excluded. Because a member may clear cells at a guest's
+request, help reused across different cells can earn a deed with nothing left standing (the same recovered materials
+placed again in enough distinct cells, each cleared in turn); that is accepted as cooperation. Every other change
+ends the cell's eligibility, with no kept credit:
 - the guest clearing or changing it themselves (the hook below takes it out of the set);
 - anything with no identified actor: a piston or a fall moving it (the cell it leaves and the cell it lands in both
   leave every seen set at that moment, so movement gives no new eligibility either), fluids, fire spread and a blast
@@ -1048,7 +1052,8 @@ Standing gates:
   `EditRefusal::NotOfThisPlace` (a joiner) or the toast (a seat): "Only people of this place can change that." for a
   guest, and "Not yet. New people of a place wait three days." for a member of fewer than 3 lived days.
 - **The guest rule [O, J24].** "Inside a place, in Survival, a guest may place blocks but may not break, harvest,
-  blast or burn a block another player placed; people of the place may." Here "placed" means a block with a recorded
+  blast or burn a block another player placed; people of the place may." A detonating keg always consumes itself,
+  including when a guest sets it off indirectly, as by a chain (below). Here "placed" means a block with a recorded
   author, whoever the author is, so another guest's block and a crop a member planted are covered alike. This is the
   built Commons rule (`World::commons_protects`) applied place-wide to guests. For blasts and fire [O] (owner,
   2026-11-16; E2, E3): a keg that a person of the place (its founder or a member) lit by hand clears player-built
@@ -1077,25 +1082,34 @@ only from a fire event beside it (`FireSystem::tick`), a rising power edge (the 
 recompute in `power.rs`: a lever, button, plate or the Plunger Detonator) or another keg's blast (`resolve_blast`'s
 chain arm, `CHAIN_FUSE_TICKS`). S2 makes the strike real, with no packet, wire field or note added:
 - **Local seats.** The two arms move out of the campfire branch into arms of their own, and `tool_uses::flint_lights`
-  answers a keg and a flammable block too, so the hand chooser (`hands.rs`) sends the click to them. Each arm first
-  hands a joined client's strike to the request below, as the campfire arm does (`joined()`). The keg arm
-  lights a keg whose fuse is not burning (`charge == 0`; it makes the device if there is none, as now), and refuses
-  first when the keg `spares` the striker (below) and its recorded author is someone else. The flame arm calls
-  `FireSystem::ignite` on the struck block itself, not on the cell in front of it. Flint and steel wears only when
-  the strike took; the Firestarter never wears.
+  answers a keg and a flammable block too, so the hand chooser (`hands.rs`) sends the click to them, with the hand it
+  chose, off-hand included. Each arm first hands a joined client's strike to the request below, as the campfire arm
+  does (`joined()`). The keg arm lights a keg whose fuse is not burning (`charge == 0`; it makes the device if there
+  is none, as now), and refuses first when the keg `spares` the striker (below) and its recorded author is someone
+  else. The flame arm calls `FireSystem::ignite` on the struck block itself, not on the cell in front of it. Each arm
+  reads, claims and wears the lighter in the selected hand, never the main hotbar slot's by default. Flint and steel
+  wears only when the strike took; the Firestarter never wears.
 - **A Mirror joiner.** Its client sends the strike as `ItemAction::UseBlock` at the cell, through the request path
-  `send_light` already uses (`Asked::Light`); it predicts nothing and changes nothing until the outcome. The authority
-  serves it in `HostedServer::serve_strike`, a branch at the top of `serve_block_use` (as the Feast's is), taken when
-  the claimed item is flint and steel or the Firestarter (`block_use::lighter_of`, not a stick) and the cell holds a
-  keg or a flammable block. It is judged as a block use is (alive, reach, `remote_may_touch`), with the believed-tool
-  bound the campfire lighting uses, and lights as the local arms do; flint and steel wears through the outcome only
-  when the strike took, and a lit fire reaches everyone as a block change. A refused strike takes and wears nothing
-  and answers with the existing `ItemNote::NotHere`.
+  `send_light` already uses (`Asked::Light`); it predicts nothing and changes nothing until the outcome. The selected
+  hand is passed through `send_light`, the request's construction (which today fixes `Hand::Main`) and the dispatch
+  to `serve_block_use` and `serve_strike` (which today drops it), so the claimed item, its claim and its wear are
+  those of that hand's lighter. The authority serves it in `HostedServer::serve_strike`, a branch at the top of
+  `serve_block_use` (as the Feast's is), taken when the claimed item is flint and steel or the Firestarter
+  (`block_use::lighter_of`, not a stick) and the cell holds a keg or a flammable block. It is judged as a block use is
+  (alive, reach, `remote_may_touch`), with the believed-tool bound the campfire lighting uses, and lights as the local
+  arms do; flint and steel wears through the outcome only when the strike took, and a lit fire reaches everyone as a
+  block change. A refused strike takes and wears nothing and answers with the existing `ItemNote::NotHere`.
 - **A Strict seat.** A block use is not one of its typed item actions, and a legacy `ItemAction` from it closes its
   session (`reject_legacy_inventory`, `StrictTeardown::Untyped`), which is what its campfire click does as built.
   So the two new arms send nothing from a Strict seat (they check `strict_requests::shot_goes_typed`, as the shot
   does, and do nothing), and the wider `flint_lights` puts no new click on that path. A Strict seat lights no keg or
   flame until Strict block uses land; they then reach `serve_strike` the same way (§15).
+  **This is an explicit exception.** S2's hand strike is Mirror and local only, and so is not held to the build
+  plan's rule that Mirror and Strict must agree. A Mirror strike has validation and an outcome but no retained
+  terminal replay result, since its legacy dispatcher keeps none, so unlike the Hearth's request it has no complete
+  lifecycle in both modes. A Strict client test proves that no request, prediction, wear or disconnect happens.
+  Typed routing, validation against the tool the server holds and terminal replay stay deferred with Strict block
+  uses (§15).
 
 **The lighter of a keg.** `World::places.lighters`, a `BTreeMap<(i32, i32, i32), AuthorKey>`, holds, for a keg whose
 fuse burns, the standing key (§7.1) of the player whose strike lit it. Every site that starts a fuse (sets `charge`
@@ -1111,8 +1125,9 @@ from 0) writes or clears the keg's row in the same step:
 The row is taken (read and removed) in `sim_machines::step` for each keg `tick_keg_fuses_bounded` returns, whether or
 not the keg then goes off (`can_detonate`), and handed to `explosion::detonate_keg_core(..., by)`, which passes it to
 `resolve_blast(world, centre, radius, power, by)`; a keg held at 1 because the machine batch is full keeps its row
-for the next tick. A row whose cell does not hold a `BLASTING_KEG` whose fuse burns (a keg broken, blasted or written
-over mid-fuse) is dropped at the start of every Places step and at every restore (`save::apply_world_save_state`).
+for the next tick. A row is cleared in the same step as its keg is removed (broken, blasted or written over
+mid-fuse). As a fallback, a row whose cell does not hold a `BLASTING_KEG` whose fuse burns is dropped at the start of
+every Places step and at every restore (`save::apply_world_save_state`).
 The rows are saved in field 64 (`SavedPlaces.lighters`, §11.2), a new list in the Places carrier that changes no
 existing record's layout, so a fuse that survives a save and a restart keeps its lighter; the fuse itself is the
 device's `charge` in field 41, as built. A world whose pace is 0 has no Place and writes no row. A lighter who has
@@ -1122,10 +1137,13 @@ left is judged by the Place's rows as they stand when the blast resolves; nobody
 in Survival and the cell lies inside a Place, holds a block with a recorded author, and `by` is neither that Place's
 founder nor one of its members (`None` is never of a place). It is asked per affected cell, of that cell's own Place,
 at the moment the blast or flame resolves. Every blast and every ignition calls it, and nothing else decides:
-- **Blasts.** `resolve_blast` leaves standing, with its contents (nothing spills), every cell but its centre that
-  `spares(world, p, by)`. The centre, the keg that went off, is always cleared: a keg is used up by its own blast,
-  whoever or whatever set it off. A keg in the radius is chain-lit as built (not cleared). Before clearing a cell, a
-  blast with a lighter calls `note_cleared(world, p, by)` (§7.2).
+- **Blasts.** `resolve_blast` handles the kegs in its radius before it asks `spares` of any cell: each is chain-lit
+  as built (not cleared). It then leaves standing, with its contents (nothing spills), every cell but its centre that
+  `spares(world, p, by)`. The centre, the keg that went off, is always consumed: a keg is used up by its own blast,
+  whoever or whatever set it off, and a guest's chain can consume another player's keg that way. Before clearing a
+  cell, a blast with a lighter calls `note_cleared(world, p, by)` (§7.2), and kept credit is awarded only when that
+  lighter is currently of the cleared cell's Place. A consumed centre keg whose blast's lighter is not of its Place
+  (a guest's, or none) loses its eligibility through `forget_cells` and earns its author no credit.
 - **Flames.** `FireSystem::ignite(world, x, y, z, now, by)` returns `false` without writing when its target is a
   flammable block that `spares(world, cell, by)`; an air target is lit as before. The hand strike passes the
   striker's key; the dispenser's ignite arm in `dispenser::realise_order`, lava's `ignite_from_lava` and lightning's
@@ -1431,7 +1449,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   already lets a block placed since the last commit come back both in its chunk and in the old record's inventory,
   and a block broken since be lost; this tier changes none of that (§15). What this tier promises is narrower, and
   is exactly what holds. First, without exception: a surviving free block is never read as paid. Second: for the rest
-  of its state, what a mismatch leaves never gives a cell more than the last commit gave it, with four named
+  of its state, what a mismatch leaves never gives a cell more than the last commit gave it, with five named
   exceptions, each of which gives more than the save that was cut short would have, and none of which closes without
   a link between a chunk and the record, or staged saves (§15):
   1. a cell someone else re-built since the commit keeps its earlier author, who may then break it under the guest
@@ -1439,7 +1457,11 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
      and that set is empty after every load, so a mismatch can never admit anyone or give demolition rights;
   2. a member's block placed since the commit comes back with no author, so a guest may break it;
   3. a Hearth placed since the commit comes back with no Place, so anyone may break it;
-  4. a Works block re-placed at the same cell since the commit keeps the old record, and with it capacity.
+  4. a Works block re-placed at the same cell since the commit keeps the old record, and with it capacity;
+  5. a keg broken and replaced at the same cell since the commit can inherit the last committed fuse and lighter,
+     because restore reinstates a device's fuse by coordinate and the check reads only the block and the fuse. The
+     replacement resumes the fuse the commit held, with the lighter the commit held, which is no more than the last
+     commit's permission.
   Each piece, after a save cut short or partly failed:
 
   | State | Lives in | What a mismatch can leave | The rule |
@@ -1450,7 +1472,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   | Machine records (S3, `SavedMachine`; its device in field 41) | the record; the block in a chunk | a record whose cell no longer holds its Works block, or holds one of another kind; a Works block with no record | at every restore a record whose cell holds no Works block of its kind is dropped, and so is a Works-kind power device there; a Works block with no record gets a fresh one (§5.6) and, if it has no device, a fresh device of its kind; `capacity::count` counts only a record whose cell holds its kind. A mill of the same kind re-placed at the same cell since the commit keeps the old record and counts as working until that record's last output is 24,000 ticks old, as the last commit counted it: capacity only, never an item, a permission or membership (§15) |
   | Scan bytes, Life, capacity, rungs, asks, the day mark (S1) | the record | they describe the chunks as last scanned and counted | they roll back with the record to what the last commit held, and the next sweep and recount (§3.4, §4.2) measure the chunks as they stand |
   | Founder, members, pending rows and Welcomes, incarnations, `lived_ticks`, `scan_after` (S1, S2) | the record | none: they describe no cell | they roll back whole, so an admission or a Welcome since the commit is lost, never gained |
-  | Keg lighters (S2, `SavedPlaces.lighters`) | the record, with each keg's fuse (`charge`, field 41) in the same commit; the keg block in a chunk | a keg broken since the commit: a row and a fuse for a cell that holds no keg | at every restore a row whose cell holds no `BLASTING_KEG` whose fuse burns is dropped (§7.5), so no row outlives its keg and none is given to a keg the commit did not hold burning |
+  | Keg lighters (S2, `SavedPlaces.lighters`) | the record, with each keg's fuse (`charge`, field 41) in the same commit; the keg block in a chunk | a keg broken since the commit: a row and a fuse for a cell that holds no keg | a row is cleared when its keg is removed in play, and at every restore a row whose cell holds no `BLASTING_KEG` whose fuse burns is dropped as the fallback (§7.5). So no row outlives its keg except by exception 5: a same-cell replacement keg inherits the last committed fuse and lighter, which restores no more than the last commit's permission. No row is otherwise given to a keg the commit did not hold burning |
   | Shelf baselines (S1) | the record, with the Shelf's contents and meta byte | none: one commit holds both | a baseline whose cell holds no Commons Shelf is dropped at restore; a Shelf placed since the commit has no contents, so its byte is 0, as built |
   | Authorship (Tier 2; S2 reads it for Built, Tended and the guest rule) | the record | a block placed since the commit comes back with no author; a cell re-placed since keeps its earlier author | as built, `World::reconcile_authors` drops an entry whose cell is no longer placed. A block with no author counts for no deed and is anonymous under the guest rule, as a block from before Tier 2 is. A re-placed cell's earlier author is read as the last commit recorded it (§15) |
   | Plan builds (Tier 2; S3 decides each cell) | the record (the anchor's cursor and `locked_materials`); the cells in chunks | cells placed since the commit stand beyond the saved cursor | as built, the build resumes from its saved cursor and stamps again over cells already standing; S3 decides each cell again, so a paid cell takes from what is still locked and a free cell takes nothing: nothing is paid or refunded twice |
@@ -1799,16 +1821,18 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   removed one.
 - A Strict seat has no block use as built (its campfire click closes its session), so it lights no keg or flame by
   hand until Strict block uses land, and S2's strike sends nothing from it (§7.5); a Mirror joiner and every local
-  seat can.
+  seat can. This is an explicit exception to the plan's Mirror and Strict parity rule: typed routing, validation
+  against the tool the server holds and terminal replay of a strike all wait for Strict block uses.
 - A guest can still be delayed on the way to standing by a server restart (§7.2) or by an operator setting
   `standing_deeds` high; people of the place cannot stop it (J13).
 - A save cut short, or a server save with a failed chunk write, leaves chunk files and the save record from different
   saves (§11.2, "Interrupted saves"). As built, a block placed since the last commit can then come back twice (in its
   chunk and in the old inventory), a block broken since can be lost or come back, and a mined-out chunk whose file
-  was deleted before the commit regenerates. This tier keeps free provenance whole, never read as paid; four
+  was deleted before the commit regenerates. This tier keeps free provenance whole, never read as paid; five
   exceptions to "nothing more than the last commit gave" remain, listed in §11.2 ("Interrupted saves"): a re-built
   cell keeps its earlier author, a member's block placed since comes back with no author, a Hearth placed since comes
-  back with no Place, and a Works block re-placed at the same cell keeps its old record for up to a world day.
+  back with no Place, a Works block re-placed at the same cell keeps its old record for up to a world day, and a keg
+  replaced at the same cell inherits the last committed fuse and lighter.
   Staging every save's chunk files against the `world.dat` they belong to, as the first save and the joiner sidecars
   already do, would remove all of these; it is an engine change outside this tier and needs the owner.
 - A build from before S3, opening a world whose first S3 save was cut short, sets aside any chunk file that holds a
