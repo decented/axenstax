@@ -19,8 +19,8 @@ pub const BALLAST_LIVED_DAYS_CAP: u32 = 60;
 
 /// `unit` in ticks for a pace (T §2.1): Sprint 12 min, Steady 60 min, Saga 5 hours.
 /// `None` for pace 0 (no turn) and for a value that is no pace.
-pub const fn unit_ticks(pace: u8) -> Option<u64> {
-    match pace {
+pub const fn unit_ticks(turn: u8) -> Option<u64> {
+    match turn {
         1 => Some(14_400),
         2 => Some(72_000),
         3 => Some(360_000),
@@ -29,8 +29,8 @@ pub const fn unit_ticks(pace: u8) -> Option<u64> {
 }
 
 /// The pace's need weight in halves: Sprint 1, Steady 2, Saga 4.
-pub const fn pace2(pace: u8) -> Option<u64> {
-    match pace {
+pub const fn pace2(turn: u8) -> Option<u64> {
+    match turn {
         1 => Some(1),
         2 => Some(2),
         3 => Some(4),
@@ -54,8 +54,8 @@ pub fn need_eff(need: u32, land4: u64, pace2: u64, lived_ticks: u64, unit: u64) 
 }
 
 /// The effective needs of a Place's five rungs.
-pub fn need_effs(land: Option<super::land::Land>, pace: u8, lived_ticks: u64) -> [u32; 5] {
-    let (Some(unit), Some(p2)) = (unit_ticks(pace), pace2(pace)) else { return [1; 5] };
+pub fn need_effs(land: Option<super::land::Land>, turn: u8, lived_ticks: u64) -> [u32; 5] {
+    let (Some(unit), Some(p2)) = (unit_ticks(turn), pace2(turn)) else { return [1; 5] };
     Rung::ALL.map(|r| need_eff(r.base_need(), land4(land, r), p2, lived_ticks, unit))
 }
 
@@ -179,7 +179,7 @@ pub trait StepReads: ScanSource {
 /// The clock and the world's pace, for one step.
 #[derive(Clone, Copy, Debug)]
 pub struct StepCtx {
-    pub pace: u8,
+    pub turn: u8,
     pub tick_counter: u64,
     /// `use_record`'s lived-day counter.
     pub lived_day: u32,
@@ -193,7 +193,7 @@ pub struct StepCtx {
 /// Pace 0 and Creative step nothing. (The Hearth-cell check, village founding
 /// and keg lighters need the world and are done by the caller before this.)
 pub fn step_places(places: &mut Places, ctx: &StepCtx, reads: &mut dyn StepReads) {
-    let Some(unit) = unit_ticks(ctx.pace) else { return };
+    let Some(unit) = unit_ticks(ctx.turn) else { return };
     if places.creative {
         return;
     }
@@ -227,7 +227,7 @@ fn step_place(place: &mut Place, ctx: &StepCtx, lived_ticks: u64, unit: u64, rea
         let day_reads = reads.day_reads(place.key);
         take_day_mark(place, day, &day_reads);
     }
-    let need = need_effs(place.land, ctx.pace, lived_ticks);
+    let need = need_effs(place.land, ctx.turn, lived_ticks);
     if recount_due(place.counted_tick, ctx.tick_counter) {
         let (capacity, gaps) = count(&place.columns, &reads.count_reads(place.key));
         place.capacity = capacity;

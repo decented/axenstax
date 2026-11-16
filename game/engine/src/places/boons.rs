@@ -78,8 +78,8 @@ pub fn safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
 
 /// The live Place a column is in, when the turn is on for it: not Removed, and
 /// the world is not in Creative.
-fn live_place_at(places: &Places, pace: u8, x: i32, z: i32) -> Option<&Place> {
-    if pace == 0 || places.creative {
+fn live_place_at(places: &Places, turn: u8, x: i32, z: i32) -> Option<&Place> {
+    if turn == 0 || places.creative {
         return None;
     }
     places
@@ -90,15 +90,15 @@ fn live_place_at(places: &Places, pace: u8, x: i32, z: i32) -> Option<&Place> {
 /// Whether a class is free at a column: its rung is Plentiful and the Place is
 /// alive (T §6). False outside every Place, in a quiet, removed or unmeasured
 /// Place, and in a Creative or pace-0 world.
-pub fn class_free_at(places: &Places, pace: u8, x: i32, z: i32, class: Material) -> bool {
-    live_place_at(places, pace, x, z)
+pub fn class_free_at(places: &Places, turn: u8, x: i32, z: i32, class: Material) -> bool {
+    live_place_at(places, turn, x, z)
         .is_some_and(|p| p.alive() && p.rungs[class.rung().index()].is_plentiful())
 }
 
 /// The single question every call site asks (T §6).
-pub fn boons_at(places: &Places, pace: u8, x: i32, z: i32) -> Boons {
+pub fn boons_at(places: &Places, turn: u8, x: i32, z: i32) -> Boons {
     let safe = safe_at(places, x, z).is_some();
-    let Some(p) = live_place_at(places, pace, x, z).filter(|p| p.alive()) else {
+    let Some(p) = live_place_at(places, turn, x, z).filter(|p| p.alive()) else {
         return Boons { safe, ..Boons::default() };
     };
     let mut free = MaterialSet::default();

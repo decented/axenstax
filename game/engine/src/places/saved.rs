@@ -117,7 +117,8 @@ pub struct SavedPlace {
 impl Places {
     /// The saved form, every list sorted (the table's own order). The world's
     /// pace is the caller's to give: the table does not hold it.
-    pub fn to_saved(&self, pace: u8) -> SavedPlaces {
+    pub fn to_saved(&self, world_pace: u8) -> SavedPlaces {
+        let pace = world_pace;
         SavedPlaces {
             pace,
             lived_ticks: self.lived_ticks,

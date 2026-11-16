@@ -86,7 +86,7 @@ pub(super) fn table(keys: &[(i32, i32)]) -> Places {
 }
 
 pub(super) fn ctx(pace: u8, tick: u64, present: bool) -> StepCtx {
-    StepCtx { pace, tick_counter: tick, lived_day: 0, anyone_present: present }
+    StepCtx { turn: pace, tick_counter: tick, lived_day: 0, anyone_present: present }
 }
 
 /// An alive Place of one Hearth with its first `n` rungs Plentiful.

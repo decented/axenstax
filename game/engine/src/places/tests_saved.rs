@@ -240,3 +240,90 @@ fn an_old_save_with_no_places_reads_as_an_empty_table() {
     let (t, pace) = Places::from_saved(Places::default().to_saved(0));
     assert_eq!((pace, t), (0, Places::default()));
 }
+
+#[test]
+fn the_saved_tails_keep_their_order_in_the_bytes() {
+    fn le32(n: u32) -> Vec<u8> {
+        n.to_le_bytes().to_vec()
+    }
+    let local7 = [0, 0, 0, 0, 7];
+    // SavedPlace after its columns: rungs, capacity, counted_tick, asks, the day
+    // fields, members, next_seq, pending (same-typed neighbours get distinct values).
+    let mut p = sample_place();
+    p.founder = None;
+    p.hearth = None;
+    p.columns.clear();
+    p.members.clear();
+    p.pending.clear();
+    for (i, r) in p.rungs.iter_mut().enumerate() {
+        *r = SavedRung { progress: i as u32 + 1, plentiful: i % 2 == 0 };
+    }
+    p.capacity = [1, 2, 3, 4, 5];
+    p.counted_tick = Some(0x0807_0605_0403_0201);
+    p.asks = [9, 10, 11];
+    p.day_marked = 0x11;
+    p.eco_mark = 0x22;
+    p.eco_mark_prev = 0x33;
+    p.strain2 = 4;
+    p.ballast15 = 20;
+    p.next_seq = 0x44;
+    let b = bincode::serialize(&p).unwrap();
+    let mut want: Vec<u8> = vec![];
+    for i in 0..5u32 {
+        want.extend(le32(i + 1));
+        want.push(u8::from(i % 2 == 0));
+    }
+    for n in 1..=5u16 {
+        want.extend(n.to_le_bytes());
+    }
+    want.extend([1, 1, 2, 3, 4, 5, 6, 7, 8]);
+    want.extend([9, 10, 11]);
+    want.extend(le32(0x11));
+    want.extend([0x22, 0, 0x33, 0]);
+    want.extend([4, 20]);
+    want.extend([0; 8]);
+    want.extend(le32(0x44));
+    want.extend([0; 8]);
+    assert_eq!(&b[36..], &want[..], "from the end of the columns on");
+    // SavedMember.
+    let m = SavedMember { key: AuthorKey::Local(7), joined_seq: 1, joined_lived_day: 2, last_name: "ab".into() };
+    let mut want = local7.to_vec();
+    want.extend(le32(1));
+    want.extend(le32(2));
+    want.extend([2, 0, 0, 0, 0, 0, 0, 0, b'a', b'b']);
+    assert_eq!(bincode::serialize(&m).unwrap(), want);
+    // SavedPending.
+    let q = SavedPending {
+        key: AuthorKey::Local(7),
+        earned: 3,
+        welcomed: true,
+        gave_day: 4,
+        gave_net: -2,
+        last_deed_lived_day: 5,
+        last_name: String::new(),
+    };
+    let mut want = local7.to_vec();
+    want.extend([3, 1]);
+    want.extend(le32(4));
+    want.extend((-2i32).to_le_bytes());
+    want.extend(le32(5));
+    want.extend([0; 8]);
+    assert_eq!(bincode::serialize(&q).unwrap(), want);
+    // SavedMachine, SavedShelfDay, SavedLighter.
+    let cell: Vec<u8> = [1i32, 2, 3].iter().flat_map(|n| n.to_le_bytes()).collect();
+    let mach = SavedMachine { cell: (1, 2, 3), kind: 2, last_output_tick: Some(9), timer: 6, grove: 7 };
+    let mut want = cell.clone();
+    want.extend([2, 1, 9, 0, 0, 0, 0, 0, 0, 0]);
+    want.extend(le32(6));
+    want.push(7);
+    assert_eq!(bincode::serialize(&mach).unwrap(), want);
+    let day = SavedShelfDay { cell: (1, 2, 3), day: 4, start_fill: 5 };
+    let mut want = cell.clone();
+    want.extend(le32(4));
+    want.push(5);
+    assert_eq!(bincode::serialize(&day).unwrap(), want);
+    let l = SavedLighter { cell: (1, 2, 3), key: AuthorKey::Local(7) };
+    let mut want = cell;
+    want.extend(local7);
+    assert_eq!(bincode::serialize(&l).unwrap(), want);
+}

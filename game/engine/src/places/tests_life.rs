@@ -4,7 +4,7 @@ use super::capacity::{self, Gaps};
 use super::land::*;
 use super::scan::{ease_life, spend_slots, TAU_DOWN, TAU_UP};
 use super::state::*;
-use super::step::{need_effs, supplies};
+use super::step::{need_effs, strain2_of, supplies, take_day_mark, DayReads};
 use super::tests::{key, table, Fake};
 
 #[test]
@@ -320,4 +320,43 @@ fn no_ask_names_a_block_the_build_does_not_have() {
     let ne = need_effs(None, 1, 0);
     let s = supplies(&[0; 5], &ne);
     assert_eq!(s, [0; 5]);
+}
+
+#[test]
+fn a_place_that_grew_greener_adds_no_strain() {
+    // The difference is previous minus new, signed: greener is negative, never a wrap.
+    assert_eq!(strain2_of(false, false, 300, 500), 2);
+    assert_eq!(strain2_of(false, false, 0, 1_000), 2);
+    assert_eq!(strain2_of(false, false, 500, 351), 2, "a drop of 149 adds nothing");
+    assert_eq!(strain2_of(false, false, 500, 350), 3, "a drop of exactly 150 adds 1");
+    assert_eq!(strain2_of(true, true, 1_000, 0), 6, "capped at 6");
+    assert_eq!(strain2_of(true, false, 0, 1_000), 4, "quiet adds 2 whatever the eco did");
+    // Through the day mark on a real Place: eco_mark moves into eco_mark_prev first.
+    let mut t = table(&[(0, 0)]);
+    let p = t.places.get_mut(&key(0, 0)).unwrap();
+    p.life_known = true;
+    p.life = 600;
+    let set_eco = |p: &mut Place, eco: u8| {
+        p.columns = [Column { eco, aim: eco, crops: [0; 10], marks: 0 }; FOOTPRINT_COLUMNS];
+    };
+    let reads = DayReads::default();
+    set_eco(p, 75);
+    assert!(take_day_mark(p, 1, &reads));
+    assert_eq!((p.eco_mark_prev, p.eco_mark, p.strain2), (0, 300, 2));
+    set_eco(p, 125);
+    assert!(take_day_mark(p, 2, &reads));
+    assert_eq!((p.eco_mark_prev, p.eco_mark, p.strain2), (300, 500, 2), "grew greener: no strain");
+    assert!(!take_day_mark(p, 2, &reads), "one mark a day");
+    set_eco(p, 88);
+    take_day_mark(p, 3, &reads);
+    assert_eq!((p.eco_mark_prev, p.eco_mark, p.strain2), (500, 352, 2), "a drop of 148");
+    set_eco(p, 87);
+    take_day_mark(p, 4, &reads);
+    assert_eq!((p.eco_mark_prev, p.eco_mark, p.strain2), (352, 348, 2), "a drop of 4");
+    set_eco(p, 50);
+    take_day_mark(p, 5, &reads);
+    assert_eq!((p.eco_mark_prev, p.eco_mark, p.strain2), (348, 200, 2), "148 is not enough");
+    set_eco(p, 10);
+    take_day_mark(p, 6, &reads);
+    assert_eq!((p.eco_mark_prev, p.eco_mark, p.strain2), (200, 40, 3), "a drop of 160 adds 1");
 }
