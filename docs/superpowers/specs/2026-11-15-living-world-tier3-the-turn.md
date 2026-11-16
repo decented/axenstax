@@ -4,7 +4,9 @@ Status: BUILD SPEC, 2026-11-15. Written from the owner's design conversation of 
 rule is tagged in §0 as owner-decided, delegated or proposed; a proposal is the spec's default until the owner
 changes it, and nobody should stop to ask before building it. Reworked later the same day after an independent
 readiness review of slices S0 to S4: integer Place state, active places, no-drop provenance, a private Hearth view,
-durable standing, the protection table and safe death are written into the sections below.
+durable standing, the protection table and safe death are written into the sections below. Reworked again after a
+second review: a saved scan order, Place incarnations and per-connection delivery numbers, provenance kept through
+transformations, one fire guard, and machines that work in every world.
 
 Sources: the as-built Living World (Tier 1 `2026-11-08-living-world-tier1.md`, Tier 2
 `2026-11-09-living-world-tier2.md`, Spec 05 §14 to §16); a code survey of the engine at `4eeaaee0` (bloom, survival,
@@ -115,9 +117,18 @@ materials' rise times when capacity sits exactly at the need; a keen group does 
   - **replication**: a joined client's `WorldRules::apply_to_meta` (called from `remote_client.rs`, `to_meta`)
     writes the server's value into its local copy of the metadata. A joined client decides nothing with it; it
     only predicts (§11.3).
-- A first test walks the command registry and fails if any command name or alias is `pace`. A second reads the
-  engine source (the pattern `tick_determinism_lint` uses) and fails if `.pace =` or a `pace:` field initialiser
-  appears anywhere but the functions listed above.
+- A first test walks the command registry and fails if any command name or alias is `pace`. A second,
+  `only_the_named_paths_write_the_pace`, reads the engine source the way `tick_determinism_lint` does (production
+  code only: `#[cfg(test)]` items skipped and `//` comments stripped; every `.rs` file under `src/`, walked
+  recursively). It fails on any line that assigns a pace (`.pace =`, not `==`) or initialises a `pace:` field, unless
+  that line is on its allowlist: entries of file and exact line text, each with a comment saying why, and an entry
+  that no longer matches exactly one line fails, as `ALLOWED` does there. The allowlist holds the write paths above
+  (the create dialog, the two `is_new` blocks, `fork_world`, `recovered_meta`, `apply_to_meta`) and the carriers that
+  must copy the value without deciding it: `WorldMeta::new`, `WorldRules::default` (its explicit 0, below),
+  `WorldRules::from_meta` (the wire record), `World::apply_meta_rules` (the simulation's copy), and the save capture
+  that builds `SavedPlaces` (`save.rs`). Test code (`#[cfg(test)]` items and `test_integration/`) is not scanned. A
+  `pace` that is not the world's (a local in `places/`) is named otherwise, so the lint never needs an exception for
+  it.
 - **Unknown values are refused**: a `world_meta.json` whose pace is above 3 is refused as a world from a newer
   build is; a `WorldRules.pace` above 3 refuses the join as malformed; `--pace` with any other word refuses to start.
   On an existing world `--pace` and `AXENSTAX_PACE` are ignored with a logged line.
@@ -131,6 +142,10 @@ materials' rise times when capacity sits exactly at the need; a keen group does 
 keeps its pace and its place state, but while the world's play mode is Creative every freedom is moot and the
 Places system pauses (state frozen, not reset), so a visit to Creative cannot be used to pump a place.
 
+Pace 0 switches off the turn, never the machines. The Works blocks of §5 are ordinary machines in every world: a
+Sawmill or Stone Mill can be crafted and placed in a pace-0, flat or Creative world, runs on power, puts out real
+items and keeps its record across a save (§11.2); it simply counts towards no place.
+
 ### 2.4 Existing worlds (owner, 2026-11-15)
 **No migration.** Nobody is relying on the worlds that exist today, so nothing is carried over and there is no
 "start the turn" offer. A world saved before this tier still loads and plays as it did, with `pace = 0`: no
@@ -140,23 +155,29 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
 ## 3. Places
 
 ### 3.1 The Hearth
-- **Block 381, `HEARTH`.** Crafted: 8 cobblestone round 1 campfire. Placed by hand. Texture: reuses the furnace
-  layers (the atlas is full at 512). It is blast-proof, no piston moves it, it does not burn and it does not fall
-  (§7.5 lists every path).
+- **Block 381, `HEARTH`.** Crafted: 8 cobblestone round 1 campfire. Placed by hand only: a Plan build skips a Hearth
+  cell, as it skips a Commons-refused one (§7.5). Texture: reuses the furnace layers (the atlas is full at 512). It is
+  blast-proof, no piston moves it, it does not burn (not `block::flammable`) and it does not fall (§7.5 lists every
+  path).
 - In a world whose pace is not 0, placing a Hearth founds a Place: the **9 x 9 chunk columns** centred on the
   Hearth's column (144 x 144 blocks, all heights). Key `PlaceKey = (cx, cz)`, the Hearth's column. In a pace-0 world
   it is an ordinary block and founds nothing [P].
-- The authority refuses the placement, and the block is put back with a toast, when:
-  - its 9 x 9 would overlap another Place of any kind, a village Place or a removed one still kept included: "This
-    land is claimed." (the existing toast);
-  - the world already holds `MAX_PLACES = 1,024` Places, removed ones included: "This world can't hold another
-    place." [P].
+- **Placing a Hearth is judged in this order**, by the authority, the first match deciding:
+  1. its column is the key of a Removed Place still kept: the Place is **restored** (below). A restore is not a
+     founding: it takes no new incarnation, does not count again towards `MAX_PLACES` (a removed Place already
+     counts) and is not judged for overlap (its own footprint is the one it overlaps);
+  2. it stands inside a village Place's footprint: it becomes that village's hearth (§3.2), or, if the village has
+     one, it is refused with "This place has a hearth.". This founds nothing and takes no capacity;
+  3. it is a new founding, refused when its 9 x 9 would overlap another Place of any kind, a village Place or a
+     removed one still kept included ("This land is claimed.", the existing toast), or when the world already holds
+     `MAX_PLACES = 1,024` Places, removed ones included, or `next_incarnation` is spent (§11.2): "This world can't
+     hold another place." [P]. Otherwise it founds a new Place with the next incarnation.
   A joiner's refusal goes through the ordinary edit refusal (`EditRefusal::Claimed`), a seat's through the local
-  placement arm, so a refused Hearth leaves neither a block nor a Place. A Hearth placed inside a village Place is
-  not refused and founds nothing: it becomes that village's hearth (§3.2).
+  placement arm, so a refused Hearth leaves neither a block nor a Place.
 - A Place may contain Plots and Commons; they keep their own rules.
-- The player who places it is its **founder**: a member of the place from that moment, first on its roll (§7). S1
-  saves this.
+- The player who places it is its **founder**: saved as `SavedPlace.founder` (their standing key, §7.1), and a member
+  of the place from that moment, first on its roll (§7). The founder is that field, never inferred from the join
+  order: after an export it is `None` and the place's first member is whoever reaches standing first (§7.2).
 - **Breaking it**: only the founder, or a member who has been of the place for at least 3 lived days (§7.5), and only
   while the place is Wild or Camp (§4.6). A Hamlet or above refuses with "This hearth belongs to the place now.";
   anyone else is refused with "Only people of this place can change that." Creative bypasses, as Commons protection
@@ -164,17 +185,19 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
 - **A broken Hearth** makes the Place *removed*: it gives no freedoms and is not stepped, but it keeps its footprint
   (no other Hearth may overlap it) and still counts towards `MAX_PLACES`. Its saved state is kept for 3 lived days
   (the world's lived-day counter in `use_record`, which counts days on which anyone was present anywhere). A Hearth
-  placed again on the same column within that time restores it as it was, members, deeds and rungs; whoever places
-  it gains no standing by doing so and is a member only if they already were [P]. After 3 lived days the Place is
-  forgotten. Expiry is checked on every Places step for every removed Place, whether anyone is near or not.
+  placed again on the same column within that time restores it as it was: founder, members, pending rows, rungs and
+  incarnation; it is restored even when the world is at `MAX_PLACES`. Whoever places it gains no standing by doing so
+  and is a member only if they already were [P]. After 3 lived days (`lived_day.saturating_sub(removed_lived_day) >=
+  3`) the Place is forgotten. Expiry is checked on every Places step for every removed Place, whether anyone is near
+  or not.
 - A Place is one of three kinds, saved as such: **Hearth** (founded by a player), **Village** (§3.2) or **Removed**.
 
 ### 3.2 Village places
 In a world whose pace is not 0, every worldgen village becomes a Place. Worldgen places no bell: the key is the chunk
 column of the village's generated anchor (`World::village_anchors`, the `anchor_world` that `village_gen` records as
 columns generate). Anchors appear as the world is explored, so each Places step looks through `village_anchors` in
-sorted grid order and makes a Village Place for each anchor that has none, when its 9 x 9 overlaps no Place and the
-world is below `MAX_PLACES`:
+sorted grid order and makes a Village Place, with the next incarnation (§11.3), for each anchor that has none, when
+its 9 x 9 overlaps no Place and the world is below `MAX_PLACES`:
 - an anchor whose footprint would overlap a player's Place, or a village Place made earlier, does not become a Place;
   the earlier Place stands. The check runs again on later steps, so a village whose blocker is forgotten (a removed
   Place past its 3 lived days) can become a Place then;
@@ -185,31 +208,51 @@ A village Place has no founder and cannot be un-founded. It starts **Wild** with
 villagers give it, and its first members reach standing by deeds (§7.2). This is what gives a traveller somewhere to
 help (J6, and the owner's "missions to help an area").
 
-**Its hearth.** A Hearth placed inside a village Place founds nothing: it becomes that village's hearth, the block
-the place's window (§11.3, §11.4) opens from. One per village; a second is refused ("This place has a hearth.").
-Placing it gives no standing. Breaking it follows §3.1's rule and leaves the village Place as it was. Until a
-village has a hearth its state shows through the edge toasts (§11.4), and from S5 through its Site Boards' asks
-(§4.7). This bends the letter of "a Hearth is refused over a village Place": a Hearth whose footprint only overlaps
-a village Place is refused; one standing inside it becomes its hearth [P].
+**Its hearth.** A Hearth placed inside a village Place founds nothing (step 2 of §3.1's order): it becomes that
+village's hearth, the block the place's window (§11.3, §11.4) opens from. One per village; a second is refused
+("This place has a hearth."). Placing it gives no standing. Breaking it follows §3.1's rule and leaves the village
+Place as it was. Until a village has a hearth its state shows through the edge toasts (§11.4), and from S5 through
+its Site Boards' asks (§4.7). This bends the letter of "a Hearth is refused over a village Place": a Hearth whose
+footprint only overlaps a village Place is refused; one standing inside it becomes its hearth [P].
 
 ### 3.3 Where a Place applies
 A body, a block edit or a machine is "in" a Place when its chunk column is one of the 81. Height does not matter.
-Outside every Place the world is as it is today: scarce, with every limit in force. Safety is asked through
-`places::safe_at(world, x, z)`, the one seam where a later gift can add a halo outside a footprint (the Lighthouse,
-W §3.7); where a footprint and a halo overlap, safe wins [P].
+Outside every Place the world is as it is today: scarce, with every limit in force.
+
+Safety is asked through `places::safe_at(world, x, z) -> Option<PlaceKey>`: the Place whose safety covers that
+column, or `None`. It is the one seam where a later gift adds a halo outside a footprint (the Lighthouse, W §3.7), and
+it answers in this order:
+1. the Place whose footprint holds the column, when that Place is safe (§6.3);
+2. otherwise, among the safe Places whose halo covers the column, the one with the lowest key [P].
+A safe footprint wins over any halo; where only halos overlap, the lowest key wins. S1 builds this function with the
+halo list empty, and S9 fills the halo list and changes no caller. Every caller that asks "is this safe" (`Boons.safe`
+and S4's spawning, targets, contact and raids) uses `safe_at(..).is_some()`; S4's death rule (§6.3) uses the Place it
+returns.
 
 ### 3.4 Life: the authority's measure of a Place
 The authority measures each **active** Place (§3.5) with the Tier 1 and 2 formula, worked into integers so that a
 saved and restored world steps exactly as an uninterrupted one does.
 
-- **Scanning.** Each Places step (every 20 ticks) scans at most **3 columns**, shared round robin across the active
-  Places. Each Place keeps a cursor over its 81 columns in a fixed order (x, then z, from the footprint's low corner);
-  the Place whose turn it is scans the next loaded column after its cursor. A column that is not loaded is passed
-  over and keeps what it had. With one active Place a full sweep takes 27 steps (27 s). The scan has its own budget,
-  with its own natural-top cache and generation allowance at the built rate; it does not share the presentation
-  `BloomField`'s. A machine that also draws presentation bloom (every standalone client and lending host, and a
-  dedicated server measuring round its players) therefore scans those columns twice: once for colour, once for the
-  rule.
+- **Scanning.** Each Places step (every 20 ticks) has **3 scan slots**, shared round robin across the active Places,
+  and the order depends on saved state only. Each Place keeps a cursor over its 81 columns in a fixed order (x, then
+  z, from the footprint's low corner). For each slot in turn: the Place whose turn it is is the active Place with the
+  lowest key above `scan_after` (`SavedPlaces.scan_after`; past the highest key, or when it is `None`, the lowest);
+  it takes the column at its cursor, its cursor moves on by one (wrapping from 80 to 0, which sets `wrapped`), and
+  `scan_after` becomes its key. With one active Place all 3 slots are its, and a full sweep takes 27 steps (27 s).
+  The slot is spent whether or not the column is loaded: a column that is not loaded (`World::column_holds_blocks`
+  false for its chunk column) is passed over and keeps what it had [P], so loading never changes which column is
+  next.
+- **Natural tops.** A loaded column is always read against its natural top (`bloom::natural::NaturalRegion`, what
+  worldgen leaves there), whether its sections are touched or fresh from worldgen, so what a scan finds never
+  depends on whether a section came from worldgen or from the save. When the Places scan's own memo does not hold the
+  column's top, the step generates it at once (`NaturalRegion::generate`), before it reads the column. The memo is
+  session only (kept beside the Place table on `World`, never saved or digested, emptied by `World::clear`), bounded
+  like the presentation cache (`natural::cache_cap`), and only saves repeating that work; it never decides what is
+  scanned or what a scan finds. That is at most 3 generations a step, one step every 20 ticks,
+  fewer than the presentation field's one every 4 ticks. The Places scan shares nothing with the presentation
+  `BloomField`, its budget or its cache. A machine that also draws presentation bloom (every standalone client and
+  lending host, and a dedicated server measuring round its players) therefore scans those columns twice: once for
+  colour, once for the rule. Reading every column against a generated top, touched or not, is [P].
 - **What a scan records**, per column, in the Place's saved state (§11.2):
   - `eco`: the built life term, `bloom::scan::scan_columns` into an `EcoTally`, then `EcoTally::eco` with the
     column's wildlife kinds from the authority's own census. It is computed in `f32` as built and stored at once as
@@ -218,18 +261,20 @@ saved and restored world steps exactly as an uninterrupted one does.
     comes from the authority's own tables only: `b` (authors), `u` (lived in), `s` (Shelf), `k` (Commons) and the
     Feast Marker floor of `f`. Co-presence `c` and the Feast surge are left out: they are runtime only;
   - the crop counts and the kitchen and Feast marks that capacity reads (§5.1).
-  255 means "never scanned". Nothing after these bytes is floating point.
+  `eco` 255 means "never scanned". Nothing after these bytes is floating point.
 - **Life** is a permille, 0 to 1,000, with a saved remainder. `aim_mean` is the integer mean, over the columns that
-  have been scanned, of `aim * 4`. Until the cursor first wraps, Life is *unknown* and the place is not alive; when it
-  first wraps with at least one column scanned, Life is set to `aim_mean` directly. From then on each step eases it:
+  have been scanned, of `aim * 4` (summed in `u32`). Until the cursor first wraps, Life is *unknown* and the place is
+  not alive; when it first wraps with at least one column scanned, Life is set to `aim_mean` directly. From then on
+  each step eases it, in `i32`:
 
   ```
   gap   = aim_mean - life                      (signed permille)
   tau   = 360 steps if gap > 0, else 2,400     (the built 360 s and 2,400 s at one step a second)
+  rem   = 0 first if rem and gap have opposite signs    (the saved rem carries the last direction)
   acc   = rem + gap
   delta = acc / tau                            (rounded towards zero)
-  rem   = acc - delta * tau                    (reset to 0 when the sign of gap changes)
-  life  = life + delta
+  rem   = acc - delta * tau                    (|rem| < tau, so it fits the saved i16)
+  life  = life + delta                         (stays within 0 to 1,000: delta never passes the gap)
   ```
 
   The remainder is what lets Life reach its aim: without it any gap below 360 permille would never move.
@@ -262,16 +307,18 @@ A rung cannot start Turning until the rung below is Plentiful (Food has no rung 
 legible: the cheap things have turned and the rare ones have not.
 
 ### 4.2 Capacity and need
-Each rung has a `capacity` (an integer, §5), recounted for an active Place when 1,200 ticks of the world tick counter
-have passed since its last count (`counted_tick`), and on the next step after one of its Works blocks is placed or
-broken (which sets `counted_tick` to 0). Each rung has a base `need` (§5), weighted by the place's land (§4.7). All
-of it is integer arithmetic:
+Each rung has a `capacity` (an integer, §5), recounted for an active Place on its next step when the count is due:
+`counted_tick` is `None` (never counted, or marked due), or `tick_counter.checked_sub(counted_tick)` is `None` or at
+least 1,200. Placing or breaking a Works block inside the Place sets its `counted_tick` to `None`, so the next step
+of the active Place recounts, however young the world is. A recount sets `counted_tick` to `Some(tick_counter)`.
+Each rung has a base `need` (§5), weighted by the place's land (§4.7). All of it is integer arithmetic, in `u64`
+(the product below reaches about 4.1 x 10^9 at Saga, past `u32`):
 
 ```
 D        = 24 * unit                                     (the tide's span, §4.4)
 land4    = the land weight in quarters                   (0.5 = 2, 0.75 = 3, 1.0 = 4, 1.25 = 5)
 pace2    = the pace's need weight in halves              (Sprint 1, Steady 2, Saga 4)
-rest     = D - min(lived_ticks, D)
+rest     = D - min(lived_ticks, D)                       (never below 0: the min comes first)
 need_eff = max(1, (2 * need * land4 * pace2 * rest + 8 * D) / (16 * D))   (round half up of
                                                          need * land * pace_need * (1 - tide))
 s        = min(capacity, 2 * need_eff)                   (supply is s / need_eff, 0 to 2)
@@ -296,9 +343,15 @@ else if 2*s >= need_eff:                      progress holds
 else:                                         progress -= fall                    (floored at 0)
 ```
 
+Every operand is widened to the stated width before the first multiplication. `fall` is worked out only in the two
+branches that subtract it, where `2*s < need_eff` (or `s = 0`), so `need_eff - 2*s` is at least 1 and never wraps;
+`progress -= fall` is `saturating_sub`, and `progress += rise` is a `min` with 10^9.
+
 `strain2` and `ballast15` are §4.5's. The smallest steps were checked so that nothing stalls at Saga: the smallest
-rise (Saga, Air, supply exactly 1) is `2*10^11 / (25 * 360,000)` = 22,222 billionths a step, so the full rise takes
-45,000 steps, 12.5 hours, which is the 2.5 x 5 hours of §2.1. The smallest non-zero fall is on the Iron rung at Saga
+rise (Saga, Air, supply exactly 1) is `2*10^11 / (25 * 360,000)` = 22,222 billionths a step (rounded down from
+22,222.2), so the full rise takes about 45,000 steps: exactly 45,001 at this floored rate (`22,222 x 45,000` is
+999,990,000, just short of 10^9), 12.5 hours and one second, the 2.5 x 5 hours of §2.1. The smallest non-zero fall
+is on the Iron rung at Saga
 (`need_eff` 17, the largest odd value Iron reaches, `s` 8, `strain2` 2, `ballast15` 75): `6*10^12 / 7.344*10^10`, 81
 billionths a step; every other rung's smallest fall is larger. The largest step (Sprint, Food, supply 2) is
 2,777,777.
@@ -321,14 +374,16 @@ busy one gets there much sooner, and nothing is ever shown as a countdown (J5). 
 
 ### 4.5 Slip: strain and ballast
 - **The day mark.** Days in this tier are the world tick counter divided by 24,000 (as `shelf::day_of_tick` does),
-  so `/time`, sleeping and a restart do not move them. On the first step of an active Place in a day later than its
-  `day_marked`, the place takes its day mark: it moves `eco_mark` into `eco_mark_prev`, sets `eco_mark` to the mean
-  `eco` of its scanned columns (in permille), re-reads `strain2` and `ballast15`, and runs the deed checks of §7.2.
-  Between marks both stay as read.
+  so `/time`, sleeping and a restart do not move them. On the first step of an active Place in a day other than its
+  `day_marked` (the day is `(tick_counter / 24,000) as u32`; "other than", not "later than", so a clock clamped back
+  on load cannot stop the marks), the place takes its day mark: it sets `day_marked` to the day, moves `eco_mark`
+  into `eco_mark_prev`, sets `eco_mark` to the mean `eco` of its scanned columns (in permille, summed in `u32`),
+  re-reads `strain2` and `ballast15`, and runs the deed checks of §7.2. Between marks both stay as read.
 - `strain2` is strain in halves, 2 to 6: how hard scarcity behaviour is pushing the place down. It is 2, plus:
   - 2 while the place is quiet (Life below 450 or unknown);
   - 1 if any Commons Shelf in the place is marked looted;
-  - 1 if `eco_mark_prev - eco_mark` is 150 or more (the place has been stripped since its previous mark);
+  - 1 if `i32::from(eco_mark_prev) - i32::from(eco_mark)` is 150 or more (the place has been stripped since its
+    previous mark; a place that grew greener gives a negative difference, never a wrapped one);
   capped at 6. All three are properties of the place read at the day mark. None is tied to a person or a single act.
 - `ballast15 = 15 + min(60, lived_days)`, where `lived_days` is the largest lived-day count among the place's columns
   in the Tier 2 use record (ballast is `ballast15 / 15`, 1 to 5). A long-lived place slips up to five times more
@@ -356,39 +411,75 @@ needs both its rung Plentiful **and** the place alive; in a quiet place the free
 the Hearth says "This place has gone quiet."
 
 ### 4.7 What a place asks, and how places differ (J23)
-**Land.** When a Place's scan cursor first wraps (§3.4), the authority reads the biome worldgen gives each of its 81
-columns (from the seed; no chunk needs to be loaded) and the mean `eco` of the columns scanned so far, and stores one
-`land` kind. Until then its needs use weight 1.0 (as Mixed) [P]. It weights the base `need` of the rungs:
+**Land.** When a Place's scan cursor first wraps (§3.4), the authority decides one `land` kind, saves it, and never
+changes it. It reads, from the seed and without loading anything, the biome `BiomeGenerator::biome_at` gives the
+centre block of each of the 81 columns (`cx * 16 + 8`, `cz * 16 + 8`), and counts three groups: **farm** (Plains,
+Savanna), **wood** (Forest, Birch Forest, Taiga, Jungle) and **upland** (Mountains); every other biome counts in
+none. The first row that matches decides [P]:
 
-| Land | Rule of thumb | Food | Wood | Stone | What it teaches |
-|---|---|---|---|---|---|
-| Farmland | mostly plains, savanna | 0.75 | 1.25 | 1.0 | variety, because one crop blights |
-| Woodland | mostly forest, taiga, jungle | 1.0 | 0.5 | 1.25 | tending a grove |
-| Upland | mostly mountains, stone at the surface | 1.25 | 1.0 | 0.5 | working stone |
-| Village | a worldgen village | 1.0 | 1.0 | 1.0 | starts with houses and fields; needs people (it has no founder, so its first members must reach standing) |
-| Stripped | mean `eco` below 0.25 when land is decided | 1.0 | 1.0 | 1.0 | cannot rise at all until its Life passes 450: regrowth first (the Grey Quarry trial is this, as a lesson) |
-| Mixed | none of the above | 1.0 | 1.0 | 1.0 | |
+| Order | Land (saved value) | Rule | Food | Wood | Stone | What it teaches |
+|---|---|---|---|---|---|---|
+| 1 | Village (3) | the Place is a village Place | 1.0 | 1.0 | 1.0 | starts with houses and fields; needs people (it has no founder, so its first members must reach standing) |
+| 2 | Stripped (4) | the mean `eco` of its scanned columns, in permille, is below 250 | 1.0 | 1.0 | 1.0 | cannot rise at all until its Life passes 450: regrowth first (the Grey Quarry trial is this, as a lesson) |
+| 3 | Farmland (0) | at least 41 of the 81 columns are farm | 0.75 | 1.25 | 1.0 | variety, because one crop blights |
+| 4 | Woodland (1) | at least 41 are wood | 1.0 | 0.5 | 1.25 | tending a grove |
+| 5 | Upland (2) | at least 41 are upland | 1.25 | 1.0 | 0.5 | working stone |
+| 6 | Mixed (5) | none of the above | 1.0 | 1.0 | 1.0 | |
 
-Iron and Air are 1.0 everywhere. `land` is saved and never changes.
+Rows 3 to 5 can never tie: two groups cannot both hold 41 of 81 columns. Until land is decided (`land` 255) the needs
+use weight 1.0, as Mixed [P]. Iron and Air are 1.0 everywhere.
 
-**Asks.** The capacity count already knows what is missing. The authority turns the gaps of the current rung, and a
-quiet place's Life gap, into at most three **asks**, picked from a fixed, numbered list (no free text), for example
-"More kinds of crop", "A kitchen", "Animals", "A grove for the mill", "Somewhere green", "Open ground", "Fill the
-shelf". They appear in the Hearth window under "This place is short of", and as rows on every Site Board in the
-place that the authority ticks itself when the gap closes (a hand tick is refused on these rows). A village Place's
-hearth, once it has one, shows the same (§3.2). Asks are worked out at each capacity recount and saved. The Hearth
-window shows them from S1; the Site Board rows land with S5 [P]. Nothing is assigned to a person and nothing is
-rewarded per ask; closing the gaps is what moves the rung.
+**Asks.** The capacity count already knows what is missing. At each capacity recount the authority works out at most
+three **asks** from this fixed, numbered list (no free text; the numbers are saved in `asks`, append-only, 0 for an
+empty slot). Each is given when its condition holds on the recount's own figures (`capacity::count`'s `Gaps`, §5.6)
+and the Place's saved state [P]:
+
+| Id | Shown as | For | Given when |
+|---|---|---|---|
+| 1 | "Somewhere green" | Life | the place is quiet and the mean `eco` of its scanned columns is below 450 permille |
+| 2 | "Open ground" | Life | the place is quiet and no Commons Stone stands in its footprint |
+| 3 | "Fill the shelf" | Life | the place is quiet and no Commons Shelf in it has a fill above 63 (the low seven bits of its `block_meta` byte, 0 to 127, that `shelf::tick` keeps) |
+| 4 | "More kinds of crop" | Food | fewer than 5 crop kinds count (§5.1) |
+| 5 | "A kitchen" | Food | no scanned column has the kitchen mark |
+| 6 | "Animals" | Food | fewer than 3 animal kinds count |
+| 7 | "A feast" | Food | no scanned column has the Feast mark |
+| 8 | "A working sawmill" | Wood | fewer than 3 working Sawmills (from S3) |
+| 9 | "A grove for the mill" | Wood | the grove term (§5.2) is below 3 (from S3) |
+| 10 | "A working stone mill" | Stone | fewer than 3 working Stone Mills (from S3) |
+| 11 | "A working bloomery" | Iron | fewer than 3 working Bloomeries (from S5) |
+| 12 | "Working gas works" | Air | fewer than 2 working Gas Works (from S8) |
+
+Priority: while the place is quiet, its Life asks come first, in id order (a quiet place cannot rise whatever it
+builds). Then the asks of the current rung, the lowest rung that is not Plentiful, in id order, and only while that
+rung's `s` is below its `need_eff` (a rung that can rise needs no ask). The first three are kept, in that order. An
+ask whose block is not yet in the build is never given (the "from" column). An alive place whose rungs are all
+Plentiful asks nothing.
+
+They appear in the Hearth window under "This place is short of", and as rows on every Site Board in the place that
+the authority ticks itself when the gap closes (a hand tick is refused on these rows). A village Place's hearth, once
+it has one, shows the same (§3.2). The Hearth window shows them from S1; the Site Board rows land with S5 [P].
+Nothing is assigned to a person and nothing is rewarded per ask; closing the gaps is what moves the rung.
 
 ## 5. Works: what gives a place capacity
 
 Design rules for every Works block: it does a real job the player can watch (items come out); it idles when not
 powered or not fed and resumes at once (J12); it is a `PowerDevice` consumer on the existing binary power model (a
-Water Wheel, Windmill, Hand Crank or Steam Generator runs it); its texture reuses existing layers; inside a Place
-only the founder or a member of 3 lived days may break it, and it is blast-proof, no piston moves it and it does not
-burn (§7.5). Output goes into the container directly below (a chest or a hopper, found as a hopper finds its
-destination). A Works block runs a cycle only when that container can take the whole of the cycle's output, and
-otherwise idles, so nothing spills and nothing piles up [P]. Rates below are per Works block.
+Water Wheel, Windmill, Hand Crank or Steam Generator runs it); its texture reuses existing layers. It is a machine
+in every world, inside a Place or not and whatever the pace (§2.3): it runs in `sim_machines::step` on every path,
+never in the Places step, and its record (§5.6, §11.2) is saved whether or not the world has a turn. Everywhere it is
+blast-proof, no piston moves it and it does not burn (not `block::flammable`), because its record is keyed by its
+cell [P]; inside a Place only the founder or a member of 3 lived days may break it (§7.5). Rates below are per Works
+block.
+
+**Output.** A Works block's destination is a chest (any tier, `World::chest_at`; a Commons Shelf is the `Shelf`
+tier and counts, as it does for a hopper) directly below it, or, when the cell directly below holds a hopper, a chest
+directly below that hopper; nothing else is a destination (a hopper holds no items, and dispensers and droppers are
+not destinations). A cycle stages its whole output into a clone of the
+destination's `ChestData`, split into stacks no larger than each item's `max_stack`, and commits only when every item
+fits: then the world change of the cycle (a felled tree, §5.2) and the chest are written together, and the record's
+`last_output_tick` is stamped. If anything does not fit, or there is no destination, nothing changes and the block
+idles until the next cycle [P]. Nothing spills and nothing piles up. The largest single output is a Sawmill's 64-log
+tree, 256 planks, four stacks of 64.
 
 ### 5.1 Food (rung 0), `need = 12`
 No new block. Capacity is the sum, over the place, of:
@@ -396,7 +487,10 @@ No new block. Capacity is the sum, over the place, of:
   not acreage. A cell counts when `blight::crop_kind` names it (the farmed-crop predicate: wheat, carrot, potato,
   corn, papyrus, cotton, hemp, and cornflower, field poppy and buttercup only on tilled soil), at any height. A
   Blighted Crop counts for no kind. The counts are the per-column crop counts the scan records (§3.4), so a column
-  that is not loaded at a recount counts what it held when it was last scanned.
+  that is not loaded at a recount counts what it held when it was last scanned. A column can hold far more than 255
+  crop cells of one kind, so the scan counts in `u32` and saves each kind's count as `min(count, 16)`; the recount
+  sums the saved counts over the 81 columns in `u32` and a kind counts when its sum reaches 16. Saturating at 16
+  changes no answer: the sum reaches 16 exactly when the true count does.
 - **Animals**: `+1` for each of cow, sheep, pig and chicken with at least 2 living animals standing in the place at
   the recount (an ECS pass like the wildlife census), cap `+3`. The save does not keep untamed animals today (they
   re-scatter on load), so after a reload this term counts what is there at the next recount; until then the saved
@@ -409,12 +503,15 @@ A mixed farm of three crop kinds and two kinds of animal with a kitchen reaches 
 huge wheat field gives 2 and blights.
 
 ### 5.2 Wood (rung 1), `need = 8`
-- **Block 382, `SAWMILL`.** Recipe: 4 planks, 2 cobblestone, 1 iron ingot, 2 sticks. Every 600 ticks while powered,
-  and only when the container below can take the output, it fells one grown tree:
-  - **Where**: trunks rooted within 6 blocks of the mill horizontally (a 13 x 13 column square centred on it), inside
-    the mill's own Place, in loaded chunks only; never in a Plot that is not its author's
-    (`plot::is_in_plot_foreign_to_author` with the mill's recorded author; a mill with no recorded author fells in no
-    Plot), and never a cell `World::commons_protects` would refuse.
+- **Block 382, `SAWMILL`.** Recipe: 4 planks, 2 cobblestone, 1 iron ingot, 2 sticks. Every 600 ticks while powered
+  (its record's `timer`), it takes a beat: it records its grove (below), then fells one grown tree if one is eligible
+  and its destination can take the whole output (§5):
+  - **Where**: trunks rooted within 6 blocks of the mill horizontally (a 13 x 13 column square centred on it), in
+    loaded chunks only, and every cell of the tree in the same Place as the mill: a mill in a Place fells only inside
+    that Place, and a mill outside every Place fells only outside every Place, so no mill reaches across a Place's
+    edge [P]. Never in a Plot that is not its author's (`plot::is_in_plot_foreign_to_author` with the mill's recorded
+    author; a mill with no recorded author fells in no Plot), and never a cell `World::commons_protects` would refuse.
+    These rules are the same inside a Place and out.
   - **A grown tree** is a root log (a log whose cell below is a block a sapling grows on), the run of logs of the same
     species above it, and every log of that species joined to that run face to face, at most 64 cells and at most 32
     blocks above the root [P]. Every one of those cells must be natural: not player-placed (`World::is_placed`) and
@@ -423,21 +520,27 @@ huge wheat field gives 2 and blights.
   - **Which tree**: the eligible root nearest the mill by squared horizontal distance, ties broken by lower x, then
     lower z, then lower y [P].
   - **What happens**: the tree's logs are cleared to air (its leaves are left to the built leaf decay), a sapling of
-    the same species is set at the root cell, and the logs go into the container below as **planks, 4 per log**. The
-    planks are real items: production, not conjuring. The cleared and replanted cells go out through the machine
+    the same species is set at the root cell, and the logs go to the destination as **planks of the tree's species,
+    4 per log** (a tapped rubber log counts as a rubber log). Output and felling commit together or not at all (§5).
+    The planks are real items: production, not conjuring. The cleared and replanted cells go out through the machine
     phase's cell-change list, as a piston's do.
   - Sapling growth (`growth::advance_saplings`) clears the placed bit, the author and any provenance on the cells it
     writes, so a tree grown from a sapling a player planted is a grown tree [P]. Today the root log keeps the
     sapling's placed bit, because writing air over the sapling clears the author but not the bit.
-- Capacity: `+2` per Sawmill that is working (§5.6), cap 3 mills, plus `+1` per tree species with at least 4
-  saplings or grown trees within the reach of a working mill (cap `+3`; counted when each mill runs a cycle and kept
-  in its Works record). A mill with no grove idles: the grove is the living half (J11, J12).
+  - **Its grove**: at each beat the mill records `grove`, a bitmask of the seven wood species (bit = the
+    `WoodSpecies` index in `tree_shapes`: Oak 0, Birch 1, Spruce 2, Jungle 3, Acacia 4, Dark Oak 5, Rubber 6) with at
+    least 4 saplings or grown trees (as defined above, in the same reach) of that species. It is kept in the mill's
+    record and saved.
+- Capacity: `+2` per Sawmill in the Place that is working (§5.6), cap 3 mills, plus the **grove term**: the masks of
+  the Place's working Sawmills ORed together, then counted (`count_ones`), cap `+3`. Two mills over one oak wood give
+  1, not 2. A mill with no grove idles: the grove is the living half (J11, J12).
 
 ### 5.3 Stone (rung 2), `need = 8`
 - **Block 383, `STONE_MILL`.** Recipe: 6 cobblestone, 2 iron ingots, 1 piston. Must stand on natural stone or
-  deepslate (not player-placed, no free provenance); placing it anywhere else is refused with "This needs natural
-  stone under it." When powered it puts out 1 cobblestone every 100 ticks without consuming the block under it.
-- Capacity: `+3` per Stone Mill that is working (§5.6), cap 3.
+  deepslate (not player-placed, no free provenance), inside a Place or not; placing it anywhere else is refused with
+  "This needs natural stone under it." on every placement path, a Plan build's included (§7.5). When powered it puts
+  out 1 cobblestone every 100 ticks without consuming the block under it, when its destination can take it (§5).
+- Capacity: `+3` per Stone Mill in the Place that is working (§5.6), cap 3.
 
 ### 5.4 Iron (rung 3), `need = 9`
 - **Block 384, `BLOOMERY`.** Recipe: 8 bricks or stone bricks round 1 furnace, plus 2 copper ingots. Must have a
@@ -452,15 +555,25 @@ huge wheat field gives 2 and blights.
 ### 5.6 Counting
 `places::capacity::count(world, place) -> ([u16; 5], Gaps)` is pure and also returns the gaps §4.7 turns into asks.
 It sums what the place already holds: the per-column crop counts and kitchen and Feast marks its scans recorded
-(§3.4), the live animal count, and the Works records (§11.2).
+(§3.4), the live animal count, and the machine records (§11.2) of the Works blocks inside the place. `Gaps` holds
+the figures §4.7's ask conditions read: crop kinds counted, animal kinds counted, the kitchen and Feast marks, and
+per rung the working machines and (Wood) the grove term.
 
 **Working.** One rule for every Works block: it counts towards capacity if it put out an item within the last 24,000
-ticks of the world tick counter, `tick_counter - last_output_tick < 24,000`, with `last_output_tick` 0 for one that
-never has. The counter is the world's monotonic `tick_counter` (saved in the authority clock), not the day clock, so
-`/time` and sleeping change nothing, and a restart carries on from the saved values. Losing power stops output but
-removes no capacity until the 24,000 ticks lapse; when power returns, the next output stamps the record again and the
-next recount (at most 1,200 ticks later) sees it. A Works block's record (§11.2) is made when it is placed, dropped
-when it is broken, and stamped only by an item actually going into the container below.
+ticks of the world tick counter: `last_output_tick` is `Some(t)` and `tick_counter.checked_sub(t)` is `Some(age)` with
+`age < 24,000`. A block that has never put anything out (`None`) never counts, so an unpowered mill in a world's first
+day counts nothing. The counter is the world's monotonic `tick_counter` (saved in the authority clock), not the day
+clock, so `/time` and sleeping change nothing, and a restart carries on from the saved values. Losing power stops
+output but removes no capacity until the 24,000 ticks lapse; when power returns, the next output stamps the record
+again and the next recount (at most 1,200 ticks later) sees it.
+
+**A machine record's life.** It is stamped only by output actually committed to the destination (§5). It is made
+wherever the block's power device is made: the local place arm, a joiner's accepted edit (`finish_edit_world`, where
+the device follows the block kind, Mirror and Strict), a Plan build's stamp (§7.5), `worldedit::write_cell`, and the
+save restore (a Works block loaded with no record gets a fresh one: timer 0, `last_output_tick` `None`, grove 0). It
+is dropped wherever the device is dropped, and, so that no route can leave an orphan, each machine step also drops
+any record whose loaded cell no longer holds its Works block. Placing or breaking a Works block inside a Place marks
+that Place's recount due (§4.2).
 
 ## 6. The four freedoms
 
@@ -473,7 +586,8 @@ Boons { fed: bool, free: MaterialSet (bits Wood, Stone, Iron), safe: bool, crews
 
 `Boons::NONE` everywhere outside a Place, in a quiet, removed or not yet measured place, and in a Creative or pace-0
 world. `free` covers placing and breaking blocks only: an item cost a later slice wants to waive (Blueprint Paper,
-B §2) is its own explicit rule and never reads `free`. Safety is also asked through `places::safe_at` (§3.3).
+B §2) is its own explicit rule and never reads `free`. `safe` is `places::safe_at(world, x, z).is_some()` (§3.3),
+so a halo added later reaches every caller that reads `Boons`.
 
 ### 6.1 From hunger (`fed`: Food Plentiful)
 For a body standing in the place:
@@ -503,8 +617,8 @@ so a new block must be classed or explicitly left out):
 - **Stone**: stone, cobblestone, the stone and cobblestone building variants, bricks made of them, gravel, sand
   and glass are left out (they are not what a Stone Mill makes).
 - **Iron**: iron block, iron bars, iron door, rails (`TRACK`), and other blocks whose recipe is iron only.
-- **Never in a class**: any block with a block entity (chests, furnaces, hoppers, crafting stations, Works), so a
-  container is never free and never vanishes.
+- **Never in a class**: any block with a block entity (chests, furnaces, crafting stations, Works), and the hopper
+  (a conduit with no block entity of its own), so a container or a conduit is never free and never vanishes.
 
 Rules, inside a place where the class is in `free`:
 1. **Placing a block of the class takes nothing from the stack**, and the cell is marked free (its provenance,
@@ -512,7 +626,8 @@ Rules, inside a place where the class is in `free`:
    the pattern.
 2. **A free cell never yields an item**, whatever later happens: the place slipping, going quiet or losing its
    Hearth, or a piston pushing the block out of the place. Breaking it by hand, a blast, fire or a fall gives
-   nothing. So a free block can never be turned back into an item and carried out.
+   nothing, and using it gives nothing either: a free rubber log yields no Rubber when tapped (below). So a free
+   block can never be turned back into an item and carried out.
 3. **A paid block drops as it always did** [P], inside a place or out: someone paid for it. **Natural** blocks (a
    tree that grew, stone in the ground) drop as they always did, so logs for a recipe are still cut from trees.
 4. **A Plan build pays per cell** (below).
@@ -527,13 +642,43 @@ rather than in them (a chunk record's layout does not change): `World::free_cell
 save, a Keep checkpoint and restore, and world export. It is authority state: a joined client's world holds none, and
 no client predicts a free cell's yield (a break's yield is the authority's, `break_drops::break_yield`). The rules:
 - **set** by the free-placement writer right after `World::place_player_block_as`, on every path that places free:
-  the local placement arm, a joiner's accepted edit (Mirror and Strict), and a Plan build's free cell;
-- **cleared** by `World::set_placed` (the author funnel every placement and break passes) and by any write that
-  leaves the cell air or a fluid. A change of state in place (a door opening, a log stripped, a meta byte) keeps it;
+  the local placement arm, a joiner's accepted edit (Mirror and Strict), and a Plan build's free cell. A door's two
+  halves always carry the same bit: the local door arm and Strict's `serve_strict_door_place` mark both cells from
+  one decision, and a Mirror `DoorUpper` half copies the bit of the bottom half below it (§11.3);
+- **cleared** by `World::set_placed` (the author funnel every placement and break passes) and by `World::set_block`
+  whenever it writes air or a fluid into the cell (beside its author clear for air), so every write that empties a
+  cell, by any path, clears it;
+- **kept by a transformation.** A transformation changes a block in its cell without removing it: a meta-only change
+  (a door opening), or an accepted use whose kind changes a solid block into another solid block in place, which in
+  the engine today are exactly `UseKind::TapRubber`, `Till`, `Salt` and `GrowCrop` (`UseKind::transforms_in_place`
+  in `use_edits`, a new pure predicate, tested over every kind). It is not a new placement: it keeps the cell's
+  placed bit, its author and its free bit. The local arms already do this (they write through `World::set_block`,
+  which touches none of the three); the joiner path does not today, because `HostedServer::apply_edit_world` calls
+  `set_placed` and `record_author` for every block-changing joiner edit. S3 gives `apply_edit_world` the edit's use
+  kind and judged verdict, and skips both calls only for a transformation whose verdict is `Legal` or `Drift` (the
+  server's own judge agrees the use explains this change from this cell). Any other verdict keeps today's
+  `set_placed(true)` and author: a Mirror use judged `Impossible` still lands (it is log-only), and a modified client
+  that tags, say, air turning into a tapped log must get a placed block, never a natural one a Sawmill would fell. So
+  an honest joiner's tap neither marks a natural log placed nor makes the tapper its author, and a free log stays
+  free. Strict has no use-tagged edit today (a use's edit pauses a Strict session, as the `strict_edits` module note
+  says); when one is added it goes through the same skip;
 - **carried** to the new cell by `piston::extend`, `piston::retract` and `falling_blocks::tick_falling_blocks`,
   exactly as they carry the placed bit (and, from S2, the author: §7.5);
-- **read** by `break_drops::break_yield` (a free cell yields nothing) and by the Sawmill and the Stone Mill (§5.2,
-  §5.3).
+- **read** by `break_drops::break_yield` (a free cell yields nothing), by the Sawmill and the Stone Mill (§5.2,
+  §5.3), and by the rubber tap.
+
+**A free rubber log yields no tapping product.** A free one is easy to come by: a Plan stamps its Wood cells free
+in a free place without anyone holding a rubber log. The check comes before anything is made or taken:
+- locally, inside `rubber::apply_tap` (which the game loop's tap arm and the `TestHost` tap helper both call): it
+  returns `false` for a free cell, so no Rubber is added, no toast is shown and nothing changes;
+- for a Mirror joiner, in `HostedServer::process_one_edit`, beside the `DoorUpper` refusal and before
+  `apply_edit_world` and the use settlement: a `TapRubber` use on a free cell is refused (`send_back_refused_edit`,
+  `refuse_use`), so neither the copy's product nor the believed path for an unfit product (`settle_joiner_use`) runs.
+  The joiner predicted the tap, because its world holds no free bits; it undoes it from its own record
+  (`use_edits::SentUses`) when the refusal arrives, as for any refused use;
+- a Strict seat has no tap (above).
+The cooldown index never holds a free cell, so the cooldown cannot bring it back as tappable, and breaking it
+yields nothing (rule 2).
 The map is part of S1's field-64 layout and stays empty until S3 places the first free block.
 
 **Plan builds.** A cell's cost is decided per destination cell after rotation (the anchor plus the rotated offset
@@ -593,7 +738,9 @@ believed-items path.
   that has been warned but not yet started is called off if its village is safe when its spawn tick comes [P]; a
   raid already under way goes on, but its raiders cannot target bodies in the place. (Raids are scheduled by a
   standalone client and a lending host only; a dedicated server schedules none.)
-- **Dying in the place keeps everything.** If the death position is in a safe place:
+- **Dying in the place keeps everything.** When a body dies, the death sweep asks `places::safe_at` at the death
+  position once and keeps the answer, the source Place (§3.3: the place itself, or from S9 the Place whose halo
+  covers the spot). If it is `Some`:
   - **the inventory is kept and no grave is made.** Local seats: the death loop in `game_loop.rs` takes the branch
     it already takes in a `keep_inventory` world. Joiners: `HostedServer::handle_joiner_deaths` settles terminal
     grants once (`settle_terminal_grants`, as now), takes the `keep_inventory` branch (no `death::split_window`, no
@@ -602,12 +749,24 @@ believed-items path.
     place cannot clear them. The cursor, crafting grid, off-hand and armour are kept, as on every death today;
     in-flight Strict actions are superseded and requests wait for the respawn, as on every death today. A joiner
     save written afterwards carries the debt as built (v2).
-  - **the body comes back at the place's Hearth, not at its bed**, so death is never free transport. The respawn
-    (`safe_respawn_point` in the local respawn and in `GameServer::respawn_player`) is given the Hearth's cell (a
-    village Place with no hearth gives its anchor) instead of the stored spawn. If no safe spot is found there, or
-    the body died again within 200 ticks of coming back at that Hearth, it comes back at its bed as today, so a
-    Hearth beside lava is not a loop [P]. The Hearth return is held in memory only: a body still dead across a
-    restart comes back at its bed.
+  - **the body comes back at the source Place's Hearth, not at its bed.** The death sweep stores the destination on
+    the body when it dies, `hearth_return: Option<HearthReturn { place: PlaceKey, incarnation: u32 }>` (on the
+    `PlayerSlot` for a seat, on the `ServerPlayer` for a joiner; memory only), and the respawn uses that, whatever
+    happens to the place during the respawn delay [P]. At respawn, if the Place with that key and incarnation still
+    stands and has a Hearth (a village Place with no hearth gives its anchor), the respawn first tries
+    `spawn_safety::hearth_respawn_point(ctx, cell) -> Option<Vec3>`, a new bounded search: steps 1 and 2 of
+    `safe_respawn_point` round that cell (its 3 x 3 columns made to exist where the caller may load them; the cell's
+    own column, then the cells beside it, then the column's top, then the nearest clear column within
+    `SEARCH_RADIUS`), returning `Some` only for dry standing (`is_dry_standing`) and `None` otherwise, never falling
+    through to the world spawn. On `None`, or when the body died again within 200 ticks of last coming back at that
+    Hearth (`last_hearth_return_tick`, memory only), or when the Place is gone, it respawns as today:
+    `safe_respawn_point` from its stored spawn, its bed [P]. Both the local respawn and `GameServer::respawn_player`
+    take this order. `hearth_return` is cleared at every respawn, on leaving the world and when a joiner's slot is
+    released; a body still dead across a restart comes back at its bed.
+  - **What this means, plainly.** A death inside a safe place, or from S9 inside a Lighthouse's halo, brings the
+    body back at that place's Hearth with everything it carried, from any depth (a mine under the place counts, since
+    height does not matter, §3.3), and the respawn refills health, hunger and breath as every respawn does
+    (`PlayerCombat::respawn`). That is a way home, and it is accepted: it is what "safe" means here.
   Fall, drowning, lava and starvation still kill.
 
 ### 6.4 To build big (`crews` at Village, `air` at Town)
@@ -625,7 +784,9 @@ whose key has a row is **of this place**; everyone else there is a **guest**. It
 no score, it is held by this world only, and it is never sent to any other world or service (J21).
 
 A player with no verified key (a guest sign-in on a guest-open server) has no key to record, so stays a guest
-everywhere. Local seats on a host or in single-player use their seat key.
+everywhere. Local seats use their seat key, `AuthorKey::Local(seat)`, in single-player, on a lending host and
+`--solo-hosted`, split-screen seats after seat 0 included (they have no verified identity of their own, and need
+none here). This standing key is the one §11.3 uses for the guest list and Welcome.
 
 ### 7.2 How a guest becomes of the place
 By **deeds** done in the place. A deed is one of five kinds; doing the same kind twice counts once. Deeds must last:
@@ -640,20 +801,42 @@ the two that count blocks are checked at the place's next day mark (§4.5), agai
 | Lent a hand | the player took part in a step of a Great Work in the place (companion spec, slice S9) |
 
 Built and Tended are counted afresh at each day mark from the authorship table and the provenance map, so free
-blocks earn nothing, and pulling crops up and planting them again earns nothing more than leaving them. Gave keeps
-one running net per pending row for the current day: every transfer into a Commons Shelf in the place by that
-player adds, every transfer out subtracts, and the net is tested and reset at the day mark (the hook sits where a
-Shelf's contents change by a body's window op: Mirror's `window_ops`, Strict's `strict_container`, and the local
-container window). Feasted and Lent a hand are recorded when they happen.
+blocks earn nothing, and pulling crops up and planting them again earns nothing more than leaving them. Feasted and
+Lent a hand are recorded when they happen.
+
+**Gave** keeps one running net per pending row, for one day at a time: `gave_day` (the day, `tick_counter /
+24,000`, as the day mark counts days) and `gave_net` (an `i32`, changed only by `saturating_add` and
+`saturating_sub`). The Shelf hook sits where a Shelf's contents change by a body's window op, after the op has
+committed: Mirror's `window_ops`, Strict's `strict_container`, and the local container window, so every inventory
+mode and every seat type passes it. For a guest with a standing key (§7.1), each committed transfer:
+1. **closes an older day first**: if the row's `gave_day` is not today and its `gave_net` is 4 or more, the Gave deed
+   is recorded for that closed day (and `last_deed_lived_day` set); then `gave_day` becomes today and `gave_net` 0;
+2. **applies the actual delta**: the number of items that really moved, plus into a Shelf and minus out of one. An op
+   that moved nothing, or was refused, counts nothing;
+3. a transfer by a guest with no pending row makes one [P] (withdrawals too, so that taking out and putting back
+   the same items earns nothing).
+The day mark closes every pending row's older day the same way, so a day's gift is judged once and never merged
+with another day's, even when the place was empty, and so not stepped, for several days in between. At a day mark
+the order is: close older Gave days, count Built and Tended, then admit every row that has reached standing, in key
+order.
+
+A pending row's `last_name` is the guest's sanitised roster name, written when the row is made if the guest is
+connected, and refreshed on every Places step at which the guest's body is present in the place (only when it
+changed). A row made at a day mark for a guest who has left the world starts empty and gets the name the next time
+they are seen. When a pending row becomes a member row, the member row takes its `last_name`.
 
 A guest becomes of the place on reaching `standing_deeds` different kinds. Default **2**. An operator may set 1 to 4
 (`--standing-deeds`, `AXENSTAX_STANDING_DEEDS`, or the hosting panel); it is a server policy, not world state. The
-founder is of the place at once. In a village place, and in a Hearth place whose members an export dropped (§11.2),
-the first player to reach standing there is its first member.
+founder is of the place at once. In a village place, and in a Hearth place whose founder and members an export
+dropped (§11.2), the first player to reach standing there is its first member; nobody becomes its founder. Standing
+can be reached at a day mark while the guest is away (Built and Tended are counted from what stands): the new member
+row then carries the name the pending row last saw.
 
-The world keeps, per place, a pending row for each guest who has done a deed there (§11.2): the kinds earned, whether
-they were welcomed, the day's Shelf net and the lived day of their last deed. A row is removed when the player
-becomes a member, and dropped when 30 lived days pass with no new deed.
+The world keeps, per place, a pending row for each guest who has done a deed or a Shelf transfer there (§11.2): the
+kinds earned, whether they were welcomed, the Shelf day and net, the lived day of their last deed and the last name
+seen. A row is removed when the player becomes a member, and dropped when 30 lived days pass with no new deed
+(`lived_day.saturating_sub(last_deed_lived_day) >= 30`; a row made by a transfer alone counts from the day it was
+made).
 
 ### 7.3 Welcome (J13)
 A person of the place may **welcome** a guest who is present: the Hearth window (§11.3) lists the present guests by
@@ -665,7 +848,8 @@ authority decides every welcome; the client never predicts one (§11.3).
 ### 7.4 How it shows (J10)
 - **The Hearth's roll.** The Hearth window (a village's hearth's too) has a page "People of this place" listing
   members in the order they joined, with no numbers: by their current roster name when they are present, else by the
-  last name the world saw for them. Guests are not listed.
+  last name the world saw for them, else "a traveller" (a member the world has never seen by name) [P]. Guests are
+  not listed.
 - **Villagers greet.** Where villagers exist, a villager within 6 blocks of a member, at most once per villager per
   world day, shows a speech line "Good to see you, <name>."; a guest gets "Welcome, traveller." No such line exists
   today: the lines, the cooldown and drawing them over the villager are new client presentation, run from the member
@@ -691,8 +875,26 @@ Creative bypasses all of it, as with Commons protection. A guest may still place
 freedom of §6.1 to §6.3, and break natural blocks and their own.
 
 **What is protected, path by path.** The Hearth and the Works blocks hold against every way the engine destroys or
-moves a block. Under the guest rule, authored blocks in a place hold against a guest's hands, and inside a place no
-blast or fire clears an authored block [P].
+moves a block (blasts, pistons and fire everywhere, the break rule inside a place). Under the guest rule, authored
+blocks in a place hold against a guest's hands, and inside a place no blast or fire clears an authored block [P].
+"In Survival" below reads `World::places.creative`, a runtime flag every path sets at the start of its tick from its
+own play mode (the `World::trial_running` pattern; never saved), which `boons_at` reads too.
+
+**Protected fuel.** One predicate, `places::protect::spares_from_fire(world, cell) -> bool`, is true when the cell
+holds a block with a recorded author, inside a Place, in Survival (S2). Fire asks it before it replaces anything and
+before any cost is paid: `FireSystem::ignite` returns `false` without writing when its target is a flammable block
+the predicate spares (an air target is lit as before), and the spread step of `FireSystem::tick` leaves spared cells
+out of its fuel list, so it neither picks them nor counts them as fuel (a fire with only spared fuel round it burns
+out as a starving fire does). Every ignition the authority makes goes through `ignite`: the hand flint-and-steel arm
+in `game_loop.rs` for a local seat (its tool wears only when the fire took), the dispenser's ignite arm in
+`dispenser::realise_order` (whose igniter likewise wears only when the fire took, so a refused ignition costs
+nothing), lava's `FireSystem::ignite_from_lava` and lightning's `sim_clock::ignite_strike`. A joiner's flint and
+steel is different: the same hand arm runs on the joiner's own world and sends the result as an ordinary block change
+whose new block is `FIRE`. `HostedServer::validate_block_edit`, which Mirror's `process_one_edit` and Strict's
+`serve_strict_edit` both reach, refuses such an edit with the existing `EditRefusal::Protected` when the cell it
+replaces is one the predicate spares; the block is sent back as for any refused edit (Strict: its stale-world
+refusal and window correction), so the joiner's prediction is undone. This holds for members and guests alike: no
+hand sets an authored block in a place alight.
 
 | Path | Where | Hearth, Works blocks | An authored block in a place |
 |---|---|---|---|
@@ -700,12 +902,14 @@ blast or fire clears an authored block [P].
 | Local edit (standalone and host seats) | the local break path in `game_loop.rs` beside its Plot and Commons checks, and `commons_blocks_local_edit` at the other local edit sites | refused, toast as above | a guest seat's break refused, toast "Someone else built this." |
 | Explosion | `explosion::resolve_blast` | immune (added beside the economy blocks in `blast_resistance`) | not cleared, inside a place, in Survival |
 | Piston | `piston::extend`, `piston::retract` | never moved | moved, keeping its author and provenance |
-| Fire | `Fire::tick` | does not burn | not burnt, inside a place, in Survival |
+| Fire | `FireSystem::ignite` (all four callers above), the spread step of `FireSystem::tick`, and a joiner's `FIRE` edit in `validate_block_edit` | not flammable: never ignited, never fuel | protected fuel: never ignited, never chosen by spread, a joiner's `FIRE` edit over it refused (`EditRefusal::Protected`) |
 | Fluids | `water`, `lava`, `fluids::place_source` | untouched: fluids flow into air only | untouched |
 | Falling | `falling_blocks::tick_falling_blocks` | not a falling block | falls keeping its author and provenance |
-| Plan stamp | `plan::tick_build_reporting` | skipped, as a Commons-protected cell is | skipped unless the build's starter is its author or a member |
-| Growth, leaf decay, path wear, dispensers, a bear eating a crop | `growth`, `LeafDecay::tick`, `path_wear::tick_wear`, `dispenser::realise_order`, `sim_mobs` | untouched: each writes only into air, leaves, grass or crops | a bear may still eat a crop |
-| Operator region commands | `worldedit::write_cell` (`/fill` and the rest) | not covered: an operator's cheat, flagged in the World Integrity Ledger | not covered |
+| Plan stamp, cells already standing | `plan::tick_build_reporting` | skipped, as a Commons-protected cell is | skipped unless the build's starter is its author or a member |
+| Plan stamp, a cell of the Plan that is one of these blocks | `plan::tick_build_reporting` | a Hearth cell is always skipped (founding is by hand only); a Works cell is placed only if its placement rule holds (the Stone Mill's natural stone, §5.3), and then gets its power device and machine record as a hand placement does, before any material is taken; otherwise skipped. Skipped cells cost nothing and their items come back with the leftovers | not applicable |
+| Growth, leaf decay, path wear, a bear eating a crop | `growth`, `LeafDecay::tick`, `path_wear::tick_wear`, `sim_mobs` | untouched: each writes only into air, leaves, grass or crops | a bear may still eat a crop |
+| Dispensers | `dispenser::realise_order` | untouched: water and lava go into air (the fluids row), bone meal onto a crop, and ignition through `FireSystem::ignite` (the fire row) | as those rows |
+| Operator region commands | `worldedit::write_cell` (`/fill` and the rest) | not covered: an operator's cheat, flagged in the World Integrity Ledger; a Works block written over loses its device and its machine record (§5.6) | not covered |
 
 Pistons and falling blocks carrying the author revises Tier 2's "a block that moves lands anonymous" (the comment on
 `World::set_placed` and the authorship tests that assert it change with S2). **Not protected**: animals (anyone may
@@ -775,17 +979,27 @@ ticks:
 - lending host and `--solo-hosted`: inside the authority window;
 - dedicated: inside `GameServer::tick`.
 
-Each run: add to `lived_ticks` (§4.4); make village Places and expire removed ones (§3.1, §3.2); then, for the
-active Places only (§3.5), scan (§3.4), ease Life, take the day mark (§4.5), recount when due (§4.2), and step the
-rungs (§4.3), in key order. All maps are `BTreeMap`. All saved and digested Place state is integers (§3.4, §4.3):
-no `f32` is saved, digested or carried from one step to the next. `tick_determinism_lint`
-(`test_integration/tick_determinism_lint.rs`) reads literal file names and does not recurse into directories, so
-every production file of `places/` and `bloom/scan.rs` and `bloom/eco.rs` are added to its file list by name.
+Every path also sets `World::places.creative` from its own play mode at the start of every tick (not only on Places
+steps), so `boons_at`, the guest rule and the protected-fuel predicate (§7.5) see Creative on the tick it starts.
+
+Each run: add to `lived_ticks` (§4.4); make village Places and expire removed ones (§3.1, §3.2); spend the step's
+3 scan slots (§3.4, in the shared order from `scan_after`); then, for each active Place (§3.5) in key order, ease
+Life, take the day mark (§4.5), recount when due (§4.2), and step the rungs (§4.3). All maps are `BTreeMap`. All
+saved and digested Place state is integers (§3.4, §4.3): no `f32` is saved, digested or carried from one step to the
+next. `tick_determinism_lint` (`test_integration/tick_determinism_lint.rs`) reads literal file names and does not
+recurse into directories, so every production file of `places/` and `bloom/scan.rs`, `bloom/eco.rs` and
+`bloom/natural.rs` are added to its file list by name.
 
 **Restore must not change the future.** An uninterrupted run and a run that is saved and restored, or Keep
-checkpointed and restored through the `authority_checkpoint` API, make identical later decisions: the same Life,
-progress, states and asks at every later step. The test runs in a world with mobs off, because the census reads
-untamed animals and the save does not keep them (they re-scatter on load); everything else the step reads is saved.
+checkpointed and restored through the `authority_checkpoint` API, make identical later decisions: the same columns
+scanned at the same steps, the same Life, progress, states and asks at every later step. What makes that hold: the
+scan order is saved (`scan_after` and each Place's cursor); every scan reads its column against a natural top it
+generates when its memo lacks one, so the memo never decides anything (§3.4); everything else the step reads is
+saved. Two inputs are not world state and the test holds them equal in both runs: which columns are loaded (both runs
+keep every footprint column loaded, as a server does round a body standing in the place once streaming settles), and
+the wildlife census (the test runs with mobs off, because the save does not keep untamed animals and they re-scatter
+on load). The test has three active Places with touched columns, warms the memo in the uninterrupted run, and saves
+on the step before a recount and again on the step before a day mark.
 
 ### 11.2 Save
 One appended field, **`WorldSave` field 64, `places: Option<SavedPlaces>`**. Its whole layout lands in S1, empty where
@@ -795,57 +1009,74 @@ a later slice fills it, so S2 moves no save number and S3 moves the layout revis
 SavedPlaces {
   pace: u8,                                    // the world's pace (§2.2); restores a torn meta
   lived_ticks: u64,                            // §4.4
+  next_incarnation: u32,                       // §11.3: the next newly founded Place's; starts at 1
+  scan_after: Option<(i32, i32)>,              // §3.4: the key of the Place that scanned last; None: lowest first
   places: Vec<SavedPlace>,                     // sorted by key
   free_cells: Vec<SavedFreeChunk>,             // §6.2, sorted by chunk; S3 fills it
-  works: Vec<SavedWorks>,                      // §5.6, sorted by cell; S3 fills it
+  machines: Vec<SavedMachine>,                 // §5.6, sorted by cell; S3 fills it
   crews: Vec<(i32, i32, i32)>,                 // anchors a crew raises (§8, S7); empty until then
 }
 SavedFreeChunk { chunk: (i32, i32, i32), bits: Vec<u64> }      // exactly 64 words, never all zero
-SavedWorks {
+SavedMachine {                                 // a Works machine's record (§5.6); not W's Great Works (field 66)
   cell: (i32, i32, i32), kind: u8,             // 0 Sawmill, 1 Stone Mill, 2 Bloomery, 3 Gas Works
-  last_output_tick: u64,                       // 0 = never
+  last_output_tick: Option<u64>,               // None: it has never put out an item
   timer: u32,                                  // ticks towards the next cycle
-  grove: u8,                                   // Sawmill: tree species counted at its last cycle
+  grove: u8,                                   // Sawmill: species bitmask at its last beat (§5.2), bits 0 to 6
 }
 SavedPlace {
   key: (i32, i32),
   kind: u8,                                    // 0 Hearth, 1 Village, 2 Removed
+  incarnation: u32,                            // §11.3: given at founding, kept by a restore, never reused
+  founder: Option<AuthorKey>,                  // §3.1: the Hearth's founder; None for a village and after export
   hearth: Option<(i32, i32, i32)>,             // the Hearth block; a village's hearth, if it has one
   removed_lived_day: u32,                      // kind Removed: the lived day its Hearth was broken
-  revision: u32,                               // §11.3
-  land: u8,                                    // §4.7; 255 = not yet decided
+  land: u8,                                    // §4.7: 0 to 5; 255 = not yet decided
   life: u16, life_rem: i16, life_known: bool,  // §3.4
   cursor: u8, wrapped: bool,                   // §3.4: next column to scan, 0 to 80
   columns: Vec<SavedColumn>,                   // exactly 81: x, then z, from the footprint's low corner
   rungs: [SavedRung; 5],                       // SavedRung { progress: u32 (billionths), plentiful: bool }
-  capacity: [u16; 5], counted_tick: u64, asks: [u8; 3],
+  capacity: [u16; 5], counted_tick: Option<u64>, asks: [u8; 3],   // counted_tick None: recount due; asks 0: none
   day_marked: u32, eco_mark: u16, eco_mark_prev: u16, strain2: u8, ballast15: u8,
   members: Vec<SavedMember>,                   // sorted by key
   next_seq: u32,
   pending: Vec<SavedPending>,                  // sorted by key
 }
-SavedColumn { eco: u8, aim: u8, crops: [u8; 10], marks: u8 }  // 255 = never scanned; marks: kitchen 1, Feast 2
+SavedColumn { eco: u8, aim: u8, crops: [u8; 10], marks: u8 }  // eco 255 = never scanned; each crops count 0 to 16
+                                                               // (§5.1); marks: kitchen 1, Feast 2
 SavedMember { key: AuthorKey, joined_seq: u32, joined_lived_day: u32, last_name: String }  // name: at most 32
                                                                                            // bytes, sanitised
-SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_net: i16, last_deed_lived_day: u32 }
+SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_net: i32,
+               last_deed_lived_day: u32, last_name: String }   // name as members'; empty: never seen (§7.2)
 ```
 
 - **Encoding**: serde derives for arrays of at most 32 elements, so the 81 columns and the 64-word masks are
   `Vec`s whose length the reader checks; a row with the wrong length is a warned drop. Every other array in the
   schema is 10 elements or fewer.
+- **Arithmetic on these values.** Every elapsed-time test on a saved tick or day is written with `checked_sub`
+  (`tick_counter.checked_sub(stamp)`), and a stamp ahead of the clock (only a hand-edited save or the load clamp on
+  `tick_counter`, `sim_clock`'s `MAX_SAVED_TICK`, can make one) counts as due for a recount and as not working for a
+  machine. Lived-day differences use `saturating_sub` (the lived-day counter never goes back). Counters that only
+  grow (`next_incarnation`, `next_seq`) stop at `u32::MAX`: a world whose `next_incarnation` reaches it founds no
+  more Places (the `MAX_PLACES` toast), and a Place whose `next_seq` reaches it admits no more members until a row
+  is dropped, neither of which play can reach.
 - **Numbers**: `WORLD_SAVE_FIELD_COUNT` 63 to 64; the layout revision and `SAVE_FORMAT_VERSION` move with it and again
   with each slice's new block ids (381 to 385 across the slices); the Spec 02 sentence and footer table move per the
   built procedure.
-- **Present when it matters**: `places` is `Some` in every save of a world whose pace is not 0, even one with no
-  Place yet, because it carries the pace; it is `None` in a pace-0 world. `save::recovered_meta` reads `pace` from it
-  when it rebuilds a torn `world_meta.json`.
-- **Identity**: `members` and `pending` name players (every `AuthorKey`, every `last_name`), so **world export
-  empties both lists** (`world_archive::pack_world_for_export`), as it drops `plot_succession`. The turn state, the
-  provenance map, the Works records and `crews` are kept: they name nobody. A Hearth place arrives with no members and
-  behaves as a village place does: the first player to reach standing is its first member. A handover's transfer copy
-  keeps the rows, with seat keys turned into the source's npub as `SavedAuthorship::neutralise` does (and refused for
-  a split-screen seat, as there). An invalid row is a warned drop, never a refusal.
-- **Works runtime state lives here, keyed by cell, not in the power-device record.** `PowerDeviceData` is nested
+- **Present when it matters**: `places` is `Some` in every save of a world whose pace is not 0 (even one with no
+  Place yet, because it carries the pace) **and** in every save of any world, pace 0 included, whose `machines`,
+  `free_cells` or `crews` is not empty. Pace 0 switches the turn off (no Places, no stepping), never the persistence
+  of a machine: a Sawmill in an old, flat or Creative world keeps its record (§5). It is `None` only when the pace is
+  0 and all three lists are empty. `save::recovered_meta` reads `pace` from it when it rebuilds a torn
+  `world_meta.json`; a carrier with pace 0 restores pace 0, the same as no carrier.
+- **Identity**: `founder`, `members` and `pending` name players (every `AuthorKey`, every `last_name`), so **world
+  export sets every `founder` to `None` and empties both lists** (`world_archive::pack_world_for_export`), as it drops
+  `plot_succession`. The turn state, the incarnations, the provenance map, the machine records and `crews` are kept:
+  they name nobody. A Hearth place arrives with no founder and no members and behaves as a village place does: the
+  first player to reach standing is its first member. A handover's transfer copy keeps the founder and the rows, with
+  every seat key in them (founder, member and pending keys alike) turned into the source's npub as
+  `SavedAuthorship::neutralise` does (and refused for a split-screen seat, as there). An invalid row is a warned drop,
+  never a refusal.
+- **Machine runtime state lives here, keyed by cell, not in the power-device record.** `PowerDeviceData` is nested
   inside `WorldSave` field 41 (`power_devices`), and growing it would shift every later byte of every save that holds
   a power device. `PowerDeviceKind` only gains appended variants (`Sawmill`, `StoneMill` in S3; `Bloomery`,
   `GasWorks`, `Winch` later), which old saves never contain. A test loads a save written before field 64 that holds
@@ -856,6 +1087,15 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   sentence its test checks; the checkpoint mutation row (`save_fields!` in
   `test_integration/authority_checkpoint_mutation.rs`); `sim_digest`; the export rule (`world_archive`); the handover
   rule (`handover/live/eligibility.rs`, `neutralise`).
+- **Lifetime.** All of this is world state held on `World` (`World::places`: the Place table, `lived_ticks`,
+  `next_incarnation`, `scan_after`, the machine records, `crews`) and `World::free_cells`. `World::clear` empties
+  every one of them beside the authorship table, so a world reset or a world change starts with none; a generation
+  twin (`World::generation_twin`) starts from `World::new` and inherits configuration only, never Place, machine or
+  provenance state. Per-body state that is not saved is cleared when its owner leaves: each player's open Hearth view
+  and its chosen Hearth return (§6.3) when a joiner's slot is released or a seat leaves the world. A joined client's
+  `RemotePlaces` map lives on its `RemoteClient` beside `region_people` and goes with the connection; its open Hearth
+  window and edge-toast state are cleared by `world_exit::leave_world`. A test leaves a world with free cells, a
+  machine and a Place and enters another at the same coordinates: none of it is there.
 
 ### 11.3 Wire
 `PROTOCOL_VERSION` bumps once per slice that adds ids or wire fields.
@@ -863,38 +1103,74 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
 **Packet 80, `PlaceState`**, authority to joiner:
 
 ```
-PlaceStatePacket { full: bool, places: Vec<PlaceView>, gone: Vec<PlaceGone> }   // at most 64 of each
-PlaceView { cx: i32, cz: i32, revision: u32, hearth_y: i16, stage: u8, alive: bool, plentiful: u8 (bits),
+PlaceStatePacket { seq: u32, full: bool, places: Vec<PlaceView>, gone: Vec<PlaceGone> }   // at most 64 of each
+PlaceView { cx: i32, cz: i32, incarnation: u32, hearth_y: i16, stage: u8, alive: bool, plentiful: u8 (bits),
             free: u8 (bits), safe: bool, fed: bool, turning: u8 (rung or 255), progress: u8 (0 to 255),
             you_are_member: bool }
-PlaceGone { cx: i32, cz: i32, revision: u32 }
+PlaceGone { cx: i32, cz: i32, incarnation: u32 }
 ```
 
 - **Interest**: the Places with at least one column the joiner has been pushed (`ClientChunkPush::sent_columns`, as
   `region_people` uses).
-- **Revision**: each Place keeps a saved `revision`, raised whenever anything in its view changes except
-  `you_are_member` (that bit is per joiner and compared per joiner, as `region_people` compares its own sent values).
-  The client keeps the highest revision it has for a key and ignores an older view or `gone`, so a delayed packet
-  never undoes a newer one.
-- **Full snapshot**: on join, and whenever the joiner's world changes (a reconnect, a different world), the server
-  sends a full snapshot. Its first packet has `full: true` and the client clears its map before applying it; more
-  packets follow with `full: false` while more than 64 Places are in view. The client also clears its map itself when
-  it leaves a world.
-- **Changes**: after that, changed-only. A change to `stage`, `alive`, `plentiful`, `free`, `safe`, `fed` or
-  `you_are_member` goes out on the next Places step (20 ticks); a change to `progress` alone at most once per 200
-  ticks.
-- **Gone**: a Place that is removed or forgotten, or that leaves the joiner's interest, is sent once in `gone` with
-  its revision, and the client drops it.
+- **Incarnation** (saved, `SavedPlace.incarnation`): every newly founded Place, a Hearth's or a village's, takes
+  `SavedPlaces.next_incarnation`, and the counter moves on by one. A removed Place restored within its 3 lived days
+  (§3.1) keeps its incarnation: it is the same Place. A Place founded at a key whose earlier Place was forgotten gets
+  a new, larger one, so the two can never be mistaken for each other.
+- **Sequence** (per connection, never saved): every `PlaceState` packet sent to one joiner carries `seq`, that
+  joiner's delivery number: 1 for the first packet of its connection and one more for each packet after, whatever it
+  carries (views, a change to `you_are_member` alone, `gone` entries, a part of a full snapshot). The server keeps it
+  in the joiner's `PlaceSent` (the `PeopleSent` pattern) and never resets it while the connection lasts (it cannot
+  wrap: at a few packets a step a connection would need decades).
+- **What the client keeps**, in `RemotePlaces`: for each key the incarnation and the `seq` of the delivery that last
+  set it, and whether that was a view or a `gone` (a tombstone); and one `floor`, the `seq` of the last full
+  snapshot's first packet. On receipt: a packet whose `seq` is below `floor` is ignored whole (it was sent before
+  that snapshot). Otherwise each entry, a view or a `gone` for a key, is compared with what the client holds for that
+  key: a higher incarnation replaces it; a lower one is ignored; the same incarnation replaces it only when the
+  packet's `seq` is higher than the stored one. A `gone` that is taken turns the entry into a tombstone (the place
+  stops answering `boons_at`); a view that is taken makes it live again. So a delayed packet never undoes a newer
+  one, a place that left interest and came back is shown again, and a Place founded again at the same key replaces
+  the old one.
+- **Tombstones** are kept until a newer delivery for the key replaces them, the map is cleared, or the map would
+  pass its cap of 2,048 entries (live views and tombstones together; live views are bounded by interest, far below
+  it). Then the tombstones with the lowest `seq` go first, and `floor` rises to the highest `seq` dropped, so an old
+  packet for a dropped key is still ignored by the floor rule [P].
+- **Full snapshot**: the first thing on every connection (a join, a reconnect, a different world) is a full
+  snapshot of the Places in interest, sent in one Places step: its first packet has `full: true` and the next ones
+  `full: false`, at most 64 views each, with consecutive `seq`. On `full: true` the client clears its map, views and
+  tombstones, and sets `floor` to that packet's `seq`, then applies it.
+- **Changes**: after that, changed-only. The server keeps per joiner the last view it sent for each key in interest,
+  with its incarnation (`PlaceSent.told`, as `PeopleSent.told`), and sends a view when it differs. A change to
+  `stage`, `alive`, `plentiful`, `free`, `safe`, `fed` or `you_are_member` goes out on the next Places step (20
+  ticks); a change to `progress` alone at most once per 200 ticks.
+- **Gone**: when a told key's Place is removed or forgotten, or leaves the joiner's interest, a `gone` with the
+  incarnation it was told under is sent once and the key leaves `told`. If the Place comes back into interest, or a
+  removed one is restored, it is told afresh as a new view with a higher `seq`.
 
 No name and no key is in it. A test destructures `PlaceView` exhaustively and pins its serialised size (its bincode
 bytes, as the `RegionPeople` test pins its own; not `size_of`).
 
-**Prediction, and how a wrong one is corrected.** The joined client keeps a `RemotePlaces` map (cap 1,024) and
-answers `boons_at` from it to predict: placement without a take, the eat animation. The authority alone decides
-whether an edit was free, when it applies it. From S3 each placement carries the client's claim, a `free: bool`
-appended per edit (`InputPacket.edit_free`, index-aligned to `block_changes`, for Mirror; a `free` field on the typed
-edit intent for Strict). One rule in both modes: **a placement may always be paid; it is free only when the client
-claimed free and the authority finds the cell free.** So:
+**Prediction, and how a wrong one is corrected.** The joined client answers `boons_at` from its `RemotePlaces` map
+(live views only) to predict: placement without a take, the eat animation. The authority alone decides whether an
+edit was free, when it applies it. From S3 each placement carries the client's claim, a `free: bool` captured when
+the client predicts the edit (the game loop keeps it beside the edit, as it keeps a use tag) and carried with that
+edit wherever it waits:
+- **Mirror**: `InputPacket.edit_free: Vec<bool>`, appended, index-aligned to `block_changes`. On the client the claim
+  is a member of `PairedEdit` (`remote_client.rs`), so an edit trimmed from one packet, or held back for a later one,
+  keeps its own claim, and `set_input_edits` writes `edit_free` from the same list it writes `block_changes` from. On
+  the server `InputHand` gains `edit_free` beside `edit_hands`, and each edit of an `EditGroup` keeps its claim beside
+  its hand (`edit_queue.rs`), so a deferred edit is judged with the claim it was made with. An input whose
+  `edit_free` length differs from its `block_changes` length is malformed: every edit in it is refused and sent back
+  (`send_back_refused_edit`), with its use tags refused, as for any refused edit [P].
+- **Strict**: `ActionIntent::Edit` gains an appended `free: bool`, and so does `ActionIntent::DoorPlace`. The
+  client's journal recipe for each keeps the claim, so a replay sends the same one. `serve_strict_door_place`
+  decides once, from the bottom cell, for both halves, and both cells get the same provenance bit; a free claim found
+  not free refuses the door through `refuse_door` with `RefusalKind::StaleWorld`.
+- **A Mirror door** is a bottom half placed as an ordinary edit (with its claim) and a `DoorUpper` use edit. The top
+  half takes the provenance of the bottom half's cell when it lands, so the two halves never differ, and a top half
+  over a refused bottom is refused as built.
+
+One rule in both modes: **a placement may always be paid; it is free only when the client claimed free and the
+authority finds the cell free.** So:
 - **Claimed paid, found free** (the place rose before the client heard): accepted as a paid placement. The client
   took one block; the server's copy takes one too (Mirror's shadow through `check_placement`, Strict's staged
   `place_window`); the cell gets no free provenance and drops as a paid block. Both copies agree and nothing needs
@@ -923,7 +1199,7 @@ HearthViewBody {
   guests: Vec<(token: GuestToken, name: Text<32>)>,  // at most 16
   you_are_member: bool, may_welcome: bool,
 }
-GuestToken { slot: u8, generation: u32 }
+GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
 ```
 
 - `Text<32>` is the bounded text type `quest_wire` uses; every name is sanitised (`display_text::sanitise`, §11.4)
@@ -932,21 +1208,38 @@ GuestToken { slot: u8, generation: u32 }
   `ActionIntent::Pack`). A `HearthRequest` is not: it changes no window, block or standing, so it needs no place in
   the typed order and is served on arrival in both inventory modes, like a chat line. Only the Welcome below, which
   changes standing, is a typed action.
-- **Guests** are the present players standing in the footprint who are not members and hold a verified key (one with
-  no key can never reach standing, so is not listed). Each is named by a token: its server slot and the slot's
-  connection generation (`ServerPlayer.attach_gen`, checked with `GameServer::is_joiner_of_gen`). A token that no
-  longer matches a connected body is stale; a reconnect gives the slot a new generation, so every token from before
-  is stale. Local seats are listed with their seat and generation 0.
+- **Who can hold standing.** A body's standing key is `AuthorKey::Local(seat)` for a local seat (seat 0 and every
+  split-screen seat after it, standalone, on a lending host and `--solo-hosted`) and `AuthorKey::Npub` of the
+  verified key for a joiner. A joiner with no verified key has none, can never reach standing and is never listed.
+- **Guests** are the present, living bodies standing in the footprint that have a standing key and are not members.
+  Each is named by a token. A joiner's is `Joiner { slot, generation }`, the slot's connection generation
+  (`ServerPlayer.attach_gen`), valid while `GameServer::is_joiner_of_gen(slot, generation)` holds; a reconnect gives
+  the slot a new generation, so every token from before is stale. A local seat's is `Seat { seat }`, valid while that
+  seat is present and alive (in standalone, a seat of `GameState`; on a hosted world, a slot whose `server_simulated`
+  is false). The two kinds are told apart by the variant, never by a reserved generation number.
+- **Incarnation of a view**: the client allocates it [P]. Each `Open` carries a new number from the client's own counter
+  for that connection (1 for the first `Open`, one more for each after; `u64`, never reused while the connection
+  lasts); its `Refresh` and `Close` carry the same number. The server keeps, per joiner slot, the hearth and
+  incarnation of the one open view and the highest `Open` incarnation it has taken, all cleared when the slot is
+  released (so a new connection starts again from 1), and ignores a `Refresh` or `Close` whose incarnation is not the
+  open view's and an `Open` whose incarnation is not above the highest taken. Every `HearthReply` carries the
+  incarnation it answers, and the client drops a reply that does not match its own open view (a reply to a view it
+  closed or replaced, or one that arrives after it died). The client closes its window on its own death and on
+  leaving the world; after a respawn or a reconnect a new `Open` is a new view.
 - **Reach and life of the view**: `Open` is answered only when the requester's body is within the reach a container
   open uses and the Hearth stands; otherwise `None`. While it is open the server sends a fresh body when anything in
   it changes, at most once per 20 ticks, and `None` when the body leaves reach, the Hearth is broken, or the player
   dies or disconnects; the client's `Close` ends it. A `Refresh` is answered at most once per 20 ticks. One open view
   per player; a new `Open` closes the old one. S1 sends `members` (the founder) and an empty `guests`; S2 fills both.
-- **Welcome** (S2) is `ItemAction::Hearth { cell, op: Welcome { token } }`. The authority checks that the actor is a
-  member and within reach, that the Place stands at `cell`, and that the token names a connected, present guest in
-  the footprint, of the same generation, not a member and not already welcomed; anything else is refused with the
-  note "That traveller isn't here now.". Membership is never predicted: the client shows the result when the outcome
-  and the next `HearthReply` arrive.
+- **Local seats** (standalone, a lending host's and `--solo-hosted` seats, split-screen included) open the same window
+  from the authority's own table, with no packet: `hearth_ui` builds the same `HearthViewBody` through the same
+  function the server uses (`places::standing::view_body`), with the same reach, guest and token rules.
+- **Welcome** (S2) is `ItemAction::Hearth { cell, op: Welcome { token } }` for a joiner, and a direct call to
+  `places::standing::welcome(world, cell, actor, token)` for a local seat. The authority checks that the actor is a
+  member and within reach, that the Place stands at `cell`, and that the token is valid (above) and names a present
+  guest in the footprint, not a member and not already welcomed; anything else is refused with the note "That
+  traveller isn't here now.". Membership is never predicted: a joined client shows the result when the outcome and the
+  next `HearthReply` arrive; a local seat sees it at once.
   - Mirror: the `ItemAction` packet (62) and its `ItemActionOutcome` (63), served by `item_actions` on the
     authority.
   - Strict: `ItemAction::Hearth` joins the typed item actions the server recognises (`hosted_server/actions.rs`,
@@ -1048,17 +1341,26 @@ Pure: `a_place_is_the_nine_by_nine_columns_round_its_hearth`, `two_hearths_canno
 `at_full_tide_one_working_mill_is_enough`, `an_idle_world_does_not_drift`,
 `at_tide_zero_one_crop_kind_alone_is_short_of_the_food_need_at_every_pace`,
 `plentiful_holds_until_progress_falls_below_half`, `saga_progress_never_stalls_at_the_smallest_step`,
-`life_reaches_its_aim_from_a_gap_of_one_permille`, `a_restored_place_state_steps_exactly_as_an_uninterrupted_one`,
-`no_command_can_write_the_pace`, `only_the_named_paths_write_the_pace`, `an_unknown_pace_is_refused`,
-`every_block_is_classed_or_explicitly_left_out` (S3).
+`life_reaches_its_aim_from_a_gap_of_one_permille`, `life_rem_is_cleared_when_the_gap_changes_sign`,
+`a_restored_place_state_steps_exactly_as_an_uninterrupted_one`,
+`scan_slots_follow_the_saved_order_whether_or_not_a_column_is_loaded`,
+`a_crop_count_past_255_is_saved_as_16_and_still_counts`, `the_fall_is_never_worked_where_half_the_need_is_met`,
+`a_place_that_grew_greener_adds_no_strain`, `need_eff_at_saga_on_upland_does_not_overflow`,
+`the_land_table_takes_the_first_matching_row`, `asks_put_life_first_then_the_current_rung_and_keep_three`,
+`no_ask_names_a_block_the_build_does_not_have`, `a_place_view_is_taken_by_incarnation_then_sequence`,
+`tombstones_past_the_cap_raise_the_floor`, `no_command_can_write_the_pace`, `only_the_named_paths_write_the_pace`,
+`an_unknown_pace_is_refused`; and from S3 `every_block_is_classed_or_explicitly_left_out`,
+`two_mills_over_one_wood_count_one_species`, `transforms_in_place_names_tap_till_salt_and_grow_only`.
 
 Authority, lent, joined and client tests are listed slice by slice in the plan's done-when clauses. Together they
 cover: the Places system on every path; an empty dedicated server whose spawn Place stays loaded neither rising nor
-slipping; a save, a checkpoint and an export that change no later decision; delayed `PlaceState` with an edit in
-flight in both directions and both inventory modes; the private Hearth view; the protection table of §7.5 with a
-guest's keg, a piston, a local seat and a joiner; the free-material routes (a slip, a piston push, a Plan over the
-edge, a mill fed player-built logs); durable deeds; and safe death with debt owed and grants pending, across a
-restart.
+slipping; a save, a checkpoint and an export that change no later decision, with several active Places, touched
+columns and a warm memo; delayed `PlaceState` with an edit in flight in both directions and both inventory modes,
+a Place founded again at the same key, and a place that leaves interest and comes back unchanged; the private Hearth
+view for joiners and local seats; the protection table of §7.5 with a guest's keg, a piston, a dispenser aimed at
+authored planks, a local seat and a joiner; the free-material routes (a slip, a piston push, a Plan over the edge, a
+mill fed player-built logs, a free rubber log tapped, cooled and broken); machines in a pace-0 world; durable deeds
+and a Shelf day closed after an empty spell; and safe death with debt owed and grants pending, across a restart.
 
 ## 15. Known limits at this tier
 
@@ -1066,6 +1368,10 @@ restart.
   colour can lead or lag the rule, and in a patchy place can disagree for as long as the patch lasts (§12, line 4).
   Unifying them (clients drawing from the authority's Life) is a later slice.
 - Every machine that draws bloom and holds the authority scans the same columns twice (§3.4).
+- Restore-equivalence holds for the columns that are loaded. A column the restored authority has not yet streamed
+  back in when its slot comes keeps its saved bytes until its next turn, a full sweep later (27 s with one active
+  Place); with the
+  default sim distance of 8, every column of a place a body stands in is loaded once streaming settles.
 - Capacity is recounted once a minute, and a Works block counts for 24,000 ticks after its last output, so a mill
   that stops still counts for up to a world day.
 - The save does not keep untamed animals, so a reload can change the Food rung's animal term at the next recount.
@@ -1073,6 +1379,7 @@ restart.
   outline of particles). A block a piston or a fall carries over the edge leaves its protection behind (it keeps its
   free provenance).
 - The Hearth return after a safe death is held in memory; a body that is dead across a restart comes back at its bed.
+  A safe death is a way back to the Hearth from anywhere under or in the place, with everything carried (§6.3).
 - Dedicated servers show no villagers, so greetings and crew figures are absent there until villager population
   reaches dedicated servers. They schedule no raids either.
 - Crews and "Lent a hand" wait on companion slices.

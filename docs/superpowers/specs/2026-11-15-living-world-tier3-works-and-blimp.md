@@ -37,8 +37,8 @@ stages, standing, `Boons`, the calls J1 to J23). Not built. Tags as there: **[O]
   cap 2 (`need = 6`).
 - It makes no item. Its output is the place's Air rung and the lift of the place's blimps. For the one "working"
   rule of T §5.6 a charge of gas stands in for an item: each time it completes 2,000 powered and fuelled ticks (its
-  Works record's `timer`), it stamps `last_output_tick`, and it counts for 24,000 ticks of the world tick counter
-  after that [P].
+  machine record's `timer`, T §11.2), it stamps `last_output_tick` with `Some(tick_counter)`, and it counts for
+  24,000 ticks of the world tick counter after that [P]. Having no item, it needs no destination below it.
 
 ## 2. The blimp
 
@@ -201,15 +201,15 @@ A gift is a rule that holds while the Work stands and the place is alive.
 
 | Work | Gift | Rule |
 |---|---|---|
-| The Lighthouse (id 1), built first | Safe nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks |
+| The Lighthouse (id 1), built first | Safe nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks. A death in the halo keeps everything and returns the body at this place's Hearth (T §6.3) |
 | The Station (id 2) | The place becomes a junction | a world can hold one working Gate arch without it; a finished Station lets its place hold up to 4 more (lesser Work: 2 more). Specified in `2026-11-15-between-worlds-and-safeguarding.md` §5.1 |
 | The Library (id 3) | The place's Plans, open to all | a block where every Plan first drawn in the place is kept; anyone admitted may take a copy. Needs Plan bodies on the authority (same spec, §2). **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Site Board shows it greyed with "A Library needs a Keep to stand on." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
 Only the Lighthouse is fully specified for building now. Ids 2 to 4 are reserved; each gets its own definition file
 and a short spec when it is built. The Lighthouse's wider safety is a halo answered by `places::safe_at` (T §3.3),
-the same seam S4 builds, so no call site changes when it lands; where a halo overlaps another place's footprint,
-safe wins.
+the same seam S4 builds, which returns the source Place, so no call site changes when it lands: a safe footprint
+wins over any halo, and where halos overlap the Place with the lowest key is the source (T §3.3).
 
 ## 4. Who did what (W6, W12)
 

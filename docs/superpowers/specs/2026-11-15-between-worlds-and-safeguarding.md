@@ -106,11 +106,12 @@ slice S17 and waits for the Keep only for its backup path.
    Handover also reads the owner: the checkpoint import's `validate_metadata` refuses metadata that already names
    one, and its receipt compares it with the successor persona. Export sanitisation stays separate from handover
    metadata and receipt validation and changes neither.
-2. **A world archive handed to someone else names nobody.** Export does **not** reuse the handover neutralisation:
-   that keeps identities on purpose (`handover::live::eligibility::neutralise` turns local seat 0 into the source's
-   npub and leaves npubs as they are). Export gives the copy to whoever opens it: where a type already has an
-   encoding for "the local seat", every owner becomes local seat 0; where it has none, the claim is removed. No save
-   or wire number moves. Per type:
+2. **A world archive handed to someone else names nobody in its records.** (Free text a player typed and pictures a
+   player drew, such as signs, waypoint names, exhibit labels and exhibit images, are theirs and travel as they are;
+   §10 says so.) Export does **not** reuse the handover neutralisation: that keeps identities on purpose
+   (`handover::live::eligibility::neutralise` turns local seat 0 into the source's npub and leaves npubs as they
+   are). Export gives the copy to whoever opens it: where a type already has an encoding for "the local seat", every
+   owner becomes local seat 0; where it has none, the claim is removed. No save or wire number moves. Per type:
 
    | Row | What names someone | What export does |
    |---|---|---|
@@ -123,23 +124,50 @@ slice S17 and waits for the Keep only for its backup path.
    | Kept steeds (`saved_mobs`: Steed, Steed2, Steed3) | `HorseData.kept_by` (a seat); Steed3's `SteedKeeper::Npub` | `kept_by` `Some(_)` becomes `Some(0)`; `SteedKeeper::Npub` becomes `SteedKeeper::LegacyLocal(0)` |
    | Legacy pets in player rows (`players[].tamed_pets`) | as pets and steeds | as pets and steeds |
    | Construction anchors and Architect Plaques | `BuilderCredit.commissioner_npub` (written today as `local-player-N`) | becomes `local-player-0` |
-   | Plan bodies and plaque chains (`PlanData.author_npub`, `DerivationLink.author_npub`) | nothing in production (item 5 pins it) | left byte for byte: a Plan's hash covers the field (B10) |
+   | Plan bodies and plaque chains (`PlanData.author_npub`, `DerivationLink.author_npub`) | nothing in production (item 5 pins it), but a loaded save is not bound by that: `plan_store` accepts any body whose marker matches, and `plan::content_hash` covers the author | not rewritten, because a Plan's hash covers the field (B10). Instead export is **refused** when any of these fields is non-empty (the preflight below) |
    | Block authors (`block_authors`), Plot last-seen times (`plot_succession`) | keys and seats | dropped, as built |
    | `WorldMeta.world_override` | an override set's `author_npub`; nothing writes the field in production today | dropped [P] |
-   | Place members, pending deeds, welcomes, last names (field 64, from S1) | keys and names | emptied (T §11.2) |
+   | Place founders, members, pending deeds, welcomes, last names (field 64, from S1) | keys and names | founders set to `None`, the lists emptied (T §11.2) |
 
-   Raid-kill tallies and raid contribution rows are kept: they hold seat numbers, not identities. On a dedicated
-   server nothing is local seat 0, so these things are in effect unowned there. Joiner records (`joiners/`) and the
-   handover folder are never in an archive, which holds only `world_meta.json`, `world.dat`, chunks and exhibit
-   images. Free text a player typed (signs, waypoint names, exhibit labels) is not rewritten (§10).
+   Raid-kill tallies and raid contribution rows are kept: they hold seat numbers, not identities. Joiner records
+   (`joiners/`) and the handover folder are never in an archive, which holds only `world_meta.json`, `world.dat`,
+   chunks and exhibit images. Free text a player typed (signs, waypoint names, exhibit labels) is not rewritten (§10).
+
+   **Who owns what after import.** Everything the table hands to local seat 0 belongs to seat 0 of whoever imports
+   it. On a machine where the importer plays, that is the importer. On a dedicated server no player is a local seat,
+   so these claims stay protected from every joiner until the operator acts; S0 adds no tool for that. To a joiner a
+   `LocalPlayer` owner is never its own: `HostedServer::validate_block_edit` refuses its break inside the Plot
+   (`remote_plot_allows`, `EditRefusal::ForeignPlot`) and its break of the Vendor, Tip Jar, Auction block, Plot
+   Marker or Market Bell (`economy_owner_allows`, `EditRefusal::EconomyOwner`). "Local seat 0" is never built as
+   "unowned" or as public access: the test `an_imported_export_gives_no_joiner_the_old_owners_claims` imports the
+   exported fixture into a real `HostedServer` with a real `RemoteClient` (the joined harness, since `TestHost` does
+   not run the edit validator) and checks that a verified joiner's break in the Plot and its breaks of each of those
+   five blocks are refused, while the host's seat 0 breaks a block in the same Plot.
+
+   **The Plan author preflight.** Before packing, `pack_world_for_export` walks every `PlanData` and every
+   `DerivationLink` the save holds and refuses the export (an `Err` with a plain line the caller shows: "This world
+   can't be shared yet: a Plan in it names who drew it.") if any `author_npub` is non-empty. The walk destructures
+   `WorldSave` exhaustively, as `WorldSave::sort_unordered_rows` does, so a field added later must say whether it
+   holds a Plan, and it visits: every item stack the save holds (each player row's inventory, armour, off-hand,
+   crafting grid and cursor, every container, grave, vendor stock, auction lot and item frame), each `Item::Plan`'s
+   author and chain; the laid
+   blueprints (`face_blueprints`, `FaceAttachment::Blueprint`); `latent_prints`; `construction_anchors` (their Plan);
+   and every Architect Plaque's chain (`architect_plaques`). `WorldMeta.world_override`, whose designs also carry
+   authors, is dropped by the table before the walk. Every caller of the funnel (item 1's list, the web's included)
+   gets the same refusal and writes no file; a caller with no player at the screen (a replay snapshot) logs the line.
+   Production never writes an author, so ordinary play never meets the refusal; it exists so that a hand-made or
+   future save cannot leak one. The rule stands until a migration that moves authors out of the hashed fields exists.
 
    The test `an_exported_world_names_nobody` builds a world holding one of every row above, each naming a fixed test
-   key in its hex and `npub1` forms where the type can hold one, plus `owner_pubkey` and `published_to`. It
-   decompresses every member of the archive and inspects the decoded records: `world_meta.json` through serde,
-   `world.dat` through the save decoder, and each chunk and exhibit member's bytes. It first packs the fixture with
-   `pack_world` and proves each identity marker is present, one assertion per row; then packs it with
-   `pack_world_for_export` and proves each marker is gone and each row has the export form above. Searching the
-   compressed archive's bytes proves nothing and is not the test.
+   key in its hex and `npub1` forms where the type can hold one, plus `owner_pubkey` and `published_to`; its Plans,
+   chains and plaques carry empty authors, as production writes them. It decompresses every member of the archive
+   and inspects the decoded records: `world_meta.json` through serde, `world.dat` through the save decoder, and each
+   chunk and exhibit member's bytes. It first packs the fixture with `pack_world` and proves each identity marker is
+   present, one assertion per row; then packs it with `pack_world_for_export` and proves each marker is gone and each
+   row has the export form above. Searching the compressed archive's bytes proves nothing and is not the test.
+   A separate test, `an_export_with_a_plan_author_is_refused`, takes the same fixture and, one holder at a time (a
+   Plan in a chest, in a player row, a laid blueprint, a latent print, a construction anchor, a plaque chain link),
+   sets one `author_npub` to the test key: each export is refused with the plain line and writes nothing.
 3. **The dormant public skin-publish path is removed.** `/ws publish` (`commands/builtins/workshop.rs`),
    `CommandResult::PublishOverrideSet`, its executor arm and the `beacon_publish` extern are deleted; they are
    unreachable in the shipped web build (the site stubs make them throw) and are the only code that would write a
@@ -183,7 +211,9 @@ machine. Open Plans (B2), crews for joiners, the Library and a joiner's own expo
   Library slot. The authority checks reach and admission, then sends the body by the same chunks, and grants the
   marker item to the joiner's shadow. Costs the taker 1 Blueprint Paper. In a place where Wood is free the paper is
   free too, as an explicit item-cost exemption this slice writes for `PlanCopy`; it is never read from `Boons.free`,
-  which covers placing and breaking blocks only (T §6).
+  which covers placing and breaking blocks only (T §6). S6 depends on nothing, so it may land before S3: built before
+  S3, it always charges the paper; after S3, it uses this exemption, asked through `places::boons_at` and the Wood
+  class (T §6.2), and the slice that lands second adds it.
 - **Take a copy** (B2): every Architect Plaque and Work Plaque window gains the button for anyone who can open it.
   The `PlanLicense` field is kept in the data for layout stability and is no longer read by any rule or shown.
 - With bodies on the authority, the refusal `JOINED_AUTO_BUILD_TOAST` is removed: a joiner's auto-build starts a
@@ -613,7 +643,9 @@ What ships now:
 ## 9. Tests
 
 `an_exported_world_names_nobody` (§1 item 2: every member decompressed, decoded records inspected, an unsanitised
-pack shown to carry each marker first), `an_imported_export_is_claimed_by_its_first_signed_in_save`,
+pack shown to carry each marker first), `an_export_with_a_plan_author_is_refused` (one holder at a time),
+`an_imported_export_gives_no_joiner_the_old_owners_claims` (joined harness; the host's seat 0 keeps its Plot),
+`an_imported_export_is_claimed_by_its_first_signed_in_save`,
 `no_production_plan_has_an_author`, `the_tip_button_is_not_drawn_for_a_link_with_no_author`,
 `sanitise_cuts_at_a_character_boundary_within_both_limits`,
 `a_plan_file_carries_blocks_and_a_mark_and_no_name_or_key` (write a
@@ -646,7 +678,8 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 - A host and its community always know who drew a Plan in their world (§3.7).
 - A Plan drawn in single-player with no sign-in still gets a mark; its world records the local seat as maker.
 - Washing covers Plans. A world archive given to someone else still shows whatever the world's builds show; export
-  strips the keys and name tables (§1), not the buildings.
+  strips the keys and name tables (§1), not the buildings, and not free text a player typed or pictures a player
+  drew (signs, waypoint names, exhibit labels and images), which travel as they are.
 - A line between two worlds hosted from players' own computers runs only while both are up. A Keep end is always
   up; that part waits for the Keep to be finished and in ordinary players' hands.
 - A crossing takes as long as a join does today; on a slow link the 16-cell run-up may not be enough and the lamp
