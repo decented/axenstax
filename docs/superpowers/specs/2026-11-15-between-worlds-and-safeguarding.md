@@ -64,8 +64,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   path, no request, no test of its own and no work. The existing flag is left alone. (Owner: Bitcoin is very low
   priority while the game turns to plenty.)
 - **B24 [O]. A server is reached through contacts or a Keep, on every machine.** No joining a stranger's server
-  by typing its address; the way in is the operator being a contact, or a Keep (§7.5). [P] The one exception is play
-  on the local network, which the owner has not confirmed (§7.5).
+  by typing its address; the way in is the operator being a contact, or a Keep (§7.5). The one exception is play
+  on the local network, which B29 settles.
 - **B25 [O]. Lean into a player's own hardware (the Keep).** A Keep is the owner's always-on box; the transport
   the game already uses for hosted play (Fray) is part of it, and so is Bothy, the owner's identity and backup
   service; a person's Stash lives in it when they have one, and it runs the owner's private relay. **Some
@@ -92,6 +92,10 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
 - **B28 [O]. A simple arch early, the Station for a junction.** Any two friends can join their worlds from the
   first day with one arch each; the Station Great Work lets a place hold several lines and become a junction in
   a network.
+- **B29 [O]. Local-network play is off by default on a machine with an admin, as its own line; a machine with no
+  admin is unchanged.** (Owner, 2026-11-16.) The line is the capability `LanPlay` (§7.5), the admin's to turn on, one
+  signature, like every other step up. On a machine nobody administers, play on the local network works as it always
+  has.
 - **B19 [O]. Voice is wanted but parked.** It will be its own permission, hearing and speaking separate, approved
   contacts only. It is specified and built after the rest of this work and the Keep are settled
   (`2026-11-15-voice.md` is the parked draft). Nothing in this spec depends on it.
@@ -498,8 +502,8 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   one. Not offered where the system has no such place (Android: see §7.10).
 - **Recovery.** A lost phone or key: the computer's administrator removes the system record; without the lock,
   removing the per-user record does the same. Both return the install to "no admin" and the ordinary default. The
-  admin page says only "If you lose your signer, whoever administers this computer can reset the game's admin."
-  The game's pages and guides never give the steps: that would be a how-to for a child (the red lines' "facilitate,
+  admin page, like every other player-facing page, says only "If you lose your signer, whoever administers this
+  computer can reset the game's admin." The game's pages and guides never give the steps: that would be a how-to for a child (the red lines' "facilitate,
   never induce"). The steps live in this spec and the operator's reference only.
 - **After an update.** An existing install has no admin until someone claims it. It keeps working exactly as
   before; the question is asked once at the next sign-in.
@@ -525,12 +529,14 @@ Every install has zero or more **admins**. An admin is a persona; the word match
 ### 7.5 Capabilities, grants and limits (replaces the capability resolver of the first draft)
 
 ```
-enum Capability { NameTravels, TravelBeyondContacts, Sats, ChatAnyone }   // append-only; Sats is a reserved slot
+enum Capability { NameTravels, TravelBeyondContacts, Sats, ChatAnyone, LanPlay }   // append-only; Sats is a reserved slot
 fn can(player: &PlayerRef, cap: Capability, ctx: &PolicyCtx) -> bool
 ```
 
-**The ordinary default** (no grant needed; what every player has today): local and split-screen play, LAN play,
-online play with contacts, typed chat with contacts, washed Plans in and out, the railway to contacts' worlds.
+**The ordinary default** (no grant needed; what every player has today): local and split-screen play, online play
+with contacts, typed chat with contacts, washed Plans in and out, the railway to contacts' worlds. Play on the
+local network (LAN play) is part of the default only on a machine with no admin; on a machine that has an admin it
+is the `LanPlay` line below, off until the admin turns it on (owner, B29).
 
 **Step up (needs a grant):**
 
@@ -540,6 +546,7 @@ online play with contacts, typed chat with contacts, washed Plans in and out, th
 | `TravelBeyondContacts` | letters and one-hop visas (§5.6) | an admin |
 | `Sats` | a reserved slot only: no admin line, no grant path, no request (owner, B23) | nobody; nothing is built |
 | `ChatAnyone` | typed chat with people in the same world who are not contacts | an admin, as its own line, off by default (owner, B22). The world's operator must also allow it; an operator can only tighten. |
+| `LanPlay` | playing with other machines on the local network (hosting or joining there) | an admin, as its own line, off by default (owner, 2026-11-16, B29) |
 
 **A server is reached through a contact or a Keep, never by a bare address (owner, B24).** A player may join a
 world only when the persona that hosts or operates it is one of their contacts (for a non-admin player, an
@@ -550,10 +557,13 @@ checks it). A room code or an invite link is likewise only a way to find a world
 Keep owner has not chosen (a contact, or the one persona an invite was made for, B25), so a link passed on to a
 stranger does nothing. To use a new server a player adds its operator as a contact, which on an administered
 machine is the admin's one approval per friend. So there is no separate "join by address" line. The rule applies
-on every machine, administered or not. [P: the owner has not confirmed the local-network exception] Play on the
-local network, between machines in one house, is unchanged. A player with no verified key exists only on the local
-network and on local split-screen seats, and a guest-open server can be reached only on the local network, or by a
-signed-in player whose contact operates it; there is no case of joining a stranger's server with no key.
+on every machine, administered or not. The one exception is play on the local network, between machines in one
+house [O] (owner, 2026-11-16, B29): on a machine with no admin it is unchanged, and on a machine with an admin it
+is off until the admin turns on the `LanPlay` line. `LanPlay` is a line for the whole machine, not for one
+player [P]: local seats with no persona have nothing to attach a grant to, and one screen is one household. A player with no verified key exists only on local split-screen
+seats and, where `LanPlay` is allowed, on the local network, and a guest-open server can be reached only on the
+local network, or by a signed-in player whose contact operates it; there is no case of joining a stranger's server
+with no key.
 
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
 scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
@@ -570,7 +580,8 @@ which default to Local game only.
 **The resolver.** `can = granted(by an admin of this machine, or a travelled grant accepted under §7.6)
 && !limited(by an admin) && allowed(by the operator of this world)`. Default deny for every step-up capability.
 `charter::comms_level` becomes a thin reader of `can`, with behaviour unchanged until a grant exists.
-`PlayerSlot.charter_allows_sats` is left as it is (B23). The grant type has a private constructor; only the
+`PlayerSlot.charter_allows_sats` is left as it is (B23). `LanPlay` is the one capability the resolver allows with no
+grant, and only on a machine with no admin; the generic deny test skips it there and nowhere else. The grant type has a private constructor; only the
 signature verifier can make one.
 
 **Requests.** A player who lacks a capability sees "Ask" beside the locked thing. The request goes to the admin's
@@ -663,6 +674,7 @@ What ships now:
 | Plans leaving a world | washed and marked by default; a name with `NameTravels` |
 | Railway | contacts' worlds by default; letters and one-hop visas with `TravelBeyondContacts` |
 | Typed chat above `Approved` | off by default; the admin's own line, and the operator's allowance |
+| Play on the local network | unchanged on a machine with no admin; on an administered machine, the admin's own `LanPlay` line, off by default (owner, 2026-11-16) |
 
 ## 9. Tests
 
@@ -682,7 +694,9 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 `the_lamp_is_red_for_a_rider_who_does_not_know_the_host`, `a_line_needs_an_arch_at_both_ends`, `a_world_holds_one_working_arch_without_a_station`,
 `a_station_lets_its_place_hold_more_arches`,
 `a_failed_crossing_lands_in_the_lobby_with_a_way_back`, `walking_through_the_arch_does_nothing`,
-`every_capability_is_denied_without_a_grant`, `no_code_outside_the_verifier_can_make_a_grant`,
+`every_capability_is_denied_without_a_grant`,
+`lan_play_is_off_on_an_administered_machine_until_its_line_is_on`,
+`a_machine_with_no_admin_plays_on_the_local_network_as_before`, `no_code_outside_the_verifier_can_make_a_grant`,
 `an_install_with_no_admin_offers_no_step_up`, `a_new_persona_cannot_sign_in_until_an_admin_approves`,
 `a_grant_signed_by_a_non_admin_is_ignored`, `once_ends_when_the_game_closes`, `a_revoked_grant_stops_at_once`,
 `chat_with_strangers_is_off_until_its_own_line_is_on`, `an_operator_can_still_tighten_chat`, `a_server_whose_operator_is_not_a_contact_cannot_be_joined`,
