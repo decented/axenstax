@@ -198,7 +198,7 @@ impl<'a> WorldReads<'a> {
         if !heat.is_empty() && self.kitchen_near(&heat) {
             marks |= MARK_KITCHEN;
         }
-        (crops.map(|c| crate::places::capacity::saved_crop_count(c)), marks)
+        (crops.map(crate::places::capacity::saved_crop_count), marks)
     }
 
     /// Does a chest holding food stand within [`KITCHEN_REACH`] of any of the heat sources?
