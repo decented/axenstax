@@ -210,10 +210,11 @@ machine. Open Plans (B2), crews for joiners, the Library and a joiner's own expo
 - **Download**: `ItemAction::PlanCopy { source }` where `source` is a plaque cell, a laid blueprint cell or a
   Library slot. The authority checks reach and admission, then sends the body by the same chunks, and grants the
   marker item to the joiner's shadow. Costs the taker 1 Blueprint Paper. In a place where Wood is free the paper is
-  free too, as an explicit item-cost exemption this slice writes for `PlanCopy`; it is never read from `Boons.free`,
-  which covers placing and breaking blocks only (T §6). S6 depends on nothing, so it may land before S3: built before
-  S3, it always charges the paper; after S3, it uses this exemption, asked through `places::boons_at` and the Wood
-  class (T §6.2), and the slice that lands second adds it.
+  free too, as an explicit item-cost exemption this slice writes for `PlanCopy`, where the paper is charged: it asks
+  `places::class_free_at(world, x, z, Wood)` at the source cell, the one shared predicate that `places::free_here`
+  and the `free` bits of `Boons` are built on (T §6), because `free` itself waives only the cost of placing a block.
+  S6 depends on nothing, so it may land before S3: built before S3, it always charges the paper; after S3, it uses
+  this exemption, and the slice that lands second adds it.
 - **Take a copy** (B2): every Architect Plaque and Work Plaque window gains the button for anyone who can open it.
   The `PlanLicense` field is kept in the data for layout stability and is no longer read by any rule or shown.
 - With bodies on the authority, the refusal `JOINED_AUTO_BUILD_TOAST` is removed: a joiner's auto-build starts a

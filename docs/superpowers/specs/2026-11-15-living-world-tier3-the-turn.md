@@ -174,6 +174,14 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
      hold another place." [P]. Otherwise it founds a new Place with the next incarnation.
   A joiner's refusal goes through the ordinary edit refusal (`EditRefusal::Claimed`), a seat's through the local
   placement arm, so a refused Hearth leaves neither a block nor a Place.
+- **A founding needs a standing key** (§7.1), and so does a restore (steps 1 and 3) [P]; becoming a village's hearth
+  (step 2) does not. Every local seat has one, so only a joiner with no verified key can lack it. Its own client knows
+  (its `JoinRequest` carried no `auth_event`): it does not place a Hearth whose column lies outside every live Place
+  it has been told of (§11.3), takes nothing, and shows "Sign in to found a place.". A keyless step 1 or 3 that
+  arrives anyway is refused by the authority through `validate_block_edit` with `EditRefusal::NotOfThisPlace`, as
+  for any refused edit (Mirror: the block is sent back; Strict: its stale refusal and window correction). Inside a live
+  Place the keyless client places as anyone does, so a keyless player may still set a village's hearth. A restore
+  needs the key too because the client cannot tell a removed Place's column from open land.
 - A Place may contain Plots and Commons; they keep their own rules.
 - The player who places it is its **founder**: saved as `SavedPlace.founder` (their standing key, §7.1), and a member
   of the place from that moment, first on its roll (§7). The founder is that field, never inferred from the join
@@ -181,7 +189,8 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
 - **Breaking it**: only the founder, or a member who has been of the place for at least 3 lived days (§7.5), and only
   while the place is Wild or Camp (§4.6). A Hamlet or above refuses with "This hearth belongs to the place now.";
   anyone else is refused with "Only people of this place can change that." Creative bypasses, as Commons protection
-  does.
+  does. This rule is for the Hearth a standing Place names; a Hearth no standing Place names, which only a save cut
+  short can leave, is an ordinary block (§11.2, "Interrupted saves").
 - **A broken Hearth** makes the Place *removed*: it gives no freedoms and is not stepped, but it keeps its footprint
   (no other Hearth may overlap it) and still counts towards `MAX_PLACES`. Its saved state is kept for 3 lived days
   (the world's lived-day counter in `use_record`, which counts days on which anyone was present anywhere). A Hearth
@@ -312,7 +321,8 @@ Each rung has a `capacity` (an integer, §5), recounted for an active Place on i
 least 1,200. Placing or breaking a Works block inside the Place sets its `counted_tick` to `None`, so the next step
 of the active Place recounts, however young the world is. A recount sets `counted_tick` to `Some(tick_counter)`.
 Each rung has a base `need` (§5), weighted by the place's land (§4.7). All of it is integer arithmetic, in `u64`
-(the product below reaches about 4.1 x 10^9 at Saga, past `u32`):
+(the numerator below reaches 4,216,320,000 at Saga, Food on Upland land at tide 0, within 2% of the `u32` limit of
+4,294,967,295, so it is kept wide):
 
 ```
 D        = 24 * unit                                     (the tide's span, §4.4)
@@ -572,8 +582,10 @@ wherever the block's power device is made: the local place arm, a joiner's accep
 the device follows the block kind, Mirror and Strict), a Plan build's stamp (§7.5), `worldedit::write_cell`, and the
 save restore (a Works block loaded with no record gets a fresh one: timer 0, `last_output_tick` `None`, grove 0). It
 is dropped wherever the device is dropped, and, so that no route can leave an orphan, each machine step also drops
-any record whose loaded cell no longer holds its Works block. Placing or breaking a Works block inside a Place marks
-that Place's recount due (§4.2).
+any record whose loaded cell no longer holds its Works block, and the save restore drops any record whose cell does
+not hold a Works block of its kind (§11.2, "Interrupted saves"). `capacity::count` counts only a record whose cell
+holds its kind, so an orphan never counts, even for the steps before a sweep. Placing or breaking a Works block
+inside a Place marks that Place's recount due (§4.2).
 
 ## 6. The four freedoms
 
@@ -584,10 +596,14 @@ question every call site asks:
 Boons { fed: bool, free: MaterialSet (bits Wood, Stone, Iron), safe: bool, crews: bool, air: bool }
 ```
 
-`Boons::NONE` everywhere outside a Place, in a quiet, removed or not yet measured place, and in a Creative or pace-0
-world. `free` covers placing and breaking blocks only: an item cost a later slice wants to waive (Blueprint Paper,
-B §2) is its own explicit rule and never reads `free`. `safe` is `places::safe_at(world, x, z).is_some()` (§3.3),
-so a halo added later reaches every caller that reads `Boons`.
+Outside every Place, in a quiet, removed or not yet measured place, and in a Creative or pace-0 world, every field is
+false except `safe`. `safe` is never stored: it is always `places::safe_at(world, x, z).is_some()` (§3.3), so from S9
+it can be true there too where a safe Place's halo covers the column, and a halo added later reaches every caller
+that reads `Boons`. The `free` bits come from one shared predicate, `places::class_free_at(world, x, z, class) ->
+bool` (true where the class's rung is Plentiful and the place alive, false in every case the first sentence lists),
+which `places::free_here` (§6.2) is built on. `free` itself waives only the cost of placing a block of a free
+class: an item cost a later slice wants to waive (Blueprint Paper, B §2) is its own explicit rule, written where that
+cost is charged, and asks `class_free_at` for the class it names.
 
 ### 6.1 From hunger (`fed`: Food Plentiful)
 For a body standing in the place:
@@ -636,11 +652,14 @@ Rules, inside a place where the class is in `free`:
 6. Tools and anything outside the three classes cost what they always did.
 
 **Free provenance.** The chunk's player-placed bit (`Chunk.placed`, read through `World::is_placed`) says only that a
-player placed a block, not whether it was paid for. Free provenance is a second bit per cell, kept beside the chunks
-rather than in them (a chunk record's layout does not change): `World::free_cells`, a map from chunk position to a
-4,096-bit mask (64 `u64`, the shape of `Chunk.placed`), saved in field 64 (§11.2). It names nobody, so it survives
-save, a Keep checkpoint and restore, and world export. It is authority state: a joined client's world holds none, and
-no client predicts a free cell's yield (a break's yield is the authority's, `break_drops::break_yield`). The rules:
+player placed a block, not whether it was paid for. Free provenance is a second bit per cell. In memory it is
+`World::free_cells`, a map from chunk position to a 4,096-bit mask (64 `u64`, the shape of `Chunk.placed`), held only
+beside a held chunk and only on placed cells. On disk it is part of that chunk's own file (§11.2, "Chunk records"),
+so a chunk's blocks, placed bits and free bits are written, and read back, as one unit, and no save, however it is
+cut short, can bring back a free block without its bit (§11.2, "Interrupted saves"). It names nobody, so it survives
+save, a Keep checkpoint and restore, a handover and world export. It is authority state: a joined client's world
+holds none, and no client predicts a free cell's yield (a break's yield is the authority's,
+`break_drops::break_yield`). The rules:
 - **set** by the free-placement writer right after `World::place_player_block_as`, on every path that places free:
   the local placement arm, a joiner's accepted edit (Mirror and Strict), and a Plan build's free cell. A door's two
   halves always carry the same bit: the local door arm and Strict's `serve_strict_door_place` mark both cells from
@@ -679,7 +698,9 @@ in a free place without anyone holding a rubber log. The check comes before anyt
 - a Strict seat has no tap (above).
 The cooldown index never holds a free cell, so the cooldown cannot bring it back as tappable, and breaking it
 yields nothing (rule 2).
-The map is part of S1's field-64 layout and stays empty until S3 places the first free block.
+S1 adds the map, empty (§11.2, "Lifetime"); S3 places the first free block and writes the chunk records' free
+section. A mask goes with its chunk: it is dropped wherever a chunk is dropped without a save
+(`World::retain_sections`, `World::remove_chunk`, `World::discard_column`).
 
 **Plan builds.** A cell's cost is decided per destination cell after rotation (the anchor plus the rotated offset
 `plan::tick_build_reporting` already computes), never per anchor:
@@ -698,8 +719,8 @@ unplaced paid cells are the anchor's `locked_materials`. `ConstructionAnchorData
 the middle of the save, and growing it would shift every later byte. An NPC Builder commission (`builder.rs`,
 client-only, `builder_credit` set) never places free [P].
 
-**Every site that takes or checks a placed block** asks `places::free_here(world, cell, block) -> bool` (the place's
-boons at the cell, and the block's class), and passes the answer through reservation, prediction, execution and
+**Every site that takes or checks a placed block** asks `places::free_here(world, cell, block) -> bool` (the block's
+class, asked of `class_free_at` at the cell, §6), and passes the answer through reservation, prediction, execution and
 recovery, not only to the final take, or the client, the joiner shadow and the Strict window disagree:
 - client: `PlayerSlot::take_placeable_for` and `GameState::take_for_placement`, with auto-refill, and the off-hand
   (`take_placeable_cell`, which never auto-refills);
@@ -820,10 +841,23 @@ with another day's, even when the place was empty, and so not stepped, for sever
 the order is: close older Gave days, count Built and Tended, then admit every row that has reached standing, in key
 order.
 
+**The first placement makes the row.** The first accepted placement or planting by a guest with a
+standing key that could count towards Built or Tended makes the guest's pending row in that place if it has none: a
+paid placement (no free provenance) or a planting of a crop or sapling, inside the place, while the world is not in
+Creative, that records the guest as its author. The row starts with no deed earned, `last_deed_lived_day` the lived
+day it is made, and `last_name` the guest's current sanitised roster name; the deeds themselves are still earned
+only at the day mark. The hook, `places::standing::note_author(world, cell, key, name, free)`, sits beside every
+`World::record_author` call that names its actor: the local placement and planting arms in `game_loop.rs`,
+`HostedServer::apply_edit_world` for a joiner (Mirror and Strict), and the Plan stamp for the build's starter
+(`plan::tick_build_reporting`). Its `free` argument is the placement's own free decision: S2 passes `false`, S3 the
+decision it has just made at that site (§6.2), so a free placement makes no row.
+
 A pending row's `last_name` is the guest's sanitised roster name, written when the row is made if the guest is
 connected, and refreshed on every Places step at which the guest's body is present in the place (only when it
-changed). A row made at a day mark for a guest who has left the world starts empty and gets the name the next time
-they are seen. When a pending row becomes a member row, the member row takes its `last_name`.
+changed). A row is made while its guest is away only for blocks that stood in the place before it was founded or
+came in by a piston or a fall (made at a day mark), or by a Plan cell that lands after its starter has left; it
+starts with an empty name and gets one the next time they are seen. When a pending row becomes a member row, the
+member row takes its `last_name`.
 
 A guest becomes of the place on reaching `standing_deeds` different kinds. Default **2**. An operator may set 1 to 4
 (`--standing-deeds`, `AXENSTAX_STANDING_DEEDS`, or the hosting panel); it is a server policy, not world state. The
@@ -832,11 +866,11 @@ dropped (§11.2), the first player to reach standing there is its first member; 
 can be reached at a day mark while the guest is away (Built and Tended are counted from what stands): the new member
 row then carries the name the pending row last saw.
 
-The world keeps, per place, a pending row for each guest who has done a deed or a Shelf transfer there (§11.2): the
-kinds earned, whether they were welcomed, the Shelf day and net, the lived day of their last deed and the last name
-seen. A row is removed when the player becomes a member, and dropped when 30 lived days pass with no new deed
-(`lived_day.saturating_sub(last_deed_lived_day) >= 30`; a row made by a transfer alone counts from the day it was
-made).
+The world keeps, per place, a pending row for each guest who has done a deed, a Shelf transfer, or a placement or
+planting that could count towards Built or Tended there (§11.2): the kinds earned, whether they were welcomed, the
+Shelf day and net, the lived day of their last deed and the last name seen. A row is removed when the player becomes
+a member, and dropped when 30 lived days pass with no new deed (`lived_day.saturating_sub(last_deed_lived_day) >=
+30`; a row made by a transfer, a placement or a planting alone counts from the day it was made).
 
 ### 7.3 Welcome (J13)
 A person of the place may **welcome** a guest who is present: the Hearth window (§11.3) lists the present guests by
@@ -909,7 +943,7 @@ hand sets an authored block in a place alight.
 | Plan stamp, a cell of the Plan that is one of these blocks | `plan::tick_build_reporting` | a Hearth cell is always skipped (founding is by hand only); a Works cell is placed only if its placement rule holds (the Stone Mill's natural stone, §5.3), and then gets its power device and machine record as a hand placement does, before any material is taken; otherwise skipped. Skipped cells cost nothing and their items come back with the leftovers | not applicable |
 | Growth, leaf decay, path wear, a bear eating a crop | `growth`, `LeafDecay::tick`, `path_wear::tick_wear`, `sim_mobs` | untouched: each writes only into air, leaves, grass or crops | a bear may still eat a crop |
 | Dispensers | `dispenser::realise_order` | untouched: water and lava go into air (the fluids row), bone meal onto a crop, and ignition through `FireSystem::ignite` (the fire row) | as those rows |
-| Operator region commands | `worldedit::write_cell` (`/fill` and the rest) | not covered: an operator's cheat, flagged in the World Integrity Ledger; a Works block written over loses its device and its machine record (§5.6) | not covered |
+| Operator region commands | `worldedit::write_cell` (`/fill` and the rest) | not protected: an operator's cheat, flagged in the World Integrity Ledger; a Hearth written over is a broken Hearth (§3.1: its Place is removed, or a village's hearth cleared, at once), and a Works block written over loses its device and its machine record (§5.6) | not covered |
 
 Pistons and falling blocks carrying the author revises Tier 2's "a block that moves lands anonymous" (the comment on
 `World::set_placed` and the authorship tests that assert it change with S2). **Not protected**: animals (anyone may
@@ -982,9 +1016,11 @@ ticks:
 Every path also sets `World::places.creative` from its own play mode at the start of every tick (not only on Places
 steps), so `boons_at`, the guest rule and the protected-fuel predicate (§7.5) see Creative on the tick it starts.
 
-Each run: add to `lived_ticks` (§4.4); make village Places and expire removed ones (§3.1, §3.2); spend the step's
-3 scan slots (§3.4, in the shared order from `scan_after`); then, for each active Place (§3.5) in key order, ease
-Life, take the day mark (§4.5), recount when due (§4.2), and step the rungs (§4.3). All maps are `BTreeMap`. All
+Each run: first remove any standing Place whose Hearth cell holds no Hearth, and clear a village's `hearth` the
+same way (§11.2, "Interrupted saves"); add to `lived_ticks` (§4.4); make village Places and expire removed ones
+(§3.1, §3.2); spend the step's 3 scan slots (§3.4, in the shared order from `scan_after`); then, for each active
+Place (§3.5) in key order, ease Life, take the day mark (§4.5), recount when due (§4.2), and step the rungs (§4.3).
+All maps are `BTreeMap`. All
 saved and digested Place state is integers (§3.4, §4.3): no `f32` is saved, digested or carried from one step to the
 next. `tick_determinism_lint` (`test_integration/tick_determinism_lint.rs`) reads literal file names and does not
 recurse into directories, so every production file of `places/` and `bloom/scan.rs`, `bloom/eco.rs` and
@@ -995,15 +1031,32 @@ checkpointed and restored through the `authority_checkpoint` API, make identical
 scanned at the same steps, the same Life, progress, states and asks at every later step. What makes that hold: the
 scan order is saved (`scan_after` and each Place's cursor); every scan reads its column against a natural top it
 generates when its memo lacks one, so the memo never decides anything (§3.4); everything else the step reads is
-saved. Two inputs are not world state and the test holds them equal in both runs: which columns are loaded (both runs
-keep every footprint column loaded, as a server does round a body standing in the place once streaming settles), and
-the wildlife census (the test runs with mobs off, because the save does not keep untamed animals and they re-scatter
-on load). The test has three active Places with touched columns, warms the memo in the uninterrupted run, and saves
-on the step before a recount and again on the step before a day mark.
+saved, including each Commons Shelf's day and starting fill (`shelf::DayMark`, runtime only as built, saved from S1
+in `shelf_days`, §11.2), which decides whether a Shelf turns looted and so a later scan's aim and `strain2`. Four
+inputs are not world state, and the promise holds only while they are equal in both runs, which the test makes so:
+- which columns are loaded (both runs keep every footprint column loaded, as a server does round a body standing in
+  the place once streaming settles);
+- the wildlife census (the test runs with mobs off, because the save does not keep untamed animals and they
+  re-scatter on load);
+- partial path wear (`PathWear`'s footfall counts and each body's last cell, never saved; `sim_digest` leaves them
+  out): after a restore a part-worn grass cell needs its 24 footfalls again, so a Worn Path, which a scan reads as a
+  road (`TopClass::Path`), can form later than in the uninterrupted run. The test's bodies stand still, which makes no
+  footfall. Leaving it unsaved is safe: a path moves only its own column's top out of the cover average, the next
+  scan of that column reads whatever stands, and no item, permission or membership hangs on when a path forms;
+- the once-a-day Feast gate (`World::feast_days`, transient as built): after a restore a column may hold a second
+  Feast on the same world day. The test holds no Feast on the day it saves. Safe for the same reason: every Feast
+  shares real food (a stack of four or more), the column already holds a Feast Marker, so neither its kitchen mark nor
+  the `f` floor changes, and a Feasted deed counts once per guest, so at most a Feast happens that would otherwise
+  have waited a day.
+Crop and sapling growth keeps no random state of its own (`growth::tick_growth`: the tick cadence, light, and a hash
+of tick and cell). The test has three active Places with touched columns, one of them holding a Shelf that began its
+day at fill 127 and holds 80 when the run saves, then falls to 60 in both runs; it warms the memo in the
+uninterrupted run, and saves on the step before a recount and again on the step before a day mark.
 
 ### 11.2 Save
 One appended field, **`WorldSave` field 64, `places: Option<SavedPlaces>`**. Its whole layout lands in S1, empty where
-a later slice fills it, so S2 moves no save number and S3 moves the layout revision only for its new block ids:
+a later slice fills it, so S2 moves no save number and S3 moves the layout revision only for its new block ids (that
+same move is what keeps a build from before S3 from reading S3's chunk records, below):
 
 ```
 SavedPlaces {
@@ -1012,11 +1065,11 @@ SavedPlaces {
   next_incarnation: u32,                       // §11.3: the next newly founded Place's; starts at 1
   scan_after: Option<(i32, i32)>,              // §3.4: the key of the Place that scanned last; None: lowest first
   places: Vec<SavedPlace>,                     // sorted by key
-  free_cells: Vec<SavedFreeChunk>,             // §6.2, sorted by chunk; S3 fills it
   machines: Vec<SavedMachine>,                 // §5.6, sorted by cell; S3 fills it
   crews: Vec<(i32, i32, i32)>,                 // anchors a crew raises (§8, S7); empty until then
+  shelf_days: Vec<SavedShelfDay>,              // §11.1: each Commons Shelf's day baseline, sorted by cell
 }
-SavedFreeChunk { chunk: (i32, i32, i32), bits: Vec<u64> }      // exactly 64 words, never all zero
+SavedShelfDay { cell: (i32, i32, i32), day: u32, start_fill: u8 }   // shelf::DayMark: day = tick_counter / 24,000
 SavedMachine {                                 // a Works machine's record (§5.6); not W's Great Works (field 66)
   cell: (i32, i32, i32), kind: u8,             // 0 Sawmill, 1 Stone Mill, 2 Bloomery, 3 Gas Works
   last_output_tick: Option<u64>,               // None: it has never put out an item
@@ -1049,9 +1102,16 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
                last_deed_lived_day: u32, last_name: String }   // name as members'; empty: never seen (§7.2)
 ```
 
-- **Encoding**: serde derives for arrays of at most 32 elements, so the 81 columns and the 64-word masks are
-  `Vec`s whose length the reader checks; a row with the wrong length is a warned drop. Every other array in the
-  schema is 10 elements or fewer.
+- **Encoding**: serde derives for arrays of at most 32 elements, so the 81 columns are a `Vec` whose length the
+  reader checks; a row with the wrong length is a warned drop. Every other array in the schema is 10 elements or
+  fewer. Free provenance is not in this field: it is in the chunk records (below).
+- **Shelf baselines** (S1): `shelf_days` is `World::shelf_days` as it stands at the save, one row per Shelf with a
+  baseline. The restore puts back each row whose cell holds a Commons Shelf and whose `start_fill` is at most 127,
+  and drops any other (warned); a row for
+  an earlier day changes nothing, because `shelf::observe` starts a new day from the current fill as built. The day is
+  the world day of the saved `tick_counter` (`shelf::day_of_tick`, the tick `sim_machines` passes), so it means the
+  same after a restore. In a world with no carrier (below) the baselines stay runtime only, as built: no Place reads
+  them there.
 - **Arithmetic on these values.** Every elapsed-time test on a saved tick or day is written with `checked_sub`
   (`tick_counter.checked_sub(stamp)`), and a stamp ahead of the clock (only a hand-edited save or the load clamp on
   `tick_counter`, `sim_clock`'s `MAX_SAVED_TICK`, can make one) counts as due for a recount and as not working for a
@@ -1063,16 +1123,17 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   with each slice's new block ids (381 to 385 across the slices); the Spec 02 sentence and footer table move per the
   built procedure.
 - **Present when it matters**: `places` is `Some` in every save of a world whose pace is not 0 (even one with no
-  Place yet, because it carries the pace) **and** in every save of any world, pace 0 included, whose `machines`,
-  `free_cells` or `crews` is not empty. Pace 0 switches the turn off (no Places, no stepping), never the persistence
-  of a machine: a Sawmill in an old, flat or Creative world keeps its record (§5). It is `None` only when the pace is
-  0 and all three lists are empty. `save::recovered_meta` reads `pace` from it when it rebuilds a torn
-  `world_meta.json`; a carrier with pace 0 restores pace 0, the same as no carrier.
+  Place yet, because it carries the pace) **and** in every save of any world, pace 0 included, whose `machines` or
+  `crews` is not empty. Pace 0 switches the turn off (no Places, no stepping), never the persistence of a machine: a
+  Sawmill in an old, flat or Creative world keeps its record (§5). It is `None` only when the pace is 0 and both lists
+  are empty; `shelf_days` alone never makes it present. `save::recovered_meta` reads `pace` from it when it rebuilds
+  a torn `world_meta.json`; a carrier with pace 0 restores pace 0, the same as no carrier.
 - **Identity**: `founder`, `members` and `pending` name players (every `AuthorKey`, every `last_name`), so **world
   export sets every `founder` to `None` and empties both lists** (`world_archive::pack_world_for_export`), as it drops
-  `plot_succession`. The turn state, the incarnations, the provenance map, the machine records and `crews` are kept:
-  they name nobody. A Hearth place arrives with no founder and no members and behaves as a village place does: the
-  first player to reach standing is its first member. A handover's transfer copy keeps the founder and the rows, with
+  `plot_succession`. The turn state, the incarnations, the Shelf baselines, the machine records and `crews` are kept,
+  and so is free provenance, in the archive's chunk records: they name nobody. A Hearth place arrives with no founder
+  and no members and behaves as a village place does: the first player to reach standing is its first member. A
+  handover's transfer copy keeps the founder and the rows, with
   every seat key in them (founder, member and pending keys alike) turned into the source's npub as
   `SavedAuthorship::neutralise` does (and refused for a split-screen seat, as there). An invalid row is a warned drop,
   never a refusal.
@@ -1096,6 +1157,74 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   `RemotePlaces` map lives on its `RemoteClient` beside `region_people` and goes with the connection; its open Hearth
   window and edge-toast state are cleared by `world_exit::leave_world`. A test leaves a world with free cells, a
   machine and a Place and enters another at the same coordinates: none of it is there.
+- **Chunk records** (S3). Free provenance is saved in each chunk's own file, not in this field, so a chunk's blocks,
+  placed bits and free bits are one unit on disk. A chunk file is `Chunk::as_bytes()` as built (8,704 bytes: the
+  blocks, then the placed mask), followed, only when the chunk has at least one free cell, by its free mask: 64
+  little-endian `u64`, 512 bytes, 9,216 in all. One small codec on every target, `chunk_record` (new, beside
+  `chunk.rs`), writes and reads it: `chunk_record::encode(chunk, free)` and `chunk_record::decode(bytes) ->
+  Option<(Chunk, Option<[u64; 64]>)>`. It accepts 8,192 bytes (blocks only), 8,704 and 9,216, keeps only free bits on
+  placed cells, reads an all-zero section as none, and rejects any other length, which each reader handles as it
+  handles a damaged chunk today (`load_chunk_dir` sets the file aside and the chunk regenerates; `unpack_world` skips
+  it, or refuses it on the web's play path; a handover import refuses it). The section goes in the same atomic write
+  as the chunk's blocks (`write_atomic_nosync`: a temporary file, then a rename), so whatever a save leaves on disk,
+  each chunk file's free bits are the ones written with its blocks. The wire codec does not change and carries no free
+  bits: S3 renames `Chunk::as_bytes`, `Chunk::from_bytes` and `Chunk::feed_bytes` to `wire_bytes`, `from_wire_bytes`
+  and `feed_wire_bytes` (a mechanical rename; the bytes are the same), which the chunk push, the pushed-chunk intake
+  and the column hashes keep using. Every site that writes, reads, binds or digests a chunk file uses the codec:
+  - writers: `save::write_first_save`, `save::write_world_folder_at`, `save::autosave_world_with`, the server's save
+    (`GameServer::commit_world_files`), `world_archive::pack_world` (export and the web save) and the handover
+    checkpoint pack (`handover/checkpoint/pack.rs`: every chunk it takes from memory, its owned snapshot and
+    `Input::Chunk`; a file it takes from disk carries its section as it is);
+  - readers: `save::load_chunk_dir` (a world, its autosave and a Keep restore) and `world_archive::unpack_world`; the
+    handover member checks (`handover/manifest.rs`, `handover/checkpoint/pack.rs` and `import.rs`) accept the third
+    length;
+  - binders and digests: the Keep checkpoint manifest (`authority_checkpoint::manifest::entries`, whose digests
+    `verify_stored` compares with the files on disk) and its stored records (`authority_checkpoint/record_set.rs`)
+    take the record, not the wire bytes, and so does `sim_digest`, so all three bind the mask.
+  A lint, `chunk_files_use_the_record_codec`, scans production code recursively (test code is not scanned, as for
+  the pace lint) and fails on `wire_bytes`, `from_wire_bytes` or `feed_wire_bytes` in any file but `chunk.rs`,
+  `chunk_record.rs`, `chunk_push.rs`, `chunk_intake.rs` and `chunk_verdict.rs`, so a new disk site cannot quietly
+  write a chunk without its free bits.
+  A build from before S3 never reads the third length from a whole save: it refuses the newer `world.dat` before it
+  reads any chunk. Only an S3 save cut short over a world whose `world.dat` is still from before S3, then opened by a
+  build from before S3, can show it one; that build sets the file aside as damaged and regenerates the chunk, as it
+  does for any wrong length, and never reads a free block as paid.
+- **Interrupted saves.** Every native save writes its chunk files first and `world.dat` last, as its commit point
+  (`save::write_world_folder_at`: "a crash before it leaves the old world.dat with new-or-old chunks"), the autosave
+  likewise, and the server's save commits `world.dat` even when some, but not all, of its chunk writes failed. So
+  after a crash or a failed write the save record can be older than some chunk files, or newer. As built, that
+  already lets a block placed since the last commit come back both in its chunk and in the old record's inventory,
+  and a block broken since be lost; this tier changes none of that (§15). What this tier promises is narrower, and
+  is exactly what holds. First, without exception: a surviving free block is never read as paid. Second: for the rest
+  of its state, what a mismatch leaves never gives a cell more than the last commit gave it, with four named
+  exceptions, each of which gives more than the save that was cut short would have, and none of which closes without
+  a link between a chunk and the record, or staged saves (§15):
+  1. a cell someone else re-built since the commit keeps its earlier author, who may then break it under the guest
+     rule and count it towards Built;
+  2. a member's block placed since the commit comes back with no author, so a guest may break it;
+  3. a Hearth placed since the commit comes back with no Place, so anyone may break it;
+  4. a Works block re-placed at the same cell since the commit keeps the old record, and with it capacity.
+  Each piece, after a save cut short or partly failed:
+
+  | State | Lives in | What a mismatch can leave | The rule |
+  |---|---|---|---|
+  | Free provenance (S3) | each chunk's own file | nothing: each chunk file comes back whole. A free block a piston or a fall moved across a chunk border can come back in both chunks, or in neither | none needed: both copies of a moved free block drop nothing. No paid block stops dropping and no free bit is lost |
+  | A Place's Hearth cell (S1, `SavedPlace.hearth`) | the record; the block in a chunk | a Hearth broken since the commit: the record names a cell that holds no Hearth | at every restore, after the chunks are in (`save::apply_world_save_state`), a Hearth Place whose `hearth` cell holds no Hearth is made Removed on the record's lived day, restorable for 3 lived days as any removed Place; a village Place's `hearth` that names no Hearth becomes `None`. In play no Place stands without its Hearth either: every path that can clear a Hearth's cell removes the Place at once (a break, §3.1, and an operator's `worldedit::write_cell`, §7.5), and the first thing every Places step does is the same check over every standing Place, a sweep for any route nobody has found, as the machine step sweeps orphaned records. So after a whole save the restore check finds nothing |
+  | A Hearth no standing Place names (S1) | a chunk | a Hearth placed since the commit (its founding is not in the record), or, after a failed chunk write, one whose Place the record already holds as Removed | it founds nothing, opens no window and counts in no rule; it is broken by hand as an ordinary placed block and drops itself; placed again, it is judged as any placement (§3.1) |
+  | Machine records (S3, `SavedMachine`; its device in field 41) | the record; the block in a chunk | a record whose cell no longer holds its Works block, or holds one of another kind; a Works block with no record | at every restore a record whose cell holds no Works block of its kind is dropped, and so is a Works-kind power device there; a Works block with no record gets a fresh one (§5.6) and, if it has no device, a fresh device of its kind; `capacity::count` counts only a record whose cell holds its kind. A mill of the same kind re-placed at the same cell since the commit keeps the old record and counts as working until that record's last output is 24,000 ticks old, as the last commit counted it: capacity only, never an item, a permission or membership (§15) |
+  | Scan bytes, Life, capacity, rungs, asks, the day mark (S1) | the record | they describe the chunks as last scanned and counted | they roll back with the record to what the last commit held, and the next sweep and recount (§3.4, §4.2) measure the chunks as they stand |
+  | Founder, members, pending rows and Welcomes, incarnations, `lived_ticks`, `scan_after` (S1, S2) | the record | none: they describe no cell | they roll back whole, so an admission or a Welcome since the commit is lost, never gained |
+  | Shelf baselines (S1) | the record, with the Shelf's contents and meta byte | none: one commit holds both | a baseline whose cell holds no Commons Shelf is dropped at restore; a Shelf placed since the commit has no contents, so its byte is 0, as built |
+  | Authorship (Tier 2; S2 reads it for Built, Tended and the guest rule) | the record | a block placed since the commit comes back with no author; a cell re-placed since keeps its earlier author | as built, `World::reconcile_authors` drops an entry whose cell is no longer placed. A block with no author counts for no deed and is anonymous under the guest rule, as a block from before Tier 2 is. A re-placed cell's earlier author is read as the last commit recorded it (§15) |
+  | Plan builds (Tier 2; S3 decides each cell) | the record (the anchor's cursor and `locked_materials`); the cells in chunks | cells placed since the commit stand beyond the saved cursor | as built, the build resumes from its saved cursor and stamps again over cells already standing; S3 decides each cell again, so a paid cell takes from what is still locked and a free cell takes nothing: nothing is paid or refunded twice |
+  | A mined-out chunk's file | deleted by the save before its commit | nothing this table reads | an all-air chunk holds no Hearth and no Works block, and no free cell, since writing air clears the bit |
+  | Hearth views, the Hearth return (S1, S4) | memory only | nothing | not saved |
+
+  After a whole save every rule above changes nothing, so restore-equivalence (§11.1) and a Keep restore's check
+  that it rebuilt the server its checkpoint binds both still hold. Tests cut a save after any number of chunk writes
+  and before `world.dat`, through a test-only cut in `write_world_folder_at`, `autosave_world_with` and
+  `commit_world_files`, as `save::first_save_cut` and `joiner_stage::Cut` already do for the first save and the
+  joiner sidecars.
 
 ### 11.3 Wire
 `PROTOCOL_VERSION` bumps once per slice that adds ids or wire fields.
@@ -1136,8 +1265,16 @@ PlaceGone { cx: i32, cz: i32, incarnation: u32 }
   packet for a dropped key is still ignored by the floor rule [P].
 - **Full snapshot**: the first thing on every connection (a join, a reconnect, a different world) is a full
   snapshot of the Places in interest, sent in one Places step: its first packet has `full: true` and the next ones
-  `full: false`, at most 64 views each, with consecutive `seq`. On `full: true` the client clears its map, views and
-  tombstones, and sets `floor` to that packet's `seq`, then applies it.
+  `full: false`, at most 64 views each, with consecutive `seq`. The server sends one per connection. Until the client
+  has taken it, the client is *waiting*: it applies nothing and holds every `PlaceState` packet it receives, the
+  snapshot's own `full: false` packets included, at most 256 [P]; past that the oldest held packet is dropped with a
+  warning (both shipped transports deliver in order, one reliable QUIC stream and WebSocket, and the snapshot is sent
+  first, so this bound only guards memory). When the `full: true` packet arrives the client takes it: it drops every
+  entry, view or tombstone, whose stored `seq` is below the packet's (while waiting, none), sets `floor` to the
+  packet's `seq`, applies it, then applies the held packets in `seq` order by the rules above, so those below `floor`
+  are ignored and the newer ones land after it. Once the client has taken a snapshot, a `full: true` packet whose
+  `seq` is not above `floor` (a duplicate, or an older one) is ignored whole, before anything is dropped; one above
+  `floor` is taken as above, dropping only the entries older than it.
 - **Changes**: after that, changed-only. The server keeps per joiner the last view it sent for each key in interest,
   with its incarnation (`PlaceSent.told`, as `PeopleSent.told`), and sends a view when it differs. A change to
   `stage`, `alive`, `plentiful`, `free`, `safe`, `fed` or `you_are_member` goes out on the next Places step (20
@@ -1293,7 +1430,11 @@ Edits each slice must make as it lands (S1 makes the first group; later slices t
   (pistons and falls now carry the author, §7.5).
 - Code comments: `bloom/mod.rs`, `bloom/field.rs`, `bloom/glue.rs`, `bloom/present.rs`, `bloom/terms.rs`,
   `crew_mood.rs`, the `game_loop.rs` bloom tick comment, `tally.rs`, `tally_ui.rs`: "presentation only" becomes
-  "presentation; the rule is `places/`". With S2, the comment on `World::set_placed` about moved blocks.
+  "presentation; the rule is `places/`". With S2, the comment on `World::set_placed` about moved blocks. With S1,
+  the "runtime only, never serialised" notes on `shelf::DayMark` and `World::shelf_days` (saved in field 64 where the
+  world has a carrier, §11.2). With S3, the notes on `Chunk::as_bytes` (renamed `wire_bytes`) and in the Keep
+  manifest that a chunk file is exactly those bytes (a chunk record may carry its free section, §11.2), and Spec
+  02's chunk file format.
 - Tests: `bloom/glue.rs` `only_a_dedicated_server_measures_bloom_round_its_players` stays true (the `BloomField` is
   still not what the authority reads) and gains a sibling asserting the Places system runs on all three paths. The
   `RegionPeople` 10-byte test is untouched (no field is added to it).
@@ -1348,14 +1489,18 @@ Pure: `a_place_is_the_nine_by_nine_columns_round_its_hearth`, `two_hearths_canno
 `a_place_that_grew_greener_adds_no_strain`, `need_eff_at_saga_on_upland_does_not_overflow`,
 `the_land_table_takes_the_first_matching_row`, `asks_put_life_first_then_the_current_rung_and_keep_three`,
 `no_ask_names_a_block_the_build_does_not_have`, `a_place_view_is_taken_by_incarnation_then_sequence`,
+`changes_before_the_first_full_snapshot_wait_for_it`, `a_duplicate_or_older_full_snapshot_drops_nothing`,
 `tombstones_past_the_cap_raise_the_floor`, `no_command_can_write_the_pace`, `only_the_named_paths_write_the_pace`,
 `an_unknown_pace_is_refused`; and from S3 `every_block_is_classed_or_explicitly_left_out`,
-`two_mills_over_one_wood_count_one_species`, `transforms_in_place_names_tap_till_salt_and_grow_only`.
+`two_mills_over_one_wood_count_one_species`, `transforms_in_place_names_tap_till_salt_and_grow_only`,
+`chunk_records_of_three_lengths_decode_and_any_other_is_damaged`, `chunk_files_use_the_record_codec`.
 
 Authority, lent, joined and client tests are listed slice by slice in the plan's done-when clauses. Together they
 cover: the Places system on every path; an empty dedicated server whose spawn Place stays loaded neither rising nor
 slipping; a save, a checkpoint and an export that change no later decision, with several active Places, touched
-columns and a warm memo; delayed `PlaceState` with an edit in flight in both directions and both inventory modes,
+columns, a warm memo and a Shelf part way through a day; saves cut short between the chunk writes and `world.dat`,
+with free blocks moved across a chunk border and repeated autosaves; delayed `PlaceState` with an edit in flight in
+both directions and both inventory modes, a full snapshot that arrives late or twice,
 a Place founded again at the same key, and a place that leaves interest and comes back unchanged; the private Hearth
 view for joiners and local seats; the protection table of §7.5 with a guest's keg, a piston, a dispenser aimed at
 authored planks, a local seat and a joiner; the free-material routes (a slip, a piston push, a Plan over the edge, a
@@ -1383,5 +1528,16 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - Dedicated servers show no villagers, so greetings and crew figures are absent there until villager population
   reaches dedicated servers. They schedule no raids either.
 - Crews and "Lent a hand" wait on companion slices.
-- Guests without a verified key can never hold standing.
+- Guests without a verified key can never hold standing, found a place or restore a removed one.
+- A save cut short, or a server save with a failed chunk write, leaves chunk files and the save record from different
+  saves (§11.2, "Interrupted saves"). As built, a block placed since the last commit can then come back twice (in its
+  chunk and in the old inventory), a block broken since can be lost or come back, and a mined-out chunk whose file
+  was deleted before the commit regenerates. This tier keeps free provenance whole, never read as paid; four
+  exceptions to "nothing more than the last commit gave" remain, listed in §11.2 ("Interrupted saves"): a re-built
+  cell keeps its earlier author, a member's block placed since comes back with no author, a Hearth placed since comes
+  back with no Place, and a Works block re-placed at the same cell keeps its old record for up to a world day.
+  Staging every save's chunk files against the `world.dat` they belong to, as the first save and the joiner sidecars
+  already do, would remove all of these; it is an engine change outside this tier and needs the owner.
+- A build from before S3, opening a world whose first S3 save was cut short, sets aside any chunk file that holds a
+  free section, as it does any file of a length it does not know, and regenerates that chunk.
 - Material classes are hand lists; a modded or future block must be classed by hand (the exhaustive test forces it).
