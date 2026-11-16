@@ -56,7 +56,7 @@
 //! - Output logs drained every tick and save bookkeeping: `edited_columns`,
 //!   `tables_gone`, `attachment_log`, `disk_chunks`.
 //! - Content and client-side: `plan_registry`, `micro_registry`,
-//!   `override_registry`, `player_wardrobe`, `workshop`, `beacon_publish_pending`,
+//!   `override_registry`, `player_wardrobe`, `workshop`,
 //!   `is_workshop`, `beacon_browse_cache`, `render_hidden`.
 //! - Config mirrored from the world's meta at entry: `world_type`, `ground`,
 //!   `water_depth`, `time_lock`, `mobs_enabled`, `keep_inventory`, `generator`.

@@ -30,19 +30,6 @@ use crate::workshop::{commit_project_override, WorkshopMode, WorkshopPaint, Work
 
 pub struct WorkshopCommand;
 
-/// The signed-in player's pubkey (lowercase hex) on WASM, empty on native.
-/// Stored hex-only in the engine; npub encoding is a JS display-boundary concern.
-fn session_pubkey_hex() -> String {
-    #[cfg(target_arch = "wasm32")]
-    {
-        crate::save::WASM_PUBKEY.with(|p| p.borrow().clone()).unwrap_or_default()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        String::new()
-    }
-}
-
 /// Resolve a friendly asset name to a Workshop target. Blocks the player is most
 /// likely to want to redesign first; extend freely. `mob:<name>` selects a mob.
 fn target_by_name(key: &str) -> Option<WorkshopTarget> {
@@ -151,12 +138,6 @@ impl Command for WorkshopCommand {
             }
         };
         let rest = &args[1..];
-
-        // Any non-publish subcommand cancels a staged publish — the confirm must
-        // immediately follow its prompt (the `publish` arm manages its own pending).
-        if sub != "publish" {
-            ctx.world.beacon_publish_pending = None;
-        }
 
         match sub.as_str() {
             "place" => {
@@ -418,51 +399,6 @@ impl Command for WorkshopCommand {
                 ));
                 CommandResult::ApplyWorkshopReshape { block_id, plan }
             }
-            "publish" => {
-                // Explicit two-step public-content gate (CONSUMING.md §7): publishing is
-                // public, under the player's name, in the clear, effectively permanent —
-                // distinct from the private Stash save, never auto-fired.
-                if rest.first().map(String::as_str) == Some("confirm") {
-                    let Some(name) = ctx.world.beacon_publish_pending.take() else {
-                        ctx.error("nothing staged to share — /ws publish <name> first");
-                        return CommandResult::Error("no pending publish".to_string());
-                    };
-                    let mut set = ctx.world.player_wardrobe.set().clone();
-                    if set.is_empty() {
-                        ctx.error("nothing to publish yet — pin a redesign first");
-                        return CommandResult::Error("empty override set".to_string());
-                    }
-                    if set.author_npub.is_empty() {
-                        let hex = session_pubkey_hex();
-                        if !hex.is_empty() {
-                            set.author_npub = hex;
-                        }
-                    }
-                    if set.version == 0 {
-                        set.version = crate::override_registry::OVERRIDE_SET_VERSION;
-                    }
-                    let bytes = match set.to_blob_bytes() {
-                        Ok(b) => b,
-                        Err(e) => {
-                            ctx.error(format!("could not serialise: {e}"));
-                            return CommandResult::Error(e);
-                        }
-                    };
-                    ctx.success(format!("Sharing “{name}” with everyone…"));
-                    return CommandResult::PublishOverrideSet { name, bytes };
-                }
-                // First step: stage + warn. Refuse an empty set up front (no pending stored).
-                if ctx.world.player_wardrobe.is_empty() {
-                    ctx.error("nothing to publish yet — pin a redesign first (/ws pin)");
-                    return CommandResult::Error("empty override set".to_string());
-                }
-                let name = if rest.is_empty() { "My redesign".to_string() } else { rest.join(" ") };
-                ctx.world.beacon_publish_pending = Some(name.clone());
-                ctx.success(format!(
-                    "Share “{name}” with EVERYONE? Anyone can see your name and download it, and it can’t be unshared. Type /ws publish confirm to share."
-                ));
-                CommandResult::Success
-            }
             "follow" | "unfollow" => {
                 let Some(arg) = rest.first() else {
                     ctx.error("usage: /ws follow <npub>");
@@ -661,54 +597,6 @@ mod tests {
         world.set_block(2, 80, 3, crate::block::STONE);
         let r = run_on(&mut world, &["reshape", "mob:cow"]);
         assert!(matches!(r, CommandResult::Error(_)), "mob reshape is parked (#19)");
-    }
-
-    #[test]
-    fn publish_with_no_overrides_is_rejected() {
-        let mut world = World::new();
-        let r = run_on(&mut world, &["publish", "My Pack"]);
-        assert!(matches!(r, CommandResult::Error(_)), "nothing to publish");
-        assert!(world.beacon_publish_pending.is_none(), "no pending set when nothing to publish");
-    }
-
-    #[test]
-    fn publish_requires_explicit_confirm_then_serialises() {
-        let mut world = World::new();
-        run_on(&mut world, &["place", "flower"]);
-        run_on(&mut world, &["paint", "9", "9", "9"]);
-        run_on(&mut world, &["pin"]);
-        // First publish: a confirm prompt, NOT a publish side-effect.
-        let first = run_on(&mut world, &["publish", "Flower Pack"]);
-        assert!(matches!(first, CommandResult::Success), "first publish asks to confirm");
-        assert_eq!(world.beacon_publish_pending.as_deref(), Some("Flower Pack"));
-        // Confirm: now it serialises + returns the publish side-effect.
-        match run_on(&mut world, &["publish", "confirm"]) {
-            CommandResult::PublishOverrideSet { name, bytes } => {
-                assert_eq!(name, "Flower Pack");
-                let set = crate::override_registry::OverrideSet::from_blob_bytes(&bytes).unwrap();
-                assert!(!set.block_designs.is_empty(), "the pinned reskin is in the blob");
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-        assert!(world.beacon_publish_pending.is_none(), "pending cleared after confirm");
-    }
-
-    #[test]
-    fn confirm_without_pending_is_rejected() {
-        let mut world = World::new();
-        assert!(matches!(run_on(&mut world, &["publish", "confirm"]), CommandResult::Error(_)));
-    }
-
-    #[test]
-    fn another_subcommand_clears_a_pending_publish() {
-        let mut world = World::new();
-        run_on(&mut world, &["place", "flower"]);
-        run_on(&mut world, &["paint", "9", "9", "9"]);
-        run_on(&mut world, &["pin"]);
-        run_on(&mut world, &["publish", "Flower Pack"]);
-        assert!(world.beacon_publish_pending.is_some());
-        run_on(&mut world, &["list"]);   // any unrelated /ws subcommand
-        assert!(world.beacon_publish_pending.is_none(), "an unrelated subcommand clears the pending publish");
     }
 
     #[test]

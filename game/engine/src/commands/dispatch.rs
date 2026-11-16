@@ -136,11 +136,6 @@ pub enum CommandResult {
     /// Spec 40 (The Workshop) side-effect: set the mannequin "play" (animate)
     /// preview flag.
     SetWorkshopPlay(bool),
-    /// `/ws publish confirm` side-effect (PWA-only): the game loop spawn_locals the
-    /// async Beacon publish of these already-serialised, version-prefixed bytes under
-    /// the player's npub. Cross-platform variant; the live publish is wasm-gated in the
-    /// loop. Treated as a cheat-marking success (authoring → World Integrity Ledger).
-    PublishOverrideSet { name: String, bytes: Vec<u8> },
     /// Async Beacon follow toggle (PWA-only); the game loop spawn_locals it. Not a cheat.
     BeaconFollow { pubkey_hex: String, follow: bool },
     /// List who you follow (PWA-only). Not a cheat.
@@ -300,7 +295,6 @@ pub fn dispatch(
             | CommandResult::SpawnCart
             | CommandResult::ClearItems
             | CommandResult::SetWeather(_)
-            | CommandResult::PublishOverrideSet { .. }
             | CommandResult::BeaconAdopt { .. }
     ) {
         *ctx.cheats_used_marker = true;

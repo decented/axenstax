@@ -5854,35 +5854,6 @@ impl super::GameState {
                         }
                     }
                 }
-                crate::commands::CommandResult::PublishOverrideSet { name, bytes } => {
-                    // Phase 3 — coverage-challenge WorkshopPublish event (the player
-                    // confirmed a share; fires on both targets regardless of Beacon outcome).
-                    self.fire_challenge(crate::scenario::ChallengeEvent::WorkshopPublish);
-                    // Spec 40 Phase D2 — the player confirmed a PUBLIC share. Live Beacon is
-                    // PWA-only (CONSUMING.md §5), like cloud save: fire the signed publish from
-                    // the browser; the native build only ships the baked official catalogue.
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        if crate::open_stash::beacon_available() {
-                            wasm_bindgen_futures::spawn_local(async move {
-                                match crate::open_stash::beacon_publish(&name, "override-set", &bytes).await {
-                                    Ok(hash) => log::info!("published override set '{name}' -> {hash}"),
-                                    Err(e) => log::warn!("publish '{name}' failed: {e}"),
-                                }
-                            });
-                        } else {
-                            log::warn!("publish: Beacon unavailable — sign in to share");
-                        }
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        let _ = bytes;
-                        self.toast = Some((
-                            format!("Sharing “{name}” is web-only — open the game in your browser to publish."),
-                            Instant::now() + std::time::Duration::from_secs(5),
-                        ));
-                    }
-                }
                 crate::commands::CommandResult::BeaconFollow { pubkey_hex, follow } => {
                     // Spec 40 Phase D3 — toggle a follow on the player's own Beacon
                     // contact list (PWA-only; native ignores). Fire-and-forget.

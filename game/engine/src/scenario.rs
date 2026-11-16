@@ -167,7 +167,9 @@ pub enum ChallengeEvent {
     TameMob,
     /// A Vendor purchase settled.
     VendorSale,
-    /// A Workshop reskin/reshape was published.
+    /// A Workshop reskin/reshape was published. Nothing fires it any more (the
+    /// public publish path was removed, Spec "Between Worlds" §1 item 3); the
+    /// variant stays so an old scenario file still parses.
     WorkshopPublish,
     /// A Plot was claimed/anchored.
     ClaimPlot,
@@ -1118,7 +1120,6 @@ pub const EXPLORER_CHALLENGES: &[(&str, &[u8])] = &[
     ("piston", include_bytes!("../assets/scenarios/explorer-piston.json")),
     ("rail-rider", include_bytes!("../assets/scenarios/explorer-rail-rider.json")),
     ("bucket", include_bytes!("../assets/scenarios/explorer-bucket.json")),
-    ("workshop-publish", include_bytes!("../assets/scenarios/explorer-workshop-publish.json")),
     ("kill", include_bytes!("../assets/scenarios/explorer-kill.json")),
     ("armour-up", include_bytes!("../assets/scenarios/explorer-armour-up.json")),
     ("breach-and-clear", include_bytes!("../assets/scenarios/explorer-breach-and-clear.json")),
@@ -1374,7 +1375,6 @@ pub fn trial_task_labels(token: &str) -> &'static [&'static str] {
         "piston" => &["Place the sticky piston against the wall", "Run 2 cables from the lever", "Flip the lever to slide the door open"],
         "rail-rider" => &["Lay 3 rail tracks in a line", "Drop a cart on and ride it"],
         "bucket" => &["Build a pool wall from 8 glass blocks", "Fill your bucket at the pond and pour it into your pool (twice)", "Scoop water from the pond with your bucket", "Pour it into the dry trough"],
-        "workshop-publish" => &["Craft a drafting stamp (iron ingot + blueprint paper)", "Publish your reskin for the whole world"],
         "kill" => &["Defeat 3 raiders at the gate"],
         "armour-up" => &["Smelt iron in the furnace", "Forge an iron helmet", "Forge an iron chestplate", "Forge iron leggings", "Forge iron boots", "Defeat 2 raiders"],
         "breach-and-clear" => &["Place a pressure plate", "Wire a blasting keg to it and set it off", "Blow open the stone wall", "Defeat the raider hiding behind it", "Set off 3 blasts to bring the tower down"],
@@ -1492,10 +1492,6 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
         "bucket" => (
             "Carry water in a bucket — into the dry trough, or into a glass pool you build yourself.",
             "Hold the empty bucket and right-click on the blue water to scoop it up — your bucket fills. Then pick a way: walk to the empty stone trough and right-click into it to pour the water out, then do it once more; or first build a pool wall from 8 blocks of glass on the cobblestone pad, then fill your bucket at the pond and pour it in, twice. Watch the water land where it was dry before!",
-        ),
-        "workshop-publish" => (
-            "Make a drafting stamp, then publish your reskin to share.",
-            "This is a maker's trial! At the crafting table, craft a drafting stamp from an iron ingot and a sheet of blueprint paper — that's your design tool. Then open chat with T and use the workshop publish command (type /help if you forget it) to publish your reskin so other players can use your creation. You're a published creator now!",
         ),
         "kill" => (
             "Grab the sword, hold the gate, and drive off three raiders.",
@@ -1661,10 +1657,6 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
         "bucket" => (
             "A bucket is the simplest little wonder there is — it lets you pick up a whole pond and carry it somewhere new. Fill the dry trough, or build a glass pool of your own and make a splash.",
             "Right-click the water with the bucket to fill it, then right-click where you want it to pour it back out.",
-        ),
-        "workshop-publish" => (
-            "The deepest joy here is making something other people get to use. Craft your drafting stamp, design your reskin, and publish it. Somewhere out there, a player you'll never meet will build with the thing you made today. That's the whole dream.",
-            "Craft the drafting stamp first, then press T to open chat and run the workshop publish command — type /help if you need to see it.",
         ),
         "kill" => (
             "They've come for the gate, friend — three raiders, no manners. Pick up that sword and stand your ground. You're braver than you think.",

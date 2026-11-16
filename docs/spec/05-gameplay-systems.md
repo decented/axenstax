@@ -2796,13 +2796,13 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
 
 ### 8b.1 The list
 
-35 challenges (onboarding + 34 `explorer-*.json`), plus the three ghost Races.
+34 challenges (onboarding + 33 `explorer-*.json`), plus the three ghost Races.
 `TRIAL_ORDER` is the single order:
 
 1. **Front shelf** — the first `FRONT_SHELF_LEN` (10) entries, visible from the
    start, one per core verb: onboarding (First Light), mine, craft, build,
    smelt, harvest, cook-three, tame-wolf, ride, kill.
-2. **Unlocked by doing** (24), grouped Make → Tend → Tech → Brave → Bloom; within a
+2. **Unlocked by doing** (23), grouped Make → Tend → Tech → Brave → Bloom; within a
    shelf a trial comes after the ones that unlock it. Each has an `unlock`:
 
    | Token | Appears when |
@@ -2812,7 +2812,6 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
    | obsidian | after bucket |
    | follow-the-plan, bouncer, lava-floor, claim-plot | after build |
    | fresh-coat | after onboarding |
-   | workshop-publish | after follow-the-plan |
    | fish | on `CatchFish` |
    | farmhand | on `ShearOrMilk` |
    | rancher | on `BreedAnimals { offspring: None }` (any breeding), or after tame-wolf |
@@ -2880,7 +2879,7 @@ typed `ItemKind`, and a bare `"CraftItem"` (every older def) still parses as
   (own world or any arena, a trial running or not) OR ALL `after` tokens are
   completed. A completed trial is always visible.
 - `GameState::fire_challenge` is the one seam every gameplay event goes
-  through (the craft, place, break, harvest, cook, claim, trade, publish and
+  through (the craft, place, break, harvest, cook, claim, trade and
   material sites call it; none calls `ScenarioState::on_event` directly). It
   records the event first: a scan of the few `on` patterns (no allocation when
   nothing listens), an insert into `TrialBests.events_seen`, and a save only
@@ -4109,9 +4108,9 @@ Foundation: `docs/foundations/2026-06-04-the-workshop-community-redesign.md`. Bu
 
 **Render apply.** Pinning a reskin/reshape (or `/ws revert`) raises `CommandResult::ApplyWorkshopOverrides` / `ApplyWorkshopReshape`; the game loop rebuilds the block texture array (`Renderer::rebuild_block_textures`) and/or registers the micro-model, then re-meshes loaded chunks so block faces/shapes update live. Entity (mob) faces resolve per-build — no re-mesh.
 
-**Sharing + adoption (Spec 40 Phases D/E, on `@forgesworn/beacon`).** A pinned reskin produces an `OverrideSet` (serde + `content_hash` + `author_npub` + derivation chain) that a player can publish to the world and others can adopt:
+**Sharing + adoption (Spec 40 Phases D/E, on `@forgesworn/beacon`).** A pinned reskin produces an `OverrideSet` (serde + `content_hash` + `author_npub` + derivation chain) that a player can adopt from a followed creator or the official catalogue (publishing was removed in S0):
 
-- **Publish** — `/ws publish <name>` then `/ws publish confirm`. The set serialises to a **v2 1-byte-version-prefixed bincode** blob (`OverrideSet::to_blob_bytes`; carries both paint and shape designs; a newer version is rejected by an older client, never misparsed) and publishes as a Beacon kind-30820 `d:axenstax` item (`contentType="override-set"`) under the player's npub. **Public-content safety contract** (kids' platform): publishing is public, under your name, in the clear, effectively permanent — so it is a **deliberate two-step act** (`beacon_publish_pending`, session-transient, never persisted), distinct from the private cloud save, with explicit "share with EVERYONE" copy and an explicit `confirm`. Never auto-published. PWA-only (`beacon_available()`); native shows a web-only message.
+- **Publish — removed (S0, 2026-11).** `/ws publish`, `CommandResult::PublishOverrideSet`, its game-loop arm, `World::beacon_publish_pending` and the `beacon_publish` extern are deleted: the path was unreachable in the shipped web build and was the only code that would write a player's key into a public post. The `workshop-publish` Trial went with it (nothing could fire its `WorkshopPublish` event; the enum variant stays so an old scenario file still parses). `tools/smoke/forbidden-symbol.mjs` lists `axenstax_openstash_publish`. An `OverrideSet` blob is still the format of the baked official catalogue.
 - **Discover + adopt** — `/ws follow|unfollow|following <npub>`, `/ws browse [npub]`, `/ws adopt <n>`. Follow set is NIP-51; browse lists `override-set` items across followed creators (item-capped, attributed by **npub**); adopt fetches the blob → `apply_adopted_override_bytes` (version-checked + a **texture-array layer guard** that rejects an over-cap set *before* mutating the registry, so a huge shared blob can't crash the renderer) → `merge_adopted` (whole-set, **last-adopted-wins** per asset key, appends exactly one derivation link for attribution) → live re-texture + re-mesh. Adopted designs slot into the wardrobe **inactive** (Phase 5). Per-asset on/off + a conflict-picker are deferred (Spec 40 Open Q #2).
 - **Official catalogue** — an owner-curated bundle baked at build time (`tools/bake-beacon.js` → `official_overrides.json`, bounded + sha256-verified) and embedded via `include_str!`, applied **beneath** personal overrides at world entry (`apply_official_beneath` — personal wins per key; official is a base layer, no provenance bleed). Ships **empty** ⇒ byte-identical to a stock game until the owner bakes the real official npub's content. Offline on both platforms (data, not live Beacon).
 

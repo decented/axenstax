@@ -80,6 +80,11 @@ const FORBIDDEN = [
   ["Report a bug to the makers", "/bug is native only — it must not be compiled into the web build"],
   ["sending to the makers", "/bug and /idea are native only — their text must not be in the web build"],
   ["test-verdict", "Test Lab verdicts rode the removed web mailbox"],
+  // The public skin-publish path (S0): the only code that would write a player's
+  // key into a public post. Bundle only: the site's static cloud.js keeps a
+  // throwing stub of this name on purpose (test_offline_taster.py), and the
+  // static-JS second pass uses FORBIDDEN_STATIC_MARKERS, which does not list it.
+  ["axenstax_openstash_publish", "the public skin-publish extern was removed — nothing in the web build may call it"],
 ];
 
 // The game site's runtime JS (served at /static/*, loaded by index.html). Not in

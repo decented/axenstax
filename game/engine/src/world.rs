@@ -709,13 +709,6 @@ pub struct World {
     /// possibly-inflated redesign WIP that lives in (and persists with) a Workshop
     /// world. Empty in normal worlds. Rides the save (`#[serde(default)]`).
     pub workshop: crate::workshop::WorkshopProjects,
-    /// Transient: a `/ws publish <name>` awaiting an explicit `/ws publish confirm`.
-    /// Never serialised (publishing is public + permanent — it must be a deliberate,
-    /// re-confirmed act; CONSUMING.md §7). `World` has no serde derive — persistence
-    /// goes through the `WorldSave` mirror in `save.rs`, which never touches this field,
-    /// so a world reload leaves it `None`. Cleared by confirm and by any other /ws
-    /// subcommand. (Mirrors the runtime-only `is_workshop` field below: no save hook.)
-    pub beacon_publish_pending: Option<String>,
     /// Spec 40 — runtime flag: is this the player's Workshop world? Set from
     /// `WorldMeta.is_workshop` when the world is entered. Drives the **void**
     /// world-gen preset (a blank platform, no terrain) in `generate_column`. Not
@@ -1009,7 +1002,6 @@ impl World {
             override_registry: crate::override_registry::OverrideRegistry::new(),
             player_wardrobe: crate::override_registry::OverrideRegistry::new(),
             workshop: crate::workshop::WorkshopProjects::new(),
-            beacon_publish_pending: None,
             is_workshop: false,
             trial_running: false,
             shelf_days: std::collections::HashMap::new(),

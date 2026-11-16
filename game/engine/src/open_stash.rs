@@ -113,12 +113,6 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     #[wasm_bindgen(js_name = axenstax_openstash_available)]
     fn js_beacon_available() -> bool;
-    #[wasm_bindgen(js_name = axenstax_openstash_publish, catch)]
-    async fn js_beacon_publish(
-        name: String,
-        content_type: String,
-        bytes: Uint8Array,
-    ) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = axenstax_openstash_list, catch)]
     async fn js_beacon_list(pubkey: String) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = axenstax_openstash_download, catch)]
@@ -154,19 +148,6 @@ pub struct BeaconBrowseItem {
 #[cfg(target_arch = "wasm32")]
 pub fn beacon_available() -> bool {
     js_beacon_available()
-}
-
-/// Publish one named blob to YOUR open-stash via Beacon. Returns the Blossom
-/// blob hash (the download key). Beacon handles the manifest publish.
-#[cfg(target_arch = "wasm32")]
-pub async fn beacon_publish(name: &str, content_type: &str, bytes: &[u8]) -> Result<String, String> {
-    let arr = Uint8Array::new_with_length(bytes.len() as u32);
-    arr.copy_from(bytes);
-    js_beacon_publish(name.into(), content_type.into(), arr)
-        .await
-        .map_err(jsval_err)?
-        .as_string()
-        .ok_or_else(|| "beacon publish: no hash".to_string())
 }
 
 /// List a pubkey's shared items (empty string / `None` → the caller's own).
