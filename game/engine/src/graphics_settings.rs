@@ -169,7 +169,7 @@ pub const MINIMAP_ZOOM_MAX: f32 = 4.0;
 pub const DEFAULT_MINIMAP_ZOOM: f32 = 1.0;
 
 /// The default mouse-look multiplier. Lowered 0.003 → 0.002 (2026-06-16 playtest:
-/// Axolittle "look around too fast") for a calmer default turn rate; players who
+/// the tester said "look around too fast") for a calmer default turn rate; players who
 /// want faster can raise it on the Settings slider (`SENSITIVITY_MIN..=MAX`).
 /// Feel-tunable.
 pub const DEFAULT_SENSITIVITY: f32 = 0.002;
@@ -183,7 +183,7 @@ const LEGACY_SENSITIVITY_DEFAULT: f32 = 0.003;
 pub const DEFAULT_FOV: f32 = 70.0;
 
 // Phase 6 — third-person camera feel ranges (live-tunable sliders). Defaults are
-// the flagged feel guesses; the Axolittle playtest tunes them in-game.
+// the flagged feel guesses; the playtest tunes them in-game.
 /// Third-person pull-back zoom multiplier (1.0 = the built-in distance).
 pub const TP_DISTANCE_MIN: f32 = 0.5;
 pub const TP_DISTANCE_MAX: f32 = 2.0;
@@ -478,6 +478,15 @@ pub struct GraphicsSettings {
     /// personal pref like `show_debug_hud`, excluded from preset detection.
     /// Old settings files load it as off.
     pub grownup_panel: bool,
+    /// Settings → Controls (Spec 05 §1.9): the player's key-binding overrides,
+    /// action id → binding name (`keybindings`: `"drop": "KeyG"`). Only changes
+    /// are stored, so an empty map is the shipped controls and an old file
+    /// loads it empty. Unknown ids or names, fixed keys and any clash a bad file
+    /// leaves are ignored on load (`Bindings::from_overrides`, logged once).
+    /// Per-device like every field here (native `settings.json`, web
+    /// localStorage); never part of a preset.
+    #[serde(default)]
+    pub key_bindings: std::collections::BTreeMap<String, String>,
 }
 
 /// The shipped relay set for the rendezvous handshake: public third-party
@@ -643,6 +652,7 @@ impl GraphicsSettings {
             thunder_volume: DEFAULT_THUNDER_VOLUME,
             controls_card_seen: false,
             grownup_panel: false,
+            key_bindings: std::collections::BTreeMap::new(),
         }
     }
 
@@ -847,7 +857,7 @@ fn save_raw(json: &str) {
 /// One-shot migration for a value carried over from an old persisted profile.
 ///
 /// **Sensitivity migration (2026-09-06)**: `DEFAULT_SENSITIVITY` was lowered
-/// 0.003 → 0.002 on 2026-06-16 (Axolittle playtest: "look around too fast"),
+/// 0.003 → 0.002 on 2026-06-16 (playtest: "look around too fast"),
 /// but a profile already saved to native `settings.json` or web localStorage
 /// (`axenstax_gfx`) keeps whatever value it was written with — new-install
 /// players got the calmer default, existing players stayed on the old feel
@@ -1192,6 +1202,28 @@ mod tests {
         s.apply_preset(GraphicsPreset::Potato);
         assert!(s.grownup_panel, "a preset click must not touch it");
         assert_eq!(s.preset(), GraphicsPreset::Potato);
+    }
+
+    /// Settings → Controls: an old settings file loads no overrides, a stored
+    /// map survives a save round-trip and a preset click, and a hand-edited
+    /// file with junk still parses (the junk is dropped later, by the bindings).
+    #[test]
+    fn key_binding_overrides_default_empty_round_trip_and_survive_presets() {
+        assert!(GraphicsSettings::default().key_bindings.is_empty());
+        let old: GraphicsSettings = serde_json::from_str(r#"{ "render_distance": 8 }"#).unwrap();
+        assert!(old.key_bindings.is_empty(), "an old settings.json loads the shipped controls");
+        let mut s = GraphicsSettings::default();
+        s.key_bindings.insert("hotbar_1".to_string(), "KeyZ".to_string());
+        s.key_bindings.insert("attack".to_string(), "MouseBack".to_string());
+        let back: GraphicsSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.key_bindings, s.key_bindings);
+        let mut p = back;
+        p.apply_preset(GraphicsPreset::Low);
+        p.clamp();
+        assert_eq!(p.key_bindings, s.key_bindings, "a preset or clamp never touches the controls");
+        let junk: GraphicsSettings =
+            serde_json::from_str(r#"{ "key_bindings": { "nope": "KeyQ", "drop": "NotAKey" } }"#).unwrap();
+        assert_eq!(junk.key_bindings.len(), 2, "kept as written; `Bindings::from_overrides` drops it");
     }
 
     #[test]

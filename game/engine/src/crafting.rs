@@ -306,13 +306,19 @@ fn max_durability(material: ToolMaterial) -> u16 {
 pub fn block_hardness(block_id: BlockId) -> f32 {
     // Values = seconds to break with bare fist (speed 1.0).
     match block_id {
-        block::DIRT | block::GRASS | block::WORN_PATH => 2.5,  // Axolittle: 2.5s
+        block::DIRT | block::GRASS | block::WORN_PATH => 2.5,  // playtest-tuned: 2.5s
         block::SAND => 0.5,
         block::GRAVEL => 0.6,
-        block::STONE => 10.0,               // Axolittle: 10s
+        block::STONE => 10.0,               // playtest-tuned: 10s
         block::COBBLESTONE => 2.0,
-        block::OAK_LOG => 4.5,              // Axolittle: 4.5s
-        block::OAK_PLANKS | block::CRAFTING_TABLE => 2.0,
+        // Every log (any species, the tapped rubber log too) takes oak's
+        // owner-tuned 4.5 s by hand; one rule, not one entry per species.
+        id if block::is_any_log_block(id) => 4.5,   // playtest-tuned: 4.5s
+        // Every species' planks and leaves break like oak's (2026-11-15): they
+        // fell to the 1.0 s default, so a birch floor broke twice as fast as oak.
+        id if block::is_any_planks(id) => 2.0,
+        id if block::is_any_leaves(id) => 0.2,
+        block::CRAFTING_TABLE => 2.0,
         // Living world S3 — a table is boards; the Commons Stone is cobblestone.
         block::FEAST_TABLE | block::FEAST_MARKER | block::COMMONS_STONE | block::SITE_BOARD => 2.0,
         // Living world Tier 2 S6 — a shelf is boards and a chest.
@@ -321,7 +327,6 @@ pub fn block_hardness(block_id: BlockId) -> f32 {
         block::WATER_WHEEL | block::WATER_WHEEL_TURNING => 2.0,
         // Wind wave §2.2 — the Windmill is canvas on planks; same rung.
         block::WINDMILL | block::WINDMILL_TURNING => 2.0,
-        block::OAK_LEAVES => 0.2,
         block::SANDSTONE => 0.8,
         block::SNOW => 0.2,
         // Ore blocks (MC ~3s with bare hands, fast with proper pickaxe).
@@ -397,7 +402,9 @@ pub fn best_tool_for(block_id: BlockId) -> Option<ToolType> {
         // so Phase 3b's variant rollout is automatic.
         id if block::is_pure_deepslate_family(id) => Some(ToolType::Pickaxe),
         block::DIRT | block::GRASS | block::WORN_PATH | block::SAND | block::GRAVEL | block::SNOW => Some(ToolType::Shovel),
-        block::OAK_LOG | block::OAK_PLANKS | block::CRAFTING_TABLE
+        id if block::is_any_log_block(id) => Some(ToolType::Axe),
+        id if block::is_any_planks(id) => Some(ToolType::Axe),
+        block::CRAFTING_TABLE
         | block::FEAST_TABLE | block::FEAST_MARKER | block::COMMONS_SHELF | block::SITE_BOARD => Some(ToolType::Axe),
         // Building variants: woods want an axe, stones a pickaxe.
         id => crate::building_variants::best_tool(id),
@@ -538,17 +545,143 @@ impl CraftSlot {
 /// Try to match a 3x3 crafting grid against known recipes.
 /// Returns the output ItemStack if a recipe matches.
 /// Whether a single grid slot holds something that counts as "a log" for
-/// recipe purposes. Accepts both the back-compat `Block(OAK_LOG)` (old
-/// saves' inventory log-blocks) and the three Wave 29 log materials
-/// (GreenLog / SeasonedLog / KilnDriedLog). Used by the 1×1 plank recipe.
+/// recipe purposes: any species' log block (what mining a tree drops since
+/// 2026-11-15) and the three log materials (GreenLog / SeasonedLog /
+/// KilnDriedLog; a GreenLog stack is the legacy species-neutral drop). Used
+/// by the 1×1 plank recipe and the campfire recipe.
 pub fn is_logish_slot(slot: CraftSlot) -> bool {
     match slot {
-        CraftSlot::Block(b) if b == block::OAK_LOG => true,
+        CraftSlot::Block(b) => block::is_any_log_block(b),
         CraftSlot::Material(MaterialId::GreenLog) => true,
         CraftSlot::Material(MaterialId::SeasonedLog) => true,
         CraftSlot::Material(MaterialId::KilnDriedLog) => true,
         _ => false,
     }
+}
+
+/// What laying `grid` takes from a bag: one entry per distinct item.
+pub fn grid_needs(grid: &[[CraftSlot; 3]; 3]) -> Vec<(Item, u32)> {
+    let mut needs: Vec<(Item, u32)> = Vec::new();
+    for slot in grid.iter().flatten() {
+        let item = match *slot {
+            CraftSlot::Block(b) => Item::Block(b),
+            CraftSlot::Material(m) => Item::Material(m),
+            CraftSlot::Empty => continue,
+        };
+        if let Some(entry) = needs.iter_mut().find(|(it, _)| *it == item) {
+            entry.1 += 1;
+        } else {
+            needs.push((item, 1));
+        }
+    }
+    needs
+}
+
+fn bag_count(inv: &crate::inventory::Inventory, item: &Item) -> u32 {
+    inv.slots_iter().flatten().filter(|s| s.item == *item).map(|s| u32::from(s.count)).sum()
+}
+
+fn bag_affords(inv: &crate::inventory::Inventory, needs: &[(Item, u32)]) -> bool {
+    needs.iter().all(|(item, count)| bag_count(inv, item) >= *count)
+}
+
+/// The grid that "Fill from bag" lays for a card's `example`, and the grid
+/// "can I craft this" asks about: `None` when the bag can't afford it.
+///
+/// The exact example comes first. A card names oak concretely (`OAK_PLANKS`,
+/// `OAK_LOG`; the campfire card's "any log" shows an oak log), but the matcher
+/// reads any planks and any log as oak where the tree doesn't matter
+/// ([`match_recipe`]), and mining now drops each tree's own log. So when the
+/// bag can't pay for the example, try substitutions, in `ALL_WOOD_SPECIES`
+/// order (oak first): every `OAK_PLANKS` cell becomes one species' planks, or
+/// (the last choice) planks taken species by species from what the bag holds,
+/// so a bag of mixed planks pays too; every `OAK_LOG` cell becomes one
+/// species' log block or one of the three log materials. A substitute is taken
+/// only if the bag affords it AND [`match_recipe`] gives the same output item
+/// and count as the example, so a tree-specific card (an Oak Fence Post) never
+/// quietly makes another species' item. Pure in the example and the bag, so a
+/// joiner's client and the server's window choose the same grid (no wire
+/// change).
+pub fn affordable_grid(inv: &crate::inventory::Inventory, example: &[[CraftSlot; 3]; 3]) -> Option<[[CraftSlot; 3]; 3]> {
+    if bag_affords(inv, &grid_needs(example)) {
+        return Some(*example);
+    }
+    let count_of = |b: BlockId| example.iter().flatten().filter(|s| **s == CraftSlot::Block(b)).count();
+    let (has_planks, has_logs) = (count_of(block::OAK_PLANKS) > 0, count_of(block::OAK_LOG) > 0);
+    if !has_planks && !has_logs {
+        return None; // no oak cell to substitute: no scan at all
+    }
+    // Cheap guard: a bag with no other tree's planks or logs, and no log
+    // material, has nothing to substitute (the recipe book asks this of every
+    // card every frame).
+    let can_substitute = inv.slots_iter().flatten().any(|s| match &s.item {
+        Item::Block(b) => {
+            (has_planks && block::is_any_planks(*b) && *b != block::OAK_PLANKS)
+                || (has_logs && block::is_any_log_block(*b) && *b != block::OAK_LOG)
+        }
+        Item::Material(m) => {
+            has_logs && matches!(m, MaterialId::GreenLog | MaterialId::SeasonedLog | MaterialId::KilnDriedLog)
+        }
+        _ => false,
+    });
+    if !can_substitute {
+        return None;
+    }
+    let want = match_recipe(example)?;
+    // `None` = planks taken species by species from the bag.
+    let plank_modes: Vec<Option<block::WoodSpecies>> = if has_planks {
+        block::ALL_WOOD_SPECIES.iter().map(|s| Some(*s)).chain([None]).collect()
+    } else {
+        vec![Some(block::WoodSpecies::Oak)]
+    };
+    let log_choices: Vec<CraftSlot> = if has_logs {
+        block::ALL_WOOD_SPECIES
+            .iter()
+            .map(|s| CraftSlot::Block(block::log_block_for(*s)))
+            .chain([MaterialId::GreenLog, MaterialId::SeasonedLog, MaterialId::KilnDriedLog].map(CraftSlot::Material))
+            .collect()
+    } else {
+        vec![CraftSlot::Block(block::OAK_LOG)]
+    };
+    let stock: Vec<(BlockId, u32)> = block::ALL_WOOD_SPECIES
+        .iter()
+        .map(|s| {
+            let b = block::planks_block_for(*s);
+            (b, bag_count(inv, &Item::Block(b)))
+        })
+        .collect();
+    for mode in plank_modes {
+        for log in &log_choices {
+            // The planks each OAK_PLANKS cell takes, in row-major order.
+            let mut taken = stock.clone();
+            let mut grid = *example;
+            for cell in grid.iter_mut().flatten() {
+                match *cell {
+                    CraftSlot::Block(block::OAK_PLANKS) => {
+                        *cell = match mode {
+                            Some(s) => CraftSlot::Block(block::planks_block_for(s)),
+                            None => match taken.iter_mut().find(|(_, n)| *n > 0) {
+                                Some((b, n)) => {
+                                    *n -= 1;
+                                    CraftSlot::Block(*b)
+                                }
+                                None => *cell,
+                            },
+                        }
+                    }
+                    CraftSlot::Block(block::OAK_LOG) => *cell = *log,
+                    _ => {}
+                }
+            }
+            if grid == *example || !bag_affords(inv, &grid_needs(&grid)) {
+                continue;
+            }
+            if match_recipe(&grid).is_some_and(|got| got.item == want.item && got.count == want.count) {
+                return Some(grid);
+            }
+        }
+    }
+    None
 }
 
 /// Whether a single grid slot holds "any paper" for recipe purposes.
@@ -720,7 +853,59 @@ pub fn is_paperish_slot(slot: CraftSlot) -> bool {
     matches!(slot, CraftSlot::Material(MaterialId::PapyrusSheet))
 }
 
+/// The grid with every species' planks read as `OAK_PLANKS` and every species'
+/// log block as `OAK_LOG`; `None` when that changes nothing.
+fn wood_normalised(grid: &[[CraftSlot; 3]; 3]) -> Option<[[CraftSlot; 3]; 3]> {
+    let mut out = *grid;
+    for cell in out.iter_mut().flatten() {
+        if let CraftSlot::Block(b) = *cell {
+            if block::is_any_planks(b) {
+                *cell = CraftSlot::Block(block::OAK_PLANKS);
+            } else if block::is_any_log_block(b) {
+                *cell = CraftSlot::Block(block::OAK_LOG);
+            }
+        }
+    }
+    (out != *grid).then_some(out)
+}
+
+/// Match a 3x3 crafting grid against the recipes: the recipe a grid makes.
+///
+/// **One wood rule** (2026-11-15; Spec 05). The grid is matched exactly first,
+/// so a tree-specific recipe wins (birch planks make a birch fence post, a
+/// birch log its own planks). If nothing matches, it is matched again with
+/// every species' planks read as oak planks and every species' log block as
+/// an oak log, and that match is the result: wherever the tree doesn't matter
+/// (tools, a table, sticks, a chest, a door...) any planks and any log work,
+/// mixed species included, as Minecraft's "any planks" do. The three log
+/// materials keep their own rules (`is_logish_slot`).
 pub fn match_recipe(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
+    match_recipe_exact(grid).or_else(|| {
+        let got = match_recipe_exact(&wood_normalised(grid)?)?;
+        // The retry only ever returns a recipe with no wood species in its
+        // output. A species-dependent output (planks, a slab, stairs, a
+        // fence post, door, trapdoor or gate) comes from an exact match
+        // alone, so a mixed row of birch, spruce and birch planks is still
+        // rejected rather than read as six oak slabs.
+        (!species_dependent_output(&got.item)).then_some(got)
+    })
+}
+
+/// Whether a recipe output carries a wood species: any species' planks or
+/// log, a fence post, or a wooden building variant (slab, stairs, door,
+/// trapdoor, fence gate). The wood rule never makes these from a mixed or
+/// substituted grid; only an exact match does.
+pub fn species_dependent_output(item: &Item) -> bool {
+    let Item::Block(b) = item else { return false };
+    block::is_any_planks(*b)
+        || block::is_any_log_block(*b)
+        || block::is_fence_post(*b)
+        || crate::building_variants::info(*b)
+            .is_some_and(|(m, _)| matches!(m.family, crate::building_variants::Family::Wood))
+}
+
+/// Everything below the wood rule: the exact-grid recipe table.
+fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
     // Find the bounding box of non-empty slots
     let (min_r, max_r, min_c, max_c) = grid_bounds(grid);
     if min_r > max_r { return None; } // Empty grid
@@ -743,27 +928,14 @@ pub fn match_recipe(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
         // from `Block(OAK_LOG)` only to also accept the three log
         // materials. Yield is uniform — structural plank-use isn't gated
         // on seasoning; that pressure lives in the fuel ladder instead.
-        // Spec 28b — per-species fresh-log blocks craft to their species'
-        // planks. Mine-drops normalise to GreenLog (species-neutral), so
-        // these arms fire only on creative `/give` or via the explorer
-        // dispensing a specific species log block. Falls through to the
-        // generic Oak-planks default below for log materials.
-        if let CraftSlot::Block(b) = slot {
-            if b == block::BIRCH_LOG {
-                return Some(ItemStack::new_block(block::BIRCH_PLANKS, 4));
-            }
-            if b == block::SPRUCE_LOG {
-                return Some(ItemStack::new_block(block::SPRUCE_PLANKS, 4));
-            }
-            if b == block::JUNGLE_LOG {
-                return Some(ItemStack::new_block(block::JUNGLE_PLANKS, 4));
-            }
-            if b == block::ACACIA_LOG {
-                return Some(ItemStack::new_block(block::ACACIA_PLANKS, 4));
-            }
-            if b == block::DARK_OAK_LOG {
-                return Some(ItemStack::new_block(block::DARK_OAK_PLANKS, 4));
-            }
+        // Logs keep their tree type: a species log block (what mining a
+        // tree drops) crafts to its own species' planks. The log materials
+        // (a legacy GreenLog stack, seasoned and kiln-dried logs) are
+        // species-neutral and fall through to the Oak-planks default below.
+        if let CraftSlot::Block(b) = slot
+            && let Some(species) = block::species_for_log(b)
+        {
+            return Some(ItemStack::new_block(block::planks_block_for(species), 4));
         }
         if is_logish_slot(slot) {
             return Some(ItemStack::new_block(block::OAK_PLANKS, 4));
@@ -2078,7 +2250,7 @@ pub fn match_recipe(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
             return Some(ItemStack::new_material(MaterialId::CopperCable, 2));
         }
         // Spec 48 (Electricity) — power-block 1×3 recipes. Shapes adapted from
-        // the spec's proposed set to existing materials (owner/Axolittle to
+        // the spec's proposed set to existing materials (owner/tester to
         // confirm feel). Placed AFTER the CopperCable material arm so its
         // Copper/Rubber/Copper recipe stays unshadowed; Cable inverts the layers
         // (Rubber outside, "insulated wire") to keep the two grids distinct.
@@ -2735,6 +2907,9 @@ mod tests {
     #[test]
     fn is_logish_slot_covers_all_log_variants() {
         assert!(is_logish_slot(CraftSlot::Block(block::OAK_LOG)));
+        for s in block::ALL_WOOD_SPECIES {
+            assert!(is_logish_slot(CraftSlot::Block(block::log_block_for(*s))), "{s:?}");
+        }
         assert!(is_logish_slot(CraftSlot::Material(MaterialId::GreenLog)));
         assert!(is_logish_slot(CraftSlot::Material(MaterialId::SeasonedLog)));
         assert!(is_logish_slot(CraftSlot::Material(MaterialId::KilnDriedLog)));
@@ -3826,19 +4001,19 @@ mod tests {
 
     #[test]
     fn campfire_recipe_accepts_any_log_variant() {
-        // Wave 29 fix: tree-felling drops GreenLog material, not OAK_LOG
-        // block-items — so the first-night campfire MUST be craftable
-        // from green logs straight out of the tree. Seasoned + kiln-dried
-        // also work (a player flush with infrastructure shouldn't be
-        // blocked from using premium wood on a campfire). Mixed log
-        // types in the middle row are also OK by design.
+        // Tree-felling drops the species' log block, so the first-night
+        // campfire MUST be craftable from any species' log straight out of
+        // the tree; a legacy GreenLog stack still works. Seasoned +
+        // kiln-dried also work (a player flush with infrastructure
+        // shouldn't be blocked from using premium wood on a campfire).
+        // Mixed log types in the middle row are also OK by design.
         use crate::item::MaterialId;
-        let inputs = [
-            CraftSlot::Block(block::OAK_LOG),
+        let mut inputs = vec![
             CraftSlot::Material(MaterialId::GreenLog),
             CraftSlot::Material(MaterialId::SeasonedLog),
             CraftSlot::Material(MaterialId::KilnDriedLog),
         ];
+        inputs.extend(block::ALL_WOOD_SPECIES.iter().map(|s| CraftSlot::Block(block::log_block_for(*s))));
         for log_slot in inputs {
             let mut g = empty_grid();
             for c in 0..3 {
@@ -4460,8 +4635,9 @@ mod tests {
     #[test]
     fn fence_post_recipe_rejects_mixed_species_planks() {
         // Mixed-species column should NOT match — all 4 plank slots
-        // must be the same species. Otherwise a future "mixed" recipe
-        // could fire by accident.
+        // must be the same species. The wood rule's retry never returns a
+        // species-dependent output (a fence post is one), so this stays
+        // rejected.
         let mut g = empty_grid();
         let oak = CraftSlot::Block(block::OAK_PLANKS);
         let birch = CraftSlot::Block(block::BIRCH_PLANKS);
@@ -4472,6 +4648,50 @@ mod tests {
             match_recipe(&g).is_none(),
             "mixed-species plank column must not yield a fence post"
         );
+    }
+
+    #[test]
+    fn a_mixed_species_slab_row_is_rejected_and_uniform_rows_still_craft() {
+        let row = |a, b, c| {
+            let mut g = empty_grid();
+            g[0] = [CraftSlot::Block(a), CraftSlot::Block(b), CraftSlot::Block(c)];
+            g
+        };
+        let (bi, sp, ok) = (block::BIRCH_PLANKS, block::SPRUCE_PLANKS, block::OAK_PLANKS);
+        assert!(match_recipe(&row(bi, sp, bi)).is_none(), "birch, spruce, birch makes nothing");
+        assert!(match_recipe(&row(ok, bi, ok)).is_none(), "oak, birch, oak makes nothing");
+        let uniform = match_recipe(&row(bi, bi, bi)).expect("three birch planks make slabs");
+        assert_eq!(uniform.count, 6);
+        let birch_slab = crate::building_variants::id_for_base(bi, crate::building_variants::VShape::Slab);
+        assert_eq!(Some(uniform.item), birch_slab.map(Item::Block));
+    }
+
+    /// A wooden recipe whose output has a species never comes from a grid that
+    /// only the retry could read: swap a card's planks for a birch/spruce mix
+    /// and the result is nothing, or a recipe with no species in it.
+    #[test]
+    fn no_species_dependent_recipe_comes_from_mixed_species_planks() {
+        for card in crate::crafting_catalogue::all_cards() {
+            let mut n = 0;
+            let mut g = card.example_grid;
+            for cell in g.iter_mut().flatten() {
+                if *cell == CraftSlot::Block(block::OAK_PLANKS) {
+                    *cell = CraftSlot::Block(if n % 2 == 0 { block::BIRCH_PLANKS } else { block::SPRUCE_PLANKS });
+                    n += 1;
+                }
+            }
+            if n < 2 {
+                continue;
+            }
+            if let Some(got) = match_recipe(&g) {
+                assert!(
+                    !species_dependent_output(&got.item),
+                    "{}: mixed planks make {:?}, a species-dependent item",
+                    card.name,
+                    got.item
+                );
+            }
+        }
     }
 
     #[test]
@@ -5180,6 +5400,8 @@ mod tests {
             (B::JUNGLE_LOG, B::JUNGLE_PLANKS),
             (B::ACACIA_LOG, B::ACACIA_PLANKS),
             (B::DARK_OAK_LOG, B::DARK_OAK_PLANKS),
+            (B::RUBBER_LOG, B::RUBBER_PLANKS),
+            (B::OAK_LOG, B::OAK_PLANKS),
         ];
         for (log_id, expected_planks) in species_pairs {
             let mut g = empty_grid();
@@ -5191,6 +5413,49 @@ mod tests {
                 _ => panic!("expected planks block"),
             }
             assert_eq!(out.count, 4);
+        }
+    }
+
+    #[test]
+    fn every_log_breaks_in_oaks_time_and_takes_the_same_axe_speed_up() {
+        // One hardness for every log (2026-11-15): oak's owner-tuned 4.5 s by
+        // hand, the same axe bonus. It was 1.0 s with no axe bonus for every
+        // species but oak.
+        let oak_hand = block_hardness(block::OAK_LOG);
+        assert_eq!(oak_hand, 4.5);
+        let axe = Tool::new(ToolType::Axe, ToolMaterial::Iron);
+        for s in block::ALL_WOOD_SPECIES {
+            let log = block::log_block_for(*s);
+            assert_eq!(block_hardness(log), oak_hand, "{s:?} by hand");
+            assert_eq!(best_tool_for(log), Some(ToolType::Axe), "{s:?} wants an axe");
+            assert_eq!(
+                break_time_ticks(log, Some(&axe)),
+                break_time_ticks(block::OAK_LOG, Some(&axe)),
+                "{s:?} with an axe"
+            );
+            assert_eq!(break_time_ticks(log, None), break_time_ticks(block::OAK_LOG, None), "{s:?} by hand");
+        }
+        assert_eq!(block_hardness(block::RUBBER_LOG_TAPPED), oak_hand);
+        assert!(
+            break_time_ticks(block::BIRCH_LOG, Some(&axe)) < break_time_ticks(block::BIRCH_LOG, None),
+            "an axe speeds up a birch log"
+        );
+    }
+
+    #[test]
+    fn every_species_planks_and_leaves_break_like_oaks() {
+        let axe = Tool::new(ToolType::Axe, ToolMaterial::Iron);
+        for s in block::ALL_WOOD_SPECIES {
+            let planks = block::planks_block_for(*s);
+            let leaves = block::leaves_block_for(*s);
+            assert_eq!(block_hardness(planks), block_hardness(block::OAK_PLANKS), "{s:?} planks by hand");
+            assert_eq!(best_tool_for(planks), Some(ToolType::Axe), "{s:?} planks want an axe");
+            assert_eq!(
+                break_time_ticks(planks, Some(&axe)),
+                break_time_ticks(block::OAK_PLANKS, Some(&axe)),
+                "{s:?} planks with an axe"
+            );
+            assert_eq!(block_hardness(leaves), block_hardness(block::OAK_LEAVES), "{s:?} leaves by hand");
         }
     }
 
@@ -5406,7 +5671,7 @@ mod tests {
 
     // Spec 48 (Electricity) — every power block must be craftable, not just
     // /give-able (the Phase-1 obtainability guard). Shapes are the spec's
-    // proposed set adapted to existing materials (owner/Axolittle confirm feel).
+    // proposed set adapted to existing materials (owner/tester confirm feel).
     #[test]
     fn electricity_blocks_are_craftable() {
         use MaterialId as M;

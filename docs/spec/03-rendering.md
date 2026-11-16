@@ -122,7 +122,7 @@ Render-only third-person refinements (none touch aim, none bump `PROTOCOL_VERSIO
 - **Feel profiles + free-look + auto-recenter** — `CameraProfile` (Build/Combat/Neutral) scales
   distance + FOV + pitch curves; free-look moves a decoupled render-orbit offset (aim untouched)
   that velocity-gated auto-recenter eases back behind the player. All default to the Neutral
-  no-op; values + enablement are tuned in the Axolittle playtest.
+  no-op; values + enablement are tuned in the playtest.
 
 Full design + phase ladder: `docs/foundations/2026-06-09-third-person-camera.md`.
 
@@ -170,7 +170,7 @@ For each block that has a visible model (air and invisible blocks are skipped), 
 2. **Chunk boundary faces.** If the adjacent block is in a different sub-chunk, load the neighbouring sub-chunk's block data to perform the same test. If the neighbour sub-chunk is not loaded, emit the face (assume visible).
 3. **Transparent block handling.** A solid + `transparent` block emits faces in the **transparent-solid mesh pass** (`mesh.rs::greedy_transparent_face`, #131), culling a face only where the neighbour is (1) a fully-opaque solid [hidden behind it] or (3) the **same** block type [glass-next-to-glass merge]. So glass shows against air / water / a different transparent type, but not against stone or more of its own kind. That geometry rides the `ChunkMeshes.transparent` bucket. Its fully opaque sampled texels first write depth without colour (`fs_solid_depth`, alpha ≥0.9999); cutout holes and partly translucent texels discard in that prepass. Its alpha-blended colour pass then uses `LessEqual` against that depth (`transparent_pipeline` + `fs_transparent`, texture's own alpha, no water tint), before water (§3). The same paired pipelines run in live and headless worlds. This fixes distant water painting over opaque leaf pixels while keeping holes, translucent glass and nearer water visible. `fs_transparent` lights with the same rule as terrain and plants (§4.7). Its separate sky vertex attribute had once been emitted correctly but ignored, clamping un-torched noon foliage to 0.08. Actual matched opaque/leaf GPU references cover day, night and torch-lit night. The additional depth draws count towards the actual draw-call/cull statistics; partial-alpha face ordering remains a separate rendering limit. The opaque greedy pass still `continue`s past `is_transparent` cells, and the non-solid small-cube pass still skips solids — the transparent pass is what catches them.
 
-> **History (#130 → #131, 2026-06-22).** Before #131 there was **no pass for solid + transparent blocks at all** — the opaque greedy pass skipped `is_transparent` and the small-cube pass skipped solids, so such blocks emitted no geometry and rendered **invisible while still colliding**. This bit the five non-oak leaf species (`transparent: true` → invisible "leaves you bash through"); #130's stopgap made all leaves `transparent: false` (opaque) so they render via the greedy pass. **#131** built the transparent-solid pass above, which fixes the latent **glass** invisibility (glass = solid + transparent, alpha texture → renders see-through). **#131 fancy-leaf flip (shipped):** all six leaf species are back to `transparent: true` (solid, so still walkable-on) and their textures carry ~`LEAF_CUTOUT_PCT`% (20%) **cutout-alpha holes** (`texture_gen::gen_species_leaves`), so canopies render see-through via `fs_transparent`'s `alpha < 0.04` discard. The third-person camera passes through them automatically — `camera_occlusion::default_for(solid, transparent)` returns `PassThrough` for a transparent solid, no per-block exception needed. The pass culls leaf faces against same-type neighbours (rule 3), so a dense canopy shows its holed outer shell rather than every internal leaf face; a layered (no-same-type-cull) leaf look + cutout-density tuning are open feel-tweaks for an Axo playtest.
+> **History (#130 → #131, 2026-06-22).** Before #131 there was **no pass for solid + transparent blocks at all** — the opaque greedy pass skipped `is_transparent` and the small-cube pass skipped solids, so such blocks emitted no geometry and rendered **invisible while still colliding**. This bit the five non-oak leaf species (`transparent: true` → invisible "leaves you bash through"); #130's stopgap made all leaves `transparent: false` (opaque) so they render via the greedy pass. **#131** built the transparent-solid pass above, which fixes the latent **glass** invisibility (glass = solid + transparent, alpha texture → renders see-through). **#131 fancy-leaf flip (shipped):** all six leaf species are back to `transparent: true` (solid, so still walkable-on) and their textures carry ~`LEAF_CUTOUT_PCT`% (20%) **cutout-alpha holes** (`texture_gen::gen_species_leaves`), so canopies render see-through via `fs_transparent`'s `alpha < 0.04` discard. The third-person camera passes through them automatically — `camera_occlusion::default_for(solid, transparent)` returns `PassThrough` for a transparent solid, no per-block exception needed. The pass culls leaf faces against same-type neighbours (rule 3), so a dense canopy shows its holed outer shell rather than every internal leaf face; a layered (no-same-type-cull) leaf look + cutout-density tuning are open feel-tweaks for a tester playtest.
 
 > **AS-BUILT (Perf B2, 2026-10-24) -- "Leaves: Fast".** Setting
 > `leaves_fast` (set by a preset: Potato and Low on, Medium/High/Ultra off; not
@@ -1612,9 +1612,28 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   the cell's meta bit (`lantern::model_key`) and the far-LOD billboard is the generic one, a
   half-cell footprint. In a hand (`item_model::held_item_mesh`, routed before `block_look`) it is the
   standing shell baked once, scaled 0.55 and centred on itself (about 0.45 tall), in the entity
-  pass with no cut-out bit: a small model, not a sprite. As a dropped or framed item it is the
-  small cube (`FULL_TILE_BLOCKS`: its layers are full tiles). The web build's 512 layers are
+  pass with no cut-out bit: a small model, not a sprite. A dropped one is the same model, smaller (`ItemLook::Lantern`, `lantern::DROP_SCALE` 0.45, about
+  0.37 tall; `entity_model::push_item_drop_lantern`: it bobs and spins like the drop cube, its foot as high as the
+  cube's), no longer a cube of its full-tile layers (it is out of `FULL_TILE_BLOCKS`); the local and the
+  server-broadcast drop share it. A framed one is still the small cube of its yellow side layer (BRIDGE: the frame has
+  no model path yet). The web build's 512 layers are
   untouched (a test pins `texture_count() == 512`).
+- **The hand lantern's slot icon (pt1115).** A slot, the hotbar and the off-hand box draw a block's `tex_top` layer
+  as its icon, and the lantern's top face is the opaque wallpaper-black lid fill, so its icon was a black square. One
+  question now picks every slot's icon, `hud_icons::block_icon`: the lantern is a code-drawn icon
+  (`hud_icons::lantern`: a bail over a grey cap, an iron frame round a lit yellow window, a base plate; no atlas layer),
+  every other block its `tex_top` layer as before. The hotbar, the inventory window and its carried-item painter all go
+  through `hud_icons::paint_block_icon`. An audit of every block's `tex_top` found no other block whose icon layer is
+  one plain colour.
+- **How a held item is carried (`hold_pose.rs`, pt1115).** One hook, `hold_pose(HeldItem) -> HoldPose`
+  (`Default`, `Shield`, `Hanging { handle }`), is asked by the third-person avatar (`entity_model`) and the first-person
+  hands (`viewmodel`); it is keyed off the held item already on the avatar wire, so no packet, state field or save
+  changes. The shield keeps its own poses (§5.10 "The shield"). The hand lantern is `Hanging` (handle height
+  `lantern::HANDLE_HEIGHT`, 0.21): third person, its forearm lifts `HANGING_ARM_RAISE` (0.5 rad) on top of whatever
+  the arm does (idle, walk, jump, swing), the hand carries it through that angle like any held item, but the item
+  stays upright with its top bar at the fist and the body hanging below. First person, the item hangs from the fist
+  (no lean) and the whole hand is raised `HANGING_FIST_RAISE_NDC` (0.30 of the half-view height) so the body is in view
+  instead of off the bottom edge. A later hanging item (a pail, a bell) joins by returning `Hanging` with its own handle.
 - **The avatar's two hands.** `entity_model::build_player_avatar_vertices_with`
   holds the main-hand item (`held_*`) at the right arm's hand anchor and the
   off-hand item (`off_*`) at the left arm's (index 2), each through the same

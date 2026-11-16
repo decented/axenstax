@@ -100,7 +100,7 @@ const HOTBAR_SCROLL_COOLDOWN_TICKS: u64 = 2;
 /// Ticks between successive block placements while the place button is HELD
 /// (20 TPS). The first placement on a fresh press is always immediate — this
 /// only paces the auto-repeat. Bumped 6 → 10 (300 ms → 500 ms) after the
-/// 2026-06-16 playtest (Axolittle "place blocks too fast"): a kid holding the
+/// 2026-06-16 playtest (the tester said "place blocks too fast"): a player holding the
 /// button a beat too long was getting an unwanted second block. Calmer, still
 /// responsive for distinct clicks. Feel-tunable. (Earlier history: 4 → 6 when
 /// 4 felt "too twitchy in creative".)
@@ -1955,6 +1955,23 @@ impl super::GameState {
         self.graphics.save();
     }
 
+    /// Settings → Controls (Spec 05 §1.9): rebuild the live key bindings when
+    /// the stored overrides differ from the ones in use (a capture, Reset all),
+    /// logging once what a bad file had that was ignored.
+    pub(crate) fn sync_key_bindings(&mut self) {
+        if let Some(ignored) = self.input.apply_overrides(&self.graphics.key_bindings) {
+            crate::keybindings::log_ignored(&ignored);
+        }
+        // Which non-gameplay contexts are live: a press one of them owns does not
+        // also fire the Gameplay action on the same key (Spec 05 section 1.9).
+        self.input.set_active_contexts(crate::keybindings::ActiveContexts {
+            building_plan: self.players.first().is_some_and(|p| p.ghost_state.is_some()),
+            workshop: self.world.is_workshop || self.skin_paint.is_some(),
+            avatar_paint: self.skin_paint.is_some(),
+            director: self.director_active(),
+        });
+    }
+
     /// Exhibits — per-world art lifecycle. On first
     /// entry to a world that has authored exhibits it builds every quad and kicks
     /// off the image loads; each frame it drains any async-decoded images (WASM)
@@ -3646,7 +3663,10 @@ impl super::GameState {
             .as_ref()
             .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
         let toast_msg = if is_challenge {
-            format!("🎯 Trial: {name} — press H for what to do")
+            format!(
+                "🎯 Trial: {name} — press {} for what to do",
+                self.input.bindings().hint(crate::keybindings::Action::Help)
+            )
         } else {
             format!("Experience started: {name}")
         };
@@ -7222,12 +7242,14 @@ impl super::GameState {
         // modal, so this never blocks the toggle from working in normal play.
         if self.input.satoshi_summon && !self.p0_ui_modal_open() {
             let msg = match crate::satoshi::toggle_summon(&mut self.ecs) {
-                Some(true) => "Satoshi is on his way.",
-                Some(false) => "Satoshi heads back home.",
-                None => "Satoshi isn't in this world — press H for the objective.",
+                Some(true) => "Satoshi is on his way.".to_string(),
+                Some(false) => "Satoshi heads back home.".to_string(),
+                None => format!(
+                    "Satoshi isn't in this world — press {} for the objective.",
+                    self.input.bindings().hint(crate::keybindings::Action::Help)
+                ),
             };
-            self.toast =
-                Some((msg.to_string(), Instant::now() + std::time::Duration::from_secs(3)));
+            self.toast = Some((msg, Instant::now() + std::time::Duration::from_secs(3)));
         }
 
         // H toggles the in-game objective / help pop-up — "what do I do + how far
@@ -7394,7 +7416,7 @@ impl super::GameState {
             slot.camera.recenter_speed = self.graphics.auto_centre_speed;
             slot.camera.recenter_delay = self.graphics.auto_centre_delay;
             if self.graphics.third_person_freelook {
-                let steering = i == 0 && self.input.is_held(winit::keyboard::KeyCode::AltLeft);
+                let steering = i == 0 && self.input.action_held(crate::keybindings::Action::FreeLook);
                 let speed = glam::Vec2::new(slot.player.velocity.x, slot.player.velocity.z).length();
                 slot.camera.tick_auto_recenter(steering, speed, tick_dt);
             }
@@ -7937,12 +7959,12 @@ impl super::GameState {
                     // inventory survives death untouched — no grave, no scatter.
                 } else {
                     let death_pos = self.players[i].player.pos;
-                    // Snapshot all 36 slots index-aligned (slot i → grave slot i)
-                    // and clear the inventory.
-                    let (snapshot, kept) = crate::death::split_window(&self.players[i].inventory, false);
-                    let snapshot: Vec<_> = snapshot.into();
+                    // Snapshot the 36 slots index-aligned (slot i → grave slot i)
+                    // and the off-hand item (the last grave slot), and clear
+                    // them: held things drop, worn things (armour) stay.
+                    let slot = &mut self.players[i];
+                    let snapshot = crate::death::bury(&mut slot.inventory, &mut slot.offhand, false);
                     let any = snapshot.iter().any(Option::is_some);
-                    for (at, stack) in kept.into_iter().enumerate() { self.players[i].inventory.set_slot(at, stack); }
                     if any {
                         let bx = death_pos.x.floor() as i32;
                         let by = death_pos.y.floor() as i32;
@@ -8034,12 +8056,12 @@ impl super::GameState {
     /// Cinematic Director (Phase 1) — slot 0 only, once per frame. Handles the F6
     /// toggle (seamless enter from the current view / exit), the edge keys
     /// (mode/hud/keyframe/play/clear/target), and the per-frame fly update. Reads
-    /// held WASD/Space/Shift + the raw mouse delta directly (the modal gate zeroes
-    /// the body intent, not `keys_held`/`mouse_dx`), so the avatar stays frozen
+    /// the held movement, jump, sneak and sprint bindings + the raw mouse delta
+    /// directly (the modal gate zeroes the body intent, not the held keys or
+    /// `mouse_dx`), so the avatar stays frozen
     /// while the detached camera flies. Never mutates `slot.camera`.
     #[cfg(not(target_arch = "wasm32"))]
     fn tick_director(&mut self) {
-        use winit::keyboard::KeyCode;
         if self.input.director_toggle {
             if self.director.active {
                 self.director.active = false;
@@ -8096,10 +8118,10 @@ impl super::GameState {
         let inp = crate::director::DirectorInputs {
             look_dx: self.input.mouse_dx as f32 * sens,
             look_dy: self.input.mouse_dy as f32 * sens,
-            fwd: axis(self.input.is_held(KeyCode::KeyW), self.input.is_held(KeyCode::KeyS)),
-            right: axis(self.input.is_held(KeyCode::KeyD), self.input.is_held(KeyCode::KeyA)),
-            up: axis(self.input.is_held(KeyCode::Space), self.input.is_held(KeyCode::ShiftLeft)),
-            sprint: self.input.is_held(KeyCode::ControlLeft),
+            fwd: axis(self.input.forward(), self.input.backward()),
+            right: axis(self.input.right_key(), self.input.left()),
+            up: axis(self.input.jump(), self.input.sneak()),
+            sprint: self.input.action_held(crate::keybindings::Action::Sprint),
         };
         let targets: Vec<crate::director::TargetSnapshot> = self
             .players
@@ -8235,6 +8257,20 @@ impl super::GameState {
         if crate::touch_input::TOUCH_PLATFORM {
             let suspended = self.touch_suspended();
             self.touch.set_suspended(suspended);
+        }
+    }
+
+    /// The panels a Gameplay toggle action opens and closes, as open now for player 0
+    /// (`keybindings::mouse_toggle_closes_panel`).
+    pub(crate) fn open_toggle_panels(&self) -> crate::keybindings::OpenPanels {
+        let p0 = self.players.first();
+        crate::keybindings::OpenPanels {
+            inventory: p0.is_some_and(|p| p.crafting_ui.open || p.open_furnace.is_some()),
+            explorer: p0.is_some_and(|p| p.explorer_state.is_some()),
+            map: self.map_screen.open,
+            challenges: self.challenge_board_open,
+            rig_studio: self.rig_studio_open,
+            help: self.show_objective,
         }
     }
 
@@ -8475,6 +8511,9 @@ impl super::GameState {
     pub(crate) fn update_and_render(&mut self) {
         // Touch: hide the buttons and drop held fingers while dead / in a menu.
         self.sync_touch_gate();
+        // Settings → Controls: a capture or Reset all changed the stored
+        // bindings (a no-op compare otherwise).
+        self.sync_key_bindings();
         // Native: reconcile cursor grab to game state every frame so the OS
         // cursor is hidden during play and only returns for menus/inventory
         // (no more "click to re-grab" after a focus blip). No-op unless Playing.
@@ -8882,8 +8921,9 @@ impl super::GameState {
                                 self.reapply_overrides();
                                 self.wardrobe_dirty = true;
                                 self.wardrobe_user_acted = true;
+                                let wardrobe = self.input.bindings().hint(crate::keybindings::Action::WorkshopWardrobe);
                                 self.chat.push_log(crate::commands::ChatLine::system(
-                                    "Adopted into your Wardrobe — press K and Set active to wear it.",
+                                    format!("Adopted into your Wardrobe — press {wardrobe} and Set active to wear it."),
                                     tick,
                                 ));
                             }
@@ -11561,7 +11601,7 @@ impl super::GameState {
             if pidx == 0 {
                 #[allow(unused_mut)]
                 let mut zoom = self.input.cursor_captured
-                    && self.input.is_held(winit::keyboard::KeyCode::KeyC);
+                    && self.input.action_held(crate::keybindings::Action::Zoom);
                 if crate::touch_input::TOUCH_PLATFORM {
                     zoom |= self.touch.zoom_held;
                 }
@@ -11584,7 +11624,7 @@ impl super::GameState {
                 let cam = &mut self.players[0].camera;
                 let free_looking = self.graphics.third_person_freelook
                     && cam.mode.is_third_person()
-                    && self.input.is_held(winit::keyboard::KeyCode::AltLeft);
+                    && self.input.action_held(crate::keybindings::Action::FreeLook);
                 if free_looking {
                     let fl = sensitivity * self.graphics.freelook_sensitivity;
                     // Mirror `rotate`'s sign convention (yaw/pitch -= delta*sens).
@@ -15591,7 +15631,8 @@ impl super::GameState {
                         // for another grab once the player makes room.
                         let pos_key = (pos[0], pos[1], pos[2]);
                         let emptied = if let Some(mut grave) = self.world.grave_at(pos_key).cloned() {
-                            let done = grave.restore_to_inventory(&mut self.players[pidx].inventory);
+                            let p = &mut self.players[pidx];
+                            let done = grave.restore_to_player(&mut p.inventory, &mut p.offhand);
                             self.world.insert_grave(pos_key, grave);
                             done
                         } else {
@@ -16159,7 +16200,7 @@ impl super::GameState {
                         }
                     } else if target_blk == block::DRYING_RACK {
                         // Spec 29 Phase 6 — Drying Rack right-click handler.
-                        // Held GreenLog → deposit into first empty slot.
+                        // Held log (any species' log block, or a legacy GreenLog) → deposit into first empty slot.
                         // Empty hand → withdraw first mature slot as
                         //   SeasonedLog material; toast progress if none ready.
                         // Anything else → nothing (the click is just consumed).
@@ -16914,7 +16955,7 @@ impl super::GameState {
                             // player's own foot level, so aiming straight down at
                             // your feet no-ops. Speak up so the gesture isn't
                             // mistaken for "broken". Applies in EVERY world (was
-                            // workshop-only) — Axo hit this trying to lay cables on
+                            // workshop-only) — the tester hit this trying to lay cables on
                             // the floor and got silence. (Cables and other
                             // non-solid blocks now place instead via the
                             // `would_place_solid` exemption above.)
@@ -19940,6 +19981,8 @@ impl super::GameState {
                         &data,
                         &self.registry,
                         &self.renderer.egui,
+                        self.input.bindings(),
+                        pidx == 0 && self.input.inventory_toggle,
                     );
                     match outcome {
                         crate::furnace_ui::FurnaceUiOutcome::Closed => {
@@ -21472,6 +21515,7 @@ impl super::GameState {
                             &self.renderer.egui.ctx,
                             &screen.viewport,
                             pidx,
+                            self.input.bindings(),
                         );
                         // The paint panel (Tab) — colour wheel, all 16 dyes, the
                         // eraser and every option, so nothing needs memorising
@@ -21485,6 +21529,7 @@ impl super::GameState {
                                     &screen.viewport,
                                     session,
                                     &self.registry,
+                                    self.input.bindings(),
                                 );
                             }
                             if act.close {
@@ -21500,6 +21545,7 @@ impl super::GameState {
                             &screen.viewport,
                             pidx,
                             self.world.workshop.edit_mode(),
+                            self.input.bindings(),
                         );
                     }
                 }
@@ -21602,6 +21648,7 @@ impl super::GameState {
                             "Free play \u{2014} controls".to_string(),
                             crate::controls::help_sheet_text(
                                 crate::controls::ControlsLayout::current(),
+                                self.input.bindings(),
                             ),
                             String::new(),
                         )
@@ -21612,6 +21659,7 @@ impl super::GameState {
                         &title,
                         &how_to,
                         &progress,
+                        self.input.bindings(),
                     );
                 }
                 // Satoshi's spoken intro card — non-blocking, self-dismissing a few
@@ -21632,6 +21680,7 @@ impl super::GameState {
                             &screen.viewport,
                             title,
                             intro,
+                            self.input.bindings(),
                         );
                     }
                 }
@@ -21816,6 +21865,7 @@ impl super::GameState {
                         &self.renderer.egui.ctx,
                         &screen.viewport,
                         pidx,
+                        self.input.bindings(),
                     );
                 }
             }
@@ -21922,6 +21972,7 @@ impl super::GameState {
                 &self.renderer.egui.ctx,
                 &rows,
                 active,
+                self.input.bindings(),
             );
             if let Some(name) = result.start {
                 self.challenge_board_open = false;
@@ -21944,7 +21995,7 @@ impl super::GameState {
         // button. One table feeds this card and the H help sheet.
         if self.controls_card_open {
             let layout = crate::controls::ControlsLayout::current();
-            if crate::controls::show_controls_card(&self.renderer.egui.ctx, layout) {
+            if crate::controls::show_controls_card(&self.renderer.egui.ctx, layout, self.input.bindings()) {
                 self.dismiss_controls_card();
                 if !self.p0_ui_modal_open() {
                     self.capture_cursor();
@@ -21965,6 +22016,7 @@ impl super::GameState {
                 &self.rig_studio,
                 &self.registry,
                 held_name.as_deref(),
+                self.input.bindings(),
             );
             if let Some(kind) = result.select {
                 self.rig_studio.set_skeleton(kind);
@@ -24732,7 +24784,7 @@ impl super::GameState {
         self.players[i].camera.recenter_speed = self.graphics.auto_centre_speed;
         self.players[i].camera.recenter_delay = self.graphics.auto_centre_delay;
         if self.graphics.third_person_freelook {
-            let steering = i == 0 && self.input.is_held(winit::keyboard::KeyCode::AltLeft);
+            let steering = i == 0 && self.input.action_held(crate::keybindings::Action::FreeLook);
             // Rider velocity is zeroed while mounted, so the orbit eases home.
             self.players[i].camera.tick_auto_recenter(steering, 0.0, tick_dt);
         }
