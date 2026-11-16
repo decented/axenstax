@@ -1602,7 +1602,7 @@ PlaceGone { cx: i32, cz: i32, incarnation: u32 }
 - **Changes**: after that, changed-only. The server keeps per joiner the last view it sent for each key in interest,
   with its incarnation (`PlaceSent.told`, as `PeopleSent.told`), and sends a view when it differs. A change to
   `stage`, `alive`, `plentiful`, `free`, `safe`, `fed` or `you_are_member` goes out on the next Places step (20
-  ticks); a change to `step` alone at most once per 200 ticks.
+  ticks); a change to `step` and `turning` alone (which rung is Turning goes with its step) at most once per 200 ticks.
 - **Gone**: when a told key's Place is removed or forgotten, or leaves the joiner's interest, a `gone` with the
   incarnation it was told under is sent once and the key leaves `told`. If the Place comes back into interest, or a
   removed one is restored, it is told afresh as a new view with a higher `seq`.

@@ -17,24 +17,24 @@ use crate::protocol;
 use crate::save::WorldsRootGuard;
 
 /// The secret of the signed-in joiner.
-const SECRET: [u8; 32] = [0x37; 32];
+pub(super) const SECRET: [u8; 32] = [0x37; 32];
 
-fn npub() -> String {
+pub(super) fn npub() -> String {
     let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&SECRET).expect("a valid secret")).public_key().to_bytes();
     crate::hosted_server::pubkey_to_npub(&pk)
 }
 
-fn cell_beside(hs: &HostedServer, slot: usize, dx: i32, dy: i32, dz: i32) -> (i32, i32, i32) {
+pub(super) fn cell_beside(hs: &HostedServer, slot: usize, dx: i32, dy: i32, dz: i32) -> (i32, i32, i32) {
     let at = hs.server.players[slot].player.pos;
     (at.x.floor() as i32 + dx, at.y.floor() as i32 + dy, at.z.floor() as i32 + dz)
 }
 
-fn edit(cell: (i32, i32, i32), new_block: block::BlockId) -> protocol::BlockChange {
+pub(super) fn edit(cell: (i32, i32, i32), new_block: block::BlockId) -> protocol::BlockChange {
     protocol::BlockChange { x: cell.0, y: cell.1, z: cell.2, new_block, meta: 0 }
 }
 
 /// The joiner sends one edit over the wire, the server ticks, the client takes in the reply.
-fn wire(j: &mut Joiner, hs: &mut HostedServer, change: protocol::BlockChange) {
+pub(super) fn wire(j: &mut Joiner, hs: &mut HostedServer, change: protocol::BlockChange) {
     let mut input = j.input();
     let at = hs.server.players[j.slot].player.pos;
     (input.x, input.y, input.z) = (at.x, at.y, at.z);
@@ -44,7 +44,7 @@ fn wire(j: &mut Joiner, hs: &mut HostedServer, change: protocol::BlockChange) {
     j.take_in();
 }
 
-fn settle(j: &mut Joiner, hs: &mut HostedServer) {
+pub(super) fn settle(j: &mut Joiner, hs: &mut HostedServer) {
     for _ in 0..60 {
         j.ack();
         hs.tick();
@@ -59,12 +59,12 @@ fn verdict(hs: &HostedServer, slot: usize, change: &protocol::BlockChange) -> Re
     hs.validate_block_edit(slot, change, protocol::ItemRef::Empty.to_wire(), 0)
 }
 
-fn key_of(cell: (i32, i32, i32)) -> PlaceKey {
+pub(super) fn key_of(cell: (i32, i32, i32)) -> PlaceKey {
     PlaceKey::new(cell.0.div_euclid(16), cell.2.div_euclid(16))
 }
 
 /// A dedicated Survival server at pace Steady, a joiner (`signed`: verified by `SECRET`) standing on its ground.
-fn rig(tag: &str, signed: bool) -> (WorldsRootGuard, HostedServer, Joiner, usize) {
+pub(super) fn rig(tag: &str, signed: bool) -> (WorldsRootGuard, HostedServer, Joiner, usize) {
     let guard = WorldsRootGuard::new(&format!("places-joined-{tag}"));
     let mut hs = start_dedicated(tag);
     hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
@@ -77,7 +77,7 @@ fn rig(tag: &str, signed: bool) -> (WorldsRootGuard, HostedServer, Joiner, usize
 }
 
 /// A founder's Hearth standing at `cell`, founded as a local seat would (the host's seat 0).
-fn founded_by_the_host(hs: &mut HostedServer, cell: (i32, i32, i32)) -> PlaceKey {
+pub(super) fn founded_by_the_host(hs: &mut HostedServer, cell: (i32, i32, i32)) -> PlaceKey {
     super::places::place_hearth(&mut hs.server.world, cell, &AuthorKey::Local(0)).expect("the founder's Hearth");
     key_of(cell)
 }

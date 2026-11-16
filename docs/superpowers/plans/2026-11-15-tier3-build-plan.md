@@ -356,7 +356,7 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
 - [ ] Lifetime (T §11.2): `World::clear` empties the Place table, the machine records, `free_cells` and the scan
       state; a generation twin inherits none of it; a released slot or a seat leaving drops its Hearth view (S4 adds
       the Hearth return to the same clearing); `leave_world` clears the client's Hearth window and edge toasts.
-- [ ] Packet 80 and the joiner's `RemotePlaces` (T §11.3): `seq` per connection, incarnation per Place, the client's
+- [x] Packet 80 and the joiner's `RemotePlaces` (T §11.3): `seq` per connection, incarnation per Place, the client's
       per-key rule, tombstones with the 2,048 cap and the floor, full snapshot first on every connection (one per
       connection; a waiting client holds up to 256 packets and applies them after it in `seq` order; a duplicate or
       older full snapshot is ignored before anything is dropped), `gone` on removal, forgetting and leaving interest;

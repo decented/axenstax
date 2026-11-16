@@ -128,6 +128,7 @@ mod places_interrupted; // Tier 3 S1 — a save cut after the chunk files and be
 mod places_restore; // Tier 3 S1 — restore must not change the future: save and load, checkpoint and restore.
 mod places_reads; // Tier 3 S1 — what the Places reads see: evicted columns, every heat source.
 mod places_joined; // Tier 3 S1 — the Hearth for a joiner: a real HostedServer and RemoteClient.
+mod places_state_joined; // Tier 3 S1 — packet 80 PlaceState: the snapshot, changes, gone, the client's map rule, the keyless rule, the lend window.
 mod places_save; // Tier 3 S1 — WorldSave field 64: old saves, a torn meta, export, handover, Shelf baselines, lifetime.
 pub(crate) mod tick_bench; // Keep slice 1 — #[ignore] release bench of GameServer::tick (handoff §8).
 pub mod clock_save; // Keep slice 2a: the authority clock and joiner position across a restart.

@@ -130,3 +130,32 @@ fn a_strict_fire_over_a_hearth_is_a_stale_world_refusal() {
     j.assert_honest("fire over a Hearth");
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), HEARTH, "the Hearth stands");
 }
+
+/// T §3.1, Strict half of the keyless client rule: a keyless Strict joiner's client does not place
+/// a Hearth outside every live Place it was told of (so no typed edit is reserved and nothing is
+/// taken), and inside a village Place it was told of it places as anyone does: accepted, an item
+/// taken, the Hearth the village's.
+#[test]
+fn a_strict_keyless_joiner_sets_a_villages_hearth_and_its_client_holds_back_outside_one() {
+    use crate::places::state::{Place, PlaceKind};
+    use crate::places_client::keyless_hearth_refused;
+    let cell = CELLS[0];
+    let mut j = strict("keyless-village", None);
+    assert!(j.rc.is_keyless());
+    for _ in 0..30 { j.pump(); }
+    let refused = |j: &Joined| keyless_hearth_refused(j.rc.is_keyless(), j.hs.server.world.pace, j.rc.remote_places(), cell[0], cell[2]);
+    assert!(refused(&j), "outside every live Place it was told of: the client places nothing");
+    assert_eq!(j.held(&Item::Block(HEARTH)), 2, "and takes nothing");
+    let key = key_of(cell);
+    j.hs.server.world.places.places.insert(key, Place::new(key, PlaceKind::Village, 1));
+    for _ in 0..30 { j.pump(); }
+    assert!(!refused(&j), "told of the village: inside a live Place");
+    j.place(cell, 0);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "a village's hearth needs no key");
+    j.assert_honest("a keyless village hearth");
+    assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), HEARTH);
+    assert_eq!(j.hs.server.world.places.places[&key].hearth, Some((cell[0], cell[1], cell[2])));
+    assert_eq!(j.held(&Item::Block(HEARTH)), 1, "one taken");
+}
