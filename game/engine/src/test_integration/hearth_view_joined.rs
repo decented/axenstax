@@ -1,0 +1,235 @@
+//! Tier 3 S1 step 5b — packet 82, `HearthView`, on a real `HostedServer` and a real
+//! `RemoteClient` over the channel transport (T §11.3): the private view goes only to the player
+//! who opened it and closes out of reach, a stale reply or `Close` is ignored, a refresh and a
+//! change are answered at most once per 20 ticks, and the body a joiner is sent is the one
+//! `places::standing::view_body` builds for a local seat with the same standing.
+
+use super::places_joined::{cell_beside, founded_by_the_host, key_of, rig, settle, npub};
+use super::push_joiner::Joiner;
+use crate::authorship::AuthorKey;
+use crate::hearth_wire::{HearthOp, HearthReply, HearthRequest};
+use crate::hosted_server::HostedServer;
+use crate::places::standing::{view_body, ViewInputs};
+use crate::places::state::{Member, Place, PlaceKey, PlaceKind};
+use crate::protocol::{self, PacketType};
+use crate::remote_client::{build_join_request_guest, RemoteClient};
+use crate::transport::{channel_pair, ChannelServerTransport, ServerTransport};
+
+fn run(hs: &mut HostedServer, joiners: &mut [&mut Joiner], n: u32) {
+    for _ in 0..n {
+        for j in joiners.iter_mut() {
+            j.ack();
+        }
+        hs.tick();
+        for j in joiners.iter_mut() {
+            j.take_in();
+        }
+    }
+}
+
+fn cell3(c: (i32, i32, i32)) -> [i32; 3] {
+    [c.0, c.1, c.2]
+}
+
+fn member_row(day: u32) -> Member {
+    Member { joined_seq: 1, joined_lived_day: day, last_name: String::new() }
+}
+
+#[test]
+fn the_hearth_view_goes_only_to_the_player_who_opened_it_and_closes_out_of_reach() {
+    let (_g, mut hs, mut a, slot_a) = rig("hv-private", true);
+    let c = cell_beside(&hs, slot_a, 2, 0, 0);
+    let cell = cell3(c);
+    // The founder is the signed joiner A itself, so the roll names it by its handle.
+    super::places::place_hearth(&mut hs.server.world, c, &AuthorKey::Npub(npub())).expect("A founds");
+    let mut b = Joiner::join(&mut hs, 2, false);
+    settle(&mut b, &mut hs);
+    run(&mut hs, &mut [&mut a, &mut b], 25);
+
+    a.rc.open_hearth(cell);
+    run(&mut hs, &mut [&mut a, &mut b], 3);
+    let body = a.rc.hearth_body().expect("A is shown its Hearth's window").clone();
+    let handle = hs.server.players[slot_a].display_name.clone();
+    assert!(!handle.is_empty());
+    assert_eq!(body.member_names(), [handle], "the roll shows the founder by its roster name");
+    assert!(body.you_are_member, "the founder is of its place");
+    assert!(body.guests.as_slice().is_empty(), "no guests until S2");
+    assert_eq!((a.rc.hearth_replies_seen(), b.rc.hearth_replies_seen()), (1, 0), "B was sent nothing");
+    assert_eq!(a.rc.hearth_known(cell).map(|k| k.you_are_member), Some(true));
+
+    // A change (a second member) is pushed once the 20 ticks since the last body have passed, and only to A.
+    let key = key_of(c);
+    hs.server.world.places.places.get_mut(&key).unwrap().members.insert(AuthorKey::Npub("npub1friend".into()), member_row(0));
+    run(&mut hs, &mut [&mut a, &mut b], 5);
+    assert_eq!(a.rc.hearth_replies_seen(), 1, "a change inside 20 ticks of the last body waits");
+    run(&mut hs, &mut [&mut a, &mut b], 20);
+    assert_eq!(a.rc.hearth_replies_seen(), 2, "then it is pushed once");
+    assert_eq!(a.rc.hearth_body().map(|b| b.members.as_slice().len()), Some(2));
+    run(&mut hs, &mut [&mut a, &mut b], 40);
+    assert_eq!(a.rc.hearth_replies_seen(), 2, "and nothing more while nothing changes");
+    assert_eq!(b.rc.hearth_replies_seen(), 0);
+
+    // B asks for the same Hearth: its own view, A's is untouched.
+    hs.server.players[b.slot].player.pos = hs.server.players[slot_a].player.pos;
+    b.rc.open_hearth(cell);
+    run(&mut hs, &mut [&mut a, &mut b], 3);
+    assert_eq!(b.rc.hearth_body().map(|v| v.you_are_member), Some(false), "B is a guest of it");
+    assert_eq!(a.rc.hearth_replies_seen(), 2);
+    b.rc.close_hearth();
+    run(&mut hs, &mut [&mut a, &mut b], 2);
+    assert_eq!(hs.hearth_slot_for_test(b.slot).open_view(), None, "a Close ends it");
+
+    // Out of reach: A is sent `None` once and the view ends.
+    let at = hs.server.players[slot_a].player.pos;
+    hs.server.players[slot_a].player.pos.y = at.y + 40.0;
+    run(&mut hs, &mut [&mut a, &mut b], 2);
+    assert_eq!(a.rc.hearth_open_cell(), None, "A's window is closed by the server");
+    assert_eq!(hs.hearth_slot_for_test(slot_a).open_view(), None);
+    assert_eq!(a.rc.hearth_replies_seen(), 3, "told once");
+    run(&mut hs, &mut [&mut a, &mut b], 30);
+    assert_eq!(a.rc.hearth_replies_seen(), 3, "and not again");
+
+    // Back in reach, a new Open is a new view; a Hearth the place loses closes it, and so does death.
+    hs.server.players[slot_a].player.pos = at;
+    a.rc.open_hearth(cell);
+    run(&mut hs, &mut [&mut a, &mut b], 3);
+    assert!(a.rc.hearth_body().is_some(), "reopened");
+    assert_eq!(a.rc.hearth_open_incarnation(), Some(2), "the second view of this connection, a new number");
+    hs.server.players[slot_a].combat.dead = true;
+    run(&mut hs, &mut [&mut a, &mut b], 2);
+    assert_eq!(a.rc.hearth_open_cell(), None, "dying closes it");
+    hs.server.players[slot_a].combat.dead = false;
+    a.rc.open_hearth(cell);
+    run(&mut hs, &mut [&mut a, &mut b], 3);
+    assert!(a.rc.hearth_body().is_some());
+    super::places::break_hearth(&mut hs.server.world, c, Some(&AuthorKey::Npub(npub())), true).expect("broken");
+    run(&mut hs, &mut [&mut a, &mut b], 2);
+    assert_eq!(a.rc.hearth_open_cell(), None, "a broken Hearth closes it");
+    // A Hearth no standing Place names opens nothing.
+    a.rc.open_hearth(cell);
+    run(&mut hs, &mut [&mut a, &mut b], 3);
+    assert_eq!(a.rc.hearth_open_cell(), None, "answered None: there is no place to look at");
+}
+
+#[test]
+fn a_stale_hearth_reply_or_close_is_ignored() {
+    let (_g, mut hs, mut a, slot) = rig("hv-stale", true);
+    let c = cell_beside(&hs, slot, 2, 0, 0);
+    let cell = cell3(c);
+    founded_by_the_host(&mut hs, c);
+    a.rc.open_hearth(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    a.rc.open_hearth(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    assert_eq!(a.rc.hearth_open_incarnation(), Some(2));
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), Some((cell, 2)), "a new Open closed the old view");
+    let seen = a.rc.hearth_replies_seen();
+
+    let raw = |a: &mut Joiner, op, incarnation| a.rc.send_hearth_request_for_test(&HearthRequest { hearth: cell, op, incarnation });
+    // A Close of the old incarnation, a Refresh of it, and an Open that is not above the highest: all ignored.
+    raw(&mut a, HearthOp::Close, 1);
+    raw(&mut a, HearthOp::Refresh, 1);
+    raw(&mut a, HearthOp::Open, 2);
+    raw(&mut a, HearthOp::Open, 1);
+    run(&mut hs, &mut [&mut a], 3);
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), Some((cell, 2)), "the open view is untouched");
+    assert_eq!(a.rc.hearth_replies_seen(), seen, "nothing was answered");
+    // A Close for another Hearth names nothing either.
+    a.rc.send_hearth_request_for_test(&HearthRequest { hearth: [cell[0] + 5, cell[1], cell[2]], op: HearthOp::Close, incarnation: 2 });
+    run(&mut hs, &mut [&mut a], 2);
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), Some((cell, 2)));
+    // The matching Close ends it, and its number is spent: that Open cannot be replayed.
+    raw(&mut a, HearthOp::Close, 2);
+    run(&mut hs, &mut [&mut a], 2);
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), None);
+    raw(&mut a, HearthOp::Open, 2);
+    run(&mut hs, &mut [&mut a], 2);
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), None, "an Open below the highest taken is ignored");
+    assert_eq!(a.rc.hearth_replies_seen(), seen);
+}
+
+#[test]
+fn a_refresh_is_answered_at_most_once_per_twenty_ticks() {
+    let (_g, mut hs, mut a, slot) = rig("hv-refresh", true);
+    let c = cell_beside(&hs, slot, 2, 0, 0);
+    let cell = cell3(c);
+    founded_by_the_host(&mut hs, c);
+    // The Places step (every 20 ticks) changes a place's body (Life, asks), and a change is a push of its
+    // own: this test is about Refresh alone, so the step is off.
+    hs.server.world.pace = 0;
+    a.rc.open_hearth(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    let inc = a.rc.hearth_open_incarnation().unwrap();
+    let seen = a.rc.hearth_replies_seen();
+    let refresh = |a: &mut Joiner| a.rc.send_hearth_request_for_test(&HearthRequest { hearth: cell, op: HearthOp::Refresh, incarnation: inc });
+    refresh(&mut a);
+    refresh(&mut a);
+    refresh(&mut a);
+    run(&mut hs, &mut [&mut a], 3);
+    assert_eq!(a.rc.hearth_replies_seen(), seen + 1, "three Refreshes in one beat: one answer");
+    run(&mut hs, &mut [&mut a], 20);
+    refresh(&mut a);
+    run(&mut hs, &mut [&mut a], 3);
+    assert_eq!(a.rc.hearth_replies_seen(), seen + 2, "the next beat answers again");
+}
+
+#[test]
+fn a_reply_to_a_replaced_view_is_dropped_by_the_client() {
+    let (srv, mut rc) = bare_client();
+    let place = Place::new(PlaceKey::new(0, 0), PlaceKind::Hearth, 1);
+    let body = view_body(&place, &ViewInputs { viewer: None, current_name: &|_| None, guests: Vec::new() });
+    let cell = [3, 70, 4];
+    rc.open_hearth(cell);
+    rc.open_hearth(cell);
+    assert_eq!(rc.hearth_open_incarnation(), Some(2));
+    let reply = |incarnation, view| srv.send_to_client(&protocol::serialize_packet(PacketType::HearthView, &HearthReply { hearth: cell, incarnation, view }));
+    reply(1, Some(body.clone()));
+    rc.poll();
+    assert!(rc.hearth_body().is_none(), "a reply to the replaced view is dropped");
+    reply(2, Some(body.clone()));
+    rc.poll();
+    assert!(rc.hearth_body().is_some(), "the open view's own reply is shown");
+    reply(1, None);
+    rc.poll();
+    assert!(rc.hearth_body().is_some(), "a close of the old incarnation does not close the new view");
+    reply(2, None);
+    rc.poll();
+    assert_eq!(rc.hearth_open_cell(), None, "the server's close of this view does");
+    reply(2, Some(body));
+    rc.poll();
+    assert!(rc.hearth_body().is_none(), "and a reply that arrives after it died is dropped");
+}
+
+#[test]
+fn a_joiners_body_is_the_one_view_body_builds_for_a_local_seat_with_the_same_standing() {
+    let (_g, mut hs, mut a, slot) = rig("hv-same", true);
+    let c = cell_beside(&hs, slot, 2, 0, 0);
+    let key = founded_by_the_host(&mut hs, c);
+    let me = AuthorKey::Npub(npub());
+    hs.server.world.places.places.get_mut(&key).unwrap().members.insert(me.clone(), member_row(0));
+    {
+        // Something to show: a Turning rung, a risen one, an ask, a known Life that fell.
+        let p = hs.server.world.places.places.get_mut(&key).unwrap();
+        p.rungs[0] = crate::places::state::RungState { progress: crate::places::state::FULL, plentiful: true };
+        p.rungs[1].progress = crate::places::state::HALF_FULL + 260_000_000;
+        p.asks = [4, 7, 0];
+        p.life_known = true;
+        p.life = 100;
+        p.was_alive = true;
+    }
+    a.rc.open_hearth(cell3(c));
+    run(&mut hs, &mut [&mut a], 3);
+    let received = a.rc.hearth_body().expect("a body").clone();
+    let place = &hs.server.world.places.places[&key];
+    let names = |k: &AuthorKey| hs.roster_name(k);
+    let built = view_body(place, &ViewInputs { viewer: Some(&me), current_name: &names, guests: Vec::new() });
+    assert_eq!(received, built, "the same body for the same Place and standing, with no packet needed");
+    assert!(received.quiet_line && received.you_are_member);
+    assert_eq!((received.materials[0], received.materials[1].1, received.asks), ((2, 0), 2, [4, 7, 0]));
+}
+
+fn bare_client() -> (ChannelServerTransport, RemoteClient) {
+    let (srv, client) = channel_pair();
+    let rc = RemoteClient::from_transport(Box::new(client), build_join_request_guest("Me", 0), None);
+    (srv, rc)
+}

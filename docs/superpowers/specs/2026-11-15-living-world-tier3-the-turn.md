@@ -1724,6 +1724,30 @@ GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
     `prepare_typed_result` and `complete_typed_result`, and an `ItemActionOutcome`. A replayed request gets the same
     terminal result through `receive_typed_action`'s duplicate path (`ActionResults::repeat`).
 
+**As built (S1, the Hearth window, step 5b).** Packet 82 is tag 82 in both directions (`PacketType::HearthView`; tag 81 is
+held for the Plan upload, S6): the request is `hearth_wire::HearthRequest`, the reply `HearthReply`, and the body's lists
+are the bounded types (`BoundedList<Text<32>, 64>` and `BoundedList<(GuestToken, Text<32>), 16>`, so a hostile length is
+refused before anything is allocated). The authority is `hosted_server/hearth_view.rs`; its per-joiner state
+(`hearth_wire::HearthSlot`) is reset at every site that resets `place_sent`, so a released slot drops its view and a new
+connection starts from incarnation 1. A request is served on arrival in both inventory modes (a plain arm of the inbound
+loop, no typed action). An `Open` below or at the highest taken is ignored with no reply; one that is taken is answered at
+once, with a body or with `None` (a Hearth no standing Place names, out of reach, a dead body), and closes the old view.
+While a view is open, the server checks every tick whether it can still look (alive, in the world, within
+`container_in_server_reach`, the Hearth standing under a standing Place) and sends `None` once when it cannot; it builds a
+body at most once per 20 ticks and sends it only when it differs from the last one sent. A joined client sends a `Refresh`
+of an open view it has not heard of for 200 ticks. The one body builder is `places::standing::view_body`: the roll is each
+member by the roster name the authority holds for them now (`HostedServer::roster_name`: a joiner's display handle while in
+the world; a lending host's own window asks the same roster), else the last name the world saw, else "a traveller", every
+name through `display_text::sanitise` (32 characters and 32 bytes), alphabetical by the name shown (lower-cased, then as
+written), at most 64 with `more_members`; `quiet_line` is `life_known && !alive && was_alive`; `free` is the Place's
+`place_boons(..).free` bits, which the window does not show before S3 places free blocks. A local seat opens the window in
+`hearth_game.rs` / `hearth_ui.rs` with no packet. A joined seat opens only a Hearth that a `PlaceState` view names (its
+column's key and `hearth_y`); the authority decides again. The refusal line for a joiner's refused Hearth break is shown when a
+Hearth is sent back into the cell a seat tried to break within the last 5 seconds (`GameState::note_hearth_sent_back`): the
+line is picked by `hearth_ui::break_refused_line` from the open view's, else the last Hearth view's, else the `PlaceState`
+view's stage and `you_are_member`, and is "Only people of this place can change that." when nothing is known. Welcome is not
+built: the window's guests section is its place, and `HearthViewBody.guests` and `may_welcome` are on the wire already.
+
 ### 11.4 What the player sees
 - The **Hearth window** (packet 82): the place's stage, the five materials each as Short, Turning (one of four steps
   in words: "just begun", "under way", "well on", "nearly there"; never a bar or a number) or Plentiful, which

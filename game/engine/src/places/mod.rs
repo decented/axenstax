@@ -34,3 +34,5 @@ mod tests_hearth;
 mod tests_life;
 #[cfg(test)]
 mod tests_saved;
+#[cfg(test)]
+mod tests_view;

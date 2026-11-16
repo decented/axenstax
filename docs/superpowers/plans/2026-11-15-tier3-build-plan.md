@@ -362,7 +362,7 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
       older full snapshot is ignored before anything is dropped), `gone` on removal, forgetting and leaving interest;
       the serialised-size test (`PlaceView` is 23 bincode bytes, T §11.3); one helper, `places::state::step_of`,
       builds the step for `PlaceView` and the Hearth view (0 unless Turning), and clients only map it to words.
-- [ ] Packet 82 and the Hearth window (T §11.3, §11.4): request, reply, the client-allocated view incarnation and
+- [x] Packet 82 and the Hearth window (T §11.3, §11.4): request, reply, the client-allocated view incarnation and
       its stale-message rules, reach, refresh, close, size bounds; `GuestToken` as its two variants; the same body
       built for local seats through `places::standing::view_body`, with no packet; the roll shows the founder; the
       guest list is empty until S2. The window opens through the existing `Action::Use` path on the Hearth, with no new

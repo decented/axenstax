@@ -191,6 +191,11 @@ fn the_place_table_survives_a_save_and_a_save_of_the_restore_is_the_same() {
     s.world.places.scan_after = Some(PlaceKey::new(5, 5));
     s.world.places.places.insert(PlaceKey::new(5, 5), a_place(5, 5));
     s.world.places.places.insert(PlaceKey::new(-4, 9), a_place(-4, 9));
+    // Each Place's Hearth stands in its chunk: the restore check (T §11.2) takes a Hearth cell whose
+    // column has no chunk as missing.
+    for (cx, cz) in [(5, 5), (-4, 9)] {
+        s.world.place_player_block(cx * 16 + 8, 64, cz * 16 + 8, block::HEARTH);
+    }
     s.world.places.crews.insert((1, 64, 1));
     s.try_save().unwrap();
     let first = saved_world_save("r");
