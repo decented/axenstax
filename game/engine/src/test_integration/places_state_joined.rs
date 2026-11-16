@@ -105,7 +105,7 @@ fn a_place_founded_again_at_the_same_key_replaces_the_old_one_on_the_joiner() {
 }
 
 #[test]
-fn leaving_and_reentering_a_place_with_no_change_shows_it_again() {
+fn a_removed_then_restored_place_is_told_again_with_the_same_incarnation() {
     // The authority: a removed Place is `gone`, and restored (the same incarnation) it is told afresh.
     let (_g, mut hs, mut a, slot) = rig("reenter", true);
     let cell = cell_beside(&hs, slot, 2, 0, 0);
@@ -134,6 +134,46 @@ fn leaving_and_reentering_a_place_with_no_change_shows_it_again() {
     send(&srv, 2, false, vec![], vec![gone(key, 1)]); // the delayed copy
     rc.poll();
     assert_eq!(stage_of(&rc, key), Some((1, 1)), "a delayed copy of the gone is ignored");
+}
+
+#[test]
+fn letting_go_of_every_pushed_column_tells_gone_and_re_entering_shows_the_place_again() {
+    // Real interest loss: the joiner releases every column it was pushed (as `forget_far` and a drop
+    // report do), the server pushes it none meanwhile, and the Place it was told of is `gone`. Entering
+    // again tells it afresh: the same incarnation, a higher seq.
+    let (_g, mut hs, mut a, slot) = rig("let-go-all", true);
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    let key = founded_by_the_host(&mut hs, cell);
+    let incarnation = hs.server.world.places.places[&key].incarnation;
+    run(&mut hs, &mut [&mut a], 30);
+    assert_eq!(live(&a, key).map(|(i, _)| i), Some(incarnation), "told of the place");
+    let told_seq = hs.place_sent_for_test(slot).last_seq();
+
+    // Nothing is pushed from here on (the server has no column to push), and the joiner lets go of all it holds.
+    let columns = std::mem::take(&mut hs.server.loaded_columns);
+    let mut held: Vec<(i32, i32)> = a.loaded.iter().copied().collect();
+    held.extend(a.intake.part_pushed_columns(&a.loaded));
+    assert!(!held.is_empty());
+    for col in held {
+        a.let_go(col);
+    }
+    run(&mut hs, &mut [&mut a], 30);
+    assert!(hs.chunk_push_for_test(slot).sent_columns().next().is_none(), "the server holds no pushed column for it");
+    assert_eq!(live(&a, key), None, "the place stops answering");
+    let (inc, seq) = a.rc.remote_places().tombstone(key).expect("a tombstone: `gone` was sent");
+    assert_eq!(inc, incarnation, "under the told incarnation");
+    assert!(seq > told_seq, "a later delivery");
+    assert_eq!(hs.place_sent_for_test(slot).told_len(), 0, "and the key left `told`");
+    let gone_seq = hs.place_sent_for_test(slot).last_seq();
+    run(&mut hs, &mut [&mut a], 60);
+    assert_eq!(hs.place_sent_for_test(slot).last_seq(), gone_seq, "sent once, not on every beat");
+
+    // Entering again: pushed afresh, the same Place is shown again with the same incarnation at a higher seq.
+    hs.server.loaded_columns = columns;
+    run(&mut hs, &mut [&mut a], 40);
+    assert_eq!(live(&a, key).map(|(i, _)| i), Some(incarnation), "shown again, the same incarnation");
+    assert_eq!(a.rc.remote_places().tombstone(key), None);
+    assert!(hs.place_sent_for_test(slot).last_seq() > gone_seq, "at a higher seq");
 }
 
 #[test]
@@ -220,6 +260,7 @@ fn view(key: PlaceKey, incarnation: u32, stage: u8) -> PlaceView {
         incarnation,
         hearth_y: 70,
         stage,
+        village: false,
         alive: true,
         plentiful: 0,
         free: 0,
@@ -281,7 +322,7 @@ fn a_delayed_place_state_never_undoes_a_newer_one() {
 fn a_joiner_with_no_key_founds_no_place_but_sets_a_village_hearth() {
     use crate::places::hearth::TOAST_SIGN_IN;
     use crate::places::state::Place;
-    use crate::places_client::keyless_hearth_refused;
+    use crate::places_client::hearth_placement_refusal as refusal;
     let (_g, mut hs, mut j, slot) = rig("keyless-rule", false);
     assert!(j.rc.is_keyless(), "its JoinRequest carried no auth_event");
     assert_eq!(TOAST_SIGN_IN, "Sign in to found a place.");
@@ -289,30 +330,181 @@ fn a_joiner_with_no_key_founds_no_place_but_sets_a_village_hearth() {
     let (x, z) = (cell.0, cell.2);
     run(&mut hs, &mut [&mut j], 30);
     // Outside every live Place it was told of: its client places nothing, takes nothing, shows the line.
-    assert!(keyless_hearth_refused(j.rc.is_keyless(), hs.server.world.pace, j.rc.remote_places(), x, z));
+    assert_eq!(refusal(j.rc.is_keyless(), hs.server.world.pace, j.rc.remote_places(), x, z), Some(TOAST_SIGN_IN));
     // A founding sent anyway is refused by the authority and undone.
     wire(&mut j, &mut hs, edit(cell, block::HEARTH));
     assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::AIR, "refused and undone");
     assert!(hs.server.world.places.places.is_empty(), "no Place");
     // A signed-in client of the same world is not held by it.
-    assert!(!keyless_hearth_refused(false, hs.server.world.pace, j.rc.remote_places(), x, z));
+    assert_eq!(refusal(false, hs.server.world.pace, j.rc.remote_places(), x, z), None);
     // A world with no pace: a Hearth is an ordinary block, keyless or not.
-    assert!(!keyless_hearth_refused(true, 0, j.rc.remote_places(), x, z));
+    assert_eq!(refusal(true, 0, j.rc.remote_places(), x, z), None);
 
     // Inside a village Place it was told of: it places as anyone does, and its Hearth is the village's.
     let key = key_of(cell);
     hs.server.world.places.places.insert(key, Place::new(key, PlaceKind::Village, 1));
     run(&mut hs, &mut [&mut j], 30);
     assert!(live(&j, key).is_some(), "told of the village");
-    assert!(!keyless_hearth_refused(j.rc.is_keyless(), hs.server.world.pace, j.rc.remote_places(), x, z), "inside a live Place");
+    assert_eq!(refusal(j.rc.is_keyless(), hs.server.world.pace, j.rc.remote_places(), x, z), None, "inside a live village with no hearth");
     wire(&mut j, &mut hs, edit(cell, block::HEARTH));
     assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::HEARTH);
     let p = &hs.server.world.places.places[&key];
     assert_eq!((p.kind, p.hearth), (PlaceKind::Village, Some(cell)), "the village's hearth");
     assert!(p.founder.is_none() && p.members.is_empty(), "no standing given");
-    // The footprint is the whole 9 x 9: a column four away is inside, five away is not.
-    assert!(!keyless_hearth_refused(true, 2, j.rc.remote_places(), x + 4 * 16, z));
-    assert!(keyless_hearth_refused(true, 2, j.rc.remote_places(), x + 5 * 16, z));
+    // Its hearth is set now. The footprint is the whole 9 x 9: a column four away is still inside the village
+    // (it has a hearth), five away is outside it but the new 9 x 9 would overlap it, nine away is open land.
+    run(&mut hs, &mut [&mut j], 30);
+    let p = |dx: i32| refusal(true, 2, j.rc.remote_places(), x + dx * 16, z);
+    assert_eq!(p(4), Some(crate::places::hearth::TOAST_HAS_HEARTH));
+    assert_eq!(p(5), Some(crate::places::hearth::TOAST_CLAIMED));
+    assert_eq!(p(9), Some(TOAST_SIGN_IN));
+}
+
+// ── The client's prediction of the placement order (T §3.1), Mirror ──────────
+
+/// A Mirror joiner's Hearth placement as the game loop makes it: the client's prediction first
+/// (`hearth_placement_refusal`, from the Places it was told of), and only when it lets the placement
+/// through the item is taken from a REAL inventory and the edit sent. Returns the refusal line the
+/// client showed, if any.
+fn mirror_hearth(
+    j: &mut Joiner,
+    hs: &mut HostedServer,
+    inv: &mut crate::inventory::Inventory,
+    cell: (i32, i32, i32),
+) -> Option<&'static str> {
+    if let Some(why) = crate::places_client::hearth_placement_refusal(j.rc.is_keyless(), hs.server.world.pace, j.rc.remote_places(), cell.0, cell.2) {
+        return Some(why);
+    }
+    assert_eq!(inv.take_placeable_from_hotbar(0), Some(block::HEARTH), "the item is taken from the real inventory");
+    wire(j, hs, edit(cell, block::HEARTH));
+    None
+}
+
+fn hearths_held(inv: &crate::inventory::Inventory) -> u32 {
+    inv.slots_iter().flatten().filter(|s| s.item == crate::item::Item::Block(block::HEARTH)).map(|s| u32::from(s.count)).sum()
+}
+
+fn hearth_inventory() -> crate::inventory::Inventory {
+    let mut inv = crate::inventory::Inventory::new();
+    inv.auto_refill = false;
+    inv.set_slot(0, Some(crate::item::ItemStack::new_block(block::HEARTH, 2)));
+    inv
+}
+
+/// Put a Place (kind, incarnation, hearth) at `key` in the server's table, its Hearth block standing.
+fn put_place(hs: &mut HostedServer, key: PlaceKey, kind: PlaceKind, incarnation: u32, hearth: Option<(i32, i32, i32)>) {
+    use crate::places::state::Place;
+    let mut p = Place::new(key, kind, incarnation);
+    p.hearth = hearth;
+    if let Some(c) = hearth {
+        hs.server.world.set_block(c.0, c.1, c.2, block::HEARTH);
+    }
+    hs.server.world.places.places.insert(key, p);
+}
+
+/// The Mirror half of T §3.1's client prediction, for a keyed or a keyless joiner: a Hearth placed
+/// inside a Hearth-founded Place, inside a village that has a hearth, or overlapping a known Place
+/// takes nothing from the real inventory and leaves no block; a village with no hearth takes one.
+fn mirror_refusals_take_nothing(signed: bool) {
+    use crate::places::hearth::{TOAST_CLAIMED, TOAST_HAS_HEARTH};
+    let (_g, mut hs, mut j, slot) = rig(if signed { "predict-keyed" } else { "predict-keyless" }, signed);
+    let mut inv = hearth_inventory();
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    let key = key_of(cell);
+    let nothing_placed = |hs: &HostedServer, j: &Joiner, c: (i32, i32, i32)| {
+        assert_eq!(hs.server.world.get_block(c.0, c.1, c.2), block::AIR, "no block on the server");
+        assert_eq!(j.world.get_block(c.0, c.1, c.2), block::AIR, "none predicted on the client");
+    };
+    // A cell beside the Hearth's own, in reach and inside its Place, and one far to the east that no
+    // Place holds: both made air on the server and on the client, so "no block" means no block.
+    let beside = (cell.0 + 1, cell.1, cell.2);
+    let target = ((key.cx + 3) * 16 + 8, cell.1, key.cz * 16 + 8);
+    for c in [beside, target] {
+        hs.server.world.set_block(c.0, c.1, c.2, block::AIR);
+        j.world.set_block(c.0, c.1, c.2, block::AIR);
+    }
+
+    // Inside another's Hearth-founded Place.
+    founded_by_the_host(&mut hs, cell);
+    run(&mut hs, &mut [&mut j], 30);
+    assert!(live(&j, key).is_some(), "told of the place");
+    // Without the prediction the authority refuses this edit: the item would be lost in Mirror.
+    assert!(hs.validate_block_edit(slot, &edit(beside, block::HEARTH), protocol::ItemRef::Empty.to_wire(), 0).is_err());
+    assert_eq!(mirror_hearth(&mut j, &mut hs, &mut inv, beside), Some(TOAST_CLAIMED));
+    assert_eq!(hearths_held(&inv), 2, "nothing taken");
+    nothing_placed(&hs, &j, beside);
+    assert_eq!(hs.server.world.places.places.len(), 1, "and no Place");
+
+    // Inside a village that has a hearth.
+    hs.server.world.places.places.remove(&key);
+    put_place(&mut hs, key, PlaceKind::Village, 2, Some(cell));
+    run(&mut hs, &mut [&mut j], 30);
+    assert_eq!(live(&j, key).map(|(i, v)| (i, v.village)), Some((2, true)), "told of the village");
+    assert_eq!(mirror_hearth(&mut j, &mut hs, &mut inv, beside), Some(TOAST_HAS_HEARTH));
+    assert_eq!(hearths_held(&inv), 2, "nothing taken");
+    nothing_placed(&hs, &j, beside);
+
+    // Overlapping a known Place without standing inside it: a Place five columns west, the target
+    // three columns east (eight apart, so the two 9 x 9 footprints meet; the target is outside its own).
+    hs.server.world.places.places.remove(&key);
+    hs.server.world.set_block(cell.0, cell.1, cell.2, block::AIR);
+    let west = PlaceKey::new(key.cx - 5, key.cz);
+    put_place(&mut hs, west, PlaceKind::Hearth, 3, Some(((key.cx - 5) * 16 + 8, cell.1, key.cz * 16 + 8)));
+    run(&mut hs, &mut [&mut j], 30);
+    assert_eq!(live(&j, west).map(|(i, _)| i), Some(3), "told of it");
+    assert!(j.rc.remote_places().live_at_column(key.cx + 3, key.cz).is_none(), "the target column is open");
+    assert_eq!(mirror_hearth(&mut j, &mut hs, &mut inv, target), Some(TOAST_CLAIMED));
+    assert_eq!(hearths_held(&inv), 2, "nothing taken");
+    nothing_placed(&hs, &j, target);
+
+    // A village with no hearth: it places, keyed or keyless, and the item is taken.
+    hs.server.world.places.places.remove(&west);
+    hs.server.world.set_block((key.cx - 5) * 16 + 8, cell.1, key.cz * 16 + 8, block::AIR);
+    put_place(&mut hs, key, PlaceKind::Village, 4, None);
+    run(&mut hs, &mut [&mut j], 30);
+    assert_eq!(live(&j, key).map(|(i, v)| (i, v.village, v.hearth_y)), Some((4, true, i16::MIN)));
+    assert_eq!(mirror_hearth(&mut j, &mut hs, &mut inv, cell), None);
+    assert_eq!(hearths_held(&inv), 1, "one taken");
+    assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::HEARTH, "the village's hearth");
+    assert_eq!(hs.server.world.places.places[&key].hearth, Some(cell));
+}
+
+#[test]
+fn a_mirror_keyless_joiner_loses_no_hearth_to_a_refusal_its_client_could_predict() {
+    mirror_refusals_take_nothing(false);
+}
+
+#[test]
+fn a_mirror_keyed_joiner_loses_no_hearth_to_a_refusal_its_client_could_predict() {
+    mirror_refusals_take_nothing(true);
+}
+
+#[test]
+fn a_mirror_keyed_joiner_on_open_land_founds_and_a_keyless_one_is_told_to_sign_in() {
+    use crate::places::hearth::TOAST_SIGN_IN;
+    // Keyed: the client lets it through, an item is taken, the authority founds the Place for it.
+    let (_g, mut hs, mut j, slot) = rig("predict-open-keyed", true);
+    let mut inv = hearth_inventory();
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    run(&mut hs, &mut [&mut j], 30);
+    assert_eq!(mirror_hearth(&mut j, &mut hs, &mut inv, cell), None, "open land, keyed: placed");
+    assert_eq!(hearths_held(&inv), 1, "one taken");
+    let p = &hs.server.world.places.places[&key_of(cell)];
+    assert_eq!((p.kind, p.hearth), (PlaceKind::Hearth, Some(cell)));
+    assert!(p.founder.is_some(), "founded for its key");
+    drop(j);
+    drop(hs);
+    drop(_g);
+
+    // Keyless: nothing taken, nothing sent.
+    let (_g, mut hs, mut j, slot) = rig("predict-open-keyless", false);
+    let mut inv = hearth_inventory();
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    run(&mut hs, &mut [&mut j], 30);
+    assert_eq!(mirror_hearth(&mut j, &mut hs, &mut inv, cell), Some(TOAST_SIGN_IN));
+    assert_eq!(hearths_held(&inv), 2, "nothing taken");
+    assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::AIR);
+    assert!(hs.server.world.places.places.is_empty());
 }
 
 // ── The lend window ──────────────────────────────────────────────────

@@ -512,15 +512,15 @@ impl crate::GameState {
         crate::places_edit::judge(&self.world, (cell[0], cell[1], cell[2]), old, new, key.as_ref(), self.is_creative)
     }
 
-    /// Tier 3 S1 (T §3.1) — the keyless client rule: a joined client whose `JoinRequest` carried no
-    /// `auth_event` does not place a Hearth whose column lies outside every live Place it has been
-    /// told of (`RemotePlaces`): it takes nothing, predicts nothing and shows
-    /// [`crate::places::hearth::TOAST_SIGN_IN`]. Inside a live Place it places as anyone does (a
-    /// village's hearth), and in a world with no pace a Hearth is an ordinary block. The authority
-    /// still refuses a founding sent anyway (`EditRefusal::NotOfThisPlace`).
-    pub(crate) fn keyless_hearth_refused(&self, x: i32, z: i32) -> bool {
-        self.remote_client.as_ref().is_some_and(|rc| {
-            crate::places_client::keyless_hearth_refused(rc.is_keyless(), self.world.pace, rc.remote_places(), x, z)
+    /// Tier 3 S1 (T §3.1) — a joined client's prediction of the Hearth placement order from the
+    /// Places it has been told of (`RemotePlaces`), asked before any item is taken or block
+    /// predicted, Mirror and Strict alike: `Some(line)` means place nothing and show the line (a
+    /// village's hearth already set, a claimed footprint, or no key on open land), `None` means
+    /// place (the authority decides restore, founding and `MAX_PLACES`). In a world with no pace a
+    /// Hearth is an ordinary block. See [`crate::places_client::hearth_placement_refusal`].
+    pub(crate) fn hearth_placement_refusal(&self, x: i32, z: i32) -> Option<&'static str> {
+        self.remote_client.as_ref().and_then(|rc| {
+            crate::places_client::hearth_placement_refusal(rc.is_keyless(), self.world.pace, rc.remote_places(), x, z)
         })
     }
 

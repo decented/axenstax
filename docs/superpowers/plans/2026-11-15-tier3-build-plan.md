@@ -360,7 +360,7 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
       per-key rule, tombstones with the 2,048 cap and the floor, full snapshot first on every connection (one per
       connection; a waiting client holds up to 256 packets and applies them after it in `seq` order; a duplicate or
       older full snapshot is ignored before anything is dropped), `gone` on removal, forgetting and leaving interest;
-      the serialised-size test (`PlaceView` is 23 bincode bytes, T §11.3); one helper, `places::state::step_of`,
+      the serialised-size test (`PlaceView` is 24 bincode bytes, T §11.3); one helper, `places::state::step_of`,
       builds the step for `PlaceView` and the Hearth view (0 unless Turning), and clients only map it to words.
 - [x] Packet 82 and the Hearth window (T §11.3, §11.4): request, reply, the client-allocated view incarnation and
       its stale-message rules, reach, refresh, close, size bounds; `GuestToken` as its two variants; the same body

@@ -255,6 +255,16 @@ this tier on. Pace is set when a world is made and never changed after; §2.2 li
   for any refused edit (Mirror: the block is sent back; Strict: its stale refusal and window correction). Inside a live
   Place the keyless client places as anyone does, so a keyless player may still set a village's hearth. A restore
   needs the key too because the client cannot tell a removed Place's column from open land.
+- **The client's prediction.** A joined client, Mirror and Strict alike, predicts this order from the Places it was
+  told of (`RemotePlaces`, §11.3) before it takes any item or predicts any block, only in a world whose pace is not 0
+  (`places_client::hearth_placement_refusal`). If the Hearth's column lies inside a live Place it knows: a village
+  with no hearth places as normal, keyed or keyless; a village that has a hearth takes nothing and shows "This place
+  has a hearth."; a Hearth-founded Place takes nothing and shows "This land is claimed.". Otherwise, if the new
+  9 x 9 would overlap a live Place it knows, it takes nothing and shows "This land is claimed.". Otherwise it is
+  open land: a keyless client takes nothing and shows "Sign in to found a place.", a keyed one places, and the
+  authority alone decides restore, founding and `MAX_PLACES`. So a Mirror joiner (whose refused placement is never
+  refunded) loses no Hearth to a refusal its client could have foreseen from what it was told. The authority's
+  judgement is unchanged; this only spares the item and the round trip.
 - A Place may contain Plots and Commons; they keep their own rules.
 - The player who places it is its **founder**: saved as `SavedPlace.founder` (their standing key, §7.1), and a member
   of the place from that moment (§7). The founder is that field, never inferred from the join order: after an
@@ -1557,7 +1567,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
 
 ```
 PlaceStatePacket { seq: u32, full: bool, places: Vec<PlaceView>, gone: Vec<PlaceGone> }   // at most 64 of each
-PlaceView { cx: i32, cz: i32, incarnation: u32, hearth_y: i16, stage: u8, alive: bool, plentiful: u8 (bits),
+PlaceView { cx: i32, cz: i32, incarnation: u32, hearth_y: i16, stage: u8, village: bool, alive: bool, plentiful: u8 (bits),
             free: u8 (bits), safe: bool, fed: bool, turning: u8 (rung or 255), step: u8 (0 to 3),
             you_are_member: bool }
 PlaceGone { cx: i32, cz: i32, incarnation: u32 }
@@ -1619,10 +1629,13 @@ a player cannot work out a time to plenty (J5). The pure test
 624,999,999 (0), 625,000,000 (1), 749,999,999 (1), 750,000,000 (2), 874,999,999 (2), 875,000,000 (3), 999,999,999
 (3), Plentiful at 1,000,000,000 (0) and a Plentiful rung fallen to 700,000,000 (0).
 
-No name and no key is in it. A test destructures `PlaceView` exhaustively and pins its serialised size at **23
+No name and no key is in it. A test destructures `PlaceView` exhaustively and pins its serialised size at **24
 bincode bytes** (`bincode::serialize`, as the `RegionPeople` test pins its own 10; not `size_of`): `cx`, `cz` and
-`incarnation` 4 each, `hearth_y` 2, and nine fields of 1 (`stage`, `alive`, `plentiful`, `free`, `safe`, `fed`,
-`turning`, `step`, `you_are_member`).
+`incarnation` 4 each, `hearth_y` 2, and ten fields of 1 (`stage`, `village`, `alive`, `plentiful`, `free`, `safe`,
+`fed`, `turning`, `step`, `you_are_member`). `village` is true for a village Place and false for one a player
+founded with a Hearth; with `hearth_y` it is what lets a client tell a village with no hearth from a village with
+one and from a Hearth-founded Place (§3.1, "The client's prediction"); it is constant for a Place's life, so it
+adds no change class.
 
 **Prediction, and how a wrong one is corrected.** The joined client answers `boons_at` from its `RemotePlaces` map
 (live views only) to predict: placement without a take, the eat animation. The authority alone decides whether an
@@ -1920,6 +1933,9 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - Crews and "Lent a hand" wait on companion slices.
 - A player with no verified key (only on the local network, J26) can never hold standing, found a place or restore a
   removed one.
+- A joiner's client is not told of Removed Places. A Hearth whose footprint overlaps a Removed Place the joiner cannot
+  see is refused by the authority and, in Mirror, lost as any refused Mirror placement is (Strict gets its window
+  correction back). The same holds for a Place that changed between the client's last `PlaceState` and its click.
 - On a `--no-lend` host a joiner can neither place nor break a Hearth: that host's server keeps a second copy of the
   world whose Place table the host's rules never see. The host's own seats are unaffected (BRIDGE, deleted with
   `--no-lend`).

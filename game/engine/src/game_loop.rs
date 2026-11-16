@@ -17078,10 +17078,11 @@ impl super::GameState {
                                     Some(block::HEARTH) if matches!(hearth_judged, Some(Err(_))) => {
                                         hearth_judged.and_then(|j| j.err()).map(|why| (why.toast(), 3))
                                     }
-                                    // Tier 3 S1 (§3.1) — a joiner with no key places no Hearth outside
-                                    // every live Place it was told of: nothing taken, nothing predicted.
-                                    Some(block::HEARTH) if self.keyless_hearth_refused(place_x, place_z) => {
-                                        Some((crate::places::hearth::TOAST_SIGN_IN, 3))
+                                    // Tier 3 S1 (§3.1) — a joiner predicts the authority's order from the
+                                    // Places it was told of (a village's hearth already set, a claimed
+                                    // footprint, no key on open land): nothing taken, nothing predicted.
+                                    Some(block::HEARTH) if self.hearth_placement_refusal(place_x, place_z).is_some() => {
+                                        self.hearth_placement_refusal(place_x, place_z).map(|why| (why, 3))
                                     }
                                     // C3d run 21 (run-18 review L4) — joined, a top
                                     // above the world is refused too (before: a Mirror

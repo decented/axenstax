@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::authorship::AuthorKey;
 use crate::places::boons::{is_safe, place_boons};
-use crate::places::state::{step_of, Place, PlaceKey, Places, Rung, RungPhase};
+use crate::places::state::{step_of, Place, PlaceKey, PlaceKind, Places, Rung, RungPhase};
 use crate::places_client::Delivery;
 
 /// At most this many views, and this many `gone` entries, in one packet.
@@ -40,6 +40,11 @@ pub struct PlaceView {
     pub hearth_y: i16,
     /// `Stage` as a number: Wild 0, Camp 1, Hamlet 2, Village 3, Town 4.
     pub stage: u8,
+    /// A village Place (`PlaceKind::Village`), not one a player founded with a Hearth. With
+    /// `hearth_y` it tells a joiner's client a village with no hearth (it may place one) from a
+    /// village with one and from a Hearth-founded Place (it may not): T §3.1, "the client's
+    /// prediction".
+    pub village: bool,
     pub alive: bool,
     /// Bit `Rung::index()` set for each Plentiful rung (Food 1, Wood 2, Stone 4, Iron 8, Air 16).
     pub plentiful: u8,
@@ -93,6 +98,7 @@ pub fn view_of(place: &Place, member: bool) -> PlaceView {
         incarnation: place.incarnation,
         hearth_y: place.hearth.map_or(i16::MIN, |c| i16::try_from(c.1).unwrap_or(i16::MIN)),
         stage: place.stage() as u8,
+        village: place.kind == PlaceKind::Village,
         alive: place.alive(),
         plentiful,
         free: boons.free.0,
@@ -160,16 +166,17 @@ impl PlaceSent {
         key: Option<&AuthorKey>,
     ) -> Vec<PlaceStatePacket> {
         let mut held = held.into_iter().peekable();
-        if held.peek().is_none() {
-            // Nothing pushed yet: wait without spending the snapshot.
-            if !self.snapshot_sent {
+        if !self.snapshot_sent {
+            if held.peek().is_none() {
+                // Nothing pushed yet: wait without spending the snapshot.
                 self.told.clear();
+                return Vec::new();
             }
+        } else if !tick.is_multiple_of(BEAT_TICKS) {
             return Vec::new();
         }
-        if self.snapshot_sent && !tick.is_multiple_of(BEAT_TICKS) {
-            return Vec::new();
-        }
+        // After the snapshot an empty `held` is real interest loss (the joiner let go of every
+        // pushed column): the interest set below is empty and every told key gets its `gone`.
         let interest: BTreeSet<PlaceKey> = held
             .filter_map(|(cx, cz)| places.place_at_column(cx, cz))
             .filter(|p| !p.removed())
@@ -250,14 +257,14 @@ mod tests {
         t
     }
 
-    /// `PlaceView` has exactly these fields and no name or key among them; it is 23 bincode bytes.
+    /// `PlaceView` has exactly these fields and no name or key among them; it is 24 bincode bytes.
     #[test]
-    fn a_place_view_destructures_exhaustively_and_is_23_bytes() {
+    fn a_place_view_destructures_exhaustively_and_is_24_bytes() {
         let v = view_of(&place(1, 2, 7), true);
-        let PlaceView { cx, cz, incarnation, hearth_y, stage, alive, plentiful, free, safe, fed, turning, step, you_are_member } = v;
+        let PlaceView { cx, cz, incarnation, hearth_y, stage, village, alive, plentiful, free, safe, fed, turning, step, you_are_member } = v;
         assert_eq!((cx, cz, incarnation, hearth_y), (1, 2, 7, 70));
-        assert_eq!((stage, alive, plentiful, free, safe, fed, turning, step, you_are_member), (0, false, 0, 0, false, false, NO_TURNING, 0, true));
-        assert_eq!(bincode::serialize(&v).expect("a view serialises").len(), 23);
+        assert_eq!((stage, village, alive, plentiful, free, safe, fed, turning, step, you_are_member), (0, false, false, 0, 0, false, false, NO_TURNING, 0, true));
+        assert_eq!(bincode::serialize(&v).expect("a view serialises").len(), 24);
         let g = PlaceGone { cx: 1, cz: 2, incarnation: 7 };
         assert_eq!(bincode::serialize(&g).unwrap().len(), 12);
     }

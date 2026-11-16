@@ -247,15 +247,44 @@ pub fn boons_at(places: &RemotePlaces<PlaceView>, turn: u8, creative: bool, x: i
 }
 
 /// Does block column `(x, z)` lie inside a live Place this client has been told of? The keyless
-/// client rule (T §3.1): a joiner with no key places a Hearth only where this is true.
+/// client prediction (T §3.1) reads the same views through [`hearth_placement_refusal`].
 pub fn inside_a_live_place(places: &RemotePlaces<PlaceView>, x: i32, z: i32) -> bool {
     places.live_at_column(PlaceKey::column_of(x), PlaceKey::column_of(z)).is_some()
 }
 
-/// The keyless client rule (T §3.1) as one decision: a client whose `JoinRequest` carried no
-/// `auth_event` (`keyless`), in a world with a pace, does not place a Hearth at block column
-/// `(x, z)` unless that column lies inside a live Place it has been told of. It then takes
-/// nothing, predicts nothing and shows `places::hearth::TOAST_SIGN_IN`.
-pub fn keyless_hearth_refused(keyless: bool, pace: u8, places: &RemotePlaces<PlaceView>, x: i32, z: i32) -> bool {
-    keyless && pace != 0 && !inside_a_live_place(places, x, z)
+/// A joined client's prediction of T §3.1's placement order, from what it has been told
+/// (`RemotePlaces`), as one decision made before any item is taken or block predicted. `None`
+/// means place (the authority then decides restore, founding and `MAX_PLACES`); `Some(line)` means
+/// take nothing, predict nothing and show the line. In a world with no pace (`pace == 0`) a Hearth
+/// is an ordinary block: `None`. Otherwise, for the Hearth at block column `(x, z)`:
+/// * inside a live Place it was told of: a village with no hearth places (keyed or keyless); a
+///   village with one answers `TOAST_HAS_HEARTH`; a Hearth-founded Place answers `TOAST_CLAIMED`;
+/// * else, if the new 9 x 9 footprint would overlap a live Place it was told of: `TOAST_CLAIMED`;
+/// * else (open land): a `keyless` client (its `JoinRequest` carried no `auth_event`) answers
+///   `TOAST_SIGN_IN`, a keyed one places.
+/// It never sees a Removed Place, so the authority can still refuse what this lets through.
+pub fn hearth_placement_refusal(
+    keyless: bool,
+    pace: u8,
+    places: &RemotePlaces<PlaceView>,
+    x: i32,
+    z: i32,
+) -> Option<&'static str> {
+    use crate::places::hearth::{TOAST_CLAIMED, TOAST_HAS_HEARTH, TOAST_SIGN_IN};
+    if pace == 0 {
+        return None;
+    }
+    let (cx, cz) = (PlaceKey::column_of(x), PlaceKey::column_of(z));
+    if let Some((_, _, v)) = places.live_at_column(cx, cz) {
+        return match (v.village, v.hearth_y != i16::MIN) {
+            (true, false) => None,
+            (true, true) => Some(TOAST_HAS_HEARTH),
+            (false, _) => Some(TOAST_CLAIMED),
+        };
+    }
+    let at = PlaceKey::new(cx, cz);
+    if places.live().any(|(k, _, _)| at.overlaps(k)) {
+        return Some(TOAST_CLAIMED);
+    }
+    keyless.then_some(TOAST_SIGN_IN)
 }

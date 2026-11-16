@@ -131,25 +131,38 @@ fn a_strict_fire_over_a_hearth_is_a_stale_world_refusal() {
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), HEARTH, "the Hearth stands");
 }
 
+fn refusal(j: &Joined, cell: [i32; 3]) -> Option<&'static str> {
+    crate::places_client::hearth_placement_refusal(j.rc.is_keyless(), j.hs.server.world.pace, j.rc.remote_places(), cell[0], cell[2])
+}
+
+/// A Place in the server's table (its Hearth block standing), for the client to be told of.
+fn put_place(j: &mut Joined, key: PlaceKey, kind: crate::places::state::PlaceKind, incarnation: u32, hearth: Option<[i32; 3]>) {
+    let mut p = crate::places::state::Place::new(key, kind, incarnation);
+    p.hearth = hearth.map(|c| (c[0], c[1], c[2]));
+    if let Some(c) = hearth {
+        j.hs.server.world.set_block(c[0], c[1], c[2], HEARTH);
+    }
+    j.hs.server.world.places.places.insert(key, p);
+}
+
 /// T §3.1, Strict half of the keyless client rule: a keyless Strict joiner's client does not place
 /// a Hearth outside every live Place it was told of (so no typed edit is reserved and nothing is
 /// taken), and inside a village Place it was told of it places as anyone does: accepted, an item
 /// taken, the Hearth the village's.
 #[test]
 fn a_strict_keyless_joiner_sets_a_villages_hearth_and_its_client_holds_back_outside_one() {
-    use crate::places::state::{Place, PlaceKind};
-    use crate::places_client::keyless_hearth_refused;
+    use crate::places::hearth::TOAST_SIGN_IN;
+    use crate::places::state::PlaceKind;
     let cell = CELLS[0];
     let mut j = strict("keyless-village", None);
     assert!(j.rc.is_keyless());
     for _ in 0..30 { j.pump(); }
-    let refused = |j: &Joined| keyless_hearth_refused(j.rc.is_keyless(), j.hs.server.world.pace, j.rc.remote_places(), cell[0], cell[2]);
-    assert!(refused(&j), "outside every live Place it was told of: the client places nothing");
+    assert_eq!(refusal(&j, cell), Some(TOAST_SIGN_IN), "outside every live Place it was told of: the client places nothing");
     assert_eq!(j.held(&Item::Block(HEARTH)), 2, "and takes nothing");
     let key = key_of(cell);
-    j.hs.server.world.places.places.insert(key, Place::new(key, PlaceKind::Village, 1));
+    put_place(&mut j, key, PlaceKind::Village, 1, None);
     for _ in 0..30 { j.pump(); }
-    assert!(!refused(&j), "told of the village: inside a live Place");
+    assert_eq!(refusal(&j, cell), None, "told of the village with no hearth: places as anyone does");
     j.place(cell, 0);
     let action = j.newest_header();
     j.hs.tick();
@@ -158,4 +171,66 @@ fn a_strict_keyless_joiner_sets_a_villages_hearth_and_its_client_holds_back_outs
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), HEARTH);
     assert_eq!(j.hs.server.world.places.places[&key].hearth, Some((cell[0], cell[1], cell[2])));
     assert_eq!(j.held(&Item::Block(HEARTH)), 1, "one taken");
+}
+
+/// T §3.1, the client's prediction of the placement order, Strict half: inside another's Hearth
+/// Place, inside a village that has a hearth, and overlapping a known Place, a keyed Strict
+/// joiner's client places nothing (no typed edit reserved, no item taken, no block); a keyed one
+/// on open land founds.
+#[test]
+fn a_strict_joiners_client_predicts_a_claimed_land_before_it_takes_or_sends_anything() {
+    use crate::places::hearth::{TOAST_CLAIMED, TOAST_HAS_HEARTH};
+    use crate::places::state::PlaceKind;
+    let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&[0x54; 32]).unwrap()).public_key().to_bytes();
+    let (cell, beside) = (CELLS[0], CELLS[2]);
+    let mut j = strict("predict", Some(pk));
+    let key = key_of(cell);
+    let quiet = |j: &Joined, c: [i32; 3]| {
+        assert_eq!(j.held(&Item::Block(HEARTH)), 2, "nothing taken");
+        assert_eq!(j.rc.action_journal.as_ref().map(|a| a.len()), Some(0), "no typed edit reserved");
+        assert_eq!(j.world.get_block(c[0], c[1], c[2]), AIR, "no block predicted");
+    };
+
+    // Inside another's Hearth-founded Place.
+    put_place(&mut j, key, crate::places::state::PlaceKind::Hearth, 1, Some(cell));
+    for _ in 0..30 { j.pump(); }
+    assert_eq!(refusal(&j, beside), Some(TOAST_CLAIMED));
+    quiet(&j, beside);
+
+    // Inside a village that has a hearth.
+    j.hs.server.world.places.places.remove(&key);
+    put_place(&mut j, key, PlaceKind::Village, 2, Some(cell));
+    for _ in 0..30 { j.pump(); }
+    assert_eq!(refusal(&j, beside), Some(TOAST_HAS_HEARTH));
+    quiet(&j, beside);
+
+    // Overlapping a known Place, outside it: its key is five columns west of this column and the
+    // joiner holds a column of its footprint.
+    j.hs.server.world.places.places.remove(&key);
+    j.hs.server.world.set_block(cell[0], cell[1], cell[2], AIR);
+    let west = PlaceKey::new(key.cx - 5, key.cz);
+    j.hs.hold_column_for_test(j.i, (key.cx - 1, key.cz));
+    put_place(&mut j, west, PlaceKind::Hearth, 3, Some([west.cx * 16 + 8, cell[1], west.cz * 16 + 8]));
+    for _ in 0..30 { j.pump(); }
+    assert!(j.rc.remote_places().live_at_column(key.cx, key.cz).is_none(), "its own column is open");
+    assert_eq!(refusal(&j, cell), Some(TOAST_CLAIMED));
+    quiet(&j, cell);
+
+    // Open land, keyed: it places, and the authority founds the Place for it.
+    j.hs.server.world.places.places.remove(&west);
+    j.hs.server.world.set_block(west.cx * 16 + 8, cell[1], west.cz * 16 + 8, AIR);
+    for _ in 0..30 { j.pump(); }
+    // (This rig's client carries no auth event, so it reads as keyless; the keyed answer is asked of the
+    // same function with the flag the way a signed-in client would hold it, and the server holds `pk`.)
+    let (pace, places) = (j.hs.server.world.pace, j.rc.remote_places());
+    assert_eq!(crate::places_client::hearth_placement_refusal(false, pace, places, cell[0], cell[2]), None);
+    j.place(cell, 0);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "a keyed founding on open land");
+    j.assert_honest("a keyed founding");
+    assert_eq!(j.held(&Item::Block(HEARTH)), 1, "one taken");
+    let p = &j.hs.server.world.places.places[&key];
+    assert_eq!((p.kind, p.hearth), (PlaceKind::Hearth, Some((cell[0], cell[1], cell[2]))));
+    assert!(p.founder.is_some());
 }
