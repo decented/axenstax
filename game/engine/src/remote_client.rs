@@ -488,6 +488,12 @@ pub struct RemoteClient {
     /// Living world Tier 2 S10 — what the server has told this client of how many
     /// built where and how lived-in each region is (counts only). Bloom reads it.
     region_people: crate::region_people::RemotePeople,
+    /// Tier 3 S1 (§11.3) — the Places this server has told this client of, by the pure map rule
+    /// (`places_client`). It is part of the connection: a new connection starts it waiting.
+    remote_places: crate::places_client::RemotePlaces<crate::places_wire::PlaceView>,
+    /// Tier 3 S1 (§3.1) — this join's `JoinRequest` carried no `auth_event`: the server has no
+    /// verified key for this client, so it founds no Place and the client does not try.
+    keyless: bool,
     pub state: ConnectionState,
     /// The sequence number (`InputPacket.tick`) the NEXT input goes out with:
     /// 1, 2, 3… per connection. The ONE input counter of a joined session —
@@ -879,6 +885,7 @@ impl RemoteClient {
         // checks it and signs its identity proof over it, guests included.
         join_req.ws_host = transport.ws_host().unwrap_or_default();
         let client_nonce = hex::decode(&join_req.client_nonce_hex).unwrap_or_default();
+        let req_keyless = join_req.auth_event.is_none();
         let packet = protocol::serialize_packet(PacketType::JoinRequest, &join_req);
         transport.send_to_server(&packet);
         Self {
@@ -913,6 +920,8 @@ impl RemoteClient {
             #[cfg(not(target_arch = "wasm32"))]
             keep_passes: Default::default(),
             region_people: Default::default(),
+            remote_places: Default::default(),
+            keyless: req_keyless,
             pending_joined_world: None,
             join: JoinFlow::Sent,
             roster: HashMap::new(),
@@ -998,6 +1007,8 @@ impl RemoteClient {
             #[cfg(not(target_arch = "wasm32"))]
             keep_passes: Default::default(),
             region_people: Default::default(),
+            remote_places: Default::default(),
+            keyless: false,
             pending_joined_world: None,
             join: JoinFlow::AwaitingChallenge { base, driver: Some(driver) },
             roster: HashMap::new(),
@@ -1656,6 +1667,13 @@ impl RemoteClient {
                             self.region_people.apply(&packet);
                         }
                     }
+                    // Tier 3 S1 (§11.3): the Places in this client's interest. A packet that
+                    // does not decode is dropped; the map rule orders, holds and ignores.
+                    PacketType::PlaceState => {
+                        if let Ok(packet) = protocol::safe_deserialize::<crate::places_wire::PlaceStatePacket>(payload) {
+                            self.remote_places.receive(crate::places_wire::to_delivery(packet));
+                        }
+                    }
                     _ => {
                         // Unknown or unexpected packet type
                     }
@@ -2135,6 +2153,17 @@ impl RemoteClient {
     /// The people terms this server has told this client (living world Tier 2 S10).
     pub fn region_people(&self) -> &crate::region_people::RemotePeople {
         &self.region_people
+    }
+
+    /// The Places this server has told this client of (Tier 3 S1, §11.3).
+    pub fn remote_places(&self) -> &crate::places_client::RemotePlaces<crate::places_wire::PlaceView> {
+        &self.remote_places
+    }
+
+    /// Does this client's `JoinRequest` carry no `auth_event` (Tier 3 S1, §3.1)? Then the server
+    /// has no verified key for it, and it may place a Hearth only inside a live Place it was told of.
+    pub fn is_keyless(&self) -> bool {
+        self.keyless
     }
 
     /// The same, to sweep regions the client no longer holds.

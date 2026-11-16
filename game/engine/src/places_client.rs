@@ -1,19 +1,22 @@
 //! The joined client's map of Places (Tier 3 spec §11.3, "What the client
-//! keeps", "Tombstones", "Full snapshot"). Pure and generic over the view
-//! payload: the `PlaceView` wire type is plugged in by a later step.
+//! keeps", "Tombstones", "Full snapshot"). The map rule is pure and generic over the
+//! view payload; `RemoteClient` plugs in the `PlaceView` wire type (`places_wire`), and the
+//! thin functions at the end ([`boons_at`], [`safe_at`], [`inside_a_live_place`]) are what the
+//! joined client predicts from.
 //!
 //! Rule, in the order it is checked: while waiting for the first full snapshot a
 //! packet is held (at most 256, the oldest dropped); a `full` packet at or below
 //! `floor` is ignored whole before anything is dropped; a packet below `floor`
 //! is ignored whole; then each entry is taken by incarnation first, then `seq`.
 
-// BRIDGE: the `PlaceState` packet handler on the joined client — replace when S1's
-// wire step plugs `PlaceView` in and calls this; then this allow goes.
+// Some accessors below are read by tests and by the later hunger step only.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
 
-use crate::places::state::PlaceKey;
+use crate::places::boons::{Boons, MaterialSet};
+use crate::places::state::{PlaceKey, Stage};
+use crate::places_wire::PlaceView;
 
 /// The map's cap: live views and tombstones together.
 pub const MAP_CAP: usize = 2_048;
@@ -104,6 +107,16 @@ impl<V> RemotePlaces<V> {
             Some(Entry { incarnation, seq, slot: Slot::Tombstone }) => Some((*incarnation, *seq)),
             _ => None,
         }
+    }
+    /// The live view whose 9 x 9 footprint holds chunk column `(cx, cz)`, with its key and
+    /// incarnation. Footprints never overlap, so there is at most one.
+    pub fn live_at_column(&self, cx: i32, cz: i32) -> Option<(PlaceKey, u32, &V)> {
+        let lo = PlaceKey::new(cx.saturating_sub(4), i32::MIN);
+        let hi = PlaceKey::new(cx.saturating_add(4), i32::MAX);
+        self.entries.range(lo..=hi).find_map(|(k, e)| match &e.slot {
+            Slot::View(v) if k.contains_column(cx, cz) => Some((*k, e.incarnation, v)),
+            _ => None,
+        })
     }
     /// Every live view, in key order.
     pub fn live(&self) -> impl Iterator<Item = (PlaceKey, u32, &V)> {
@@ -196,4 +209,53 @@ impl<V> RemotePlaces<V> {
             self.floor = self.floor.max(seq);
         }
     }
+}
+
+// ── What the joined client predicts from ─────────────────────────────
+
+/// The Place (by key) whose safety covers block column `(x, z)`, as the client's views say:
+/// the live view whose footprint holds it, when that view is safe. (A later gift's halo outside
+/// a footprint is not on the wire yet; S9 adds it.)
+pub fn safe_at(places: &RemotePlaces<PlaceView>, x: i32, z: i32) -> Option<PlaceKey> {
+    places
+        .live_at_column(PlaceKey::column_of(x), PlaceKey::column_of(z))
+        .filter(|(_, _, v)| v.safe)
+        .map(|(k, _, _)| k)
+}
+
+/// `places::boons::boons_at` for a joined client, answered from its `RemotePlaces` (live views
+/// only; a tombstone answers nothing). `turn` is the world's pace and `creative` its mode, which
+/// the client knows and the view does not carry: like the authority, a world with no pace or in
+/// Creative grants nothing but `safe`. The authority alone decides whether an edit was free; this
+/// only predicts (placement without a take, the eat animation).
+pub fn boons_at(places: &RemotePlaces<PlaceView>, turn: u8, creative: bool, x: i32, z: i32) -> Boons {
+    let safe = safe_at(places, x, z).is_some();
+    let nothing = Boons { safe, ..Boons::default() };
+    if turn == 0 || creative {
+        return nothing;
+    }
+    match places.live_at_column(PlaceKey::column_of(x), PlaceKey::column_of(z)) {
+        Some((_, _, v)) if v.alive => Boons {
+            fed: v.fed,
+            free: MaterialSet(v.free),
+            safe,
+            crews: v.stage >= Stage::Village as u8,
+            air: v.stage >= Stage::Town as u8,
+        },
+        _ => nothing,
+    }
+}
+
+/// Does block column `(x, z)` lie inside a live Place this client has been told of? The keyless
+/// client rule (T §3.1): a joiner with no key places a Hearth only where this is true.
+pub fn inside_a_live_place(places: &RemotePlaces<PlaceView>, x: i32, z: i32) -> bool {
+    places.live_at_column(PlaceKey::column_of(x), PlaceKey::column_of(z)).is_some()
+}
+
+/// The keyless client rule (T §3.1) as one decision: a client whose `JoinRequest` carried no
+/// `auth_event` (`keyless`), in a world with a pace, does not place a Hearth at block column
+/// `(x, z)` unless that column lies inside a live Place it has been told of. It then takes
+/// nothing, predicts nothing and shows `places::hearth::TOAST_SIGN_IN`.
+pub fn keyless_hearth_refused(keyless: bool, pace: u8, places: &RemotePlaces<PlaceView>, x: i32, z: i32) -> bool {
+    keyless && pace != 0 && !inside_a_live_place(places, x, z)
 }
