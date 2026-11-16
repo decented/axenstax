@@ -17,6 +17,23 @@ those slices need.
 Plans, shared Great Works, and travel between self-hosted worlds that moves people and ideas and never materials,
 safe by default for every player.
 
+## Before the first slice (read this first)
+
+- **Bring the branch up to date.** These documents were written and checked against the code as it stood at the
+  0.2.40 release. The main branch has since moved (0.2.41: logs keep their tree's kind and any planks craft where
+  the kind of wood does not matter; rebindable keys; other playtest fixes). The numbers this plan allocates from
+  were checked again and are unchanged (last block 380, 63 save fields, layout revision 9, protocol 101, last
+  packet tag 79, 29 simulation systems), but line numbers quoted in the specs will have shifted. Merge the main
+  branch into this one before S0 and resolve by taking main's code and this branch's documents.
+- **Re-check S3 against the wood change before building it**: the free Wood class ("every log"), which planks a
+  Sawmill puts out for which tree, and the recipe-book and "any planks" matcher. Correct T §5.2 and §6.2 where the
+  code now differs.
+- **How this plan was checked.** Slices S0 to S4 went through six rounds of independent review against the code
+  and were each judged ready. **Nothing after S4 has been checked against the code**, including the admin, guest,
+  storage and railway slices decided the same day. Before any of S5 to S18 is built it gets the same treatment:
+  detail it against the code, have it reviewed independently, and repeat until it comes back clean. Expect several
+  rounds.
+
 ## Owner calls (the spec picked a default for each; change any before its slice starts)
 
 1. **Editions: settled by the owner, one install.** No record existed of a decision for an 18+ build and an

@@ -485,9 +485,11 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   through the system's privilege prompt; Windows: a machine-wide folder with administrator-only write). Every
   build (package, portable or otherwise) reads the system record first and, when it exists, ignores a per-user
   one. Not offered where the system has no such place (Android: see §7.10).
-- **Recovery.** A lost phone or key: the computer's administrator deletes the system record; without the lock,
-  deleting the per-user record does the same. Both return the install to "no admin" and the ordinary default. This
-  is said on the admin page.
+- **Recovery.** A lost phone or key: the computer's administrator removes the system record; without the lock,
+  removing the per-user record does the same. Both return the install to "no admin" and the ordinary default. The
+  admin page says only "If you lose your signer, whoever administers this computer can reset the game's admin."
+  The game's pages and guides never give the steps: that would be a how-to for a child (the red lines' "facilitate,
+  never induce"). The steps live in this spec and the operator's reference only.
 - **After an update.** An existing install has no admin until someone claims it. It keeps working exactly as
   before; the question is asked once at the next sign-in.
 - **The admin's own seat.** An admin option, "Ask on my phone each time I play here", ends the admin's session
