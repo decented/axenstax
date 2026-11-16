@@ -292,6 +292,33 @@ fn a_creative_spell_keeps_a_removed_place_for_the_joiner_who_places_a_hearth_aft
     }
 }
 
+/// Tier 3 S1 (T §2.3, §11.1) — the play mode is current for an inbound edit on the very tick a switch
+/// lands: a Removed Place whose three lived days ran out during Creative is expired by a joiner's Hearth
+/// placed on the first tick after Survival returns (a new incarnation), not restored. The flag the
+/// tick's other readers see is already Survival when the server ticks.
+#[test]
+fn a_hearth_placed_on_the_tick_survival_returns_founds_anew_where_creative_kept_the_old_place() {
+    let (_g, mut hs, mut j, slot) = rig("spell-ends", true);
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    wire(&mut j, &mut hs, edit(cell, block::HEARTH));
+    let key = key_of(cell);
+    let incarnation = hs.server.world.places.places[&key].incarnation;
+    wire(&mut j, &mut hs, edit(cell, block::AIR));
+    assert!(hs.server.world.places.places[&key].removed());
+    hs.server.set_play_mode(crate::play_mode::PlayMode::Creative);
+    hs.tick();
+    assert!(hs.server.world.places.creative, "Creative is seen on the next tick, a non-step one");
+    super::places::lived_days(&mut hs.server.world, 4);
+    // Survival returns; the very next tick takes the joiner's placement.
+    hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    wire(&mut j, &mut hs, edit(cell, block::HEARTH));
+    assert!(!hs.server.world.places.creative, "the flag follows the mode on the first tick back");
+    assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::HEARTH);
+    let p = &hs.server.world.places.places[&key];
+    assert_eq!(p.kind, PlaceKind::Hearth);
+    assert_ne!(p.incarnation, incarnation, "the days ran out during Creative: a new place, not the old one restored");
+}
+
 /// Tier 3 S1 (T §3.1, §15) — on a `--no-lend` host (an owning server with a local seat, whose copy of the
 /// world holds a Place table the host's rules never see) a joiner can neither place nor break a Hearth:
 /// both are refused `NotOfThisPlace` and sent back; the host's own Place is untouched. BRIDGE test: delete

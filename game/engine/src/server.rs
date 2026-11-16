@@ -1494,6 +1494,17 @@ impl GameServer {
         }
     }
 
+    /// Tier 3 T §11.1 — an owning server's world sees this server's play mode in `places.creative`.
+    /// Called at the start of `GameServer::tick`, and by `HostedServer::tick` before it takes in a
+    /// joiner's packets, so a Hearth edit on the tick a mode switch lands is judged in the new mode.
+    /// A lent world's flag is its host client's (it sets it at the start of its own tick) and is
+    /// left alone.
+    pub(crate) fn sync_places_creative(&mut self) {
+        if !self.lent {
+            self.world.places.creative = self.is_creative;
+        }
+    }
+
     /// Get the number of connected players.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn player_count(&self) -> usize {
@@ -2112,9 +2123,7 @@ impl GameServer {
         // moment, not only on a Places step. A lent world's is its host client's, which
         // sets it at the start of its own tick (its play mode is the world's; this
         // server's copy is only as fresh as the last `align_local_rules`).
-        if !self.lent {
-            self.world.places.creative = self.is_creative;
-        }
+        self.sync_places_creative();
         // First, so nothing below streams round a body past the limit.
         self.hold_bodies_in_range();
         // Review D2b MEDIUM-1 — before anything else this tick: a joiner who

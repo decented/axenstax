@@ -146,7 +146,7 @@ impl<'a> WorldReads<'a> {
     }
 
     fn commons(&self) -> &[CommonsArea] {
-        self.commons.get_or_init(|| self.world.commons_areas())
+        self.commons.get_or_init(|| self.world.commons_areas_held())
     }
 
     /// The `P` of a column from the authority's own tables only (§3.4): `b`, `u`, `s`, `k` and the
@@ -188,7 +188,7 @@ impl<'a> WorldReads<'a> {
                         if let Some(k) = blight::crop_kind(self.world, x, y, z, b) {
                             let c = &mut crops[usize::from(k.index())];
                             *c = c.saturating_add(1);
-                        } else if is_heat_source(b) && heat.len() < 64 {
+                        } else if is_heat_source(b) {
                             heat.push((x, y, z));
                         }
                     }
@@ -213,11 +213,12 @@ impl<'a> WorldReads<'a> {
         })
     }
 
-    /// Visit the meta byte of every Commons Shelf in the footprint.
+    /// Visit the meta byte of every Commons Shelf in the footprint, in an evicted column too (a
+    /// Shelf anywhere in the Place counts, §4.5, §4.7).
     fn for_each_shelf(&self, key: PlaceKey, mut f: impl FnMut(u8)) {
         for (cx, cz) in footprint(key) {
             for cy in 0..=MAX_CHUNK_Y {
-                let Some(chunk) = self.world.get_chunk(cx, cy, cz).filter(|c| c.has_shelves()) else { continue };
+                let Some(chunk) = self.world.chunk_for_block_read(cx, cy, cz).filter(|c| c.has_shelves()) else { continue };
                 let (ox, oy, oz) = (cx * CHUNK_SIZE as i32, cy * CHUNK_SIZE as i32, cz * CHUNK_SIZE as i32);
                 chunk.for_each_cell_of(block::COMMONS_SHELF, |x, y, z| {
                     f(self.world.meta_at(ox + x as i32, oy + y as i32, oz + z as i32));

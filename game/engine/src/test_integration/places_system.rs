@@ -122,6 +122,15 @@ fn a_creative_spell_freezes_a_place_and_does_not_pump_it() {
     h.server.world.village_anchors.insert((5, 5), [400, 64, 400]);
     let frozen = h.server.world.places.clone();
 
+    // The flag follows the mode on the very next tick, which is not a Places step, in both directions.
+    h.set_play_mode(PlayMode::Creative);
+    h.tick(1);
+    assert!(!places_phase::is_step_tick(h.server.tick_counter), "a tick between two steps");
+    assert!(h.server.world.places.creative, "Creative is seen on the tick it starts");
+    h.set_play_mode(PlayMode::Survival);
+    h.tick(1);
+    assert!(!places_phase::is_step_tick(h.server.tick_counter));
+    assert!(!h.server.world.places.creative, "and Survival on the tick it starts");
     h.set_play_mode(PlayMode::Creative);
     h.tick(20 * 10);
     let w = &h.server.world;

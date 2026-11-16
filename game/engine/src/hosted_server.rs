@@ -4582,6 +4582,8 @@ impl HostedServer {
         if !self.keep_holds.is_empty() {
             self.take_keep_gate_answers();
         }
+        // Tier 3 T §11.1 — the Places flag is current before any inbound edit is judged.
+        self.server.sync_places_creative();
         let closed_before_fill = self.process_inbound_packets();
         self.reap_slots(&closed_before_fill);
         self.server.tick();

@@ -2300,10 +2300,23 @@ impl World {
     /// counter says they hold one. Evicted columns are not seen. Sorted, so
     /// the list is deterministic.
     pub fn commons_areas(&self) -> Vec<crate::bloom::CommonsArea> {
+        self.commons_areas_in(self.chunks.iter())
+    }
+
+    /// [`Self::commons_areas`] over every section the world holds, the evicted store included
+    /// (a section has one home, so none is counted twice). What the Places system reads: a
+    /// Commons anywhere in a Place counts, whether or not its column is loaded (T §4.5, §4.7).
+    pub(crate) fn commons_areas_held(&self) -> Vec<crate::bloom::CommonsArea> {
+        self.commons_areas_in(self.chunks.iter().chain(self.evicted.iter()))
+    }
+
+    fn commons_areas_in<'a>(
+        &self,
+        sections: impl Iterator<Item = (&'a (i32, i32, i32), &'a Chunk)>,
+    ) -> Vec<crate::bloom::CommonsArea> {
         let mut out: Vec<(i32, i32)> = Vec::new();
-        for (&(cx, cy, cz), chunk) in self.chunks.iter().filter(|(_, c)| c.has_commons()) {
+        for (&(cx, _cy, cz), chunk) in sections.filter(|(_, c)| c.has_commons()) {
             let (ox, oz) = (cx * CHUNK_SIZE as i32, cz * CHUNK_SIZE as i32);
-            let _ = cy;
             chunk.for_each_cell_of(block::COMMONS_STONE, |x, _y, z| out.push((ox + x as i32, oz + z as i32)));
         }
         out.sort_unstable();

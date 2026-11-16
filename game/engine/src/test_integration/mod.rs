@@ -124,6 +124,7 @@ pub mod tick_determinism_lint; // Keep slice 1 — no wall clock or OS randomnes
 mod pace_lint; // Tier 3 S1 — a world's pace is written only on the paths T §2.2 names; unknown paces are refused.
 mod places; // Tier 3 S1 — the Hearth on the authority: founding, restoring, the break rule, the protection table.
 mod places_system; // Tier 3 S1 — the Places system on the authority and in the lend window: scans, Life, recounts, villages, expiry, Creative.
+mod places_reads; // Tier 3 S1 — what the Places reads see: evicted columns, every heat source.
 mod places_joined; // Tier 3 S1 — the Hearth for a joiner: a real HostedServer and RemoteClient.
 mod places_save; // Tier 3 S1 — WorldSave field 64: old saves, a torn meta, export, handover, Shelf baselines, lifetime.
 pub(crate) mod tick_bench; // Keep slice 1 — #[ignore] release bench of GameServer::tick (handoff §8).
