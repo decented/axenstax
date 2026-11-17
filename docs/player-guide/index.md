@@ -58,6 +58,8 @@ quick first-five-minutes summary.
 - **[The Site Board](site-board.md)** — a shared job list for a crew (not the J-key Challenge Board)
 - **[Who Built It](who-built-it.md)** — block credit, Plan credit lines on the plaque, and Worn Paths
 - **[The Grey Quarry](grey-quarry.md)** — a Trial: bring a stripped quarry back to life
+- **[Places and the Turn](places.md)** — pace, short and plentiful, and food that fills more in a place that has plenty
+- **[The Hearth](the-hearth.md)** — found a place with a Hearth and read its window
 - **[The Tally](the-tally.md)** — the off-by-default grown-ups' panel
 
 ### More reference

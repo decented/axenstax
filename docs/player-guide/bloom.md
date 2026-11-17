@@ -74,12 +74,15 @@ In **Creative** mode places stay vivid. Bloom is shown, but nothing there turns 
 
 ## Where it runs
 
-Bloom works in single-player, on a LAN, online and in the web taster. It is only ever about colour, sound and life. It never changes how hard the game is, what drops, or what you can do.
+Bloom works in single-player, on a LAN, online and in the web taster. Bloom itself is only ever about colour, sound and life. It never changes how hard the game is, what drops, or what you can do.
+
+In a world that has a turn, a place can give something: food that fills more and hunger that comes slower. That comes from the place's **Hearth**, not from the colour you see. A place can look green at its edge and still be quiet by the Hearth's reckoning, and a quiet place gives nothing. See **[Places and the Turn](places.md)** and **[The Hearth](the-hearth.md)**.
 
 Grown-ups can see world-wide totals in the **[Tally](the-tally.md)**. Those are about the whole world, never about a person.
 
 ## See also
 
+- **[Places and the Turn](places.md)** — what a place gives, and the Hearth that keeps its count.
 - **[The Grey Quarry](grey-quarry.md)** — a Trial where you bring a stripped quarry back to life.
 - **[Farming](farming.md)** — crops, and why a mixed field stays well.
 - **[Bring a Place Back to Life](https://learn.axenstax.com/docs/journey/learn-journey/bring-a-place-back-to-life.md)** — the step-by-step lesson.

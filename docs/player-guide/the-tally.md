@@ -37,6 +37,16 @@ It is a personal setting on that computer. Quality presets never change it. The 
 | Time | Places lived in over many days |
 | Places measured | How many places the figures come from |
 
+**Places**, for the whole world, in a world that has a turn:
+
+| Row | What it is |
+|---|---|
+| Pace | The world's pace in words: Sprint, Steady or Saga, or "no turn" |
+| Camps, Wild places and so on | How many places stand at each stage; only stages that have a place are listed |
+| A material, with a step word | For any material that is turning, one row per step ("under way, 2 places") |
+
+These are figures about places. There is no tide, no percentage and nothing about a person. See **[Places and the Turn](places.md)**.
+
 ## What it is not
 
 - **It is about the world, never a person.** There are no names and no per-child figures.
@@ -54,4 +64,5 @@ It is a personal setting on that computer. Quality presets never change it. The 
 ## See also
 
 - **[How Places Come Alive](bloom.md)**
+- **[Places and the Turn](places.md)**
 - **[Maps & Coordinates](maps-and-coords.md)** — the F3 overlay.

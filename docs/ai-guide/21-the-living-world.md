@@ -1,4 +1,4 @@
-<!-- SOURCE: game/engine/src/{bloom/ (field.rs, level.rs, present.rs, people.rs, eco.rs), feast.rs, commons.rs, authorship.rs, use_record.rs, path_wear.rs, blight.rs, shelf.rs, site_board.rs, crew_mood.rs, succession.rs, plan_builds.rs, tally.rs, tally_ui.rs, gardener_lines.rs, place_trial.rs, crafting_catalogue.rs}, assets/scenarios/explorer-grey-quarry.json, docs/spec/05-gameplay-systems.md §16 | Verified against code 2026-11-09 -->
+<!-- SOURCE: game/engine/src/{bloom/ (field.rs, level.rs, present.rs, people.rs, eco.rs), feast.rs, commons.rs, authorship.rs, use_record.rs, path_wear.rs, blight.rs, shelf.rs, site_board.rs, crew_mood.rs, succession.rs, plan_builds.rs, tally.rs, tally_ui.rs, gardener_lines.rs, place_trial.rs, crafting_catalogue.rs, places/, places_phase.rs, places_fed.rs, places_edge.rs, hearth_ui.rs, hearth_game.rs}, assets/scenarios/explorer-grey-quarry.json, docs/spec/05-gameplay-systems.md §16, §16.13 | Verified against code 2026-11-09; section 11 (Places, Tier 3 S1) checked against the S1 build 2026-11-17 -->
 
 # 21 — The Living World (act two)
 
@@ -26,6 +26,7 @@ The level moves slowly down and quicker up ("slow drift, fast recovery"). Stages
 - Birdsong is by day, insects by night, nothing in rain or at twilight. Sounds are soft and low.
 - A **Creative** world is kept vivid (it never drops below a floor), so it never looks grey.
 - **Bloom changes how things look and sound. It does not change how crops, animals or villagers behave.** Do not tell a player that a lively place grows crops faster or spawns better animals; that is not in the game.
+- Bloom colour is only the player's own screen. What a place *gives* in a world with a turn (section 11) is decided by its Hearth, so a place can look green and still be quiet.
 
 ## 2. The Feast
 
@@ -73,18 +74,29 @@ A Plan's plaque names the Plan's author (shortened) and the Plans it came after,
 
 ## 10. The grown-up panel (adults only)
 
-Behind **Settings → "Grown-up panel (F3)"**, **off by default**, press F3 to see the **Tally** (blocks mined and placed, items crafted, smelts taken, vendor trades, items in storage) and **world bloom** (life, ideas, people together, time). These are totals for the **world**, never for a person, and a child is never shown them. On a dedicated server the same figures go to the console. Do not call the Tally a score.
+Behind **Settings → "Grown-up panel (F3)"**, **off by default**, press F3 to see the **Tally** (blocks mined and placed, items crafted, smelts taken, vendor trades, items in storage) and **world bloom** (life, ideas, people together, time), and, in a world with a turn, a **Places** block (the pace and how many places stand at each stage). These are totals for the **world**, never for a person, and a child is never shown them. On a dedicated server the same figures go to the console. Do not call the Tally a score.
 
-## 11. How to talk about it
+## 11. Places and the turn (only what is built)
+
+In a world made with a **pace** (Sprint, Steady or Saga, chosen when the world is made and never changed), a **Hearth** (eight cobblestone round a campfire) founds a **place** over the 9 x 9 chunk columns round it, and each village the world made is a place too. Worlds from before this, Creative and flat worlds, the Workshop and Trial arenas have **no turn**: a Hearth there is an ordinary block.
+
+- A place's five materials, **Food, Wood, Stone, Iron, Air**, are each **Short**, **Turning** (shown as "just begun", "under way", "well on", "nearly there") or **Plentiful**. **Only Food can turn today.** Food needs variety of crops, a pair or more of each farm animal kind, a kitchen and a feast; the Hearth window lists what a place is short of.
+- A place has to be **alive**. A grey, stripped or walled-in place goes quiet and gives nothing, whatever colour a player sees. A place moves only while someone stands in it, and not at all in Creative.
+- **Food Plentiful makes a Camp, which gives freedom from hunger** to everyone standing in it, whoever they are: food fills half as much again, hunger comes half as often, health comes back twice as fast. It stays behind when you walk out.
+- The **Hearth window** opens with Use on the Hearth: stage, five materials in words, what the place is short of, and the people of the place by name. No bar, no number. Only the founder can take a Hearth down in Survival, and only while the place is Wild or Camp.
+- Rules to hold: the turn belongs to a **place**, never a person; there is no score, rank or contribution count; nothing it gives can be traded or turned into anything; never call a place "safe" or say it cannot be harmed.
+
+## 12. How to talk about it
 
 - Lead with the feeling: a grey place waking up, birds coming back, a table full of friends.
 - Say "place" and "world", not "player's bloom". Never compare worlds or friends.
 - If asked "what do I get for it?": the answer is that the place comes alive. There is no reward, no points and no sats.
-- If asked "does it change the game?": colour, sound and small creatures of light and pollen change. Crops, animals and villagers do not.
+- If asked "does it change the game?": bloom itself changes colour, sound and small creatures of light and pollen; crops, animals and villagers do not read it. One thing does change what you can do: in a world made with a pace, a place with plenty of food (a Camp) fills you more when you eat and makes you hungry more slowly, for everyone standing in it (section 11). Nothing else changes yet, and nothing is a score.
 
 ## Deferred / not yet — do not present as available
 
-- **Effects of bloom on crops, animals or villagers.** Presentation only today.
+- **Effects of bloom colour on crops, animals or villagers.** Colour is presentation only. The one thing a place gives today is freedom from hunger in a Camp (section 11).
+- **Anything beyond Food turning:** Wood, Stone, Iron and Air stay Short, so no place is above a Camp. There are no guests or standing yet (everyone in a place treats it alike), no free building of wood, stone or iron, no mills, no quiet nights or fear rule, no crews, no blimp or Great Work. Do not promise any of them.
 - **Seasons, weathering and moss on old builds, ruins as generated places, forest regrowth.** Not in the game.
 - **Plans moving between worlds** (federation), and any change to Plan licences.
 - **More act-two trials** than the Grey Quarry (a feast trial, a blight trial and the like).

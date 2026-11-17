@@ -50,12 +50,17 @@ Walk over the same grass often enough and it wears into a **Worn Path**.
 
 Half-worn grass is not saved. Only the finished path is.
 
+## The Hearth's founder
+
+A place started by a **[Hearth](the-hearth.md)** remembers who set it down, and its Hearth window lists the people of the place by name. That is kept on the computer that holds the world, like block credit, and it goes no further than the window of someone who opens that Hearth. A world exported to a file keeps its places and leaves the founder out. See **[Places and the Turn](places.md)**.
+
 ## Lived in
 
 The world also notes which places people come back to and sleep in, as a count of days per place. It holds no names. It is why a place people use over many days can bloom a little more. It is kept when you export a world, because it holds no identities.
 
 ## See also
 
+- **[The Hearth](the-hearth.md)**
 - **[Commons](commons.md)**
 - **[How Places Come Alive](bloom.md)**
 - **[Build Schematics](build-schematics.md)**

@@ -1,0 +1,50 @@
+# The Hearth
+
+The **Hearth** is the block a place is built round. Put one down and the land round it becomes a **place**; open it and it tells you how that place is doing. For what a place does, see **[Places and the Turn](places.md)**.
+
+A Hearth only does this in a world that has a **turn**, that is, one made with a pace. In any other world it is an ordinary block that founds nothing and opens nothing.
+
+## Make it
+
+Eight cobblestone in a ring round one **campfire**, in a crafting grid. It is in the recipe book. The Hearth is placed by hand only: a Plan build never lays one.
+
+## Put it down
+
+Placing a Hearth in open land **founds a place**: the **9 x 9 chunk columns** round the Hearth's own column, 144 blocks across, at every height. You become its **founder**.
+
+- If the land is **claimed**, that is, the 9 x 9 columns round the new Hearth would overlap another place, the Hearth is refused: "This land is claimed."
+- If it stands inside a **village**, it does not found anything. It becomes that village's hearth. If the village already has one: "This place has a hearth."
+- If the world holds as many places as it can: "This world can't hold another place."
+- On a joined game, you need to be **signed in** to found a place: "Sign in to found a place." Nothing is taken from you when it is refused.
+- If you put a Hearth back in the same chunk column as one that was taken down within the last few days, the old place **comes back** as it was.
+
+You can build, plant and keep animals inside a place exactly as you did before. The Hearth only adds what a place gives.
+
+## Open it
+
+**Use** on the Hearth, with whatever key or button you have Use on. The window opens for you alone. Nobody else sees it. It closes with **Done**, with your back or inventory button, or when you walk away.
+
+It shows:
+
+- the **stage** of the place in its title, such as "Hearth: Camp";
+- the five **materials**, each **Short**, a step in words (just begun, under way, well on, nearly there) or **Plentiful**;
+- "This place has gone quiet." when it has, and otherwise, under "This place is short of", what the place could use next: somewhere green, open ground, a filled shelf, more kinds of crop, a kitchen, animals or a feast;
+- **People of this place**: the names of those who belong to it. Right now that is the one who founded it.
+
+There is no bar and no number anywhere in it. In split-screen each player has a window of their own.
+
+## Breaking it
+
+- A Hearth stands against **blasts, pistons and fire**. Nothing moves it and it does not burn.
+- In Survival, **only the founder** can take it down, and only while the place is **Wild or Camp**. Others are told: "Only people of this place can change that."
+- Once a place is bigger than a Camp: "This hearth belongs to the place now."
+- A village's Hearth has no founder, so nobody can take it down in Survival.
+- Taking a Hearth down does not delete the place. The place is **set aside** for a few days of play, keeping its land and what it had, so that putting a Hearth back restores it. After that it is forgotten and the land is free again.
+- **Creative** mode can always break a Hearth.
+- A copy of a world shared as a file keeps its places but leaves out who founded them. A Hearth with no founder cannot be taken down in Survival.
+
+## See also
+
+- **[Places and the Turn](places.md)**
+- **[Commons](commons.md)** — common ground inside a place keeps its own rules.
+- **[Who Built It](who-built-it.md)** — what the world remembers about who placed a block.
