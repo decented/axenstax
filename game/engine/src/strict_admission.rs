@@ -197,6 +197,7 @@ impl CorrectionRate {
 
     /// How many corrections count in the last [`CORRECTION_WINDOW_TICKS`] window's bound (the
     /// protection refusals' do not).
+    #[cfg(test)]
     pub fn counted(&self) -> usize {
         self.recent.len()
     }
