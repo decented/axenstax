@@ -189,7 +189,8 @@ fn an_impossible_verdict_keeps_todays_placed_and_authored_block() {
 }
 
 /// `UseKind::transforms_in_place` is exactly the four kinds, and `keeps_author` needs a verdict that
-/// agrees: tested over every kind and every verdict, so a new kind has to choose.
+/// agrees AND a cell the kind works on (review of B3): tested over every kind and every verdict, so a
+/// new kind has to choose.
 #[test]
 fn transforms_in_place_is_exactly_tap_till_salt_and_grow_crop() {
     let mut transforming = Vec::new();
@@ -197,10 +198,73 @@ fn transforms_in_place_is_exactly_tap_till_salt_and_grow_crop() {
         if kind.transforms_in_place() {
             transforming.push(kind);
         }
+        // An input and its output for the kind (any for a kind that transforms nothing).
+        let (old, new) = match kind {
+            UseKind::Till => (block::DIRT, block::TILLED_SOIL),
+            UseKind::Salt => (block::GRASS, block::SALT_PATH),
+            UseKind::TapRubber => (block::RUBBER_LOG, block::RUBBER_LOG_TAPPED),
+            UseKind::GrowCrop => (block::WHEAT_STAGE_0, block::WHEAT_STAGE_1),
+            _ => (block::AIR, block::STONE),
+        };
         for verdict in [Verdict::Legal, Verdict::Drift, Verdict::Impossible, Verdict::Unexplained] {
             let expected = kind.transforms_in_place() && matches!(verdict, Verdict::Legal | Verdict::Drift);
-            assert_eq!(keeps_author(kind, verdict), expected, "{kind:?} judged {verdict:?}");
+            assert_eq!(keeps_author(kind, verdict, old, new), expected, "{kind:?} judged {verdict:?}");
+            // A cell the kind does not work on, or an output it does not make, is never a transformation.
+            assert!(!keeps_author(kind, verdict, block::STONE, new), "{kind:?} over stone");
+            assert!(!keeps_author(kind, verdict, old, block::STONE), "{kind:?} into stone");
         }
     }
     assert_eq!(transforming, vec![UseKind::GrowCrop, UseKind::Salt, UseKind::TapRubber, UseKind::Till]);
+}
+
+/// Review of B3 — a `Drift` verdict only says the kind could explain the new block from some world,
+/// so it must not exempt an edit from the guest rule on its own: a tag has to ride a cell the kind
+/// works on. A Mirror guest sending `STONE -> SALT_PATH` with a Salt tag over the founder's stone, a
+/// tap tag over it, a crop accelerator that changes the species or replaces a non-crop: each is judged
+/// an ordinary edit and refused (the founder's block stands, its author kept). The genuine
+/// transformations of the same cells, by the same guest, still go through.
+#[test]
+fn a_tag_over_a_block_its_kind_does_not_work_on_is_no_transformation() {
+    let mut rig = rig("drift-no-exemption");
+    rig.set(FLOOR, block::TILLED_SOIL);
+    rig.give(0, mat(MaterialId::Salt), 8);
+    rig.give(1, mat(MaterialId::Bonemeal), 8);
+    rig.give(2, mat(MaterialId::Bucket), 1);
+    rig.give(3, Item::Tool(Tool::new(ToolType::Hoe, ToolMaterial::Stone)), 1);
+    let founder = AuthorKey::Local(0);
+
+    // Salt over the founder's stone.
+    put(&mut rig, ABOVE, block::STONE, Some(&founder));
+    rig.use_at(UseKind::Salt, ABOVE, block::SALT_PATH, 0);
+    assert_eq!(rig.block(ABOVE), block::STONE, "salt over a member's stone is refused");
+    assert_eq!(author(&mut rig, ABOVE), Some(founder.clone()));
+
+    // A tap over the founder's stone, and a tilling of it.
+    rig.c.hot = 2;
+    rig.use_at(UseKind::TapRubber, ABOVE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(ABOVE), block::STONE, "a tap tag over stone is refused");
+    rig.c.hot = 3;
+    rig.use_at(UseKind::Till, ABOVE, block::TILLED_SOIL, 0);
+    assert_eq!(rig.block(ABOVE), block::STONE, "a tilling tag over stone is refused");
+
+    // Bone meal that changes the founder's crop species, and bone meal over a non-crop.
+    rig.c.hot = 1;
+    put(&mut rig, ABOVE, block::WHEAT_STAGE_0, Some(&founder));
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::CARROT_STAGE_1, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_0, "a different species is refused");
+    put(&mut rig, ABOVE, block::STONE, Some(&founder));
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::WHEAT_STAGE_1, 0);
+    assert_eq!(rig.block(ABOVE), block::STONE, "bone meal over a non-crop is refused");
+    assert_eq!(author(&mut rig, ABOVE), Some(founder.clone()), "the founder stays the author of every refused cell");
+
+    // The control: the genuine salting of the founder's grass, and a stage on the same crop, go through.
+    rig.c.hot = 0;
+    put(&mut rig, SOIL_BESIDE, block::GRASS, Some(&founder));
+    rig.use_at(UseKind::Salt, SOIL_BESIDE, block::SALT_PATH, 0);
+    assert_eq!(rig.block(SOIL_BESIDE), block::SALT_PATH, "a real salting is no break");
+    rig.c.hot = 1;
+    put(&mut rig, ABOVE, block::WHEAT_STAGE_0, Some(&founder));
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::WHEAT_STAGE_1, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_1, "a real stage on the same crop is no break");
+    assert_eq!(author(&mut rig, ABOVE), Some(founder), "and the founder stays its author");
 }

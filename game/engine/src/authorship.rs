@@ -495,13 +495,45 @@ impl crate::GameState {
         if self.world.authors.is_empty() {
             return false;
         }
+        // Tier 3 S2 (review of B3) — a door's two halves go together (the break clears the other
+        // half, `clear_door_pair`), so both cells are asked before either is cleared: a refused
+        // companion refuses the whole break.
+        if self.local_cell_protected(pidx, cell, transform) {
+            return true;
+        }
+        if let Some(other) = self.door_companion_of(cell)
+            && self.local_cell_protected(pidx, other, transform)
+        {
+            return true;
+        }
+        false
+    }
+
+    /// The other half of the door at `cell` (what a break there clears together with it,
+    /// `clear_door_pair`'s rule), if the cell holds a door and its matching half stands.
+    pub(crate) fn door_companion_of(&self, cell: [i32; 3]) -> Option<[i32; 3]> {
+        let [x, y, z] = cell;
+        if !crate::block_shape::is_door(self.world.get_block(x, y, z)) {
+            return None;
+        }
+        let top = crate::block_shape::door_is_top(self.world.meta_at(x, y, z));
+        let oy = if top { y - 1 } else { y + 1 };
+        (crate::block_shape::is_door(self.world.get_block(x, oy, z))
+            && crate::block_shape::door_is_top(self.world.meta_at(x, oy, z)) != top)
+            .then_some([x, oy, z])
+    }
+
+    /// The Commons rule and the guest rule (T §7.5) for one cell, with the toast of the refusal.
+    fn local_cell_protected(&mut self, pidx: usize, cell: [i32; 3], transform: bool) -> bool {
         let who = self.author_for_seat(pidx);
         if !self.world.commons_protects(cell[0], cell[1], cell[2], who.as_ref()) {
             // Tier 3 S2 (T §7.5, the guest rule): a block another player placed, in a place the
-            // seat is not of. The line says whose it is to change, as the Hearth's does.
+            // seat is not of.
+            // Its line is the Commons' ("Someone else built this."), so a guest seat and a guest
+            // joiner (`SomeoneElsesBuild`) are told the same thing.
             if !transform && self.guest_seat_may_not_break(pidx, cell) {
                 self.toast = Some((
-                    crate::places::hearth::TOAST_GUEST.to_string(),
+                    SOMEONE_ELSE_BUILT_TOAST.to_string(),
                     web_time::Instant::now() + std::time::Duration::from_secs(2),
                 ));
                 return true;

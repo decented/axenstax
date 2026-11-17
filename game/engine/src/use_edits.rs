@@ -345,12 +345,44 @@ pub enum Verdict {
     Unexplained,
 }
 
-/// Tier 3 S2 (T §6.2) — does a use judged `verdict` keep its cell's placed bit and author? Only a
-/// transformation (`UseKind::transforms_in_place`) the server's own judge agrees with, `Legal` or
-/// `Drift`. Any other verdict (`Impossible`, `Unexplained`) keeps today's behaviour: a placed,
-/// authored block, so a modified client cannot launder air into a "natural" tapped log.
-pub const fn keeps_author(kind: UseKind, verdict: Verdict) -> bool {
-    kind.transforms_in_place() && matches!(verdict, Verdict::Legal | Verdict::Drift)
+/// Is `to` on the growth ladder of `from` (from `from` on, `growth::next_stage`)?
+fn on_ladder(from: BlockId, to: BlockId) -> bool {
+    let mut stage = Some(from);
+    while let Some(s) = stage {
+        if s == to {
+            return true;
+        }
+        stage = crate::growth::next_stage(s);
+    }
+    false
+}
+
+/// Tier 3 S2 (T §6.2, review of B3) — is `old -> new` really the transformation `kind` makes: the
+/// cell's current block is one the kind's rule works on and the new block is its output? A hoe on
+/// what it tills, salt on what it converts, a tap on a tappable log, an accelerator on a crop and
+/// the same crop's ladder (one stage on, or the other way round where the server's crop has moved
+/// on). The same input tests the local arms and [`judge`] use.
+pub fn transforms_cell(kind: UseKind, old: BlockId, new: BlockId) -> bool {
+    match kind {
+        UseKind::Till => tills(old) && new == block::TILLED_SOIL,
+        UseKind::Salt => crate::snowfall::target_block_accepts_salt_path(old) && new == block::SALT_PATH,
+        UseKind::TapRubber => crate::rubber::is_tappable(old) && new == block::RUBBER_LOG_TAPPED,
+        UseKind::GrowCrop => {
+            crate::growth::is_crop(old) && is_grown_stage(new) && (on_ladder(old, new) || on_ladder(new, old))
+        }
+        _ => false,
+    }
+}
+
+/// Tier 3 S2 (T §6.2) — does a use judged `verdict`, turning `old` into `new`, keep its cell's
+/// placed bit and author? Only a transformation (`UseKind::transforms_in_place`) the server's own
+/// judge agrees with (`Legal` or `Drift`) AND whose input the cell holds and whose output the new
+/// block is ([`transforms_cell`]): a `Drift` verdict only says the kind could explain `new` from
+/// some world, so a Salt tag over a member's stone is no salting. Any other use keeps today's
+/// behaviour, an ordinary edit (a placed, authored block, the guest rule applying), so a modified
+/// client cannot launder air into a "natural" tapped log or break a block under a tag.
+pub fn keeps_author(kind: UseKind, verdict: Verdict, old: BlockId, new: BlockId) -> bool {
+    kind.transforms_in_place() && matches!(verdict, Verdict::Legal | Verdict::Drift) && transforms_cell(kind, old, new)
 }
 
 /// The server's verdict on a use's outcome, read before the edit lands.

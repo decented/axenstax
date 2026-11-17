@@ -303,7 +303,7 @@ impl HostedServer {
     /// [`Self::queue_live_correction_replace`], so a client that never
     /// respawns can't draw a whole-window sync per superseded action.
     pub(super) fn queue_correction_replace(&mut self, i: usize) {
-        if !self.admit_correction_replace(i) { return; }
+        if !self.admit_correction_replace(i, true) { return; }
         let sp = &self.server.players[i];
         let fold = crate::window_events::effective_window_and_debt(sp);
         let n = self.send_inventory_sync(i, fold.window, fold.debt);
@@ -365,6 +365,34 @@ impl HostedServer {
         // BRIDGE: the refused action's suffix is superseded, not replayed (Decision 16) — replace in S3 (recovery bundle + replay)
         self.queue_live_correction_replace(i);
     }
+    /// Tier 3 S2 (review of B3) — [`Self::refuse_typed_action_at`] for a refusal of a PROTECTED
+    /// block (T §7.5: the guest rule, a Commons, a Place's Hearth, `Protected`). The block undo
+    /// and the `Refused` row are the same, but an honest guest can keep asking for it (a held
+    /// break on a member's torch), each time predicting a window change the server did not make,
+    /// so its whole-window correction is neither counted towards the rate bound that ends in
+    /// `FellBehind` nor sent more than once per
+    /// [`crate::strict_admission::PROTECTION_CORRECTION_INTERVAL_TICKS`]: the rest are owed and
+    /// flushed by [`Self::flush_owed_protection_correction`]. A flood stays bounded by the
+    /// per-tick edit budget and its send-back credits.
+    pub(super) fn refuse_typed_action_protected(&mut self, i: usize, action: ActionHeader, cells: &[[i32; 3]], kind: RefusalKind) {
+        if !self.strict_slot(i) {
+            return self.refuse_typed_action_at(i, action, cells, kind);
+        }
+        self.server.players[i].strict_refusals.note(kind);
+        if !self.complete_typed_noop_at(i, action, ActionFate::Refused, cells) { return; }
+        let now = self.server.tick_counter;
+        if self.server.players[i].strict_corrections.protection_admit(now) {
+            self.queue_live_correction_replace_as(i, false);
+        }
+    }
+    /// The coalesced correction a protection refusal owed, once its interval is over (every tick,
+    /// per seat, before its actions are served).
+    pub(super) fn flush_owed_protection_correction(&mut self, i: usize) {
+        let now = self.server.tick_counter;
+        if self.strict_slot(i) && self.server.players[i].strict_corrections.protection_take_owed(now) {
+            self.queue_live_correction_replace_as(i, false);
+        }
+    }
     /// C3d run 16 — a refusal for a WORLD FACT the client could not know
     /// (its swing out of reach on the server, early on the swing schedule,
     /// at a target gone, dead or its own pet; run 17: a shot early on the
@@ -419,18 +447,23 @@ impl HostedServer {
     /// `strict_admission::MAX_CORRECTIONS_PER_WINDOW` per
     /// `CORRECTION_WINDOW_TICKS`; the next is a `FellBehind` teardown.
     pub(super) fn queue_live_correction_replace(&mut self, i: usize) {
-        if !self.admit_correction_replace(i) { return; }
+        self.queue_live_correction_replace_as(i, true);
+    }
+    /// [`Self::queue_live_correction_replace`], `counted` or not in the seat's correction rate.
+    /// Only a refusal for a protected block goes uncounted ([`Self::refuse_typed_action_protected`]).
+    fn queue_live_correction_replace_as(&mut self, i: usize, counted: bool) {
+        if !self.admit_correction_replace(i, counted) { return; }
         let fold = crate::window_events::effective_window_and_debt(&self.server.players[i]);
         self.send_inventory_sync(i, fold.window, fold.debt);
     }
     /// Shared by both correction paths: `false` when one already waits
     /// (nothing queued), or when the seat was torn down at the rate bound or
     /// the reserved fit. On `true` the deque's room is reserved.
-    fn admit_correction_replace(&mut self, i: usize) -> bool {
+    fn admit_correction_replace(&mut self, i: usize, counted: bool) -> bool {
         let now = self.server.tick_counter;
         let sp = &mut self.server.players[i];
         if sp.window_events.replace_waiting() { return false; }
-        if !sp.strict_corrections.admit(now) {
+        if counted && !sp.strict_corrections.admit(now) {
             self.strict_bridge_teardown(i, StrictTeardown::FellBehind, CORRECTION_RATE_DETAIL);
             return false;
         }

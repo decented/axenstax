@@ -104,7 +104,13 @@ impl WaterSystem {
     fn freeze_adjacent_lava(world: &mut World, x: i32, y: i32, z: i32, dirty: &mut Vec<(i32, i32, i32)>) {
         for &(dx, dy, dz) in &[(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
             let (nx, ny, nz) = (x + dx, y + dy, z + dz);
-            if world.get_block(nx, ny, nz) == block::LAVA && world.is_column_present_at(nx, nz) {
+            // Tier 3 S2 (review of B3, T §7.5) — a lava source a player built inside a place, in
+            // Survival, is not quenched (`places::protect::spares`: fluids replace nothing a place
+            // spares); outside places and in Creative nothing changes.
+            if world.get_block(nx, ny, nz) == block::LAVA
+                && world.is_column_present_at(nx, nz)
+                && !crate::places::protect::spares(world, (nx, ny, nz), None)
+            {
                 world.set_block(nx, ny, nz, block::OBSIDIAN);
                 world.set_meta((nx, ny, nz), 0); // the lava's flow level goes with it
                 dirty.push((nx, ny, nz));
@@ -228,6 +234,10 @@ impl WaterSystem {
             }
 
             for (ox, oy, oz) in orphans {
+                // Tier 3 S2 (review of B3) — a cell a place spares is left as it is.
+                if crate::places::protect::spares(world, (ox, oy, oz), None) {
+                    continue;
+                }
                 world.set_block(ox, oy, oz, block::AIR);
                 world.set_meta((ox, oy, oz), 0); // clear the depth level
                 dirty.push((ox, oy, oz));

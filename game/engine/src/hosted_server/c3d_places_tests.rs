@@ -415,3 +415,87 @@ fn a_strict_guest_joiner_cannot_break_a_members_block_in_a_place() {
     j.assert_honest("a member's break");
     assert_eq!(j.hs.server.world.get_block(theirs[0], theirs[1], theirs[2]), AIR);
 }
+
+/// A Strict guest and a founded place with the founder's Hearth, for the guest rule's tests: the
+/// joiner is verified (`pk`), so a guest of the place until it is given a row.
+fn strict_guest(tag: &str) -> (Joined, AuthorKey, AuthorKey) {
+    let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&[0x72; 32]).unwrap()).public_key().to_bytes();
+    let me = AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&pk));
+    let mut j = strict(tag, Some(pk));
+    let founder = crate::test_integration::places::FOUNDER;
+    crate::test_integration::places::place_hearth(&mut j.hs.server.world, (30, 80, 30), &founder).expect("a Place");
+    (j, me, founder)
+}
+
+/// Review of B3 — an honest Strict guest who holds the break on a member's torch is refused every
+/// tick (its client holds no author table, so it predicts the break and tries again each time the
+/// block is put back). Each refusal used to queue a whole-window correction that counted towards the
+/// rate bound, so the ninth in 100 ticks tore the session down (`FellBehind`). A refusal for a
+/// protected block now sends the block undo as before, but its corrections are uncounted and at
+/// most one goes per interval, the rest owed: after 200 ticks the guest is still connected, the
+/// torch stands, its window is the server's and no correction was counted.
+#[test]
+fn a_strict_guest_holding_a_break_on_a_members_torch_stays_connected() {
+    let theirs = CELLS[0];
+    let (mut j, _me, founder) = strict_guest("guest-torch");
+    j.hs.server.world.place_player_block_as(theirs[0], theirs[1], theirs[2], crate::block::TORCH, Some(&founder));
+    j.world.set_block(theirs[0], theirs[1], theirs[2], crate::block::TORCH);
+    for tick in 0..200 {
+        j.harvest(theirs, 1);
+        j.pump();
+        assert!(
+            matches!(j.rc.state, crate::remote_client::ConnectionState::Connected { .. }),
+            "still connected at tick {tick}"
+        );
+    }
+    // A quiet stretch: the correction the coalescing owed goes.
+    for _ in 0..40 {
+        j.pump();
+    }
+    j.assert_honest("200 ticks of refused breaks");
+    assert_eq!(j.hs.server.world.get_block(theirs[0], theirs[1], theirs[2]), crate::block::TORCH, "the torch stands on the server");
+    assert_eq!(j.world.get_block(theirs[0], theirs[1], theirs[2]), crate::block::TORCH, "and on the guest's screen");
+    assert_eq!(j.hs.server.world.author_at(theirs[0], theirs[1], theirs[2]), Some(&founder), "its author kept");
+    assert!(j.sp().strict_refusals.stale_world >= 150, "every attempt was refused: {:?}", j.sp().strict_refusals);
+    assert_eq!(j.sp().strict_corrections.counted(), 0, "none of the corrections counted towards the rate bound");
+}
+
+/// Review of B3 — a door whose halves have different authors (a member's Plan re-authored one half
+/// of a guest's door): the guest may not break its own half, for that clears the member's, so the
+/// whole break is refused and both halves stand; with both halves its own, it breaks both.
+#[test]
+fn a_strict_guest_cannot_break_its_door_half_to_clear_a_members() {
+    let lower = CELLS[0];
+    let upper = [lower[0], lower[1] + 1, lower[2]];
+    let (mut j, me, founder) = strict_guest("guest-door");
+    let bottom_meta = crate::meta::with_facing(0, crate::meta::Facing::North);
+    let top_meta = crate::use_edits::door_top_meta(bottom_meta);
+    for (cell, who, meta) in [(lower, &me, bottom_meta), (upper, &founder, top_meta)] {
+        j.hs.server.world.place_player_block_as(cell[0], cell[1], cell[2], crate::block::OAK_DOOR, Some(who));
+        j.hs.server.world.set_meta((cell[0], cell[1], cell[2]), meta);
+        j.world.set_block(cell[0], cell[1], cell[2], crate::block::OAK_DOOR);
+        j.world.set_meta((cell[0], cell[1], cell[2]), meta);
+    }
+    j.harvest(lower, 1);
+    let action = j.newest_header();
+    j.pump();
+    assert_eq!(fate(&j, action), Some(ActionFate::Refused), "the break of its own half is refused");
+    assert_eq!(j.sp().strict_refusals.stale_world, 1, "a stale-world refusal: its client holds no author table");
+    j.assert_honest("a refused door break");
+    for (cell, who) in [(lower, &me), (upper, &founder)] {
+        assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), crate::block::OAK_DOOR, "{cell:?} stands");
+        assert_eq!(j.hs.server.world.author_at(cell[0], cell[1], cell[2]), Some(who), "with its author");
+        assert_eq!(j.world.get_block(cell[0], cell[1], cell[2]), crate::block::OAK_DOOR, "and on the guest's screen");
+    }
+
+    // The control: with the upper half its own as well, the break clears both.
+    j.hs.server.world.place_player_block_as(upper[0], upper[1], upper[2], crate::block::OAK_DOOR, Some(&me));
+    j.hs.server.world.set_meta((upper[0], upper[1], upper[2]), top_meta);
+    j.harvest(lower, 1);
+    let action = j.newest_header();
+    j.pump();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "a door that is all its own is its to break");
+    for cell in [lower, upper] {
+        assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), AIR, "{cell:?} is cleared");
+    }
+}

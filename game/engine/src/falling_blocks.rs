@@ -20,6 +20,18 @@ use crate::world::World;
 /// Scan radius around each player position (blocks).
 const SCAN_RADIUS: i32 = 16;
 
+/// Can a gravity block fall into the cell `(x, y, z)`: air, or water (which it displaces) unless a
+/// place spares it (Tier 3 S2, review of B3)? A falling block is a process with no actor, so it
+/// does not displace a water source a player built inside a place in Survival (`places::protect::
+/// spares`, T §7.5, the table's Falling row): it lands on top of it, as on any cell it cannot enter.
+fn can_fall_into(world: &World, x: i32, y: i32, z: i32) -> bool {
+    match world.get_block(x, y, z) {
+        block::AIR => true,
+        block::WATER => !crate::places::protect::spares(world, (x, y, z), None),
+        _ => false,
+    }
+}
+
 /// Run one 5 Hz falling-block pass. Gate upstream on `tick % 4 == 0`.
 ///
 /// Scans a `SCAN_RADIUS`-block cube around every player position and, for each
@@ -58,11 +70,8 @@ pub fn tick_falling_blocks(
                         continue;
                     }
                     let b = world.get_block(x, y, z);
-                    if registry.has_gravity(b) {
-                        let below = world.get_block(x, y - 1, z);
-                        if below == block::AIR || below == block::WATER {
-                            to_fall.push((x, y, z));
-                        }
+                    if registry.has_gravity(b) && can_fall_into(world, x, y - 1, z) {
+                        to_fall.push((x, y, z));
                     }
                 }
             }
@@ -77,10 +86,10 @@ pub fn tick_falling_blocks(
         if !registry.has_gravity(b) {
             continue;
         }
-        let below = world.get_block(x, y - 1, z);
-        if below != block::AIR && below != block::WATER {
+        if !can_fall_into(world, x, y - 1, z) {
             continue;
         }
+        let below = world.get_block(x, y - 1, z);
 
         // Spec 06 §2.2 — the player-placed flag travels with the block. A
         // falling block keeps its origin: player-placed sand stays placed at

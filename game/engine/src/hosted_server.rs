@@ -505,9 +505,11 @@ impl JoinerUse {
 
     /// Tier 3 S2 (T §6.2) — does this use change its cell without removing the block: a kind that
     /// `transforms_in_place`, with a verdict (`Legal`, `Drift`) that agrees the use explains the
-    /// change from this cell? Such an edit keeps the cell's placed bit and author.
-    fn keeps_author(&self) -> bool {
-        self.kind.is_some_and(|k| crate::use_edits::keeps_author(k, self.judged.verdict))
+    /// change from this cell (`old` is its block now, `new` what the edit leaves: the cell must hold
+    /// the kind's input and the new block be its output)? Such an edit keeps the cell's placed bit
+    /// and author.
+    fn keeps_author(&self, old: crate::block::BlockId, new: crate::block::BlockId) -> bool {
+        self.kind.is_some_and(|k| crate::use_edits::keeps_author(k, self.judged.verdict, old, new))
     }
 }
 
@@ -3534,6 +3536,24 @@ impl HostedServer {
         self.grant_to_joiner(i, vec![crate::fishing::roll_catch(seed)]);
     }
 
+    /// A refused block use: the outcome that takes and wears nothing, with `note` (the joiner
+    /// undoes nothing, it predicted nothing).
+    fn refuse_block_use(&mut self, i: usize, seq: u32, note: crate::item_actions::ItemNote) {
+        let pkt = protocol::serialize_packet(
+            protocol::PacketType::ItemActionOutcome,
+            &protocol::ItemActionOutcomePacket {
+                seq,
+                accepted: false,
+                consume_held: 0,
+                note: note.to_wire(),
+                window_event: 0,
+                wear_held: false,
+                bite_after: 0,
+            },
+        );
+        self.send_to_joined_slot(i, &pkt);
+    }
+
     /// C3b-2 — joiner `i` right-clicked the composter, drying rack,
     /// campfire, item frame or hive at `cell` with `held`, from hotbar slot
     /// `hotbar_slot` (`ItemAction::UseBlock`). Judged as a container open is
@@ -3571,20 +3591,7 @@ impl HostedServer {
         if plan_claimed {
             // C3c-3-fix (M2) — no block takes a Plan: refused before anything
             // is judged, nothing taken, nothing placed.
-            let pkt = protocol::serialize_packet(
-                protocol::PacketType::ItemActionOutcome,
-                &protocol::ItemActionOutcomePacket {
-                    seq,
-                    accepted: false,
-                    consume_held: 0,
-                    note: ItemNote::NothingToTake.to_wire(),
-                    window_event: 0,
-                    wear_held: false,
-                    bite_after: 0,
-                },
-            );
-            self.send_to_joined_slot(i, &pkt);
-            return;
+            return self.refuse_block_use(i, seq, ItemNote::NothingToTake);
         }
         // Tier 3 S2 B1 (T §7.5) — a strike: flint and steel or the Firestarter claimed, a keg or a
         // flammable block at the cell. Its own judging (`serve_strike`): `judge_block_use` names
@@ -3598,6 +3605,20 @@ impl HostedServer {
             return self.serve_feast(i, seq, cell, hotbar_slot, held);
         }
         let pos = (cell[0], cell[1], cell[2]);
+        // Tier 3 S2 (T §7.5, review of B3) — the guest rule covers harvesting: a bucket or shears on
+        // a hive another player placed, in a place the joiner is not of, takes nothing and wears
+        // nothing. Asked before the hive is read. (A machine or container's use is no harvest.)
+        if self.judge_block_use(i, cell) == Ok(crate::block_use::UseKind::Hive)
+            && crate::block_use::hive_harvests(held.as_ref())
+            && crate::places::protect::guest_may_not_break(
+                &self.server.world,
+                pos,
+                self.joiner_standing_key(i).as_ref(),
+                self.hearth_creative(),
+            )
+        {
+            return self.refuse_block_use(i, seq, ItemNote::NotHere);
+        }
         let stack = held.clone().map(|item| crate::item::ItemStack { item, count: 1 });
         let creative = self.server.play_mode.is_creative();
         let now = self.server.tick_counter;
@@ -4957,6 +4978,7 @@ impl HostedServer {
             let mut budget = EditTickBudget::default();
             // FU3 — the edits that waited past last tick's budget go first.
             self.process_waiting_edits(i, &mut budget);
+            self.flush_owed_protection_correction(i);
             self.process_typed_actions(i, &mut window_ops_this_tick, &mut item_actions_this_tick, &mut interacts_this_tick, &mut budget);
             if self.disconnected[i] { continue; }
             // C2b verify M4 — whether this client is replaying a backlog
@@ -6110,7 +6132,7 @@ impl HostedServer {
         // keeps the cell's author. Judged on the world as it stands, before the edit.
         let transform = use_tag.is_some_and(|t| {
             let before = self.server.world.get_block(bc.x, bc.y, bc.z);
-            self.judge_joiner_use(bc, before, t).keeps_author()
+            self.judge_joiner_use(bc, before, t).keeps_author(before, bc.new_block)
         });
         if let Err(why) = self.validate_block_edit_as(i, bc, hand, slot, transform) {
             log::debug!("Refused slot {i}'s edit at ({}, {}, {}): {why:?}", bc.x, bc.y, bc.z);
@@ -6257,7 +6279,7 @@ impl HostedServer {
             // `Impossible` tag on air turning into a tapped log) is placed and authored below.
             // S3 adds the free bit to what it keeps. B4: `note_cleared` / `note_author` are
             // skipped for a transformation at the same place.
-            let transformed = judged_use.is_some_and(|(kind, verdict)| crate::use_edits::keeps_author(kind, verdict));
+            let transformed = judged_use.is_some_and(|(kind, verdict)| crate::use_edits::keeps_author(kind, verdict, old_block, bc.new_block));
             if !transformed {
                 let placed = bc.new_block != crate::block::AIR && !yielded;
                 self.server.world.set_placed(bc.x, bc.y, bc.z, placed);
@@ -7008,6 +7030,16 @@ impl HostedServer {
             }
             if current != bc.new_block {
                 self.remote_authored_allows(i, bc.x, bc.y, bc.z, transform)?;
+                // Tier 3 S2 (review of B3) — breaking a door half clears the other
+                // (`clear_door_pair`), so the companion is asked the same questions before either
+                // half goes: a refused companion refuses the whole break (Mirror and Strict both
+                // pass here).
+                if crate::block_shape::is_door(current)
+                    && !crate::block_shape::is_door(bc.new_block)
+                    && let Some(pair) = self.live_door_pair([bc.x, bc.y, bc.z])
+                {
+                    self.remote_authored_allows(i, pair[0], pair[1], pair[2], false)?;
+                }
             }
             let npub = verified_npub(sp.verified_pubkey);
             let cell = (bc.x, bc.y, bc.z);
@@ -7089,7 +7121,7 @@ impl HostedServer {
     /// server's own judge explains as a transformation of the cell (`UseKind::transforms_in_place`,
     /// verdict `Legal` or `Drift`: a tap, a tilling, a salting, bone meal): that is no break, so the
     /// guest rule lets it through (the Commons rule above does not).
-    fn remote_authored_allows(&self, i: usize, x: i32, y: i32, z: i32, transform: bool) -> Result<(), EditRefusal> {
+    pub(super) fn remote_authored_allows(&self, i: usize, x: i32, y: i32, z: i32, transform: bool) -> Result<(), EditRefusal> {
         if self.server.world.authors.is_empty() {
             return Ok(());
         }
@@ -8105,6 +8137,14 @@ pub(crate) enum EditRefusal {
 }
 
 impl EditRefusal {
+    /// Tier 3 S2 (review of B3) — a refusal for a protected block or place (T §7.5: the guest rule
+    /// and Commons, `SomeoneElsesBuild`; a Hearth or Works block, `NotOfThisPlace`; `Protected`).
+    /// An honest Strict guest can keep asking for one, so its correction is coalesced and uncounted
+    /// ([`HostedServer::refuse_typed_action_protected`]).
+    pub(crate) const fn is_protection(self) -> bool {
+        matches!(self, EditRefusal::SomeoneElsesBuild | EditRefusal::NotOfThisPlace | EditRefusal::Protected)
+    }
+
     /// C3c-1-fix (M-4) — the note a refused use's notice carries
     /// (`RefusedUse::note`), an existing `ItemNote` code: out of reach for
     /// reach; "you can't use that here" for the play mode, a plot, an

@@ -170,7 +170,16 @@ pub const CORRECTION_WINDOW_TICKS: u64 = 100;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CorrectionRate {
     recent: std::collections::VecDeque<u64>,
+    /// Tier 3 S2 (review of B3) — the tick of the last whole-window correction sent for a
+    /// protection refusal (never counted in `recent`), and whether a later one was coalesced
+    /// away and is still owed.
+    protection_last: Option<u64>,
+    protection_owed: bool,
 }
+
+/// Tier 3 S2 (review of B3) — at most one whole-window correction per this many server ticks for
+/// the refusals of a protected block (the guest rule, a Commons, a Place's Hearth, `Protected`).
+pub const PROTECTION_CORRECTION_INTERVAL_TICKS: u64 = 20;
 
 impl CorrectionRate {
     /// May one more correction `Replace` go at server tick `now`? Records it
@@ -184,6 +193,42 @@ impl CorrectionRate {
         }
         self.recent.push_back(now);
         true
+    }
+
+    /// How many corrections count in the last [`CORRECTION_WINDOW_TICKS`] window's bound (the
+    /// protection refusals' do not).
+    pub fn counted(&self) -> usize {
+        self.recent.len()
+    }
+
+    /// Tier 3 S2 (review of B3) — may the correction of a refusal for a protected block go at
+    /// `now`? An honest guest who keeps trying to break a member's block is refused every tick
+    /// and each refusal predicted a window change, but the refusal is no sign of a client that
+    /// fell behind: its corrections do not count in [`MAX_CORRECTIONS_PER_WINDOW`], and at most
+    /// one goes per [`PROTECTION_CORRECTION_INTERVAL_TICKS`]. A correction held back is owed and
+    /// goes once the interval has passed ([`Self::protection_take_owed`]), so the client's window
+    /// still ends up the server's.
+    pub fn protection_admit(&mut self, now: u64) -> bool {
+        if self.protection_last.is_some_and(|last| now.saturating_sub(last) < PROTECTION_CORRECTION_INTERVAL_TICKS) {
+            self.protection_owed = true;
+            return false;
+        }
+        self.protection_last = Some(now);
+        self.protection_owed = false;
+        true
+    }
+
+    /// Is a coalesced protection correction owed and its interval over at `now`? Takes it.
+    pub fn protection_take_owed(&mut self, now: u64) -> bool {
+        if !self.protection_owed {
+            return false;
+        }
+        let ready = self.protection_last.is_none_or(|last| now.saturating_sub(last) >= PROTECTION_CORRECTION_INTERVAL_TICKS);
+        if ready {
+            self.protection_owed = false;
+            self.protection_last = Some(now);
+        }
+        ready
     }
 }
 

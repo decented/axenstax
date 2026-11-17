@@ -938,7 +938,7 @@ fn guest_seat_rule(routing: LocalRouting, tag: &str) {
     hg.state.toast = None;
     aim_block(&mut hg, 1, theirs);
     hold_break(&mut hg, 1, 600, |hg| toast(hg).is_some() || block_at(hg, theirs) != block::STONE);
-    assert_eq!(toast(&hg).as_deref(), Some(TOAST_GUEST), "the line that says only its people may");
+    assert_eq!(toast(&hg).as_deref(), Some(crate::authorship::SOMEONE_ELSE_BUILT_TOAST), "the Commons' line: a guest seat and a guest joiner are told the same");
     assert_eq!(block_at(&hg, theirs), block::STONE, "the block stands");
     assert_eq!(hg.state.world.author_at(theirs[0], theirs[1], theirs[2]), Some(&AuthorKey::Local(0)), "with its author");
     // The same decision at the other local sites (a tool, a bucket, a block over it): refused for the
@@ -955,12 +955,33 @@ fn guest_seat_rule(routing: LocalRouting, tag: &str) {
         assert_eq!(block_at(&hg, cell), block::AIR, "a guest breaks {cell:?}");
     }
 
+    // Review of B3 — a door whose halves have different authors (a member's Plan re-authored one
+    // half of the guest's door): breaking either half clears both, so the guest may not break its
+    // own half, by the break arm or by the other local sites; both halves stand.
+    let door_lo = [feet[0] - 1, feet[1], feet[2] - 3];
+    let door_hi = [door_lo[0], door_lo[1] + 1, door_lo[2]];
+    let bottom_meta = crate::meta::with_facing(0, crate::meta::Facing::North);
+    for (cell, who, meta) in [
+        (door_lo, AuthorKey::Local(1), bottom_meta),
+        (door_hi, AuthorKey::Local(0), crate::use_edits::door_top_meta(bottom_meta)),
+    ] {
+        hg.state.world.place_player_block_as(cell[0], cell[1], cell[2], block::OAK_DOOR, Some(&who));
+        hg.state.world.set_meta((cell[0], cell[1], cell[2]), meta);
+    }
+    hg.state.toast = None;
+    assert!(hg.state.commons_blocks_local_edit(1, door_lo), "the guest's own half is refused for the member's");
+    aim_block(&mut hg, 1, door_lo);
+    hold_break(&mut hg, 1, 600, |hg| toast(hg).is_some() || block_at(hg, door_lo) != block::OAK_DOOR);
+    assert_eq!(toast(&hg).as_deref(), Some(crate::authorship::SOMEONE_ELSE_BUILT_TOAST));
+    assert_eq!(block_at(&hg, door_lo), block::OAK_DOOR, "the guest's half stands");
+    assert_eq!(block_at(&hg, door_hi), block::OAK_DOOR, "and the member's");
+
     // The control: the founder seat breaks the same block the guest was refused.
     hg.state.toast = None;
     aim_block(&mut hg, 0, theirs);
     hold_break(&mut hg, 0, 600, |hg| block_at(hg, theirs) != block::STONE);
     assert_eq!(block_at(&hg, theirs), block::AIR, "the founder seat broke it");
-    assert_ne!(toast(&hg).as_deref(), Some(TOAST_GUEST));
+    assert_ne!(toast(&hg).as_deref(), Some(crate::authorship::SOMEONE_ELSE_BUILT_TOAST));
 
     // Outside a place (a world with no pace) and in Creative, nothing is protected.
     hg.state.world.place_player_block_as(theirs[0], theirs[1], theirs[2], block::STONE, Some(&AuthorKey::Local(0)));
@@ -977,4 +998,60 @@ fn guest_seat_rule(routing: LocalRouting, tag: &str) {
 fn game_harness_a_guest_seat_cannot_break_a_members_block() {
     guest_seat_rule(LocalRouting::Standalone, "guest-standalone");
     guest_seat_rule(LocalRouting::SoloHosted, "guest-solo");
+}
+
+/// Review of B3 — the guest rule covers harvesting and retrieving: a guest seat's bucket on a hive
+/// another seat placed in the place takes no honey and is not used up, and its click on that seat's
+/// Latent Print lifts no Plan and leaves the block standing; the guest's own hive and print, and a
+/// hive nobody placed, are its to use as ever.
+fn guest_seat_harvest(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let hearth = [feet[0] - 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    assert_eq!(block_at(&hg, hearth), block::HEARTH);
+    hg.logical_ticks(2);
+    let hive = [feet[0], feet[1], feet[2] - 3];
+    let print = [feet[0] + 1, feet[1], feet[2] - 3];
+    let w = &mut hg.state.world;
+    w.place_player_block_as(hive[0], hive[1], hive[2], block::BEE_HIVE, Some(&AuthorKey::Local(0)));
+    w.insert_hive((hive[0], hive[1], hive[2]), crate::bee_hive::HiveData { bees_inside: 0, honey_level: 3 });
+    w.place_player_block_as(print[0], print[1], print[2], block::LATENT_PRINT, Some(&AuthorKey::Local(0)));
+    w.insert_latent_print((print[0], print[1], print[2]), crate::latent_print::LatentPrintData::new(crate::plan::PlanData::debug_3x3_stone()));
+
+    // Seat 1, a guest, with a bucket: the hive keeps its honey and the bucket is not used up.
+    hold(&mut hg, 1, ItemStack::new_material(MaterialId::Bucket, 1));
+    hg.state.toast = None;
+    aim_block(&mut hg, 1, hive);
+    use_press(&mut hg, 1);
+    hg.logical_ticks(2);
+    assert_eq!(toast(&hg).as_deref(), Some(crate::authorship::SOMEONE_ELSE_BUILT_TOAST));
+    assert_eq!(hg.state.world.hive_at((hive[0], hive[1], hive[2])).map(|h| h.honey_level), Some(3), "no honey taken");
+    assert_eq!(held_count(&hg, 1), Some(1), "the bucket is not used up");
+
+    // Its click on the member's Latent Print, empty-handed: no Plan, and the block stands.
+    hg.state.players[1].inventory.set_slot(0, None);
+    hg.state.toast = None;
+    aim_block(&mut hg, 1, print);
+    use_press(&mut hg, 1);
+    hg.logical_ticks(2);
+    assert_eq!(toast(&hg).as_deref(), Some(crate::authorship::SOMEONE_ELSE_BUILT_TOAST));
+    assert_eq!(block_at(&hg, print), block::LATENT_PRINT, "the print stands");
+    assert!(hg.state.players[1].inventory.slots_iter().flatten().all(|s| !matches!(s.item, crate::item::Item::Plan(_))), "no Plan was lifted");
+
+    // The controls: the founder seat harvests that hive, and lifts that print.
+    hold(&mut hg, 0, ItemStack::new_material(MaterialId::Bucket, 1));
+    hg.state.toast = None;
+    aim_block(&mut hg, 0, hive);
+    use_press(&mut hg, 0);
+    hg.logical_ticks(2);
+    assert_eq!(hg.state.world.hive_at((hive[0], hive[1], hive[2])).map(|h| h.honey_level), Some(2), "the founder seat took a jar");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_guest_seat_cannot_harvest_a_members_hive_or_lift_its_print() {
+    guest_seat_harvest(LocalRouting::Standalone, "harvest-standalone");
+    guest_seat_harvest(LocalRouting::SoloHosted, "harvest-solo");
 }

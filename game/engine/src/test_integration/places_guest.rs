@@ -120,6 +120,42 @@ fn a_guest_joiner_cannot_break_a_members_block_in_a_place() {
     assert_eq!(verdict(&hs, slot, &edit(others, block::AIR)), Ok(()), "no pace, no place");
 }
 
+/// Review of B3 — a door whose halves have different authors (a member's Plan stamped over one half
+/// of a guest's door): a Mirror guest may not break either half, its own included, for the break
+/// clears the other. Both halves stand with their authors, and the refused edit is sent back; a door
+/// that is all the guest's own breaks whole.
+#[test]
+fn a_guest_joiner_cannot_break_its_own_door_half_to_clear_a_members() {
+    let (_g, mut hs, mut j, slot) = rig("guest-door", true);
+    let me = AuthorKey::Npub(npub());
+    let lower = cell_beside(&hs, slot, 0, 0, 2);
+    let upper = (lower.0, lower.1 + 1, lower.2);
+    let hearth = cell_beside(&hs, slot, 3, 0, 0);
+    founded_by_the_host(&mut hs, hearth);
+    let bottom_meta = crate::meta::with_facing(0, crate::meta::Facing::North);
+    let top_meta = crate::use_edits::door_top_meta(bottom_meta);
+    for (cell, who, meta) in [(lower, &me, bottom_meta), (upper, &AuthorKey::Local(0), top_meta)] {
+        built(&mut hs, cell, block::OAK_DOOR, who);
+        hs.server.world.set_meta(cell, meta);
+    }
+    assert_eq!(verdict(&hs, slot, &edit(lower, block::AIR)), Err(EditRefusal::SomeoneElsesBuild), "its own half: the other is a member's");
+    assert_eq!(verdict(&hs, slot, &edit(upper, block::AIR)), Err(EditRefusal::SomeoneElsesBuild), "the member's half");
+    j.changes_seen.clear();
+    wire(&mut j, &mut hs, edit(lower, block::AIR));
+    for (cell, who) in [(lower, &me), (upper, &AuthorKey::Local(0))] {
+        assert_eq!(at(&hs, cell), block::OAK_DOOR, "{cell:?} stands");
+        assert_eq!(hs.server.world.author_at(cell.0, cell.1, cell.2), Some(who), "with its author");
+    }
+    assert!(j.changes_seen.iter().any(|c| (c.x, c.y, c.z) == lower && c.new_block == block::OAK_DOOR), "the refused edit is sent back: {:?}", j.changes_seen);
+
+    // The control: the whole door its own.
+    built(&mut hs, upper, block::OAK_DOOR, &me);
+    hs.server.world.set_meta(upper, top_meta);
+    assert_eq!(verdict(&hs, slot, &edit(lower, block::AIR)), Ok(()), "a door that is all its own");
+    wire(&mut j, &mut hs, edit(lower, block::AIR));
+    assert_eq!((at(&hs, lower), at(&hs, upper)), (block::AIR, block::AIR), "both halves are cleared");
+}
+
 /// A joiner with no verified key is a guest of every place: it may not break an authored block either,
 /// and the blocks it places carry no author (so they are free to anyone).
 #[test]
@@ -239,6 +275,185 @@ fn a_falling_block_keeps_its_author_in_a_place() {
     assert_eq!(w.author_at(46, 64, 44), Some(&FOUNDER), "and the landing cell's stale entry is replaced by the block's own author");
 }
 
+/// Review of B3 — a falling block is a process with no actor, so it does not displace a water source
+/// a player built inside a place in Survival: it lands on top of it, the source stays, its author
+/// too. An unauthored water cell is displaced as ever (and its source dropped), and in Creative
+/// nothing is spared.
+#[test]
+fn sand_does_not_fall_into_a_water_source_a_player_built_in_a_place() {
+    let mut h = host(2);
+    let w = &mut h.server.world;
+    place_hearth(w, (40, 64, 40), &FOUNDER).expect("a Place");
+    for x in 44..=46 {
+        w.set_block(x, 63, 44, block::STONE);
+    }
+    w.place_player_block_as(44, 64, 44, block::WATER, Some(&FOUNDER));
+    w.set_block(45, 64, 44, block::WATER);
+    w.set_block(44, 65, 44, block::SAND);
+    w.set_block(45, 65, 44, block::SAND);
+    let reg = crate::block::BlockRegistry::new();
+    let mut water = crate::water::WaterSystem::new();
+    water.add_source(44, 64, 44);
+    water.add_source(45, 64, 44);
+    let at = [glam::Vec3::new(45.0, 64.0, 44.0)];
+    crate::falling_blocks::tick_falling_blocks(w, &reg, &mut water, &at, 15);
+    assert_eq!(w.get_block(44, 64, 44), block::WATER, "the founder's source is not displaced");
+    assert_eq!(w.get_block(44, 65, 44), block::SAND, "the sand rests on it");
+    assert!(water.is_source(44, 64, 44), "and it is still a source");
+    assert_eq!(w.author_at(44, 64, 44), Some(&FOUNDER), "with its author");
+    assert_eq!(w.get_block(45, 64, 44), block::SAND, "an unauthored water cell is displaced as ever");
+    assert!(!water.is_source(45, 64, 44), "and its source dropped");
+
+    // Creative bypasses it, as it does every guard of the table.
+    w.places.creative = true;
+    crate::falling_blocks::tick_falling_blocks(w, &reg, &mut water, &at, 15);
+    assert_eq!(w.get_block(44, 64, 44), block::SAND, "Creative: nothing is spared");
+}
+
+/// Review of B3 — water that flows beside a lava source a player built inside a place does not quench
+/// it into obsidian (the table's Fluids row: untouched), and a lava source built there that touches
+/// water is not quenched by its own spread either. An unauthored lava cell is quenched as ever,
+/// and Creative spares nothing.
+#[test]
+fn quenching_leaves_a_lava_source_a_player_built_in_a_place() {
+    let mut h = host(2);
+    let w = &mut h.server.world;
+    place_hearth(w, (40, 64, 40), &FOUNDER).expect("a Place");
+    for x in 42..=46 {
+        for z in [42, 44, 46] {
+            w.set_block(x, 63, z, block::STONE);
+        }
+    }
+    // The water side: lava at x = 42, a gap, then a water source at x = 44, on three rows.
+    w.place_player_block_as(42, 64, 42, block::LAVA, Some(&FOUNDER));
+    w.set_block(42, 64, 44, block::LAVA);
+    let mut water = crate::water::WaterSystem::new();
+    for z in [42, 44] {
+        w.set_block(44, 64, z, block::WATER);
+        water.add_source(44, 64, z);
+    }
+    for _ in 0..6 {
+        water.tick_spread(w);
+    }
+    assert_eq!(w.get_block(43, 64, 42), block::WATER, "the water did flow beside the lava");
+    assert_eq!(w.get_block(42, 64, 42), block::LAVA, "the founder's lava is not quenched");
+    assert_eq!(w.author_at(42, 64, 42), Some(&FOUNDER));
+    assert_eq!(w.get_block(42, 64, 44), block::OBSIDIAN, "an unauthored one is, as ever");
+    w.places.creative = true;
+    w.place_player_block_as(42, 64, 46, block::LAVA, Some(&FOUNDER));
+    w.set_block(44, 64, 46, block::WATER);
+    water.add_source(44, 64, 46);
+    for _ in 0..6 {
+        water.tick_spread(w);
+    }
+    assert_eq!(w.get_block(42, 64, 46), block::OBSIDIAN, "Creative spares nothing");
+}
+
+/// The lava half of the same rule: a lava source touching water freezes itself in `LavaSystem`'s
+/// spread, unless a place spares it.
+#[test]
+fn a_lava_source_a_player_built_in_a_place_does_not_freeze_beside_water() {
+    let mut h = host(2);
+    let w = &mut h.server.world;
+    place_hearth(w, (40, 64, 40), &FOUNDER).expect("a Place");
+    for x in 41..=46 {
+        for z in [42, 44, 46] {
+            w.set_block(x, 63, z, block::STONE);
+        }
+    }
+    let mut lava = crate::lava::LavaSystem::new();
+    w.place_player_block_as(44, 64, 42, block::LAVA, Some(&FOUNDER));
+    w.set_block(44, 64, 44, block::LAVA);
+    for z in [42, 44] {
+        w.set_block(45, 64, z, block::WATER);
+        lava.add_source(44, 64, z);
+    }
+    for _ in 0..40 {
+        lava.tick_spread(w);
+    }
+    assert_eq!(w.get_block(44, 64, 42), block::LAVA, "the founder's lava stays lava");
+    assert_eq!(w.get_block(44, 64, 44), block::OBSIDIAN, "an unauthored one freezes, as ever");
+    w.places.creative = true;
+    w.place_player_block_as(44, 64, 46, block::LAVA, Some(&FOUNDER));
+    w.set_block(45, 64, 46, block::WATER);
+    lava.add_source(44, 64, 46);
+    for _ in 0..40 {
+        lava.tick_spread(w);
+    }
+    assert_eq!(w.get_block(44, 64, 46), block::OBSIDIAN, "Creative spares nothing");
+}
+
+/// Review of B3 — a piston shoving a block into a cell that holds a stale author row (a crash, an
+/// older save: the cell is empty, its row is left) leaves no stale row behind: a natural block lands
+/// anonymous, not as the stale row's author, and no guest rule protects it for them.
+#[test]
+fn a_piston_pushing_into_a_cell_with_a_stale_author_row_leaves_no_stale_row() {
+    let mut h = host(2);
+    let w = &mut h.server.world;
+    place_hearth(w, (40, 64, 40), &FOUNDER).expect("a Place");
+    w.set_block(45, 70, 50, block::PISTON);
+    w.set_meta((45, 70, 50), 5);
+    w.set_block(46, 70, 50, block::STONE); // natural
+    // The landing cell is empty, with a stale row left on it.
+    w.set_placed(47, 70, 50, true);
+    w.authors.set(crate::authorship::chunk_of(47, 70, 50), crate::authorship::cell_of(47, 70, 50), Some(&FOUNDER));
+    crate::piston::extend(w, (45, 70, 50), 5);
+    assert_eq!(w.get_block(47, 70, 50), block::STONE, "shoved one cell");
+    assert_eq!(w.author_at(47, 70, 50), None, "a natural block lands anonymous: the stale row is gone");
+    assert!(!w.is_placed(47, 70, 50), "and unplaced");
+    assert!(!guest_may_not_break(w, (47, 70, 50), Some(&GUEST), false), "nothing protects it");
+
+    // A sticky retract pulling a natural block into the head cell, which holds a stale row: nobody's.
+    w.set_block(45, 70, 56, block::STICKY_PISTON);
+    w.set_meta((45, 70, 56), 5);
+    w.set_block(46, 70, 56, block::PISTON_HEAD);
+    w.set_meta((46, 70, 56), 5);
+    w.set_block(47, 70, 56, block::STONE);
+    w.set_placed(46, 70, 56, true);
+    w.authors.set(crate::authorship::chunk_of(46, 70, 56), crate::authorship::cell_of(46, 70, 56), Some(&FOUNDER));
+    crate::piston::retract(w, (45, 70, 56), 5, true);
+    assert_eq!(w.get_block(46, 70, 56), block::STONE, "pulled back");
+    assert_eq!(w.author_at(46, 70, 56), None, "a natural block carries no author: the stale row is gone");
+    assert!(!w.is_placed(46, 70, 56));
+}
+
+/// Review of B3 — an author row a piston or a fall moved is the one a save writes and a load reads
+/// back: the block at its new cell keeps its author through a save and a reload, and the cell it
+/// left holds none.
+#[test]
+fn a_moved_authors_row_survives_a_save_and_reload() {
+    let _g = crate::save::WorldsRootGuard::new("places-guest-moved-rows");
+    let mut s = crate::server::GameServer::new(0, "w".into(), 42);
+    let bob = AuthorKey::Npub("npub1bob".into());
+    let w = &mut s.world;
+    // A piston shoves bob's stone one cell.
+    w.set_block(3, 70, 5, block::PISTON);
+    w.set_meta((3, 70, 5), 5);
+    w.place_player_block_as(4, 70, 5, block::STONE, Some(&bob));
+    crate::piston::extend(w, (3, 70, 5), 5);
+    assert_eq!(w.author_at(5, 70, 5), Some(&bob), "moved by the piston");
+    // Bob's sand falls one cell, onto a stone floor.
+    w.set_block(20, 70, 5, block::STONE);
+    w.place_player_block_as(20, 72, 5, block::SAND, Some(&bob));
+    let reg = crate::block::BlockRegistry::new();
+    let mut water = crate::water::WaterSystem::new();
+    crate::falling_blocks::tick_falling_blocks(w, &reg, &mut water, &[glam::Vec3::new(20.0, 71.0, 5.0)], 15);
+    assert_eq!(w.get_block(20, 71, 5), block::SAND, "it fell");
+    assert_eq!(w.author_at(20, 71, 5), Some(&bob), "moved by the fall");
+    s.try_save().unwrap();
+
+    let mut back = crate::server::GameServer::new(0, "w".into(), 42);
+    back.initial_load().unwrap();
+    let w = &back.world;
+    assert_eq!(w.get_block(5, 70, 5), block::STONE);
+    assert_eq!(w.author_at(5, 70, 5), Some(&bob), "the shoved block keeps its author through a reload");
+    assert!(w.is_placed(5, 70, 5));
+    assert_eq!(w.author_at(4, 70, 5), None, "the head the piston left holds nobody's row");
+    assert_eq!(w.get_block(20, 71, 5), block::SAND);
+    assert_eq!(w.author_at(20, 71, 5), Some(&bob), "the fallen block keeps its author through a reload");
+    assert_eq!(w.author_at(20, 72, 5), None, "and the cell it left none");
+}
+
 // ── The Plan stamp ──────────────────────────────────────────────────────────────────────────────────
 
 /// A Plan's stamp skips a cell holding a block another player placed in a place unless the build's
@@ -294,4 +509,45 @@ fn a_plan_stamp_skips_a_guest_protected_cell_as_it_skips_a_commons_one() {
     let (h, placed, skipped, _) = run(FOUNDER);
     assert_eq!((placed, skipped), (9, 0));
     assert_eq!(h.server.world.get_block(60, 64, 60), block::STONE);
+}
+
+/// Review of B3 — the plaque asks the same predicate the stamp does: it never replaces a block the
+/// guest rule protects. A guest starter's build in a place stamps around the founder's block at the
+/// plaque's cell, and the plaque goes above it.
+#[test]
+fn a_plaque_never_replaces_a_block_the_guest_rule_protects() {
+    use crate::plan::{ConstructionAnchorData, PlanData};
+    let anchor: Cell = (60, 63, 60);
+    let mut h = host(2);
+    let w = &mut h.server.world;
+    place_hearth(w, (70, 64, 70), &FOUNDER).expect("a Place");
+    // The plaque goes at the plan's central floor cell (61, 64, 61).
+    w.place_player_block_as(61, 64, 61, block::DIRT, Some(&FOUNDER));
+    w.construction_anchors.insert(
+        anchor,
+        ConstructionAnchorData {
+            plan: PlanData::debug_3x3_stone(),
+            rotations: 0,
+            anchor,
+            placed_index: 0,
+            locked_materials: Vec::new(),
+            is_creative_build: true,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    );
+    w.authors.set_starter(anchor, Some(&GUEST));
+    for _ in 0..40 {
+        crate::plan::tick_build(w, anchor);
+        if crate::plan::build_is_complete(w, anchor) {
+            break;
+        }
+    }
+    assert_eq!(w.get_block(61, 64, 61), block::DIRT, "the stamp skipped the founder's block");
+    let done = crate::plan::complete_build(w, anchor).expect("the build completes");
+    assert_eq!(w.get_block(61, 64, 61), block::DIRT, "and the plaque did not replace it");
+    assert_eq!(w.author_at(61, 64, 61), Some(&FOUNDER));
+    assert_eq!(done.plaque, Some((61, 65, 61)), "it went above");
+    assert_eq!(w.get_block(61, 65, 61), block::ARCHITECT_PLAQUE);
 }

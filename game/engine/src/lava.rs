@@ -205,7 +205,9 @@ impl LavaSystem {
             // should drain, and lets a re-placed lava cell there resurrect a
             // ghost source. `remove_source` is a no-op for non-source cells and
             // enqueues the now-orphaned flow for retraction.
-            if Self::touches_water(world, x, y, z) {
+            // Tier 3 S2 (review of B3, T §7.5) — not a lava cell a player built inside a place, in
+            // Survival (`places::protect::spares`): it is left as it is and flows on as lava does.
+            if Self::touches_water(world, x, y, z) && !crate::places::protect::spares(world, (x, y, z), None) {
                 world.set_block(x, y, z, OBSIDIAN);
                 world.set_meta((x, y, z), 0); // its flow level goes with it
                 self.remove_source(x, y, z);
@@ -281,6 +283,10 @@ impl LavaSystem {
             }
 
             for (ox, oy, oz) in orphans {
+                // Tier 3 S2 (review of B3) — a cell a place spares is left as it is.
+                if crate::places::protect::spares(world, (ox, oy, oz), None) {
+                    continue;
+                }
                 world.set_block(ox, oy, oz, AIR);
                 world.set_meta((ox, oy, oz), 0); // clear the flow level
                 dirty.push((ox, oy, oz));

@@ -585,6 +585,49 @@ fn a_joiner_scoops_and_shears_the_servers_hive() {
     rig.assert_lockstep(0, "after shearing (the server's shears wore the same)");
 }
 
+/// Tier 3 S2 (T §7.5, review of B3) — the guest rule covers harvesting: a guest joiner's bucket or
+/// shears on a hive another player placed, inside a place in Survival, is refused before anything
+/// is taken, worn or given (the hive keeps its honey, the window its bucket and shears); a hive
+/// nobody placed is its to harvest as ever, and a member of the place may harvest any.
+#[test]
+fn a_guest_joiner_cannot_harvest_a_hive_another_player_placed_in_a_place() {
+    use super::places::{place_hearth, FOUNDER};
+    let mut rig = Rig::dedicated("hive-guest-rule", 1);
+    rig.hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    rig.world().pace = 2;
+    let theirs = rig.place(2, block::BEE_HIVE);
+    let free = rig.place(3, block::BEE_HIVE);
+    place_hearth(rig.world(), (36, theirs[1], 36), &FOUNDER).expect("a Place");
+    rig.world().place_player_block_as(theirs[0], theirs[1], theirs[2], block::BEE_HIVE, Some(&FOUNDER));
+    for cell in [theirs, free] {
+        rig.world().insert_hive((cell[0], cell[1], cell[2]), crate::bee_hive::HiveData { bees_inside: 0, honey_level: 3 });
+    }
+    rig.give(0, 0, mat(MaterialId::Bucket), 1);
+    rig.give(0, 1, shears(), 1);
+
+    refused(&rig.use_block(0, theirs, UseKind::Hive, 0).clone(), ItemNote::NotHere);
+    refused(&rig.use_block(0, theirs, UseKind::Hive, 1).clone(), ItemNote::NotHere);
+    assert_eq!(rig.world().hive_at((theirs[0], theirs[1], theirs[2])).unwrap().honey_level, 3, "the hive keeps its honey");
+    assert_eq!(rig.cs[0].count(&mat(MaterialId::Bucket)), 1, "the bucket is not taken");
+    assert_eq!(rig.cs[0].count(&mat(MaterialId::HoneyBottle)) + rig.cs[0].count(&mat(MaterialId::Honeycomb)), 0, "nothing is given");
+    rig.assert_lockstep(0, "after the refused harvests");
+
+    // A hive nobody placed is harvested as ever.
+    accepted(&rig.use_block(0, free, UseKind::Hive, 0).clone(), 1);
+    assert_eq!(rig.cs[0].count(&mat(MaterialId::HoneyBottle)), 1);
+
+    // A member of the place may harvest the founder's hive: give the joiner a row.
+    rig.hs.server.players[rig.cs[0].slot].verified_pubkey = Some([0x45; 32]);
+    let me = crate::authorship::AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&[0x45; 32]));
+    rig.world().places.places.values_mut().next().expect("the Place").members.insert(
+        me,
+        crate::places::state::Member { joined_seq: 1, joined_lived_day: 1, last_name: String::new() },
+    );
+    rig.give(0, 0, mat(MaterialId::Bucket), 1);
+    accepted(&rig.use_block(0, theirs, UseKind::Hive, 0).clone(), 1);
+    assert_eq!(rig.world().hive_at((theirs[0], theirs[1], theirs[2])).unwrap().honey_level, 2, "a member took a jar");
+}
+
 /// C3b-fix-e (decision 6) — a joiner breaks a filled hive and places it
 /// again: the server's re-placed hive starts with an empty state
 /// (`World::set_block`), so a bee nearby fills it, and the joiner is shown

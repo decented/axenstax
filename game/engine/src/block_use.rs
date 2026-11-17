@@ -318,6 +318,17 @@ pub fn use_hive(hive: &mut crate::bee_hive::HiveData, held: Option<&ItemStack>) 
     }
 }
 
+/// Tier 3 S2 (T §7.5, review of B3) — does `held` take a hive's product (a bucket for honey,
+/// shears for honeycomb)? That is a harvest, which the guest rule covers; any other item on a hive
+/// is a hint at most, and a machine or container's use is never one.
+pub fn hive_harvests(held: Option<&Item>) -> bool {
+    match held {
+        Some(Item::Material(MaterialId::Bucket)) => true,
+        Some(Item::Tool(t)) => t.tool_type == crate::crafting::ToolType::Shears,
+        _ => false,
+    }
+}
+
 /// C3c-2 — what lights an unlit campfire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lighter {

@@ -37,6 +37,10 @@ impl HostedServer {
             if !economy_owner_allows(&self.server.world, (cell[0], cell[1], cell[2]), current, npub.as_deref()) {
                 return Err(EditRefusal::EconomyOwner);
             }
+            // Tier 3 S2 (review of B3) — and the Commons rule and the guest rule (T §7.5) for a
+            // cell this action changes beside its primary: a door break's companion half, a door
+            // placement's top cell. The primary's own are in `validate_block_edit`.
+            self.remote_authored_allows(i, cell[0], cell[1], cell[2], false)?;
         }
         Ok(())
     }
@@ -94,9 +98,20 @@ impl HostedServer {
     /// A refused door action: its cells sent back, then the corrected
     /// `Refused` row (`refuse_typed_action_at`). `false` stops the queue.
     fn refuse_door(&mut self, i: usize, action: ActionHeader, cells: &[[i32; 3]], budget: &mut EditTickBudget, why: &str, kind: RefusalKind) -> bool {
+        self.refuse_door_as(i, action, cells, budget, why, kind, false)
+    }
+
+    /// [`Self::refuse_door`], `protection`: a refusal for a protected block (a guest placing a
+    /// door over a block another player placed), whose correction is coalesced and uncounted.
+    #[allow(clippy::too_many_arguments)]
+    fn refuse_door_as(&mut self, i: usize, action: ActionHeader, cells: &[[i32; 3]], budget: &mut EditTickBudget, why: &str, kind: RefusalKind, protection: bool) -> bool {
         log::debug!("Strict door action at {:?} refused: {why}", cells.first());
         self.send_back_cells(cells, budget);
-        self.refuse_typed_action_at(i, action, cells, kind);
+        if protection {
+            self.refuse_typed_action_protected(i, action, cells, kind);
+        } else {
+            self.refuse_typed_action_at(i, action, cells, kind);
+        }
         false
     }
 
@@ -141,10 +156,10 @@ impl HostedServer {
         // Reach (the server copy's slot) and permission for the bottom;
         // permission without reach for the structurally derived top.
         if let Err(why) = self.validate_block_edit(i, &lower, held_wire, slot) {
-            return self.refuse_door(i, action, &cells, budget, &format!("bottom: {why:?}"), RefusalKind::Rule);
+            return self.refuse_door_as(i, action, &cells, budget, &format!("bottom: {why:?}"), RefusalKind::Rule, why.is_protection());
         }
         if let Err(why) = self.cell_permitted(i, top) {
-            return self.refuse_door(i, action, &cells, budget, &format!("top: {why:?}"), RefusalKind::Rule);
+            return self.refuse_door_as(i, action, &cells, budget, &format!("top: {why:?}"), RefusalKind::Rule, why.is_protection());
         }
         // The honest client sent this only on a replaceable bottom with AIR
         // above (its own checks), so anything else here is the world having

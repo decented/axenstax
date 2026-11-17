@@ -18,10 +18,22 @@ impl HostedServer {
     /// existing block-correction path, then the typed `Refused` row and the
     /// correction that must follow it (`refuse_typed_action`).
     fn refuse_strict_edit(&mut self, i: usize, action: ActionHeader, change: &protocol::BlockChange, budget: &mut EditTickBudget, why: &str, kind: RefusalKind) -> bool {
+        self.refuse_strict_edit_as(i, action, change, budget, why, kind, false)
+    }
+
+    /// [`Self::refuse_strict_edit`], `protection`: the refusal is for a protected block (the
+    /// guest rule, Commons, `Protected`, `NotOfThisPlace`), whose block undo is the same but whose
+    /// window correction is coalesced and uncounted (`refuse_typed_action_protected`).
+    #[allow(clippy::too_many_arguments)]
+    fn refuse_strict_edit_as(&mut self, i: usize, action: ActionHeader, change: &protocol::BlockChange, budget: &mut EditTickBudget, why: &str, kind: RefusalKind, protection: bool) -> bool {
         log::debug!("Strict edit at ({}, {}, {}) refused: {why}", change.x, change.y, change.z);
         let cells = self.edit_cells(change);
         self.send_back_refused_edit(change, budget);
-        self.refuse_typed_action_at(i, action, &cells, kind);
+        if protection {
+            self.refuse_typed_action_protected(i, action, &cells, kind);
+        } else {
+            self.refuse_typed_action_at(i, action, &cells, kind);
+        }
         false
     }
 
@@ -79,18 +91,26 @@ impl HostedServer {
                 // not of. The client's preflight holds no author table and cannot know, so it is a
                 // stale-world refusal, as a Commons refusal is not (that one a client can read).
                 EditRefusal::SomeoneElsesBuild
-                    if crate::places::protect::guest_may_not_break(
-                        &self.server.world,
-                        (change.x, change.y, change.z),
-                        self.joiner_standing_key(i).as_ref(),
-                        self.hearth_creative(),
-                    ) =>
+                    if {
+                        let key = self.joiner_standing_key(i);
+                        let guest = |cell: [i32; 3]| {
+                            crate::places::protect::guest_may_not_break(
+                                &self.server.world,
+                                (cell[0], cell[1], cell[2]),
+                                key.as_ref(),
+                                self.hearth_creative(),
+                            )
+                        };
+                        // The cell itself, or the other half of a door that breaks with it.
+                        guest([change.x, change.y, change.z])
+                            || self.live_door_pair([change.x, change.y, change.z]).is_some_and(guest)
+                    } =>
                 {
                     RefusalKind::StaleWorld
                 }
                 _ => RefusalKind::Rule,
             };
-            return self.refuse_strict_edit(i, action, change, budget, &format!("{why:?}"), kind);
+            return self.refuse_strict_edit_as(i, action, change, budget, &format!("{why:?}"), kind, why.is_protection());
         }
         let old = self.server.world.get_block(change.x, change.y, change.z);
         let old_meta = self.server.world.meta_at(change.x, change.y, change.z);
@@ -112,7 +132,7 @@ impl HostedServer {
                 if let Some(pair) = self.live_door_pair([change.x, change.y, change.z])
                     && let Err(why) = self.cell_permitted(i, pair)
                 {
-                    return self.refuse_strict_edit(i, action, change, budget, &format!("door pair: {why:?}"), RefusalKind::Rule);
+                    return self.refuse_strict_edit_as(i, action, change, budget, &format!("door pair: {why:?}"), RefusalKind::Rule, why.is_protection());
                 }
                 // The yield's tier is the server-held tool's, never the claim.
                 let Some(y) = self.joiner_break_yield(change, old, tool) else {

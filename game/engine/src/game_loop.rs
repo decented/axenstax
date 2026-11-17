@@ -12739,9 +12739,13 @@ impl super::GameState {
                         // Living world S2 (Tier 2 §2.1) — Commons protection: in a
                         // Commons a block can be broken only by its author. A block
                         // with no recorded author is free; creative bypasses.
+                        // A door's two halves break together (`clear_door_pair`): the other
+                        // half is asked too (Tier 3 S2, review of B3).
+                        let door_other = self.door_companion_of([pos[0], pos[1], pos[2]]);
                         let commons_break_blocked = !self.is_creative && {
                             let who = self.author_for_seat(pidx);
                             self.world.commons_protects(pos[0], pos[1], pos[2], who.as_ref())
+                                || door_other.is_some_and(|c| self.world.commons_protects(c[0], c[1], c[2], who.as_ref()))
                         };
                         if commons_break_blocked {
                             self.toast = Some((
@@ -12756,10 +12760,11 @@ impl super::GameState {
                         // natural blocks are free); the founder and the members may. B4 marks a
                         // cleared cell kept here (`note_cleared`) when the break lands.
                         let guest_break_blocked = !commons_break_blocked
-                            && self.guest_seat_may_not_break(pidx, [pos[0], pos[1], pos[2]]);
+                            && (self.guest_seat_may_not_break(pidx, [pos[0], pos[1], pos[2]])
+                                || door_other.is_some_and(|c| self.guest_seat_may_not_break(pidx, c)));
                         if guest_break_blocked {
                             self.toast = Some((
-                                crate::places::hearth::TOAST_GUEST.to_string(),
+                                crate::authorship::SOMEONE_ELSE_BUILT_TOAST.to_string(),
                                 Instant::now() + Duration::from_secs(2),
                             ));
                             self.players[pidx].breaking_pos = None;
@@ -15373,6 +15378,13 @@ impl super::GameState {
                         // (developer or still latent). The block goes to
                         // AIR + the block-entity is freed.
                         let pos_key = (pos[0], pos[1], pos[2]);
+                        // Tier 3 S2 (T §7.5, review of B3) — it removes the block, so the Commons
+                        // rule and the guest rule ask first: before the Plan is awarded or the
+                        // block and its entity go.
+                        if self.commons_blocks_local_edit(pidx, pos) {
+                            self.players[pidx].place_cooldown = 8;
+                            continue;
+                        }
                         if let Some(data) = self.world.latent_print_at(pos_key).cloned() {
                             let stack = crate::item::ItemStack {
                                 item: crate::item::Item::Plan(data.plan_data),
@@ -15556,6 +15568,17 @@ impl super::GameState {
                         }
                         let pos_key = (pos[0], pos[1], pos[2]);
                         let held = self.players[pidx].held_for_use(hand).cloned();
+                        // Tier 3 S2 (T §7.5, review of B3) — the guest rule covers harvesting: a
+                        // bucket or shears on a hive another player placed, in a place the seat is
+                        // not of, takes nothing and wears nothing (asked before the hive is read).
+                        if crate::block_use::hive_harvests(held.as_ref().map(|s| &s.item)) && self.guest_seat_may_not_break(pidx, pos) {
+                            self.toast = Some((
+                                crate::authorship::SOMEONE_ELSE_BUILT_TOAST.to_string(),
+                                Instant::now() + Duration::from_secs(2),
+                            ));
+                            self.players[pidx].place_cooldown = 8;
+                            continue;
+                        }
                         let used = crate::block_use::use_block(
                             &mut self.world,
                             pos_key,
