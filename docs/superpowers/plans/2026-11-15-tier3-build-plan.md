@@ -309,18 +309,18 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
 `tally_ui.rs` (Places block), `test_integration/authority_checkpoint_mutation.rs`,
 `test_integration/building_variants.rs`.
 
-- [ ] Pure core first, with tests and no engine wiring: `PlaceKey`, `Place` and its three kinds, `Rung`, the integer
+- [x] Pure core first, with tests and no engine wiring: `PlaceKey`, `Place` and its three kinds, `Rung`, the integer
       step with the widths and checked arithmetic of T §4.2 to §4.5 and §11.2, the tide, Life's ease with its
       remainder and sign rule (T §3.4), the scan-slot order (T §3.4), `capacity::food` with the saturated crop counts,
       reading only the four food kinds, cap four (T §5.1), the land table and the ask list and priority (T §4.7),
       stage (T §4.6), `Boons`, `boons_at`, `safe_at` returning `Option<PlaceKey>` (T §3.3, halo list empty), and the
       client map's incarnation-then-sequence rule with tombstones and floor (T §11.3). All the pure tests of T §14
       except the S3 ones.
-- [ ] `WorldMeta.pace` on every path T §2.2 names, and only those; unknown values refused; `recovered_meta` reads
+- [x] `WorldMeta.pace` on every path T §2.2 names, and only those; unknown values refused; `recovered_meta` reads
       it from field 64; `no_command_can_write_the_pace`, and `only_the_named_paths_write_the_pace` with its allowlist
       of write sites and carriers (T §2.2). No migration and no offer for an existing world (T §2.4): it loads with
       no turn.
-- [ ] Block 381 Hearth (not flammable; hand-placed only): registration, recipe, catalogue card; placement judged in
+- [x] Block 381 Hearth (not flammable; hand-placed only): registration, recipe, catalogue card; placement judged in
       T §3.1's order (restore first, then a village's hearth, then a new founding with its overlap and `MAX_PLACES`
       refusals and the next incarnation); a restore or a founding needs a standing key (T §3.1): a keyless joiner's
       own client places no Hearth outside every live Place it was told of and shows the line, and the authority
@@ -338,7 +338,7 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
       `every_tick` exclusion list, the tally tripwire; `World::places.creative` set at the start of every tick on
       every path; `lived_ticks`; the day mark (a day other than `day_marked`); the recount (`counted_tick` `None` or
       1,200 ticks old) with the land decision at the first wrap and the asks; rung stepping; the Creative pause.
-- [ ] Field 64 with its whole layout (T §11.2), every row S2 and S3 will fill present and empty
+- [x] Field 64 with its whole layout (T §11.2), every row S2 and S3 will fill present and empty
       (`next_incarnation`, `scan_after`, `incarnation`, `founder`, `machines`, the pending `last_name`, `lighters`,
       which export empties and handover maps as it does the member keys); `shelf_days`
       filled now (each Shelf's `DayMark`, restored only onto a cell that holds a Shelf); every site T §11.2 names;
@@ -353,7 +353,7 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
       standing Place names is an ordinary block. A test-only cut after any number of chunk writes, before
       `world.dat`, in `write_world_folder_at`, `autosave_world_with` and the server's `commit_world_files`, on the
       pattern of `first_save_cut` and `joiner_stage::Cut`.
-- [ ] Lifetime (T §11.2): `World::clear` empties the Place table, the machine records, `free_cells` and the scan
+- [x] Lifetime (T §11.2): `World::clear` empties the Place table, the machine records, `free_cells` and the scan
       state; a generation twin inherits none of it; a released slot or a seat leaving drops its Hearth view (S4 adds
       the Hearth return to the same clearing); `leave_world` clears the client's Hearth window and edge toasts.
 - [x] Packet 80 and the joiner's `RemotePlaces` (T §11.3): `seq` per connection, incarnation per Place, the client's
