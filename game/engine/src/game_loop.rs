@@ -21855,46 +21855,27 @@ impl super::GameState {
                         self.fund_dialog = Some(crate::hud_ui::FundDialogState::default());
                     }
                 }
-            }
-
-            // Living world S5 (D16) — the grown-up panel, in the same F3 slot,
-            // behind its own Settings switch. Independent of the sats gate: it
-            // takes the slot alone, or sits below the gauge when both show.
-            // Tier 3 S1 — drawn whether or not a seat dialog is open (so the adult
-            // can wheel it over an open inventory), but not under the death screen,
-            // a blocking card or a handover pause notice, and hidden with the HUD.
-            if self.show_debug
-                && self.graphics.grownup_panel
-                && !critical
-                && !is_dead
-                && !hud_frozen
-                && (pidx != 0 || !self.hud_suppressed())
-            {
-                let sats_gauge = crate::economy::sats_ui_visible(self.sats_policy.bitcoin_enabled, self.players[pidx].charter_allows_sats);
-                let stock = self.tally_stock.read(&self.world, Instant::now());
-                // Tier 2 S9 — the four world terms, from the one function the
-                // dedicated server's snapshot also calls.
-                let terms = crate::bloom::world_terms(&self.bloom, &self.world.plan_builds);
-                crate::tally_ui::draw_grownup_panel(
-                    &self.renderer.egui.ctx,
-                    &screen.viewport,
-                    pidx,
-                    &self.tally,
-                    stock,
-                    &self.bloom.world_summary(),
-                    &terms,
-                    &self.places_summary(),
-                    self.joined(),
-                    if sats_gauge { crate::tally_ui::BELOW_RESERVE_GAUGE } else { 0.0 },
-                    // The rows take the pointer only for seat 0 with a dialog or panel open that
-                    // already stops play (the Hearth window's gate) and a free cursor: with nothing
-                    // open the panel can never hold play, whatever drives the seat.
-                    crate::tally_ui::panel_takes_pointer(
+                // Living world S5 (D16) — the grown-up panel, in the same F3 slot,
+                // behind its own Settings switch. Independent of the sats gate: it
+                // takes the slot alone, or sits below the gauge when both show.
+                if self.show_debug && self.graphics.grownup_panel {
+                    let stock = self.tally_stock.read(&self.world, Instant::now());
+                    // Tier 2 S9 — the four world terms, from the one function the
+                    // dedicated server's snapshot also calls.
+                    let terms = crate::bloom::world_terms(&self.bloom, &self.world.plan_builds);
+                    crate::tally_ui::draw_grownup_panel(
+                        &self.renderer.egui.ctx,
+                        &screen.viewport,
                         pidx,
-                        crate::hearth_ui::seat_holds_focus(&self.players[pidx], self.seat_modal_open(pidx), false),
-                        self.input.cursor_captured,
-                    ),
-                );
+                        &self.tally,
+                        stock,
+                        &self.bloom.world_summary(),
+                        &terms,
+                        &self.places_summary(),
+                        self.joined(),
+                        if sats_gauge { crate::tally_ui::BELOW_RESERVE_GAUGE } else { 0.0 },
+                    );
+                }
             }
 
             // Spec 30 — campfire hover label. Shows fuel/light/heat/smoke

@@ -165,16 +165,56 @@ pub fn rows_height_limit(bounds: &egui::Rect, top: f32) -> f32 {
     (bounds.height() - top - PANEL_GAP - PANEL_FRAME_H).max(PANEL_MIN_ROWS_H)
 }
 
-/// May the Grown-up panel of seat `pidx` take the pointer, so its scrolling rows can be wheeled
-/// (an interactive area under the cursor holds egui's pointer, `wants_pointer_input`, which zeroes
-/// seat 0's movement, looking and break/use)? Only when seat 0, the keyboard and mouse seat, has a
-/// dialog or panel open that already stops play (`seat_dialog_open`: the seat's modal panels or any
-/// `PlayerSlot::hud_dialog_open`, as [`crate::hearth_ui::seat_holds_focus`] asks) and its cursor is
-/// free. Every other seat never does, and with nothing open the panel never does either, so it can
-/// never hold play, whatever drives the seat or wherever the mouse was left. The rows must also
-/// overflow ([`draw_grownup_panel`] checks that itself).
-pub fn panel_takes_pointer(pidx: usize, seat_dialog_open: bool, cursor_captured: bool) -> bool {
-    pidx == 0 && seat_dialog_open && !cursor_captured
+/// The last line of a panel whose seat is too short for all its rows.
+pub const MORE_LINE: &str = "More figures than fit here.";
+
+/// Points between one line of the panel and the next, and the gap a block's end leaves.
+const LINE_GAP: f32 = 2.0;
+const BLOCK_GAP: f32 = 6.0;
+
+/// What one line of the panel is, so its height can be known before anything is drawn.
+#[derive(Clone)]
+enum Line {
+    Title(&'static str),
+    Row(Row),
+    /// Space after a block.
+    Gap,
+    Sentence,
+}
+
+impl Line {
+    fn size(&self) -> f32 {
+        match self {
+            Line::Title(_) => 13.0,
+            Line::Row(_) => 12.0,
+            Line::Gap => 0.0,
+            Line::Sentence => 11.0,
+        }
+    }
+}
+
+/// How many of the leading `heights` (points, `LINE_GAP` between neighbours) fit in `room`.
+fn lines_that_fit(heights: &[f32], room: f32) -> usize {
+    let mut used = 0.0_f32;
+    for (i, h) in heights.iter().enumerate() {
+        used += h + if i == 0 { 0.0 } else { LINE_GAP };
+        if used > room {
+            return i;
+        }
+    }
+    heights.len()
+}
+
+/// The lines of the panel in order: each block's title, its rows and a gap, then the closing sentence.
+fn panel_lines(rows: [(&'static str, Vec<Row>); 3]) -> Vec<Line> {
+    let mut lines = Vec::new();
+    for (title, rows) in rows {
+        lines.push(Line::Title(title));
+        lines.extend(rows.into_iter().map(Line::Row));
+        lines.push(Line::Gap);
+    }
+    lines.push(Line::Sentence);
+    lines
 }
 
 /// Draw the panel with its top edge `y_offset` below the viewport's top.
@@ -182,12 +222,12 @@ pub fn panel_takes_pointer(pidx: usize, seat_dialog_open: bool, cursor_captured:
 /// gauge when that is showing too.
 ///
 /// The panel never leaves its seat: `viewport` is in physical pixels and is converted to points at
-/// the real pixels per point (as the Hearth window does), and the rows sit in a vertical scroll
-/// area no taller than what is left of the seat. Once a frame has found them too tall the area
-/// takes the pointer, so the wheel scrolls them, but only when the caller says it may
-/// (`takes_pointer`, from [`panel_takes_pointer`]): a pointer resting on an interactive panel would
-/// otherwise hold egui's pointer and freeze play (`wants_pointer_input`). The Area is constrained
-/// to the seat, and `y_offset` is lowered when the seat has no room for it.
+/// the real pixels per point (as the Hearth window does). It never takes the pointer (its Area is
+/// not interactable and it has no scroll area), so it can never hold egui's pointer
+/// (`wants_pointer_input`, which zeroes seat 0's movement and looking) however it is driven. A seat
+/// too short for all the rows shows those that fit, measured from the active text styles' real
+/// line heights, then [`MORE_LINE`]. The Area is constrained to the seat, and `y_offset` is
+/// lowered when the seat has no room for it.
 pub fn draw_grownup_panel(
     ctx: &egui::Context,
     viewport: &ViewportRect,
@@ -199,7 +239,6 @@ pub fn draw_grownup_panel(
     places: &PlacesSummary,
     joined: bool,
     y_offset: f32,
-    takes_pointer: bool,
 ) {
     let (_, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
     let panel_w = 260.0_f32;
@@ -211,47 +250,77 @@ pub fn draw_grownup_panel(
     let body = egui::Color32::from_rgb(225, 225, 230);
     let faint = egui::Color32::from_rgb(160, 160, 170);
     let id = egui::Id::new(("grownup_panel", player_index));
-    let overflowed_id = id.with("overflowed");
-    let overflowed = ctx.data(|d| d.get_temp::<bool>(overflowed_id)).unwrap_or(false);
+    let text_w = panel_w - 20.0;
+    let lines = panel_lines([
+        ("The Tally", tally_rows(tally, stock)),
+        ("World bloom", bloom_rows(bloom, terms, joined)),
+        ("Places", places_rows(places)),
+    ]);
 
     egui::Area::new(id)
         .fixed_pos(egui::pos2(panel_x, panel_y))
         .constrain_to(bounds)
-        .interactable(overflowed && takes_pointer)
+        .interactable(false)
         .show(ctx, |ui| {
             egui::Frame::new()
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 180))
                 .inner_margin(egui::Margin::same(10))
                 .corner_radius(egui::CornerRadius::same(4))
                 .show(ui, |ui| {
-                    ui.set_min_width(panel_w - 20.0);
-                    ui.set_max_width(panel_w - 20.0);
-                    let out = egui::ScrollArea::vertical()
-                        .id_salt(("grownup_rows", player_index))
-                        .max_height(rows_h)
-                        .min_scrolled_height(PANEL_MIN_ROWS_H.min(rows_h))
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            for (title, rows) in [
-                                ("The Tally", tally_rows(tally, stock)),
-                                ("World bloom", bloom_rows(bloom, terms, joined)),
-                                ("Places", places_rows(places)),
-                            ] {
-                                ui.label(egui::RichText::new(title).color(heading).strong().size(13.0));
-                                for r in rows {
-                                    ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new(r.label).color(faint).size(12.0));
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(egui::RichText::new(r.value).color(body).size(12.0));
-                                        });
-                                    });
-                                }
-                                ui.add_space(6.0);
+                    ui.set_min_width(text_w);
+                    ui.set_max_width(text_w);
+                    ui.spacing_mut().item_spacing.y = LINE_GAP;
+                    // Each line's height as the active style lays it out (the sentence wraps).
+                    let font = |size: f32| egui::FontId::proportional(size);
+                    let heights: Vec<f32> = lines
+                        .iter()
+                        .map(|l| match l {
+                            Line::Gap => BLOCK_GAP - LINE_GAP,
+                            Line::Sentence => ui.painter().layout(PANEL_SENTENCE.to_string(), font(l.size()), faint, text_w).size().y,
+                            // A row is laid out by `ui.horizontal`, never shorter than the style's interact height.
+                            Line::Row(_) => ui
+                                .painter()
+                                .layout_no_wrap("Ag".to_string(), font(l.size()), faint)
+                                .size()
+                                .y
+                                .max(ui.spacing().interact_size.y),
+                            Line::Title(_) => ui.painter().layout_no_wrap("Ag".to_string(), font(l.size()), faint).size().y,
+                        })
+                        .collect();
+                    let all = lines_that_fit(&heights, rows_h);
+                    let shown = if all == lines.len() {
+                        all
+                    } else {
+                        // Room for the closing line too, and no title or gap left hanging at the end.
+                        let more_h = ui.painter().layout_no_wrap(MORE_LINE.to_string(), font(11.0), faint).size().y;
+                        let mut n = lines_that_fit(&heights, (rows_h - more_h - LINE_GAP).max(0.0));
+                        while n > 0 && matches!(lines[n - 1], Line::Title(_) | Line::Gap) {
+                            n -= 1;
+                        }
+                        n
+                    };
+                    for l in &lines[..shown] {
+                        match l {
+                            Line::Title(t) => {
+                                ui.label(egui::RichText::new(*t).color(heading).strong().size(13.0));
                             }
-                            ui.label(egui::RichText::new(PANEL_SENTENCE).color(faint).size(11.0));
-                        });
-                    let now_overflowed = out.content_size.y > out.inner_rect.height() + 0.5;
-                    ctx.data_mut(|d| d.insert_temp(overflowed_id, now_overflowed));
+                            Line::Row(r) => {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(r.label).color(faint).size(12.0));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(egui::RichText::new(r.value.clone()).color(body).size(12.0));
+                                    });
+                                });
+                            }
+                            Line::Gap => ui.add_space(BLOCK_GAP - LINE_GAP),
+                            Line::Sentence => {
+                                ui.label(egui::RichText::new(PANEL_SENTENCE).color(faint).size(11.0));
+                            }
+                        }
+                    }
+                    if shown < lines.len() {
+                        ui.label(egui::RichText::new(MORE_LINE).color(faint).size(11.0));
+                    }
                 });
         });
 }
@@ -433,16 +502,49 @@ mod tests {
         Tally { mined: 5, placed: 4, crafted: 3, smelted: 2, trades: 1 }
     }
 
+    /// Every text the panel paints in one frame, in order, and the Area's rectangle, after three
+    /// frames in a seat `seat` (physical pixels) at `ppp` pixels per point on a 1280 x 720 screen.
+    fn paint_panel(seat: &ViewportRect, ppp: f32, y_offset: f32, places: &PlacesSummary) -> (Vec<String>, egui::Rect) {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(ppp);
+        let screen = egui::vec2((seat.x + seat.width).max(1280) as f32 / ppp, (seat.y + seat.height).max(720) as f32 / ppp);
+        let mut painted = Vec::new();
+        for _ in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)), ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                draw_grownup_panel(ctx, seat, 1, &the_tally(), 9, &summary(), &terms(), places, false, y_offset);
+            });
+            painted.clear();
+            out.shapes.iter().for_each(|c| texts(&c.shape, &mut painted));
+        }
+        let area = ctx.memory(|m| m.area_rect(egui::Id::new(("grownup_panel", 1)))).expect("the panel was drawn");
+        (painted, area)
+    }
+
+    fn every_label(places: &PlacesSummary) -> Vec<&'static str> {
+        let tally = tally_rows(&the_tally(), 9);
+        let bloom = bloom_rows(&summary(), &terms(), false);
+        tally.iter().chain(bloom.iter()).chain(places_rows(places).iter()).map(|r| r.label).collect()
+    }
+
     /// A four-seat split of 1280 x 720: each seat is 360 pixels high. With every block full the
-    /// rows are far taller than that, and the panel still stays inside its seat (the bottom seats
-    /// included, and the top ones with the Reserve gauge's offset at two pixels per point, where a
-    /// seat is 180 points high), measured against the whole 1280 x 720 screen.
+    /// rows are far taller than that, so the panel shows the rows that fit and then the closing
+    /// line, and stays inside its seat (the bottom seats included, and the top ones with the
+    /// Reserve gauge's offset at two pixels per point, where a seat is 180 points high), measured
+    /// against the whole 1280 x 720 screen. It is never pushed back into the seat: it starts where
+    /// it was asked to and its content is no taller than the room.
     #[test]
-    fn the_panel_stays_inside_a_short_seat_however_many_rows_it_has() {
+    fn a_short_seat_shows_the_rows_that_fit_then_the_closing_line_inside_its_bounds() {
         let places = every_row_places();
-        let tally = the_tally();
-        let rows = tally_rows(&tally, 9).len() + bloom_rows(&summary(), &terms(), false).len() + places_rows(&places).len();
-        assert!(rows as f32 * 15.0 > 360.0, "the rows ({rows}) are taller than a 360-pixel seat");
+        let all = every_label(&places);
+        assert!(all.len() as f32 * 15.0 > 360.0, "the rows ({}) are taller than a 360-pixel seat", all.len());
 
         // (seat x, y, width, height in pixels, pixels per point, y_offset: the Reserve gauge showing).
         let seats = [
@@ -457,22 +559,46 @@ mod tests {
             (640, 360, 640, 360, 2.0, BELOW_RESERVE_GAUGE),
         ];
         for (x, y, w, h, ppp, y_offset) in seats {
-            let ctx = egui::Context::default();
-            ctx.set_pixels_per_point(ppp);
             let seat = ViewportRect { x, y, width: w, height: h };
             let (_, bounds) = crate::hearth_ui::window_placement(&seat, ppp);
-            // The screen is the whole 1280 x 720 window, not just up to the seat's far corner.
-            let screen = egui::vec2(1280.0 / ppp, 720.0 / ppp);
-            for _ in 0..3 {
-                let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)), ..Default::default() };
-                let _ = ctx.run(raw, |ctx| {
-                    draw_grownup_panel(ctx, &seat, 1, &tally, 9, &summary(), &terms(), &places, false, y_offset, true);
-                });
-            }
-            let area = ctx.memory(|m| m.area_rect(egui::Id::new(("grownup_panel", 1)))).expect("the panel was drawn");
+            let (painted, area) = paint_panel(&seat, ppp, y_offset, &places);
             let case = format!("seat {w}x{h} at ({x},{y}) px, {ppp} px/pt, offset {y_offset}");
             assert!(bounds.contains_rect(area), "{case}: panel {area:?} leaves {bounds:?}");
+            let top = bounds.min.y + PANEL_GAP + effective_offset(&bounds, y_offset);
+            assert!((area.min.y - top).abs() < 0.5, "{case}: the panel starts at {top}, not pushed to {}", area.min.y);
+            assert!(area.height() <= rows_height_limit(&bounds, top - bounds.min.y) + PANEL_FRAME_H + 0.5, "{case}: content {} too tall", area.height());
+            assert_eq!(painted.iter().filter(|t| *t == MORE_LINE).count(), 1, "{case}: the closing line, once");
+            assert_eq!(painted.last().map(String::as_str), Some(MORE_LINE), "{case}: and it is last");
+            assert!(!painted.iter().any(|t| t == PANEL_SENTENCE), "{case}: the foot sentence does not fit");
+            let shown = all.iter().filter(|l| painted.iter().any(|t| t == *l)).count();
+            assert!(shown < all.len(), "{case}: not every row is shown ({shown})");
         }
+        // A plain 360-pixel seat does show some rows.
+        let seat = ViewportRect { x: 0, y: 0, width: 640, height: 360 };
+        let (painted, _) = paint_panel(&seat, 1.0, 0.0, &places);
+        assert!(all.iter().filter(|l| painted.iter().any(|t| t == *l)).count() >= 5, "a 360-pixel seat shows several rows: {painted:?}");
+        assert_eq!(painted.first().map(String::as_str), Some("The Tally"), "from the top");
+    }
+
+    /// A seat with room for everything shows every row and the foot sentence, and no closing line.
+    #[test]
+    fn a_tall_seat_shows_every_row_and_no_closing_line() {
+        let places = every_row_places();
+        let seat = ViewportRect { x: 0, y: 0, width: 1280, height: 4000 };
+        let (painted, area) = paint_panel(&seat, 1.0, 0.0, &places);
+        for label in every_label(&places) {
+            assert!(painted.iter().any(|t| t == label), "{label} is shown");
+        }
+        assert!(painted.iter().any(|t| t == PANEL_SENTENCE), "the foot sentence is shown");
+        assert!(!painted.iter().any(|t| t == MORE_LINE), "and no closing line");
+        let (_, bounds) = crate::hearth_ui::window_placement(&seat, 1.0);
+        assert!(bounds.contains_rect(area));
+    }
+
+    /// The closing line is plain UK English, free of money words.
+    #[test]
+    fn the_closing_line_is_money_free() {
+        assert!(crate::copy_lint::banned_in(MORE_LINE, crate::copy_lint::BANNED_MONEY_WORDS).is_empty());
     }
 
     /// The offset is lowered only when the seat has no room for it, never below nothing.
@@ -483,64 +609,6 @@ mod tests {
         assert_eq!(effective_offset(&seat(180.0), BELOW_RESERVE_GAUGE), 180.0 - 2.0 * PANEL_GAP - PANEL_FRAME_H - PANEL_MIN_ROWS_H);
         assert_eq!(effective_offset(&seat(180.0), 0.0), 0.0, "no gauge, no offset");
         assert_eq!(effective_offset(&seat(30.0), BELOW_RESERVE_GAUGE), 0.0, "never negative");
-    }
-
-    /// With the rows overflowing, the panel is interactive only when the caller lets it take the
-    /// pointer; otherwise a pointer resting over the rows must not hold egui's pointer, or the play
-    /// gate (`gameplay_input_suppressed`, in `game_loop.rs`) freezes movement, looking and
-    /// break/use until the pointer leaves.
-    #[test]
-    fn overflowing_rows_take_the_pointer_only_when_told_to() {
-        let places = every_row_places();
-        let tally = the_tally();
-        let seat = ViewportRect { x: 0, y: 0, width: 640, height: 360 };
-        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
-        // (may take the pointer) -> (egui wants the pointer, the play gate holds)
-        let gate_after_hovering = |takes_pointer: bool| {
-            let ctx = egui::Context::default();
-            let mut over = None;
-            for frame in 0..4 {
-                let mut raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-                if frame == 3 {
-                    // The pointer rests where the rows are (the panel's right-hand top corner).
-                    let at = over.unwrap_or(egui::pos2(600.0, 40.0));
-                    raw.events.push(egui::Event::PointerMoved(at));
-                }
-                let _ = ctx.run(raw, |ctx| {
-                    draw_grownup_panel(ctx, &seat, 0, &tally, 9, &summary(), &terms(), &places, false, 0.0, takes_pointer);
-                });
-                over = ctx.memory(|m| m.area_rect(egui::Id::new(("grownup_panel", 0)))).map(|r| r.center());
-            }
-            assert!(
-                ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("grownup_panel", 0)).with("overflowed"))).unwrap_or(false),
-                "the rows overflow the seat"
-            );
-            (
-                ctx.egui_wants_pointer_input(),
-                crate::game_loop::gameplay_input_suppressed(false, ctx.egui_wants_keyboard_input(), ctx.egui_wants_pointer_input()),
-            )
-        };
-        assert_eq!(gate_after_hovering(true), (true, true), "allowed, over overflowing rows: the wheel scrolls them");
-        assert_eq!(gate_after_hovering(false), (false, false), "not allowed: not interactive, the play gate is not held");
-    }
-
-    /// The panel takes the pointer only for seat 0, with a dialog or panel open on that seat and a
-    /// free cursor. Any other seat, no dialog, or a captured cursor: it never does.
-    #[test]
-    fn the_panel_takes_the_pointer_only_for_seat_zero_with_a_dialog_open_and_a_free_cursor() {
-        // (seat, a dialog or panel open on the seat, cursor captured) -> takes the pointer
-        for (pidx, dialog, captured, want) in [
-            (0, true, false, true),
-            (0, true, true, false),
-            (0, false, false, false),
-            (0, false, true, false),
-            (1, true, false, false),
-            (1, false, false, false),
-            (2, true, true, false),
-            (3, true, false, false),
-        ] {
-            assert_eq!(panel_takes_pointer(pidx, dialog, captured), want, "seat {pidx}, dialog {dialog}, captured {captured}");
-        }
     }
 
     #[test]

@@ -1874,12 +1874,7 @@ built: the window's guests section is its place, and `HearthViewBody.guests` and
   place (same key and incarnation) between two looks; the first walk out is leaving an alive Place of Camp or better
   for no place or a Wild one. `leave_world` and `reset_for_world_change` clear it. The F3 Places block
   (`tally_ui::PlacesSummary`, `places_rows`) shows the pace in words, places by stage and, for any Turning material,
-  a step word with a place count. The Grown-up panel is bounded to its seat (in points at the real pixels per point), its rows in a
-  scroll area that takes the pointer only when all four hold: the rows overflow, the seat is the keyboard and mouse seat
-  (seat 0), that seat has a dialog or panel open that already stops play (the Hearth window's "seat holds focus" gate:
-  `hud_dialog_open` or a modal panel), and its cursor is free (`tally_ui::panel_takes_pointer`). Otherwise the panel
-  never takes the pointer, so with nothing open it can never hold play, whatever drives the seat or wherever the
-  mouse was left; with the inventory open the adult can wheel the rows. The panel stays drawn while a seat dialog is open (not under the death screen, a blocking card or a handover pause notice). Its offset below the Reserve gauge shrinks to fit a short seat. `copy_lint` lists `places/`, `places_client.rs`, `places_edge.rs`, `places_fed.rs`,
+  a step word with a place count. The Grown-up panel is bounded to its seat (in points at the real pixels per point), never takes the pointer, and in a seat too short for its rows shows those that fit and the line "More figures than fit here."; its offset below the Reserve gauge shrinks to fit a short seat. `copy_lint` lists `places/`, `places_client.rs`, `places_edge.rs`, `places_fed.rs`,
   `places_wire.rs`, `hearth_game.rs`, `hearth_wire.rs` and `satoshi.rs`, and bans "abundance", "scarcity",
   "economy", "anonymous", "untraceable", "safe" and "harmed" in their literals.
 - Every new string passes `copy_lint`. Its automatic scan covers only top-level `*_ui.rs` files and `menu.rs`, so the
@@ -2026,6 +2021,7 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - Dedicated servers show no villagers, so greetings and crew figures are absent there until villager population
   reaches dedicated servers. They schedule no raids either.
 - Crews and "Lent a hand" wait on companion slices.
+- In a split-screen seat too short for them, the Grown-up panel shows only the rows that fit.
 - A player with no verified key (only on the local network, J26) can never hold standing, found a place or restore a
   removed one.
 - A joiner's client is not told of Removed Places. A Hearth whose footprint overlaps a Removed Place the joiner cannot
