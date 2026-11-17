@@ -199,6 +199,50 @@ fn a_raw_strike_request_at_a_fence_gate_is_refused_and_burns_and_wears_nothing()
     rig.assert_lockstep(0, "a lighter at a gate");
 }
 
+/// A modified client claims a lighter its window does not hold, at kegs in reach: each claim is
+/// believed only within the joiner's bound (64 deep, 4 a second), and past it the strike is
+/// refused with `NotHere` (T §7.5: every refused strike answers so), takes and wears nothing and
+/// lights nothing. Both lighters.
+#[test]
+fn a_strike_past_the_believed_tool_bound_answers_not_here_and_lights_nothing() {
+    for lighter in [flint(), mat(MaterialId::MagnesiumFirestarter)] {
+        let mut rig = Rig::dedicated("strike-believed", 1);
+        let c = [rig.at.x.floor() as i32, rig.at.y as i32, rig.at.z.floor() as i32];
+        let mut kegs = Vec::new();
+        for y in 0..3 {
+            for dx in -3..=3 {
+                for dz in -3..=3 {
+                    if (dx, dz) != (0, 0) && kegs.len() < 80 {
+                        kegs.push([c[0] + dx, c[1] + y, c[2] + dz]);
+                    }
+                }
+            }
+        }
+        for &cell in &kegs {
+            rig.set(cell, block::BLASTING_KEG);
+        }
+        for (n, &cell) in kegs.iter().enumerate() {
+            rig.cs[0].use_raw(3_000 + n as u32, cell, 0, &lighter);
+        }
+        for _ in 0..30 {
+            rig.tick();
+            if rig.cs[0].outcomes.len() == kegs.len() {
+                break;
+            }
+        }
+        assert_eq!(rig.cs[0].outcomes.len(), kegs.len(), "every strike answered ({lighter:?})");
+        let taken = rig.cs[0].outcomes.iter().filter(|o| o.accepted).count();
+        assert!(taken >= 64, "the bound's depth is believed: {taken} ({lighter:?})");
+        let no: Vec<_> = rig.cs[0].outcomes.iter().filter(|o| !o.accepted).cloned().collect();
+        assert!(!no.is_empty(), "past the bound, refused ({lighter:?})");
+        for out in &no {
+            refused(out, ItemNote::NotHere);
+        }
+        let lit = kegs.iter().filter(|c| rig.fuse(**c) > 0).count();
+        assert_eq!(lit, taken, "only a believed strike lit a fuse ({lighter:?})");
+    }
+}
+
 // ─── A local seat, standalone and on a lending host ────────────────────────
 
 /// A seat with a pickaxe in the main hand and `off` in the off-hand.

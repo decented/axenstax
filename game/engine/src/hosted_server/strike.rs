@@ -91,7 +91,9 @@ impl HostedServer {
             _ => true,
         };
         if !believed {
-            self.refuse_item_action(i, seq, ItemNote::NothingToTake);
+            // Past the believed-tool bound: a refused strike answers `NotHere` (T §7.5), like every
+            // other refusal here, and takes and wears nothing.
+            self.refuse_item_action(i, seq, ItemNote::NotHere);
             return true;
         }
         let server = &mut self.server;

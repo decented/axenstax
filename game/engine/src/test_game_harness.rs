@@ -245,6 +245,9 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "places.rs"]
     mod places;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "strike_joined.rs"]
+    mod strike_joined;
     use super::*;
 
     /// Point `AXENSTAX_WORLDS_DIR` at one pid-scoped temp dir shared by every
