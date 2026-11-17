@@ -743,6 +743,18 @@ The drain and regen timers are not reset when a body crosses a place's edge: eac
 that tick, so a body that walks out of a fed place with more than 600 ticks on its drain timer loses a point at once.
 A joiner is still told its hunger; nothing new on the wire for this freedom.
 
+
+**As built (S1, freedom from hunger, step 6a).** One question, `GameServer::body_fed(i)` (server) and
+`GameState::seat_fed(pidx)` (client), reads `places::boons_at` at the body's block column (the authority's table
+and `World.pace`; a joined seat reads `places_client::boons_at` as a prediction). The numbers are
+`combat::HUNGER_DRAIN_INTERVAL_FED_TICKS` 1,200, `HEALTH_REGEN_INTERVAL_FED_TICKS` 40 and
+`item_actions::food_worth(value, fed) = ceil(value * 1.5)` (heal and feed alike). `eat`, `PlayerCombat::tick`,
+`tick_metabolism` and `health_sync::tick_slot_combat` carry `fed: bool`. Call sites: the local eat arm and
+`tick_slot_combat` in `game_loop.rs`; `serve_eat` (through `handle_item_action`) and the per-player metabolism in
+`server.rs::tick`; `serve_strict_eat`. A joined seat runs no metabolism of its own, so `fed` there only drives the
+HUD leaf (`hud_ui::draw_fed_leaf`). Guests are fed: the question never asks who the body is. Pinned by
+`places::tests_fed` and `hosted_server::c3d_fed_tests` (a Mirror and a Strict joiner).
+
 ### 6.2 From hauling (`free`: Wood, Stone or Iron Plentiful)
 The material classes are fixed lists in `places::materials` (pure, tested exhaustively against the block registry
 so a new block must be classed or explicitly left out):
@@ -1791,6 +1803,20 @@ built: the window's guests section is its place, and `HearthViewBody.guests` and
   the HUD hunger bar gains a small leaf while `fed` applies.
 - The F3 Grown-up panel gains a "Places" block: count of Places by stage, the same four steps for any Turning
   material (no tide figure and no percentage), the pace. These are world figures, never a person's.
+- **As built (S1, step 6a).** `places_edge.rs`: once a second (`LOOK_EVERY_TICKS` 20, never over another toast or in
+  a trial) each living seat's standing is read (the live Place its column is in, quiet or not, as a `PlaceView`:
+  `places_wire::view_of` for a local seat, the views told for a joined seat, none while a joined client awaits its
+  snapshot). The first look only learns where the seat stands. A change of place is "Entering <stage>" or "Leaving
+  <stage>" (`hearth_ui::stage_name`), at most once per 1,200 ticks per seat; a Place changing stage under a still seat
+  is no edge. Satoshi's three lines (`satoshi::SATOSHI_FIRST_CAMP`, `_FIRST_SLIP`, `_FIRST_WALK_OUT`) are each said
+  once per seat per world session (runtime only, like `gardener_lines`) and replace the toast of that moment:
+  the first Camp is standing in an alive Place of Camp or better; the first slip is a Plentiful rung lost in the same
+  place (same key and incarnation) between two looks; the first walk out is leaving an alive Place of Camp or better
+  for no place or a Wild one. `leave_world` and `reset_for_world_change` clear it. The F3 Places block
+  (`tally_ui::PlacesSummary`, `places_rows`) shows the pace in words, places by stage and, for any Turning material,
+  a step word with a place count. `copy_lint` lists `places/`, `places_client.rs`, `places_edge.rs`, `places_fed.rs`,
+  `places_wire.rs`, `hearth_game.rs`, `hearth_wire.rs` and `satoshi.rs`, and bans "abundance", "scarcity",
+  "economy", "anonymous", "untraceable", "safe" and "harmed" in their literals.
 - Every new string passes `copy_lint`. Its automatic scan covers only top-level `*_ui.rs` files and `menu.rs`, so the
   strings in `places/`, `places_client.rs` and `satoshi.rs` are added to its list by name.
 

@@ -590,7 +590,37 @@ const ECONOMY_UI_FILES: &[&str] = &[
 
 /// Other source files that hold text a player reads but are not `*_ui.rs`: the
 /// export refusal line (`world_export.rs`), shown by every caller of the funnel.
-const OTHER_TEXT_FILES: &[&str] = &["world_export.rs"];
+/// Tier 3 S1 (spec §11.4): the Places' player strings live outside `*_ui.rs`, so each file is
+/// added here by name: Satoshi's lines, the joined client's Places, the Hearth glue and wire, the
+/// edge toasts and the fed glue.
+const OTHER_TEXT_FILES: &[&str] = &[
+    "world_export.rs",
+    "satoshi.rs",
+    "places_client.rs",
+    "places_edge.rs",
+    "places_fed.rs",
+    "places_wire.rs",
+    "hearth_game.rs",
+    "hearth_wire.rs",
+];
+
+/// Tier 3 S1: every non-test file of `src/places/` (the Hearth's toasts and the like), scanned as
+/// `places/<name>`. The test files (`tests*.rs`) hold fixtures, not copy.
+fn places_dir_files() -> Vec<(String, String)> {
+    let dir = manifest_dir().join("src").join("places");
+    let rd = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("copy_lint: cannot list {} ({e})", dir.display()));
+    rd.flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            (name.ends_with(".rs") && !name.starts_with("tests")).then(|| {
+                let text = std::fs::read_to_string(e.path())
+                    .unwrap_or_else(|err| panic!("copy_lint: cannot read places/{name} ({err})"));
+                (format!("places/{name}"), text)
+            })
+        })
+        .collect()
+}
 
 /// Every egui text-surface source file: `src/*_ui.rs`, `src/menu.rs` and the
 /// files in [`OTHER_TEXT_FILES`].
@@ -609,6 +639,7 @@ fn ui_source_files() -> Vec<(String, String)> {
             })
         })
         .collect();
+    files.extend(places_dir_files());
     files.sort();
     files
 }
@@ -740,6 +771,37 @@ fn egui_ui_literals_have_no_money_or_earning_words() {
         scan("egui economy panels", &economy, &words_of(&[EARNING_FRAME, HARD_MONEY]));
     let errs: Vec<String> = [strict_result, economy_result].into_iter().filter_map(Result::err).collect();
     assert!(errs.is_empty(), "{}", errs.join("\n\n"));
+}
+
+/// Words player copy about a Place never uses (T §12, the plan's copy rule): "abundance",
+/// "scarcity", "economy", "anonymous", "untraceable", and "safe" or "harmed" of a place (it says
+/// "quiet nights"; identifiers such as `safe_at` are not string literals and stay).
+const PLACE_COPY_BANNED: &[&str] =
+    &["abundance", "scarcity", "economy", "anonymous", "untraceable", "safe", "safely", "harmed"];
+
+#[test]
+fn the_places_copy_never_uses_the_words_the_spec_bans() {
+    let files = ui_source_files();
+    let mut items = Vec::new();
+    for (name, text) in &files {
+        let places_copy = name.starts_with("places/")
+            || ["satoshi.rs", "places_client.rs", "places_edge.rs", "places_fed.rs", "places_wire.rs", "hearth_game.rs", "hearth_wire.rs", "hearth_ui.rs", "tally_ui.rs"]
+                .contains(&name.as_str());
+        if places_copy {
+            items.extend(rust_string_literals(name, text));
+        }
+    }
+    assert!(items.len() > 40, "only {} Places literals scanned: the file list is wrong", items.len());
+    scan("places copy", &items, PLACE_COPY_BANNED).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn the_places_files_are_on_the_lint_list() {
+    let names: Vec<String> = ui_source_files().into_iter().map(|(n, _)| n).collect();
+    for want in ["satoshi.rs", "places_client.rs", "places_edge.rs", "places_wire.rs", "hearth_game.rs", "hearth_wire.rs", "hearth_ui.rs", "tally_ui.rs", "places/hearth.rs", "places/standing.rs"] {
+        assert!(names.iter().any(|n| n == want), "{want} is not scanned by the money-word lint");
+    }
+    assert!(names.iter().all(|n| !n.starts_with("places/tests")), "test fixtures are not copy");
 }
 
 // ─── The lint's own tests: it must bite ─────────────────────────────────

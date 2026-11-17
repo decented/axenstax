@@ -253,6 +253,16 @@ pub fn boons_at(places: &RemotePlaces<PlaceView>, turn: u8, creative: bool, x: i
     }
 }
 
+/// The live view of the Place a joined client's column `(x, z)` is in, for what a seat sees at a
+/// Place's edge (T §11.4): a world with no pace or in Creative has none, as the authority's
+/// `places::boons::live_place_at`.
+pub fn standing_view_at(places: &RemotePlaces<PlaceView>, turn: u8, creative: bool, x: i32, z: i32) -> Option<PlaceView> {
+    if turn == 0 || creative {
+        return None;
+    }
+    places.live_at_column(PlaceKey::column_of(x), PlaceKey::column_of(z)).map(|(_, _, v)| *v)
+}
+
 /// Does block column `(x, z)` lie inside a live Place this client has been told of? The keyless
 /// client prediction (T §3.1) reads the same views through [`hearth_placement_refusal`].
 pub fn inside_a_live_place(places: &RemotePlaces<PlaceView>, x: i32, z: i32) -> bool {

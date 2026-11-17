@@ -77,8 +77,9 @@ pub fn safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
 }
 
 /// The live Place a column is in, when the turn is on for it: not Removed, and
-/// the world is not in Creative.
-fn live_place_at(places: &Places, turn: u8, x: i32, z: i32) -> Option<&Place> {
+/// the world is not in Creative. Quiet or not: what a seat sees at a Place's edge (T §11.4) is
+/// the place, whatever its Life; the freedoms ask `alive` as well.
+pub fn live_place_at(places: &Places, turn: u8, x: i32, z: i32) -> Option<&Place> {
     if turn == 0 || places.creative {
         return None;
     }

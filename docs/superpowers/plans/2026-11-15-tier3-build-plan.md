@@ -368,9 +368,9 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
       guest list is empty until S2. The window opens through the existing `Action::Use` path on the Hearth, with no new
       bindable action and no new shortcut; the gesture hint reads `Bindings::hint(Action::Use)`, never a literal
       key or button name. Welcome (S2) stays a button inside the window.
-- [ ] Freedom from hunger: `fed` through every call site T §6.1 lists (local eat, local metabolism, Mirror
+- [x] Freedom from hunger: `fed` through every call site T §6.1 lists (local eat, local metabolism, Mirror
       `serve_eat` and metabolism, Strict `serve_strict_eat`); HUD leaf.
-- [ ] Edge toasts, Satoshi lines, Grown-up panel block; `copy_lint` covers `places/`, `places_client.rs`,
+- [x] Edge toasts, Satoshi lines, Grown-up panel block; `copy_lint` covers `places/`, `places_client.rs`,
       `satoshi.rs`.
 - [ ] Docs per T §12 (the "presentation only" revisions land here).
 

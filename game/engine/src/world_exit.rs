@@ -615,7 +615,8 @@ impl crate::GameState {
         self.region_broadcast_queue.clear();
         // Tier 3 S1 (T §11.2, "Lifetime"): the Hearth window and the refused-break note go with the
         // world (a joined client's own view state goes with its connection, dropped below).
-        // TODO(Tier 3 S1, step 6): clear the edge toasts here too, once they exist.
+        // The edge toasts and Satoshi's Place lines (T §11.4) end with the world too.
+        self.place_edges.clear();
         for p in &mut self.players {
             p.open_hearth = None;
             p.hearth_break_tried = None;

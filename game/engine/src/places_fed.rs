@@ -10,6 +10,25 @@ use crate::places::boons::Boons;
 use crate::GameState;
 
 impl GameState {
+    /// What the grown-up panel says of the Places (T §11.4): counts by stage and the Turning
+    /// steps, from the world's own table, or for a joined seat from the Places it was told of.
+    pub(crate) fn places_summary(&self) -> crate::tally_ui::PlacesSummary {
+        match self.remote_client.as_ref() {
+            Some(rc) => crate::tally_ui::PlacesSummary::of(self.world.pace, rc.remote_places().live().map(|(_, _, v)| v)),
+            None => {
+                let views: Vec<_> = self
+                    .world
+                    .places
+                    .places
+                    .values()
+                    .filter(|p| !p.removed())
+                    .map(|p| crate::places_wire::view_of(p, false))
+                    .collect();
+                crate::tally_ui::PlacesSummary::of(self.world.pace, views.iter())
+            }
+        }
+    }
+
     /// Block column of seat `pidx`'s feet.
     pub(crate) fn seat_column(&self, pidx: usize) -> (i32, i32) {
         let p = self.players[pidx].player.pos;

@@ -84,6 +84,63 @@ pub fn bloom_rows(bloom: &WorldSummary, terms: &WorldTerms, joined: bool) -> Vec
     ]
 }
 
+/// Tier 3 S1 (T §11.4) — what the panel says of the Places: how many of them stand at each
+/// stage, how many have a material at each of the four Turning steps, and the pace. World
+/// figures only: a count of places, never a person, and no tide figure or percentage.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlacesSummary {
+    /// `WorldMeta.pace`: 0 for a world with no turn.
+    pub pace: u8,
+    /// Places by stage: Wild, Camp, Hamlet, Village, Town.
+    pub by_stage: [u32; 5],
+    /// Places whose lowest Turning material is `[material][step]` (Food, Wood, Stone, Iron, Air).
+    pub turning: [[u32; 4]; 5],
+}
+
+impl PlacesSummary {
+    /// The summary of a set of Place views: the authority's own table seen through
+    /// `places_wire::view_of` for a local seat, the views a joined client was told of otherwise.
+    pub fn of<'a>(pace: u8, views: impl IntoIterator<Item = &'a crate::places_wire::PlaceView>) -> Self {
+        let mut s = Self { pace, ..Self::default() };
+        for v in views {
+            s.by_stage[usize::from(v.stage).min(4)] += 1;
+            if v.turning != crate::places_wire::NO_TURNING && usize::from(v.turning) < 5 {
+                s.turning[usize::from(v.turning)][usize::from(v.step).min(3)] += 1;
+            }
+        }
+        s
+    }
+}
+
+/// The Places rows: the pace in words, the places by stage and each Turning material in the same
+/// four steps the Hearth window uses.
+pub fn places_rows(s: &PlacesSummary) -> Vec<Row> {
+    let pace = crate::menu::pace_name(s.pace).unwrap_or("no turn");
+    let mut rows = vec![row("Pace", pace)];
+    if s.pace == 0 {
+        return rows;
+    }
+    if s.by_stage.iter().all(|&n| n == 0) {
+        rows.push(row("Places standing", "none yet"));
+        return rows;
+    }
+    const STAGE_LABELS: [&str; 5] = ["Wild places", "Camps", "Hamlets", "Villages", "Towns"];
+    for (label, &n) in STAGE_LABELS.into_iter().zip(s.by_stage.iter()) {
+        if n > 0 {
+            rows.push(row(label, n.to_string()));
+        }
+    }
+    for (material, steps) in crate::hearth_ui::MATERIAL_NAMES.into_iter().zip(s.turning.iter()) {
+        for (step, &n) in steps.iter().enumerate() {
+            if n > 0 {
+                let words = crate::hearth_ui::step_words(step as u8);
+                rows.push(row(material, format!("{words}, {}", plural(n, "place", "places"))));
+            }
+        }
+    }
+    rows
+}
+
 /// Draw the panel with its top edge `y_offset` below the viewport's top.
 /// `y_offset` is 0 when it has the slot to itself, and clears the Reserve
 /// gauge when that is showing too.
@@ -95,6 +152,7 @@ pub fn draw_grownup_panel(
     stock: u64,
     bloom: &WorldSummary,
     terms: &WorldTerms,
+    places: &PlacesSummary,
     joined: bool,
     y_offset: f32,
 ) {
@@ -116,7 +174,7 @@ pub fn draw_grownup_panel(
                 .show(ui, |ui| {
                     ui.set_min_width(panel_w - 20.0);
                     ui.set_max_width(panel_w - 20.0);
-                    for (title, rows) in [("The Tally", tally_rows(tally, stock)), ("World bloom", bloom_rows(bloom, terms, joined))] {
+                    for (title, rows) in [("The Tally", tally_rows(tally, stock)), ("World bloom", bloom_rows(bloom, terms, joined)), ("Places", places_rows(places))] {
                         ui.label(egui::RichText::new(title).color(heading).strong().size(13.0));
                         for r in rows {
                             ui.horizontal(|ui| {
@@ -216,6 +274,77 @@ mod tests {
             all.push(' ');
             all.push_str(&r.value);
             all.push(' ');
+        }
+        assert!(crate::copy_lint::banned_in(&all, crate::copy_lint::BANNED_MONEY_WORDS).is_empty());
+    }
+
+    fn view(stage: u8, turning: u8, step: u8, member: bool) -> crate::places_wire::PlaceView {
+        crate::places_wire::PlaceView {
+            cx: 0,
+            cz: 0,
+            incarnation: 1,
+            hearth_y: 64,
+            stage,
+            village: false,
+            alive: true,
+            plentiful: 0,
+            free: 0,
+            safe: false,
+            fed: stage > 0,
+            turning,
+            step,
+            you_are_member: member,
+        }
+    }
+
+    #[test]
+    fn the_places_block_counts_places_by_stage_and_names_steps_in_words() {
+        let none = crate::places_wire::NO_TURNING;
+        let views = [view(1, 1, 0, false), view(1, none, 0, true), view(2, 3, 2, false), view(0, 0, 3, false), view(4, none, 0, false)];
+        let rows = places_rows(&PlacesSummary::of(2, views.iter()));
+        assert_eq!(get(&rows, "Pace").as_deref(), Some("Steady"));
+        assert_eq!(get(&rows, "Wild places").as_deref(), Some("1"));
+        assert_eq!(get(&rows, "Camps").as_deref(), Some("2"));
+        assert_eq!(get(&rows, "Hamlets").as_deref(), Some("1"));
+        assert_eq!(get(&rows, "Villages"), None, "a stage with no place has no row");
+        assert_eq!(get(&rows, "Towns").as_deref(), Some("1"));
+        assert_eq!(get(&rows, "Wood").as_deref(), Some("just begun, 1 place"));
+        assert_eq!(get(&rows, "Iron").as_deref(), Some("well on, 1 place"));
+        assert_eq!(get(&rows, "Food").as_deref(), Some("nearly there, 1 place"));
+        // No tide figure, no percentage: the only digits are place counts.
+        for r in &rows {
+            assert!(!r.value.contains('%'), "{}: no percentage", r.label);
+        }
+    }
+
+    #[test]
+    fn the_places_block_holds_no_figure_about_a_person() {
+        // The same places, told by a client that is a member of all of them and by one that is of
+        // none: the block is the same, because nothing about who is looking reaches it.
+        let none = crate::places_wire::NO_TURNING;
+        let of = |member| [view(1, 1, 1, member), view(2, none, 0, member), view(3, 3, 2, member)];
+        let (a, b) = (of(true), of(false));
+        assert_eq!(places_rows(&PlacesSummary::of(2, a.iter())), places_rows(&PlacesSummary::of(2, b.iter())));
+        // Every row is a label from the fixed lists and a value of place counts and step words.
+        let allowed_labels: Vec<&str> = ["Pace", "Places standing", "Wild places", "Camps", "Hamlets", "Villages", "Towns"]
+            .into_iter()
+            .chain(crate::hearth_ui::MATERIAL_NAMES)
+            .collect();
+        for r in places_rows(&PlacesSummary::of(2, a.iter())) {
+            assert!(allowed_labels.contains(&r.label), "{}: a fixed world label", r.label);
+        }
+    }
+
+    #[test]
+    fn the_places_block_with_no_turn_or_no_place_says_so() {
+        let rows = places_rows(&PlacesSummary::of(0, [view(1, 0, 0, false)].iter()));
+        assert_eq!(rows, vec![row("Pace", "no turn")], "a world with no turn lists no place");
+        let rows = places_rows(&PlacesSummary::of(3, std::iter::empty()));
+        assert_eq!(get(&rows, "Pace").as_deref(), Some("Saga"));
+        assert_eq!(get(&rows, "Places standing").as_deref(), Some("none yet"));
+        let mut all = String::new();
+        for r in rows {
+            all.push_str(&format!("{} {} ", r.label, r.value));
         }
         assert!(crate::copy_lint::banned_in(&all, crate::copy_lint::BANNED_MONEY_WORDS).is_empty());
     }

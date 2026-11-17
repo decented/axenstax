@@ -181,6 +181,25 @@ pub(crate) fn lantern(painter: &Painter, rect: Rect) {
     painter.rect_stroke(r(0.20, 0.34, 0.80, 0.88), 1.5, Stroke::new(1.0_f32, frame_dark), egui::StrokeKind::Inside);
 }
 
+/// A small green leaf, tip up and to the right, with its midrib: the mark of a fed body (T §11.4),
+/// drawn after the hunger bar while the place the body stands in feeds it.
+pub(crate) fn leaf(painter: &Painter, rect: Rect) {
+    let green = Color32::from_rgb(96, 172, 84);
+    let dark = Color32::from_rgb(52, 112, 52);
+    // A lens from the stalk (bottom left) to the tip (top right): out along one arc, back along the other.
+    let (a, b) = ((0.12_f32, 0.88_f32), (0.88_f32, 0.12_f32));
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (nx, ny) = (-dy * 0.42, dx * 0.42);
+    let at = |t: f32, side: f32| {
+        let bulge = (std::f32::consts::PI * t).sin() * side;
+        point(rect, a.0 + dx * t + nx * bulge, a.1 + dy * t + ny * bulge)
+    };
+    let mut ring: Vec<Pos2> = (0..=5).map(|i| at(i as f32 / 5.0, 1.0)).collect();
+    ring.extend((1..5).rev().map(|i| at(i as f32 / 5.0, -1.0)));
+    painter.add(Shape::convex_polygon(ring, green, Stroke::new(1.0_f32, dark)));
+    painter.add(Shape::line(vec![point(rect, a.0, a.1), point(rect, b.0 - 0.1, b.1 + 0.1)], Stroke::new(1.0_f32, dark)));
+}
+
 #[cfg(test)]
 mod block_icon_tests {
     use super::*;

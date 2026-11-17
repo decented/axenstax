@@ -1518,6 +1518,27 @@ fn draw_hunger(
         });
 }
 
+/// Tier 3 S1 (T §11.4) — a small leaf at the right end of the hunger bar while the body is fed
+/// (it stands in a place whose Food is Plentiful). No number and no words: the child sees a leaf.
+/// Survival only, as the bar itself; the caller passes `fed`.
+pub fn draw_fed_leaf(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, max_hunger: u8) {
+    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let scale = hud_scale(vp.width);
+    let icon = HUD_ICON * scale;
+    let gap = 3.0 * scale;
+    let num_icons = (max_hunger as f32 / 2.0).ceil() as usize;
+    let total_w = num_icons as f32 * (icon + gap) - gap;
+    let x = vp.x + vp.width / 2.0 + total_w / 2.0 + 6.0 * scale;
+    let y = hud_stack(vp, scale).hunger_y;
+    egui::Area::new(egui::Id::new(("fed_leaf", player_index)))
+        .fixed_pos(egui::pos2(x, y))
+        .interactable(false)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(icon, icon), egui::Sense::hover());
+            crate::hud_icons::leaf(ui.painter(), rect);
+        });
+}
+
 /// #44 P2 — compact free-slot + arrow counts, anchored bottom-right just above
 /// the hotbar line. Free slots are always shown (handy while mining); the arrow
 /// line only appears when the player actually carries arrows, so it stays out of

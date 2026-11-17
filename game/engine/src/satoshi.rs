@@ -666,6 +666,17 @@ pub fn gardener_line(level: f32, pick: u64) -> Option<&'static str> {
     }
 }
 
+/// Tier 3 S1 (spec §11.4) — his three lines about a Place, each said once per seat per world
+/// session (`places_edge`): the first Camp, the first slip, the first walk out of a turned place
+/// into a scarce one. He notices, he never lectures; plenty belongs to the place, never to a
+/// person. Player copy says "plenty" and "short", never a money, earning or safety word.
+pub const SATOSHI_FIRST_CAMP: &str =
+    "A camp, and plenty of food in it. Meals fill you more here, and the hunger comes slower. Look after it and it may grow.";
+pub const SATOSHI_FIRST_SLIP: &str =
+    "That place has slipped a step. They do, when they are stripped bare or left quiet. Tend it and it can turn again.";
+pub const SATOSHI_FIRST_WALK_OUT: &str =
+    "Out here food is short again, and the hunger comes quicker. The plenty belongs to the place, not to you.";
+
 /// Label on the food-accept action.
 pub const SATOSHI_GIFT_LABEL: &str = "Thank you!";
 /// Label on the schematic-accept action.
@@ -857,6 +868,9 @@ mod tests {
             SATOSHI_GARDENER_GREY[0],
             SATOSHI_GARDENER_GREY[1],
             SATOSHI_GARDENER_BLOOMING,
+            SATOSHI_FIRST_CAMP,
+            SATOSHI_FIRST_SLIP,
+            SATOSHI_FIRST_WALK_OUT,
         ]
     }
 

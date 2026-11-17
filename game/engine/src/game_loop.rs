@@ -3248,6 +3248,7 @@ impl super::GameState {
         // Bloom state belongs to the world being left.
         self.bloom.reset();
         self.gardener_told.reset();
+        self.place_edges.clear();
         self.bloom_present.reset();
         // A new world, a new first walk into a passed-on Commons.
         self.passed_on_told.clear();
@@ -6919,6 +6920,9 @@ impl super::GameState {
                 self.toast = Some((format!("Satoshi: {line}"), Instant::now() + Duration::from_secs(7)));
             }
         }
+        // Tier 3 S1 (T §11.4) — the edge toast and Satoshi's three Place lines, about once a
+        // second, from where each seat stands.
+        self.tick_place_edges();
         // HP-3 — brigand AI pre-pass. Runs every tick BEFORE the main
         // mob_ai dispatch so tier-specific detect-range + flee-gate +
         // day/night chase-gate overrides land before chase logic
@@ -21465,6 +21469,11 @@ impl super::GameState {
                     perf_samples,
                     debug_readout,
                 );
+                // Tier 3 S1 (T §11.4) — the leaf beside the hunger bar while this body is fed:
+                // a local seat reads the world's Place table, a joined one the Places it was told of.
+                if !self.is_creative && self.seat_fed(pidx) {
+                    crate::hud_ui::draw_fed_leaf(&self.renderer.egui.ctx, &screen.viewport, pidx, slot.combat.max_hunger);
+                }
                 // W2 — breath bubbles (survival, only while underwater or
                 // refilling) + the red hurt vignette at the screen edge.
                 if !self.is_creative && crate::survival::show_breath_bar(&slot.combat.breath) {
@@ -21836,6 +21845,7 @@ impl super::GameState {
                         stock,
                         &self.bloom.world_summary(),
                         &terms,
+                        &self.places_summary(),
                         self.joined(),
                         if sats_gauge { crate::tally_ui::BELOW_RESERVE_GAUGE } else { 0.0 },
                     );
