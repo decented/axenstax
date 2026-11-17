@@ -23,7 +23,7 @@ use super::state::{step_of, Cell, Member, Pending, Place, Rung, RungPhase, Stage
 /// Lived days a member must have been of a place before they may break its Hearth (T §7.5).
 pub const NEW_MEMBER_DAYS: u32 = 3;
 
-pub use super::hooks::{forget_cells, note_author, note_cleared, refresh_names, PresentName};
+pub use super::hooks::{forget_cells, note_author, note_cleared};
 
 /// Whose standing is asked about: a local seat, or a joiner and the npub the server verified
 /// for it, if any.

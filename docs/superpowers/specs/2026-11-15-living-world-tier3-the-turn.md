@@ -1115,7 +1115,7 @@ as bits in the table's order: Built 1, Tended 2, Gave 4, Feasted 8, Lent a hand 
 `StepReads::cell_facts` (its recorded author, and whether its block is a paid player-placed block, a crop or a
 sapling); a kept cell counts before anything is read. A kind already earned takes no more cells. A guest who places
 into a cell that is marked kept clears the mark (the new block is what counts). `note_author` writes a name only into a row
-it makes (never blanks one); `refresh_names`, called at the end of every `places_phase::run` with the present bodies'
+it makes (never blanks one); `places::hooks::refresh_names`, called at the end of every `places_phase::run` with the present bodies'
 standing keys and roster names, refreshes member rows as well as pending rows. The hooks do nothing with no pace or in
 Creative, and `note_author` makes no row in a Removed Place. Free provenance is S3's: until it lands
 `cell_is_free` answers false. The sites: the local placement, planting, hang-print and door arms (`note_local_author`),
