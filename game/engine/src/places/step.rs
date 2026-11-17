@@ -8,7 +8,8 @@
 use super::capacity::{count, CountReads};
 use super::land::{asks, land4};
 use super::scan::{ease_life, spend_slots, ScanSource, SCAN_SLOTS};
-use super::state::{Place, PlaceKey, PlaceKind, Places, Rung, RungState, FULL};
+use super::standing::{day_mark_deeds, CellFacts};
+use super::state::{Cell, Place, PlaceKey, PlaceKind, Places, Rung, RungState, FULL};
 
 /// A Places step runs every 20 ticks (`dt`).
 pub const STEP_TICKS: u64 = 20;
@@ -145,7 +146,7 @@ pub struct DayReads {
 /// Take the day mark on the first step in a day other than `day_marked` (T §4.5):
 /// move `eco_mark` to `eco_mark_prev`, set `eco_mark` to the scanned mean, and
 /// re-read `strain2` and `ballast15`. Returns whether a mark was taken. The deed
-/// checks of T §7.2 run at the same moment (S2).
+/// checks of T §7.2 run at the same moment (`standing::day_mark_deeds`, called by the step).
 pub fn take_day_mark(place: &mut Place, day: u32, reads: &DayReads) -> bool {
     if day == place.day_marked {
         return false;
@@ -182,6 +183,10 @@ pub fn recount_due(counted_tick: Option<u64>, tick_counter: u64) -> bool {
 /// What a Places step reads from outside the table, besides the scan.
 pub trait StepReads: ScanSource {
     fn day_reads(&self, key: PlaceKey) -> DayReads;
+    /// One cell as the deed checks of the day mark read it (T §7.2); `None` when the cell's
+    /// column is not held (nothing can be said of it). Must not read the Place table, which the
+    /// step has taken out of the world.
+    fn cell_facts(&self, cell: Cell) -> Option<CellFacts>;
     fn count_reads(&self, key: PlaceKey) -> CountReads;
 }
 
@@ -194,6 +199,8 @@ pub struct StepCtx {
     pub lived_day: u32,
     /// A living player body is present anywhere in the world (T §4.4).
     pub anyone_present: bool,
+    /// Different deed kinds a guest needs to become of a place (T §7.2, `standing_deeds`).
+    pub standing_deeds: u8,
 }
 
 /// One Places step (T §11.1, "Each run"), in its order: add to `lived_ticks`,
@@ -237,6 +244,8 @@ fn step_place(place: &mut Place, ctx: &StepCtx, lived_ticks: u64, unit: u64, rea
     if day != place.day_marked {
         let day_reads = reads.day_reads(place.key);
         take_day_mark(place, day, &day_reads);
+        // T §7.2: the deed checks run at the same moment, after the day mark's own numbers.
+        day_mark_deeds(place, day, ctx.lived_day, ctx.standing_deeds, &|cell| reads.cell_facts(cell));
     }
     let need = need_effs(place.land, ctx.turn, lived_ticks);
     if recount_due(place.counted_tick, ctx.tick_counter) {

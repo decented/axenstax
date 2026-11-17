@@ -1011,7 +1011,9 @@ qualifies) and then adds the new
 cell if there is room; if every cell still qualifies the new one is not added, which costs nothing, since the set
 already holds more than the threshold. At the day mark a cell counts when it is marked kept (below), or it is
 in the seen set, still holds a block of the kind seen (a paid, player-placed block for Built; a crop or sapling for
-Tended), and its recorded author is still that player; a cell that fails is dropped from the set.
+Tended), and its recorded author is still that player; a cell that fails is dropped from the set. A cell
+in a column the world does not hold at that moment can be neither read nor judged: it stays in the set and counts for
+nothing at that mark (and the full-set prune above leaves it too).
 
 **People of a place cannot undo a guest's deed (J13).** Built and Tended count standing cells, with one exception.
 Just before an accepted direct edit by an identified player other than the guest (one with a standing key, §7.1: a

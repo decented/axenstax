@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::authorship::AuthorKey;
 
 use super::land::Land;
+use super::standing::Seen;
 
 /// A block cell, `(x, y, z)`.
 pub type Cell = (i32, i32, i32);
@@ -269,8 +270,9 @@ pub struct Member {
     pub last_name: String,
 }
 
-/// A pending-standing row (T §7.2, `SavedPending`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A pending-standing row (T §7.2, `SavedPending`). `earned` holds the deed kinds as the
+/// `standing::DEED_*` bits; `seen` is the runtime seen set of T §7.2, which is never saved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pending {
     pub earned: u8,
     pub welcomed: bool,
@@ -278,6 +280,7 @@ pub struct Pending {
     pub gave_net: i32,
     pub last_deed_lived_day: u32,
     pub last_name: String,
+    pub seen: Seen,
 }
 
 /// A Works machine's record, keyed by its cell (T §5.6). S3 fills it.

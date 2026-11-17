@@ -9,6 +9,7 @@ use crate::authorship::AuthorKey;
 
 use super::land::{Land, ASK_IN_BUILD};
 use super::scan::{TAU_DOWN, TAU_UP};
+use super::standing::Seen;
 use super::state::{
     Column, Machine, Member, Pending, Place, PlaceKey, PlaceKind, Places, RungState, ShelfDay,
     ECO_MAX, ECO_UNSCANNED, FOOTPRINT_COLUMNS, FULL, MAX_PLACES,
@@ -359,6 +360,8 @@ fn restore_place(row: SavedPlace) -> Result<Place, &'static str> {
                 gave_net: q.gave_net,
                 last_deed_lived_day: q.last_deed_lived_day,
                 last_name: q.last_name,
+                // T §7.2: the seen sets are runtime only, empty after every load.
+                seen: Seen::default(),
             },
         );
     }

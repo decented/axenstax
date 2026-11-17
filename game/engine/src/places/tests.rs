@@ -23,6 +23,7 @@ pub(super) struct Fake {
     pub animals: u8,
     pub days: u32,
     pub reads: Vec<(i32, i32)>,
+    pub facts: std::collections::BTreeMap<Cell, super::standing::CellFacts>,
 }
 
 impl Fake {
@@ -38,6 +39,7 @@ impl Fake {
             animals: 0,
             days: 0,
             reads: Vec::new(),
+            facts: std::collections::BTreeMap::new(),
         }
     }
     pub fn column(&self, cx: i32, cz: i32) -> Column {
@@ -70,6 +72,9 @@ impl StepReads for Fake {
     fn count_reads(&self, _key: PlaceKey) -> CountReads {
         CountReads { animal_kinds: self.animals, ..CountReads::default() }
     }
+    fn cell_facts(&self, cell: Cell) -> Option<super::standing::CellFacts> {
+        self.facts.get(&cell).cloned()
+    }
 }
 
 pub(super) fn key(cx: i32, cz: i32) -> PlaceKey {
@@ -86,7 +91,7 @@ pub(super) fn table(keys: &[(i32, i32)]) -> Places {
 }
 
 pub(super) fn ctx(pace: u8, tick: u64, present: bool) -> StepCtx {
-    StepCtx { turn: pace, tick_counter: tick, lived_day: 0, anyone_present: present }
+    StepCtx { turn: pace, tick_counter: tick, lived_day: 0, anyone_present: present, standing_deeds: super::standing::DEFAULT_STANDING_DEEDS }
 }
 
 /// An alive Place of one Hearth with its first `n` rungs Plentiful.

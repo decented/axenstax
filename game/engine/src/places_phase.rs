@@ -27,7 +27,7 @@ pub const fn is_step_tick(tick_counter: u64) -> bool {
 
 /// Does the world hold the chunk column of `cell` (live, or in the evicted store, which reads
 /// through)? A Hearth or keg in a column nobody has loaded cannot be judged gone: it reads as air.
-fn column_loaded(world: &World, cell: Cell) -> bool {
+pub(crate) fn column_loaded(world: &World, cell: Cell) -> bool {
     let (cx, cz) = (cell.0.div_euclid(CHUNK_SIZE as i32), cell.2.div_euclid(CHUNK_SIZE as i32));
     world.column_holds_blocks(cx, cz) || world.is_column_evicted(cx, cz)
 }
@@ -91,6 +91,12 @@ pub(crate) fn sweep_lighters(world: &mut World, scope: SweepScope) -> usize {
     stale.len()
 }
 
+/// Different deed kinds a guest needs to become of a place (T §7.2). Step B4b wires the operator's
+/// `standing_deeds` setting here; until then it is the default.
+pub(crate) fn standing_deeds(_world: &World) -> u8 {
+    crate::places::standing::DEFAULT_STANDING_DEEDS
+}
+
 /// One run of the Places system on `world`. `bodies` are the positions of the living bodies the
 /// use record counts as present (a seat or a joiner in the world and not dead); the caller has
 /// set `world.places.creative` from its own play mode at the start of the tick. Call it on
@@ -114,6 +120,7 @@ pub fn run(
         tick_counter,
         lived_day: world.use_record.lived_day(),
         anyone_present: !bodies.is_empty(),
+        standing_deeds: standing_deeds(world),
     };
     // The table and the memo come out of the world so the reads can borrow it whole.
     let mut places = std::mem::take(&mut world.places);

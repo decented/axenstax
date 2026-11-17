@@ -15,6 +15,7 @@
 pub mod boons;
 pub mod capacity;
 pub mod hearth;
+pub mod hooks;
 pub mod land;
 pub mod protect;
 pub mod saved;
@@ -36,5 +37,7 @@ mod tests_hearth;
 mod tests_life;
 #[cfg(test)]
 mod tests_saved;
+#[cfg(test)]
+mod tests_standing;
 #[cfg(test)]
 mod tests_view;

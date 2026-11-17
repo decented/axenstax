@@ -167,7 +167,7 @@ fn a_saved_table_with_everything_in_it_round_trips() {
     );
     p.pending.insert(
         AuthorKey::Local(1),
-        Pending { earned: 2, welcomed: true, gave_day: 3, gave_net: -4, last_deed_lived_day: 5, last_name: "Ash".into() },
+        Pending { earned: 2, welcomed: true, gave_day: 3, gave_net: -4, last_deed_lived_day: 5, last_name: "Ash".into(), seen: Default::default() },
     );
     p.founder = Some(AuthorKey::Npub("npub1xyz".into()));
     t.machines.insert((1, 2, 3), Machine { kind: 1, last_output_tick: Some(77), timer: 5, grove: 0b101 });

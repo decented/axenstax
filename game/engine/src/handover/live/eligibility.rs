@@ -488,7 +488,7 @@ mod tests {
         let me = AuthorKey::Npub(SOURCE.to_string());
         let other = AuthorKey::Npub("npub1other".to_string());
         let member = |day| Member { joined_seq: 0, joined_lived_day: day, last_name: String::new() };
-        let pending = |earned| Pending { earned, welcomed: false, gave_day: 0, gave_net: 0, last_deed_lived_day: 0, last_name: String::new() };
+        let pending = |earned| Pending { earned, welcomed: false, gave_day: 0, gave_net: 0, last_deed_lived_day: 0, last_name: String::new(), seen: Default::default() };
         let world_with = |founder: AuthorKey| {
             let mut w = crate::world::World::new();
             w.pace = 2;

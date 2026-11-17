@@ -316,7 +316,7 @@ pub(crate) fn places_with_names(npub: &str) -> crate::places::saved::SavedPlaces
     place.next_seq = 1;
     place.pending.insert(
         AuthorKey::Local(0),
-        Pending { earned: 1, welcomed: false, gave_day: 3, gave_net: 4, last_deed_lived_day: 3, last_name: "Gander".into() },
+        Pending { earned: 1, welcomed: false, gave_day: 3, gave_net: 4, last_deed_lived_day: 3, last_name: "Gander".into(), seen: Default::default() },
     );
     let mut places = Places { lived_ticks: 4_321, next_incarnation: 5, ..Places::default() };
     places.scan_after = Some(PlaceKey::new(2, 3));

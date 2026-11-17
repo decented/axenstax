@@ -291,6 +291,10 @@ impl StepReads for WorldReads<'_> {
         DayReads { shelf_looted, lived_days_max }
     }
 
+    fn cell_facts(&self, cell: crate::places::state::Cell) -> Option<crate::places::standing::CellFacts> {
+        crate::places::hooks::cell_facts(self.world, cell)
+    }
+
     fn count_reads(&self, key: PlaceKey) -> CountReads {
         let mut animals = [0u32; 4];
         for c in footprint(key) {

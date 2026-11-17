@@ -1,8 +1,13 @@
 //! Standing: who is of a place, and the break rule (Tier 3 spec §3.1, §7.1, §7.5).
 //!
-//! S1 holds only what the Hearth needs: the standing key of a body, the founder
-//! row, the rule for breaking a Hearth and the Hearth window's body. S2 fills the
-//! module out (deeds, Welcome). Pure: no `World`.
+//! S1 held what the Hearth needs: the standing key of a body, the founder row, the rule for
+//! breaking a Hearth and the Hearth window's body. S2 step B4a adds the deeds Built and Tended
+//! (T §7.2): the seen set, kept marks, the day mark's count, admission and the 30-day drop. All
+//! of it is pure (no `World`): the cell facts the day mark reads come in as a closure. The hooks
+//! that read the world (`note_author`, `note_cleared`, `forget_cells`) are in
+//! [`super::hooks`] and re-exported here.
+
+use std::collections::BTreeMap;
 
 use crate::authorship::AuthorKey;
 use crate::action_wire::BoundedList;
@@ -13,7 +18,7 @@ use crate::hearth_wire::{
 };
 
 use super::boons::place_boons;
-use super::state::{step_of, Place, Rung, RungPhase, Stage};
+use super::state::{step_of, Cell, Member, Pending, Place, Rung, RungPhase, Stage};
 
 /// Lived days a member must have been of a place before they may break its Hearth (T §7.5).
 pub const NEW_MEMBER_DAYS: u32 = 3;
@@ -145,4 +150,338 @@ pub fn view_body(place: &Place, input: &ViewInputs<'_>) -> HearthViewBody {
         you_are_member,
         may_welcome,
     }
+}
+
+// ── Deeds: Built and Tended (T §7.2) ────────────────────────────────────────────────────────
+
+/// `Pending.earned` bits, in the order of the spec's table.
+pub const DEED_BUILT: u8 = 1;
+pub const DEED_TENDED: u8 = 2;
+pub const DEED_GAVE: u8 = 4;
+pub const DEED_FEASTED: u8 = 8;
+pub const DEED_LENT_A_HAND: u8 = 16;
+/// Every deed bit; a hand-edited save's other bits count for nothing.
+pub const DEED_MASK: u8 = 31;
+/// Blocks a guest must have standing at a day mark for Built.
+pub const BUILT_NEEDED: usize = 16;
+/// Crops or saplings a guest must have standing at a day mark for Tended.
+pub const TENDED_NEEDED: usize = 8;
+/// The most cells a seen set holds for Built.
+pub const BUILT_SEEN_CAP: usize = 32;
+/// The most cells a seen set holds for Tended.
+pub const TENDED_SEEN_CAP: usize = 16;
+/// A pending row with no new deed for this many lived days is dropped.
+pub const PENDING_DROP_DAYS: u32 = 30;
+/// Different deed kinds a guest needs to become of a place, by default (T §7.2).
+pub const DEFAULT_STANDING_DEEDS: u8 = 2;
+
+/// The two deeds that count standing cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeedKind {
+    Built,
+    Tended,
+}
+
+impl DeedKind {
+    pub const fn bit(self) -> u8 {
+        match self {
+            Self::Built => DEED_BUILT,
+            Self::Tended => DEED_TENDED,
+        }
+    }
+    pub const fn cap(self) -> usize {
+        match self {
+            Self::Built => BUILT_SEEN_CAP,
+            Self::Tended => TENDED_SEEN_CAP,
+        }
+    }
+    pub const fn needed(self) -> usize {
+        match self {
+            Self::Built => BUILT_NEEDED,
+            Self::Tended => TENDED_NEEDED,
+        }
+    }
+}
+
+/// What the day mark reads of one cell (the world's answer, put into plain values): the recorded
+/// author of the block there (`World::author_at`, so `None` when the placed bit is gone or the cell
+/// is air), and which deed the block counts for, if any: a paid, player-placed block that is no
+/// crop or sapling counts for Built, a crop or sapling for Tended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CellFacts {
+    pub author: Option<AuthorKey>,
+    pub kind: Option<DeedKind>,
+}
+
+impl CellFacts {
+    /// The day mark's test: the block is of the kind seen and its recorded author is `key`.
+    pub fn qualifies(&self, key: &AuthorKey, kind: DeedKind) -> bool {
+        self.kind == Some(kind) && self.author.as_ref() == Some(key)
+    }
+}
+
+/// One pending row's seen set (T §7.2): the cells where an accepted placement or planting by that
+/// player was seen, since the world was last loaded, and whether each is marked kept. Runtime
+/// only: never saved, digested or handed over, so it is empty after every load, and for that
+/// reason it is no part of a row's identity (`PartialEq` is always true).
+#[derive(Clone, Debug, Default)]
+pub struct Seen {
+    built: BTreeMap<Cell, bool>,
+    tended: BTreeMap<Cell, bool>,
+}
+
+impl PartialEq for Seen {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Seen {}
+
+impl Seen {
+    fn set(&self, kind: DeedKind) -> &BTreeMap<Cell, bool> {
+        match kind {
+            DeedKind::Built => &self.built,
+            DeedKind::Tended => &self.tended,
+        }
+    }
+    fn set_mut(&mut self, kind: DeedKind) -> &mut BTreeMap<Cell, bool> {
+        match kind {
+            DeedKind::Built => &mut self.built,
+            DeedKind::Tended => &mut self.tended,
+        }
+    }
+    pub fn len(&self, kind: DeedKind) -> usize {
+        self.set(kind).len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.built.is_empty() && self.tended.is_empty()
+    }
+    /// The kind whose set holds `cell`, if either does.
+    pub fn kind_of(&self, cell: Cell) -> Option<DeedKind> {
+        if self.built.contains_key(&cell) {
+            Some(DeedKind::Built)
+        } else if self.tended.contains_key(&cell) {
+            Some(DeedKind::Tended)
+        } else {
+            None
+        }
+    }
+    pub fn contains(&self, kind: DeedKind, cell: Cell) -> bool {
+        self.set(kind).contains_key(&cell)
+    }
+    pub fn is_kept(&self, kind: DeedKind, cell: Cell) -> bool {
+        self.set(kind).get(&cell).copied().unwrap_or(false)
+    }
+    /// Take `cell` out of both sets.
+    pub fn remove(&mut self, cell: Cell) {
+        self.built.remove(&cell);
+        self.tended.remove(&cell);
+    }
+    /// Mark `cell` kept in the set that holds it.
+    pub fn mark_kept(&mut self, cell: Cell) {
+        if let Some(k) = self.built.get_mut(&cell) {
+            *k = true;
+        }
+        if let Some(k) = self.tended.get_mut(&cell) {
+            *k = true;
+        }
+    }
+    /// Add `cell` to the set for `kind`, as `note_author` does (T §7.2). A cell already there is
+    /// the same cell seen again: it stays, and a kept mark is cleared (the guest's block is what
+    /// counts now). A full set first drops every cell that no longer qualifies (`qualifies`:
+    /// `Some(false)` drops, `Some(true)` and `None` for a cell nobody can read stay; a kept cell
+    /// always stays) and then takes the new cell if there is room, and otherwise leaves it out: the
+    /// set already holds more than the threshold. Returns whether the cell is in the set.
+    pub fn insert(&mut self, kind: DeedKind, cell: Cell, qualifies: &dyn Fn(Cell) -> Option<bool>) -> bool {
+        let cap = kind.cap();
+        match kind {
+            DeedKind::Built => self.tended.remove(&cell),
+            DeedKind::Tended => self.built.remove(&cell),
+        };
+        let set = self.set_mut(kind);
+        if let Some(k) = set.get_mut(&cell) {
+            *k = false;
+            return true;
+        }
+        if set.len() >= cap {
+            set.retain(|c, kept| *kept || qualifies(*c) != Some(false));
+        }
+        if set.len() >= cap {
+            return false;
+        }
+        set.insert(cell, false);
+        true
+    }
+    /// The cells of one set, in cell order, with their kept marks.
+    fn cells(&self, kind: DeedKind) -> Vec<(Cell, bool)> {
+        self.set(kind).iter().map(|(c, k)| (*c, *k)).collect()
+    }
+    fn clear(&mut self, kind: DeedKind) {
+        self.set_mut(kind).clear();
+    }
+}
+
+/// The deeds a guest needs to become of a place (T §7.2): `standing_deeds`, one fewer for a
+/// welcomed guest, and never fewer than one.
+pub const fn deeds_needed(standing_deeds: u8, welcomed: bool) -> u32 {
+    let n = standing_deeds.saturating_sub(welcomed as u8) as u32;
+    if n == 0 { 1 } else { n }
+}
+
+/// A name as a row keeps it: sanitised to the wire's limits (empty if nothing is left).
+pub fn clean_name(raw: &str) -> String {
+    display_text::sanitise(raw, NAME_LEN, NAME_LEN)
+}
+
+/// The accepted placement or planting of a block the guest `key` is recorded as the author of,
+/// at `cell` in `place` (T §7.2, `note_author`): makes the guest's pending row if it has none (no
+/// deed earned, `last_deed_lived_day` today, the name as sanitised), writes the name only into a
+/// row it makes, and adds the cell to the seen set of `kind`. The caller has asked that the
+/// placement is paid, in Survival and in a standing Place; a founder, a member or a Removed Place
+/// is no business of a row. A set of a kind already earned takes nothing more.
+/// `qualifies` is the day mark's test for a cell already in the set (see [`Seen::insert`]).
+pub fn note_placed(
+    place: &mut Place,
+    key: &AuthorKey,
+    name: &str,
+    kind: DeedKind,
+    cell: Cell,
+    lived_day: u32,
+    qualifies: &dyn Fn(Cell) -> Option<bool>,
+) {
+    if place.removed() || is_founder(place, Some(key)) || is_member(place, Some(key)) {
+        return;
+    }
+    let row = place.pending.entry(key.clone()).or_insert_with(|| Pending {
+        last_deed_lived_day: lived_day,
+        last_name: clean_name(name),
+        ..Pending::default()
+    });
+    if row.earned & kind.bit() == 0 {
+        row.seen.insert(kind, cell, qualifies);
+    }
+}
+
+/// An accepted hand edit by `by` is about to change `cell` (T §7.2, `note_cleared`). `facts` is the
+/// cell as it stands now. In `by`'s own seen set the cell is taken out (the guest's own edit ends
+/// its eligibility). In another player's set where the cell still qualifies it is marked kept, to
+/// count once at the next day mark; where it does not qualify it stays as it is and fails the day
+/// mark's test. Returns whether any row marked it kept.
+pub fn note_cleared(place: &mut Place, cell: Cell, by: &AuthorKey, facts: Option<&CellFacts>) -> bool {
+    let mut kept = false;
+    for (key, row) in place.pending.iter_mut() {
+        let Some(kind) = row.seen.kind_of(cell) else { continue };
+        if key == by {
+            row.seen.remove(cell);
+        } else if facts.is_some_and(|f| f.qualifies(key, kind)) {
+            row.seen.mark_kept(cell);
+            kept = true;
+        }
+    }
+    kept
+}
+
+/// Movement, a stamp, an operator command, a blast with no person of the place behind it: `cell`
+/// leaves every seen set of the place, with no kept credit (T §7.2).
+pub fn forget_cell(place: &mut Place, cell: Cell) {
+    for row in place.pending.values_mut() {
+        row.seen.remove(cell);
+    }
+}
+
+/// Write the roster name a body in the place shows now into its member row or pending row, only
+/// when it changed and never blanking a name (T §7.2). Returns whether a row changed.
+pub fn refresh_name(place: &mut Place, key: &AuthorKey, name: &str) -> bool {
+    let clean = clean_name(name);
+    if clean.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    if let Some(m) = place.members.get_mut(key)
+        && m.last_name != clean
+    {
+        m.last_name = clean.clone();
+        changed = true;
+    }
+    if let Some(p) = place.pending.get_mut(key)
+        && p.last_name != clean
+    {
+        p.last_name = clean;
+        changed = true;
+    }
+    changed
+}
+
+/// Step one of the day mark (T §7.2): close every older Gave day. Step B4b fills it (the Shelf
+/// hook and `gave_day`/`gave_net`); it runs first so a day's gift is judged for its own day.
+fn close_older_gave_days(_place: &mut Place, _day: u32) {}
+
+/// Step two: count one row's Built and Tended from its seen set. A kept cell counts once, whatever
+/// it holds, and is dropped; any other counts while it qualifies and is dropped when it fails; a
+/// cell nobody can read (its column is not held) is left alone, counting nothing. A kind reaching
+/// its threshold is earned (and its set is then of no more use).
+fn count_row(row: &mut Pending, key: &AuthorKey, lived_day: u32, facts: &dyn Fn(Cell) -> Option<CellFacts>) {
+    for kind in [DeedKind::Built, DeedKind::Tended] {
+        if row.earned & kind.bit() != 0 {
+            row.seen.clear(kind);
+            continue;
+        }
+        let mut n = 0usize;
+        for (cell, kept) in row.seen.cells(kind) {
+            if kept {
+                n += 1;
+                row.seen.set_mut(kind).remove(&cell);
+                continue;
+            }
+            match facts(cell) {
+                None => {}
+                Some(f) if f.qualifies(key, kind) => n += 1,
+                Some(_) => {
+                    row.seen.set_mut(kind).remove(&cell);
+                }
+            }
+        }
+        if n >= kind.needed() {
+            row.earned |= kind.bit();
+            row.last_deed_lived_day = lived_day;
+            row.seen.clear(kind);
+        }
+    }
+}
+
+/// The deed checks of a Place's day mark (T §7.2), in the spec's order: close older Gave days,
+/// count Built and Tended from the seen sets, admit every row that has reached standing (in key
+/// order; its `last_name` goes into the member row), then drop every row with no new deed for
+/// [`PENDING_DROP_DAYS`] lived days. `facts` reads a cell of the world (`None`: not held).
+pub fn day_mark_deeds(
+    place: &mut Place,
+    day: u32,
+    lived_day: u32,
+    standing_deeds: u8,
+    facts: &dyn Fn(Cell) -> Option<CellFacts>,
+) {
+    close_older_gave_days(place, day);
+    if place.pending.is_empty() {
+        return;
+    }
+    let keys: Vec<AuthorKey> = place.pending.keys().cloned().collect();
+    for key in &keys {
+        if let Some(row) = place.pending.get_mut(key) {
+            count_row(row, key, lived_day, facts);
+        }
+    }
+    for key in keys {
+        let Some(row) = place.pending.get(&key) else { continue };
+        let kinds = (row.earned & DEED_MASK).count_ones();
+        if kinds < deeds_needed(standing_deeds, row.welcomed) {
+            continue;
+        }
+        let Some(row) = place.pending.remove(&key) else { continue };
+        if !place.members.contains_key(&key) {
+            let member = Member { joined_seq: place.next_seq, joined_lived_day: lived_day, last_name: row.last_name };
+            place.next_seq = place.next_seq.saturating_add(1);
+            place.members.insert(key, member);
+        }
+    }
+    place.pending.retain(|_, row| lived_day.saturating_sub(row.last_deed_lived_day) < PENDING_DROP_DAYS);
 }

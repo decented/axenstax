@@ -129,7 +129,7 @@ fn restoring_a_place_takes_no_new_incarnation_and_keeps_everything_and_gives_the
     {
         let p = t.places.get_mut(&key).unwrap();
         p.members.insert(npub("npub1member"), Member { joined_seq: 1, joined_lived_day: 1, last_name: String::new() });
-        p.pending.insert(npub("npub1pending"), Pending { earned: 1, welcomed: false, gave_day: 0, gave_net: 0, last_deed_lived_day: 1, last_name: String::new() });
+        p.pending.insert(npub("npub1pending"), Pending { earned: 1, welcomed: false, gave_day: 0, gave_net: 0, last_deed_lived_day: 1, last_name: String::new(), seen: Default::default() });
         plentiful(p, 2);
     }
     let before = t.places[&key].clone();
