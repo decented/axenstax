@@ -464,7 +464,13 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
       dropped. A member clearing it at the guest's request is accepted. The guest's own edit takes the cell out of the
       set. Pistons, falls, the Plan stamp and `worldedit::write_cell` call `places::standing::forget_cells` for the
       cells they vacate and fill, so movement and anything with no identified actor give no kept credit and no new
-      eligibility. Feasted from a Feast's shares. "Lent a hand" is wired in S9.
+      eligibility. A transformation calls neither hook (T §7.2). The derived removal of a door's other half
+      (`clear_door_pair`, and the local door break for both halves) calls `note_cleared` with the accepted actor.
+      Feasted from a Feast's shares. "Lent a hand" is wired in S9.
+- [ ] Transformations (T §6.2; moved here from S3 by the early S2 review): `UseKind::transforms_in_place` (TapRubber,
+      Till, Salt, GrowCrop); `apply_edit_world` is given the edit's use kind and judged verdict and skips
+      `set_placed`, `record_author`, `note_cleared` and `note_author` for them only when the verdict is `Legal` or
+      `Drift`; any other verdict keeps today's placed bit and author. The local arms already keep both.
 - [ ] The Shelf hook (T §7.2) after a committed op in Mirror, Strict and the local window: close an older day first,
       then apply the actual delta (`i32`, saturating); no-op and refused ops count nothing; a transfer by a guest with
       no row makes one.
@@ -504,7 +510,8 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
       alike. `UseKind::of_block` (`block_use.rs:48`) still names no keg, and `judge_block_use`
       (`hosted_server.rs:3777`) rejects a keg before its reach checks, so `serve_strike` does its own judging, as a
       block use is judged (alive, reach, `remote_may_touch`). The strike is reached by `Action::Use`, whatever it is
-      bound to (no new bindable action). A guest's strike on a keg
+      bound to (no new bindable action). A door, trapdoor or fence gate keeps its own Use with a lighter in hand (T §7.5),
+      locally and in `serve_strike`. A guest's strike on a keg
       another player placed is refused. A Strict seat's client sends no strike (`shot_goes_typed`), since a legacy
       `ItemAction` closes a Strict session; it gains no block use here (T §15). This is an explicit Mirror-and-local-only
       exception to the parity rule above: typed routing, validation against the tool the server holds and terminal
@@ -513,7 +520,8 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
       asked per cell of that cell's Place when the blast or flame resolves. `World::places.lighters` written or
       cleared at every site that starts a fuse (the two strike sites write the striker's key, the chain arm the
       blast's lighter, the power edge and the fire event clear it), taken in `sim_machines::step` for each keg
-      `tick_keg_fuses_bounded` returns and passed through `detonate_keg_core` to `resolve_blast`, cleared when its
+      `tick_keg_fuses_bounded` returns (in cell order, every row taken before any of them goes off, and no keg of the
+      batch primed again by the chain arm: T §7.5) and passed through `detonate_keg_core` to `resolve_blast`, cleared when its
       keg is removed (with the drop at every Places step and restore, when its keg no longer burns, as the
       fallback), saved in field 64's `lighters` (laid out in S1). After an interrupted save a same-cell replacement
       keg can inherit the last committed fuse and lighter, a named exception (T §11.2 "Interrupted saves", §15).
@@ -558,7 +566,8 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
   keg lit by power chains one, which spares it; and a guest's chain consumes another guest's authored centre keg:
   the keg is used up, its author is awarded no kept credit and the cell leaves the seen set, whereas a member's chain
   through the same keg awards kept credit), `spread_fire_spares_authored_blocks_whoever_lit_the_first_flame`,
-  `a_members_strike_burns_the_one_authored_block_it_was_set_on` (the planks beside it stand),
+  `a_members_strike_burns_the_one_authored_block_it_was_set_on` (the planks beside it stand; a wooden fence gate
+  struck with a lighter opens and nothing burns),
   `a_guests_strike_on_an_authored_block_is_refused_and_wears_nothing`,
   `a_hand_lit_fuse_keeps_its_lighter_across_a_save_and_restart` (saved mid-fuse, the server restarted, the lighter
   gone from the world: the wall still clears; a row whose keg was broken mid-fuse is cleared when it is broken),
@@ -574,7 +583,11 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
   then dropped; a cell the guest clears themselves does not count; after a save and load the kept marks are gone),
   `a_member_clearing_a_guests_build_at_their_request_still_counts` (by hand, and with a keg the member lit by hand),
   `machinery_a_guest_sets_off_earns_no_kept_credit` (the guest's own pistons push its 16 blocks and its saplings grow
-  into trees before the day mark: no Built or Tended, and the cells the blocks land in earn nothing).
+  into trees before the day mark: no Built or Tended, and the cells the blocks land in earn nothing),
+  `kegs_going_off_in_the_same_tick_each_keep_their_own_lighter` (a member's, a guest's and an unlit-by-hand keg due in
+  one tick, in both cell orders, and a full batch holding one back with its row),
+  `bone_meal_on_a_guests_crop_keeps_it_the_guests` (the planter and a member, locally and as Mirror joiners),
+  `a_member_tearing_down_a_guests_door_keeps_both_halves_counting` (Mirror, Strict and a local seat).
 - Joined (real `HostedServer` and `RemoteClient`, Mirror and Strict):
   `a_welcome_from_a_mirror_and_a_strict_member_lands_once`, `a_welcome_with_a_stale_token_is_refused`,
   `a_welcome_token_from_before_a_reconnect_is_refused`, `a_replayed_welcome_returns_the_same_result`,
@@ -655,9 +668,8 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
       `from_wire_bytes`, `feed_wire_bytes`; same bytes) for the chunk push, the pushed-chunk intake and the column
       hashes only, and the lint `chunk_files_use_the_record_codec` with its file allowlist. The tests below reuse the
       test-only save cut S1 added.
-- [ ] Transformations (T §6.2): `UseKind::transforms_in_place` (TapRubber, Till, Salt, GrowCrop); `apply_edit_world`
-      skips `set_placed` and `record_author` for them only when the use's verdict is `Legal` or `Drift`; any other
-      verdict keeps today's placed bit and author. A free rubber log yields nothing: `rubber::apply_tap` returns
+- [ ] Transformations (T §6.2; the verdict-gated skip landed in S2): a transformation keeps the cell's free bit too.
+      A free rubber log yields nothing: `rubber::apply_tap` returns
       `false` on a free cell; `process_one_edit` refuses a joiner's `TapRubber` on a free cell before
       `apply_edit_world` and the settlement.
 - [ ] `places::class_free_at` (T §6), the one predicate under `places::free_here` and the `free` bits of `Boons`;

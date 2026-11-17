@@ -836,8 +836,9 @@ holds none, and no client predicts a free cell's yield (a break's yield is the a
   in `use_edits`, a new pure predicate, tested over every kind). It is not a new placement: it keeps the cell's
   placed bit, its author and its free bit. The local arms already do this (they write through `World::set_block`,
   which touches none of the three); the joiner path does not today, because `HostedServer::apply_edit_world` calls
-  `set_placed` and `record_author` for every block-changing joiner edit. S3 gives `apply_edit_world` the edit's use
-  kind and judged verdict, and skips both calls only for a transformation whose verdict is `Legal` or `Drift` (the
+  `set_placed` and `record_author` for every block-changing joiner edit. S2 gives `apply_edit_world` the edit's use
+  kind and judged verdict (moved from S3 by the early S2 review, 2026-11-17; S3 adds the free bit to what it keeps), and
+  skips both calls only for a transformation whose verdict is `Legal` or `Drift` (the
   server's own judge agrees the use explains this change from this cell). Any other verdict keeps today's
   `set_placed(true)` and author: a Mirror use judged `Impossible` still lands (it is log-only), and a modified client
   that tags, say, air turning into a tapped log must get a placed block, never a natural one a Sawmill would fell. So
@@ -1031,11 +1032,14 @@ ends the cell's eligibility, with no kept credit:
   with no lighter (these three never clear a player-built block in a place, §7.5), growth that turns a sapling into
   a tree (which clears its author, §5.2), a bear eating a crop, a Plan stamp over it (§7.5; a stamp is not a hand
   edit), and an operator's world-edit command (which also takes the cell out of every seen set).
-A crop that only grows a stage, or takes bone meal, is still the guest's crop and keeps counting. The hook is
+A crop that only grows a stage, or takes bone meal, is still the guest's crop and keeps counting. A transformation
+(§6.2) is no clearing and no placement: it calls neither `note_cleared` nor `note_author`, whoever makes it, so the
+planter's own bone meal keeps the crop counting too. The hook is
 `places::standing::note_cleared(world, cell, by: &AuthorKey)`, called just before the change at every site that
 applies an accepted hand edit: the local break path and the other local edit sites `commons_blocks_local_edit`
-guards in `game_loop.rs`, `HostedServer::apply_edit_world` for a joiner (Mirror and Strict), and the blast and
-hand-flame sites of §7.5. Pistons, falls, the Plan stamp and `worldedit::write_cell` call
+guards in `game_loop.rs`, `HostedServer::apply_edit_world` for a joiner (Mirror and Strict), the derived removal of a door's other half
+(`clear_door_pair`, which takes the accepted actor and calls `note_cleared` before it clears that half; the local door
+break does the same for both halves), and the blast and hand-flame sites of §7.5. Pistons, falls, the Plan stamp and `worldedit::write_cell` call
 `places::standing::forget_cells(world, cells)`. §7.5's table gives the outcome path by path. Kept marks are runtime
 only, like the rest of the set: never saved, and lost at every load. The tests are
 `a_member_cannot_undo_a_guests_deed_by_breaking_it`, `a_member_clearing_a_guests_build_at_their_request_still_counts`
@@ -1179,7 +1183,9 @@ bindable action: the click is the existing `Action::Use`, whatever it is bound t
   is none, as now), and refuses first when the keg `spares` the striker (below) and its recorded author is someone
   else. The flame arm calls `FireSystem::ignite` on the struck block itself, not on the cell in front of it. Each arm
   reads, claims and wears the lighter in the selected hand, never the main hotbar slot's by default. Flint and steel
-  wears only when the strike took; the Firestarter never wears.
+  wears only when the strike took; the Firestarter never wears. A block whose Use opens or closes it (a door,
+  trapdoor or fence gate) keeps that Use with a lighter in hand, as with any item: the strike does not answer it,
+  locally or in `serve_strike`, so the two agree; fire reaches it only by spread, which spares it when it is authored.
 - **A Mirror joiner.** Its client sends the strike as `ItemAction::UseBlock` at the cell, through the request path
   `send_light` already uses (`Asked::Light`, `game_loop.rs:23483`); it predicts nothing and changes nothing until the
   outcome. The selected hand is passed through `send_light`, the request's construction (`send_block_request`, which
@@ -1218,7 +1224,10 @@ from 0) writes or clears the keg's row in the same step:
 The row is taken (read and removed) in `sim_machines::step` for each keg `tick_keg_fuses_bounded` returns, whether or
 not the keg then goes off (`can_detonate`), and handed to `explosion::detonate_keg_core(..., by)`, which passes it to
 `resolve_blast(world, centre, radius, power, by)`; a keg held at 1 because the machine batch is full keeps its row
-for the next tick. A row is cleared in the same step as its keg is removed (broken, blasted or written over
+for the next tick. When one tick returns several kegs, `sim_machines::step` orders them by cell (x, then y, then
+z; the sweep walks an unordered map) and takes every one's row before any of them goes off, and `resolve_blast`'s
+chain arm leaves alone a keg of that batch (its fuse has run out, so it is not unlit and is not primed again): each
+goes off with its own lighter (correction from the early S2 review, 2026-11-17). A row is cleared in the same step as its keg is removed (broken, blasted or written over
 mid-fuse). As a fallback, a row whose cell does not hold a `BLASTING_KEG` whose fuse burns is dropped at the start of
 every Places step and at every restore (`save::apply_world_save_state`).
 The rows are saved in field 64 (`SavedPlaces.lighters`, §11.2), a new list in the Places carrier that changes no
@@ -1395,7 +1404,7 @@ scanned at the same steps, the same Life, progress, states and asks at every lat
 scan order is saved (`scan_after` and each Place's cursor); every scan reads its column against a natural top it
 generates when its memo lacks one, so the memo never decides anything (§3.4); everything else the step reads is
 saved, including each Commons Shelf's day and starting fill (`shelf::DayMark`, runtime only as built, saved from S1
-in `shelf_days`, §11.2), which decides whether a Shelf turns looted and so a later scan's aim and `strain2`. Four
+in `shelf_days`, §11.2), which decides whether a Shelf turns looted and so a later scan's aim and `strain2`. Five
 inputs are not world state, and the promise holds only while they are equal in both runs, which the test makes so
 (a fifth, by design, is never carried over: unearned progress towards Built and Tended, §7.2, is lost at every
 load, so the moment a guest is admitted may differ between the two runs. Cells that came back from a save earn no
@@ -1414,7 +1423,13 @@ other conditions):
   Feast on the same world day. The test holds no Feast on the day it saves. Safe for the same reason: every Feast
   shares real food (a stack of four or more), the column already holds a Feast Marker, so neither its kitchen mark nor
   the `f` floor changes, and a Feasted deed counts once per guest, so at most a Feast happens that would otherwise
-  have waited a day.
+  have waited a day;
+- fire timing (each burning cell's age and next event) on an ordinary save: a load registers each fire afresh (age 0,
+  next event 30 ticks on, `fire.rs`), while a Keep checkpoint keeps the real timing. The test burns no fire when it
+  saves. Accepted (early S2 review, 2026-11-17): after an ordinary load a fire beside an unlit keg may prime it later
+  than in the uninterrupted run, so a blast lit by a person of the place can chain that keg first and give it that
+  person's lighter where the other run gave it none. Only a keg beside a fire and inside such a blast is affected,
+  and only towards that person's own blast (§15).
 Crop and sapling growth keeps no random state of its own (`growth::tick_growth`: the tick cadence, light, and a hash
 of tick and cell). The test has three active Places with touched columns, one of them holding a Shelf that began its
 day at fill 127 and holds 80 when the run saves, then falls to 60 in both runs; it warms the memo in the
@@ -2002,6 +2017,8 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 
 ## 15. Known limits at this tier
 
+- An ordinary save does not keep fire timing (§11.1): after a load, a keg beside a fire can be chained by a
+  hand-lit blast of a person of the place before the fire primes it, and so carry that person's lighter.
 - The authority's Life and each client's `BloomField` are two runs of one formula over different inputs, so the
   colour can lead or lag the rule, and in a patchy place can disagree for as long as the patch lasts (§12, line 4).
   Unifying them (clients drawing from the authority's Life) is a later slice.
