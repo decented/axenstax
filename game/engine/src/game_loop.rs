@@ -11831,15 +11831,18 @@ impl super::GameState {
             // on sub-1080p windows. Toast tells them to make the window
             // bigger.
             if intent.toggle_inventory {
+                // Tier 3 S1 — the Hearth window has no controller navigation: this seat's
+                // back/inventory press (B) closes it, before the workstation no-op below.
+                let closed_hearth = self.hearth_back_press(pidx);
                 // Spec 29 — 'E' inside a dedicated workstation UI (furnace
                 // / vendor) is consumed by that UI to close it; do NOT
                 // also open the crafting/inventory panel on the same press.
-                if self.players[pidx].open_furnace.is_some()
+                if closed_hearth
+                    || self.players[pidx].open_furnace.is_some()
                     || self.players[pidx].open_vendor.is_some()
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_site_board.is_some()
-                    || self.players[pidx].open_hearth.is_some()
                 {
                     // No-op; the workstation UI's own 'E' handler
                     // already closed it this frame.

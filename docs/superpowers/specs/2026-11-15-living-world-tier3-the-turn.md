@@ -1775,7 +1775,7 @@ built: the window's guests section is its place, and `HearthViewBody.guests` and
   window, and no panel or focus may be holding the seat's input: the complete per-seat dialog predicate
   (`PlayerSlot::hud_dialog_open`), the seat's modal panels and, for the keyboard seat, chat, a text field and the
   global focus gates (a controller seat's cursor always reads as captured, so the cursor flag alone is not the guard);
-  each seat's window is placed and constrained inside that seat's own viewport, so split-screen windows never overlap;
+  each seat's window is placed and constrained inside that seat's own viewport (points converted at the real pixels-per-point), its body scrolls within the seat's height and its width is capped to the seat, so split-screen windows never overlap and Done stays reachable; a seat's back/inventory press (a controller's B) closes its window;
   any hint that names a gesture reads `Bindings::hint(Action::Use)`; and the hand strike (§7.5) is reached
   by Use, whatever it is bound to. Opening and striking must work with Use on a keyboard key and on a side mouse
   button, and must be suppressed while a text field, chat or a modal has focus, as the binding contexts do for every

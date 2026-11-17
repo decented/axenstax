@@ -260,6 +260,20 @@ mod tests {
         unsafe { std::env::set_var("AXENSTAX_WORLDS_DIR", &tmp) };
     }
 
+    /// Tier 3 S1 — a seat's back/inventory press (a controller's B) closes its open Hearth window
+    /// and is spent on that; with no window open it is not consumed.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+    fn game_harness_a_back_press_closes_the_seats_hearth_window() {
+        isolate_saves();
+        let mut hg = HeadlessGame::boot_into_world("harness-hearth-back");
+        assert!(!hg.state.hearth_back_press(0), "nothing open: the press is not consumed");
+        hg.state.players[0].open_hearth = Some((1, 2, 3));
+        assert!(hg.state.hearth_back_press(0), "the press closes the window and is spent");
+        assert_eq!(hg.state.players[0].open_hearth, None);
+        assert!(!hg.state.hearth_back_press(0), "a second press is not consumed");
+    }
+
     #[test]
     #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
     fn game_harness_boots_a_real_world_and_ticks_the_live_sim() {

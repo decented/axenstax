@@ -108,12 +108,26 @@ pub fn seat_holds_focus(slot: &crate::player_slot::PlayerSlot, seat_modal_open: 
 /// seat's viewport) and the rectangle it is kept inside. `viewport` is in physical pixels, as the
 /// game passes it; split-screen seats get their own halves, so two windows never share a place.
 pub fn window_placement(viewport: &crate::screen::ViewportRect, pixels_per_point: f32) -> (egui::Pos2, egui::Rect) {
-    let ppp = pixels_per_point.max(1.0);
+    // The real conversion: egui's zoom may take points below one per pixel, and a `max(1.0)` would
+    // put a right-hand seat's window in the left seat. Only a zero or invalid value is replaced.
+    let ppp = if pixels_per_point.is_finite() && pixels_per_point > 0.0 { pixels_per_point } else { 1.0 };
     let bounds = egui::Rect::from_min_size(
         egui::pos2(viewport.x as f32 / ppp, viewport.y as f32 / ppp),
         egui::vec2(viewport.width as f32 / ppp, viewport.height as f32 / ppp),
     );
     (bounds.center() + egui::vec2(0.0, -40.0), bounds)
+}
+
+/// Room the window's frame takes round its content, left and right together (points).
+const WINDOW_MARGIN_W: f32 = 24.0;
+/// Room the title bar, frame, hint line and Done button take above and below the scrolling body
+/// (points).
+const WINDOW_CHROME_H: f32 = 150.0;
+
+/// The widest the content may be and the tallest the scrolling body may be inside `bounds`, the
+/// seat's viewport in points: what is left after the window's own frame, title, hint and button.
+fn content_limits(bounds: &egui::Rect) -> (f32, f32) {
+    ((bounds.width() - WINDOW_MARGIN_W).max(1.0), (bounds.height() - WINDOW_CHROME_H).max(40.0))
 }
 
 /// The one hint that names the gesture: it reads the Use binding, whatever it is bound to.
@@ -143,6 +157,7 @@ pub fn draw_hearth_ui(
     bindings: &Bindings,
 ) -> HearthUiOutcome {
     let (centre, bounds) = window_placement(viewport, ctx.pixels_per_point());
+    let (content_w, scroll_h) = content_limits(&bounds);
     let mut outcome = HearthUiOutcome::InProgress;
     let mut window_open = true;
 
@@ -154,8 +169,14 @@ pub fn draw_hearth_ui(
         .pivot(egui::Align2::CENTER_CENTER)
         .fixed_pos(centre)
         .constrain_to(bounds)
+        .max_width(content_w + WINDOW_MARGIN_W)
+        .max_height(bounds.height())
         .show(ctx, |ui| {
-            ui.set_min_width(300.0);
+            ui.set_min_width(300.0_f32.min(content_w));
+            ui.set_max_width(content_w);
+            // The body scrolls within the seat's height; the hint and Done stay below it, so a
+            // long roll never pushes the way out of the seat's viewport.
+            egui::ScrollArea::vertical().max_height(scroll_h).auto_shrink([true, true]).show(ui, |ui| {
             if body.quiet_line {
                 ui.label(egui::RichText::new(QUIET_LINE).italics());
                 ui.add_space(4.0);
@@ -196,6 +217,8 @@ pub fn draw_hearth_ui(
                     ui.label(name);
                 }
             }
+
+            });
 
             ui.add_space(8.0);
             ui.label(egui::RichText::new(use_hint(bindings)).size(12.0).italics().weak());
@@ -303,6 +326,61 @@ mod tests {
             set(&mut slot, None);
             assert!(opens(&slot, false, false), "{name} closed again");
         }
+    }
+
+    /// A long roll on a small seat: the window stays inside the seat's viewport (so the hint and
+    /// Done, which sit below the scrolling body, stay reachable) and its width is capped to the seat.
+    #[test]
+    fn a_long_roll_on_a_small_seat_scrolls_inside_the_seat() {
+        let names: Vec<_> = (0..64).map(|i| crate::hearth_wire::Name::new(&format!("Traveller {i}")).unwrap()).collect();
+        let mut b = body(2);
+        b.members = BoundedList::new(names).unwrap();
+        let ctx = egui::Context::default();
+        let bindings = Bindings::defaults();
+        // A quarter-screen seat, narrower than the old 300-point minimum, and a tall full seat.
+        for (w, h) in [(260u32, 300u32), (640, 360), (1280, 720)] {
+            let seat = crate::screen::ViewportRect { x: 0, y: 0, width: w, height: h };
+            let (_, bounds) = window_placement(&seat, 1.0);
+            let raw = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(w as f32, h as f32))),
+                ..Default::default()
+            };
+            for _ in 0..3 {
+                let _ = ctx.run(raw(), |ctx| {
+                    draw_hearth_ui(ctx, &seat, 0, &b, &bindings);
+                });
+            }
+            let area = ctx.memory(|m| m.area_rect(egui::Id::new(("hearth_window", 0)))).expect("shown");
+            assert!(bounds.contains_rect(area), "{w}x{h}: window {area:?} stays inside {bounds:?}");
+        }
+    }
+
+    /// Below one pixel per point the rectangle is in points, not clamped to one: the right-hand
+    /// seat's window stays in the right-hand seat.
+    #[test]
+    fn at_half_a_pixel_per_point_the_right_hand_window_stays_in_the_right_hand_seat() {
+        use crate::screen::ViewportRect;
+        let right = ViewportRect { x: 800, y: 0, width: 800, height: 720 };
+        let (c, b) = window_placement(&right, 0.5);
+        assert_eq!((b.min.x, b.width()), (1600.0, 1600.0), "points = pixels / 0.5");
+        assert!(b.contains(c));
+        // Drawn for real: egui paints points * 0.5 pixels, so the window lands in physical x 800..1600.
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(0.5);
+        let bindings = Bindings::defaults();
+        let raw = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(3200.0, 1440.0))),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            let _ = ctx.run(raw(), |ctx| {
+                draw_hearth_ui(ctx, &right, 1, &body(1), &bindings);
+            });
+        }
+        let area = ctx.memory(|m| m.area_rect(egui::Id::new(("hearth_window", 1)))).expect("shown");
+        let physical_min_x = area.min.x * 0.5;
+        assert!(physical_min_x >= 800.0, "window starts at physical x {physical_min_x}, inside the right seat");
+        assert_eq!(window_placement(&right, 0.0).1.min.x, 800.0, "a zero scale falls back to one");
     }
 
     #[test]
