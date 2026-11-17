@@ -190,7 +190,7 @@ fn a_shelf_keeps_its_contents_and_byte_across_a_save_and_load() {
     assert_eq!(chest.slots.len(), 27);
     assert_eq!(chest.slots[..3], data.slots[..3]);
     assert!(chest.slots[3..].iter().all(Option::is_none));
-    assert!(back.world.shelf_days.is_empty(), "the day's starting fill is runtime only");
+    assert!(back.world.shelf_days.is_empty(), "the day's starting fill is runtime only where the world has no field 64 carrier (pace 0, no machines or crews)");
     // After the reload a beat leaves a looted, still-empty shelf looted, and writes nothing.
     let mut changes = Vec::new();
     beat(&mut back.world, 4, &mut changes);

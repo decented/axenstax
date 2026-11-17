@@ -1,7 +1,7 @@
 //! `BloomField`: the bloom of every region near the local players, worked out
 //! on this client from what it can see (living-world spec §1).
 //!
-//! Presentation only. It reads the world, the ECS and player positions; it
+//! Presentation; the rule is `places/`. It reads the world, the ECS and player positions; it
 //! writes nothing to any of them, sends nothing and saves nothing.
 
 use std::collections::{HashMap, HashSet};
@@ -206,7 +206,7 @@ impl BloomField {
 
     /// The level and the fading Feast surge (both 0..=1) of the scanned region
     /// holding `(x, z)`; `None` where the region is unknown. Crew moods read it
-    /// (presentation only, `crew_mood`).
+    /// (presentation; the rule is `places/`, `crew_mood`).
     pub fn mood_inputs_at(&self, x: f32, z: f32) -> Option<(f32, f32)> {
         let key = ((x / REGION as f32).floor() as i32, (z / REGION as f32).floor() as i32);
         self.regions.get(&key).filter(|r| r.known).map(|r| (r.level, r.people.surge))

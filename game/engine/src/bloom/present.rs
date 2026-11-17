@@ -1,4 +1,4 @@
-//! Bloom, made visible and audible (spec 2026-11-08 §2). Presentation only.
+//! Bloom, made visible and audible (spec 2026-11-08 §2). Presentation; the rule is `places/`.
 //!
 //! - **Colour.** [`fill_uniform`] packs the field's 16 x 16 level grid into the
 //!   camera uniform; `shader.wgsl` grades every lit surface by it. [`grade`],

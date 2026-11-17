@@ -721,9 +721,12 @@ pub struct World {
     /// flaky). Not serialised; never set on a dedicated server.
     pub trial_running: bool,
     /// Living world Tier 2 S6 — how full each Commons Shelf was when its world
-    /// day began (`shelf::DayMark`). Runtime only, never serialised: after a
-    /// reload a day begins at whatever the shelf holds. Cleaned when the shelf
-    /// leaves its cell.
+    /// day began (`shelf::DayMark`). Saved in `WorldSave` field 64
+    /// (`SavedPlaces.shelf_days`, `places_save::saved_form`) where the world has a
+    /// carrier for that field (a pace other than 0, or machine or crew rows), and
+    /// restored onto a cell that still holds a Commons Shelf; in a world with no
+    /// carrier it stays runtime only and a day begins at whatever the shelf holds
+    /// after a reload. Cleaned when the shelf leaves its cell.
     pub(crate) shelf_days: std::collections::HashMap<(i32, i32, i32), crate::shelf::DayMark>,
     /// Living world Tier 2 — per build anchor, how many of its cells `plan::tick_build`
     /// skipped (a claim, a Commons block or a foreign Plot) since this world was

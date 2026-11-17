@@ -1,6 +1,8 @@
 //! The four named terms of world bloom for adults (Tier 2 spec §1 and §11):
 //! life, ideas, people together and time. World totals only: nothing here is
-//! about a person, and nothing per person is kept.
+//! about a person, and nothing per person is kept. Bloom is presentation; the
+//! rule is `places/` (Tier 3), so these terms are read for display and decide
+//! nothing.
 //!
 //! One pure function reads the field and the Plan-build table; the F3 grown-up
 //! panel and the dedicated server's `ConsoleSnapshot` both call it, so the two

@@ -1,7 +1,7 @@
 //! Living world S5 (spec `docs/superpowers/specs/2026-11-08-living-world-tier1.md`
 //! section 5) — the Tally: session counters for the grown-up panel.
 //!
-//! Runtime only. Nothing here is saved, sent on the wire or shown to a child:
+//! Presentation; the rule is `places/`. Runtime only. Nothing here is saved, sent on the wire or shown to a child:
 //! the figures are about the world, never a person, and appear only behind the
 //! "Grown-up panel (F3)" switch (decision D16). Counting is one line at the
 //! existing seam, `GameState::fire_challenge`, which every mined block, placed

@@ -9,7 +9,7 @@
 //! * where the place is Grey and still, a grey puff;
 //! * anywhere else, nothing.
 //!
-//! It is PRESENTATION ONLY (T10): it reads the client's bloom field and its
+//! It is presentation (T10; the rule is `places/`): it reads the client's bloom field and its
 //! villagers (the real ones, or a joiner's mirrored ones in `remote_mobs`) and
 //! spawns particles. It changes nothing in the simulation, saves nothing and
 //! sends nothing, so every path (single-player, a lending host, a joiner)

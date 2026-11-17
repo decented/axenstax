@@ -83,8 +83,12 @@ pub fn next_meta(prev_meta: u8, day_start_fill: u8, fill: u8) -> u8 {
     fill | if looted { LOOTED_BIT } else { 0 }
 }
 
-/// The runtime-only record of how full a shelf was when its world day began.
-/// It is never saved: after a reload a day begins at whatever the shelf holds.
+/// The record of how full a shelf was when its world day began. It is saved in
+/// `WorldSave` field 64 (`SavedPlaces.shelf_days`, T §11.2) where the world has a
+/// carrier for that field (a pace other than 0, or machine or crew rows;
+/// `places_save::capture`), and restored onto a cell that still holds a Commons
+/// Shelf. Where the world has no carrier it stays runtime only: after a reload a
+/// day begins at whatever the shelf holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DayMark {
     pub day: u32,
@@ -141,8 +145,9 @@ pub fn tick(world: &mut World, day: u32, changes: &mut Vec<BlockChange>) {
     }
 }
 
-/// The world day a machine tick falls in. Runtime only (it is never saved), so
-/// the tick counter's own origin does not matter.
+/// The world day a machine tick falls in. A pure function of the tick, so the tick
+/// counter's own origin does not matter (the day baselines it keys are what is
+/// saved, [`DayMark`]).
 pub fn day_of_tick(tick: u64) -> u32 {
     (tick / u64::from(crate::sim_clock::DAY_TICKS)) as u32
 }

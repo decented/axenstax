@@ -2,8 +2,9 @@
 //!
 //! How alive a place is, worked out on each client from what it can see: the
 //! blocks and creatures of a region (the life term), the people together in it
-//! (the people term), eased slowly toward a target level. Presentation only:
-//! no wire packet, no save field, no write to the world.
+//! (the people term), eased slowly toward a target level. Presentation; the rule is `places/`
+//! (Tier 3: stage, hunger and the rest are the Places', never bloom's): no wire
+//! packet, no save field, no write to the world.
 //!
 //! The slice S1 API is read by later slices (colour, sound, Feast, Commons,
 //! trials, the Tally), so it carries `dead_code` allowances until they land.
