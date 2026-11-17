@@ -1494,6 +1494,17 @@ impl GameServer {
         }
     }
 
+    /// Tier 3 T §6.1 — is body `i` fed: does it stand in a place of this server's world whose Food
+    /// is Plentiful and alive? The one question the server's eat and metabolism ask, from
+    /// `places::boons_at` (false outside every Place, in a quiet one, in Creative and at pace 0).
+    /// It asks nothing of who the body is: a guest is fed like anyone (T §6.5).
+    pub(crate) fn body_fed(&self, i: usize) -> bool {
+        self.players.get(i).is_some_and(|sp| {
+            let p = sp.player.pos;
+            crate::places::boons::boons_at(&self.world.places, self.world.pace, p.x.floor() as i32, p.z.floor() as i32).fed
+        })
+    }
+
     /// Tier 3 T §11.1 — an owning server's world sees this server's play mode in `places.creative`.
     /// Called at the start of `GameServer::tick`, and by `HostedServer::tick` before it takes in a
     /// joiner's packets, so a Hearth edit on the tick a mode switch lands is judged in the new mode.
@@ -2731,12 +2742,14 @@ impl GameServer {
             // (review D2a MEDIUM-1).
             let floor = self.difficulty.rules().starvation_floor;
             let creative = self.play_mode.is_creative();
+            // T §6.1 — fed where the body stands, from this server's own Place table.
+            let fed = self.body_fed(i);
             let sp = &mut self.players[i];
             sp.combat.tick_timers();
             crate::spawn_protection::tick(sp);
             if sp.server_simulated && sp.is_present_and_alive() {
                 sp.combat.starvation_floor = floor;
-                sp.combat.tick_metabolism();
+                sp.combat.tick_metabolism(fed);
             }
             if creative && sp.server_simulated && sp.is_in_world() {
                 sp.combat.keep_creative_whole();

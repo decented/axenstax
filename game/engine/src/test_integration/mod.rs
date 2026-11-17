@@ -127,7 +127,7 @@ mod places_system; // Tier 3 S1 — the Places system on the authority and in th
 mod places_interrupted; // Tier 3 S1 — a save cut after the chunk files and before world.dat, at all three sites.
 mod places_restore; // Tier 3 S1 — restore must not change the future: save and load, checkpoint and restore.
 mod places_reads; // Tier 3 S1 — what the Places reads see: evicted columns, every heat source.
-mod places_joined; // Tier 3 S1 — the Hearth for a joiner: a real HostedServer and RemoteClient.
+pub(crate) mod places_joined; // Tier 3 S1 — the Hearth for a joiner: a real HostedServer and RemoteClient.
 mod hearth_view_joined; // Tier 3 S1 — packet 82 HearthView: private to the opener, closes out of reach, stale messages ignored, the one body builder.
 mod hearth_input; // Tier 3 S1 — the Hearth opens through Action::Use, rebound to a key and to a side button.
 mod places_state_joined; // Tier 3 S1 — packet 80 PlaceState: the snapshot, changes, gone, the client's map rule, the keyless rule, the lend window.

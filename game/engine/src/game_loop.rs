@@ -7770,7 +7770,10 @@ impl super::GameState {
             // starvation, poison), unless joined: a joiner's is the server's
             // (C2a), which sends its hunger (`own_hunger`) and lands its heals
             // and starvation on the body it holds.
-            crate::health_sync::tick_slot_combat(&mut self.players[i].combat, joined);
+            // T §6.1 — a fed body (it stands in a place whose Food is Plentiful) drains
+            // more slowly and heals faster; a joined slot's is the server's.
+            let fed = !joined && self.seat_fed(i);
+            crate::health_sync::tick_slot_combat(&mut self.players[i].combat, joined, fed);
             // The eating cooldown counts fixed ticks, whatever the frame
             // rate (C2a verify M1).
             self.players[i].tick_eat_cooldown();
@@ -14863,7 +14866,9 @@ impl super::GameState {
                     ate = true;
                 } else if can_eat
                     && let Some((value, poison)) = self.players[pidx].try_eat_for(hand) {
-                        crate::item_actions::eat(&mut self.players[pidx].combat, value, poison);
+                        // T §6.1 — in a fed place the food fills more.
+                        let fed = self.seat_fed(pidx);
+                        crate::item_actions::eat(&mut self.players[pidx].combat, value, poison, fed);
                         self.fire_challenge(crate::scenario::ChallengeEvent::EatFood);
                         // Eating is a deliberate action — small cooldown so
                         // a single right-click doesn't burn a whole stack.

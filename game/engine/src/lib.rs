@@ -307,6 +307,7 @@ mod places_phase; // Living world Tier 3 S1 — the Places system's run, once ev
 mod places_reads; // Living world Tier 3 S1 — what a Places step reads of a real World: scans, Life inputs, counts (Tier 3 spec §3.4, §5.1, §5.6).
 mod places_client; // Living world Tier 3 S1 — the joined client's map of Places (Tier 3 spec §11.3).
 mod hearth_wire; // Living world Tier 3 S1 — packet 82 HearthView: the private Hearth window's request, reply and per-connection state (Tier 3 spec §11.3).
+mod places_fed; // Living world Tier 3 S1 — freedom from hunger on the client: the one `fed` question a seat asks (Tier 3 spec §6.1).
 mod hearth_game; // Living world Tier 3 S1 — the client's half of the Hearth window: opening, keeping true, closing (Tier 3 spec §11.3, §11.4).
 mod hearth_ui; // Living world Tier 3 S1 — the Hearth window (Tier 3 spec §11.4).
 mod places_wire; // Living world Tier 3 S1 — packet 80 PlaceState: PlaceView, the authority's per-joiner plan (Tier 3 spec §11.3).

@@ -98,6 +98,8 @@ mod c3d_refusal_correction_tests;
 #[cfg(test)]
 mod c3d_places_tests;
 #[cfg(test)]
+mod c3d_fed_tests;
+#[cfg(test)]
 mod c3d_client_shot_tests;
 #[cfg(test)]
 mod c3d_client_attack_tests;
@@ -2868,11 +2870,13 @@ impl HostedServer {
         let served: Result<u8, ItemNote> = match &req.action {
             protocol::ItemAction::Eat { hotbar_slot, held_kind, held_id, held_full } => {
                 let held = held_item_from_wire(*held_kind, *held_id, held_full, &self.server.registry);
+                // T §6.1 — the authority decides `fed` from its own Place table at the body.
+                let fed = self.server.body_fed(i);
                 let eaten = self
                     .server
                     .players
                     .get_mut(i)
-                    .map_or(Err(ItemNote::NotNow), |sp| item_actions::serve_eat(sp, held.as_ref()));
+                    .map_or(Err(ItemNote::NotNow), |sp| item_actions::serve_eat(sp, held.as_ref(), fed));
                 if eaten.is_ok()
                     && let Some(held) = &held
                 {

@@ -674,7 +674,7 @@ mod tests {
         c.hunger = 0;
         for _ in 0..(crate::combat::STARVATION_INTERVAL_TICKS * 50) {
             // Keep hunger pinned at zero (the drain can't go lower anyway).
-            c.tick();
+            c.tick(false);
             if c.dead {
                 break;
             }

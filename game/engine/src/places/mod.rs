@@ -29,6 +29,8 @@ mod tests;
 #[cfg(test)]
 mod tests_client;
 #[cfg(test)]
+mod tests_fed;
+#[cfg(test)]
 mod tests_hearth;
 #[cfg(test)]
 mod tests_life;

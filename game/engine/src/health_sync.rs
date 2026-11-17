@@ -143,11 +143,14 @@ impl OwnHealth {
 /// attack timers only: its metabolism (hunger, regen, starvation, poison) is
 /// the server's (C2a), which sends the hunger back as `own_hunger`. Every
 /// other slot — single-player, a host's own — runs the whole of it.
-pub fn tick_slot_combat(combat: &mut PlayerCombat, joined: bool) {
+///
+/// `fed` (Tier 3 T §6.1) is whether the body stands in a fed place, from `places::boons_at` on
+/// the world it plays in; a joined slot's metabolism is the server's, which decides its own.
+pub fn tick_slot_combat(combat: &mut PlayerCombat, joined: bool, fed: bool) {
     if joined {
         combat.tick_timers();
     } else {
-        combat.tick();
+        combat.tick(fed);
     }
 }
 
@@ -341,7 +344,7 @@ mod tests {
         let mut c = drained();
         c.attack_cooldown = 5;
         for _ in 0..crate::combat::HUNGER_DRAIN_INTERVAL_TICKS * 2 {
-            tick_slot_combat(&mut c, true);
+            tick_slot_combat(&mut c, true, false);
         }
         assert_eq!(c.hunger, 5, "no metabolism: the server's hunger is not drained here");
         assert_eq!(c.poison_ticks, 40, "poison is the server's too");
@@ -352,7 +355,7 @@ mod tests {
     fn any_other_slot_runs_the_whole_tick() {
         let mut c = drained();
         for _ in 0..crate::combat::HUNGER_DRAIN_INTERVAL_TICKS * 2 {
-            tick_slot_combat(&mut c, false);
+            tick_slot_combat(&mut c, false, false);
         }
         assert!(c.hunger < 5, "hunger drains");
         assert!(c.poison_ticks < 40, "poison ticks down");

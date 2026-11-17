@@ -292,11 +292,19 @@ pub fn judge_eat(
     Ok(value)
 }
 
-/// What eating a food worth `value` does to a body: heals `value` HP and
-/// feeds `value` hunger points (one number drives both), and poisons it for
+/// What a food worth `value` is worth to a body that is `fed` (T §6.1: it stands in a place whose
+/// Food is Plentiful): `ceil(value * 1.5)`; otherwise `value` itself.
+pub fn food_worth(value: f32, fed: bool) -> f32 {
+    if fed { (value * 1.5).ceil() } else { value }
+}
+
+/// What eating a food worth `value` does to a body: heals `food_worth(value, fed)` HP and
+/// feeds as many hunger points (one number drives both), and poisons it for
 /// `poison` ticks (`Item::eat_poison_ticks`, 0 for every food today). The
-/// one rule: single-player's right-click and the server's accepted `Eat`.
-pub fn eat(combat: &mut PlayerCombat, value: f32, poison: u32) {
+/// one rule: single-player's right-click and the server's accepted `Eat`. `fed`: the body
+/// stands in a fed place (`places::boons_at`), so the food fills more.
+pub fn eat(combat: &mut PlayerCombat, value: f32, poison: u32, fed: bool) {
+    let value = food_worth(value, fed);
     combat.heal(value);
     combat.feed(value as u8);
     if poison > 0 {
@@ -627,13 +635,13 @@ pub(crate) fn can_mirror(sp: &ServerPlayer) -> bool {
 }
 
 /// The server's `Eat` for joiner `sp`, claiming `held`: judged, and if
-/// accepted the body is fed and healed ([`eat`]) and the eating cooldown
-/// starts. The caller takes the food from the shadow inventory (`Ok`) and
+/// accepted the body is fed and healed ([`eat`], `fed`: it stands in a fed place on the
+/// server's world) and the eating cooldown starts. The caller takes the food from the shadow inventory (`Ok`) and
 /// answers the client either way.
-pub fn serve_eat(sp: &mut ServerPlayer, held: Option<&Item>) -> Result<(), ItemNote> {
+pub fn serve_eat(sp: &mut ServerPlayer, held: Option<&Item>, fed: bool) -> Result<(), ItemNote> {
     let value = judge_eat(can_act(sp), held, &sp.combat, sp.eat_cooldown)?;
     let poison = held.map_or(0, Item::eat_poison_ticks);
-    eat(&mut sp.combat, value, poison);
+    eat(&mut sp.combat, value, poison, fed);
     sp.eat_cooldown = EAT_COOLDOWN_TICKS;
     Ok(())
 }
@@ -762,11 +770,11 @@ mod tests {
     fn eating_heals_and_feeds_by_the_food_value() {
         let mut c = hungry();
         c.health = 10.0;
-        eat(&mut c, 5.0, 0);
+        eat(&mut c, 5.0, 0, false);
         assert_eq!(c.health, 15.0);
         assert_eq!(c.hunger, 15);
         assert!(!c.is_poisoned());
-        eat(&mut c, 1.0, 40);
+        eat(&mut c, 1.0, 40, false);
         assert!(c.is_poisoned());
     }
 

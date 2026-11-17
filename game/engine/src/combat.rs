@@ -305,11 +305,28 @@ pub struct PlayerCombat {
 /// 20 TPS — gentler than MC's idle drain so the kid doesn't constantly
 /// chase food.
 pub const HUNGER_DRAIN_INTERVAL_TICKS: u32 = 600;
+/// Tier 3 S1 (T §6.1) — the same step while the body is fed (stands in a place whose Food is
+/// Plentiful): hunger comes half as often.
+pub const HUNGER_DRAIN_INTERVAL_FED_TICKS: u32 = 1200;
 /// Hunger level above which passive health regen kicks in (Wave 24).
 /// MC equivalent threshold.
 pub const HUNGER_THRESHOLD_FOR_REGEN: u8 = 18;
 /// Ticks between passive regen events (4 seconds at 20 TPS).
 pub const HEALTH_REGEN_INTERVAL_TICKS: u32 = 80;
+/// Tier 3 S1 (T §6.1) — the regen step while fed: healing comes twice as often, still at a cost
+/// of one hunger point.
+pub const HEALTH_REGEN_INTERVAL_FED_TICKS: u32 = 40;
+
+/// The drain interval in force this tick (T §6.1): the timers are never reset at a place's edge,
+/// each tick reads the interval of where the body stands now.
+pub const fn hunger_drain_interval(fed: bool) -> u32 {
+    if fed { HUNGER_DRAIN_INTERVAL_FED_TICKS } else { HUNGER_DRAIN_INTERVAL_TICKS }
+}
+
+/// The regen interval in force this tick (T §6.1).
+pub const fn health_regen_interval(fed: bool) -> u32 {
+    if fed { HEALTH_REGEN_INTERVAL_FED_TICKS } else { HEALTH_REGEN_INTERVAL_TICKS }
+}
 /// HP one passive regen event restores.
 pub const HEALTH_REGEN_AMOUNT: f32 = 1.0;
 /// Ticks between starvation -1 HP events when hunger is empty.
@@ -366,10 +383,11 @@ impl PlayerCombat {
         self.hunger >= HUNGER_THRESHOLD_FOR_REGEN
     }
 
-    /// One tick of everything: the hit/attack timers, then the metabolism.
-    pub fn tick(&mut self) {
+    /// One tick of everything: the hit/attack timers, then the metabolism. `fed`: the body stands
+    /// in a place that is fed (`places::boons_at`), see [`Self::tick_metabolism`].
+    pub fn tick(&mut self, fed: bool) {
         self.tick_timers();
-        self.tick_metabolism();
+        self.tick_metabolism(fed);
     }
 
     /// One tick of the hit and attack timers only — what a joined client
@@ -423,8 +441,11 @@ impl PlayerCombat {
         true
     }
 
-    /// One tick of poison, hunger drain, natural regen and starvation.
-    pub fn tick_metabolism(&mut self) {
+    /// One tick of poison, hunger drain, natural regen and starvation. `fed` (Tier 3 T §6.1, from
+    /// `places::boons_at` where the body stands, never true in Creative or a world with no turn)
+    /// slows the drain to [`HUNGER_DRAIN_INTERVAL_FED_TICKS`] and quickens the regen to
+    /// [`HEALTH_REGEN_INTERVAL_FED_TICKS`]; starvation, poison and the bars' capacity are unchanged.
+    pub fn tick_metabolism(&mut self, fed: bool) {
         if self.poison_ticks > 0 {
             self.poison_ticks -= 1;
             // Damage on every interval boundary. Drop health but never below
@@ -437,7 +458,7 @@ impl PlayerCombat {
         // --- Hunger drain (Wave 24) ---
         if !self.dead {
             self.hunger_drain_ticks = self.hunger_drain_ticks.saturating_add(1);
-            if self.hunger_drain_ticks >= HUNGER_DRAIN_INTERVAL_TICKS {
+            if self.hunger_drain_ticks >= hunger_drain_interval(fed) {
                 self.hunger_drain_ticks = 0;
                 if self.hunger > 0 {
                     self.hunger -= 1;
@@ -451,7 +472,7 @@ impl PlayerCombat {
             && self.health < self.max_health
         {
             self.regen_ticks = self.regen_ticks.saturating_add(1);
-            if self.regen_ticks >= HEALTH_REGEN_INTERVAL_TICKS {
+            if self.regen_ticks >= health_regen_interval(fed) {
                 self.regen_ticks = 0;
                 self.health = (self.health + HEALTH_REGEN_AMOUNT).min(self.max_health);
                 // Each regen pulse costs hunger — matches MC's saturation
@@ -1330,7 +1351,7 @@ mod tests {
         let mut c = PlayerCombat::new();
         c.take_damage_from(4.0, crate::survival::DamageCause::Generic);
         for _ in 0..INVINCIBILITY_TICKS {
-            c.tick();
+            c.tick(false);
         }
         assert!(c.take_damage_from(3.0, crate::survival::DamageCause::Fall));
         assert!((c.health - 13.0).abs() < 1e-4);
@@ -1399,7 +1420,7 @@ mod tests {
         p.just_died = false; // consumed
         // Subsequent ticks of the dead state must not re-set it.
         for _ in 0..10 {
-            p.tick();
+            p.tick(false);
         }
         assert!(!p.just_died);
         assert!(p.dead);
@@ -1414,7 +1435,7 @@ mod tests {
         assert!(!p.respawn_requested);
         p.take_damage(25.0);
         for _ in 0..2000 {
-            p.tick();
+            p.tick(false);
         }
         assert!(p.dead);
         assert!(!p.should_respawn(), "time alone must never respawn the player");
@@ -1491,7 +1512,7 @@ mod tests {
         // Run the full poison duration. Health should drop but never below
         // POISON_HEALTH_FLOOR.
         for _ in 0..POISON_DURATION_TICKS {
-            p.tick();
+            p.tick(false);
         }
         assert!(!p.is_poisoned());
         assert!(p.health >= POISON_HEALTH_FLOOR);
@@ -1505,7 +1526,7 @@ mod tests {
         p.health = 1.0;
         p.apply_poison(POISON_DURATION_TICKS * 10);
         for _ in 0..(POISON_DURATION_TICKS * 10) {
-            p.tick();
+            p.tick(false);
         }
         assert!(!p.dead, "poison alone must not kill");
         assert!(p.health >= POISON_HEALTH_FLOOR);
@@ -1546,7 +1567,7 @@ mod tests {
         p.attack_cooldown = ATTACK_COOLDOWN;
         assert!(!p.can_attack());
         for _ in 0..ATTACK_COOLDOWN {
-            p.tick();
+            p.tick(false);
         }
         assert!(p.can_attack());
     }
@@ -2040,7 +2061,7 @@ mod tests {
         assert_eq!(combat.hunger, 20);
         // Tick exactly HUNGER_DRAIN_INTERVAL_TICKS times.
         for _ in 0..HUNGER_DRAIN_INTERVAL_TICKS {
-            combat.tick();
+            combat.tick(false);
         }
         assert_eq!(combat.hunger, 19, "hunger should drop by 1 after one full interval");
     }
@@ -2050,7 +2071,7 @@ mod tests {
         let mut combat = PlayerCombat::new();
         combat.dead = true;
         for _ in 0..(HUNGER_DRAIN_INTERVAL_TICKS * 2) {
-            combat.tick();
+            combat.tick(false);
         }
         assert_eq!(combat.hunger, 20, "dead players don't get hungry");
     }
@@ -2061,7 +2082,7 @@ mod tests {
         combat.health = 10.0;
         // Hunger = 20 (well-fed), health below max → regen kicks in.
         for _ in 0..HEALTH_REGEN_INTERVAL_TICKS {
-            combat.tick();
+            combat.tick(false);
         }
         assert_eq!(combat.health, 11.0, "regen should restore 1 HP");
         assert_eq!(combat.hunger, 19, "regen should cost 1 hunger");
@@ -2073,7 +2094,7 @@ mod tests {
         combat.health = 10.0;
         combat.hunger = 10; // below threshold
         for _ in 0..(HEALTH_REGEN_INTERVAL_TICKS * 2) {
-            combat.tick();
+            combat.tick(false);
         }
         assert_eq!(combat.health, 10.0, "no regen when below hunger threshold");
     }
@@ -2084,7 +2105,7 @@ mod tests {
         combat.health = 10.0;
         combat.apply_poison(POISON_DAMAGE_INTERVAL_TICKS * 4);
         for _ in 0..HEALTH_REGEN_INTERVAL_TICKS {
-            combat.tick();
+            combat.tick(false);
         }
         // Poison drains; regen suppressed.
         assert!(combat.health <= 10.0, "regen must not run while poisoned");
@@ -2096,7 +2117,7 @@ mod tests {
         combat.hunger = 0;
         // Tick long enough to dip below the floor without it.
         for _ in 0..(STARVATION_INTERVAL_TICKS * 50) {
-            combat.tick();
+            combat.tick(false);
         }
         // W2 — default floor is Normal's 1 HP (difficulty table); the
         // per-difficulty floors are covered in `survival::tests`.
@@ -2111,7 +2132,7 @@ mod tests {
         combat.hunger = 5; // above zero, below regen threshold
         let start = combat.health;
         for _ in 0..(STARVATION_INTERVAL_TICKS * 5) {
-            combat.tick();
+            combat.tick(false);
         }
         assert_eq!(combat.health, start, "no starvation damage when hunger > 0");
     }

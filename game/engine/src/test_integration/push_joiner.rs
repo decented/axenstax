@@ -57,7 +57,7 @@ pub(super) fn start_dedicated(tag: &str) -> HostedServer {
 }
 
 /// A joined client as the game loop runs one, minus the renderer.
-pub(super) struct Joiner {
+pub(crate) struct Joiner {
     pub rc: RemoteClient,
     pub world: World,
     pub loaded: ahash::AHashSet<(i32, i32)>,

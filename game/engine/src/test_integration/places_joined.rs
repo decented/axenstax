@@ -24,7 +24,7 @@ pub(super) fn npub() -> String {
     crate::hosted_server::pubkey_to_npub(&pk)
 }
 
-pub(super) fn cell_beside(hs: &HostedServer, slot: usize, dx: i32, dy: i32, dz: i32) -> (i32, i32, i32) {
+pub(crate) fn cell_beside(hs: &HostedServer, slot: usize, dx: i32, dy: i32, dz: i32) -> (i32, i32, i32) {
     let at = hs.server.players[slot].player.pos;
     (at.x.floor() as i32 + dx, at.y.floor() as i32 + dy, at.z.floor() as i32 + dz)
 }
@@ -44,7 +44,7 @@ pub(super) fn wire(j: &mut Joiner, hs: &mut HostedServer, change: protocol::Bloc
     j.take_in();
 }
 
-pub(super) fn settle(j: &mut Joiner, hs: &mut HostedServer) {
+pub(crate) fn settle(j: &mut Joiner, hs: &mut HostedServer) {
     for _ in 0..60 {
         j.ack();
         hs.tick();
@@ -64,7 +64,7 @@ pub(super) fn key_of(cell: (i32, i32, i32)) -> PlaceKey {
 }
 
 /// A dedicated Survival server at pace Steady, a joiner (`signed`: verified by `SECRET`) standing on its ground.
-pub(super) fn rig(tag: &str, signed: bool) -> (WorldsRootGuard, HostedServer, Joiner, usize) {
+pub(crate) fn rig(tag: &str, signed: bool) -> (WorldsRootGuard, HostedServer, Joiner, usize) {
     let guard = WorldsRootGuard::new(&format!("places-joined-{tag}"));
     let mut hs = start_dedicated(tag);
     hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
@@ -77,7 +77,7 @@ pub(super) fn rig(tag: &str, signed: bool) -> (WorldsRootGuard, HostedServer, Jo
 }
 
 /// A founder's Hearth standing at `cell`, founded as a local seat would (the host's seat 0).
-pub(super) fn founded_by_the_host(hs: &mut HostedServer, cell: (i32, i32, i32)) -> PlaceKey {
+pub(crate) fn founded_by_the_host(hs: &mut HostedServer, cell: (i32, i32, i32)) -> PlaceKey {
     super::places::place_hearth(&mut hs.server.world, cell, &AuthorKey::Local(0)).expect("the founder's Hearth");
     key_of(cell)
 }

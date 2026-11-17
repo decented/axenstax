@@ -66,8 +66,10 @@ impl HostedServer {
         };
         // Every check, the event and the result row precede the meal.
         let now = self.server.tick_counter;
+        // T §6.1 — the authority's Place table at the body decides `fed`, as for a Mirror seat.
+        let fed = self.server.body_fed(i);
         let sp = &mut self.server.players[i];
-        crate::item_actions::eat(&mut sp.combat, value, food.eat_poison_ticks());
+        crate::item_actions::eat(&mut sp.combat, value, food.eat_poison_ticks(), fed);
         sp.eat_cooldown = crate::item_actions::EAT_COOLDOWN_TICKS;
         prepared.commit(sp, now);
         #[cfg(test)]
