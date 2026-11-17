@@ -3018,18 +3018,9 @@ impl ApplicationHandler for App {
                 // caveat as the chat guard above: always let releases
                 // through so a movement key held when a widget grabbed
                 // focus doesn't latch on. (`keybindings::route_key`.)
-                // A furnace or a Hearth window closes on the Inventory key even while a slot button holds
-                // the keyboard (egui consumed the key): only a text field keeps it.
-                let workstation_close = matches!(key_state, ElementState::Pressed)
-                    && egui_consumed
-                    && matches!(state.mode, GameMode::Playing)
-                    && crate::keybindings::workstation_close_passes(
-                        state.input.bindings(),
-                        crate::keybindings::Binding::Key(key),
-                        state.p0_workstation_open(),
-                        state.renderer.egui.ctx.text_edit_focused(),
-                    );
-                if crate::keybindings::route_key(state.chat.open, egui_consumed && !workstation_close)
+                // The whole routing decision (chat, a consumed key, a workstation window the
+                // Inventory key closes) is `GameState::key_route`, which a test calls too.
+                if state.key_route(key, matches!(key_state, ElementState::Pressed), egui_consumed)
                     == crate::keybindings::KeyRoute::ReleaseOnly
                 {
                     if matches!(key_state, ElementState::Released) {

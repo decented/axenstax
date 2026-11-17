@@ -120,19 +120,54 @@ pub fn window_placement(viewport: &crate::screen::ViewportRect, pixels_per_point
 
 /// Room the window's frame takes round its content, left and right together (points).
 const WINDOW_MARGIN_W: f32 = 24.0;
-/// Room the title bar, frame, hint line, Done button and the gaps between them take above and
-/// below the scrolling body (points). Measured with egui's default style (the layout test fails
-/// if a style change makes it too small), with a little to spare.
-const WINDOW_CHROME_H: f32 = 120.0;
+/// A little to spare on the chrome's height (points), for rounding in egui's own layout.
+const CHROME_SLACK: f32 = 4.0;
+/// The gaps the window code adds itself between the body, the hint and Done (points).
+const HINT_GAPS: f32 = 8.0 + 4.0;
+/// The size the hint is drawn at (points).
+const HINT_SIZE: f32 = 12.0;
 /// The shortest the scrolling body may be (points): the body shrinks to the height left after
 /// the chrome, down to this, so the hint and Done are always laid out inside the seat. egui's own
 /// default floor of 64 points is what pushed them out of a short seat.
 const MIN_SCROLL_H: f32 = 16.0;
 
+/// Room the title bar, window frame, hint line, Done button and the gaps between them take above
+/// and below the scrolling body (points), worked out from the style `ctx` draws with: the title
+/// bar is as tall as the heading or a control (`interact_size.y`, 44 on a phone), Done as tall as
+/// its text and padding or a control, and `item_spacing.y` falls between the five things in the
+/// column. The hint is measured wrapped at `content_w`, as it is drawn: in a narrow seat it takes
+/// more than one line. The Android style's thumb-sized controls make this far more than egui's
+/// default.
+fn chrome_height(ctx: &egui::Context, content_w: f32, hint_text: &str) -> f32 {
+    let style = ctx.global_style();
+    let (heading, hint, body) = ctx.fonts_mut(|f| {
+        let hint = f
+            .layout(hint_text.to_owned(), egui::FontId::proportional(HINT_SIZE), egui::Color32::WHITE, content_w)
+            .size()
+            .y;
+        let mut height = |text: egui::RichText| text.font_height(f, &style);
+        (
+            height(egui::RichText::new("Hearth").text_style(egui::TextStyle::Heading)),
+            hint,
+            height(egui::RichText::new("Done").text_style(egui::TextStyle::Button)),
+        )
+    });
+    let spacing = &style.spacing;
+    let frame = egui::Frame::window(&style);
+    let title_bar = heading.max(spacing.interact_size.y) + frame.inner_margin.sum().y + frame.stroke.width;
+    let done = (body + 2.0 * spacing.button_padding.y).max(spacing.interact_size.y);
+    // Two item gaps fall in the column (measured against egui's layout, in both styles), and the
+    // two spaces the window code adds itself.
+    let gaps = 2.0 * spacing.item_spacing.y + HINT_GAPS;
+    frame.total_margin().sum().y + title_bar + gaps + hint + done + CHROME_SLACK
+}
+
 /// The widest the content may be and the tallest the scrolling body may be inside `bounds`, the
-/// seat's viewport in points: what is left after the window's own frame, title, hint and button.
-fn content_limits(bounds: &egui::Rect) -> (f32, f32) {
-    ((bounds.width() - WINDOW_MARGIN_W).max(1.0), (bounds.height() - WINDOW_CHROME_H).max(MIN_SCROLL_H))
+/// seat's viewport in points: what is left after the window's own frame, title, hint and button
+/// (measured by [`chrome_height`] at that width).
+fn content_limits(ctx: &egui::Context, bounds: &egui::Rect, hint_text: &str) -> (f32, f32) {
+    let content_w = (bounds.width() - WINDOW_MARGIN_W).max(1.0);
+    (content_w, (bounds.height() - chrome_height(ctx, content_w, hint_text)).max(MIN_SCROLL_H))
 }
 
 /// The one hint that names the gesture: it reads the Use binding, whatever it is bound to.
@@ -178,7 +213,8 @@ fn draw_hearth_ui_measured(
 ) -> (HearthUiOutcome, Option<egui::Rect>) {
     let mut done_rect = None;
     let (centre, bounds) = window_placement(viewport, ctx.pixels_per_point());
-    let (content_w, scroll_h) = content_limits(&bounds);
+    let hint = use_hint(bindings);
+    let (content_w, scroll_h) = content_limits(ctx, &bounds, &hint);
     let mut outcome = HearthUiOutcome::InProgress;
     let mut window_open = true;
 
@@ -246,7 +282,7 @@ fn draw_hearth_ui_measured(
             });
 
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(use_hint(bindings)).size(12.0).italics().weak());
+            ui.label(egui::RichText::new(&hint).size(HINT_SIZE).italics().weak());
             ui.add_space(4.0);
             let done = ui.button("Done");
             done_rect = Some(done.rect);
@@ -374,9 +410,13 @@ mod tests {
             ((640, 360, 640, 360), 2.0),
             ((0, 0, 640, 360), 1.0),
             ((0, 0, 1280, 720), 1.0),
+            // A landscape phone, 920 x 415 points.
+            ((0, 0, 920, 415), 1.0),
         ];
-        for ((x, y, w, h), ppp) in cases {
+        // Egui's default style, and the one Android applies (44-point controls, 8-point spacing).
+        for (touch, ((x, y, w, h), ppp)) in [false, true].into_iter().flat_map(|t| cases.into_iter().map(move |c| (t, c))) {
             let ctx = egui::Context::default();
+            crate::egui_integration::configure_style_for(&ctx, touch);
             ctx.set_pixels_per_point(ppp);
             let seat = crate::screen::ViewportRect { x, y, width: w, height: h };
             let (_, bounds) = window_placement(&seat, ppp);
@@ -394,7 +434,7 @@ mod tests {
                 });
             }
             let area = ctx.memory(|m| m.area_rect(egui::Id::new(("hearth_window", 0)))).expect("shown");
-            let case = format!("seat {w}x{h} px at {ppp} px/pt, bounds {bounds:?}");
+            let case = format!("seat {w}x{h} px at {ppp} px/pt, bounds {bounds:?}, touch style {touch}");
             assert!(bounds.contains_rect(area), "{case}: window {area:?} leaves the seat");
             let done = done.expect("Done was laid out");
             assert!(bounds.contains_rect(done), "{case}: Done {done:?} leaves the seat");

@@ -292,13 +292,13 @@ mod tests {
     }
 
     /// Tier 3 S1 review — Inventory rebound to Mouse Back, or pressed while egui holds the keyboard,
-    /// closes seat 0's Hearth window and opens nothing. Driven through the routing predicates
-    /// `lib.rs` asks (they are what once swallowed the press) and the real frame path that takes the
+    /// closes seat 0's Hearth window and opens nothing. Driven through the routing functions
+    /// `lib.rs` asks (`GameState::key_route`, `mouse_toggle_closes_panel`: what once swallowed the press) and the real frame path that takes the
     /// press from `InputState` to the seat (`update_and_render`), not `hearth_back_press` itself.
     #[test]
     #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
     fn game_harness_a_rebound_inventory_press_closes_the_hearth_and_opens_no_inventory() {
-        use crate::keybindings::{mouse_toggle_closes_panel, workstation_close_passes, Action, Binding, Bindings};
+        use crate::keybindings::{mouse_toggle_closes_panel, Action, Binding, Bindings, KeyRoute};
         use std::sync::Arc;
         use winit::event::MouseButton;
         use winit::keyboard::KeyCode;
@@ -324,9 +324,11 @@ mod tests {
                     hg.state.input.mouse_button_pressed(button);
                 }
                 Binding::Key(key) => {
-                    // A slot button holds the keyboard (egui consumed the key), no text field.
-                    assert!(
-                        workstation_close_passes(&bindings, binding, hg.state.p0_workstation_open(), false),
+                    // A slot button holds the keyboard (egui consumed the key), no text field: the
+                    // production routing decision (`lib.rs` asks the same function) lets it through.
+                    assert_eq!(
+                        hg.state.key_route(key, true, true),
+                        KeyRoute::Play,
                         "{binding:?}: the key is not swallowed"
                     );
                     hg.state.input.key_pressed(key);

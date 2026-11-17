@@ -150,6 +150,14 @@ const PANEL_FRAME_H: f32 = 20.0;
 /// The shortest the scrolling rows may be (points), so a very short seat still shows a row or two.
 const PANEL_MIN_ROWS_H: f32 = 24.0;
 
+/// How far below its seat's top the panel may start (points), `wanted` being the offset the caller
+/// asks for (the Reserve gauge's height when that shows too): lowered when the seat is too short
+/// to leave the shortest scrolling rows under the gauge, so the panel always fits the seat.
+pub fn effective_offset(bounds: &egui::Rect, wanted: f32) -> f32 {
+    let room = bounds.height() - 2.0 * PANEL_GAP - PANEL_FRAME_H - PANEL_MIN_ROWS_H;
+    wanted.min(room).max(0.0)
+}
+
 /// The tallest the panel's rows may be, in points, in a seat whose viewport is `bounds` (points)
 /// with the panel's top edge `top` points from the viewport's top: what is left to the seat's
 /// bottom edge after the gaps and the frame.
@@ -164,7 +172,11 @@ pub fn rows_height_limit(bounds: &egui::Rect, top: f32) -> f32 {
 /// The panel never leaves its seat: `viewport` is in physical pixels and is converted to points at
 /// the real pixels per point (as the Hearth window does), and the rows sit in a vertical scroll
 /// area no taller than what is left of the seat. Once a frame has found them too tall the area
-/// takes the pointer, so the wheel scrolls them.
+/// takes the pointer, so the wheel scrolls them, but only while the seat's cursor is free
+/// (`cursor_captured` false), as the Reserve gauge does: a captured cursor resting on the panel
+/// would otherwise hold egui's pointer and freeze play (`wants_pointer_input`). A controller
+/// seat's cursor always reads as captured, so there the panel never takes the pointer. The Area
+/// is constrained to the seat, and `y_offset` is lowered when the seat has no room for it.
 pub fn draw_grownup_panel(
     ctx: &egui::Context,
     viewport: &ViewportRect,
@@ -176,10 +188,12 @@ pub fn draw_grownup_panel(
     places: &PlacesSummary,
     joined: bool,
     y_offset: f32,
+    cursor_captured: bool,
 ) {
     let (_, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
     let panel_w = 260.0_f32;
     let panel_x = bounds.max.x - panel_w - PANEL_GAP;
+    let y_offset = effective_offset(&bounds, y_offset);
     let panel_y = bounds.min.y + PANEL_GAP + y_offset;
     let rows_h = rows_height_limit(&bounds, PANEL_GAP + y_offset);
     let heading = egui::Color32::from_rgb(220, 200, 120);
@@ -191,7 +205,8 @@ pub fn draw_grownup_panel(
 
     egui::Area::new(id)
         .fixed_pos(egui::pos2(panel_x, panel_y))
-        .interactable(overflowed)
+        .constrain_to(bounds)
+        .interactable(overflowed && !cursor_captured)
         .show(ctx, |ui| {
             egui::Frame::new()
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 180))
@@ -388,13 +403,9 @@ mod tests {
         assert!(crate::copy_lint::banned_in(&all, crate::copy_lint::BANNED_MONEY_WORDS).is_empty());
     }
 
-    /// A four-seat split of 1280 x 720: each seat is 360 pixels high. With every block full the
-    /// rows are far taller than that, and the panel still stays inside its seat (the bottom seats
-    /// included), at one and at two pixels per point.
-    #[test]
-    fn the_panel_stays_inside_a_short_seat_however_many_rows_it_has() {
+    /// Places of every stage, at every Turning material and step: far more rows than a short seat holds.
+    fn every_row_places() -> PlacesSummary {
         let none = crate::places_wire::NO_TURNING;
-        // Every stage, and several places at each Turning material and step.
         let mut views = Vec::new();
         for stage in 0..=4u8 {
             for turning in 0..5u8 {
@@ -404,8 +415,21 @@ mod tests {
             }
             views.push(view(stage, none, 0, false));
         }
-        let places = PlacesSummary::of(2, views.iter());
-        let tally = Tally { mined: 5, placed: 4, crafted: 3, smelted: 2, trades: 1 };
+        PlacesSummary::of(2, views.iter())
+    }
+
+    fn the_tally() -> Tally {
+        Tally { mined: 5, placed: 4, crafted: 3, smelted: 2, trades: 1 }
+    }
+
+    /// A four-seat split of 1280 x 720: each seat is 360 pixels high. With every block full the
+    /// rows are far taller than that, and the panel still stays inside its seat (the bottom seats
+    /// included, and the top ones with the Reserve gauge's offset at two pixels per point, where a
+    /// seat is 180 points high), measured against the whole 1280 x 720 screen.
+    #[test]
+    fn the_panel_stays_inside_a_short_seat_however_many_rows_it_has() {
+        let places = every_row_places();
+        let tally = the_tally();
         let rows = tally_rows(&tally, 9).len() + bloom_rows(&summary(), &terms(), false).len() + places_rows(&places).len();
         assert!(rows as f32 * 15.0 > 360.0, "the rows ({rows}) are taller than a 360-pixel seat");
 
@@ -415,23 +439,78 @@ mod tests {
             (640, 360, 640, 360, 1.0, 0.0),
             (640, 360, 640, 360, 1.0, BELOW_RESERVE_GAUGE),
             (640, 360, 640, 360, 2.0, 0.0),
+            // The review's case: the top seats at two pixels per point, the Reserve gauge showing.
+            (0, 0, 640, 360, 2.0, BELOW_RESERVE_GAUGE),
+            (640, 0, 640, 360, 2.0, BELOW_RESERVE_GAUGE),
+            (0, 360, 640, 360, 2.0, BELOW_RESERVE_GAUGE),
+            (640, 360, 640, 360, 2.0, BELOW_RESERVE_GAUGE),
         ];
         for (x, y, w, h, ppp, y_offset) in seats {
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(ppp);
             let seat = ViewportRect { x, y, width: w, height: h };
             let (_, bounds) = crate::hearth_ui::window_placement(&seat, ppp);
-            let screen = egui::vec2((x + w) as f32 / ppp, (y + h) as f32 / ppp);
+            // The screen is the whole 1280 x 720 window, not just up to the seat's far corner.
+            let screen = egui::vec2(1280.0 / ppp, 720.0 / ppp);
             for _ in 0..3 {
                 let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)), ..Default::default() };
                 let _ = ctx.run(raw, |ctx| {
-                    draw_grownup_panel(ctx, &seat, 1, &tally, 9, &summary(), &terms(), &places, false, y_offset);
+                    draw_grownup_panel(ctx, &seat, 1, &tally, 9, &summary(), &terms(), &places, false, y_offset, false);
                 });
             }
             let area = ctx.memory(|m| m.area_rect(egui::Id::new(("grownup_panel", 1)))).expect("the panel was drawn");
             let case = format!("seat {w}x{h} at ({x},{y}) px, {ppp} px/pt, offset {y_offset}");
             assert!(bounds.contains_rect(area), "{case}: panel {area:?} leaves {bounds:?}");
         }
+    }
+
+    /// The offset is lowered only when the seat has no room for it, never below nothing.
+    #[test]
+    fn the_reserve_offset_is_lowered_only_in_a_seat_too_short_for_it() {
+        let seat = |h: f32| egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(320.0, h));
+        assert_eq!(effective_offset(&seat(720.0), BELOW_RESERVE_GAUGE), BELOW_RESERVE_GAUGE, "a tall seat keeps it");
+        assert_eq!(effective_offset(&seat(180.0), BELOW_RESERVE_GAUGE), 180.0 - 2.0 * PANEL_GAP - PANEL_FRAME_H - PANEL_MIN_ROWS_H);
+        assert_eq!(effective_offset(&seat(180.0), 0.0), 0.0, "no gauge, no offset");
+        assert_eq!(effective_offset(&seat(30.0), BELOW_RESERVE_GAUGE), 0.0, "never negative");
+    }
+
+    /// With the rows overflowing the panel takes the pointer to scroll them, but never while the
+    /// seat's cursor is captured: a captured cursor resting over it must not hold egui's pointer,
+    /// or the play gate (`gameplay_input_suppressed`, in `game_loop.rs`) freezes movement, looking
+    /// and break/use until the cursor leaves. A controller seat's cursor always reads as captured.
+    #[test]
+    fn overflowing_rows_never_take_the_pointer_while_the_cursor_is_captured() {
+        let places = every_row_places();
+        let tally = the_tally();
+        let seat = ViewportRect { x: 0, y: 0, width: 640, height: 360 };
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
+        // (cursor captured) -> (egui wants the pointer, the play gate holds)
+        let gate_after_hovering = |captured: bool| {
+            let ctx = egui::Context::default();
+            let mut over = None;
+            for frame in 0..4 {
+                let mut raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                if frame == 3 {
+                    // The pointer rests where the rows are (the panel's right-hand top corner).
+                    let at = over.unwrap_or(egui::pos2(600.0, 40.0));
+                    raw.events.push(egui::Event::PointerMoved(at));
+                }
+                let _ = ctx.run(raw, |ctx| {
+                    draw_grownup_panel(ctx, &seat, 0, &tally, 9, &summary(), &terms(), &places, false, 0.0, captured);
+                });
+                over = ctx.memory(|m| m.area_rect(egui::Id::new(("grownup_panel", 0)))).map(|r| r.center());
+            }
+            assert!(
+                ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("grownup_panel", 0)).with("overflowed"))).unwrap_or(false),
+                "the rows overflow the seat"
+            );
+            (
+                ctx.egui_wants_pointer_input(),
+                crate::game_loop::gameplay_input_suppressed(false, ctx.egui_wants_keyboard_input(), ctx.egui_wants_pointer_input()),
+            )
+        };
+        assert_eq!(gate_after_hovering(false), (true, true), "a free cursor over overflowing rows scrolls them");
+        assert_eq!(gate_after_hovering(true), (false, false), "a captured cursor: not interactive, the play gate is not held");
     }
 
     #[test]

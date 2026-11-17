@@ -8290,6 +8290,24 @@ impl super::GameState {
         self.players.first().is_some_and(|p| p.open_furnace.is_some() || p.open_hearth.is_some())
     }
 
+    /// How a key event reaches the game once egui has seen it (`egui_consumed`): the one routing
+    /// decision `lib.rs` makes for every key. Chat open, or a key egui consumed, is
+    /// `ReleaseOnly`, except that a furnace or a Hearth window closes on the Inventory key even
+    /// while a slot button holds the keyboard (egui consumed the key): only a text field keeps
+    /// it (`keybindings::workstation_close_passes`). A test asks this same function.
+    pub(crate) fn key_route(&self, key: winit::keyboard::KeyCode, pressed: bool, egui_consumed: bool) -> crate::keybindings::KeyRoute {
+        let workstation_close = pressed
+            && egui_consumed
+            && matches!(self.mode, GameMode::Playing)
+            && crate::keybindings::workstation_close_passes(
+                self.input.bindings(),
+                crate::keybindings::Binding::Key(key),
+                self.p0_workstation_open(),
+                self.renderer.egui.ctx.text_edit_focused(),
+            );
+        crate::keybindings::route_key(self.chat.open, egui_consumed && !workstation_close)
+    }
+
     /// The panels a Gameplay toggle action opens and closes, as open now for player 0
     /// (`keybindings::mouse_toggle_closes_panel`).
     pub(crate) fn open_toggle_panels(&self) -> crate::keybindings::OpenPanels {
@@ -21856,6 +21874,8 @@ impl super::GameState {
                         &self.places_summary(),
                         self.joined(),
                         if sats_gauge { crate::tally_ui::BELOW_RESERVE_GAUGE } else { 0.0 },
+                        // A controller seat's cursor always reads as captured; seat 0's is the mouse's.
+                        pidx != 0 || self.input.cursor_captured,
                     );
                 }
             }
