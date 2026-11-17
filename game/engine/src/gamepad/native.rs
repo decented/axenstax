@@ -196,4 +196,15 @@ impl NativeBackend {
     pub fn states(&self) -> &[GamepadState] {
         &self.states
     }
+
+    /// Test only: slot `index`, made and connected if it is not yet, for a harness test to hold a
+    /// trigger on (a seat's input in a world with no controller plugged in). `update` keeps what a
+    /// test sets here except the per-frame flags; nothing real is behind a slot made this way.
+    #[cfg(test)]
+    pub(crate) fn state_for_test(&mut self, index: usize) -> &mut GamepadState {
+        while self.states.len() <= index {
+            self.states.push(GamepadState::new_connected());
+        }
+        &mut self.states[index]
+    }
 }

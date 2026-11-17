@@ -340,6 +340,15 @@ impl GamepadSystem {
     }
 }
 
+impl GamepadSystem {
+    /// Test only: the state of the controller in slot `index` (made, connected, if it is not
+    /// yet): a harness test's way of pressing a seat's triggers with no device plugged in.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn pad_for_test(&mut self, index: usize) -> &mut GamepadState {
+        self.inner.state_for_test(index)
+    }
+}
+
 // ── Compatibility shim ────────────────────────────────────────────────────
 
 impl GamepadSystem {

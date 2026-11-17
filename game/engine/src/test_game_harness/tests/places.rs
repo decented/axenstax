@@ -1,0 +1,636 @@
+//! Tier 3 S1 step 6 — the Places and the Hearth through the REAL local game: the arms in
+//! `game_loop.rs` and the `GameState` glue that no gate test reaches (they need a `GameState` and
+//! a GPU), driven the way a player drives them: a right-click with a Hearth in hand, a held
+//! break, a held Use, frames and ticks. Standalone and `--solo-hosted`, where the arm is the same.
+//!
+//! Seat 0 is the keyboard-and-mouse seat; seat 1 is a controller seat. No controller is plugged
+//! in on a build box, so seat 1's triggers are set on the pad's state (`pad_for_test`, a
+//! `#[cfg(test)]` accessor): the left trigger is Use and the right trigger is break, and the rest
+//! of the path (the intent, the raycast, the arms) is the real one.
+//!
+//! The one setup shortcut is the Place's own numbers (`pin`): a Place's Life and Food rung take
+//! minutes of play to earn, so a test sets them where it needs them and re-sets them before each
+//! check, rather than waiting on the step. Nothing else is placed by hand.
+//!
+//! Already in `test_game_harness.rs` and reused rather than repeated here:
+//! `game_harness_the_places_system_runs_standalone` (the standalone Places step, pace 0 and
+//! pace 2), `game_harness_a_back_press_closes_the_seats_hearth_window` and
+//! `game_harness_a_rebound_inventory_press_closes_the_hearth_and_opens_no_inventory`.
+use super::*;
+use crate::authorship::AuthorKey;
+use crate::block;
+use crate::item::{ItemStack, MaterialId};
+use crate::local_routing::LocalRouting;
+use crate::places::hearth::{TOAST_BELONGS, TOAST_CLAIMED, TOAST_GUEST};
+use crate::places::state::{Place, PlaceKey, PlaceKind, RungState, FULL};
+use crate::places_phase::is_step_tick;
+use crate::play_mode::PlayMode;
+use crate::sim_lend::SimSystem;
+use glam::Vec3;
+
+fn unique(tag: &str) -> String {
+    format!("places-{tag}-{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+}
+
+/// A Survival world with a pace, no worldgen village near and no mobs, seat 0 on a cleared stone
+/// pad. Returns the game and seat 0's feet cell.
+fn boot(tag: &str, routing: LocalRouting) -> (HeadlessGame, [i32; 3]) {
+    isolate_saves();
+    let name = unique(tag);
+    let _ = std::fs::remove_dir_all(crate::save::world_dir(&name));
+    let mut hg = HeadlessGame::boot_into_world_routed(&name, routing);
+    hg.state.difficulty = "peaceful".into();
+    hg.state.ecs.clear();
+    hg.state.set_play_mode(PlayMode::Survival);
+    hg.state.world.village_anchors.clear();
+    hg.state.world.pace = 2;
+    let feet = clear_pad(&mut hg, None);
+    (hg, feet)
+}
+
+fn both_routings() -> [LocalRouting; 2] {
+    [LocalRouting::Standalone, LocalRouting::SoloHosted]
+}
+
+/// A second local seat, two blocks east of seat 0 on its pad, as the controller's A press seats one.
+fn add_seat_1(hg: &mut HeadlessGame) {
+    let p0 = hg.state.players[0].player.pos;
+    assert_eq!(hg.state.add_local_seat(p0 + Vec3::new(2.0, 0.0, 0.0)), 1);
+    hg.state.players[1].hotbar_slot = 0;
+}
+
+fn aim_seat(hg: &mut HeadlessGame, seat: usize, at: Vec3) {
+    let d = (at - hg.state.players[seat].player.eye_pos()).normalize();
+    let cam = &mut hg.state.players[seat].camera;
+    cam.yaw = (-d.x).atan2(-d.z);
+    cam.pitch = d.y.asin();
+}
+
+/// Aim `seat` at the top face of the floor under `cell` (a placement there goes into `cell`).
+fn aim_floor(hg: &mut HeadlessGame, seat: usize, cell: [i32; 3]) {
+    aim_seat(hg, seat, Vec3::new(cell[0] as f32 + 0.5, cell[1] as f32 - 0.05, cell[2] as f32 + 0.5));
+}
+
+/// Aim `seat` at the middle of the block at `cell`.
+fn aim_block(hg: &mut HeadlessGame, seat: usize, cell: [i32; 3]) {
+    aim_seat(hg, seat, Vec3::new(cell[0] as f32 + 0.5, cell[1] as f32 + 0.5, cell[2] as f32 + 0.5));
+}
+
+/// Seat 1's pad: with seat 1 present and no controller owned by seat 0, it reads slot 0.
+fn pad(hg: &mut HeadlessGame) -> &mut crate::gamepad::GamepadState {
+    hg.state.gamepad.pad_for_test(0)
+}
+
+/// One Use press through the seat's real input: seat 0's right mouse button, seat 1's left trigger.
+fn use_press(hg: &mut HeadlessGame, seat: usize) {
+    hg.state.players[seat].place_cooldown = 0;
+    match seat {
+        0 => right_click(hg),
+        1 => {
+            pad(hg).left_trigger = 1.0;
+            hg.frames(1);
+            pad(hg).left_trigger = 0.0;
+        }
+        _ => unreachable!("two seats here"),
+    }
+}
+
+/// Hold the seat's break button for up to `frames` frames, a tick a frame (the break arm's own
+/// clock), stopping early once `done` says so. The seat's aim is set by the caller.
+fn hold_break(hg: &mut HeadlessGame, seat: usize, frames: u32, mut done: impl FnMut(&HeadlessGame) -> bool) {
+    hg.state.input.cursor_captured = true;
+    match seat {
+        0 => hg.state.input.left_held = true,
+        1 => pad(hg).right_trigger = 1.0,
+        _ => unreachable!("two seats here"),
+    }
+    for _ in 0..frames {
+        hg.state.tick_accumulator = crate::TICK_DURATION;
+        hg.frames(1);
+        if done(hg) {
+            break;
+        }
+    }
+    match seat {
+        0 => hg.state.input.left_held = false,
+        _ => pad(hg).right_trigger = 0.0,
+    }
+    hg.frames(2);
+}
+
+fn toast(hg: &HeadlessGame) -> Option<String> {
+    hg.state.toast.as_ref().map(|(text, _)| text.clone())
+}
+
+/// Give `seat` a stack in hotbar slot 0 and select it.
+fn hold(hg: &mut HeadlessGame, seat: usize, stack: ItemStack) {
+    let p = &mut hg.state.players[seat];
+    p.inventory.set_slot(0, Some(stack));
+    p.hotbar_slot = 0;
+}
+
+fn held_count(hg: &HeadlessGame, seat: usize) -> Option<u8> {
+    hg.state.players[seat].inventory.hotbar_slot(0).map(|s| s.count)
+}
+
+fn hearth_stack(n: u8) -> ItemStack {
+    ItemStack::new_block(block::HEARTH, n)
+}
+
+fn key_of(cell: [i32; 3]) -> PlaceKey {
+    PlaceKey::new(cell[0].div_euclid(16), cell[2].div_euclid(16))
+}
+
+fn place_of(hg: &HeadlessGame, cell: [i32; 3]) -> Option<&Place> {
+    hg.state.world.places.places.get(&key_of(cell))
+}
+
+fn block_at(hg: &HeadlessGame, cell: [i32; 3]) -> block::BlockId {
+    hg.state.world.get_block(cell[0], cell[1], cell[2])
+}
+
+/// `seat` places a Hearth at `cell` with a right-click on the floor under it: the real arm judges,
+/// takes the item, sets the block and founds. The floor is the pad.
+fn place_hearth_by_click(hg: &mut HeadlessGame, seat: usize, cell: [i32; 3]) {
+    aim_floor(hg, seat, cell);
+    use_press(hg, seat);
+}
+
+/// Set a Place's own numbers where a test needs them: alive, Life 800 with every column scanned
+/// at that aim (so the step eases to nowhere), and its Food rung Plentiful or not.
+fn pin(hg: &mut HeadlessGame, key: PlaceKey, food: bool) {
+    let p = hg.state.world.places.places.get_mut(&key).expect("the Place stands");
+    p.life = 800;
+    p.life_rem = 0;
+    p.life_known = true;
+    p.was_alive = true;
+    for c in &mut p.columns {
+        c.eco = 200;
+        c.aim = 200;
+    }
+    p.rungs[0] = RungState { progress: if food { FULL } else { 0 }, plentiful: food };
+}
+
+/// Stand `seat` on a fresh stone pad whose feet cell is `feet` (the pad is made, in the world and
+/// so in a lent server's, the way `clear_pad` makes the first one).
+fn stand_on_pad(hg: &mut HeadlessGame, seat: usize, feet: [i32; 3]) {
+    for x in feet[0] - 3..=feet[0] + 3 {
+        for z in feet[2] - 4..=feet[2] + 3 {
+            hg.state.world.set_block(x, feet[1] - 1, z, block::STONE);
+            for y in feet[1]..feet[1] + 4 {
+                hg.state.world.set_block(x, y, z, block::AIR);
+            }
+        }
+    }
+    put(hg, seat, feet);
+}
+
+/// Move `seat` to the feet cell `feet` (a pad already stands there).
+fn put(hg: &mut HeadlessGame, seat: usize, feet: [i32; 3]) {
+    let p = &mut hg.state.players[seat].player;
+    p.pos = Vec3::new(feet[0] as f32 + 0.5, feet[1] as f32, feet[2] as f32 + 0.5);
+    p.velocity = Vec3::ZERO;
+}
+
+/// Run `n` whole ticks in steps of 100, re-pinning the Place between them so a long wait does not
+/// let the Place's own step drift it off what the test set.
+fn wait(hg: &mut HeadlessGame, key: PlaceKey, food: bool, n: u32) {
+    let mut left = n;
+    while left > 0 {
+        let step = left.min(100);
+        pin(hg, key, food);
+        hg.logical_ticks(step);
+        left -= step;
+    }
+    pin(hg, key, food);
+}
+
+// ─── 1. The Places step, founded by a seat ─────────────────────────────────────────────────
+
+/// A Hearth placed by a seat founds a Place; the Places step then runs on this path and moves it
+/// (it scans, then eases Life); and Creative turns the system's flag on and Survival off again on
+/// the very next tick, which is not a Places step, with the Place frozen while it is on.
+fn places_step(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    let cell = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(3));
+    place_hearth_by_click(&mut hg, 0, cell);
+    assert_eq!(block_at(&hg, cell), block::HEARTH, "the click placed the Hearth");
+    assert_eq!(held_count(&hg, 0), Some(2), "and took one");
+    let key = key_of(cell);
+    let p = place_of(&hg, cell).expect("a Place was founded");
+    assert_eq!((p.kind, p.hearth, p.founder.clone()), (PlaceKind::Hearth, Some((cell[0], cell[1], cell[2])), Some(AuthorKey::Local(0))));
+    assert!(p.members.contains_key(&AuthorKey::Local(0)), "its founder is its first member");
+    assert_eq!(hg.state.world.places.places.len(), 1);
+
+    // The step runs on this path: three beats in 60 ticks, and the Place is scanned (3 columns a beat).
+    let (tally, cursor) = (hg.state.world.sim_tally.get(SimSystem::Places), place_of(&hg, cell).unwrap().cursor);
+    hg.logical_ticks(60);
+    assert_eq!(hg.state.world.sim_tally.get(SimSystem::Places) - tally, 3, "three beats in 60 ticks");
+    let scanned = place_of(&hg, cell).unwrap().cursor;
+    assert_eq!(scanned.wrapping_sub(cursor), 9, "and the Place's scan moved nine columns on");
+    assert!(hg.state.world.places.lived_ticks > 0, "a seat is present: lived ticks count");
+
+    // The step moves Life: a Place whose Life is off its aim eases toward it.
+    {
+        let p = hg.state.world.places.places.get_mut(&key).unwrap();
+        p.life_known = true;
+        p.life = 0;
+        p.life_rem = 0;
+        for c in &mut p.columns {
+            c.eco = 200;
+            c.aim = 250;
+        }
+    }
+    hg.logical_ticks(200);
+    let eased = place_of(&hg, cell).unwrap().life;
+    assert!(eased > 0, "ten beats of the step eased Life up from 0 (it is {eased})");
+
+    // Creative: the flag follows on the very next tick, a non-step one, and the Place is frozen.
+    while is_step_tick(hg.state.tick_counter) || is_step_tick(hg.state.tick_counter + 1) {
+        hg.logical_ticks(1);
+    }
+    assert!(!hg.state.world.places.creative);
+    hg.state.set_play_mode(PlayMode::Creative);
+    hg.logical_ticks(1);
+    assert!(!is_step_tick(hg.state.tick_counter), "the tick between two steps");
+    assert!(hg.state.world.places.creative, "Creative is seen on the tick it starts, not only on a step");
+    let frozen = {
+        let mut places = hg.state.world.places.clone();
+        places.creative = false;
+        places
+    };
+    hg.logical_ticks(60);
+    let mut now = hg.state.world.places.clone();
+    now.creative = false;
+    assert_eq!(now, frozen, "three step ticks in Creative scanned, eased and counted nothing");
+    // And back: Survival is seen on the next non-step tick, and the Places step moves the Place again.
+    while is_step_tick(hg.state.tick_counter) || is_step_tick(hg.state.tick_counter + 1) {
+        hg.logical_ticks(1);
+    }
+    hg.state.set_play_mode(PlayMode::Survival);
+    hg.logical_ticks(1);
+    assert!(!is_step_tick(hg.state.tick_counter));
+    assert!(!hg.state.world.places.creative, "and Survival on the tick it starts");
+    let cursor = place_of(&hg, cell).unwrap().cursor;
+    hg.logical_ticks(60);
+    assert_ne!(place_of(&hg, cell).unwrap().cursor, cursor, "the step runs again once Creative is over");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_places_step_standalone_and_solo_hosted() {
+    places_step(LocalRouting::Standalone, "step-standalone");
+    places_step(LocalRouting::SoloHosted, "step-solo");
+}
+
+// ─── 2. Fed ───────────────────────────────────────────────────────────────────────────────
+
+/// Is the fed leaf one the HUD drew last frame for seat `seat`?
+fn leaf_drawn(hg: &HeadlessGame, seat: usize) -> bool {
+    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::new(("fed_leaf", seat)));
+    hg.state.renderer.egui.ctx.memory(|m| m.areas().visible_last_frame(&layer))
+}
+
+/// Seat 0 eats `bread` hungry and hurt, returning (hunger gained, health gained, bread left).
+fn eat_once(hg: &mut HeadlessGame, feet: [i32; 3]) -> (u8, f32, Option<u8>) {
+    hold(hg, 0, ItemStack::new_material(MaterialId::Bread, 5));
+    let c = &mut hg.state.players[0].combat;
+    c.max_hunger = 12;
+    c.hunger = 2;
+    c.health = 1.0;
+    c.hunger_drain_ticks = 0;
+    c.regen_ticks = 0;
+    hg.state.players[0].eat_cooldown = 0;
+    aim_floor(hg, 0, [feet[0] + 2, feet[1], feet[2]]);
+    right_click(hg);
+    let c = &hg.state.players[0].combat;
+    (c.hunger - 2, c.health - 1.0, held_count(hg, 0))
+}
+
+/// One tick with the timers set, returning the body after: the metabolism's own clock.
+fn metabolise(hg: &mut HeadlessGame, hunger_timer: u32, regen_timer: u32, health: f32) -> (u8, f32) {
+    let c = &mut hg.state.players[0].combat;
+    c.max_hunger = 20;
+    c.hunger = 20;
+    c.max_health = 20.0;
+    c.health = health;
+    c.hunger_drain_ticks = hunger_timer;
+    c.regen_ticks = regen_timer;
+    hg.logical_ticks(1);
+    let c = &hg.state.players[0].combat;
+    (c.hunger, c.health)
+}
+
+fn fed_seat(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    let cell = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(1));
+    place_hearth_by_click(&mut hg, 0, cell);
+    let key = key_of(cell);
+    let away = [feet[0] + 130, feet[1], feet[2]];
+
+    // ── Inside a Place with Food Plentiful ─────────────────────────────────────────────
+    pin(&mut hg, key, true);
+    assert!(hg.state.seat_fed(0), "the seat stands in a fed place");
+    hg.frames(2);
+    assert!(leaf_drawn(&hg, 0), "the HUD draws the leaf beside the hunger bar");
+    // Eating gains ceil(1.5 x): bread is worth 5 and fills 8 and heals 8.
+    assert_eq!(eat_once(&mut hg, feet), (8, 8.0, Some(4)), "bread (5) is worth ceil(7.5) = 8 inside");
+    // Hunger drains every 1,200 ticks: 599 is not yet, 1,199 is.
+    pin(&mut hg, key, true);
+    assert_eq!(metabolise(&mut hg, 599, 0, 20.0).0, 20, "no drain at 600 ticks inside");
+    pin(&mut hg, key, true);
+    assert_eq!(metabolise(&mut hg, 1199, 0, 20.0).0, 19, "a drain at 1,200 ticks inside");
+    // Regen runs every 40: 39 is the pulse, and each pulse costs a hunger point.
+    pin(&mut hg, key, true);
+    assert_eq!(metabolise(&mut hg, 0, 39, 10.0), (19, 11.0), "a heart and a point at 40 ticks inside");
+
+    // ── Outside every Place ────────────────────────────────────────────────────────────
+    stand_on_pad(&mut hg, 0, away);
+    hg.logical_ticks(2);
+    assert!(!hg.state.seat_fed(0), "130 blocks off, no place holds the seat");
+    hg.frames(2);
+    assert!(!leaf_drawn(&hg, 0), "no leaf outside");
+    assert_eq!(eat_once(&mut hg, away), (5, 5.0, Some(4)), "bread is worth 5 outside");
+    assert_eq!(metabolise(&mut hg, 599, 0, 20.0).0, 19, "the built drain: at 600 ticks outside");
+    assert_eq!(metabolise(&mut hg, 0, 39, 10.0), (20, 10.0), "no heart at 40 ticks outside");
+    assert_eq!(metabolise(&mut hg, 0, 79, 10.0), (19, 11.0), "a heart and a point at 80 ticks outside");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_fed_seat_eats_more_and_hungers_slower() {
+    for (i, routing) in both_routings().into_iter().enumerate() {
+        fed_seat(routing, &format!("fed{i}"));
+    }
+    edge_toasts();
+}
+
+/// The edge toast: "Entering <stage>" fires on crossing a Place's border, at most once a minute,
+/// with Satoshi's lines (the first Camp, the first walk out) taking the toast's place the first time.
+fn edge_toasts() {
+    let (mut hg, feet) = boot("edges", LocalRouting::Standalone);
+    let cell = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(1));
+    place_hearth_by_click(&mut hg, 0, cell);
+    let key = key_of(cell);
+    let away = [feet[0] + 130, feet[1], feet[2]];
+    // A second spot inside the same Place (its footprint is nine chunk columns across), clear of the Hearth.
+    let inside = [feet[0] + 30, feet[1], feet[2]];
+    stand_on_pad(&mut hg, 0, away);
+    stand_on_pad(&mut hg, 0, inside);
+    hg.state.place_edges.clear();
+    let go = |hg: &mut HeadlessGame, to: [i32; 3], n: u32| -> Option<String> {
+        put(hg, 0, to);
+        pin(hg, key, true);
+        hg.state.toast = None;
+        hg.logical_ticks(n);
+        toast(hg)
+    };
+    // Outside: the first look learns where the seat stands and shows nothing.
+    assert_eq!(go(&mut hg, away, 20), None);
+    // In: the first Camp is Satoshi's line, not the toast.
+    assert_eq!(go(&mut hg, inside, 20), Some(format!("Satoshi: {}", crate::satoshi::SATOSHI_FIRST_CAMP)));
+    // Out: the first walk out is his line too.
+    assert_eq!(go(&mut hg, away, 20), Some(format!("Satoshi: {}", crate::satoshi::SATOSHI_FIRST_WALK_OUT)));
+    // In again: his lines are spent, so now the two words.
+    assert_eq!(go(&mut hg, inside, 20).as_deref(), Some("Entering Camp"));
+    // Out and in within the minute: no toast either way.
+    assert_eq!(go(&mut hg, away, 20), None, "inside the minute, leaving shows nothing");
+    assert_eq!(go(&mut hg, inside, 20), None, "inside the minute, entering shows nothing");
+    // A minute later the crossing speaks again.
+    wait(&mut hg, key, true, 1200);
+    assert_eq!(go(&mut hg, away, 20).as_deref(), Some("Leaving Camp"));
+    wait(&mut hg, key, true, 1200);
+    assert_eq!(go(&mut hg, inside, 20).as_deref(), Some("Entering Camp"));
+}
+
+// ─── 3. Breaking and placing a Hearth ─────────────────────────────────────────────────────
+
+fn hearth_rules(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let cell = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(8));
+    hold(&mut hg, 1, hearth_stack(3));
+    place_hearth_by_click(&mut hg, 0, cell);
+    assert_eq!(block_at(&hg, cell), block::HEARTH);
+    let key = key_of(cell);
+    hg.logical_ticks(2);
+
+    // ── Seat 1 is a guest of seat 0's place: its strike is refused with the line, the Hearth stands ──
+    hg.state.toast = None;
+    aim_block(&mut hg, 1, cell);
+    hold_break(&mut hg, 1, 600, |hg| toast(hg).is_some() || block_at(hg, cell) != block::HEARTH);
+    assert_eq!(toast(&hg).as_deref(), Some(TOAST_GUEST), "the line that says only its people may");
+    assert_eq!(block_at(&hg, cell), block::HEARTH, "the Hearth stands");
+    assert!(place_of(&hg, cell).is_some_and(|p| p.kind == PlaceKind::Hearth && p.hearth.is_some()), "and the Place with it");
+
+    // ── A Hamlet's hearth belongs to the place: even its founder is refused ──
+    for r in 0..3 {
+        let p = hg.state.world.places.places.get_mut(&key).unwrap();
+        p.rungs[r] = RungState { progress: FULL, plentiful: true };
+    }
+    hg.state.toast = None;
+    aim_block(&mut hg, 0, cell);
+    hold_break(&mut hg, 0, 600, |hg| toast(hg).is_some() || block_at(hg, cell) != block::HEARTH);
+    assert_eq!(toast(&hg).as_deref(), Some(TOAST_BELONGS));
+    assert_eq!(block_at(&hg, cell), block::HEARTH);
+
+    // ── The founder's identical strike on a Camp is not refused: the control for the two above ──
+    for r in 1..3 {
+        hg.state.world.places.places.get_mut(&key).unwrap().rungs[r] = RungState::default();
+    }
+    hg.state.toast = None;
+    aim_block(&mut hg, 0, cell);
+    hold_break(&mut hg, 0, 600, |hg| block_at(hg, cell) != block::HEARTH);
+    assert_eq!(block_at(&hg, cell), block::AIR, "the founder broke it");
+    assert_eq!(place_of(&hg, cell).map(|p| p.kind), Some(PlaceKind::Removed), "its Place is removed at once");
+    assert_ne!(toast(&hg).as_deref(), Some(TOAST_GUEST));
+    // Put it back (a Removed place within its days restores): the same Place stands again.
+    hg.state.toast = None;
+    place_hearth_by_click(&mut hg, 0, cell);
+    assert_eq!(place_of(&hg, cell).map(|p| p.kind), Some(PlaceKind::Hearth), "restored by placing it again");
+
+    // ── A Hearth whose footprint overlaps a Place is refused before the item is taken ──
+    let near = [feet[0] + 3, feet[1], feet[2] - 3];
+    let count = held_count(&hg, 0);
+    hg.state.toast = None;
+    place_hearth_by_click(&mut hg, 0, near);
+    assert_eq!(toast(&hg).as_deref(), Some(TOAST_CLAIMED), "This land is claimed");
+    assert_eq!(block_at(&hg, near), block::AIR, "no block went down");
+    assert_eq!(held_count(&hg, 0), count, "and nothing was taken");
+    assert_eq!(hg.state.world.places.places.len(), 1, "and no second Place");
+
+    // ── In a world with no pace a Hearth is an ordinary block: placed, taken, founds nothing ──
+    hg.state.world.pace = 0;
+    hg.state.toast = None;
+    place_hearth_by_click(&mut hg, 0, near);
+    assert_eq!(block_at(&hg, near), block::HEARTH, "placed as a block");
+    assert_eq!(held_count(&hg, 0), count.map(|c| c - 1), "and taken");
+    assert_eq!(hg.state.world.places.places.len(), 1, "it founded nothing");
+    hg.state.world.pace = 2;
+}
+
+/// A Hearth placed in a village that has none becomes the village's hearth, and a second is refused.
+fn village_hearth(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    hg.state.world.village_anchors.insert((0, 0), feet);
+    hg.logical_ticks(20);
+    let vkey = key_of(feet);
+    let v = hg.state.world.places.places.get(&vkey).expect("the Places step made the village a Place");
+    assert_eq!((v.kind, v.hearth), (PlaceKind::Village, None), "a village with no hearth");
+    hold(&mut hg, 0, hearth_stack(3));
+    let vcell = [feet[0] + 1, feet[1], feet[2] - 3];
+    place_hearth_by_click(&mut hg, 0, vcell);
+    let why = format!("toast {:?}, held {:?}, target {:?}", toast(&hg), held_count(&hg, 0), hg.state.players[0].target_block);
+    assert_eq!(block_at(&hg, vcell), block::HEARTH, "{why}");
+    assert_eq!(held_count(&hg, 0), Some(2), "one taken");
+    let v = hg.state.world.places.places.get(&vkey).unwrap();
+    assert_eq!((v.kind, v.hearth), (PlaceKind::Village, Some((vcell[0], vcell[1], vcell[2]))), "the village's hearth is the one placed");
+    assert_eq!(hg.state.world.places.places.len(), 1, "no new Place was founded for it");
+    // A second Hearth in that village: it has one now.
+    let again = [feet[0] - 2, feet[1], feet[2] - 3];
+    hg.state.toast = None;
+    place_hearth_by_click(&mut hg, 0, again);
+    assert_eq!(toast(&hg).as_deref(), Some(crate::places::hearth::TOAST_HAS_HEARTH));
+    assert_eq!((block_at(&hg, again), held_count(&hg, 0)), (block::AIR, Some(2)), "refused, nothing taken");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_seat_cannot_break_anothers_hearth() {
+    hearth_rules(LocalRouting::Standalone, "rules-standalone");
+    hearth_rules(LocalRouting::SoloHosted, "rules-solo");
+    village_hearth(LocalRouting::Standalone, "village-standalone");
+    village_hearth(LocalRouting::SoloHosted, "village-solo");
+}
+
+// ─── 4. Two seats, one Hearth, two windows ───────────────────────────────────────────────
+
+fn window_rect(hg: &HeadlessGame, seat: usize) -> Option<egui::Rect> {
+    hg.state.renderer.egui.ctx.memory(|m| m.area_rect(egui::Id::new(("hearth_window", seat))))
+}
+
+fn seat_bounds(hg: &HeadlessGame, seat: usize) -> egui::Rect {
+    let ppp = hg.state.renderer.egui.ctx.pixels_per_point();
+    crate::hearth_ui::window_placement(&hg.state.screens[seat].viewport, ppp).1
+}
+
+fn two_seats_open_the_window(routing: LocalRouting, tag: &str) {
+    use crate::keybindings::{Action, Binding, Bindings};
+    use std::sync::Arc;
+    use winit::event::MouseButton;
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let cell = [feet[0] + 1, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(1));
+    place_hearth_by_click(&mut hg, 0, cell);
+    let key = key_of(cell);
+    pin(&mut hg, key, true);
+    // Seat 1 is a guest of that place and a member of nothing.
+    hg.logical_ticks(2);
+    assert_eq!(hg.state.screens.len(), 2, "split screen");
+    let cell_t = (cell[0], cell[1], cell[2]);
+
+    // ── Chat holds seat 0's input; a dialog holds seat 1's: neither window opens ──
+    aim_block(&mut hg, 0, cell);
+    aim_block(&mut hg, 1, cell);
+    hg.state.chat.open = true;
+    use_press(&mut hg, 0);
+    hg.state.chat.open = false;
+    hg.state.players[1].crafting_ui.open = true;
+    use_press(&mut hg, 1);
+    assert_eq!(hg.state.players[0].open_hearth, None, "chat is open: no window for seat 0");
+    assert_eq!(hg.state.players[1].open_hearth, None, "an inventory is open: no window for seat 1");
+    hg.state.players[1].crafting_ui.open = false;
+    hg.frames(2);
+    // Any other per-seat dialog holds a controller seat's Use too (its cursor always reads as captured).
+    hg.state.players[1].open_tip_jar = Some((cell[0], cell[1] + 5, cell[2]));
+    use_press(&mut hg, 1);
+    assert_eq!(hg.state.players[1].open_hearth, None, "a dialog is open: no window for seat 1");
+    hg.state.players[1].open_tip_jar = None;
+    hg.frames(2);
+    assert_eq!(hg.state.players[0].open_hearth, None);
+    assert_eq!(hg.state.players[1].open_hearth, None);
+
+    // ── Seat 0 uses the binding it chose: Use on a side mouse button ──
+    let mut bindings = Bindings::defaults();
+    bindings.rebind(Action::Use, Binding::Mouse(MouseButton::Forward));
+    hg.state.input.set_bindings(Arc::new(bindings));
+    let hint = crate::hearth_ui::use_hint(hg.state.input.bindings());
+    assert!(hint.contains(&Binding::Mouse(MouseButton::Forward).hint_label()), "the hint names the bound button: {hint}");
+    assert!(!hint.contains(&Binding::Mouse(MouseButton::Right).hint_label()), "and not the default: {hint}");
+    hg.state.players[0].place_cooldown = 0;
+    hg.state.input.cursor_captured = true;
+    hg.state.input.mouse_button_pressed(MouseButton::Forward);
+    hg.frames(2);
+    hg.state.input.mouse_button_released(MouseButton::Forward);
+    assert_eq!(hg.state.players[0].open_hearth, Some(cell_t), "seat 0's rebound Use opens its window");
+    assert_eq!(hg.state.players[1].open_hearth, None, "and only its");
+
+    // ── Seat 1 uses it with its trigger ──
+    use_press(&mut hg, 1);
+    assert_eq!(hg.state.players[1].open_hearth, Some(cell_t), "seat 1's Use opens its own");
+    hg.frames(3);
+
+    // ── The same body, built with no packet; each window in its own half of the screen ──
+    assert!(hg.state.remote_client.is_none(), "no client of a server: nothing to ask");
+    if let Some(hs) = hg.state.hosted_server.as_ref() {
+        assert!(!hs.has_remote_clients(), "and no one on a server to send to");
+    }
+    let b0 = hg.state.local_hearth_body(0, cell).expect("seat 0's body");
+    let b1 = hg.state.local_hearth_body(1, cell).expect("seat 1's body");
+    assert!(b0.you_are_member && !b1.you_are_member, "the founder is of the place, the other seat is not");
+    let strip = |mut b: crate::hearth_wire::HearthViewBody| {
+        b.you_are_member = false;
+        b.may_welcome = false;
+        b
+    };
+    assert_eq!(strip(b0.clone()), strip(b1), "everything else about the body is the same");
+    assert_eq!(b0.stage, 1, "a Camp");
+    let (r0, r1) = (window_rect(&hg, 0).expect("seat 0's window was drawn"), window_rect(&hg, 1).expect("seat 1's window was drawn"));
+    for (seat, r) in [(0, r0), (1, r1)] {
+        let bounds = seat_bounds(&hg, seat);
+        assert!(bounds.expand(1.0).contains_rect(r), "seat {seat}'s window {r:?} stays inside its viewport {bounds:?}");
+    }
+    assert_ne!(seat_bounds(&hg, 0), seat_bounds(&hg, 1), "two seats, two viewports");
+    assert!(!r0.intersects(r1), "and the two windows do not overlap: {r0:?} {r1:?}");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_two_local_seats_open_the_hearth_window() {
+    two_seats_open_the_window(LocalRouting::Standalone, "window-standalone");
+    two_seats_open_the_window(LocalRouting::SoloHosted, "window-solo");
+}
+
+// ─── 5. A joiner with no key ─────────────────────────────────────────────────────────────
+
+/// The keyless arm of the placement click, the one a local seat cannot reach (a local seat always
+/// has a key): a joined client that signed in with no key, in a world with a turn, on open land,
+/// is told to sign in and takes and places nothing. Driven through a real guest join to a real
+/// dedicated server (`joined_window_client` carries no auth event).
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_keyless_joiner_is_told_to_sign_in_and_places_nothing() {
+    isolate_saves();
+    let (mut hg, mut server, _slot) = joined_window_client("places-keyless");
+    assert!(hg.state.remote_client.as_ref().is_some_and(|rc| rc.is_keyless()), "a guest join carries no key");
+    server.server.world.pace = 2;
+    hg.state.world.pace = 2;
+    let feet = clear_pad(&mut hg, Some(&mut server));
+    let cell = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(3));
+    settle(&mut server, &mut hg);
+    hg.state.toast = None;
+    aim_floor(&mut hg, 0, cell);
+    right_click(&mut hg);
+    assert_eq!(toast(&hg).as_deref(), Some(crate::places::hearth::TOAST_SIGN_IN), "the line that says to sign in");
+    assert_eq!(block_at(&hg, cell), block::AIR, "nothing was predicted");
+    assert_eq!(held_count(&hg, 0), Some(3), "and nothing was taken");
+    settle(&mut server, &mut hg);
+    assert_eq!(server.server.world.get_block(cell[0], cell[1], cell[2]), block::AIR, "and the server heard of no Hearth");
+    assert!(server.server.world.places.places.is_empty());
+}
