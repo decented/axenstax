@@ -1874,8 +1874,9 @@ built: the window's guests section is its place, and `HearthViewBody.guests` and
   place (same key and incarnation) between two looks; the first walk out is leaving an alive Place of Camp or better
   for no place or a Wild one. `leave_world` and `reset_for_world_change` clear it. The F3 Places block
   (`tally_ui::PlacesSummary`, `places_rows`) shows the pace in words, places by stage and, for any Turning material,
-  a step word with a place count. The Grown-up panel is bounded to its seat's height (in points at the real pixels per point), its
-  rows in a scroll area. `copy_lint` lists `places/`, `places_client.rs`, `places_edge.rs`, `places_fed.rs`,
+  a step word with a place count. The Grown-up panel is bounded to its seat (in points at the real pixels per point), its rows in a
+  scroll area that takes the pointer only while the rows overflow and the seat's cursor is free (a controller seat's
+  panel never does), and its offset below the Reserve gauge shrinks to fit a short seat. `copy_lint` lists `places/`, `places_client.rs`, `places_edge.rs`, `places_fed.rs`,
   `places_wire.rs`, `hearth_game.rs`, `hearth_wire.rs` and `satoshi.rs`, and bans "abundance", "scarcity",
   "economy", "anonymous", "untraceable", "safe" and "harmed" in their literals.
 - Every new string passes `copy_lint`. Its automatic scan covers only top-level `*_ui.rs` files and `menu.rs`, so the

@@ -372,7 +372,7 @@ and edge toasts), `bloom/natural.rs` (the Places scan reuses `NaturalRegion::gen
       `serve_eat` and metabolism, Strict `serve_strict_eat`); HUD leaf.
 - [x] Edge toasts, Satoshi lines, Grown-up panel block; `copy_lint` covers `places/`, `places_client.rs`,
       `satoshi.rs`.
-- [ ] Docs per T §12 (the "presentation only" revisions land here).
+- [x] Docs per T §12 (the "presentation only" revisions land here).
 
 **Done when** these pass, all in `./check.sh` unless marked:
 - Pure: the T §14 pure list, S3's excepted.
