@@ -254,6 +254,16 @@ impl HostedServer {
             unreachable!("the real container was read this action")
         };
         real.replace_with(&real_after);
+        // Tier 3 S2 (T §7.2) — the Shelf hook, after the commit: what really moved into or out of a
+        // Commons Shelf, for the guest it belongs to.
+        let delta = crate::places::standing::shelf_delta(kind, real_pre.as_ref(), real_after.as_ref());
+        if delta != 0
+            && let Some(key) = self.joiner_standing_key(i)
+        {
+            let name = self.server.players[i].display_name.clone();
+            let day = crate::shelf::day_of_tick(self.server.tick_counter);
+            crate::places::standing::note_shelf_transfer(&mut self.server.world, (cell[0], cell[1], cell[2]), &key, &name, day, delta);
+        }
         let (inv, armour, offhand, cursor, grid) = r.after.into_parts();
         let sp = &mut self.server.players[i];
         sp.inventory = inv; sp.armour = armour; sp.offhand = offhand; sp.cursor = cursor; sp.craft_grid = grid;

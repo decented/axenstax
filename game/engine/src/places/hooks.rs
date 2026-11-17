@@ -109,6 +109,63 @@ pub fn forget_cells(world: &mut World, cells: &[Cell]) {
     }
 }
 
+/// What a window op really moved into (plus) or out of (minus) a Commons Shelf (T §7.2): the
+/// change in the item count of the container, `before` to `after`, as the real container holds it.
+/// Zero for any container that is not a Shelf, and for an op that moved nothing or swapped one
+/// stack for another of the same size. Saturating at the bounds of an `i32`.
+pub fn shelf_delta(
+    kind: crate::container_window::ContainerKind,
+    before: crate::container_window::ContainerRef<'_>,
+    after: crate::container_window::ContainerRef<'_>,
+) -> i32 {
+    use crate::chest::ChestTier;
+    use crate::container_window::ContainerKind;
+    if kind != (ContainerKind::Chest { tier: ChestTier::Shelf }) {
+        return 0;
+    }
+    let total = |c: crate::container_window::ContainerRef<'_>| -> i64 {
+        (0..c.len()).filter_map(|i| c.get(i)).map(|s| i64::from(s.count)).sum()
+    };
+    let delta = total(after) - total(before);
+    i32::try_from(delta).unwrap_or(if delta < 0 { i32::MIN } else { i32::MAX })
+}
+
+/// A body's committed window op has changed what the Commons Shelf at `cell` holds by `delta`
+/// items (T §7.2, the Shelf hook): called after the op has committed, by Mirror's `window_ops`,
+/// Strict's `strict_container` and the local container window, so every inventory mode and seat
+/// type passes it. `key` is the actor's standing key and `name` its roster name now; `day` is
+/// `shelf::day_of_tick(tick_counter)`. Does nothing for a delta of 0 (a no-op or refused op
+/// counts nothing), with no pace or in Creative, outside a standing Place, or for the founder or a
+/// member. Otherwise it makes the guest's row if it has none, closes an older Gave day first, then
+/// applies the delta.
+pub fn note_shelf_transfer(world: &mut World, cell: Cell, key: &AuthorKey, name: &str, day: u32, delta: i32) {
+    if delta == 0 || off(world) {
+        return;
+    }
+    let Some(pk) = place_key_at(world, cell) else { return };
+    let lived_day = world.use_record.lived_day();
+    if let Some(place) = world.places.places.get_mut(&pk) {
+        standing::note_gave(place, key, name, day, lived_day, delta);
+    }
+}
+
+/// A Feast was held at the Feast Table at `cell` (T §7.2): each of `guests`, the holder and every
+/// player who received a share, each with its standing key and roster name, gets the Feasted kind
+/// on its row in the Place the table stands in, if it is a guest of that Place. Admission is still
+/// the day mark's. Does nothing with no pace, in Creative or outside a standing Place.
+pub fn note_feast(world: &mut World, cell: Cell, guests: &[(AuthorKey, String)]) {
+    if off(world) {
+        return;
+    }
+    let Some(pk) = place_key_at(world, cell) else { return };
+    let lived_day = world.use_record.lived_day();
+    if let Some(place) = world.places.places.get_mut(&pk) {
+        for (key, name) in guests {
+            standing::note_feasted(place, key, name, lived_day);
+        }
+    }
+}
+
 /// A living body in the world and the name the roster shows for it (T §7.2).
 #[derive(Clone, Debug)]
 pub struct PresentName {

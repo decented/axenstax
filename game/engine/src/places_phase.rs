@@ -91,10 +91,15 @@ pub(crate) fn sweep_lighters(world: &mut World, scope: SweepScope) -> usize {
     stale.len()
 }
 
-/// Different deed kinds a guest needs to become of a place (T §7.2). Step B4b wires the operator's
-/// `standing_deeds` setting here; until then it is the default.
-pub(crate) fn standing_deeds(_world: &World) -> u8 {
-    crate::places::standing::DEFAULT_STANDING_DEEDS
+/// Different deed kinds a guest needs to become of a place (T §7.2): the operator's
+/// `standing_deeds` policy as the authority wrote it into `world.places` at the start of the tick
+/// (`GameServer::sync_places_policy`, `GameState`'s tick). A server policy and not world state:
+/// never saved. Outside 1 to 4 (never written, but a guard) it is the default.
+pub(crate) fn standing_deeds(world: &World) -> u8 {
+    match world.places.standing_deeds {
+        n @ 1..=4 => n,
+        _ => crate::places::standing::DEFAULT_STANDING_DEEDS,
+    }
 }
 
 /// One run of the Places system on `world`. `bodies` are the positions of the living bodies the

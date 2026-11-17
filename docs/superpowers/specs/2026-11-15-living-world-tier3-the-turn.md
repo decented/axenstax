@@ -1109,9 +1109,9 @@ its kept marks, on `Pending.seen`; its `PartialEq` is always true, so a table th
 the live one), `DeedKind`, `CellFacts`, `note_placed`, `cell_cleared`, `forget_cell`, `refresh_name` and
 `day_mark_deeds`. The hooks that read the world, `note_author`, `note_cleared`, `forget_cells` and `refresh_names`, are
 in `places/hooks.rs` and re-exported from `places::standing`, so the spec's path holds. `Pending.earned` holds the kinds
-as bits in the table's order: Built 1, Tended 2, Gave 4, Feasted 8, Lent a hand 16 (the last three are B4b's and S9's).
+as bits in the table's order: Built 1, Tended 2, Gave 4, Feasted 8, Lent a hand 16 (Gave and Feasted are B4b's, Lent a hand S9's).
 `step_place` runs `day_mark_deeds` right after `take_day_mark`, with `StepCtx.standing_deeds` from
-`places_phase::standing_deeds` (the default 2 until B4b wires the operator setting there). A cell is read through
+`places_phase::standing_deeds` (the operator's setting, below). A cell is read through
 `StepReads::cell_facts` (its recorded author, and whether its block is a paid player-placed block, a crop or a
 sapling); a kept cell counts before anything is read. A kind already earned takes no more cells. A guest who places
 into a cell that is marked kept clears the mark (the new block is what counts). `note_author` writes a name only into a row
@@ -1128,6 +1128,33 @@ no name; the plaque only forgets), `FireSystem::ignite`, `explosion::resolve_bla
 one `note_cleared` there covers a seat's strike and a joiner's; the flame that burns out later calls nothing. In a
 blast, each cell it clears calls `note_cleared` when the lighter is of that cell's Place (the keg's own `spares` test)
 and `forget_cells` otherwise, a consumed centre keg of a guest's or an unlit-by-hand blast included.
+
+**As built (S2, step B4b): Gave, Feasted and `standing_deeds`.** The pure rules are in `places/standing.rs`
+(`note_gave`, `note_feasted`, `close_older_gave_days`); the world hooks, in `places/hooks.rs` and re-exported from
+`places::standing`, are `note_shelf_transfer(world, cell, key, name, day, delta)`, `shelf_delta(kind, before, after)` and
+`note_feast(world, cell, guests)`. The Shelf hook is called after the op has committed: Mirror's `window_ops::serve_container`
+(delta from the real container before and after, over `real_pre` and `r_after`), Strict's `serve_strict_container_click`
+(after `replace_with`, so a contested op that commits nothing counts nothing) and the local chest arm in `game_loop.rs`
+(the Shelf's item count before and after the frame's clicks, through `GameState::note_local_shelf`). The delta is the
+change in the Shelf's item count, so a move of nothing, a refused op or a swap of two equal stacks is 0 and makes no row. A
+delta of 0 returns before anything else, so no row is made and no day is closed. Only a guest with a standing key is
+noted (a founder, a member, a Removed Place, Creative and no pace do nothing). The day mark's older-day step closes every
+pending row's `gave_day` the same way (`gave_day` becomes the day, `gave_net` 0). Recording Gave, or Feasted, for a kind
+already earned changes nothing, `last_deed_lived_day` included: a kind counts once. Feasted is recorded when the Feast is
+held, on the holder and on every player in `Feast::shares` (a guest who received nothing, because the stack was too small
+to go round, is not recorded): `hosted_server/feast.rs` for a joiner's feast (the holder's slot and each share's slot,
+through `HostedServer::standing_of_slot`) and `GameState::use_feast_table` for a local seat's (a seat by its key and
+roster name; a drawn joiner by its server slot). `standing_deeds` is `Places.standing_deeds`, a runtime field of the Place
+table that is never saved and starts at the default 2 on every load: the authority writes it into its world at the start of
+every tick, as it does `creative` (`GameServer::sync_places_creative` for an owning server, from `GameServer.standing_deeds`;
+`GameState`'s tick for a standalone game, a lent world and a `--solo-hosted` world, from `GameState.standing_deeds`, and into
+a `--no-lend` host's own server). `places_phase::standing_deeds` reads it, 2 for any value outside 1 to 4. A dedicated server
+reads `--standing-deeds N`, else `AXENSTAX_STANDING_DEEDS` (the command line wins), at boot; a value that is not a whole
+number from 1 to 4 refuses to start with a message naming the flag, as a bad `--pace` does (`server_main::standing_deeds_choice`).
+The hosting panel (`lan_ui::draw_host_panel`; an online host, which has no room code and so no such panel, gets a one-row
+panel of the same control, `draw_online_host_panel`) holds the host's choice as a number with a step down and a step up. The
+panel has no other choices and nothing it shows is saved, so the choice is runtime only: it starts at 2 in every session.
+An export and a save carry none of it.
 
 ### 7.3 Welcome (J13)
 A person of the place may **welcome** a guest who is present: the Hearth window (§11.3) lists the present guests by

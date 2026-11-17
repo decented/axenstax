@@ -6357,6 +6357,13 @@ impl super::GameState {
         // Places step. A lent world's server leaves it to this client, whose play mode
         // is the world's (`GameServer::tick`).
         self.world.places.creative = self.is_creative;
+        // Tier 3 S2 (T §7.2) — the host's `standing_deeds` choice, handed to the world's authority:
+        // this client's own table (standalone, or a lent world, whose server leaves it to this
+        // client), and an owning `--no-lend` server's, which writes its own at its tick start.
+        self.world.places.standing_deeds = self.standing_deeds;
+        if let Some(hs) = self.hosted_server.as_mut() {
+            hs.server.standing_deeds = self.standing_deeds;
+        }
         // Spec 40 — apply a pending "Reset Workshop" wipe now that the Workshop
         // world is fully loaded and we're ticking in Playing. A single platform-
         // agnostic hook: the native and WASM load paths complete at different
@@ -11094,7 +11101,10 @@ impl super::GameState {
             if let (Some(room), Some(hs)) = (self.lan_host.as_ref(), self.hosted_server.as_ref())
                 && let Some(view) = room.view(hs)
             {
-                crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &view, hs.occupancy());
+                crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &view, hs.occupancy(), &mut self.standing_deeds);
+            } else if self.lan_host.is_none() && self.online_host.is_some() {
+                // Tier 3 S2 (T §7.2): an online host has no room code to show, but the same choice.
+                crate::lan_ui::draw_online_host_panel(&self.renderer.egui.ctx, &mut self.standing_deeds);
             }
 
             match clicked {
@@ -20310,6 +20320,9 @@ impl super::GameState {
                     }
                     // C3b-1 — each click through the one container rule.
                     let ctx = self.container_ctx(pidx, false);
+                    // Tier 3 S2 (T §7.2) — the Shelf hook for a local seat: the items a Commons Shelf
+                    // holds before these clicks and after them (read only when it is one).
+                    let shelf_before = self.local_shelf_items(chest_pos);
                     for click in &result.clicks {
                         let world = &mut self.world;
                         let p = &mut self.players[pidx];
@@ -20322,6 +20335,10 @@ impl super::GameState {
                                 &ctx,
                             );
                         }
+                    }
+                    if let (Some(before), Some(after)) = (shelf_before, self.local_shelf_items(chest_pos)) {
+                        let delta = i32::try_from(after - before).unwrap_or(if after < before { i32::MIN } else { i32::MAX });
+                        self.note_local_shelf(pidx, [chest_pos.0, chest_pos.1, chest_pos.2], delta);
                     }
                     if result.close_requested {
                         self.players[pidx].open_chest = None;

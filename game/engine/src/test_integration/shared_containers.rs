@@ -2024,3 +2024,5 @@ fn a_joiner_cannot_forge_a_shelfs_byte() {
     assert_eq!(rig.world_ref().get_block(fresh.0, fresh.1, fresh.2), block::COMMONS_SHELF);
     assert_eq!(rig.world_ref().meta_at(fresh.0, fresh.1, fresh.2), 0);
 }
+
+mod shelf_deeds; // Tier 3 S2 B4b — the Shelf hook for a Mirror joiner.

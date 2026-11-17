@@ -303,6 +303,7 @@ identity above):
 | Var | Default | Meaning |
 |-----|---------|---------|
 | `AXENSTAX_ALLOW_GUESTS` (or `--allow-guests`) | `0` | `1` ⇒ also admit anonymous guests. Unset, **only players with a verified Signet identity may join**. The flag may stand alone (`--allow-guests`) or take a value (`--allow-guests 1`, `--allow-guests=0`; `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`) — a falsy value keeps sign-in required, and any other value refuses to start |
+| `AXENSTAX_STANDING_DEEDS` (or `--standing-deeds`) | `2` | How many different deeds make a guest of a place (1 to 4; a world with a turn, Tier 3 spec §7.2). The command line wins over the environment. Anything but a whole number from 1 to 4 refuses to start. A server policy, never written into a world |
 | `AXENSTAX_WHITELIST` | _(unset)_ | Comma-separated npubs allowed to join. A non-blank value turns the allowlist on, which **implies** sign-in |
 
 **Sign-in is required by default** (since 2026-10-06). The old

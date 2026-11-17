@@ -21,20 +21,20 @@ use crate::test_harness::TestHost;
 use crate::world::World;
 use glam::Vec3;
 
-const HEARTH: Cell = (40, 64, 40);
-const BODY: Vec3 = Vec3::new(41.5, 65.0, 41.5);
-const NAME: &str = "Wren";
+pub(super) const HEARTH: Cell = (40, 64, 40);
+pub(super) const BODY: Vec3 = Vec3::new(41.5, 65.0, 41.5);
+pub(super) const NAME: &str = "Wren";
 
-fn guest() -> AuthorKey {
+pub(super) fn guest() -> AuthorKey {
     AuthorKey::Npub("npub1guest".into())
 }
 
-fn key_a() -> PlaceKey {
+pub(super) fn key_a() -> PlaceKey {
     PlaceKey::new(2, 2)
 }
 
 /// A Survival authority with a pace and Place A founded by the founder.
-fn deed_world() -> TestHost {
+pub(super) fn deed_world() -> TestHost {
     let mut h = host(2);
     h.server.simulates_block_machines = true;
     lived_days(&mut h.server.world, 4);
@@ -43,26 +43,26 @@ fn deed_world() -> TestHost {
 }
 
 /// The i-th cell of a row of guest's blocks and of crops.
-fn wall(i: i32) -> Cell {
+pub(super) fn wall(i: i32) -> Cell {
     (50 + i, 64, 50)
 }
-fn crop(i: i32) -> Cell {
+pub(super) fn crop(i: i32) -> Cell {
     (50 + i, 64, 60)
 }
 
 /// `who` places `b` at `cell` as the hand does: the block and its author, then the hook.
-fn put(w: &mut World, cell: Cell, b: block::BlockId, who: &AuthorKey) {
+pub(super) fn put(w: &mut World, cell: Cell, b: block::BlockId, who: &AuthorKey) {
     w.place_player_block_as(cell.0, cell.1, cell.2, b, Some(who));
     note_author(w, cell, who, NAME, false);
 }
 
-fn build_walls(w: &mut World, who: &AuthorKey, n: i32) {
+pub(super) fn build_walls(w: &mut World, who: &AuthorKey, n: i32) {
     for i in 0..n {
         put(w, wall(i), block::STONE, who);
     }
 }
 
-fn plant_crops(w: &mut World, who: &AuthorKey, n: i32) {
+pub(super) fn plant_crops(w: &mut World, who: &AuthorKey, n: i32) {
     for i in 0..n {
         put(w, crop(i), block::WHEAT_STAGE_0, who);
     }
@@ -80,16 +80,16 @@ fn day_mark_with(w: &mut World, ecs: &hecs::World, gen_: &crate::biome::BiomeGen
     places_phase::run(w, ecs, gen_, reg, &[BODY], present, day * 24_000);
 }
 
-fn day_mark(h: &mut TestHost, day: u64) {
+pub(super) fn day_mark(h: &mut TestHost, day: u64) {
     let s = &mut h.server;
     day_mark_with(&mut s.world, &s.ecs, &s.biome_gen, &s.registry, day, &[]);
 }
 
-fn is_member(w: &World, who: &AuthorKey) -> bool {
+pub(super) fn is_member(w: &World, who: &AuthorKey) -> bool {
     w.places.places[&key_a()].members.contains_key(who)
 }
 
-fn earned(w: &World, who: &AuthorKey) -> Option<u8> {
+pub(super) fn earned(w: &World, who: &AuthorKey) -> Option<u8> {
     w.places.places[&key_a()].pending.get(who).map(|r| r.earned)
 }
 

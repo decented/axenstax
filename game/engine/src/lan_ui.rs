@@ -210,9 +210,62 @@ pub fn code_live_toast(code: &str) -> String {
     format!("Room code {code} is live: friends can type it under Join Game.")
 }
 
+/// The label of the host's one choice (Tier 3 T §7.2): how many different deeds a guest does to
+/// become of a place.
+pub const STANDING_DEEDS_LABEL: &str = "Deeds to become of a place";
+/// What the choice means, under it.
+pub const STANDING_DEEDS_HINT: &str = "A guest becomes of a place after this many different deeds there (1 to 4).";
+
+/// One step of the `standing_deeds` control: up or down, held to the 1 to 4 the setting allows.
+pub fn step_standing_deeds(value: u8, up: bool) -> u8 {
+    let v = value.clamp(1, 4);
+    if up { (v + 1).min(4) } else { v.saturating_sub(1).max(1) }
+}
+
+/// The host's `standing_deeds` control (Tier 3 T §7.2): a number with a step down and a step up.
+/// A runtime choice for the session (the panel has no saved choices); never world state. Returns
+/// whether it changed.
+pub fn draw_standing_deeds_row(ui: &mut egui::Ui, value: &mut u8) -> bool {
+    let before = *value;
+    ui.horizontal(|ui| {
+        ui.label(STANDING_DEEDS_LABEL);
+        if ui.small_button("\u{2212}").clicked() {
+            *value = step_standing_deeds(*value, false);
+        }
+        ui.label(egui::RichText::new((*value).clamp(1, 4).to_string()).monospace().strong());
+        if ui.small_button("+").clicked() {
+            *value = step_standing_deeds(*value, true);
+        }
+    });
+    ui.label(egui::RichText::new(STANDING_DEEDS_HINT).size(12.0).color(egui::Color32::from_rgb(150, 150, 160)));
+    *value != before
+}
+
+/// The panel an online host sees in the pause menu (Tier 3 T §7.2): its one choice, the
+/// `standing_deeds` control. (A LAN host's is the row in [`draw_host_panel`].)
+pub fn draw_online_host_panel(ctx: &egui::Context, standing_deeds: &mut u8) {
+    egui::Area::new(egui::Id::new("online_host_panel"))
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -28.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_max_width(420.0);
+                ui.label(egui::RichText::new("Hosting online").strong().size(15.0));
+                draw_standing_deeds_row(ui, standing_deeds);
+            });
+        });
+}
+
 /// The pause-menu panel shown while this machine hosts: the room code, whether
-/// it is published, how full the world is, and a copy button.
-pub fn draw_host_panel(ctx: &egui::Context, access: &HostAccess, room: &RoomView, players: (usize, usize)) {
+/// it is published, how full the world is, a copy button, and the host's one choice, how many
+/// deeds make a guest of a place (`standing_deeds`).
+pub fn draw_host_panel(
+    ctx: &egui::Context,
+    access: &HostAccess,
+    room: &RoomView,
+    players: (usize, usize),
+    standing_deeds: &mut u8,
+) {
     egui::Area::new(egui::Id::new("lan_host_panel"))
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -28.0))
         .order(egui::Order::Foreground)
@@ -242,6 +295,8 @@ pub fn draw_host_panel(ctx: &egui::Context, access: &HostAccess, room: &RoomView
                     }
                 });
                 ui.label(egui::RichText::new(code_status_line(room.status)).size(12.0));
+                ui.add_space(4.0);
+                draw_standing_deeds_row(ui, standing_deeds);
             });
         });
 }
@@ -374,7 +429,7 @@ mod tests {
                     screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))),
                     ..Default::default()
                 });
-                draw_host_panel(&ctx, &access, &RoomView { code: "KMT RWX".into(), status }, (1, 5));
+                draw_host_panel(&ctx, &access, &RoomView { code: "KMT RWX".into(), status }, (1, 5), &mut 2);
                 let _ = ctx.end_pass();
             }
         }

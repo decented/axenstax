@@ -603,6 +603,26 @@ impl crate::GameState {
         crate::places::standing::note_author(&mut self.world, (cell[0], cell[1], cell[2]), &key, &name, false);
     }
 
+    /// Tier 3 S2 (T §7.2) — the items a Commons Shelf at `pos` holds now; `None` if the block there
+    /// is no Shelf (or a joined client, whose server notes the transfer).
+    pub(crate) fn local_shelf_items(&self, pos: (i32, i32, i32)) -> Option<i64> {
+        if self.joined() || self.world.get_block(pos.0, pos.1, pos.2) != crate::block::COMMONS_SHELF {
+            return None;
+        }
+        let chest = self.world.chest_at(pos)?;
+        Some(chest.slots.iter().flatten().map(|s| i64::from(s.count)).sum())
+    }
+
+    /// Tier 3 S2 (T §7.2) — the Shelf hook for a local seat: the Commons Shelf at `cell` now holds
+    /// `delta` more items (fewer, if negative) after seat `pidx`'s window clicks. Nothing on a
+    /// joined client (its server notes the op it served).
+    pub(crate) fn note_local_shelf(&mut self, pidx: usize, cell: [i32; 3], delta: i32) {
+        let Some(key) = self.author_for_seat(pidx) else { return };
+        let name = self.hosted_server.as_ref().and_then(|hs| hs.roster_name(&key)).unwrap_or_default();
+        let day = crate::shelf::day_of_tick(self.tick_counter);
+        crate::places::standing::note_shelf_transfer(&mut self.world, (cell[0], cell[1], cell[2]), &key, &name, day, delta);
+    }
+
     /// Tier 3 S2 (T §7.2) — seat `pidx` is about to change the block at `cell` by hand (a break, a
     /// replacement, a bucket's fill, an erasure): `places::standing::note_cleared`, called just before
     /// the change at every local site that applies an accepted hand edit. A transformation (hoe, bone

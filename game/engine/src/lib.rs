@@ -1546,6 +1546,11 @@ pub(crate) struct GameState {
     /// menu, cleared with `hosted_server`. `None` when not hosting one.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) lan_host: Option<crate::fray_play::HostedRoom>,
+    /// Tier 3 S2 (T §7.2) — the host's `standing_deeds` choice (1 to 4), set in the pause-menu
+    /// hosting panel (`lan_ui`). Runtime only: nothing the panel offers is saved (it has no other
+    /// choices), so this starts at the default 2 in every session. A server policy, never world
+    /// state: each tick it is written into the table the Places system runs on (`tick`).
+    pub(crate) standing_deeds: u8,
     /// A "Join Game" through Fray (a LAN room or a room code) still finding
     /// its host; `poll_fray` drives it from the lobby.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2380,6 +2385,7 @@ impl GameState {
             local_routing,
             #[cfg(not(target_arch = "wasm32"))]
             lan_host: None,
+            standing_deeds: crate::places::standing::DEFAULT_STANDING_DEEDS,
             #[cfg(not(target_arch = "wasm32"))]
             fray_join: None,
             #[cfg(not(target_arch = "wasm32"))]

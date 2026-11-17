@@ -84,6 +84,23 @@ impl GameState {
         }
         let change = feast::convert(&mut self.world, cell, held_feast.guests, tonight);
         self.pending_block_changes.push(change);
+        // Tier 3 S2 (T §7.2) — Feasted: the holder and every player who received a share. A share's
+        // `player` is a seat (below `base`) or a joiner this host draws (`base` + its index in
+        // `remote_players`, whose `player_index` is its slot on the server).
+        let mut feasting: Vec<(crate::authorship::AuthorKey, String)> = Vec::new();
+        for who in std::iter::once(pidx).chain(held_feast.shares.iter().map(|share| share.player)) {
+            let named = if who < base {
+                self.author_for_seat(who).map(|key| {
+                    let name = self.hosted_server.as_ref().and_then(|hs| hs.roster_name(&key)).unwrap_or_default();
+                    (key, name)
+                })
+            } else {
+                let slot = self.remote_players.get(who - base).map(|p| p.player_index as usize);
+                slot.and_then(|slot| self.hosted_server.as_ref().and_then(|hs| hs.standing_of_slot(slot)))
+            };
+            feasting.extend(named);
+        }
+        crate::places::standing::note_feast(&mut self.world, cell, &feasting);
         self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
         self.audio.play_gem_pickup();
         self.say(feast::toast(&held_feast.name, held_feast.guests), 4);

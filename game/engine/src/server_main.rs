@@ -58,6 +58,10 @@ struct ServerConfig {
     /// [`boot_preflight`], which refuses to start on any other word. Ignored, with a
     /// logged line, for a world that already exists: a world's pace is fixed.
     new_pace: Option<u8>,
+    /// `--standing-deeds` / `AXENSTAX_STANDING_DEEDS` (Tier 3 T §7.2): different deeds that make a
+    /// guest of a place, 1 to 4. Set by [`boot_preflight`], which refuses to start on any other
+    /// value. A server policy: handed to the server at boot, never written into a world.
+    standing_deeds: u8,
 }
 
 /// The pace the operator asked for (`--pace sprint|steady|saga`, else `AXENSTAX_PACE`),
@@ -76,6 +80,33 @@ pub(crate) fn pace_choice(args: &[String]) -> Result<Option<u8>, String> {
     crate::save::pace_from_word(&word)
         .map(Some)
         .ok_or_else(|| format!("refusing to start: --pace / AXENSTAX_PACE {word:?} is not one of sprint, steady, saga"))
+}
+
+/// The deeds that make a guest of a place (`--standing-deeds N`, else `AXENSTAX_STANDING_DEEDS`,
+/// else the default 2): a server policy (Tier 3 T §7.2), never world state. The command line wins
+/// over the environment, as every other flag. Anything but a whole number from 1 to 4 is an error:
+/// the server refuses to start rather than guess, and the message names the flag.
+pub(crate) fn standing_deeds_choice(args: &[String]) -> Result<u8, String> {
+    standing_deeds_from(args, std::env::var("AXENSTAX_STANDING_DEEDS").ok().as_deref())
+}
+
+/// [`standing_deeds_choice`] with the environment's value passed in (so a test need not set a
+/// process-wide variable).
+pub(crate) fn standing_deeds_from(args: &[String], env: Option<&str>) -> Result<u8, String> {
+    const NEEDS: &str = "refusing to start: --standing-deeds needs a whole number from 1 to 4";
+    // A `--standing-deeds` that is given must carry a value: a bare one at the end of the line, or
+    // an empty one, is a malformed option, never the default.
+    if args.iter().any(|a| a == "--standing-deeds") && cli_value(args, "--standing-deeds").is_none_or(|w| w.trim().is_empty()) {
+        return Err(NEEDS.to_string());
+    }
+    let given = cli_value(args, "--standing-deeds").or_else(|| env.map(str::to_string)).filter(|s| !s.is_empty());
+    let Some(word) = given else {
+        return Ok(crate::places::standing::DEFAULT_STANDING_DEEDS);
+    };
+    match word.trim().parse::<u8>() {
+        Ok(n @ 1..=4) => Ok(n),
+        _ => Err(format!("refusing to start: --standing-deeds / AXENSTAX_STANDING_DEEDS {word:?} is not a whole number from 1 to 4")),
+    }
 }
 
 /// The pace a fresh world is written with (T §2.2, §2.3): Steady unless asked, and none
@@ -158,6 +189,7 @@ fn parse_config(args: &[String]) -> ServerConfig {
         sim_distance,
         chunk_sync,
         new_pace: None,
+        standing_deeds: crate::places::standing::DEFAULT_STANDING_DEEDS,
     }
 }
 
@@ -445,6 +477,7 @@ fn boot_preflight(args: &[String], dir: &std::path::Path, env: &BootEnv) -> Resu
         load_access_policy(args, dir, env).map_err(|e| format!("refusing to start: access policy: {e}"))?;
     let mut cfg = parse_config(args);
     cfg.new_pace = pace_choice(args)?;
+    cfg.standing_deeds = standing_deeds_choice(args)?;
 
     // v66 — the addresses WebSocket joins must be addressed to (relay
     // protection, Spec 08 §9.0.1 T-JOIN-RELAY). A typo or no address at all
@@ -1055,6 +1088,8 @@ pub fn run(args: &[String]) {
     // (boot warmed the default render distance around spawn; the streamer
     // trims / extends to it from the first tick).
     hs.server.set_sim_distance(cfg.sim_distance);
+    // Tier 3 T §7.2 — the operator's standing-deeds policy (never written into the world).
+    hs.server.standing_deeds = cfg.standing_deeds;
     // Phase B2a — which chunks joiners are pushed (out to the sim distance).
     hs.set_chunk_sync(cfg.chunk_sync);
     settle_pop_secret(&cfg.world, &mut hs.server);
@@ -1073,6 +1108,7 @@ pub fn run(args: &[String]) {
     log::info!("  ws port    : {}", cfg.ws_port);
     log::info!("  sim dist.  : {} columns", cfg.sim_distance);
     log::info!("  chunk sync : {:?}", cfg.chunk_sync);
+    log::info!("  deeds      : {} different deeds make a guest of a place", cfg.standing_deeds);
     match classify_boot_identity(identity.as_ref(), nostr::Timestamp::now()) {
         BootIdentity::Verified(npub) => log::info!("  identity   : VERIFIED ({npub})"),
         BootIdentity::Expired => {

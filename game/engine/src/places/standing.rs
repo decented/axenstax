@@ -23,7 +23,7 @@ use super::state::{step_of, Cell, Member, Pending, Place, Rung, RungPhase, Stage
 /// Lived days a member must have been of a place before they may break its Hearth (T §7.5).
 pub const NEW_MEMBER_DAYS: u32 = 3;
 
-pub use super::hooks::{forget_cells, note_author, note_cleared};
+pub use super::hooks::{forget_cells, note_author, note_cleared, note_feast, note_shelf_transfer, shelf_delta};
 
 /// Whose standing is asked about: a local seat, or a joiner and the npub the server verified
 /// for it, if any.
@@ -414,9 +414,75 @@ pub fn refresh_name(place: &mut Place, key: &AuthorKey, name: &str) -> bool {
     changed
 }
 
-/// Step one of the day mark (T §7.2): close every older Gave day. Step B4b fills it (the Shelf
-/// hook and `gave_day`/`gave_net`); it runs first so a day's gift is judged for its own day.
-fn close_older_gave_days(_place: &mut Place, _day: u32) {}
+/// Items a guest's gift to the Commons Shelves of a place must reach in one day, net of what they
+/// took out of them that day, for Gave (T §7.2).
+pub const GAVE_NEEDED: i32 = 4;
+
+/// Close the older Gave day of one row (T §7.2, step 1 of the Shelf hook and step one of the day
+/// mark): if `gave_day` is not `day` and `gave_net` reached [`GAVE_NEEDED`], the Gave deed is
+/// recorded for that closed day (and `last_deed_lived_day` set, unless the kind was already
+/// earned: a kind counts once and a repeat extends nothing); then `gave_day` becomes `day` and
+/// `gave_net` 0. A row already on `day` is left alone.
+fn close_gave_day(row: &mut Pending, day: u32, lived_day: u32) {
+    if row.gave_day == day {
+        return;
+    }
+    if row.gave_net >= GAVE_NEEDED && row.earned & DEED_GAVE == 0 {
+        row.earned |= DEED_GAVE;
+        row.last_deed_lived_day = lived_day;
+    }
+    row.gave_day = day;
+    row.gave_net = 0;
+}
+
+/// The pending row of `key` in `place`, made if it has none (no deed earned, `last_deed_lived_day`
+/// today, the name as sanitised), for a guest only: a founder, a member and a Removed Place have no
+/// business of a row. `None` for any of those.
+fn guest_row<'a>(place: &'a mut Place, key: &AuthorKey, name: &str, lived_day: u32) -> Option<&'a mut Pending> {
+    if place.removed() || is_founder(place, Some(key)) || is_member(place, Some(key)) {
+        return None;
+    }
+    Some(place.pending.entry(key.clone()).or_insert_with(|| Pending {
+        last_deed_lived_day: lived_day,
+        last_name: clean_name(name),
+        ..Pending::default()
+    }))
+}
+
+/// A committed Shelf transfer by the guest `key` in `place` (T §7.2, the pure half of
+/// `note_shelf_transfer`): makes the guest's row if it has none (withdrawals too, so that taking
+/// out and putting back the same items earns nothing), closes an older day first, then applies
+/// `delta`, the items that really moved (plus into a Shelf, minus out of one), by `saturating_add`.
+/// A transfer that moved nothing counts nothing and makes no row. `today` is the day of the
+/// server's `tick_counter` (`shelf::day_of_tick`).
+pub fn note_gave(place: &mut Place, key: &AuthorKey, name: &str, today: u32, lived_day: u32, delta: i32) {
+    if delta == 0 {
+        return;
+    }
+    let Some(row) = guest_row(place, key, name, lived_day) else { return };
+    close_gave_day(row, today, lived_day);
+    row.gave_net = row.gave_net.saturating_add(delta);
+}
+
+/// A Feast was held with `key` as its holder or as a guest who received a share (T §7.2): the
+/// Feasted kind is recorded on the guest's row at once (made if absent; `last_deed_lived_day` set
+/// when the kind is new). A kind counts once per guest: a second Feast changes nothing.
+/// Admission waits for the day mark.
+pub fn note_feasted(place: &mut Place, key: &AuthorKey, name: &str, lived_day: u32) {
+    let Some(row) = guest_row(place, key, name, lived_day) else { return };
+    if row.earned & DEED_FEASTED == 0 {
+        row.earned |= DEED_FEASTED;
+        row.last_deed_lived_day = lived_day;
+    }
+}
+
+/// Step one of the day mark (T §7.2): close every row's older Gave day, so a day's gift is
+/// judged for its own day and never merged with another's, whatever the place did in between.
+fn close_older_gave_days(place: &mut Place, day: u32, lived_day: u32) {
+    for row in place.pending.values_mut() {
+        close_gave_day(row, day, lived_day);
+    }
+}
 
 /// Step two: count one row's Built and Tended from its seen set. A kept cell counts once, whatever
 /// it holds, and is dropped; any other counts while it qualifies and is dropped when it fails; a
@@ -462,7 +528,7 @@ pub fn day_mark_deeds(
     standing_deeds: u8,
     facts: &dyn Fn(Cell) -> Option<CellFacts>,
 ) {
-    close_older_gave_days(place, day);
+    close_older_gave_days(place, day, lived_day);
     if place.pending.is_empty() {
         return;
     }

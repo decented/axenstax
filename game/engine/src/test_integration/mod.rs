@@ -126,6 +126,7 @@ mod pace_lint; // Tier 3 S1 — a world's pace is written only on the paths T §
 pub(crate) mod places; // Tier 3 S1 — the Hearth on the authority: founding, restoring, the break rule, the protection table.
 pub(crate) mod places_system; // Tier 3 S1 — the Places system on the authority and in the lend window: scans, Life, recounts, villages, expiry, Creative.
 mod places_deeds; // Tier 3 S2 B4a — the deeds Built and Tended: the seen set, kept credit, the day mark and admission.
+mod places_gave; // Tier 3 S2 B4b — the deeds Gave and Feasted and the standing_deeds policy.
 mod places_blasts_save; // Tier 3 S2 B2 — the keg lighters through saves, restarts and a checkpoint.
 mod places_guest; // Tier 3 S2 B3 — the guest rule for breaking and harvesting, pistons, falls and Plan stamps.
 mod places_blasts; // Tier 3 S2 B2 — what a place spares from blasts and fire, on the authority.

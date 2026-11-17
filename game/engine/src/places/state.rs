@@ -429,6 +429,10 @@ pub enum FoundRefusal {
 pub struct Places {
     /// Runtime: the world is in Creative this tick. Not saved.
     pub creative: bool,
+    /// Runtime, never saved: the operator's `standing_deeds` policy (T §7.2), 1 to 4, written
+    /// into the world the Places system runs on by whoever is its authority at the start of each
+    /// tick, as `creative` is. A value outside 1 to 4 (a default-built table) reads as the default.
+    pub standing_deeds: u8,
     pub lived_ticks: u64,
     pub next_incarnation: u32,
     pub scan_after: Option<PlaceKey>,
@@ -449,6 +453,7 @@ impl Default for Places {
     fn default() -> Self {
         Self {
             creative: false,
+            standing_deeds: super::standing::DEFAULT_STANDING_DEEDS,
             lived_ticks: 0,
             next_incarnation: 1,
             scan_after: None,

@@ -1149,3 +1149,64 @@ fn game_harness_a_guest_seat_cannot_harvest_a_members_hive_or_lift_its_print() {
     guest_seat_harvest(LocalRouting::Standalone, "harvest-standalone");
     guest_seat_harvest(LocalRouting::SoloHosted, "harvest-solo");
 }
+
+// ── Tier 3 S2 step B4b: the Shelf hook, Feasted and the standing_deeds choice for a local seat ──
+
+/// A guest seat's gift to a Commons Shelf through the real local container window, and its feast
+/// for the founder seat, both noted; the founder's own transfer and share make no row. The host's
+/// `standing_deeds` choice reaches the world's table each tick.
+fn local_shelf_and_feast(routing: LocalRouting, tag: &str) {
+    use crate::container_window::ContainerClick;
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let hearth = [feet[0] - 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    assert_eq!(block_at(&hg, hearth), block::HEARTH);
+    hg.logical_ticks(2);
+    let guest = AuthorKey::Local(1);
+    let row = |hg: &HeadlessGame| place_of(hg, hearth).and_then(|p| p.pending.get(&guest)).cloned();
+
+    // The shelf: seat 1 opens it and gives four.
+    let shelf = [feet[0] + 3, feet[1], feet[2]];
+    let pos = (shelf[0], shelf[1], shelf[2]);
+    hg.state.world.set_block(pos.0, pos.1, pos.2, block::COMMONS_SHELF);
+    hg.state.world.insert_chest(pos, crate::chest::ChestData::for_tier(crate::chest::ChestTier::Shelf));
+    hg.state.players[1].inventory.set_slot(10, Some(ItemStack::new_block(block::STONE, 4)));
+    hg.state.players[1].open_chest = Some(pos);
+    hg.state.test_hud_click = Some(crate::handover_game::TestHudClick::Chest(ContainerClick::Deposit { slot: 10, all: true }));
+    hg.frames(2);
+    let on_shelf: u32 = hg.state.world.chest_at(pos).unwrap().slots.iter().flatten().map(|s| u32::from(s.count)).sum();
+    assert_eq!(on_shelf, 4, "the gift is on the Shelf");
+    assert_eq!(row(&hg).map(|r| (r.gave_net, r.earned)), Some((4, 0)), "the local window's transfer made the row with the net");
+    // The founder seat's own transfer makes no row for it.
+    hg.state.players[1].open_chest = None;
+    hg.state.players[0].inventory.set_slot(10, Some(ItemStack::new_block(block::STONE, 4)));
+    hg.state.players[0].open_chest = Some(pos);
+    hg.state.test_hud_click = Some(crate::handover_game::TestHudClick::Chest(ContainerClick::Deposit { slot: 10, all: true }));
+    hg.frames(2);
+    assert!(place_of(&hg, hearth).unwrap().pending.get(&AuthorKey::Local(0)).is_none(), "a person of the place makes no row");
+    hg.state.players[0].open_chest = None;
+
+    // The feast: the guest seat holds, the founder seat is its guest.
+    let table = [feet[0], feet[1], feet[2] + 3];
+    hg.state.world.set_block(table[0], table[1], table[2], block::FEAST_TABLE);
+    hg.state.world.set_block(table[0], table[1] + 1, table[2], block::AIR);
+    hold(&mut hg, 1, ItemStack::new_material(MaterialId::Bread, 8));
+    assert!(hg.state.use_feast_table(1, table), "the feast is held");
+    assert_eq!(row(&hg).map(|r| r.earned & crate::places::standing::DEED_FEASTED), Some(crate::places::standing::DEED_FEASTED));
+    assert!(place_of(&hg, hearth).unwrap().pending.get(&AuthorKey::Local(0)).is_none(), "the founder seat's share makes no row");
+
+    // The host's choice, written into the world's table every tick.
+    assert_eq!(hg.state.world.places.standing_deeds, 2, "the default");
+    hg.state.standing_deeds = 4;
+    hg.logical_ticks(2);
+    assert_eq!(hg.state.world.places.standing_deeds, 4, "the panel's choice reaches the table the step reads");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_local_seats_shelf_gift_and_feast_are_deeds_and_the_deed_choice_reaches_the_world() {
+    local_shelf_and_feast(LocalRouting::Standalone, "gave-standalone");
+    local_shelf_and_feast(LocalRouting::SoloHosted, "gave-solo");
+}

@@ -938,8 +938,19 @@ fn serve_container(
         log::debug!("{}'s container op {} refused: {believed} believed unit(s) past the bound", sp.display_name, pkt.op_seq);
         return refused_container_op(sp, world, pkt, click, Some(seen), Some(p), believed);
     }
-    if let Some(mut real) = container_window::container_at_mut(world, cell, kind) {
-        real.replace_with(&r_after);
+    let committed = container_window::container_at_mut(world, cell, kind).map(|mut real| real.replace_with(&r_after)).is_some();
+    if committed {
+        // Tier 3 S2 (T §7.2) — the Shelf hook, after the op has committed: what really moved into or
+        // out of a Commons Shelf, for the guest it belongs to.
+        let delta = crate::places::standing::shelf_delta(kind, real_pre.as_ref(), r_after.as_ref());
+        if delta != 0 {
+            let npub = crate::hosted_server::verified_npub(sp.verified_pubkey);
+            let who = crate::places::standing::standing_key(crate::places::standing::Body::Joiner { npub: npub.as_deref() });
+            if let Some(key) = who {
+                let day = crate::shelf::day_of_tick(now);
+                crate::places::standing::note_shelf_transfer(world, (cell[0], cell[1], cell[2]), &key, &sp.display_name, day, delta);
+            }
+        }
     }
     // The server's own copy, over the view the client predicted on.
     let mut own_after = seen.contents.clone();

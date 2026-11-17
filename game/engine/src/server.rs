@@ -1154,6 +1154,11 @@ pub struct GameServer {
     /// opens ([`Self::run_clock_phase`]) and `tick` does not step it again.
     /// Never set on a dedicated server.
     pub lent: bool,
+    /// Tier 3 S2 (T §7.2) — the operator's `standing_deeds` policy (1 to 4, default 2): how many
+    /// different deeds make a guest of a place. A server policy, not world state: never saved. A
+    /// dedicated server's is `--standing-deeds`; a `--no-lend` host's is its host client's panel
+    /// choice; a lent world's is written by the host client itself (see `sync_places_creative`).
+    pub standing_deeds: u8,
     /// Living world Tier 2 S5 — is this world open to joiners (a lending host, a
     /// dedicated server, a `--no-lend` host)? Only time it is open counts toward
     /// a Plot owner's 60 days (`succession`): a local-only authority
@@ -1397,6 +1402,7 @@ impl GameServer {
             simulates_block_machines: false,
             column_refill_per_tick: 0,
             lent: false,
+            standing_deeds: crate::places::standing::DEFAULT_STANDING_DEEDS,
             open_to_joiners: true,
             succession_clock: None,
             bloom: crate::bloom::BloomField::new(),
@@ -1510,9 +1516,14 @@ impl GameServer {
     /// joiner's packets, so a Hearth edit on the tick a mode switch lands is judged in the new mode.
     /// A lent world's flag is its host client's (it sets it at the start of its own tick) and is
     /// left alone.
+    ///
+    /// Tier 3 S2 (T §7.2): the same hand-over for the operator's `standing_deeds` policy, which is
+    /// no part of the world: an owning server writes its own into the table it runs the Places
+    /// system on, and a lent world's is its host client's.
     pub(crate) fn sync_places_creative(&mut self) {
         if !self.lent {
             self.world.places.creative = self.is_creative;
+            self.world.places.standing_deeds = self.standing_deeds;
         }
     }
 

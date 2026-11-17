@@ -40,6 +40,19 @@ impl HostedServer {
         self.send_to_joined_slot(i, &pkt);
     }
 
+    /// Tier 3 S2 (T §7.2) — the standing key and roster name of server player `j` (a verified
+    /// joiner by its npub, a lent host's own seat by its slot); `None` for a joiner with no verified
+    /// key, which holds no standing.
+    pub(crate) fn standing_of_slot(&self, j: usize) -> Option<(crate::authorship::AuthorKey, String)> {
+        let sp = self.server.players.get(j)?;
+        let key = if sp.server_simulated {
+            verified_npub(sp.verified_pubkey).map(crate::authorship::AuthorKey::Npub)?
+        } else {
+            crate::authorship::AuthorKey::Local(u8::try_from(j).ok()?)
+        };
+        Some((key, sp.display_name.clone()))
+    }
+
     /// Joiner `i` used the Feast Table at `cell` holding `held` in hotbar slot
     /// `hotbar_slot`. Refusals change nothing and take nothing.
     pub(super) fn serve_feast(&mut self, i: usize, seq: u32, cell: [i32; 3], hotbar_slot: u8, held: Option<crate::item::Item>) {
@@ -106,6 +119,10 @@ impl HostedServer {
         crate::feast::spawn_drops(&mut self.server.ecs, &stack, &feast);
         let change = crate::feast::convert(&mut self.server.world, pos, feast.guests, tonight);
         self.pending_block_changes.push(change);
+        // Tier 3 S2 (T §7.2) — Feasted: the holder and every player who received a share.
+        let feasting: Vec<(crate::authorship::AuthorKey, String)> =
+            std::iter::once(i).chain(feast.shares.iter().map(|share| share.player)).filter_map(|j| self.standing_of_slot(j)).collect();
+        crate::places::standing::note_feast(&mut self.server.world, pos, &feasting);
         if self.lends_host_world() {
             self.lent_edit_cells.push(pos);
         }
