@@ -702,9 +702,18 @@ fn game_harness_leave_world_clears_the_hearth_window_and_edge_toasts() {
     assert_ne!(format!("{:?}", hg.state.place_edges), quiet, "the edge state holds both seats");
 
     hg.state.leave_world(crate::world_exit::SaveChoice::Discard, crate::world_exit::ExitTo::Lobby);
+    // Every clause is checked, so a failure names each one that was left standing.
+    let mut left = Vec::new();
     for seat in 0..hg.state.players.len() {
-        assert_eq!(hg.state.players[seat].open_hearth, None, "seat {seat}'s Hearth window is gone");
-        assert!(hg.state.players[seat].hearth_break_tried.is_none(), "seat {seat}'s refused-break note is gone");
+        if hg.state.players[seat].open_hearth.is_some() {
+            left.push(format!("seat {seat}'s Hearth window"));
+        }
+        if hg.state.players[seat].hearth_break_tried.is_some() {
+            left.push(format!("seat {seat}'s refused-break note"));
+        }
     }
-    assert_eq!(format!("{:?}", hg.state.place_edges), quiet, "the edge toasts and Satoshi's Place lines are forgotten");
+    if format!("{:?}", hg.state.place_edges) != quiet {
+        left.push("the edge toasts and Satoshi's Place lines".to_string());
+    }
+    assert!(left.is_empty(), "leave_world left behind: {left:?}");
 }
