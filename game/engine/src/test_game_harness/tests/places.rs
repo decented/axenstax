@@ -911,3 +911,70 @@ fn game_harness_a_seat_lights_a_keg_and_a_plank_by_hand() {
     lights_by_hand(LocalRouting::Standalone, "strike-standalone");
     lights_by_hand(LocalRouting::SoloHosted, "strike-solo");
 }
+
+// ─── 7. The guest rule, through the real break arm (Tier 3 S2 step B3, T §7.5) ───────────
+
+/// A guest seat cannot break a block another seat placed in a place; the founder seat can; a guest
+/// still breaks its own block; a tool arm that only transforms a block (a hoe) is not a break; outside
+/// a place (no pace) and in Creative nothing changes. The held break is the real arm in `game_loop.rs`,
+/// and `commons_blocks_local_edit` is the decision every other local site asks.
+fn guest_seat_rule(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let hearth = [feet[0] - 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    assert_eq!(block_at(&hg, hearth), block::HEARTH);
+    hg.logical_ticks(2);
+    let theirs = [feet[0], feet[1], feet[2] - 3];
+    let mine = [feet[0] + 1, feet[1], feet[2] - 3];
+    let natural = [feet[0] + 2, feet[1], feet[2] - 3];
+    let w = &mut hg.state.world;
+    w.place_player_block_as(theirs[0], theirs[1], theirs[2], block::STONE, Some(&AuthorKey::Local(0)));
+    w.place_player_block_as(mine[0], mine[1], mine[2], block::STONE, Some(&AuthorKey::Local(1)));
+    w.set_block(natural[0], natural[1], natural[2], block::STONE);
+
+    // Seat 1, a guest of seat 0's place, may not break seat 0's block: the line, and the block stands.
+    hg.state.toast = None;
+    aim_block(&mut hg, 1, theirs);
+    hold_break(&mut hg, 1, 600, |hg| toast(hg).is_some() || block_at(hg, theirs) != block::STONE);
+    assert_eq!(toast(&hg).as_deref(), Some(TOAST_GUEST), "the line that says only its people may");
+    assert_eq!(block_at(&hg, theirs), block::STONE, "the block stands");
+    assert_eq!(hg.state.world.author_at(theirs[0], theirs[1], theirs[2]), Some(&AuthorKey::Local(0)), "with its author");
+    // The same decision at the other local sites (a tool, a bucket, a block over it): refused for the
+    // guest, not for the founder seat, and a transformation (a hoe, bone meal, salt, a tap) is no break.
+    hg.state.toast = None;
+    assert!(hg.state.commons_blocks_local_edit(1, theirs), "a guest's tool, bucket or block over it");
+    assert!(!hg.state.commons_blocks_local_edit_as(1, theirs, true), "a transformation of it is no break");
+    assert!(!hg.state.commons_blocks_local_edit(0, theirs), "the founder seat");
+
+    // A guest's own block, and a natural one, break as ever.
+    for cell in [mine, natural] {
+        aim_block(&mut hg, 1, cell);
+        hold_break(&mut hg, 1, 600, |hg| block_at(hg, cell) != block::STONE);
+        assert_eq!(block_at(&hg, cell), block::AIR, "a guest breaks {cell:?}");
+    }
+
+    // The control: the founder seat breaks the same block the guest was refused.
+    hg.state.toast = None;
+    aim_block(&mut hg, 0, theirs);
+    hold_break(&mut hg, 0, 600, |hg| block_at(hg, theirs) != block::STONE);
+    assert_eq!(block_at(&hg, theirs), block::AIR, "the founder seat broke it");
+    assert_ne!(toast(&hg).as_deref(), Some(TOAST_GUEST));
+
+    // Outside a place (a world with no pace) and in Creative, nothing is protected.
+    hg.state.world.place_player_block_as(theirs[0], theirs[1], theirs[2], block::STONE, Some(&AuthorKey::Local(0)));
+    hg.state.world.pace = 0;
+    assert!(!hg.state.commons_blocks_local_edit(1, theirs), "no pace, no place");
+    hg.state.world.pace = 2;
+    assert!(hg.state.commons_blocks_local_edit(1, theirs));
+    hg.state.set_play_mode(PlayMode::Creative);
+    assert!(!hg.state.commons_blocks_local_edit(1, theirs), "Creative bypasses it");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_guest_seat_cannot_break_a_members_block() {
+    guest_seat_rule(LocalRouting::Standalone, "guest-standalone");
+    guest_seat_rule(LocalRouting::SoloHosted, "guest-solo");
+}

@@ -1,0 +1,206 @@
+//! Tier 3 S2 step B3 (T §6.2, §7.5) — a transformation keeps its cell's author. A rubber tap, a
+//! tilling, a salting and bone meal or fertiliser on a crop change a block in its cell without
+//! removing it: no new placement, so the cell keeps its placed bit and its author, and the guest
+//! rule (a guest may not break another player's block in a place) does not refuse them. Only a use the
+//! server's own judge agrees with (`Legal` or `Drift`) is one; any other verdict keeps today's
+//! behaviour (a placed block, the joiner its author), and the guest rule then treats the edit as the
+//! break it may be. Each test drives a REAL `HostedServer` through the Mirror use path of
+//! `use_edits.rs` (a use tag beside its edit), and asserts the block really changed, so a refused
+//! edit cannot pass for "the author was kept".
+
+use super::{mat, Rig, ABOVE, FLOOR};
+use crate::authorship::AuthorKey;
+use crate::block;
+use crate::crafting::{Tool, ToolMaterial, ToolType};
+use crate::item::{Item, MaterialId};
+use crate::places::state::Member;
+use crate::use_edits::{keeps_author, UseKind, Verdict};
+
+const PK: [u8; 32] = [0x44; 32];
+const SOIL_BESIDE: [i32; 3] = [42, 79, 40];
+const BESIDE: [i32; 3] = [42, 80, 40];
+
+fn me() -> AuthorKey {
+    AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&nostr::Keys::new(nostr::SecretKey::from_slice(&PK).unwrap()).public_key().to_bytes()))
+}
+
+fn planter() -> AuthorKey {
+    AuthorKey::Npub("npub1theplanter".into())
+}
+
+/// A Survival dedicated server with a pace, a Place founded by seat 0 beside the joiner, and the
+/// joiner (a verified guest of it) standing on the pad.
+fn rig(tag: &str) -> Rig {
+    let mut rig = Rig::dedicated(tag);
+    rig.hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    rig.sp().verified_pubkey = Some(nostr::Keys::new(nostr::SecretKey::from_slice(&PK).unwrap()).public_key().to_bytes());
+    let w = rig.world();
+    w.pace = 2;
+    super::super::places::place_hearth(w, (44, 80, 40), &super::super::places::FOUNDER).expect("a Place");
+    rig
+}
+
+fn make_member(rig: &mut Rig) {
+    let w = rig.world();
+    let key = crate::places::state::PlaceKey::new(2, 2);
+    w.places.places.get_mut(&key).expect("the Place").members.insert(
+        me(),
+        Member { joined_seq: 1, joined_lived_day: 1, last_name: String::new() },
+    );
+}
+
+/// `b` at `cell`, placed by `who` (`None`: natural).
+fn put(rig: &mut Rig, cell: [i32; 3], b: block::BlockId, who: Option<&AuthorKey>) {
+    match who {
+        Some(who) => rig.world().place_player_block_as(cell[0], cell[1], cell[2], b, Some(who)),
+        None => rig.set(cell, b),
+    }
+}
+
+fn author(rig: &mut Rig, cell: [i32; 3]) -> Option<AuthorKey> {
+    rig.world().author_at(cell[0], cell[1], cell[2]).cloned()
+}
+
+fn placed(rig: &mut Rig, cell: [i32; 3]) -> bool {
+    rig.world().is_placed(cell[0], cell[1], cell[2])
+}
+
+/// The planter bone-meals their own crop, a member bone-meals the guest planter's crop, and a guest
+/// bone-meals a member's: every time the crop advances and its planter stays its author, still placed.
+#[test]
+fn bone_meal_on_a_guests_crop_keeps_it_the_guests() {
+    let mut rig = rig("bone-meal-author");
+    rig.set(FLOOR, block::TILLED_SOIL);
+    rig.give(0, mat(MaterialId::Bonemeal), 8);
+
+    // The planter, a guest of the place, on their own crop.
+    put(&mut rig, ABOVE, block::WHEAT_STAGE_0, Some(&me()));
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::WHEAT_STAGE_2, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_2, "the crop grew");
+    assert_eq!(author(&mut rig, ABOVE), Some(me()), "the planter stays its author");
+    assert!(placed(&mut rig, ABOVE), "and it is still a placed block");
+
+    // A member of the place, on the guest planter's crop: the author stays the planter, not the member.
+    make_member(&mut rig);
+    put(&mut rig, ABOVE, block::WHEAT_STAGE_0, Some(&planter()));
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::WHEAT_STAGE_2, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_2, "the crop grew");
+    assert_eq!(author(&mut rig, ABOVE), Some(planter()), "the planter, not the member");
+    assert!(placed(&mut rig, ABOVE));
+
+    // A guest on a member's (the founder's) crop: bone meal is no break, so the guest rule lets it
+    // through, and the founder stays its author. The control: breaking that crop is refused.
+    rig.world().places.places.get_mut(&crate::places::state::PlaceKey::new(2, 2)).unwrap().members.remove(&me());
+    put(&mut rig, ABOVE, block::WHEAT_STAGE_0, Some(&AuthorKey::Local(0)));
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::WHEAT_STAGE_2, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_2, "the crop grew for a guest");
+    assert_eq!(author(&mut rig, ABOVE), Some(AuthorKey::Local(0)), "the founder stays its author");
+    let slot = rig.c.slot;
+    let harvest = crate::protocol::BlockChange { x: ABOVE[0], y: ABOVE[1], z: ABOVE[2], new_block: block::TILLED_SOIL, meta: 0 };
+    assert_eq!(
+        rig.hs.validate_block_edit(slot, &harvest, crate::protocol::ItemRef::Empty.to_wire(), 0),
+        Err(crate::hosted_server::EditRefusal::SomeoneElsesBuild),
+        "a guest's harvest of it is refused"
+    );
+    assert_eq!(rig.tally().use_mismatch, 0, "every use was legal");
+}
+
+/// Tilling, salting and tapping keep the cell's author and placed bit; a natural cell stays natural,
+/// which is what a Sawmill and `break_yield` read.
+#[test]
+fn tilling_salting_and_tapping_keep_the_cells_author() {
+    let mut rig = rig("transform-author");
+    rig.give(0, Item::Tool(Tool::new(ToolType::Hoe, ToolMaterial::Stone)), 1);
+    rig.give(1, mat(MaterialId::Salt), 4);
+    rig.give(2, mat(MaterialId::Bucket), 1);
+    let others = planter();
+
+    put(&mut rig, FLOOR, block::DIRT, Some(&others));
+    rig.use_at(UseKind::Till, FLOOR, block::TILLED_SOIL, 0);
+    assert_eq!(rig.block(FLOOR), block::TILLED_SOIL, "tilled");
+    assert_eq!((author(&mut rig, FLOOR), placed(&mut rig, FLOOR)), (Some(others.clone()), true), "tilling keeps the author");
+
+    rig.c.hot = 1;
+    put(&mut rig, SOIL_BESIDE, block::GRASS, Some(&others));
+    rig.use_at(UseKind::Salt, SOIL_BESIDE, block::SALT_PATH, 0);
+    assert_eq!(rig.block(SOIL_BESIDE), block::SALT_PATH, "salted");
+    assert_eq!((author(&mut rig, SOIL_BESIDE), placed(&mut rig, SOIL_BESIDE)), (Some(others.clone()), true), "salting keeps it");
+
+    rig.c.hot = 2;
+    put(&mut rig, ABOVE, block::RUBBER_LOG, Some(&others));
+    rig.use_at(UseKind::TapRubber, ABOVE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(ABOVE), block::RUBBER_LOG_TAPPED, "tapped");
+    assert_eq!((author(&mut rig, ABOVE), placed(&mut rig, ABOVE)), (Some(others), true), "tapping keeps it");
+
+    // A natural log tapped stays natural: not marked placed, and the tapper does not become its author.
+    put(&mut rig, BESIDE, block::RUBBER_LOG, None);
+    assert!(!placed(&mut rig, BESIDE));
+    rig.use_at(UseKind::TapRubber, BESIDE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(BESIDE), block::RUBBER_LOG_TAPPED, "tapped");
+    assert!(!placed(&mut rig, BESIDE), "a natural log a Sawmill would fell stays natural");
+    assert_eq!(author(&mut rig, BESIDE), None, "and the tapper is not its author");
+    assert_eq!(rig.tally().use_mismatch, 0, "every use was legal");
+}
+
+/// A verdict other than `Legal` or `Drift` keeps today's behaviour: the edit still lands (it is
+/// log-only), as a placed block the joiner authored. Bone meal "from" a Salt in hand is `Impossible`
+/// (the rule never makes it); a tap tag on air is no transformation either. A `Drift` (bone meal that
+/// takes a seedling three stages: an outcome the rule makes, from a world the client saw) IS one.
+#[test]
+fn an_impossible_verdict_keeps_todays_placed_and_authored_block() {
+    let mut rig = rig("impossible-author");
+    rig.set(FLOOR, block::TILLED_SOIL);
+    rig.give(0, mat(MaterialId::Bonemeal), 8);
+    rig.give(1, mat(MaterialId::Salt), 4);
+    rig.give(2, mat(MaterialId::Bucket), 1);
+
+    // Drift: a natural seedling taken straight to full growth with real bone meal stays natural.
+    put(&mut rig, ABOVE, block::WHEAT_STAGE_0, None);
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::WHEAT_STAGE_3, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_3, "log-only: applied");
+    assert_eq!(rig.tally().use_mismatch, 1, "tallied as a drift mismatch");
+    assert!(!placed(&mut rig, ABOVE), "a drift is still a transformation: the cell stays natural");
+    assert_eq!(author(&mut rig, ABOVE), None);
+
+    // Impossible: the same claim made with a Salt in hand. Applied all the same, as a placed block
+    // the joiner authored (a modified client's tag never turns a cell into a natural one).
+    rig.c.hot = 1;
+    put(&mut rig, ABOVE, block::WHEAT_STAGE_0, None);
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::WHEAT_STAGE_3, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_3, "log-only: applied");
+    assert_eq!(rig.tally().use_mismatch, 2);
+    assert!(placed(&mut rig, ABOVE), "today's behaviour: a placed block");
+    assert_eq!(author(&mut rig, ABOVE), Some(me()), "the joiner its author");
+
+    // A tap tag on air that "turns into" a tapped log: placed and authored, never a natural log.
+    rig.c.hot = 2;
+    rig.set(BESIDE, block::AIR);
+    rig.use_at(UseKind::TapRubber, BESIDE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(BESIDE), block::RUBBER_LOG_TAPPED, "log-only: applied");
+    assert!(placed(&mut rig, BESIDE), "a placed block, not a natural log a Sawmill would fell");
+    assert_eq!(author(&mut rig, BESIDE), Some(me()));
+
+    // And the guest rule treats such an edit as the break it may be: over the founder's crop it is refused.
+    put(&mut rig, ABOVE, block::WHEAT_STAGE_0, Some(&AuthorKey::Local(0)));
+    rig.c.hot = 1;
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::WHEAT_STAGE_3, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_0, "refused: the founder's crop stands");
+    assert_eq!(author(&mut rig, ABOVE), Some(AuthorKey::Local(0)));
+}
+
+/// `UseKind::transforms_in_place` is exactly the four kinds, and `keeps_author` needs a verdict that
+/// agrees: tested over every kind and every verdict, so a new kind has to choose.
+#[test]
+fn transforms_in_place_is_exactly_tap_till_salt_and_grow_crop() {
+    let mut transforming = Vec::new();
+    for kind in UseKind::ALL {
+        if kind.transforms_in_place() {
+            transforming.push(kind);
+        }
+        for verdict in [Verdict::Legal, Verdict::Drift, Verdict::Impossible, Verdict::Unexplained] {
+            let expected = kind.transforms_in_place() && matches!(verdict, Verdict::Legal | Verdict::Drift);
+            assert_eq!(keeps_author(kind, verdict), expected, "{kind:?} judged {verdict:?}");
+        }
+    }
+    assert_eq!(transforming, vec![UseKind::GrowCrop, UseKind::Salt, UseKind::TapRubber, UseKind::Till]);
+}

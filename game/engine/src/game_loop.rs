@@ -12751,6 +12751,20 @@ impl super::GameState {
                             self.players[pidx].breaking_pos = None;
                             self.players[pidx].break_progress = 0;
                         }
+                        // Tier 3 S2 (T §7.5, the guest rule) — inside a place, in Survival, a seat
+                        // that is not of it may not break a block another player placed (its own and
+                        // natural blocks are free); the founder and the members may. B4 marks a
+                        // cleared cell kept here (`note_cleared`) when the break lands.
+                        let guest_break_blocked = !commons_break_blocked
+                            && self.guest_seat_may_not_break(pidx, [pos[0], pos[1], pos[2]]);
+                        if guest_break_blocked {
+                            self.toast = Some((
+                                crate::places::hearth::TOAST_GUEST.to_string(),
+                                Instant::now() + Duration::from_secs(2),
+                            ));
+                            self.players[pidx].breaking_pos = None;
+                            self.players[pidx].break_progress = 0;
+                        }
                         // Tier 3 S1 (§3.1, §7.5) — the Hearth a standing Place names breaks only
                         // for its founder, or a member of three lived days, while the place is
                         // Wild or Camp (Creative bypasses): the toast says which refusal.
@@ -12799,6 +12813,7 @@ impl super::GameState {
                             && !auction_anti_grief_blocked
                             && !plot_break_blocked
                             && !commons_break_blocked
+                            && !guest_break_blocked
                             && !hearth_break_blocked
                             && !plot_marker_break_blocked
                             && blk != block::BEDROCK
@@ -16450,7 +16465,7 @@ impl super::GameState {
                         // The hand rule's own test (`tool_uses`): the top of dirt or
                         // grass, where edits are allowed.
                         && crate::tool_uses::hoe_tills(Some(target_blk), self.players[pidx].target_face, !self.play_mode.can_edit_world())
-                        && !self.commons_blocks_local_edit(pidx, pos)
+                        && !self.commons_blocks_local_edit_as(pidx, pos, true)
                     {
                         // Farming Tier 1 (Wave 26): hoe + right-click on the
                         // TOP face of dirt or grass → tilled soil. Only the
@@ -16515,7 +16530,7 @@ impl super::GameState {
                                     | crate::item::Item::Material(crate::item::MaterialId::Bonemeal),
                             ))
                         && crate::tool_uses::fertiliser_grows(Some(target_blk), !self.play_mode.can_edit_world())
-                        && !self.commons_blocks_local_edit(pidx, pos)
+                        && !self.commons_blocks_local_edit_as(pidx, pos, true)
                     {
                         // Crop accelerators right-clicked on a growing crop advance
                         // it and consume one. A mature crop (no next stage) doesn't
@@ -16597,7 +16612,7 @@ impl super::GameState {
                                 s.item,
                                 crate::item::Item::Material(crate::item::MaterialId::Bucket),
                             ))
-                        && !self.commons_blocks_local_edit(pidx, pos)
+                        && !self.commons_blocks_local_edit_as(pidx, pos, true)
                     {
                         // Rubber feature — right-click empty Bucket on live
                         // RUBBER_LOG taps the tree. Bucket is NOT consumed
@@ -16699,7 +16714,7 @@ impl super::GameState {
                                 crate::item::Item::Material(crate::item::MaterialId::Salt),
                             ))
                         && crate::tool_uses::salt_paths(Some(target_blk), !self.play_mode.can_edit_world())
-                        && !self.commons_blocks_local_edit(pidx, pos)
+                        && !self.commons_blocks_local_edit_as(pidx, pos, true)
                     {
                         // Salt feature — right-click Salt on GRASS/DIRT/SNOW
                         // top face converts the targeted block IN PLACE to

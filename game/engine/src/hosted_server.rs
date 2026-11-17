@@ -502,6 +502,13 @@ impl JoinerUse {
     fn explained(&self) -> bool {
         self.judged.verdict != crate::use_edits::Verdict::Unexplained
     }
+
+    /// Tier 3 S2 (T §6.2) — does this use change its cell without removing the block: a kind that
+    /// `transforms_in_place`, with a verdict (`Legal`, `Drift`) that agrees the use explains the
+    /// change from this cell? Such an edit keeps the cell's placed bit and author.
+    fn keeps_author(&self) -> bool {
+        self.kind.is_some_and(|k| crate::use_edits::keeps_author(k, self.judged.verdict))
+    }
 }
 
 /// FU4a — one client's edit counters for one tick
@@ -6098,7 +6105,14 @@ impl HostedServer {
     ) {
         let remote = self.server.players[i].server_simulated;
         let use_tag = tag.as_ref().and_then(|t| t.use_tag()).filter(|_| remote);
-        if let Err(why) = self.validate_block_edit(i, bc, hand, slot) {
+        // Tier 3 S2 (T §6.2) — a use whose kind transforms its cell in place and whose verdict is
+        // `Legal` or `Drift` is no break: the guest rule lets it through, `apply_edit_world`
+        // keeps the cell's author. Judged on the world as it stands, before the edit.
+        let transform = use_tag.is_some_and(|t| {
+            let before = self.server.world.get_block(bc.x, bc.y, bc.z);
+            self.judge_joiner_use(bc, before, t).keeps_author()
+        });
+        if let Err(why) = self.validate_block_edit_as(i, bc, hand, slot, transform) {
             log::debug!("Refused slot {i}'s edit at ({}, {}, {}): {why:?}", bc.x, bc.y, bc.z);
             // Un-ghost the refused edit on the sender: re-send what is
             // really there.
@@ -6175,7 +6189,8 @@ impl HostedServer {
             }
             _ => None,
         };
-        self.apply_edit_world(i, bc, old_block, remote, break_yield.is_some());
+        let judged_use = joiner_use.as_ref().and_then(|u| u.kind.map(|k| (k, u.judged.verdict)));
+        self.apply_edit_world(i, bc, old_block, remote, break_yield.is_some(), judged_use);
         if let Some(edit) = joiner_edit {
             self.settle_joiner_edit(i, bc, slot, use_hand, edit, break_yield);
         }
@@ -6191,7 +6206,7 @@ impl HostedServer {
     /// placed flag is set — every fill player-placed, a yielded break natural
     /// again. Shared by the Mirror path (`process_one_edit`) and Strict
     /// (`strict_edit`), never a second copy.
-    pub(super) fn apply_edit_world(&mut self, i: usize, bc: &protocol::BlockChange, old_block: crate::block::BlockId, remote: bool, yielded: bool) {
+    pub(super) fn apply_edit_world(&mut self, i: usize, bc: &protocol::BlockChange, old_block: crate::block::BlockId, remote: bool, yielded: bool, judged_use: Option<(crate::use_edits::UseKind, crate::use_edits::Verdict)>) {
         self.spill_container_on_change(
             (bc.x, bc.y, bc.z),
             old_block,
@@ -6233,13 +6248,25 @@ impl HostedServer {
             // the server yielded leaves the cell natural
             // again (AIR, or a harvested crop's tilled
             // soil), as single-player's break arm does.
-            let placed = bc.new_block != crate::block::AIR && !yielded;
-            self.server.world.set_placed(bc.x, bc.y, bc.z, placed);
-            // Living world S2 — and who placed it: the joiner's verified npub (a
-            // guest is anonymous). A clear above already dropped the author.
-            if placed {
-                let author = self.joiner_author_key(i);
-                self.server.world.record_author(bc.x, bc.y, bc.z, author.as_ref());
+            //
+            // Tier 3 S2 (T §6.2) — except a transformation the server's own judge agrees with
+            // (`UseKind::transforms_in_place`, verdict `Legal` or `Drift`): it changes the block
+            // in its cell without removing it, so it is no placement. The cell keeps its placed
+            // bit and its author, and the tapper or the one with the bone meal does not become
+            // them; `set_block` above touches neither. Any other verdict (a modified client's
+            // `Impossible` tag on air turning into a tapped log) is placed and authored below.
+            // S3 adds the free bit to what it keeps. B4: `note_cleared` / `note_author` are
+            // skipped for a transformation at the same place.
+            let transformed = judged_use.is_some_and(|(kind, verdict)| crate::use_edits::keeps_author(kind, verdict));
+            if !transformed {
+                let placed = bc.new_block != crate::block::AIR && !yielded;
+                self.server.world.set_placed(bc.x, bc.y, bc.z, placed);
+                // Living world S2 — and who placed it: the joiner's verified npub (a
+                // guest is anonymous). A clear above already dropped the author.
+                if placed {
+                    let author = self.joiner_author_key(i);
+                    self.server.world.record_author(bc.x, bc.y, bc.z, author.as_ref());
+                }
             }
             // Tier 3 S1 — a Hearth a joiner placed founds, restores or becomes a village's
             // hearth, as `validate_block_edit` judged it a moment ago on this same table
@@ -6867,8 +6894,22 @@ impl HostedServer {
         &self,
         i: usize,
         bc: &protocol::BlockChange,
+        held: (u8, u16),
+        slot: usize,
+    ) -> Result<(), EditRefusal> {
+        self.validate_block_edit_as(i, bc, held, slot, false)
+    }
+
+    /// [`Self::validate_block_edit`] for an edit that may be a transformation of its cell
+    /// (`transform`: the server's judge explains it as one, `kept_by_a_transformation`; the guest
+    /// rule does not refuse it, T §7.5). Only Mirror's use-tagged edits pass `true`.
+    pub(crate) fn validate_block_edit_as(
+        &self,
+        i: usize,
+        bc: &protocol::BlockChange,
         (held_kind, held_id): (u8, u16),
         slot: usize,
+        transform: bool,
     ) -> Result<(), EditRefusal> {
         let Some(sp) = self.server.players.get(i) else {
             return Err(EditRefusal::Malformed);
@@ -6966,7 +7007,7 @@ impl HostedServer {
                 return Err(EditRefusal::Protected);
             }
             if current != bc.new_block {
-                self.remote_authored_allows(i, bc.x, bc.y, bc.z)?;
+                self.remote_authored_allows(i, bc.x, bc.y, bc.z, transform)?;
             }
             let npub = verified_npub(sp.verified_pubkey);
             let cell = (bc.x, bc.y, bc.z);
@@ -7041,12 +7082,29 @@ impl HostedServer {
     /// free. Called with the cell a change would alter; the caller has already
     /// seen that the edit changes the block (a same-block meta toggle breaks
     /// nothing).
-    fn remote_authored_allows(&self, i: usize, x: i32, y: i32, z: i32) -> Result<(), EditRefusal> {
+    ///
+    /// Tier 3 S2 (T §7.5, the guest rule) — and inside a place, in Survival, a block another player
+    /// placed is not a guest's to break or build over either (`places::protect::guest_may_not_break`,
+    /// the same `SomeoneElsesBuild`); people of the place may. `transform` is true for an edit the
+    /// server's own judge explains as a transformation of the cell (`UseKind::transforms_in_place`,
+    /// verdict `Legal` or `Drift`: a tap, a tilling, a salting, bone meal): that is no break, so the
+    /// guest rule lets it through (the Commons rule above does not).
+    fn remote_authored_allows(&self, i: usize, x: i32, y: i32, z: i32, transform: bool) -> Result<(), EditRefusal> {
         if self.server.world.authors.is_empty() {
             return Ok(());
         }
         if !self.server.play_mode.is_creative()
             && self.server.world.commons_protects(x, y, z, self.joiner_author_key(i).as_ref())
+        {
+            return Err(EditRefusal::SomeoneElsesBuild);
+        }
+        if !transform
+            && crate::places::protect::guest_may_not_break(
+                &self.server.world,
+                (x, y, z),
+                self.joiner_standing_key(i).as_ref(),
+                self.hearth_creative(),
+            )
         {
             return Err(EditRefusal::SomeoneElsesBuild);
         }

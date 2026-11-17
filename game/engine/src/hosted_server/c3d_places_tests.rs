@@ -368,3 +368,50 @@ fn a_slot_reused_by_a_new_connection_starts_with_no_hearth_view() {
     assert_eq!(hs.hearth_slot_for_test(slot).open_view(), None);
     assert!(hs.hearth_slots[slot].take_open(1), "the handshake starts the numbering afresh");
 }
+
+/// Tier 3 S2 (T §7.5, the guest rule), Strict half of `a_guest_joiner_cannot_break_a_members_block_in_a_place`:
+/// a typed break of a block another player placed in a place is refused for a guest, a stale-world
+/// refusal with one window correction and the client's guess undone; its own block, and a member's
+/// break of any, go through.
+#[test]
+fn a_strict_guest_joiner_cannot_break_a_members_block_in_a_place() {
+    let (theirs, mine) = (CELLS[0], CELLS[1]);
+    let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&[0x71; 32]).unwrap()).public_key().to_bytes();
+    let me = AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&pk));
+    let mut j = strict("guest-rule", Some(pk));
+    let founder = crate::test_integration::places::FOUNDER;
+    crate::test_integration::places::place_hearth(&mut j.hs.server.world, (30, 80, 30), &founder).expect("a Place");
+    for (cell, who) in [(theirs, &founder), (mine, &me)] {
+        j.hs.server.world.place_player_block_as(cell[0], cell[1], cell[2], crate::block::STONE, Some(who));
+        j.world.set_block(cell[0], cell[1], cell[2], crate::block::STONE);
+    }
+
+    j.harvest(theirs, 1);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Refused), "a guest's break of the founder's block is refused");
+    assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0), "a stale-world refusal, not a rule one");
+    j.assert_honest("a refused break");
+    assert_eq!(j.hs.server.world.get_block(theirs[0], theirs[1], theirs[2]), crate::block::STONE, "the block stands on the server");
+    assert_eq!(j.world.get_block(theirs[0], theirs[1], theirs[2]), crate::block::STONE, "and the client's guess is put back");
+    assert_eq!(j.hs.server.world.author_at(theirs[0], theirs[1], theirs[2]), Some(&founder), "its author kept");
+
+    j.harvest(mine, 1);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "its own block is its to break");
+    j.assert_honest("a guest's own block");
+    assert_eq!(j.hs.server.world.get_block(mine[0], mine[1], mine[2]), AIR);
+
+    // A member of the place may break the founder's block.
+    j.hs.server.world.places.places.get_mut(&key_of([30, 80, 30])).unwrap().members.insert(
+        me.clone(),
+        crate::places::state::Member { joined_seq: 1, joined_lived_day: 1, last_name: String::new() },
+    );
+    j.harvest(theirs, 1);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "a member may");
+    j.assert_honest("a member's break");
+    assert_eq!(j.hs.server.world.get_block(theirs[0], theirs[1], theirs[2]), AIR);
+}

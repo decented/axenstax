@@ -5232,7 +5232,7 @@ Modules `commons.rs`, `authorship.rs`. Block `COMMONS_STONE` 375. T1 §4; T2 §0
 - Footprint: the same 33 x 33 as a Plot (marker +-16, `plot::PLOT_HALF_EXTENT`). A Commons and a Plot may not overlap, either way round ("This land is claimed."). Commons areas are found by scanning chunks whose maintained counter says they hold a stone; nothing else stores them.
 - Anyone may build in a Commons. A block built there can be broken (or built over, or have a tool or bucket used on it) only by its author. The refusal is "Someone else built this." and never names the author.
 - **Survival only.** Creative bypasses the rule, on the local path and on the authority (`remote_authored_allows` checks `play_mode.is_creative()`).
-- A block with no recorded author (natural, placed before Tier 2, a guest's) is free. The Commons Stone itself is anyone's to take down. Blasts, pistons, fire and falling blocks are not stopped, and a block that moves lands with no author.
+- A block with no recorded author (natural, placed before Tier 2, a guest's) is free. The Commons Stone itself is anyone's to take down. Blasts, pistons, fire and falling blocks are not stopped, and a block that moves lands with no author (revised by Tier 3 S2, 2026-11-17: a piston or a fall carries the author to the new cell; Tier 3 §7.5).
 - Bloom: `k` = 0.1 where any Commons overlaps the region, and the co-presence rate doubles.
 
 ### 16.4 Block authorship

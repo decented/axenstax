@@ -75,6 +75,19 @@ impl HostedServer {
                 {
                     RefusalKind::StaleWorld
                 }
+                // T §7.5, the guest rule: a block another player placed, in a place the joiner is
+                // not of. The client's preflight holds no author table and cannot know, so it is a
+                // stale-world refusal, as a Commons refusal is not (that one a client can read).
+                EditRefusal::SomeoneElsesBuild
+                    if crate::places::protect::guest_may_not_break(
+                        &self.server.world,
+                        (change.x, change.y, change.z),
+                        self.joiner_standing_key(i).as_ref(),
+                        self.hearth_creative(),
+                    ) =>
+                {
+                    RefusalKind::StaleWorld
+                }
                 _ => RefusalKind::Rule,
             };
             return self.refuse_strict_edit(i, action, change, budget, &format!("{why:?}"), kind);
@@ -168,7 +181,9 @@ impl HostedServer {
         // Mirror still believes the claim (Spec 05).
         let applied = if yielded && change.new_block != crate::block::AIR { protocol::BlockChange { meta: old_meta, ..change.clone() } } else { change.clone() };
         let change = &applied;
-        self.apply_edit_world(i, change, old, true, yielded);
+        // Strict has no use-tagged edit today (a use's edit pauses a Strict session); when one is
+        // added it goes through the same transformation skip (T §6.2): no use is passed here.
+        self.apply_edit_world(i, change, old, true, yielded, None);
         if yielded { crate::break_drops::mark_exposed_neighbours(&mut self.server.world, change.x, change.y, change.z, now); }
         let (inv, armour, offhand, cursor, grid) = after.into_parts();
         let sp = &mut self.server.players[i];

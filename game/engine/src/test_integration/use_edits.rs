@@ -37,6 +37,8 @@ use super::joiner_authority::join_guest;
 use super::joiners_act::floor_and_stand;
 use super::lent_world::{join_guest_lent, start_lent};
 
+mod author; // Tier 3 S2 B3 — a transformation keeps its cell's author.
+
 /// The floor cell beside the joiner's feet (in reach), and the air above it.
 const FLOOR: [i32; 3] = [41, 79, 40];
 const ABOVE: [i32; 3] = [41, 80, 40];

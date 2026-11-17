@@ -2768,9 +2768,11 @@ impl World {
         let in_worldgen = self.worldgen_depth > 0;
         // Living world S2 — the one author funnel: every call drops the cell's
         // author, `true` included. A break clears the bit and the author; a
-        // block that moves (a piston, a falling block) lands anonymous; and a
         // placement overwrites a stale entry (the recording writers call
-        // `record_author` AFTER `set_placed(true)`, see `place_player_block_as`).
+        // `record_author` AFTER `set_placed(true)`, see `place_player_block_as`);
+        // and a block that moves (a piston, a falling block) carries its author:
+        // its mover reads it first and records it at the new cell after this call
+        // (Tier 3 S2, T §7.5 and §12, revising Tier 2's "a moved block lands anonymous").
         if !self.authors.is_empty() {
             self.authors.clear_cell((cx, cy, cz), crate::authorship::cell_of(x, y, z));
         }

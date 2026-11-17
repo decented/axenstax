@@ -86,11 +86,19 @@ pub fn tick_falling_blocks(
         // falling block keeps its origin: player-placed sand stays placed at
         // the landing cell (can't be laundered into "natural" by dropping it
         // and re-mining), and natural gravel stays natural.
+        //
+        // Tier 3 S2 (T §7.5) — and its author, revising Tier 2's "a block that moves lands
+        // anonymous": read before the source cell is touched, written after `set_placed`, which
+        // clears the landing cell's author. B4: `forget_cells` for both cells goes here.
         let was_placed = world.is_placed(x, y, z);
+        let author = world.author_at(x, y, z).cloned();
         world.set_block(x, y, z, block::AIR);
         world.set_block(x, y - 1, z, b);
         world.set_placed(x, y, z, false);
         world.set_placed(x, y - 1, z, was_placed);
+        if author.is_some() {
+            world.record_author(x, y - 1, z, author.as_ref());
+        }
         // Owner-inbox #1/2/3 — the vacated source cell drops any wallpaper
         // overlays (a fallen block doesn't carry its paper down). The dest was
         // AIR/WATER (guarded above), so any overlay there is a stale orphan —

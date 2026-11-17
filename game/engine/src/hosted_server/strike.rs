@@ -54,7 +54,7 @@ impl HostedServer {
                 && sp.is_present_and_alive()
                 && crate::container_window::container_in_server_reach(sp.player.eye_pos(), cell)
                 && self.remote_may_touch(sp, pos.0, pos.2).is_ok()
-        }) && (!flame || self.remote_authored_allows(i, pos.0, pos.1, pos.2).is_ok());
+        }) && (!flame || self.remote_authored_allows(i, pos.0, pos.1, pos.2, false).is_ok());
         if !may {
             self.refuse_item_action(i, seq, ItemNote::NotHere);
             return true;

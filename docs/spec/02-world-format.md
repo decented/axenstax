@@ -2387,7 +2387,7 @@ against the slice before allocating.
       sorted and only the used ones are kept, chunks and cells are sorted, so the same world is the same
       bytes (the Keep checkpoint binds `world.dat`, `sim_digest` digests the same form); (3) *the placed bit
       owns it*: an entry exists only for a cell whose placed bit is set and which holds a block.
-      `World::set_placed` (any call, `true` included, so a moved block lands anonymous) and
+      `World::set_placed` (any call, `true` included; a piston or a fall reads the author first and records it at the new cell after the call, so a moved block carries its author, Tier 3 S2) and
       `World::set_block(.., AIR)` are the funnel; a restore drops any
       entry whose bit is clear or whose chunk is gone (the chunk files and `world.dat` are written
       separately, so a crash can leave the record newer than a chunk); (4) *never a refusal*: a present

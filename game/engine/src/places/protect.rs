@@ -5,9 +5,12 @@
 //! [`is_place_block`] (one predicate; S3 adds its ids here and nowhere else) and, where the
 //! question is "does a standing Place name this cell", [`standing_hearth_at`].
 //!
-//! The one predicate for an authored block is [`spares`]: every blast (`explosion::resolve_blast`),
-//! every ignition (`FireSystem::ignite`), the spread step of `FireSystem::tick`, a hand strike's
-//! refusal and a joiner's `FIRE` edit ask it, and nothing else decides.
+//! The one predicate for an authored block against blasts and flames is [`spares`]: every blast
+//! (`explosion::resolve_blast`), every ignition (`FireSystem::ignite`), the spread step of
+//! `FireSystem::tick`, a hand strike's refusal and a joiner's `FIRE` edit ask it, and nothing
+//! else decides. Against a guest's hands the one predicate is [`guest_may_not_break`] (the guest
+//! rule, T §7.5): a joiner's break (`remote_authored_allows`), a seat's (the local break path and
+//! `commons_blocks_local_edit`) and a Plan stamp ask it.
 
 use super::standing::{is_founder, is_member};
 use super::state::{Cell, Place, PlaceKey, Places};
@@ -44,6 +47,32 @@ pub fn spares(world: &World, cell: Cell, by: Option<&AuthorKey>) -> bool {
         return false;
     }
     if world.author_at(cell.0, cell.1, cell.2).is_none() {
+        return false;
+    }
+    let Some(place) = world.places.place_at_column(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2)) else {
+        return false;
+    };
+    !(is_founder(place, by) || is_member(place, by))
+}
+
+/// The guest rule (T §7.5, J24): "Inside a place, in Survival, a guest may place blocks but may not
+/// break, harvest, blast or burn a block another player placed; people of the place may." True when
+/// `by` (the standing key of whoever acts, `None` for a joiner with no verified key or a build whose
+/// starter is unknown) may not break or build over the block at `cell`: the world has a pace and is
+/// in Survival (`creative` is the asking path's play mode, which is also read from
+/// `World::places.creative`), the cell lies inside a Place (of any kind, as [`spares`]), holds a block
+/// with a recorded author who is somebody else, and `by` is neither that Place's founder nor one of
+/// its members. A guest's own block and every natural block are free. The Hearth and the Works blocks
+/// are not judged here: each has its own rule (`places_edit::judge`, §3.1), which a caller asks
+/// next, so a guest's Hearth break keeps its own refusal.
+pub fn guest_may_not_break(world: &World, cell: Cell, by: Option<&AuthorKey>, creative: bool) -> bool {
+    if creative || world.pace == 0 || world.places.creative || world.places.places.is_empty() {
+        return false;
+    }
+    let Some(author) = world.author_at(cell.0, cell.1, cell.2) else {
+        return false;
+    };
+    if is_place_block(world.get_block(cell.0, cell.1, cell.2)) || Some(author) == by {
         return false;
     }
     let Some(place) = world.places.place_at_column(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2)) else {

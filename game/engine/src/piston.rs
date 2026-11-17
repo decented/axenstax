@@ -104,10 +104,17 @@ pub fn extend(world: &mut World, piston: Pos, meta: u8) -> Vec<Pos> {
         // `falling_blocks`). Without this, shoving a placed block resets it to
         // "natural", laundering the anti-farming bit; shoving a natural block
         // could likewise inherit a stale placed bit from the destination cell.
+        // Tier 3 S2 (T §7.5) — and so does its author (revising Tier 2's "a block that moves lands
+        // anonymous"): read before the cell is touched, written after `set_placed`, which clears
+        // the cell's author. B4: `forget_cells` for both cells goes here (no kept credit).
         let placed = world.is_placed(from.0, from.1, from.2);
+        let author = world.author_at(from.0, from.1, from.2).cloned();
         world.set_block(to.0, to.1, to.2, b);
         world.set_meta(to, m);
         world.set_placed(to.0, to.1, to.2, placed);
+        if author.is_some() {
+            world.record_author(to.0, to.1, to.2, author.as_ref());
+        }
         world.set_block(from.0, from.1, from.2, block::AIR);
         world.set_placed(from.0, from.1, from.2, false);
         changed.push(to);
@@ -146,10 +153,15 @@ pub fn retract(world: &mut World, piston: Pos, meta: u8, sticky: bool) -> Vec<Po
             let m = world.meta_at(beyond.0, beyond.1, beyond.2);
             // Spec 06 §2.2 — carry the player-placed flag with the pulled block.
             let placed = world.is_placed(beyond.0, beyond.1, beyond.2);
+            // Tier 3 S2 — and its author, as `extend` does (B4: `forget_cells` for both cells).
+            let author = world.author_at(beyond.0, beyond.1, beyond.2).cloned();
             // Pull it back into the head cell; clear where it came from.
             world.set_block(front.0, front.1, front.2, b);
             world.set_meta(front, m);
             world.set_placed(front.0, front.1, front.2, placed);
+            if author.is_some() {
+                world.record_author(front.0, front.1, front.2, author.as_ref());
+            }
             world.set_block(beyond.0, beyond.1, beyond.2, block::AIR);
             world.set_placed(beyond.0, beyond.1, beyond.2, false);
             changed.push(beyond);

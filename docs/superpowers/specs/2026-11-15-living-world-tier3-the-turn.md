@@ -1272,7 +1272,7 @@ at the moment the blast or flame resolves. Every blast and every ignition calls 
 | Path | Where | Hearth, Works blocks | An authored block in a place | A cell in a guest's seen set (§7.2) |
 |---|---|---|---|---|
 | Network edit, Mirror and Strict | `HostedServer::validate_block_edit`, which `serve_strict_edit` and `strict_door` also reach | refused, `EditRefusal::NotOfThisPlace` | a guest's break refused through `remote_authored_allows` (`EditRefusal::SomeoneElsesBuild`) | another identified player's accepted break or replacement marks it kept just before (`note_cleared` in `apply_edit_world`); the guest's own ends its eligibility |
-| Local edit (standalone and host seats) | the local break path in `game_loop.rs` beside its Plot and Commons checks, and `commons_blocks_local_edit` at the other local edit sites | refused, toast as above | a guest seat's break refused, toast "Someone else built this." | as the row above, for a seat's key, at the same local sites |
+| Local edit (standalone and host seats) | the local break path in `game_loop.rs` beside its Plot and Commons checks, and `commons_blocks_local_edit` at the other local edit sites | refused, toast as above | a guest seat's break refused, toast "Only people of this place can change that." (the Hearth's guest line, TOAST_GUEST: the reason is standing, not authorship; a Commons keeps "Someone else built this.", checked first) | as the row above, for a seat's key, at the same local sites |
 | Explosion | `explosion::resolve_blast`, given the keg's lighter by `detonate_keg_core` | immune (added beside the economy blocks in `blast_resistance`) | cleared only by a blast whose lighter is a person of that cell's Place; left standing by every other blast (a guest's keg, a keg lit by power, fire or a dispenser, a chain from such a blast, anything with no lighter). The keg that goes off is always used up | a blast lit by a person of the place that clears it marks it kept first; no other blast clears it |
 | Piston | `piston::extend`, `piston::retract` | never moved | moved, keeping its author and provenance | moving it ends its eligibility: the cell it leaves and the cell it lands in leave every seen set (`forget_cells`) |
 | Fire | `FireSystem::ignite` (the hand strike with the striker's key; the dispenser, lava and lightning with `None`), the spread step of `FireSystem::tick` (`None`), and a joiner's `FIRE` edit in `validate_block_edit` | not flammable: never ignited, never fuel | set alight only by a person of that cell's Place striking it by hand; never lit by a dispenser, lava or lightning, never chosen by spread, a guest's strike refused, a joiner's `FIRE` edit over it refused (`EditRefusal::Protected`) | a person of the place's strike on it marks it kept first; nothing else burns it |
@@ -1293,6 +1293,24 @@ falling block (tests pin both). Plan stamp: `places::protect::plan_skips` skips 
 Hearth at no cost, and the plaque never replaces a place block. Operator commands: `worldedit::write_cell` over a Hearth
 clears the cell through `World::set_block`, whose hearth-cleared hook removes the Place on that call. The guest rule, the
 hand-lighting rows, the Works-block rows and the seen set are not in S1.
+
+**As built (S2, step B3): the guest rule.** One predicate, `places::protect::guest_may_not_break(world, cell, by,
+creative)`: the world has a pace and is in Survival, the cell lies in a Place of any kind (as `spares`), holds a block
+with a recorded author who is not `by`, and `by` is neither the founder nor a member. The Hearth and the Works blocks are
+left to their own rule (`places_edit::judge`, so a guest's Hearth break keeps `NotOfThisPlace`). A guest's own block and a
+natural block are free, which is the sentence's "a block another player placed". Sites: a joiner's edit,
+`remote_authored_allows` (Mirror and Strict; `SomeoneElsesBuild`; in Strict a stale-world refusal, since the client holds no
+author table); a seat's break path and `commons_blocks_local_edit` (toast `TOAST_GUEST`); the Plan stamp, for each cell and
+for the plaque's cell, with the build's starter as `by` (a build with no starter is a guest). A transformation (§6.2) is no
+break: a Mirror use judged `Legal` or `Drift` as `UseKind::transforms_in_place` (and a seat's hoe, bone meal, salt or tap arm,
+which call `commons_blocks_local_edit_as(.., true)`) is not refused by the guest rule, though the Commons rule above it still
+refuses it; a use judged `Impossible` is the break it may be. Pistons and falls carry the author with the placed bit.
+
+**A joined client simulates no fire (B2 review).** It holds no author table, so its own spread would burn planks a place
+spares on the authority. While joined, the client's `FireSystem` neither ignites (lava), spreads nor burns out; every FIRE
+and AIR it shows arrives as an ordinary block change from the authority's fire tick (which broadcasts its writes), and the
+client only forgets (`FireSystem::forget_stale`) the fire cells those changes have since removed, so smoke and embers
+follow the fires still standing. A flame lit and put out on the authority therefore reaches a joiner as FIRE then AIR.
 
 Pistons and falling blocks carrying the author revises Tier 2's "a block that moves lands anonymous" (the comment on
 `World::set_placed` and the authorship tests that assert it change with S2). **Not protected**: animals (anyone may

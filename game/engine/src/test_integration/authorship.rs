@@ -538,10 +538,11 @@ fn a_joiner_placing_into_a_cell_with_a_stale_entry_owns_the_new_block() {
     assert_eq!(hs.server.world.author_at(cell2.0, cell2.1, cell2.2), None, "a guest's block is anonymous");
 }
 
-/// SF2 — a block that falls lands anonymous. B's sand falling onto a cell
-/// where A once had an entry stays B's to break (and anyone's).
+/// SF2 (revised by Tier 3 S2, T §7.5: a block that moves carries its author) — a block that falls
+/// keeps its builder. B's sand falling onto a cell where A once had a stale entry lands as B's, not
+/// A's: B can break it, A cannot (it is a Commons).
 #[test]
-fn a_falling_block_lands_anonymous_and_its_builder_can_still_break_it() {
+fn a_falling_block_keeps_its_author_and_inherits_no_stale_entry() {
     let (a, b) = (AuthorKey::Npub("npub1aaa".into()), AuthorKey::Npub("npub1bbb".into()));
     let mut w = commons_world();
     // A's entry is left on the empty cell (5,64,5) with its bit set.
@@ -556,9 +557,10 @@ fn a_falling_block_lands_anonymous_and_its_builder_can_still_break_it() {
     assert_eq!(w.get_block(5, 64, 5), block::SAND, "the sand landed");
     assert_eq!(w.get_block(5, 65, 5), block::AIR);
     assert!(w.is_placed(5, 64, 5), "it is still player-placed (no Satori laundering)");
-    assert_eq!(w.author_at(5, 64, 5), None, "but it lands anonymous, not A's");
+    assert_eq!(w.author_at(5, 64, 5), Some(&b), "it lands as B's: the author travels with the block, A's stale entry does not");
+    assert_eq!(w.author_at(5, 65, 5), None, "the cell it left holds no author");
     assert!(!w.commons_protects(5, 64, 5, Some(&b)), "B can break it");
-    assert!(!w.commons_protects(5, 64, 5, Some(&a)), "so can A: nobody's");
+    assert!(w.commons_protects(5, 64, 5, Some(&a)), "A cannot: it is B's");
 }
 
 /// SF3 — the Commons Stone is anyone's to take down, as at Tier 1, even

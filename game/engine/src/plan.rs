@@ -1530,6 +1530,15 @@ pub fn tick_build_reporting(
             next_index += 1;
             continue;
         }
+        // Tier 3 S2 (T §7.5, the guest rule) — nor over a block another player placed in a place the
+        // starter is not of: the build's starter is its actor, so a stamp is skipped unless the
+        // starter is that block's author, the place's founder or one of its members. Same cost: none.
+        // B4: a stamp over a cell it does stamp calls `forget_cells` (no kept credit) here.
+        if crate::places::protect::guest_may_not_break(world, (wx, wy, wz), starter.as_ref(), false) {
+            skipped.push(cell.block_id);
+            next_index += 1;
+            continue;
+        }
         // Living world Tier 2 S5 (review fix S4) — nor inside a Plot that is not
         // its starter's own (a seat's Plan into a joiner's Plot, or into another
         // seat's): skipped the same way, its item back with the leftovers. A
@@ -1695,6 +1704,7 @@ pub fn complete_build(
         .map(|dy| ay + 1 + dy)
         .find(|&y| {
             !world.commons_protects(plaque_x, y, plaque_z, starter.as_ref())
+                && !crate::places::protect::guest_may_not_break(world, (plaque_x, y, plaque_z), starter.as_ref(), false)
                 // Nor does it replace a Hearth or any block a place protects (Tier 3 §7.5).
                 && !crate::places::protect::is_place_block(world.get_block(plaque_x, y, plaque_z))
         })

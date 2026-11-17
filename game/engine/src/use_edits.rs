@@ -166,6 +166,14 @@ impl UseKind {
         matches!(self, UseKind::Erase | UseKind::Till)
     }
 
+    /// Tier 3 S2 (T §6.2) — does the use change a block in its cell without removing it: a rubber
+    /// tap, a tilling, a salting, bone meal or fertiliser on a crop? Such an edit is a
+    /// transformation: no new placement, so it keeps the cell's placed bit and its author
+    /// ([`keeps_author`]). Every other kind puts a block into an empty cell or takes one out.
+    pub const fn transforms_in_place(self) -> bool {
+        matches!(self, UseKind::TapRubber | UseKind::Till | UseKind::Salt | UseKind::GrowCrop)
+    }
+
     /// For the log.
     pub const fn label(self) -> &'static str {
         match self {
@@ -335,6 +343,14 @@ pub enum Verdict {
     /// or the kind byte is unknown. Not a use: the edit falls back to its
     /// ordinary classification (`check_placement` sees it).
     Unexplained,
+}
+
+/// Tier 3 S2 (T §6.2) — does a use judged `verdict` keep its cell's placed bit and author? Only a
+/// transformation (`UseKind::transforms_in_place`) the server's own judge agrees with, `Legal` or
+/// `Drift`. Any other verdict (`Impossible`, `Unexplained`) keeps today's behaviour: a placed,
+/// authored block, so a modified client cannot launder air into a "natural" tapped log.
+pub const fn keeps_author(kind: UseKind, verdict: Verdict) -> bool {
+    kind.transforms_in_place() && matches!(verdict, Verdict::Legal | Verdict::Drift)
 }
 
 /// The server's verdict on a use's outcome, read before the edit lands.

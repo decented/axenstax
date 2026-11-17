@@ -16,7 +16,8 @@
 //!   `World::set_placed` call (a break, a piston move, a falling block, and a
 //!   placement alike), and when a cell becomes AIR (`World::set_block`).
 //!   [`World::record_author`] is called AFTER `set_placed(true)`, only at the
-//!   sites that know who is acting; a block that moves lands anonymous.
+//!   sites that know who is acting; a block that moves (a piston, a fall) carries its
+//!   author to its new cell (Tier 3 S2, T §7.5: it landed anonymous at Tier 2).
 //! * **Saved** as one appended `WorldSave` field ([`SavedAuthorship`]) in a
 //!   canonical order: keys sorted, chunks and cells sorted, so the same world
 //!   always encodes (and digests) to the same bytes.
@@ -471,6 +472,13 @@ impl crate::GameState {
     /// block another author built. Creative bypasses; a joined client's table
     /// is empty (its server judges), so it never refuses here.
     pub(crate) fn commons_blocks_local_edit(&mut self, pidx: usize, cell: [i32; 3]) -> bool {
+        self.commons_blocks_local_edit_as(pidx, cell, false)
+    }
+
+    /// [`Self::commons_blocks_local_edit`] for a site that may be a transformation of the cell
+    /// (`transform`: a hoe, a salting, a tap, bone meal, T §6.2): that is no break, so the guest
+    /// rule (T §7.5) lets it through; the Commons and Hearth rules above it do not.
+    pub(crate) fn commons_blocks_local_edit_as(&mut self, pidx: usize, cell: [i32; 3], transform: bool) -> bool {
         if self.is_creative {
             return false;
         }
@@ -489,6 +497,15 @@ impl crate::GameState {
         }
         let who = self.author_for_seat(pidx);
         if !self.world.commons_protects(cell[0], cell[1], cell[2], who.as_ref()) {
+            // Tier 3 S2 (T §7.5, the guest rule): a block another player placed, in a place the
+            // seat is not of. The line says whose it is to change, as the Hearth's does.
+            if !transform && self.guest_seat_may_not_break(pidx, cell) {
+                self.toast = Some((
+                    crate::places::hearth::TOAST_GUEST.to_string(),
+                    web_time::Instant::now() + std::time::Duration::from_secs(2),
+                ));
+                return true;
+            }
             return false;
         }
         self.toast = Some((
@@ -496,6 +513,16 @@ impl crate::GameState {
             web_time::Instant::now() + std::time::Duration::from_secs(2),
         ));
         true
+    }
+
+    /// Tier 3 S2 (T §7.5) — would the guest rule refuse seat `pidx` breaking (or building over) the
+    /// block at `cell`? The one decision every local site asks (the break path, the tool and bucket
+    /// arms, a placement over a block). Creative bypasses it; a joined client's table is empty (its
+    /// server judges).
+    pub(crate) fn guest_seat_may_not_break(&self, pidx: usize, cell: [i32; 3]) -> bool {
+        let key = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
+        !self.joined()
+            && crate::places::protect::guest_may_not_break(&self.world, (cell[0], cell[1], cell[2]), key.as_ref(), self.is_creative)
     }
 
     /// Tier 3 S1 — a local seat's Hearth edit (a placement of one, or turning the block `old` that
