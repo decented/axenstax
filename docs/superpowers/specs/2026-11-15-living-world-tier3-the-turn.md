@@ -1228,8 +1228,11 @@ The row is taken (read and removed) in `sim_machines::step` for each keg `tick_k
 not the keg then goes off (`can_detonate`), and handed to `explosion::detonate_keg_core(..., by)`, which passes it to
 `resolve_blast(world, centre, radius, power, by)`; a keg held at 1 because the machine batch is full keeps its row
 for the next tick. When one tick returns several kegs, `sim_machines::step` orders them by cell (x, then y, then
-z; the sweep walks an unordered map) and takes every one's row before any of them goes off, and `resolve_blast`'s
-chain arm leaves alone a keg of that batch (its fuse has run out, so it is not unlit and is not primed again): each
+z; the sweep walks an unordered map, so `tick_keg_fuses_bounded` itself goes in cell order and the keg a full batch holds
+back is the highest cell) and takes every one's row before any of them goes off, and `resolve_blast`'s
+chain arm leaves alone a keg of that batch (its fuse has run out, so it is not unlit and is not primed again; the batch is
+a runtime-only set, `Places.due_kegs`, that `sim_machines::step` fills before its first detonation and empties after its
+last, never saved or digested): each
 goes off with its own lighter (correction from the early S2 review, 2026-11-17). A row is cleared in the same step as its keg is removed (broken, blasted or written over
 mid-fuse). As a fallback, a row whose cell does not hold a `BLASTING_KEG` whose fuse burns is dropped at the start of
 every Places step and at every restore (`save::apply_world_save_state`).
@@ -1239,7 +1242,8 @@ device's `charge` in field 41, as built. A world whose pace is 0 has no Place an
 left is judged by the Place's rows as they stand when the blast resolves; nobody needs to be present.
 
 **One predicate.** `places::protect::spares(world, cell, by: Option<&AuthorKey>) -> bool` is true when the world is
-in Survival and the cell lies inside a Place, holds a block with a recorded author, and `by` is neither that Place's
+in Survival and the cell lies inside a Place (of any kind: a Place whose Hearth was broken keeps its footprint, and what
+it spares, until it is forgotten), holds a block with a recorded author, and `by` is neither that Place's
 founder nor one of its members (`None` is never of a place). It is asked per affected cell, of that cell's own Place,
 at the moment the blast or flame resolves. Every blast and every ignition calls it, and nothing else decides:
 - **Blasts.** `resolve_blast` handles the kegs in its radius before it asks `spares` of any cell: each is chain-lit
@@ -1887,7 +1891,8 @@ built: the window's guests section is its place, and `HearthViewBody.guests` and
   snapshot). The first look only learns where the seat stands. A change of place is "Entering <stage>" or "Leaving
   <stage>" (`hearth_ui::stage_name`), at most once per 1,200 ticks per seat; a Place changing stage under a still seat
   is no edge. Satoshi's three lines (`satoshi::SATOSHI_FIRST_CAMP`, `_FIRST_SLIP`, `_FIRST_WALK_OUT`) are each said
-  once per seat per world session (runtime only, like `gardener_lines`) and replace the toast of that moment:
+  once per seat per world session (runtime only, like `gardener_lines`, so they repeat when a world is reopened: a
+  known limit accepted for the first tester build, §15) and replace the toast of that moment:
   the first Camp is standing in an alive Place of Camp or better; the first slip is a Plentiful rung lost in the same
   place (same key and incarnation) between two looks; the first walk out is leaving an alive Place of Camp or better
   for no place or a Wild one. `leave_world` and `reset_for_world_change` clear it. The F3 Places block
@@ -2020,6 +2025,8 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 
 ## 15. Known limits at this tier
 
+- Satoshi's "first" lines about a Place (§11.4) are said once per seat per world session, so they repeat when a
+  world is reopened; keeping them once per world needs a saved field (accepted for the first tester build).
 - An ordinary save does not keep fire timing (§11.1): after a load, a keg beside a fire can be chained by a
   hand-lit blast of a person of the place before the fire primes it, and so carry that person's lighter.
 - The authority's Life and each client's `BloomField` are two runs of one formula over different inputs, so the
