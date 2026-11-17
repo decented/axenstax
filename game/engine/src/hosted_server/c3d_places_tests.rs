@@ -11,7 +11,7 @@ use crate::crafting::{Tool, ToolMaterial, ToolType};
 use crate::item::{Item, ItemStack};
 use crate::places::state::PlaceKey;
 
-fn fate(j: &Joined, action: crate::action_identity::ActionHeader) -> Option<ActionFate> {
+pub(super) fn fate(j: &Joined, action: crate::action_identity::ActionHeader) -> Option<ActionFate> {
     j.sp().action_results.as_ref().expect("a joined result history").peek(action).map(|r| r.fate)
 }
 
@@ -20,7 +20,7 @@ fn key_of(cell: [i32; 3]) -> PlaceKey {
 }
 
 /// A Strict joiner (a guest unless `verified`) holding a Hearth and a pickaxe, in a Survival world with a pace.
-fn strict(tag: &str, verified: Option<[u8; 32]>) -> Joined {
+pub(super) fn strict(tag: &str, verified: Option<[u8; 32]>) -> Joined {
     let pick = Tool::new(ToolType::Pickaxe, ToolMaterial::Stone);
     let mut j = joined(
         tag,
@@ -418,7 +418,7 @@ fn a_strict_guest_joiner_cannot_break_a_members_block_in_a_place() {
 
 /// A Strict guest and a founded place with the founder's Hearth, for the guest rule's tests: the
 /// joiner is verified (`pk`), so a guest of the place until it is given a row.
-fn strict_guest(tag: &str) -> (Joined, AuthorKey, AuthorKey) {
+pub(super) fn strict_guest(tag: &str) -> (Joined, AuthorKey, AuthorKey) {
     let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&[0x72; 32]).unwrap()).public_key().to_bytes();
     let me = AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&pk));
     let mut j = strict(tag, Some(pk));
@@ -459,12 +459,13 @@ fn a_strict_guest_holding_a_break_on_a_members_torch_stays_connected() {
     assert!(j.sp().strict_refusals.stale_world >= 150, "every attempt was refused: {:?}", j.sp().strict_refusals);
     assert_eq!(j.sp().strict_corrections.counted(), 0, "none of the corrections counted towards the rate bound");
     // The flood limit itself (second review of B3): corrections went, but at least one interval
-    // apart. With the interval check taken out, one would go on every refusal.
+    // apart. With the interval check taken out, one would go on every refusal. B4a review item 5:
+    // compared against the specified 20 ticks, not the production constant.
     let sent = j.sp().strict_corrections.protection_sent_ticks().to_vec();
     assert!(sent.len() >= 5, "corrections did go, as the owed ones come due: {sent:?}");
     for pair in sent.windows(2) {
         assert!(
-            pair[1] - pair[0] >= crate::strict_admission::PROTECTION_CORRECTION_INTERVAL_TICKS,
+            pair[1] - pair[0] >= 20,
             "two protection corrections {} ticks apart: {sent:?}",
             pair[1] - pair[0]
         );
@@ -475,9 +476,10 @@ fn a_strict_guest_holding_a_break_on_a_members_torch_stays_connected() {
 /// window-dependent action is served. A guest breaks a member's torch (the first correction goes),
 /// tries again inside the interval (its client predicts the tool's wear; the correction is owed)
 /// and then opens a chest: the open's digest holds the worn tool the server never wore, which used
-/// to be a refusal and a teardown. The owed correction now goes first, the open's base predates
-/// it, and the open is superseded like any action behind a correction: the guest stays connected
-/// and both windows match.
+/// to be a refusal and a teardown. B4a review item 5: the open waits for the owed correction
+/// rather than sending it early (which let a client force replacements faster than the interval);
+/// once it goes, the open's base predates it and the open is superseded like any action behind a
+/// correction: the guest stays connected and both windows match.
 #[test]
 fn a_strict_guest_opening_a_chest_after_a_refused_retry_stays_connected() {
     let (torch, chest) = (CELLS[0], CELLS[1]);
@@ -497,8 +499,16 @@ fn a_strict_guest_opening_a_chest_after_a_refused_retry_stays_connected() {
     assert_eq!(j.sp().strict_corrections.protection_sent_ticks().len(), 1, "the retry's correction is owed, not sent");
     assert_ne!(j.client_digest(), j.server_digest(), "the client predicted a wear the server did not make");
     j.ui.open_container_joined(&mut j.rc, chest, &j.inv, &j.armour, &j.offhand).expect("reserved and sent");
+    let open = j.newest_header();
     j.pump();
-    assert_eq!(j.sp().strict_corrections.protection_sent_ticks().len(), 2, "the owed correction went ahead of the open");
+    assert_eq!(j.sp().strict_corrections.protection_sent_ticks().len(), 1, "the open waits: nothing is sent early");
+    assert_eq!(fate(&j, open), None, "the open is held, not judged");
+    for _ in 0..25 {
+        if fate(&j, open).is_some() { break; }
+        j.pump();
+    }
+    assert_eq!(fate(&j, open), Some(ActionFate::Superseded), "superseded once the owed correction went");
+    assert_eq!(j.sp().strict_corrections.protection_sent_ticks().len(), 2, "the owed correction went");
     assert!(
         matches!(j.rc.state, crate::remote_client::ConnectionState::Connected { .. }),
         "the open behind the correction tears nothing down"

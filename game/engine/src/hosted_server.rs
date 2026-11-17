@@ -101,6 +101,8 @@ mod c3d_places_tests;
 #[cfg(test)]
 mod c3d_shelf_tests; // Tier 3 S2 B4b: the Shelf hook for a Strict joiner.
 #[cfg(test)]
+mod c3d_owed_protection_tests; // Tier 3 S2 (T §7.5): a Strict seat while a protection correction is owed.
+#[cfg(test)]
 mod strike_tests; // Tier 3 S2 B1 — a Strict seat sends no strike; a Mirror joiner's fence gate opens, nothing burns.
 #[cfg(test)]
 mod c3d_fed_tests;

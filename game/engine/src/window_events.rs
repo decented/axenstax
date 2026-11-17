@@ -272,9 +272,19 @@ pub struct WindowEvents {
     /// through its one BRIDGE (`HostedServer::strict_events_hold`). Never
     /// set for a Mirror joiner, whose short Take stays log-only.
     strict_short_take: Option<u32>,
+    /// Test only: the server tick of every whole-window `Replace` queued (Tier 3 S2, B4a review
+    /// item 5: the protection correction's interval is asserted on what was actually sent).
+    #[cfg(test)]
+    replace_ticks: Vec<u64>,
 }
 
 impl WindowEvents {
+    /// Test only: the server ticks at which a whole-window `Replace` was queued, oldest first.
+    #[cfg(test)]
+    pub fn replace_ticks(&self) -> &[u64] {
+        &self.replace_ticks
+    }
+
     /// Events sent and not applied yet (C3d run 15: also names the cap a
     /// whole event reservation hit, `actions::reservation_detail`).
     pub fn waiting(&self) -> usize {
@@ -523,6 +533,8 @@ pub fn queue(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
     ev.tally.sent = ev.tally.sent.saturating_add(1);
     if matches!(event, WindowEvent::Replace { .. }) {
         ev.last_replace = ev.last_sent;
+        #[cfg(test)]
+        ev.replace_ticks.push(now);
     }
     ev.waiting.push_back(Waiting { seq: ev.last_sent, sent: now, event });
     ev.last_sent

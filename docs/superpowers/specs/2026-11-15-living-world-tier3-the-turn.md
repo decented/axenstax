@@ -1368,11 +1368,24 @@ an ordinary edit and the break it may be. Pistons and falls carry the author wit
 asked together before either is cleared, for a seat, Mirror and Strict, so a break cannot clear a half it could not break;
 the Strict refusals for a protected block (this rule, a Commons, `Protected`, `NotOfThisPlace`) still send the block undo and
 the `Refused` row, but their whole-window corrections do not count towards the correction bound that ends in `FellBehind` and
-go at most once per 20 ticks (the rest are owed and flushed), so an honest guest who keeps trying a member's torch stays
-connected. An owed correction goes at once, ahead of any later typed action that reads the window (everything but an
-edit, a toggle, a cancelled no-op and the configuration ops; Pack and Quest actions included): that action's base then
-predates the `Replace` and it is superseded and corrected, never refused or torn down, as an action behind any other
-correction is (an edit coalesces, and the owed correction reaches the seat within the interval); water and lava quenching and a falling block leave a cell that `spares(world, cell, None)` untouched.
+go to a seat at most once per 20 ticks, whatever the client sends in between: the rest are owed, and the owed one goes at
+the first tick the interval allows (checked at the top of every tick, after such a refusal and when a waiting action reaches
+the head; nothing sends it earlier), so an honest guest who keeps trying a member's torch stays connected. A correction is
+owed from the refusal until it goes, or until any whole-window `Replace` goes after the refusal (a death sync, an ordinary
+correction), which carries the server's window and settles it. While one is owed, an action judged on what the client's
+window holds waits at the head of the seat's queue, with the seat's later actions behind it, until the owed correction goes
+(never more than 20 ticks); its base then predates that `Replace`, so it is superseded and corrected as an action behind any
+other correction is, never judged on the old window, refused or torn down. These wait: a window click, a container open or
+click (a digest), an attack, an interaction, a shot, an eat and a drop (a full held-item claim), a Pack or Quest action,
+an edit whose claimed hand (item kind and id), or whose mined tool (kind and tier, not wear), is not what the server's copy
+of that slot holds, and a door placement whose slot holds no door on the server's copy (the client's predicted wear broke
+the tool there, or a grant landed there on one copy only). These are served: a toggle, a cancelled no-op, a device's
+right-click, a creative give and a sleep, which read no window; the configuration ops (`OpenPlayer`, `OpenTable`,
+`SetAutoRefill`), valid whatever the window, served without comparing their digest (the stale-configuration path); and an
+edit or door placement whose slot both copies agree on, judged on the server's copy, so a protected retry meets the
+protection rule and coalesces and an own-block break is served. Every other refusal keeps its counted correction. The held
+queue is bounded by the action queue's own limits; water and lava quenching and a falling block leave a cell that
+`spares(world, cell, None)` untouched.
 
 **A joined client simulates no fire (B2 review).** It holds no author table, so its own spread would burn planks a place
 spares on the authority. While joined, the client's `FireSystem` neither ignites (lava), spreads nor burns out; every FIRE

@@ -170,13 +170,15 @@ pub const CORRECTION_WINDOW_TICKS: u64 = 100;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CorrectionRate {
     recent: std::collections::VecDeque<u64>,
-    /// Tier 3 S2 (review of B3) — the tick of the last whole-window correction sent for a
-    /// protection refusal (never counted in `recent`), and whether a later one was coalesced
-    /// away and is still owed.
+    /// Tier 3 S2 (review of B3; B4a review items 4 and 5) — the tick of the last whole-window
+    /// correction actually sent for a protection refusal (never counted in `recent`), and, while a
+    /// later one is owed, the number of the last window event sent when it became owed (T §7.5).
+    /// The owed one is satisfied by any whole-window `Replace` queued after that number
+    /// (`WindowEvents::predates_replace`), so it lapses when a death sync or an ordinary
+    /// correction goes first.
     protection_last: Option<u64>,
-    protection_owed: bool,
-    /// Test only: every tick a protection correction was let go (admitted at once, or taken as
-    /// owed), so a test can see the interval between them.
+    protection_owed: Option<u32>,
+    /// Test only: every tick a protection correction was sent.
     #[cfg(test)]
     protection_sent: Vec<u64>,
 }
@@ -206,59 +208,46 @@ impl CorrectionRate {
         self.recent.len()
     }
 
-    /// Tier 3 S2 (review of B3) — may the correction of a refusal for a protected block go at
-    /// `now`? An honest guest who keeps trying to break a member's block is refused every tick
-    /// and each refusal predicted a window change, but the refusal is no sign of a client that
-    /// fell behind: its corrections do not count in [`MAX_CORRECTIONS_PER_WINDOW`], and at most
-    /// one goes per [`PROTECTION_CORRECTION_INTERVAL_TICKS`]. A correction held back is owed and
-    /// goes once the interval has passed ([`Self::protection_take_owed`]), so the client's window
-    /// still ends up the server's.
-    pub fn protection_admit(&mut self, now: u64) -> bool {
-        if self.protection_last.is_some_and(|last| now.saturating_sub(last) < PROTECTION_CORRECTION_INTERVAL_TICKS) {
-            self.protection_owed = true;
-            return false;
-        }
-        self.protection_last = Some(now);
-        self.protection_owed = false;
-        #[cfg(test)]
-        self.protection_sent.push(now);
-        true
+    /// Tier 3 S2 (review of B3; B4a review items 4 and 5) — a refusal for a protected block was
+    /// answered after window event `event` and its correction is owed. An honest guest who keeps
+    /// trying to break a member's block is refused every tick and each refusal predicted a window
+    /// change, but the refusal is no sign of a client that fell behind: its corrections do not
+    /// count in [`MAX_CORRECTIONS_PER_WINDOW`], and at most one goes per
+    /// [`PROTECTION_CORRECTION_INTERVAL_TICKS`] ([`Self::protection_due`]). Until it goes, the
+    /// seat's actions that read the client's window wait for it (`HostedServer::owed_protection_holds`).
+    pub fn protection_owe(&mut self, event: u32) {
+        self.protection_owed = Some(event);
     }
 
-    /// Test only: the ticks at which a protection correction was let go.
+    /// The window event number a protection correction has been owed since, if one is.
+    pub fn protection_owed_since(&self) -> Option<u32> {
+        self.protection_owed
+    }
+
+    /// May a protection correction go at server tick `now`: none went in the last
+    /// [`PROTECTION_CORRECTION_INTERVAL_TICKS`]?
+    pub fn protection_due(&self, now: u64) -> bool {
+        self.protection_last.is_none_or(|last| now.saturating_sub(last) >= PROTECTION_CORRECTION_INTERVAL_TICKS)
+    }
+
+    /// The owed protection correction was sent at `now`: a new interval starts.
+    pub fn protection_went(&mut self, now: u64) {
+        self.protection_last = Some(now);
+        self.protection_owed = None;
+        #[cfg(test)]
+        self.protection_sent.push(now);
+    }
+
+    /// The owed protection correction is no longer owed: a later whole-window `Replace` already
+    /// carries the server's window.
+    pub fn protection_forget(&mut self) {
+        self.protection_owed = None;
+    }
+
+    /// Test only: the ticks at which a protection correction was sent.
     #[cfg(test)]
     pub fn protection_sent_ticks(&self) -> &[u64] {
         &self.protection_sent
-    }
-
-    /// Is a coalesced protection correction owed, whatever the interval? Takes it and starts a new
-    /// interval. A window-dependent action that is not itself a refusal waits for it (second
-    /// review of B3): the client predicted a window change the server did not make, so the action
-    /// must be based on the correction, not on what the client believes.
-    pub fn protection_take_owed_now(&mut self, now: u64) -> bool {
-        if !self.protection_owed {
-            return false;
-        }
-        self.protection_owed = false;
-        self.protection_last = Some(now);
-        #[cfg(test)]
-        self.protection_sent.push(now);
-        true
-    }
-
-    /// Is a coalesced protection correction owed and its interval over at `now`? Takes it.
-    pub fn protection_take_owed(&mut self, now: u64) -> bool {
-        if !self.protection_owed {
-            return false;
-        }
-        let ready = self.protection_last.is_none_or(|last| now.saturating_sub(last) >= PROTECTION_CORRECTION_INTERVAL_TICKS);
-        if ready {
-            self.protection_owed = false;
-            self.protection_last = Some(now);
-            #[cfg(test)]
-            self.protection_sent.push(now);
-        }
-        ready
     }
 }
 

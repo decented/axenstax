@@ -92,17 +92,16 @@ impl HostedServer {
             let Some(sp) = self.server.players.get(i) else { return };
             let Some(queued) = sp.action_queue.as_ref().and_then(|q| q.front()) else { return };
             let Ok(packet) = ActionPacket::decode(&queued.payload) else { return self.strict_bridge_teardown(i, StrictTeardown::Unreadable, "Retained action could not decode") };
-            // Tier 3 S2 (second review of B3) — a correction a protection refusal owes goes before any
-            // window-dependent action is served from the seat (an edit is itself judged against
-            // the protection rule and coalesces; configuration and a toggle read no window). The
-            // action's base then predates that `Replace` and is `Superseded` below, corrected and
-            // never a refusal or a teardown, as an action behind any other correction is.
-            let reads_no_window = matches!(
-                &packet.intent,
-                ActionIntent::Edit { .. } | ActionIntent::ToggleBlock { .. } | ActionIntent::CancelledNoop
-            ) || matches!(&packet.intent, ActionIntent::Window(op) if matches!(op.op, protocol::WireWindowOp::SetAutoRefill { .. } | protocol::WireWindowOp::OpenPlayer | protocol::WireWindowOp::OpenTable { .. }));
-            if !reads_no_window {
-                self.flush_owed_protection_correction_now(i);
+            // Tier 3 S2 (T §7.5; B4a review items 4 and 5) — while a protection correction is owed,
+            // an action judged on what the client's window holds (a digest, a held-item claim) waits
+            // at the head, and the seat's later actions behind it, until the owed correction goes
+            // (at most one per interval, `flush_owed_protection_correction`, at the top of every
+            // tick). Its base then predates that `Replace`, so it is superseded below like any
+            // action behind a correction, never judged on the old window. The wait is never longer
+            // than the interval.
+            if self.owed_protection_holds(i, &packet) {
+                self.flush_owed_protection_correction(i);
+                if self.disconnected[i] || self.protection_owed(i) { return; }
             }
             let Some(sp) = self.server.players.get(i) else { return };
             // A committed pack waits for application, never by blocking the
@@ -384,35 +383,95 @@ impl HostedServer {
     /// break on a member's torch), each time predicting a window change the server did not make,
     /// so its whole-window correction is neither counted towards the rate bound that ends in
     /// `FellBehind` nor sent more than once per
-    /// [`crate::strict_admission::PROTECTION_CORRECTION_INTERVAL_TICKS`]: the rest are owed and
-    /// flushed by [`Self::flush_owed_protection_correction`]. A flood stays bounded by the
-    /// per-tick edit budget and its send-back credits.
+    /// [`crate::strict_admission::PROTECTION_CORRECTION_INTERVAL_TICKS`]: it is owed and goes as
+    /// soon as the interval allows ([`Self::flush_owed_protection_correction`]). A flood stays
+    /// bounded by the per-tick edit budget and its send-back credits.
     pub(super) fn refuse_typed_action_protected(&mut self, i: usize, action: ActionHeader, cells: &[[i32; 3]], kind: RefusalKind) {
         if !self.strict_slot(i) {
             return self.refuse_typed_action_at(i, action, cells, kind);
         }
         self.server.players[i].strict_refusals.note(kind);
         if !self.complete_typed_noop_at(i, action, ActionFate::Refused, cells) { return; }
-        let now = self.server.tick_counter;
-        if self.server.players[i].strict_corrections.protection_admit(now) {
-            self.queue_live_correction_replace_as(i, false);
-        }
+        let sp = &mut self.server.players[i];
+        let event = sp.window_events.last_number();
+        sp.strict_corrections.protection_owe(event);
+        self.flush_owed_protection_correction(i);
     }
-    /// The coalesced correction a protection refusal owed, once its interval is over (every tick,
-    /// per seat, before its actions are served).
+    /// Is a protection correction owed to seat `i` (T §7.5)? Not once any whole-window `Replace`
+    /// went after the refusal that owed it (a death sync, an ordinary correction): that one
+    /// already carries the server's window.
+    pub(super) fn protection_owed(&self, i: usize) -> bool {
+        self.server.players.get(i).is_some_and(|sp| {
+            sp.strict_corrections.protection_owed_since().is_some_and(|event| !sp.window_events.predates_replace(event))
+        })
+    }
+    /// The owed protection correction, once its interval is over: at the top of every tick, after
+    /// a protection refusal, and when a held action reaches the head. The only place one is sent,
+    /// so two are never closer than the interval, whatever the client interleaves.
     pub(super) fn flush_owed_protection_correction(&mut self, i: usize) {
+        if !self.strict_slot(i) || self.server.players[i].strict_corrections.protection_owed_since().is_none() { return; }
+        if !self.protection_owed(i) {
+            self.server.players[i].strict_corrections.protection_forget();
+            return;
+        }
         let now = self.server.tick_counter;
-        if self.strict_slot(i) && self.server.players[i].strict_corrections.protection_take_owed(now) {
-            self.queue_live_correction_replace_as(i, false);
+        if !self.server.players[i].strict_corrections.protection_due(now) { return; }
+        if self.admit_correction_replace(i, false) {
+            let fold = crate::window_events::effective_window_and_debt(&self.server.players[i]);
+            self.send_inventory_sync(i, fold.window, fold.debt);
+            self.server.players[i].strict_corrections.protection_went(now);
+        } else if let Some(sp) = self.server.players.get_mut(i) {
+            // One already waits (it carries the server's window), or the seat is gone.
+            sp.strict_corrections.protection_forget();
         }
     }
-    /// [`Self::flush_owed_protection_correction`] without waiting for the interval: the owed
-    /// correction is sent now, ahead of an action that depends on the window.
-    pub(super) fn flush_owed_protection_correction_now(&mut self, i: usize) {
-        let now = self.server.tick_counter;
-        if self.strict_slot(i) && self.server.players[i].strict_corrections.protection_take_owed_now(now) {
-            self.queue_live_correction_replace_as(i, false);
-        }
+    /// Tier 3 S2 (T §7.5; B4a review items 4 and 5) — must the Strict action at seat `i`'s queue
+    /// head wait for the owed protection correction? Only while one is owed, and only an action
+    /// judged on what the client's window holds: its prediction sits on a window the server
+    /// never made. Not waiting (allow-list; anything else waits):
+    /// - a toggle and a cancelled no-op, which read no window;
+    /// - configuration (`OpenPlayer`, `OpenTable`, `SetAutoRefill`), valid whatever the window:
+    ///   served without its digest (`serve_strict_config`, the stale-configuration path);
+    /// - a device's right-click, a creative give and a sleep, judged on world facts alone
+    ///   (refused uncorrected, `refuse_world_fact`);
+    /// - an `Edit` whose claimed hand (item kind and id) is what the server's copy of that slot
+    ///   holds (and, for a break, whose mined tool is of that tool's kind and tier), and a
+    ///   `DoorPlace` whose slot holds a door on the server's copy: judged on the
+    ///   server's copy, which agrees with the client's on that slot, so a protected retry meets
+    ///   the protection rule and coalesces, and an own-block break is served. One whose slot
+    ///   disagrees (the client's predicted wear broke the tool there, or a grant landed there on
+    ///   one copy only) waits.
+    ///
+    /// Clicks, container opens and clicks (a digest), attacks, interactions, shots, eats and
+    /// drops (a full held-item claim), packs and quests wait.
+    fn owed_protection_holds(&self, i: usize, packet: &ActionPacket) -> bool {
+        if !self.strict_slot(i) || !self.protection_owed(i) { return false; }
+        let sp = &self.server.players[i];
+        if sp.window_events.predates_replace(packet.action.events_applied) { return false; }
+        let slot_ref = |slot: u8| {
+            sp.inventory.slot(usize::from(slot)).map_or(protocol::ItemRef::Empty.to_wire(), |s| crate::inventory::item_to_ref(&s.item).to_wire())
+        };
+        let window_free = match &packet.intent {
+            ActionIntent::ToggleBlock { .. } | ActionIntent::CancelledNoop | ActionIntent::Device { .. } => true,
+            ActionIntent::Window(op) => matches!(op.op, protocol::WireWindowOp::SetAutoRefill { .. } | protocol::WireWindowOp::OpenPlayer | protocol::WireWindowOp::OpenTable { .. }),
+            ActionIntent::Item(req) => matches!(req.action, protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. }),
+            // The hand's item kind and id, and a break's tool by kind and tier (wear aside: the
+            // client's predicted wear is what the owed correction undoes; `ItemRef` names a tool
+            // by its tier alone, and the yield reads its kind).
+            ActionIntent::Edit { hand, mined, .. } => {
+                let tool_kind = |item: Option<&crate::item::Item>| match item { Some(crate::item::Item::Tool(t)) => Some((t.tool_type, t.material)), _ => None };
+                let held = sp.inventory.slot(usize::from(hand.0)).map(|s| &s.item);
+                hand.0 >= 9
+                    || (slot_ref(hand.0) == (hand.1, hand.2)
+                        && mined.as_ref().is_none_or(|m| tool_kind(crate::inventory::item_from_wire_full(&m.tool).as_ref()) == tool_kind(held)))
+            }
+            ActionIntent::DoorPlace { hotbar_slot, .. } => {
+                *hotbar_slot >= 9
+                    || sp.inventory.slot(usize::from(*hotbar_slot)).and_then(|s| crate::joiner_inventory::placeable_block(&s.item)).is_some_and(crate::block_shape::is_door)
+            }
+            _ => false,
+        };
+        !window_free
     }
     /// C3d run 16 — a refusal for a WORLD FACT the client could not know
     /// (its swing out of reach on the server, early on the swing schedule,

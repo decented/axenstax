@@ -101,7 +101,10 @@ impl HostedServer {
         // so its contents digest is not compared (no Replacement uncertainty).
         // Run 6 (run-5 review LOW-2): skipped exactly for an op made before
         // the latest `Replace`, not whenever one waits.
-        let stale = self.server.players[i].window_events.predates_replace(action.events_applied);
+        // Tier 3 S2 (T §7.5; B4a review item 4) — and while a protection correction is owed: the
+        // client's digest holds the change it predicted for the refused protected action, which
+        // the owed `Replace` is about to overwrite, so it is not compared either.
+        let stale = self.server.players[i].window_events.predates_replace(action.events_applied) || self.protection_owed(i);
         if !stale && raw.digest_with(station, None) != op.digest {
             // C3d run 12 (S1): a `Replace` carries the station. Run 14: a
             // refused `SetAutoRefill` is corrected too. The `Replace` keeps
@@ -146,7 +149,8 @@ impl HostedServer {
 
     fn serve_strict_open(&mut self, i: usize, action: ActionHeader, op: &protocol::WindowOpPacket, cell: [i32; 3]) -> bool {
         // (An open while dead or on a base before a waiting `Replace` never
-        // gets here: it is `Superseded`, `actions.rs`.)
+        // gets here: it is `Superseded`, `actions.rs`. Nor one while a
+        // protection correction is owed: it waits for it, then is superseded.)
         let Some(raw) = self.strict_raw_or_stop(i, action, "container open", false) else { return false };
         // Nothing opens until the server answers: the client's digest is
         // its window unchanged.
