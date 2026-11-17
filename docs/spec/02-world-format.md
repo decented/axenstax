@@ -2554,8 +2554,11 @@ against the slice before allocating.
       inherits none (`a_new_world_entered_at_the_same_coordinates_holds_no_places`). `WorldMeta.pace` is appended
       last, `#[serde(default)]`, and a value above 3 refuses the world as one from a newer build. Footer
       arithmetic: field count 64 + revision 9 = 73; `FOOTER_FIELD_COUNTS` gains `(73, [64])` and keeps `(72, [63])`;
-      the revision does not move for this field (S1's Hearth block, 381, takes the next revision). The chunk
-      records of free provenance (S3) and the interrupted-save check are later steps.
+      the revision does not move for this field (S1's Hearth block, 381, takes the next revision). Interrupted
+      saves: after every chunk file is read, `places_save::restore` treats a Hearth cell (or a keg-lighter row's cell) whose
+      chunk is not in memory, or whose cell no longer holds the block, as missing, so that Place is made removed on the
+      record's lived day and no Place stands without its Hearth (the test-only `save::save_cut` stops a save after any
+      number of chunk writes; Tier 3 spec §11.2). The chunk records of free provenance are S3's.
     - **Layout revision 10 and the Hearth (format 74, Tier 3 S1, 2026-11-16).** Block id 381, `HEARTH`
       (`places/`; solid, not transparent, the furnace's layers because the atlas is full at 512; not
       flammable, not a falling block; mined by hand in about the time of cobblestone, a pickaxe's work;

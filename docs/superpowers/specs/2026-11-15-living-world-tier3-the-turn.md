@@ -225,6 +225,16 @@ items and keeps its record across a save (§11.2); it simply counts towards no p
 Places, no turn, and its generated villages stay ordinary villages. The turn exists only in worlds created from
 this tier on. Pace is set when a world is made and never changed after; §2.2 lists every path that writes it.
 
+**As built (S1, step 2).** `WorldMeta.pace` is appended last with `#[serde(default)]`; `World::pace` is the simulation's copy
+(`apply_meta_rules`), and `WorldRules.pace` carries it to a joiner (protocol 102). The write paths are exactly the ones above,
+with these carriers added to the lint's allowlist: `WorldMeta::from_folder`, `World::new` and `GameServer::world_rules`; the
+create dialog's field is `pace_pick`; a dedicated server's fresh world is Steady unless `--pace` or `AXENSTAX_PACE` says
+otherwise and has none for a flat or Creative world. `test_integration/pace_lint.rs` holds `no_command_can_write_the_pace`,
+`only_the_named_paths_write_the_pace` (an entry may name a count where identical lines must be listed) and
+`an_unknown_pace_is_refused`. A `world_meta.json` that is missing (not torn) gives pace 0 even where a Places carrier exists:
+only `recovered_meta` reads the carrier. `World::clear` keeps the pace, as it keeps `world_type`. `sim_digest` covers the pace
+and what a save would write for the Place table.
+
 ## 3. Places
 
 ### 3.1 The Hearth
@@ -302,7 +312,7 @@ Hearth: both are refused `EditRefusal::NotOfThisPlace` (BRIDGE, deleted with `--
 once the Hearth block stands in its cell (`places_edit::apply`, on every path), and a placement above or below the
 world is refused before the item is taken. The play mode a Hearth edit is judged in is the caller's, never a flag the
 tick writes. A Strict seat's refused Hearth edit is a stale-world refusal and one window correction. A joined
-client does no judging of its own yet (step 5): a refused edit reaches it as the block sent back.
+client does no judging of its own yet (step 5): a refused edit reaches it as the block sent back. (Step 5 then added the client's prediction of the placement order, §3.1 "The client's prediction" and §11.3; the authority's judgement is still the only one that counts, and a refused break still reaches a Mirror joiner as the block sent back.)
 
 ### 3.2 Village places
 In a world whose pace is not 0, every worldgen village becomes a Place. Worldgen places no bell: the key is the chunk
@@ -577,6 +587,15 @@ the authority ticks itself when the gap closes (a hand tick is refused on these 
 it has one, shows the same (§3.2). The Hearth window shows them from S1; the Site Board rows land with S5 [P].
 Nothing is assigned to a person and nothing is rewarded per ask; closing the gaps is what moves the rung.
 
+**As built (S1, steps 1 and 4a).** The pure core is `places/` (`state`, `scan`, `capacity`, `step`, `land`, `boons`, `village`,
+`hearth`, `standing`, `protect`, `saved`), with no engine wiring; `step_places` takes the pace as `StepCtx.turn` and the table
+holds none, and `boons_at` and `to_saved` take it as an argument. A Place's 81 columns are indexed `dx * 9 + dz` (x outer),
+the order of `PlaceKey`. A rung reads the rung below as it stood at the start of the step, so the order inside a step changes
+nothing. A new Place starts with `strain2` 2, `ballast15` 15 and no eco marks. The first wrap of the scan cursor decides the
+land, always; Life is set at the first wrap that has at least one scanned column. A footprint with no scanned column has
+`eco_mark` 0 and is never Stripped. Only the Food rung can reach Plentiful in S1, because no Works block exists to give the
+others capacity (§5.6). Asks 1 to 7 are in the build (`land::ASK_IN_BUILD`); 8 to 12 wait for their blocks.
+
 ## 5. Works: what gives a place capacity
 
 Design rules for every Works block: it does a real job the player can watch (items come out); it idles when not
@@ -624,6 +643,12 @@ single huge wheat field gives 2 and blights. Food capacity is at most 15 (8, 3, 
 at tide 0 that is enough on every land at Sprint (5 to 8) and Steady (9 to 15; on Upland, 15, only with every term
 full), and at Saga the Food rung waits for the tide on every land (18 to 30), as it already did when every farmed
 crop counted (most 17).
+
+**As built (S1, step 4a).** Food is the one rung with capacity in S1. The scan counts every kind `blight::crop_kind` names in
+any column at any height; the recount reads only the four food kinds. Animals are the living (Health above 0) cows, sheep,
+pigs and chickens by position in the authority's own ECS, counted per region over the footprint; a kind counts at two or
+more. A kitchen is a Campfire, Oven or Furnace (lit or not) in any scanned column with a chest holding any food item within 8
+blocks on each axis; there is no cap on heat sources. A Feast Marker sets the Feast mark.
 
 ### 5.2 Wood (rung 1), `need = 8`
 - **Block 382, `SAWMILL`.** Recipe: 4 planks, 2 cobblestone, 1 iron ingot, 2 sticks, added to `match_recipe_exact`
@@ -704,6 +729,12 @@ any record whose loaded cell no longer holds its Works block, and the save resto
 not hold a Works block of its kind (§11.2, "Interrupted saves"). `capacity::count` counts only a record whose cell
 holds its kind, so an orphan never counts, even for the steps before a sweep. Placing or breaking a Works block
 inside a Place marks that Place's recount due (§4.2).
+
+**As built (S1).** `places::capacity::count(columns, reads) -> ([u16; 5], Gaps)` is pure over the saved columns and a
+`CountReads` (the animal kinds counted, whether a Commons Stone stands in the footprint, whether any Shelf is filled, and the
+working machine count per rung). The world-backed `CountReads` is built by `places_reads::WorldReads::count_reads`, which in S1
+passes no machine counts, so Wood, Stone, Iron and Air capacities are 0 and those rungs stay Short. The machine record, the
+working rule and the machine sweeps of this section are S3's; field 64 already carries the empty `machines` list (§11.2).
 
 ## 6. The four freedoms
 
@@ -1237,6 +1268,16 @@ at the moment the blast or flame resolves. Every blast and every ignition calls 
 | Dispensers | `dispenser::realise_order` | untouched: water and lava go into air (the fluids row), bone meal onto a crop, and ignition through `FireSystem::ignite` (the fire row) | as those rows | as those rows; bone meal on a crop keeps it counting |
 | Operator region commands | `worldedit::write_cell` (`/fill` and the rest) | not protected: an operator's cheat, flagged in the World Integrity Ledger; a Hearth written over is a broken Hearth (§3.1: its Place is removed, or a village's hearth cleared, at once), and a Works block written over loses its device and its machine record (§5.6) | not covered | ends its eligibility (`forget_cells`) |
 
+**As built (S1, step 3): the Hearth rows.** Network edit and local edit: `places_edit::judge`, reached from
+`validate_block_edit` (`judge_hearth_edit`) and from the local placement and break arms (`hearth_break_blocked`, and
+`commons_blocks_local_edit` at the other local sites), refuse a Hearth edit with `EditRefusal::NotOfThisPlace` for the break
+rule and a `FIRE` edit over any Hearth with `EditRefusal::Protected`. Explosion: `explosion::blast_resistance` treats every
+`places::protect::is_place_block` as immune. Piston: `piston::is_pushable` excludes it. Fire and falling: not flammable and not a
+falling block (tests pin both). Plan stamp: `places::protect::plan_skips` skips a Plan's Hearth cell and a cell over a standing
+Hearth at no cost, and the plaque never replaces a place block. Operator commands: `worldedit::write_cell` over a Hearth
+clears the cell through `World::set_block`, whose hearth-cleared hook removes the Place on that call. The guest rule, the
+hand-lighting rows, the Works-block rows and the seen set are not in S1.
+
 Pistons and falling blocks carrying the author revises Tier 2's "a block that moves lands anonymous" (the comment on
 `World::set_placed` and the authorship tests that assert it change with S2). **Not protected**: animals (anyone may
 still harm them), natural blocks and trees, the Commons Shelf (lockless by design: a guest may take from it, which is
@@ -1572,6 +1613,17 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   `commit_world_files`, as `save::first_save_cut` and `joiner_stage::Cut` already do for the first save and the
   joiner sidecars.
 
+**As built (S1).** Field 64 is written with its whole layout, every later slice's row present and empty, by
+`places_save::capture`, and restored by `places_save::restore` after the chunks are in (Spec 02, "Tier 3 S1: the Places table
+and field 64" and "Layout revision 10 and the Hearth"). The save is present when the pace is not 0, or `machines` or `crews`
+is not empty; `shelf_days` alone never. Export (`world_export::scrub_for_export`, and again on an unpacked hand-made archive)
+sets founders to `None` and empties members, pending rows and lighters; a handover maps the keys and refuses a copy that still
+names a split-screen seat. An invalid row is a warned drop, never a refusal. The interrupted-save check is the restore-time
+Hearth and lighter sweep (`SweepScope::AfterRestore`: a cell whose chunk is not in memory is missing) and the in-step sweep
+(`LoadedColumns`: an unloaded column is no evidence); the test-only `save::save_cut` stops a save after any number of chunk
+writes at all three save sites. Pinned by `test_integration/places_save.rs`, `places_interrupted.rs` and `places_restore.rs`
+(the restore-equivalence test).
+
 ### 11.3 Wire
 `PROTOCOL_VERSION` bumps once per slice that adds ids or wire fields.
 
@@ -1748,6 +1800,14 @@ GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
     pattern of `serve_strict_sleep`: judge, then a terminal `Accepted` or `Refused` row through
     `prepare_typed_result` and `complete_typed_result`, and an `ItemActionOutcome`. A replayed request gets the same
     terminal result through `receive_typed_action`'s duplicate path (`ActionResults::repeat`).
+
+**As built (S1, packet 80, step 5a).** `places_wire.rs` holds `PlaceView`, `PlaceGone`, `PlaceStatePacket` and
+`PlaceSent::plan`, the pure per-joiner plan; `places_client::RemotePlaces` is the client's map. The first packet of a
+connection is one full snapshot, sent on the first tick the joiner holds any column (an empty one if no Place is in
+interest); after it, changed-only on the 20-tick beat, a change to `step` or `turning` alone at most once per 200 ticks per key;
+a joiner that lets go of every pushed column is told `gone`. `PlaceView.village` marks a village Place. Lists over 64 are
+split into consecutive packets, and a client reads at most 64 of each. The size of `PlaceView` is 24 bincode bytes. Spec 04
+carries the wire detail under v102.
 
 **As built (S1, the Hearth window, step 5b).** Packet 82 is tag 82 in both directions (`PacketType::HearthView`; tag 81 is
 held for the Plan upload, S6): the request is `hearth_wire::HearthRequest`, the reply `HearthReply`, and the body's lists

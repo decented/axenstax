@@ -5067,8 +5067,10 @@ No save/wire field or default/policy gate changes.
 Source of truth for intent: `docs/superpowers/specs/2026-11-08-living-world-tier1.md` §1. This is what slice S1 built.
 
 `game/engine/src/bloom/` works out, on each client, how alive each region (one chunk column) near the local players is.
-It is presentation only: it reads the world, the ECS and player positions, and writes nothing. No wire packet, no save
-field, no sim-lend `SimSystem`. `GameState.bloom: BloomField` is ticked once per logical tick from `GameState::tick` in
+It is presentation: it reads the world, the ECS and player positions, and writes nothing. The `BloomField` has no wire
+packet, no save field and no sim-lend `SimSystem`, and the authority never reads it. Since Tier 3 S1 (2026-11-17) the
+rule that changes what a place gives is the Places system in `places/` (§16.13), which measures its own Life from the
+world and is a `SimSystem` of its own; colour, sound and particles stay this module's. `GameState.bloom: BloomField` is ticked once per logical tick from `GameState::tick` in
 single-player, on a host and on a joined client (call site in `game_loop.rs`, body in `bloom/glue.rs`), and reset in
 `reset_for_world_change`. The dedicated server's own field is not part of S1.
 
@@ -5187,14 +5189,19 @@ totals (designs built, builds) for the S9 panel's "ideas" line.
 
 ## 16. Living World (act two)
 
-The game is a two-act world. Act one is survival (§1 to §13). Act two is making places come alive: planting, building together, feasting, sharing and tending. This section is the rules-at-a-glance for act two. Each subsection names its module and the tier-spec section that carries the design and the full as-built notes. Tier 1 shipped as v0.2.30 and Tier 2 as v0.2.31 (current state: protocol 100, save format 69 with 61 `WorldSave` fields and layout revision 8, last block id 379). The Tier specs are `docs/superpowers/specs/2026-11-08-living-world-tier1.md` (T1) and `docs/superpowers/specs/2026-11-09-living-world-tier2.md` (T2). The longer as-built prose is §14 (bloom) and §15 (everything else). The Grey Quarry, the one act-two trial, is §8b.3a.
+The game is a two-act world. Act one is survival (§1 to §13). Act two is making places come alive: planting, building together, feasting, sharing and tending. This section is the rules-at-a-glance for act two. Each subsection names its module and the tier-spec section that carries the design and the full as-built notes. Tier 1 shipped as v0.2.30 and Tier 2 as v0.2.31. Tier 3 S1 (the Places, §16.13) is built on top of them (current state: protocol 102, save format 74 with 64 `WorldSave` fields and layout revision 10, last block id 381, `SimSystem::COUNT` 30). The Tier specs are `docs/superpowers/specs/2026-11-08-living-world-tier1.md` (T1) and `docs/superpowers/specs/2026-11-09-living-world-tier2.md` (T2). The longer as-built prose is §14 (bloom) and §15 (everything else). The Grey Quarry, the one act-two trial, is §8b.3a.
 
 **Hard lines (they bind every item below).**
 - Bloom belongs to a place, never to a person. No bloom figure, author, use record or last-seen time is ever shown per person or sent as a name.
 - There is no per-child score. The child's dashboard is the world itself: colour, birdsong, pollen, fireflies, villagers' moods.
 - Adult figures are the Tally and the world-bloom terms, behind Settings, "Grown-up panel (F3)", off by default.
 - Nothing in act two is convertible into money, and no act-two surface frames play as pay.
-- Bloom output is presentation only. It changes colour, sound and particles. Consequences (crop or mob health, villager behaviour) are Tier 3 and are not built.
+- Bloom colour is presentation. It changes colour, sound and particles, and the authority never reads it. What a place gives (the Tier 3 turn, §16.13) is decided by the Places system in `places/`, from the world, and is about a place, never a person. Revised 2026-11-17 by Tier 3 J1 and J18 (Tier 3 spec §12). The Tier 3 lines, which bind every slice:
+  1. The turn belongs to a place, never a person: capacity, progress, Life and every freedom are properties of a Place. No turn score, contribution count or rank. The host keeps, on its own machine only, the working figures it needs to judge a deed; they are never shown or sent, are dropped on export and are not a score.
+  2. Standing is a yes or no per place, shown only as names and never with a number, and it never leaves the world.
+  3. Nothing is convertible: no freedom, stage or standing can be traded, sold or turned into anything.
+  4. The Hearth is the authority on a place's state. A client's colour is its own impression, so a place can look alive at its edge while the Hearth says quiet; a quiet place gives nothing, whatever colour a client shows.
+  5. Adult figures stay behind the Grown-up panel and stay about the world.
 
 ### 16.1 Bloom: terms and stages
 
@@ -5271,7 +5278,7 @@ Module `shelf.rs`. Block `COMMONS_SHELF` 378 (`ChestTier::Shelf`). T2 §6. Detai
 Modules `site_board.rs`, `site_board_client.rs`, `site_board_ui.rs`, `crew_mood.rs`. Block `SITE_BOARD` 379. T2 §7. Detail: §15.
 - Recipe: a column of three planks between two columns of sticks. Up to `MAX_TASKS` = 8 tasks, each one of twelve picked jobs. There is no free text anywhere (T9): a board would otherwise be a chat surface.
 - Anyone may add, tick or remove a task. Ticking a task done adds a short people surge to the board's region (two guests, `SURGE_GUESTS`) at most once per board per world day.
-- Crew moods are presentation only: villagers near a camera show confetti where a Feast surge runs, a green poof where the place is Alive (0.7 or more) and a grey puff where it is Grey and still.
+- Crew moods are presentation (revised 2026-11-17: they stay so; the Tier 3 turn, §16.13, does not read them or the `BloomField`): villagers near a camera show confetti where a Feast surge runs, a green poof where the place is Alive (0.7 or more) and a grey puff where it is Grey and still.
 
 ### 16.10 Joiners' people terms
 
@@ -5286,4 +5293,16 @@ Modules `tally.rs`, `tally_ui.rs`, `bloom/terms.rs`, `console_snapshot.rs`. T1 �
 
 ### 16.12 Not built
 
-Consequences of bloom (crops, mobs, villager behaviour), seasons, patina, ruins, Plans moving between worlds and further act-two trials are Tier 3 and later. They are not in the code.
+Seasons, patina, ruins, Plans moving between worlds and further act-two trials are not in the code. Of the Tier 3 turn only S1 is built (§16.13): standing, guests and the Welcome button, free hauling and the mills, quiet nights and fear, crews, the blimp, Great Works, upkeep and any colour drawn from the authority's Life are not. Villager behaviour, crop and mob health still do not read bloom.
+
+### 16.13 Places and the turn (Tier 3 S1, 2026-11-17)
+
+Modules `places/`, `places_phase.rs`, `places_reads.rs`, `places_save.rs`, `places_edit.rs`, `places_wire.rs`, `places_client.rs`, `places_fed.rs`, `places_edge.rs`, `hearth_wire.rs`, `hearth_ui.rs`, `hearth_game.rs`, `hosted_server/hearth_view.rs`. Source of truth: `docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md` (T). Only S1 is built.
+- **Pace.** `WorldMeta.pace`, set when a world is made and never changed: 1 Sprint, 2 Steady (the default), 3 Saga; 0, no turn, for every older world and for Creative, flat, Workshop and trial worlds. No command writes it. It reaches a joiner in `WorldRules.pace` (protocol 102). T §2.
+- **The Hearth.** Block 381, 8 cobblestone round 1 campfire, hand-placed. In a world with a pace, placing one restores a removed Place, becomes a village's hearth, or founds a Place over the 9 x 9 chunk columns round it (all heights), judged in that order by one authority function, `places_edit::judge`. A refusal reads "This land is claimed.", "This place has a hearth." or "This world can't hold another place."; a joiner with no verified key is told "Sign in to found a place.". Breaking the Hearth a standing Place names is for its founder (or a member of 3 lived days) while the place is Wild or Camp; others get "Only people of this place can change that.", "Not yet. New people of a place wait three days." or "This hearth belongs to the place now.". The Hearth is blast-proof, never pushed by a piston, never burnt and never moved by a Plan stamp. A broken Hearth makes its Place removed for 3 lived days, and placing a Hearth on the same column restores it. T §3.1, §7.5.
+- **Villages.** Each worldgen village becomes a Place of its own kind, starting Wild, and a Hearth placed inside it becomes its hearth. T §3.2.
+- **Life and the turn.** The authority scans an active Place (a living body in one of its 81 columns, outside Creative), reads its Life from the world (not from the `BloomField`), recounts its Food capacity every 1,200 ticks and steps each rung Short, Turning (four steps in words) or Plentiful. Only Food can turn in S1: its capacity is food crop kinds, animal kinds, a kitchen and a Feast. A quiet place cannot rise. A place nobody stands in holds steady. T §3.4, §3.5, §4, §5.1.
+- **Freedom from hunger (`fed`).** A body standing in a live Place whose Food is Plentiful, whoever it is (the question never asks who): eating heals and feeds `ceil(1.5 x value)`, hunger drains every 1,200 ticks (600 outside) and health regenerates every 40 ticks (80 outside). Decided by the authority on every path (`boons_at`); a joined client predicts it from the Places it was told of. T §6.1.
+- **What a player sees.** The Hearth window (opened with Use on a Hearth a standing Place names; it shows the stage, the five materials in words, what the place is short of and the roll), a leaf on the hunger bar while `fed` applies, a toast "Entering <stage>" or "Leaving <stage>" at most once a minute, three Satoshi lines (first Camp, first slip, first walk out of a turned place) and a Places block in the Grown-up panel. T §11.4.
+- **State and wire.** `WorldSave` field 64 `places` (Spec 02, layout revision 10); `SimSystem::Places`, run on every path every 20th tick (Spec 01 §4.1.3); packet 80 `PlaceState` and packet 82 `HearthView` (Spec 04 v102). A joiner hears of a place by a names-free 24-byte `PlaceView`; the Hearth window goes only to the player who opens it.
+- **Not built (S2 onward).** Guests, standing, the Welcome button and deeds; free placing of wood, stone and iron; the mills and every machine that gives Wood to Air capacity; quiet nights and the death rule; crews, the blimp, Great Works, upkeep.
