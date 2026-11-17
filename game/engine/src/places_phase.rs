@@ -76,7 +76,7 @@ fn keg_burns(world: &World, cell: Cell) -> bool {
 }
 
 /// Drop every keg-lighter row whose cell (in a column the scope judges) holds no burning
-/// Blasting Keg. (The table is empty until S2 writes it.) Returns how many rows went.
+/// Blasting Keg (the fallback: a row is cleared with its keg in play). Returns how many rows went.
 pub(crate) fn sweep_lighters(world: &mut World, scope: SweepScope) -> usize {
     let stale: Vec<Cell> = world
         .places

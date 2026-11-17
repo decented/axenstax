@@ -4482,7 +4482,7 @@ mod tests {
             }
         }
         server.world.set_block(1, 61, 0, crate::block::OAK_PLANKS);
-        assert!(server.fire.ignite(&mut server.world, 0, 61, 0, 0));
+        assert!(server.fire.ignite(&mut server.world, 0, 61, 0, 0, None));
 
         let mut planks_burned = false;
         let mut saw_fire_delta = false;
@@ -4547,7 +4547,7 @@ mod tests {
             }
         }
         server.world.set_block(1, 61, 0, crate::block::OAK_PLANKS);
-        assert!(server.fire.ignite(&mut server.world, 0, 61, 0, 0));
+        assert!(server.fire.ignite(&mut server.world, 0, 61, 0, 0, None));
         for _ in 0..600 {
             server.tick();
         }

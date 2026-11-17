@@ -153,7 +153,7 @@ pub(crate) fn build_fixture(h: &mut TestHost) {
             h.set_block(x, BASE_Y + 1, z, block::OAK_PLANKS);
             if lit < 240 {
                 let now = h.server.tick_counter;
-                if h.server.fire.ignite(&mut h.server.world, x, BASE_Y + 2, z, now) {
+                if h.server.fire.ignite(&mut h.server.world, x, BASE_Y + 2, z, now, None) {
                     lit += 1;
                 }
             }
@@ -237,7 +237,7 @@ pub(crate) fn script(h: &mut TestHost, tick: u64) {
         500 => {
             let now = h.server.tick_counter;
             for x in 0..6 {
-                let _ = h.server.fire.ignite(&mut h.server.world, x, BASE_Y + 2, 12, now);
+                let _ = h.server.fire.ignite(&mut h.server.world, x, BASE_Y + 2, 12, now, None);
             }
         }
         900 => h.remove_water_source(12, BASE_Y + 1, 18),

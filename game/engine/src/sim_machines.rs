@@ -195,7 +195,16 @@ pub fn step(
     }
     crate::composter::tick_all(ctx.world);
 
-    for pos in crate::power::tick_keg_fuses_bounded(ctx.world, batch.remaining()) {
+    // Tier 3 S2 (T §7.5) — the kegs whose fuse ran out, in cell order (the sweep walks an
+    // unordered map). Every one's lighter row is taken now, whether or not it then goes off, and
+    // before any of them does, so a chain from one cannot hand its lighter to another; the kegs of
+    // this batch are marked so no blast primes them again. A keg held back by a full batch keeps
+    // its row (the sweep did not return it).
+    let mut due = crate::power::tick_keg_fuses_bounded(ctx.world, batch.remaining());
+    due.sort_unstable();
+    let lighters: Vec<Option<crate::authorship::AuthorKey>> = due.iter().map(|&p| ctx.world.take_lighter(p)).collect();
+    ctx.world.places.due_kegs.extend(due.iter().copied());
+    for (pos, by) in due.into_iter().zip(lighters) {
         let mut hits = [0.0; 4];
         let mut close_chests = 0;
         if rules.can_detonate {
@@ -206,6 +215,7 @@ pub fn step(
                 ctx.lava,
                 ctx.registry,
                 pos,
+                by.as_ref(),
             );
             for (slot, body) in locals.positions.iter().enumerate() {
                 if let Some(body) = body {
@@ -238,6 +248,7 @@ pub fn step(
             detonated: rules.can_detonate,
         });
     }
+    ctx.world.places.due_kegs.clear();
 
     let racks: Vec<_> = ctx.world.drying_racks.keys().copied().collect();
     for pos in racks {

@@ -861,12 +861,18 @@ fn update_consumer_or_gate(world: &mut World, p: Pos, now: u64, out: &mut Vec<Bl
             // fires it once, and a re-pulse on an already-burning keg does NOT
             // reset the timer. Detonation (radius/damage) is the game loop's job.
             let now_powered = consumer_powered(world, p);
+            let mut started = false;
             if !on && now_powered {
                 if let Some(dm) = world.power_device_at_mut(p) {
                     if dm.charge == 0 {
                         dm.charge = KEG_FUSE_TICKS;
+                        // Nobody's hand lit this fuse: it has no lighter (T §7.5).
+                        started = true;
                     }
                     dm.on = true;
+                }
+                if started {
+                    world.set_lighter(p, None);
                 }
             } else if on != now_powered
                 && let Some(dm) = world.power_device_at_mut(p) {
@@ -969,6 +975,10 @@ pub(crate) fn tick_keg_fuses_bounded(world: &mut World, limit: usize) -> Vec<Pos
             _ => None,
         })
         .collect();
+    // Tick determinism (Spec 01 §4.1.4): the map is unordered, and a full batch holds back the
+    // keg whose turn comes last, so the sweep goes in cell order.
+    let mut lit = lit;
+    lit.sort_unstable();
     let mut detonations = Vec::new();
     for pos in lit {
         if let Some(d) = world.power_device_at_mut(pos)

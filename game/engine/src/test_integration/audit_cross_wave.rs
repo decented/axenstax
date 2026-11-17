@@ -46,6 +46,7 @@ fn a_host_keg_blast_beside_a_filled_chest_spills_exactly_once() {
         keg,
         crate::explosion::BLAST_RADIUS,
         crate::explosion::KEG_BLAST_POWER,
+        None,
     );
     let host_drops = bones_in(&outcome.spilled);
     assert_eq!(host_drops, 7, "the host's blast spills the chest");

@@ -15,7 +15,9 @@
 
 use ahash::AHashMap;
 
+use crate::authorship::AuthorKey;
 use crate::block;
+use crate::places::protect::spares;
 use crate::world::World;
 
 /// Ticks between events for one fire cell (MC's 30-tick fire tick).
@@ -96,10 +98,20 @@ impl FireSystem {
     /// The target must currently be AIR (ignite an empty cell above/beside
     /// fuel) or a flammable block (consume it directly). Refuses — returning
     /// `false` — beyond [`MAX_ACTIVE_FIRE`] or on any other block.
-    pub fn ignite(&mut self, world: &mut World, x: i32, y: i32, z: i32, now: u64) -> bool {
+    ///
+    /// `by` is whoever lit it: the hand strike's striker (its standing key), `None` for a
+    /// dispenser, lava and lightning. A flammable target that [`spares`] `by` (a player-built
+    /// block in a Place `by` is not of) is not set alight, and nothing is written (T §7.5); an air
+    /// target is lit as before.
+    pub fn ignite(&mut self, world: &mut World, x: i32, y: i32, z: i32, now: u64, by: Option<&AuthorKey>) -> bool {
         if !self.can_ignite(world, x, y, z) {
             return false;
         }
+        if block::flammable(world.get_block(x, y, z)) && spares(world, (x, y, z), by) {
+            return false;
+        }
+        // B4: a person of the place striking an authored block marks it kept (`note_cleared`)
+        // here, before the flame is written; step B4 adds the call.
         world.set_block(x, y, z, block::FIRE);
         world.set_meta((x, y, z), 0);
         // Stagger the first event by a position hash so a row of ignitions
@@ -160,7 +172,7 @@ impl FireSystem {
                 }
                 for &(ex, ey, ez) in &NEIGHBOURS {
                     if block::flammable(world.get_block(ax + ex, ay + ey, az + ez))
-                        && self.ignite(world, ax, ay, az, now)
+                        && self.ignite(world, ax, ay, az, now, None)
                     {
                         lit.push((ax, ay, az));
                         break 'cell;
@@ -236,11 +248,19 @@ impl FireSystem {
             // actual blast at detonate time).
             for &(dx, dy, dz) in &NEIGHBOURS {
                 let npos = (x + dx, y + dy, z + dz);
-                if world.get_block(npos.0, npos.1, npos.2) == block::BLASTING_KEG
-                    && let Some(d) = world.power_device_at_mut(npos)
-                        && d.kind == crate::power::PowerDeviceKind::BlastingKeg && d.charge == 0 {
+                if world.get_block(npos.0, npos.1, npos.2) == block::BLASTING_KEG {
+                    let started = world.power_device_at_mut(npos).is_some_and(|d| {
+                        let starts = d.kind == crate::power::PowerDeviceKind::BlastingKeg && d.charge == 0;
+                        if starts {
                             d.charge = crate::power::KEG_FUSE_TICKS;
                         }
+                        starts
+                    });
+                    if started {
+                        // A fire lit this fuse, whoever lit the fire: no lighter (T §7.5).
+                        world.set_lighter(npos, None);
+                    }
+                }
             }
 
             // Spread = consume one adjacent flammable (hash-picked), becoming
@@ -248,8 +268,12 @@ impl FireSystem {
             let mut fuel: Vec<(i32, i32, i32)> = Vec::new();
             for &(dx, dy, dz) in &NEIGHBOURS {
                 let np = (x + dx, y + dy, z + dz);
+                // A player-built block in a place is never fuel for spread, whoever lit the first
+                // flame (T §7.5): it is neither picked nor counted, so a fire with only such fuel
+                // round it starves and burns out.
                 if world.is_column_present_at(np.0, np.2)
                     && block::flammable(world.get_block(np.0, np.1, np.2))
+                    && !spares(world, np, None)
                 {
                     fuel.push(np);
                 }
@@ -311,7 +335,7 @@ mod tests {
         stone_pad(&mut w);
         w.set_block(1, 10, 0, block::OAK_PLANKS);
         let mut fs = FireSystem::new();
-        assert!(fs.ignite(&mut w, 0, 10, 0, 0), "ignite the air cell beside the planks");
+        assert!(fs.ignite(&mut w, 0, 10, 0, 0, None), "ignite the air cell beside the planks");
         // Sample per tick: the planks must pass through FIRE (consumed by the
         // spread) before the whole blaze starves and burns out to AIR.
         let mut planks_caught_fire = false;
@@ -335,7 +359,7 @@ mod tests {
         let mut w = World::new();
         stone_pad(&mut w);
         let mut fs = FireSystem::new();
-        assert!(fs.ignite(&mut w, 0, 10, 0, 0));
+        assert!(fs.ignite(&mut w, 0, 10, 0, 0, None));
         run(&mut fs, &mut w, 1, 4, false, true);
         assert_eq!(w.get_block(0, 10, 0), block::AIR, "no fuel → burns out");
         assert_eq!(fs.active(), 0, "cell bookkeeping cleared");
@@ -349,7 +373,7 @@ mod tests {
         stone_pad(&mut w);
         // Refill fuel around the fire every tick so it never starves.
         let mut fs = FireSystem::new();
-        assert!(fs.ignite(&mut w, 0, 10, 0, 0));
+        assert!(fs.ignite(&mut w, 0, 10, 0, 0, None));
         let mut alive_events = 0u32;
         for t in 1..(MAX_AGE as u64 + 4) * (FIRE_EVENT_INTERVAL + 10) {
             // Keep one neighbour flammable but NOT convertible: replace any
@@ -380,7 +404,7 @@ mod tests {
         stone_pad(&mut w);
         w.set_block(1, 10, 0, block::OAK_PLANKS); // fuelled, so only rain kills it early
         let mut fs = FireSystem::new();
-        assert!(fs.ignite(&mut w, 0, 10, 0, 0));
+        assert!(fs.ignite(&mut w, 0, 10, 0, 0, None));
         // The 40% hash roll varies with `now` — within a handful of events the
         // douse must land (deterministically, for this position/seed stream).
         run(&mut fs, &mut w, 1, 8, true, false);
@@ -393,7 +417,7 @@ mod tests {
         stone_pad(&mut w);
         w.set_block(1, 10, 0, block::OAK_PLANKS);
         let mut fs = FireSystem::new();
-        assert!(fs.ignite(&mut w, 0, 10, 0, 0));
+        assert!(fs.ignite(&mut w, 0, 10, 0, 0, None));
         run(&mut fs, &mut w, 1, MAX_AGE as u64 + 3, false, false);
         assert_eq!(w.get_block(1, 10, 0), block::OAK_PLANKS, "toggle off: fuel untouched");
         assert_eq!(w.get_block(0, 10, 0), block::AIR, "fire still burnt out");
@@ -412,7 +436,7 @@ mod tests {
             ),
         );
         let mut fs = FireSystem::new();
-        assert!(fs.ignite(&mut w, 0, 10, 0, 0));
+        assert!(fs.ignite(&mut w, 0, 10, 0, 0, None));
         run(&mut fs, &mut w, 1, 2, false, true);
         let d = w.power_device_at((1, 10, 0)).expect("keg device present");
         assert_eq!(
@@ -430,7 +454,7 @@ mod tests {
         // Try to light far more cells than the cap allows.
         'outer: for x in 0..40 {
             for z in 0..40 {
-                if fs.ignite(&mut w, x, 30, z, 0) {
+                if fs.ignite(&mut w, x, 30, z, 0, None) {
                     placed += 1;
                 } else {
                     break 'outer;
@@ -438,7 +462,7 @@ mod tests {
             }
         }
         assert_eq!(placed, MAX_ACTIVE_FIRE, "cap stops the {placed}th ignition");
-        assert!(!fs.ignite(&mut w, 100, 30, 100, 0), "over cap refuses");
+        assert!(!fs.ignite(&mut w, 100, 30, 100, 0, None), "over cap refuses");
     }
 
     #[test]
@@ -446,7 +470,7 @@ mod tests {
         let mut w = World::new();
         w.set_block(0, 10, 0, block::STONE);
         let mut fs = FireSystem::new();
-        assert!(!fs.ignite(&mut w, 0, 10, 0, 0), "can't set stone itself alight");
+        assert!(!fs.ignite(&mut w, 0, 10, 0, 0, None), "can't set stone itself alight");
         assert_eq!(w.get_block(0, 10, 0), block::STONE);
     }
 
@@ -481,9 +505,9 @@ mod tests {
         }
         w.set_block(16, 10, 0, block::OAK_PLANKS);
         let mut fs = FireSystem::new();
-        assert!(fs.ignite(&mut w, 15, 10, 0, 0));
+        assert!(fs.ignite(&mut w, 15, 10, 0, 0, None));
         // A fire inside the column that is about to be evicted.
-        assert!(fs.ignite(&mut w, 16, 10, 1, 0));
+        assert!(fs.ignite(&mut w, 16, 10, 1, 0, None));
         assert!(w.evict_column(1, 0));
         run(&mut fs, &mut w, 1, 6, false, true);
         assert_eq!(w.get_block(16, 10, 0), block::OAK_PLANKS, "no spread into evicted planks");
@@ -513,9 +537,9 @@ mod tests {
             w.set_block(1, 10, 0, door);
             w.set_block(1, 11, 0, door);
             let mut fs = FireSystem::new();
-            assert!(fs.ignite(&mut w, 0, 10, 0, 0), "light the air cell beside the door");
-            assert!(fs.ignite(&mut w, 0, 11, 0, 0));
-            assert!(!fs.ignite(&mut w, 1, 10, 0, 0), "can't set the door itself alight");
+            assert!(fs.ignite(&mut w, 0, 10, 0, 0, None), "light the air cell beside the door");
+            assert!(fs.ignite(&mut w, 0, 11, 0, 0, None));
+            assert!(!fs.ignite(&mut w, 1, 10, 0, 0, None), "can't set the door itself alight");
             for t in 1..5 * (FIRE_EVENT_INTERVAL + 10) {
                 fs.tick(&mut w, t, false, true);
             }

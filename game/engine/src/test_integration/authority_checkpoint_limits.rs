@@ -258,7 +258,7 @@ fn act(h: &mut TestHost, walk: &mut Walk) {
     match walk.next(10) {
         0 => h.set_block(x, y, z, crate::block::STONE),
         1 => h.set_block(x, y, z, crate::block::AIR),
-        2 => { let _ = h.server.fire.ignite(&mut h.server.world, x, y, z, tick); }
+        2 => { let _ = h.server.fire.ignite(&mut h.server.world, x, y, z, tick, None); }
         3 => h.set_block(x, y, z, crate::block::WATER),
         4 => h.set_block(x, y, z, crate::block::LAVA),
         5 => {

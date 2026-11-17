@@ -262,7 +262,7 @@ fn a_hearth_survives_a_keg_a_piston_and_fire() {
     // A blast whose centre is a block away: the soft blocks round it go, the Hearth does not.
     w.set_block(41, 64, 40, block::DIRT);
     w.set_block(39, 64, 40, block::BLASTING_KEG);
-    let out = resolve_blast(w, (39, 64, 40), BLAST_RADIUS, KEG_BLAST_POWER);
+    let out = resolve_blast(w, (39, 64, 40), BLAST_RADIUS, KEG_BLAST_POWER, None);
     assert!(out.destroyed.iter().any(|(p, _)| *p == (41, 64, 40)), "the control: the blast clears the dirt");
     assert_eq!(w.get_block(40, 64, 40), block::HEARTH, "a Hearth is blast-proof");
     assert!(!out.destroyed.iter().any(|(p, _)| *p == cell));
@@ -279,11 +279,11 @@ fn a_hearth_survives_a_keg_a_piston_and_fire() {
     assert!(crate::piston::pushable_column(w, (40, 64, 40), (1, 0, 0)).is_none(), "nothing starts from a Hearth");
     // Fire: never ignited, never spread into, a joiner's FIRE edit is refused (in places_joined).
     let mut fire = FireSystem::new();
-    assert!(!fire.ignite(w, 40, 64, 40, 0), "a Hearth is not flammable: never ignited");
+    assert!(!fire.ignite(w, 40, 64, 40, 0, None), "a Hearth is not flammable: never ignited");
     w.set_block(40, 64, 41, block::OAK_PLANKS);
     w.set_block(41, 64, 40, block::OAK_PLANKS);
     w.set_block(40, 64, 39, block::OAK_PLANKS);
-    assert!(fire.ignite(w, 41, 65, 40, 0));
+    assert!(fire.ignite(w, 41, 65, 40, 0, None));
     for t in 1..400 {
         fire.tick(w, t, false, true);
         assert_eq!(w.get_block(40, 64, 40), block::HEARTH, "spread never takes a Hearth (tick {t})");

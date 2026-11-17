@@ -434,6 +434,10 @@ pub struct Places {
     pub crews: BTreeSet<Cell>,
     pub shelf_days: BTreeMap<Cell, ShelfDay>,
     pub lighters: BTreeMap<Cell, AuthorKey>,
+    /// Runtime, never saved: the kegs whose fuse ran out this machine step and that have not yet
+    /// gone off. `sim_machines::step` fills it and empties it around its detonations, so a blast
+    /// leaves such a keg alone (it is not unlit, and is not primed again by the chain, T §7.5).
+    pub due_kegs: BTreeSet<Cell>,
     /// Runtime: the halo list `safe_at` consults. Empty until S9.
     pub halos: Vec<Halo>,
 }
@@ -450,6 +454,7 @@ impl Default for Places {
             crews: BTreeSet::new(),
             shelf_days: BTreeMap::new(),
             lighters: BTreeMap::new(),
+            due_kegs: BTreeSet::new(),
             halos: Vec::new(),
         }
     }

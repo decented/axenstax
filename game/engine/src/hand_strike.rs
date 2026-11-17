@@ -16,10 +16,12 @@
 //! - a joined client's request ([`strike_request`]): nothing at all from a Strict seat (a legacy
 //!   `ItemAction` from it closes its session, and Strict has no block use yet, T §15).
 //!
-//! Step B2 adds, at the marked places only: `places::protect::spares`, the lighter rows
-//! (`World::places.lighters`), and `ignite` taking `by`. Nothing here depends on them.
+//! Step B2 (what a place spares): the striker's standing key `by` goes through [`strike`] to the
+//! keg's lighter row (`World::places.lighters`) and to `FireSystem::ignite`, and a guest's strike
+//! on an authored block is refused before anything is paid ([`guest_refused`]).
 
 use crate::block;
+use crate::authorship::AuthorKey;
 use crate::block_use::{lighter_of, Lighter};
 use crate::fire::FireSystem;
 use crate::hands::Hand;
@@ -65,10 +67,27 @@ pub fn would_take(world: &World, fire: &FireSystem, cell: (i32, i32, i32)) -> bo
     crate::tool_uses::flame_sets_alight(b) && fire.can_ignite(world, x, y, z)
 }
 
+/// Is a strike at `cell` by `by` refused because the block there spares `by` (T §7.5)? A guest's
+/// strike on a player-built block in a place is: for a keg, only when it is another player's (a
+/// guest may light a keg of their own, or one nobody placed); for a flammable block, whoever
+/// built it. The arms refuse here before anything is paid (a seat sees `TOAST_GUEST`, a joiner
+/// gets `NotHere`), and [`strike`] asks it again, so no caller can skip it.
+pub fn guest_refused(world: &World, cell: (i32, i32, i32), by: Option<&AuthorKey>) -> bool {
+    let b = world.get_block(cell.0, cell.1, cell.2);
+    if !crate::places::protect::spares(world, cell, by) {
+        return false;
+    }
+    if b == block::BLASTING_KEG {
+        world.author_at(cell.0, cell.1, cell.2) != by
+    } else {
+        crate::tool_uses::flame_sets_alight(b)
+    }
+}
+
 /// Light the fuse of the keg at `cell` (it makes the device if there is none, as the electrical
 /// paths do). `true` when a fuse was started; a keg whose fuse already burns is not lit again.
 /// Detonation is the machine sweep's job (`sim_machines`, `tick_keg_fuses_bounded`).
-fn light_keg(world: &mut World, cell: (i32, i32, i32)) -> bool {
+fn light_keg(world: &mut World, cell: (i32, i32, i32), by: Option<&AuthorKey>) -> bool {
     if world.power_device_at(cell).is_none() {
         world.insert_power_device(
             cell,
@@ -78,6 +97,8 @@ fn light_keg(world: &mut World, cell: (i32, i32, i32)) -> bool {
     match world.power_device_at_mut(cell) {
         Some(d) if d.kind == crate::power::PowerDeviceKind::BlastingKeg && d.charge == 0 => {
             d.charge = crate::power::KEG_FUSE_TICKS;
+            // The lighter of this fuse is the striker (T §7.5); no key, no row.
+            world.set_lighter(cell, by);
             true
         }
         _ => false,
@@ -85,12 +106,12 @@ fn light_keg(world: &mut World, cell: (i32, i32, i32)) -> bool {
 }
 
 /// Set the block at `cell` itself alight (not the cell in front of it) and relight it: the old
-/// block's light goes, the flame's comes. `true` when the fire took.
-fn set_alight(world: &mut World, fire: &mut FireSystem, registry: &block::BlockRegistry, cell: (i32, i32, i32), tick: u64) -> bool {
+/// block's light goes, the flame's comes. `true` when the fire took. `ignite` is given the
+/// striker's key and refuses a block that spares it.
+fn set_alight(world: &mut World, fire: &mut FireSystem, registry: &block::BlockRegistry, cell: (i32, i32, i32), tick: u64, by: Option<&AuthorKey>) -> bool {
     let (x, y, z) = cell;
     let old = world.get_block(x, y, z);
-    // B2: `ignite` takes `by` (the striker's key) here and refuses a spared block; the hand strike passes its own.
-    if !fire.ignite(world, x, y, z, tick) {
+    if !fire.ignite(world, x, y, z, tick, by) {
         return false;
     }
     crate::lighting::update_for_block_change(world, cell, old, block::FIRE, registry);
@@ -101,12 +122,22 @@ fn set_alight(world: &mut World, fire: &mut FireSystem, registry: &block::BlockR
 /// (a door, trapdoor or fence gate is neither: `tool_uses::flame_sets_alight`). `None` when
 /// nothing took: another block, a keg already burning, or the fire cap. The caller has judged
 /// reach, play mode and who may touch the cell, and has the lighter.
-pub fn strike(world: &mut World, fire: &mut FireSystem, registry: &block::BlockRegistry, cell: (i32, i32, i32), tick: u64) -> Option<Struck> {
+pub fn strike(
+    world: &mut World,
+    fire: &mut FireSystem,
+    registry: &block::BlockRegistry,
+    cell: (i32, i32, i32),
+    tick: u64,
+    by: Option<&AuthorKey>,
+) -> Option<Struck> {
     let b = world.get_block(cell.0, cell.1, cell.2);
+    if guest_refused(world, cell, by) {
+        return None;
+    }
     if b == block::BLASTING_KEG {
-        light_keg(world, cell).then_some(Struck::Keg)
+        light_keg(world, cell, by).then_some(Struck::Keg)
     } else if crate::tool_uses::flame_sets_alight(b) {
-        set_alight(world, fire, registry, cell, tick).then_some(Struck::Flame)
+        set_alight(world, fire, registry, cell, tick, by).then_some(Struck::Flame)
     } else {
         None
     }
@@ -124,9 +155,10 @@ pub fn strike_by_hand(
     registry: &block::BlockRegistry,
     cell: (i32, i32, i32),
     tick: u64,
+    by: Option<&AuthorKey>,
 ) -> Option<(Struck, Option<crate::inventory::ToolUseInfo>)> {
     let lighter = hand_lighter(slot.held_for_use(hand).map(|s| &s.item))?;
-    let struck = strike(world, fire, registry, cell, tick)?;
+    let struck = strike(world, fire, registry, cell, tick, by)?;
     let wear = if lighter == Lighter::FlintAndSteel { slot.use_tool_for(hand) } else { None };
     Some((struck, wear))
 }

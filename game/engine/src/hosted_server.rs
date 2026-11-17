@@ -6955,6 +6955,16 @@ impl HostedServer {
         }
         if sp.server_simulated {
             self.remote_may_touch(sp, bc.x, bc.z)?;
+            // Tier 3 S2 (T §7.5) — a strike is a request now, so an honest client never sends a
+            // block change whose new block is `FIRE`; one that does is refused when the cell it
+            // replaces spares `None` (a player-built block in a place), for members and guests
+            // alike, before the Commons rule is asked.
+            if bc.new_block == crate::block::FIRE
+                && current != crate::block::FIRE
+                && crate::places::protect::spares(&self.server.world, (bc.x, bc.y, bc.z), None)
+            {
+                return Err(EditRefusal::Protected);
+            }
             if current != bc.new_block {
                 self.remote_authored_allows(i, bc.x, bc.y, bc.z)?;
             }

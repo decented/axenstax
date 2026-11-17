@@ -16,8 +16,11 @@
 //! from that hand, only when the strike took (the Firestarter never wears). A lit fire reaches
 //! everyone as a block change; a lit fuse is the machine sweep's to count down.
 //!
-//! Step B2 adds, at the marked places only: the keg's `spares` refusal, the lighter row, and
-//! `ignite`'s `by`.
+//! Step B2: the joiner's verified npub (`joiner_author_key`) is the striker's key, passed to
+//! `hand_strike::strike` for the keg's lighter row and `ignite`'s `by`; a joiner with no verified
+//! key has none, so its keg spares as a guest's does. A strike that spares the striker (a guest's,
+//! on a player-built block in a place, or on another player's keg) is refused before anything is
+//! believed or paid, with `NotHere`.
 use super::*;
 use crate::item_actions::ItemNote;
 
@@ -56,8 +59,13 @@ impl HostedServer {
             self.refuse_item_action(i, seq, ItemNote::NotHere);
             return true;
         }
-        // B2: refuse here, before anything is believed or paid, when the keg `spares` this
-        // joiner's key (`joiner_author_key`) and its recorded author is someone else (`NotHere`).
+        // A guest's strike on a block that spares it (T §7.5) is refused before anything is believed
+        // or paid: nothing lit, nothing worn.
+        let by = self.joiner_author_key(i);
+        if crate::hand_strike::guest_refused(&self.server.world, pos, by.as_ref()) {
+            self.refuse_item_action(i, seq, ItemNote::NotHere);
+            return true;
+        }
         // Nothing to take (a fuse already burning, the fire cap): refused, nothing worn.
         if !crate::hand_strike::would_take(&self.server.world, &self.server.fire, pos) {
             self.refuse_item_action(i, seq, ItemNote::NotHere);
@@ -98,12 +106,10 @@ impl HostedServer {
         }
         let server = &mut self.server;
         let tick = server.tick_counter;
-        let Some(struck) = crate::hand_strike::strike(&mut server.world, &mut server.fire, &server.registry, pos, tick) else {
+        let Some(struck) = crate::hand_strike::strike(&mut server.world, &mut server.fire, &server.registry, pos, tick, by.as_ref()) else {
             self.refuse_item_action(i, seq, ItemNote::NotHere);
             return true;
         };
-        // B2: write the joiner's verified npub (`joiner_author_key`) as the keg's lighter row here
-        // (`World::places.lighters`); a joiner with no verified key writes no row.
         if struck == crate::hand_strike::Struck::Flame {
             let (x, y, z) = pos;
             let meta = self.server.world.meta_at(x, y, z);

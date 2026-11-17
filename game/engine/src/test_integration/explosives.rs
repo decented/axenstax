@@ -116,6 +116,7 @@ fn a_keg_blast_clears_terrain_but_leaves_no_proof_of_play_work() {
         (1, 1, 1),
         explosion::BLAST_RADIUS,
         explosion::KEG_BLAST_POWER,
+        None,
     );
 
     assert!(!outcome.destroyed.is_empty(), "the blast cleared a crater");
@@ -137,6 +138,7 @@ fn a_blast_chain_ignites_a_neighbouring_keg_which_then_detonates() {
         (0, 0, 0),
         explosion::BLAST_RADIUS,
         explosion::KEG_BLAST_POWER,
+        None,
     );
 
     // The detonated keg is gone; the neighbour chain-ignited but still stands.
@@ -183,6 +185,7 @@ fn bedrock_immovably_contains_a_blast() {
         (0, 0, 0),
         explosion::BLAST_RADIUS,
         explosion::KEG_BLAST_POWER,
+        None,
     );
 
     // Only the keg itself (soft) is cleared; every bedrock cell holds.

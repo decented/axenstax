@@ -307,7 +307,7 @@ pub fn realise_order(
         EjectKind::Ignite => {
             // Through the same FireSystem seam as the hand path (target-is-AIR
             // + flammable-neighbour rules enforced inside ignite).
-            let lit = ctx.fire.ignite(ctx.world, tx, ty, tz, ctx.tick);
+            let lit = ctx.fire.ignite(ctx.world, tx, ty, tz, ctx.tick, None);
             if lit {
                 crate::lighting::update_for_block_change(
                     ctx.world,

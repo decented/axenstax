@@ -300,15 +300,15 @@ fn a_lent_host_seat_strikes_with_a_lighter_in_the_off_hand() {
                 None => (&mut rig.hs.server.world, &mut rig.hs.server.fire),
             };
             let (keg_at, plank_at) = ((keg[0], keg[1], keg[2]), (plank[0], plank[1], plank[2]));
-            let (struck, keg_wear) = crate::hand_strike::strike_by_hand(&mut seat, hand, world, fire, &registry, keg_at, tick)
+            let (struck, keg_wear) = crate::hand_strike::strike_by_hand(&mut seat, hand, world, fire, &registry, keg_at, tick, None)
                 .unwrap_or_else(|| panic!("{label}: the keg takes the strike ({off:?})"));
             assert_eq!(struck, crate::hand_strike::Struck::Keg);
             // A keg already burning takes no second strike and costs nothing.
             assert!(
-                crate::hand_strike::strike_by_hand(&mut seat, hand, world, fire, &registry, keg_at, tick).is_none(),
+                crate::hand_strike::strike_by_hand(&mut seat, hand, world, fire, &registry, keg_at, tick, None).is_none(),
                 "{label}: a burning keg is not struck again"
             );
-            let (struck, plank_wear) = crate::hand_strike::strike_by_hand(&mut seat, hand, world, fire, &registry, plank_at, tick)
+            let (struck, plank_wear) = crate::hand_strike::strike_by_hand(&mut seat, hand, world, fire, &registry, plank_at, tick, None)
                 .unwrap_or_else(|| panic!("{label}: the plank takes the strike ({off:?})"));
             assert_eq!(struck, crate::hand_strike::Struck::Flame);
             assert_eq!((keg_wear.is_some(), plank_wear.is_some()), (wears, wears), "{label}: only flint and steel wears, once per strike that took");
@@ -334,7 +334,7 @@ fn a_lent_host_seat_strikes_with_a_lighter_in_the_off_hand() {
             None => (&mut rig.hs.server.world, &mut rig.hs.server.fire),
         };
         let registry = block::BlockRegistry::new();
-        assert!(crate::hand_strike::strike_by_hand(&mut stick, Hand::Off, world, fire, &registry, (keg[0], keg[1], keg[2]), 0).is_none());
+        assert!(crate::hand_strike::strike_by_hand(&mut stick, Hand::Off, world, fire, &registry, (keg[0], keg[1], keg[2]), 0, None).is_none());
     }
 }
 
@@ -349,7 +349,7 @@ fn a_local_strike_sets_nothing_alight_on_a_gate_a_door_or_a_trapdoor() {
     for (n, b) in [block::OAK_FENCE_GATE, block::OAK_DOOR, block::OAK_TRAPDOOR].into_iter().enumerate() {
         let cell = (n as i32, 64, 0);
         world.set_block(cell.0, cell.1, cell.2, b);
-        assert!(crate::hand_strike::strike_by_hand(&mut seat, Hand::Off, &mut world, &mut fire, &registry, cell, 0).is_none(), "block {b}");
+        assert!(crate::hand_strike::strike_by_hand(&mut seat, Hand::Off, &mut world, &mut fire, &registry, cell, 0, None).is_none(), "block {b}");
         assert_eq!(world.get_block(cell.0, cell.1, cell.2), b, "nothing burns");
     }
     assert_eq!(fire.active(), 0);
@@ -357,7 +357,7 @@ fn a_local_strike_sets_nothing_alight_on_a_gate_a_door_or_a_trapdoor() {
     for (n, b) in [block::OAK_LOG, block::OAK_LEAVES, block::OAK_PLANKS].into_iter().enumerate() {
         let cell = (n as i32, 66, 0);
         world.set_block(cell.0, cell.1, cell.2, b);
-        let struck = crate::hand_strike::strike_by_hand(&mut seat, Hand::Off, &mut world, &mut fire, &registry, cell, 0);
+        let struck = crate::hand_strike::strike_by_hand(&mut seat, Hand::Off, &mut world, &mut fire, &registry, cell, 0, None);
         assert!(matches!(struck, Some((crate::hand_strike::Struck::Flame, _))), "block {b}");
         assert_eq!(world.get_block(cell.0, cell.1, cell.2), block::FIRE);
     }

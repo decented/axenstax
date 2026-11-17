@@ -2689,6 +2689,11 @@ impl World {
             if block == block::AIR && !self.authors.is_empty() {
                 self.authors.clear_cell((cx, cy, cz), crate::authorship::cell_of(x, y, z));
             }
+            // Living world Tier 3 S2 — a keg gone from its cell (a break, a blast, anything written
+            // over it) takes its lighter row with it (T §7.5); the fallback sweep drops any other.
+            if was == block::BLASTING_KEG && block != block::BLASTING_KEG {
+                self.places.lighters.remove(&(x, y, z));
+            }
             // Living world Tier 2 S8 — a Blighted Crop's meta byte is the crop kind
             // it remembers, per-cell state of that block alone: whatever leaves
             // the cell (a break by any seat, a blast, a flood, a piston) takes

@@ -380,7 +380,7 @@ pub fn ignite_strike(
     tick: u64,
 ) -> bool {
     let (x, y, z) = cell;
-    if !fire.ignite(world, x, y, z, tick) {
+    if !fire.ignite(world, x, y, z, tick, None) {
         return false;
     }
     crate::lighting::update_for_block_change(world, cell, crate::block::AIR, crate::block::FIRE, registry);

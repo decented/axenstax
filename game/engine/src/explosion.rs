@@ -254,11 +254,44 @@ pub fn resolve_blast(
     center: (i32, i32, i32),
     radius: f32,
     power: f32,
+    by: Option<&crate::authorship::AuthorKey>,
 ) -> BlastOutcome {
     let positions = blocks_in_blast(center, radius, power, |x, y, z| world.get_block(x, y, z));
     let mut destroyed = Vec::new();
     let mut chained = Vec::new();
     let mut spilled = Vec::new();
+    // Tier 3 S2 (T §7.5) — the kegs first, before `spares` is asked of any cell: each is chain-lit
+    // as built (not cleared), with this blast's own lighter, or none when the blast has none.
+    for &p in &positions {
+        if p == center || world.get_block(p.0, p.1, p.2) != block::BLASTING_KEG {
+            continue;
+        }
+        // A keg whose fuse ran out this very machine step and has not yet gone off is not unlit:
+        // it is left alone, and goes off with its own lighter (taken before any went off).
+        if world.places.due_kegs.contains(&p) {
+            continue;
+        }
+        // Sympathetic detonation — light the neighbour's fuse short instead
+        // of vaporising it. Lazily ensure it's a PowerDevice keg.
+        let lit = world.power_device_at(p).is_some_and(|d| d.charge > 0);
+        if !lit {
+            if world.power_device_at(p).is_none() {
+                world.insert_power_device(
+                    p,
+                    crate::power::PowerDeviceData::new(
+                        crate::power::PowerDeviceKind::BlastingKeg,
+                        crate::meta::Facing::Up,
+                    ),
+                );
+            }
+            if let Some(d) = world.power_device_at_mut(p) {
+                d.charge = CHAIN_FUSE_TICKS;
+            }
+            // The chain's lighter is the blast's own (or none); a fuse already burning keeps its row.
+            world.set_lighter(p, by);
+        }
+        chained.push(p);
+    }
     for p in positions {
         let id = world.get_block(p.0, p.1, p.2);
         if id == block::AIR {
@@ -266,26 +299,18 @@ pub fn resolve_blast(
             continue;
         }
         if id == block::BLASTING_KEG && p != center {
-            // Sympathetic detonation — light the neighbour's fuse short instead
-            // of vaporising it. Lazily ensure it's a PowerDevice keg.
-            let lit = world.power_device_at(p).is_some_and(|d| d.charge > 0);
-            if !lit {
-                if world.power_device_at(p).is_none() {
-                    world.insert_power_device(
-                        p,
-                        crate::power::PowerDeviceData::new(
-                            crate::power::PowerDeviceKind::BlastingKeg,
-                            crate::meta::Facing::Up,
-                        ),
-                    );
-                }
-                if let Some(d) = world.power_device_at_mut(p) {
-                    d.charge = CHAIN_FUSE_TICKS;
-                }
-            }
-            chained.push(p);
+            // Chained (or left alone) above, never vaporised.
             continue;
         }
+        // The centre, the keg that went off, is always consumed; every other cell that spares
+        // `by` (a player-built block in a place `by` is not of) is left standing with its
+        // contents, so nothing spills.
+        if p != center && crate::places::protect::spares(world, p, by) {
+            continue;
+        }
+        // B4: a blast with a lighter calls `note_cleared(world, p, by)` here, before the cell is
+        // cleared, and a consumed centre keg whose lighter is not of its Place goes through
+        // `forget_cells`; step B4 adds both.
         // Demolition: clear to AIR. The block itself drops nothing (no work,
         // no HMAC strike), but whatever it STORED spills.
         let (stacks, side_cleared) = spill_block_contents(world, p);
@@ -328,8 +353,9 @@ pub fn detonate_keg_core(
     lava: &mut crate::lava::LavaSystem,
     registry: &crate::block::BlockRegistry,
     pos: (i32, i32, i32),
+    by: Option<&crate::authorship::AuthorKey>,
 ) -> KegBlast {
-    let outcome = resolve_blast(world, pos, BLAST_RADIUS, KEG_BLAST_POWER);
+    let outcome = resolve_blast(world, pos, BLAST_RADIUS, KEG_BLAST_POWER, by);
     // Audit 2026-09-27 — blasted fluid cells go through the same source
     // bookkeeping as a pickaxe/bucket removal (no phantom sources; the
     // crater's neighbours wake and flow in).
@@ -511,7 +537,7 @@ mod tests {
         }
         w.set_block(3, 3, 3, block::FEAST_MARKER);
         w.set_meta((3, 3, 3), 37);
-        resolve_blast(&mut w, (3, 3, 4), BLAST_RADIUS, KEG_BLAST_POWER);
+        resolve_blast(&mut w, (3, 3, 4), BLAST_RADIUS, KEG_BLAST_POWER, None);
         assert_eq!(w.get_block(3, 3, 3), block::AIR, "the marker is demolished");
         assert_eq!(w.meta_at(3, 3, 3), 0, "and its guest count goes with it");
     }
@@ -586,7 +612,7 @@ mod tests {
         w.set_block(2, 3, 3, block::BLASTING_KEG); // a neighbour to chain-ignite
         assert_eq!(w.total_work, 0);
 
-        let outcome = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER);
+        let outcome = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER, None);
 
         assert_eq!(w.get_block(3, 3, 3), block::AIR, "the ore is demolished");
         assert_eq!(w.total_work, 0, "a blast accrues NO Proof-of-Play work — demolition, not mining");
@@ -621,7 +647,7 @@ mod tests {
                 }
             }
         }
-        let outcome = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER);
+        let outcome = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER, None);
         assert!(outcome.destroyed.is_empty(), "bedrock is immune — nothing cleared");
         assert_eq!(w.get_block(3, 3, 3), block::BEDROCK, "bedrock holds at the centre");
     }
@@ -644,7 +670,7 @@ mod tests {
         let mut w = World::new();
         stone_cube(&mut w);
         w.set_block(3, 4, 3, block::OBSIDIAN);
-        resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER);
+        resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER, None);
         assert_eq!(w.get_block(3, 4, 3), block::OBSIDIAN, "an obsidian vault holds");
     }
 
@@ -666,7 +692,7 @@ mod tests {
             (4, 3, 3),
             crate::vendor::VendorData { stock: 7, escrow_sats: 50, ..Default::default() },
         );
-        let out = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER);
+        let out = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER, None);
         assert_eq!(w.get_block(4, 3, 3), block::VENDOR_BLOCK, "the vendor stands");
         let v = w.vendor_at((4, 3, 3)).expect("the vendor's entity survives");
         assert_eq!((v.stock, v.escrow_sats), (7, 50), "stock + escrow untouched");
@@ -702,7 +728,7 @@ mod tests {
         c.slots[9] = Some(ItemStack::new_material(MaterialId::Coal, 5));
         w.insert_chest((4, 3, 3), c);
 
-        let out = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER);
+        let out = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER, None);
 
         assert_eq!(w.get_block(4, 3, 3), block::AIR, "the chest itself is demolished");
         assert!(w.chest_at((4, 3, 3)).is_none(), "no orphaned ChestData");
@@ -727,7 +753,7 @@ mod tests {
         water.add_source(3, 3, 3);
         let _ = water.tick_spread(&mut w);
 
-        let out = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER);
+        let out = resolve_blast(&mut w, (3, 3, 3), BLAST_RADIUS, KEG_BLAST_POWER, None);
         notify_fluids_of_blast(&mut water, &mut lava, &w, &out.destroyed);
 
         assert!(!water.is_source(3, 3, 3), "no phantom source left in the crater");

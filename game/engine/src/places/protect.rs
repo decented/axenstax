@@ -1,12 +1,19 @@
-//! What a place protects (Tier 3 spec §7.5): the Place blocks.
+//! What a place protects (Tier 3 spec §7.5): the Place blocks, and what a blast or a flame spares.
 //!
 //! The Hearth, and from S3 the Works blocks, hold against every blast, piston and fire, and
 //! are never moved or burnt whoever asks. Every engine path that destroys or moves a block asks
 //! [`is_place_block`] (one predicate; S3 adds its ids here and nowhere else) and, where the
 //! question is "does a standing Place name this cell", [`standing_hearth_at`].
+//!
+//! The one predicate for an authored block is [`spares`]: every blast (`explosion::resolve_blast`),
+//! every ignition (`FireSystem::ignite`), the spread step of `FireSystem::tick`, a hand strike's
+//! refusal and a joiner's `FIRE` edit ask it, and nothing else decides.
 
+use super::standing::{is_founder, is_member};
 use super::state::{Cell, Place, PlaceKey, Places};
+use crate::authorship::AuthorKey;
 use crate::block::{self, BlockId};
+use crate::world::World;
 
 /// Is this one of the blocks a place protects: a Hearth now, the Works blocks from S3?
 pub const fn is_place_block(id: BlockId) -> bool {
@@ -24,4 +31,23 @@ pub fn standing_hearth_at(places: &Places, cell: Cell) -> Option<&Place> {
 /// cell already holding a standing Place's Hearth, at no material cost (T §7.5).
 pub fn plan_skips(places: &Places, plan_block: BlockId, cell: Cell, standing_block: BlockId) -> bool {
     plan_block == block::HEARTH || (standing_block == block::HEARTH && standing_hearth_at(places, cell).is_some())
+}
+
+/// Does a blast or a flame at `cell`, lit by `by`, leave the block there standing (T §7.5)? True
+/// when the world has a pace and is in Survival (`World::places.creative` is false), the cell lies
+/// inside a Place (of any kind: a Place whose Hearth was broken keeps its footprint and its rows
+/// until it is forgotten), holds a block with a recorded author, and `by` is neither that Place's
+/// founder nor one of its members. `None` is never of a place. Asked per affected cell, of that
+/// cell's own Place, at the moment the blast or flame resolves.
+pub fn spares(world: &World, cell: Cell, by: Option<&AuthorKey>) -> bool {
+    if world.pace == 0 || world.places.creative || world.places.places.is_empty() {
+        return false;
+    }
+    if world.author_at(cell.0, cell.1, cell.2).is_none() {
+        return false;
+    }
+    let Some(place) = world.places.place_at_column(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2)) else {
+        return false;
+    };
+    !(is_founder(place, by) || is_member(place, by))
 }

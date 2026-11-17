@@ -23622,15 +23622,19 @@ impl super::GameState {
         if !self.seat_may_strike_at(pidx, pos) {
             return;
         }
-        // B2: refuse here, before anything is paid, when the keg `spares` this seat's key and its
-        // recorded author is someone else (toast "Only people of this place can change that.").
+        // A keg the striker is not of the place for and another player placed is refused before
+        // anything is paid (T §7.5); a keg of their own, or one nobody placed, is lit.
         let cell = (pos[0], pos[1], pos[2]);
+        let by = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
+        if crate::hand_strike::guest_refused(&self.world, cell, by.as_ref()) {
+            self.toast = Some((crate::places::hearth::TOAST_GUEST.to_string(), Instant::now() + Duration::from_secs(2)));
+            return;
+        }
         let Some((_, wear)) = crate::hand_strike::strike_by_hand(
-            &mut self.players[pidx], hand, &mut self.world, &mut self.fire, &self.registry, cell, self.tick_counter,
+            &mut self.players[pidx], hand, &mut self.world, &mut self.fire, &self.registry, cell, self.tick_counter, by.as_ref(),
         ) else {
             return;
         };
-        // B2: write this seat's `AuthorKey::Local(seat)` as the keg's lighter row here (`World::places.lighters`).
         self.audio.play_place();
         self.handle_tool_use(wear);
     }
@@ -23649,11 +23653,16 @@ impl super::GameState {
         if !self.seat_may_strike_at(pidx, pos) || self.commons_blocks_local_edit(pidx, pos) {
             return;
         }
-        // B2: refuse here ("Only people of this place can change that.") for a guest's strike on a
-        // block that `spares` it; `ignite` takes the striker's key as `by` in `hand_strike::set_alight`.
+        // A guest's strike on a player-built block in a place is refused before anything is paid
+        // (T §7.5); `ignite` is given the striker's key as `by` in `hand_strike::set_alight`.
         let cell = (pos[0], pos[1], pos[2]);
+        let by = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
+        if crate::hand_strike::guest_refused(&self.world, cell, by.as_ref()) {
+            self.toast = Some((crate::places::hearth::TOAST_GUEST.to_string(), Instant::now() + Duration::from_secs(2)));
+            return;
+        }
         let Some((_, wear)) = crate::hand_strike::strike_by_hand(
-            &mut self.players[pidx], hand, &mut self.world, &mut self.fire, &self.registry, cell, self.tick_counter,
+            &mut self.players[pidx], hand, &mut self.world, &mut self.fire, &self.registry, cell, self.tick_counter, by.as_ref(),
         ) else {
             return;
         };
