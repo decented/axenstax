@@ -436,6 +436,48 @@ fn a_keg_consumed_by_a_blast_earns_kept_credit_only_from_a_person_of_the_place()
     assert_eq!(seen(w, &other, DeedKind::Built, g2), (false, false), "a guest's chain: no credit, and out of the set");
 }
 
+/// The guest's own machinery: pistons push its 16 blocks and its saplings grow into trees before the day
+/// mark. No Built and no Tended, and the cells the blocks land in earn nothing. (The pistons are the
+/// world's, not the guest's: a placed piston is a block of the guest's too.)
+#[test]
+fn machinery_a_guest_sets_off_earns_no_kept_credit() {
+    let mut h = deed_world();
+    let w = &mut h.server.world;
+    let rows: Vec<i32> = (0..16).map(|i| 40 + 2 * i).collect();
+    for &z in &rows {
+        w.set_block(50, 70, z, block::PISTON);
+        w.set_meta((50, 70, z), 5);
+        put(w, (51, 70, z), block::STONE, &guest());
+    }
+    for &z in &rows {
+        crate::piston::extend(w, (50, 70, z), 5);
+    }
+    for &z in &rows {
+        assert_eq!(w.get_block(52, 70, z), block::STONE, "pushed");
+        assert_eq!(seen(w, &guest(), DeedKind::Built, (51, 70, z)), (false, false), "the cell it left");
+        assert_eq!(seen(w, &guest(), DeedKind::Built, (52, 70, z)), (false, false), "and the cell it landed in earn nothing");
+    }
+    // Eight saplings on grass, planted by the guest, grow into trees (the growth pass itself).
+    for i in 0..8 {
+        w.set_block(60 + 4 * i, 63, 90, block::GRASS);
+        put(w, (60 + 4 * i, 64, 90), block::SAPLING_OAK, &guest());
+        w.set_block_light_at(60 + 4 * i, 64, 90, 15);
+    }
+    let saplings: Vec<Cell> = (0..8).map(|i| (60 + 4 * i, 64, 90)).collect();
+    let mut grown = 0;
+    for k in 1..2000u64 {
+        let t = k * crate::growth::CROP_GROWTH_TICKS_PER_STAGE;
+        grown += crate::growth::advance_saplings(w, t, 7, saplings.clone()).len().min(1);
+        if saplings.iter().all(|c| crate::block::species_for_sapling(w.get_block(c.0, c.1, c.2)).is_none()) {
+            break;
+        }
+    }
+    assert!(grown > 0, "the saplings grew");
+    assert!(saplings.iter().all(|c| crate::block::species_for_sapling(w.get_block(c.0, c.1, c.2)).is_none()), "every sapling is a tree now");
+    day_mark(&mut h, 1);
+    assert_eq!(earned(&h.server.world, &guest()), Some(0), "no Built and no Tended");
+}
+
 // ── Saves ─────────────────────────────────────────────────────────────────────────────────────
 
 /// Fifteen blocks placed and not yet assessed are lost by a restart (the guest builds afresh);
@@ -523,6 +565,10 @@ fn a_cell_that_came_back_under_a_guests_name_earns_no_deed() {
                 }
             }
             assert!(replaced.iter().all(|c| w.get_block(c.0, c.1, c.2) == block::SAPLING_OAK), "{site:?} {case}: the saplings came back");
+            // The premise: the cells came back under the guest's name, standing as placed saplings.
+            for c in &replaced {
+                assert_eq!(w.author_at(c.0, c.1, c.2), Some(&guest()), "{site:?} {case}: {c:?} reads as the guest's");
+            }
             let (ecs, reg, gen_) = (hecs::World::new(), block::BlockRegistry::new(), crate::biome::BiomeGenerator::new(42, crate::biome::Generator::V2));
             let body = Vec3::new(CELL.0 as f32 + 1.5, 65.0, CELL.2 as f32 + 1.5);
             places_phase::run(&mut w, &ecs, &gen_, &reg, &[body], &[], 24_000);
@@ -628,5 +674,26 @@ mod joined {
         assert_eq!((hs.server.world.get_block(lower.0, lower.1, lower.2), hs.server.world.get_block(upper.0, upper.1, upper.2)), (block::AIR, block::AIR), "both halves went");
         let row = row_of(&hs, key, &other).unwrap();
         assert_eq!((row.seen.is_kept(DeedKind::Built, lower), row.seen.is_kept(DeedKind::Built, upper)), (true, true), "both halves kept");
+    }
+
+    /// A guest joiner's door, placed by the wire as the game sends it (the bottom half, then the top half
+    /// with its own meta): both halves are authored and seen, so the pair counts as two blocks.
+    #[test]
+    fn a_mirror_guests_door_placement_authors_and_sees_both_halves() {
+        let (_g, mut hs, mut j, slot) = rig("deed-door-place", true);
+        let me = AuthorKey::Npub(npub());
+        let hearth = cell_beside(&hs, slot, 4, 0, 0);
+        let key = founded_by_the_host(&mut hs, hearth);
+        let lower = cell_beside(&hs, slot, 0, 0, 2);
+        let upper = (lower.0, lower.1 + 1, lower.2);
+        let bottom_meta = crate::meta::with_facing(0, crate::meta::Facing::North);
+        let change = |cell: Cell, meta: u8| crate::protocol::BlockChange { x: cell.0, y: cell.1, z: cell.2, new_block: block::OAK_DOOR, meta };
+        wire(&mut j, &mut hs, change(lower, bottom_meta));
+        wire(&mut j, &mut hs, change(upper, crate::use_edits::door_top_meta(bottom_meta)));
+        for cell in [lower, upper] {
+            assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::OAK_DOOR, "{cell:?} landed");
+            assert_eq!(hs.server.world.author_at(cell.0, cell.1, cell.2), Some(&me), "{cell:?} is the guest's");
+            assert!(row_of(&hs, key, &me).expect("a row").seen.contains(DeedKind::Built, cell), "{cell:?} is seen");
+        }
     }
 }

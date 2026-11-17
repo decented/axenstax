@@ -1062,15 +1062,18 @@ fn deed_hooks(routing: LocalRouting, tag: &str) {
     assert_eq!(block_at(&hg, spot), block::AIR, "the founder seat's break landed");
     assert_eq!(seen(&hg, spot), Some((true, true)), "kept");
 
-    // The guest's door, both halves its own, torn down by the founder seat: both halves kept.
+    // The guest seat places a door by the real arm: both halves are its own and seen.
     let lo = [feet[0] - 1, feet[1], feet[2] - 3];
     let hi = [lo[0], lo[1] + 1, lo[2]];
-    let bottom_meta = crate::meta::with_facing(0, crate::meta::Facing::North);
-    for (cell, meta) in [(lo, bottom_meta), (hi, crate::use_edits::door_top_meta(bottom_meta))] {
-        hg.state.world.place_player_block_as(cell[0], cell[1], cell[2], block::OAK_DOOR, Some(&guest));
-        hg.state.world.set_meta((cell[0], cell[1], cell[2]), meta);
-        crate::places::standing::note_author(&mut hg.state.world, (cell[0], cell[1], cell[2]), &guest, "", false);
+    hold(&mut hg, 1, ItemStack::new_block(block::OAK_DOOR, 2));
+    aim_floor(&mut hg, 1, lo);
+    use_press(&mut hg, 1);
+    assert_eq!((block_at(&hg, lo), block_at(&hg, hi)), (block::OAK_DOOR, block::OAK_DOOR), "the door stands");
+    for cell in [lo, hi] {
+        assert_eq!(hg.state.world.author_at(cell[0], cell[1], cell[2]), Some(&guest), "{cell:?} is the guest's");
+        assert_eq!(seen(&hg, cell), Some((true, false)), "{cell:?} is seen");
     }
+    // Torn down by the founder seat: both halves kept.
     aim_block(&mut hg, 0, lo);
     hold_break(&mut hg, 0, 600, |hg| block_at(hg, lo) != block::OAK_DOOR);
     assert_eq!((block_at(&hg, lo), block_at(&hg, hi)), (block::AIR, block::AIR), "the door is gone");
