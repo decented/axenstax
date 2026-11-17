@@ -71,6 +71,7 @@ mod strict_attack;
 mod strict_interact;
 mod strict_door;
 mod feast; // Living world S3 — the authority's half of the Feast.
+mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
 mod site_board; // Living world Tier 2 S7 — the authority's half of the Site Board.
 mod strict_item;
@@ -97,6 +98,8 @@ mod c3d_client_edit_tests;
 mod c3d_refusal_correction_tests;
 #[cfg(test)]
 mod c3d_places_tests;
+#[cfg(test)]
+mod strike_tests; // Tier 3 S2 B1 — a Strict seat sends no strike; a Mirror joiner's fence gate opens, nothing burns.
 #[cfg(test)]
 mod c3d_fed_tests;
 #[cfg(test)]
@@ -2928,7 +2931,7 @@ impl HostedServer {
                 // C3c-3-fix (M2) — a use that claims a Plan is refused whole:
                 // read as an empty hand it would take a frame's item out.
                 let plan_claimed = matches!(held_full, protocol::WireItem::Plan { .. });
-                return self.serve_block_use(i, req.seq, *cell, *hotbar_slot, held, plan_claimed);
+                return self.serve_block_use(i, req.seq, *cell, *hotbar_slot, req.hand, held, plan_claimed);
             }
             // C3c-2 (v81) — a joiner's bow or slingshot shot, cart placement,
             // cast and reel, run on the server.
@@ -3553,6 +3556,7 @@ impl HostedServer {
         seq: u32,
         cell: [i32; 3],
         hotbar_slot: u8,
+        hand: crate::hands::Hand,
         held: Option<crate::item::Item>,
         plan_claimed: bool,
     ) {
@@ -3573,6 +3577,12 @@ impl HostedServer {
                 },
             );
             self.send_to_joined_slot(i, &pkt);
+            return;
+        }
+        // Tier 3 S2 B1 (T §7.5) — a strike: flint and steel or the Firestarter claimed, a keg or a
+        // flammable block at the cell. Its own judging (`serve_strike`): `judge_block_use` names
+        // no keg and would refuse one with `NotThatBlock` before its reach checks.
+        if self.serve_strike(i, seq, cell, hotbar_slot, hand, held.as_ref()) {
             return;
         }
         // Living world S3 — a Feast Table pays the whole stack and needs its
@@ -3688,13 +3698,13 @@ impl HostedServer {
             // never held it (as a believed container deposit's).
             let owed = pay.saturating_sub(u8::try_from(believed).unwrap_or(u8::MAX));
             if owed > 0 {
-                window_event = self.shadow_take_owed(i, slot, crate::hands::Hand::Main, held, owed, "on a block");
+                window_event = self.shadow_take_owed(i, slot, hand, held, owed, "on a block");
             } else if wear
                 && let crate::item::Item::Tool(tool) = held
                 && let Some(sp) = self.server.players.get_mut(i)
             {
                 let now = self.server.tick_counter;
-                let event = crate::window_events::WindowEvent::WearWeapon { hand: crate::hands::Hand::Main, slot, tool: *tool };
+                let event = crate::window_events::WindowEvent::WearWeapon { hand, slot, tool: *tool };
                 window_event = crate::window_events::queue(sp, event, now);
             }
         }

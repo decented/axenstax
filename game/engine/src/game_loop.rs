@@ -15898,6 +15898,19 @@ impl super::GameState {
                                 self.players[pidx].place_cooldown = 8;
                             }
                         }
+                    } else if target_blk == block::BLASTING_KEG && self.seat_strikes_with(pidx, hand, intent) {
+                        // Tier 3 S2 B1 (T §7.5) — flint and steel or the Firestarter, in the hand
+                        // that was chosen, lights a keg's fuse. This arm and the flame arm below
+                        // sat INSIDE the campfire branch and never ran; they are arms of their own
+                        // now, reached by `Action::Use` whatever it is bound to.
+                        self.strike_keg(pidx, hand, pos);
+                        continue;
+                    } else if crate::tool_uses::flame_sets_alight(target_blk) && self.seat_strikes_with(pidx, hand, intent) {
+                        // Tier 3 S2 B1 (T §7.5) — a flame is set on the STRUCK block itself. A door,
+                        // trapdoor or fence gate is not here: its own Use (the toggle arm above) keeps
+                        // the click with a lighter in hand, as with any item.
+                        self.strike_flame(pidx, hand, pos);
+                        continue;
                     } else if target_blk == block::CAMPFIRE
                         || target_blk == block::CAMPFIRE_UNLIT
                     {
@@ -15931,7 +15944,7 @@ impl super::GameState {
                             // as a block change.
                             if self.joined() {
                                 self.players[pidx].friction_target = None;
-                                self.send_light(pidx, pos_arr);
+                                self.send_light(pidx, pos_arr, hand);
                                 continue;
                             }
                             // Ensure a Campfire entry exists at this position
@@ -16002,69 +16015,6 @@ impl super::GameState {
                             }
                             self.players[pidx].place_cooldown = 8;
                             self.players[pidx].friction_target = None;
-                        } else if is_fas && target_blk == block::BLASTING_KEG {
-                            // Spec 49 (Explosives) — light the keg's fuse by hand.
-                            // The keg is a PowerDevice (sink); the fuse lives in
-                            // `charge`, counted down by the game-loop keg sweep.
-                            // Lazily creates the device (the place / electrical
-                            // paths may not have). An already-burning keg isn't
-                            // re-lit. Detonation (radius/damage) is the sweep's job.
-                            if self.world.power_device_at(pos_key).is_none() {
-                                self.world.insert_power_device(
-                                    pos_key,
-                                    crate::power::PowerDeviceData::new(
-                                        crate::power::PowerDeviceKind::BlastingKeg,
-                                        crate::meta::Facing::Up,
-                                    ),
-                                );
-                            }
-                            if let Some(d) = self.world.power_device_at_mut(pos_key)
-                                && d.kind == crate::power::PowerDeviceKind::BlastingKeg
-                                    && d.charge == 0
-                                {
-                                    d.charge = crate::power::KEG_FUSE_TICKS;
-                                    self.audio.play_place();
-                                }
-                            // Tool wear (parity with the campfire ignite path).
-                            let info = self.players[pidx].use_tool_for(hand);
-                            self.handle_tool_use(info);
-                            self.players[pidx].place_cooldown = 8;
-                            self.players[pidx].friction_target = None;
-                        } else if is_fas && crate::block::flammable(target_blk) {
-                            // Fire (2026-07-04) — flint & steel on wood/leaves/
-                            // planks lights a fire in the clicked-face cell
-                            // (MC gesture). FireSystem enforces the target-is-
-                            // AIR rule + the active-cell cap.
-                            let face = self.players[pidx].target_face;
-                            let (fx, fy, fz) =
-                                (pos[0] + face[0], pos[1] + face[1], pos[2] + face[2]);
-                            if self.play_mode.can_edit_world()
-                                && self.fire.ignite(
-                                    &mut self.world,
-                                    fx,
-                                    fy,
-                                    fz,
-                                    self.tick_counter,
-                                )
-                            {
-                                crate::lighting::update_for_block_change(
-                                    &mut self.world,
-                                    (fx, fy, fz),
-                                    block::AIR,
-                                    block::FIRE,
-                                    &self.registry,
-                                );
-                                self.rebuild_chunks_for_lighting(fx, fy, fz);
-                                #[cfg(not(target_arch = "wasm32"))]
-                                self.pending_block_changes.push(
-                                    broadcast_change(&self.world, fx, fy, fz, block::FIRE),
-                                );
-                                self.audio.play_place();
-                                let info = self.players[pidx].use_tool_for(hand);
-                                self.handle_tool_use(info);
-                                self.players[pidx].place_cooldown = 8;
-                                self.players[pidx].friction_target = None;
-                            }
                         } else {
                             // --- Friction: stick + unlit + fueled, 5s hold + 70% roll ---
                             let is_stick = matches!(
@@ -16125,7 +16075,7 @@ impl super::GameState {
                                     // outcome; a lit fire comes back as a block
                                     // change.
                                     self.players[pidx].friction_target = None;
-                                    self.send_light(pidx, pos_arr);
+                                    self.send_light(pidx, pos_arr, hand);
                                     self.players[pidx].place_cooldown = 16;
                                     continue;
                                 }
@@ -23599,7 +23549,7 @@ impl super::GameState {
         // the request claims while it is in flight.
         let hot = self.players[pidx].hotbar_slot;
         let stack_count = self.players[pidx].inventory.hotbar_slot(hot).map_or(0, |s| s.count);
-        let sent = self.send_block_request(pidx, cell, |held| {
+        let sent = self.send_block_request(pidx, cell, crate::hands::Hand::Main, |held| {
             let mut claim = crate::block_use::claim(kind, held);
             if kind == crate::block_use::UseKind::Feast && claim > 0 {
                 claim = stack_count;
@@ -23613,36 +23563,127 @@ impl super::GameState {
     }
 
     /// C3c-2 — player `pidx` (a joiner) strikes the unlit campfire at `cell`
-    /// with the lighter in hand (a stick whose five-second hold resolved,
+    /// with the lighter in `hand` (a stick whose five-second hold resolved,
     /// flint and steel, the Magnesium Firestarter): a campfire `UseBlock`,
     /// which the server runs by the lighting rule (`block_use::light_block`,
     /// its own friction roll). Nothing changes here until the outcome.
-    pub(crate) fn send_light(&mut self, pidx: usize, cell: [i32; 3]) {
-        let hot = self.players[pidx].hotbar_slot;
-        let held = self.players[pidx].inventory.hotbar_slot(hot).map(|s| s.item.clone());
+    /// Tier 3 S2 B1 — the hand is the selected one, claimed and worn.
+    pub(crate) fn send_light(&mut self, pidx: usize, cell: [i32; 3], hand: crate::hands::Hand) {
+        let held = self.players[pidx].held_for_use(hand).map(|s| s.item.clone());
         let Some(lighter) = crate::block_use::lighter_of(held.as_ref()) else { return };
-        self.send_block_request(pidx, cell, |_| crate::joiner_actions::Asked::Light { cell, lighter });
+        self.send_block_request(pidx, cell, hand, |_| crate::joiner_actions::Asked::Light { cell, lighter });
     }
 
-    /// One `ItemAction::UseBlock` at `cell` with what is in hand, claimed as
+    /// Tier 3 S2 B1 (T §7.5) — player `pidx` (a Mirror joiner) strikes the keg or flammable block
+    /// at `cell` with the lighter in `hand`: the request `send_light` sends, as
+    /// `ItemAction::UseBlock`, built by `hand_strike::strike_request`. Predicts nothing and changes
+    /// nothing until the outcome. A Strict seat sends nothing (no request, no prediction, no wear,
+    /// no teardown): its keg and flame click does nothing until Strict block uses land (T §15).
+    pub(crate) fn send_strike(&mut self, pidx: usize, cell: [i32; 3], hand: crate::hands::Hand) {
+        if self.pack_window_frozen(pidx) { return; }
+        let claim = self.held_for_request(pidx, hand);
+        let Some(req) = crate::hand_strike::strike_request(self.remote_client.as_ref(), claim, cell, hand) else { return };
+        self.players[pidx].place_cooldown = 8;
+        self.send_use_request(pidx, req.asked, req.held, req.hot, req.hand, req.action);
+    }
+
+    /// Tier 3 S2 B1 — does seat `pidx`'s Use press strike with the lighter in `hand`: a press with
+    /// the cursor in play and nothing holding the seat's input (`hearth_open_blocked`, as the
+    /// Hearth's press asks), and flint and steel or the Firestarter in that hand.
+    fn seat_strikes_with(&self, pidx: usize, hand: crate::hands::Hand, intent: &PlayerIntent) -> bool {
+        crate::hand_strike::use_strikes(intent.place_block, intent.cursor_captured, self.hearth_open_blocked(pidx))
+            && crate::hand_strike::hand_lighter(self.players[pidx].held_for_use(hand).map(|s| &s.item)).is_some()
+    }
+
+    /// Tier 3 S2 B1 — may seat `pidx` set a flame or a fuse here at all: the play mode lets it edit
+    /// the world and the cell is not in another player's plot (the rules a joiner's strike passes,
+    /// `HostedServer::remote_may_touch`). Toasts why when it may not.
+    fn seat_may_strike_at(&mut self, pidx: usize, pos: [i32; 3]) -> bool {
+        if !self.play_mode.can_edit_world() {
+            return false;
+        }
+        if !self.is_creative && crate::plot::is_in_foreign_plot(&self.world.plots, pos[0], pos[2], pidx) {
+            self.toast = Some(("This land belongs to another player.".to_string(), Instant::now() + Duration::from_secs(2)));
+            return false;
+        }
+        true
+    }
+
+    /// Tier 3 S2 B1 — the keg arm: seat `pidx` strikes the keg at `pos` with the lighter in `hand`.
+    /// A joined seat asks the authority (`send_strike`; nothing from a Strict seat); a local seat
+    /// (standalone, a lending host's, a solo-hosted one) lights the fuse in its own world.
+    fn strike_keg(&mut self, pidx: usize, hand: crate::hands::Hand, pos: [i32; 3]) {
+        self.players[pidx].place_cooldown = 8;
+        self.players[pidx].friction_target = None;
+        if self.joined() {
+            self.send_strike(pidx, pos, hand);
+            return;
+        }
+        if !self.seat_may_strike_at(pidx, pos) {
+            return;
+        }
+        // B2: refuse here, before anything is paid, when the keg `spares` this seat's key and its
+        // recorded author is someone else (toast "Only people of this place can change that.").
+        let cell = (pos[0], pos[1], pos[2]);
+        let Some((_, wear)) = crate::hand_strike::strike_by_hand(
+            &mut self.players[pidx], hand, &mut self.world, &mut self.fire, &self.registry, cell, self.tick_counter,
+        ) else {
+            return;
+        };
+        // B2: write this seat's `AuthorKey::Local(seat)` as the keg's lighter row here (`World::places.lighters`).
+        self.audio.play_place();
+        self.handle_tool_use(wear);
+    }
+
+    /// Tier 3 S2 B1 — the flame arm: seat `pidx` sets the block at `pos` alight (the struck block
+    /// itself, not the cell in front of it) with the lighter in `hand`. Joined seats as
+    /// [`Self::strike_keg`]. A block someone else built in a Commons is theirs: it is refused as a
+    /// break of it is.
+    fn strike_flame(&mut self, pidx: usize, hand: crate::hands::Hand, pos: [i32; 3]) {
+        self.players[pidx].place_cooldown = 8;
+        self.players[pidx].friction_target = None;
+        if self.joined() {
+            self.send_strike(pidx, pos, hand);
+            return;
+        }
+        if !self.seat_may_strike_at(pidx, pos) || self.commons_blocks_local_edit(pidx, pos) {
+            return;
+        }
+        // B2: refuse here ("Only people of this place can change that.") for a guest's strike on a
+        // block that `spares` it; `ignite` takes the striker's key as `by` in `hand_strike::set_alight`.
+        let cell = (pos[0], pos[1], pos[2]);
+        let Some((_, wear)) = crate::hand_strike::strike_by_hand(
+            &mut self.players[pidx], hand, &mut self.world, &mut self.fire, &self.registry, cell, self.tick_counter,
+        ) else {
+            return;
+        };
+        self.rebuild_chunks_for_lighting(pos[0], pos[1], pos[2]);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pending_block_changes.push(broadcast_change(&self.world, pos[0], pos[1], pos[2], block::FIRE));
+        self.audio.play_place();
+        self.handle_tool_use(wear);
+    }
+
+    /// One `ItemAction::UseBlock` at `cell` with what is in `hand`, claimed as
     /// `asked` says ([`Self::send_block_use`], [`Self::send_light`]). Returns
     /// whether the request went out.
     fn send_block_request(
         &mut self,
         pidx: usize,
         cell: [i32; 3],
+        hand: crate::hands::Hand,
         asked: impl FnOnce(Option<&crate::item::Item>) -> crate::joiner_actions::Asked,
     ) -> bool {
         if self.pack_window_frozen(pidx) { return false; }
         self.players[pidx].place_cooldown = 8;
-        let (hot, held, held_kind, held_id, held_full) = self.held_for_request(pidx, crate::hands::Hand::Main);
+        let (hot, held, held_kind, held_id, held_full) = self.held_for_request(pidx, hand);
         if matches!(held, Some(crate::item::Item::Plan(_))) {
             self.toast = Some(("Put the Plan away first.".to_string(), Instant::now() + Duration::from_secs(2)));
             return false;
         }
         let asked = asked(held.as_ref());
         let action = crate::protocol::ItemAction::UseBlock { cell, hotbar_slot: hot as u8, held_kind, held_id, held_full };
-        self.send_use_request(pidx, asked, held, hot, crate::hands::Hand::Main, action)
+        self.send_use_request(pidx, asked, held, hot, hand, action)
     }
 
     /// Ask the authority to add an Explorer item to this window.

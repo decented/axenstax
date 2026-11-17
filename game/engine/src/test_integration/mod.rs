@@ -57,6 +57,7 @@ pub mod shared_containers; // C3b-1 — shared chests, dispensers and furnaces f
 pub mod feast; // Living world S3 — the Feast and Commons through the real HostedServer.
 pub mod block_use; // C3b-2 — composters, drying racks, campfires, item frames and hives for joiners.
 pub mod use_requests; // C3c-2 — a joiner's bow, slingshot, carts, fishing and campfire lighting run on the server.
+mod hand_strike; // Tier 3 S2 B1 — hand lighting: a Mirror joiner's strike on the authority and a local seat's rule, both hands.
 pub mod joiner_refusals; // C3c-3r — joiners are refused the Plan and economy actions the server cannot mirror yet.
 pub mod attachments; // C3c-3b — face attachments live in the server's world; joiners paint, lay paper and peel by request.
 pub mod riding; // MP-D2c-1 — riding runs on the server: joiners ride steeds and carts, steered per tick.
@@ -130,6 +131,7 @@ mod places_reads; // Tier 3 S1 — what the Places reads see: evicted columns, e
 pub(crate) mod places_joined; // Tier 3 S1 — the Hearth for a joiner: a real HostedServer and RemoteClient.
 mod hearth_view_joined; // Tier 3 S1 — packet 82 HearthView: private to the opener, closes out of reach, stale messages ignored, the one body builder.
 mod hearth_input; // Tier 3 S1 — the Hearth opens through Action::Use, rebound to a key and to a side button.
+mod hand_strike_input; // Tier 3 S2 B1 — the hand strike follows Action::Use rebound to a key and to a side button, and never while focus or a modal holds the input.
 mod places_state_joined; // Tier 3 S1 — packet 80 PlaceState: the snapshot, changes, gone, the client's map rule, the keyless rule, the lend window.
 mod places_save; // Tier 3 S1 — WorldSave field 64: old saves, a torn meta, export, handover, Shelf baselines, lifetime.
 pub(crate) mod tick_bench; // Keep slice 1 — #[ignore] release bench of GameServer::tick (handoff §8).

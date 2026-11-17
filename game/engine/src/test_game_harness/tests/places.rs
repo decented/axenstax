@@ -812,3 +812,102 @@ fn game_harness_the_grownup_panel_never_holds_the_play_gate() {
     assert_eq!(held(&hg), (false, false), "the gate is not held on the next frame");
     crate::game_window::HEADLESS_UNFOCUSED.with(|f| f.set(false));
 }
+
+// ── Tier 3 S2 step B1 — hand lighting through the real arms ────────────────────────────────────
+
+fn flint_stack() -> ItemStack {
+    ItemStack::new_tool(crate::crafting::Tool::new(crate::crafting::ToolType::FlintAndSteel, crate::crafting::ToolMaterial::Iron))
+}
+
+fn pickaxe_stack() -> ItemStack {
+    ItemStack::new_tool(crate::crafting::Tool::new(crate::crafting::ToolType::Pickaxe, crate::crafting::ToolMaterial::Iron))
+}
+
+fn flint_durability(stack: Option<&ItemStack>) -> Option<u16> {
+    match stack.map(|s| &s.item) {
+        Some(crate::item::Item::Tool(t)) if t.tool_type == crate::crafting::ToolType::FlintAndSteel => Some(t.durability),
+        _ => None,
+    }
+}
+
+fn keg_fuse(hg: &HeadlessGame, cell: [i32; 3]) -> u32 {
+    hg.state.world.power_device_at((cell[0], cell[1], cell[2])).map_or(0, |d| d.charge)
+}
+
+/// Seat 0 holds a pickaxe in the main hand and `off` in the off-hand, and uses what is at `cell`
+/// with the real Use press: the hand rule gives the click to the off-hand, and the lifted arms act.
+fn strike_with(hg: &mut HeadlessGame, off: ItemStack, cell: [i32; 3]) {
+    let p = &mut hg.state.players[0];
+    p.inventory.set_slot(0, Some(pickaxe_stack()));
+    p.hotbar_slot = 0;
+    p.offhand = Some(off);
+    aim_block(hg, 0, cell);
+    use_press(hg, 0);
+    hg.frames(2);
+}
+
+fn lights_by_hand(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    hg.state.world.pace = 0; // no Place: nothing is spared yet
+    let keg = [feet[0], feet[1], feet[2] - 3];
+    let plank = [feet[0] + 2, feet[1], feet[2] - 3];
+    let gate = [feet[0] - 2, feet[1], feet[2] - 3];
+    hg.state.world.set_block(keg[0], keg[1], keg[2], block::BLASTING_KEG);
+    hg.state.world.set_block(plank[0], plank[1], plank[2], block::OAK_PLANKS);
+    hg.state.world.set_block(gate[0], gate[1], gate[2], block::OAK_FENCE_GATE);
+    let fresh = flint_durability(Some(&flint_stack())).expect("a flint and steel");
+
+    // ── Flint and steel in the off-hand lights the keg's fuse and wears there ──
+    strike_with(&mut hg, flint_stack(), keg);
+    assert!(keg_fuse(&hg, keg) > 0, "the keg's fuse burns");
+    assert_eq!(flint_durability(hg.state.players[0].offhand.as_ref()), Some(fresh - 1), "worn from the off-hand");
+    assert_eq!(hg.state.players[0].inventory.slot(0), Some(&pickaxe_stack()), "the pickaxe is untouched");
+    // A burning keg is not struck again, and the steel is not worn for it.
+    let worn = hg.state.players[0].offhand.clone().unwrap();
+    strike_with(&mut hg, worn, keg);
+    assert_eq!(flint_durability(hg.state.players[0].offhand.as_ref()), Some(fresh - 1), "a keg already burning costs nothing");
+    // Take the keg away before its fuse runs out, so its blast reaches nothing below.
+    hg.state.world.set_block(keg[0], keg[1], keg[2], block::AIR);
+    hg.state.world.remove_block_entity((keg[0], keg[1], keg[2]));
+
+    // ── The Firestarter in the off-hand sets the struck plank itself alight and never wears ──
+    let firestarter = ItemStack::new_material(MaterialId::MagnesiumFirestarter, 1);
+    strike_with(&mut hg, firestarter.clone(), plank);
+    assert_eq!(block_at(&hg, plank), block::FIRE, "the struck block itself burns");
+    assert!(hg.state.fire.active() >= 1, "and the fire system holds the flame");
+    assert_eq!(hg.state.players[0].offhand, Some(firestarter), "the Firestarter is kept whole");
+
+    // ── A wooden fence gate struck with a lighter opens, and nothing burns ──
+    strike_with(&mut hg, flint_stack(), gate);
+    assert_eq!(block_at(&hg, gate), block::OAK_FENCE_GATE, "the gate does not burn");
+    assert!(crate::block_shape::is_open(hg.state.world.meta_at(gate[0], gate[1], gate[2])), "it opens: its own Use");
+    assert_eq!(flint_durability(hg.state.players[0].offhand.as_ref()), Some(fresh), "and the steel is not worn");
+
+    // ── Use bound to a side mouse button: the strike follows it ──
+    {
+        use crate::keybindings::{Action, Binding, Bindings};
+        use winit::event::MouseButton;
+        let mut bindings = Bindings::defaults();
+        bindings.rebind(Action::Use, Binding::Mouse(MouseButton::Forward));
+        hg.state.input.set_bindings(std::sync::Arc::new(bindings));
+        let plank2 = [feet[0] + 2, feet[1], feet[2] - 1];
+        hg.state.world.set_block(plank2[0], plank2[1], plank2[2], block::OAK_PLANKS);
+        let p = &mut hg.state.players[0];
+        p.offhand = Some(flint_stack());
+        aim_block(&mut hg, 0, plank2);
+        hg.state.players[0].place_cooldown = 0;
+        hg.state.input.cursor_captured = true;
+        hg.state.input.mouse_button_pressed(MouseButton::Forward);
+        hg.frames(2);
+        hg.state.input.mouse_button_released(MouseButton::Forward);
+        assert_eq!(block_at(&hg, plank2), block::FIRE, "the rebound Use strikes");
+        assert_eq!(flint_durability(hg.state.players[0].offhand.as_ref()), Some(fresh - 1));
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_seat_lights_a_keg_and_a_plank_by_hand() {
+    lights_by_hand(LocalRouting::Standalone, "strike-standalone");
+    lights_by_hand(LocalRouting::SoloHosted, "strike-solo");
+}

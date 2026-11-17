@@ -81,16 +81,23 @@ impl FireSystem {
         self.cells.keys().copied()
     }
 
+    /// Would [`Self::ignite`] take at this cell: under the active-fire cap, and the cell
+    /// is air or a flammable block. Pure, so a strike can be judged before anything is
+    /// paid (Tier 3 S2 B1, `hand_strike`).
+    pub fn can_ignite(&self, world: &World, x: i32, y: i32, z: i32) -> bool {
+        if self.cells.len() >= MAX_ACTIVE_FIRE {
+            return false;
+        }
+        let b = world.get_block(x, y, z);
+        b == block::AIR || block::flammable(b)
+    }
+
     /// Set `pos` alight: writes the FIRE block and schedules its first event.
     /// The target must currently be AIR (ignite an empty cell above/beside
     /// fuel) or a flammable block (consume it directly). Refuses — returning
     /// `false` — beyond [`MAX_ACTIVE_FIRE`] or on any other block.
     pub fn ignite(&mut self, world: &mut World, x: i32, y: i32, z: i32, now: u64) -> bool {
-        if self.cells.len() >= MAX_ACTIVE_FIRE {
-            return false;
-        }
-        let b = world.get_block(x, y, z);
-        if b != block::AIR && !block::flammable(b) {
+        if !self.can_ignite(world, x, y, z) {
             return false;
         }
         world.set_block(x, y, z, block::FIRE);

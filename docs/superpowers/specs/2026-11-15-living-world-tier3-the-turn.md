@@ -1186,6 +1186,8 @@ bindable action: the click is the existing `Action::Use`, whatever it is bound t
   wears only when the strike took; the Firestarter never wears. A block whose Use opens or closes it (a door,
   trapdoor or fence gate) keeps that Use with a lighter in hand, as with any item: the strike does not answer it,
   locally or in `serve_strike`, so the two agree; fire reaches it only by spread, which spares it when it is authored.
+  A local seat's arms pass the rules a joiner's strike passes: the play mode lets it edit, the cell is not in another
+  player's plot, and, for a flame (a break of that block), the Commons rule (`commons_blocks_local_edit`).
 - **A Mirror joiner.** Its client sends the strike as `ItemAction::UseBlock` at the cell, through the request path
   `send_light` already uses (`Asked::Light`, `game_loop.rs:23483`); it predicts nothing and changes nothing until the
   outcome. The selected hand is passed through `send_light`, the request's construction (`send_block_request`, which
@@ -1195,7 +1197,8 @@ bindable action: the click is the existing `Action::Use`, whatever it is bound t
   that is proposed here and does not exist yet: a branch at the top of `serve_block_use` (`hosted_server.rs:3527`,
   which takes no hand today; as the Feast's branch is), taken when the claimed item is flint and steel or the Firestarter
   (`block_use::lighter_of`, not a stick) and the cell holds a keg or a flammable block. It is judged as a block use is
-  (alive, reach, `remote_may_touch`), with the believed-tool bound the campfire lighting uses, and lights as the local
+  (alive, reach, `remote_may_touch`, and for a flame the Commons rule, `remote_authored_allows`), with the believed-tool
+  bound the campfire lighting uses, and lights as the local
   arms do; flint and steel wears through the outcome only when the strike took, and a lit fire reaches everyone as a
   block change. A refused strike takes and wears nothing and answers with the existing `ItemNote::NotHere`.
 - **A Strict seat.** A block use is not one of its typed item actions, and a legacy `ItemAction` from it closes its

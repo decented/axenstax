@@ -39,15 +39,27 @@ pub fn shears_cut(kind: MobType) -> bool {
     kind == MobType::Sheep
 }
 
-/// Flint and steel strikes an unlit campfire (`block_use::light_campfire`).
-///
-/// BRIDGE: `game_loop`'s keg and fire arms for flint and steel (a blasting keg's
-/// fuse, a flammable block's fire) sit INSIDE the campfire branch and cannot run
-/// (found by the off-hand review fixes; not changed here). Until they are lifted
-/// out, flint and steel has a use only at a campfire, and this says so; lifting
-/// them means adding them here and calling this from them.
+/// A flame set by hand takes a flammable block (a log, leaves, planks, a wooden slab, stair or
+/// fence post) but not one whose own Use opens and closes it: a door, trapdoor or fence gate
+/// keeps that Use with a lighter in hand, as with any item (Tier 3 §7.5), so fire reaches it
+/// only by spread.
+pub fn flame_sets_alight(target: BlockId) -> bool {
+    block::flammable(target) && !crate::block_shape::is_toggleable(target)
+}
+
+/// What a hand strike answers besides a campfire: a Blasting Keg (its fuse) and a block a
+/// flame can be set on ([`flame_sets_alight`]). The local arms (`game_loop`) and the
+/// authority's `serve_strike` ask this one predicate, so they agree.
+pub fn strike_lights(target: BlockId) -> bool {
+    target == block::BLASTING_KEG || flame_sets_alight(target)
+}
+
+/// Flint and steel and the Magnesium Firestarter strike an unlit campfire
+/// (`block_use::light_campfire`), a Blasting Keg and a flammable block ([`strike_lights`]).
+/// Tier 3 S2 B1 lifted the keg and flame arms out of the campfire branch, so the hand rule
+/// (`hands::item_has_use`) and the arms read the same answer.
 pub fn flint_lights(target: Option<BlockId>) -> bool {
-    target == Some(block::CAMPFIRE_UNLIT)
+    target.is_some_and(|b| b == block::CAMPFIRE_UNLIT || strike_lights(b))
 }
 
 /// The Drafting Stamp captures the structure over the paper below ANY block it is
@@ -109,7 +121,13 @@ mod tests {
     fn the_other_arms_accept_what_they_act_on_and_nothing_else() {
         assert!(eraser_erases(Some(block::BLUEPRINT_PAPER), false) && !eraser_erases(Some(block::STONE), false));
         assert!(shears_cut(MobType::Sheep) && !shears_cut(MobType::Cow));
-        assert!(flint_lights(Some(block::CAMPFIRE_UNLIT)) && !flint_lights(Some(block::STONE)) && !flint_lights(Some(block::OAK_LOG)));
+        assert!(flint_lights(Some(block::CAMPFIRE_UNLIT)) && !flint_lights(Some(block::STONE)) && !flint_lights(None));
+        // A keg and a flammable block take a strike; a door, trapdoor and fence gate keep their own Use.
+        assert!(flint_lights(Some(block::BLASTING_KEG)) && flint_lights(Some(block::OAK_LOG)) && flint_lights(Some(block::OAK_PLANKS)));
+        assert!(!flint_lights(Some(block::CAMPFIRE)), "a lit fire takes no strike");
+        let door_like: Vec<BlockId> = (0..=400 as BlockId).filter(|b| crate::block_shape::is_toggleable(*b)).collect();
+        assert!(!door_like.is_empty());
+        assert!(door_like.iter().all(|b| !flint_lights(Some(*b))), "a door, trapdoor or fence gate is not struck");
         assert!(stamp_captures(Some(block::STONE)) && !stamp_captures(None));
         assert!(salt_paths(Some(block::GRASS), false) && !salt_paths(Some(block::STONE), false));
         assert!(bonemeal_grows(Some(block::GRASS), false) && !bonemeal_grows(Some(block::STONE), false));
