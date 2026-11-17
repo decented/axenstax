@@ -336,3 +336,50 @@ fn s1_a_plan_that_skips_a_claim_cell_spills_its_item_when_it_completes() {
         .collect();
     assert_eq!(items, vec![ItemStack::new_block(block::COMMONS_STONE, 1)], "the skipped stone is on the ground");
 }
+
+/// Tier 3 S2 (T §7.5) — a full batch holds the last keg back with its lighter row: three kegs whose
+/// fuses run out in one pass, room for two, and the one held back (the highest cell, since the sweep
+/// goes in cell order) stays at fuse 1 keeping its row, which the next pass takes with it.
+#[test]
+fn a_full_batch_holds_the_last_keg_back_with_its_lighter_row() {
+    let mut world = World::new();
+    let furnaces = MAX_MACHINE_FACTS as i32 - 2;
+    for x in 0..furnaces {
+        world.set_block(x, 64, 0, block::FURNACE);
+        world.insert_furnace((x, 64, 0), ready_furnace());
+    }
+    let kegs = [(200, 64, 0), (203, 64, 0), (206, 64, 0)];
+    let keys = [
+        crate::authorship::AuthorKey::Local(0),
+        crate::authorship::AuthorKey::Local(1),
+        crate::authorship::AuthorKey::Npub("npub1other".into()),
+    ];
+    // Inserted high cell first: the held-back keg is the highest cell, not the last one made.
+    for (cell, key) in kegs.iter().zip(&keys).rev() {
+        world.set_block(cell.0, cell.1, cell.2, block::BLASTING_KEG);
+        let mut d = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::BlastingKeg, crate::meta::Facing::Up);
+        d.charge = 1;
+        world.insert_power_device(*cell, d);
+        world.places.lighters.insert(*cell, key.clone());
+    }
+    let mut batch = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut batch);
+    let went: Vec<Cell> = batch
+        .facts()
+        .iter()
+        .filter_map(|f| match f {
+            MachineFact::Keg { pos, .. } => Some(*pos),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(went, vec![kegs[0], kegs[1]], "the two lowest cells took the room");
+    assert_eq!(world.places.lighters.keys().copied().collect::<Vec<_>>(), vec![kegs[2]], "only the held-back keg keeps its row");
+    assert_eq!(world.places.lighters[&kegs[2]], keys[2]);
+    assert_eq!(world.power_device_at(kegs[2]).unwrap().charge, 1, "held at one");
+    assert!(world.places.due_kegs.is_empty());
+
+    let mut next = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut next);
+    assert!(next.facts().iter().any(|f| matches!(f, MachineFact::Keg { pos, .. } if *pos == kegs[2])), "it goes next pass");
+    assert!(world.places.lighters.is_empty(), "and its row is taken with it");
+}

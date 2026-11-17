@@ -19,11 +19,11 @@ use crate::save::{self, WorldsRootGuard, SAVE_CUT_AFTER_CHUNKS};
 use crate::server::GameServer;
 use crate::world::World;
 
-const CELL: (i32, i32, i32) = (400, 64, 400);
+pub(super) const CELL: (i32, i32, i32) = (400, 64, 400);
 const KEY: PlaceKey = PlaceKey::new(25, 25);
 
 #[derive(Clone, Copy, Debug)]
-enum Site {
+pub(super) enum Site {
     /// `save_world`, so `write_world_folder_at`.
     Folder,
     /// `autosave_world`, so `autosave_world_with`.
@@ -32,10 +32,10 @@ enum Site {
     Server,
 }
 
-const SITES: [Site; 3] = [Site::Folder, Site::Autosave, Site::Server];
+pub(super) const SITES: [Site; 3] = [Site::Folder, Site::Autosave, Site::Server];
 
 /// A world that saves at one of the sites, at pace Steady.
-struct Rig {
+pub(super) struct Rig {
     site: Site,
     name: String,
     world: World,
@@ -44,7 +44,7 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(site: Site, tag: &str) -> Self {
+    pub(super) fn new(site: Site, tag: &str) -> Self {
         let name = format!("places-cut-{tag}-{site:?}").to_lowercase();
         let (world, server) = match site {
             Site::Server => (World::new(), Some(GameServer::new(0, name.clone(), 42))),
@@ -57,14 +57,14 @@ impl Rig {
         rig
     }
 
-    fn world(&mut self) -> &mut World {
+    pub(super) fn world(&mut self) -> &mut World {
         match &mut self.server {
             Some(s) => &mut s.world,
             None => &mut self.world,
         }
     }
 
-    fn save(&mut self) -> Result<(), String> {
+    pub(super) fn save(&mut self) -> Result<(), String> {
         match self.site {
             Site::Folder => save::save_world(&self.name, &self.world, std::slice::from_ref(&self.slot), 42, &[], &[], None, None),
             Site::Autosave => save::autosave_world(&self.name, &self.world, std::slice::from_ref(&self.slot), 42, &[], &[], None, None),
@@ -73,7 +73,7 @@ impl Rig {
     }
 
     /// A save the process was killed in, after `after` chunk files and before `world.dat`.
-    fn save_cut_after(&mut self, after: usize) {
+    pub(super) fn save_cut_after(&mut self, after: usize) {
         SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(after)));
         let result = self.save();
         SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
@@ -82,7 +82,7 @@ impl Rig {
 
     /// What a fresh start loads from disk (its pace is the world meta's, which these saves
     /// do not write: set as a menu-made world carries it).
-    fn load(&self) -> World {
+    pub(super) fn load(&self) -> World {
         let mut w = self.load_record();
         w.pace = 2;
         w

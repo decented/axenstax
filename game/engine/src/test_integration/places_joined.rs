@@ -359,3 +359,160 @@ fn a_no_lend_hosts_joiner_can_neither_place_nor_break_a_hearth() {
         assert!(!hs.server.world.places.places[&key].removed());
     }
 }
+
+// ── Tier 3 S2 step B2 — what a place spares from a joiner's strike and a joiner's FIRE edit ──────────
+
+fn flint_item() -> crate::item::Item {
+    crate::item::Item::Tool(crate::crafting::Tool::new(crate::crafting::ToolType::FlintAndSteel, crate::crafting::ToolMaterial::Iron))
+}
+
+/// The durability of the flint and steel in hotbar slot 0 of the server's copy of the joiner's window.
+fn flint_left(hs: &HostedServer, slot: usize) -> Option<u16> {
+    match hs.server.players[slot].inventory.slot(0).map(|s| &s.item) {
+        Some(crate::item::Item::Tool(t)) => Some(t.durability),
+        _ => None,
+    }
+}
+
+/// The joiner strikes the block at `cell` with the flint in hotbar slot 0 (both windows hold it), as
+/// `send_strike` sends it, and the server answers once. `Some(accepted, note)` of that answer.
+fn strike_at(j: &mut Joiner, hs: &mut HostedServer, cell: (i32, i32, i32), seq: u32) -> (bool, crate::item_actions::ItemNote) {
+    let item = flint_item();
+    let (held_kind, held_id) = crate::inventory::item_to_ref(&item).to_wire();
+    let pkt = protocol::ItemActionPacket {
+        seq,
+        action: protocol::ItemAction::UseBlock {
+            cell: [cell.0, cell.1, cell.2],
+            hotbar_slot: 0,
+            held_kind,
+            held_id,
+            held_full: crate::inventory::item_to_wire_full(&item),
+        },
+        events_applied: 0,
+        hand: crate::hands::Hand::Main,
+    };
+    j.rc.send_item_action(&pkt);
+    hs.tick();
+    j.take_in();
+    j.rc
+        .pending_outcomes
+        .iter()
+        .find_map(|o| match o {
+            crate::remote_client::RequestOutcome::Item(out) if out.seq == seq => Some((out.accepted, crate::item_actions::ItemNote::from_wire(out.note))),
+            _ => None,
+        })
+        .expect("the strike was answered")
+}
+
+/// Both windows of joiner `slot` hold a fresh flint and steel in slot 0.
+fn arm(j: &mut Joiner, hs: &mut HostedServer, slot: usize) {
+    let stack = crate::item::ItemStack { item: flint_item(), count: 1 };
+    hs.server.players[slot].inventory.set_slot(0, Some(stack));
+    let _ = j;
+}
+
+fn play(j: &mut Joiner, hs: &mut HostedServer, ticks: u32) {
+    for _ in 0..ticks {
+        j.ack();
+        hs.tick();
+        j.take_in();
+    }
+}
+
+fn plank_cell(hs: &HostedServer, slot: usize, dz: i32) -> (i32, i32, i32) {
+    cell_beside(hs, slot, 2, 0, dz)
+}
+
+/// A real signed `RemoteClient`: a person of the place (its founder) strikes a keg and a plank it built;
+/// the keg's blast clears its wall (its key is the lighter's row) and the flame burns the one block it was
+/// set on. A joiner of the place's neighbours, a guest, is refused on authored planks and on the founder's
+/// keg with `NotHere` and nothing worn, lit or burnt. A keyless joiner's keg writes no row and spares them.
+#[test]
+fn a_mirror_joiners_strike_is_served_with_its_key() {
+    let (_g, mut hs, mut j, slot) = rig("strike-key", true);
+    let me = AuthorKey::Npub(npub());
+    let hearth = cell_beside(&hs, slot, -3, 0, 0);
+    let key = founded_by_the_host(&mut hs, hearth);
+    let others = AuthorKey::Local(0);
+    arm(&mut j, &mut hs, slot);
+    let fresh = flint_left(&hs, slot);
+
+    // The joiner is a guest of this place at first: authored planks and a founder's keg are refused.
+    let planks = plank_cell(&hs, slot, 0);
+    let founders_keg = plank_cell(&hs, slot, 2);
+    let w = &mut hs.server.world;
+    w.place_player_block_as(planks.0, planks.1, planks.2, block::OAK_PLANKS, Some(&others));
+    w.place_player_block_as(founders_keg.0, founders_keg.1, founders_keg.2, block::BLASTING_KEG, Some(&others));
+    assert_eq!(strike_at(&mut j, &mut hs, planks, 10), (false, crate::item_actions::ItemNote::NotHere), "a guest's strike on authored planks");
+    assert_eq!(strike_at(&mut j, &mut hs, founders_keg, 11), (false, crate::item_actions::ItemNote::NotHere), "and on another's keg");
+    assert_eq!(hs.server.world.get_block(planks.0, planks.1, planks.2), block::OAK_PLANKS, "nothing burns");
+    assert_eq!(hs.server.fire.active(), 0);
+    assert!(hs.server.world.power_device_at(founders_keg).is_none_or(|d| d.charge == 0), "no fuse");
+    assert!(hs.server.world.places.lighters.is_empty(), "no row");
+    assert_eq!(flint_left(&hs, slot), fresh, "nothing worn");
+
+    // The joiner becomes the founder of the place: its planks burn, its keg's blast clears its wall.
+    {
+        let p = hs.server.world.places.places.get_mut(&key).unwrap();
+        p.founder = Some(me.clone());
+        p.members.insert(me.clone(), Member { joined_seq: 1, joined_lived_day: 1, last_name: String::new() });
+    }
+    assert_eq!(strike_at(&mut j, &mut hs, planks, 12), (true, crate::item_actions::ItemNote::None), "the person of the place sets a block alight");
+    assert_eq!(hs.server.world.get_block(planks.0, planks.1, planks.2), block::FIRE, "the struck planks burn");
+    let (keg, wall) = (cell_beside(&hs, slot, 3, 0, -1), cell_beside(&hs, slot, 6, 0, -1));
+    let w = &mut hs.server.world;
+    w.place_player_block_as(keg.0, keg.1, keg.2, block::BLASTING_KEG, Some(&others));
+    w.place_player_block_as(wall.0, wall.1, wall.2, block::STONE, Some(&others));
+    assert_eq!(strike_at(&mut j, &mut hs, keg, 13), (true, crate::item_actions::ItemNote::None), "and lights a keg");
+    assert_eq!(hs.server.world.places.lighters.get(&keg), Some(&me), "its row is the joiner's verified npub");
+    play(&mut j, &mut hs, 340);
+    assert_eq!(hs.server.world.get_block(keg.0, keg.1, keg.2), block::AIR, "the keg is used up");
+    assert_eq!(hs.server.world.get_block(wall.0, wall.1, wall.2), block::AIR, "its blast clears the wall: the lighter is of the place");
+
+    // A keyless joiner's keg writes no row and spares what players built there.
+    let (_g2, mut hs, mut j, slot) = rig("strike-keyless", false);
+    let hearth = cell_beside(&hs, slot, -3, 0, 0);
+    founded_by_the_host(&mut hs, hearth);
+    arm(&mut j, &mut hs, slot);
+    let (keg, wall) = (cell_beside(&hs, slot, 3, 0, -1), cell_beside(&hs, slot, 6, 0, -1));
+    hs.server.world.set_block(keg.0, keg.1, keg.2, block::BLASTING_KEG);
+    hs.server.world.place_player_block_as(wall.0, wall.1, wall.2, block::STONE, Some(&AuthorKey::Local(0)));
+    assert_eq!(strike_at(&mut j, &mut hs, keg, 20), (true, crate::item_actions::ItemNote::None), "a keg nobody placed takes a keyless strike");
+    assert!(hs.server.world.places.lighters.is_empty(), "a joiner with no verified key writes no row");
+    play(&mut j, &mut hs, 340);
+    assert_eq!(hs.server.world.get_block(keg.0, keg.1, keg.2), block::AIR, "the keg is used up");
+    assert_eq!(hs.server.world.get_block(wall.0, wall.1, wall.2), block::STONE, "and spares the wall");
+}
+
+/// A modified client's `FIRE` edit over planks a player built in a place is refused (`Protected`) and
+/// sent back, for a guest and for the place's own founder alike; over planks nobody placed it is not
+/// refused by this rule.
+#[test]
+fn a_joiners_fire_edit_over_authored_planks_is_refused_and_undone() {
+    let (_g, mut hs, mut j, slot) = rig("fire-edit", true);
+    let me = AuthorKey::Npub(npub());
+    let hearth = cell_beside(&hs, slot, -3, 0, 0);
+    let key = founded_by_the_host(&mut hs, hearth);
+    let planks = cell_beside(&hs, slot, 2, 0, 0);
+    let natural = cell_beside(&hs, slot, 2, 0, 2);
+    hs.server.world.place_player_block_as(planks.0, planks.1, planks.2, block::OAK_PLANKS, Some(&AuthorKey::Local(0)));
+    hs.server.world.set_block(natural.0, natural.1, natural.2, block::OAK_PLANKS);
+    j.changes_seen.clear();
+    for who in ["a guest", "the founder"] {
+        let fire = edit(planks, block::FIRE);
+        assert_eq!(verdict(&hs, slot, &fire), Err(EditRefusal::Protected), "{who}");
+        wire(&mut j, &mut hs, fire);
+        assert_eq!(hs.server.world.get_block(planks.0, planks.1, planks.2), block::OAK_PLANKS, "{who}: the planks stand");
+        assert_eq!(hs.server.fire.active(), 0);
+        assert!(
+            j.changes_seen.iter().any(|c| (c.x, c.y, c.z) == planks && c.new_block == block::OAK_PLANKS),
+            "{who}: the refused edit is sent back ({:?})",
+            j.changes_seen
+        );
+        j.changes_seen.clear();
+        let p = hs.server.world.places.places.get_mut(&key).unwrap();
+        p.founder = Some(me.clone());
+        p.members.insert(me.clone(), Member { joined_seq: 1, joined_lived_day: 1, last_name: String::new() });
+    }
+    assert_eq!(verdict(&hs, slot, &edit(natural, block::FIRE)), Ok(()), "planks nobody placed are not spared by this rule");
+}

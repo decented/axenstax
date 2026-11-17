@@ -131,6 +131,38 @@ fn a_strict_fire_over_a_hearth_is_a_stale_world_refusal() {
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), HEARTH, "the Hearth stands");
 }
 
+/// Tier 3 S2 (T §7.5) — a Strict joiner's typed `FIRE` edit over planks a player built in a place is
+/// `Protected`, a stale-world refusal, for a guest and for the place's own founder alike (the same
+/// `validate_block_edit` check the Mirror half asks), and the planks stand.
+#[test]
+fn a_strict_joiners_fire_edit_over_authored_planks_is_refused_and_undone() {
+    let cell = CELLS[0];
+    let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&[0x61; 32]).unwrap()).public_key().to_bytes();
+    for (who, founder) in [("a guest", false), ("the founder", true)] {
+        let mut j = strict("fire-planks", Some(if founder { pk } else { [0x62; 32] }));
+        let planks = crate::block::OAK_PLANKS;
+        let place = crate::test_integration::places::FOUNDER;
+        crate::test_integration::places::place_hearth(&mut j.hs.server.world, (30, 80, 30), &place).expect("a Place");
+        j.hs.server.world.place_player_block_as(cell[0], cell[1], cell[2], planks, Some(&place));
+        if founder {
+            let me = AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&pk));
+            let p = j.hs.server.world.places.places.get_mut(&key_of([30, 80, 30])).expect("the Place");
+            p.founder = Some(me.clone());
+            p.members.insert(me, crate::places::state::Member { joined_seq: 1, joined_lived_day: 1, last_name: String::new() });
+        }
+        j.inv.set_slot(2, Some(ItemStack::new_block(crate::block::FIRE, 1)));
+        j.hs.server.players[j.i].inventory.set_slot(2, Some(ItemStack::new_block(crate::block::FIRE, 1)));
+        j.place(cell, 2);
+        let action = j.newest_header();
+        j.hs.tick();
+        assert_eq!(fate(&j, action), Some(ActionFate::Refused), "{who}: fire over authored planks is refused");
+        assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0), "{who}: as a stale-world refusal");
+        j.assert_honest("fire over authored planks");
+        assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), planks, "{who}: the planks stand");
+        assert_eq!(j.hs.server.fire.active(), 0, "{who}: nothing is lit");
+    }
+}
+
 fn refusal(j: &Joined, cell: [i32; 3]) -> Option<&'static str> {
     crate::places_client::hearth_placement_refusal(j.rc.is_keyless(), j.hs.server.world.pace, j.rc.remote_places(), cell[0], cell[2])
 }
