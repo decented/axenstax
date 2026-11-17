@@ -1847,7 +1847,7 @@ built: the window's guests section is its place, and `HearthViewBody.guests` and
   window, and no panel or focus may be holding the seat's input: the complete per-seat dialog predicate
   (`PlayerSlot::hud_dialog_open`), the seat's modal panels and, for the keyboard seat, chat, a text field and the
   global focus gates (a controller seat's cursor always reads as captured, so the cursor flag alone is not the guard);
-  each seat's window is placed and constrained inside that seat's own viewport (points converted at the real pixels-per-point), its body scrolls within the seat's height and its width is capped to the seat, so split-screen windows never overlap and Done stays reachable; a seat's back/inventory press (a controller's B) closes its window;
+  each seat's window is placed and constrained inside that seat's own viewport (points converted at the real pixels-per-point), its body scrolls within the height left after its title, hint and Done (which stay laid out) and its width is capped to the seat, so split-screen windows never overlap and Done stays reachable down to the smallest supported seat, 320 x 180 points (four seats on 1280 x 720 at two pixels per point); a seat's back/inventory press (a controller's B, the Inventory key, or a mouse button Inventory is rebound to) closes its window and opens nothing;
   any hint that names a gesture reads `Bindings::hint(Action::Use)`; and the hand strike (§7.5) is reached
   by Use, whatever it is bound to. Opening and striking must work with Use on a keyboard key and on a side mouse
   button, and must be suppressed while a text field, chat or a modal has focus, as the binding contexts do for every
@@ -1874,7 +1874,8 @@ built: the window's guests section is its place, and `HearthViewBody.guests` and
   place (same key and incarnation) between two looks; the first walk out is leaving an alive Place of Camp or better
   for no place or a Wild one. `leave_world` and `reset_for_world_change` clear it. The F3 Places block
   (`tally_ui::PlacesSummary`, `places_rows`) shows the pace in words, places by stage and, for any Turning material,
-  a step word with a place count. `copy_lint` lists `places/`, `places_client.rs`, `places_edge.rs`, `places_fed.rs`,
+  a step word with a place count. The Grown-up panel is bounded to its seat's height (in points at the real pixels per point), its
+  rows in a scroll area. `copy_lint` lists `places/`, `places_client.rs`, `places_edge.rs`, `places_fed.rs`,
   `places_wire.rs`, `hearth_game.rs`, `hearth_wire.rs` and `satoshi.rs`, and bans "abundance", "scarcity",
   "economy", "anonymous", "untraceable", "safe" and "harmed" in their literals.
 - Every new string passes `copy_lint`. Its automatic scan covers only top-level `*_ui.rs` files and `menu.rs`, so the
