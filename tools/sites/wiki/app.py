@@ -128,6 +128,8 @@ SECTIONS = {
             {"path": "player-guide/site-board.md", "title": "The Site Board", "short": "A shared job list for a crew, picked from twelve plain jobs"},
             {"path": "player-guide/who-built-it.md", "title": "Who Built It (Credit That Travels)", "short": "Block credit, Plan credit lines on the plaque, and Worn Paths"},
             {"path": "player-guide/grey-quarry.md", "title": "The Grey Quarry", "short": "A Trial: bring a stripped quarry back to life"},
+            {"path": "player-guide/places.md", "title": "Places and the Turn", "short": "Pace, short and plentiful, and food that fills more in a place with plenty"},
+            {"path": "player-guide/the-hearth.md", "title": "The Hearth", "short": "Found a place with a Hearth and read its window"},
             {"path": "player-guide/the-tally.md", "title": "The Tally (Grown-Ups' Panel)", "short": "An off-by-default panel for grown-ups: what was made, and how alive the world is"},
             {"path": "player-guide/bitcoin-and-sats.md", "title": "Bitcoin & Sats", "short": "What the sat numbers mean — Vendor Block trade, Plaque tipping, plain English", "group": "More reference"},
             {"path": "player-guide/trade-value.md", "title": "Trade Value & the In-Game Economy", "short": "The complexity ladder, in-game trade scoring, Genesis Block"},

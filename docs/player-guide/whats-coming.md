@@ -152,6 +152,9 @@ and people can look after them together:
   counts on a Plan's plaque, Worn Paths, and a friend's Plot passing to the village after 60
   real days away. See **[Who Built It](who-built-it.md)**.
 - **The Tally** — an off-by-default panel for grown-ups. See **[The Tally](the-tally.md)**.
+- **Places and the Hearth** — in a world made with a pace, a Hearth founds a place, and a
+  place whose Food turns Plentiful makes food fill more and hunger come slower for everyone
+  standing in it. See **[Places and the Turn](places.md)** and **[The Hearth](the-hearth.md)**.
 
 ## Partially shipped — finish-the-loop work pending
 
