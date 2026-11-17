@@ -274,6 +274,88 @@ mod tests {
         assert!(!hg.state.hearth_back_press(0), "a second press is not consumed");
     }
 
+    /// A standing Hearth (a Place names it) a couple of blocks from seat 0, in a world with a pace.
+    fn found_a_hearth_beside_seat_0(hg: &mut HeadlessGame) -> [i32; 3] {
+        let at = hg.state.players[0].player.pos;
+        let (x, z) = (at.x.floor() as i32 + 2, at.z.floor() as i32);
+        let mut y = at.y.floor() as i32 + 4;
+        while y > 1 && hg.state.world.get_block(x, y - 1, z) == crate::block::AIR {
+            y -= 1;
+        }
+        hg.state.world.pace = 2;
+        crate::test_integration::places::place_hearth(&mut hg.state.world, (x, y, z), &crate::test_integration::places::FOUNDER)
+            .expect("the Hearth is founded");
+        [x, y, z]
+    }
+
+    /// Tier 3 S1 review — Inventory rebound to Mouse Back, or pressed while egui holds the keyboard,
+    /// closes seat 0's Hearth window and opens nothing. Driven through the routing predicates
+    /// `lib.rs` asks (they are what once swallowed the press) and the real frame path that takes the
+    /// press from `InputState` to the seat (`update_and_render`), not `hearth_back_press` itself.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+    fn game_harness_a_rebound_inventory_press_closes_the_hearth_and_opens_no_inventory() {
+        use crate::keybindings::{mouse_toggle_closes_panel, workstation_close_passes, Action, Binding, Bindings};
+        use std::sync::Arc;
+        use winit::event::MouseButton;
+        use winit::keyboard::KeyCode;
+        isolate_saves();
+        let mut hg = HeadlessGame::boot_into_world("harness-hearth-rebound");
+        let cell = found_a_hearth_beside_seat_0(&mut hg);
+        for binding in [Binding::Mouse(MouseButton::Back), Binding::Key(KeyCode::KeyI)] {
+            let mut bindings = Bindings::defaults();
+            bindings.rebind(Action::Inventory, binding);
+            hg.state.input.set_bindings(Arc::new(bindings.clone()));
+            hg.state.open_hearth_window(0, cell);
+            hg.frames(3);
+            assert_eq!(hg.state.players[0].open_hearth, Some((cell[0], cell[1], cell[2])), "{binding:?}: the window stays open until the press");
+            assert!(!hg.state.players[0].crafting_ui.open, "{binding:?}: no inventory yet");
+            // The routing `lib.rs` does for the press, then the press reaches `InputState`.
+            match binding {
+                Binding::Mouse(button) => {
+                    // The pointer is over the window, so egui "consumed" the press.
+                    assert!(
+                        mouse_toggle_closes_panel(&bindings, binding, hg.state.open_toggle_panels(), false, true),
+                        "{binding:?}: the press is not swallowed"
+                    );
+                    hg.state.input.mouse_button_pressed(button);
+                }
+                Binding::Key(key) => {
+                    // A slot button holds the keyboard (egui consumed the key), no text field.
+                    assert!(
+                        workstation_close_passes(&bindings, binding, hg.state.p0_workstation_open(), false),
+                        "{binding:?}: the key is not swallowed"
+                    );
+                    hg.state.input.key_pressed(key);
+                }
+                other => panic!("{other:?}"),
+            }
+            hg.frames(3);
+            assert_eq!(hg.state.players[0].open_hearth, None, "{binding:?}: the press closed the Hearth window");
+            assert!(!hg.state.players[0].crafting_ui.open, "{binding:?}: and did not open the inventory");
+            hg.state.input.release_all_inputs();
+            hg.state.input.end_frame();
+        }
+    }
+
+    /// Tier 3 §12 — the standalone leg of `bloom::glue`'s three-paths test: `GameState::tick` runs
+    /// the Places system once every 20 ticks in a world with a pace, and never in one without.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+    fn game_harness_the_places_system_runs_standalone() {
+        use crate::sim_lend::SimSystem;
+        isolate_saves();
+        let mut hg = HeadlessGame::boot_into_world("harness-places-standalone");
+        assert!(!hg.state.sim_lent() && hg.state.hosted_server.is_none(), "a standalone game");
+        hg.state.world.pace = 0;
+        let none = hg.state.world.sim_tally.get(SimSystem::Places);
+        hg.ticks(60);
+        assert_eq!(hg.state.world.sim_tally.get(SimSystem::Places), none, "no pace, no run");
+        hg.state.world.pace = 2;
+        hg.ticks(60);
+        assert_eq!(hg.state.world.sim_tally.get(SimSystem::Places) - none, 3, "three beats in 60 ticks");
+    }
+
     #[test]
     #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
     fn game_harness_boots_a_real_world_and_ticks_the_live_sim() {

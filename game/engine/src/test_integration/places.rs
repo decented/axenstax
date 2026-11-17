@@ -14,17 +14,17 @@ use crate::plan::{ConstructionAnchorData, PlanData};
 use crate::test_harness::{TestConfig, TestHost};
 use crate::world::World;
 
-pub(super) const FOUNDER: AuthorKey = AuthorKey::Local(0);
+pub(crate) const FOUNDER: AuthorKey = AuthorKey::Local(0);
 
 /// A fresh authority whose world has a pace (Steady).
-pub(super) fn host(pace: u8) -> TestHost {
+pub(crate) fn host(pace: u8) -> TestHost {
     let mut h = TestHost::start_with(TestConfig::default());
     h.server.world.pace = pace;
     h
 }
 
 /// Place a Hearth the way a seat does: judged first, the block second, the Place last.
-pub(super) fn place_hearth(w: &mut World, cell: Cell, who: &AuthorKey) -> Result<HearthEdit, Refusal> {
+pub(crate) fn place_hearth(w: &mut World, cell: Cell, who: &AuthorKey) -> Result<HearthEdit, Refusal> {
     let old = w.get_block(cell.0, cell.1, cell.2);
     let edit = places_edit::judge(w, cell, old, block::HEARTH, Some(who), false)?;
     w.place_player_block_as(cell.0, cell.1, cell.2, block::HEARTH, Some(who));

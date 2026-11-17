@@ -29,7 +29,7 @@ impl GameState {
         // Living world S3 — feasts held, Feast Markers and Commons areas, in
         // every client mode (all read this client's own world copy).
         self.tick_gatherings();
-        // Living world Tier 2 S7 — crew moods: presentation only, off this client's
+        // Living world Tier 2 S7 — crew moods: presentation; the rule is `places/`, off this client's
         // bloom field and villagers (a joiner's are the mirrored ones).
         self.tick_crew_moods();
         let local: Vec<Vec3> = self.players.iter().map(|p| p.player.pos).collect();
@@ -175,5 +175,26 @@ mod server_tests {
         // A lent world is its host client's: not measured here even with a streamer.
         s.lent = true;
         assert!(!s.measures_bloom());
+    }
+
+    /// Tier 3 §12 — the sibling of the test above: bloom is measured on one path only, but the
+    /// Places system (the rule bloom only presents) runs on all three. Once every 20 ticks, in a
+    /// world with a pace: on a dedicated server, inside a lending host's window, and standalone.
+    /// The first two are counted here through the real server and lend window; the standalone
+    /// leg is `GameState::tick`'s own call, which needs a real `GameState`, so its count is the
+    /// GPU-gated `game_harness_the_places_system_runs_standalone` (run with `--ignored`); here
+    /// only its gate is asked.
+    #[test]
+    fn the_places_system_runs_on_all_three_paths() {
+        use crate::sim_lend::{SimSide, SimSystem};
+        use crate::test_integration::places_system::{places_steps_in_a_lend_window, places_steps_on_a_dedicated_server};
+        const TICKS: u64 = 60;
+        let beats = TICKS / crate::places::step::STEP_TICKS;
+        assert_eq!(places_steps_on_a_dedicated_server(TICKS), beats, "a dedicated server runs it on every beat");
+        assert_eq!(places_steps_in_a_lend_window(TICKS), beats, "a lending host's window runs it on every beat");
+        // Standalone: nothing is lent, so the host client's side runs it; once lent, only the server does.
+        assert!(SimSystem::Places.runs_on(SimSide::HostClient, false), "standalone runs it");
+        assert!(!SimSystem::Places.runs_on(SimSide::HostClient, true), "a lent world's host client never does");
+        assert!(SimSystem::Places.runs_on(SimSide::Server, true), "a lent world's server does");
     }
 }

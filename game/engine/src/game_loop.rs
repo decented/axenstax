@@ -7580,7 +7580,7 @@ impl super::GameState {
             }
         }
 
-        // Living-world bloom (presentation only; reads the world, never writes).
+        // Living-world bloom (presentation; the rule is `places/`; reads the world, never writes).
         if self.tick_bloom() {
             self.fire_challenge(crate::scenario::ChallengeEvent::PlaceWentGrey);
         }
@@ -8282,12 +8282,20 @@ impl super::GameState {
         }
     }
 
+    /// A workstation window of player 0's that the Inventory press closes (a furnace, or a
+    /// Hearth: `hearth_back_press`). Both routing predicates for a rebound Inventory press ask
+    /// this: the mouse path (`open_toggle_panels`) and the keyboard bypass when egui holds focus
+    /// (`keybindings::workstation_close_passes`).
+    pub(crate) fn p0_workstation_open(&self) -> bool {
+        self.players.first().is_some_and(|p| p.open_furnace.is_some() || p.open_hearth.is_some())
+    }
+
     /// The panels a Gameplay toggle action opens and closes, as open now for player 0
     /// (`keybindings::mouse_toggle_closes_panel`).
     pub(crate) fn open_toggle_panels(&self) -> crate::keybindings::OpenPanels {
         let p0 = self.players.first();
         crate::keybindings::OpenPanels {
-            inventory: p0.is_some_and(|p| p.crafting_ui.open || p.open_furnace.is_some()),
+            inventory: p0.is_some_and(|p| p.crafting_ui.open) || self.p0_workstation_open(),
             explorer: p0.is_some_and(|p| p.explorer_state.is_some()),
             map: self.map_screen.open,
             challenges: self.challenge_board_open,

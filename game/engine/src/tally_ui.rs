@@ -5,7 +5,8 @@
 //! The figures are about the world, never a person. Numbers are fine here: this
 //! is the adult panel, and a child's view of bloom stays words and colour. Every
 //! string is covered by the `*_ui.rs` copy lint, so it says "trades", never a
-//! money word.
+//! money word. Presentation; the rule is `places/`: the panel reads the world
+//! and the Places table and decides nothing.
 
 use crate::bloom::{WorldSummary, WorldTerms};
 use crate::screen::ViewportRect;
@@ -141,9 +142,29 @@ pub fn places_rows(s: &PlacesSummary) -> Vec<Row> {
     rows
 }
 
+/// Space left round the panel inside its seat: the gap under the top edge, mirrored below
+/// (points).
+const PANEL_GAP: f32 = 12.0;
+/// What the panel's frame takes above and below its rows (points): the inner margin, twice.
+const PANEL_FRAME_H: f32 = 20.0;
+/// The shortest the scrolling rows may be (points), so a very short seat still shows a row or two.
+const PANEL_MIN_ROWS_H: f32 = 24.0;
+
+/// The tallest the panel's rows may be, in points, in a seat whose viewport is `bounds` (points)
+/// with the panel's top edge `top` points from the viewport's top: what is left to the seat's
+/// bottom edge after the gaps and the frame.
+pub fn rows_height_limit(bounds: &egui::Rect, top: f32) -> f32 {
+    (bounds.height() - top - PANEL_GAP - PANEL_FRAME_H).max(PANEL_MIN_ROWS_H)
+}
+
 /// Draw the panel with its top edge `y_offset` below the viewport's top.
 /// `y_offset` is 0 when it has the slot to itself, and clears the Reserve
 /// gauge when that is showing too.
+///
+/// The panel never leaves its seat: `viewport` is in physical pixels and is converted to points at
+/// the real pixels per point (as the Hearth window does), and the rows sit in a vertical scroll
+/// area no taller than what is left of the seat. Once a frame has found them too tall the area
+/// takes the pointer, so the wheel scrolls them.
 pub fn draw_grownup_panel(
     ctx: &egui::Context,
     viewport: &ViewportRect,
@@ -156,16 +177,21 @@ pub fn draw_grownup_panel(
     joined: bool,
     y_offset: f32,
 ) {
+    let (_, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
     let panel_w = 260.0_f32;
-    let panel_x = viewport.x as f32 + viewport.width as f32 - panel_w - 12.0;
-    let panel_y = viewport.y as f32 + 12.0 + y_offset;
+    let panel_x = bounds.max.x - panel_w - PANEL_GAP;
+    let panel_y = bounds.min.y + PANEL_GAP + y_offset;
+    let rows_h = rows_height_limit(&bounds, PANEL_GAP + y_offset);
     let heading = egui::Color32::from_rgb(220, 200, 120);
     let body = egui::Color32::from_rgb(225, 225, 230);
     let faint = egui::Color32::from_rgb(160, 160, 170);
+    let id = egui::Id::new(("grownup_panel", player_index));
+    let overflowed_id = id.with("overflowed");
+    let overflowed = ctx.data(|d| d.get_temp::<bool>(overflowed_id)).unwrap_or(false);
 
-    egui::Area::new(egui::Id::new(("grownup_panel", player_index)))
+    egui::Area::new(id)
         .fixed_pos(egui::pos2(panel_x, panel_y))
-        .interactable(false)
+        .interactable(overflowed)
         .show(ctx, |ui| {
             egui::Frame::new()
                 .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 180))
@@ -174,19 +200,32 @@ pub fn draw_grownup_panel(
                 .show(ui, |ui| {
                     ui.set_min_width(panel_w - 20.0);
                     ui.set_max_width(panel_w - 20.0);
-                    for (title, rows) in [("The Tally", tally_rows(tally, stock)), ("World bloom", bloom_rows(bloom, terms, joined)), ("Places", places_rows(places))] {
-                        ui.label(egui::RichText::new(title).color(heading).strong().size(13.0));
-                        for r in rows {
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(r.label).color(faint).size(12.0));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(egui::RichText::new(r.value).color(body).size(12.0));
-                                });
-                            });
-                        }
-                        ui.add_space(6.0);
-                    }
-                    ui.label(egui::RichText::new(PANEL_SENTENCE).color(faint).size(11.0));
+                    let out = egui::ScrollArea::vertical()
+                        .id_salt(("grownup_rows", player_index))
+                        .max_height(rows_h)
+                        .min_scrolled_height(PANEL_MIN_ROWS_H.min(rows_h))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (title, rows) in [
+                                ("The Tally", tally_rows(tally, stock)),
+                                ("World bloom", bloom_rows(bloom, terms, joined)),
+                                ("Places", places_rows(places)),
+                            ] {
+                                ui.label(egui::RichText::new(title).color(heading).strong().size(13.0));
+                                for r in rows {
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new(r.label).color(faint).size(12.0));
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.label(egui::RichText::new(r.value).color(body).size(12.0));
+                                        });
+                                    });
+                                }
+                                ui.add_space(6.0);
+                            }
+                            ui.label(egui::RichText::new(PANEL_SENTENCE).color(faint).size(11.0));
+                        });
+                    let now_overflowed = out.content_size.y > out.inner_rect.height() + 0.5;
+                    ctx.data_mut(|d| d.insert_temp(overflowed_id, now_overflowed));
                 });
         });
 }
@@ -347,6 +386,52 @@ mod tests {
             all.push_str(&format!("{} {} ", r.label, r.value));
         }
         assert!(crate::copy_lint::banned_in(&all, crate::copy_lint::BANNED_MONEY_WORDS).is_empty());
+    }
+
+    /// A four-seat split of 1280 x 720: each seat is 360 pixels high. With every block full the
+    /// rows are far taller than that, and the panel still stays inside its seat (the bottom seats
+    /// included), at one and at two pixels per point.
+    #[test]
+    fn the_panel_stays_inside_a_short_seat_however_many_rows_it_has() {
+        let none = crate::places_wire::NO_TURNING;
+        // Every stage, and several places at each Turning material and step.
+        let mut views = Vec::new();
+        for stage in 0..=4u8 {
+            for turning in 0..5u8 {
+                for step in 0..4u8 {
+                    views.push(view(stage, turning, step, false));
+                }
+            }
+            views.push(view(stage, none, 0, false));
+        }
+        let places = PlacesSummary::of(2, views.iter());
+        let tally = Tally { mined: 5, placed: 4, crafted: 3, smelted: 2, trades: 1 };
+        let rows = tally_rows(&tally, 9).len() + bloom_rows(&summary(), &terms(), false).len() + places_rows(&places).len();
+        assert!(rows as f32 * 15.0 > 360.0, "the rows ({rows}) are taller than a 360-pixel seat");
+
+        // (seat x, y, width, height in pixels, pixels per point, y_offset: the Reserve gauge showing).
+        let seats = [
+            (0u32, 0u32, 640u32, 360u32, 1.0f32, 0.0f32),
+            (640, 360, 640, 360, 1.0, 0.0),
+            (640, 360, 640, 360, 1.0, BELOW_RESERVE_GAUGE),
+            (640, 360, 640, 360, 2.0, 0.0),
+        ];
+        for (x, y, w, h, ppp, y_offset) in seats {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(ppp);
+            let seat = ViewportRect { x, y, width: w, height: h };
+            let (_, bounds) = crate::hearth_ui::window_placement(&seat, ppp);
+            let screen = egui::vec2((x + w) as f32 / ppp, (y + h) as f32 / ppp);
+            for _ in 0..3 {
+                let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)), ..Default::default() };
+                let _ = ctx.run(raw, |ctx| {
+                    draw_grownup_panel(ctx, &seat, 1, &tally, 9, &summary(), &terms(), &places, false, y_offset);
+                });
+            }
+            let area = ctx.memory(|m| m.area_rect(egui::Id::new(("grownup_panel", 1)))).expect("the panel was drawn");
+            let case = format!("seat {w}x{h} at ({x},{y}) px, {ppp} px/pt, offset {y_offset}");
+            assert!(bounds.contains_rect(area), "{case}: panel {area:?} leaves {bounds:?}");
+        }
     }
 
     #[test]

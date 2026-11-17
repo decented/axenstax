@@ -320,6 +320,36 @@ fn the_places_system_runs_once_inside_the_lend_window() {
     assert_eq!(p.cursor, 6, "three columns a step in the host's own world");
 }
 
+// ── The count each path reports ─────────────────────────────────────────
+
+/// How many times the Places system ran on a dedicated server over `ticks` ticks of a world with a
+/// pace and a standing Hearth (`SimTally`). The standalone leg is `GameState::tick`'s own call
+/// (`test_game_harness`), the lending host's is below; `bloom::glue`'s sibling test asks all three.
+pub(crate) fn places_steps_on_a_dedicated_server(ticks: u64) -> u64 {
+    let mut h = host(2);
+    stand(&mut h, HOME);
+    place_hearth(&mut h.server.world, (40, 64, 40), &FOUNDER).unwrap();
+    h.tick(ticks as u32);
+    h.server.world.sim_tally.get(SimSystem::Places)
+}
+
+/// The same inside a lending host's window: how many times the Places system ran on the host's
+/// world over `ticks` lent ticks.
+pub(crate) fn places_steps_in_a_lend_window(ticks: u64) -> u64 {
+    use super::lent_world::start_lent;
+    let (mut hs, mut host) = start_lent("places-count");
+    host.world.pace = 2;
+    let at = hs.server.players[0].player.pos;
+    let cell = (at.x.floor() as i32, at.y.floor() as i32 - 3, at.z.floor() as i32);
+    place_hearth(&mut host.world, cell, &FOUNDER).unwrap();
+    assert!(hs.server.players[0].is_present_and_alive());
+    let before = host.world.sim_tally.get(SimSystem::Places);
+    for _ in 0..ticks {
+        host.lend_tick(&mut hs);
+    }
+    host.world.sim_tally.get(SimSystem::Places) - before
+}
+
 // ── What a scan reads ───────────────────────────────────────────────────
 
 fn reads_of<'a>(h: &'a TestHost, memo: &'a mut NaturalCache, ecs: &'a hecs::World) -> WorldReads<'a> {

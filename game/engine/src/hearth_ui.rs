@@ -120,14 +120,19 @@ pub fn window_placement(viewport: &crate::screen::ViewportRect, pixels_per_point
 
 /// Room the window's frame takes round its content, left and right together (points).
 const WINDOW_MARGIN_W: f32 = 24.0;
-/// Room the title bar, frame, hint line and Done button take above and below the scrolling body
-/// (points).
-const WINDOW_CHROME_H: f32 = 150.0;
+/// Room the title bar, frame, hint line, Done button and the gaps between them take above and
+/// below the scrolling body (points). Measured with egui's default style (the layout test fails
+/// if a style change makes it too small), with a little to spare.
+const WINDOW_CHROME_H: f32 = 120.0;
+/// The shortest the scrolling body may be (points): the body shrinks to the height left after
+/// the chrome, down to this, so the hint and Done are always laid out inside the seat. egui's own
+/// default floor of 64 points is what pushed them out of a short seat.
+const MIN_SCROLL_H: f32 = 16.0;
 
 /// The widest the content may be and the tallest the scrolling body may be inside `bounds`, the
 /// seat's viewport in points: what is left after the window's own frame, title, hint and button.
 fn content_limits(bounds: &egui::Rect) -> (f32, f32) {
-    ((bounds.width() - WINDOW_MARGIN_W).max(1.0), (bounds.height() - WINDOW_CHROME_H).max(40.0))
+    ((bounds.width() - WINDOW_MARGIN_W).max(1.0), (bounds.height() - WINDOW_CHROME_H).max(MIN_SCROLL_H))
 }
 
 /// The one hint that names the gesture: it reads the Use binding, whatever it is bound to.
@@ -149,6 +154,10 @@ pub fn break_refused_line(known: Option<crate::hearth_wire::Known>) -> &'static 
 }
 
 /// Draw the window for `body`. `Closed` on Done or the window's close button.
+///
+/// The smallest supported seat is 320 x 180 points (a four-seat split of 1280 x 720 pixels at two
+/// pixels per point). Below egui's own minimum window width (about 96 points) the window cannot
+/// shrink further, so a seat narrower than that is clamped to egui's minimum: that is accepted.
 pub fn draw_hearth_ui(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
@@ -156,6 +165,18 @@ pub fn draw_hearth_ui(
     body: &HearthViewBody,
     bindings: &Bindings,
 ) -> HearthUiOutcome {
+    draw_hearth_ui_measured(ctx, viewport, player_index, body, bindings).0
+}
+
+/// [`draw_hearth_ui`], and where the Done button was laid out (points), for the layout test.
+fn draw_hearth_ui_measured(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    body: &HearthViewBody,
+    bindings: &Bindings,
+) -> (HearthUiOutcome, Option<egui::Rect>) {
+    let mut done_rect = None;
     let (centre, bounds) = window_placement(viewport, ctx.pixels_per_point());
     let (content_w, scroll_h) = content_limits(&bounds);
     let mut outcome = HearthUiOutcome::InProgress;
@@ -176,7 +197,11 @@ pub fn draw_hearth_ui(
             ui.set_max_width(content_w);
             // The body scrolls within the seat's height; the hint and Done stay below it, so a
             // long roll never pushes the way out of the seat's viewport.
-            egui::ScrollArea::vertical().max_height(scroll_h).auto_shrink([true, true]).show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(scroll_h)
+                .min_scrolled_height(MIN_SCROLL_H.min(scroll_h))
+                .auto_shrink([true, true])
+                .show(ui, |ui| {
             if body.quiet_line {
                 ui.label(egui::RichText::new(QUIET_LINE).italics());
                 ui.add_space(4.0);
@@ -223,15 +248,17 @@ pub fn draw_hearth_ui(
             ui.add_space(8.0);
             ui.label(egui::RichText::new(use_hint(bindings)).size(12.0).italics().weak());
             ui.add_space(4.0);
-            if ui.button("Done").clicked() {
+            let done = ui.button("Done");
+            done_rect = Some(done.rect);
+            if done.clicked() {
                 outcome = HearthUiOutcome::Closed;
             }
         });
 
     if !window_open {
-        return HearthUiOutcome::Closed;
+        return (HearthUiOutcome::Closed, done_rect);
     }
-    outcome
+    (outcome, done_rect)
 }
 
 #[cfg(test)]
@@ -328,30 +355,50 @@ mod tests {
         }
     }
 
-    /// A long roll on a small seat: the window stays inside the seat's viewport (so the hint and
-    /// Done, which sit below the scrolling body, stay reachable) and its width is capped to the seat.
+    /// A long roll on a small seat: the window stays inside the seat's viewport and so does Done
+    /// (the hint and Done are laid out below the scrolling body, which takes the height left), and
+    /// its width is capped to the seat. The smallest supported seat is 320 x 180 points: the
+    /// bottom-right seat of a four-seat split of 1280 x 720 pixels at two pixels per point.
     #[test]
     fn a_long_roll_on_a_small_seat_scrolls_inside_the_seat() {
         let names: Vec<_> = (0..64).map(|i| crate::hearth_wire::Name::new(&format!("Traveller {i}")).unwrap()).collect();
         let mut b = body(2);
         b.members = BoundedList::new(names).unwrap();
-        let ctx = egui::Context::default();
         let bindings = Bindings::defaults();
-        // A quarter-screen seat, narrower than the old 300-point minimum, and a tall full seat.
-        for (w, h) in [(260u32, 300u32), (640, 360), (1280, 720)] {
-            let seat = crate::screen::ViewportRect { x: 0, y: 0, width: w, height: h };
-            let (_, bounds) = window_placement(&seat, 1.0);
+        // (viewport x, y, width, height in pixels; pixels per point). A quarter-screen seat narrower
+        // than the old 300-point minimum, the smallest supported seat (320 x 180 points) both at the
+        // origin and as the bottom-right seat, and tall full seats.
+        let cases = [
+            ((0u32, 0u32, 260u32, 300u32), 1.0f32),
+            ((0, 0, 320, 180), 1.0),
+            ((640, 360, 640, 360), 2.0),
+            ((0, 0, 640, 360), 1.0),
+            ((0, 0, 1280, 720), 1.0),
+        ];
+        for ((x, y, w, h), ppp) in cases {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(ppp);
+            let seat = crate::screen::ViewportRect { x, y, width: w, height: h };
+            let (_, bounds) = window_placement(&seat, ppp);
+            // The screen is the whole window in points: the seat's far corner.
+            let screen = egui::vec2((x + w) as f32 / ppp, (y + h) as f32 / ppp);
             let raw = || egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(w as f32, h as f32))),
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)),
                 ..Default::default()
             };
-            for _ in 0..3 {
+            let mut done = None;
+            // The window's remembered rectangle lags the layout by a frame: let it settle.
+            for _ in 0..6 {
                 let _ = ctx.run(raw(), |ctx| {
-                    draw_hearth_ui(ctx, &seat, 0, &b, &bindings);
+                    done = draw_hearth_ui_measured(ctx, &seat, 0, &b, &bindings).1;
                 });
             }
             let area = ctx.memory(|m| m.area_rect(egui::Id::new(("hearth_window", 0)))).expect("shown");
-            assert!(bounds.contains_rect(area), "{w}x{h}: window {area:?} stays inside {bounds:?}");
+            let case = format!("seat {w}x{h} px at {ppp} px/pt, bounds {bounds:?}");
+            assert!(bounds.contains_rect(area), "{case}: window {area:?} leaves the seat");
+            let done = done.expect("Done was laid out");
+            assert!(bounds.contains_rect(done), "{case}: Done {done:?} leaves the seat");
+            assert!(area.contains_rect(done), "{case}: Done {done:?} is outside its window {area:?}");
         }
     }
 
