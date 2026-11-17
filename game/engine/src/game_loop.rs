@@ -21874,8 +21874,9 @@ impl super::GameState {
                         &self.places_summary(),
                         self.joined(),
                         if sats_gauge { crate::tally_ui::BELOW_RESERVE_GAUGE } else { 0.0 },
-                        // A controller seat's cursor always reads as captured; seat 0's is the mouse's.
-                        pidx != 0 || self.input.cursor_captured,
+                        // A controller seat's cursor always reads as captured; seat 0's is the mouse's,
+                        // unless a controller plays seat 0 (it never captures the mouse).
+                        crate::tally_ui::panel_ignores_pointer(pidx, self.p1_gamepad.is_some(), self.input.cursor_captured),
                     );
                 }
             }

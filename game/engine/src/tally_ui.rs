@@ -165,6 +165,17 @@ pub fn rows_height_limit(bounds: &egui::Rect, top: f32) -> f32 {
     (bounds.height() - top - PANEL_GAP - PANEL_FRAME_H).max(PANEL_MIN_ROWS_H)
 }
 
+/// Should the Grown-up panel of seat `pidx` ignore the pointer, so that its scrolling rows never
+/// hold egui's pointer (`wants_pointer_input`, which zeroes seat 0's movement and looking)?
+/// Yes for every seat but 0 (a controller seat's cursor always reads as captured), for seat 0
+/// when it is played by a controller (`seat0_on_controller`: `GameState::p1_gamepad` is set, and
+/// the mouse is not captured, so a pointer resting on the rows would hold egui's pointer for
+/// good), and for seat 0 on the mouse while its cursor is captured. Only seat 0 on the mouse with
+/// a free cursor may scroll the rows.
+pub fn panel_ignores_pointer(pidx: usize, seat0_on_controller: bool, cursor_captured: bool) -> bool {
+    pidx != 0 || seat0_on_controller || cursor_captured
+}
+
 /// Draw the panel with its top edge `y_offset` below the viewport's top.
 /// `y_offset` is 0 when it has the slot to itself, and clears the Reserve
 /// gauge when that is showing too.
@@ -175,7 +186,8 @@ pub fn rows_height_limit(bounds: &egui::Rect, top: f32) -> f32 {
 /// takes the pointer, so the wheel scrolls them, but only while the seat's cursor is free
 /// (`cursor_captured` false), as the Reserve gauge does: a captured cursor resting on the panel
 /// would otherwise hold egui's pointer and freeze play (`wants_pointer_input`). A controller
-/// seat's cursor always reads as captured, so there the panel never takes the pointer. The Area
+/// seat's cursor always reads as captured, so there the panel never takes the pointer; the caller
+/// passes [`panel_ignores_pointer`], which also covers seat 0 played by a controller. The Area
 /// is constrained to the seat, and `y_offset` is lowered when the seat has no room for it.
 pub fn draw_grownup_panel(
     ctx: &egui::Context,
@@ -511,6 +523,51 @@ mod tests {
         };
         assert_eq!(gate_after_hovering(false), (true, true), "a free cursor over overflowing rows scrolls them");
         assert_eq!(gate_after_hovering(true), (false, false), "a captured cursor: not interactive, the play gate is not held");
+    }
+
+    /// Seat 0 played by a controller does not capture the mouse, so a remembered mouse position
+    /// over the rows would hold egui's pointer and zero the controller's movement: the caller's
+    /// condition holds for it whatever the mouse says. Every seat but 0 always ignores the pointer.
+    #[test]
+    fn the_panel_ignores_the_pointer_for_a_controller_seat_zero_and_every_other_seat() {
+        // (seat, seat 0 on a controller, cursor captured) -> ignores the pointer
+        for (pidx, controller, captured, want) in [
+            (0, false, false, false),
+            (0, false, true, true),
+            (0, true, false, true),
+            (0, true, true, true),
+            (1, false, false, true),
+            (3, false, true, true),
+            (2, true, false, true),
+        ] {
+            assert_eq!(panel_ignores_pointer(pidx, controller, captured), want, "seat {pidx}, controller {controller}, captured {captured}");
+        }
+        // And through egui: seat 0 on a controller (`p1_gamepad = Some(0)`, mouse uncaptured), the
+        // pointer resting on overflowing rows, does not hold the play gate.
+        let places = every_row_places();
+        let tally = the_tally();
+        let seat = ViewportRect { x: 0, y: 0, width: 640, height: 360 };
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
+        let p1_gamepad: Option<usize> = Some(0);
+        let ctx = egui::Context::default();
+        let mut over = None;
+        for frame in 0..4 {
+            let mut raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            if frame == 3 {
+                raw.events.push(egui::Event::PointerMoved(over.unwrap_or(egui::pos2(600.0, 40.0))));
+            }
+            let _ = ctx.run(raw, |ctx| {
+                let ignore = panel_ignores_pointer(0, p1_gamepad.is_some(), false);
+                draw_grownup_panel(ctx, &seat, 0, &tally, 9, &summary(), &terms(), &places, false, 0.0, ignore);
+            });
+            over = ctx.memory(|m| m.area_rect(egui::Id::new(("grownup_panel", 0)))).map(|r| r.center());
+        }
+        assert!(
+            ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("grownup_panel", 0)).with("overflowed"))).unwrap_or(false),
+            "the rows overflow the seat"
+        );
+        assert!(!ctx.egui_wants_pointer_input(), "the pointer is not held");
+        assert!(!crate::game_loop::gameplay_input_suppressed(false, ctx.egui_wants_keyboard_input(), ctx.egui_wants_pointer_input()));
     }
 
     #[test]
