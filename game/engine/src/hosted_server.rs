@@ -6219,7 +6219,7 @@ impl HostedServer {
         if let Some(judged) = joiner_use {
             self.settle_joiner_use(i, bc, judged);
         }
-        self.finish_edit_world(bc, old_block, old_meta, remote, as_use);
+        self.finish_edit_world(i, bc, old_block, old_meta, remote, as_use);
     }
 
     /// C3d run 6 — the world half of an accepted edit that precedes its
@@ -6252,6 +6252,17 @@ impl HostedServer {
         {
             self.server.world.release_plot((bc.x, bc.y, bc.z));
         }
+        // Tier 3 S2 (T §7.2, §6.2) — a transformation the server's own judge agrees with
+        // (`use_edits::keeps_author`) is no clearing and no placement: it calls neither
+        // `note_cleared` nor `note_author`, whoever makes it. Any other edit that changes the cell is
+        // a real replacement, and an identified player's (a standing key) is noted just before it:
+        // another player's seen set marks the cell kept, the guest's own takes it out.
+        let transformed = judged_use.is_some_and(|(kind, verdict)| crate::use_edits::keeps_author(kind, verdict, old_block, bc.new_block));
+        if remote && old_block != bc.new_block && !transformed
+            && let Some(key) = self.joiner_standing_key(i)
+        {
+            crate::places::standing::note_cleared(&mut self.server.world, (bc.x, bc.y, bc.z), &key);
+        }
         self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
         // FU1 (C1 verify N1) — only when the block really
         // changed: an edit that leaves it as it was (a
@@ -6277,9 +6288,8 @@ impl HostedServer {
             // bit and its author, and the tapper or the one with the bone meal does not become
             // them; `set_block` above touches neither. Any other verdict (a modified client's
             // `Impossible` tag on air turning into a tapped log) is placed and authored below.
-            // S3 adds the free bit to what it keeps. B4: `note_cleared` / `note_author` are
-            // skipped for a transformation at the same place.
-            let transformed = judged_use.is_some_and(|(kind, verdict)| crate::use_edits::keeps_author(kind, verdict, old_block, bc.new_block));
+            // S3 adds the free bit to what it keeps. `note_cleared` (above) and `note_author` (below)
+            // are skipped for a transformation at the same place (`transformed`, read before `set_block`).
             if !transformed {
                 let placed = bc.new_block != crate::block::AIR && !yielded;
                 self.server.world.set_placed(bc.x, bc.y, bc.z, placed);
@@ -6288,6 +6298,13 @@ impl HostedServer {
                 if placed {
                     let author = self.joiner_author_key(i);
                     self.server.world.record_author(bc.x, bc.y, bc.z, author.as_ref());
+                    // Tier 3 S2 (T §7.2) — the guest's pending row and seen set, with the roster name
+                    // now (a joiner with no verified key has no standing and makes no row). `free`
+                    // is false until S3.
+                    if let Some(key) = author.as_ref() {
+                        let name = self.server.players[i].display_name.clone();
+                        crate::places::standing::note_author(&mut self.server.world, (bc.x, bc.y, bc.z), key, &name, false);
+                    }
                 }
             }
             // Tier 3 S1 — a Hearth a joiner placed founds, restores or becomes a village's
@@ -6332,7 +6349,7 @@ impl HostedServer {
     /// inventory settled: leaf decay, fluids, meta, power, neighbours, the
     /// broadcast, a door's pair, a campfire, a used block's spill and
     /// attachments. Shared by Mirror and Strict.
-    pub(super) fn finish_edit_world(&mut self, bc: &protocol::BlockChange, old_block: crate::block::BlockId, old_meta: u8, remote: bool, as_use: bool) {
+    pub(super) fn finish_edit_world(&mut self, i: usize, bc: &protocol::BlockChange, old_block: crate::block::BlockId, old_meta: u8, remote: bool, as_use: bool) {
         // Living world S5 — a dedicated server's Tally: an edit that landed
         // (counted here, after every refusal, so a refused one never counts).
         if remote && self.server.measures_bloom() {
@@ -6440,7 +6457,7 @@ impl HostedServer {
             && crate::block_shape::is_door(old_block)
             && !crate::block_shape::is_door(bc.new_block)
         {
-            self.clear_door_pair(cell, old_meta);
+            self.clear_door_pair(i, cell, old_meta);
         }
         // FU3 (FU1 verify N3) — a joiner's campfire edit: the server runs the
         // campfire rule itself, so the joiner sends the one edit, not the
@@ -6502,7 +6519,7 @@ impl HostedServer {
     }
 
     /// Remove the live matching half and recover its attachments once.
-    fn clear_door_pair(&mut self, (x, y, z): (i32, i32, i32), old_meta: u8) {
+    fn clear_door_pair(&mut self, i: usize, (x, y, z): (i32, i32, i32), old_meta: u8) {
         let top = crate::block_shape::door_is_top(old_meta);
         let pair = (x, if top { y - 1 } else { y + 1 }, z);
         let world = &mut self.server.world;
@@ -6511,6 +6528,12 @@ impl HostedServer {
             || crate::block_shape::door_is_top(world.meta_at(pair.0, pair.1, pair.2)) == top
         {
             return;
+        }
+        // Tier 3 S2 (T §7.2) — the derived removal of the other half is the accepted actor's clearing
+        // too: noted before the half goes, so a member tearing down a guest's door keeps both halves
+        // counting (Mirror, Strict). The primary's was noted in `apply_edit_world`.
+        if let Some(key) = self.joiner_standing_key(i) {
+            crate::places::standing::note_cleared(&mut self.server.world, pair, &key);
         }
         // The paired half has the same attachment recovery as the primary.
         self.settle_edit_attachments(pair, pair_block, crate::block::AIR, false);

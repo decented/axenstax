@@ -268,3 +268,56 @@ fn a_tag_over_a_block_its_kind_does_not_work_on_is_no_transformation() {
     assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_1, "a real stage on the same crop is no break");
     assert_eq!(author(&mut rig, ABOVE), Some(founder), "and the founder stays its author");
 }
+
+/// Tier 3 S2 (T §7.2) — bone meal, tilling, salting and tapping a guest's cell are transformations:
+/// they call neither `note_cleared` nor `note_author`, whoever makes them. A member's use leaves the
+/// guest's seen-set membership as it was and marks nothing kept.
+#[test]
+fn a_transformation_of_a_guests_cell_keeps_its_seen_set_membership_and_earns_no_kept_credit() {
+    use crate::places::standing::{note_author, DeedKind};
+    let mut rig = rig("transform-seen");
+    make_member(&mut rig);
+    rig.set(FLOOR, block::TILLED_SOIL);
+    rig.give(0, mat(MaterialId::Bonemeal), 8);
+    rig.give(1, mat(MaterialId::Salt), 4);
+    rig.give(2, Item::Tool(Tool::new(ToolType::Hoe, ToolMaterial::Stone)), 1);
+    rig.give(3, mat(MaterialId::Bucket), 1);
+    let guest = planter();
+    let state = |rig: &mut Rig, cell: [i32; 3], kind: DeedKind| {
+        let row = rig.world().places.places[&crate::places::state::PlaceKey::new(2, 2)].pending.get(&planter()).cloned();
+        row.map(|r| (r.seen.contains(kind, (cell[0], cell[1], cell[2])), r.seen.is_kept(kind, (cell[0], cell[1], cell[2]))))
+    };
+    let seen = |rig: &mut Rig, cell: [i32; 3], b: block::BlockId, kind: DeedKind| {
+        put(rig, cell, b, Some(&guest));
+        note_author(rig.world(), (cell[0], cell[1], cell[2]), &guest, "Pia", false);
+        assert_eq!(state(rig, cell, kind), Some((true, false)), "seen before the use");
+    };
+
+    // Bone meal on the guest's crop.
+    seen(&mut rig, ABOVE, block::WHEAT_STAGE_0, DeedKind::Tended);
+    rig.use_at(UseKind::GrowCrop, ABOVE, block::WHEAT_STAGE_2, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_2, "the crop grew");
+    assert_eq!(state(&mut rig, ABOVE, DeedKind::Tended), Some((true, false)), "bone meal: still seen, not kept");
+
+    // Tilling.
+    rig.c.hot = 2;
+    seen(&mut rig, FLOOR, block::DIRT, DeedKind::Built);
+    rig.use_at(UseKind::Till, FLOOR, block::TILLED_SOIL, 0);
+    assert_eq!(rig.block(FLOOR), block::TILLED_SOIL, "tilled");
+    assert_eq!(state(&mut rig, FLOOR, DeedKind::Built), Some((true, false)), "tilling: still seen, not kept");
+
+    // Salting.
+    rig.c.hot = 1;
+    seen(&mut rig, SOIL_BESIDE, block::GRASS, DeedKind::Built);
+    rig.use_at(UseKind::Salt, SOIL_BESIDE, block::SALT_PATH, 0);
+    assert_eq!(rig.block(SOIL_BESIDE), block::SALT_PATH, "salted");
+    assert_eq!(state(&mut rig, SOIL_BESIDE, DeedKind::Built), Some((true, false)), "salting: still seen, not kept");
+
+    // Tapping.
+    rig.c.hot = 3;
+    seen(&mut rig, BESIDE, block::RUBBER_LOG, DeedKind::Built);
+    rig.use_at(UseKind::TapRubber, BESIDE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(BESIDE), block::RUBBER_LOG_TAPPED, "tapped");
+    assert_eq!(state(&mut rig, BESIDE, DeedKind::Built), Some((true, false)), "tapping: still seen, not kept");
+    assert_eq!(rig.tally().use_mismatch, 0, "every use was legal");
+}

@@ -5043,6 +5043,7 @@ impl super::GameState {
         } else {
             self.lava.remove_source(pos[0], pos[1], pos[2]);
         }
+        self.note_local_cleared(pidx, pos);
         self.world.set_block(pos[0], pos[1], pos[2], block::AIR);
         if is_water {
             self.water.notify_block_removed(pos[0], pos[1], pos[2], &self.world);
@@ -6868,12 +6869,25 @@ impl super::GameState {
         {
             let bodies: Vec<glam::Vec3> =
                 self.players.iter().filter(|slot| !slot.combat.dead).map(|slot| slot.player.pos).collect();
+            // Tier 3 S2 (T §7.2) — a local seat's standing key and, on a game with a roster, its name.
+            let present: Vec<crate::places::hooks::PresentName> = self
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| !slot.combat.dead)
+                .filter_map(|(i, slot)| {
+                    let key = crate::authorship::AuthorKey::seat(i)?;
+                    let name = self.hosted_server.as_ref().and_then(|hs| hs.roster_name(&key)).unwrap_or_default();
+                    Some(crate::places::hooks::PresentName { pos: slot.player.pos, key, name })
+                })
+                .collect();
             crate::places_phase::run(
                 &mut self.world,
                 &self.ecs,
                 &self.biome_gen,
                 &self.registry,
                 &bodies,
+                &present,
                 self.tick_counter,
             );
         }
@@ -12757,8 +12771,8 @@ impl super::GameState {
                         }
                         // Tier 3 S2 (T §7.5, the guest rule) — inside a place, in Survival, a seat
                         // that is not of it may not break a block another player placed (its own and
-                        // natural blocks are free); the founder and the members may. B4 marks a
-                        // cleared cell kept here (`note_cleared`) when the break lands.
+                        // natural blocks are free); the founder and the members may. (B4a: `note_local_cleared`
+                        // marks a cleared cell kept, just before the break below lands.)
                         let guest_break_blocked = !commons_break_blocked
                             && (self.guest_seat_may_not_break(pidx, [pos[0], pos[1], pos[2]])
                                 || door_other.is_some_and(|c| self.guest_seat_may_not_break(pidx, c)));
@@ -13352,6 +13366,12 @@ impl super::GameState {
                                     let door_companion = crate::block_shape::is_door(blk)
                                         .then(|| self.door_companion_of(pos))
                                         .flatten();
+                                    // Tier 3 S2 (T §7.2) — an accepted hand break: the cells it
+                                    // clears, a door's other half too, are noted just before.
+                                    self.note_local_cleared(pidx, pos);
+                                    if let Some(c) = door_companion {
+                                        self.note_local_cleared(pidx, c);
+                                    }
                                     self.world.set_block(pos[0], pos[1], pos[2], replacement);
                                     // F1 Wave 2 — breaking one door half removes the
                                     // other (no dupe / no orphan).
@@ -15052,11 +15072,13 @@ impl super::GameState {
                                             // Spec 06 §2.2 — a mounted print is
                                             // player-placed: no work when re-mined.
                                             let author = self.author_for_seat(pidx);
+                                            self.note_local_cleared(pidx, [place.0, place.1, place.2]);
                                             self.world.place_player_block_as(
                                                 place.0, place.1, place.2,
                                                 crate::block::CYANOTYPE_PRINT,
                                                 author.as_ref(),
                                             );
+                                            self.note_local_author(pidx, [place.0, place.1, place.2]);
                                             let _ = self.players[pidx].take_one_for(hand);
                                             let spent = Some(crate::item::Item::Plan(plan.clone()));
                                             self.push_use_edit_costing(cell, crate::block::CYANOTYPE_PRINT, tag, spent, None, 0);
@@ -15395,6 +15417,7 @@ impl super::GameState {
                             };
                             let inserted = self.players[pidx].inventory.add_item(stack).is_none();
                             if inserted {
+                                self.note_local_cleared(pidx, pos);
                                 self.world.set_block(pos[0], pos[1], pos[2], block::AIR);
                                 self.world.remove_block_entity(pos_key);
                                 // Owner-inbox #1/2/3 — defence-in-depth: clear any
@@ -16389,6 +16412,7 @@ impl super::GameState {
                         let tag = self.use_tag(pidx, hand, crate::use_edits::UseKind::Erase, pos);
                         let info = self.players[pidx].use_tool_for(hand);
                         self.handle_tool_use(info);
+                        self.note_local_cleared(pidx, pos);
                         self.world.set_block(pos[0], pos[1], pos[2], block::AIR);
                         // Owner-inbox #1/2/3 — erasing the tile clears its
                         // wallpaper overlays so none orphan onto the bare cell
@@ -16536,6 +16560,7 @@ impl super::GameState {
                                 // the produce but no proof-of-play work.
                                 let author = self.author_for_seat(pidx);
                                 self.world.place_player_block_as(above[0], above[1], above[2], stage_0, author.as_ref());
+                                self.note_local_author(pidx, above);
                                 self.push_use_edit(above, stage_0, tag, None, 0);
                                 self.rebuild_chunk_at(above[0], above[1], above[2]);
                                 self.audio.play_place();
@@ -16626,6 +16651,7 @@ impl super::GameState {
                             // Spec 06 §2.2 — planted papyrus is player-placed.
                             let author = self.author_for_seat(pidx);
                             self.world.place_player_block_as(pos[0], pos[1] + 1, pos[2], block::PAPYRUS_STAGE_0, author.as_ref());
+                            self.note_local_author(pidx, reed_cell);
                             self.push_use_edit(reed_cell, block::PAPYRUS_STAGE_0, tag, None, 0);
                             self.rebuild_chunk_at(pos[0], pos[1] + 1, pos[2]);
                             self.audio.play_place();
@@ -16708,6 +16734,7 @@ impl super::GameState {
                                 // The block, a meta byte of 0 (`fluids::is_source_meta`,
                                 // whatever an earlier block left in the cell; the
                                 // edit below carries it) and the registration.
+                                self.note_local_cleared(pidx, [dx, dy, dz]);
                                 crate::fluids::place_source(&mut self.world, &mut self.water, &mut self.lava, (dx, dy, dz), liquid);
                                 // Return the empty bucket — and if the bag is full
                                 // (e.g. you emptied one of a stack of buckets),
@@ -17232,8 +17259,14 @@ impl super::GameState {
                                     // Living world S2 — and who placed it (a seat's key;
                                     // nothing on a joined client, whose server records it).
                                     let author = self.author_for_seat(pidx);
+                                    // Tier 3 S2 (T §7.2) — a block put over a replaceable one is an
+                                    // accepted hand replacement of that cell, noted just before.
+                                    if existing != block::AIR {
+                                        self.note_local_cleared(pidx, [place_x, place_y, place_z]);
+                                    }
                                     self.world
                                         .place_player_block_as(place_x, place_y, place_z, block_to_place, author.as_ref());
+                                    self.note_local_author(pidx, [place_x, place_y, place_z]);
                                     // Tier 3 S1 — a Hearth now stands (`apply` checks it does): restore, village hearth or founding, as judged.
                                     if block_to_place == block::HEARTH
                                         && let Some(Ok(edit)) = hearth_judged
@@ -17274,6 +17307,7 @@ impl super::GameState {
                                     if let Some([ax, ay, az]) = door_top {
                                         let bottom_m = self.world.meta_at(place_x, place_y, place_z);
                                         self.world.place_player_block_as(ax, ay, az, block_to_place, author.as_ref());
+                                        self.note_local_author(pidx, [ax, ay, az]);
                                         self.world.set_meta((ax, ay, az), crate::use_edits::door_top_meta(bottom_m));
                                         crate::lighting::update_for_block_change(
                                             &mut self.world,

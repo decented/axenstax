@@ -7,7 +7,7 @@
 //! the GPU harness's (`game_harness_a_guest_seat_cannot_break_a_members_block`).
 //!
 //! "A person of the place" is the founder, who has a member row from the day the Hearth is placed
-//! (S1); "a guest" is any other key. Kept credit (`note_cleared`, `forget_cells`) is step B4's.
+//! (S1); "a guest" is any other key. Kept credit (`note_cleared`, `forget_cells`) is step B4a's (`places_deeds.rs`).
 
 use super::places::{host, lived_days, place_hearth, FOUNDER};
 use super::places_joined::{cell_beside, edit, founded_by_the_host, npub, rig, wire};

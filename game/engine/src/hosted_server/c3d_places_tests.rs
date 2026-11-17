@@ -546,3 +546,40 @@ fn a_strict_guest_cannot_break_its_door_half_to_clear_a_members() {
         assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), AIR, "{cell:?} is cleared");
     }
 }
+
+/// Tier 3 S2 (T §7.2) — a Strict member tearing down a guest's door: a typed mined break of one half,
+/// the other half derived by `clear_door_pair`; both halves are kept for the guest, so the pair counts as
+/// two blocks. (The Mirror and local halves: `test_integration/places_deeds.rs` and the GPU harness.)
+#[test]
+fn a_member_tearing_down_a_guests_door_keeps_both_halves_counting_strict() {
+    let lower = CELLS[0];
+    let upper = [lower[0], lower[1] + 1, lower[2]];
+    let (mut j, me, _founder) = strict_guest("deed-door-strict");
+    let other = AuthorKey::Npub("npub1someoneelse".into());
+    j.hs.server.world.places.places.get_mut(&key_of([30, 80, 30])).unwrap().members.insert(
+        me,
+        crate::places::state::Member { joined_seq: 1, joined_lived_day: 1, last_name: String::new() },
+    );
+    let bottom_meta = crate::meta::with_facing(0, crate::meta::Facing::North);
+    let top_meta = crate::use_edits::door_top_meta(bottom_meta);
+    for (cell, meta) in [(lower, bottom_meta), (upper, top_meta)] {
+        j.hs.server.world.place_player_block_as(cell[0], cell[1], cell[2], crate::block::OAK_DOOR, Some(&other));
+        crate::places::standing::note_author(&mut j.hs.server.world, (cell[0], cell[1], cell[2]), &other, "Pia", false);
+        j.hs.server.world.set_meta((cell[0], cell[1], cell[2]), meta);
+        j.world.set_block(cell[0], cell[1], cell[2], crate::block::OAK_DOOR);
+        j.world.set_meta((cell[0], cell[1], cell[2]), meta);
+    }
+    j.harvest(lower, 1);
+    let action = j.newest_header();
+    j.pump();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "a member may");
+    j.assert_honest("a member's door break");
+    for cell in [lower, upper] {
+        assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), AIR, "{cell:?} is cleared");
+    }
+    let row = &j.hs.server.world.places.places[&key_of([30, 80, 30])].pending[&other];
+    for cell in [lower, upper] {
+        let c = (cell[0], cell[1], cell[2]);
+        assert!(row.seen.is_kept(crate::places::standing::DeedKind::Built, c), "{c:?} is kept for the guest");
+    }
+}

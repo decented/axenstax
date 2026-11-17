@@ -87,6 +87,9 @@ pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut 
         return false;
     }
     let key = (x, y, z);
+    // Tier 3 S2 (T §7.2) — an operator's command has no identified actor: the cell leaves every
+    // seen set, with no kept credit.
+    crate::places::standing::forget_cells(world, &[key]);
     // The old block's meta and block-entity belong to the old block: they go
     // BEFORE the write, so the state `World::set_block` gives the new block
     // stays (C3c-2-fix L6: a written hive's empty state, which the honey

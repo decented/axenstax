@@ -308,9 +308,17 @@ pub fn resolve_blast(
         if p != center && crate::places::protect::spares(world, p, by) {
             continue;
         }
-        // B4: a blast with a lighter calls `note_cleared(world, p, by)` here, before the cell is
-        // cleared, and a consumed centre keg whose lighter is not of its Place goes through
-        // `forget_cells`; step B4 adds both.
+        // Tier 3 S2 (T §7.2) — a cell cleared here is cleared by a blast whose lighter is of that
+        // cell's Place (or by nobody's say-so: a cell no place protects), or it is the centre keg
+        // that always goes. A person of the place's blast marks a still-qualifying cell kept first
+        // (`note_cleared`); the consumed centre keg of any other blast, a guest's or a keg lit by
+        // power, fire or a dispenser, just leaves every seen set (`forget_cells`): no kept credit.
+        match by {
+            Some(lighter) if !crate::places::protect::spares(world, p, by) => {
+                crate::places::standing::note_cleared(world, p, lighter);
+            }
+            _ => crate::places::standing::forget_cells(world, &[p]),
+        }
         // Demolition: clear to AIR. The block itself drops nothing (no work,
         // no HMAC strike), but whatever it STORED spills.
         let (stacks, side_cleared) = spill_block_contents(world, p);

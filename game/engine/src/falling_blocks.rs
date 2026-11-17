@@ -98,7 +98,9 @@ pub fn tick_falling_blocks(
         //
         // Tier 3 S2 (T §7.5) — and its author, revising Tier 2's "a block that moves lands
         // anonymous": read before the source cell is touched, written after `set_placed`, which
-        // clears the landing cell's author. B4: `forget_cells` for both cells goes here.
+        // clears the landing cell's author. Both cells leave every seen set (T §7.2: no kept credit,
+        // no new eligibility); this is the branch where the block really falls, never a refused target.
+        crate::places::standing::forget_cells(world, &[(x, y, z), (x, y - 1, z)]);
         let was_placed = world.is_placed(x, y, z);
         let author = world.author_at(x, y, z).cloned();
         world.set_block(x, y, z, block::AIR);

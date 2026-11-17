@@ -196,11 +196,11 @@ impl HostedServer {
         #[cfg(test)]
         super::actions::commit_fault::after_commit(sp);
         self.complete_typed_result(i, action, ActionFate::Accepted, result);
-        self.finish_edit_world(&lower, old, old_meta, true, false);
+        self.finish_edit_world(i, &lower, old, old_meta, true, false);
         // `as_use` (the last argument) is read only when the new block is
         // AIR (`settle_edit_attachments`, run-18 review L6): a door's top is
         // a placement, so `true` and `false` act alike here.
-        self.finish_edit_world(&upper, AIR, 0, true, true);
+        self.finish_edit_world(i, &upper, AIR, 0, true, true);
         self.strict_fold_holds(i, "door")
     }
 

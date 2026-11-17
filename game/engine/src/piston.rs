@@ -106,7 +106,9 @@ pub fn extend(world: &mut World, piston: Pos, meta: u8) -> Vec<Pos> {
         // could likewise inherit a stale placed bit from the destination cell.
         // Tier 3 S2 (T §7.5) — and so does its author (revising Tier 2's "a block that moves lands
         // anonymous"): read before the cell is touched, written after `set_placed`, which clears
-        // the cell's author. B4: `forget_cells` for both cells goes here (no kept credit).
+        // the cell's author. And the cell it leaves and the cell it lands in leave every seen set
+        // (T §7.2: movement is no clearing and gives no new eligibility, no kept credit).
+        crate::places::standing::forget_cells(world, &[from, to]);
         let placed = world.is_placed(from.0, from.1, from.2);
         let author = world.author_at(from.0, from.1, from.2).cloned();
         world.set_block(to.0, to.1, to.2, b);
@@ -153,7 +155,8 @@ pub fn retract(world: &mut World, piston: Pos, meta: u8, sticky: bool) -> Vec<Po
             let m = world.meta_at(beyond.0, beyond.1, beyond.2);
             // Spec 06 §2.2 — carry the player-placed flag with the pulled block.
             let placed = world.is_placed(beyond.0, beyond.1, beyond.2);
-            // Tier 3 S2 — and its author, as `extend` does (B4: `forget_cells` for both cells).
+            // Tier 3 S2 — and its author, as `extend` does; both cells leave every seen set.
+            crate::places::standing::forget_cells(world, &[beyond, front]);
             let author = world.author_at(beyond.0, beyond.1, beyond.2).cloned();
             // Pull it back into the head cell; clear where it came from.
             world.set_block(front.0, front.1, front.2, b);

@@ -224,7 +224,7 @@ fn a_hearth_no_standing_place_names_founds_nothing_and_breaks_as_a_block() {
         assert!(w.places.places.is_empty(), "{site:?}: founding it is not in the record");
         // It founds nothing, counts in no rule, and a Places step leaves it be.
         let (ecs, gen_, reg) = (hecs::World::new(), crate::biome::BiomeGenerator::new(42, crate::biome::Generator::V2), crate::block::BlockRegistry::new());
-        crate::places_phase::run(&mut w, &ecs, &gen_, &reg, &[Vec3::new(400.5, 66.0, 400.5)], 20);
+        crate::places_phase::run(&mut w, &ecs, &gen_, &reg, &[Vec3::new(400.5, 66.0, 400.5)], &[], 20);
         assert!(w.places.places.is_empty());
         assert_eq!(w.get_block(CELL.0, CELL.1, CELL.2), block::HEARTH);
         // Anyone breaks it as an ordinary block, and it drops itself.

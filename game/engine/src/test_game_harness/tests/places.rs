@@ -1027,6 +1027,63 @@ fn game_harness_a_guest_seats_door_break_leaves_a_neighbour_that_is_no_companion
     guest_seat_door_neighbour(LocalRouting::SoloHosted, "door-neighbour-solo");
 }
 
+/// Tier 3 S2 (T §7.2) — the deed hooks through the real local arms: a guest seat's placement makes its
+/// row and fills its seen set (the placement arm); the founder seat's break of that block marks it kept
+/// just before it goes (the break arm), and of a guest's door both halves (the local door break).
+fn deed_hooks(routing: LocalRouting, tag: &str) {
+    use crate::places::standing::DeedKind;
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let hearth = [feet[0] - 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    hg.logical_ticks(2);
+    let guest = AuthorKey::Local(1);
+    let seen = |hg: &HeadlessGame, cell: [i32; 3]| {
+        place_of(hg, hearth).and_then(|p| p.pending.get(&AuthorKey::Local(1))).map(|r| {
+            let c = (cell[0], cell[1], cell[2]);
+            (r.seen.contains(DeedKind::Built, c), r.seen.is_kept(DeedKind::Built, c))
+        })
+    };
+
+    // The guest seat places a block: the row and the seen cell.
+    let spot = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 1, ItemStack::new_block(block::STONE, 8));
+    aim_floor(&mut hg, 1, spot);
+    use_press(&mut hg, 1);
+    assert_eq!(block_at(&hg, spot), block::STONE, "the guest seat's block landed");
+    assert_eq!(hg.state.world.author_at(spot[0], spot[1], spot[2]), Some(&guest));
+    assert!(place_of(&hg, hearth).unwrap().pending.contains_key(&guest), "the placement made its row");
+    assert_eq!(seen(&hg, spot), Some((true, false)), "and the cell is seen, not kept");
+
+    // The founder seat breaks it: kept just before it goes.
+    aim_block(&mut hg, 0, spot);
+    hold_break(&mut hg, 0, 600, |hg| block_at(hg, spot) != block::STONE);
+    assert_eq!(block_at(&hg, spot), block::AIR, "the founder seat's break landed");
+    assert_eq!(seen(&hg, spot), Some((true, true)), "kept");
+
+    // The guest's door, both halves its own, torn down by the founder seat: both halves kept.
+    let lo = [feet[0] - 1, feet[1], feet[2] - 3];
+    let hi = [lo[0], lo[1] + 1, lo[2]];
+    let bottom_meta = crate::meta::with_facing(0, crate::meta::Facing::North);
+    for (cell, meta) in [(lo, bottom_meta), (hi, crate::use_edits::door_top_meta(bottom_meta))] {
+        hg.state.world.place_player_block_as(cell[0], cell[1], cell[2], block::OAK_DOOR, Some(&guest));
+        hg.state.world.set_meta((cell[0], cell[1], cell[2]), meta);
+        crate::places::standing::note_author(&mut hg.state.world, (cell[0], cell[1], cell[2]), &guest, "", false);
+    }
+    aim_block(&mut hg, 0, lo);
+    hold_break(&mut hg, 0, 600, |hg| block_at(hg, lo) != block::OAK_DOOR);
+    assert_eq!((block_at(&hg, lo), block_at(&hg, hi)), (block::AIR, block::AIR), "the door is gone");
+    assert_eq!((seen(&hg, lo), seen(&hg, hi)), (Some((true, true)), Some((true, true))), "both halves kept");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_seats_placement_and_break_feed_the_deed_hooks() {
+    deed_hooks(LocalRouting::Standalone, "deeds-standalone");
+    deed_hooks(LocalRouting::SoloHosted, "deeds-solo");
+}
+
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
 fn game_harness_a_guest_seat_cannot_break_a_members_block() {

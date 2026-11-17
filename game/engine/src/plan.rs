@@ -1533,7 +1533,6 @@ pub fn tick_build_reporting(
         // Tier 3 S2 (T §7.5, the guest rule) — nor over a block another player placed in a place the
         // starter is not of: the build's starter is its actor, so a stamp is skipped unless the
         // starter is that block's author, the place's founder or one of its members. Same cost: none.
-        // B4: a stamp over a cell it does stamp calls `forget_cells` (no kept credit) here.
         if crate::places::protect::guest_may_not_break(world, (wx, wy, wz), starter.as_ref(), false) {
             skipped.push(cell.block_id);
             next_index += 1;
@@ -1553,7 +1552,15 @@ pub fn tick_build_reporting(
         }
         // Spec 06 §2.2 — builder-stamped blocks are player-placed, so mining
         // the finished structure earns no proof-of-play work.
+        // Tier 3 S2 (T §7.2) — a stamp is no hand edit: a seen cell it stamps over leaves every set
+        // with no kept credit (the cell's eligibility ends), and the build's starter is the
+        // placement's actor, so the stamped block is noted for them like a hand placement (no
+        // roster name here: a stamp may land after its starter has left).
+        crate::places::standing::forget_cells(world, &[(wx, wy, wz)]);
         world.place_player_block_as(wx, wy, wz, cell.block_id, starter.as_ref());
+        if let Some(key) = starter.as_ref() {
+            crate::places::standing::note_author(world, (wx, wy, wz), key, "", false);
+        }
         // Owner-inbox #1/2/3 — a build stamping over a painted block clears its
         // wallpaper overlays so none orphan beneath the newly-placed block.
         world.remove_face_attachments_at((wx, wy, wz));
@@ -1715,6 +1722,8 @@ pub fn complete_build(
     // the plan sits at the central position. v1 accepts this; v2 could
     // pick a non-overlapping cell or set the plaque next to the build.
     // Spec 06 §2.2 — the plaque is player-placed (part of the built structure).
+    // (Tier 3 S2: a stamp, so a seen cell it takes leaves every set, T §7.2; the plaque earns no deed.)
+    crate::places::standing::forget_cells(world, &[(plaque_x, plaque_y, plaque_z)]);
     world.place_player_block_as(plaque_x, plaque_y, plaque_z, block::ARCHITECT_PLAQUE, starter.as_ref());
     // Owner-inbox #1/2/3 — the plaque overrides whatever cell sat here; clear any
     // wallpaper overlays so none orphan beneath it.

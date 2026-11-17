@@ -99,7 +99,8 @@ pub(crate) fn standing_deeds(_world: &World) -> u8 {
 
 /// One run of the Places system on `world`. `bodies` are the positions of the living bodies the
 /// use record counts as present (a seat or a joiner in the world and not dead); the caller has
-/// set `world.places.creative` from its own play mode at the start of the tick. Call it on
+/// set `world.places.creative` from its own play mode at the start of the tick. `present` names
+/// each body that has a standing key and the roster name it shows (a seat or a verified joiner). Call it on
 /// [`is_step_tick`] ticks only, for a world with a pace and as the authority only.
 pub fn run(
     world: &mut World,
@@ -107,6 +108,7 @@ pub fn run(
     biome_gen: &BiomeGenerator,
     registry: &BlockRegistry,
     bodies: &[Vec3],
+    present: &[crate::places::hooks::PresentName],
     tick_counter: u64,
 ) {
     if world.pace == 0 || world.places.creative {
@@ -131,4 +133,6 @@ pub fn run(
     }
     world.places = places;
     world.places_memo = memo;
+    // T §7.2: the names of the bodies standing in a Place, into their rows, after the step.
+    crate::places::hooks::refresh_names(world, present);
 }

@@ -1104,6 +1104,31 @@ Shelf day and net, the lived day of their last deed and the last name seen. A ro
 a member, and dropped when 30 lived days pass with no new deed (`lived_day.saturating_sub(last_deed_lived_day) >=
 30`; a row made by a transfer, a placement or a planting alone counts from the day it was made).
 
+**As built (S2, step B4a): Built and Tended.** The pure core is `places/standing.rs`: `Seen` (the seen set and
+its kept marks, on `Pending.seen`; its `PartialEq` is always true, so a table that was saved and loaded still equals
+the live one), `DeedKind`, `CellFacts`, `note_placed`, `cell_cleared`, `forget_cell`, `refresh_name` and
+`day_mark_deeds`. The hooks that read the world, `note_author`, `note_cleared`, `forget_cells` and `refresh_names`, are
+in `places/hooks.rs` and re-exported from `places::standing`, so the spec's path holds. `Pending.earned` holds the kinds
+as bits in the table's order: Built 1, Tended 2, Gave 4, Feasted 8, Lent a hand 16 (the last three are B4b's and S9's).
+`step_place` runs `day_mark_deeds` right after `take_day_mark`, with `StepCtx.standing_deeds` from
+`places_phase::standing_deeds` (the default 2 until B4b wires the operator setting there). A cell is read through
+`StepReads::cell_facts` (its recorded author, and whether its block is a paid player-placed block, a crop or a
+sapling); a kept cell counts before anything is read. A kind already earned takes no more cells. A guest who places
+into a cell that is marked kept clears the mark (the new block is what counts). `note_author` writes a name only into a row
+it makes (never blanks one); `refresh_names`, called at the end of every `places_phase::run` with the present bodies'
+standing keys and roster names, refreshes member rows as well as pending rows. The hooks do nothing with no pace or in
+Creative, and `note_author` makes no row in a Removed Place. Free provenance is S3's: until it lands
+`cell_is_free` answers false. The sites: the local placement, planting, hang-print and door arms (`note_local_author`),
+the local break arm, a door break's other half, the bucket fill and empty arms, the Latent Print lift and the eraser
+(`note_local_cleared`), `apply_edit_world` (before `set_block` for `note_cleared`, after `record_author` for
+`note_author`; both skipped when `keeps_author` holds, and `note_cleared` needs a standing key), `clear_door_pair` (now
+told the accepted actor), the Plan stamp (`forget_cells` for a cell it stamps, `note_author` for the build's starter with
+no name; the plaque only forgets), `FireSystem::ignite`, `explosion::resolve_blast`, the piston, falls and
+`worldedit::write_cell`. The hand strike clears the struck block in `ignite` itself, with the striker's key in hand, so
+one `note_cleared` there covers a seat's strike and a joiner's; the flame that burns out later calls nothing. In a
+blast, each cell it clears calls `note_cleared` when the lighter is of that cell's Place (the keg's own `spares` test)
+and `forget_cells` otherwise, a consumed centre keg of a guest's or an unlit-by-hand blast included.
+
 ### 7.3 Welcome (J13)
 A person of the place may **welcome** a guest who is present: the Hearth window (§11.3) lists the present guests by
 name, each with a Welcome button. A welcomed guest needs **one deed fewer** (never fewer than one). One welcome per

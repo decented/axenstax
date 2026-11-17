@@ -110,8 +110,16 @@ impl FireSystem {
         if block::flammable(world.get_block(x, y, z)) && spares(world, (x, y, z), by) {
             return false;
         }
-        // B4: a person of the place striking an authored block marks it kept (`note_cleared`)
-        // here, before the flame is written; step B4 adds the call.
+        // Tier 3 S2 (T §7.2) — a person of the place striking an authored block marks it kept
+        // (`note_cleared`) here, just before the flame replaces it: the strike itself clears the
+        // block (the flame is written below, in this call, with the striker's key in hand), so one
+        // call covers a seat's strike and a joiner's. A fire that spreads or burns out later calls
+        // nothing (no identified actor).
+        if let Some(striker) = by
+            && block::flammable(world.get_block(x, y, z))
+        {
+            crate::places::standing::note_cleared(world, (x, y, z), striker);
+        }
         world.set_block(x, y, z, block::FIRE);
         world.set_meta((x, y, z), 0);
         // Stagger the first event by a position hash so a row of ignitions

@@ -2414,12 +2414,29 @@ impl GameServer {
                 .filter(|sp| sp.is_present_and_alive())
                 .map(|sp| sp.player.pos)
                 .collect();
+            // Tier 3 S2 (T §7.2) — whose name each present body shows: a verified joiner by its
+            // npub, a local seat by its slot (a joiner with no verified key has no standing key).
+            let present: Vec<crate::places::hooks::PresentName> = self
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(_, sp)| sp.is_present_and_alive())
+                .filter_map(|(slot, sp)| {
+                    let key = if sp.server_simulated {
+                        crate::hosted_server::verified_npub(sp.verified_pubkey).map(crate::authorship::AuthorKey::Npub)?
+                    } else {
+                        crate::authorship::AuthorKey::Local(u8::try_from(slot).ok()?)
+                    };
+                    Some(crate::places::hooks::PresentName { pos: sp.player.pos, key, name: sp.display_name.clone() })
+                })
+                .collect();
             crate::places_phase::run(
                 &mut self.world,
                 &self.ecs,
                 &self.biome_gen,
                 &self.registry,
                 &bodies,
+                &present,
                 self.tick_counter,
             );
         }

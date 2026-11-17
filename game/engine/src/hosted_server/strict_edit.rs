@@ -212,7 +212,7 @@ impl HostedServer {
         #[cfg(test)]
         super::actions::commit_fault::after_commit(sp);
         self.complete_typed_result(i, action, ActionFate::Accepted, result);
-        self.finish_edit_world(change, old, old_meta, true, false);
+        self.finish_edit_world(i, change, old, old_meta, true, false);
         for packet in packets { self.send_to_joined_slot(i, &packet); }
         self.strict_fold_holds(i, "edit")
     }

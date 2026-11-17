@@ -86,6 +86,7 @@ const TICK_PATH_FILES: &[&str] = &[
     "places/boons.rs",
     "places/capacity.rs",
     "places/hearth.rs",
+    "places/hooks.rs",
     "places/land.rs",
     "places/mod.rs",
     "places/protect.rs",

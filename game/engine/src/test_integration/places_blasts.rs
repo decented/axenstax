@@ -6,7 +6,7 @@
 //! "A person of the place" is the founder, who has a member row from the day the Hearth is placed
 //! (S1); "a guest" is any other key. Place A's Hearth is at `HEARTH_A`, its footprint is the nine
 //! columns either side of column 2, so x and z run from -32 to 111; place B's Hearth is nine columns
-//! on, and the two footprints meet at x = 111 | 112. Kept credit (`note_cleared`) is step B4's.
+//! on, and the two footprints meet at x = 111 | 112. Kept credit (`note_cleared`) is step B4a's (`places_deeds.rs`; the keg half is in the test below).
 
 use super::places::{host, lived_days, place_hearth, FOUNDER};
 use crate::authorship::AuthorKey;
@@ -198,14 +198,18 @@ pub(super) fn dispenser_rig(h: &mut TestHost, cell: Cell, igniter: ItemStack) {
 
 /// A member's hand-lit keg chains a second, which clears the wall; a keg lit by fire chains one,
 /// which spares it; a guest's keg chains a founder's, which is used up and clears nothing they built.
-/// (Kept credit is B4's.)
+/// Kept credit (T §7.2, step B4a): the second keg of (a) belongs to a guest of the place, so the
+/// member's chain through it awards that guest kept credit; the keg of (c) is a guest's too, and a
+/// guest's chain consuming it awards none and takes the cell out of the guest's seen set.
 #[test]
 fn a_keg_set_off_by_a_blast_inherits_its_lighter() {
     let mut h = two_places();
     // (a) The founder's keg K1 chains K2, four blocks on; the wall is four from K2 and eight from K1.
     let (k1, k2, wall) = ((80, 64, 45), (84, 64, 45), (88, 64, 45));
     built(&mut h, k1, block::BLASTING_KEG, &FOUNDER);
-    built(&mut h, k2, block::BLASTING_KEG, &FOUNDER);
+    let (third, fourth) = (AuthorKey::Local(2), AuthorKey::Local(3));
+    built(&mut h, k2, block::BLASTING_KEG, &third);
+    crate::places::standing::note_author(&mut h.server.world, k2, &third, "Third", false);
     built(&mut h, wall, block::STONE, &FOUNDER);
     // (b) A keg lit by a flame beside it chains the next; that wall stands.
     let (k3, k4, wall_b) = ((80, 64, 60), (84, 64, 60), (88, 64, 60));
@@ -217,8 +221,14 @@ fn a_keg_set_off_by_a_blast_inherits_its_lighter() {
     // (c) A guest's keg chains a founder's: used up, and the founder's wall near it stands.
     let (g1, f1, wall_c) = ((80, 64, 75), (84, 64, 75), (88, 64, 75));
     built(&mut h, g1, block::BLASTING_KEG, &GUEST);
-    built(&mut h, f1, block::BLASTING_KEG, &FOUNDER);
+    built(&mut h, f1, block::BLASTING_KEG, &fourth);
+    crate::places::standing::note_author(&mut h.server.world, f1, &fourth, "Fourth", false);
     built(&mut h, wall_c, block::STONE, &FOUNDER);
+    let seen_of = |h: &TestHost, who: &AuthorKey, cell: Cell| {
+        let p = &h.server.world.places.places[&crate::places::state::PlaceKey::new(2, 2)];
+        p.pending.get(who).map(|r| (r.seen.contains(crate::places::standing::DeedKind::Built, cell), r.seen.is_kept(crate::places::standing::DeedKind::Built, cell)))
+    };
+    assert_eq!(seen_of(&h, &third, k2), Some((true, false)), "seen before the blasts");
 
     assert!(strike(&mut h, k1, &FOUNDER));
     assert!(strike(&mut h, g1, &GUEST));
@@ -237,6 +247,8 @@ fn a_keg_set_off_by_a_blast_inherits_its_lighter() {
     assert_eq!((at(&h, k3), at(&h, k4)), (block::AIR, block::AIR), "every keg is used up");
     assert_eq!(at(&h, wall_c), block::STONE, "(c) a guest's chain spares the founder's wall");
     assert_eq!((at(&h, g1), at(&h, f1)), (block::AIR, block::AIR), "and uses up the founder's keg it set off");
+    assert_eq!(seen_of(&h, &third, k2), Some((true, true)), "(a) a member's chain through a guest's keg awards kept credit");
+    assert_eq!(seen_of(&h, &fourth, f1), Some((false, false)), "(c) a guest's chain through a guest's keg awards none, and the cell leaves the set");
     assert!(h.server.world.places.lighters.is_empty());
 }
 

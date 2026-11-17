@@ -592,6 +592,25 @@ impl crate::GameState {
         }
         AuthorKey::seat(pidx)
     }
+
+    /// Tier 3 S2 (T §7.2) — seat `pidx` has just placed or planted the block at `cell`, recorded
+    /// under its key: the guest's pending row and seen set (`places::standing::note_author`), beside
+    /// every local `record_author`. Nothing on a joined client (its server records and notes it).
+    /// `free` is false until S3.
+    pub(crate) fn note_local_author(&mut self, pidx: usize, cell: [i32; 3]) {
+        let Some(key) = self.author_for_seat(pidx) else { return };
+        let name = self.hosted_server.as_ref().and_then(|hs| hs.roster_name(&key)).unwrap_or_default();
+        crate::places::standing::note_author(&mut self.world, (cell[0], cell[1], cell[2]), &key, &name, false);
+    }
+
+    /// Tier 3 S2 (T §7.2) — seat `pidx` is about to change the block at `cell` by hand (a break, a
+    /// replacement, a bucket's fill, an erasure): `places::standing::note_cleared`, called just before
+    /// the change at every local site that applies an accepted hand edit. A transformation (hoe, bone
+    /// meal, salt, tap) never calls it.
+    pub(crate) fn note_local_cleared(&mut self, pidx: usize, cell: [i32; 3]) {
+        let Some(key) = self.author_for_seat(pidx) else { return };
+        crate::places::standing::note_cleared(&mut self.world, (cell[0], cell[1], cell[2]), &key);
+    }
 }
 
 impl crate::world::World {

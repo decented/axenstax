@@ -435,7 +435,7 @@ fn a_farm_of_three_crop_kinds_and_two_animal_kinds_gives_food_eight_and_the_rung
     let mut turning_at = None;
     for k in 1..=420u64 {
         let s = &mut h.server;
-        places_phase::run(&mut s.world, &s.ecs, &s.biome_gen, &s.registry, &[HOME], k * 20);
+        places_phase::run(&mut s.world, &s.ecs, &s.biome_gen, &s.registry, &[HOME], &[], k * 20);
         let p = &s.world.places.places[&KEY];
         if turning_at.is_none() && p.rungs[0].phase() != RungPhase::Scarce {
             turning_at = Some(k);

@@ -3,8 +3,8 @@
 //! S1 held what the Hearth needs: the standing key of a body, the founder row, the rule for
 //! breaking a Hearth and the Hearth window's body. S2 step B4a adds the deeds Built and Tended
 //! (T §7.2): the seen set, kept marks, the day mark's count, admission and the 30-day drop. All
-//! of it is pure (no `World`): the cell facts the day mark reads come in as a closure. The hooks
-//! that read the world (`note_author`, `note_cleared`, `forget_cells`) are in
+//! of the rules below is pure (no `World`): the cell facts the day mark reads come in as a closure.
+//! The hooks that read the world (`note_author`, `note_cleared`, `forget_cells`) are in
 //! [`super::hooks`] and re-exported here.
 
 use std::collections::BTreeMap;
@@ -22,6 +22,8 @@ use super::state::{step_of, Cell, Member, Pending, Place, Rung, RungPhase, Stage
 
 /// Lived days a member must have been of a place before they may break its Hearth (T §7.5).
 pub const NEW_MEMBER_DAYS: u32 = 3;
+
+pub use super::hooks::{forget_cells, note_author, note_cleared, refresh_names, PresentName};
 
 /// Whose standing is asked about: a local seat, or a joiner and the npub the server verified
 /// for it, if any.
@@ -362,12 +364,12 @@ pub fn note_placed(
     }
 }
 
-/// An accepted hand edit by `by` is about to change `cell` (T §7.2, `note_cleared`). `facts` is the
+/// An accepted hand edit by `by` is about to change `cell` (T §7.2, the pure half of `note_cleared`). `facts` is the
 /// cell as it stands now. In `by`'s own seen set the cell is taken out (the guest's own edit ends
 /// its eligibility). In another player's set where the cell still qualifies it is marked kept, to
 /// count once at the next day mark; where it does not qualify it stays as it is and fails the day
 /// mark's test. Returns whether any row marked it kept.
-pub fn note_cleared(place: &mut Place, cell: Cell, by: &AuthorKey, facts: Option<&CellFacts>) -> bool {
+pub fn cell_cleared(place: &mut Place, cell: Cell, by: &AuthorKey, facts: Option<&CellFacts>) -> bool {
     let mut kept = false;
     for (key, row) in place.pending.iter_mut() {
         let Some(kind) = row.seen.kind_of(cell) else { continue };

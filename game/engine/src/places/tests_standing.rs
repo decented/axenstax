@@ -132,7 +132,7 @@ fn eight_crops_make_tended_and_replanting_earns_no_more_than_planting_once() {
     // Seven crops, pulled up and planted again over the same cells, are still seven.
     let facts = plants(&mut p, &guest(), 7, 1);
     for i in 0..7 {
-        note_cleared(&mut p, cell(100 + i), &guest(), Some(&tended_by(&guest())));
+        cell_cleared(&mut p, cell(100 + i), &guest(), Some(&tended_by(&guest())));
         note_placed(&mut p, &guest(), "Wren", DeedKind::Tended, cell(100 + i), 1, &yes);
     }
     assert_eq!(p.pending[&guest()].seen.len(DeedKind::Tended), 7);
@@ -179,7 +179,7 @@ fn a_cell_another_player_cleared_counts_once_as_kept_and_is_then_dropped() {
     // A member clears three of the guest's blocks before the day mark.
     for i in 0..3 {
         let f = facts[&cell(i)].clone();
-        assert!(note_cleared(&mut p, cell(i), &other(), Some(&f)), "marked kept");
+        assert!(cell_cleared(&mut p, cell(i), &other(), Some(&f)), "marked kept");
         facts.insert(cell(i), CellFacts { author: None, kind: None });
     }
     mark(&mut p, 2, &facts);
@@ -189,7 +189,7 @@ fn a_cell_another_player_cleared_counts_once_as_kept_and_is_then_dropped() {
     let mut q = place();
     let mut facts = builds(&mut q, &guest(), 14, 1);
     let f = facts[&cell(0)].clone();
-    note_cleared(&mut q, cell(0), &other(), Some(&f));
+    cell_cleared(&mut q, cell(0), &other(), Some(&f));
     facts.insert(cell(0), CellFacts { author: None, kind: None });
     mark(&mut q, 2, &facts);
     assert_eq!(q.pending[&guest()].earned, 0, "13 and 1 kept is 14, short");
@@ -208,12 +208,12 @@ fn the_guests_own_edit_and_every_other_end_of_eligibility_give_no_kept_credit() 
     let mut facts = builds(&mut p, &guest(), 16, 1);
     // The guest's own clearing takes the cell out of its set.
     let f = facts[&cell(0)].clone();
-    assert!(!note_cleared(&mut p, cell(0), &guest(), Some(&f)));
+    assert!(!cell_cleared(&mut p, cell(0), &guest(), Some(&f)));
     assert!(!p.pending[&guest()].seen.contains(DeedKind::Built, cell(0)));
     // A cell that no longer qualifies is not marked kept by a member's edit.
     facts.insert(cell(1), built_by(&other()));
     let f = facts[&cell(1)].clone();
-    assert!(!note_cleared(&mut p, cell(1), &other(), Some(&f)), "not the guest's block any more");
+    assert!(!cell_cleared(&mut p, cell(1), &other(), Some(&f)), "not the guest's block any more");
     assert!(!p.pending[&guest()].seen.is_kept(DeedKind::Built, cell(1)));
     // Movement, a stamp and an operator command forget the cell outright.
     forget_cell(&mut p, cell(2));
@@ -317,7 +317,7 @@ fn seen_sets_are_runtime_only_and_empty_after_a_save_and_load() {
     let facts = {
         let p = t.places.get_mut(&key(0, 0)).unwrap();
         let facts = builds(p, &guest(), 10, 1);
-        note_cleared(p, cell(0), &other(), Some(&facts[&cell(0)]));
+        cell_cleared(p, cell(0), &other(), Some(&facts[&cell(0)]));
         p.pending.get_mut(&guest()).unwrap().earned = DEED_TENDED;
         facts
     };
