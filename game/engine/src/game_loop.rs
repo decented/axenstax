@@ -7540,20 +7540,30 @@ impl super::GameState {
                 // Fire (2026-07-04 gap-fill wave) — lava starts fires on exposed
                 // wood, then every burning cell advances: rain douses, kegs light,
                 // fuel is consumed (gated by the world toggle), flames burn out.
-                let raining_now = self.tick_counter < self.weather_rain_until;
-                let fire_lit = self.fire.ignite_from_lava(
-                    &mut self.world,
-                    &lava_dirty,
-                    self.tick_counter,
-                );
-                let fire_dirty = self.fire.tick(
-                    &mut self.world,
-                    self.tick_counter,
-                    raining_now,
-                    self.fire_spread_enabled,
-                );
-                for &(x, y, z) in fire_lit.iter().chain(fire_dirty.iter()) {
-                    dirty_chunks.insert(World::block_to_chunk(x, y, z));
+                //
+                // Tier 3 S2 (T §7.5) — a joined client simulates no fire: it has no author table,
+                // so its own spread would burn the planks a place spares on the authority, and a
+                // flame it lit or put out would never agree with the server's. Every FIRE block it
+                // shows arrives as an ordinary block change; it only forgets the cells that block
+                // changes have since removed, so the ambience reads the fires still standing.
+                if self.joined() {
+                    self.fire.forget_stale(&self.world);
+                } else {
+                    let raining_now = self.tick_counter < self.weather_rain_until;
+                    let fire_lit = self.fire.ignite_from_lava(
+                        &mut self.world,
+                        &lava_dirty,
+                        self.tick_counter,
+                    );
+                    let fire_dirty = self.fire.tick(
+                        &mut self.world,
+                        self.tick_counter,
+                        raining_now,
+                        self.fire_spread_enabled,
+                    );
+                    for &(x, y, z) in fire_lit.iter().chain(fire_dirty.iter()) {
+                        dirty_chunks.insert(World::block_to_chunk(x, y, z));
+                    }
                 }
             }
 

@@ -157,3 +157,50 @@ fn game_harness_a_strict_joiner_strikes_nothing_through_the_real_client() {
         }
     }
 }
+
+/// Tier 3 S2 (B2 review) — a joined client simulates no fire. It holds no author table, so its own
+/// spread would burn planks a place spares on the authority; every FIRE block it shows arrives as an
+/// ordinary block change. A flame is streamed beside the founder's authored planks (on three sides)
+/// and nobody's planks (on the fourth): after enough ticks for several spread events the client's
+/// authored planks are still planks, as the server's, and the fire the server let spread reached the
+/// client (the unauthored planks are gone on both).
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_joined_client_runs_no_fire_of_its_own() {
+    use crate::authorship::AuthorKey;
+    isolate_saves();
+    let (mut hg, mut server, _slot) = joined_window_client_mode("fire-joined", InventoryMode::Mirror);
+    let feet = clear_pad(&mut hg, Some(&mut server));
+    server.server.world.pace = 2;
+    hg.state.world.pace = 2;
+    let founder = AuthorKey::Local(0);
+    crate::test_integration::places::place_hearth(&mut server.server.world, (feet[0] - 3, feet[1], feet[2] - 3), &founder).expect("a Place");
+    let flame = [feet[0], feet[1], feet[2] - 3];
+    let authored = [[flame[0] + 1, flame[1], flame[2]], [flame[0], flame[1] + 1, flame[2]], [flame[0], flame[1], flame[2] - 1]];
+    let free = [flame[0] - 1, flame[1], flame[2]];
+    for cell in authored {
+        server.server.world.place_player_block_as(cell[0], cell[1], cell[2], block::OAK_PLANKS, Some(&founder));
+        hg.state.world.set_block(cell[0], cell[1], cell[2], block::OAK_PLANKS);
+    }
+    server.server.world.set_block(free[0], free[1], free[2], block::OAK_PLANKS);
+    hg.state.world.set_block(free[0], free[1], free[2], block::OAK_PLANKS);
+    // The flame stands in both worlds, and the client's fire system knows it from the streamed column.
+    let now = server.server.tick_counter;
+    assert!(server.server.fire.ignite(&mut server.server.world, flame[0], flame[1], flame[2], now, None), "the server's flame");
+    hg.state.world.set_block(flame[0], flame[1], flame[2], block::FIRE);
+    let (cx, cz) = (flame[0].div_euclid(16), flame[2].div_euclid(16));
+    hg.state.fire.register_column_fires(cx, cz, &hg.state.world, hg.state.tick_counter);
+    for _ in 0..500 {
+        harness_step(&mut server, &mut hg);
+    }
+    for cell in authored {
+        let at = |w: &crate::world::World| w.get_block(cell[0], cell[1], cell[2]);
+        assert_eq!(at(&server.server.world), block::OAK_PLANKS, "the server spares {cell:?}");
+        assert_eq!(at(&hg.state.world), block::OAK_PLANKS, "and so does the client's screen: {cell:?}");
+    }
+    let at = |w: &crate::world::World, c: [i32; 3]| w.get_block(c[0], c[1], c[2]);
+    assert_ne!(at(&server.server.world, free), block::OAK_PLANKS, "the fire the server lets spread burns nobody's planks");
+    assert_eq!(at(&hg.state.world, free), at(&server.server.world, free), "and the client is told: it shows what the server holds");
+    assert_eq!(at(&hg.state.world, flame), at(&server.server.world, flame), "the flame's own cell agrees too");
+    assert!(hg.state.joined() && hg.state.remote_client.as_ref().is_some_and(|rc| rc.is_connected()), "no disconnect");
+}

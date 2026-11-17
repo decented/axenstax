@@ -199,6 +199,12 @@ impl FireSystem {
         self.cells = cells.iter().map(|&(pos, next_event, age)| (pos, FireCell { next_event, age })).collect();
     }
 
+    /// A joined client's fire bookkeeping (Tier 3 S2): it simulates nothing, so the cells it
+    /// registered from streamed columns only go when the block there is no longer `FIRE`.
+    pub fn forget_stale(&mut self, world: &World) {
+        self.cells.retain(|&(x, y, z), _| world.get_block(x, y, z) == block::FIRE);
+    }
+
     /// Advance every due fire cell. Returns dirty positions (block changed)
     /// for re-meshing / lighting / broadcast. `raining` is the caller's
     /// weather flag; `spread_enabled` is the world's `fire_spread_enabled`.
@@ -327,6 +333,26 @@ mod tests {
         for t in from..from + events * (FIRE_EVENT_INTERVAL + 10) {
             fs.tick(w, t, raining, spread);
         }
+    }
+
+    /// A joined client's fire bookkeeping forgets exactly the cells whose FIRE is gone and never
+    /// writes a block (Tier 3 S2).
+    #[test]
+    fn forget_stale_drops_only_cells_that_are_no_longer_fire_and_writes_nothing() {
+        let mut w = World::new();
+        stone_pad(&mut w);
+        w.set_block(1, 10, 0, block::OAK_PLANKS);
+        let mut fs = FireSystem::new();
+        assert!(fs.ignite(&mut w, 0, 10, 0, 0, None));
+        assert!(fs.ignite(&mut w, 3, 10, 0, 0, None));
+        assert_eq!(fs.active(), 2);
+        fs.forget_stale(&w);
+        assert_eq!(fs.active(), 2, "both are still FIRE");
+        w.set_block(3, 10, 0, block::AIR);
+        fs.forget_stale(&w);
+        assert_eq!(fs.active(), 1, "the one the authority put out is forgotten");
+        assert_eq!(w.get_block(1, 10, 0), block::OAK_PLANKS, "and nothing was burnt");
+        assert_eq!(w.get_block(0, 10, 0), block::FIRE);
     }
 
     #[test]

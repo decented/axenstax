@@ -98,6 +98,8 @@ const TICK_PATH_FILES: &[&str] = &[
     "places_edit.rs",
     "places_phase.rs",
     "places_reads.rs",
+    // Tier 3 S2 — who lit a keg decides whether its blast clears a place's blocks.
+    "places_fuse.rs",
     "places_save.rs",
     "bloom/scan.rs",
     "bloom/eco.rs",
