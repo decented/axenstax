@@ -740,7 +740,6 @@ fn game_harness_the_grownup_panel_never_holds_the_play_gate() {
     hg.state.graphics.grownup_panel = true;
     crate::game_window::HEADLESS_UNFOCUSED.with(|f| f.set(true));
     let ctx = hg.state.renderer.egui.ctx.clone();
-    let id = egui::Id::new(("grownup_panel", 0));
     hg.frames(4);
     fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
         match shape {
@@ -756,14 +755,29 @@ fn game_harness_the_grownup_panel_never_holds_the_play_gate() {
     };
     let painted = |hg: &HeadlessGame| all_texts(hg).iter().any(|t| t == crate::tally_ui::MORE_LINE);
     assert!(painted(&hg), "the panel is drawn and its rows do not fit the short seat: {:?}", all_texts(&hg));
-    let rows = ctx.memory(|m| m.area_rect(id)).expect("the Grown-up panel was drawn");
+    // The middle of the heading's text: a place a selectable label would take a click.
+    let on_text = {
+        let mut found = None;
+        fn find(shape: &egui::Shape, found: &mut Option<egui::Pos2>) {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == "The Tally" => *found = Some(t.pos + t.galley.size() / 2.0),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| find(s, found)),
+                _ => {}
+            }
+        }
+        hg.state.renderer.egui.last_shapes.iter().for_each(|s| find(&s.shape, &mut found));
+        found.expect("the Grown-up panel's heading was drawn")
+    };
     // The pointer rests over the panel (a pass of its own: egui keeps the last position for the next frame).
-    ctx.begin_pass(egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 200.0))),
-        events: vec![egui::Event::PointerMoved(rows.center())],
-        ..Default::default()
-    });
-    let _ = ctx.end_pass();
+    let pass = |events: Vec<egui::Event>| {
+        ctx.begin_pass(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 200.0))),
+            events,
+            ..Default::default()
+        });
+        let _ = ctx.end_pass();
+    };
+    pass(vec![egui::Event::PointerMoved(on_text)]);
     let held = |hg: &HeadlessGame| {
         let egui = &hg.state.renderer.egui;
         (egui.wants_pointer_input(), gameplay_input_suppressed(false, egui.wants_keyboard_input(), egui.wants_pointer_input()))
@@ -774,6 +788,16 @@ fn game_harness_the_grownup_panel_never_holds_the_play_gate() {
     assert!(!hg.state.players[0].hud_dialog_open() && !hg.state.input.cursor_captured, "no dialog, a free cursor");
     assert!(painted(&hg), "still drawn");
     assert_eq!(held(&hg), (false, false), "the panel never holds the play gate");
+
+    // ── A press and release over the label text: nothing is picked up, the gate is not held ──
+    let button = |pressed| egui::Event::PointerButton { pos: on_text, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    pass(vec![button(true)]);
+    assert_eq!(held(&hg), (false, false), "pressed over the label text: the gate is not held");
+    hg.frames(2);
+    pass(vec![button(false)]);
+    hg.frames(2);
+    assert_eq!(held(&hg), (false, false), "released over the label text: the gate is not held");
+    assert!(!ctx.is_using_pointer(), "and the panel is not using the pointer");
 
     // ── The inventory open: the panel still takes no pointer (the pointer is clear of the inventory) ──
     hg.state.players[0].crafting_ui.open = true;

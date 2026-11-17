@@ -168,9 +168,12 @@ pub fn rows_height_limit(bounds: &egui::Rect, top: f32) -> f32 {
 /// The last line of a panel whose seat is too short for all its rows.
 pub const MORE_LINE: &str = "More figures than fit here.";
 
-/// Points between one line of the panel and the next, and the gap a block's end leaves.
+/// Points between one line of the panel and the next, and the whole separation a block's end leaves.
 const LINE_GAP: f32 = 2.0;
 const BLOCK_GAP: f32 = 6.0;
+/// The panel's width and what its frame leaves round the text (points): the margin on each side.
+const PANEL_W: f32 = 260.0;
+const PANEL_MARGIN: f32 = PANEL_FRAME_H / 2.0;
 
 /// What one line of the panel is, so its height can be known before anything is drawn.
 #[derive(Clone)]
@@ -193,16 +196,24 @@ impl Line {
     }
 }
 
-/// How many of the leading `heights` (points, `LINE_GAP` between neighbours) fit in `room`.
-fn lines_that_fit(heights: &[f32], room: f32) -> usize {
-    let mut used = 0.0_f32;
-    for (i, h) in heights.iter().enumerate() {
-        used += h + if i == 0 { 0.0 } else { LINE_GAP };
-        if used > room {
-            return i;
-        }
-    }
-    heights.len()
+/// How tall one laid-out line is (points) and how far the next line starts below its foot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Metric {
+    height: f32,
+    after: f32,
+}
+
+/// The height of a column of lines (points): each line's height and the space it leaves before the
+/// next, with none left after the last. The fitter and the painter both use this, so what is
+/// measured is what is drawn.
+fn stack_height(items: &[Metric]) -> f32 {
+    let last = items.len().saturating_sub(1);
+    items.iter().enumerate().map(|(i, m)| m.height + if i == last { 0.0 } else { m.after }).sum()
+}
+
+/// How many of the leading `items` fit in `room` points.
+fn lines_that_fit(items: &[Metric], room: f32) -> usize {
+    (0..items.len()).find(|&i| stack_height(&items[..=i]) > room).unwrap_or(items.len())
 }
 
 /// The lines of the panel in order: each block's title, its rows and a gap, then the closing sentence.
@@ -217,17 +228,102 @@ fn panel_lines(rows: [(&'static str, Vec<Row>); 3]) -> Vec<Line> {
     lines
 }
 
+/// A line laid out as text, ready to paint: the galleys and the height they make.
+enum Laid {
+    /// A single block of text at the left.
+    Text(std::sync::Arc<egui::Galley>, egui::Color32),
+    /// A label at the left and a figure at the right.
+    Row(std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>),
+    Gap,
+}
+
+impl Laid {
+    fn metric(&self, interact_h: f32) -> Metric {
+        match self {
+            Laid::Text(g, _) => Metric { height: g.size().y, after: LINE_GAP },
+            // A row is never shorter than the style's interact height.
+            Laid::Row(l, v) => Metric { height: l.size().y.max(v.size().y).max(interact_h), after: LINE_GAP },
+            // Advances the cursor only: the spacing before it is the previous line's.
+            Laid::Gap => Metric { height: BLOCK_GAP - LINE_GAP, after: 0.0 },
+        }
+    }
+}
+
+/// The panel worked out and ready to paint: where it goes, and what it says.
+struct PanelLayout {
+    /// The frame, in points.
+    rect: egui::Rect,
+    /// Each shown line, with its top below the text's top (points).
+    shown: Vec<(Laid, f32, Metric)>,
+}
+
+/// Work out the panel for a seat whose viewport is `bounds` (points) with its top edge
+/// `y_offset` below the seat's top, laying each line out with `painter`'s fonts and the active style.
+fn lay_out_panel(ctx: &egui::Context, painter: &egui::Painter, bounds: &egui::Rect, y_offset: f32, lines: &[Line]) -> PanelLayout {
+    let y_offset = effective_offset(bounds, y_offset);
+    let panel_x = (bounds.max.x - PANEL_W - PANEL_GAP).max(bounds.min.x);
+    let panel_y = bounds.min.y + PANEL_GAP + y_offset;
+    let rows_h = rows_height_limit(bounds, PANEL_GAP + y_offset);
+    let text_w = PANEL_W - 2.0 * PANEL_MARGIN;
+    let heading = egui::Color32::from_rgb(220, 200, 120);
+    let body = egui::Color32::from_rgb(225, 225, 230);
+    let faint = egui::Color32::from_rgb(160, 160, 170);
+    let style = ctx.global_style();
+    let family = style.text_styles.get(&egui::TextStyle::Body).map_or(egui::FontFamily::Proportional, |f| f.family.clone());
+    let interact_h = style.spacing.interact_size.y;
+    let font = |size: f32| egui::FontId::new(size, family.clone());
+    let one = |text: &str, size: f32, color| painter.layout_no_wrap(text.to_string(), font(size), color);
+
+    let laid: Vec<Laid> = lines
+        .iter()
+        .map(|l| match l {
+            Line::Title(t) => Laid::Text(one(t, l.size(), heading), heading),
+            Line::Row(r) => Laid::Row(one(r.label, l.size(), faint), one(&r.value, l.size(), body)),
+            Line::Gap => Laid::Gap,
+            Line::Sentence => Laid::Text(painter.layout(PANEL_SENTENCE.to_string(), font(l.size()), faint, text_w), faint),
+        })
+        .collect();
+    let metrics: Vec<Metric> = laid.iter().map(|l| l.metric(interact_h)).collect();
+    let all = lines_that_fit(&metrics, rows_h);
+    let more = Laid::Text(one(MORE_LINE, 11.0, faint), faint);
+    let shown_n = if all == laid.len() {
+        all
+    } else {
+        // Room for the closing line too, and no title or gap left hanging at the end.
+        let mut n = lines_that_fit(&metrics, (rows_h - more.metric(interact_h).height - LINE_GAP).max(0.0));
+        while n > 0 && matches!(lines[n - 1], Line::Title(_) | Line::Gap) {
+            n -= 1;
+        }
+        n
+    };
+    let mut shown: Vec<(Laid, f32, Metric)> = laid.into_iter().zip(metrics).take(shown_n).map(|(l, m)| (l, 0.0, m)).collect();
+    if shown_n < lines.len() {
+        let m = more.metric(interact_h);
+        shown.push((more, 0.0, m));
+    }
+    // One pass places every line: the stack's own arithmetic, a line's top being the height of what is above it.
+    let mut y = 0.0;
+    for (_, top, m) in &mut shown {
+        *top = y;
+        y += m.height + m.after;
+    }
+    let metrics: Vec<Metric> = shown.iter().map(|(_, _, m)| *m).collect();
+    let content_h = stack_height(&metrics);
+    let rect = egui::Rect::from_min_size(egui::pos2(panel_x, panel_y), egui::vec2(PANEL_W, content_h + 2.0 * PANEL_MARGIN));
+    PanelLayout { rect, shown }
+}
+
 /// Draw the panel with its top edge `y_offset` below the viewport's top.
 /// `y_offset` is 0 when it has the slot to itself, and clears the Reserve
 /// gauge when that is showing too.
 ///
 /// The panel never leaves its seat: `viewport` is in physical pixels and is converted to points at
-/// the real pixels per point (as the Hearth window does). It never takes the pointer (its Area is
-/// not interactable and it has no scroll area), so it can never hold egui's pointer
-/// (`wants_pointer_input`, which zeroes seat 0's movement and looking) however it is driven. A seat
-/// too short for all the rows shows those that fit, measured from the active text styles' real
-/// line heights, then [`MORE_LINE`]. The Area is constrained to the seat, and `y_offset` is
-/// lowered when the seat has no room for it.
+/// the real pixels per point (as the Hearth window does). It registers no egui widget at all: its
+/// frame and text are painted straight onto a fixed foreground layer, so nothing in it can sense a
+/// hover, a click or a drag, or hold egui's pointer (`wants_pointer_input`, which zeroes seat 0's
+/// movement and looking) however it is driven. A seat too short for all the rows shows those that
+/// fit, measured from the galleys the text is painted with, then [`MORE_LINE`]. The painter is
+/// clipped to the seat, and `y_offset` is lowered when the seat has no room for it.
 pub fn draw_grownup_panel(
     ctx: &egui::Context,
     viewport: &ViewportRect,
@@ -241,88 +337,30 @@ pub fn draw_grownup_panel(
     y_offset: f32,
 ) {
     let (_, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
-    let panel_w = 260.0_f32;
-    let panel_x = bounds.max.x - panel_w - PANEL_GAP;
-    let y_offset = effective_offset(&bounds, y_offset);
-    let panel_y = bounds.min.y + PANEL_GAP + y_offset;
-    let rows_h = rows_height_limit(&bounds, PANEL_GAP + y_offset);
-    let heading = egui::Color32::from_rgb(220, 200, 120);
-    let body = egui::Color32::from_rgb(225, 225, 230);
-    let faint = egui::Color32::from_rgb(160, 160, 170);
-    let id = egui::Id::new(("grownup_panel", player_index));
-    let text_w = panel_w - 20.0;
     let lines = panel_lines([
         ("The Tally", tally_rows(tally, stock)),
         ("World bloom", bloom_rows(bloom, terms, joined)),
         ("Places", places_rows(places)),
     ]);
-
-    egui::Area::new(id)
-        .fixed_pos(egui::pos2(panel_x, panel_y))
-        .constrain_to(bounds)
-        .interactable(false)
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 180))
-                .inner_margin(egui::Margin::same(10))
-                .corner_radius(egui::CornerRadius::same(4))
-                .show(ui, |ui| {
-                    ui.set_min_width(text_w);
-                    ui.set_max_width(text_w);
-                    ui.spacing_mut().item_spacing.y = LINE_GAP;
-                    // Each line's height as the active style lays it out (the sentence wraps).
-                    let font = |size: f32| egui::FontId::proportional(size);
-                    let heights: Vec<f32> = lines
-                        .iter()
-                        .map(|l| match l {
-                            Line::Gap => BLOCK_GAP - LINE_GAP,
-                            Line::Sentence => ui.painter().layout(PANEL_SENTENCE.to_string(), font(l.size()), faint, text_w).size().y,
-                            // A row is laid out by `ui.horizontal`, never shorter than the style's interact height.
-                            Line::Row(_) => ui
-                                .painter()
-                                .layout_no_wrap("Ag".to_string(), font(l.size()), faint)
-                                .size()
-                                .y
-                                .max(ui.spacing().interact_size.y),
-                            Line::Title(_) => ui.painter().layout_no_wrap("Ag".to_string(), font(l.size()), faint).size().y,
-                        })
-                        .collect();
-                    let all = lines_that_fit(&heights, rows_h);
-                    let shown = if all == lines.len() {
-                        all
-                    } else {
-                        // Room for the closing line too, and no title or gap left hanging at the end.
-                        let more_h = ui.painter().layout_no_wrap(MORE_LINE.to_string(), font(11.0), faint).size().y;
-                        let mut n = lines_that_fit(&heights, (rows_h - more_h - LINE_GAP).max(0.0));
-                        while n > 0 && matches!(lines[n - 1], Line::Title(_) | Line::Gap) {
-                            n -= 1;
-                        }
-                        n
-                    };
-                    for l in &lines[..shown] {
-                        match l {
-                            Line::Title(t) => {
-                                ui.label(egui::RichText::new(*t).color(heading).strong().size(13.0));
-                            }
-                            Line::Row(r) => {
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(r.label).color(faint).size(12.0));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(egui::RichText::new(r.value.clone()).color(body).size(12.0));
-                                    });
-                                });
-                            }
-                            Line::Gap => ui.add_space(BLOCK_GAP - LINE_GAP),
-                            Line::Sentence => {
-                                ui.label(egui::RichText::new(PANEL_SENTENCE).color(faint).size(11.0));
-                            }
-                        }
-                    }
-                    if shown < lines.len() {
-                        ui.label(egui::RichText::new(MORE_LINE).color(faint).size(11.0));
-                    }
-                });
-        });
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(("grownup_panel", player_index)));
+    let painter = ctx.layer_painter(layer).with_clip_rect(bounds);
+    let panel = lay_out_panel(ctx, &painter, &bounds, y_offset, &lines);
+    painter.rect_filled(panel.rect, egui::CornerRadius::same(4), egui::Color32::from_rgba_premultiplied(0, 0, 0, 180));
+    let left = panel.rect.min.x + PANEL_MARGIN;
+    let right = panel.rect.max.x - PANEL_MARGIN;
+    let top = panel.rect.min.y + PANEL_MARGIN;
+    for (laid, line_top, metric) in &panel.shown {
+        let y = top + line_top;
+        match laid {
+            Laid::Text(g, color) => painter.galley(egui::pos2(left, y), g.clone(), *color),
+            Laid::Row(label, value) => {
+                // Each side is centred on the row, as the old row's centre alignment did.
+                painter.galley(egui::pos2(left, y + (metric.height - label.size().y) / 2.0), label.clone(), egui::Color32::WHITE);
+                painter.galley(egui::pos2(right - value.size().x, y + (metric.height - value.size().y) / 2.0), value.clone(), egui::Color32::WHITE);
+            }
+            Laid::Gap => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -502,30 +540,57 @@ mod tests {
         Tally { mined: 5, placed: 4, crafted: 3, smelted: 2, trades: 1 }
     }
 
-    /// Every text the panel paints in one frame, in order, and the Area's rectangle, after three
-    /// frames in a seat `seat` (physical pixels) at `ppp` pixels per point on a 1280 x 720 screen.
-    fn paint_panel(seat: &ViewportRect, ppp: f32, y_offset: f32, places: &PlacesSummary) -> (Vec<String>, egui::Rect) {
-        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
-            match shape {
-                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
-                _ => {}
-            }
+    /// What the panel painted in its last of three frames in a seat `seat` (physical pixels) at `ppp`
+    /// pixels per point on a 1280 x 720 screen: each text with its position and height, and the frame.
+    struct Painted {
+        texts: Vec<(String, egui::Pos2, f32)>,
+        frame: egui::Rect,
+        /// How many rectangles were painted in all.
+        frames: usize,
+    }
+
+    impl Painted {
+        fn strings(&self) -> Vec<String> {
+            self.texts.iter().map(|(t, _, _)| t.clone()).collect()
         }
+    }
+
+    fn screen_input(seat: &ViewportRect, ppp: f32) -> egui::RawInput {
+        let screen = egui::vec2((seat.x + seat.width).max(1280) as f32 / ppp, (seat.y + seat.height).max(720) as f32 / ppp);
+        egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)), ..Default::default() }
+    }
+
+    fn collect(shape: &egui::Shape, out: &mut Painted, frames: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Text(t) => out.texts.push((t.galley.text().to_string(), t.pos, t.galley.size().y)),
+            egui::Shape::Rect(r) => frames.push(r.rect),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out, frames)),
+            _ => {}
+        }
+    }
+
+    fn painted_of(out: &egui::FullOutput) -> Painted {
+        let mut painted = Painted { texts: Vec::new(), frame: egui::Rect::NOTHING, frames: 0 };
+        let mut frames = Vec::new();
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut painted, &mut frames));
+        painted.frame = frames.first().copied().unwrap_or(egui::Rect::NOTHING);
+        painted.frames = frames.len();
+        painted
+    }
+
+    fn paint_panel(seat: &ViewportRect, ppp: f32, y_offset: f32, places: &PlacesSummary) -> Painted {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(ppp);
-        let screen = egui::vec2((seat.x + seat.width).max(1280) as f32 / ppp, (seat.y + seat.height).max(720) as f32 / ppp);
-        let mut painted = Vec::new();
+        let mut last = None;
         for _ in 0..3 {
-            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)), ..Default::default() };
-            let out = ctx.run(raw, |ctx| {
+            let out = ctx.run(screen_input(seat, ppp), |ctx| {
                 draw_grownup_panel(ctx, seat, 1, &the_tally(), 9, &summary(), &terms(), places, false, y_offset);
             });
-            painted.clear();
-            out.shapes.iter().for_each(|c| texts(&c.shape, &mut painted));
+            last = Some(painted_of(&out));
         }
-        let area = ctx.memory(|m| m.area_rect(egui::Id::new(("grownup_panel", 1)))).expect("the panel was drawn");
-        (painted, area)
+        let last = last.unwrap();
+        assert_eq!(last.frames, 1, "the panel paints one frame and nothing else");
+        last
     }
 
     fn every_label(places: &PlacesSummary) -> Vec<&'static str> {
@@ -561,7 +626,8 @@ mod tests {
         for (x, y, w, h, ppp, y_offset) in seats {
             let seat = ViewportRect { x, y, width: w, height: h };
             let (_, bounds) = crate::hearth_ui::window_placement(&seat, ppp);
-            let (painted, area) = paint_panel(&seat, ppp, y_offset, &places);
+            let p = paint_panel(&seat, ppp, y_offset, &places);
+            let (painted, area) = (p.strings(), p.frame);
             let case = format!("seat {w}x{h} at ({x},{y}) px, {ppp} px/pt, offset {y_offset}");
             assert!(bounds.contains_rect(area), "{case}: panel {area:?} leaves {bounds:?}");
             let top = bounds.min.y + PANEL_GAP + effective_offset(&bounds, y_offset);
@@ -575,7 +641,7 @@ mod tests {
         }
         // A plain 360-pixel seat does show some rows.
         let seat = ViewportRect { x: 0, y: 0, width: 640, height: 360 };
-        let (painted, _) = paint_panel(&seat, 1.0, 0.0, &places);
+        let painted = paint_panel(&seat, 1.0, 0.0, &places).strings();
         assert!(all.iter().filter(|l| painted.iter().any(|t| t == *l)).count() >= 5, "a 360-pixel seat shows several rows: {painted:?}");
         assert_eq!(painted.first().map(String::as_str), Some("The Tally"), "from the top");
     }
@@ -585,7 +651,8 @@ mod tests {
     fn a_tall_seat_shows_every_row_and_no_closing_line() {
         let places = every_row_places();
         let seat = ViewportRect { x: 0, y: 0, width: 1280, height: 4000 };
-        let (painted, area) = paint_panel(&seat, 1.0, 0.0, &places);
+        let p = paint_panel(&seat, 1.0, 0.0, &places);
+        let (painted, area) = (p.strings(), p.frame);
         for label in every_label(&places) {
             assert!(painted.iter().any(|t| t == label), "{label} is shown");
         }
@@ -593,6 +660,76 @@ mod tests {
         assert!(!painted.iter().any(|t| t == MORE_LINE), "and no closing line");
         let (_, bounds) = crate::hearth_ui::window_placement(&seat, 1.0);
         assert!(bounds.contains_rect(area));
+    }
+
+    /// The review's gap: the fitter and the painter are one measure. In a seat with room for all of
+    /// it the panel is exactly as tall as its texts, the frame's two margins and the gaps say
+    /// (a block's end leaves `BLOCK_GAP` in all, not that and two more `LINE_GAP`s), and a seat sized
+    /// to that height plus the outer gaps shows everything, while a point less truncates.
+    #[test]
+    fn the_fitter_and_the_painter_measure_the_same_height_gaps_included() {
+        let places = every_row_places();
+        let tall = ViewportRect { x: 0, y: 0, width: 1280, height: 4000 };
+        let p = paint_panel(&tall, 1.0, 0.0, &places);
+        let h_of = |label: &str| p.texts.iter().find(|(t, _, _)| t == label).map(|(_, _, h)| *h).expect(label);
+        let rows = every_label(&places).len() as f32;
+        let row_h = h_of("Blocks mined").max(egui::Style::default().spacing.interact_size.y);
+        let (title_h, sentence_h) = (h_of("The Tally"), h_of(PANEL_SENTENCE));
+        // Three titles, the rows and the sentence, a LINE_GAP after each but the last, and three block gaps.
+        let expected = 3.0 * title_h + rows * row_h + sentence_h + (3.0 + rows) * LINE_GAP + 3.0 * (BLOCK_GAP - LINE_GAP);
+        assert!((p.frame.height() - PANEL_FRAME_H - expected).abs() < 1e-3, "drawn {} vs {expected}", p.frame.height() - PANEL_FRAME_H);
+        // The painted texts span the same height, top of the first title to the foot of the sentence.
+        let (first, last) = (&p.texts[0], p.texts.last().unwrap());
+        assert!((last.1.y + last.2 - first.1.y - expected).abs() < 1e-3, "the texts span {}", last.1.y + last.2 - first.1.y);
+
+        // A seat exactly as tall as the panel and its two outer gaps shows everything; a point less does not.
+        let seat_h = (expected + PANEL_FRAME_H + 2.0 * PANEL_GAP).ceil() as u32;
+        let fits = paint_panel(&ViewportRect { x: 0, y: 0, width: 1280, height: seat_h }, 1.0, 0.0, &places).strings();
+        assert!(fits.iter().any(|t| t == PANEL_SENTENCE) && !fits.iter().any(|t| t == MORE_LINE), "all of it fits in {seat_h}");
+        let less = paint_panel(&ViewportRect { x: 0, y: 0, width: 1280, height: seat_h - 1 }, 1.0, 0.0, &places).strings();
+        assert!(less.iter().any(|t| t == MORE_LINE), "a point less truncates");
+    }
+
+    /// The panel registers no widget, so a press and release over its text can never hold the pointer
+    /// (egui's `wants_pointer_input` zeroes seat 0's movement and looking). Selectable labels would:
+    /// they sense clicks and drags even in an Area that is not interactable.
+    #[test]
+    fn the_panel_registers_no_widget_so_a_click_over_its_text_never_holds_the_pointer() {
+        let places = every_row_places();
+        let seat = ViewportRect { x: 0, y: 0, width: 1280, height: 4000 };
+        let ctx = egui::Context::default();
+        let painted = std::cell::RefCell::new(None);
+        let run = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput { events, ..screen_input(&seat, 1.0) };
+            let out = ctx.run(raw, |ctx| draw_grownup_panel(ctx, &seat, 1, &the_tally(), 9, &summary(), &terms(), &places, false, 0.0));
+            *painted.borrow_mut() = Some(painted_of(&out));
+        };
+        for _ in 0..3 {
+            run(vec![]);
+        }
+        let texts = painted.borrow().as_ref().unwrap().texts.clone();
+        // The middle of the heading, and of a row's figure.
+        let spot = |label: &str| {
+            let (_, pos, h) = texts.iter().find(|(t, _, _)| t == label).expect(label);
+            *pos + egui::vec2(8.0, h / 2.0)
+        };
+        for at in [spot("The Tally"), spot("Blocks mined"), spot("5")] {
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let held = |when: &str| {
+                assert!(!ctx.wants_pointer_input(), "{when}: the panel holds the pointer");
+                assert!(!ctx.is_using_pointer(), "{when}: the panel is using the pointer");
+            };
+            run(vec![egui::Event::PointerMoved(at)]);
+            held("hovering");
+            run(vec![button(true)]);
+            held("pressed");
+            run(vec![]);
+            held("held down");
+            run(vec![button(false)]);
+            held("released");
+            run(vec![]);
+            held("after");
+        }
     }
 
     /// The closing line is plain UK English, free of money words.
