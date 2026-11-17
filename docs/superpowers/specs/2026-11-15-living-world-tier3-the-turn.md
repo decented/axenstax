@@ -1342,7 +1342,10 @@ asked together before either is cleared, for a seat, Mirror and Strict, so a bre
 the Strict refusals for a protected block (this rule, a Commons, `Protected`, `NotOfThisPlace`) still send the block undo and
 the `Refused` row, but their whole-window corrections do not count towards the correction bound that ends in `FellBehind` and
 go at most once per 20 ticks (the rest are owed and flushed), so an honest guest who keeps trying a member's torch stays
-connected; water and lava quenching and a falling block leave a cell that `spares(world, cell, None)` untouched.
+connected. An owed correction goes at once, ahead of any later typed action that reads the window (everything but an
+edit, a toggle, a cancelled no-op and the configuration ops; Pack and Quest actions included): that action's base then
+predates the `Replace` and it is superseded and corrected, never refused or torn down, as an action behind any other
+correction is (an edit coalesces, and the owed correction reaches the seat within the interval); water and lava quenching and a falling block leave a cell that `spares(world, cell, None)` untouched.
 
 **A joined client simulates no fire (B2 review).** It holds no author table, so its own spread would burn planks a place
 spares on the authority. While joined, the client's `FireSystem` neither ignites (lava), spreads nor burns out; every FIRE

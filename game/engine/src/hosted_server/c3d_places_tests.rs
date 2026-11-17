@@ -583,3 +583,63 @@ fn a_member_tearing_down_a_guests_door_keeps_both_halves_counting_strict() {
         assert!(row.seen.is_kept(crate::places::standing::DeedKind::Built, c), "{c:?} is kept for the guest");
     }
 }
+
+/// Second review of B3 (advisor round) — the same owed correction, then an honest break of the guest's own
+/// block: its digest holds the wear the retry predicted and the server never made. It stays connected and
+/// honest, no correction is counted towards the rate bound, and the windows agree in the end.
+#[test]
+fn a_strict_guest_breaking_its_own_block_after_a_refused_retry_stays_connected() {
+    let (torch, mine) = (CELLS[0], CELLS[1]);
+    let (mut j, me, founder) = strict_guest("guest-torch-own");
+    j.hs.server.world.place_player_block_as(torch[0], torch[1], torch[2], crate::block::TORCH, Some(&founder));
+    j.world.set_block(torch[0], torch[1], torch[2], crate::block::TORCH);
+    for world in [&mut j.hs.server.world, &mut j.world] {
+        world.set_block(mine[0], mine[1], mine[2], crate::block::STONE);
+    }
+    j.hs.server.world.place_player_block_as(mine[0], mine[1], mine[2], crate::block::STONE, Some(&me));
+    j.harvest(torch, 1);
+    j.pump();
+    j.pump();
+    j.harvest(torch, 1);
+    j.pump();
+    assert_ne!(j.client_digest(), j.server_digest(), "the client predicted a wear the server did not make");
+    j.harvest(mine, 1);
+    let action = j.newest_header();
+    j.pump();
+    assert!(matches!(j.rc.state, crate::remote_client::ConnectionState::Connected { .. }), "still connected");
+    assert!(
+        matches!(fate(&j, action), Some(ActionFate::Accepted | ActionFate::Superseded)),
+        "an honest break is served or superseded, never refused: {:?}",
+        fate(&j, action)
+    );
+    // The correction the retry owed goes once its interval is over (edits are no reason to send it early),
+    // and the guest's window is the server's again.
+    for _ in 0..40 {
+        j.pump();
+    }
+    j.assert_honest("an own-block break after a refused retry");
+    assert_eq!(j.sp().strict_corrections.counted(), 0, "no correction counted towards the rate bound");
+}
+
+/// Tier 3 S2 (T §7.2) — a Strict guest's typed door placement (`DoorPlace`): both halves go through the
+/// shared world half, so both are authored and seen; the pair counts as two blocks.
+#[test]
+fn a_strict_guests_door_placement_authors_and_sees_both_halves() {
+    let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&[0x73; 32]).unwrap()).public_key().to_bytes();
+    let me = AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&pk));
+    let mut j = super::c3d_client_edit_tests::joined("guest-door-place", &[(0, super::c3d_door_tests::doors(1))], true);
+    j.hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    j.hs.server.world.pace = 2;
+    j.hs.server.players[j.i].verified_pubkey = Some(pk);
+    let founder = crate::test_integration::places::FOUNDER;
+    crate::test_integration::places::place_hearth(&mut j.hs.server.world, (30, 80, 30), &founder).expect("a Place");
+    let lower = CELLS[0];
+    j.place_door(lower, 0, crate::meta::Facing::North);
+    j.pump();
+    let upper = [lower[0], lower[1] + 1, lower[2]];
+    let row = j.hs.server.world.places.places[&key_of([30, 80, 30])].pending.get(&me).expect("the placement made its row");
+    for cell in [lower, upper] {
+        assert_eq!(j.hs.server.world.author_at(cell[0], cell[1], cell[2]), Some(&me), "{cell:?} is the guest's");
+        assert!(row.seen.contains(crate::places::standing::DeedKind::Built, (cell[0], cell[1], cell[2])), "{cell:?} is seen");
+    }
+}

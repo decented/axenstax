@@ -92,6 +92,19 @@ impl HostedServer {
             let Some(sp) = self.server.players.get(i) else { return };
             let Some(queued) = sp.action_queue.as_ref().and_then(|q| q.front()) else { return };
             let Ok(packet) = ActionPacket::decode(&queued.payload) else { return self.strict_bridge_teardown(i, StrictTeardown::Unreadable, "Retained action could not decode") };
+            // Tier 3 S2 (second review of B3) — a correction a protection refusal owes goes before any
+            // window-dependent action is served from the seat (an edit is itself judged against
+            // the protection rule and coalesces; configuration and a toggle read no window). The
+            // action's base then predates that `Replace` and is `Superseded` below, corrected and
+            // never a refusal or a teardown, as an action behind any other correction is.
+            let reads_no_window = matches!(
+                &packet.intent,
+                ActionIntent::Edit { .. } | ActionIntent::ToggleBlock { .. } | ActionIntent::CancelledNoop
+            ) || matches!(&packet.intent, ActionIntent::Window(op) if matches!(op.op, protocol::WireWindowOp::SetAutoRefill { .. } | protocol::WireWindowOp::OpenPlayer | protocol::WireWindowOp::OpenTable { .. }));
+            if !reads_no_window {
+                self.flush_owed_protection_correction_now(i);
+            }
+            let Some(sp) = self.server.players.get(i) else { return };
             // A committed pack waits for application, never by blocking the
             // control FIFO. A later typed authorisation stays in this queue.
             if sp.pack_flight.is_some() { return; }
@@ -141,18 +154,6 @@ impl HostedServer {
             } else {
                 if (is_window && *windows >= MAX_WINDOW_OPS_PER_TICK) || (!is_window && *items >= MAX_ITEM_ACTIONS_PER_TICK) { return; }
                 if is_window { *windows += 1; } else { *items += 1; }
-            }
-            // Tier 3 S2 (second review of B3) — a correction a protection refusal owes goes before any
-            // window-dependent action is served from the seat (an edit is itself judged against
-            // the protection rule and coalesces; configuration and a toggle read no window). The
-            // action's base then predates that `Replace` and is `Superseded` below, corrected and
-            // never a refusal or a teardown, as an action behind any other correction is.
-            let reads_no_window = matches!(
-                &packet.intent,
-                ActionIntent::Edit { .. } | ActionIntent::ToggleBlock { .. } | ActionIntent::CancelledNoop
-            ) || matches!(&packet.intent, ActionIntent::Window(op) if matches!(op.op, protocol::WireWindowOp::SetAutoRefill { .. } | protocol::WireWindowOp::OpenPlayer | protocol::WireWindowOp::OpenTable { .. }));
-            if !reads_no_window {
-                self.flush_owed_protection_correction_now(i);
             }
             let now = self.server.tick_counter;
             let sp = &mut self.server.players[i];
