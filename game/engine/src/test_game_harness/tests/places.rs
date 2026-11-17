@@ -717,3 +717,60 @@ fn game_harness_leave_world_clears_the_hearth_window_and_edge_toasts() {
     }
     assert!(left.is_empty(), "leave_world left behind: {left:?}");
 }
+
+// ─── 7. The Grown-up panel never holds play ──────────────────────────────────────────────
+
+/// Tier 3 S1 — the real HUD in a short seat with the F3 Grown-up panel on, its rows overflowing,
+/// and the pointer resting over them with the cursor free (the window lost focus: native then
+/// releases the cursor, and the pointer's last position stays). With nothing open the panel never
+/// holds the play gate in `GameState::tick` (`gameplay_input_suppressed`, fed by egui's
+/// `wants_pointer_input`); with the inventory open it takes the pointer, so the wheel scrolls the
+/// rows; closing the inventory lets go on the next frame.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_the_grownup_panel_takes_the_pointer_only_with_a_dialog_open() {
+    use crate::game_loop::gameplay_input_suppressed;
+    isolate_saves();
+    let name = unique("grownup-pointer");
+    let _ = std::fs::remove_dir_all(crate::save::world_dir(&name));
+    // A short seat (1280 x 360): the rows do not fit in it.
+    let mut hg = HeadlessGame::boot_into_world_sized(&name, 1280, 360, LocalRouting::Standalone);
+    hg.state.set_play_mode(PlayMode::Survival);
+    hg.state.show_debug = true;
+    hg.state.graphics.grownup_panel = true;
+    crate::game_window::HEADLESS_UNFOCUSED.with(|f| f.set(true));
+    let ctx = hg.state.renderer.egui.ctx.clone();
+    let id = egui::Id::new(("grownup_panel", 0));
+    hg.frames(4);
+    assert!(ctx.data(|d| d.get_temp::<bool>(id.with("overflowed"))).unwrap_or(false), "the rows overflow the short seat");
+    let rows = ctx.memory(|m| m.area_rect(id)).expect("the Grown-up panel was drawn");
+    // The pointer rests over the rows (a pass of its own: egui keeps the last position for the next frame).
+    ctx.begin_pass(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 360.0))),
+        events: vec![egui::Event::PointerMoved(rows.center())],
+        ..Default::default()
+    });
+    let _ = ctx.end_pass();
+    let held = |hg: &HeadlessGame| {
+        let egui = &hg.state.renderer.egui;
+        (egui.wants_pointer_input(), gameplay_input_suppressed(false, egui.wants_keyboard_input(), egui.wants_pointer_input()))
+    };
+
+    // ── Nothing open, cursor free, pointer over the rows: play is not held ──
+    hg.frames(4);
+    assert!(!hg.state.players[0].hud_dialog_open() && !hg.state.input.cursor_captured, "no dialog, a free cursor");
+    assert_eq!(held(&hg), (false, false), "no dialog open: the panel never holds the play gate");
+
+    // ── The inventory open: the panel takes the pointer, so the wheel scrolls the rows ──
+    hg.state.players[0].crafting_ui.open = true;
+    hg.frames(4);
+    assert!(hg.state.players[0].hud_dialog_open() && !hg.state.input.cursor_captured);
+    assert!(held(&hg).0, "with the inventory open the panel takes the pointer");
+
+    // ── Closed again: the next frame lets go ──
+    hg.state.players[0].crafting_ui.open = false;
+    hg.frames(1);
+    assert!(!hg.state.input.cursor_captured, "still a free cursor");
+    assert_eq!(held(&hg), (false, false), "the dialog is closed: the gate is not held on the next frame");
+    crate::game_window::HEADLESS_UNFOCUSED.with(|f| f.set(false));
+}

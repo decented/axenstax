@@ -16,6 +16,14 @@
 use std::sync::Arc;
 use winit::window::Window;
 
+#[cfg(test)]
+thread_local! {
+    /// Test hook: a headless window reports itself unfocused (the harness's own thread only), as a
+    /// real one does when the player switches away. Native then releases the cursor; the pointer's
+    /// last position is remembered.
+    pub(crate) static HEADLESS_UNFOCUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) enum GameWindow {
     Real(Arc<Window>),
     /// No display server: fixed logical size, always focused. Native-only in
@@ -97,6 +105,9 @@ impl GameWindow {
     pub(crate) fn has_focus(&self) -> bool {
         match self {
             Self::Real(w) => w.has_focus(),
+            #[cfg(test)]
+            Self::Headless { .. } => !HEADLESS_UNFOCUSED.with(|f| f.get()),
+            #[cfg(not(test))]
             Self::Headless { .. } => true,
         }
     }
