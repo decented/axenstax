@@ -142,6 +142,18 @@ impl HostedServer {
                 if (is_window && *windows >= MAX_WINDOW_OPS_PER_TICK) || (!is_window && *items >= MAX_ITEM_ACTIONS_PER_TICK) { return; }
                 if is_window { *windows += 1; } else { *items += 1; }
             }
+            // Tier 3 S2 (second review of B3) — a correction a protection refusal owes goes before any
+            // window-dependent action is served from the seat (an edit is itself judged against
+            // the protection rule and coalesces; configuration and a toggle read no window). The
+            // action's base then predates that `Replace` and is `Superseded` below, corrected and
+            // never a refusal or a teardown, as an action behind any other correction is.
+            let reads_no_window = matches!(
+                &packet.intent,
+                ActionIntent::Edit { .. } | ActionIntent::ToggleBlock { .. } | ActionIntent::CancelledNoop
+            ) || matches!(&packet.intent, ActionIntent::Window(op) if matches!(op.op, protocol::WireWindowOp::SetAutoRefill { .. } | protocol::WireWindowOp::OpenPlayer | protocol::WireWindowOp::OpenTable { .. }));
+            if !reads_no_window {
+                self.flush_owed_protection_correction_now(i);
+            }
             let now = self.server.tick_counter;
             let sp = &mut self.server.players[i];
             let base = packet.action.events_applied;
@@ -390,6 +402,14 @@ impl HostedServer {
     pub(super) fn flush_owed_protection_correction(&mut self, i: usize) {
         let now = self.server.tick_counter;
         if self.strict_slot(i) && self.server.players[i].strict_corrections.protection_take_owed(now) {
+            self.queue_live_correction_replace_as(i, false);
+        }
+    }
+    /// [`Self::flush_owed_protection_correction`] without waiting for the interval: the owed
+    /// correction is sent now, ahead of an action that depends on the window.
+    pub(super) fn flush_owed_protection_correction_now(&mut self, i: usize) {
+        let now = self.server.tick_counter;
+        if self.strict_slot(i) && self.server.players[i].strict_corrections.protection_take_owed_now(now) {
             self.queue_live_correction_replace_as(i, false);
         }
     }

@@ -270,13 +270,13 @@ impl Joined {
 
     pub(super) fn sp(&self) -> &crate::server::ServerPlayer { &self.hs.server.players[self.i] }
 
-    fn client_digest(&self) -> u32 {
+    pub(super) fn client_digest(&self) -> u32 {
         crate::window::digest_parts(&self.inv, &self.armour, &self.offhand, &self.ui.cursor_item, &self.ui.grid, self.ui.station())
     }
 
     /// The server's copy at the client's applied boundary (its waiting
     /// events applied through what the client applied).
-    fn server_digest(&mut self) -> u32 {
+    pub(super) fn server_digest(&mut self) -> u32 {
         let applied = self.rc.applied_window_boundary();
         let sp = &mut self.hs.server.players[self.i];
         crate::window_events::apply_through(sp, applied, 0);

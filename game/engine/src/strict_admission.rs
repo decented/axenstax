@@ -175,6 +175,10 @@ pub struct CorrectionRate {
     /// away and is still owed.
     protection_last: Option<u64>,
     protection_owed: bool,
+    /// Test only: every tick a protection correction was let go (admitted at once, or taken as
+    /// owed), so a test can see the interval between them.
+    #[cfg(test)]
+    protection_sent: Vec<u64>,
 }
 
 /// Tier 3 S2 (review of B3) — at most one whole-window correction per this many server ticks for
@@ -216,6 +220,29 @@ impl CorrectionRate {
         }
         self.protection_last = Some(now);
         self.protection_owed = false;
+        #[cfg(test)]
+        self.protection_sent.push(now);
+        true
+    }
+
+    /// Test only: the ticks at which a protection correction was let go.
+    #[cfg(test)]
+    pub fn protection_sent_ticks(&self) -> &[u64] {
+        &self.protection_sent
+    }
+
+    /// Is a coalesced protection correction owed, whatever the interval? Takes it and starts a new
+    /// interval. A window-dependent action that is not itself a refusal waits for it (second
+    /// review of B3): the client predicted a window change the server did not make, so the action
+    /// must be based on the correction, not on what the client believes.
+    pub fn protection_take_owed_now(&mut self, now: u64) -> bool {
+        if !self.protection_owed {
+            return false;
+        }
+        self.protection_owed = false;
+        self.protection_last = Some(now);
+        #[cfg(test)]
+        self.protection_sent.push(now);
         true
     }
 
@@ -228,6 +255,8 @@ impl CorrectionRate {
         if ready {
             self.protection_owed = false;
             self.protection_last = Some(now);
+            #[cfg(test)]
+            self.protection_sent.push(now);
         }
         ready
     }

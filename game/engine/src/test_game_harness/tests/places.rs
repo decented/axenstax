@@ -993,6 +993,40 @@ fn guest_seat_rule(routing: LocalRouting, tag: &str) {
     assert!(!hg.state.commons_blocks_local_edit(1, theirs), "Creative bypasses it");
 }
 
+/// Second review of B3 — the local door cleanup clears exactly the companion the guest rule was asked
+/// about. A stamped pair can carry equal half bits (a Plan stores no half metadata): a door above
+/// another door whose half bit is the same is no companion, so a guest breaking its own lower door
+/// leaves the member's neighbour standing, and its author.
+fn guest_seat_door_neighbour(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let hearth = [feet[0] - 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    hg.logical_ticks(2);
+    let lo = [feet[0] - 1, feet[1], feet[2] - 3];
+    let hi = [lo[0], lo[1] + 1, lo[2]];
+    let bottom_meta = crate::meta::with_facing(0, crate::meta::Facing::North);
+    for (cell, who) in [(lo, AuthorKey::Local(1)), (hi, AuthorKey::Local(0))] {
+        hg.state.world.place_player_block_as(cell[0], cell[1], cell[2], block::OAK_DOOR, Some(&who));
+        hg.state.world.set_meta((cell[0], cell[1], cell[2]), bottom_meta);
+    }
+    assert_eq!(hg.state.door_companion_of(lo), None, "equal half bits: the upper door is no companion");
+    hg.state.toast = None;
+    aim_block(&mut hg, 1, lo);
+    hold_break(&mut hg, 1, 600, |hg| block_at(hg, lo) != block::OAK_DOOR);
+    assert_eq!(block_at(&hg, lo), block::AIR, "the guest broke its own door");
+    assert_eq!(block_at(&hg, hi), block::OAK_DOOR, "the member's neighbour stands");
+    assert_eq!(hg.state.world.author_at(hi[0], hi[1], hi[2]), Some(&AuthorKey::Local(0)), "with its author");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_guest_seats_door_break_leaves_a_neighbour_that_is_no_companion() {
+    guest_seat_door_neighbour(LocalRouting::Standalone, "door-neighbour-standalone");
+    guest_seat_door_neighbour(LocalRouting::SoloHosted, "door-neighbour-solo");
+}
+
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
 fn game_harness_a_guest_seat_cannot_break_a_members_block() {

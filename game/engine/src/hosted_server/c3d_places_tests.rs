@@ -458,6 +458,53 @@ fn a_strict_guest_holding_a_break_on_a_members_torch_stays_connected() {
     assert_eq!(j.hs.server.world.author_at(theirs[0], theirs[1], theirs[2]), Some(&founder), "its author kept");
     assert!(j.sp().strict_refusals.stale_world >= 150, "every attempt was refused: {:?}", j.sp().strict_refusals);
     assert_eq!(j.sp().strict_corrections.counted(), 0, "none of the corrections counted towards the rate bound");
+    // The flood limit itself (second review of B3): corrections went, but at least one interval
+    // apart. With the interval check taken out, one would go on every refusal.
+    let sent = j.sp().strict_corrections.protection_sent_ticks().to_vec();
+    assert!(sent.len() >= 5, "corrections did go, as the owed ones come due: {sent:?}");
+    for pair in sent.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= crate::strict_admission::PROTECTION_CORRECTION_INTERVAL_TICKS,
+            "two protection corrections {} ticks apart: {sent:?}",
+            pair[1] - pair[0]
+        );
+    }
+}
+
+/// Second review of B3 — a protection refusal's owed correction reaches the seat before any later
+/// window-dependent action is served. A guest breaks a member's torch (the first correction goes),
+/// tries again inside the interval (its client predicts the tool's wear; the correction is owed)
+/// and then opens a chest: the open's digest holds the worn tool the server never wore, which used
+/// to be a refusal and a teardown. The owed correction now goes first, the open's base predates
+/// it, and the open is superseded like any action behind a correction: the guest stays connected
+/// and both windows match.
+#[test]
+fn a_strict_guest_opening_a_chest_after_a_refused_retry_stays_connected() {
+    let (torch, chest) = (CELLS[0], CELLS[1]);
+    let (mut j, _me, founder) = strict_guest("guest-torch-chest");
+    j.hs.server.world.place_player_block_as(torch[0], torch[1], torch[2], crate::block::TORCH, Some(&founder));
+    j.world.set_block(torch[0], torch[1], torch[2], crate::block::TORCH);
+    for world in [&mut j.hs.server.world, &mut j.world] {
+        world.set_block(chest[0], chest[1], chest[2], crate::block::CHEST);
+    }
+    j.harvest(torch, 1);
+    j.pump();
+    j.pump();
+    let first = j.sp().strict_corrections.protection_sent_ticks().len();
+    assert_eq!(first, 1, "the first refusal's correction went at once");
+    j.harvest(torch, 1);
+    j.pump();
+    assert_eq!(j.sp().strict_corrections.protection_sent_ticks().len(), 1, "the retry's correction is owed, not sent");
+    assert_ne!(j.client_digest(), j.server_digest(), "the client predicted a wear the server did not make");
+    j.ui.open_container_joined(&mut j.rc, chest, &j.inv, &j.armour, &j.offhand).expect("reserved and sent");
+    j.pump();
+    assert_eq!(j.sp().strict_corrections.protection_sent_ticks().len(), 2, "the owed correction went ahead of the open");
+    assert!(
+        matches!(j.rc.state, crate::remote_client::ConnectionState::Connected { .. }),
+        "the open behind the correction tears nothing down"
+    );
+    j.assert_honest("a chest open after a refused retry");
+    assert_eq!(j.hs.server.world.get_block(torch[0], torch[1], torch[2]), crate::block::TORCH, "the torch stands");
 }
 
 /// Review of B3 — a door whose halves have different authors (a member's Plan re-authored one half

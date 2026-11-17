@@ -13343,18 +13343,21 @@ impl super::GameState {
                                     // resets to TILLED_SOIL so the player can
                                     // re-plant at once (`break_yield`).
                                     let replacement = break_yield.replacement;
+                                    // Tier 3 S2 (second review of B3) — the other half is the one
+                                    // companion the guest rule was asked about before the break
+                                    // (`door_companion_of`, the rule Mirror and Strict derive
+                                    // too), read before the cell changes: a neighbouring door
+                                    // that is not that companion (a stamped pair with equal half
+                                    // bits) is not this break's to clear.
+                                    let door_companion = crate::block_shape::is_door(blk)
+                                        .then(|| self.door_companion_of(pos))
+                                        .flatten();
                                     self.world.set_block(pos[0], pos[1], pos[2], replacement);
                                     // F1 Wave 2 — breaking one door half removes the
                                     // other (no dupe / no orphan).
                                     if crate::block_shape::is_door(blk) {
-                                        let dm = self.world.meta_at(pos[0], pos[1], pos[2]);
-                                        let cy = if crate::block_shape::door_is_top(dm) {
-                                            pos[1] - 1
-                                        } else {
-                                            pos[1] + 1
-                                        };
                                         self.world.set_meta((pos[0], pos[1], pos[2]), 0);
-                                        if crate::block_shape::is_door(self.world.get_block(pos[0], cy, pos[2]))
+                                        if let Some([_, cy, _]) = door_companion
                                         {
                                             self.world.set_block(pos[0], cy, pos[2], block::AIR);
                                             self.world.set_meta((pos[0], cy, pos[2]), 0);
