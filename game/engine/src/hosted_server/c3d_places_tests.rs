@@ -265,3 +265,74 @@ fn a_strict_joiners_refused_hearth_break_is_named_by_its_receipt_and_a_good_brea
     for _ in 0..10 { j.pump(); }
     assert!(j.rc.refused_hearth_breaks.is_empty());
 }
+
+// ── A slot's Hearth view belongs to one connection (T §11.2, "Lifetime") ────────────────────────
+//
+// `hearth_slots[i]` is reset at three places, and a connection must find none of the last
+// occupant's view or numbering: when the slot is released, when a new connection takes the freed
+// slot, and when its join handshake completes. A view left behind would answer the new occupant
+// with the old one's body, and an old `highest` incarnation would make the new connection's first
+// `Open` (incarnation 1) look stale and be ignored.
+
+fn run_slot_ticks(hs: &mut crate::hosted_server::HostedServer, a: &mut crate::test_integration::push_joiner::Joiner, n: u32) {
+    for _ in 0..n {
+        a.ack();
+        hs.tick();
+        a.take_in();
+    }
+}
+
+#[test]
+fn a_released_slot_drops_its_hearth_view() {
+    use crate::test_integration::places_joined::{cell_beside, founded_by_the_host, rig};
+    let (_g, mut hs, mut a, slot) = rig("slot-release", true);
+    let c = cell_beside(&hs, slot, 2, 0, 0);
+    let cell = [c.0, c.1, c.2];
+    founded_by_the_host(&mut hs, c);
+    run_slot_ticks(&mut hs, &mut a, 25);
+    // Two Opens: the second is incarnation 2, so the slot's highest is 2.
+    a.rc.open_hearth(cell);
+    run_slot_ticks(&mut hs, &mut a, 3);
+    a.rc.open_hearth(cell);
+    run_slot_ticks(&mut hs, &mut a, 3);
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), Some((cell, 2)), "the view is open");
+
+    // The player leaves: the slot is released, and its view goes with the connection.
+    let _ = hs.release_slot(slot, None);
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), None, "a released slot holds no Hearth view");
+    assert!(hs.hearth_slots[slot].take_open(1), "and its numbering starts afresh: an Open of incarnation 1 is taken");
+}
+
+/// A freed slot taken by a new connection (`attach_remote_transport`) and then that connection's
+/// join handshake each start the slot clean, whatever the slot held before: the state is put back
+/// by hand (a view left open, a high incarnation) so that no other reset can be what clears it.
+#[test]
+fn a_slot_reused_by_a_new_connection_starts_with_no_hearth_view() {
+    use crate::remote_client::{build_join_request_guest, RemoteClient};
+    use crate::test_integration::places_joined::{cell_beside, founded_by_the_host, rig};
+    let (_g, mut hs, mut a, slot) = rig("slot-reuse", true);
+    let c = cell_beside(&hs, slot, 2, 0, 0);
+    let cell = [c.0, c.1, c.2];
+    founded_by_the_host(&mut hs, c);
+    run_slot_ticks(&mut hs, &mut a, 25);
+    a.rc.open_hearth(cell);
+    run_slot_ticks(&mut hs, &mut a, 3);
+    a.rc.open_hearth(cell);
+    run_slot_ticks(&mut hs, &mut a, 3);
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), Some((cell, 2)), "the view is open");
+
+    // The slot is free again, but nothing has reset its Hearth state yet.
+    hs.disconnected[slot] = true;
+    let client = hs.attach_test_remote();
+    assert!(!hs.disconnected[slot], "the new connection took the freed slot");
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), None, "a reused slot holds none of the last occupant's view");
+    assert!(hs.hearth_slots[slot].take_open(1), "and none of its numbering: the new connection's first Open is taken");
+
+    // Then its join handshake: whatever the slot holds by then is cleared too.
+    assert!(hs.hearth_slots[slot].take_open(9), "a stale incarnation is put back");
+    let _rc = RemoteClient::from_transport(Box::new(client), build_join_request_guest("Newcomer", 0), None);
+    hs.tick();
+    assert!(hs.handshake_done[slot], "the join handshake completed");
+    assert_eq!(hs.hearth_slot_for_test(slot).open_view(), None);
+    assert!(hs.hearth_slots[slot].take_open(1), "the handshake starts the numbering afresh");
+}

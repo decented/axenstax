@@ -634,3 +634,77 @@ fn game_harness_a_keyless_joiner_is_told_to_sign_in_and_places_nothing() {
     assert_eq!(server.server.world.get_block(cell[0], cell[1], cell[2]), block::AIR, "and the server heard of no Hearth");
     assert!(server.server.world.places.places.is_empty());
 }
+
+// ─── 6. The other local sites, and leaving the world ─────────────────────────────────────
+
+/// T §7.5, "local edit at the other sites": a tool, a bucket or a block over a Hearth asks
+/// `commons_blocks_local_edit`, which refuses when the break rule would, with the break rule's own
+/// line (not the Commons line), and lets the founder through on a Camp.
+fn hearth_at_the_other_local_sites(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let cell = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, cell);
+    assert_eq!(block_at(&hg, cell), block::HEARTH);
+    let key = key_of(cell);
+    hg.logical_ticks(2);
+    assert!(!hg.state.joined() && !hg.state.is_creative, "a local Survival world");
+
+    // A guest of the place: refused, with the break rule's line.
+    hg.state.toast = None;
+    assert!(hg.state.commons_blocks_local_edit(1, cell), "a guest's tool, bucket or block over a Hearth is refused");
+    assert_eq!(toast(&hg).as_deref(), Some(TOAST_GUEST));
+    assert_ne!(toast(&hg).as_deref(), Some(crate::authorship::SOMEONE_ELSE_BUILT_TOAST));
+
+    // The founder on a Camp: the same call is not refused, and shows nothing.
+    hg.state.toast = None;
+    assert!(!hg.state.commons_blocks_local_edit(0, cell), "the founder may edit its own Camp's Hearth");
+    assert_eq!(toast(&hg), None);
+
+    // A Hamlet's hearth belongs to the place: even its founder is refused.
+    for r in 0..3 {
+        hg.state.world.places.places.get_mut(&key).unwrap().rungs[r] = RungState { progress: FULL, plentiful: true };
+    }
+    hg.state.toast = None;
+    assert!(hg.state.commons_blocks_local_edit(0, cell), "a Hamlet's Hearth is refused to its founder");
+    assert_eq!(toast(&hg).as_deref(), Some(TOAST_BELONGS));
+
+    // Any other cell is not asked about the Hearth rule.
+    let elsewhere = [feet[0] + 1, feet[1] - 1, feet[2]];
+    hg.state.toast = None;
+    assert!(!hg.state.commons_blocks_local_edit(1, elsewhere));
+    assert_eq!(toast(&hg), None);
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_hearth_under_a_tool_bucket_or_block_at_the_other_local_sites_is_refused() {
+    hearth_at_the_other_local_sites(LocalRouting::Standalone, "other-sites-standalone");
+    hearth_at_the_other_local_sites(LocalRouting::SoloHosted, "other-sites-solo");
+}
+
+/// T §11.2, "Lifetime": leaving a world ends its Hearth windows, the refused-break note and the
+/// edge toasts (and Satoshi's Place lines), for every seat.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_leave_world_clears_the_hearth_window_and_edge_toasts() {
+    let (mut hg, feet) = boot("leave", LocalRouting::Standalone);
+    add_seat_1(&mut hg);
+    let cell = [feet[0], feet[1], feet[2] - 3];
+    for seat in 0..2 {
+        hg.state.players[seat].open_hearth = Some((cell[0], cell[1], cell[2]));
+        hg.state.players[seat].hearth_break_tried = Some((cell, web_time::Instant::now()));
+        // A first look: the seat's edge state now holds where it stands.
+        let _ = hg.state.place_edges.look(seat, 100, None);
+    }
+    let quiet = format!("{:?}", crate::places_edge::Edges::default());
+    assert_ne!(format!("{:?}", hg.state.place_edges), quiet, "the edge state holds both seats");
+
+    hg.state.leave_world(crate::world_exit::SaveChoice::Discard, crate::world_exit::ExitTo::Lobby);
+    for seat in 0..hg.state.players.len() {
+        assert_eq!(hg.state.players[seat].open_hearth, None, "seat {seat}'s Hearth window is gone");
+        assert!(hg.state.players[seat].hearth_break_tried.is_none(), "seat {seat}'s refused-break note is gone");
+    }
+    assert_eq!(format!("{:?}", hg.state.place_edges), quiet, "the edge toasts and Satoshi's Place lines are forgotten");
+}

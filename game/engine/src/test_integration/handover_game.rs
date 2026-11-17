@@ -1670,6 +1670,8 @@ fn game_harness_handover_retained_source_native_save_discard_and_complete_direct
         let mut meta = crate::save::try_load_world_meta(&hg.state.world_name).unwrap();
         meta.genesis_block_found = true;
         meta.description = "Exact retained authored history".into();
+        // Tier 3 T §2.2: the retained copy carries the world's pace inside the metadata it copies.
+        meta.pace = 3;
         crate::save::save_world_meta(&hg.state.world_name, &meta).unwrap();
     });
     let original_folder = hg.state.world_name.clone();
@@ -1701,6 +1703,7 @@ fn game_harness_handover_retained_source_native_save_discard_and_complete_direct
     let metadata = crate::save::try_load_world_meta(&folder).unwrap();
     assert!(metadata.genesis_block_found);
     assert_eq!(metadata.description, "Exact retained authored history");
+    assert_eq!(metadata.pace, 3, "a handover's retained copy keeps the pace");
     assert!(metadata.published_to.is_none() && !metadata.cloud_save);
     assert!(hg.state.leave_world(
         crate::world_exit::SaveChoice::Discard,

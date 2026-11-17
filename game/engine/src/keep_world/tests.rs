@@ -661,3 +661,31 @@ fn a_gate_answer_for_a_peer_that_left_or_was_never_here_is_ignored() {
     assert!(about(&later, 1).is_empty(), "{later:?}");
     assert!(!Rig::packets_to(&rig.frames, 1).contains(&PacketType::JoinAccept));
 }
+
+// --- the pace (Tier 3 T §2.2) ---
+
+/// A fresh Keep world is Steady unless `AXENSTAX_PACE` asks for another pace.
+#[test]
+fn a_fresh_keep_world_is_steady_unless_asked() {
+    let _worlds = crate::save::WorldsRootGuard::new("keep-fresh-pace");
+    for (world, asked, want) in [("steady", None, 2), ("sprint", Some(1), 1), ("saga", Some(3), 3)] {
+        assert_eq!(prepare_world(world, asked), Ok(None), "{world}: a fresh world is made");
+        assert_eq!(crate::save::load_world_meta(world).pace, want, "{world}");
+    }
+}
+
+/// An existing Keep world keeps its pace whatever `AXENSTAX_PACE` says: nothing is written and the
+/// notice is returned for the log. No pace asked, no notice.
+#[test]
+fn an_existing_keep_world_ignores_the_pace_flag() {
+    let _worlds = crate::save::WorldsRootGuard::new("keep-existing-pace");
+    let mut meta = crate::save::WorldMeta::new("old");
+    meta.pace = 3;
+    crate::save::write_world_folder("old", &meta, &crate::save::minimal_world_save_for_tests(5), &crate::world::World::new()).unwrap();
+    let before = std::fs::read(crate::save::world_dir("old").join("world_meta.json")).unwrap();
+    let line = prepare_world("old", Some(1)).expect("an existing world is left alone").expect("the ignored pace is noted");
+    assert!(line.contains("'old' already exists") && line.contains("AXENSTAX_PACE ignored") && line.contains("fixed"), "{line}");
+    assert_eq!(crate::save::load_world_meta("old").pace, 3, "the world keeps its pace");
+    assert_eq!(std::fs::read(crate::save::world_dir("old").join("world_meta.json")).unwrap(), before, "and its meta is not touched");
+    assert_eq!(prepare_world("old", None), Ok(None), "no pace asked: nothing to say");
+}

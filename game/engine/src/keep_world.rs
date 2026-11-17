@@ -357,6 +357,28 @@ pub(crate) fn asked_pace(value: Option<&str>) -> Result<Option<u8>, String> {
     }
 }
 
+/// The world step of the Keep's boot: a fresh world's metadata is written (Steady unless `asked`
+/// names a pace); an existing world is left as it is. `Some(line)` is the notice to log when an
+/// existing world was given a pace: it is fixed when the world is made (T §2.2).
+fn prepare_world(world: &str, asked: Option<u8>) -> Result<Option<String>, String> {
+    let is_new = crate::world_open::is_new_world(world)
+        .map_err(|why| crate::world_open::server_refusal_message(world, &why))?;
+    if !is_new {
+        return Ok(asked.map(|_| {
+            format!("keep world: '{world}' already exists: AXENSTAX_PACE ignored, a world's pace is fixed when it is made")
+        }));
+    }
+    // `WorldMeta::new` gives a random seed and a survival world on normal
+    // terrain: the dedicated server's defaults.
+    let mut meta = crate::save::WorldMeta::new(world);
+    meta.display_name = WORLD_DISPLAY_NAME.to_string();
+    // Tier 3 T §2.2 — the one place a Keep world writes a pace.
+    meta.pace = asked.unwrap_or(2);
+    crate::save::save_world_meta(world, &meta).map_err(|e| format!("cannot write the new world's meta: {e}"))?;
+    log::info!("keep world: created '{world}' (seed {})", meta.seed);
+    Ok(None)
+}
+
 /// Open (or create, with a random seed) the world and its server, as the
 /// dedicated server's boot does, minus everything an operator configures.
 fn open_world(
@@ -372,20 +394,8 @@ fn open_world(
     // Tier 3 T §2.2: `AXENSTAX_PACE` (sprint|steady|saga) for a fresh world, else
     // Steady; any other word refuses to start.
     let asked = asked_pace(std::env::var("AXENSTAX_PACE").ok().as_deref())?;
-    let is_new = crate::world_open::is_new_world(world)
-        .map_err(|why| crate::world_open::server_refusal_message(world, &why))?;
-    if !is_new && asked.is_some() {
-        log::info!("keep world: '{world}' already exists: AXENSTAX_PACE ignored, a world's pace is fixed when it is made");
-    }
-    if is_new {
-        // `WorldMeta::new` gives a random seed and a survival world on normal
-        // terrain: the dedicated server's defaults.
-        let mut meta = crate::save::WorldMeta::new(world);
-        meta.display_name = WORLD_DISPLAY_NAME.to_string();
-        // Tier 3 T §2.2 — the one place a Keep world writes a pace.
-        meta.pace = asked.unwrap_or(2);
-        crate::save::save_world_meta(world, &meta).map_err(|e| format!("cannot write the new world's meta: {e}"))?;
-        log::info!("keep world: created '{world}' (seed {})", meta.seed);
+    if let Some(line) = prepare_world(world, asked)? {
+        log::info!("{line}");
     }
     let seed = crate::save::load_world_meta(world).seed;
     let mut hs = HostedServer::start_keep_world(world.to_string(), seed, max_players.max(1), joined)?;

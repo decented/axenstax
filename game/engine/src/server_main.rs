@@ -937,6 +937,46 @@ pub(crate) fn settle_pop_secret(world: &str, server: &mut crate::server::GameSer
     server.stored_records.note_meta(world);
 }
 
+/// The world step of boot: a fresh world's metadata is written so the chosen seed, game mode,
+/// terrain and pace persist; an existing world is left as it is. `Some(line)` is the notice to
+/// log when an existing world was given a `--pace`: its pace is fixed when it is made (T §2.2).
+// `new_world_pace(&cfg)` keeps the exact text the pace lint's allow-list names.
+#[allow(clippy::needless_borrow)]
+fn bootstrap_world(cfg: &ServerConfig, is_new: bool) -> Result<Option<String>, String> {
+    if is_new {
+        let mut meta = crate::save::WorldMeta::new(&cfg.world);
+        meta.display_name = cfg.server_name.clone();
+        meta.game_mode = cfg.game_mode.clone();
+        // Terrain preset (Publish flow P1) — the GameServer reads these back from
+        // the meta to drive blank-canvas vs seeded biome generation (server.rs).
+        meta.world_type = cfg.world_type.clone();
+        meta.ground = cfg.ground.clone();
+        meta.water_depth = cfg.water_depth;
+        // Tier 3 T §2.2 — the one place a dedicated server writes a pace.
+        meta.pace = new_world_pace(&cfg);
+        if let Some(s) = cfg.seed {
+            meta.seed = s;
+        }
+        if let Err(e) = crate::save::save_world_meta(&cfg.world, &meta) {
+            return Err(format!("Failed to write world meta for '{}': {e}", cfg.world));
+        }
+        log::info!(
+            "Bootstrapped new server world '{}' (seed {}, mode {})",
+            cfg.world,
+            meta.seed,
+            meta.game_mode
+        );
+        Ok(None)
+    } else if cfg.new_pace.is_some() {
+        Ok(Some(format!(
+            "world '{}' already exists: --pace / AXENSTAX_PACE ignored, a world's pace is fixed when it is made",
+            cfg.world
+        )))
+    } else {
+        Ok(None)
+    }
+}
+
 /// Entry point dispatched from `main()` when `--server` is present.
 pub fn run(args: &[String]) {
     let Preflight { cfg, mut policy_files, transport, public_hosts } =
@@ -977,35 +1017,13 @@ pub fn run(args: &[String]) {
         log::error!("{}", crate::world_open::server_refusal_message(&cfg.world, &why));
         std::process::exit(1);
     });
-    if is_new {
-        let mut meta = crate::save::WorldMeta::new(&cfg.world);
-        meta.display_name = cfg.server_name.clone();
-        meta.game_mode = cfg.game_mode.clone();
-        // Terrain preset (Publish flow P1) — the GameServer reads these back from
-        // the meta to drive blank-canvas vs seeded biome generation (server.rs).
-        meta.world_type = cfg.world_type.clone();
-        meta.ground = cfg.ground.clone();
-        meta.water_depth = cfg.water_depth;
-        // Tier 3 T §2.2 — the one place a dedicated server writes a pace.
-        meta.pace = new_world_pace(&cfg);
-        if let Some(s) = cfg.seed {
-            meta.seed = s;
-        }
-        if let Err(e) = crate::save::save_world_meta(&cfg.world, &meta) {
-            log::error!("Failed to write world meta for '{}': {e}", cfg.world);
+    match bootstrap_world(&cfg, is_new) {
+        Ok(Some(line)) => log::info!("{line}"),
+        Ok(None) => {}
+        Err(e) => {
+            log::error!("{e}");
             std::process::exit(1);
         }
-        log::info!(
-            "Bootstrapped new server world '{}' (seed {}, mode {})",
-            cfg.world,
-            meta.seed,
-            meta.game_mode
-        );
-    } else if cfg.new_pace.is_some() {
-        log::info!(
-            "world '{}' already exists: --pace / AXENSTAX_PACE ignored, a world's pace is fixed when it is made",
-            cfg.world
-        );
     }
 
     // The seed HostedServer generates terrain from is the world meta's seed
@@ -2246,5 +2264,51 @@ mod tests {
         drop(hs);
         // A restart reads it back.
         assert_eq!(start("w").server.pop_secret, secret);
+    }
+
+    /// The config a boot would build from these flags, with a `--pace` the way `boot_preflight` sets it.
+    fn pace_config(world: &str, flags: &[&str], pace: Option<&str>) -> ServerConfig {
+        let mut all = vec!["--world", world];
+        all.extend_from_slice(flags);
+        let mut cfg = parse_config(&argv(&all));
+        cfg.new_pace = pace.map(|w| crate::save::pace_from_word(w).expect("a pace word"));
+        cfg
+    }
+
+    /// Tier 3 T §2.2, §2.3: a fresh dedicated world is Steady unless `--pace` says otherwise, and has
+    /// no turn at all when it is Creative or flat.
+    #[test]
+    fn a_fresh_dedicated_world_is_steady_unless_flat_or_creative() {
+        let _g = crate::save::WorldsRootGuard::new("srvmain_fresh_pace");
+        let pace_of = |tag: &str, flags: &[&str], pace: Option<&str>| {
+            let cfg = pace_config(tag, flags, pace);
+            assert_eq!(bootstrap_world(&cfg, true), Ok(None), "{tag}: a fresh world is made");
+            crate::save::load_world_meta(tag).pace
+        };
+        let survival = ["--gamemode", "survival", "--world-type", "normal"];
+        assert_eq!(pace_of("steady-by-default", &survival, None), 2, "Steady when no pace is asked");
+        assert_eq!(pace_of("sprint", &survival, Some("sprint")), 1);
+        assert_eq!(pace_of("saga", &survival, Some("saga")), 3);
+        assert_eq!(pace_of("creative", &["--gamemode", "creative", "--world-type", "normal"], None), 0, "no turn in Creative");
+        assert_eq!(pace_of("creative-asked", &["--gamemode", "creative"], Some("saga")), 0, "and a pace asked of it is not written");
+        assert_eq!(pace_of("flat", &["--gamemode", "survival", "--world-type", "flat"], None), 0, "no turn on a flat world");
+        assert_eq!(pace_of("flat-asked", &["--world-type", "flat"], Some("sprint")), 0);
+    }
+
+    /// An existing world keeps its pace whatever `--pace` / `AXENSTAX_PACE` says: nothing is
+    /// written, and the notice is returned for the log. No pace asked, no notice.
+    #[test]
+    fn an_existing_dedicated_world_ignores_the_pace_flag() {
+        let _g = crate::save::WorldsRootGuard::new("srvmain_existing_pace");
+        let mut meta = crate::save::WorldMeta::new("old");
+        meta.pace = 3;
+        saved_world("old", &meta);
+        let before = std::fs::read(crate::save::world_dir("old").join("world_meta.json")).unwrap();
+        let cfg = pace_config("old", &[], Some("sprint"));
+        let line = bootstrap_world(&cfg, false).expect("an existing world is left alone").expect("the ignored pace is noted");
+        assert!(line.contains("'old' already exists") && line.contains("ignored") && line.contains("fixed"), "{line}");
+        assert_eq!(crate::save::load_world_meta("old").pace, 3, "the world keeps its pace");
+        assert_eq!(std::fs::read(crate::save::world_dir("old").join("world_meta.json")).unwrap(), before, "and its meta is not touched");
+        assert_eq!(bootstrap_world(&pace_config("old", &[], None), false), Ok(None), "no pace asked: nothing to say");
     }
 }

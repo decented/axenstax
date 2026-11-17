@@ -1599,3 +1599,30 @@ fn handover_checkpoint_refuses_a_clock_no_build_could_have_written() {
         .is_err()
     );
 }
+
+/// Tier 3 T §2.2: the handover import is one of the paths that carries a world's pace inside the
+/// metadata it copies. The pace survives the transfer copy, the packed archive and the received
+/// working world, and none of the three decides it.
+#[test]
+fn a_handover_copy_keeps_the_pace() {
+    for pace in 0..=crate::save::PACE_MAX {
+        let t = Temp::new();
+        let f = Fixture::new();
+        let mut original = WorldMeta::new("source");
+        original.pace = pace;
+        let meta = transfer_metadata(&original).unwrap();
+        assert_eq!(meta.pace, pace, "pace {pace}: the transfer copy keeps it");
+        let packed = pack(
+            CheckpointSource { meta: &meta, save: &neutral_save(42), world: &World::new(), disk_chunks: None, exhibit_dir: None, participants: &[] },
+            f.binding(vec![]),
+            &t.0,
+        )
+        .unwrap();
+        let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+        feed(&mut import, packed.archive());
+        let receipt = import.complete(0, &mut import::NoFault).unwrap();
+        let read = |dir: PathBuf| -> WorldMeta { serde_json::from_slice(&fs::read(dir.join("world_meta.json")).unwrap()).unwrap() };
+        assert_eq!(read(receipt.received_world()).pace, pace, "pace {pace}: the received copy keeps it");
+        assert_eq!(read(receipt.working_world()).pace, pace, "pace {pace}: the working world keeps it");
+    }
+}

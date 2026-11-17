@@ -398,3 +398,22 @@ fn the_digest_sees_the_place_table() {
     s.world.pace = 3;
     assert_ne!(before_pace, s.sim_digest(), "and so is the pace");
 }
+
+// ── The pace through copies (T §2.2) ────────────────────────────────────────
+
+/// A fork is the same world on a new folder, and the Place table in its copied `world.dat` runs on
+/// the pace its metadata names: `save::fork_world` carries the source's pace over, for every pace.
+#[test]
+fn a_forked_world_keeps_its_pace() {
+    let _root = WorldsRootGuard::new("pace-fork");
+    for pace in 0..=save::PACE_MAX {
+        let folder = format!("source{pace}");
+        let mut meta = WorldMeta::new(&folder);
+        meta.pace = pace;
+        save::write_world_folder(&folder, &meta, &save::minimal_world_save_for_tests(3), &World::new()).unwrap();
+        let fork = save::fork_world(&folder, &format!("Source {pace}")).expect("the world forks");
+        assert_ne!(fork, folder);
+        assert_eq!(save::peek_world_meta(&fork).expect("the fork's meta reads").pace, pace, "pace {pace}");
+        assert_eq!(save::load_world_meta(&folder).pace, pace, "the source is untouched");
+    }
+}
