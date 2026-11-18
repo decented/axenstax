@@ -6186,6 +6186,18 @@ impl HostedServer {
                 self.refuse_use(i, bc, u.tag.kind, crate::item_actions::ItemNote::None);
                 return;
             }
+            // Tier 3 S3 (T §6.2) — a free log yields no Rubber to anyone: a tap on a free cell is refused
+            // before the world half and the settlement, so the copy's product is never made and the
+            // believed path for an unfit product never runs. The joiner predicted the tap (its world
+            // holds no free bits) and undoes it from its own record when the refusal arrives.
+            if u.kind == Some(crate::use_edits::UseKind::TapRubber)
+                && u.explained()
+                && self.server.world.is_free_cell(bc.x, bc.y, bc.z)
+            {
+                self.send_back_refused_edit(bc, budget);
+                self.refuse_use(i, bc, u.tag.kind, crate::item_actions::ItemNote::None);
+                return;
+            }
         }
         if let Some(u) = joiner_use.as_ref().filter(|u| u.judged.keeps_server_cell) {
             // C3c-1-fix (L-1) — a crop accelerator (or bone meal on grass)
@@ -6228,14 +6240,19 @@ impl HostedServer {
         // print, a door's top half). Nothing else makes a row or fills a seen set: an untagged write,
         // bone meal, a bucket's emptying, a block the copy did not hold. Neither settlement reads the
         // world, so the order against the world half changes nothing else.
+        //
+        // Tier 3 S3 (T §6.2) — the placement's free decision is made once, here, before the settlement's
+        // check and the world half read it. A joiner's placement is paid until its claim reaches the
+        // wire (C5), so it is `false`; a free one would take nothing and earn no deed.
+        let free = false;
         let mut deed = false;
         if let Some(crate::joiner_inventory::JoinerEdit::Place) = joiner_edit {
-            deed |= self.settle_joiner_placement(i, bc, slot, use_hand);
+            deed |= self.settle_joiner_placement(i, bc, slot, use_hand, free);
         }
         if let Some(judged) = joiner_use {
             deed |= self.settle_joiner_use(i, bc, judged);
         }
-        self.apply_edit_world(i, bc, old_block, remote, break_yield.is_some(), judged_use, deed);
+        self.apply_edit_world(i, bc, old_block, remote, break_yield.is_some(), judged_use, deed, free);
         if let Some(edit) = joiner_edit {
             self.settle_joiner_edit(i, bc, slot, edit, break_yield);
         }
@@ -6255,7 +6272,7 @@ impl HostedServer {
     /// is authored whatever it says (today's authorship), but an edit that paid for nothing makes no
     /// row and adds nothing to a seen set.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn apply_edit_world(&mut self, i: usize, bc: &protocol::BlockChange, old_block: crate::block::BlockId, remote: bool, yielded: bool, judged_use: Option<(crate::use_edits::UseKind, crate::use_edits::Verdict)>, deed: bool) {
+    pub(super) fn apply_edit_world(&mut self, i: usize, bc: &protocol::BlockChange, old_block: crate::block::BlockId, remote: bool, yielded: bool, judged_use: Option<(crate::use_edits::UseKind, crate::use_edits::Verdict)>, deed: bool, free: bool) {
         self.spill_container_on_change(
             (bc.x, bc.y, bc.z),
             old_block,
@@ -6325,12 +6342,19 @@ impl HostedServer {
                 if placed {
                     let author = self.joiner_author_key(i);
                     self.server.world.record_author(bc.x, bc.y, bc.z, author.as_ref());
+                    // Tier 3 S3 (T §6.2) — the free bit, set right after the placed bit and the author
+                    // (the joiner site of the free-placement writer); a paid placement clears any stale one.
+                    if free {
+                        self.server.world.set_free_cell(bc.x, bc.y, bc.z);
+                    } else {
+                        self.server.world.clear_free_cell(bc.x, bc.y, bc.z);
+                    }
                     // Tier 3 S2 (T §7.2) — the guest's pending row and seen set, with the roster name
-                    // now (a joiner with no verified key has no standing and makes no row). `free`
-                    // is false until S3.
+                    // now (a joiner with no verified key has no standing and makes no row). A free
+                    // placement makes none (S3).
                     if deed && let Some(key) = author.as_ref() {
                         let name = self.server.players[i].display_name.clone();
-                        crate::places::standing::note_author(&mut self.server.world, (bc.x, bc.y, bc.z), key, &name, false);
+                        crate::places::standing::note_author(&mut self.server.world, (bc.x, bc.y, bc.z), key, &name, free);
                     }
                 }
             }
@@ -6839,6 +6863,9 @@ impl HostedServer {
             tool.as_ref(),
             self.server.tick_counter,
             &self.server.pop_keys(),
+            // Tier 3 S3 (T §6.2) — a free block yields nothing, Mirror and Strict alike; read before
+            // `apply_edit_world` writes the cell (its air write clears the bit).
+            self.server.world.is_free_cell(bc.x, bc.y, bc.z),
         );
         (bc.new_block == crate::block::AIR || bc.new_block == y.replacement).then_some(y)
     }
@@ -6897,16 +6924,16 @@ impl HostedServer {
     /// shadow's held slot (or off-hand, v101), consuming one from it on a match. Returns whether the
     /// check took an item, that is whether the placement was paid for (Tier 3 S2, T §7.2: only a paid
     /// placement can earn a deed). A mismatch is logged and accepted as ever, and pays nothing.
-    fn settle_joiner_placement(&mut self, i: usize, bc: &protocol::BlockChange, slot: usize, use_hand: crate::hands::Hand) -> bool {
+    fn settle_joiner_placement(&mut self, i: usize, bc: &protocol::BlockChange, slot: usize, use_hand: crate::hands::Hand, free: bool) -> bool {
         use crate::joiner_inventory::PlaceCheck;
         let tick = self.server.tick_counter;
         let sp = &mut self.server.players[i];
         // v101 — an off-hand placement is checked against, and
         // paid from, the copy's off-hand (log-only, as the main hand).
-        match crate::joiner_inventory::check_placement_hand(&mut sp.inventory, &mut sp.offhand, use_hand, slot, bc.new_block) {
+        match crate::joiner_inventory::check_placement_hand(&mut sp.inventory, &mut sp.offhand, use_hand, slot, bc.new_block, free) {
             PlaceCheck::Matched => {
                 sp.possession.matched += 1;
-                true
+                !free
             }
             PlaceCheck::Mismatched { held } => {
                 let due = sp.possession.note_mismatch(tick);

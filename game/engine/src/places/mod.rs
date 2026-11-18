@@ -29,6 +29,8 @@ pub mod step;
 pub mod village;
 pub mod works;
 
+pub use hooks::free_here;
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

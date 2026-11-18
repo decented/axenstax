@@ -596,11 +596,11 @@ impl crate::GameState {
     /// Tier 3 S2 (T §7.2) — seat `pidx` has just placed or planted the block at `cell`, recorded
     /// under its key: the guest's pending row and seen set (`places::standing::note_author`), beside
     /// every local `record_author`. Nothing on a joined client (its server records and notes it).
-    /// `free` is false until S3.
-    pub(crate) fn note_local_author(&mut self, pidx: usize, cell: [i32; 3]) {
+    /// `free` is the placement's own free decision (S3): a free placement makes no Built deed row.
+    pub(crate) fn note_local_author(&mut self, pidx: usize, cell: [i32; 3], free: bool) {
         let Some(key) = self.author_for_seat(pidx) else { return };
         let name = self.hosted_server.as_ref().and_then(|hs| hs.roster_name(&key)).unwrap_or_default();
-        crate::places::standing::note_author(&mut self.world, (cell[0], cell[1], cell[2]), &key, &name, false);
+        crate::places::standing::note_author(&mut self.world, (cell[0], cell[1], cell[2]), &key, &name, free);
     }
 
     /// Tier 3 S2 (T §7.2) — the items a Commons Shelf at `pos` holds now; `None` if the block there
@@ -655,9 +655,34 @@ impl crate::world::World {
     }
 
     /// Set a block, flag it player-placed and record its author.
+    ///
+    /// A paid placement: the cell carries no free bit. Every placing arm that has made the free
+    /// decision ([`Self::place_player_block_as_deciding`]) passes it through; this one stays for the
+    /// paths that are never free (the Plan stamp until its cells are decided per cell, and world
+    /// systems).
     pub fn place_player_block_as(&mut self, x: i32, y: i32, z: i32, block: crate::block::BlockId, key: Option<&AuthorKey>) {
+        self.place_player_block_as_deciding(x, y, z, block, key, false);
+    }
+
+    /// Tier 3 S3 (T §6.2) — [`Self::place_player_block_as`] with the placement's free decision
+    /// (`places::free_here`, made once before any taker ran): a free placement marks the cell's free
+    /// bit right after the placed bit and the author; a paid one leaves the cell with none.
+    pub fn place_player_block_as_deciding(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        block: crate::block::BlockId,
+        key: Option<&AuthorKey>,
+        free: bool,
+    ) {
         self.place_player_block(x, y, z, block);
         self.record_author(x, y, z, key);
+        if free {
+            self.set_free_cell(x, y, z);
+        } else {
+            self.clear_free_cell(x, y, z);
+        }
     }
 
     /// Would `who` breaking (or building over) the block at `(x, y, z)` be

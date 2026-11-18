@@ -100,6 +100,9 @@ pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut 
     // Hearth: `set_block` tells the Place table in this same call, so the Place is Removed (or a
     // village's hearth cleared) on this tick and no Place stands without its Hearth.
     world.set_block(x, y, z, new);
+    // Tier 3 S3 (T §6.2) — an operator's write clears the free bit on every cell it writes, whatever the
+    // block (a free block overwritten by another is not a free placement of the new one).
+    world.clear_free_cell(x, y, z);
     if let Some(kind) = crate::power::device_kind_for_block(new) {
         world.insert_power_device(
             key,

@@ -238,7 +238,7 @@ impl Joined {
         let old = self.world.get_block(cell[0], cell[1], cell[2]);
         let tool = match self.inv.slot(slot).map(|s| &s.item) { Some(Item::Tool(t)) => Some(*t), _ => None };
         let keys = crate::break_drops::PopKeys { secret: &[0; 32], world_seed: 0, epoch: 0 };
-        let replacement = crate::break_drops::break_yield(&self.world, &self.reg, old, (cell[0], cell[1], cell[2]), tool.as_ref(), 0, &keys).replacement;
+        let replacement = crate::break_drops::break_yield(&self.world, &self.reg, old, (cell[0], cell[1], cell[2]), tool.as_ref(), 0, &keys, false).replacement;
         let meta = if replacement == AIR { 0 } else { self.world.meta_at(cell[0], cell[1], cell[2]) };
         let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: replacement, meta };
         let routed = route_break(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, change.clone(), (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent");
@@ -605,7 +605,7 @@ fn c3d_client_strict_crop_harvest_writes_the_servers_meta() {
     }
     j.hs.server.world.set_meta((cell[0], cell[1], cell[2]), 2);
     let keys = crate::break_drops::PopKeys { secret: &[0; 32], world_seed: 0, epoch: 0 };
-    let replacement = crate::break_drops::break_yield(&j.world, &j.reg, WHEAT_STAGE_3, (cell[0], cell[1], cell[2]), None, 0, &keys).replacement;
+    let replacement = crate::break_drops::break_yield(&j.world, &j.reg, WHEAT_STAGE_3, (cell[0], cell[1], cell[2]), None, 0, &keys, false).replacement;
     assert_ne!(replacement, AIR, "a harvest that leaves a block");
     // A modified client: its change claims meta 9.
     let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: replacement, meta: 9 };

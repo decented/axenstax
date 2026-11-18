@@ -14,6 +14,9 @@
 //! - Anything else drops only when the tool's tier allows it
 //!   (`crafting::can_harvest`): the mine drop
 //!   (`BlockRegistry::mine_drop_with_seed`) plus any bonus stack.
+//! - A free block (Tier 3 S3, T §6.2: placed without a stack's cost inside a place with its
+//!   material plentiful) yields nothing, whatever later happened to its place; the caller reads
+//!   the cell's free bit before the cell is written and passes it in.
 //! - A Satori may drop alongside ([`satori_drop`]), rolled on the WORLD's
 //!   Proof-of-Play secret ([`PopKeys`]) — never from a player-placed block.
 
@@ -158,6 +161,11 @@ pub fn yields_drops(blk: BlockId) -> bool {
 
 /// The yield of breaking `blk` at `cell` with `tool` on tick `tick`, read from
 /// `world` as it stands before the break. See the module doc for the rules.
+///
+/// Tier 3 S3 (T §6.2) — `free` is the cell's free bit ([`World::is_free_cell`]), which every caller
+/// reads BEFORE the cell is written (a write that empties the cell clears it): a free block was
+/// placed without a stack's cost, so it yields nothing, whatever later happened to its place.
+#[allow(clippy::too_many_arguments)]
 pub fn break_yield(
     world: &World,
     registry: &BlockRegistry,
@@ -166,6 +174,7 @@ pub fn break_yield(
     tool: Option<&Tool>,
     tick: u64,
     keys: &PopKeys,
+    free: bool,
 ) -> BreakYield {
     let (x, y, z) = cell;
     let seed = drop_seed(tick, x, y, z);
@@ -193,6 +202,9 @@ pub fn break_yield(
         None => (crate::block::AIR, Vec::new()),
     };
     drops.retain(|s| s.count > 0);
+    if free {
+        drops.clear();
+    }
     BreakYield { replacement, drops, gem, crop: is_crop, harvestable }
 }
 
@@ -294,11 +306,11 @@ mod tests {
     fn stone_yields_cobblestone_to_a_wooden_pickaxe_and_nothing_to_a_fist() {
         let reg = BlockRegistry::new();
         let w = world_with((0, 40, 0), block::STONE);
-        let y = break_yield(&w, &reg, block::STONE, (0, 40, 0), Some(&pick(ToolMaterial::Wood)), 5, &keys(&SECRET));
+        let y = break_yield(&w, &reg, block::STONE, (0, 40, 0), Some(&pick(ToolMaterial::Wood)), 5, &keys(&SECRET), false);
         assert_eq!(y.drops, vec![ItemStack::new_block(block::COBBLESTONE, 1)]);
         assert_eq!(y.replacement, block::AIR);
         assert!(y.harvestable && !y.crop && y.gem.is_none());
-        let bare = break_yield(&w, &reg, block::STONE, (0, 40, 0), None, 5, &keys(&SECRET));
+        let bare = break_yield(&w, &reg, block::STONE, (0, 40, 0), None, 5, &keys(&SECRET), false);
         assert!(bare.drops.is_empty() && !bare.harvestable, "below the tier: the block breaks, nothing drops");
     }
 
@@ -308,7 +320,7 @@ mod tests {
         let mut w = World::new();
         w.set_block(3, 40, 3, block::TILLED_SOIL);
         w.set_block(3, 41, 3, block::WHEAT_STAGE_3);
-        let y = break_yield(&w, &reg, block::WHEAT_STAGE_3, (3, 41, 3), None, 99, &keys(&SECRET));
+        let y = break_yield(&w, &reg, block::WHEAT_STAGE_3, (3, 41, 3), None, 99, &keys(&SECRET), false);
         assert!(y.crop);
         assert_eq!(y.replacement, block::TILLED_SOIL);
         let expected = crate::growth::crop_break(block::WHEAT_STAGE_3, drop_seed(99, 3, 41, 3), true).unwrap();
@@ -320,7 +332,7 @@ mod tests {
         let reg = BlockRegistry::new();
         let w = world_with((1, 40, 1), block::GRAVEL);
         for tick in 0..50u64 {
-            let y = break_yield(&w, &reg, block::GRAVEL, (1, 40, 1), None, tick, &keys(&SECRET));
+            let y = break_yield(&w, &reg, block::GRAVEL, (1, 40, 1), None, tick, &keys(&SECRET), false);
             assert_eq!(y.drops, vec![reg.mine_drop_with_seed(block::GRAVEL, drop_seed(tick, 1, 40, 1))]);
         }
     }
@@ -346,7 +358,7 @@ mod tests {
         let mut w = world_with(cell, block::PURE_DEEPSLATE);
         w.pop_exposure.insert(cell, 1_000);
         let diamond = pick(ToolMaterial::Diamond);
-        let y = break_yield(&w, &reg, block::PURE_DEEPSLATE, cell, Some(&diamond), 1_000, &keys(&SECRET));
+        let y = break_yield(&w, &reg, block::PURE_DEEPSLATE, cell, Some(&diamond), 1_000, &keys(&SECRET), false);
         assert_eq!(y.gem, Some(ItemStack::new_material(MaterialId::Satori, 1)));
         // Another secret with no vein here rolls nothing: the world's secret
         // decides.
@@ -354,16 +366,16 @@ mod tests {
             .map(|b| [b; 32])
             .find(|s| !crate::proof_of_play::block_is_vein_member(s, 12345, 0, cell.0, cell.1, cell.2))
             .expect("some secret has no vein at the cell");
-        let y = break_yield(&w, &reg, block::PURE_DEEPSLATE, cell, Some(&diamond), 1_000, &keys(&other));
+        let y = break_yield(&w, &reg, block::PURE_DEEPSLATE, cell, Some(&diamond), 1_000, &keys(&other), false);
         assert_eq!(y.gem, None);
         // An iron pickaxe, a cave wall (never exposed by mining) and a placed
         // block never roll.
         let iron = pick(ToolMaterial::Iron);
-        assert_eq!(break_yield(&w, &reg, block::PURE_DEEPSLATE, cell, Some(&iron), 1_000, &keys(&SECRET)).gem, None);
+        assert_eq!(break_yield(&w, &reg, block::PURE_DEEPSLATE, cell, Some(&iron), 1_000, &keys(&SECRET), false).gem, None);
         let cave = world_with(cell, block::PURE_DEEPSLATE);
-        assert_eq!(break_yield(&cave, &reg, block::PURE_DEEPSLATE, cell, Some(&diamond), 1_000, &keys(&SECRET)).gem, None);
+        assert_eq!(break_yield(&cave, &reg, block::PURE_DEEPSLATE, cell, Some(&diamond), 1_000, &keys(&SECRET), false).gem, None);
         w.place_player_block(cell.0, cell.1, cell.2, block::PURE_DEEPSLATE);
-        assert_eq!(break_yield(&w, &reg, block::PURE_DEEPSLATE, cell, Some(&diamond), 1_000, &keys(&SECRET)).gem, None);
+        assert_eq!(break_yield(&w, &reg, block::PURE_DEEPSLATE, cell, Some(&diamond), 1_000, &keys(&SECRET), false).gem, None);
     }
 
     #[test]
@@ -493,7 +505,7 @@ mod tests {
         for blk in [block::LAVA, block::FIRE, block::WATER, block::AIR, block::CAMPFIRE_SMOKE] {
             let w = world_with((5, 6, 5), blk);
             for tool in [None, Some(pick(ToolMaterial::Diamond))] {
-                let y = break_yield(&w, &biome, blk, (5, 6, 5), tool.as_ref(), 10, &keys(&SECRET));
+                let y = break_yield(&w, &biome, blk, (5, 6, 5), tool.as_ref(), 10, &keys(&SECRET), false);
                 assert!(y.drops.is_empty() && y.gem.is_none(), "{blk} yields nothing");
                 assert_eq!(y.replacement, block::AIR);
             }
@@ -501,7 +513,7 @@ mod tests {
         }
         // Real blocks still do.
         let w = world_with((5, 6, 5), block::STONE);
-        let y = break_yield(&w, &biome, block::STONE, (5, 6, 5), Some(&pick(ToolMaterial::Wood)), 10, &keys(&SECRET));
+        let y = break_yield(&w, &biome, block::STONE, (5, 6, 5), Some(&pick(ToolMaterial::Wood)), 10, &keys(&SECRET), false);
         assert!(!y.drops.is_empty() && yields_drops(block::STONE));
     }
 }

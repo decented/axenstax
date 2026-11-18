@@ -807,6 +807,45 @@ revision 10 to 11, save format 74 to 75; the protocol moves 103 to 104 with the 
 `places::protect::is_cell_keyed` is what blast, piston and fire read. `PowerDeviceKind` gains `Sawmill` and
 `StoneMill`, appended; as consumers they are never active sources.
 
+**As built (S3, step C3): free provenance on every local path (§6.2).** Decided and recorded wherever a seat
+places, and honoured wherever the server reads the bit. Joiners stay paid in this step (C5 carries the claim).
+- *The decision.* `places::free_here(world, cell, block)` (`places/hooks.rs`, re-exported as `places::free_here`) is
+  `materials::class_of(block)`, then `boons::class_free_at` at the cell's column with `world.pace`; false with pace 0, in
+  Creative (`world.places.creative`) and for a block in no class. The local half is `places::hooks::free_placement(world,
+  placeable, cell)`: the block the hand would place (`PlayerSlot::placeable_id_for`, no take) when that is free, else
+  `None`. It is made once, before any taker; the placement arm in `game_loop.rs` calls it only when not Creative and not
+  joined, and a `Some` answer takes nothing (no `take_for_placement`, no refill, no off-hand take).
+- *Set sites.* `World::place_player_block_as_deciding(.., free)` is `place_player_block_as` plus the bit: a free placement
+  `set_free_cell`s after the placed bit and author, a paid one clears any stale bit; `place_player_block_as` is the paid form.
+  Callers that pass the decision: the local placement arm and a door's top half (one decision for both halves);
+  `HostedServer::apply_edit_world` (placed branch, after `set_block`, `set_placed`, `record_author`; the decision is a new
+  argument, `false` at its three callers: Mirror, Strict `strict_edit`, `strict_door`'s two halves). Callers that stay paid
+  because their blocks are in no class or are not C3's: crop, papyrus and hung-print arms, the Plan stamp (C3b), world systems.
+  `note_local_author(pidx, cell, free)` and `note_author(.., free)` get the real decision: a free placement makes no Built row.
+- *Takers.* `place_window(inv, slot, free)` and `joiner_inventory::check_placement(_hand)(.., free)` take the decision: a free
+  placement takes nothing and a joiner's call passes `false`; `settle_joiner_placement` returns `!free` (paid) as its deed
+  answer; in `serve_strict_edit` and `serve_strict_door` the decision is made before the boxed closure and moved into it.
+- *Clear sites.* `World::set_block` clears the bit on any air or fluid write (inside the write, whether or not `edit` is
+  set); `worldedit::write_cell` clears it on every cell it writes; growth clears it explicitly (`make_natural`);
+  `remove_chunk`, `retain_sections`, `discard_column` and `clear` drop the mask; eviction and restore leave it. A transformation
+  writes a non-air block and so keeps it (nothing in `apply_edit_world` touches it for one).
+  `World::set_placed` does not clear the bit (the "cleared by `set_placed`" bullet above is not what was built, and growth
+  clears explicitly for that reason): the placement writer sets or clears it right after `set_placed`, and a break's air write clears it.
+- *Carry sites.* `piston::extend` and `piston::retract` (sticky pull) and `falling_blocks::tick_falling_blocks` read the bit
+  before the source cell is touched and `set_free_cell` the destination after `set_placed`, as for the placed bit.
+- *Read sites.* `break_drops::break_yield(.., free)` (a free block yields no drops and no Satori), `places::grove`
+  (a Sawmill never fells a free tree), `rubber::apply_tap` (false on a free cell), `process_one_edit` (a joiner's explained
+  `TapRubber` on a free cell is refused with `send_back_refused_edit` and `refuse_use` before the world half and the
+  settlement), `places::hooks::cell_facts` (a free cell has no Built kind).
+- *Every `break_yield` caller.* The local hand-break arm (`game_loop.rs`, reads `World::is_free_cell` as an argument before the
+  cell is written); `HostedServer::joiner_break_yield` (Mirror, reached from `process_one_edit`, and Strict, reached from
+  `strict_edit`; the bit is read before `apply_edit_world`); the Strict client's `break_route` (it reads only the
+  replacement, from its own world, which holds no free bits). Blasts (`explosion::resolve_blast`), fire, a piston and a
+  fall drop no items and never call `break_yield`: the air write clears the bit and nothing is yielded. Leaf decay,
+  crop trampling and other system breaks touch no classed block.
+- *Not in C3.* The wire claim and `NotFree` (C5); chunk records and interrupted saves (C4, so "after a restart" is not
+  tested yet); Plans paying per cell (C3b); the Hearth window and the hotbar note (C6).
+
 **As built (S3, step C2): the mill machine.** The records and the cycle are `places/works.rs` (kinds, periods, the
 "working" rule `is_working`, `follow_block`, `sweep`, `restore`, the Stone Mill's placement rule), `places/mill.rs`
 (the cycle) and `places/grove.rs` (a Sawmill's reach, trees and grove). *Powered* is `power::is_block_powered`, the
@@ -886,13 +925,14 @@ HUD leaf (`hud_ui::draw_fed_leaf`). Guests are fed: the question never asks who 
 The material classes are fixed lists in `places::materials` (pure, tested exhaustively against the block registry
 so a new block must be classed or explicitly left out):
 - **Wood**: every species log block (a tapped rubber log included), planks, stairs, slab, fence, door, trapdoor,
-  ladder, sign and stick-built block of the seven wood species. The legacy `GreenLog`, `SeasonedLog` and
+  ladder and stick-built block of the seven wood species. A sign is not in the class: it has a block entity, and
+  the "never in a class" rule below wins over every list. The legacy `GreenLog`, `SeasonedLog` and
   `KilnDriedLog` are species-neutral materials and not blocks. Crafting substitution (any planks where the kind of
   wood does not matter) makes no Plan material or placed block id interchangeable: a Plan cell stays an exact species.
 - **Stone**: stone, cobblestone, the stone and cobblestone building variants and bricks made of them. Gravel, sand and
   glass are left out (they are not what a Stone Mill makes).
-- **Iron**: the iron-only list: iron block, iron bars, iron door and rails (`TRACK`), and any other block whose recipe is
-  iron only and that has no block entity.
+- **Iron**: what exists today, `IRON_BLOCK`, `IRON_BARS` and the rail track (`TRACK`). There is no iron door and no
+  brick block yet; a block added later whose recipe is iron only and that has no block entity joins the list.
 - **Never in a class**: any block with a block entity (chests, furnaces, crafting stations, Works), and the hopper
   (a conduit with no block entity of its own), so a container or a conduit is never free and never vanishes. The test
   `every_block_is_classed_or_explicitly_left_out` walks every id the registry knows: each is in exactly one class or in
@@ -1269,8 +1309,7 @@ sapling); a kept cell counts before anything is read. A kind already earned take
 paid placement into a cell that is marked kept clears the mark (the new block is what counts). `note_author` writes a name only into a row
 it makes (never blanks one); `places::hooks::refresh_names`, called at the end of every `places_phase::run` with the present bodies'
 standing keys and roster names, refreshes member rows as well as pending rows. The hooks do nothing with no pace or in
-Creative (except that `note_author` and `note_cleared` forget the cell in Creative), and `note_author` makes no row in a Removed Place. Free provenance is S3's: until it lands
-`cell_is_free` answers false. The sites: the local placement, planting, hang-print and door arms (`note_local_author`),
+Creative (except that `note_author` and `note_cleared` forget the cell in Creative), and `note_author` makes no row in a Removed Place. Free provenance is S3's, built in C3: `cell_is_free` reads `World::free_cells`. The sites: the local placement, planting, hang-print and door arms (`note_local_author`),
 the local break arm, a door break's other half, the bucket fill and empty arms, the Latent Print lift and the eraser
 (`note_local_cleared`), `apply_edit_world` (before `set_block` for `note_cleared`, after `record_author` for
 `note_author`; both skipped when `keeps_author` holds, and `note_cleared` needs a standing key), `clear_door_pair` (now

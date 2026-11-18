@@ -150,8 +150,14 @@ pub struct Received {
 }
 
 /// A placement's window half: the placed block taken from hotbar `slot`
-/// (auto-refill included).
-pub fn place_window(inv: &mut Inventory, slot: usize) -> Option<BlockId> {
+/// (auto-refill included). Tier 3 S3 (T §6.2) — `free` is the placement's free decision, made once
+/// before this runs: a free placement takes nothing (the held block is only its pattern, so the
+/// answer is what the slot would place) and so never refills. A joiner's call passes `false` until
+/// the client's claim reaches the wire (C5).
+pub fn place_window(inv: &mut Inventory, slot: usize, free: bool) -> Option<BlockId> {
+    if free {
+        return inv.hotbar_placeable_id(slot);
+    }
     inv.take_placeable_from_hotbar(slot)
 }
 
@@ -227,7 +233,7 @@ fn reserve(
     {
         let view = after.view();
         match kind {
-            EditKind::Place => { place_window(view.inv, slot); }
+            EditKind::Place => { place_window(view.inv, slot, false); }
             EditKind::Break => { break_window(view.inv, slot); }
         }
     }
@@ -275,7 +281,7 @@ pub fn place_joined(
 ) -> Result<Option<BlockId>, String> {
     ui.sync_auto_refill_joined(remote, inv, armour, offhand)?;
     let action = reserve(remote, ui, inv, armour, offhand, EditKind::Place, slot, change, None, old, registry)?;
-    let placed = place_window(inv, slot);
+    let placed = place_window(inv, slot, false);
     send_reserved(remote, action);
     Ok(placed)
 }
@@ -472,7 +478,7 @@ impl crate::GameState {
         let cell = (pos[0], pos[1], pos[2]);
         // The cell's replacement (AIR, or a harvested crop's) and the meta
         // the old path's `broadcast_change` would carry after it.
-        let replacement = crate::break_drops::break_yield(&self.world, &self.registry, blk, cell, tool.as_ref(), self.tick_counter, &self.pop_keys()).replacement;
+        let replacement = crate::break_drops::break_yield(&self.world, &self.registry, blk, cell, tool.as_ref(), self.tick_counter, &self.pop_keys(), self.world.is_free_cell(cell.0, cell.1, cell.2)).replacement;
         let meta = if replacement == crate::block::AIR { 0 } else { self.world.meta_at(pos[0], pos[1], pos[2]) };
         let change = protocol::BlockChange { x: pos[0], y: pos[1], z: pos[2], new_block: replacement, meta };
         let seen = (blk, self.world.meta_at(pos[0], pos[1], pos[2]));
@@ -497,6 +503,22 @@ mod drift_rule_tests {
 
     /// C3d run 12 — Drift compares ids; meta never (the allow-list is empty);
     /// AIR and water are one replaceable class for a placement.
+    #[test]
+    fn a_free_placements_window_half_takes_nothing_and_a_paid_one_takes_one() {
+        // Tier 3 S3 (T §6.2) — `place_window` takes the decision: free takes nothing (and never refills),
+        // paid takes one by the shared rule. Both answer what the slot places.
+        let mut inv = Inventory::new();
+        inv.set_slot(0, Some(crate::item::ItemStack::new_block(COBBLESTONE, 1)));
+        inv.set_slot(9, Some(crate::item::ItemStack::new_block(COBBLESTONE, 5)));
+        inv.auto_refill = true;
+        let mut free = inv.clone();
+        assert_eq!(place_window(&mut free, 0, true), Some(COBBLESTONE));
+        assert_eq!(free.slot(0).map(|s| s.count), Some(1), "free: nothing taken, nothing refilled");
+        assert_eq!(free.slot(9).map(|s| s.count), Some(5));
+        assert_eq!(place_window(&mut inv, 0, false), Some(COBBLESTONE));
+        assert_eq!(inv.slot(0).map(|s| s.count), Some(5), "paid: the last one went and the slot refilled");
+    }
+
     #[test]
     fn c3d_drift_compares_ids_with_one_replaceable_class() {
         assert!(DRIFT_META_BLOCKS.is_empty(), "no Place or Break outcome reads meta today");

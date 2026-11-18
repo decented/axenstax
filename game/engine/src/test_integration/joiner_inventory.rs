@@ -1083,3 +1083,23 @@ fn a_joiners_tool_type_and_off_hand_are_relayed_on_the_avatar_wire() {
     assert_eq!(protocol::HeldWire { kind: state.off_kind, id: state.off_id, tool: state.off_tool }.tool_type(), None);
     assert_eq!(state.off_kind, protocol::item_kind::EMPTY);
 }
+
+/// Tier 3 S3 (T §6.2) — Mirror: a joiner's break of a block the host's own seat placed free yields
+/// nothing (the server reads the bit before it writes the cell), on a dedicated server and a lending
+/// host alike; the same block placed paid yields itself.
+#[test]
+fn a_mirror_joiners_break_of_a_free_block_grants_nothing() {
+    for lent in [false, true] {
+        for free in [true, false] {
+            let mut rig = if lent { Rig::lent("free-break") } else { Rig::dedicated("free-break") };
+            rig.world().place_player_block_as_deciding(ABOVE.0, ABOVE.1, ABOVE.2, block::OAK_PLANKS, None, free);
+            assert_eq!(rig.world().is_free_cell(ABOVE.0, ABOVE.1, ABOVE.2), free);
+            rig.mine(ABOVE, block::AIR, Some(pick(ToolMaterial::Wood)));
+            let what = format!("lent {lent}, free {free}");
+            assert_eq!(rig.world().get_block(ABOVE.0, ABOVE.1, ABOVE.2), block::AIR, "{what}: broken");
+            assert!(!rig.world().is_free_cell(ABOVE.0, ABOVE.1, ABOVE.2), "{what}: the bit went");
+            assert_eq!(rig.granted(&Item::Block(block::OAK_PLANKS)), u32::from(!free), "{what}");
+            assert_eq!(rig.tally().breaks, 1, "{what}");
+        }
+    }
+}

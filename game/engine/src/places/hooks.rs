@@ -17,10 +17,29 @@ pub fn deed_kind_of_block(id: BlockId) -> DeedKind {
     if crate::growth::is_crop(id) || block::is_sapling_block(id) { DeedKind::Tended } else { DeedKind::Built }
 }
 
-/// BRIDGE: free provenance (T §6.2) is S3's; nothing writes `World::free_cells` yet, so no cell is
-/// free. S3 reads its mask here and nowhere else.
-fn cell_is_free(_world: &World, _cell: Cell) -> bool {
-    false
+/// Tier 3 S3 (T §6.2) — would a block of `block`'s class placed at `cell` cost the placer nothing?
+/// `class_of(block)`, then `boons::class_free_at` at the cell's column with the world's turn; false
+/// in Creative (which charges nothing anyway), with pace 0 and for a block in no class. The one
+/// decision of a placement, made before any taker runs.
+pub fn free_here(world: &World, cell: Cell, block: BlockId) -> bool {
+    if world.pace == 0 || world.places.creative {
+        return false;
+    }
+    super::materials::class_of(block)
+        .is_some_and(|class| super::boons::class_free_at(&world.places, world.pace, cell.0, cell.2, class))
+}
+
+/// Tier 3 S3 (T §6.2) — the free half of a local placement (standalone, the lending host's own seats,
+/// solo-hosted): `placeable`, the block the hand would put at `cell` when that placement is free, or `None`
+/// when it is paid (the caller's takers then run as they always did). Nothing is taken: the one held
+/// block is the pattern, so a hand that holds none is never free. Made once, before any taker.
+pub fn free_placement(world: &World, placeable: Option<BlockId>, cell: Cell) -> Option<BlockId> {
+    placeable.filter(|&b| super::free_here(world, cell, b))
+}
+
+/// Is the block at `cell` a free placement (its provenance, read from `World::free_cells`)?
+fn cell_is_free(world: &World, cell: Cell) -> bool {
+    world.is_free_cell(cell.0, cell.1, cell.2)
 }
 
 /// One cell as the day mark reads it (T §7.2): the recorded author of the block there, and the deed

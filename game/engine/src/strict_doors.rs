@@ -185,12 +185,12 @@ pub fn place_door_joined(
     crate::window_prediction::retain_private_window(inv, offhand, &ui.cursor_item, &ui.grid)?;
     let raw = crate::staged_window::MarkerWindow::capture_parts(inv, armour, offhand, &ui.cursor_item, &ui.grid, registry);
     let mut after = raw.clone();
-    crate::strict_edits::place_window(after.view().inv, slot);
+    crate::strict_edits::place_window(after.view().inv, slot, false);
     let recipe = crate::strict_edits::EditRecipe::new_place(slot_u8, &raw, &after, ui.station())?;
     let bytes = bincode::serialize(&recipe).map_err(|e| e.to_string())?.into_boxed_slice();
     let intent = crate::action_wire::ActionIntent::DoorPlace { bottom, facing, hotbar_slot: slot_u8 };
     let action = remote.reserve_action(intent, bytes, vec![halves[0].0, halves[1].0].into_boxed_slice())?;
-    let placed = crate::strict_edits::place_window(inv, slot);
+    let placed = crate::strict_edits::place_window(inv, slot, false);
     if let Err(error) = remote.send_reserved_action(action) {
         log::warn!("Reserved door placement {} could not be sent: {error}", action.seq);
     }

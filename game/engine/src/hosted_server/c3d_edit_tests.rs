@@ -481,3 +481,28 @@ fn c3d_strict_doesnt_break_that_way_on_a_meta_only_difference_is_a_rule_refusal(
     assert_eq!((r.sp().strict_refusals.stale_world, r.sp().strict_refusals.other), (0, 1), "a meta-only difference is a rule refusal");
     assert_eq!(block_at(&r, ABOVE), crate::block::WHEAT_STAGE_3, "nothing broken");
 }
+
+/// Tier 3 S3 (T §6.2) — Strict: a break of a block a lending host's own seat placed free is accepted
+/// and wears the tool as ever, but yields nothing: no numbered grant, nothing in the window or on the
+/// ground. The control is the same planks placed paid, which grant themselves.
+#[test]
+fn c3d_strict_break_of_a_free_block_grants_nothing() {
+    for free in [true, false] {
+        let mut r = edit_rig(if free { "free-break" } else { "paid-break" });
+        r.hs.server.world.place_player_block_as_deciding(ABOVE.0, ABOVE.1, ABOVE.2, crate::block::OAK_PLANKS, None, free);
+        let wood = pick(ToolMaterial::Wood);
+        r.hs.server.players[r.i].inventory.set_slot(0, Some(ItemStack { item: Item::Tool(wood), count: 1 }));
+        let events = r.hs.server.players[r.i].window_events.last_number();
+        let action = edit(&mut r, ABOVE, AIR, 0, Some(&Item::Tool(wood)), Some(Some(wood)));
+        let heard = listen(&r);
+        assert!(heard.rejects.is_empty(), "free {free}: never torn down: {:?}", heard.rejects);
+        assert_eq!(r.row(action).map(|row| row.fate), Some(ActionFate::Accepted), "free {free}");
+        assert_eq!(block_at(&r, ABOVE), AIR);
+        assert!(!r.hs.server.world.is_free_cell(ABOVE.0, ABOVE.1, ABOVE.2), "free {free}: the bit went");
+        assert_eq!(heard.grants.len(), usize::from(!free), "free {free}");
+        let sp = &mut r.hs.server.players[r.i];
+        crate::window_events::apply_through(sp, events + u32::from(!free), 0);
+        assert_eq!(count(sp, crate::block::OAK_PLANKS), u32::from(!free), "free {free}");
+        assert_eq!(ground_items(&r), 0);
+    }
+}

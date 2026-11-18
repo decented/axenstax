@@ -110,10 +110,16 @@ pub fn extend(world: &mut World, piston: Pos, meta: u8) -> Vec<Pos> {
         // (T §7.2: movement is no clearing and gives no new eligibility, no kept credit).
         crate::places::standing::forget_cells(world, &[from, to]);
         let placed = world.is_placed(from.0, from.1, from.2);
+        // Tier 3 S3 (T §6.2) — and its free bit: a free block pushed out of its place stays free (and
+        // so still yields nothing). Read before the cell is touched; `set_block(from, AIR)` clears it.
+        let free = world.is_free_cell(from.0, from.1, from.2);
         let author = world.author_at(from.0, from.1, from.2).cloned();
         world.set_block(to.0, to.1, to.2, b);
         world.set_meta(to, m);
         world.set_placed(to.0, to.1, to.2, placed);
+        if free {
+            world.set_free_cell(to.0, to.1, to.2);
+        }
         if author.is_some() {
             world.record_author(to.0, to.1, to.2, author.as_ref());
         }
@@ -155,6 +161,8 @@ pub fn retract(world: &mut World, piston: Pos, meta: u8, sticky: bool) -> Vec<Po
             let m = world.meta_at(beyond.0, beyond.1, beyond.2);
             // Spec 06 §2.2 — carry the player-placed flag with the pulled block.
             let placed = world.is_placed(beyond.0, beyond.1, beyond.2);
+            // Tier 3 S3 (T §6.2) — and its free bit, as `extend` does.
+            let free = world.is_free_cell(beyond.0, beyond.1, beyond.2);
             // Tier 3 S2 — and its author, as `extend` does; both cells leave every seen set.
             crate::places::standing::forget_cells(world, &[beyond, front]);
             let author = world.author_at(beyond.0, beyond.1, beyond.2).cloned();
@@ -162,6 +170,9 @@ pub fn retract(world: &mut World, piston: Pos, meta: u8, sticky: bool) -> Vec<Po
             world.set_block(front.0, front.1, front.2, b);
             world.set_meta(front, m);
             world.set_placed(front.0, front.1, front.2, placed);
+            if free {
+                world.set_free_cell(front.0, front.1, front.2);
+            }
             if author.is_some() {
                 world.record_author(front.0, front.1, front.2, author.as_ref());
             }

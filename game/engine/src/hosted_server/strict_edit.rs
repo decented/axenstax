@@ -127,7 +127,12 @@ impl HostedServer {
             // corrected. Run 13 (run-12 review LOW-5): it counts as a rule
             // refusal; only a real Drift (`judge`'s DRIFT) is stale-world.
             StrictEdit::Unsupported(why) => return self.refuse_strict_edit(i, action, change, budget, why, RefusalKind::Rule),
-            StrictEdit::Place { slot } => (Box::new(move |v: &mut crate::window::WindowMut| { place_window(v.inv, slot); }), Vec::new(), false),
+            StrictEdit::Place { slot } => {
+                // Tier 3 S3 (T §6.2) — the free decision is made once, here, before the boxed closure, and
+                // moved into it. A joiner's placement is paid until its claim reaches the wire (C5).
+                let free = false;
+                (Box::new(move |v: &mut crate::window::WindowMut| { place_window(v.inv, slot, free); }), Vec::new(), false)
+            }
             StrictEdit::Break { slot, tool } => {
                 // C3d run 18 (Decision 20) — a door's break derives its pair
                 // once (`finish_edit_world` → `clear_door_pair`): the pair's
@@ -208,7 +213,7 @@ impl HostedServer {
         // added it goes through the same transformation skip (T §6.2): no use is passed here.
         // T §7.2: a Strict placement was paid for from the server's own window (`place_window`); a
         // Strict break (`yielded`) places nothing. Nothing else reaches here.
-        self.apply_edit_world(i, change, old, true, yielded, None, !yielded);
+        self.apply_edit_world(i, change, old, true, yielded, None, !yielded, false);
         if yielded { crate::break_drops::mark_exposed_neighbours(&mut self.server.world, change.x, change.y, change.z, now); }
         let (inv, armour, offhand, cursor, grid) = after.into_parts();
         let sp = &mut self.server.players[i];

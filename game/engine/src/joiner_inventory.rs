@@ -186,30 +186,39 @@ pub enum PlaceCheck {
 /// `hand`: an off-hand placement is checked against the shadow's off-hand
 /// and, on a match, takes one from it by the client's own off-hand rule
 /// (`inventory::take_placeable_cell`, no refill). Log-only, as the main hand.
+/// Tier 3 S3 — `free` takes nothing on a match, in either hand ([`check_placement`]).
 pub fn check_placement_hand(
     inv: &mut Inventory,
     offhand: &mut Option<crate::item::ItemStack>,
     hand: crate::hands::Hand,
     hotbar_slot: usize,
     placed: BlockId,
+    free: bool,
 ) -> PlaceCheck {
     if hand == crate::hands::Hand::Main {
-        return check_placement(inv, hotbar_slot, placed);
+        return check_placement(inv, hotbar_slot, placed, free);
     }
     let held = offhand.as_ref().and_then(|s| crate::hands::placeable_id(&s.item));
     match held {
         Some(b) if b == placed => {
-            crate::inventory::take_placeable_cell(offhand);
+            if !free {
+                crate::inventory::take_placeable_cell(offhand);
+            }
             PlaceCheck::Matched
         }
         held => PlaceCheck::Mismatched { held },
     }
 }
 
-pub fn check_placement(inv: &mut Inventory, hotbar_slot: usize, placed: BlockId) -> PlaceCheck {
+/// Tier 3 S3 (T §6.2) — `free` is the placement's free decision (the authority's, made once before
+/// this runs): an accepted free placement takes nothing from the shadow, any other takes one block,
+/// exactly as the client did. A joiner's call passes `false` until its claim reaches the wire (C5).
+pub fn check_placement(inv: &mut Inventory, hotbar_slot: usize, placed: BlockId, free: bool) -> PlaceCheck {
     match inv.hotbar_placeable_id(hotbar_slot) {
         Some(b) if b == placed => {
-            inv.take_placeable_from_hotbar(hotbar_slot);
+            if !free {
+                inv.take_placeable_from_hotbar(hotbar_slot);
+            }
             PlaceCheck::Matched
         }
         held => PlaceCheck::Mismatched { held },
@@ -686,17 +695,36 @@ mod tests {
     }
 
     #[test]
+    fn a_free_placement_takes_nothing_from_the_shadow_in_either_hand() {
+        // Tier 3 S3 (T §6.2) — the decision is the caller's: a matched placement it says is free is
+        // still a match, and takes nothing; a mismatch is a mismatch whatever it says.
+        let mut inv = Inventory::new();
+        inv.set_slot(2, Some(ItemStack::new_block(block::STONE, 3)));
+        let mut off = Some(ItemStack::new_block(block::OAK_PLANKS, 2));
+        assert_eq!(check_placement_hand(&mut inv, &mut off, crate::hands::Hand::Main, 2, block::STONE, true), PlaceCheck::Matched);
+        assert_eq!(inv.slot(2).unwrap().count, 3, "a free placement takes nothing from the held slot");
+        assert_eq!(check_placement_hand(&mut inv, &mut off, crate::hands::Hand::Off, 2, block::OAK_PLANKS, true), PlaceCheck::Matched);
+        assert_eq!(off.as_ref().map(|s| s.count), Some(2), "nor from the off-hand");
+        assert_eq!(check_placement_hand(&mut inv, &mut off, crate::hands::Hand::Main, 2, block::STONE, false), PlaceCheck::Matched);
+        assert_eq!(inv.slot(2).unwrap().count, 2, "a paid one takes one");
+        assert_eq!(
+            check_placement_hand(&mut inv, &mut off, crate::hands::Hand::Main, 2, block::DIRT, true),
+            PlaceCheck::Mismatched { held: Some(block::STONE) }
+        );
+    }
+
+    #[test]
     fn a_matched_placement_consumes_one_and_a_mismatch_consumes_nothing() {
         let mut inv = Inventory::new();
         inv.set_slot(2, Some(ItemStack::new_block(block::STONE, 3)));
-        assert_eq!(check_placement(&mut inv, 2, block::STONE), PlaceCheck::Matched);
+        assert_eq!(check_placement(&mut inv, 2, block::STONE, false), PlaceCheck::Matched);
         assert_eq!(inv.slot(2).unwrap().count, 2);
         assert_eq!(
-            check_placement(&mut inv, 2, block::DIRT),
+            check_placement(&mut inv, 2, block::DIRT, false),
             PlaceCheck::Mismatched { held: Some(block::STONE) }
         );
         assert_eq!(inv.slot(2).unwrap().count, 2, "log-only: never corrected");
-        assert_eq!(check_placement(&mut inv, 5, block::DIRT), PlaceCheck::Mismatched { held: None });
+        assert_eq!(check_placement(&mut inv, 5, block::DIRT, false), PlaceCheck::Mismatched { held: None });
     }
 
     #[test]

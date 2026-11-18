@@ -13363,6 +13363,9 @@ impl super::GameState {
                                         tool.as_ref(),
                                         self.tick_counter,
                                         &self.pop_keys(),
+                                        // Tier 3 S3 (T §6.2) — a free block yields nothing; read here,
+                                        // before `set_block` below empties the cell and clears the bit.
+                                        self.world.is_free_cell(pos[0], pos[1], pos[2]),
                                     );
                                     let pop_work = crate::crafting::break_work(
                                         blk,
@@ -15108,7 +15111,7 @@ impl super::GameState {
                                                 crate::block::CYANOTYPE_PRINT,
                                                 author.as_ref(),
                                             );
-                                            self.note_local_author(pidx, [place.0, place.1, place.2]);
+                                            self.note_local_author(pidx, [place.0, place.1, place.2], false);
                                             let _ = self.players[pidx].take_one_for(hand);
                                             let spent = Some(crate::item::Item::Plan(plan.clone()));
                                             self.push_use_edit_costing(cell, crate::block::CYANOTYPE_PRINT, tag, spent, None, 0);
@@ -16590,7 +16593,7 @@ impl super::GameState {
                                 // the produce but no proof-of-play work.
                                 let author = self.author_for_seat(pidx);
                                 self.world.place_player_block_as(above[0], above[1], above[2], stage_0, author.as_ref());
-                                self.note_local_author(pidx, above);
+                                self.note_local_author(pidx, above, false);
                                 self.push_use_edit(above, stage_0, tag, None, 0);
                                 self.rebuild_chunk_at(above[0], above[1], above[2]);
                                 self.audio.play_place();
@@ -16681,7 +16684,7 @@ impl super::GameState {
                             // Spec 06 §2.2 — planted papyrus is player-placed.
                             let author = self.author_for_seat(pidx);
                             self.world.place_player_block_as(pos[0], pos[1] + 1, pos[2], block::PAPYRUS_STAGE_0, author.as_ref());
-                            self.note_local_author(pidx, reed_cell);
+                            self.note_local_author(pidx, reed_cell, false);
                             self.push_use_edit(reed_cell, block::PAPYRUS_STAGE_0, tag, None, 0);
                             self.rebuild_chunk_at(pos[0], pos[1] + 1, pos[2]);
                             self.audio.play_place();
@@ -17253,10 +17256,27 @@ impl super::GameState {
                                 // the movement packet (`take_for_placement`).
                                 let mut typed_place = false;
                                 let mut off_edit_hand: Option<crate::protocol::EditHand> = None;
+                                // Tier 3 S3 (T §6.2) — the placement's free decision, made ONCE here
+                                // from what the hand holds, before any taker runs: a free placement
+                                // takes nothing from the stack (no `take_for_placement`, no refill),
+                                // and the one held block is the pattern. A joined client's claim is
+                                // C5's (its server decides), so it is always paid here.
+                                let free_block = if refusal.is_none() && !self.is_creative && !self.joined() {
+                                    crate::places::hooks::free_placement(
+                                        &self.world,
+                                        self.players[pidx].placeable_id_for(hand),
+                                        (place_x, place_y, place_z),
+                                    )
+                                } else {
+                                    None
+                                };
+                                let free_place = free_block.is_some();
                                 let block_to_place = if refusal.is_some() {
                                     None
                                 } else if self.is_creative {
                                     self.players[pidx].placeable_id_for(hand)
+                                } else if free_place {
+                                    free_block
                                 } else if hand == crate::hands::Hand::Off {
                                     // v101 — the off-hand's own rule (no refill).
                                     // A joined client stamps the edit with the
@@ -17301,9 +17321,15 @@ impl super::GameState {
                                     if existing != block::AIR {
                                         self.note_local_cleared(pidx, [place_x, place_y, place_z]);
                                     }
-                                    self.world
-                                        .place_player_block_as(place_x, place_y, place_z, block_to_place, author.as_ref());
-                                    self.note_local_author(pidx, [place_x, place_y, place_z]);
+                                    self.world.place_player_block_as_deciding(
+                                        place_x,
+                                        place_y,
+                                        place_z,
+                                        block_to_place,
+                                        author.as_ref(),
+                                        free_place,
+                                    );
+                                    self.note_local_author(pidx, [place_x, place_y, place_z], free_place);
                                     // Tier 3 S1 — a Hearth now stands (`apply` checks it does): restore, village hearth or founding, as judged.
                                     if block_to_place == block::HEARTH
                                         && let Some(Ok(edit)) = hearth_judged
@@ -17343,8 +17369,8 @@ impl super::GameState {
                                         .then_some([place_x, place_y + 1, place_z]);
                                     if let Some([ax, ay, az]) = door_top {
                                         let bottom_m = self.world.meta_at(place_x, place_y, place_z);
-                                        self.world.place_player_block_as(ax, ay, az, block_to_place, author.as_ref());
-                                        self.note_local_author(pidx, [ax, ay, az]);
+                                        self.world.place_player_block_as_deciding(ax, ay, az, block_to_place, author.as_ref(), free_place);
+                                        self.note_local_author(pidx, [ax, ay, az], free_place);
                                         self.world.set_meta((ax, ay, az), crate::use_edits::door_top_meta(bottom_m));
                                         crate::lighting::update_for_block_change(
                                             &mut self.world,

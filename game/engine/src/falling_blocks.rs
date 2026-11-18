@@ -102,11 +102,17 @@ pub fn tick_falling_blocks(
         // no new eligibility); this is the branch where the block really falls, never a refused target.
         crate::places::standing::forget_cells(world, &[(x, y, z), (x, y - 1, z)]);
         let was_placed = world.is_placed(x, y, z);
+        // Tier 3 S3 (T §6.2) — and its free bit (no classed block falls, so this is unreachable in
+        // play; it is cheap and mirrors the placed bit, pinned by a pure test on a forced bit).
+        let was_free = world.is_free_cell(x, y, z);
         let author = world.author_at(x, y, z).cloned();
         world.set_block(x, y, z, block::AIR);
         world.set_block(x, y - 1, z, b);
         world.set_placed(x, y, z, false);
         world.set_placed(x, y - 1, z, was_placed);
+        if was_free {
+            world.set_free_cell(x, y - 1, z);
+        }
         if author.is_some() {
             world.record_author(x, y - 1, z, author.as_ref());
         }
@@ -288,6 +294,28 @@ mod tests {
         assert_eq!(world.get_block(0, 9, 0), SAND);
         assert!(world.is_placed(0, 9, 0), "placed flag must travel with the fallen block");
         assert!(!world.is_placed(0, 10, 0), "vacated source cell must be cleared");
+    }
+
+    #[test]
+    fn a_forced_free_bit_travels_with_a_falling_block() {
+        // Tier 3 S3 (T §6.2) — no classed block falls, so this is unreachable in play; the carry is
+        // pinned on a forced bit. The source cell loses it, the landing cell gains it, and a natural
+        // block lands with none.
+        let mut world = World::new();
+        let reg = BlockRegistry::new();
+        let mut water = WaterSystem::new();
+        fixture_floor(&mut world, 5);
+        world.place_player_block_as_deciding(0, 10, 0, SAND, None, true);
+        world.place_player_block_as_deciding(2, 10, 0, SAND, None, false);
+        assert!(world.is_free_cell(0, 10, 0));
+
+        tick_falling_blocks(&mut world, &reg, &mut water, &[Vec3::new(0.0, 10.0, 0.0), Vec3::new(2.0, 10.0, 0.0)], 5);
+
+        assert_eq!(world.get_block(0, 9, 0), SAND);
+        assert!(world.is_free_cell(0, 9, 0), "the free bit travels with the fallen block");
+        assert!(!world.is_free_cell(0, 10, 0), "the vacated source cell is cleared");
+        assert!(world.is_placed(0, 9, 0));
+        assert!(!world.is_free_cell(2, 9, 0), "a paid block lands paid");
     }
 
     #[test]

@@ -354,13 +354,40 @@ fn felled(h: &TestHost) -> bool {
     h.get_block(42, Y + 1, 40) == block::AIR
 }
 
+/// A Place round the mill (pace 2, Wood, Stone and Iron plentiful and alive), and, when `log` is set, the
+/// middle log of the tree at (42, Y+1, 40) replaced by one a seat places the way the local arm does
+/// (`TestHost::place_held`): free where the place gives wood free. Returns whether that log was free.
+fn a_place_round_the_mill(h: &mut TestHost, log: bool) -> bool {
+    h.server.world.pace = 2;
+    lived_days(&mut h.server.world, 4);
+    place_hearth(&mut h.server.world, (44, Y, 44), &FOUNDER).expect("a Place");
+    let p = h.server.world.places.places.get_mut(&PlaceKey::new(2, 2)).expect("the Place");
+    p.life_known = true;
+    p.life = 1000;
+    for r in 0..3 {
+        p.rungs[r] = crate::places::state::RungState { progress: crate::places::state::FULL, plentiful: true };
+    }
+    if !log {
+        return false;
+    }
+    h.set_block(42, Y + 1, 40, block::AIR);
+    h.server.players[0].inventory.set_slot(0, Some(ItemStack::new_block(block::OAK_LOG, 2)));
+    h.server.players[0].hotbar_slot = 0;
+    h.place_held(crate::hands::Hand::Main, (42, Y + 1, 40), &FOUNDER).expect("a log in hand").1
+}
+
 #[test]
 fn a_sawmill_never_fells_a_player_built_or_free_tree_or_reaches_into_a_plot() {
     type Setup = fn(&mut TestHost);
-    let cases: [(&str, Setup, Option<AuthorKey>); 6] = [
+    let cases: [(&str, Setup, Option<AuthorKey>); 8] = [
         ("control", |_| {}, None),
+        ("a Place round a natural tree (a control)", |h| { a_place_round_the_mill(h, false); }, None),
         ("a placed log", |h| h.server.world.set_placed(42, Y + 1, 40, true), None),
         ("a free log (the bit alone)", |h| set_free(&mut h.server.world, (42, Y + 1, 40)), None),
+        ("a really placed free log", |h| {
+            assert!(a_place_round_the_mill(h, true), "placed free");
+            assert!(h.server.world.is_free_cell(42, Y + 1, 40));
+        }, None),
         ("any Plot, a mill with no author", |h| {
             crate::plot::register_claim(&mut h.server.world.plots, crate::plot::PlotOwner::LocalPlayer(0), 50, Y, 40);
         }, None),
@@ -379,7 +406,7 @@ fn a_sawmill_never_fells_a_player_built_or_free_tree_or_reaches_into_a_plot() {
         }
         setup(&mut h);
         beat(&mut h, MILL);
-        let free_to_fell = matches!(label, "control" | "a Plot that is the author's own (a control)");
+        let free_to_fell = matches!(label, "control" | "a Place round a natural tree (a control)" | "a Plot that is the author's own (a control)");
         assert_eq!(felled(&h), free_to_fell, "{label}");
         if !free_to_fell {
             assert_eq!(h.get_block(42, Y, 40), block::OAK_LOG, "{label}: a tree is felled whole or not at all");

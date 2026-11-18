@@ -1475,3 +1475,49 @@ fn game_harness_a_stone_mill_needs_natural_stone_and_a_guest_cannot_break_a_mill
         works_at_the_local_arms(routing, if matches!(routing, LocalRouting::Standalone) { "works-standalone" } else { "works-solo-hosted" });
     }
 }
+
+/// Tier 3 S3 (T §6.2) — the real local arms: a log placed where the place gives wood free takes
+/// nothing from the stack and is marked free, a break by hand of it drops nothing, and the same log
+/// placed once the place is short is paid (one taken) and drops itself.
+fn free_at_the_local_arms(routing: LocalRouting, tag: &str) {
+    let (mut hg, feet) = boot(tag, routing);
+    let hearth = [feet[0] + 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    assert_eq!(block_at(&hg, hearth), block::HEARTH);
+    hg.logical_ticks(2);
+    let rungs = |hg: &mut HeadlessGame, on: bool| {
+        for p in hg.state.world.places.places.values_mut() {
+            p.life_known = true;
+            p.life = 1000;
+            for r in 0..4 {
+                p.rungs[r] = RungState { progress: if on { FULL } else { 0 }, plentiful: on };
+            }
+        }
+    };
+    let cell = [feet[0], feet[1], feet[2] - 3];
+    let at = (cell[0], cell[1], cell[2]);
+    for free in [true, false] {
+        rungs(&mut hg, free);
+        hold(&mut hg, 0, ItemStack::new_block(block::OAK_LOG, 4));
+        hg.state.toast = None;
+        aim_floor(&mut hg, 0, cell);
+        use_press(&mut hg, 0);
+        assert_eq!(block_at(&hg, cell), block::OAK_LOG, "free {free}: placed");
+        assert_eq!(held_count(&hg, 0), Some(if free { 4 } else { 3 }), "free {free}: a free log takes nothing");
+        assert_eq!(hg.state.world.is_free_cell(at.0, at.1, at.2), free);
+        aim_block(&mut hg, 0, cell);
+        hold_break(&mut hg, 0, 3000, |hg| block_at(hg, cell) != block::OAK_LOG);
+        assert_eq!(block_at(&hg, cell), block::AIR, "free {free}: broken");
+        assert_eq!(held_count(&hg, 0), Some(4), "free {free}: a free log drops nothing, a paid one drops itself");
+        assert!(!hg.state.world.is_free_cell(at.0, at.1, at.2));
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_free_block_takes_nothing_and_drops_nothing_at_the_local_arms() {
+    for routing in both_routings() {
+        free_at_the_local_arms(routing, if matches!(routing, LocalRouting::Standalone) { "free-standalone" } else { "free-solo-hosted" });
+    }
+}

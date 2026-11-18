@@ -1254,6 +1254,7 @@ impl World {
     /// sky and costs nothing (`chunk_intake`).
     pub fn remove_chunk(&mut self, cx: i32, cy: i32, cz: i32) {
         self.chunks.remove(&(cx, cy, cz));
+        self.free_cells.remove(&(cx, cy, cz));
     }
 
     /// Keep slice 3 — drop every held section `named` doesn't say yes to, live or
@@ -1264,6 +1265,7 @@ impl World {
     pub(crate) fn retain_sections(&mut self, named: impl Fn(&(i32, i32, i32)) -> bool) {
         self.chunks.retain(|key, _| named(key));
         self.evicted.retain(|key, _| named(key));
+        self.free_cells.retain(|key, _| named(key));
     }
 
     /// The highest section of column `(cx, cz)` holding a real block (live or
@@ -1456,6 +1458,7 @@ impl World {
         for cy in 0..=MAX_CHUNK_Y {
             self.chunks.remove(&(cx, cy, cz));
             self.evicted.remove(&(cx, cy, cz));
+            self.free_cells.remove(&(cx, cy, cz));
         }
     }
 
@@ -2682,6 +2685,12 @@ impl World {
             chunk.mark_persist();
         }
         chunk.set(lx, ly, lz, block);
+        // Living world Tier 3 S3 (T §6.2) — a cell that is now empty or fluid holds no free block:
+        // the bit goes with whatever emptied it (a break, a blast, a fire, a flood), whether or not
+        // `edit` is set. A non-air write keeps it (only a transformation writes one over a block).
+        if !self.free_cells.is_empty() && (block == block::AIR || block::is_fluid(block)) {
+            self.clear_free_cell(x, y, z);
+        }
         // Living world Tier 3 S1 — a Hearth gone from its cell, by any path (a break, an
         // operator's fill, and world-gen too: a void-column repair writing over one), takes its
         // Place with it at once (T §3.1, §7.5). Outside `edit` on purpose; one id compare.
@@ -2782,6 +2791,17 @@ impl World {
     pub fn is_free_cell(&self, x: i32, y: i32, z: i32) -> bool {
         let (key, idx) = free_index(x, y, z);
         self.free_cells.get(&key).is_some_and(|m| (m[idx / 64] >> (idx % 64)) & 1 == 1)
+    }
+
+    /// Tier 3 S3 (T §6.2) — mark `(x, y, z)` as a free placement (it took nothing from the placer).
+    /// Free implies placed, so the caller sets the placed bit first (`place_player_block_as`); a
+    /// cell in a chunk this world does not hold is not marked.
+    pub fn set_free_cell(&mut self, x: i32, y: i32, z: i32) {
+        let (key, idx) = free_index(x, y, z);
+        if !self.chunks.contains_key(&key) && !self.evicted.contains_key(&key) {
+            return;
+        }
+        self.free_cells.entry(key).or_insert([0; crate::chunk::PLACED_WORDS])[idx / 64] |= 1u64 << (idx % 64);
     }
 
     /// Tier 3 T §6.2, §11.2 — clear the free bit of `(x, y, z)`. A mask left with no bit is dropped,
