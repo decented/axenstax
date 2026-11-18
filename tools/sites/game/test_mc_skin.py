@@ -482,12 +482,17 @@ def test_malformed_profile_response_returns_502():
 # ---------------------------------------------------------------------------
 
 
+@respx.mock
 def test_xff_rate_limit_uses_forwarded_ip():
     """When the immediate peer is the trusted proxy (127.0.0.1), the rate-limit
     bucket must key on the X-Forwarded-For IP, not on '127.0.0.1'."""
     # Pre-fill the bucket for a specific real client IP.
     real_ip = "203.0.113.42"
     appmod._MC_SKIN_RATE[real_ip] = (appmod._MC_SKIN_RATE_MAX, time.monotonic())
+
+    # Mojang is mocked: an unmocked call reached the real API, whose own 429
+    # (passed through by the app) made this test fail whenever Mojang throttled us.
+    lookup = respx.get(url__startswith="https://api.mojang.com").respond(status_code=404)
 
     # Send a request that looks like it came through nginx on loopback with XFF.
     r = client.get(
@@ -497,11 +502,11 @@ def test_xff_rate_limit_uses_forwarded_ip():
     # The TestClient peer is "testclient", not "127.0.0.1", so XFF is NOT trusted
     # in the test client — this verifies the fallback path doesn't crash.
     # The bucket for "testclient" (the test-client peer) is empty, so the
-    # request should proceed past rate-limiting and fail on missing Mojang mock
-    # (the respx mock isn't active here), but we just need to confirm it's not 429.
+    # request should proceed past rate-limiting to the (mocked) name lookup.
     assert r.status_code != 429, (
         "XFF from an untrusted peer (testclient) must NOT be honoured for rate limiting"
     )
+    assert lookup.called, "the request must get past the local rate limiter to the name lookup"
 
 
 def test_xff_trusted_proxy_rate_limit():
