@@ -127,6 +127,7 @@ pub(crate) mod places; // Tier 3 S1 — the Hearth on the authority: founding, r
 pub(crate) mod places_system; // Tier 3 S1 — the Places system on the authority and in the lend window: scans, Life, recounts, villages, expiry, Creative.
 mod places_deeds; // Tier 3 S2 B4a — the deeds Built and Tended: the seen set, kept credit, the day mark and admission.
 mod places_welcome; // Tier 3 S2 B5a — the Welcome: the one guest rule, the one decision, local seats and a lending host.
+mod standing_show; // Tier 3 S2 B5b — how standing shows on the authority's table: the sign across a real day mark, the greeting, the Hearth found.
 mod places_gave; // Tier 3 S2 B4b — the deeds Gave and Feasted and the standing_deeds policy.
 mod places_blasts_save; // Tier 3 S2 B2 — the keg lighters through saves, restarts and a checkpoint.
 mod places_guest; // Tier 3 S2 B3 — the guest rule for breaking and harvesting, pistons, falls and Plan stamps.

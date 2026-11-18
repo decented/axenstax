@@ -495,6 +495,14 @@ pub struct RemoteClient {
     /// Tier 3 S1 (§11.3) — the Places this server has told this client of, by the pure map rule
     /// (`places_client`). It is part of the connection: a new connection starts it waiting.
     remote_places: crate::places_client::RemotePlaces<crate::places_wire::PlaceView>,
+    /// Tier 3 S2 B5b (§7.4) — what this connection last saw of each Place for the player's own
+    /// sign (`standing_show::SignMemory`). It is part of the connection: a reconnect starts it
+    /// empty, so the first look at the first snapshot never toasts.
+    standing_sign: crate::standing_show::SignMemory,
+    /// Tier 3 S2 B5b (§7.4) — the handle this client's own signed join carried (the credential's
+    /// display name, sanitised), for the villager's "Good to see you, <name>.". `None` for a
+    /// guest or a join with no handle credential.
+    own_handle: Option<String>,
     /// Tier 3 S1 (§3.1) — this join's `JoinRequest` carried no `auth_event`: the server has no
     /// verified key for this client, so it founds no Place and the client does not try.
     keyless: bool,
@@ -933,6 +941,8 @@ impl RemoteClient {
             keep_passes: Default::default(),
             region_people: Default::default(),
             remote_places: Default::default(),
+            standing_sign: Default::default(),
+            own_handle: None,
             keyless: req_keyless,
             hearth: Default::default(),
             #[cfg(test)]
@@ -1024,6 +1034,8 @@ impl RemoteClient {
             keep_passes: Default::default(),
             region_people: Default::default(),
             remote_places: Default::default(),
+            standing_sign: Default::default(),
+            own_handle: None,
             keyless: false,
             hearth: Default::default(),
             #[cfg(test)]
@@ -1743,6 +1755,17 @@ impl RemoteClient {
                         let mut req = base;
                         req.auth_event = Some(signed.auth_event);
                         req.handle_credential = signed.credential;
+                        // Native only: the wasm build has no sign-in (and no credential reader).
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            self.own_handle = req
+                                .handle_credential
+                                .clone()
+                                .and_then(|c| crate::signet::SignetCredential::try_from(c).ok())
+                                .and_then(|c| crate::signet::extract_display_name(&c).map(str::to_string))
+                                .map(|n| crate::display_text::sanitise(&n, 32, 32))
+                                .filter(|n| !n.is_empty());
+                        }
                         let pkt = protocol::serialize_packet(PacketType::JoinRequest, &req);
                         self.transport.send_to_server(&pkt);
                         changed = true;
@@ -2203,6 +2226,23 @@ impl RemoteClient {
     /// The Places this server has told this client of (Tier 3 S1, §11.3).
     pub fn remote_places(&self) -> &crate::places_client::RemotePlaces<crate::places_wire::PlaceView> {
         &self.remote_places
+    }
+
+    /// The handle this client's own signed join carried, sanitised (Tier 3 S2 B5b, §7.4).
+    pub fn own_handle(&self) -> Option<&str> {
+        self.own_handle.as_deref()
+    }
+
+    /// Look at the Places this connection has been told of for the player's own sign (Tier 3 S2
+    /// B5b, §7.4): the keys, with the Hearth's height, of Places this client already knew where it
+    /// was no member and now is. Nothing before the first snapshot, and never on a first look.
+    pub fn standing_sign_looks(&mut self) -> Vec<(crate::places::state::PlaceKey, i16)> {
+        let rows = crate::standing_show::joined_rows(&self.remote_places);
+        if self.remote_places.is_waiting() {
+            return Vec::new();
+        }
+        let fired = self.standing_sign.observe(rows);
+        fired.into_iter().map(|k| (k, self.remote_places.view(k).map_or(i16::MIN, |(_, v)| v.hearth_y))).collect()
     }
 
     /// Ask the server for the Hearth window of the Hearth at `cell` (Tier 3 S1, §11.3): a new

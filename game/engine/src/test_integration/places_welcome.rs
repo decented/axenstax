@@ -436,3 +436,55 @@ fn a_host_seat_welcomes_a_second_local_seat_and_a_joiner_guest() {
     assert!(place.pending[&AuthorKey::Local(1)].welcomed && place.pending[&npub].welcomed);
     assert!(guests_of(place, &candidates).is_empty(), "neither is listed again");
 }
+
+// ── B5b: the client's candidate source, both branches, without a window ───────────────────────
+
+/// `GameState::hearth_guest_candidates` is `hearth_game::guest_candidates_for`. With a `HostedServer`
+/// it is the server's players (the joiner is listed, under its npub and a `Joiner` token) and the
+/// game's own seats are not asked; without one it is the game's own seats, `Seat` tokens under
+/// `Local` keys, a dead one marked dead, and no name.
+#[test]
+fn the_clients_candidate_source_is_the_servers_players_with_a_server_and_its_own_seats_without() {
+    use super::lent_world::join_guest_lent;
+    use crate::hearth_game::guest_candidates_for;
+    use crate::hosted_server::RemoteTransport;
+    use crate::sim_lend::OwnedSimParts;
+    let _g = crate::save::WorldsRootGuard::new("welcome-sources");
+    let mut hs = crate::hosted_server::HostedServer::start(2, "welcome-sources".to_string(), 42, 0, RemoteTransport::WebSocket { port: 0 }).expect("a two-seat host starts");
+    hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    let mut host = OwnedSimParts::take_from(&mut hs);
+    host.world.pace = 2;
+    let (_client, slot) = join_guest_lent(&mut hs, &mut host, "Wren");
+    let pk = [0x45u8; 32];
+    hs.server.players[slot].verified_pubkey = Some(pk);
+    for _ in 0..3 {
+        host.lend_tick(&mut hs);
+    }
+    // The game's own seats, as the game would list them: placed far from every server body so a
+    // wrong branch cannot pass by coincidence.
+    let seats = [(Vec3::new(900.0, 70.0, 900.0), true), (Vec3::new(901.0, 70.0, 900.0), false)];
+
+    let with_server = guest_candidates_for(Some(&hs), &seats);
+    assert_eq!(with_server.len(), hs.guest_candidates().len(), "the server's list, whole");
+    assert_eq!(
+        with_server.iter().map(|c| (c.token, c.key.clone())).collect::<Vec<_>>(),
+        hs.guest_candidates().iter().map(|c| (c.token, c.key.clone())).collect::<Vec<_>>()
+    );
+    let npub = AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&pk));
+    assert!(
+        with_server.iter().any(|c| c.token == (GuestToken::Joiner { slot: slot as u8, generation: hs.server.players[slot].attach_gen }) && c.key.as_ref() == Some(&npub)),
+        "the verified joiner is a candidate"
+    );
+    assert!(with_server.iter().all(|c| c.pos.x < 800.0), "the game's own seat list was not asked");
+
+    let alone = guest_candidates_for(None, &seats);
+    assert_eq!(
+        alone.iter().map(|c| (c.token, c.key.clone(), c.pos, c.alive, c.name.as_str())).collect::<Vec<_>>(),
+        [
+            (GuestToken::Seat { seat: 0 }, Some(AuthorKey::Local(0)), seats[0].0, true, ""),
+            (GuestToken::Seat { seat: 1 }, Some(AuthorKey::Local(1)), seats[1].0, false, ""),
+        ],
+        "no server: its own seats, no names"
+    );
+    assert!(guest_candidates_for(None, &[]).is_empty());
+}

@@ -1260,6 +1260,53 @@ The owner approved names on the roll and the plaque, and approved the other thre
 is a membership list of a place, the same kind of fact as a name on a door; none of these is a score. §12 records
 them as a revision of "never shown per person".
 
+**As built (S2, step B5b): how it shows.** The rules are pure in `standing_show.rs`; the client's passes and its drawing
+are in `standing_show_game.rs`. All of it is client presentation: it changes nothing in the simulation, saves nothing and
+sends nothing (`PlaceView.you_are_member` was already on the wire, §11.3).
+- **The greeting.** `greetings(seats, villagers, place_of, member_of, greeted, day)`. The villagers are
+  `crew_mood::crew_villagers` (the real ones, or a joiner's mirrored ones), under crew mood's cap (the nearest 24), looked at
+  every 10 ticks. A villager greets a living local seat's body within 6 blocks (3-D distance, 6.0 counts as in), at most four
+  greetings a pass. The villager's Place is the one whose footprint holds it: the authority's table for a local seat
+  (`places::boons::live_place_at`), the `PlaceState` views for a joined one (`places_client::standing_view_at`). A villager in
+  no Place, or in a world with no pace or in Creative, says nothing and spends no cooldown. The line is "Good to see you,
+  <name>." when the seat has a member row in that Place (the table for a local seat, `you_are_member` for a joined one) and
+  "Welcome, traveller." otherwise (a guest, a keyless joiner, anyone not a member). The name is the seat's own shown name,
+  sanitised (`display_text::sanitise`, 32 characters): a local seat's roster name when the game holds a `HostedServer`, a
+  joined seat's own signed handle (`RemoteClient::own_handle`, read from its join credential); a name nobody knows reads
+  "friend". Once per villager per world day (`shelf::day_of_tick(tick_counter)`), keyed by the entity (a joiner's mirror
+  entity), runtime only, at most 512 villagers, emptied when the day changes; a full one greets no one new until the day
+  changes. In split-screen the first seat to come near is greeted (the lowest-numbered one in range, so two seats near one
+  villager get one greeting). The line is drawn by `draw_villager_greetings` in each seat's own viewport, over the villager's
+  head (`project_to_viewport` through the seat's camera), small and in the colours of Satoshi's speech card, for four seconds,
+  only for a villager within 24 blocks of that seat; nothing floats over a player. A dedicated server spawns no villager, so
+  nothing happens there.
+- **The player's own sign.** `SignMemory::observe` keeps, per seat, what the seat last saw of each Place (its incarnation
+  and whether it was a member) and fires only for a Place it already knew, under the same incarnation, where it was no member
+  and now is. What the seat does not see on a look is forgotten, so a Place newly in interest, a Place at a new incarnation,
+  the first snapshot after a connect and a Place met after a load are all a first look and never fire: a founder founding, a
+  reconnect and a load stay quiet. A local seat reads the authority's table every 10 ticks, so the admission of the day mark
+  shows within half a second; a joined seat's memory lives in its `RemoteClient` (the connection's, so a reconnect starts it
+  empty), reads `RemotePlaces` and takes no look before the first snapshot. It shows two things: one toast, "You are of this
+  place now.", through the one toast field every toast shares (in split-screen it is the one toast, on whichever screen shows
+  toasts), and the Hearth lighting, a one-off flame (`ParticleSystem::flame` and embers, every third tick for 3 seconds) at the
+  top of that Place's Hearth: the table's `Place.hearth` for a local seat; for a joined seat the cell `find_hearth` finds in the
+  client's own copy of the world from the view's key and `hearth_y` (the Place's own column first, then the footprint). A
+  Hearth in a chunk the client does not hold gets the toast and no flame. It is not a block change or a texture change: one
+  world mesh serves every split-screen seat, so a lasting per-viewer look is impossible.
+- **The guest list follow-up (B5a).** An accepted Welcome now hides that guest from the Hearth window at once
+  (`WelcomeState::on_outcome`, `WelcomeView.hidden`) until the next body, which no longer lists it, arrives (or five seconds);
+  a refused one leaves the guest listed with its note. `GameState::hearth_guest_candidates` is
+  `hearth_game::guest_candidates_for(hosted, seats)`, so both of its branches are tested without a window.
+- **Export and handover.** `places_save::scrub_for_export` and `places_save::neutralise` (S1) already covered every row S2
+  fills; the tests now fill them: `an_exported_world_keeps_the_turn_and_drops_the_members` (members with names and joined
+  days, pending rows with every field and a Welcome, lighters, runtime seen sets, none of them nor any name or key in the
+  decoded archive; Life, the food rung, capacity and the stage kept) and
+  `handover_neutralise_carries_the_standing_rows_and_keeps_one_row_when_two_keys_become_one`. When seat 0 and the source's own
+  npub both hold a row, `neutralise` keeps one row per key: for members the earlier joiner's (the lower `joined_lived_day`),
+  for pending rows the first in key order, which is the seat's (a `Local` key sorts before an `Npub`), so the npub's own
+  pending row is dropped, not merged. Pinned by `standing_show::tests`, `test_integration::standing_show`,
+  `places_state_joined::a_joined_seat_gets_its_sign_only_when_a_known_place_names_it_a_member` and the `hearth_ui` tests.
+
 ### 7.5 What standing gates, and what a place protects
 Standing gates:
 - `crews` and `air` (§6.4), and starting or picking a Great Work.
@@ -2013,7 +2060,8 @@ connection is one full snapshot, sent on the first tick the joiner holds any col
 interest); after it, changed-only on the 20-tick beat, a change to `step` or `turning` alone at most once per 200 ticks per key;
 a joiner that lets go of every pushed column is told `gone`. `PlaceView.village` marks a village Place. Lists over 64 are
 split into consecutive packets, and a client reads at most 64 of each. The size of `PlaceView` is 24 bincode bytes. Spec 04
-carries the wire detail under v102.
+carries the wire detail under v102. A joined client reads `you_are_member` of its `RemotePlaces` for the villager's greeting
+and its own sign (§7.4, B5b).
 
 **As built (S1, the Hearth window, step 5b).** Packet 82 is tag 82 in both directions (`PacketType::HearthView`; tag 81 is
 held for the Plan upload, S6): the request is `hearth_wire::HearthRequest`, the reply `HearthReply`, and the body's lists

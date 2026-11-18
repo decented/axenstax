@@ -540,6 +540,79 @@ mod tests {
         }
     }
 
+    /// Tier 3 S2 §11.2: every row S2 fills carries over a handover as the source's npub with its
+    /// fields intact: members (name and `joined_lived_day`), pending rows (earned kinds, Welcome, gave
+    /// day and net, last deed day, name) and the keg lighters. Where seat 0 and the source's own npub
+    /// both hold a row, `places_save::neutralise` keeps ONE row per key: for members the earlier
+    /// joiner's (lower `joined_lived_day`), for pending rows the first in key order, which is the seat's
+    /// (a `Local` key sorts before an `Npub`), so the npub's own pending row is the one dropped, never
+    /// merged (its deeds are not added in). A row for another npub is untouched.
+    #[test]
+    fn handover_neutralise_carries_the_standing_rows_and_keeps_one_row_when_two_keys_become_one() {
+        use crate::authorship::AuthorKey;
+        use crate::places::state::{Member, Pending, Place, PlaceKey, PlaceKind};
+        let me = AuthorKey::Npub(SOURCE.to_string());
+        let other = AuthorKey::Npub("npub1other".to_string());
+        let member = |day, name: &str| Member { joined_seq: 1, joined_lived_day: day, last_name: name.into() };
+        let pending = |earned, welcomed, gave_day, gave_net, last, name: &str| Pending {
+            earned,
+            welcomed,
+            gave_day,
+            gave_net,
+            last_deed_lived_day: last,
+            last_name: name.into(),
+            seen: Default::default(),
+        };
+        let mut w = crate::world::World::new();
+        w.pace = 2;
+        let mut place = Place::new(PlaceKey::new(0, 0), PlaceKind::Hearth, 1);
+        place.members.insert(AuthorKey::Local(0), member(3, "Seat Goose"));
+        place.members.insert(me.clone(), member(1, "Own Gosling"));
+        place.members.insert(other.clone(), member(2, "Heron"));
+        // The seat only (so it simply becomes the npub), the other npub, and a seat + npub pair.
+        place.pending.insert(AuthorKey::Local(0), pending(0b01, true, 9, -4, 8, "Wren"));
+        place.pending.insert(other.clone(), pending(0b10, false, 5, 6, 7, "Stoat"));
+        w.places.places.insert(PlaceKey::new(0, 0), place);
+        let mut solo = Place::new(PlaceKey::new(40, 40), PlaceKind::Hearth, 2);
+        solo.pending.insert(AuthorKey::Local(0), pending(0b11, true, 2, 3, 4, "Otter"));
+        solo.pending.insert(me.clone(), pending(0b10, false, 8, 1, 6, "Own Otter"));
+        w.places.places.insert(PlaceKey::new(40, 40), solo);
+        w.places.lighters.insert((2, 64, 2), AuthorKey::Local(0));
+        w.places.lighters.insert((3, 64, 3), other.clone());
+        w.places.lighters.insert((4, 64, 4), me.clone());
+        let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(4.0, 70.0, 4.0), 1.0);
+        let mut s = crate::save::build_world_save(&w, &[slot], 42, &[], &[], None, None).unwrap();
+        neutralise(&mut s, SOURCE).unwrap();
+        let places = s.places.expect("the turn travels");
+        assert!(!crate::places_save::names_a_seat(&Some(places.clone())), "no seat key is left");
+
+        let a = &places.places[0];
+        let members: Vec<_> = a.members.iter().map(|m| (m.key.clone(), m.joined_lived_day, m.last_name.clone())).collect();
+        assert_eq!(
+            members,
+            vec![(other.clone(), 2, "Heron".to_string()), (me.clone(), 1, "Own Gosling".to_string())],
+            "seat 0 and the npub it became are one member: the earlier joiner's row, name and day kept"
+        );
+        let wren: Vec<_> = a.pending.iter().map(|q| (q.key.clone(), q.earned, q.welcomed, q.gave_day, q.gave_net, q.last_deed_lived_day, q.last_name.clone())).collect();
+        assert_eq!(
+            wren,
+            vec![
+                (other.clone(), 0b10, false, 5, 6, 7, "Stoat".to_string()),
+                (me.clone(), 0b01, true, 9, -4, 8, "Wren".to_string()),
+            ],
+            "the seat's pending row becomes the npub's with every field carried; another npub's row is untouched"
+        );
+        let b = &places.places[1];
+        let both: Vec<_> = b.pending.iter().map(|q| (q.key.clone(), q.earned, q.welcomed, q.gave_day, q.gave_net, q.last_deed_lived_day, q.last_name.clone())).collect();
+        assert_eq!(
+            both,
+            vec![(me.clone(), 0b11, true, 2, 3, 4, "Otter".to_string())],
+            "seat 0's pending row and the npub's own are one key now: ONE row, the first in key order (the seat's), the npub's own dropped, not merged"
+        );
+        let lighters: Vec<_> = places.lighters.iter().map(|l| (l.cell, l.key.clone())).collect();
+        assert_eq!(lighters, vec![((2, 64, 2), me.clone()), ((3, 64, 3), other), ((4, 64, 4), me)], "every lighter's key, the seat's now the npub");
+    }
+
     #[test]
     fn handover_neutralise_refuses_unattributable_slot_state() {
         let cases: [fn(&mut WorldSave); 4] = [

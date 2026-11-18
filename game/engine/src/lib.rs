@@ -308,6 +308,8 @@ mod places_phase; // Living world Tier 3 S1 — the Places system's run, once ev
 mod places_reads; // Living world Tier 3 S1 — what a Places step reads of a real World: scans, Life inputs, counts (Tier 3 spec §3.4, §5.1, §5.6).
 mod places_client; // Living world Tier 3 S1 — the joined client's map of Places (Tier 3 spec §11.3).
 mod hearth_wire; // Living world Tier 3 S1 — packet 82 HearthView: the private Hearth window's request, reply and per-connection state (Tier 3 spec §11.3).
+mod standing_show; // Living world Tier 3 S2 B5b — how standing shows: the villager greeting, the player's own sign, the lit Hearth (pure rules, Tier 3 spec §7.4).
+mod standing_show_game; // Living world Tier 3 S2 B5b — the client's half of how standing shows: the passes, the lit Hearth, the line over a villager's head.
 mod places_edge; // Living world Tier 3 S1 — what a seat sees at a Place's edge: the two-word toast and Satoshi's three lines (Tier 3 spec §11.4).
 mod places_fed; // Living world Tier 3 S1 — freedom from hunger on the client: the one `fed` question a seat asks (Tier 3 spec §6.1).
 mod hearth_game; // Living world Tier 3 S1 — the client's half of the Hearth window: opening, keeping true, closing (Tier 3 spec §11.3, §11.4).
@@ -1485,6 +1487,10 @@ pub(crate) struct GameState {
     /// which of Satoshi's three Place lines it has heard (`places_edge`). Runtime only; cleared
     /// when a world is left or changes.
     pub(crate) place_edges: crate::places_edge::Edges,
+    /// Living world Tier 3 S2 B5b — how standing shows (`standing_show`): the greetings' cooldown
+    /// and the lines over heads, each local seat's memory of the Places for the sign, the Hearths
+    /// burning. Runtime only; cleared when a world is left or changes.
+    pub(crate) standing_show: crate::standing_show_game::Show,
     /// Phase 7 — first-person viewmodel swing window, per LOCAL player index.
     /// Counts down `SWING_TICKS..=0`; armed to `SWING_TICKS` on the rising edge
     /// of the player's own break/place intent so the held tool swings exactly
@@ -2376,6 +2382,7 @@ impl GameState {
             passed_on_told: std::collections::HashSet::new(),
             gardener_told: crate::gardener_lines::Told::default(),
             place_edges: crate::places_edge::Edges::default(),
+            standing_show: crate::standing_show_game::Show::default(),
             local_swing: std::collections::HashMap::new(),
             local_off_swing: std::collections::HashMap::new(),
             local_off_use: std::collections::HashSet::new(),

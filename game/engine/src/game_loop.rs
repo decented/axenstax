@@ -3249,6 +3249,7 @@ impl super::GameState {
         self.bloom.reset();
         self.gardener_told.reset();
         self.place_edges.clear();
+        self.standing_show.clear();
         self.bloom_present.reset();
         // A new world, a new first walk into a passed-on Commons.
         self.passed_on_told.clear();
@@ -6944,6 +6945,8 @@ impl super::GameState {
         // Tier 3 S1 (T §11.4) — the edge toast and Satoshi's three Place lines, about once a
         // second, from where each seat stands.
         self.tick_place_edges();
+        // Tier 3 S2 B5b (T §7.4) — villagers greet, the player's own sign, the lit Hearth.
+        self.tick_standing_show();
         // HP-3 — brigand AI pre-pass. Runs every tick BEFORE the main
         // mob_ai dispatch so tier-specific detect-range + flee-gate +
         // day/night chase-gate overrides land before chase logic
@@ -21934,6 +21937,9 @@ impl super::GameState {
                 }
             }
 
+            // Tier 3 S2 B5b (T §7.4) — a villager's greeting, over its head.
+            self.draw_villager_greetings(pidx, &screen.viewport);
+
             // Spec 30 — campfire hover label. Shows fuel/light/heat/smoke
             // when the player's crosshair targets a campfire block within
             // strike distance. The raycast that drives `target_block` is
@@ -24130,12 +24136,8 @@ impl super::GameState {
         }
         // Tier 3 S2 (T §7.3) — a Welcome's answer: the button stops waiting; a refusal shows its one
         // note in the Hearth window. Nothing else changes: membership shows with the next `HearthReply`.
-        if matches!(request.kind, crate::joiner_actions::Asked::Welcome { .. }) {
-            let state = &mut self.players[0].hearth_welcome;
-            state.waiting = None;
-            if !out.accepted {
-                state.refused_at = Some(Instant::now());
-            }
+        if let crate::joiner_actions::Asked::Welcome { token } = request.kind {
+            self.players[0].hearth_welcome.on_outcome(token, out.accepted, Instant::now());
             return;
         }
         if out.accepted {

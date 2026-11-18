@@ -744,3 +744,111 @@ fn an_exported_world_keeps_the_turn_and_drops_the_founder() {
     assert!(places.places[0].founder.is_none() && places.places[0].members.is_empty() && places.lighters.is_empty());
     assert_eq!(places.machines.len(), 1);
 }
+
+// ---------------------------------------------------------------------------
+// an_exported_world_keeps_the_turn_and_drops_the_members
+// ---------------------------------------------------------------------------
+
+/// Tier 3 S2 (T §11.2): field 64 with every row S2 fills, the Place table in the shape a played
+/// world has it. Everything that names a player carries a name that can be searched for.
+fn standing_world_places(npub: &str) -> crate::places::state::Places {
+    use crate::authorship::AuthorKey;
+    use crate::places::standing::DeedKind;
+    use crate::places::state::{Member, Pending, Place, PlaceKey, PlaceKind, Places, Rung, RungState};
+    let who = AuthorKey::Npub(npub.to_string());
+    let member = |day, name: &str| Member { joined_seq: 3, joined_lived_day: day, last_name: name.into() };
+    let mut place = Place::new(PlaceKey::new(2, 3), PlaceKind::Hearth, 4);
+    place.founder = Some(who.clone());
+    place.hearth = Some((40, 64, 56));
+    place.life = 910;
+    place.life_known = true;
+    place.was_alive = true;
+    place.rungs[Rung::Food.index()] = RungState { progress: 1_000_000_000, plentiful: true };
+    place.rungs[Rung::Wood.index()] = RungState { progress: 640_000_000, plentiful: false };
+    place.capacity = [14, 5, 0, 0, 0];
+    place.members.insert(who.clone(), member(2, "Goose"));
+    place.members.insert(AuthorKey::Npub("npub1heronxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".into()), member(7, "Heron"));
+    place.members.insert(AuthorKey::Local(2), member(9, "Swan"));
+    place.next_seq = 4;
+    let seen = |p: &mut Pending| {
+        p.seen.insert(DeedKind::Built, (50, 64, 50), &|_| Some(true));
+        p.seen.insert(DeedKind::Tended, (50, 64, 60), &|_| Some(true));
+    };
+    let mut wren = Pending { earned: 0b11, welcomed: true, gave_day: 9, gave_net: -4, last_deed_lived_day: 8, last_name: "Wren".into(), seen: Default::default() };
+    seen(&mut wren);
+    let mut stoat = Pending { earned: 0, welcomed: false, gave_day: 0, gave_net: 0, last_deed_lived_day: 11, last_name: "Stoat".into(), seen: Default::default() };
+    seen(&mut stoat);
+    place.pending.insert(AuthorKey::Npub("npub1wrenxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".into()), wren);
+    place.pending.insert(AuthorKey::Local(1), stoat);
+    let mut places = Places { lived_ticks: 99_000, next_incarnation: 6, ..Places::default() };
+    places.places.insert(PlaceKey::new(2, 3), place);
+    places.lighters.insert((12, 64, 12), who);
+    places.lighters.insert((13, 64, 12), AuthorKey::Npub("npub1heronxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".into()));
+    places.lighters.insert((14, 64, 12), AuthorKey::Local(2));
+    places
+}
+
+/// T §11.2, "Identity", for every row S2 fills: members (with their names and `joined_lived_day`),
+/// pending rows (every field, a Welcome included), the runtime seen sets and the keg lighters. The
+/// owner's copy has them all; the export holds none, and none of their names or keys is anywhere in
+/// the decoded archive. The turn itself (Life, the food rung, the stage, capacity) is kept, and so is
+/// a hand-made archive's scrub on import. The seen sets are runtime only: not even the owner's save
+/// brings one back.
+#[test]
+fn an_exported_world_keeps_the_turn_and_drops_the_members() {
+    use crate::places::state::{Places, Rung};
+    let (hex, npub) = (key_hex(), key_npub());
+    let names = ["Goose", "Heron", "Swan", "Wren", "Stoat"];
+    let keys = [npub.as_str(), "npub1heron", "npub1wren"];
+    let mut f = fixture();
+    f.meta.pace = 2;
+    let runtime = standing_world_places(&npub);
+    let key = crate::places::state::PlaceKey::new(2, 3);
+    assert!(runtime.places[&key].pending.values().all(|p| !p.seen.is_empty()), "the runtime seen sets are filled");
+    f.save.places = Some(runtime.to_saved(2));
+
+    let own_blob = pack_world(&f.meta, &f.save, &f.world, &f.images).expect("owner persistence");
+    let kept = decode(&own_blob);
+    let own = kept.save.places.as_ref().expect("the owner's copy");
+    assert_eq!((own.places[0].members.len(), own.places[0].pending.len(), own.lighters.len()), (3, 2, 3), "the owner's copy holds every row");
+    for n in names.iter().chain(keys.iter()) {
+        assert!(contains(&kept.members["world.dat"], n), "the owner's world.dat names {n}");
+    }
+    let (own_places, _) = Places::from_saved(own.clone());
+    assert!(own_places.places[&key].pending.values().all(|p| p.seen.is_empty()), "a seen set is never saved, not even for the owner");
+    let own_stage = own_places.places[&key].stage();
+
+    let exported = pack_world_for_export(&f.meta, f.save, &f.world, &f.images).expect("export");
+    let shared = decode(&exported);
+    let places = shared.save.places.as_ref().expect("the turn stays in the archive");
+    let place = &places.places[0];
+    assert_eq!(place.founder, None, "no founder");
+    assert!(place.members.is_empty(), "no member row, with its name and its joined day");
+    assert!(place.pending.is_empty(), "no pending row: earned kinds, Welcome, gave day and net, last deed day and name");
+    assert!(places.lighters.is_empty(), "no lighter, whoever lit the keg");
+    for (name, bytes) in &shared.members {
+        for n in names.iter().chain(keys.iter()) {
+            assert!(!contains(bytes, n), "{name} still has {n}");
+        }
+        assert!(!contains(bytes, &hex), "{name} still has the key's hex");
+    }
+
+    // The turn is the owner's, whole.
+    let own = own.clone();
+    let (back, _) = Places::from_saved(places.clone());
+    let kept_place = &back.places[&key];
+    assert_eq!((kept_place.life, kept_place.life_known, kept_place.was_alive), (910, true, true), "Life");
+    assert!(kept_place.rungs[Rung::Food.index()].plentiful && kept_place.rungs[Rung::Food.index()].progress == 1_000_000_000, "the food rung is plentiful still");
+    assert_eq!(kept_place.rungs[Rung::Wood.index()].progress, 640_000_000, "and wood's progress");
+    assert_eq!(kept_place.capacity, [14, 5, 0, 0, 0], "capacity");
+    assert_eq!(kept_place.stage(), own_stage, "the stage");
+    assert_eq!((places.places[0].key, places.places[0].incarnation, places.places[0].hearth), (own.places[0].key, own.places[0].incarnation, own.places[0].hearth));
+    assert_eq!((places.lived_ticks, places.next_incarnation), (99_000, 6));
+    assert_eq!(places.pace, 2);
+
+    // An import takes it as it is; a hand-made archive (the owner's blob) is scrubbed on import the same way.
+    let (_, hand_made, _) = crate::world_archive::unpack_world_for_import(&own_blob, &mut World::new()).expect("import");
+    let hm = hand_made.places.expect("the turn stays");
+    assert!(hm.places[0].founder.is_none() && hm.places[0].members.is_empty() && hm.places[0].pending.is_empty() && hm.lighters.is_empty());
+    assert_eq!((hm.places[0].life, hm.places[0].rungs.clone()), (own.places[0].life, own.places[0].rungs.clone()));
+}

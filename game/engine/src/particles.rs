@@ -335,6 +335,27 @@ impl ParticleSystem {
         }
     }
 
+    /// Flame licks — small orange motes that rise from a lit hearth and fade (Tier 3 S2, the lit
+    /// Hearth). Soft like the smoke, warm like the embers, and gone inside a second.
+    pub fn flame(&mut self, pos: Vec3, n: usize, seed: u64) {
+        for i in 0..n as u64 {
+            self.spawn(Particle {
+                pos: pos + Vec3::new(jitter(seed, i * 3) * 0.28, unit(seed, i * 3 + 1) * 0.15, jitter(seed, i * 3 + 2) * 0.28),
+                vel: Vec3::new(jitter(seed, i * 5) * 0.25, 0.9 + unit(seed, i * 5 + 1) * 0.7, jitter(seed, i * 5 + 2) * 0.25),
+                life: 0.5 + unit(seed, i * 7) * 0.35,
+                max_life: 0.85,
+                size: 0.11 + unit(seed, i * 11) * 0.05,
+                color: [1.0, 0.55, 0.14, 0.85],
+                tex_layer: block::TEX_PARTICLE_SOFT,
+                gravity: 0.0,
+                drag: 0.2,
+                kill_y: f32::MIN,
+                grow: -0.3,
+                blink: 0.0,
+            });
+        }
+    }
+
     /// Bee trail mote: a tiny golden speck that hangs briefly where the bee
     /// just was.
     pub fn bee_mote(&mut self, pos: Vec3, seed: u64) {
@@ -581,6 +602,27 @@ mod tests {
         let mut ic = Vec::new();
         c.instances(|_, _, _| 15, &mut ic);
         assert_ne!(ia[0].pos, ic[0].pos, "different seed differs");
+    }
+
+    #[test]
+    fn flame_licks_rise_and_are_deterministic_per_seed() {
+        let mut a = ParticleSystem::new();
+        let mut b = ParticleSystem::new();
+        a.flame(Vec3::new(1.0, 2.0, 3.0), 3, 9);
+        b.flame(Vec3::new(1.0, 2.0, 3.0), 3, 9);
+        assert_eq!(a.live(), 3);
+        let (mut ia, mut ib) = (Vec::new(), Vec::new());
+        a.instances(|_, _, _| 15, &mut ia);
+        b.instances(|_, _, _| 15, &mut ib);
+        for (x, y) in ia.iter().zip(ib.iter()) {
+            assert_eq!(x.pos, y.pos);
+        }
+        a.tick(0.25, |_, _, _| false);
+        let mut later = Vec::new();
+        a.instances(|_, _, _| 15, &mut later);
+        assert!(later.iter().zip(ia.iter()).all(|(l, f)| l.pos[1] > f.pos[1]), "flame rises");
+        a.tick(1.5, |_, _, _| false);
+        assert_eq!(a.live(), 0, "and is gone within two seconds");
     }
 
     #[test]

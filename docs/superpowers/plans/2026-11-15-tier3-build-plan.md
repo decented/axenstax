@@ -532,8 +532,8 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
       the spread step uses `None`; `validate_block_edit` refuses a joiner's `FIRE` edit over a cell `spares(.., None)`
       (`EditRefusal::Protected`, both modes). A guest's strike on a player-built block in a place is refused with
       nothing worn.
-- [ ] Villager greeting (new client presentation from `you_are_member`); toast and lit Hearth on joining.
-- [ ] Export empties founders, members, pending and lighters (already from S1; extend the test to rows S2 fills);
+- [x] Villager greeting (new client presentation from `you_are_member`); toast and lit Hearth on joining.
+- [x] Export empties founders, members, pending and lighters (already from S1; extend the test to rows S2 fills);
       handover turns seat keys into the source's npub, lighter keys included.
 - [ ] Guide page "Guests and people of a place" (it states the J24 sentence above word for word, and what a keg or
       a flame lit by hand does in a place); revise `who-built-it.md` and `explosives.md`; Spec 05's ignition line; the

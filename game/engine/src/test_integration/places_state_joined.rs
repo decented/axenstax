@@ -555,3 +555,43 @@ fn a_lent_worlds_place_state_reaches_its_joiner() {
     let gones: Vec<_> = seen.iter().flat_map(|p| p.gone.iter().copied()).collect();
     assert_eq!(gones, vec![gone(key, incarnation)], "one gone, once");
 }
+
+// ── Tier 3 S2 B5b: the player's own sign for a joined seat (T §7.4) ──────────────────────────
+
+/// A real signed joiner through the real server and `RemoteClient`: no sign on the first snapshot, one
+/// sign when a Place it already knew names it a member (the authority's `you_are_member` bit, carried
+/// as a change), none again; a joiner that comes in already a member, and a fresh connection, get none
+/// (the first look at a Place never toasts); the sign names the Hearth's height for the lighting.
+#[test]
+fn a_joined_seat_gets_its_sign_only_when_a_known_place_names_it_a_member() {
+    use super::places_joined::{npub, SECRET};
+    let (_g, mut hs, mut a, slot_a) = rig("own-sign", true);
+    let cell = cell_beside(&hs, slot_a, 2, 0, 0);
+    let key = founded_by_the_host(&mut hs, cell);
+    run(&mut hs, &mut [&mut a], 30);
+    let (_, v) = live(&a, key).expect("the Place reached A");
+    assert!(!v.you_are_member);
+    assert!(a.rc.standing_sign_looks().is_empty(), "the first look at the first snapshot: no sign");
+    assert!(a.rc.standing_sign_looks().is_empty(), "and none while nothing changes");
+
+    // The day mark would do this; the table is what the authority's next Places step sends.
+    let member = || Member { joined_seq: 5, joined_lived_day: 1, last_name: "Visitor".into() };
+    hs.server.world.places.places.get_mut(&key).unwrap().members.insert(AuthorKey::Npub(npub()), member());
+    run(&mut hs, &mut [&mut a], 30);
+    assert!(live(&a, key).expect("still told of").1.you_are_member, "the authority said so");
+    assert_eq!(a.rc.standing_sign_looks(), vec![(key, cell.1 as i16)], "one sign, with the Hearth's height");
+    assert!(a.rc.standing_sign_looks().is_empty(), "no second sign");
+    run(&mut hs, &mut [&mut a], 30);
+    assert!(a.rc.standing_sign_looks().is_empty(), "nor later");
+
+    // A joiner who comes in already a member of a Place it has never looked at: a first look.
+    let other: [u8; 32] = [0x38; 32];
+    let other_npub = crate::hosted_server::pubkey_to_npub(&nostr::Keys::new(nostr::SecretKey::from_slice(&other).unwrap()).public_key().to_bytes());
+    hs.server.world.places.places.get_mut(&key).unwrap().members.insert(AuthorKey::Npub(other_npub), member());
+    let mut b = Joiner::join_signed(&mut hs, 2, other);
+    settle(&mut b, &mut hs);
+    run(&mut hs, &mut [&mut a, &mut b], 30);
+    assert!(live(&b, key).expect("B was told").1.you_are_member, "B is of the Place from the start");
+    assert!(b.rc.standing_sign_looks().is_empty(), "a member at its first look: no sign (a reconnect is the same)");
+    assert!(b.rc.standing_sign_looks().is_empty());
+}

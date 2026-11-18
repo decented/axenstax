@@ -34,6 +34,10 @@ pub enum HearthUiOutcome {
 pub struct WelcomeView {
     pub waiting: Option<GuestToken>,
     pub refused: bool,
+    /// A guest whose Welcome the authority accepted: not listed (name and button) until the next
+    /// body, which no longer lists it, arrives. The guest stays in the last body for up to 20 ticks;
+    /// without this a second press in that gap would be refused with a note.
+    pub hidden: Option<GuestToken>,
 }
 
 /// Per seat: the Welcome state the window is drawn with, kept by the game (`GameState`). A press
@@ -43,6 +47,9 @@ pub struct WelcomeView {
 pub struct WelcomeState {
     pub waiting: Option<(GuestToken, web_time::Instant)>,
     pub refused_at: Option<web_time::Instant>,
+    /// The guest an accepted Welcome has just made of the place, hidden from the list until the
+    /// next body arrives (or [`WELCOME_WAIT`] passes, so a lost body never hides a guest for good).
+    pub hidden: Option<(GuestToken, web_time::Instant)>,
 }
 
 /// How long a pressed Welcome shows as waiting before the button works again.
@@ -51,6 +58,18 @@ pub const WELCOME_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 pub const WELCOME_NOTE_FOR: std::time::Duration = std::time::Duration::from_secs(4);
 
 impl WelcomeState {
+    /// The authority answered the Welcome for `token`. The button stops waiting either way. An
+    /// accepted one hides the guest until the next body; a refused one leaves the guest listed and
+    /// shows the one note.
+    pub fn on_outcome(&mut self, token: GuestToken, accepted: bool, now: web_time::Instant) {
+        self.waiting = None;
+        if accepted {
+            self.hidden = Some((token, now));
+        } else {
+            self.refused_at = Some(now);
+        }
+    }
+
     /// The view for this frame at `now`; spent waits and notes are dropped. `body` is what is shown:
     /// a wait ends too when its guest is no longer listed (the next body arrived).
     pub fn view(&mut self, body: &HearthViewBody, now: web_time::Instant) -> WelcomeView {
@@ -59,10 +78,15 @@ impl WelcomeState {
         {
             self.waiting = None;
         }
+        if let Some((token, at)) = self.hidden
+            && (now.saturating_duration_since(at) >= WELCOME_WAIT || !body.guest_rows().iter().any(|(t, _)| *t == token))
+        {
+            self.hidden = None;
+        }
         if self.refused_at.is_some_and(|at| now.saturating_duration_since(at) >= WELCOME_NOTE_FOR) {
             self.refused_at = None;
         }
-        WelcomeView { waiting: self.waiting.map(|(t, _)| t), refused: self.refused_at.is_some() }
+        WelcomeView { waiting: self.waiting.map(|(t, _)| t), refused: self.refused_at.is_some(), hidden: self.hidden.map(|(t, _)| t) }
     }
 }
 
@@ -323,7 +347,7 @@ fn draw_hearth_ui_measured(
 
             // Each present guest, with a Welcome button for a member (`body.may_welcome`). The
             // press is the caller's to send; the button waits for its answer.
-            let guests = body.guest_rows();
+            let guests: Vec<_> = body.guest_rows().into_iter().filter(|(t, _)| welcome.hidden != Some(*t)).collect();
             if !guests.is_empty() {
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new(GUESTS_HEADING).strong());
@@ -623,12 +647,12 @@ mod tests {
     #[test]
     fn a_pressed_welcome_waits_and_a_refusal_shows_its_note() {
         let b = body_with_guests(true);
-        let waiting = WelcomeView { waiting: Some(GuestToken::Seat { seat: 1 }), refused: false };
+        let waiting = WelcomeView { waiting: Some(GuestToken::Seat { seat: 1 }), ..Default::default() };
         let (ctx, rects) = welcome_buttons(&b, &waiting);
         assert_eq!(click_at(&ctx, &b, &waiting, rects[0].1.center()), HearthUiOutcome::InProgress, "the waiting button does nothing");
         assert_eq!(click_at(&ctx, &b, &waiting, rects[1].1.center()), HearthUiOutcome::Welcome(rects[1].0), "the other guest's still works");
         assert_eq!(NO_SUCH_GUEST_NOTE, "That traveller isn't here now.");
-        let refused = WelcomeView { waiting: None, refused: true };
+        let refused = WelcomeView { refused: true, ..Default::default() };
         let ctx = egui::Context::default();
         let full = crate::screen::ViewportRect::full(1280, 720);
         let mut shown = false;
@@ -641,6 +665,72 @@ mod tests {
         assert!(shown, "the one note is drawn in the window");
     }
 
+    /// Every text the window draws for `b` and `welcome`, once it has settled.
+    fn drawn_texts(b: &HearthViewBody, welcome: &WelcomeView) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let bindings = Bindings::defaults();
+        let mut texts = Vec::new();
+        for _ in 0..4 {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                draw_hearth_ui(ctx, &full, 0, b, &bindings, welcome);
+            });
+            texts = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect();
+        }
+        texts
+    }
+
+    /// T §7.3 / B5a follow-up: an accepted Welcome hides its guest at once (the body in hand lists
+    /// the guest for up to 20 more ticks, and a second press in that gap would only draw the refusal
+    /// note); a refused one leaves the guest listed with the note. The hiding ends when the next body
+    /// stops listing the guest, or after five seconds if it never comes.
+    #[test]
+    fn an_accepted_welcome_hides_its_guest_before_the_next_reply_and_a_refusal_keeps_it() {
+        let b = body_with_guests(true);
+        let bea = GuestToken::Seat { seat: 1 };
+        let cal = GuestToken::Joiner { slot: 4, generation: 9 };
+        let t0 = web_time::Instant::now();
+
+        let mut s = WelcomeState { waiting: Some((bea, t0)), ..Default::default() };
+        s.on_outcome(bea, true, t0);
+        let v = s.view(&b, t0 + std::time::Duration::from_secs(1));
+        assert_eq!((v.waiting, v.refused, v.hidden), (None, false, Some(bea)), "accepted: no longer waiting, hidden, no note");
+        let (_, rects) = welcome_buttons(&b, &v);
+        assert_eq!(rects.iter().map(|(t, _)| *t).collect::<Vec<_>>(), [cal], "her button is gone, his stays, from the same body");
+        let texts = drawn_texts(&b, &v);
+        assert!(!texts.iter().any(|t| t == "Bea") && texts.iter().any(|t| t == "Cal"), "her name is gone too: {texts:?}");
+        assert!(drawn_texts(&b, &WelcomeView::default()).iter().any(|t| t == "Bea"), "(and without the hiding she is listed)");
+
+        // The next body does not list her: the hiding is spent, and it never comes back.
+        let mut next = b.clone();
+        next.guests = BoundedList::new(vec![(cal, Name::new("Cal").unwrap())]).unwrap();
+        assert_eq!(s.view(&next, t0 + std::time::Duration::from_secs(1)).hidden, None);
+        assert_eq!(s.view(&b, t0 + std::time::Duration::from_secs(1)).hidden, None, "spent for good");
+
+        // A body that never changes does not hide her for ever.
+        let mut s = WelcomeState::default();
+        s.on_outcome(bea, true, t0);
+        assert_eq!(s.view(&b, t0 + WELCOME_WAIT - std::time::Duration::from_millis(1)).hidden, Some(bea));
+        assert_eq!(s.view(&b, t0 + WELCOME_WAIT).hidden, None, "five seconds on");
+
+        // Refused: the guest stays listed with its button, and the note shows.
+        let mut s = WelcomeState { waiting: Some((bea, t0)), ..Default::default() };
+        s.on_outcome(bea, false, t0);
+        let v = s.view(&b, t0 + std::time::Duration::from_secs(1));
+        assert_eq!((v.waiting, v.refused, v.hidden), (None, true, None), "refused: note up, nobody hidden");
+        let (_, rects) = welcome_buttons(&b, &v);
+        assert_eq!(rects.iter().map(|(t, _)| *t).collect::<Vec<_>>(), [bea, cal], "both guests still shown");
+        let texts = drawn_texts(&b, &v);
+        assert!(texts.iter().any(|t| t == "Bea") && texts.iter().any(|t| t == NO_SUCH_GUEST_NOTE), "{texts:?}");
+    }
+
     /// The state behind the button: it waits until the answer, five seconds, or the guest leaving the
     /// list; the note fades after four seconds.
     #[test]
@@ -648,14 +738,14 @@ mod tests {
         let b = body_with_guests(true);
         let token = GuestToken::Seat { seat: 1 };
         let t0 = web_time::Instant::now();
-        let mut s = WelcomeState { waiting: Some((token, t0)), refused_at: Some(t0) };
+        let mut s = WelcomeState { waiting: Some((token, t0)), refused_at: Some(t0), hidden: None };
         let v = s.view(&b, t0 + std::time::Duration::from_secs(1));
         assert_eq!((v.waiting, v.refused), (Some(token), true), "still waiting, note up");
         let v = s.view(&b, t0 + WELCOME_NOTE_FOR);
         assert_eq!((v.waiting, v.refused), (Some(token), false), "the note went, the wait stays");
         let v = s.view(&b, t0 + WELCOME_WAIT);
         assert_eq!(v.waiting, None, "five seconds on, the button works again");
-        let mut s = WelcomeState { waiting: Some((token, t0)), refused_at: None };
+        let mut s = WelcomeState { waiting: Some((token, t0)), refused_at: None, hidden: None };
         let mut gone = b.clone();
         gone.guests = BoundedList::new(vec![(GuestToken::Joiner { slot: 4, generation: 9 }, Name::new("Cal").unwrap())]).unwrap();
         assert_eq!(s.view(&gone, t0).waiting, None, "the guest is no longer listed: nothing to wait for");

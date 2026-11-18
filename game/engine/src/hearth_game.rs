@@ -26,6 +26,25 @@ pub(crate) fn joined_hearth_named(places: &crate::places_client::RemotePlaces<cr
         .is_some_and(|(_, _, v)| v.hearth_y != i16::MIN && i32::from(v.hearth_y) == cell[1])
 }
 
+/// The bodies that might be guests, for an authority that may be a game's own `HostedServer`: the
+/// server's players when there is one (so a host seat sees joiner guests and can welcome them), else
+/// the game's own seats as `(position, alive)` (`Seat { seat }` under `AuthorKey::Local(seat)`, no roster
+/// name). A free function so both branches are testable without a window (`GameState::hearth_guest_candidates`
+/// is its one caller).
+pub(crate) fn guest_candidates_for(hosted: Option<&crate::hosted_server::HostedServer>, seats: &[(glam::Vec3, bool)]) -> Vec<Candidate> {
+    if let Some(hs) = hosted {
+        return hs.guest_candidates();
+    }
+    seats
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(pos, alive))| {
+            let seat = u8::try_from(i).ok()?;
+            Some(Candidate { key: standing_key(Body::Seat(seat)), token: GuestToken::Seat { seat }, name: String::new(), pos, alive })
+        })
+        .collect()
+}
+
 impl GameState {
     /// Does a standing Place name the Hearth at `cell`, as far as this client knows? A local
     /// seat reads the table itself; a joined seat reads the Places it has been told of (the
@@ -123,23 +142,8 @@ impl GameState {
     /// own seats (`Seat { seat }` under `AuthorKey::Local(seat)`, no roster name). `guests_of` is the
     /// one rule that picks guests from them.
     pub(crate) fn hearth_guest_candidates(&self) -> Vec<Candidate> {
-        if let Some(hs) = self.hosted_server.as_ref() {
-            return hs.guest_candidates();
-        }
-        self.players
-            .iter()
-            .enumerate()
-            .filter_map(|(i, slot)| {
-                let seat = u8::try_from(i).ok()?;
-                Some(Candidate {
-                    key: standing_key(Body::Seat(seat)),
-                    token: GuestToken::Seat { seat },
-                    name: String::new(),
-                    pos: slot.player.pos,
-                    alive: !slot.combat.dead,
-                })
-            })
-            .collect()
+        let seats: Vec<(glam::Vec3, bool)> = self.players.iter().map(|slot| (slot.player.pos, !slot.combat.dead)).collect();
+        guest_candidates_for(self.hosted_server.as_ref(), &seats)
     }
 
     /// A local seat welcomes the guest `token` names at the Hearth at `cell` (T §7.3): a direct call,
