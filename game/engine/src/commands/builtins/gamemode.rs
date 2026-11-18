@@ -67,6 +67,10 @@ impl Command for GamemodeCommand {
         // Set the source of truth + keep the is_creative projection in lock-step.
         *ctx.play_mode = mode;
         *ctx.is_creative = mode.is_creative();
+        // Tier 3 T §11.1, S2 (§7.2) — the Places flag follows at once, as `GameState::set_play_mode` does it:
+        // a frame action between this switch and the next fixed tick (a Feast Table, a Shelf) must judge its
+        // deed in the new mode.
+        ctx.world.places.creative = mode.is_creative();
         // The creative exemption follows at once (`GameState::set_play_mode`'s rule).
         for slot in ctx.players.iter_mut() {
             if mode.is_creative() {
@@ -104,8 +108,12 @@ mod tests {
     }
 
     fn run_for(players: &mut Vec<PlayerSlot>, args: &[&str], mode: PlayMode) -> (CommandResult, PlayMode, bool, bool) {
-        let cmd = GamemodeCommand;
         let mut world = World::new();
+        run_in(&mut world, players, args, mode)
+    }
+
+    fn run_in(world: &mut World, players: &mut Vec<PlayerSlot>, args: &[&str], mode: PlayMode) -> (CommandResult, PlayMode, bool, bool) {
+        let cmd = GamemodeCommand;
         let mut t = 0u32;
         let mut s = 4u32;
         let mut log = Vec::new();
@@ -116,7 +124,7 @@ mod tests {
         let mut creative = mode.is_creative();
         let reg = CommandRegistry::new();
         let mut ctx = CommandContext {
-            world: &mut world,
+            world,
             world_time: &mut t,
             world_time_step: &mut s,
             is_creative: &mut creative,
@@ -158,6 +166,24 @@ mod tests {
         players[0].combat.respawn();
         let (r, pm, _, _) = run_for(&mut players, &["creative"], PlayMode::Survival);
         assert_eq!((r, pm), (CommandResult::Success, PlayMode::Creative));
+    }
+
+    /// Tier 3 S2 (T §7.2, review of the B4 fix steps) — `/gamemode` sets the Places creative flag at once, as
+    /// `GameState::set_play_mode` does, so a Feast or Shelf transfer a frame later judges its deed in the new mode
+    /// (the tick would only write the flag at its start). Both ways, and a refused switch leaves it alone.
+    #[test]
+    fn gamemode_sets_the_places_creative_flag_at_once() {
+        let mut players = vec![PlayerSlot::new(0, glam::Vec3::ZERO, 0.5)];
+        let mut world = World::new();
+        assert!(!world.places.creative);
+        let (r, pm, _, _) = run_in(&mut world, &mut players, &["creative"], PlayMode::Survival);
+        assert_eq!((r, pm), (CommandResult::Success, PlayMode::Creative));
+        assert!(world.places.creative, "creative at once");
+        run_in(&mut world, &mut players, &["adventure"], PlayMode::Creative);
+        assert!(!world.places.creative, "adventure is not creative");
+        world.places.creative = true;
+        run_in(&mut world, &mut players, &["survival"], PlayMode::Creative);
+        assert!(!world.places.creative, "survival is not creative");
     }
 
     #[test]

@@ -255,3 +255,19 @@ fn a_local_feast_asks_the_server_for_its_joiners_and_a_departed_one_is_not_among
     rig.hs.server.players[slots[0]].awaiting_join = true;
     assert!(listed(&rig).is_empty(), "nor one still joining");
 }
+
+/// What `use_feast_table` reads (review of the B4 fix steps, item 6c): the same list, as guests whose id is the local
+/// seat count plus the server slot (never a seat's id), with a departed or dead joiner absent and no authority giving
+/// none. The call is the free function the Feast arm uses, so this runs with no GPU.
+#[test]
+fn a_local_feasts_guest_list_is_the_servers_living_joiners_offset_past_the_seats() {
+    use super::block_use::Rig;
+    let mut rig = Rig::dedicated("feast-guest-ids", 3);
+    let slots: Vec<usize> = rig.cs.iter().map(|c| c.slot).collect();
+    let ids = |rig: &Rig, base: usize| crate::feast_client::feast_joiner_guests(Some(&rig.hs), base).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    assert_eq!(ids(&rig, 2), slots.iter().map(|s| 2 + s).collect::<Vec<_>>(), "guest id is the seat count plus the server slot");
+    rig.hs.server.players[slots[1]].connected = false;
+    rig.hs.server.players[slots[2]].combat.dead = true;
+    assert_eq!(ids(&rig, 1), vec![1 + slots[0]], "a joiner who left or died is not a guest");
+    assert!(crate::feast_client::feast_joiner_guests(None, 1).is_empty(), "no authority, no joiners");
+}

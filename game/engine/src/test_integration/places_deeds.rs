@@ -541,6 +541,75 @@ fn a_kept_mark_counts_at_the_day_mark_whatever_is_written_into_its_cell_afterwar
     assert_eq!(earned(&h.server.world, &guest()), Some(DEED_BUILT), "12 stand and the 4 kept ones count");
 }
 
+/// A kept mark is not the guest's own to lose by anything but a paid placement (T §7.2, review of the B4 fix steps).
+/// Fifteen blocks stand and a sixteenth cell was kept (a member cleared it); an operator's fill writes into it, then the
+/// guest breaks what is there and empties a bucket into it: the mark stands and counts at the day mark. The control: the
+/// guest's own paid placement into a kept cell turns the mark into a plain entry (the new block is what counts), which
+/// then fails the day mark once its block is gone.
+#[test]
+fn a_guests_own_break_or_bucket_leaves_a_kept_mark_and_only_a_paid_placement_clears_it() {
+    let mut h = deed_world();
+    let w = &mut h.server.world;
+    build_walls(w, &guest(), 15);
+    let cell: Cell = (90, 64, 90);
+    seed_built(w, cell, true);
+    let mut changed = Vec::new();
+    crate::worldedit::write_cell(w, [90, 64, 90], block::DIRT, &mut changed);
+    assert_eq!(seen(w, &guest(), DeedKind::Built, cell), (true, true), "the fill left the mark");
+    break_by(w, cell, &guest());
+    assert_eq!(seen(w, &guest(), DeedKind::Built, cell), (true, true), "the guest's own break leaves it");
+    note_cleared(w, cell, &guest());
+    w.set_block(cell.0, cell.1, cell.2, block::WATER);
+    assert_eq!(seen(w, &guest(), DeedKind::Built, cell), (true, true), "so does its bucket");
+    day_mark(&mut h, 1);
+    assert_eq!(earned(&h.server.world, &guest()), Some(DEED_BUILT), "15 stand and the kept mark counts: 16");
+
+    // The control, on a fresh world.
+    let mut h = deed_world();
+    let w = &mut h.server.world;
+    build_walls(w, &guest(), 15);
+    seed_built(w, cell, true);
+    note_cleared(w, cell, &guest());
+    put(w, cell, block::STONE, &guest());
+    assert_eq!(seen(w, &guest(), DeedKind::Built, cell), (true, false), "a paid placement into it makes it a plain entry");
+    w.set_block(cell.0, cell.1, cell.2, block::AIR);
+    day_mark(&mut h, 1);
+    assert_eq!(earned(&h.server.world, &guest()), Some(0), "so with its block gone it counts for nothing: 15");
+}
+
+/// Creative judges nothing, but a hand planting there still changes its cell (T §7.2, review of the B4 fix steps):
+/// eight crops are seen, a bear eats two (their entries stay, failing the day mark's test), the world goes Creative, two
+/// free plantings go into those cells, and Survival returns before the day mark. The plantings were paid for by no one,
+/// so they must not revive the entries: six crops count, and no Tended.
+#[test]
+fn a_creative_planting_does_not_revive_a_failed_seen_cell() {
+    let mut h = deed_world();
+    let w = &mut h.server.world;
+    plant_crops(w, &guest(), 8);
+    for i in 0..2 {
+        w.set_block(crop(i).0, crop(i).1, crop(i).2, block::AIR);
+    }
+    w.places.creative = true;
+    for i in 0..2 {
+        put(w, crop(i), block::WHEAT_STAGE_0, &guest());
+    }
+    // A hand clearing in Creative drops an entry the same way.
+    note_cleared(w, crop(2), &guest());
+    w.set_block(crop(2).0, crop(2).1, crop(2).2, block::AIR);
+    w.places.creative = false;
+    assert!(!seen(w, &guest(), DeedKind::Tended, crop(0)).0 && !seen(w, &guest(), DeedKind::Tended, crop(1)).0, "forgotten");
+    put(w, crop(2), block::WHEAT_STAGE_0, &guest());
+    day_mark(&mut h, 1);
+    assert_eq!(earned(&h.server.world, &guest()), Some(0), "five unbroken crops and the replanted one are six: short of eight");
+    // The control: the same two cells replanted in Survival (paid) are seen again and earn Tended.
+    let w = &mut h.server.world;
+    for i in 0..3 {
+        put(w, crop(i), block::WHEAT_STAGE_0, &guest());
+    }
+    day_mark(&mut h, 2);
+    assert_eq!(earned(&h.server.world, &guest()), Some(DEED_TENDED), "paid plantings count");
+}
+
 /// `forget_cells` runs in Creative too (T §7.2): a sticky piston that moves a guest's seen block out and
 /// back during a Creative spell leaves it out of the set, so the block earns nothing once Survival returns.
 #[test]
@@ -637,6 +706,25 @@ fn a_plan_stamp_names_its_connected_starters_row() {
     let p = &w.places.places[&key_a()];
     assert_eq!(p.pending[&guest()].last_name, "Wren", "the connected starter's name");
     assert_eq!(p.pending[&other].last_name, "", "an absent starter's row starts unnamed");
+}
+
+/// The roster a Plan's stamp reads is filled by the Places step itself, from every present body with a standing key,
+/// wherever it stands (T §7.2, review of the B4 fix steps): a starter far outside every Place still names its row. Driven
+/// through `places_phase::run`, not by writing the roster by hand.
+#[test]
+fn the_places_step_fills_the_roster_for_a_starter_outside_every_place() {
+    let mut h = deed_world();
+    let s = &mut h.server;
+    let faraway = Vec3::new(5000.5, 65.0, 5000.5);
+    let here = PresentName { pos: faraway, key: guest(), name: "Wren".into() };
+    places_phase::run(&mut s.world, &s.ecs, &s.biome_gen, &s.registry, &[faraway], &[here], 0);
+    let w = &mut s.world;
+    assert!(w.places.places[&key_a()].pending.is_empty(), "no row from standing outside");
+    start_plan(w, (100, 63, 100), &guest(), false, false);
+    for _ in 0..5 {
+        crate::plan::tick_build(w, (100, 63, 100));
+    }
+    assert_eq!(w.places.places[&key_a()].pending[&guest()].last_name, "Wren", "named from the roster the step filled");
 }
 
 // ── Saves ─────────────────────────────────────────────────────────────────────────────────────

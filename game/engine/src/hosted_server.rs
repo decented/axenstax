@@ -6748,6 +6748,16 @@ impl HostedServer {
         if kind == crate::use_edits::UseKind::TapRubber && bc.new_block == crate::block::RUBBER_LOG_TAPPED {
             self.server.world.tapped_rubber_logs.entry((bc.x, bc.y, bc.z)).or_insert(tick);
         }
+        // A door's top half costs nothing itself: it earns only when its bottom half was paid, and the
+        // server knows that by one record, the bottom's own entry in this guest's seen set (it exists
+        // only because a paid placement was seen there, since `note_author` runs only for those). A
+        // top half on an unpaid bottom, or on another player's lone bottom, earns no deed.
+        if deed && kind == crate::use_edits::UseKind::DoorUpper {
+            let below = (bc.x, bc.y - 1, bc.z);
+            return self
+                .joiner_author_key(i)
+                .is_some_and(|key| crate::places::standing::seen_unkept_by(&self.server.world, below, &key));
+        }
         deed
     }
 

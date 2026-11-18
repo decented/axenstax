@@ -24,6 +24,14 @@ const BLOOM_FEED_EVERY_TICKS: u64 = 10;
 /// A joiner's pending "the Feast of X" toast lapses after this long.
 const FEAST_TOAST_WINDOW: Duration = Duration::from_secs(6);
 
+/// The joiners a local Feast draws on, as guests: the server's own living in-world bodies
+/// (`HostedServer::feast_joiners`), each with the guest id `base` (the local seat count) plus its
+/// server slot, so a joiner can never be taken for a seat. No authority, no joiners. Free so a
+/// test can reach it without a `GameState`.
+pub(crate) fn feast_joiner_guests(hs: Option<&crate::hosted_server::HostedServer>, base: usize) -> Vec<(usize, Vec3)> {
+    hs.map(|hs| hs.feast_joiners()).unwrap_or_default().into_iter().map(|(slot, at)| (base + slot, at)).collect()
+}
+
 impl GameState {
     fn say(&mut self, text: impl Into<String>, secs: u64) {
         self.toast = Some((text.into(), Instant::now() + Duration::from_secs(secs)));
@@ -65,8 +73,7 @@ impl GameState {
         // render snapshot in `remote_players`, which can still hold a joiner who left this tick):
         // the one list the shares and the standing keys below are both read from.
         // A joiner's guest id is `base` plus its server slot, so it can never be taken for a seat.
-        let joiners: Vec<(usize, Vec3)> =
-            self.hosted_server.as_ref().map(|hs| hs.feast_joiners()).unwrap_or_default().into_iter().map(|(slot, at)| (base + slot, at)).collect();
+        let joiners = feast_joiner_guests(self.hosted_server.as_ref(), base);
         let guests = feast::gather(feast::cell_centre(cell), seats.chain(joiners), feast::villagers_in(&self.ecs));
         let tonight = self.night_calendar.tonight();
         let held_feast = match feast::hold(cell, held.as_ref(), &guests, feast::feasted_today(&self.world, cell, tonight)) {

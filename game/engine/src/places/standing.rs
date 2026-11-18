@@ -24,7 +24,7 @@ use super::state::{step_of, Cell, Member, Pending, Place, PlaceKey, Rung, RungPh
 pub const NEW_MEMBER_DAYS: u32 = 3;
 
 pub use super::hooks::{
-    forget_cells, note_author, note_cleared, note_feast, note_shelf_transfer, shelf_delta, standing_on, welcome, Actor, WelcomeRefused,
+    forget_cells, note_author, note_cleared, note_feast, seen_unkept_by, note_shelf_transfer, shelf_delta, standing_on, welcome, Actor, WelcomeRefused,
 };
 
 /// Whose standing is asked about: a local seat, or a joiner and the npub the server verified
@@ -451,8 +451,9 @@ pub fn note_placed(
 }
 
 /// An accepted hand edit by `by` is about to change `cell` (T §7.2, the pure half of `note_cleared`). `facts` is the
-/// cell as it stands now. In `by`'s own seen set the cell is taken out (the guest's own edit ends
-/// its eligibility). In another player's set where the cell still qualifies it is marked kept, to
+/// cell as it stands now. In `by`'s own seen set an unkept entry is taken out (the guest's own edit ends
+/// its eligibility), and a kept mark stays (only the guest's own paid placement into the cell clears
+/// it, through `Seen::insert`). In another player's set where the cell still qualifies it is marked kept, to
 /// count once at the next day mark; where it does not qualify it stays as it is and fails the day
 /// mark's test. Returns whether any row marked it kept.
 pub fn cell_cleared(place: &mut Place, cell: Cell, by: &AuthorKey, facts: Option<&CellFacts>) -> bool {
@@ -460,7 +461,10 @@ pub fn cell_cleared(place: &mut Place, cell: Cell, by: &AuthorKey, facts: Option
     for (key, row) in place.pending.iter_mut() {
         let Some(kind) = row.seen.kind_of(cell) else { continue };
         if key == by {
-            row.seen.remove(cell);
+            // The guest's own break, bucket or use ends only an unkept entry; a kept mark is credit
+            // already given and only the guest's own paid placement into the cell clears it
+            // (`Seen::insert`).
+            row.seen.forget(cell);
         } else if facts.is_some_and(|f| f.qualifies(key, kind)) {
             row.seen.mark_kept(cell);
             kept = true;

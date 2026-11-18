@@ -428,3 +428,48 @@ fn a_mirror_guests_paid_door_authors_and_sees_both_halves() {
         assert!(seen_as(&mut rig, cell, DeedKind::Built), "{cell:?} is seen");
     }
 }
+
+/// A door's top half costs nothing itself, so it earns only through its bottom half's payment (T §7.2, review of the
+/// B4 fix steps). Control one: the bottom is placed from a slot the server's copy holds nothing in (the client has the
+/// door, the copy does not): both halves land and are authored, and neither is seen. Control two: a top half over
+/// another player's lone door bottom lands and is authored, and is not seen.
+#[test]
+fn a_door_top_half_earns_only_through_a_paid_bottom() {
+    use crate::places::standing::DeedKind;
+    let top = [ABOVE[0], ABOVE[1] + 1, ABOVE[2]];
+    let upper = crate::protocol::BlockChange { x: top[0], y: top[1], z: top[2], new_block: block::OAK_DOOR, meta: crate::use_edits::door_top_meta(0) };
+    let tag = crate::use_edits::tag(UseKind::DoorUpper, top, 0, crate::hands::Hand::Main, None);
+
+    // The unpaid bottom: the door is in the client's bag only.
+    let mut rig = rig("deed-door-unpaid");
+    rig.c.inv.set_slot(0, Some(crate::item::ItemStack { item: Item::Block(block::OAK_DOOR), count: 2 }));
+    assert_eq!(rig.c.inv.take_placeable_from_hotbar(0), Some(block::OAK_DOOR));
+    let (slot, (kind, id)) = rig.hand_now();
+    let bottom = crate::protocol::BlockChange { x: ABOVE[0], y: ABOVE[1], z: ABOVE[2], new_block: block::OAK_DOOR, meta: 0 };
+    let hand = (slot as u8, kind, id, crate::hands::Hand::Main);
+    rig.send_input(vec![bottom, upper.clone()], vec![hand, hand], vec![tag.clone()]);
+    rig.tick();
+    for cell in [ABOVE, top] {
+        assert_eq!(rig.block(cell), block::OAK_DOOR, "{cell:?} landed");
+        assert_eq!(author(&mut rig, cell), Some(me()), "{cell:?} is authored as today");
+        assert!(!seen_as(&mut rig, cell, DeedKind::Built), "{cell:?} is not seen: the bottom paid nothing");
+    }
+    assert!(deed_row(&mut rig).is_none(), "an unpaid door makes no row");
+    assert_eq!(rig.tally().matched, 0, "the copy's slot paid nothing");
+
+    // Another player's lone bottom: the guest's top half over it.
+    let mut rig = rig_with_door_bottom("deed-door-others");
+    let (slot, (kind, id)) = rig.hand_now();
+    rig.send_input(vec![upper], vec![(slot as u8, kind, id, crate::hands::Hand::Main)], vec![tag]);
+    rig.tick();
+    assert_eq!(rig.block(top), block::OAK_DOOR, "the top half landed");
+    assert_eq!(author(&mut rig, top), Some(me()), "authored as today");
+    assert!(!seen_as(&mut rig, top, DeedKind::Built), "but earns nothing over someone else's bottom");
+    assert!(deed_row(&mut rig).is_none(), "and makes no row");
+}
+
+fn rig_with_door_bottom(tag: &str) -> Rig {
+    let mut rig = rig(tag);
+    put(&mut rig, ABOVE, block::OAK_DOOR, Some(&planter()));
+    rig
+}

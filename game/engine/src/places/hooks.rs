@@ -64,6 +64,13 @@ fn place_key_at(world: &World, cell: Cell) -> Option<PlaceKey> {
 /// recorded under `key`. Otherwise it makes the guest's pending row if it has none and adds the
 /// cell to the row's seen set. `name` is the roster name now (only a row it makes takes it).
 pub fn note_author(world: &mut World, cell: Cell, key: &AuthorKey, name: &str, free: bool) {
+    if world.places.creative {
+        // A hand planting or placing in Creative is judged for nothing, but it still changes the cell: it
+        // must not revive an unkept seen entry whose block failed since (a crop eaten, say), so the cell
+        // is forgotten, as a movement or an operator's command forgets it (a kept mark stays).
+        forget_cells(world, &[cell]);
+        return;
+    }
     if free || off(world) {
         return;
     }
@@ -80,11 +87,31 @@ pub fn note_author(world: &mut World, cell: Cell, key: &AuthorKey, name: &str, f
     world.places = places;
 }
 
+/// Is `cell` in `key`'s pending-row seen set as an unkept entry (T §7.2)? That entry exists only
+/// because a paid placement or planting of the guest's was seen there (`note_author` runs only for
+/// those), so it is the server's record that the cell was paid for. A kept mark, another player's
+/// row, no row, a cell outside every Place, and a world with standing off all answer no.
+pub fn seen_unkept_by(world: &World, cell: Cell, key: &AuthorKey) -> bool {
+    if off(world) {
+        return false;
+    }
+    let Some(pk) = place_key_at(world, cell) else { return false };
+    world.places.places.get(&pk).and_then(|p| p.pending.get(key)).is_some_and(|row| {
+        row.seen.kind_of(cell).is_some_and(|kind| !row.seen.is_kept(kind, cell))
+    })
+}
+
 /// An accepted hand edit by `by` is about to change `cell` (T §7.2): just before the change, at
 /// every site that applies one, so the cell is read as it stands. Another player's seen set marks
 /// it kept if it still qualifies; the guest's own edit takes it out. Not called for a transformation
 /// (`use_edits::keeps_author`), which is no clearing.
 pub fn note_cleared(world: &mut World, cell: Cell, by: &AuthorKey) {
+    if world.places.creative {
+        // In Creative nothing is kept and nothing is judged, but the cell changes: it leaves every seen
+        // set as an unkept entry (see `note_author`).
+        forget_cells(world, &[cell]);
+        return;
+    }
     if off(world) {
         return;
     }

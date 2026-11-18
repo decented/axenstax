@@ -1033,10 +1033,12 @@ already given, and people of the place cannot undo a guest's deed (J13): the day
 holds". So a piston head, a fall, a Plan stamp or an operator's command that writes into a kept cell afterwards
 leaves the mark alone (`forget_cells` drops only unkept entries), and a member cannot take a guest's credit away by
 pushing a piston head, landing a fall or stamping a Plan into the cell it cleared. The one thing that clears a kept
-mark is the guest placing into that cell itself (the new block is what counts then, as `note_author` below says).
+mark is the guest's own **paid** placement into that cell (the new block is what counts then, as `note_author` below says:
+`Seen::insert` turns the mark into a plain entry). An unpaid placement, a break, a bucket or a use by the guest leaves a
+kept mark alone.
 Every other change ends the cell's **unkept** eligibility, with no kept credit (a mark already kept is not
 eligibility, and stays):
-- the guest clearing or changing it themselves (the hook below takes it out of the set);
+- the guest clearing or changing it themselves (the hook below takes an unkept entry out of the set; a kept mark stays);
 - anything with no identified actor: a piston or a fall moving it (the cell it leaves and the cell it lands in both
   leave every seen set at that moment as unkept entries, so movement gives no new eligibility either), fluids, fire spread and a blast
   with no lighter (these three never clear a player-built block in a place, §7.5), growth that turns a sapling into
@@ -1051,8 +1053,10 @@ guards in `game_loop.rs`, `HostedServer::apply_edit_world` for a joiner (Mirror 
 (`clear_door_pair`, which takes the accepted actor and calls `note_cleared` before it clears that half; the local door
 break does the same for both halves), and the blast and hand-flame sites of §7.5. Pistons, falls, the Plan stamp and `worldedit::write_cell` call
 `places::standing::forget_cells(world, cells)`, which runs in Creative too (invalidation is never harmful: a block a
-sticky piston moves out and back during a Creative spell must not earn in Survival), while `note_author` and
-`note_cleared` stay off there. §7.5's table gives the outcome path by path. Kept marks are runtime
+sticky piston moves out and back during a Creative spell must not earn in Survival). `note_author` and
+`note_cleared` judge nothing in Creative either, but they do forget the cell they are called for (`forget_cells`, unkept
+entries only), so a hand planting there cannot revive a seen cell whose block failed since (a crop a bear ate, then two
+free plantings in Creative and a switch back before the day mark: those cells no longer count). §7.5's table gives the outcome path by path. Kept marks are runtime
 only, like the rest of the set: never saved, and lost at every load. The tests are
 `a_member_cannot_undo_a_guests_deed_by_breaking_it`, `a_member_clearing_a_guests_build_at_their_request_still_counts`
 and `machinery_a_guest_sets_off_earns_no_kept_credit`. What follows:
@@ -1088,7 +1092,8 @@ paid placement (no free provenance) or a planting of a crop or sapling, inside t
 Creative, that records the guest as its author. "Paid" is the accepted settlement's own decision, handed to the
 hook by the site that made it, never re-derived from the block id: a Mirror placement whose placement check took an
 item from the server's copy of the hand, or a planting or a hung print that copy paid for (a sowing tag, a papyrus
-reed, the top half of a door whose bottom half paid), any Strict placement (both halves of a door), a Plan stamp
+reed, the top half of a door whose bottom half paid: the server checks that its own record of the guest's seen set holds
+the bottom's cell as an unkept entry, which `note_author` makes only for a paid placement), any Strict placement (both halves of a door), a Plan stamp
 whose cell took its block from the locked materials (a commission's held materials count; a build started in
 Creative spends nothing and never earns, even after a switch to Survival), and a seat's own placement as the local
 arm pays it. An untagged write, bone meal growth, a bucket's emptying, a block the copy did not hold and anything else
@@ -1133,11 +1138,11 @@ as bits in the table's order: Built 1, Tended 2, Gave 4, Feasted 8, Lent a hand 
 `step_place` runs `day_mark_deeds` right after `take_day_mark`, with `StepCtx.standing_deeds` from
 `places_phase::standing_deeds` (the operator's setting, below). A cell is read through
 `StepReads::cell_facts` (its recorded author, and whether its block is a paid player-placed block, a crop or a
-sapling); a kept cell counts before anything is read. A kind already earned takes no more cells. A guest who places
-into a cell that is marked kept clears the mark (the new block is what counts). `note_author` writes a name only into a row
+sapling); a kept cell counts before anything is read. A kind already earned takes no more cells. A guest who makes a
+paid placement into a cell that is marked kept clears the mark (the new block is what counts). `note_author` writes a name only into a row
 it makes (never blanks one); `places::hooks::refresh_names`, called at the end of every `places_phase::run` with the present bodies'
 standing keys and roster names, refreshes member rows as well as pending rows. The hooks do nothing with no pace or in
-Creative, and `note_author` makes no row in a Removed Place. Free provenance is S3's: until it lands
+Creative (except that `note_author` and `note_cleared` forget the cell in Creative), and `note_author` makes no row in a Removed Place. Free provenance is S3's: until it lands
 `cell_is_free` answers false. The sites: the local placement, planting, hang-print and door arms (`note_local_author`),
 the local break arm, a door break's other half, the bucket fill and empty arms, the Latent Print lift and the eraser
 (`note_local_cleared`), `apply_edit_world` (before `set_block` for `note_cleared`, after `record_author` for
@@ -1171,7 +1176,7 @@ list `HostedServer::feast_joiners` gives: the server's own living bodies in the 
 test the hosted Feast filters on), never the host client's render snapshot, which can still list a joiner who left in
 the tick; a joiner who left has neither a share nor the deed. `standing_deeds` is `Places.standing_deeds`, a runtime field of the Place
 table that is never saved and starts at the default 2 on every load: the authority writes it into its world at the start of
-every tick, as it does `creative` (which `GameState::set_play_mode` also sets at once, so a frame action between a switch to
+every tick, as it does `creative` (which `GameState::set_play_mode` and the `/gamemode` built-in also set at once, so a frame action between a switch to
 Creative and the next fixed tick, a Feast or a Shelf transfer, judges its deed in the new mode) (`GameServer::sync_places_creative` for an owning server, from `GameServer.standing_deeds`;
 `GameState`'s tick for a standalone game, a lent world and a `--solo-hosted` world, from `GameState.standing_deeds`, and into
 a `--no-lend` host's own server). `places_phase::standing_deeds` reads it, 2 for any value outside 1 to 4. Every native entry
@@ -1202,6 +1207,19 @@ the piston pass (`piston::collect_piston_positions`) run in cell order. Both bre
 read the preflight's `door_other`. Tests: `forgetting_a_cell_drops_an_unkept_entry_and_leaves_a_kept_mark`,
 `plans_that_stamp_on_the_same_tick_do_so_in_anchor_order`, `pistons_are_collected_in_cell_order`, and the Mirror, Strict,
 Plan, Creative and kept-mark tests of `test_integration/places_deeds.rs` and `use_edits/author.rs`.
+
+**As built (S2, review of the B4 fix steps).** A Mirror door's top half earns its deed only when the cell below it is in
+the same guest's seen set as an unkept entry (`places::hooks::seen_unkept_by`, read in `settle_joiner_use` after the
+use's own settlement): that entry exists only because the bottom half's placement was paid, so a bottom placed from a
+slot the copy does not hold, or another player's lone bottom, gives its top half no deed (the half still lands and is
+authored). `/gamemode` sets `world.places.creative` itself, as `GameState::set_play_mode` does. In Creative `note_author`
+and `note_cleared` call `forget_cells` for their cell. `Seen::forget`, not `remove`, is what the guest's own clearing of a
+cell does (`cell_cleared`): a kept mark is left alone, and only a paid placement into the cell clears it. Tests:
+`a_door_top_half_earns_only_through_a_paid_bottom`, `gamemode_sets_the_places_creative_flag_at_once`,
+`a_creative_planting_does_not_revive_a_failed_seen_cell`,
+`a_guests_own_break_or_bucket_leaves_a_kept_mark_and_only_a_paid_placement_clears_it`,
+`the_places_step_fills_the_roster_for_a_starter_outside_every_place`, the two owed-protection gate branches in
+`hosted_server/c3d_owed_protection_tests.rs`, and `a_local_feasts_guest_list_is_the_servers_living_joiners_offset_past_the_seats`.
 
 ### 7.3 Welcome (J13)
 A person of the place may **welcome** a guest who is present: the Hearth window (§11.3) lists the present guests by
@@ -2248,17 +2266,20 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - On a `--no-lend` host a joiner can neither place nor break a Hearth: that host's server keeps a second copy of the
   world whose Place table the host's rules never see. The host's own seats are unaffected (BRIDGE, deleted with
   `--no-lend`).
-- On a `--no-lend` host the server's copy holds no Place the host's seats founded: the host's Place table is the host
-  client's, and the server's copy (the one its joiners' edits and window ops reach) never sees a founding. A joiner's
-  paid placement, planting, Shelf transfer or Feast there makes no row and earns no deed, and the guest rule does not
-  protect those places from that joiner, since the server's copy has no Place for it to apply to (BRIDGE, deleted with
-  `--no-lend`; the Hearth half of this is the limit above).
+- On a `--no-lend` host the server's copy and the host's Place table are two tables. A Place founded during the session
+  is absent from the server's copy (nothing copies a founding across): a joiner's paid placement, planting, Shelf
+  transfer or Feast there makes no row and earns no deed, and the guest rule does not protect that place from the joiner.
+  A Place loaded at hosting start exists on the copy as of that load: a joiner's deeds and admissions there go to the copy's
+  own table, which is never saved and diverges from the host's, and the guest rule there follows that table (a member the
+  host admitted this session can be refused as a guest, and a joiner admitted only on the copy may break members'
+  blocks). A Welcome (§7.3) follows the same split: a local seat's writes the host's table, a joiner's writes the copy's.
+  All of it is BRIDGE behaviour, deleted with `--no-lend`; the Hearth half of this is the limit above.
 - Mirror believes a window op's deposit within its believed-deposit bound, and serves a replayed op sequence (it keeps
   the highest sequence for diagnostics only), so a modified Mirror client can make a Gave it did not give, as it can
   already conjure believed items. A Strict seat cannot: its window is the server's own, and an action is judged
   against it. Mirror also counts a placement as paid only when the server's inventory copy took the item, so an
   honest Mirror joiner placing an item the copy does not hold (the shadow-inventory bridge, known debt in
-  CLAUDE.md) lands the block, authored, but earns no Built for it. A Strict seat does not have this gap.
+  CLAUDE.md) lands the block, authored, but earns no Built for it (a door's top half earns none either, since its bottom half paid nothing). A Strict seat does not have this gap.
 - A Strict seat has no block use as built (its campfire click closes its session), so it lights no keg or flame by
   hand until Strict block uses land, and S2's strike sends nothing from it (§7.5); a Mirror joiner and every local
   seat can. This is an explicit exception to the plan's Mirror and Strict parity rule: typed routing, validation

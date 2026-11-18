@@ -255,3 +255,60 @@ fn an_ordinary_correction_after_a_refused_protected_retry_settles_what_was_owed(
     assert!(connected(&j));
     j.assert_honest("an open after an ordinary correction");
 }
+
+/// Review of the B4 fix steps (item 6b) — the gate's `DoorPlace` arm. While a protection correction is owed, a typed
+/// door placement from a slot whose copies disagree (the client holds a door there, the server's copy holds nothing)
+/// waits at the head and is superseded: never refused, never counted towards the rate bound, nothing placed. The
+/// control: a slot both copies hold a door in is judged on the server's copy and served at once.
+#[test]
+fn a_strict_guests_door_placement_waits_when_its_copies_disagree_and_is_served_when_they_agree() {
+    let bottom = [43, 80, 40];
+    for agree in [false, true] {
+        let mut j = owed(&format!("owed-door-{agree}"));
+        j.inv.set_slot(3, Some(super::c3d_door_tests::doors(1)));
+        if agree {
+            j.hs.server.players[j.i].inventory.set_slot(3, Some(super::c3d_door_tests::doors(1)));
+        }
+        j.place_door(bottom, 3, crate::meta::Facing::North);
+        let action = j.newest_header();
+        let mut seen = None;
+        for tick in 0..30 {
+            j.pump();
+            assert!(connected(&j), "agree={agree}: still connected {tick} ticks on");
+            seen = seen.or(fate(&j, action));
+        }
+        let (expected, block) = if agree { (ActionFate::Accepted, crate::block::OAK_DOOR) } else { (ActionFate::Superseded, AIR) };
+        assert_eq!(seen, Some(expected), "agree={agree}");
+        assert_eq!(j.hs.server.world.get_block(bottom[0], bottom[1], bottom[2]), block, "agree={agree}: the door on the server");
+        assert_eq!(j.sp().strict_corrections.counted(), 0, "agree={agree}: no correction counted towards the rate bound");
+        j.assert_honest(&format!("a door placement, copies agreeing: {agree}"));
+    }
+}
+
+/// Review of the B4 fix steps (item 6b) — the gate's mined-tool clause. A break whose claimed hand is what the server's
+/// slot holds by item reference (a tool is named by its tier alone) but whose mined tool is of another kind there (the
+/// client holds a stone pickaxe in the slot, the server's copy a stone shovel) is judged on a window the server never
+/// made: it waits and is superseded, uncounted, and the guest's block stands. The control: the same tool on both copies
+/// is served and the block breaks.
+#[test]
+fn a_strict_guests_break_with_a_tool_its_copies_disagree_on_waits_and_is_served_when_they_agree() {
+    let mine = CELLS[2];
+    let tool = |t| ItemStack { item: Item::Tool(Tool::new(t, ToolMaterial::Stone)), count: 1 };
+    for agree in [false, true] {
+        let mut j = owed(&format!("owed-tool-{agree}"));
+        j.inv.set_slot(3, Some(tool(ToolType::Pickaxe)));
+        j.hs.server.players[j.i].inventory.set_slot(3, Some(tool(if agree { ToolType::Pickaxe } else { ToolType::Shovel })));
+        j.harvest(mine, 3);
+        let action = j.newest_header();
+        let mut seen = None;
+        for tick in 0..30 {
+            j.pump();
+            assert!(connected(&j), "agree={agree}: still connected {tick} ticks on");
+            seen = seen.or(fate(&j, action));
+        }
+        let (expected, block) = if agree { (ActionFate::Accepted, AIR) } else { (ActionFate::Superseded, STONE) };
+        assert_eq!(seen, Some(expected), "agree={agree}");
+        assert_eq!(j.hs.server.world.get_block(mine[0], mine[1], mine[2]), block, "agree={agree}: the guest's own block on the server");
+        assert_eq!(j.sp().strict_corrections.counted(), 0, "agree={agree}: no correction counted towards the rate bound");
+    }
+}
