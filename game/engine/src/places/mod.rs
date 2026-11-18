@@ -29,7 +29,7 @@ pub mod step;
 pub mod village;
 pub mod works;
 
-pub use hooks::free_here;
+pub use hooks::{free_here, paid_cells};
 
 #[cfg(test)]
 mod tests;

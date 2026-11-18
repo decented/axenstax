@@ -843,7 +843,7 @@ places, and honoured wherever the server reads the bit. Joiners stay paid in thi
   Callers that pass the decision: the local placement arm and a door's top half (one decision for both halves);
   `HostedServer::apply_edit_world` (placed branch, after `set_block`, `set_placed`, `record_author`; the decision is a new
   argument, `false` at its three callers: Mirror, Strict `strict_edit`, `strict_door`'s two halves). Callers that stay paid
-  because their blocks are in no class or are not C3's: crop, papyrus and hung-print arms, the Plan stamp (C3b), world systems.
+  because their blocks are in no class or are not C3's: crop, papyrus and hung-print arms, world systems. (The Plan stamp took the decision in C3b, §6.2.)
   `note_local_author(pidx, cell, free)` and `note_author(.., free)` get the real decision: a free placement makes no Built row.
 - *Takers.* `place_window(inv, slot, free)` and `joiner_inventory::check_placement(_hand)(.., free)` take the decision: a free
   placement takes nothing and a joiner's call passes `false`; `settle_joiner_placement` returns `!free` (paid) as its deed
@@ -879,11 +879,11 @@ places, and honoured wherever the server reads the bit. Joiners stay paid in thi
   gives 0 for `PlaceView.free` and for the Hearth window's body, so nothing is placed free in that process (before hosting or
   after, by the host's world or the owning server's copy) and a joiner's client never claims free there (C5). Plentiful and
   every other boon are unchanged. `hosted_server::host_world_mode()` (Owned or Lent) reads the same `is_no_lend()`, so one
-  reader decides both (a test build keeps the flag per thread, so the real setter and reader are tested without
+  reader decides both (C3b; a test build keeps the flag per thread, so the real setter and reader are tested without
   switching the process-wide flag on). It says that nothing is *placed* free there, not that nothing free is ever there: see
   §15. Delete it with `--no-lend`.
 - *Not in C3.* The wire claim and `NotFree` (C5); chunk records and interrupted saves (C4, so "after a restart" is not
-  tested yet); Plans paying per cell (C3b); the Hearth window and the hotbar note (C6).
+  tested yet); (Plans paying per cell are C3b, built: §6.2); the Hearth window and the hotbar note (C6).
 
 **As built (S3, step C2): the mill machine.** The records and the cycle are `places/works.rs` (kinds, periods, the
 "working" rule `is_working`, `follow_block`, `sweep`, `restore`, the Stone Mill's placement rule), `places/mill.rs`
@@ -1026,7 +1026,12 @@ so a new block must be classed or explicitly left out):
   (a conduit with no block entity of its own), so a container or a conduit is never free and never vanishes. The test
   `every_block_is_classed_or_explicitly_left_out` walks every id the registry knows: each is in exactly one class or in
   an explicit left-out list with a one-word reason group, so a new block fails it until it is classed. No classed block
-  falls (only sand and gravel have gravity, and both are unclassed).
+  falls (only sand and gravel have gravity, and both are unclassed). The exclusion takes precedence over the lists
+  [D] (S3, review of C1, C3b): a block with a block entity or per-cell state (a sign, a drying rack, a chest) is in no
+  list, whichever family it looks like. `left_out` is independent of `class_of` (it never asks it), so a block in a
+  class and in an exclusion arm fails the test's `both` branch; the excluded stone variant families (sandstone,
+  granite, marble, limestone, slate and deepslate) are named one by one, so a new variant family never inherits
+  "rock" and must be decided; the Hearth's reason is "place", a Works block's "works", a drying rack's "entity".
 
 Rules, inside a place where the class is in `free`:
 1. **Placing a block of the class takes nothing from the stack**, and the cell is marked free (its provenance,
@@ -1062,7 +1067,7 @@ restore leave it alone, and `discard_column`, `remove_chunk`, `retain_sections` 
 chunk (a mask beside a chunk it leaves held, an evicted one, is kept) [D] (S3 spec check, 2026-11-18; S3, review of C3,
 2026-11-18). The rules:
 - **set** by the free-placement writer right after `World::place_player_block_as`, on every path that places free:
-  the local placement arms and a Plan build's free cell (both through `place_player_block_as`), and a joiner's
+  the local placement arms and a Plan build's free cell (both through `place_player_block_as_deciding`), and a joiner's
   accepted edit (Mirror and Strict), whose site is `apply_edit_world`'s placed branch, after `set_block`,
   `set_placed` and `record_author`. A door's two
   halves always carry the same bit: the local door arm and Strict's `serve_strict_door_place` mark both cells from
@@ -1133,6 +1138,22 @@ Which cells were paid is therefore saved by what already exists: a placed cell h
 unplaced paid cells are the anchor's `locked_materials`. `ConstructionAnchorData` gains no field: it sits nested in
 the middle of the save, and growing it would shift every later byte. An NPC Builder commission (`builder.rs`,
 client-only, `builder_credit` set) never places free [P].
+
+**As built (S3, step C3b): a Plan pays per cell.** [D] (S3, C3b, 2026-11-18). `places::paid_cells(world, plan, anchor,
+rotations)` (`places/hooks.rs`) counts, at each rotated destination (`anchor + (rx, 1 + ry, rz)`), only the cells for
+which `free_here` is false. `plan::start_build` locks that list, and `plan::inventory_has_materials` and
+`plan::lock_materials_for_mode` take it as their argument (the ghost preview in `game_loop.rs` builds it from the
+world, anchor and rotation it is drawing), so the check, the lock and the tint can never disagree; a bag short of the
+paid cells is refused with the paid count. `plan::tick_build_reporting` decides every cell again, after the guards for
+a new write (the exact Works match, the claim, `plan_skips`, the Commons) and before the write: for a build that holds
+its own materials (not one started in Creative, not a commission, which pays for every cell outside the anchor), a
+cell free now is written through `place_player_block_as_deciding` with the free bit and takes nothing (anything locked
+for it stays locked), a paid cell takes its unit from `locked_materials`, and a paid cell with no unit of its block
+left locked (the Place slipped since the start) is skipped at no cost and counted in `build_skips`, so nothing is
+conjured. A free stamp makes no Built row for the starter, as a free hand placement makes none. A resumed build runs
+the same decision for each cell it has left, and `cancel_build` refunds exactly what is still locked. Nothing is saved
+for the decision (§11.2). A build saved before this step locked every cell, so it resumes with every cell backed.
+Tests: `plan_paid_cells.rs`.
 
 **Every site that takes or checks a placed block** asks `places::free_here(world, cell, block) -> bool` (above), and passes the answer through reservation, prediction, execution and
 recovery, not only to the final take, or the client, the joiner shadow and the Strict window disagree:
@@ -1746,7 +1767,7 @@ at the moment the blast or flame resolves. Every blast and every ignition calls 
 | Fluids | `water`, `lava`, `fluids::place_source` | untouched: fluids flow into air only | untouched | untouched |
 | Falling | `falling_blocks::tick_falling_blocks` | not a falling block | falls keeping its author and provenance; it never displaces a water cell that `spares(world, cell, None)`, but lands on top of it | as the piston row |
 | Plan stamp, cells already standing | `plan::tick_build_reporting` | skipped, as a Commons-protected cell is | skipped unless the build's starter is its author or a member | a stamp over it ends its unkept eligibility, with no kept credit (`forget_cells`); a kept mark already made stays |
-| Plan stamp, a cell of the Plan that is one of these blocks | `plan::tick_build_reporting` | a Hearth cell is always skipped (founding is by hand only), and so is a cell already holding any Hearth block, whether or not a standing Place names it (a pace-0 or operator-placed Hearth too, C2g); a cell holding a container (a chest of any tier, a Shelf, a furnace and the other item-holding block entities) is skipped too, so a stamp never destroys stored items (C2g); a Works cell is placed only if its placement rule holds (the Stone Mill's natural stone, §5.3), and then gets its power device and machine record as a hand placement does (a Plan stamp makes a power device for every power block it places, §5.6), before any material is taken; otherwise skipped (`places::protect::plan_skips` holds the Stone Mill's natural-stone rule). Skipped cells cost nothing and their items come back with the leftovers | not applicable | not applicable |
+| Plan stamp, a cell of the Plan that is one of these blocks | `plan::tick_build_reporting` | a Hearth cell is always skipped (founding is by hand only), and so is a cell already holding any Hearth block, whether or not a standing Place names it (a pace-0 or operator-placed Hearth too, C2g); a cell holding a container (a chest of any tier, a Shelf, a furnace and the other item-holding block entities) is skipped too, so a stamp never destroys stored items (C2g); a Works cell is placed only if its placement rule holds (the Stone Mill's natural stone, §5.3), and then gets its power device and machine record as a hand placement does (a Plan stamp makes a power device for every power block it places, §5.6), before any material is taken; otherwise skipped (`places::protect::plan_skips` holds the Stone Mill's natural-stone rule). Skipped cells cost nothing and their items come back with the leftovers. Every other cell is decided for its cost as it is stamped (§6.2, C3b): free now, written free and taking nothing; paid now, from the locked materials; paid now with none locked, skipped at no cost | not applicable | not applicable |
 | Growth, leaf decay, path wear, a bear eating a crop | `growth`, `LeafDecay::tick`, `path_wear::tick_wear`, `sim_mobs` | untouched: each writes only into air, leaves, grass or crops | a bear may still eat a crop | a sapling grown into a tree, or a crop a bear eats, ends its eligibility (the day mark's test fails); a crop growing a stage keeps counting |
 | Dispensers | `dispenser::realise_order` | untouched: water and lava go into air (the fluids row), bone meal onto a crop, and ignition through `FireSystem::ignite` (the fire row) | as those rows | as those rows; bone meal on a crop keeps it counting |
 | Operator region commands | `worldedit::write_cell` (`/fill` and the rest) | not protected: an operator's cheat, flagged in the World Integrity Ledger; a Hearth written over is a broken Hearth (§3.1: its Place is removed, or a village's hearth cleared, at once), and a Works block written over loses its device and its machine record (§5.6) | not covered | ends its unkept eligibility (`forget_cells`); a kept mark stays |
@@ -2081,7 +2102,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   sentence its test checks; for S3's blocks (layout revision 10 to 11, save format 74 to 75) the block pins in
   `block.rs` (`!is_known(HEARTH + 1)` and `LANTERN + 1 == HEARTH` gain `HEARTH + 1 == SAWMILL`,
   `SAWMILL + 1 == STONE_MILL` and `!is_known(STONE_MILL + 1)`), `test_integration/feast.rs`'s `SAVE_LAYOUT_REVISION`
-  and the `save_format.rs` footer row and tripwire (not `building_variants.rs`, which only has comments); the checkpoint mutation row (`save_fields!` in
+  and the `save_format.rs` footer row and tripwire, and the registry-length assertion in `test_integration/building_variants.rs` (C1 updated it; it fails if left alone); the checkpoint mutation row (`save_fields!` in
   `test_integration/authority_checkpoint_mutation.rs`); `sim_digest`; the export rule (`world_archive`); the handover
   rule (`handover/live/eligibility.rs`, `neutralise`).
 - **Lifetime.** All of this is world state held on `World` (`World::places`: the Place table, `lived_ticks`,
@@ -2219,7 +2240,8 @@ PlaceView { cx: i32, cz: i32, incarnation: u32, hearth_y: i16, stage: u8, villag
             free: u8 (bits), safe: bool, fed: bool, turning: u8 (rung or 255), step: u8 (0 to 3),
             you_are_member: bool }
 PlaceGone { cx: i32, cz: i32, incarnation: u32 }
-// `plentiful` and `free` bits are `Material::bit`: Wood 1, Stone 2, Iron 4.
+// `plentiful` is the rung bits (`Rung::index()`): Food 1, Wood 2, Stone 4, Iron 8, Air 16. Only `free` is `Material::bit`:
+// Wood 1, Stone 2, Iron 4.
 ```
 
 - **Interest**: the Places with at least one column the joiner has been pushed (`ClientChunkPush::sent_columns`, as

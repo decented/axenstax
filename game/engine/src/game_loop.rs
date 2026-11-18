@@ -12215,8 +12215,10 @@ impl super::GameState {
                         new_rot,
                         &player_positions,
                     );
+                    // Tier 3 S3 (T §6.2, C3b) — the tint asks for the paid cells only, the same list
+                    // `start_build` locks from.
                     let sufficient = crate::plan::inventory_has_materials(
-                        &rotated,
+                        &crate::places::paid_cells(&self.world, &plan, new_anchor, new_rot),
                         &self.players[pidx].inventory,
                     );
                     let tint = crate::plan::ghost_tint(check, sufficient, self.is_creative);

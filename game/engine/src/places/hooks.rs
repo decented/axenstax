@@ -36,6 +36,29 @@ pub fn free_here(world: &World, cell: Cell, block: BlockId) -> bool {
         .is_some_and(|class| super::boons::class_free_at(&world.places, world.pace, cell.0, cell.2, class))
 }
 
+/// Tier 3 S3 (T §6.2, C3b) — what a Plan build at `anchor` (turned `rotations` quarter turns) costs, cell by
+/// cell: the `(block, count)` shopping list of only the cells whose destination is NOT free right now
+/// (`free_here` false at that cell for that block). The destination is the one the stamp computes
+/// (`plan::tick_build_reporting`): the anchor plus the rotated offset, one above the foundation. It is the
+/// one list `plan::start_build` locks from, the material check (`plan::inventory_has_materials`) and the
+/// ghost preview's tint read, so a player is asked only for the paid cells. A world in Creative, with no
+/// pace or in a `--no-lend` process has no free cell, so it counts every cell as before.
+pub fn paid_cells(
+    world: &World,
+    plan: &crate::plan::PlanData,
+    anchor: (i32, i32, i32),
+    rotations: u8,
+) -> ahash::AHashMap<BlockId, u32> {
+    let mut counts = ahash::AHashMap::new();
+    for c in crate::plan::rotate_cells(&plan.cells, rotations, plan.width, plan.depth) {
+        let dest = (anchor.0 + i32::from(c.rx), anchor.1 + 1 + i32::from(c.ry), anchor.2 + i32::from(c.rz));
+        if !super::free_here(world, dest, c.block_id) {
+            *counts.entry(c.block_id).or_insert(0u32) += 1;
+        }
+    }
+    counts
+}
+
 /// Tier 3 S3 (T §6.2) — the free half of a local placement (standalone, the lending host's own seats,
 /// solo-hosted): `placeable`, the block the hand would put at `cell` when that placement is free, or `None`
 /// when it is paid (the caller's takers then run as they always did). Nothing is taken: the one held

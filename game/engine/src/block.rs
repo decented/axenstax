@@ -991,11 +991,26 @@ pub fn is_any_planks(id: BlockId) -> bool {
 /// Can fire consume this block? Derived match over the wood families (the
 /// `light_emission` idiom — never a hardcoded list inside `fire::FireSystem`,
 /// so a future mod-API / new block family extends it in one place).
+///
+/// Tier 3 S3 (T §7.5, review of C1) — a block keyed by its cell (the Hearth and the Works blocks,
+/// `places::protect::is_cell_keyed`) is never flammable, whichever family a later change puts it in:
+/// the veto is in THIS shared rule, so a hand strike, a dispenser, lava, lightning and spreading fire
+/// (all read it) leave it standing, as a joined `FIRE` edit over it is refused.
 pub fn flammable(id: BlockId) -> bool {
-    is_any_log_block(id)
+    let burns = is_any_log_block(id)
         || is_any_leaves(id)
         || is_any_planks(id)
-        || crate::building_variants::flammable(id)
+        || crate::building_variants::flammable(id);
+    #[cfg(test)]
+    let burns = burns || TEST_FLAMMABLE.with(|c| c.get() == Some(id));
+    burns && !crate::places::protect::is_cell_keyed(id)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's block that the wood families would burn if it were in one (the calling thread's alone),
+    /// so the cell-keyed veto in [`flammable`] is observable: no Works block is in a family today.
+    pub(crate) static TEST_FLAMMABLE: std::cell::Cell<Option<BlockId>> = const { std::cell::Cell::new(None) };
 }
 
 /// Predicate: is this BlockId any species' log?

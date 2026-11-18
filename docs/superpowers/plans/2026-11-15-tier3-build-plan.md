@@ -30,15 +30,15 @@ safe by default for every player.
   | `WorldSave` fields; layout revision; save format | 64; 10; 74 |
   | `PROTOCOL_VERSION`; last packet tag; last `EntityKind` | 103; 82 used (`HearthView`) and 81 held; 39 (`Projectile`) |
   | `ItemAction`; `ItemNote` | `Hearth` is 16; up to 33 (`NoSuchGuest`) |
-  | `SimSystem` count; atlas layers | 29; 512 (highest index 511) |
+  | `SimSystem` count; atlas layers | 30 (it already counts `Places`); 512 (highest index 511) |
   | Wood species; grove bits | 7; bits 0 to 6 |
 
   The table was corrected at the S3 spec check (2026-11-18) against the code after S1 and S2; at release 0.2.41 itself
   the figures were 380, 63, 9, 72, 101 and 79. S3 takes blocks 382 and 383, layout revision 10 to 11, save format 74 to
   75 and protocol 103 to 104. The real pins S3 moves are `block.rs` (`!is_known(HEARTH + 1)` and
   `LANTERN + 1 == HEARTH` gain `HEARTH + 1 == SAWMILL`, `SAWMILL + 1 == STONE_MILL` and `!is_known(STONE_MILL + 1)`),
-  `test_integration/feast.rs`'s `SAVE_LAYOUT_REVISION`, and the `save_format.rs` footer row and tripwire; not
-  `building_variants.rs`, which only has comments. Block 384, field 65, tag 81 and entity 40 are still free, and the
+  `test_integration/feast.rs`'s `SAVE_LAYOUT_REVISION`, the `save_format.rs` footer row and tripwire, and the
+  registry-length assertion in `test_integration/building_variants.rs` (C1 updated it). Block 384, field 65, tag 81 and entity 40 are still free, and the
   chunk lengths 8,192 and 8,704 and the proposed 9,216 are unaffected. A grave now holds 37 slots, but that is a list length and not a save-layout
   change. Line numbers quoted in the specs may have drifted again; find a function by its name.
 - **The wood baseline (0.2.41, checked against the code; T §5.2, §5.4, §6.2).** Logs keep their tree's kind, so S3

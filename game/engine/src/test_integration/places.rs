@@ -349,6 +349,52 @@ fn a_works_block_survives_a_keg_a_piston_and_fire() {
     }
 }
 
+/// Review of C1 (C3b): the cell-keyed veto is in the ONE shared flammability rule (`block::flammable`), so
+/// every standalone fire path honours it, not only the joined-edit veto. No Works block is in a wood family
+/// today, so the test makes each one burn-able the way a family would (`block::TEST_FLAMMABLE`, this thread's
+/// alone) and runs a hand strike (`hand_strike::strike`), a dispenser's ignite (the same `FireSystem::ignite`
+/// call `dispenser.rs` makes) and spreading fire next to it: all leave it standing. The control is the same
+/// seam on a plain block that no veto covers (a stone), which they do take. Fails with the veto removed.
+#[test]
+fn fire_on_every_standalone_path_leaves_a_works_block_even_if_a_family_would_burn_it() {
+    let reg = crate::block::BlockRegistry::new();
+    let cell = (40, 64, 40);
+    for works in [block::SAWMILL, block::STONE_MILL, block::HEARTH] {
+        crate::block::TEST_FLAMMABLE.with(|c| c.set(Some(works)));
+        assert!(!crate::block::flammable(works), "block {works}: the rule vetoes a cell-keyed block");
+        let mut h = host(2);
+        let w = &mut h.server.world;
+        w.set_block(cell.0, cell.1, cell.2, works);
+        let mut fire = FireSystem::new();
+        assert!(!fire.can_ignite(w, cell.0, cell.1, cell.2), "block {works}: no ignition is judged to take");
+        // A hand strike (flint and steel, the Firestarter).
+        assert!(crate::hand_strike::strike(w, &mut fire, &reg, cell, 0, None).is_none(), "block {works}: a strike takes nothing");
+        assert!(!crate::hand_strike::would_take(w, &fire, cell));
+        assert_eq!(w.get_block(cell.0, cell.1, cell.2), works);
+        // A dispenser's ignite, lava and lightning: the same call.
+        assert!(!fire.ignite(w, cell.0, cell.1, cell.2, 0, None), "block {works}: a dispenser lights nothing here");
+        assert_eq!(fire.active(), 0);
+        // Spreading fire beside it.
+        w.set_block(cell.0, cell.1, cell.2 + 1, block::OAK_PLANKS);
+        w.set_block(cell.0 + 1, cell.1, cell.2, block::OAK_PLANKS);
+        w.set_block(cell.0, cell.1, cell.2 - 1, block::OAK_PLANKS);
+        assert!(fire.ignite(w, cell.0 + 1, cell.1 + 1, cell.2, 0, None), "control: fire above the planks takes");
+        for t in 1..400 {
+            fire.tick(w, t, false, true);
+            assert_eq!(w.get_block(cell.0, cell.1, cell.2), works, "block {works}: spread never takes it (tick {t})");
+        }
+        // The control: the same seam on a block no veto covers does burn.
+        crate::block::TEST_FLAMMABLE.with(|c| c.set(Some(block::STONE)));
+        let mut h = host(2);
+        let w = &mut h.server.world;
+        w.set_block(cell.0, cell.1, cell.2, block::STONE);
+        let mut fire = FireSystem::new();
+        assert!(crate::block::flammable(block::STONE), "control: a stone the seam burns");
+        assert!(crate::hand_strike::strike(w, &mut fire, &reg, cell, 0, None).is_some(), "control: and a strike takes it");
+        crate::block::TEST_FLAMMABLE.with(|c| c.set(None));
+    }
+}
+
 #[test]
 fn a_hearth_stays_in_its_cell_when_the_air_under_it_goes_and_when_water_flows_by() {
     let mut h = host(2);

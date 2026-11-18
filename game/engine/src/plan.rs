@@ -1281,8 +1281,9 @@ pub enum BuildStartError {
 }
 
 /// Aggregate the cells of a plan into a `(block_id, count)` shopping
-/// list. Used by both `lock_materials_for_mode` and the Inspect dialog.
-/// Pure.
+/// list of EVERY cell. A Plan build asks `places::paid_cells` instead (only the cells whose
+/// destination is not free); this one is the NPC Builder commission's (`builder.rs`), which pays for
+/// every cell at the start. Pure.
 pub fn cell_block_counts(cells: &[CapturedCell]) -> ahash::AHashMap<BlockId, u32> {
     let mut counts = ahash::AHashMap::new();
     for c in cells {
@@ -1294,14 +1295,16 @@ pub fn cell_block_counts(cells: &[CapturedCell]) -> ahash::AHashMap<BlockId, u32
 /// Spec 24 Phase 8 — read-only sufficiency check used by the ghost
 /// preview to decide between Green and Yellow tints. Mirrors the
 /// verify pass at the top of `lock_materials_for_mode` without
-/// mutating the inventory. Returns `true` if every block in `cells`
+/// mutating the inventory. Returns `true` if every block in `counts`
 /// is present in `inventory` in sufficient quantity.
+///
+/// Tier 3 S3 (T §6.2, C3b) — `counts` is the PAID cells' list, `places::paid_cells`: a cell whose
+/// destination is free costs nothing, so the check, the lock and the tint all ask for the same list.
 pub fn inventory_has_materials(
-    cells: &[CapturedCell],
+    counts: &ahash::AHashMap<BlockId, u32>,
     inventory: &crate::inventory::Inventory,
 ) -> bool {
-    let counts = cell_block_counts(cells);
-    for (&block_id, &needed) in &counts {
+    for (&block_id, &needed) in counts {
         if inventory_block_count(inventory, block_id) < needed {
             return false;
         }
@@ -1330,19 +1333,21 @@ pub fn inventory_block_count(
 /// returns `Ok(vec![])` without touching the inventory; in survival
 /// it verifies + decrements the inventory and returns the locked
 /// stack snapshot.
+///
+/// Tier 3 S3 (T §6.2, C3b) — it locks the `counts` it is given, which `start_build` takes from
+/// `places::paid_cells` (only the cells whose destination is not free at the start).
 pub fn lock_materials_for_mode(
     mode: &str,
-    cells: &[CapturedCell],
+    counts: &ahash::AHashMap<BlockId, u32>,
     inventory: &mut crate::inventory::Inventory,
 ) -> Result<Vec<crate::item::ItemStack>, BuildStartError> {
     if mode == "creative" {
         // Creative — no inventory touched, no locking.
         return Ok(Vec::new());
     }
-    // Survival — count requirements then verify.
-    let counts = cell_block_counts(cells);
+    // Survival — verify the requirements.
     // Verify before mutating so a partial decrement can't leak.
-    for (&block_id, &needed) in &counts {
+    for (&block_id, &needed) in counts {
         let owned = inventory_block_count(inventory, block_id);
         if owned < needed {
             return Err(BuildStartError::MissingMaterials(block_id, needed, owned));
@@ -1350,7 +1355,7 @@ pub fn lock_materials_for_mode(
     }
     // Decrement + build snapshot.
     let mut locked = Vec::new();
-    for (&block_id, &needed) in &counts {
+    for (&block_id, &needed) in counts {
         let mut remaining = needed;
         // Walk slots until decrement satisfied.
         for i in 0..36 {
@@ -1407,7 +1412,10 @@ pub fn start_build(
     }
     // Lock materials before placing the anchor — if locking fails the
     // anchor block doesn't get placed.
-    let locked_materials = lock_materials_for_mode(mode, &plan.cells, inventory)?;
+    // Tier 3 S3 (T §6.2, C3b) — only the cells whose destination is not free now are paid for at the
+    // start; each cell is decided again when the stamp reaches it (`tick_build_reporting`).
+    let paid = crate::places::paid_cells(world, &plan, anchor, rotations);
+    let locked_materials = lock_materials_for_mode(mode, &paid, inventory)?;
     let is_creative_build = mode == "creative";
     // Place the anchor block at (anchor.x, anchor.y, anchor.z) — but
     // the foundation cell at anchor.y is already solid (Phase 9 confirmed).
@@ -1545,6 +1553,21 @@ pub fn tick_build_reporting(
             next_index += 1;
             continue;
         }
+        // Tier 3 S3 (T §6.2, C3b) [D] (S3, C3b, 2026-11-18) — the cell's cost is decided HERE, again, whatever
+        // the start said (a resumed build decides every cell it has left again, so nothing is paid or
+        // refunded twice). Only a Survival build that holds its own materials has a cost to decide:
+        // a build started in Creative spent nothing, and a commission paid for every cell outside the anchor
+        // (`builder_credit`), so neither places free or skips for want of a lock.
+        //   - free now: placed free (takes nothing, takes the free bit); anything locked for it stays locked;
+        //   - paid now, with its block locked: takes the locked unit below;
+        //   - paid now with none locked (the Place slipped since the start): skipped, costing nothing.
+        let own_materials = !data.is_creative_build && data.builder_credit.is_none();
+        let free = own_materials && crate::places::free_here(world, (wx, wy, wz), cell.block_id);
+        if own_materials && !free && !has_locked(&new_locked, cell.block_id) {
+            skipped.push(cell.block_id);
+            next_index += 1;
+            continue;
+        }
         // Tier 3 S2 (T §7.5, the guest rule) — nor over a block another player placed in a place the
         // starter is not of: the build's starter is its actor, so a stamp is skipped unless the
         // starter is that block's author, the place's founder or one of its members. Same cost: none.
@@ -1575,7 +1598,7 @@ pub fn tick_build_reporting(
         // The old device goes before the new block is written, so the cleanup cannot delete a block
         // entity that the write itself makes (a hive's), and the new one follows the write.
         release_power_device(world, (wx, wy, wz), standing, cell.block_id);
-        world.place_player_block_as(wx, wy, wz, cell.block_id, starter.as_ref());
+        world.place_player_block_as_deciding(wx, wy, wz, cell.block_id, starter.as_ref(), free);
         // Tier 3 S3 (T §5.6) — a stamp makes a power device for every power block it places, by the
         // same call a joiner's accepted edit uses (the device follows the block kind), and a Works
         // block's machine record with it. Before this a Plan-built Water Wheel or lamp had no device.
@@ -1590,15 +1613,16 @@ pub fn tick_build_reporting(
         // holds its materials outside the anchor (`builder_credit`), so its cells are paid for too;
         // a build started in Creative spent nothing and never earns, whatever the mode is by now.
         let mut paid = data.builder_credit.is_some();
-        if !data.is_creative_build && consume_locked(&mut new_locked, cell.block_id) {
+        if !free && !data.is_creative_build && consume_locked(&mut new_locked, cell.block_id) {
             paid = true;
         }
         // The starter is the placement's actor, so a paid stamp is noted for them like a hand
         // placement, under the name the roster shows now (empty for a starter who is not connected,
-        // or a seat with no roster name: a stamp may land after its starter has left).
-        if paid && let Some(key) = starter.as_ref() {
+        // or a seat with no roster name: a stamp may land after its starter has left). A free cell
+        // makes no Built deed row, as a free hand placement makes none (`free` is never paid).
+        if paid && !free && let Some(key) = starter.as_ref() {
             let name = world.places.roster.name_of(key).to_string();
-            crate::places::standing::note_author(world, (wx, wy, wz), key, &name, false);
+            crate::places::standing::note_author(world, (wx, wy, wz), key, &name, free);
         }
         next_index += 1;
     }
@@ -1627,6 +1651,11 @@ fn release_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, 
     {
         world.block_entities.remove(&cell);
     }
+}
+
+/// Does the build still hold a locked unit of `block`? (A stamp reads it before it writes.)
+fn has_locked(locked: &[crate::item::ItemStack], block: BlockId) -> bool {
+    locked.iter().any(|s| s.count > 0 && matches!(s.item, crate::item::Item::Block(b) if b == block))
 }
 
 /// Take one unit of `block` from the build's locked materials (Survival), dropping emptied stacks.
@@ -2781,7 +2810,7 @@ mod tests {
         let plan = PlanData::debug_3x3_stone();
         let mut inv = crate::inventory::Inventory::new();
         // Empty inventory — survival would fail; creative succeeds with no lock.
-        let locked = lock_materials_for_mode("creative", &plan.cells, &mut inv).unwrap();
+        let locked = lock_materials_for_mode("creative", &cell_block_counts(&plan.cells), &mut inv).unwrap();
         assert!(locked.is_empty());
         // Inventory wasn't touched.
         assert!(inv.slot(0).is_none());
@@ -2791,7 +2820,7 @@ mod tests {
     fn lock_materials_for_mode_decrements_inventory_in_survival() {
         let plan = PlanData::debug_3x3_stone();
         let mut inv = inv_with_blocks(&[(block::STONE, 12)]);
-        let locked = lock_materials_for_mode("survival", &plan.cells, &mut inv).unwrap();
+        let locked = lock_materials_for_mode("survival", &cell_block_counts(&plan.cells), &mut inv).unwrap();
         // Snapshot has 9 stone (the plan's requirement).
         assert_eq!(locked.len(), 1);
         assert!(matches!(locked[0].item, crate::item::Item::Block(b) if b == block::STONE));
@@ -2811,7 +2840,7 @@ mod tests {
     fn lock_materials_for_mode_refuses_when_survival_inventory_short() {
         let plan = PlanData::debug_3x3_stone();
         let mut inv = inv_with_blocks(&[(block::STONE, 5)]);
-        let res = lock_materials_for_mode("survival", &plan.cells, &mut inv);
+        let res = lock_materials_for_mode("survival", &cell_block_counts(&plan.cells), &mut inv);
         assert!(matches!(
             res,
             Err(BuildStartError::MissingMaterials(b, needed, owned))
@@ -3048,7 +3077,7 @@ mod tests {
         for s in 0..5 {
             inv.set_slot(s, Some(crate::item::ItemStack::new_block(block::STONE, 60))); // 5×60 = 300
         }
-        let locked = lock_materials_for_mode("survival", &cells, &mut inv).unwrap();
+        let locked = lock_materials_for_mode("survival", &cell_block_counts(&cells), &mut inv).unwrap();
         let total: u32 = locked.iter().map(|s| s.count as u32).sum();
         assert_eq!(total, 300, "all 300 locked, not truncated to 44");
         let left: u32 = inv.slots_iter().flatten()
@@ -3558,7 +3587,7 @@ mod tests {
     fn inventory_has_materials_true_when_empty_plan() {
         let inv = crate::inventory::Inventory::new();
         // No cells → no requirements → trivially sufficient.
-        assert!(inventory_has_materials(&[], &inv));
+        assert!(inventory_has_materials(&cell_block_counts(&[]), &inv));
     }
 
     #[test]
@@ -3566,7 +3595,7 @@ mod tests {
         let cells = vec![cell(0, 0, 0, block::STONE), cell(1, 0, 0, block::STONE)];
         let inv = crate::inventory::Inventory::new();
         // Empty inventory holds zero stone, but the plan needs 2 → short.
-        assert!(!inventory_has_materials(&cells, &inv));
+        assert!(!inventory_has_materials(&cell_block_counts(&cells), &inv));
     }
 
     #[test]
@@ -3576,7 +3605,7 @@ mod tests {
         // One stone block in inventory satisfies the one-stone plan.
         let added = inv.add_item(crate::item::ItemStack::new_block(block::STONE, 4)).is_none();
         assert!(added);
-        assert!(inventory_has_materials(&cells, &inv));
+        assert!(inventory_has_materials(&cell_block_counts(&cells), &inv));
     }
 
     #[test]
