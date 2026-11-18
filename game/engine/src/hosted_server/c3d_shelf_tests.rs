@@ -68,3 +68,28 @@ fn a_strict_joiners_shelf_gift_of_four_records_gave() {
     crate::places_phase::run(&mut s.world, &s.ecs, &s.biome_gen, &s.registry, &[at], &[], 24_000);
     assert_eq!(row(&hs).map(|r| r.earned), Some(DEED_GAVE), "Gave, a Strict joiner's gift judged for its own day");
 }
+
+/// A contested op counts nothing: another player's three items reach the Shelf in the slot the guest is
+/// about to empty, while the guest's mirror still shows its own four. The guest's click is judged
+/// against the real Shelf, differs from what it predicted (a take of 7, not 4) and commits nothing, so
+/// the day's net stays the guest's own four and the Shelf keeps all seven.
+#[test]
+fn a_contested_strict_shelf_op_commits_and_counts_nothing() {
+    let _g = crate::save::WorldsRootGuard::new("c3d-shelf-contested");
+    let (mut hs, mut j, cell, key) = strict_shelf("c3d-shelf-contested");
+    let who = guest(&hs, j.i);
+    let row = |hs: &HostedServer| hs.server.world.places.places[&key].pending.get(&who).cloned();
+    hs.server.players[j.i].inventory.set_slot(10, Some(ItemStack::new_block(crate::block::STONE, 4)));
+    j.click(&mut hs, ContainerClick::Deposit { slot: 10, all: true });
+    assert_eq!(row(&hs).map(|r| r.gave_net), Some(4), "the first gift is counted");
+    // Someone else's three, in the same stack, that the guest has not been told of.
+    let stack = hs.server.world.chest_at_mut((cell[0], cell[1], cell[2])).and_then(|c| c.slots[0].as_mut()).expect("the guest's four");
+    stack.count += 3;
+    let take = j.click(&mut hs, ContainerClick::Withdraw { slot: 0, all: true });
+    let (heard, _) = super::c3d_container_tests::heard_with_opens(&j.client);
+    assert_eq!(j.row(&mut hs, take), Some((take, crate::action_identity::ActionFate::NormalisedAcceptedNoop)), "the take is contested");
+    assert!(heard.rejects.iter().any(|m| m == crate::strict_admission::StrictTeardown::Unconfirmed.reason()), "the correction follows: {:?}", heard.rejects);
+    let shelf = hs.server.world.chest_at((cell[0], cell[1], cell[2])).expect("the shelf");
+    assert_eq!(shelf.slots.iter().flatten().map(|s| u32::from(s.count)).sum::<u32>(), 7, "nothing left the Shelf");
+    assert_eq!(row(&hs).map(|r| r.gave_net), Some(4), "a contested op counts nothing");
+}

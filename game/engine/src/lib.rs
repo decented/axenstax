@@ -2068,6 +2068,10 @@ impl GameState {
     pub fn set_play_mode(&mut self, mode: crate::play_mode::PlayMode) {
         self.play_mode = mode;
         self.is_creative = mode.is_creative();
+        // Tier 3 T §11.1, S2 (§7.2) — the Places flag follows at once too: the tick writes it at its
+        // start, so a frame action between a switch and the next fixed tick (a Feast Table, a Shelf)
+        // would otherwise judge its deed in the old mode.
+        self.world.places.creative = mode.is_creative();
         // The creative exemption follows at once (the death loop keeps it every
         // tick), so no hit lands between a switch and the next tick. It never
         // revives a dead body (`keep_creative_whole`).
@@ -2597,15 +2601,20 @@ struct App {
     state: Option<GameState>,
     /// D3 — handed to the `GameState` this app builds.
     local_routing: crate::local_routing::LocalRouting,
+    /// Tier 3 S2 (T §7.2) — the host's `standing_deeds` the launch asked for (`--standing-deeds`,
+    /// else `AXENSTAX_STANDING_DEEDS`; [`launch_standing_deeds`]), the starting value of the
+    /// `GameState` this app builds. The hosting panel overrides it for the session.
+    standing_deeds: u8,
     #[cfg(target_arch = "wasm32")]
     pending_state: std::rc::Rc<std::cell::RefCell<Option<GameState>>>,
 }
 
 impl App {
-    fn new(local_routing: crate::local_routing::LocalRouting) -> Self {
+    fn new(local_routing: crate::local_routing::LocalRouting, standing_deeds: u8) -> Self {
         Self {
             state: None,
             local_routing,
+            standing_deeds,
             #[cfg(target_arch = "wasm32")]
             pending_state: std::rc::Rc::new(std::cell::RefCell::new(None)),
         }
@@ -2653,7 +2662,8 @@ impl ApplicationHandler for App {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let state = pollster::block_on(GameState::new(window, self.local_routing));
+            let mut state = pollster::block_on(GameState::new(window, self.local_routing));
+            state.standing_deeds = self.standing_deeds;
             self.state = Some(state);
         }
 
@@ -2725,9 +2735,11 @@ impl ApplicationHandler for App {
             let pending = self.pending_state.clone();
             let window_clone = window.clone();
             let local_routing = self.local_routing;
+            let standing_deeds = self.standing_deeds;
             wasm_bindgen_futures::spawn_local(async move {
                 log::info!("WASM: starting GameState init...");
-                let state = GameState::new(window, local_routing).await;
+                let mut state = GameState::new(window, local_routing).await;
+                state.standing_deeds = standing_deeds;
                 log::info!("WASM: GameState init complete!");
                 *pending.borrow_mut() = Some(state);
                 // Trigger a redraw so the event loop picks up the new state
@@ -3440,6 +3452,14 @@ impl ApplicationHandler for App {
     }
 }
 
+/// Tier 3 S2 (T §7.2) — the `standing_deeds` a desktop client launch asks for, through the one
+/// shared parser (the dedicated server's: the command line wins over the environment, an empty
+/// environment value is unset, anything but a whole number from 1 to 4 is an error naming the flag).
+#[cfg(not(target_arch = "wasm32"))]
+fn launch_standing_deeds(args: &[String], env: Option<&str>) -> Result<u8, String> {
+    server_main::standing_deeds_from(args, env)
+}
+
 /// Desktop + dedicated-server entry point, called by the `src/main.rs` shim.
 ///
 /// Was `fn main()` before the lib/bin split; behaviour is unchanged, including
@@ -3565,6 +3585,19 @@ pub fn run() {
         return;
     }
 
+    // Tier 3 S2 (T §7.2) — the host's `standing_deeds` for a standalone game, a lending host, a
+    // `--no-lend` host and an online host (all this one client): `--standing-deeds N`, else
+    // `AXENSTAX_STANDING_DEEDS`. The client has no `--pace`; a bad value is handled as a bad
+    // `--solo-hosted` launch is: logged, printed, exit 2, before a window opens.
+    let standing_deeds = match launch_standing_deeds(&args, std::env::var("AXENSTAX_STANDING_DEEDS").ok().as_deref()) {
+        Ok(n) => n,
+        Err(why) => {
+            log::error!("{why}");
+            eprintln!("axenstax-engine: {why}");
+            std::process::exit(2);
+        }
+    };
+
     log::info!("Axe'n'Stax -- Prototype (Step 19: Splash + World Management)");
     log::info!("Controls: WASD=move, Mouse=look, LClick=break, RClick=place");
     log::info!("          1-9 or Scroll=select block, Space=jump, Ctrl=sprint, Shift=sneak");
@@ -3581,7 +3614,7 @@ pub fn run() {
     update_check::start_once(crate::graphics_settings::GraphicsSettings::load().online_relays);
 
     let event_loop = EventLoop::new().unwrap();
-    drive_event_loop(event_loop, local_routing);
+    drive_event_loop(event_loop, local_routing, standing_deeds);
 }
 
 /// Boot steps every native CLIENT entry point shares, run once the data root is
@@ -3632,9 +3665,9 @@ fn native_boot_services() {
 /// `android_lifecycle::AndroidShell`, which ends the loop (after the exit
 /// function's save) when the activity is being destroyed.
 #[cfg(not(target_arch = "wasm32"))]
-fn drive_event_loop(event_loop: EventLoop<()>, local_routing: crate::local_routing::LocalRouting) {
+fn drive_event_loop(event_loop: EventLoop<()>, local_routing: crate::local_routing::LocalRouting, standing_deeds: u8) {
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
-    let mut app = App::new(local_routing);
+    let mut app = App::new(local_routing, standing_deeds);
     #[cfg(target_os = "android")]
     event_loop
         .run_app(&mut crate::android_lifecycle::AndroidShell::new(&mut app))
@@ -3733,8 +3766,10 @@ pub fn android_main(app: android_activity::AndroidApp) {
             return;
         }
     };
-    // No argument dispatch on Android: always standalone single-player.
-    drive_event_loop(event_loop, crate::local_routing::LocalRouting::Standalone);
+    // No argument dispatch on Android: always standalone single-player. An APK has no command line
+    // and no environment to set `standing_deeds` from, so it starts at the default (the hosting
+    // panel still changes it for the session).
+    drive_event_loop(event_loop, crate::local_routing::LocalRouting::Standalone, crate::places::standing::DEFAULT_STANDING_DEEDS);
 }
 
 

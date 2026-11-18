@@ -61,12 +61,12 @@ impl GameState {
             .filter(|(j, s)| *j != pidx && !s.combat.dead)
             .map(|(j, s)| (j, s.player.pos));
         let base = self.players.len();
-        let joiners = self
-            .remote_players
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.health > 0.0)
-            .map(|(k, p)| (base + k, Vec3::new(p.x, p.y, p.z)));
+        // The joiners are the server's current living, in-world bodies, by server slot (never the
+        // render snapshot in `remote_players`, which can still hold a joiner who left this tick):
+        // the one list the shares and the standing keys below are both read from.
+        // A joiner's guest id is `base` plus its server slot, so it can never be taken for a seat.
+        let joiners: Vec<(usize, Vec3)> =
+            self.hosted_server.as_ref().map(|hs| hs.feast_joiners()).unwrap_or_default().into_iter().map(|(slot, at)| (base + slot, at)).collect();
         let guests = feast::gather(feast::cell_centre(cell), seats.chain(joiners), feast::villagers_in(&self.ecs));
         let tonight = self.night_calendar.tonight();
         let held_feast = match feast::hold(cell, held.as_ref(), &guests, feast::feasted_today(&self.world, cell, tonight)) {
@@ -85,8 +85,8 @@ impl GameState {
         let change = feast::convert(&mut self.world, cell, held_feast.guests, tonight);
         self.pending_block_changes.push(change);
         // Tier 3 S2 (T §7.2) — Feasted: the holder and every player who received a share. A share's
-        // `player` is a seat (below `base`) or a joiner this host draws (`base` + its index in
-        // `remote_players`, whose `player_index` is its slot on the server).
+        // `player` is a seat (below `base`) or a joiner (`base` + its server slot), from the one
+        // list the shares were drawn from.
         let mut feasting: Vec<(crate::authorship::AuthorKey, String)> = Vec::new();
         for who in std::iter::once(pidx).chain(held_feast.shares.iter().map(|share| share.player)) {
             let named = if who < base {
@@ -95,8 +95,7 @@ impl GameState {
                     (key, name)
                 })
             } else {
-                let slot = self.remote_players.get(who - base).map(|p| p.player_index as usize);
-                slot.and_then(|slot| self.hosted_server.as_ref().and_then(|hs| hs.standing_of_slot(slot)))
+                self.hosted_server.as_ref().and_then(|hs| hs.standing_of_slot(who - base))
             };
             feasting.extend(named);
         }

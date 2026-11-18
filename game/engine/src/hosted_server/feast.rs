@@ -53,6 +53,21 @@ impl HostedServer {
         Some((key, sp.display_name.clone()))
     }
 
+    /// Tier 3 S2 (T §7.2) — the joiners a local Feast may feed: the server's own living bodies that
+    /// are in the world now, each as its server slot and its position there. A joiner who left
+    /// (or died) since the host's last render snapshot is not here, so it gets neither a share nor
+    /// the deed. A lent host's own seats are not joiners; the caller takes them from its own bodies.
+    /// The same test `serve_feast` filters its guests on (`is_present_and_alive`).
+    pub(crate) fn feast_joiners(&self) -> Vec<(usize, glam::Vec3)> {
+        self.server
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, sp)| sp.server_simulated && sp.is_present_and_alive())
+            .map(|(j, sp)| (j, sp.player.pos))
+            .collect()
+    }
+
     /// Joiner `i` used the Feast Table at `cell` holding `held` in hotbar slot
     /// `hotbar_slot`. Refusals change nothing and take nothing.
     pub(super) fn serve_feast(&mut self, i: usize, seq: u32, cell: [i32; 3], hotbar_slot: u8, held: Option<crate::item::Item>) {

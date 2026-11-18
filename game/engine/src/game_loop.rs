@@ -20312,14 +20312,18 @@ impl super::GameState {
                         chest_pos,
                     );
                     #[cfg(test)]
-                    if let Some(crate::handover_game::TestHudClick::Chest(c)) = self.test_hud_click.take() {
-                        result.clicks.push(c);
+                    match self.test_hud_click.take() {
+                        Some(crate::handover_game::TestHudClick::Chest(c)) => result.clicks.push(c),
+                        Some(crate::handover_game::TestHudClick::Chests(cs)) => result.clicks.extend(cs),
+                        other => self.test_hud_click = other,
                     }
                     // C3b-1 — each click through the one container rule.
                     let ctx = self.container_ctx(pidx, false);
-                    // Tier 3 S2 (T §7.2) — the Shelf hook for a local seat: the items a Commons Shelf
-                    // holds before these clicks and after them (read only when it is one).
-                    let shelf_before = self.local_shelf_items(chest_pos);
+                    // Tier 3 S2 (T §7.2) — the Shelf hook for a local seat, after each committed click:
+                    // the items a Commons Shelf holds before a click and after it (read only when it is
+                    // one), so two transfers in one frame are two, and a frame whose transfers cancel
+                    // still makes the row and closes the older day.
+                    let mut shelf_items = self.local_shelf_items(chest_pos);
                     for click in &result.clicks {
                         let world = &mut self.world;
                         let p = &mut self.players[pidx];
@@ -20332,10 +20336,13 @@ impl super::GameState {
                                 &ctx,
                             );
                         }
-                    }
-                    if let (Some(before), Some(after)) = (shelf_before, self.local_shelf_items(chest_pos)) {
-                        let delta = i32::try_from(after - before).unwrap_or(if after < before { i32::MIN } else { i32::MAX });
-                        self.note_local_shelf(pidx, [chest_pos.0, chest_pos.1, chest_pos.2], delta);
+                        if let Some(before) = shelf_items {
+                            shelf_items = self.local_shelf_items(chest_pos);
+                            if let Some(after) = shelf_items {
+                                let delta = i32::try_from(after - before).unwrap_or(if after < before { i32::MIN } else { i32::MAX });
+                                self.note_local_shelf(pidx, [chest_pos.0, chest_pos.1, chest_pos.2], delta);
+                            }
+                        }
                     }
                     if result.close_requested {
                         self.players[pidx].open_chest = None;

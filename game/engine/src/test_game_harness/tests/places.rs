@@ -1217,3 +1217,144 @@ fn game_harness_a_local_seats_shelf_gift_and_feast_are_deeds_and_the_deed_choice
     local_shelf_and_feast(LocalRouting::Standalone, "gave-standalone");
     local_shelf_and_feast(LocalRouting::SoloHosted, "gave-solo");
 }
+
+// ── Tier 3 S2 step B4fc: the review of B4b (a departed guest, the switch to Creative, a frame's clicks) ──
+
+/// A joiner's body on the lent server beside the host's seats: verified by `[key; 32]`, in the
+/// world, standing at `at`. Returns its server slot.
+fn inject_joiner(hg: &mut HeadlessGame, key: u8, name: &str, at: Vec3) -> usize {
+    let hs = hg.state.hosted_server.as_mut().expect("a local authority");
+    let mut sp = crate::server::ServerPlayer::new(at);
+    sp.server_simulated = true;
+    sp.connected = true;
+    sp.awaiting_join = false;
+    sp.verified_pubkey = Some([key; 32]);
+    sp.display_name = name.to_string();
+    hs.server.players.push(sp);
+    hs.server.players.len() - 1
+}
+
+/// The host client's render snapshot of a joiner (`remote_players`), as the last tick left it.
+fn snapshot_joiner(hg: &mut HeadlessGame, slot: usize, at: Vec3) {
+    use crate::protocol::{item_kind, HeldWire, PlayerState};
+    hg.state.remote_players.push(PlayerState {
+        player_index: slot as u32,
+        x: at.x,
+        y: at.y,
+        z: at.z,
+        yaw: 0.0,
+        pitch: 0.0,
+        health: 20.0,
+        held_kind: item_kind::EMPTY,
+        held_id: 0,
+        anim_state: 0,
+        flags: 0,
+        skin_key: 0,
+        held_tool: HeldWire::NO_TOOL,
+        off_kind: item_kind::EMPTY,
+        off_id: 0,
+        off_tool: HeldWire::NO_TOOL,
+    });
+}
+
+/// A Feast Table at `table` with air above it.
+fn set_table(hg: &mut HeadlessGame, table: [i32; 3]) {
+    hg.state.world.set_block(table[0], table[1], table[2], block::FEAST_TABLE);
+    hg.state.world.set_block(table[0], table[1] + 1, table[2], block::AIR);
+}
+
+/// The host's seat holds a Feast beside a Place while two verified joiners stand at the table, and one of
+/// them disconnects in the tick: the server has released its body, the host client's render snapshot still
+/// lists it. The Feast is fed by what the server holds now: the joiner who stayed has a share and Feasted,
+/// the one who left has neither, and the marker counts one guest.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_local_feast_feeds_only_the_joiners_the_server_still_holds() {
+    let (mut hg, feet) = boot("feast-left", LocalRouting::SoloHosted);
+    let hearth = [feet[0] - 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    hg.logical_ticks(2);
+    let table = [feet[0], feet[1], feet[2] + 3];
+    set_table(&mut hg, table);
+    let near = Vec3::new(table[0] as f32 + 0.5, table[1] as f32, table[2] as f32 + 1.5);
+    let stayed = inject_joiner(&mut hg, 0x71, "Stayer", near);
+    let left = inject_joiner(&mut hg, 0x72, "Leaver", near);
+    for slot in [stayed, left] {
+        snapshot_joiner(&mut hg, slot, near);
+    }
+    hg.state.hosted_server.as_mut().unwrap().server.players[left].connected = false;
+    hold(&mut hg, 0, ItemStack::new_material(MaterialId::Bread, 8));
+    assert!(hg.state.use_feast_table(0, table), "the feast is held for the joiner who stayed");
+    assert_eq!(hg.state.world.get_block(table[0], table[1], table[2]), block::FEAST_MARKER);
+    assert_eq!(hg.state.world.meta_at(table[0], table[1], table[2]), 1, "one guest: the joiner who left is not fed");
+    let npub = |k: u8| AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&[k; 32]));
+    let place = place_of(&hg, hearth).expect("the Place stands");
+    assert_eq!(
+        place.pending.get(&npub(0x71)).map(|r| r.earned & crate::places::standing::DEED_FEASTED),
+        Some(crate::places::standing::DEED_FEASTED),
+        "the joiner who stayed feasted"
+    );
+    assert!(place.pending.get(&npub(0x72)).is_none(), "the joiner who left earned nothing: {:?}", place.pending.keys().collect::<Vec<_>>());
+}
+
+/// Seat 1 holds a Feast beside a Place founded by seat 0, in Survival (a control: the deed is made) or
+/// after a switch to Creative with no tick between the switch and the Feast (no deed: nothing was paid).
+fn guest_seat_feast(creative: bool, tag: &str) -> Option<u8> {
+    let (mut hg, feet) = boot(tag, LocalRouting::Standalone);
+    add_seat_1(&mut hg);
+    let hearth = [feet[0] - 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    hg.logical_ticks(2);
+    let table = [feet[0], feet[1], feet[2] + 3];
+    set_table(&mut hg, table);
+    hold(&mut hg, 1, ItemStack::new_material(MaterialId::Bread, 8));
+    if creative {
+        hg.state.set_play_mode(PlayMode::Creative);
+    }
+    assert!(hg.state.use_feast_table(1, table), "the feast is held");
+    place_of(&hg, hearth).and_then(|p| p.pending.get(&AuthorKey::Local(1))).map(|r| r.earned & crate::places::standing::DEED_FEASTED)
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_feast_held_between_a_switch_to_creative_and_the_next_tick_is_no_deed() {
+    assert_eq!(guest_seat_feast(false, "creative-control"), Some(crate::places::standing::DEED_FEASTED), "in Survival the Feast is a deed");
+    assert_eq!(guest_seat_feast(true, "creative-switch"), None, "in Creative nothing is paid and nothing is earned");
+}
+
+/// The local Shelf hook runs after each committed click: two one-item deposits in one frame are two
+/// transfers, and a frame whose deposit and withdrawal cancel still makes its row's day and closes the
+/// older one (the day's net is 0 but the row is of the new day).
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_local_shelf_hook_counts_every_click_of_a_frame() {
+    use crate::container_window::ContainerClick;
+    use crate::handover_game::TestHudClick;
+    let (mut hg, feet) = boot("shelf-clicks", LocalRouting::Standalone);
+    add_seat_1(&mut hg);
+    let hearth = [feet[0] - 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    hg.logical_ticks(2);
+    let guest = AuthorKey::Local(1);
+    let row = |hg: &HeadlessGame| place_of(hg, hearth).and_then(|p| p.pending.get(&guest)).cloned();
+    let pos = (feet[0] + 3, feet[1], feet[2]);
+    hg.state.world.set_block(pos.0, pos.1, pos.2, block::COMMONS_SHELF);
+    hg.state.world.insert_chest(pos, crate::chest::ChestData::for_tier(crate::chest::ChestTier::Shelf));
+    hg.state.players[1].inventory.set_slot(10, Some(ItemStack::new_block(block::STONE, 10)));
+    hg.state.players[1].open_chest = Some(pos);
+    let deposit_one = ContainerClick::Deposit { slot: 10, all: false };
+    // Day 0: two one-item deposits in one frame.
+    hg.state.test_hud_click = Some(TestHudClick::Chests(vec![deposit_one.clone(), deposit_one.clone()]));
+    hg.frames(1);
+    assert_eq!(row(&hg).map(|r| (r.gave_day, r.gave_net)), Some((0, 2)), "two transfers of one, in one frame");
+    // Day 1: a deposit and a withdrawal in one frame net to nothing, but the row is of day 1 and day 0 is closed.
+    hg.state.tick_counter = 24_000 + 3;
+    let withdraw_one = ContainerClick::Withdraw { slot: 0, all: false };
+    hg.state.test_hud_click = Some(TestHudClick::Chests(vec![deposit_one, withdraw_one]));
+    hg.frames(1);
+    let r = row(&hg).expect("the row");
+    assert_eq!((r.gave_day, r.gave_net), (1, 0), "the cancelling frame still closed day 0 and opened day 1");
+}

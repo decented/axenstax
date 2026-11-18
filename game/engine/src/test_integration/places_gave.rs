@@ -118,9 +118,14 @@ fn a_feast_records_feasted_for_the_holder_and_a_guest_with_a_share_not_a_member(
     assert_eq!(place.pending.get(&who(1)).map(|r| r.earned), Some(DEED_FEASTED), "so did a guest who got a share");
     assert!(!place.pending.contains_key(&who(2)), "a member has no row");
     assert!(!place.members.contains_key(&who(0)), "admission waits for the day mark");
-    let held = place.pending[&who(0)].last_deed_lived_day;
+    let held = [place.pending[&who(0)].last_deed_lived_day, place.pending[&who(1)].last_deed_lived_day];
 
-    // The next night, a second feast: a kind counts once, so nothing changes.
+    // The next night and the next lived day, a second feast: a kind counts once, so nothing changes,
+    // and neither guest's `last_deed_lived_day` (what the expiry of unearned progress reads) moves.
+    let day_before = rig.world().use_record.lived_day();
+    let next = 1000 + day_before + 1;
+    rig.world().use_record.begin_day(next);
+    assert!(rig.world().use_record.lived_day() > day_before, "the lived-day counter moved");
     rig.hs.server.night_calendar = crate::item_actions::NightCalendar::from_saved(1, Some(false));
     let table2 = rig.place(3, block::FEAST_TABLE);
     rig.give(0, 1, mat(MaterialId::Bread), 8);
@@ -128,7 +133,7 @@ fn a_feast_records_feasted_for_the_holder_and_a_guest_with_a_share_not_a_member(
     let place = &rig.world().places.places[&pk];
     assert_eq!(place.pending[&who(0)].earned, DEED_FEASTED, "doing it twice counts once");
     assert_eq!(place.pending[&who(1)].earned, DEED_FEASTED);
-    assert_eq!(place.pending[&who(0)].last_deed_lived_day, held);
+    assert_eq!([place.pending[&who(0)].last_deed_lived_day, place.pending[&who(1)].last_deed_lived_day], held, "neither guest's original day was refreshed");
 }
 
 // ── Two deeds and standing_deeds ──────────────────────────────────────────────────────────────
@@ -219,6 +224,7 @@ fn the_standing_deeds_flag_is_read_over_the_environment_and_a_bad_one_refuses_to
     let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert_eq!(parse(&args(&[]), None), Ok(2), "the default");
     assert_eq!(parse(&args(&[]), Some("3")), Ok(3), "the environment");
+    assert_eq!(parse(&args(&[]), Some("")), Ok(2), "an empty environment value is unset, as AXENSTAX_PACE's is");
     assert_eq!(parse(&args(&["--standing-deeds", "1"]), Some("3")), Ok(1), "the command line wins");
     assert_eq!(parse(&args(&["--standing-deeds", "4"]), Some("nonsense")), Ok(4), "even over a bad environment value");
     for n in 1..=4u8 {
@@ -232,4 +238,20 @@ fn the_standing_deeds_flag_is_read_over_the_environment_and_a_bad_one_refuses_to
     assert!(why.contains("--standing-deeds") && why.contains("AXENSTAX_STANDING_DEEDS"), "{why}");
     let why = parse(&args(&["--world", "w", "--standing-deeds"]), None).expect_err("a bare flag");
     assert!(why.contains("--standing-deeds"), "{why}");
+}
+
+/// The joiners a local Feast may feed are the server's living bodies in the world now: one that
+/// disconnected, was released or died since the host's last render snapshot is not among them.
+#[test]
+fn a_local_feast_asks_the_server_for_its_joiners_and_a_departed_one_is_not_among_them() {
+    use super::block_use::Rig;
+    let mut rig = Rig::dedicated("feast-joiners", 3);
+    let slots: Vec<usize> = rig.cs.iter().map(|c| c.slot).collect();
+    let listed = |rig: &Rig| rig.hs.feast_joiners().into_iter().map(|(slot, _)| slot).collect::<Vec<_>>();
+    assert_eq!(listed(&rig), slots, "every joiner in the world is listed, by server slot");
+    rig.hs.server.players[slots[1]].connected = false;
+    rig.hs.server.players[slots[2]].combat.dead = true;
+    assert_eq!(listed(&rig), vec![slots[0]], "one that left and one that died are not");
+    rig.hs.server.players[slots[0]].awaiting_join = true;
+    assert!(listed(&rig).is_empty(), "nor one still joining");
 }

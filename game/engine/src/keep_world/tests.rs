@@ -689,3 +689,30 @@ fn an_existing_keep_world_ignores_the_pace_flag() {
     assert_eq!(std::fs::read(crate::save::world_dir("old").join("world_meta.json")).unwrap(), before, "and its meta is not touched");
     assert_eq!(prepare_world("old", None), Ok(None), "no pace asked: nothing to say");
 }
+
+// --- standing_deeds (Tier 3 T §7.2) ---
+
+/// A Keep's server starts its `standing_deeds` from `--standing-deeds`, else `AXENSTAX_STANDING_DEEDS`
+/// (the flag wins), else 2; its world's table has it after one tick. A bad value refuses to open the
+/// world, as a bad `AXENSTAX_PACE` does, before anything is written; an empty environment value is unset.
+#[test]
+fn a_keep_starts_its_standing_deeds_from_the_flag_then_the_environment() {
+    let _worlds = crate::save::WorldsRootGuard::new("keep-standing-deeds");
+    let open = |world: &str, flags: &[&str], env: Option<&str>| {
+        let (joiners, joined) = mpsc::channel();
+        std::mem::forget(joiners); // the Keep's pipe reader holds this end for the process's life
+        open_world_with(world, 8, joined, &args(flags), env)
+    };
+    let mut hs = open("flagged", &["--keep-world", "--standing-deeds", "1"], Some("3")).expect("the world opens");
+    assert_eq!(hs.server.standing_deeds, 1, "the flag wins");
+    hs.tick();
+    assert_eq!(hs.server.world.places.standing_deeds, 1, "and the world's table has it after a tick");
+    assert_eq!(open("from-env", &["--keep-world"], Some("3")).expect("opens").server.standing_deeds, 3, "else the environment");
+    assert_eq!(open("empty-env", &["--keep-world"], Some("")).expect("opens").server.standing_deeds, 2, "an empty value is unset");
+    assert_eq!(open("default", &["--keep-world"], None).expect("opens").server.standing_deeds, 2, "else the default");
+    for (flags, env) in [(&["--standing-deeds", "5"][..], None), (&[][..], Some("many")), (&["--standing-deeds"][..], None)] {
+        let why = open("refused", flags, env).err().expect("a bad value refuses");
+        assert!(why.contains("--standing-deeds"), "{why}");
+    }
+    assert!(!crate::save::world_dir("refused").exists(), "nothing was written for a refused start");
+}

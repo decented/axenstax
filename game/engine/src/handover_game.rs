@@ -93,6 +93,8 @@ pub(crate) struct Fixture {
 #[derive(Clone, Debug)]
 pub(crate) enum TestHudClick {
     Chest(crate::container_window::ContainerClick),
+    /// Several clicks in the one frame (a scroll of two detents).
+    Chests(Vec<crate::container_window::ContainerClick>),
     Bounty(u32),
 }
 

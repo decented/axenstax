@@ -79,8 +79,12 @@ fn giving_and_taking_back_at_a_shelf_earns_no_deed() {
     assert_eq!(row(&rig).map(|r| (r.gave_net, r.earned)), Some((0, 0)), "the row records the net of the day");
     day_mark(&mut rig, 1);
     assert_eq!(row(&rig).map(|r| r.earned & DEED_GAVE), Some(0), "no deed for a gift taken back");
-    // Control: the same gift, kept on the Shelf, is the deed.
+    // Control: the same gift, kept on the Shelf, is the deed. The server's own counter moves to day 1
+    // first, as it would by now, so the gift is judged for the day it was made on (the real clock, not
+    // a day mark's).
+    rig.hs.server.tick_counter = 24_000 + 1;
     give_to_shelf(&mut rig, 4, 10);
+    assert_eq!(row(&rig).map(|r| (r.gave_day, r.gave_net)), Some((1, 4)), "the control's gift stands as day 1's net");
     rig.tick();
     day_mark(&mut rig, 2);
     assert_eq!(row(&rig).map(|r| r.earned & DEED_GAVE), Some(DEED_GAVE));
@@ -120,4 +124,31 @@ fn a_refused_shelf_op_counts_nothing() {
     assert_eq!(shelf_items(&rig, cell), 0, "the Shelf took nothing");
     assert!(row(&rig).is_none(), "a refused op makes no row and counts nothing");
     assert!(rig.tally(0).container_refused > 0, "the server did refuse it");
+}
+
+/// A refusal after the op was staged counts nothing either: the joiner's believed-deposit bound is spent
+/// by a first gift, so a second deposit of items its server copy does not hold is refused past it, after
+/// the shelf's side of it (a delta of 64) is worked out. The Shelf and the day's net stay as the first
+/// gift left them.
+#[test]
+fn a_shelf_deposit_refused_past_the_believed_bound_counts_nothing() {
+    let (mut rig, cell) = shelf_rig("shelf-believed");
+    rig.open(0, cell);
+    for slot in [10, 11] {
+        rig.cs[0].inv.set_slot(slot, Some(ItemStack::new_block(block::STONE, 64))); // the client's only
+    }
+    let eye = rig.eye(0);
+    rig.cs[0].click(ContainerClick::Deposit { slot: 10, all: true }, eye);
+    rig.cs[0].flush();
+    rig.tick();
+    assert_eq!(shelf_items(&rig, cell), 64, "the first stack is believed");
+    let r = row(&rig).expect("and noted");
+    assert_eq!((r.gave_net, rig.tally(0).container_believed), (64, 64));
+    // The bound is spent: the second deposit is refused after it was staged.
+    rig.cs[0].click(ContainerClick::Deposit { slot: 11, all: true }, eye);
+    rig.cs[0].flush();
+    rig.tick();
+    assert_eq!(rig.tally(0).container_refused, 1, "the server refused it past the bound");
+    assert_eq!(shelf_items(&rig, cell), 64, "the Shelf took nothing");
+    assert_eq!(row(&rig).map(|r| r.gave_net), Some(64), "and nothing was counted for it");
 }

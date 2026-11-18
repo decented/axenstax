@@ -101,6 +101,11 @@ const TICK_PATH_FILES: &[&str] = &[
     "places_reads.rs",
     // Tier 3 S2 — who lit a keg decides whether its blast clears a place's blocks.
     "places_fuse.rs",
+    // Tier 3 S2 (T §7.2) — the deeds Gave and Feasted are decided in these: a Strict guest's Shelf
+    // commit, a joiner's Feast and the shares every Feast hands out.
+    "hosted_server/strict_container.rs",
+    "hosted_server/feast.rs",
+    "feast.rs",
     "places_save.rs",
     "bloom/scan.rs",
     "bloom/eco.rs",
@@ -288,6 +293,16 @@ fn every_production_file_of_places_is_covered() {
         }
         let path = format!("places/{name}");
         assert!(files.contains(&path), "{path} is not covered by the tick determinism lint");
+    }
+}
+
+/// Tier 3 S2 (T §7.2) — the files that decide the deeds Gave and Feasted are on the list: a Strict
+/// guest's Shelf commit, a joiner's Feast and the shares every Feast hands out.
+#[test]
+fn the_deed_paths_are_covered() {
+    let files = covered_files();
+    for name in ["hosted_server/strict_container.rs", "hosted_server/feast.rs", "feast.rs"] {
+        assert!(files.iter().any(|f| f == name), "{name} is not covered by the tick determinism lint: {files:?}");
     }
 }
 

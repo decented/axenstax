@@ -386,6 +386,24 @@ fn open_world(
     max_players: usize,
     joined: mpsc::Receiver<Box<dyn crate::transport::ServerTransport>>,
 ) -> Result<HostedServer, String> {
+    let args: Vec<String> = std::env::args().collect();
+    open_world_with(world, max_players, joined, &args, std::env::var("AXENSTAX_STANDING_DEEDS").ok().as_deref())
+}
+
+/// [`open_world`] with the process's command line and `AXENSTAX_STANDING_DEEDS` passed in.
+///
+/// Tier 3 S2 (T §7.2): the Keep's server starts its `standing_deeds` policy from `--standing-deeds`,
+/// else `AXENSTAX_STANDING_DEEDS`, through the dedicated server's one parser. A bad value is
+/// handled as a bad `AXENSTAX_PACE` is: it refuses to open the world (`EXIT_WORLD`), before
+/// anything is read or written.
+fn open_world_with(
+    world: &str,
+    max_players: usize,
+    joined: mpsc::Receiver<Box<dyn crate::transport::ServerTransport>>,
+    args: &[String],
+    standing_deeds_env: Option<&str>,
+) -> Result<HostedServer, String> {
+    let standing_deeds = crate::server_main::standing_deeds_from(args, standing_deeds_env)?;
     // A world saved by a newer engine is refused before anything loads or
     // writes it (Spec 02 §8.4).
     if let Some(why) = crate::save::world_open_refusal(world) {
@@ -399,6 +417,7 @@ fn open_world(
     }
     let seed = crate::save::load_world_meta(world).seed;
     let mut hs = HostedServer::start_keep_world(world.to_string(), seed, max_players.max(1), joined)?;
+    hs.server.standing_deeds = standing_deeds;
     hs.server.set_sim_distance(crate::server_stream::DEFAULT_SIM_DISTANCE);
     hs.set_chunk_sync(crate::chunk_push::ChunkSync::Touched);
     crate::server_main::settle_pop_secret(world, &mut hs.server);

@@ -1155,7 +1155,9 @@ and `forget_cells` otherwise, a consumed centre keg of a guest's or an unlit-by-
 `note_feast(world, cell, guests)`. The Shelf hook is called after the op has committed: Mirror's `window_ops::serve_container`
 (delta from the real container before and after, over `real_pre` and `r_after`), Strict's `serve_strict_container_click`
 (after `replace_with`, so a contested op that commits nothing counts nothing) and the local chest arm in `game_loop.rs`
-(the Shelf's item count before and after the frame's clicks, through `GameState::note_local_shelf`). The delta is the
+(the Shelf's item count before and after each click of the frame, inside the click loop, through
+`GameState::note_local_shelf`: two one-item transfers in a frame are two, and a frame whose transfers cancel still makes the
+row and closes the older day). The delta is the
 change in the Shelf's item count, so a move of nothing, a refused op or a swap of two equal stacks is 0 and makes no row. A
 delta of 0 returns before anything else, so no row is made and no day is closed. Only a guest with a standing key is
 noted (a founder, a member, a Removed Place, Creative and no pace do nothing). The day mark's older-day step closes every
@@ -1164,16 +1166,28 @@ already earned changes nothing, `last_deed_lived_day` included: a kind counts on
 held, on the holder and on every player in `Feast::shares` (a guest who received nothing, because the stack was too small
 to go round, is not recorded): `hosted_server/feast.rs` for a joiner's feast (the holder's slot and each share's slot,
 through `HostedServer::standing_of_slot`) and `GameState::use_feast_table` for a local seat's (a seat by its key and
-roster name; a drawn joiner by its server slot). `standing_deeds` is `Places.standing_deeds`, a runtime field of the Place
+roster name; a joiner by its server slot). A local Feast's joiners, for the shares and for these keys alike, are the one
+list `HostedServer::feast_joiners` gives: the server's own living bodies in the world now (`is_present_and_alive`, the
+test the hosted Feast filters on), never the host client's render snapshot, which can still list a joiner who left in
+the tick; a joiner who left has neither a share nor the deed. `standing_deeds` is `Places.standing_deeds`, a runtime field of the Place
 table that is never saved and starts at the default 2 on every load: the authority writes it into its world at the start of
-every tick, as it does `creative` (`GameServer::sync_places_creative` for an owning server, from `GameServer.standing_deeds`;
+every tick, as it does `creative` (which `GameState::set_play_mode` also sets at once, so a frame action between a switch to
+Creative and the next fixed tick, a Feast or a Shelf transfer, judges its deed in the new mode) (`GameServer::sync_places_creative` for an owning server, from `GameServer.standing_deeds`;
 `GameState`'s tick for a standalone game, a lent world and a `--solo-hosted` world, from `GameState.standing_deeds`, and into
-a `--no-lend` host's own server). `places_phase::standing_deeds` reads it, 2 for any value outside 1 to 4. A dedicated server
-reads `--standing-deeds N`, else `AXENSTAX_STANDING_DEEDS` (the command line wins), at boot; a value that is not a whole
-number from 1 to 4 refuses to start with a message naming the flag, as a bad `--pace` does (`server_main::standing_deeds_choice`).
+a `--no-lend` host's own server). `places_phase::standing_deeds` reads it, 2 for any value outside 1 to 4. Every native entry
+point starts its policy from `--standing-deeds N`, else `AXENSTAX_STANDING_DEEDS` (the command line wins; an empty
+environment value is unset, as `AXENSTAX_PACE`'s is), through the one parser `server_main::standing_deeds_from`; a value
+that is not a whole number from 1 to 4 is an error naming the flag, handled as each entry point handles its other bad
+launch values. The dedicated server (`--server`, `server_main::standing_deeds_choice`) refuses to start, as a bad `--pace`
+does. The desktop client, which is the standalone game, a lending host, a `--no-lend` host and an online host, has no `--pace`;
+it handles a bad value as it does a bad `--solo-hosted` launch: logged, printed, exit code 2, before a window opens
+(`launch_standing_deeds`, handed to the `GameState` by `App`). A Keep (`keep_world.rs`) refuses to open its world
+(`EXIT_WORLD`), as a bad `AXENSTAX_PACE` does, before anything is read or written. Android has no command line or
+environment to read: it starts at 2.
 The hosting panel (`lan_ui::draw_host_panel`; an online host, which has no room code and so no such panel, gets a one-row
-panel of the same control, `draw_online_host_panel`) holds the host's choice as a number with a step down and a step up. The
-panel has no other choices and nothing it shows is saved, so the choice is runtime only: it starts at 2 in every session.
+panel of the same control, `draw_online_host_panel`) holds the host's choice as a number with a step down and a step up, and
+is a runtime override of what the launch asked for. The panel has no other choices and nothing it shows is saved, so the choice
+is runtime only: it starts from the flag or the environment (else 2) in every session.
 An export and a save carry none of it.
 
 **As built (S2, review of B4a): the deed accounting.** `apply_edit_world` takes `deed: bool`, the accepted
@@ -2202,7 +2216,9 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - Mirror believes a window op's deposit within its believed-deposit bound, and serves a replayed op sequence (it keeps
   the highest sequence for diagnostics only), so a modified Mirror client can make a Gave it did not give, as it can
   already conjure believed items. A Strict seat cannot: its window is the server's own, and an action is judged
-  against it.
+  against it. Mirror also counts a placement as paid only when the server's inventory copy took the item, so an
+  honest Mirror joiner placing an item the copy does not hold (the shadow-inventory bridge, known debt in
+  CLAUDE.md) lands the block, authored, but earns no Built for it. A Strict seat does not have this gap.
 - A Strict seat has no block use as built (its campfire click closes its session), so it lights no keg or flame by
   hand until Strict block uses land, and S2's strike sends nothing from it (§7.5); a Mirror joiner and every local
   seat can. This is an explicit exception to the plan's Mirror and Strict parity rule: typed routing, validation
