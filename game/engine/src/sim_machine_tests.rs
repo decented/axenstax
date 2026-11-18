@@ -205,6 +205,29 @@ fn anchor(pos: Cell) -> crate::plan::ConstructionAnchorData {
     }
 }
 
+/// Tick determinism (Spec 01 §4.1.4; T §7.2): Plans that stamp on the same tick do so in anchor
+/// (cell) order, not whichever the hash map offered first, so which of two Plans takes a seen set's
+/// last slot never depends on hash order. Twelve anchors, 20 cells apart along x: the stamps come out
+/// grouped by anchor, lowest first (an unsorted walk of twelve is in order one time in 479 million).
+#[test]
+fn plans_that_stamp_on_the_same_tick_do_so_in_anchor_order() {
+    let mut world = World::new();
+    let xs: Vec<i32> = (0..12).map(|i| 20 * i).collect();
+    for &x in &xs {
+        for dx in 0..3 {
+            for dz in 0..3 {
+                world.set_block(x + dx, 63, dz, block::STONE);
+            }
+        }
+        world.construction_anchors.insert((x, 64, 0), anchor((x, 64, 0)));
+    }
+    let mut changes = Vec::new();
+    step_collecting(&mut world, &mut MachineBatch::reserve(true).unwrap(), &mut changes);
+    let order: Vec<i32> = changes.iter().map(|c| c.x.div_euclid(20)).collect();
+    assert_eq!(order.len(), 2 * xs.len(), "each Plan stamped its two cells: {order:?}");
+    assert!(order.windows(2).all(|w| w[0] <= w[1]), "stamps are in anchor order: {order:?}");
+}
+
 #[test]
 fn d4_machines_generic_construction_leaves_commission_lifecycle_as_sole_owner() {
     let mut world = World::new();

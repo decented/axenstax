@@ -6216,12 +6216,22 @@ impl HostedServer {
             _ => None,
         };
         let judged_use = joiner_use.as_ref().and_then(|u| u.kind.map(|k| (k, u.judged.verdict)));
-        self.apply_edit_world(i, bc, old_block, remote, break_yield.is_some(), judged_use);
-        if let Some(edit) = joiner_edit {
-            self.settle_joiner_edit(i, bc, slot, use_hand, edit, break_yield);
+        // Tier 3 S2 (T §7.2, review of B4a) — the settlement's own decision, made before the world half
+        // so it can say whether the edit earns a deed: a paid placement (the placement check took an
+        // item from the copy's hand) or a planting the copy paid for (a sowing, a papyrus reed, a hung
+        // print, a door's top half). Nothing else makes a row or fills a seen set: an untagged write,
+        // bone meal, a bucket's emptying, a block the copy did not hold. Neither settlement reads the
+        // world, so the order against the world half changes nothing else.
+        let mut deed = false;
+        if let Some(crate::joiner_inventory::JoinerEdit::Place) = joiner_edit {
+            deed |= self.settle_joiner_placement(i, bc, slot, use_hand);
         }
         if let Some(judged) = joiner_use {
-            self.settle_joiner_use(i, bc, judged);
+            deed |= self.settle_joiner_use(i, bc, judged);
+        }
+        self.apply_edit_world(i, bc, old_block, remote, break_yield.is_some(), judged_use, deed);
+        if let Some(edit) = joiner_edit {
+            self.settle_joiner_edit(i, bc, slot, edit, break_yield);
         }
         self.finish_edit_world(i, bc, old_block, old_meta, remote, as_use);
     }
@@ -6232,7 +6242,14 @@ impl HostedServer {
     /// placed flag is set — every fill player-placed, a yielded break natural
     /// again. Shared by the Mirror path (`process_one_edit`) and Strict
     /// (`strict_edit`), never a second copy.
-    pub(super) fn apply_edit_world(&mut self, i: usize, bc: &protocol::BlockChange, old_block: crate::block::BlockId, remote: bool, yielded: bool, judged_use: Option<(crate::use_edits::UseKind, crate::use_edits::Verdict)>) {
+    ///
+    /// Tier 3 S2 (T §7.2, review of B4a) — `deed` is the accepted settlement's decision that this edit
+    /// placed a paid block or planted (a Mirror placement the copy's hand paid for, a use the copy paid
+    /// for, any Strict placement): only then does a joiner's placement reach `note_author`. The block
+    /// is authored whatever it says (today's authorship), but an edit that paid for nothing makes no
+    /// row and adds nothing to a seen set.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn apply_edit_world(&mut self, i: usize, bc: &protocol::BlockChange, old_block: crate::block::BlockId, remote: bool, yielded: bool, judged_use: Option<(crate::use_edits::UseKind, crate::use_edits::Verdict)>, deed: bool) {
         self.spill_container_on_change(
             (bc.x, bc.y, bc.z),
             old_block,
@@ -6305,7 +6322,7 @@ impl HostedServer {
                     // Tier 3 S2 (T §7.2) — the guest's pending row and seen set, with the roster name
                     // now (a joiner with no verified key has no standing and makes no row). `free`
                     // is false until S3.
-                    if let Some(key) = author.as_ref() {
+                    if deed && let Some(key) = author.as_ref() {
                         let name = self.server.players[i].display_name.clone();
                         crate::places::standing::note_author(&mut self.server.world, (bc.x, bc.y, bc.z), key, &name, false);
                     }
@@ -6651,24 +6668,32 @@ impl HostedServer {
     /// units of the bound here — replace when the copy is the truth (C3d).
     /// (L-1) A tag that can't explain its edit was classified as an ordinary
     /// edit: tallied here only.
-    fn settle_joiner_use(&mut self, i: usize, bc: &protocol::BlockChange, joiner_use: JoinerUse) {
-        use crate::use_edits::{Settled, UseMiss, Verdict};
+    ///
+    /// Tier 3 S2 (T §7.2, review of B4a) — returns whether the use is a deed's: a planting the copy
+    /// paid for (a sowing, a papyrus reed, a hung print, a door's top half, whose cost its bottom half
+    /// paid), with a verdict the server's own judge agrees with (`Legal` or `Drift`). Bone meal, a
+    /// bucket's emptying, salt, a tilling and the rest place no paid block and plant nothing.
+    fn settle_joiner_use(&mut self, i: usize, bc: &protocol::BlockChange, joiner_use: JoinerUse) -> bool {
+        use crate::use_edits::{Settled, UseKind, UseMiss, Verdict};
         let JoinerUse { tag, kind, used, judged } = joiner_use;
         let tick = self.server.tick_counter;
         let creative = self.server.play_mode.is_creative();
-        let Some(sp) = self.server.players.get_mut(i) else { return };
+        let Some(sp) = self.server.players.get_mut(i) else { return false };
         let Some(kind) = kind else {
             // An unknown kind: a modified peer's (the version gate keeps a
             // newer one out). Counted, classified as an ordinary edit.
             sp.possession.use_mismatch = sp.possession.use_mismatch.saturating_add(1);
             log::debug!("{} sent a use of unknown kind {} — an ordinary edit, not mirrored", sp.display_name, tag.kind);
-            return;
+            return false;
         };
         let settled = if judged.verdict == Verdict::Unexplained {
-            Settled { miss: Some(UseMiss::Unexplained), copy_overflow: 0, unfit: None }
+            Settled { miss: Some(UseMiss::Unexplained), copy_overflow: 0, unfit: None, paid: false }
         } else {
             crate::use_edits::settle(&mut sp.inventory, &mut sp.offhand, kind, &tag, used.as_ref(), &judged)
         };
+        let deed = settled.paid
+            && matches!(judged.verdict, Verdict::Legal | Verdict::Drift)
+            && matches!(kind, UseKind::Sow | UseKind::PlantPapyrus | UseKind::HangPrint | UseKind::DoorUpper);
         if sp.possession.note_use(kind, settled.miss) {
             let miss = settled.miss.map_or("", |m| m.label());
             log::info!(
@@ -6717,6 +6742,7 @@ impl HostedServer {
         if kind == crate::use_edits::UseKind::TapRubber && bc.new_block == crate::block::RUBBER_LOG_TAPPED {
             self.server.world.tapped_rubber_logs.entry((bc.x, bc.y, bc.z)).or_insert(tick);
         }
+        deed
     }
 
     /// C3c-1-fix (M-4) — joiner `i`'s use-tagged edit `bc` (a use of wire
@@ -6814,16 +6840,18 @@ impl HostedServer {
     /// that wears out is gone from the shadow, as on the client; a slot that
     /// doesn't hold it is a `wear_mismatch`, log-only. The claimed tool still
     /// sets the drop tier (C3d flips that).
+    ///
+    /// Tier 3 S2 — a plain placement is settled before the world half, by
+    /// [`Self::settle_joiner_placement`], which says whether it paid.
     fn settle_joiner_edit(
         &mut self,
         i: usize,
         bc: &protocol::BlockChange,
         slot: usize,
-        use_hand: crate::hands::Hand,
         edit: crate::joiner_inventory::JoinerEdit,
         break_yield: Option<crate::break_drops::BreakYield>,
     ) {
-        use crate::joiner_inventory::{JoinerEdit, PlaceCheck};
+        use crate::joiner_inventory::JoinerEdit;
         let tick = self.server.tick_counter;
         // The client's break arm wears the tool it mined with whether or not
         // the server's copy of the cell agreed with the yield.
@@ -6839,32 +6867,45 @@ impl HostedServer {
                 self.server.players[i].possession.breaks += 1;
                 self.grant_to_joiner(i, y.drops.into_iter().chain(y.gem));
             }
-            (JoinerEdit::Place, _) => {
-                let sp = &mut self.server.players[i];
-                // v101 — an off-hand placement is checked against, and
-                // paid from, the copy's off-hand (log-only, as the main hand).
-                match crate::joiner_inventory::check_placement_hand(&mut sp.inventory, &mut sp.offhand, use_hand, slot, bc.new_block) {
-                    PlaceCheck::Matched => sp.possession.matched += 1,
-                    PlaceCheck::Mismatched { held } => {
-                        let due = sp.possession.note_mismatch(tick);
-                        let registry = &self.server.registry;
-                        let held = held.map_or("nothing placeable", |b| registry.get(b).name);
-                        log::log!(
-                            crate::joiner_inventory::mismatch_log_level(due),
-                            "possession check (log-only): {} placed {} from {}; \
-                             the server's copy of that slot holds {held}{} — accepted",
-                            sp.display_name,
-                            registry.get(bc.new_block).name,
-                            match use_hand {
-                                crate::hands::Hand::Main => format!("hotbar slot {slot}"),
-                                crate::hands::Hand::Off => "the off-hand".to_string(),
-                            },
-                            held_back_note(due),
-                        );
-                    }
-                }
-            }
+            // Settled before the world half (`settle_joiner_placement`).
+            (JoinerEdit::Place, _) => {}
             _ => self.server.players[i].possession.unchecked += 1,
+        }
+    }
+
+    /// C1 — a joiner's plain placement `bc` of slot `i`: the log-only possession check against the
+    /// shadow's held slot (or off-hand, v101), consuming one from it on a match. Returns whether the
+    /// check took an item, that is whether the placement was paid for (Tier 3 S2, T §7.2: only a paid
+    /// placement can earn a deed). A mismatch is logged and accepted as ever, and pays nothing.
+    fn settle_joiner_placement(&mut self, i: usize, bc: &protocol::BlockChange, slot: usize, use_hand: crate::hands::Hand) -> bool {
+        use crate::joiner_inventory::PlaceCheck;
+        let tick = self.server.tick_counter;
+        let sp = &mut self.server.players[i];
+        // v101 — an off-hand placement is checked against, and
+        // paid from, the copy's off-hand (log-only, as the main hand).
+        match crate::joiner_inventory::check_placement_hand(&mut sp.inventory, &mut sp.offhand, use_hand, slot, bc.new_block) {
+            PlaceCheck::Matched => {
+                sp.possession.matched += 1;
+                true
+            }
+            PlaceCheck::Mismatched { held } => {
+                let due = sp.possession.note_mismatch(tick);
+                let registry = &self.server.registry;
+                let held = held.map_or("nothing placeable", |b| registry.get(b).name);
+                log::log!(
+                    crate::joiner_inventory::mismatch_log_level(due),
+                    "possession check (log-only): {} placed {} from {}; \
+                     the server's copy of that slot holds {held}{} — accepted",
+                    sp.display_name,
+                    registry.get(bc.new_block).name,
+                    match use_hand {
+                        crate::hands::Hand::Main => format!("hotbar slot {slot}"),
+                        crate::hands::Hand::Off => "the off-hand".to_string(),
+                    },
+                    held_back_note(due),
+                );
+                false
+            }
         }
     }
 

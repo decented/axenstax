@@ -97,6 +97,16 @@ fn seen(w: &World, who: &AuthorKey, kind: DeedKind, cell: Cell) -> (bool, bool) 
     w.places.places[&key_a()].pending.get(who).map_or((false, false), |r| (r.seen.contains(kind, cell), r.seen.is_kept(kind, cell)))
 }
 
+/// Put `cell` in the guest's Built set as the guest's, as if it had been seen placed there (a plain
+/// entry, or a kept mark): for a cell that holds nothing now, which no placement can seed.
+fn seed_built(w: &mut World, cell: Cell, kept: bool) {
+    let row = w.places.places.get_mut(&key_a()).and_then(|p| p.pending.get_mut(&guest())).expect("the guest has a row");
+    assert!(row.seen.insert(DeedKind::Built, cell, &|_| Some(true)));
+    if kept {
+        row.seen.mark_kept(cell);
+    }
+}
+
 // ── Counting and admission ────────────────────────────────────────────────────────────────────
 
 /// A guest builds 16 paid blocks and plants 8 crops, then leaves before any day mark, with no Shelf
@@ -354,6 +364,10 @@ fn movement_a_stamp_and_a_fill_end_a_cells_eligibility() {
     w.set_block(70, 70, 70, block::STICKY_PISTON);
     w.set_meta((70, 70, 70), 5);
     put(w, (71, 70, 70), block::STONE, &guest());
+    // The destination is already a plain seen entry (an earlier block of the guest's, since gone):
+    // the landing takes it out too, which dropping only the cell the block left would not.
+    seed_built(w, (72, 70, 70), false);
+    assert_eq!(seen(w, &guest(), DeedKind::Built, (72, 70, 70)), (true, false), "seeded");
     crate::piston::extend(w, (70, 70, 70), 5);
     assert_eq!(w.get_block(72, 70, 70), block::STONE, "shoved");
     assert_eq!(seen(w, &guest(), DeedKind::Built, (71, 70, 70)), (false, false), "the cell it left");
@@ -363,11 +377,17 @@ fn movement_a_stamp_and_a_fill_end_a_cells_eligibility() {
         w.set_block(x, 63, 80, block::STONE);
     }
     put(w, (80, 65, 80), block::SAND, &guest());
+    seed_built(w, (80, 64, 80), false);
+    // The control: a sand block of the guest's resting on stone does not fall, so nothing is forgotten.
+    w.set_block(82, 64, 80, block::STONE);
+    put(w, (82, 65, 80), block::SAND, &guest());
     let (reg, mut water) = (block::BlockRegistry::new(), crate::water::WaterSystem::new());
     crate::falling_blocks::tick_falling_blocks(w, &reg, &mut water, &[Vec3::new(80.0, 64.0, 80.0)], 15);
     assert_eq!(w.get_block(80, 64, 80), block::SAND, "it fell");
     assert_eq!(seen(w, &guest(), DeedKind::Built, (80, 65, 80)), (false, false), "the cell it left");
     assert_eq!(seen(w, &guest(), DeedKind::Built, (80, 64, 80)), (false, false), "and the cell it landed in");
+    assert_eq!(w.get_block(82, 65, 80), block::SAND, "the supported one stays");
+    assert_eq!(seen(w, &guest(), DeedKind::Built, (82, 65, 80)), (true, false), "a refused fall keeps its entry");
     // An operator's fill.
     put(w, (90, 64, 90), block::STONE, &guest());
     let mut changed = Vec::new();
@@ -478,6 +498,147 @@ fn machinery_a_guest_sets_off_earns_no_kept_credit() {
     assert_eq!(earned(&h.server.world, &guest()), Some(0), "no Built and no Tended");
 }
 
+/// A kept mark, once made, counts once at the next day mark whatever is written into its cell afterwards
+/// (T §7.2, J13): a piston head's landing, a fall, a Plan stamp and an operator's fill into a cell a member
+/// cleared leave it alone, so a member cannot undo a guest's credit that way. Twelve blocks stand and four
+/// cells were cleared by the founder (each then written into once): 12 and 4 kept make Built.
+#[test]
+fn a_kept_mark_counts_at_the_day_mark_whatever_is_written_into_its_cell_afterwards() {
+    let mut h = deed_world();
+    let w = &mut h.server.world;
+    build_walls(w, &guest(), 12);
+    let (piston_to, fall_to, stamp_at, fill_at) = ((72, 70, 70), (80, 64, 80), (62, 64, 62), (90, 64, 90));
+    for cell in [piston_to, fall_to, stamp_at, fill_at] {
+        seed_built(w, cell, true);
+    }
+    // A piston shoves the founder's block into the kept cell.
+    w.set_block(70, 70, 70, block::STICKY_PISTON);
+    w.set_meta((70, 70, 70), 5);
+    w.place_player_block_as(71, 70, 70, block::STONE, Some(&FOUNDER));
+    crate::piston::extend(w, (70, 70, 70), 5);
+    assert_eq!(w.get_block(72, 70, 70), block::STONE, "shoved into it");
+    // A founder's sand block falls into the kept cell.
+    w.set_block(80, 63, 80, block::STONE);
+    w.place_player_block_as(80, 65, 80, block::SAND, Some(&FOUNDER));
+    let (reg, mut water) = (block::BlockRegistry::new(), crate::water::WaterSystem::new());
+    crate::falling_blocks::tick_falling_blocks(w, &reg, &mut water, &[Vec3::new(80.0, 64.0, 80.0)], 15);
+    assert_eq!(w.get_block(80, 64, 80), block::SAND, "fell into it");
+    // The founder's Plan is stamped over it.
+    let anchor: Cell = (60, 63, 60);
+    start_plan(w, anchor, &FOUNDER, false, false);
+    for _ in 0..5 {
+        crate::plan::tick_build(w, anchor);
+    }
+    assert_eq!(w.get_block(62, 64, 62), block::STONE, "stamped over it");
+    // An operator's fill.
+    let mut changed = Vec::new();
+    crate::worldedit::write_cell(w, [90, 64, 90], block::DIRT, &mut changed);
+    assert_eq!(w.get_block(90, 64, 90), block::DIRT, "filled");
+    for cell in [piston_to, fall_to, stamp_at, fill_at] {
+        assert_eq!(seen(w, &guest(), DeedKind::Built, cell), (true, true), "{cell:?} keeps its kept mark");
+    }
+    day_mark(&mut h, 1);
+    assert_eq!(earned(&h.server.world, &guest()), Some(DEED_BUILT), "12 stand and the 4 kept ones count");
+}
+
+/// `forget_cells` runs in Creative too (T §7.2): a sticky piston that moves a guest's seen block out and
+/// back during a Creative spell leaves it out of the set, so the block earns nothing once Survival returns.
+#[test]
+fn a_block_a_piston_moves_out_and_back_during_creative_earns_nothing_afterwards() {
+    let mut h = deed_world();
+    let w = &mut h.server.world;
+    build_walls(w, &guest(), 15);
+    w.set_block(70, 70, 70, block::STICKY_PISTON);
+    w.set_meta((70, 70, 70), 5);
+    put(w, (71, 70, 70), block::STONE, &guest());
+    assert_eq!(seen(w, &guest(), DeedKind::Built, (71, 70, 70)), (true, false), "the sixteenth block is seen");
+    w.places.creative = true;
+    crate::piston::extend(w, (70, 70, 70), 5);
+    crate::piston::retract(w, (70, 70, 70), 5, true);
+    w.places.creative = false;
+    assert_eq!(w.get_block(71, 70, 70), block::STONE, "it is back where it was");
+    assert_eq!(w.author_at(71, 70, 70), Some(&guest()), "still the guest's");
+    assert_eq!(seen(w, &guest(), DeedKind::Built, (71, 70, 70)), (false, false), "but no longer seen");
+    day_mark(&mut h, 1);
+    assert_eq!(earned(&h.server.world, &guest()), Some(0), "15 count: no Built");
+}
+
+/// A Plan's anchor for `starter`: a Survival build holds its 9 stones locked; a Creative one holds none; a
+/// commission (`credit`) holds its materials outside the anchor and is flagged Creative, as the Builder's is.
+fn start_plan(w: &mut World, anchor: Cell, starter: &AuthorKey, creative: bool, credit: bool) {
+    w.construction_anchors.insert(
+        anchor,
+        crate::plan::ConstructionAnchorData {
+            plan: crate::plan::PlanData::debug_3x3_stone(),
+            rotations: 0,
+            anchor,
+            placed_index: 0,
+            locked_materials: if creative { Vec::new() } else { vec![crate::item::ItemStack::new_block(block::STONE, 9)] },
+            is_creative_build: creative,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: credit.then(|| crate::builder::BuilderCredit {
+                villager_name: "Builder".into(),
+                village_name: None,
+                commissioner_npub: "npub1guest".into(),
+            }),
+        },
+    );
+    w.authors.set_starter(anchor, Some(starter));
+}
+
+fn stamped(w: &World, who: &AuthorKey, anchor: Cell) -> usize {
+    (anchor.0..anchor.0 + 3).flat_map(|x| (anchor.2..anchor.2 + 3).map(move |z| (x, anchor.1 + 1, z))).filter(|c| seen(w, who, DeedKind::Built, *c).0).count()
+}
+
+/// A Plan started in Creative spends nothing, so it never earns, even when the world is in Survival by the
+/// time its cells land: no row, nothing seen. A Survival build's cells are paid for from its locked
+/// materials, and a commission's from the materials the commission holds.
+#[test]
+fn a_plan_started_in_creative_earns_no_deed_after_a_switch_to_survival() {
+    let mut h = deed_world();
+    let w = &mut h.server.world;
+    let (creative, survival, commission) = ((100, 63, 100), (80, 63, 100), (60, 63, 100));
+    start_plan(w, creative, &guest(), true, false);
+    for _ in 0..5 {
+        crate::plan::tick_build(w, creative);
+    }
+    assert_eq!(w.get_block(100, 64, 100), block::STONE, "the Creative build stamped");
+    assert_eq!(w.author_at(100, 64, 100), Some(&guest()), "authored as ever");
+    assert_eq!(earned(w, &guest()), None, "but no row was made");
+    assert_eq!(stamped(w, &guest(), creative), 0, "and nothing is seen");
+    // The controls: a Survival build and a commission's earn their starter a row and a seen set.
+    start_plan(w, survival, &guest(), false, false);
+    for _ in 0..5 {
+        crate::plan::tick_build(w, survival);
+    }
+    assert_eq!(stamped(w, &guest(), survival), 9, "a Survival build's cells are paid for");
+    start_plan(w, commission, &guest(), true, true);
+    for _ in 0..5 {
+        crate::plan::tick_build(w, commission);
+    }
+    assert_eq!(stamped(w, &guest(), commission), 9, "a commission's held materials count as paid");
+}
+
+/// A Plan's stamp names its starter's row from the roster as it is now, even when the starter is standing
+/// outside the place; a starter who is not connected gets an empty name.
+#[test]
+fn a_plan_stamp_names_its_connected_starters_row() {
+    let mut h = deed_world();
+    let w = &mut h.server.world;
+    let other = AuthorKey::Npub("npub1other".into());
+    w.places.roster.set([(guest(), "Wren".to_string())]);
+    start_plan(w, (100, 63, 100), &guest(), false, false);
+    start_plan(w, (80, 63, 100), &other, false, false);
+    for _ in 0..5 {
+        crate::plan::tick_build(w, (100, 63, 100));
+        crate::plan::tick_build(w, (80, 63, 100));
+    }
+    let p = &w.places.places[&key_a()];
+    assert_eq!(p.pending[&guest()].last_name, "Wren", "the connected starter's name");
+    assert_eq!(p.pending[&other].last_name, "", "an absent starter's row starts unnamed");
+}
+
 // ── Saves ─────────────────────────────────────────────────────────────────────────────────────
 
 /// Fifteen blocks placed and not yet assessed are lost by a restart (the guest builds afresh);
@@ -520,10 +681,14 @@ fn unassessed_building_is_lost_by_a_restart_and_earned_deeds_are_not() {
     }
 }
 
-/// A save cut after the chunk files and before `world.dat` can bring a cell back under a guest's
-/// name: a member's saplings over the guest's blocks, with the guest's record. Such a cell earns no
-/// deed, however it came back: the seen set is empty after the load, so no admission at the next day
-/// mark, none after a further whole save and reload, and no new right to break anything.
+/// A save that did not finish can bring a cell back under a guest's name, in either direction. A save cut
+/// after the chunk files and before `world.dat` (cases a and b) leaves a member's saplings over the guest's
+/// blocks beside the guest's older record; a record that committed beside an older chunk file (case c, by
+/// real files: the guest's later stone over cells where the older chunk holds the member's saplings) reads
+/// the same way once loaded. Such a cell earns no deed, however it came back: the seen set is empty after the
+/// load, so with Built already earned before the first commit (one deed short of standing) the bogus Tended
+/// still earns nothing and admits nobody, at the next day mark or after a further whole save and reload, and
+/// gives no new right to break anything.
 #[test]
 fn a_cell_that_came_back_under_a_guests_name_earns_no_deed() {
     let _root = WorldsRootGuard::new("places-deeds-cut");
@@ -546,35 +711,49 @@ fn a_cell_that_came_back_under_a_guests_name_earns_no_deed() {
             for i in 0..24 {
                 put(rig.world(), cell(i % 12, 3 + i / 12), block::STONE, &guest());
             }
-            rig.save().expect("the first save is whole");
-            // A member replaces eight of them with saplings.
+            // Built is earned at a day mark before the first commit: the guest is one deed short of standing.
+            let (ecs, reg, gen_) = (hecs::World::new(), block::BlockRegistry::new(), crate::biome::BiomeGenerator::new(42, crate::biome::Generator::V2));
+            let body = Vec3::new(CELL.0 as f32 + 1.5, 65.0, CELL.2 as f32 + 1.5);
+            places_phase::run(rig.world(), &ecs, &gen_, &reg, &[body], &[], 24_000);
+            assert_eq!(rig.world().places.places[&key].pending[&guest()].earned, DEED_BUILT, "{site:?} {case}: Built is earned first");
             let replaced: Vec<Cell> = (0..8).map(|i| cell(i, 3)).collect();
-            for c in &replaced {
-                note_cleared(rig.world(), *c, &FOUNDER);
-                rig.world().place_player_block_as(c.0, c.1, c.2, block::SAPLING_OAK, Some(&FOUNDER));
-            }
-            rig.save_cut_after(1);
-            let mut w = rig.load();
-            if case == "c" {
-                // A record that committed while the chunk holding the replaced saplings was not written
-                // reads the same way once loaded: the cells hold saplings, the record names the guest.
+            let sapling_over = |w: &mut World| {
                 for c in &replaced {
-                    w.set_block(c.0, c.1, c.2, block::SAPLING_OAK);
-                    w.set_placed(c.0, c.1, c.2, true);
-                    w.record_author(c.0, c.1, c.2, Some(&guest()));
+                    note_cleared(w, *c, &FOUNDER);
+                    w.place_player_block_as(c.0, c.1, c.2, block::SAPLING_OAK, Some(&FOUNDER));
                 }
-            }
+            };
+            let mut w = if case == "c" {
+                // A member's saplings over eight of them commit (the older chunk file). Then the saplings
+                // go and the guest builds stone over the same cells; that save commits its record, but the
+                // chunk file that holds them is the older one: the record names the guest, the chunk holds
+                // the saplings.
+                sapling_over(rig.world());
+                rig.save().expect("the first save is whole");
+                let older = rig.chunk_files();
+                for c in &replaced {
+                    break_by(rig.world(), *c, &FOUNDER);
+                    put(rig.world(), *c, block::STONE, &guest());
+                }
+                rig.save().expect("the second save is whole");
+                rig.put_back_chunk_files(&older);
+                rig.load()
+            } else {
+                rig.save().expect("the first save is whole");
+                // A member replaces eight of them with saplings; the save is cut after one chunk file.
+                sapling_over(rig.world());
+                rig.save_cut_after(1);
+                rig.load()
+            };
             assert!(replaced.iter().all(|c| w.get_block(c.0, c.1, c.2) == block::SAPLING_OAK), "{site:?} {case}: the saplings came back");
             // The premise: the cells came back under the guest's name, standing as placed saplings.
             for c in &replaced {
                 assert_eq!(w.author_at(c.0, c.1, c.2), Some(&guest()), "{site:?} {case}: {c:?} reads as the guest's");
             }
-            let (ecs, reg, gen_) = (hecs::World::new(), block::BlockRegistry::new(), crate::biome::BiomeGenerator::new(42, crate::biome::Generator::V2));
-            let body = Vec3::new(CELL.0 as f32 + 1.5, 65.0, CELL.2 as f32 + 1.5);
-            places_phase::run(&mut w, &ecs, &gen_, &reg, &[body], &[], 24_000);
+            places_phase::run(&mut w, &ecs, &gen_, &reg, &[body], &[], 48_000);
             let p = &w.places.places[&key];
             assert!(!p.members.contains_key(&guest()), "{site:?} {case}: no admission at the next day mark");
-            assert_eq!(p.pending.get(&guest()).map(|r| r.earned & DEED_TENDED), Some(0), "{site:?} {case}: no Tended");
+            assert_eq!(p.pending.get(&guest()).map(|r| r.earned), Some(DEED_BUILT), "{site:?} {case}: no Tended, and Built as it was");
             w.place_player_block_as(CELL.0 + 30, CELL.1, CELL.2, block::STONE, Some(&FOUNDER));
             assert!(crate::places::protect::guest_may_not_break(&w, (CELL.0 + 30, CELL.1, CELL.2), Some(&guest()), false), "{site:?} {case}: no new right to break");
             // A further whole save and reload: still none.
@@ -582,7 +761,7 @@ fn a_cell_that_came_back_under_a_guests_name_earns_no_deed() {
             *again.world() = std::mem::replace(&mut w, World::new());
             again.save().expect("a further whole save");
             let mut w2 = again.load();
-            places_phase::run(&mut w2, &ecs, &gen_, &reg, &[body], &[], 48_000);
+            places_phase::run(&mut w2, &ecs, &gen_, &reg, &[body], &[], 72_000);
             assert!(!w2.places.places[&key].members.contains_key(&guest()), "{site:?} {case}: none after a further save and reload");
         }
     }
@@ -593,31 +772,37 @@ fn a_cell_that_came_back_under_a_guests_name_earns_no_deed() {
 mod joined {
     use super::*;
     use crate::places::state::Member;
-    use crate::test_integration::places_joined::{cell_beside, edit, founded_by_the_host, key_of, npub, rig, wire};
+    use crate::test_integration::places_joined::{cell_beside, edit, founded_by_the_host, npub, rig, wire};
 
     fn row_of<'a>(hs: &'a crate::hosted_server::HostedServer, key: PlaceKey, who: &AuthorKey) -> Option<&'a crate::places::state::Pending> {
         hs.server.world.places.places[&key].pending.get(who)
     }
 
-    /// A guest joiner's accepted placement and planting make its row and fill its seen set, through the
-    /// one world half of a joiner's edit (`apply_edit_world`); its own clearing takes the cell out; a
-    /// keyless joiner makes no row.
+    /// A guest joiner's paid placement (the server's copy of its hand held the block, and the placement
+    /// check took one) makes its row and fills its seen set, through the one world half of a joiner's edit
+    /// (`apply_edit_world`); a placement the copy did not pay for lands and is authored but makes no seen
+    /// cell; its own clearing takes a cell out. (Plantings and the other uses are in `use_edits/author.rs`,
+    /// which drives real tags.)
     #[test]
-    fn a_mirror_guest_joiners_placement_and_planting_make_its_row_and_its_own_edit_ends_a_cell() {
+    fn a_mirror_guest_joiners_paid_placement_makes_its_row_and_its_own_edit_ends_a_cell() {
         let (_g, mut hs, mut j, slot) = rig("deed-place", true);
         let me = AuthorKey::Npub(npub());
         let hearth = cell_beside(&hs, slot, 4, 0, 0);
         let key = founded_by_the_host(&mut hs, hearth);
         hs.server.players[slot].display_name = "Pia".into();
         let (a, b, c) = (cell_beside(&hs, slot, 0, 0, 2), cell_beside(&hs, slot, 1, 0, 2), cell_beside(&hs, slot, 2, 0, 2));
-        hs.server.world.set_block(c.0, c.1 - 1, c.2, block::TILLED_SOIL);
+        // The copy's hand holds two stones: two placements are paid for, a third is not.
+        let held = hs.server.players[slot].hotbar_slot;
+        hs.server.players[slot].inventory.set_slot(held, Some(crate::item::ItemStack::new_block(block::STONE, 2)));
         wire(&mut j, &mut hs, edit(a, block::STONE));
         wire(&mut j, &mut hs, edit(b, block::STONE));
-        wire(&mut j, &mut hs, edit(c, block::WHEAT_STAGE_0));
-        let row = row_of(&hs, key, &me).expect("the first placement made the row");
+        let row = row_of(&hs, key, &me).expect("the first paid placement made the row");
         assert_eq!((row.earned, row.last_name.as_str()), (0, "Pia"), "no deed earned, the roster name now");
         assert!(row.seen.contains(DeedKind::Built, a) && row.seen.contains(DeedKind::Built, b), "both blocks seen");
-        assert!(row.seen.contains(DeedKind::Tended, c), "and the crop, as Tended");
+        wire(&mut j, &mut hs, edit(c, block::STONE));
+        assert_eq!(hs.server.world.get_block(c.0, c.1, c.2), block::STONE, "the unpaid placement still lands");
+        assert_eq!(hs.server.world.author_at(c.0, c.1, c.2), Some(&me), "and is authored");
+        assert!(!row_of(&hs, key, &me).unwrap().seen.contains(DeedKind::Built, c), "but paid for nothing: not seen");
         wire(&mut j, &mut hs, edit(a, block::AIR));
         assert!(!row_of(&hs, key, &me).unwrap().seen.contains(DeedKind::Built, a), "its own break takes the cell out");
         assert!(row_of(&hs, key, &me).unwrap().seen.contains(DeedKind::Built, b));
@@ -674,26 +859,5 @@ mod joined {
         assert_eq!((hs.server.world.get_block(lower.0, lower.1, lower.2), hs.server.world.get_block(upper.0, upper.1, upper.2)), (block::AIR, block::AIR), "both halves went");
         let row = row_of(&hs, key, &other).unwrap();
         assert_eq!((row.seen.is_kept(DeedKind::Built, lower), row.seen.is_kept(DeedKind::Built, upper)), (true, true), "both halves kept");
-    }
-
-    /// A guest joiner's door, placed by the wire as the game sends it (the bottom half, then the top half
-    /// with its own meta): both halves are authored and seen, so the pair counts as two blocks.
-    #[test]
-    fn a_mirror_guests_door_placement_authors_and_sees_both_halves() {
-        let (_g, mut hs, mut j, slot) = rig("deed-door-place", true);
-        let me = AuthorKey::Npub(npub());
-        let hearth = cell_beside(&hs, slot, 4, 0, 0);
-        let key = founded_by_the_host(&mut hs, hearth);
-        let lower = cell_beside(&hs, slot, 0, 0, 2);
-        let upper = (lower.0, lower.1 + 1, lower.2);
-        let bottom_meta = crate::meta::with_facing(0, crate::meta::Facing::North);
-        let change = |cell: Cell, meta: u8| crate::protocol::BlockChange { x: cell.0, y: cell.1, z: cell.2, new_block: block::OAK_DOOR, meta };
-        wire(&mut j, &mut hs, change(lower, bottom_meta));
-        wire(&mut j, &mut hs, change(upper, crate::use_edits::door_top_meta(bottom_meta)));
-        for cell in [lower, upper] {
-            assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::OAK_DOOR, "{cell:?} landed");
-            assert_eq!(hs.server.world.author_at(cell.0, cell.1, cell.2), Some(&me), "{cell:?} is the guest's");
-            assert!(row_of(&hs, key, &me).expect("a row").seen.contains(DeedKind::Built, cell), "{cell:?} is seen");
-        }
     }
 }

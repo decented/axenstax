@@ -203,7 +203,9 @@ impl HostedServer {
         let change = &applied;
         // Strict has no use-tagged edit today (a use's edit pauses a Strict session); when one is
         // added it goes through the same transformation skip (T §6.2): no use is passed here.
-        self.apply_edit_world(i, change, old, true, yielded, None);
+        // T §7.2: a Strict placement was paid for from the server's own window (`place_window`); a
+        // Strict break (`yielded`) places nothing. Nothing else reaches here.
+        self.apply_edit_world(i, change, old, true, yielded, None, !yielded);
         if yielded { crate::break_drops::mark_exposed_neighbours(&mut self.server.world, change.x, change.y, change.z, now); }
         let (inv, armour, offhand, cursor, grid) = after.into_parts();
         let sp = &mut self.server.players[i];

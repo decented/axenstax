@@ -321,3 +321,110 @@ fn a_transformation_of_a_guests_cell_keeps_its_seen_set_membership_and_earns_no_
     assert_eq!(state(&mut rig, BESIDE, DeedKind::Built), Some((true, false)), "tapping: still seen, not kept");
     assert_eq!(rig.tally().use_mismatch, 0, "every use was legal");
 }
+
+// ─── Tier 3 S2 (T §7.2, review of B4a): only a paid placement or a planting earns ───────────────────────
+
+/// The guest joiner's pending row in the Place beside it, if it has one.
+fn deed_row(rig: &mut Rig) -> Option<crate::places::state::Pending> {
+    rig.world().places.places[&crate::places::state::PlaceKey::new(2, 2)].pending.get(&me()).cloned()
+}
+
+fn seen_as(rig: &mut Rig, cell: [i32; 3], kind: crate::places::standing::DeedKind) -> bool {
+    deed_row(rig).is_some_and(|r| r.seen.contains(kind, (cell[0], cell[1], cell[2])))
+}
+
+/// A plain placement as the client sends it: one block taken from the selected slot, then the edit and the
+/// hand it was made with (no use tag).
+fn place_at(rig: &mut Rig, cell: [i32; 3], b: block::BlockId) {
+    let hot = rig.c.hot;
+    if rig.c.inv.hotbar_slot(hot).is_some() {
+        assert_eq!(rig.c.inv.take_placeable_from_hotbar(hot), Some(b), "the arm takes one");
+    }
+    let (slot, (kind, id)) = rig.hand_now();
+    let edit = crate::protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: b, meta: 0 };
+    rig.send_input(vec![edit], vec![(slot as u8, kind, id, crate::hands::Hand::Main)], vec![]);
+    rig.tick();
+}
+
+/// A Mirror guest's deed hook runs only from the settlement's own decision. Writes that place no paid block
+/// and plant nothing land and are authored as ever, but make no row and fill no seen set: bone meal that
+/// grows tall grass, a bucket emptied, a placement the server's copy of the hand did not pay for, a crop
+/// written with no tag. A paid placement and a tagged sowing do (the seen set reads Built and Tended).
+#[test]
+fn a_mirror_guests_paid_placement_and_tagged_sowing_earn_and_nothing_else_does() {
+    use crate::places::standing::DeedKind;
+    let mut rig = rig("deed-paid");
+    let (stone_at, floor2) = ([40, 80, 40], [40, 79, 40]);
+    rig.set(floor2, block::STONE);
+
+    // Bone meal on grass: tall grass grows, no row.
+    rig.set(FLOOR, block::GRASS);
+    rig.give(0, mat(MaterialId::Bonemeal), 4);
+    rig.use_at(UseKind::GrowGrass, ABOVE, block::TALL_GRASS, 0);
+    assert_eq!(rig.block(ABOVE), block::TALL_GRASS, "the tall grass grew");
+    assert_eq!(author(&mut rig, ABOVE), Some(me()), "authored as today");
+    assert!(deed_row(&mut rig).is_none(), "bone meal on grass makes no row");
+
+    // An emptied bucket: water lands, no row.
+    rig.give(1, mat(MaterialId::WaterBucket), 1);
+    rig.c.hot = 1;
+    rig.use_at(UseKind::BucketEmpty, BESIDE, block::WATER, 0);
+    assert_eq!(rig.block(BESIDE), block::WATER, "the water landed");
+    assert!(deed_row(&mut rig).is_none(), "an emptied bucket makes no row");
+
+    // A placement the server's copy of the hand did not pay for (the hand holds nothing there): it lands.
+    rig.c.hot = 2;
+    place_at(&mut rig, stone_at, block::STONE);
+    assert_eq!(rig.block(stone_at), block::STONE, "the unpaid placement lands");
+    assert_eq!(author(&mut rig, stone_at), Some(me()), "authored as today");
+    assert!(deed_row(&mut rig).is_none(), "but paid for nothing: no row");
+
+    // A crop written with no tag at all: no row either.
+    rig.set(FLOOR, block::TILLED_SOIL);
+    rig.set(ABOVE, block::AIR);
+    rig.c.hot = 2;
+    place_at(&mut rig, ABOVE, block::WHEAT_STAGE_0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_0, "the untagged crop lands");
+    assert!(deed_row(&mut rig).is_none(), "an untagged write plants nothing: no row");
+
+    // A paid placement: the copy's hand held stones and the check took one.
+    rig.set(stone_at, block::AIR);
+    rig.give(3, Item::Block(block::STONE), 4);
+    rig.c.hot = 3;
+    place_at(&mut rig, stone_at, block::STONE);
+    assert_eq!(rig.tally().matched, 1, "the placement check took an item");
+    assert_eq!(rig.block(stone_at), block::STONE);
+    assert!(seen_as(&mut rig, stone_at, DeedKind::Built), "a paid placement makes its row and is seen");
+
+    // A tagged sowing the copy paid a seed for.
+    rig.set(ABOVE, block::AIR);
+    rig.give(4, mat(MaterialId::WheatSeeds), 2);
+    rig.c.hot = 4;
+    rig.use_at(UseKind::Sow, ABOVE, block::WHEAT_STAGE_0, 0);
+    assert_eq!(rig.block(ABOVE), block::WHEAT_STAGE_0, "sown");
+    assert!(seen_as(&mut rig, ABOVE, DeedKind::Tended), "a tagged sowing is seen as Tended");
+    assert!(!seen_as(&mut rig, BESIDE, DeedKind::Built) && !seen_as(&mut rig, ABOVE, DeedKind::Built), "and nothing else was");
+}
+
+/// A door's two halves as the game sends them (the bottom a plain placement that pays for the door, the top a
+/// `DoorUpper` use that costs nothing): both are authored and seen, so the pair counts as two blocks.
+#[test]
+fn a_mirror_guests_paid_door_authors_and_sees_both_halves() {
+    use crate::places::standing::DeedKind;
+    let mut rig = rig("deed-door");
+    rig.give(0, Item::Block(block::OAK_DOOR), 2);
+    let top = [ABOVE[0], ABOVE[1] + 1, ABOVE[2]];
+    assert_eq!(rig.c.inv.take_placeable_from_hotbar(0), Some(block::OAK_DOOR));
+    let (slot, (kind, id)) = rig.hand_now();
+    let bottom = crate::protocol::BlockChange { x: ABOVE[0], y: ABOVE[1], z: ABOVE[2], new_block: block::OAK_DOOR, meta: 0 };
+    let upper = crate::protocol::BlockChange { x: top[0], y: top[1], z: top[2], new_block: block::OAK_DOOR, meta: crate::use_edits::door_top_meta(0) };
+    let tag = crate::use_edits::tag(UseKind::DoorUpper, top, 0, crate::hands::Hand::Main, None);
+    let hand = (slot as u8, kind, id, crate::hands::Hand::Main);
+    rig.send_input(vec![bottom, upper], vec![hand, hand], vec![tag]);
+    rig.tick();
+    for cell in [ABOVE, top] {
+        assert_eq!(rig.block(cell), block::OAK_DOOR, "{cell:?} landed");
+        assert_eq!(author(&mut rig, cell), Some(me()), "{cell:?} is the guest's");
+        assert!(seen_as(&mut rig, cell, DeedKind::Built), "{cell:?} is seen");
+    }
+}

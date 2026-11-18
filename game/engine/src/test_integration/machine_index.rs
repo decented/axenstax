@@ -63,6 +63,23 @@ fn indexed_positions<'a>(
     out
 }
 
+/// Tick determinism (T §7.2): the pistons come out in cell order, whatever order the hash map holds
+/// their chunks in, so two opposing powered pistons across a chunk boundary act in the same order on
+/// every run. Fourteen chunks, one piston each.
+#[test]
+fn pistons_are_collected_in_cell_order() {
+    let mut world = World::new();
+    for i in 0..14 {
+        let (x, y, z) = (((i * 7) % 14) * 16 + 3, 70, ((i * 5) % 14) * 16 + 9);
+        world.set_block(x, y, z, block::PISTON);
+    }
+    let found = crate::piston::collect_piston_positions(&world);
+    assert_eq!(found.len(), 14);
+    let mut sorted = found.clone();
+    sorted.sort_unstable();
+    assert_eq!(found, sorted, "pistons are in cell order");
+}
+
 fn is_piston(b: BlockId) -> bool {
     b == block::PISTON || b == block::STICKY_PISTON
 }

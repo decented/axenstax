@@ -279,6 +279,17 @@ impl Seen {
         self.built.remove(&cell);
         self.tended.remove(&cell);
     }
+    /// Take `cell` out of whichever set holds it as an unkept entry, and leave a kept mark alone: a
+    /// kept mark is credit already given, and nothing a movement, a stamp or a command does to the
+    /// cell afterwards undoes it (T §7.2, J13).
+    pub fn forget(&mut self, cell: Cell) {
+        if self.built.get(&cell) == Some(&false) {
+            self.built.remove(&cell);
+        }
+        if self.tended.get(&cell) == Some(&false) {
+            self.tended.remove(&cell);
+        }
+    }
     /// Mark `cell` kept in the set that holds it.
     pub fn mark_kept(&mut self, cell: Cell) {
         if let Some(k) = self.built.get_mut(&cell) {
@@ -384,10 +395,12 @@ pub fn cell_cleared(place: &mut Place, cell: Cell, by: &AuthorKey, facts: Option
 }
 
 /// Movement, a stamp, an operator command, a blast with no person of the place behind it: `cell`
-/// leaves every seen set of the place, with no kept credit (T §7.2).
+/// leaves every seen set of the place as an unkept entry, with no kept credit (T §7.2). A kept
+/// mark already made stays: it counts once at the next day mark whatever happens to the cell in
+/// between, since people of the place cannot undo a guest's deed.
 pub fn forget_cell(place: &mut Place, cell: Cell) {
     for row in place.pending.values_mut() {
-        row.seen.remove(cell);
+        row.seen.forget(cell);
     }
 }
 

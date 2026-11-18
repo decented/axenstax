@@ -180,7 +180,7 @@ pub fn retract(world: &mut World, piston: Pos, meta: u8, sticky: bool) -> Vec<Po
 
 /// Find every piston block (plain or sticky) in the loaded chunks. Only
 /// chunks whose maintained piston counter is non-zero are read cell by cell
-/// (`World::chunks_with_pistons`); this runs every tick.
+/// (`World::chunks_with_pistons`); this runs every tick. In cell order.
 pub fn collect_piston_positions(world: &World) -> Vec<Pos> {
     let mut out = Vec::new();
     for ((cx, cy, cz), chunk) in world.chunks_with_pistons() {
@@ -198,6 +198,10 @@ pub fn collect_piston_positions(world: &World) -> Vec<Pos> {
             }
         }
     }
+    // The chunks come out of a hash map: put the pistons in cell order, so what a tick does to a
+    // seen block (T §7.2) never depends on hash order (two opposing powered pistons across a chunk
+    // boundary decide whether a block moves or stays).
+    out.sort_unstable();
     out
 }
 

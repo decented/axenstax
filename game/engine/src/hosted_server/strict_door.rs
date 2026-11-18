@@ -188,8 +188,9 @@ impl HostedServer {
         };
         // Effects: both cells, raw R (one door), the row; then the shared
         // world finish for each half.
-        self.apply_edit_world(i, &lower, old, true, false, None);
-        self.apply_edit_world(i, &upper, AIR, true, false, None);
+        // Both halves of a paid door earn (T §7.2): the door was taken from the server's own window.
+        self.apply_edit_world(i, &lower, old, true, false, None, true);
+        self.apply_edit_world(i, &upper, AIR, true, false, None, true);
         let (inv, armour, offhand, cursor, grid) = after.into_parts();
         let sp = &mut self.server.players[i];
         sp.inventory = inv; sp.armour = armour; sp.offhand = offhand; sp.cursor = cursor; sp.craft_grid = grid;

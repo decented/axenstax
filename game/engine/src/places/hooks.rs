@@ -94,9 +94,12 @@ pub fn note_cleared(world: &mut World, cell: Cell, by: &AuthorKey) {
 
 /// `cells` left the world's hands without an identified actor, or were vacated or filled by a
 /// movement (a piston, a fall), a Plan stamp or an operator's region command: they leave every seen
-/// set, with no kept credit (T §7.2). Only cells actually vacated or filled, never a refused target.
+/// set as unkept entries, with no kept credit (T §7.2); a kept mark already made stays and counts
+/// once at the next day mark. Only cells actually vacated or filled, never a refused target. It
+/// runs in Creative too (invalidation is never harmful: a block moved out and back during a
+/// Creative spell must not earn in Survival), unlike `note_author` and `note_cleared`.
 pub fn forget_cells(world: &mut World, cells: &[Cell]) {
-    if off(world) {
+    if world.places.places.is_empty() {
         return;
     }
     for &cell in cells {
@@ -177,6 +180,9 @@ pub struct PresentName {
 /// At each Places step: the name of every present body with a standing key, written into its member
 /// row or pending row in the Place it stands in, when it changed (T §7.2).
 pub fn refresh_names(world: &mut World, present: &[PresentName]) {
+    // The roster a Plan's stamp reads (`plan::tick_build_reporting`): every present body's name, not
+    // only those standing in a Place.
+    world.places.roster.set(present.iter().map(|who| (who.key.clone(), standing::clean_name(&who.name))));
     if off(world) {
         return;
     }

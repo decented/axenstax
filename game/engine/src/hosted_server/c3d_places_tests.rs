@@ -653,3 +653,37 @@ fn a_strict_guests_door_placement_authors_and_sees_both_halves() {
         assert!(row.seen.contains(crate::places::standing::DeedKind::Built, (cell[0], cell[1], cell[2])), "{cell:?} is seen");
     }
 }
+
+/// Tier 3 S2 (T §7.2, review of B4a) — a Strict seat's deed hook is the settlement's own decision, so it
+/// is right already: a typed break of a natural block places nothing and makes no row, and a typed placement
+/// (paid from the server's own window) does and is seen.
+#[test]
+fn a_strict_guests_break_makes_no_row_and_its_placement_does() {
+    let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&[0x74; 32]).unwrap()).public_key().to_bytes();
+    let me = AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&pk));
+    let pick = Tool::new(ToolType::Pickaxe, ToolMaterial::Stone);
+    let mut j = joined(
+        "guest-deed-paid",
+        &[(0, ItemStack::new_block(crate::block::STONE, 4)), (1, ItemStack { item: Item::Tool(pick), count: 1 })],
+        true,
+    );
+    j.hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    j.hs.server.world.pace = 2;
+    j.hs.server.players[j.i].verified_pubkey = Some(pk);
+    crate::test_integration::places::place_hearth(&mut j.hs.server.world, (30, 80, 30), &crate::test_integration::places::FOUNDER).expect("a Place");
+    let (placed, natural) = (CELLS[0], CELLS[1]);
+    for world in [&mut j.hs.server.world, &mut j.world] {
+        world.set_block(natural[0], natural[1], natural[2], crate::block::STONE);
+    }
+    let row = |j: &Joined| j.hs.server.world.places.places[&key_of([30, 80, 30])].pending.get(&me).cloned();
+    j.harvest(natural, 1);
+    j.pump();
+    assert_eq!(j.hs.server.world.get_block(natural[0], natural[1], natural[2]), AIR, "the break was served");
+    assert!(row(&j).is_none(), "a break places nothing: no row");
+    j.place(placed, 0);
+    j.pump();
+    assert_eq!(j.hs.server.world.get_block(placed[0], placed[1], placed[2]), crate::block::STONE, "the placement landed");
+    let row = row(&j).expect("a paid placement makes its row");
+    assert!(row.seen.contains(crate::places::standing::DeedKind::Built, (placed[0], placed[1], placed[2])), "and its cell is seen");
+    assert_eq!(row.seen.len(crate::places::standing::DeedKind::Built), 1, "and nothing else");
+}

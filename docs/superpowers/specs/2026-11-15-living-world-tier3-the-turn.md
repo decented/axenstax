@@ -1026,11 +1026,19 @@ they lit by hand, or sets it alight by hand (§7.5), is the identified actor too
 [P]. So kept credit covers direct teardown by another player and destruction by a person of the place's hand-lit
 keg or flame, and no more: Plan stamps and movement are excluded. Because a member may clear cells at a guest's
 request, help reused across different cells can earn a deed with nothing left standing (the same recovered materials
-placed again in enough distinct cells, each cleared in turn); that is accepted as cooperation. Every other change
-ends the cell's eligibility, with no kept credit:
+placed again in enough distinct cells, each cleared in turn); that is accepted as cooperation.
+
+**A kept mark, once made, counts once at the next day mark whatever happens to the cell in between.** It is credit
+already given, and people of the place cannot undo a guest's deed (J13): the day mark counts it "whatever the cell then
+holds". So a piston head, a fall, a Plan stamp or an operator's command that writes into a kept cell afterwards
+leaves the mark alone (`forget_cells` drops only unkept entries), and a member cannot take a guest's credit away by
+pushing a piston head, landing a fall or stamping a Plan into the cell it cleared. The one thing that clears a kept
+mark is the guest placing into that cell itself (the new block is what counts then, as `note_author` below says).
+Every other change ends the cell's **unkept** eligibility, with no kept credit (a mark already kept is not
+eligibility, and stays):
 - the guest clearing or changing it themselves (the hook below takes it out of the set);
 - anything with no identified actor: a piston or a fall moving it (the cell it leaves and the cell it lands in both
-  leave every seen set at that moment, so movement gives no new eligibility either), fluids, fire spread and a blast
+  leave every seen set at that moment as unkept entries, so movement gives no new eligibility either), fluids, fire spread and a blast
   with no lighter (these three never clear a player-built block in a place, §7.5), growth that turns a sapling into
   a tree (which clears its author, §5.2), a bear eating a crop, a Plan stamp over it (§7.5; a stamp is not a hand
   edit), and an operator's world-edit command (which also takes the cell out of every seen set).
@@ -1042,7 +1050,9 @@ applies an accepted hand edit: the local break path and the other local edit sit
 guards in `game_loop.rs`, `HostedServer::apply_edit_world` for a joiner (Mirror and Strict), the derived removal of a door's other half
 (`clear_door_pair`, which takes the accepted actor and calls `note_cleared` before it clears that half; the local door
 break does the same for both halves), and the blast and hand-flame sites of §7.5. Pistons, falls, the Plan stamp and `worldedit::write_cell` call
-`places::standing::forget_cells(world, cells)`. §7.5's table gives the outcome path by path. Kept marks are runtime
+`places::standing::forget_cells(world, cells)`, which runs in Creative too (invalidation is never harmful: a block a
+sticky piston moves out and back during a Creative spell must not earn in Survival), while `note_author` and
+`note_cleared` stay off there. §7.5's table gives the outcome path by path. Kept marks are runtime
 only, like the rest of the set: never saved, and lost at every load. The tests are
 `a_member_cannot_undo_a_guests_deed_by_breaking_it`, `a_member_clearing_a_guests_build_at_their_request_still_counts`
 and `machinery_a_guest_sets_off_earns_no_kept_credit`. What follows:
@@ -1075,7 +1085,15 @@ order.
 **The first placement makes the row.** The first accepted placement or planting by a guest with a
 standing key that could count towards Built or Tended makes the guest's pending row in that place if it has none: a
 paid placement (no free provenance) or a planting of a crop or sapling, inside the place, while the world is not in
-Creative, that records the guest as its author. The row starts with no deed earned, `last_deed_lived_day` the lived
+Creative, that records the guest as its author. "Paid" is the accepted settlement's own decision, handed to the
+hook by the site that made it, never re-derived from the block id: a Mirror placement whose placement check took an
+item from the server's copy of the hand, or a planting or a hung print that copy paid for (a sowing tag, a papyrus
+reed, the top half of a door whose bottom half paid), any Strict placement (both halves of a door), a Plan stamp
+whose cell took its block from the locked materials (a commission's held materials count; a build started in
+Creative spends nothing and never earns, even after a switch to Survival), and a seat's own placement as the local
+arm pays it. An untagged write, bone meal growth, a bucket's emptying, a block the copy did not hold and anything else
+place no paid block and plant nothing: they make no row and add nothing to a seen set, though a block a joiner puts
+into a cell is still recorded as its. The row starts with no deed earned, `last_deed_lived_day` the lived
 day it is made, and `last_name` the guest's current sanitised roster name; the deeds themselves are still earned
 only at the day mark. The hook, `places::standing::note_author(world, cell, key, name, free)`, sits beside every
 `World::record_author` call that names its actor (it also adds the cell to the row's seen set): the local placement and planting arms in `game_loop.rs`,
@@ -1085,8 +1103,10 @@ decision it has just made at that site (§6.2), so a free placement makes no row
 
 A pending row's `last_name` is the guest's sanitised roster name, written when the row is made if the guest is
 connected, and refreshed on every Places step at which the guest's body is present in the place (only when it
-changed). A row is made while its guest is away only by a Plan cell that lands after its starter has left; it
-starts with an empty name and gets one the next time they are seen. Blocks that stood in the place before it was
+changed). A row made by a Plan's stamp takes the name the roster shows for its starter at that moment, if the starter is
+connected (even standing outside the place; the last Places step's roster, `Places.roster`, runtime only), and an empty
+name for a starter who is away or a seat with no roster name; the row is made while its guest is away only by a Plan
+cell that lands after its starter has left. An empty name gets one the next time they are seen. Blocks that stood in the place before it was
 founded, or came in by a piston or a fall, make no row, since they can earn no deed. When a pending row becomes a member row, the
 member row takes its `last_name`.
 
@@ -1155,6 +1175,19 @@ The hosting panel (`lan_ui::draw_host_panel`; an online host, which has no room 
 panel of the same control, `draw_online_host_panel`) holds the host's choice as a number with a step down and a step up. The
 panel has no other choices and nothing it shows is saved, so the choice is runtime only: it starts at 2 in every session.
 An export and a save carry none of it.
+
+**As built (S2, review of B4a): the deed accounting.** `apply_edit_world` takes `deed: bool`, the accepted
+settlement's decision, and calls `note_author` only when it is true (the block is recorded as the joiner's either way).
+Mirror makes the decision before the world half: `settle_joiner_placement` (the placement check took an item) and
+`settle_joiner_use` (a Sow, PlantPapyrus, HangPrint or DoorUpper use that the copy paid, `Settled.paid`, with a `Legal` or
+`Drift` verdict); Strict passes true for a placement and both halves of a door. The Plan stamp calls `note_author`
+after taking its block from the locked materials (`paid`), or for a commission (`builder_credit`), and passes the
+starter's name from `Places.roster`. `Seen::forget` (used by `forget_cell`) drops an unkept entry only; `forget_cells`
+guards on the Place table alone, so it runs in Creative. Construction anchors (`sim_machines::tick_construction`) and
+the piston pass (`piston::collect_piston_positions`) run in cell order. Both break arms of the local door cleanup
+read the preflight's `door_other`. Tests: `forgetting_a_cell_drops_an_unkept_entry_and_leaves_a_kept_mark`,
+`plans_that_stamp_on_the_same_tick_do_so_in_anchor_order`, `pistons_are_collected_in_cell_order`, and the Mirror, Strict,
+Plan, Creative and kept-mark tests of `test_integration/places_deeds.rs` and `use_edits/author.rs`.
 
 ### 7.3 Welcome (J13)
 A person of the place may **welcome** a guest who is present: the Hearth window (§11.3) lists the present guests by
@@ -1331,15 +1364,15 @@ at the moment the blast or flame resolves. Every blast and every ignition calls 
 | Network edit, Mirror and Strict | `HostedServer::validate_block_edit`, which `serve_strict_edit` and `strict_door` also reach | refused, `EditRefusal::NotOfThisPlace` | a guest's break refused through `remote_authored_allows` (`EditRefusal::SomeoneElsesBuild`) | another identified player's accepted break or replacement marks it kept just before (`note_cleared` in `apply_edit_world`); the guest's own ends its eligibility |
 | Local edit (standalone and host seats) | the local break path in `game_loop.rs` beside its Plot and Commons checks, and `commons_blocks_local_edit` at the other local edit sites | refused, toast as above | a guest seat's break refused, toast "Someone else built this." (the line a guest joiner's `SomeoneElsesBuild` gets; the Hearth and the Works blocks keep "Only people of this place can change that.") | as the row above, for a seat's key, at the same local sites |
 | Explosion | `explosion::resolve_blast`, given the keg's lighter by `detonate_keg_core` | immune (added beside the economy blocks in `blast_resistance`) | cleared only by a blast whose lighter is a person of that cell's Place; left standing by every other blast (a guest's keg, a keg lit by power, fire or a dispenser, a chain from such a blast, anything with no lighter). The keg that goes off is always used up | a blast lit by a person of the place that clears it marks it kept first; no other blast clears it |
-| Piston | `piston::extend`, `piston::retract` | never moved | moved, keeping its author and provenance | moving it ends its eligibility: the cell it leaves and the cell it lands in leave every seen set (`forget_cells`) |
+| Piston | `piston::extend`, `piston::retract` | never moved | moved, keeping its author and provenance | moving it ends its unkept eligibility: the cell it leaves and the cell it lands in leave every seen set as unkept entries (`forget_cells`); a kept mark already made stays and counts once |
 | Fire | `FireSystem::ignite` (the hand strike with the striker's key; the dispenser, lava and lightning with `None`), the spread step of `FireSystem::tick` (`None`), and a joiner's `FIRE` edit in `validate_block_edit` | not flammable: never ignited, never fuel | set alight only by a person of that cell's Place striking it by hand; never lit by a dispenser, lava or lightning, never chosen by spread, a guest's strike refused, a joiner's `FIRE` edit over it refused (`EditRefusal::Protected`) | a person of the place's strike on it marks it kept first; nothing else burns it |
 | Fluids | `water`, `lava`, `fluids::place_source` | untouched: fluids flow into air only | untouched | untouched |
 | Falling | `falling_blocks::tick_falling_blocks` | not a falling block | falls keeping its author and provenance; it never displaces a water cell that `spares(world, cell, None)`, but lands on top of it | as the piston row |
-| Plan stamp, cells already standing | `plan::tick_build_reporting` | skipped, as a Commons-protected cell is | skipped unless the build's starter is its author or a member | a stamp over it ends its eligibility, with no kept credit (`forget_cells`) |
+| Plan stamp, cells already standing | `plan::tick_build_reporting` | skipped, as a Commons-protected cell is | skipped unless the build's starter is its author or a member | a stamp over it ends its unkept eligibility, with no kept credit (`forget_cells`); a kept mark already made stays |
 | Plan stamp, a cell of the Plan that is one of these blocks | `plan::tick_build_reporting` | a Hearth cell is always skipped (founding is by hand only); a Works cell is placed only if its placement rule holds (the Stone Mill's natural stone, §5.3), and then gets its power device and machine record as a hand placement does, before any material is taken; otherwise skipped. Skipped cells cost nothing and their items come back with the leftovers | not applicable | not applicable |
 | Growth, leaf decay, path wear, a bear eating a crop | `growth`, `LeafDecay::tick`, `path_wear::tick_wear`, `sim_mobs` | untouched: each writes only into air, leaves, grass or crops | a bear may still eat a crop | a sapling grown into a tree, or a crop a bear eats, ends its eligibility (the day mark's test fails); a crop growing a stage keeps counting |
 | Dispensers | `dispenser::realise_order` | untouched: water and lava go into air (the fluids row), bone meal onto a crop, and ignition through `FireSystem::ignite` (the fire row) | as those rows | as those rows; bone meal on a crop keeps it counting |
-| Operator region commands | `worldedit::write_cell` (`/fill` and the rest) | not protected: an operator's cheat, flagged in the World Integrity Ledger; a Hearth written over is a broken Hearth (§3.1: its Place is removed, or a village's hearth cleared, at once), and a Works block written over loses its device and its machine record (§5.6) | not covered | ends its eligibility (`forget_cells`) |
+| Operator region commands | `worldedit::write_cell` (`/fill` and the rest) | not protected: an operator's cheat, flagged in the World Integrity Ledger; a Hearth written over is a broken Hearth (§3.1: its Place is removed, or a village's hearth cleared, at once), and a Works block written over loses its device and its machine record (§5.6) | not covered | ends its unkept eligibility (`forget_cells`); a kept mark stays |
 
 **As built (S1, step 3): the Hearth rows.** Network edit and local edit: `places_edit::judge`, reached from
 `validate_block_edit` (`judge_hearth_edit`) and from the local placement and break arms (`hearth_break_blocked`, and
@@ -2161,6 +2194,15 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - On a `--no-lend` host a joiner can neither place nor break a Hearth: that host's server keeps a second copy of the
   world whose Place table the host's rules never see. The host's own seats are unaffected (BRIDGE, deleted with
   `--no-lend`).
+- On a `--no-lend` host the server's copy holds no Place the host's seats founded: the host's Place table is the host
+  client's, and the server's copy (the one its joiners' edits and window ops reach) never sees a founding. A joiner's
+  paid placement, planting, Shelf transfer or Feast there makes no row and earns no deed, and the guest rule does not
+  protect those places from that joiner, since the server's copy has no Place for it to apply to (BRIDGE, deleted with
+  `--no-lend`; the Hearth half of this is the limit above).
+- Mirror believes a window op's deposit within its believed-deposit bound, and serves a replayed op sequence (it keeps
+  the highest sequence for diagnostics only), so a modified Mirror client can make a Gave it did not give, as it can
+  already conjure believed items. A Strict seat cannot: its window is the server's own, and an action is judged
+  against it.
 - A Strict seat has no block use as built (its campfire click closes its session), so it lights no keg or flame by
   hand until Strict block uses land, and S2's strike sends nothing from it (§7.5); a Mirror joiner and every local
   seat can. This is an explicit exception to the plan's Mirror and Strict parity rule: typed routing, validation

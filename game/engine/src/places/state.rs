@@ -423,6 +423,30 @@ pub enum FoundRefusal {
     Full,
 }
 
+/// Runtime, never saved: the sanitised roster name of each present body that has a standing key
+/// (T §7.2). Always equal to another, like the seen set, so a table that was saved and loaded still
+/// equals the live one.
+#[derive(Clone, Debug, Default)]
+pub struct Roster(BTreeMap<AuthorKey, String>);
+
+impl PartialEq for Roster {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Roster {}
+
+impl Roster {
+    /// The name `key` shows now, empty if it is not present or its seat has no roster name.
+    pub fn name_of(&self, key: &AuthorKey) -> &str {
+        self.0.get(key).map_or("", String::as_str)
+    }
+    /// Replace the roster with `names` (a body with no name is left out).
+    pub fn set(&mut self, names: impl IntoIterator<Item = (AuthorKey, String)>) {
+        self.0 = names.into_iter().filter(|(_, name)| !name.is_empty()).collect();
+    }
+}
+
 /// The world's Place table (T §11.2, `SavedPlaces`, without the pace: the
 /// world's pace is passed to the step and to `to_saved`, never held here).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -433,6 +457,10 @@ pub struct Places {
     /// into the world the Places system runs on by whoever is its authority at the start of each
     /// tick, as `creative` is. A value outside 1 to 4 (a default-built table) reads as the default.
     pub standing_deeds: u8,
+    /// Runtime, never saved: the roster name of every present body with a standing key, as of the
+    /// last Places step (T §7.2). A Plan's stamp names its starter's row from it, so a starter who
+    /// is connected but standing outside the place is still named. Equality ignores it.
+    pub roster: Roster,
     pub lived_ticks: u64,
     pub next_incarnation: u32,
     pub scan_after: Option<PlaceKey>,
@@ -454,6 +482,7 @@ impl Default for Places {
         Self {
             creative: false,
             standing_deeds: super::standing::DEFAULT_STANDING_DEEDS,
+            roster: Roster::default(),
             lived_ticks: 0,
             next_incarnation: 1,
             scan_after: None,

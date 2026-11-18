@@ -646,6 +646,10 @@ pub struct Settled {
     /// M-2 — what the client said didn't fit, if anything (and the use makes
     /// a product).
     pub unfit: Option<Unfit>,
+    /// Tier 3 S2 (T §7.2) — whether the copy paid the use's cost: took the item it consumes and wore
+    /// the tool it wears. A kind that costs nothing (a door's top half) is paid. Unlike `miss`, a
+    /// drift verdict does not hide it.
+    pub paid: bool,
 }
 
 /// Mirror a joiner's use of `kind` on `inv`, the server's copy of its
@@ -707,7 +711,7 @@ pub fn settle(
     }
     let product = judged.product.clone().filter(|_| matches!(judged.verdict, Verdict::Legal | Verdict::Drift));
     let Some(product) = product else {
-        return Settled { miss, copy_overflow: 0, unfit: None };
+        return Settled { miss, copy_overflow: 0, unfit: None, paid };
     };
     let unfit_n = tag.unfit.min(product.count);
     let landed = product.count - unfit_n;
@@ -722,7 +726,7 @@ pub fn settle(
         let corroborated = paid && inv.clone().add_item(stack.clone()).is_some();
         Unfit { stack, corroborated }
     });
-    Settled { miss, copy_overflow, unfit }
+    Settled { miss, copy_overflow, unfit, paid }
 }
 
 /// The tool a wearing use takes: an Eraser for an erase, a hoe for tilling.

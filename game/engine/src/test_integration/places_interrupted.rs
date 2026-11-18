@@ -80,6 +80,31 @@ impl Rig {
         assert!(result.is_err(), "{:?}: the save was cut short, not made", self.site);
     }
 
+    /// The chunk files the last whole save left, with their bytes: what a test sets back over a later
+    /// save's (a chunk file that did not make it, so the record commits beside an older chunk).
+    pub(super) fn chunk_files(&self) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut dir = save::world_dir(&self.name);
+        if matches!(self.site, Site::Autosave) {
+            dir.push("autosave");
+        }
+        dir.push("chunks");
+        let files = std::fs::read_dir(&dir).expect("a chunks directory").filter_map(Result::ok).map(|e| e.path());
+        files
+            .filter(|p| p.extension().is_some_and(|x| x == "chunk"))
+            .map(|p| {
+                let bytes = std::fs::read(&p).expect("a chunk file");
+                (p, bytes)
+            })
+            .collect()
+    }
+
+    /// Write `files` (from [`Self::chunk_files`]) back, over what a later save wrote.
+    pub(super) fn put_back_chunk_files(&self, files: &[(std::path::PathBuf, Vec<u8>)]) {
+        for (path, bytes) in files {
+            std::fs::write(path, bytes).expect("a chunk file written back");
+        }
+    }
+
     /// What a fresh start loads from disk (its pace is the world meta's, which these saves
     /// do not write: set as a menu-made world carries it).
     pub(super) fn load(&self) -> World {

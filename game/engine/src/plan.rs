@@ -1558,24 +1558,34 @@ pub fn tick_build_reporting(
         // roster name here: a stamp may land after its starter has left).
         crate::places::standing::forget_cells(world, &[(wx, wy, wz)]);
         world.place_player_block_as(wx, wy, wz, cell.block_id, starter.as_ref());
-        if let Some(key) = starter.as_ref() {
-            crate::places::standing::note_author(world, (wx, wy, wz), key, "", false);
-        }
         // Owner-inbox #1/2/3 — a build stamping over a painted block clears its
         // wallpaper overlays so none orphan beneath the newly-placed block.
         world.remove_face_attachments_at((wx, wy, wz));
         placed.push((wx, wy, wz, cell.block_id));
         // Survival: consume from locked_materials. Creative: skip.
+        // Tier 3 S2 (T §7.2, review of B4a) — only a cell whose material was paid for can earn the
+        // starter a deed: a Survival cell took its block from the locked materials; a commission
+        // holds its materials outside the anchor (`builder_credit`), so its cells are paid for too;
+        // a build started in Creative spent nothing and never earns, whatever the mode is by now.
+        let mut paid = data.builder_credit.is_some();
         if !data.is_creative_build {
             for stack in new_locked.iter_mut() {
                 if matches!(stack.item, crate::item::Item::Block(b) if b == cell.block_id)
                     && stack.count > 0
                 {
                     stack.count -= 1;
+                    paid = true;
                     break;
                 }
             }
             new_locked.retain(|s| s.count > 0);
+        }
+        // The starter is the placement's actor, so a paid stamp is noted for them like a hand
+        // placement, under the name the roster shows now (empty for a starter who is not connected,
+        // or a seat with no roster name: a stamp may land after its starter has left).
+        if paid && let Some(key) = starter.as_ref() {
+            let name = world.places.roster.name_of(key).to_string();
+            crate::places::standing::note_author(world, (wx, wy, wz), key, &name, false);
         }
         next_index += 1;
     }

@@ -306,7 +306,7 @@ fn tick_construction(
     batch: &mut MachineBatch,
     changes: &mut Vec<BlockChange>,
 ) {
-    let anchors: Vec<_> = world
+    let mut anchors: Vec<_> = world
         .construction_anchors
         .iter()
         // A commission's every-tick lifecycle is its only owner. Its refund,
@@ -314,6 +314,9 @@ fn tick_construction(
         .filter(|(_, data)| data.builder_credit.is_none() && construction_loaded(world, data))
         .map(|(&pos, _)| pos)
         .collect();
+    // The anchors live in a hash map: stamp them in cell order, so two Plans that land on the same
+    // tick never let hash order decide which of them takes a seen set's last slot (T §7.2).
+    anchors.sort_unstable();
     for anchor in anchors {
         for (x, y, z, block) in crate::plan::tick_build(world, anchor) {
             changes.push(crate::game_loop::broadcast_change(world, x, y, z, block));

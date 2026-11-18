@@ -997,7 +997,9 @@ fn guest_seat_rule(routing: LocalRouting, tag: &str) {
 /// about. A stamped pair can carry equal half bits (a Plan stores no half metadata): a door above
 /// another door whose half bit is the same is no companion, so a guest breaking its own lower door
 /// leaves the member's neighbour standing, and its author.
-fn guest_seat_door_neighbour(routing: LocalRouting, tag: &str) {
+/// Review of B4a — in both modes: the Creative break arm clears the same one companion (the preflight's
+/// `door_other`), not whatever door stands above.
+fn guest_seat_door_neighbour(routing: LocalRouting, tag: &str, creative: bool) {
     let (mut hg, feet) = boot(tag, routing);
     add_seat_1(&mut hg);
     let hearth = [feet[0] - 3, feet[1], feet[2] - 3];
@@ -1012,6 +1014,9 @@ fn guest_seat_door_neighbour(routing: LocalRouting, tag: &str) {
         hg.state.world.set_meta((cell[0], cell[1], cell[2]), bottom_meta);
     }
     assert_eq!(hg.state.door_companion_of(lo), None, "equal half bits: the upper door is no companion");
+    if creative {
+        hg.state.set_play_mode(PlayMode::Creative);
+    }
     hg.state.toast = None;
     aim_block(&mut hg, 1, lo);
     hold_break(&mut hg, 1, 600, |hg| block_at(hg, lo) != block::OAK_DOOR);
@@ -1023,8 +1028,10 @@ fn guest_seat_door_neighbour(routing: LocalRouting, tag: &str) {
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
 fn game_harness_a_guest_seats_door_break_leaves_a_neighbour_that_is_no_companion() {
-    guest_seat_door_neighbour(LocalRouting::Standalone, "door-neighbour-standalone");
-    guest_seat_door_neighbour(LocalRouting::SoloHosted, "door-neighbour-solo");
+    guest_seat_door_neighbour(LocalRouting::Standalone, "door-neighbour-standalone", false);
+    guest_seat_door_neighbour(LocalRouting::SoloHosted, "door-neighbour-solo", false);
+    guest_seat_door_neighbour(LocalRouting::Standalone, "door-neighbour-standalone-creative", true);
+    guest_seat_door_neighbour(LocalRouting::SoloHosted, "door-neighbour-solo-creative", true);
 }
 
 /// Tier 3 S2 (T §7.2) — the deed hooks through the real local arms: a guest seat's placement makes its

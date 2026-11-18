@@ -225,6 +225,27 @@ fn the_guests_own_edit_and_every_other_end_of_eligibility_give_no_kept_credit() 
     assert_eq!(p.pending[&guest()].earned, 0, "12 stand, nothing was kept");
 }
 
+/// A kept mark is credit already given (T §7.2, J13): a movement, a stamp or a command that
+/// forgets the cell afterwards drops only an unkept entry. A guest placing into its own kept cell
+/// still clears the mark (the new block counts instead).
+#[test]
+fn forgetting_a_cell_drops_an_unkept_entry_and_leaves_a_kept_mark() {
+    let mut p = place();
+    let mut facts = builds(&mut p, &guest(), 17, 1);
+    // A member clears cell 0 (kept); cell 1 is unkept and then forgotten; cell 0 is forgotten too.
+    let f = facts[&cell(0)].clone();
+    assert!(cell_cleared(&mut p, cell(0), &other(), Some(&f)));
+    facts.insert(cell(0), CellFacts { author: None, kind: None });
+    forget_cell(&mut p, cell(0));
+    forget_cell(&mut p, cell(1));
+    let seen = &p.pending[&guest()].seen;
+    assert!(seen.is_kept(DeedKind::Built, cell(0)), "a forgotten cell keeps its kept mark");
+    assert!(!seen.contains(DeedKind::Built, cell(1)), "an unkept entry goes");
+    facts.insert(cell(1), CellFacts { author: None, kind: None });
+    mark(&mut p, 2, &facts);
+    assert_eq!(p.pending[&guest()].earned, DEED_BUILT, "15 stand and the kept one counts: 16 (a forgotten unkept cell would be 15)");
+}
+
 #[test]
 fn two_kinds_of_deed_admit_a_guest_under_the_name_last_seen_and_one_do_not() {
     let mut p = place();

@@ -12964,14 +12964,13 @@ impl super::GameState {
                                 // F1 Wave 2 — breaking one door half removes the
                                 // other (no dupe / no orphan).
                                 if crate::block_shape::is_door(_prev) {
-                                    let dm = self.world.meta_at(pos[0], pos[1], pos[2]);
-                                    let cy = if crate::block_shape::door_is_top(dm) {
-                                        pos[1] - 1
-                                    } else {
-                                        pos[1] + 1
-                                    };
                                     self.world.set_meta((pos[0], pos[1], pos[2]), 0);
-                                    if crate::block_shape::is_door(self.world.get_block(pos[0], cy, pos[2])) {
+                                    // Tier 3 S2 (review of B4a) — only the companion the preflight
+                                    // derived (`door_other`, read before the cell changed): a
+                                    // neighbouring door that is no companion (a stamped pair with
+                                    // equal half bits) is not this break's to clear, here as in
+                                    // Survival and as Mirror's and Strict's `clear_door_pair` do.
+                                    if let Some([_, cy, _]) = door_other {
                                         self.world.set_block(pos[0], cy, pos[2], block::AIR);
                                         self.world.set_meta((pos[0], cy, pos[2]), 0);
                                         // Living world S2 — the pair half goes with its
@@ -13370,12 +13369,10 @@ impl super::GameState {
                                     // Tier 3 S2 (second review of B3) — the other half is the one
                                     // companion the guest rule was asked about before the break
                                     // (`door_companion_of`, the rule Mirror and Strict derive
-                                    // too), read before the cell changes: a neighbouring door
+                                    // too, read by the preflight as `door_other`, before the cell changes): a neighbouring door
                                     // that is not that companion (a stamped pair with equal half
                                     // bits) is not this break's to clear.
-                                    let door_companion = crate::block_shape::is_door(blk)
-                                        .then(|| self.door_companion_of(pos))
-                                        .flatten();
+                                    let door_companion = door_other;
                                     // Tier 3 S2 (T §7.2) — an accepted hand break: the cells it
                                     // clears, a door's other half too, are noted just before.
                                     self.note_local_cleared(pidx, pos);
