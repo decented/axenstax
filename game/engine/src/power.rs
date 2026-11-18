@@ -451,11 +451,14 @@ fn tick_devices(
     registry: &crate::block::BlockRegistry,
     out: &mut Vec<BlockChange>,
 ) {
-    let positions: Vec<Pos> = world
+    let mut positions: Vec<Pos> = world
         .block_entities
         .iter()
         .filter_map(|(p, e)| matches!(e, BlockEntityData::PowerDevice(_)).then_some(*p))
         .collect();
+    // Tick determinism (Spec 01 §4.1.4): the sweep marks devices dirty as it goes, so its order is the
+    // order of the bounded recompute queue; it goes in cell order, not hash order.
+    positions.sort_unstable();
 
     // Pre-compute which plate cells have an entity standing on them.
     let occupied: AHashSet<Pos> = entity_positions
@@ -1254,15 +1257,74 @@ pub fn try_load_generator_fuel(
 pub fn reseed_on_load(world: &mut World) {
     world.power.energised.clear();
     world.power.mains.clear();
-    let positions: Vec<Pos> = world
+    let mut positions: Vec<Pos> = world
         .block_entities
         .iter()
         .filter_map(|(p, e)| matches!(e, BlockEntityData::PowerDevice(_)).then_some(*p))
         .collect();
+    // Tick determinism (Spec 01 §4.1.4): the map is unordered, and the dirty set is a bounded queue
+    // whose first budget decides which grid is recomputed first, so a reload enqueues in cell order.
+    positions.sort_unstable();
     for p in positions {
         world.mark_dirty(p);
         world.notify_neighbours(p);
     }
+}
+
+/// The restore check of power devices against blocks (T §11.2, "Interrupted saves", the machine row),
+/// run at every restore after the chunks are in: a power device whose kind is not
+/// `device_kind_for_block` of the block now at its cell is dropped, then every power block with no
+/// device gets a fresh one of its kind (facing from its meta). Only a cell whose column is in memory
+/// is judged: a device in a chunk that is not loaded is left as it is. A save cut short can hold a
+/// chunk from one save and `world.dat` from another, so a cell's block and its device can disagree
+/// (a lamp's device under a Sawmill would turn it back into a lamp at the next power update). Power
+/// is reseeded afterwards when anything changed. Returns `(devices dropped, devices made)`.
+pub fn reconcile_devices_with_blocks(world: &mut World) -> (usize, usize) {
+    let mut wrong: Vec<Pos> = world
+        .iter_power_devices()
+        .filter(|&(p, d)| {
+            world.is_column_present_at(p.0, p.2)
+                && device_kind_for_block(world.get_block(p.0, p.1, p.2)) != Some(d.kind)
+        })
+        .map(|(p, _)| p)
+        .collect();
+    wrong.sort_unstable();
+    for p in &wrong {
+        world.block_entities.remove(p);
+        log::warn!("power: dropped a device at {p:?}: its kind does not fit the block that stands there");
+    }
+    let mut missing: Vec<Pos> = Vec::new();
+    for (chunk, c) in world.persistable_chunks() {
+        let cs = crate::chunk::CHUNK_SIZE as i32;
+        let origin = (chunk.0 * cs, chunk.1 * cs, chunk.2 * cs);
+        c.for_each_cell_where(
+            |b| device_kind_for_block(b).is_some(),
+            |_, x, y, z| {
+                let cell = (origin.0 + x as i32, origin.1 + y as i32, origin.2 + z as i32);
+                if world.power_device_at(cell).is_none() {
+                    missing.push(cell);
+                }
+            },
+        );
+    }
+    missing.sort_unstable();
+    missing.dedup();
+    let mut made = 0;
+    for &cell in &missing {
+        // A cell holding some other block entity (a chest under a stale block id) is not ours to replace.
+        if world.block_entities.contains_key(&cell) {
+            continue;
+        }
+        if let Some(kind) = device_kind_for_block(world.get_block(cell.0, cell.1, cell.2)) {
+            let facing = crate::meta::facing(world.meta_at(cell.0, cell.1, cell.2));
+            world.insert_power_device(cell, PowerDeviceData::new(kind, facing));
+            made += 1;
+        }
+    }
+    if !wrong.is_empty() || made > 0 {
+        reseed_on_load(world);
+    }
+    (wrong.len(), made)
 }
 
 #[cfg(test)]
@@ -1874,6 +1936,27 @@ mod tests {
             !steady.iter().any(|bc| bc.new_block == block::WATER_WHEEL_TURNING),
             "a wheel that keeps turning reports nothing"
         );
+    }
+
+    /// Tick determinism (Spec 01 §4.1.4, review of C2): the reseed enqueues devices in cell order, whatever
+    /// order they were put in the map, so a reload never depends on hash order.
+    #[test]
+    fn reseed_on_load_enqueues_devices_in_cell_order() {
+        let cells: Vec<Pos> = (0..24).map(|i| ((i * 37) % 23 * 4, MY, (i * 11) % 7 * 4)).collect();
+        let mut sorted = cells.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut orders = Vec::new();
+        for build in [cells.clone(), sorted.iter().rev().copied().collect::<Vec<_>>()] {
+            let mut w = World::new();
+            for &p in &build {
+                w.block_entities.insert(p, BlockEntityData::PowerDevice(PowerDeviceData::new(PowerDeviceKind::Lever, Facing::Up)));
+            }
+            reseed_on_load(&mut w);
+            orders.push(w.scheduler.take_pending(usize::MAX));
+        }
+        assert_eq!(orders[0], orders[1], "the same queue whatever the insertion order");
+        assert_eq!(orders[0].first(), sorted.first(), "led by the lowest cell");
     }
 
     #[test]

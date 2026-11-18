@@ -614,14 +614,18 @@ pushable check (`piston::is_pushable`) and fire (never ignited, never fuel) read
 `block::flammable`, which a test pins. `places::protect::is_place_block` stays "the Hearth only", because the Plan skip
 (a Hearth cell is never stamped, §7.5) reads it [D] (S3 spec check, 2026-11-18).
 
-**Output.** A Works block's destination is a chest (any tier, `World::chest_at`; a Commons Shelf is the `Shelf`
-tier and counts, as it does for a hopper, so a mill may fill a Shelf [D]: delegated to this spec by the owner,
-2026-11-16; a hopper reaches a Shelf because it is tier-agnostic through `World::chest_at`, and a mill asks the same
-call) directly below it, or, when the cell directly below holds a hopper, a chest
-directly below that hopper; nothing else is a destination (a hopper holds no items, and dispensers and droppers are
-not destinations). A cycle stages its whole output into a clone of the
-destination's `ChestData`, filled item by item by the same insert function a hopper uses to push into a chest (so no
-stack is larger than its item's `max_stack`, and an open chest is handled exactly as a hopper handles it), and commits
+**Output.** A Works block's destination is a chest (any tier; a Commons Shelf is the `Shelf` tier and counts, as it
+does for a hopper, so a mill may fill a Shelf [D]: delegated to this spec by the owner, 2026-11-16). A **Sawmill's**
+is the chest directly below it, or, when the cell directly below holds a hopper, the chest directly below that
+hopper. A **Stone Mill's** is the chest directly ABOVE it, with no hopper variant [D] (S3, review of C2, 2026-11-18):
+a Stone Mill must stand on natural stone (§5.3), so a chest could never be the cell below it. Nothing else is a
+destination (a hopper holds no items, and dispensers and droppers are not destinations). The destination is
+resolved from the live chest BLOCK and its tier (`ChestTier::from_block`), never from stored contents alone [D] (S3,
+review of C2, 2026-11-18): a chest nobody has opened has no `ChestData` (it is made on first open), and the mill
+stages into a fresh, empty chest of that tier's size and installs it only when the whole output fits; a `ChestData`
+left at a cell whose block is no longer a chest is never a destination. A cycle stages its whole output into a copy of the
+destination's `ChestData` (or that fresh chest), filled item by item by the same insert function a hopper uses to push into a chest (so no
+stack is larger than its item's `max_stack`), and commits
 only when every item fits: then the world change of the cycle (a felled tree, §5.2) and the chest are written together, and the record's
 `last_output_tick` is stamped. If anything does not fit, or there is no destination, nothing changes and the block
 idles until the next cycle [P]. Nothing spills and nothing piles up. The largest single output is a Sawmill's 64-log
@@ -680,8 +684,9 @@ blocks on each axis; there is no cap on heat sources. A Feast Marker sets the Fe
   It is added to `match_recipe_exact` with its catalogue card. The four planks may be of any species, mixtures
   included, through `match_recipe`'s wood rule, because the Sawmill is not a species-dependent output, and the recipe
   book and Fill from bag reuse `affordable_grid`. Every 600 ticks while powered
-  (its record's `timer`), it takes a beat: it records its grove (below), then fells one grown tree if one is eligible
-  and its destination can take the whole output (§5):
+  (its record's `timer`), it takes a beat: it records its grove (below), and with an empty grove it stops there and
+  stages nothing ("a mill with no grove idles", J11, J12) [D] (S3, review of C2, 2026-11-18); otherwise it fells one grown
+  tree if one is eligible and its destination can take the whole output (§5):
   - **Where**: trunks rooted within 6 blocks of the mill horizontally (a 13 x 13 column square centred on it), in
     loaded chunks only, and every cell of the tree in the same Place as the mill: a mill in a Place fells only inside
     that Place, and a mill outside every Place fells only outside every Place, so no mill reaches across a Place's
@@ -701,12 +706,17 @@ blocks on each axis; there is no cap on heat sources. A Feast Marker sets the Fe
     grass and dirt, plus any podzol, coarse or rooted dirt variant the registry has, and never tilled soil; if the
     sapling place rule or growth already checks the block below, that check becomes this predicate) [D] (S3 spec check, 2026-11-18), the run of logs of the same
     species above it, and every log of that species joined to that run face to face, at most 64 cells and at most 32
-    blocks above the root [P]. Every one of those cells must be natural: not player-placed (`World::is_placed`) and
+    blocks above the root [P]. Each connected log set is one tree: a 2 x 2 Dark Oak, whose four grounded logs all
+    satisfy the root rule, is one tree (found from its nearest root), counts once towards the grove and is felled
+    whole in one beat; a sapling counts one [D] (S3, review of C2, 2026-11-18). Every one of those cells must be natural: not player-placed (`World::is_placed`) and
     with no free provenance (§6.2). A tree with any placed or free log, with any cell in an unloaded chunk, or
     reaching outside the allowed area, is left standing whole; a mill never fells part of a tree.
   - **Which tree**: the eligible root nearest the mill by squared horizontal distance, ties broken by lower x, then
     lower z, then lower y [P].
-  - **What happens**: the tree's logs are cleared to air (its leaves are left to the built leaf decay), a sapling of
+  - **What happens**: the tree's logs are cleared to air (its leaves are left to the built leaf decay, held to the mill's own
+    felling rules: the leaves a mill's felling sets off are queued only if each still holds a natural leaf (not placed, not
+    free) in the mill's Place and outside any Plot the mill may not fell in, and are checked again when each is removed; a
+    leaf that fails is left alone. The ordinary leaf decay after a player's break is not changed [D] (S3, review of C2, 2026-11-18)), a sapling of
     the same species is set at the root cell, and the logs go to the destination as **planks of the tree's species, 4
     per log** (`Item::Block(planks_block_for(species))`) (a tapped rubber log counts as a rubber log; the species comes from `block::species_for_log`, which
     reads both rubber states, and the planks from `planks_block_for`, as the 0.2.41 wood change built them). Output
@@ -740,7 +750,8 @@ blocks on each axis; there is no cap on heat sources. A Feast Marker sets the Fe
   (appended); for a Strict seat `refuse_strict_edit` with the same note; and the joined client preflights it from the
   placed bits it holds. A Plan skips the cell through `places::protect::plan_skips`, the one plan-skip predicate,
   before any material is taken, at no cost [D] (S3 spec check, 2026-11-18). When powered it puts
-  out 1 cobblestone every 100 ticks without consuming the block under it, when its destination can take it (§5).
+  out 1 cobblestone every 100 ticks without consuming the block under it, when its destination can take it: the chest
+  directly above it (§5, Output) [D] (S3, review of C2, 2026-11-18). A chest below it is never its destination.
 - Capacity: `+3` per Stone Mill in the Place that is working (§5.6), cap 3.
 
 ### 5.4 Iron (rung 3), `need = 9`
@@ -778,7 +789,7 @@ wherever the block's power device is made, and follows the device at every site 
 break arms in `game_loop.rs` (all of them); `finish_edit_world` (a joiner's accepted edit, Mirror and Strict, where the
 device follows the block kind), keyed on a kind change, so a same-kind re-place keeps device and record; a Plan
 build's stamp (§7.5); `worldedit::write_cell`, which drops the record for the old block and creates one for the new;
-the save restore (a Works block loaded with no record gets a fresh one: timer 0, `last_output_tick` `None`, grove 0; a record whose cell holds no Works block of its kind is dropped, and a Works-kind device goes with it only when the cell's block does not call for that device kind, so a stale Sawmill record at a Stone Mill with its matching device drops only the record);
+the save restore (a Works block loaded with no record gets a fresh one: timer 0, `last_output_tick` `None`, grove 0; a record whose cell holds no Works block of its kind is dropped; and every power device is first checked against its block, `power::reconcile_devices_with_blocks`, so a stale Sawmill record at a Stone Mill with its matching device drops only the record, and a lamp's device under a Sawmill is dropped and replaced);
 and the `TestHost` place and break helpers. `chunk_intake.rs` (a joined client building devices for pushed chunks)
 never creates a record, because records are authority state. A Plan stamp makes a power device for every power block it
 places, by the same call `finish_edit_world` uses (the device follows the block kind), and a Works block's record with
@@ -855,7 +866,11 @@ racks, on every path that runs the step (standalone, a lending host, a dedicated
 The output insert is the hopper's own: `hopper::dest_slot` and `hopper::put_one`, one unit at a time, into a clone of
 the destination's `ChestData` (`World::chest_at`, any tier, a Shelf included), committed only if every unit fits; the
 felled and replanted cells go out through `block_machines::cell_changes` into the step's change list, and each
-felled log is noted for leaf decay (`World::note_log_fall`, drained by the pass that owns decay). No deed hook runs.
+felled log is noted, with the mill that felled it, for leaf decay (`World::note_log_fall`, drained by the pass that
+owns decay into `LeafDecaySystem::on_mill_log_felled`). The note is session only and bounded at 4,096 a pass, which
+a mill never reaches (a beat fells at most 64 logs and the pass drains every tick), so a log is noted unless a
+checkpoint is taken between the felling and the decay pass: that loses the note and can leave a canopy hanging
+(presentation only). No deed hook runs.
 The record follows the block through `works::follow_block` at: the local place arm and both local break arms in
 `game_loop.rs` (not on a joined client); `finish_edit_world` (Mirror and Strict); `worldedit::write_cell`; a Plan
 stamp (`plan::stamp_power_device`, which also makes the power device for every power block it stamps; before it a
@@ -864,12 +879,32 @@ Plan-built power block had none, and no lazy creation existed); and the `TestHos
 `works::restore` in `places_save::restore`, the function that runs the Hearth sweep (`SweepScope::AfterRestore`), even for
 a save with no `places` field. `places_reads::WorldReads::count_reads` counts a record only while its cell holds its
 kind and `is_working`. A Plan skips (`places::protect::plan_skips`, before any material is taken) a Hearth cell, a
-standing Hearth, any cell already holding a Works block, and a Stone Mill with no natural stone under it; the
+standing Hearth, any cell already holding a Works block other than the one it would stamp there (C2f), and a Stone Mill with no natural stone under it; the
 completion plaque skips any `is_cell_keyed` cell. A Works block breaks only for the founder or a member of three
 lived days (`hearth::judge_works_break`, asked by `places_edit::judge`). Asks 8 to 10 are in the build.
-**Known gap:** a Stone Mill stands on natural stone, and its destination is a chest directly below it (or a hopper
-and a chest), which that cell can never hold; as specified it never puts anything out. The owner decides where a
-Stone Mill's output goes (C2 report).
+C2 as first built left a Stone Mill with no possible destination (it stood on natural stone and filled only the chest
+below it); C2f settled it (below).
+
+**As built (S3, step C2f): the review of C2.** *Destination.* `mill::destination(world, kind, mill)`: a Sawmill's is the
+chest below it or through one hopper, a Stone Mill's the chest directly above it; the chest is the live chest block
+(`ChestTier::from_block`), its `ChestData` is cloned or, for a chest never opened, made fresh with `ChestData::for_tier`,
+and `World::insert_chest` installs it on commit. The hopper (`hopper::container_at`) still reads `ChestData` alone, so it
+passes over an unopened chest; that is unchanged. *Grove.* `grove::look` takes each connected log set once, from its
+nearest root, and `mill::sawmill_beat` returns after recording the grove when it is 0. *Leaf decay.*
+`LeafDecaySystem::on_mill_log_felled` queues only leaves `grove::may_decay_leaf` allows and tags each with its mill
+(`mill_scope`, session only, not digested or checkpointed); the tag is checked again when the leaf is removed, and a
+player's log break clears the tag of any leaf it queues. A checkpoint restore drops the tags, so a leaf a mill queued
+and a restore met in flight decays as an ordinary one (§15). *Plan.* `plan_skips` skips a cell holding a Works block
+other than the one the Plan stamps; a cell holding exactly that block is settled in the stamp (no write, device and
+record made if missing, locked material consumed, no deed); the stamp and the plaque release the old power device
+before the write (`plan::release_power_device`) and install the new one after it; the plaque runs both. *Restore.*
+`places::works::restore` runs `power::reconcile_devices_with_blocks` first (loaded columns only), then the records.
+*Refusals.* `protect::guest_may_not_break` exempts every `is_cell_keyed` block, so a Works block's own judge answers a
+guest; a Strict seat's refused Stone Mill placement reaches its client as the journaled edit of the `Refused` receipt
+(`RemoteClient::refused_stone_mills`) and the game loop shows "This needs natural stone under it.". A Plan's skip stays
+silent. *Operator and harness.* `worldedit::write_cell` returns before any side effect for a cell outside the world's
+height, and a same-block write returns early keeping device and record; the `TestHost` placement keeps both on a
+same-kind placement. *Determinism.* The power device sweep and `reseed_on_load` enqueue in cell order.
 
 ## 6. The four freedoms
 
@@ -2045,7 +2080,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   already lets a block placed since the last commit come back both in its chunk and in the old record's inventory,
   and a block broken since be lost; this tier changes none of that (§15). What this tier promises is narrower, and
   is exactly what holds. First, without exception: a surviving free block is never read as paid. Second: for the rest
-  of its state, what a mismatch leaves never gives a cell more than the last commit gave it, with five named
+  of its state, what a mismatch leaves never gives a cell more than the last commit gave it, with six named
   exceptions, each of which gives more than the save that was cut short would have, and none of which closes without
   a link between a chunk and the record, or staged saves (§15):
   1. a cell someone else re-built since the commit keeps its earlier author, who may then break it under the guest
@@ -2057,7 +2092,12 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   5. a keg broken and replaced at the same cell since the commit can inherit the last committed fuse and lighter,
      because restore reinstates a device's fuse by coordinate and the check reads only the block and the fuse. The
      replacement resumes the fuse the commit held, with the lighter the commit held, which is no more than the last
-     commit's permission.
+     commit's permission;
+  6. a felling and its chest output commit together in memory but are saved in different places (the chunk files and
+     `world.dat`): after a save cut short, the tree can be gone with its planks missing, and after a failed dedicated
+     chunk write the planks can be kept while the tree stands, to be felled again. That is at most one tree's planks
+     more than the last commit, the same class as a block that comes back both in its chunk and in the record's
+     inventory (§15).
   Each piece, after a save cut short or partly failed:
 
   | State | Lives in | What a mismatch can leave | The rule |
@@ -2065,13 +2105,13 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   | Free provenance (S3) | each chunk's own file | nothing: each chunk file comes back whole. A free block a piston or a fall moved across a chunk border can come back in both chunks, or in neither | none needed: both copies of a moved free block drop nothing. No paid block stops dropping and no free bit is lost |
   | A Place's Hearth cell (S1, `SavedPlace.hearth`) | the record; the block in a chunk | a Hearth broken since the commit: the record names a cell that holds no Hearth | at every restore, after every saved chunk file is in (`save::apply_world_save_state`; a cell whose chunk is not in memory then has no chunk file, so it regenerates from worldgen, which places no Hearth: it counts as missing, though the ordinary Places step's sweep keeps its unloaded-column guard), a Hearth Place whose `hearth` cell holds no Hearth is made Removed on the record's lived day, restorable for 3 lived days as any removed Place; a village Place's `hearth` that names no Hearth becomes `None`. In play no Place stands without its Hearth either: every path that can clear a Hearth's cell removes the Place at once (a break, §3.1, and an operator's `worldedit::write_cell`, §7.5), and the first thing every Places step does is the same check over every standing Place, a sweep for any route nobody has found, as the machine step sweeps orphaned records. So after a whole save the restore check finds nothing |
   | A Hearth no standing Place names (S1) | a chunk | a Hearth placed since the commit (its founding is not in the record), or, after a failed chunk write, one whose Place the record already holds as Removed; also, with no save cut short at all, a Hearth in a pace-0 world and one an operator's world-edit command wrote | it founds nothing, opens no window and counts in no rule; it is broken by hand as an ordinary placed block and drops itself; placed again, it is judged as any placement (§3.1) |
-  | Machine records (S3, `SavedMachine`; its device in field 41) | the record; the block in a chunk | a record whose cell no longer holds its Works block, or holds one of another kind; a Works block with no record | at every restore a record whose cell holds no Works block of its kind is dropped (only the record goes), and a Works-kind power device there is dropped only when `power::device_kind_for_block` of the block at that cell is not the device's own kind (a stale Sawmill record at a Stone Mill with its matching device drops the record and keeps the device, and the Stone Mill then gets a fresh record); a Works block with no record gets a fresh one (§5.6) and, if it has no device, a fresh device of its kind (the check runs in the restore function that runs the Hearth sweep, `SweepScope::AfterRestore`, after chunks and devices are in; it compares only the block id at the cell with the record's kind, and a device mismatch stays the device restore's business); `capacity::count` counts only a record whose cell holds its kind. A mill of the same kind re-placed at the same cell since the commit keeps the old record and counts as working until that record's last output is 24,000 ticks old, as the last commit counted it: capacity only, never an item, a permission or membership (§15) |
+  | Machine records (S3, `SavedMachine`; its device in field 41) | the record; the block in a chunk | a record whose cell no longer holds its Works block, or holds one of another kind; a Works block with no record | at every restore, in the restore function that runs the Hearth sweep (`SweepScope::AfterRestore`, after chunks and devices are in), every power device whose kind is not `power::device_kind_for_block` of the block now at its cell is dropped, then every power block with no device gets a fresh one of its kind (`power::reconcile_devices_with_blocks`; this generalises the Works-only rule of C2, and only a cell whose column is in memory is checked: a device in a chunk that is not loaded is left as it is), and power is reseeded if anything changed, so a lamp's device left under a Sawmill by a cut save never turns it back into a lamp; then a record whose cell holds no Works block of its kind is dropped (a stale Sawmill record at a Stone Mill with its matching device drops the record and keeps the device, and the Stone Mill then gets a fresh record), and a Works block with no record gets a fresh one (§5.6); `capacity::count` counts only a record whose cell holds its kind. A mill of the same kind re-placed at the same cell since the commit keeps the old record and counts as working until that record's last output is 24,000 ticks old, as the last commit counted it: capacity only, never an item, a permission or membership (§15) |
   | Scan bytes, Life, capacity, rungs, asks, the day mark (S1) | the record | they describe the chunks as last scanned and counted | they roll back with the record to what the last commit held, and the next sweep and recount (§3.4, §4.2) measure the chunks as they stand |
   | Founder, members, pending rows and Welcomes, incarnations, `lived_ticks`, `scan_after` (S1, S2) | the record | none: they describe no cell | they roll back whole, so an admission or a Welcome since the commit is lost, never gained |
   | Keg lighters (S2, `SavedPlaces.lighters`) | the record, with each keg's fuse (`charge`, field 41) in the same commit; the keg block in a chunk | a keg broken since the commit: a row and a fuse for a cell that holds no keg | a row is cleared when its keg is removed in play, and at every restore a row whose cell holds no `BLASTING_KEG` whose fuse burns is dropped as the fallback (§7.5). So no row outlives its keg except by exception 5: a same-cell replacement keg inherits the last committed fuse and lighter, which restores no more than the last commit's permission. No row is otherwise given to a keg the commit did not hold burning |
   | Shelf baselines (S1) | the record, with the Shelf's contents and meta byte | none: one commit holds both | a baseline whose cell holds no Commons Shelf is dropped at restore; a Shelf placed since the commit has no contents, so its byte is 0, as built |
   | Authorship (Tier 2; S2 reads it for Built, Tended and the guest rule) | the record | a block placed since the commit comes back with no author; a cell re-placed since keeps its earlier author | as built, `World::reconcile_authors` drops an entry whose cell is no longer placed. A block with no author counts for no deed and is anonymous under the guest rule, as a block from before Tier 2 is. A re-placed cell's earlier author is read as the last commit recorded it (§15) |
-  | Plan builds (Tier 2; S3 decides each cell) | the record (the anchor's cursor and `locked_materials`); the cells in chunks | cells placed since the commit stand beyond the saved cursor | as built, the build resumes from its saved cursor and stamps again over cells already standing; S3 decides each cell again, so a paid cell takes from what is still locked and a free cell takes nothing: nothing is paid or refunded twice |
+  | Plan builds (Tier 2; S3 decides each cell) | the record (the anchor's cursor and `locked_materials`); the cells in chunks | cells placed since the commit stand beyond the saved cursor | as built, the build resumes from its saved cursor and stamps again over cells already standing; S3 decides each cell again, so a paid cell takes from what is still locked and a free cell takes nothing: nothing is paid or refunded twice. A cell that already holds exactly the Works block the Plan would stamp there (the mill's chunk reached disk, the cursor did not) is settled as stamped: its locked material is consumed, never refunded, and the cell gets its device and record if missing; another Works block or a Hearth there is still skipped at no cost. Accepted consequence: a player who places by hand the very mill the Plan would stamp at that cell loses that Plan's locked mill, which is a loss, never a gain |
   | A mined-out chunk's file | deleted by the save before its commit | nothing this table reads | an all-air chunk holds no Hearth and no Works block, and no free cell, since writing air clears the bit |
   | Hearth views, the Hearth return (S1, S4) | memory only | nothing | not saved |
 
@@ -2578,7 +2618,24 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   own table, which is never saved and diverges from the host's, and the guest rule there follows that table (a member the
   host admitted this session can be refused as a guest, and a joiner admitted only on the copy may break members'
   blocks). A Welcome (§7.3) follows the same split: a local seat's writes the host's table, a joiner's writes the copy's.
-  All of it is BRIDGE behaviour, deleted with `--no-lend`; the Hearth half of this is the limit above.
+  Works blocks follow it too (review of C2): the server's copy can see a support stone without its placed bit (a host
+  seat's stone arrives there as a block id alone), so a joiner's Stone Mill above it can pass the copy's natural-stone
+  check; the machine record a joiner's valid Works placement makes lives only in the server's copy, while the host's
+  copy, which runs the machines, gets the block and its device but no record (the machine step makes none, and the
+  restore does); and a joiner's Works break is not judged on that path (`judge_hearth_edit` returns before it asks
+  `places_edit::judge`, as it does for a Hearth). All of it is BRIDGE behaviour, deleted with `--no-lend`; the Hearth half of this is the limit above.
+- A Mirror joiner's refused placement is never given back: the client's predicted debit stays, whichever refusal
+  (`NotOfThisPlace`, `SomeoneElsesBuild`, `NeedsNaturalStone`, a claim) the authority sends, and the block is sent back
+  alone. A Stone Mill the joiner preflights as natural stone (the ordinary block delta carries no placed bit) and the
+  authority refuses because another player placed that stone first therefore costs the joiner its Stone Mill. That is
+  the Mirror limit as built, not a mill rule; a Strict seat gets its window corrected (§11.3).
+- A mill's felling and the leaves it sets off: the log notes that feed leaf decay (`World::note_log_fall`) and the
+  mill tags on queued leaves are session only. A checkpoint taken between a felling and the decay pass loses the
+  notes, so a canopy can hang there (presentation only), and a leaf a mill had queued when a checkpoint is restored
+  comes back as an ordinary queued leaf, so it can decay although it fails the mill's rules (a placed or free leaf
+  beside a natural trunk, or one across a Place's edge). The 4,096 cap on notes a pass is never reached by mills.
+- A hopper (`hopper::container_at`) reads a chest's stored contents alone, so it passes over a chest nobody has opened,
+  as built; a mill resolves its destination from the chest block (§5) and does not.
 - Mirror believes a window op's deposit within its believed-deposit bound, and serves a replayed op sequence (it keeps
   the highest sequence for diagnostics only), so a modified Mirror client can make a Gave it did not give, as it can
   already conjure believed items. A Strict seat cannot: its window is the server's own, and an action is judged
@@ -2608,11 +2665,15 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - A save cut short, or a server save with a failed chunk write, leaves chunk files and the save record from different
   saves (§11.2, "Interrupted saves"). As built, a block placed since the last commit can then come back twice (in its
   chunk and in the old inventory), a block broken since can be lost or come back, and a mined-out chunk whose file
-  was deleted before the commit regenerates. This tier keeps free provenance whole, never read as paid; five
+  was deleted before the commit regenerates. This tier keeps free provenance whole, never read as paid; six
   exceptions to "nothing more than the last commit gave" remain, listed in §11.2 ("Interrupted saves"): a re-built
   cell keeps its earlier author, a member's block placed since comes back with no author, a Hearth placed since comes
-  back with no Place, a Works block re-placed at the same cell keeps its old record for up to a world day, and a keg
-  replaced at the same cell inherits the last committed fuse and lighter.
+  back with no Place, a Works block re-placed at the same cell keeps its old record for up to a world day, a keg
+  replaced at the same cell inherits the last committed fuse and lighter, and a felling and its chest output are saved
+  in different places (the chunk files and `world.dat`): after a save cut short the tree can be gone with its planks
+  missing, and after a failed dedicated chunk write the planks can be kept while the tree stands, which gives at most
+  one tree's planks more than the last commit (the same class as a block that comes back both in its chunk and in the
+  record's inventory).
   Staging every save's chunk files against the `world.dat` they belong to, as the first save and the joiner sidecars
   already do, would remove all of these; it is an engine change outside this tier and needs the owner.
 - A build from before S3, opening a world whose first S3 save was cut short, sets aside any chunk file that holds a

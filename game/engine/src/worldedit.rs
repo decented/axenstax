@@ -82,7 +82,14 @@ pub fn affected_chunks(min: [i32; 3], max: [i32; 3]) -> Vec<(i32, i32, i32)> {
 /// would flood the update scheduler for nothing.
 pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut Vec<[i32; 3]>) -> bool {
     let [x, y, z] = pos;
+    // Tier 3 S3 (review of C2) — a cell outside the world's height is no cell: `World::set_block` drops
+    // the voxel write there, so nothing else (a device, a record, a notification) may follow it.
+    if !(0..crate::world::WORLD_HEIGHT).contains(&y) {
+        return false;
+    }
     let old = world.get_block(x, y, z);
+    // The same block already stands there: nothing is written, and the cell keeps its device and its
+    // record (a Works block's timer included).
     if old == new {
         return false;
     }
@@ -109,8 +116,9 @@ pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut 
             crate::power::PowerDeviceData::new(kind, crate::meta::facing(0)),
         );
     }
-    // Tier 3 S3 (T §5.6) — the old block's machine record goes, the new block's fresh one is made
-    // (an operator's write over the same kind starts it afresh, as it drops the device above).
+    // Tier 3 S3 (T §5.6) — the old block's machine record goes, the new block's fresh one is made.
+    // (A write of the block that already stands there returned above and changed nothing, so it keeps
+    // device and record.)
     crate::places::works::follow_block(world, key, old, new);
     if crate::block::is_power_block(old) || crate::block::is_power_block(new) {
         world.mark_dirty(key);

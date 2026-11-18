@@ -547,7 +547,7 @@ fn a_joiner_client_never_grows_crops_or_decays_leaves_itself() {
         if line.trim_start().starts_with("//") {
             continue;
         }
-        if line.contains("crate::growth::tick_growth(") || line.contains(".on_log_broken(") {
+        if line.contains("crate::growth::tick_growth(") || line.contains(".on_log_broken(") || line.contains(".on_mill_log_felled(") {
             sites += 1;
             let from = i.saturating_sub(6);
             assert!(

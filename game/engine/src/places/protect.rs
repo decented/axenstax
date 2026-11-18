@@ -54,7 +54,7 @@ pub fn standing_hearth_at(places: &Places, cell: Cell) -> Option<&Place> {
 pub fn plan_skips(world: &World, plan_block: BlockId, cell: Cell, standing_block: BlockId) -> bool {
     plan_block == block::HEARTH
         || (standing_block == block::HEARTH && standing_hearth_at(&world.places, cell).is_some())
-        || super::works::is_works_block(standing_block)
+        || (super::works::is_works_block(standing_block) && standing_block != plan_block)
         || super::works::placement_refusal(world, plan_block, cell).is_some()
 }
 
@@ -94,7 +94,7 @@ pub fn guest_may_not_break(world: &World, cell: Cell, by: Option<&AuthorKey>, cr
     let Some(author) = world.author_at(cell.0, cell.1, cell.2) else {
         return false;
     };
-    if is_place_block(world.get_block(cell.0, cell.1, cell.2)) || Some(author) == by {
+    if is_cell_keyed(world.get_block(cell.0, cell.1, cell.2)) || Some(author) == by {
         return false;
     }
     let Some(place) = world.places.place_at_column(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2)) else {

@@ -11,7 +11,6 @@
 
 use super::state::{Cell, Machine, PlaceKey};
 use crate::block::{self, BlockId};
-use crate::power::PowerDeviceKind;
 use crate::world::World;
 
 /// `Machine::kind` of a Sawmill (the saved kinds: 0 Sawmill, 1 Stone Mill, 2 Bloomery, 3 Gas Works).
@@ -135,19 +134,15 @@ pub fn sweep(world: &mut World) -> usize {
     gone.len()
 }
 
-/// Is `kind` one of the Works power devices?
-fn is_works_device(kind: PowerDeviceKind) -> bool {
-    matches!(kind, PowerDeviceKind::Sawmill | PowerDeviceKind::StoneMill)
-}
-
 /// The restore check (T §11.2, "Interrupted saves"), run in the restore function that runs the Hearth
-/// sweep, after the chunks and the devices are in: a record whose cell holds no Works block of its
-/// kind is dropped, and so is a Works-kind device there; a Works block with no record gets a fresh
-/// one, and a device if it has none. It compares only the block id at the cell with the record's
-/// kind; a device that does not fit its block stays the device restore's business. A cell whose
-/// column is not in memory has no chunk file and regenerates from worldgen, which places no Works
-/// block, so it counts as missing. Returns `(records dropped, records made)`.
+/// sweep, after the chunks and the devices are in. First the power devices are checked against the
+/// blocks (`power::reconcile_devices_with_blocks`: a device whose kind does not fit the block at its
+/// cell is dropped, a power block with no device gets a fresh one), then the records: a record whose
+/// cell holds no Works block of its kind is dropped, and a Works block with no record gets a fresh
+/// one. A cell whose column is not in memory has no chunk file and regenerates from worldgen, which
+/// places no Works block, so it counts as missing. Returns `(records dropped, records made)`.
 pub fn restore(world: &mut World) -> (usize, usize) {
+    crate::power::reconcile_devices_with_blocks(world);
     let stale: Vec<Cell> = world
         .places
         .machines
@@ -157,13 +152,6 @@ pub fn restore(world: &mut World) -> (usize, usize) {
         .collect();
     for &c in &stale {
         world.places.machines.remove(&c);
-        // Only the record goes with a stale cell, unless the device there is a Works-kind device its
-        // cell's block does not call for (`device_kind_for_block`): a stale Sawmill record at a Stone
-        // Mill with its matching device drops the record and keeps the device.
-        let wanted = crate::power::device_kind_for_block(world.get_block(c.0, c.1, c.2));
-        if world.power_device_at(c).is_some_and(|d| is_works_device(d.kind) && Some(d.kind) != wanted) {
-            world.block_entities.remove(&c);
-        }
         log::warn!("places: dropped a machine record at {c:?}: no Works block of its kind stands there");
     }
     let mut missing: Vec<(Cell, u8)> = Vec::new();
@@ -183,14 +171,28 @@ pub fn restore(world: &mut World) -> (usize, usize) {
     missing.dedup();
     for &(cell, kind) in &missing {
         world.places.machines.insert(cell, fresh(kind));
-        if world.power_device_at(cell).is_none()
-            && let Some(device) = block_of_kind(kind).and_then(crate::power::device_kind_for_block)
-        {
-            let facing = crate::meta::facing(world.meta_at(cell.0, cell.1, cell.2));
-            world.insert_power_device(cell, crate::power::PowerDeviceData::new(device, facing));
-        }
     }
     (stale.len(), missing.len())
+}
+
+/// A Works block that already stands at `cell` gets whatever of its device and record it lacks (a Plan
+/// that settles a cell it had already stamped before an interrupted save, T §11.2, "Plan"): a power
+/// device from `power::device_kind_for_block`, a record from [`fresh`]. Never replaces either.
+pub fn ensure_device_and_record(world: &mut World, cell: Cell) {
+    let id = world.get_block(cell.0, cell.1, cell.2);
+    let Some(kind) = kind_of_block(id) else { return };
+    if world.power_device_at(cell).is_none()
+        && !world.block_entities.contains_key(&cell)
+        && let Some(device) = crate::power::device_kind_for_block(id)
+    {
+        let facing = crate::meta::facing(world.meta_at(cell.0, cell.1, cell.2));
+        world.insert_power_device(cell, crate::power::PowerDeviceData::new(device, facing));
+        world.mark_dirty(cell);
+    }
+    if let std::collections::btree_map::Entry::Vacant(vacant) = world.places.machines.entry(cell) {
+        vacant.insert(fresh(kind));
+        mark_recount_due(world, cell);
+    }
 }
 
 /// Stone or deepslate: the blocks a Stone Mill may stand on, once they are natural (T §5.3).

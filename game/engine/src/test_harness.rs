@@ -724,9 +724,14 @@ impl TestHost {
         let prev = self.server.world.get_block(x, y, z);
         self.server.world.set_block(x, y, z, block);
         if let Some(kind) = crate::power::device_kind_for_block(block) {
-            self.server
-                .world
-                .insert_power_device(pos, crate::power::PowerDeviceData::new(kind, facing));
+            // As the real arms key it (`finish_edit_world`): the device follows a change of kind, so a
+            // same-kind placement keeps its device (and, below, its record).
+            let keeps = crate::power::device_kind_for_block(prev) == Some(kind) && self.server.world.power_device_at(pos).is_some();
+            if !keeps {
+                self.server
+                    .world
+                    .insert_power_device(pos, crate::power::PowerDeviceData::new(kind, facing));
+            }
             self.server.world.set_meta(pos, crate::meta::with_facing(0, facing));
         }
         // Tier 3 S3 (T §5.6) — a Works block's machine record is made with its device.

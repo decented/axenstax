@@ -112,23 +112,26 @@ fn a_creative_lending_hosts_strict_joiner_placing_a_hearth_takes_the_creative_re
 }
 
 /// Review fix (b): fire over a Hearth is `Protected` and counts as a stale-world refusal (T §7.5);
-/// the other `Protected` refusals are untouched (they match only that case).
+/// the other `Protected` refusals are untouched (they match only that case). Tier 3 S3 (review of C2):
+/// the same for both Works blocks, which are keyed by their cell as the Hearth is.
 #[test]
-fn a_strict_fire_over_a_hearth_is_a_stale_world_refusal() {
-    let cell = CELLS[0];
-    let mut j = strict("fire", None);
-    // A Hearth stands on the server only: the client's copy is stale (it sees open air), so its
-    // typed fire edit is honest and the server's current cell decides.
-    j.hs.server.world.set_block(cell[0], cell[1], cell[2], HEARTH);
-    j.inv.set_slot(2, Some(ItemStack::new_block(crate::block::FIRE, 1)));
-    j.hs.server.players[j.i].inventory.set_slot(2, Some(ItemStack::new_block(crate::block::FIRE, 1)));
-    j.place(cell, 2);
-    let action = j.newest_header();
-    j.hs.tick();
-    assert_eq!(fate(&j, action), Some(ActionFate::Refused), "fire over a Hearth is refused");
-    assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0), "as a stale-world refusal");
-    j.assert_honest("fire over a Hearth");
-    assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), HEARTH, "the Hearth stands");
+fn a_strict_fire_over_a_hearth_or_a_mill_is_a_stale_world_refusal() {
+    for keyed in [HEARTH, crate::block::SAWMILL, crate::block::STONE_MILL] {
+        let cell = CELLS[0];
+        let mut j = strict("fire", None);
+        // The block stands on the server only: the client's copy is stale (it sees open air), so its
+        // typed fire edit is honest and the server's current cell decides.
+        j.hs.server.world.set_block(cell[0], cell[1], cell[2], keyed);
+        j.inv.set_slot(2, Some(ItemStack::new_block(crate::block::FIRE, 1)));
+        j.hs.server.players[j.i].inventory.set_slot(2, Some(ItemStack::new_block(crate::block::FIRE, 1)));
+        j.place(cell, 2);
+        let action = j.newest_header();
+        j.hs.tick();
+        assert_eq!(fate(&j, action), Some(ActionFate::Refused), "fire over block {keyed} is refused");
+        assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0), "block {keyed}: as a stale-world refusal");
+        j.assert_honest("fire over a keyed block");
+        assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), keyed, "the block stands");
+    }
 }
 
 /// Tier 3 S3 (T §5.3) — a Strict joiner's typed Stone Mill placement is judged by the same
@@ -153,12 +156,16 @@ fn a_strict_stone_mill_needs_natural_stone_under_it() {
         let at = (cell[0], cell[1], cell[2]);
         if natural {
             assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "natural stone");
+            for _ in 0..10 { j.pump(); }
+            assert!(j.rc.refused_stone_mills.is_empty(), "an accepted placement names nothing");
             assert_eq!(j.hs.server.world.get_block(at.0, at.1, at.2), crate::block::STONE_MILL);
             assert_eq!(j.hs.server.world.places.machines.get(&at), Some(&crate::places::works::fresh(crate::places::works::STONE_MILL_KIND)));
             assert_eq!(j.hs.server.world.power_device_at(at).map(|d| d.kind), Some(crate::power::PowerDeviceKind::StoneMill));
         } else {
             assert_eq!(fate(&j, action), Some(ActionFate::Refused), "placed stone");
             assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0));
+            for _ in 0..10 { j.pump(); }
+            assert_eq!(j.rc.refused_stone_mills, vec![cell], "the refused placement is named by its journaled edit, so the client says why");
             assert_eq!(j.hs.server.world.get_block(at.0, at.1, at.2), AIR, "nothing landed");
             assert!(j.hs.server.world.places.machines.is_empty());
         }

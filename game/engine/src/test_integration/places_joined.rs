@@ -143,6 +143,11 @@ fn a_joiner_cannot_break_a_mill_in_a_place_it_is_not_of_until_it_is_of_three_day
     j.changes_seen.clear();
     let breaking = edit(mill, block::AIR);
     assert_eq!(verdict(&hs, slot, &breaking), Err(EditRefusal::NotOfThisPlace), "a guest cannot");
+    // A mill someone else built: the Works judge answers (`NotOfThisPlace`), not the generic guest rule's
+    // `SomeoneElsesBuild` (T §7.5: a Works block is exempt from the generic predicate).
+    hs.server.world.set_placed(mill.0, mill.1, mill.2, true);
+    hs.server.world.record_author(mill.0, mill.1, mill.2, Some(&AuthorKey::Npub("npub1someoneelse".into())));
+    assert_eq!(verdict(&hs, slot, &breaking), Err(EditRefusal::NotOfThisPlace), "a guest cannot, and the Works judge says so");
     wire(&mut j, &mut hs, breaking.clone());
     assert_eq!(hs.server.world.get_block(mill.0, mill.1, mill.2), block::SAWMILL, "it stands");
     assert!(hs.server.world.places.machines.contains_key(&mill) && hs.server.world.power_device_at(mill).is_some());

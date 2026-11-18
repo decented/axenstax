@@ -1556,17 +1556,29 @@ pub fn tick_build_reporting(
         // with no kept credit (the cell's eligibility ends), and the build's starter is the
         // placement's actor, so the stamped block is noted for them like a hand placement (no
         // roster name here: a stamp may land after its starter has left).
-        crate::places::standing::forget_cells(world, &[(wx, wy, wz)]);
         let standing = world.get_block(wx, wy, wz);
-        world.place_player_block_as(wx, wy, wz, cell.block_id, starter.as_ref());
-        // Tier 3 S3 (T §5.6) — a stamp makes a power device for every power block it places, by the
-        // same call a joiner's accepted edit uses (the device follows the block kind), and a Works
-        // block's machine record with it. Before this a Plan-built Water Wheel or lamp had no device.
-        stamp_power_device(world, (wx, wy, wz), standing, cell.block_id);
-        // Owner-inbox #1/2/3 — a build stamping over a painted block clears its
-        // wallpaper overlays so none orphan beneath the newly-placed block.
-        world.remove_face_attachments_at((wx, wy, wz));
-        placed.push((wx, wy, wz, cell.block_id));
+        // Tier 3 S3 (T §11.2, review of C2) — a cell that already holds exactly the Works block this
+        // stamp would write is settled as stamped (a build resumed after an interrupted save finds the
+        // mill its chunk kept): no write, no author or placed change, its device and record made if
+        // missing, and its locked material consumed below, never refunded.
+        let settled = crate::places::works::is_works_block(cell.block_id) && standing == cell.block_id;
+        if settled {
+            crate::places::works::ensure_device_and_record(world, (wx, wy, wz));
+        } else {
+            crate::places::standing::forget_cells(world, &[(wx, wy, wz)]);
+            // The old device goes before the new block is written, so the cleanup cannot delete a block
+            // entity that the write itself makes (a hive's), and the new one follows the write.
+            release_power_device(world, (wx, wy, wz), standing, cell.block_id);
+            world.place_player_block_as(wx, wy, wz, cell.block_id, starter.as_ref());
+            // Tier 3 S3 (T §5.6) — a stamp makes a power device for every power block it places, by the
+            // same call a joiner's accepted edit uses (the device follows the block kind), and a Works
+            // block's machine record with it. Before this a Plan-built Water Wheel or lamp had no device.
+            stamp_power_device(world, (wx, wy, wz), standing, cell.block_id);
+            // Owner-inbox #1/2/3 — a build stamping over a painted block clears its
+            // wallpaper overlays so none orphan beneath the newly-placed block.
+            world.remove_face_attachments_at((wx, wy, wz));
+            placed.push((wx, wy, wz, cell.block_id));
+        }
         // Survival: consume from locked_materials. Creative: skip.
         // Tier 3 S2 (T §7.2, review of B4a) — only a cell whose material was paid for can earn the
         // starter a deed: a Survival cell took its block from the locked materials; a commission
@@ -1588,7 +1600,7 @@ pub fn tick_build_reporting(
         // The starter is the placement's actor, so a paid stamp is noted for them like a hand
         // placement, under the name the roster shows now (empty for a starter who is not connected,
         // or a seat with no roster name: a stamp may land after its starter has left).
-        if paid && let Some(key) = starter.as_ref() {
+        if paid && !settled && let Some(key) = starter.as_ref() {
             let name = world.places.roster.name_of(key).to_string();
             crate::places::standing::note_author(world, (wx, wy, wz), key, &name, false);
         }
@@ -1606,16 +1618,26 @@ pub fn tick_build_reporting(
     BuildStep { placed, skipped }
 }
 
-/// Tier 3 S3 (T §5.6) — the power device (and a Works block's machine record) a stamped block gets,
-/// keyed on the kind changing as `finish_edit_world` keys it, then the dirty and neighbour nudge that
-/// seeds the network so the next power tick sees it.
+/// Tier 3 S3 (T §5.6, review of C2) — the old block's power device goes BEFORE the new block is
+/// written at `cell` when the device kind changes, so the cleanup can never delete a block entity that
+/// the write itself makes (a hive's). Keyed on the kind changing, as it was when the cleanup followed the
+/// write: whatever block entity the old block left at the cell goes with it.
+fn release_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, new: BlockId) {
+    if crate::power::device_kind_for_block(old) != crate::power::device_kind_for_block(new) {
+        world.block_entities.remove(&cell);
+    }
+}
+
+/// Tier 3 S3 (T §5.6) — the power device (and a Works block's machine record) a stamped block gets once
+/// it is written, keyed on the kind changing as `finish_edit_world` keys it (the old device was already
+/// released by [`release_power_device`]), then the dirty and neighbour nudge that seeds the network so
+/// the next power tick sees it.
 fn stamp_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, new: BlockId) {
     let (old_kind, new_kind) = (crate::power::device_kind_for_block(old), crate::power::device_kind_for_block(new));
-    if old_kind != new_kind {
-        world.block_entities.remove(&cell);
-        if let Some(kind) = new_kind {
-            world.insert_power_device(cell, crate::power::PowerDeviceData::new(kind, crate::meta::facing(0)));
-        }
+    if old_kind != new_kind
+        && let Some(kind) = new_kind
+    {
+        world.insert_power_device(cell, crate::power::PowerDeviceData::new(kind, crate::meta::facing(0)));
     }
     crate::places::works::follow_block(world, cell, old, new);
     if block::is_power_block(new) || block::is_power_block(old) {
@@ -1757,7 +1779,14 @@ pub fn complete_build(
     // Spec 06 §2.2 — the plaque is player-placed (part of the built structure).
     // (Tier 3 S2: a stamp, so a seen cell it takes leaves every set, T §7.2; the plaque earns no deed.)
     crate::places::standing::forget_cells(world, &[(plaque_x, plaque_y, plaque_z)]);
+    // Tier 3 S3 (review of C2) — the plaque write runs the same power-device cleanup as any block
+    // replacement: a stamped Electric Lamp's device must not outlive its block and turn the plaque
+    // back into a lamp.
+    let plaque_cell = (plaque_x, plaque_y, plaque_z);
+    let under = world.get_block(plaque_x, plaque_y, plaque_z);
+    release_power_device(world, plaque_cell, under, block::ARCHITECT_PLAQUE);
     world.place_player_block_as(plaque_x, plaque_y, plaque_z, block::ARCHITECT_PLAQUE, starter.as_ref());
+    stamp_power_device(world, plaque_cell, under, block::ARCHITECT_PLAQUE);
     // Owner-inbox #1/2/3 — the plaque overrides whatever cell sat here; clear any
     // wallpaper overlays so none orphan beneath it.
     world.remove_face_attachments_at((plaque_x, plaque_y, plaque_z));

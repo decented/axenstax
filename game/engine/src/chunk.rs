@@ -148,6 +148,19 @@ impl Chunk {
         }
     }
 
+    /// Tier 3 S3 (T §11.2) — [`Self::for_each_cell_of`] for every block `wanted` accepts, in one flat scan
+    /// (the restore's check of power devices asks it once per chunk, not once per block id).
+    pub(crate) fn for_each_cell_where(&self, wanted: impl Fn(BlockId) -> bool, mut f: impl FnMut(BlockId, usize, usize, usize)) {
+        if self.is_empty() {
+            return;
+        }
+        for (i, &b) in self.blocks.iter().enumerate() {
+            if wanted(b) {
+                f(b, i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), (i / CHUNK_SIZE) % CHUNK_SIZE);
+            }
+        }
+    }
+
     /// Convert local (x, y, z) to flat array index.
     /// x, y, z must be in 0..16.
     #[inline]

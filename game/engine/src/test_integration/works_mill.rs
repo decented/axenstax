@@ -48,8 +48,10 @@ fn power(h: &mut TestHost, cell: Cell) {
     h.toggle_lever(cell.0 + 1, cell.1, cell.2);
 }
 
-/// A chest at `cell` holding `slots` (the rest empty).
+/// A real chest at `cell` (the block, and its storage as an opened chest has it) holding `slots` (the
+/// rest empty). A destination is the live chest BLOCK (T §5), so a fixture that wants one places it.
 fn chest_at(h: &mut TestHost, cell: Cell, slots: Vec<Option<ItemStack>>) {
+    h.set_block(cell.0, cell.1, cell.2, block::CHEST);
     let mut chest = ChestData::new();
     for (i, s) in slots.into_iter().enumerate() {
         chest.slots[i] = s;
@@ -94,12 +96,26 @@ fn full_stack() -> Option<ItemStack> {
     Some(ItemStack::new_block(block::COBBLESTONE, 64))
 }
 
-/// A powered Sawmill with a chest below it and one oak tree of `logs` logs two blocks away.
+/// Four saplings of `species` in the mill's reach (to the north of it, off every fixture's trees): the
+/// species is in the mill's grove (T §5.2: at least 4 saplings or grown trees), so a beat may fell.
+fn grove(h: &mut TestHost, species: WoodSpecies) {
+    grove_near(h, MILL, species);
+}
+
+/// [`grove`] for the mill at `mill`.
+fn grove_near(h: &mut TestHost, mill: Cell, species: WoodSpecies) {
+    for i in 0..4 {
+        h.set_block(mill.0 - 3 + i, mill.1, mill.2 - 4, block::sapling_block_for(species));
+    }
+}
+
+/// A powered Sawmill with a chest below it, an oak grove and one oak tree of `logs` logs two blocks away.
 fn mill_and_tree(logs: i32) -> TestHost {
     let mut h = rig(0);
     fit(&mut h, MILL, block::SAWMILL, None);
     power(&mut h, MILL);
     chest_at(&mut h, below(MILL), vec![]);
+    grove(&mut h, WoodSpecies::Oak);
     tree(&mut h, 42, 40, WoodSpecies::Oak, logs);
     h
 }
@@ -166,7 +182,11 @@ fn a_mill_outputs_through_one_hopper_into_the_chest_below() {
                 chest_at(&mut h, (MILL.0, Y - 3, MILL.2), vec![]);
             }
             1 => h.set_block(MILL.0, Y - 1, MILL.2, block::HOPPER),
-            _ => h.set_block(MILL.0, Y - 1, MILL.2, block::DROPPER),
+            _ => {
+                // A dropper with real storage: still no destination (T §5).
+                h.set_block(MILL.0, Y - 1, MILL.2, block::DROPPER);
+                h.server.world.insert_dispenser(below(MILL), crate::dispenser::DispenserData::new());
+            }
         }
         beat(&mut h, MILL);
         assert_eq!(h.get_block(42, Y + 1, 40), block::OAK_LOG, "case {build}: no destination, no felling");
@@ -218,6 +238,7 @@ fn a_sixty_four_log_tree_fills_four_stacks_or_is_left_standing() {
             let mut slots = slots;
             slots.truncate(27);
             chest_at(&mut h, below(MILL), slots);
+            grove(&mut h, species);
             tree(&mut h, 42, 40, species, 32);
             for i in 0..32 {
                 h.set_block(43, Y + i, 40, block::log_block_for(species));
@@ -337,6 +358,7 @@ fn a_mill_outside_every_place_works_and_counts_for_none() {
     fit(&mut h, MILL, block::SAWMILL, None);
     power(&mut h, MILL);
     chest_at(&mut h, below(MILL), vec![]);
+    grove(&mut h, WoodSpecies::Oak);
     tree(&mut h, 42, 40, WoodSpecies::Oak, 2);
     beat(&mut h, MILL);
     assert!(record(&h, MILL).last_output_tick.is_some(), "it works");
@@ -421,6 +443,7 @@ fn a_sawmill_fells_a_tree_grown_from_a_planted_sapling() {
     fit(&mut h, MILL, block::SAWMILL, None);
     power(&mut h, MILL);
     chest_at(&mut h, below(MILL), vec![]);
+    grove(&mut h, WoodSpecies::Birch);
     let at = (42, Y, 40);
     h.set_block(at.0, Y - 1, at.2, block::DIRT);
     // A player plants the sapling: its placed bit is set.
@@ -456,16 +479,33 @@ fn growth_clears_the_free_bit_the_placed_bit_and_the_author_of_every_cell_it_wri
     }
     w.place_player_block_as(at.0, at.1, at.2, block::SAPLING_OAK, Some(&FOUNDER));
     set_free(&mut w, at);
+    // Stale provenance on cells the tree will write that are not its root: the second trunk cell and the
+    // cell above it (left by something that was there and went, as a free or placed bit can outlive its block).
+    let stale = [(at.0, at.1 + 1, at.2), (at.0, at.1 + 2, at.2)];
+    for &(x, y, z) in &stale {
+        w.set_placed(x, y, z, true);
+        w.record_author(x, y, z, Some(&FOUNDER));
+        set_free(&mut w, (x, y, z));
+    }
     w.set_block_light_at(at.0, at.1, at.2, 15);
     assert!(w.is_free_cell(at.0, at.1, at.2) && w.is_placed(at.0, at.1, at.2));
+    let mut grown = Vec::new();
     for k in 1..400u64 {
-        if !crate::growth::advance_saplings(&mut w, k * crate::growth::CROP_GROWTH_TICKS_PER_STAGE, 7, vec![at]).is_empty() {
+        grown = crate::growth::advance_saplings(&mut w, k * crate::growth::CROP_GROWTH_TICKS_PER_STAGE, 7, vec![at]);
+        if !grown.is_empty() {
             break;
         }
     }
     assert!(block::is_any_log_block(w.get_block(at.0, at.1, at.2)));
     assert!(!w.is_placed(at.0, at.1, at.2) && !w.is_free_cell(at.0, at.1, at.2));
     assert!(w.author_at(at.0, at.1, at.2).is_none());
+    for &(x, y, z) in &stale {
+        assert!(grown.contains(&(x, y, z)), "the tree writes ({x},{y},{z})");
+        assert!(
+            !w.is_placed(x, y, z) && !w.is_free_cell(x, y, z) && w.author_at(x, y, z).is_none(),
+            "({x},{y},{z}): a non-root cell the growth writes is cleaned too"
+        );
+    }
     assert!(w.free_cells.is_empty(), "the emptied mask is dropped with its chunk entry");
 }
 
@@ -480,6 +520,7 @@ fn a_mill_never_reaches_across_a_place_edge() {
         fit(&mut h, mill, block::SAWMILL, None);
         power(&mut h, mill);
         chest_at(&mut h, below(mill), vec![]);
+        grove_near(&mut h, mill, WoodSpecies::Oak);
         tree(&mut h, root_x, mill.2, WoodSpecies::Oak, 3);
         h
     };
@@ -519,6 +560,7 @@ fn a_removed_place_is_no_place_and_a_hearthless_village_is_one() {
     fit(&mut h, (108, Y, 40), block::SAWMILL, None);
     power(&mut h, (108, Y, 40));
     chest_at(&mut h, below((108, Y, 40)), vec![]);
+    grove_near(&mut h, (108, Y, 40), WoodSpecies::Oak);
     tree(&mut h, 113, 40, WoodSpecies::Oak, 3); // outside the old footprint
     beat(&mut h, (108, Y, 40));
     assert_eq!(h.get_block(113, Y + 1, 40), block::AIR, "a Removed Place is no Place: it matches the open land beyond it");
@@ -533,6 +575,7 @@ fn a_removed_place_is_no_place_and_a_hearthless_village_is_one() {
     fit(&mut h, mill, block::SAWMILL, None);
     power(&mut h, mill);
     chest_at(&mut h, below(mill), vec![]);
+    grove_near(&mut h, mill, WoodSpecies::Oak);
     tree(&mut h, 408, 404, WoodSpecies::Oak, 3);
     beat(&mut h, mill);
     assert_eq!(h.get_block(408, Y + 1, 404), block::AIR, "a hearthless village matches itself");
@@ -541,6 +584,7 @@ fn a_removed_place_is_no_place_and_a_hearthless_village_is_one() {
     fit(&mut h, edge, block::SAWMILL, None);
     power(&mut h, edge);
     chest_at(&mut h, below(edge), vec![]);
+    grove_near(&mut h, edge, WoodSpecies::Oak);
     tree(&mut h, 334, 404, WoodSpecies::Oak, 3);
     beat(&mut h, edge);
     assert_eq!(h.get_block(334, Y + 1, 404), block::OAK_LOG, "a village's mill never reaches outside it");
@@ -582,21 +626,215 @@ fn a_mill_records_its_grove_at_each_beat_and_two_mills_over_one_wood_count_one_s
     assert_eq!((gaps.working[1], gaps.grove), (2, 1));
 }
 
-#[test]
-fn a_stone_mill_puts_out_one_cobblestone_every_hundred_ticks() {
-    // BRIDGE of the test, not of the rule: a Stone Mill stands on natural stone, so the chest it fills is
-    // set where its destination rule asks, in the cell below. See the C2 notes (open question).
+fn above(cell: Cell) -> Cell {
+    (cell.0, cell.1 + 1, cell.2)
+}
+
+/// A powered Stone Mill on natural stone, the way a seat can place one (T §5.3), with `Y - 1` natural stone.
+fn stone_mill_on_stone() -> TestHost {
     let mut h = rig(0);
+    h.set_block(MILL.0, Y - 1, MILL.2, block::STONE);
     fit(&mut h, MILL, block::STONE_MILL, None);
     power(&mut h, MILL);
-    chest_at(&mut h, below(MILL), vec![]);
+    h
+}
+
+/// T §5, §5.3 [D] (S3, review of C2): a Stone Mill stands on natural stone, so its destination is the chest
+/// directly ABOVE it.
+#[test]
+fn a_stone_mill_puts_out_one_cobblestone_every_hundred_ticks() {
+    let mut h = stone_mill_on_stone();
+    assert!(works::stone_mill_stands_on_natural_stone(&h.server.world, MILL), "the placement rule holds here");
+    chest_at(&mut h, above(MILL), vec![]);
     h.tick(96);
     assert_eq!(record(&h, MILL).last_output_tick, None, "not yet");
     h.tick(8);
-    assert_eq!(count_of(h.chest_at(40, Y - 1, 40).unwrap(), block::COBBLESTONE), 1);
+    assert_eq!(count_of(h.chest_at(40, Y + 1, 40).unwrap(), block::COBBLESTONE), 1);
     assert!(record(&h, MILL).last_output_tick.is_some());
     h.tick(100);
-    assert_eq!(count_of(h.chest_at(40, Y - 1, 40).unwrap(), block::COBBLESTONE), 2, "every hundred ticks");
+    assert_eq!(count_of(h.chest_at(40, Y + 1, 40).unwrap(), block::COBBLESTONE), 2, "every hundred ticks");
+    assert_eq!(h.get_block(MILL.0, Y - 1, MILL.2), block::STONE, "the stone under it is not consumed");
+}
+
+#[test]
+fn a_stone_mill_with_a_full_chest_on_top_idles_and_a_chest_below_is_never_its_destination() {
+    let mut h = stone_mill_on_stone();
+    chest_at(&mut h, above(MILL), vec![full_stack(); 27]);
+    let before = h.chest_at(40, Y + 1, 40).unwrap().clone();
+    h.tick(200);
+    assert_eq!(*h.chest_at(40, Y + 1, 40).unwrap(), before, "a full chest on top takes nothing");
+    assert_eq!(record(&h, MILL).last_output_tick, None);
+    // A chest below it (by a direct write: the placement rule keeps one off natural stone) is no destination.
+    let mut h = stone_mill_on_stone();
+    chest_at(&mut h, below(MILL), vec![]);
+    h.tick(200);
+    assert_eq!(count_of(h.chest_at(40, Y - 1, 40).unwrap(), block::COBBLESTONE), 0, "never the chest below");
+    assert_eq!(record(&h, MILL).last_output_tick, None);
+    // And a Sawmill never fills a chest above it.
+    let mut h = mill_and_tree(2);
+    h.server.world.remove_block_entity(below(MILL));
+    h.set_block(MILL.0, Y - 1, MILL.2, block::STONE);
+    chest_at(&mut h, above(MILL), vec![]);
+    beat(&mut h, MILL);
+    assert_eq!(h.get_block(42, Y + 1, 40), block::OAK_LOG, "a Sawmill's destination is below it: nothing felled");
+    assert_eq!(count_of(h.chest_at(40, Y + 1, 40).unwrap(), block::OAK_PLANKS), 0);
+}
+
+// ── The destination is the live chest block (T §5) ────────────────────
+
+/// A chest nobody has opened has no `ChestData`; the mill stages into a fresh chest of its tier's size and
+/// installs it when the whole output fits. Every chest tier and a Commons Shelf are destinations.
+#[test]
+fn a_mill_fills_a_chest_nobody_has_opened_and_a_shelf() {
+    use crate::chest::ChestTier;
+    for tier in [ChestTier::Wood, ChestTier::Copper, ChestTier::Iron, ChestTier::Diamond, ChestTier::Satori, ChestTier::Shelf] {
+        let mut h = mill_and_tree(2);
+        h.server.world.remove_block_entity(below(MILL));
+        h.set_block(MILL.0, Y - 1, MILL.2, tier.block_id());
+        assert!(h.chest_at(40, Y - 1, 40).is_none(), "{tier:?}: never opened, so no storage");
+        beat(&mut h, MILL);
+        assert_eq!(h.get_block(42, Y + 1, 40), block::AIR, "{tier:?}: the tree was felled");
+        let chest = h.chest_at(40, Y - 1, 40).expect("the chest was installed");
+        assert_eq!((chest.tier, chest.slots.len()), (tier, tier.slots()), "{tier:?}: a fresh chest of its tier's size");
+        assert_eq!(count_of(chest, block::OAK_PLANKS), 8, "{tier:?}");
+    }
+    // A Stone Mill fills an unopened chest above it.
+    let mut h = stone_mill_on_stone();
+    h.set_block(MILL.0, Y + 1, MILL.2, block::CHEST);
+    h.tick(104);
+    assert_eq!(count_of(h.chest_at(40, Y + 1, 40).expect("installed"), block::COBBLESTONE), 1);
+    // And one through a hopper, which has none either.
+    let mut h = mill_and_tree(2);
+    h.server.world.remove_block_entity(below(MILL));
+    h.set_block(MILL.0, Y - 1, MILL.2, block::HOPPER);
+    h.set_block(MILL.0, Y - 2, MILL.2, block::CHEST);
+    beat(&mut h, MILL);
+    assert_eq!(count_of(h.chest_at(40, Y - 2, 40).expect("installed"), block::OAK_PLANKS), 8);
+}
+
+/// Storage left at a cell whose block is no longer a chest is never a destination.
+#[test]
+fn storage_at_a_cell_that_holds_no_chest_is_never_a_destination() {
+    for block_there in [block::AIR, block::STONE, block::OAK_PLANKS] {
+        let mut h = mill_and_tree(2);
+        h.set_block(MILL.0, Y - 1, MILL.2, block_there);
+        h.server.world.insert_chest(below(MILL), ChestData::new());
+        beat(&mut h, MILL);
+        assert_eq!(h.get_block(42, Y + 1, 40), block::OAK_LOG, "block {block_there}: nothing felled");
+        assert_eq!(count_of(h.chest_at(40, Y - 1, 40).unwrap(), block::OAK_PLANKS), 0, "block {block_there}: nothing written");
+        assert_eq!(record(&h, MILL).last_output_tick, None);
+    }
+}
+
+// ── The grove (T §5.2) ────────────────────────────────────────────────
+
+/// "A mill with no grove idles": a lone oak with no other tree or sapling in reach is not felled, the
+/// grove is recorded as empty, and nothing is staged.
+#[test]
+fn a_sawmill_with_no_grove_idles() {
+    let mut h = rig(0);
+    fit(&mut h, MILL, block::SAWMILL, None);
+    power(&mut h, MILL);
+    chest_at(&mut h, below(MILL), vec![]);
+    tree(&mut h, 42, 40, WoodSpecies::Oak, 3);
+    let before = h.chest_at(40, Y - 1, 40).unwrap().clone();
+    beat(&mut h, MILL);
+    assert_eq!(h.get_block(42, Y, 40), block::OAK_LOG, "the lone oak stands");
+    assert_eq!(*h.chest_at(40, Y - 1, 40).unwrap(), before);
+    let m = record(&h, MILL);
+    assert_eq!((m.grove, m.last_output_tick, m.timer), (0, None, 0), "the grove was recorded, empty; no output; the beat reset the timer");
+    // Control: three more oaks in reach make four, and the nearest is taken.
+    for (x, z) in [(44, 44), (36, 44), (44, 36)] {
+        tree(&mut h, x, z, WoodSpecies::Oak, 1);
+    }
+    beat(&mut h, MILL);
+    assert_eq!(record(&h, MILL).grove, 0b1);
+    assert_eq!(h.get_block(42, Y, 40), block::SAPLING_OAK, "four grown trees make an oak grove");
+}
+
+/// A 2 x 2 Dark Oak is ONE tree, not four: it counts once towards the 4, and is felled whole in one beat.
+#[test]
+fn a_two_by_two_dark_oak_is_one_tree() {
+    let dark = |h: &mut TestHost, height: i32| {
+        for (x, z) in [(42, 40), (43, 40), (42, 41), (43, 41)] {
+            h.set_block(x, Y - 1, z, block::DIRT);
+            for i in 0..height {
+                h.set_block(x, Y + i, z, block::DARK_OAK_LOG);
+            }
+        }
+    };
+    let mut h = rig(0);
+    fit(&mut h, MILL, block::SAWMILL, None);
+    power(&mut h, MILL);
+    chest_at(&mut h, below(MILL), vec![]);
+    dark(&mut h, 2);
+    // Two saplings and the 2 x 2 trunk: three, not six.
+    for i in 0..2 {
+        h.set_block(MILL.0 - 3 + i, Y, MILL.2 - 4, block::SAPLING_DARK_OAK);
+    }
+    let sight = crate::places::grove::look(&h.server.world, MILL);
+    assert_eq!(sight.trees.len(), 1, "four grounded logs are one connected tree");
+    assert_eq!(sight.trees[0].cells.len(), 8);
+    assert_eq!(sight.grove, 0, "three is short of four");
+    beat(&mut h, MILL);
+    assert_eq!(h.get_block(42, Y, 40), block::DARK_OAK_LOG, "it idles");
+    // One more sapling makes four: the whole trunk is felled in one beat.
+    h.set_block(MILL.0 + 1, Y, MILL.2 - 4, block::SAPLING_DARK_OAK);
+    beat(&mut h, MILL);
+    assert_eq!(record(&h, MILL).grove, 1 << 5, "Dark Oak is bit 5");
+    for (x, z) in [(42, 40), (43, 40), (42, 41), (43, 41)] {
+        assert_eq!(h.get_block(x, Y + 1, z), block::AIR, "({x},{z}) felled with the rest");
+    }
+    assert_eq!(count_of(h.chest_at(40, Y - 1, 40).unwrap(), block::DARK_OAK_PLANKS), 32, "8 logs, 4 planks each");
+}
+
+// ── Leaf decay a mill sets off obeys the mill's rules (T §5.2) ────────
+
+#[test]
+fn a_felled_trees_placed_leaf_and_a_leaf_across_a_place_edge_survive_the_decay() {
+    let mut h = mill_and_tree(3);
+    h.set_block(42, Y + 3, 40, block::OAK_LEAVES); // natural: decays
+    h.set_block(41, Y + 3, 40, block::OAK_LEAVES);
+    h.server.world.set_placed(41, Y + 3, 40, true); // a decorative leaf a player placed against the trunk
+    h.set_block(43, Y + 3, 40, block::OAK_LEAVES);
+    set_free(&mut h.server.world, (43, Y + 3, 40)); // and a free one
+    beat(&mut h, MILL);
+    assert_eq!(h.get_block(42, Y, 40), block::SAPLING_OAK, "felled");
+    h.tick(600);
+    assert_eq!(h.get_block(42, Y + 3, 40), block::AIR, "the natural leaf with no log to hold it decayed");
+    assert_eq!(h.get_block(41, Y + 3, 40), block::OAK_LEAVES, "the placed leaf survives");
+    assert_eq!(h.get_block(43, Y + 3, 40), block::OAK_LEAVES, "and so does the free one");
+
+    // The rules are asked again when the leaf is removed: a natural leaf queued by the felling that a player
+    // replaces with a placed one before it decays stays.
+    let mut h = mill_and_tree(3);
+    h.set_block(42, Y + 3, 40, block::OAK_LEAVES);
+    beat(&mut h, MILL);
+    assert_eq!(h.get_block(42, Y, 40), block::SAPLING_OAK, "felled");
+    h.tick(8); // the leaf is queued and scheduled (the delay is at least 27 ticks), not yet gone
+    assert_eq!(h.get_block(42, Y + 3, 40), block::OAK_LEAVES);
+    h.server.world.set_placed(42, Y + 3, 40, true);
+    h.tick(600);
+    assert_eq!(h.get_block(42, Y + 3, 40), block::OAK_LEAVES, "a leaf that stopped being natural while queued is left alone");
+
+    // A canopy leaf across a Place edge: the mill is in Place A (its footprint ends at x = 111), the trunk
+    // is in A, one leaf is in A and one is outside every Place.
+    let mut h = rig(2);
+    lived_days(&mut h.server.world, 4);
+    place_hearth(&mut h.server.world, (40, Y, 40), &FOUNDER).expect("A");
+    let mill = (108, Y, 40);
+    fit(&mut h, mill, block::SAWMILL, None);
+    power(&mut h, mill);
+    chest_at(&mut h, below(mill), vec![]);
+    grove_near(&mut h, mill, WoodSpecies::Oak);
+    tree(&mut h, 109, 40, WoodSpecies::Oak, 3);
+    h.set_block(110, Y + 3, 40, block::OAK_LEAVES); // in A
+    h.set_block(112, Y + 3, 40, block::OAK_LEAVES); // across the edge
+    beat(&mut h, mill);
+    assert_eq!(h.get_block(109, Y, 40), block::SAPLING_OAK, "felled");
+    h.tick(600);
+    assert_eq!(h.get_block(110, Y + 3, 40), block::AIR, "the leaf in the mill's Place decayed");
+    assert_eq!(h.get_block(112, Y + 3, 40), block::OAK_LEAVES, "the leaf across the Place's edge is left alone");
 }
 
 // ── Records follow the block ──────────────────────────────────────────
@@ -626,6 +864,39 @@ fn a_filled_over_mill_leaves_no_record() {
     assert!(h.server.world.places.machines.is_empty(), "the machine step dropped it");
 }
 
+/// Review of C2 (operator writes and the harness): a cell outside the world's height is rejected before any
+/// side effect, a write of the block that already stands keeps device and record, and the harness's placement
+/// of the same kind keeps both too.
+#[test]
+fn an_operator_write_rejects_a_cell_off_the_world_and_a_same_kind_write_changes_nothing() {
+    let mut h = rig(0);
+    fit(&mut h, MILL, block::SAWMILL, None);
+    h.server.world.places.machines.get_mut(&MILL).unwrap().timer = 40;
+    let mut changed = Vec::new();
+    // Above the ceiling and below the floor: nothing is written, made or notified.
+    for y in [crate::world::WORLD_HEIGHT, crate::world::WORLD_HEIGHT + 40, -1] {
+        assert!(!crate::worldedit::write_cell(&mut h.server.world, [MILL.0, y, MILL.2], block::SAWMILL, &mut changed), "y {y}");
+        assert!(!h.server.world.places.machines.contains_key(&(MILL.0, y, MILL.2)), "y {y}: no record");
+        assert!(h.server.world.power_device_at((MILL.0, y, MILL.2)).is_none(), "y {y}: no device");
+    }
+    assert!(changed.is_empty());
+    assert_eq!(h.server.world.places.machines.len(), 1);
+    // The block already there: the write returns early and the cell keeps its device and its record.
+    let mut dev = h.server.world.power_device_at(MILL).unwrap().clone();
+    dev.charge = 7;
+    h.server.world.insert_power_device(MILL, dev);
+    assert!(!crate::worldedit::write_cell(&mut h.server.world, [MILL.0, MILL.1, MILL.2], block::SAWMILL, &mut changed));
+    assert_eq!(h.server.world.power_device_at(MILL).map(|d| d.charge), Some(7), "the device is kept");
+    assert_eq!(record(&h, MILL).timer, 40, "and the record");
+    // The harness's same-kind placement keeps both as the real arms do (the device follows a kind change).
+    h.place_power_block(MILL.0, MILL.1, MILL.2, block::SAWMILL, Facing::North);
+    assert_eq!(h.server.world.power_device_at(MILL).map(|d| d.charge), Some(7), "the harness keeps the device");
+    assert_eq!(record(&h, MILL).timer, 40, "and the record");
+    h.place_power_block(MILL.0, MILL.1, MILL.2, block::STONE_MILL, Facing::North);
+    assert_eq!(h.server.world.power_device_at(MILL).map(|d| (d.kind, d.charge)), Some((crate::power::PowerDeviceKind::StoneMill, 0)), "a kind change makes a fresh device");
+    assert_eq!(record(&h, MILL), works::fresh(works::STONE_MILL_KIND), "and a fresh record");
+}
+
 #[test]
 fn a_same_kind_replace_keeps_the_record_and_a_kind_change_makes_a_fresh_one() {
     let mut w = World::new();
@@ -653,7 +924,11 @@ fn the_restore_drops_a_stale_record_and_keeps_a_matching_device_and_makes_a_fres
     // A stale Sawmill record at a Stone Mill with its matching device: the record goes, the device stays,
     // and the Stone Mill gets a fresh record.
     w.set_block(a.0, a.1, a.2, block::STONE_MILL);
-    w.insert_power_device(a, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::StoneMill, Facing::North));
+    // The saved device carries non-default state: a restore that rebuilt it from defaults would lose it.
+    let mut saved = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::StoneMill, Facing::East);
+    saved.on = true;
+    saved.charge = 9;
+    w.insert_power_device(a, saved.clone());
     w.places.machines.insert(a, Machine { kind: 0, last_output_tick: Some(9), timer: 5, grove: 3 });
     // A record over bare air with a stray Works device: both go.
     w.set_block(b.0, b.1, b.2, block::STONE);
@@ -666,7 +941,7 @@ fn the_restore_drops_a_stale_record_and_keeps_a_matching_device_and_makes_a_fres
     w.places.machines.insert(d, Machine { kind: 0, last_output_tick: Some(4), timer: 6, grove: 1 });
     restored(&mut w);
     assert_eq!(w.places.machines[&a], works::fresh(works::STONE_MILL_KIND), "the stale record went; the Stone Mill's is fresh");
-    assert_eq!(w.power_device_at(a).map(|x| x.kind), Some(crate::power::PowerDeviceKind::StoneMill), "its device stayed");
+    assert_eq!(format!("{:?}", w.power_device_at(a)), format!("{:?}", Some(&saved)), "its device stayed, with the state it was saved with");
     assert!(!w.places.machines.contains_key(&b), "the stale record went");
     assert!(w.power_device_at(b).is_none(), "and a Works device the cell's block does not call for");
     assert_eq!(w.places.machines[&c], works::fresh(works::SAWMILL_KIND));
@@ -688,6 +963,71 @@ fn a_save_with_no_places_field_still_gives_its_works_blocks_records() {
     assert_eq!(back.power_device_at(cell).map(|d| d.kind), Some(crate::power::PowerDeviceKind::Sawmill));
 }
 
+/// T §11.2, the machine row: at every restore a power device whose kind does not fit the block now at its
+/// cell is dropped, then a power block with no device gets a fresh one. Only a cell whose column is in memory
+/// is judged.
+#[test]
+fn the_restore_checks_every_device_against_its_block() {
+    use crate::power::{PowerDeviceData, PowerDeviceKind};
+    let mut w = World::new();
+    let (wrong, fine, bare, away) = ((1, Y, 1), (3, Y, 1), (5, Y, 1), (500, Y, 500));
+    // A lamp's device under a Sawmill: dropped, and the Sawmill gets its own, with a record.
+    w.set_block(wrong.0, wrong.1, wrong.2, block::SAWMILL);
+    w.insert_power_device(wrong, PowerDeviceData::new(PowerDeviceKind::ElectricLamp, Facing::North));
+    // A lit lamp with its (non-default) device: kept as it is.
+    w.set_block(fine.0, fine.1, fine.2, block::ELECTRIC_LAMP_LIT);
+    let mut lamp = PowerDeviceData::new(PowerDeviceKind::ElectricLamp, Facing::West);
+    lamp.on = true;
+    w.insert_power_device(fine, lamp.clone());
+    // A lever with no device at all: a fresh one of its kind, facing from its meta.
+    w.set_block(bare.0, bare.1, bare.2, block::LEVER);
+    w.set_meta(bare, crate::meta::with_facing(0, Facing::South));
+    // A device in a column that is not loaded: left as it is, though no block stands under it.
+    let far = PowerDeviceData::new(PowerDeviceKind::Battery, Facing::North);
+    w.insert_power_device(away, far.clone());
+    assert!(!w.is_column_present_at(away.0, away.2));
+    restored(&mut w);
+    assert_eq!(w.power_device_at(wrong).map(|d| d.kind), Some(PowerDeviceKind::Sawmill), "the Sawmill's own device, no lamp");
+    assert_eq!(w.places.machines.get(&wrong), Some(&works::fresh(works::SAWMILL_KIND)), "and its record");
+    assert_eq!(format!("{:?}", w.power_device_at(fine)), format!("{:?}", Some(&lamp)), "a fitting device is untouched");
+    let made = w.power_device_at(bare).expect("a fresh device");
+    assert_eq!((made.kind, made.facing, made.on), (PowerDeviceKind::Lever, Facing::South, false));
+    assert_eq!(format!("{:?}", w.power_device_at(away)), format!("{:?}", Some(&far)), "a device in an unloaded column is left as it is");
+}
+
+/// T §11.2, "Interrupted saves": the chunk holds a Sawmill the player placed after the last whole save, and
+/// `world.dat` still holds the Electric Lamp that stood there. The restore keeps the Sawmill's device and a
+/// fresh record, and no lamp, so a power update cannot turn the Sawmill back into a lamp.
+#[test]
+fn an_interrupted_save_that_leaves_a_sawmill_over_a_lamps_device_loads_a_sawmill() {
+    use super::places_interrupted::{Rig, SITES};
+    let _root = crate::save::WorldsRootGuard::new("mill-cut-lamp");
+    for site in SITES {
+        let mut rig = Rig::new(site, "mill-cut-lamp");
+        let cell = (402, 64, 400);
+        rig.world().pace = 0;
+        rig.world().set_block(cell.0, cell.1, cell.2, block::ELECTRIC_LAMP);
+        rig.world().insert_power_device(cell, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::ElectricLamp, Facing::North));
+        rig.save().expect("the first save is whole");
+        // The lamp is broken and a Sawmill placed in its cell, as the arms do.
+        rig.world().block_entities.remove(&cell);
+        rig.world().set_block(cell.0, cell.1, cell.2, block::SAWMILL);
+        rig.world().insert_power_device(cell, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Sawmill, Facing::North));
+        works::follow_block(rig.world(), cell, block::ELECTRIC_LAMP, block::SAWMILL);
+        // Killed after the chunk files, before world.dat: the new chunk under the old record.
+        rig.save_cut_after(1);
+        let mut w = rig.load();
+        assert_eq!(w.get_block(cell.0, cell.1, cell.2), block::SAWMILL, "{site:?}: the new chunk came back");
+        assert_eq!(w.power_device_at(cell).map(|d| d.kind), Some(crate::power::PowerDeviceKind::Sawmill), "{site:?}: a Sawmill device, no lamp");
+        assert_eq!(w.places.machines.get(&cell), Some(&works::fresh(works::SAWMILL_KIND)), "{site:?}: and a record");
+        // A power update does not turn it back into a lamp.
+        for now in 1..4 {
+            crate::power::power_tick(&mut w, now, &[], crate::wind::WindSample::CALM, &crate::block::BlockRegistry::new());
+        }
+        assert_eq!(w.get_block(cell.0, cell.1, cell.2), block::SAWMILL, "{site:?}: still a Sawmill after a power tick");
+    }
+}
+
 // ── A Plan's stamp ────────────────────────────────────────────────────
 
 fn plan_anchor(plan: crate::plan::PlanData, at: Cell, locked: Vec<ItemStack>) -> crate::plan::ConstructionAnchorData {
@@ -706,8 +1046,14 @@ fn plan_anchor(plan: crate::plan::PlanData, at: Cell, locked: Vec<ItemStack>) ->
 
 /// A 3 x 3 stone Plan with `replacing` swapped in for its first cell, at anchor (60, 63, 60).
 fn stamp(h: &mut TestHost, replacing: block::BlockId) -> (Vec<Cell>, Vec<block::BlockId>) {
+    stamp_cell(h, 0, replacing)
+}
+
+/// [`stamp`] with `replacing` swapped in for cell number `index` of the Plan (4 is its centre, at
+/// (61, 64, 61), where the plaque goes).
+fn stamp_cell(h: &mut TestHost, index: usize, replacing: block::BlockId) -> (Vec<Cell>, Vec<block::BlockId>) {
     let mut plan = crate::plan::PlanData::debug_3x3_stone();
-    plan.cells[0].block_id = replacing;
+    plan.cells[index].block_id = replacing;
     let anchor = (60, 63, 60);
     let locked = vec![ItemStack::new_block(block::STONE, 8), ItemStack::new_block(replacing, 1)];
     h.server.world.construction_anchors.insert(anchor, plan_anchor(plan, anchor, locked));
@@ -795,6 +1141,77 @@ fn the_completion_plaque_never_goes_onto_a_mill() {
     assert_eq!(done.plaque, Some((61, 65, 61)), "the plaque went to the next free cell up");
 }
 
+/// Review of C2: the completion plaque is written with the same power-device cleanup as any block
+/// replacement, so a Plan built with an Electric Lamp at its centre leaves no lamp device behind and
+/// a power update never turns the plaque back into a lamp.
+#[test]
+fn the_plaque_over_a_stamped_lamp_leaves_no_device_and_is_never_a_lamp_again() {
+    let mut h = rig(0);
+    let centre = (61, 64, 61);
+    stamp_cell(&mut h, 4, block::ELECTRIC_LAMP);
+    assert_eq!(h.get_block(centre.0, centre.1, centre.2), block::ELECTRIC_LAMP, "the stamp built the lamp");
+    assert!(h.server.world.power_device_at(centre).is_some(), "with its device");
+    let done = crate::plan::complete_build(&mut h.server.world, (60, 63, 60)).expect("completed");
+    assert_eq!(done.plaque, Some(centre), "the plaque goes on the centre cell");
+    assert_eq!(h.get_block(centre.0, centre.1, centre.2), block::ARCHITECT_PLAQUE);
+    assert!(h.server.world.power_device_at(centre).is_none(), "the lamp's device did not outlive its block");
+    h.tick(40);
+    assert_eq!(h.get_block(centre.0, centre.1, centre.2), block::ARCHITECT_PLAQUE, "and a power update never turns it back into a lamp");
+}
+
+/// Review of C2: the stamp removes the cell's old device before it writes the new block, so the cleanup
+/// cannot delete a block entity that the write itself makes (a hive's), and a lamp stamped over by a
+/// non-power block leaves no device.
+#[test]
+fn a_stamp_over_a_lamp_removes_the_old_device_and_keeps_what_the_write_makes() {
+    let mut h = rig(0);
+    h.server.world.set_block(60, 64, 60, block::ELECTRIC_LAMP);
+    h.server.world.insert_power_device((60, 64, 60), crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::ElectricLamp, Facing::North));
+    stamp(&mut h, block::BEE_HIVE);
+    assert_eq!(h.get_block(60, 64, 60), block::BEE_HIVE);
+    assert!(h.server.world.power_device_at((60, 64, 60)).is_none(), "no lamp device under a hive");
+    assert!(h.server.world.hive_at((60, 64, 60)).is_some(), "and the hive entity the write made is kept");
+}
+
+/// Review of C2 (the interrupted-save resume): the Plan's mill reached disk with its chunk, and the Plan's
+/// cursor and locked materials did not. On resume the cell already holds exactly the Works block the stamp
+/// would write: it is settled as stamped (its locked material consumed, never refunded), with its device
+/// and record made if missing. Another Works block there is still skipped at no cost.
+#[test]
+fn a_plan_resumed_after_an_interrupted_save_does_not_refund_a_mill_it_already_built() {
+    let cell = (60, 64, 60);
+    // The mill stands with its device and record (timer kept), and the locked mill is still in the anchor.
+    let mut h = rig(0);
+    fit(&mut h, cell, block::SAWMILL, None);
+    h.server.world.places.machines.get_mut(&cell).unwrap().timer = 31;
+    let (placed, skipped) = stamp(&mut h, block::SAWMILL);
+    assert!(skipped.is_empty(), "settled, not skipped: {skipped:?}");
+    assert!(!placed.contains(&cell), "nothing is written over it");
+    assert_eq!(h.get_block(cell.0, cell.1, cell.2), block::SAWMILL);
+    assert_eq!(record(&h, cell).timer, 31, "its own record is kept");
+    let done = crate::plan::complete_build(&mut h.server.world, (60, 63, 60)).expect("completed");
+    assert!(
+        !done.leftovers.iter().any(|s| matches!(s.item, Item::Block(b) if b == block::SAWMILL)),
+        "the locked mill is consumed, never handed back: {:?}",
+        done.leftovers
+    );
+    // Missing device and record are made.
+    let mut h = rig(0);
+    h.server.world.set_block(cell.0, cell.1, cell.2, block::SAWMILL);
+    stamp(&mut h, block::SAWMILL);
+    assert_eq!(h.server.world.power_device_at(cell).map(|d| d.kind), Some(crate::power::PowerDeviceKind::Sawmill));
+    assert_eq!(record(&h, cell), works::fresh(works::SAWMILL_KIND));
+    // A different Works block there is skipped, at no cost: its item comes back.
+    let mut h = rig(0);
+    fit(&mut h, cell, block::STONE_MILL, None);
+    let (placed, skipped) = stamp(&mut h, block::SAWMILL);
+    assert!(!placed.contains(&cell));
+    assert_eq!(skipped, vec![block::SAWMILL]);
+    assert_eq!(h.get_block(cell.0, cell.1, cell.2), block::STONE_MILL, "the other mill stands");
+    let done = crate::plan::complete_build(&mut h.server.world, (60, 63, 60)).expect("completed");
+    assert!(done.leftovers.iter().any(|s| matches!(s.item, Item::Block(b) if b == block::SAWMILL) && s.count == 1), "{:?}", done.leftovers);
+}
+
 // ── Who may break a mill (T §7.5) ─────────────────────────────────────
 
 #[test]
@@ -841,9 +1258,9 @@ fn a_mill_survives_a_guests_keg_and_a_piston() {
     for works in [block::SAWMILL, block::STONE_MILL] {
         let mut h = two_places();
         let mill = (111, Y, 45);
+        // Unauthored on purpose: a guest's blast spares an authored block of a place's people anyway
+        // (`places::protect::spares`), so only the blast resistance of the keyed predicate can save this one.
         h.server.world.set_block(mill.0, mill.1, mill.2, works);
-        h.server.world.set_placed(mill.0, mill.1, mill.2, true);
-        h.server.world.record_author(mill.0, mill.1, mill.2, Some(&FOUNDER));
         h.server.world.insert_power_device(
             mill,
             crate::power::PowerDeviceData::new(crate::power::device_kind_for_block(works).unwrap(), Facing::North),
@@ -892,7 +1309,11 @@ fn a_lent_hosts_mill_cycle_runs_once_a_step_and_its_output_reaches_a_joiner() {
     let mut dev = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Lever, Facing::North);
     dev.on = true;
     w.insert_power_device(lever, dev);
+    w.set_block(mill.0, mill.1 - 1, mill.2, block::CHEST);
     w.insert_chest((mill.0, mill.1 - 1, mill.2), ChestData::new());
+    for i in 0..4 {
+        w.set_block(mill.0 - 3 + i, mill.1, mill.2 - 4, block::SAPLING_OAK);
+    }
     let root = (mill.0 + 2, mill.1 + 0, mill.2 + 1);
     w.set_block(root.0, root.1 - 1, root.2, block::DIRT);
     for i in 0..3 {

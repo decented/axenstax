@@ -84,6 +84,16 @@ pub fn species_bit(species: WoodSpecies) -> u8 {
     1u8 << at
 }
 
+/// May a mill at `mill` bring down the leaf at `cell` (T §5.2)? The cell must still hold a natural
+/// leaf (not placed, no free provenance), in the same Place as the mill and outside any Plot the mill
+/// may not fell in: the felling rules, asked again when the leaf is removed.
+pub fn may_decay_leaf(world: &World, mill: Cell, cell: Cell) -> bool {
+    block::is_any_leaves(world.get_block(cell.0, cell.1, cell.2))
+        && !world.is_placed(cell.0, cell.1, cell.2)
+        && !world.is_free_cell(cell.0, cell.1, cell.2)
+        && Reach::of(world, mill).allows(world, cell)
+}
+
 /// The grown tree rooted at `root`, if it is one the mill's reach allows.
 pub fn grown_tree(world: &World, reach: &Reach, root: Cell) -> Option<Tree> {
     let species = block::species_for_log(world.get_block(root.0, root.1, root.2))?;
@@ -158,7 +168,19 @@ pub fn look(world: &World, mill: Cell) -> Sight {
         }
     }
     roots.sort_unstable_by_key(|&(d2, (x, y, z))| (d2, x, z, y));
-    let trees: Vec<Tree> = roots.into_iter().filter_map(|(_, root)| grown_tree(world, &reach, root)).collect();
+    // One tree per connected log set (T §5.2): a 2 x 2 Dark Oak has four grounded logs and is one
+    // tree, found from its nearest root; a root already inside a tree taken is not a second tree.
+    let mut taken: BTreeSet<Cell> = BTreeSet::new();
+    let mut trees: Vec<Tree> = Vec::new();
+    for (_, root) in roots {
+        if taken.contains(&root) {
+            continue;
+        }
+        if let Some(tree) = grown_tree(world, &reach, root) {
+            taken.extend(tree.cells.iter().copied());
+            trees.push(tree);
+        }
+    }
     let mut counts = saplings;
     for t in &trees {
         counts[usize::from(species_bit(t.species).trailing_zeros() as u8)] += 1;

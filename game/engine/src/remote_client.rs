@@ -477,6 +477,10 @@ pub struct RemoteClient {
     /// retired (at most 4, the oldest goes first): the game loop drains them and says why
     /// (`GameState::release_retired_requests`). Mirror has no such receipt.
     pub refused_hearth_breaks: Vec<[i32; 3]>,
+    /// Tier 3 S3 (§5.3) — the cells of a Strict seat's typed Stone Mill placements whose `Refused` receipt
+    /// retired (at most 4, the oldest goes first): the game loop drains them and says "This needs natural
+    /// stone under it." (`GameState::release_retired_requests`). Mirror has no such receipt.
+    pub refused_stone_mills: Vec<[i32; 3]>,
     pack_flight: Option<pack::PackFlight>,
     pub(crate) quest_view: Option<crate::quest_wire::QuestView>,
     pub(crate) quest_note: Option<crate::quest_wire::QuestNote>,
@@ -919,6 +923,7 @@ impl RemoteClient {
             refill_refused: false,
             released_requests: Vec::new(),
             refused_hearth_breaks: Vec::new(),
+            refused_stone_mills: Vec::new(),
             pack_flight: None,
             quest_view: None,
             quest_note: None,
@@ -1012,6 +1017,7 @@ impl RemoteClient {
             refill_refused: false,
             released_requests: Vec::new(),
             refused_hearth_breaks: Vec::new(),
+            refused_stone_mills: Vec::new(),
             pack_flight: None,
             quest_view: None,
             quest_note: None,

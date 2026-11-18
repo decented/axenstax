@@ -2330,8 +2330,8 @@ impl GameServer {
             // world the queue is the host's own, fed by both kinds of break.
             if self.runs(SimSystem::LeafDecay) {
                 // Tier 3 S3 (T §5.2) — the logs a Sawmill felled since the last pass.
-                for (x, y, z) in self.world.take_log_falls() {
-                    self.leaf_decay.on_log_broken(x, y, z, &self.world);
+                for ((x, y, z), mill) in self.world.take_log_falls() {
+                    self.leaf_decay.on_mill_log_felled(x, y, z, mill, &self.world);
                 }
                 let leaf_dirty = self.leaf_decay.tick(&mut self.world);
                 for &(x, y, z) in &leaf_dirty {

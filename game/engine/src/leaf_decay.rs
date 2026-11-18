@@ -5,7 +5,7 @@
 //! Unsupported leaves decay with a random delay for natural appearance.
 
 use std::collections::VecDeque;
-use ahash::AHashSet;
+use ahash::{AHashMap, AHashSet};
 use crate::block;
 use crate::world::World;
 
@@ -55,6 +55,11 @@ pub struct LeafDecaySystem {
     /// material). Drained by the caller via [`take_sapling_drops`] — this
     /// module has no ECS access, so the item entity spawn happens there.
     pending_sapling_drops: Vec<(i32, i32, i32, crate::item::MaterialId)>,
+    /// Tier 3 S3 (T §5.2) — leaves a Sawmill's felling set off, each with the mill that did: such a leaf is
+    /// held to the mill's felling rules (`places::grove::may_decay_leaf`) when it is queued and again when
+    /// it is removed. A leaf with no entry is an ordinary one. Session only: never digested, checkpointed
+    /// or saved (a restored queue holds its leaves as ordinary ones, a limit named in §15).
+    mill_scope: AHashMap<(i32, i32, i32), (i32, i32, i32)>,
 }
 
 /// Check queue, decay queue, tick, for `GameServer::sim_digest` and the
@@ -79,6 +84,7 @@ impl LeafDecaySystem {
         self.check_queue = check;
         self.decay_queue = decay;
         self.tick = tick;
+        self.mill_scope.clear();
     }
 
     /// Drain the sapling drops rolled since the last call (2026-07-04).
@@ -94,6 +100,7 @@ impl LeafDecaySystem {
             decay_set: AHashSet::new(),
             tick: 0,
             pending_sapling_drops: Vec::new(),
+            mill_scope: AHashMap::new(),
         }
     }
 
@@ -108,11 +115,39 @@ impl LeafDecaySystem {
                     let bx = x + dx;
                     let by = y + dy;
                     let bz = z + dz;
-                    if block::is_any_leaves(world.get_block(bx, by, bz))
+                    if block::is_any_leaves(world.get_block(bx, by, bz)) {
+                        // A player's break owns the decay of the leaves it uncovers: they are no
+                        // longer a mill's.
+                        if !self.mill_scope.is_empty() {
+                            self.mill_scope.remove(&(bx, by, bz));
+                        }
+                        if self.check_queue.len() < MAX_QUEUE && self.check_set.insert((bx, by, bz)) {
+                            self.check_queue.push((bx, by, bz));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Tier 3 S3 (T §5.2) — a log at `(x, y, z)` was felled by the Sawmill at `mill`: like
+    /// [`Self::on_log_broken`], except that only a leaf the mill's felling rules allow is queued (a natural
+    /// leaf, in the mill's Place, outside any Plot the mill may not fell in), and each is held to the same
+    /// rules again when it is removed (`tick`). A leaf already queued stays as it was queued.
+    pub fn on_mill_log_felled(&mut self, x: i32, y: i32, z: i32, mill: (i32, i32, i32), world: &World) {
+        let radius = 5;
+        for dx in -radius..=radius {
+            for dy in -radius..=radius {
+                for dz in -radius..=radius {
+                    let cell = (x + dx, y + dy, z + dz);
+                    if block::is_any_leaves(world.get_block(cell.0, cell.1, cell.2))
                         && self.check_queue.len() < MAX_QUEUE
-                        && self.check_set.insert((bx, by, bz))
+                        && !self.check_set.contains(&cell)
+                        && crate::places::grove::may_decay_leaf(world, mill, cell)
                     {
-                        self.check_queue.push((bx, by, bz));
+                        self.check_set.insert(cell);
+                        self.check_queue.push(cell);
+                        self.mill_scope.insert(cell, mill);
                     }
                 }
             }
@@ -134,10 +169,13 @@ impl LeafDecaySystem {
 
             // Skip if already decayed or replaced
             if !block::is_any_leaves(world.get_block(lx, ly, lz)) {
+                self.mill_scope.remove(&(lx, ly, lz));
                 continue;
             }
 
-            if !self.is_supported(lx, ly, lz, world) {
+            if self.is_supported(lx, ly, lz, world) {
+                self.mill_scope.remove(&(lx, ly, lz));
+            } else {
                 // Random delay: 27-108 ticks at 5 Hz = 5.4-21.6 seconds.
                 // Schedule each leaf for decay at most once.
                 let delay = 27 + simple_hash(lx, ly, lz) % 82;
@@ -156,6 +194,13 @@ impl LeafDecaySystem {
                 self.decay_set.remove(&(dx, dy, dz));
                 // Only decay if still a leaf (might have been broken by player)
                 let leaf_id = world.get_block(dx, dy, dz);
+                // A leaf a mill's felling set off is held to the mill's rules again here: one that no
+                // longer passes (placed since, across a Place's edge, in a Plot) is left alone.
+                if let Some(mill) = self.mill_scope.remove(&(dx, dy, dz))
+                    && !crate::places::grove::may_decay_leaf(world, mill, (dx, dy, dz))
+                {
+                    continue;
+                }
                 if block::is_any_leaves(leaf_id) {
                     world.set_block(dx, dy, dz, block::AIR);
                     // Owner-inbox #1/2/3 — a decayed leaf drops any wallpaper

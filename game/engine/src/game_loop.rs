@@ -7597,8 +7597,8 @@ impl super::GameState {
                 // Tier 3 S3 (T §5.2) — the logs a Sawmill felled since the last pass: their leaves are
                 // checked for support as a hand-felled log's are.
                 if self.remote_client.is_none() {
-                    for (x, y, z) in self.world.take_log_falls() {
-                        self.leaf_decay.on_log_broken(x, y, z, &self.world);
+                    for ((x, y, z), mill) in self.world.take_log_falls() {
+                        self.leaf_decay.on_mill_log_felled(x, y, z, mill, &self.world);
                     }
                 }
                 // Leaf decay
@@ -24539,8 +24539,16 @@ impl super::GameState {
             self.joiner_actions.release(seq);
         }
         // Tier 3 S1 (§3.1) — a Strict seat's refused Hearth break says why.
+        let refused_stone_mills = !std::mem::take(&mut client.refused_stone_mills).is_empty();
         for cell in std::mem::take(&mut client.refused_hearth_breaks) {
             self.note_hearth_break_refused(cell);
+        }
+        // Tier 3 S3 (§5.3) — and a refused Stone Mill placement says why.
+        if refused_stone_mills {
+            self.toast = Some((
+                crate::places::works::TOAST_NEEDS_NATURAL_STONE.to_string(),
+                web_time::Instant::now() + std::time::Duration::from_secs(3),
+            ));
         }
     }
 

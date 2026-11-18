@@ -953,11 +953,11 @@ pub struct World {
     /// saved, digested or sent, emptied by [`World::clear`], and it never decides
     /// what is scanned or found (a missing top is generated at once).
     pub places_memo: crate::bloom::natural::NaturalCache,
-    /// Tier 3 S3 (T §5.2) — the cells of logs a Sawmill felled since the leaf-decay pass last ran: a
-    /// machine phase holds no `LeafDecaySystem`, so it leaves the cells here and the pass that owns
-    /// decay (the host client's, or a dedicated server's) drains them into `on_log_broken` before it
-    /// ticks. Session only: never saved, digested or sent, emptied by [`World::clear`].
-    log_falls: Vec<(i32, i32, i32)>,
+    /// Tier 3 S3 (T §5.2) — the cells of logs a Sawmill felled since the leaf-decay pass last ran, each
+    /// with the mill that felled it: a machine phase holds no `LeafDecaySystem`, so it leaves them here
+    /// and the pass that owns decay (the host client's, or a dedicated server's) drains them into
+    /// `on_mill_log_felled` before it ticks. Session only: never saved, digested or sent, emptied by [`World::clear`].
+    log_falls: Vec<((i32, i32, i32), (i32, i32, i32))>,
 }
 
 /// The most feasts [`World::feast_events`] holds undrained.
@@ -2772,16 +2772,19 @@ impl World {
             .unwrap_or(false)
     }
 
-    /// Tier 3 S3 (T §5.2) — a log at `cell` was felled by a machine: its leaves are left to leaf decay,
-    /// which hears of it at its next pass ([`Self::take_log_falls`]). Bounded, as the decay queue is.
-    pub fn note_log_fall(&mut self, cell: (i32, i32, i32)) {
+    /// Tier 3 S3 (T §5.2) — a log at `cell` was felled by the mill at `mill`: its leaves are left to leaf
+    /// decay, which hears of it at its next pass ([`Self::take_log_falls`]) with the mill's name, so the
+    /// leaves it brings down are held to the mill's felling rules. Bounded (4,096 logs a pass, which a
+    /// mill never reaches: it fells at most 64 a beat), as the decay queue is.
+    pub fn note_log_fall(&mut self, cell: (i32, i32, i32), mill: (i32, i32, i32)) {
         if self.log_falls.len() < 4096 {
-            self.log_falls.push(cell);
+            self.log_falls.push((cell, mill));
         }
     }
 
-    /// Drain the felled logs the leaf-decay pass has not heard of yet, in the order they fell.
-    pub fn take_log_falls(&mut self) -> Vec<(i32, i32, i32)> {
+    /// Drain the felled logs, each with the mill that felled it, that the leaf-decay pass has not heard
+    /// of yet, in the order they fell.
+    pub fn take_log_falls(&mut self) -> Vec<((i32, i32, i32), (i32, i32, i32))> {
         std::mem::take(&mut self.log_falls)
     }
 
