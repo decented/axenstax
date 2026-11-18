@@ -878,7 +878,9 @@ places, and honoured wherever the server reads the bit. Joiners stay paid in thi
   set `places::free_here` (so `free_placement`, and every path that asks) is false, and `places::boons::announced_free`
   gives 0 for `PlaceView.free` and for the Hearth window's body, so nothing is placed free in that process (before hosting or
   after, by the host's world or the owning server's copy) and a joiner's client never claims free there (C5). Plentiful and
-  every other boon are unchanged. It says that nothing is *placed* free there, not that nothing free is ever there: see
+  every other boon are unchanged. `hosted_server::host_world_mode()` (Owned or Lent) reads the same `is_no_lend()`, so one
+  reader decides both (a test build keeps the flag per thread, so the real setter and reader are tested without
+  switching the process-wide flag on). It says that nothing is *placed* free there, not that nothing free is ever there: see
   §15. Delete it with `--no-lend`.
 - *Not in C3.* The wire claim and `NotFree` (C5); chunk records and interrupted saves (C4, so "after a restart" is not
   tested yet); Plans paying per cell (C3b); the Hearth window and the hotbar note (C6).

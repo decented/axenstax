@@ -473,3 +473,27 @@ fn rig_with_door_bottom(tag: &str) -> Rig {
     put(&mut rig, ABOVE, block::OAK_DOOR, Some(&planter()));
     rig
 }
+
+/// Review of C3f — the free rule for a door's top half reads the cell below only for an explained
+/// `DoorUpper`. A Mirror `HangPrint` (any other write) in the cell above a free plank is no door top:
+/// it is not stamped free: it carries no free bit (which is what makes `break_yield` give nothing) and it
+/// earns its deed row as a paid hang does (a free placement makes none). The break itself is not driven: a
+/// hung print returns its Plan through the print's own path, not `break_yield`, so the bit and the deed are
+/// what the guard decides. It fails if the kind guard is removed.
+#[test]
+fn a_mirror_hung_print_above_a_free_plank_is_not_a_door_top_and_is_not_stamped_free() {
+    use crate::places::standing::DeedKind;
+    let mut rig = rig("deed-hang-free-below");
+    // A plank the host's seat placed free sits under the print's cell.
+    rig.world().place_player_block_as_deciding(FLOOR[0], FLOOR[1], FLOOR[2], block::OAK_PLANKS, None, true);
+    assert!(rig.world().is_free_cell(FLOOR[0], FLOOR[1], FLOOR[2]), "control: the plank below is free");
+    rig.set([ABOVE[0] + 1, ABOVE[1], ABOVE[2]], block::STONE);
+    let plan = super::developed_plan("Hung");
+    rig.c.inv.set_slot(0, Some(crate::item::ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
+    rig.sp().inventory.set_slot(0, Some(crate::item::ItemStack { item: super::placeholder_of(&plan), count: 1 }));
+    rig.use_at(UseKind::HangPrint, ABOVE, block::CYANOTYPE_PRINT, 0);
+    assert_eq!(rig.block(ABOVE), block::CYANOTYPE_PRINT, "the print is hung");
+    assert_eq!(rig.tally().use_mirrored, 1, "as a mirrored use, never refused");
+    assert!(!rig.world().is_free_cell(ABOVE[0], ABOVE[1], ABOVE[2]), "it takes no free bit from the plank below");
+    assert!(seen_as(&mut rig, ABOVE, DeedKind::Built), "and its deed is made as normal");
+}

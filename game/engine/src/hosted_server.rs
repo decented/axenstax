@@ -235,37 +235,57 @@ pub enum HostWorld {
 /// server owns a second copy of the world (the pre-D1 behaviour, its
 /// host→server block-entity mirror included —
 /// [`HostedServer::mirror_host_world_state`]). Set once at startup.
+#[cfg(not(test))]
 static NO_LEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
 thread_local! {
-    /// A test's own `--no-lend`: the real flag is process-wide, so a test that turned it on would
-    /// switch it on under every test running beside it. This one is the calling thread's alone.
-    static TEST_NO_LEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The flag's storage in a test build: the calling thread's own, so a test can run the real
+    /// setter and reader (`set_no_lend`, `is_no_lend`, `host_world_mode`) without switching the
+    /// process-wide flag on under every test running beside it.
+    static NO_LEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(not(test))]
+fn read_no_lend_flag() -> bool {
+    NO_LEND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+fn read_no_lend_flag() -> bool {
+    NO_LEND.with(std::cell::Cell::get)
+}
+
+#[cfg(all(not(test), not(target_arch = "wasm32")))]
+fn write_no_lend_flag(no_lend: bool) {
+    NO_LEND.store(no_lend, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+fn write_no_lend_flag(no_lend: bool) {
+    NO_LEND.with(|c| c.set(no_lend));
 }
 
 /// Tier 3 S3 (T §6.2, review of C3) — is this process a `--no-lend` one? One process-wide runtime
 /// flag, set from the command line before any world is entered (`set_no_lend`), never saved and never
 /// on the wire. `places::free_here` and the free classes a Place announces
-/// (`places::boons::announced_free`) read it: nothing in a `--no-lend` process is ever placed free,
+/// (`places::boons::announced_free`) read it, and so does `host_world_mode` (Owned vs Lent): this is
+/// the one reader that decides both. Nothing in a `--no-lend` process is ever placed free,
 /// because its host's world and its owning server's copy are two worlds that cannot share a free bit.
 /// BRIDGE: delete with `--no-lend`. Always false on the web build, which has no flag.
 pub fn is_no_lend() -> bool {
-    #[cfg(test)]
-    if TEST_NO_LEND.with(std::cell::Cell::get) {
-        return true;
-    }
-    NO_LEND.load(std::sync::atomic::Ordering::Relaxed)
+    read_no_lend_flag()
 }
 
-/// A test's `--no-lend`, on for the calling thread until the guard drops.
+/// A test's `--no-lend`, on for the calling thread until the guard drops. In a test build the
+/// flag's storage is per thread (see `NO_LEND`), so this never touches another test's process.
 #[cfg(test)]
 pub(crate) struct NoLendForTest;
 
 #[cfg(test)]
 impl NoLendForTest {
     pub(crate) fn on() -> Self {
-        TEST_NO_LEND.with(|c| c.set(true));
+        write_no_lend_flag(true);
         NoLendForTest
     }
 }
@@ -273,14 +293,14 @@ impl NoLendForTest {
 #[cfg(test)]
 impl Drop for NoLendForTest {
     fn drop(&mut self) {
-        TEST_NO_LEND.with(|c| c.set(false));
+        write_no_lend_flag(false);
     }
 }
 
 /// Record the `--no-lend` command-line flag (`lib.rs::run`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn set_no_lend(no_lend: bool) {
-    NO_LEND.store(no_lend, std::sync::atomic::Ordering::Relaxed);
+    write_no_lend_flag(no_lend);
 }
 
 /// How a host client's embedded server holds its world: lent, unless the
@@ -288,7 +308,7 @@ pub fn set_no_lend(no_lend: bool) {
 /// the dedicated server always owns its world (`HostedServer::start`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn host_world_mode() -> HostWorld {
-    if NO_LEND.load(std::sync::atomic::Ordering::Relaxed) {
+    if is_no_lend() {
         HostWorld::Owned
     } else {
         HostWorld::Lent

@@ -25,12 +25,12 @@ const HEARTH: Cell = (44, Y, 44);
 const SPOT: Cell = (42, Y, 42);
 const GUEST: AuthorKey = AuthorKey::Local(1);
 
-fn key() -> PlaceKey {
+pub(super) fn key() -> PlaceKey {
     PlaceKey::new(2, 2)
 }
 
 /// Turn the Place's Food, Wood, Stone and Iron rungs plentiful (`on`) or short, and make it alive.
-fn rungs(h: &mut TestHost, on: bool) {
+pub(super) fn rungs(h: &mut TestHost, on: bool) {
     let p = h.server.world.places.places.get_mut(&key()).expect("the Place");
     p.life_known = true;
     p.life = 1000;
@@ -40,7 +40,7 @@ fn rungs(h: &mut TestHost, on: bool) {
 }
 
 /// A Survival authority with pace 2 and a Place at `HEARTH` whose Wood, Stone and Iron are plentiful.
-fn free_world() -> TestHost {
+pub(super) fn free_world() -> TestHost {
     let mut h = host(2);
     lived_days(&mut h.server.world, 4);
     place_hearth(&mut h.server.world, HEARTH, &FOUNDER).expect("a Place");
@@ -295,6 +295,23 @@ fn a_no_lend_process_places_nothing_free_and_announces_no_free_class() {
     assert_eq!(body_nl, 0, "and the Hearth window names no free class");
     assert_eq!(view_nl, crate::places_wire::PlaceView { free: 0, ..view }, "every other field of the view is unchanged");
     assert!(view_nl.plentiful & 2 != 0, "Wood is still Plentiful");
+}
+
+/// Review of C3f: the process flag itself is read. One reader (`is_no_lend`) decides both whether a
+/// placement can be free and whether a host's server is Owned or Lent, so the real setter and the
+/// real reader are driven here (a test build keeps the flag per thread, never process-wide).
+#[test]
+fn the_no_lend_flag_is_read_by_the_one_reader_that_decides_free_and_owned() {
+    use crate::hosted_server::{host_world_mode, is_no_lend, set_no_lend, HostWorld, NoLendForTest};
+    let _reset = NoLendForTest::on(); // its drop clears the flag for this thread
+    set_no_lend(false);
+    assert!(!is_no_lend(), "control: no flag, no --no-lend");
+    assert_eq!(host_world_mode(), HostWorld::Lent, "control: a host lends its world");
+    set_no_lend(true);
+    assert!(is_no_lend(), "the flag set from the command line is read");
+    assert_eq!(host_world_mode(), HostWorld::Owned, "the same reader makes the host's server own its world");
+    set_no_lend(false);
+    assert!(!is_no_lend() && host_world_mode() == HostWorld::Lent, "and clearing it clears both");
 }
 
 // ── Deeds ─────────────────────────────────────────────────────────────
