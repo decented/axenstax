@@ -26,14 +26,20 @@ safe by default for every player.
 
   | Quantity | Value at 0.2.41 |
   |---|---|
-  | Last block id; registry entries including air | 380 (Lantern); 381 |
-  | `WorldSave` fields; layout revision; save format | 63; 9; 72 |
-  | `PROTOCOL_VERSION`; last packet tag; last `EntityKind` | 101; 79 (`RegionPeople`); 39 (`Projectile`) |
+  | Last block id; registry entries including air | 381 (Hearth); 382 |
+  | `WorldSave` fields; layout revision; save format | 64; 10; 74 |
+  | `PROTOCOL_VERSION`; last packet tag; last `EntityKind` | 103; 82 used (`HearthView`) and 81 held; 39 (`Projectile`) |
+  | `ItemAction`; `ItemNote` | `Hearth` is 16; up to 33 (`NoSuchGuest`) |
   | `SimSystem` count; atlas layers | 29; 512 (highest index 511) |
   | Wood species; grove bits | 7; bits 0 to 6 |
 
-  Blocks 381 to 383, field 64, tags 80 and 82 and entity 40 are still free, and the chunk lengths 8,192 and 8,704 and
-  the proposed 9,216 are unaffected. A grave now holds 37 slots, but that is a list length and not a save-layout
+  The table was corrected at the S3 spec check (2026-11-18) against the code after S1 and S2; at release 0.2.41 itself
+  the figures were 380, 63, 9, 72, 101 and 79. S3 takes blocks 382 and 383, layout revision 10 to 11, save format 74 to
+  75 and protocol 103 to 104. The real pins S3 moves are `block.rs` (`!is_known(HEARTH + 1)` and
+  `LANTERN + 1 == HEARTH` gain `HEARTH + 1 == SAWMILL`, `SAWMILL + 1 == STONE_MILL` and `!is_known(STONE_MILL + 1)`),
+  `test_integration/feast.rs`'s `SAVE_LAYOUT_REVISION`, and the `save_format.rs` footer row and tripwire; not
+  `building_variants.rs`, which only has comments. Block 384, field 65, tag 81 and entity 40 are still free, and the
+  chunk lengths 8,192 and 8,704 and the proposed 9,216 are unaffected. A grave now holds 37 slots, but that is a list length and not a save-layout
   change. Line numbers quoted in the specs may have drifted again; find a function by its name.
 - **The wood baseline (0.2.41, checked against the code; T §5.2, §5.4, §6.2).** Logs keep their tree's kind, so S3
   starts from these facts and not from a re-check:
@@ -192,8 +198,8 @@ safe by default for every player.
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
 | `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks`, `Winch` (S8) |
 | `ItemAction` | `Hearth` (S2), `PlanCopy` (S6), `Blimp` (S8), `Work` (S9), `Gate` (S12; set or clear an arch's destination, B §5.5) |
-| `EditRefusal` | `NotOfThisPlace` (S1); `NotFree` (S3) |
-| `PROTOCOL_VERSION`, save layout revision | one bump each per slice that adds a block, field or wire item; take the next number at merge time |
+| `EditRefusal` | `NotOfThisPlace` (S1); `NotFree`, `NeedsNaturalStone` (S3, appended) |
+| `PROTOCOL_VERSION`, save layout revision | one bump each per slice that adds a block, field or wire item; S3 takes protocol 103 to 104, layout revision 10 to 11 and save format 74 to 75; later slices take the next number at merge time |
 
 If slices land in a different order, keep each slice's ids as allocated here.
 
@@ -619,46 +625,65 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
 
 ### S3. Sawmill, Stone Mill, freedom from hauling
 
-**Files:** `places/materials.rs`, `places/capacity.rs`, `places/protect.rs`, `block.rs`, `crafting.rs` (the two mill
+**Files:** `places/materials.rs`, `places/protect.rs` (`is_cell_keyed`, `plan_skips`), `block.rs`, `crafting.rs` (the two mill
 recipes in `match_recipe_exact`), `crafting_catalogue.rs` (their cards), `power.rs`, `sim_machines.rs`,
-`growth.rs`, `break_drops.rs`, `world.rs` (`free_cells`), `piston.rs`, `falling_blocks.rs`, `player_slot.rs`,
-`game_loop.rs` (`take_for_placement`, the local door arm), `rubber.rs` (`apply_tap` refuses a free cell),
-`use_edits.rs` (`UseKind::transforms_in_place`), `joiner_inventory.rs`, `strict_edits.rs`, `strict_doors.rs`,
+`growth.rs`, `break_drops.rs`, `world.rs` (`free_cells`), `piston.rs`, `falling_blocks.rs`, `player_slot.rs`
+(`take_placeable_for`, `take_block_for`), `inventory.rs` (the refill layer, `take_placeable_from_hotbar` and
+`take_block_from_hotbar`), `game_loop.rs` (the local place and break arms, the local door arm), `strict_edits.rs`
+(`GameState::take_for_placement`, `place_window`), `rubber.rs` (`apply_tap` refuses a free cell),
+`joiner_inventory.rs`, `strict_doors.rs`, `window_ops.rs` (`PendingEdits` carries the claim),
 `edit_queue.rs` (the claim beside each deferred edit), `action_wire.rs` (`free` on `Edit` and `DoorPlace`),
 `hosted_server/strict_edit.rs`, `hosted_server/strict_door.rs`, `hosted_server.rs` (`process_one_edit`'s free-tap
-refusal, `apply_edit_world`'s transformation skip, `finish_edit_world`'s machine record, the Mirror `DoorUpper`
-provenance), `protocol.rs` (`edit_free`), `remote_client.rs` (`PairedEdit`, `set_input_edits`), `worldedit.rs` (the
-machine record), `plan.rs`, `plan_ui.rs`, `hearth_ui.rs`, `test_integration/electricity.rs`; for the chunk records
+refusal and separate `NotFree` check, `apply_edit_world`'s placed branch and the free bit it keeps through a
+transformation, `finish_edit_world`'s machine record, the Mirror `DoorUpper` provenance), `protocol.rs` (`edit_free`),
+`remote_client.rs` (`PairedEdit`, `set_input_edits`, `serialize_input_within_cap`), `worldedit.rs` (the machine
+record), `places_reads.rs` (`count_reads` reads the machine records), `places/hooks.rs` (`cell_is_free` reads
+`World::free_cells`), `test_harness.rs` (the `TestHost` place and break helpers), `plan.rs`, `plan_ui.rs`,
+`hearth_ui.rs`, `test_integration/electricity.rs`; for the chunk records
 (T §11.2): `chunk_record.rs` (new), `save.rs` (the first save, the ordinary save, the autosave, `load_chunk_dir`, the
 machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_files`), `world_archive.rs`,
 `handover/manifest.rs`, `handover/checkpoint/pack.rs`, `handover/checkpoint/import.rs`,
 `authority_checkpoint/manifest.rs`, `authority_checkpoint/record_set.rs`, `sim_digest.rs`, and the wire rename in
 `chunk.rs`, `chunk_push.rs`, `chunk_intake.rs`, `chunk_verdict.rs`; tests.
 
-- [ ] `places/materials.rs` class lists and the exhaustive registry test. Wood is every species log block, a tapped
-      rubber log, planks and the wooden variants of the seven species (the baseline above).
-- [ ] The Sawmill's four planks accept any species of planks, mixtures included, through the existing `match_recipe`
-      wrapper (it tries the exact table, then reads species logs and planks as oak and accepts only an output that
-      does not depend on species). Planks, wooden variants and fence posts are species-bearing outputs and keep exact
+- [ ] `places/materials.rs`: the class lists as `class_of(block) -> Option<Material>` and the exhaustive registry test
+      (Stone leaves out gravel, sand and glass; Iron is the iron-only list; never in a class: any block with a block
+      entity, every Works block and the hopper). Wood is every species log block, a tapped rubber log, planks and the
+      wooden variants of the seven species (the baseline above). `places::free_here(world, cell, block)` is
+      `class_of`, then the built `places::boons::class_free_at` at the cell's column, and false in Creative or with
+      pace 0.
+- [ ] Both recipes are shaped 3 x 3 (T §5.2, §5.3). The Sawmill's four planks (P S P / C I C / P S P) accept any
+      species of planks, mixtures included, through the existing `match_recipe` wrapper (it tries the exact table, then
+      reads species logs and planks as oak and accepts only an output that does not depend on species); the Stone
+      Mill is C C C / I T I / C C C with a piston. Planks, wooden variants and fence posts are species-bearing outputs and keep exact
       matching. The recipe book and Fill from bag reuse `affordable_grid`, and the client and the authority choose the
       same window grid.
 - [ ] Blocks 382 and 383 with the machine checklist: registered in `block.rs` (layout revision, block-count pin),
       their recipes added to `match_recipe_exact` in `crafting.rs` with matching catalogue cards, not flammable,
-      blast-proof and piston-immune everywhere; both power registries, `block::is_power_block` and
+      blast-proof and piston-immune everywhere through `places::protect::is_cell_keyed` (Hearth, `SAWMILL`,
+      `STONE_MILL`; `is_place_block` stays the Hearth only for the Plan skip); both power registries, `block::is_power_block` and
       `power::device_kind_for_block`; `PowerDeviceKind` gains `Sawmill`, `StoneMill` (appended); the power device and
-      the machine record (T §5.6, §11.2) made at every site T §5.6 lists (the local place arm, `finish_edit_world`,
-      the Plan stamp, `worldedit::write_cell`, the save restore) and dropped with the device, plus the machine step's
+      the machine record (T §5.6, §11.2) made at every site T §5.6 lists (the local place and break arms, all of them; `finish_edit_world`, keyed on a
+      kind change; the Plan stamp, which makes a power device for every power block it places, so first check whether
+      a Plan-built power block gets a device some other way and add a test that it has one; `worldedit::write_cell`,
+      dropping the old block's record and creating the new one's; the save restore, in the function that runs the
+      Hearth sweep; the `TestHost` helpers; never `chunk_intake.rs`) and dropped with the device, plus the machine step's
       sweep of orphaned records; at every restore a record whose cell holds no Works block of its kind is dropped, and
       `capacity::count` counts only a record whose cell holds its kind (T §11.2, "Interrupted saves"); the cycle in
       `sim_machines::step` on every path, in every world whatever its pace, at 600 and 100 ticks, in loaded chunks
       only; output to a chest below, or through one hopper to the chest below it, staged whole into a clone and
       committed with the felling only if it all fits (T §5); felled and replanted cells through the machine phase's
       change list; `every_power_block_maps_to_a_device_kind` extended.
-- [ ] The Sawmill's felling rule (T §5.2: the same Place as the mill, none for none; the grove bitmask at every beat)
-      and the Stone Mill's natural-stone rule (T §5.3) on every placement path; sapling growth clears the placed bit,
-      author and provenance on the cells it writes.
-- [ ] `capacity::wood` (working mills, the ORed grove masks), `capacity::stone`, with the one "working" rule
-      (`last_output_tick` `Some` and checked age below 24,000, T §5.6); rung order gate; asks 8 to 10.
+- [ ] The Sawmill's felling rule (T §5.2: the same Place as the mill, none for none; any Plot for a mill with no
+      author; `block::sapling_soil`; the grove bitmask at every beat) and the Stone Mill's natural-stone rule
+      (T §5.3: `EditRefusal::NeedsNaturalStone`, the client preflight, `refuse_strict_edit`, and
+      `places::protect::plan_skips` for a Plan, one test per path) on every placement path; sapling growth clears the
+      placed bit, author and provenance on each cell it writes.
+- [ ] `places_reads::WorldReads::count_reads` reads the machine records (the working count per rung, the OR of the
+      working Sawmills' groves) into the built `capacity::wood` and `capacity::stone` (built in S1; the grove `& 0x7f`
+      and `CountReads`'s machine fields too), with the one "working" rule (`last_output_tick` `Some` and checked age
+      below 24,000, T §5.6); rung order gate; asks 8 to 10. The BRIDGE `places/hooks.rs` `cell_is_free` reads
+      `World::free_cells`.
 - [ ] Free provenance (`World::free_cells` in memory): set, cleared, kept by a transformation, carried and read as T
       §6.2 says; door halves share one bit (the local door arm, `serve_strict_door_place`, the Mirror `DoorUpper`
       half); dropped with its chunk (`retain_sections`, `remove_chunk`, `discard_column`).
@@ -668,24 +693,38 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
       `from_wire_bytes`, `feed_wire_bytes`; same bytes) for the chunk push, the pushed-chunk intake and the column
       hashes only, and the lint `chunk_files_use_the_record_codec` with its file allowlist. The tests below reuse the
       test-only save cut S1 added.
-- [ ] Transformations (T §6.2; the verdict-gated skip landed in S2): a transformation keeps the cell's free bit too.
+- [ ] Transformations (T §6.2; `UseKind::transforms_in_place`, `use_edits::keeps_author` and `apply_edit_world`'s
+      verdict-gated skip were built in S2): a transformation keeps the cell's free bit too.
       A free rubber log yields nothing: `rubber::apply_tap` returns
       `false` on a free cell; `process_one_edit` refuses a joiner's `TapRubber` on a free cell before
       `apply_edit_world` and the settlement.
-- [ ] `places::class_free_at` (T §6), the one predicate under `places::free_here` and the `free` bits of `Boons`;
-      `free_here` at every site of T §6.2, passed through reservation, prediction, execution and recovery: ordinary
-      blocks, auto-refill, compound doors, the Mirror off-hand; the Strict main-hand rule kept.
+- [ ] `places::class_free_at` (built in S1) is the one predicate under `places::free_here` and the `free` bits of
+      `Boons`; `free_here` at every site of T §6.2, decided once before any taker is called and passed through
+      reservation, prediction, execution and recovery: ordinary blocks, auto-refill (`take_placeable_for`,
+      `take_block_for`, `GameState::take_for_placement` in `strict_edits.rs` and the refill layer), compound doors,
+      the Mirror off-hand; the Strict main-hand rule kept. A free placement calls no taker.
 - [ ] Plan builds pay per cell (T §6.2): `places::paid_cells` in `start_build`, the material check and the
       preview; each cell decided when placed; cancel refunds only what is still locked. A Works cell of a Plan is
       placed only if its placement rule holds, with its device and record, before any material is taken (T §7.5).
 - [ ] The free claim and its one rule (T §11.3), carried with each edit: the client claim captured at prediction,
       kept in `PairedEdit` through trimming and holding back, written by `set_input_edits` to
       `InputPacket.edit_free`; `InputHand.edit_free` and the claim beside each `EditGroup` edit on the server; a
-      length mismatch refuses the input's edits; `free` on `ActionIntent::Edit` and `ActionIntent::DoorPlace`, kept in
-      the journal recipes; claimed paid is accepted as paid; claimed free where the cell is not free is refused
-      (Mirror `EditRefusal::NotFree`, Strict stale refusal, `refuse_door` for a door). Protocol bump.
+      length mismatch refuses the input's edits (the pack-flight branch clears `edit_free` too; every `InputPacket`
+      literal gains the field); the claim for a break or use is `false`; `free` on `ActionIntent::Edit` and
+      `ActionIntent::DoorPlace`, kept in the journal recipes; claimed paid is accepted as paid; claimed free where the
+      cell is not free (a block outside every class included) is refused by a separate `NotFree` check made in
+      `process_one_edit` before `validate_block_edit` (Mirror `EditRefusal::NotFree`, Strict stale refusal,
+      `refuse_door` for a door). The client queue sites: `window_ops::PendingEdits`, a fifth `PairedEdit` member,
+      `serialize_input_within_cap`'s byte, `edit_queue`'s pair and its memory-bound test. Protocol 103 to 104.
 - [ ] Works blocks get every Works row of T §7.5's table; the break rule of T §7.5.
-- [ ] Hearth window shows which classes are free; a brief note on the hotbar the first time a free block is placed.
+- [ ] Hearth window shows which classes are free (`PlaceView.free` bits are `Material::bit`: Wood 1, Stone 2,
+      Iron 4); a hotbar toast once per seat per session, not saved, on the first free placement: "Wood is plentiful
+      here: placing it uses none of yours." (Stone and Iron alike), in a file `copy_lint` scans.
+- [ ] `World::set_block` clears the free bit wherever it writes air or a fluid; `worldedit::write_cell` clears it on
+      every cell it writes; `growth::advance_saplings` clears placed, author and free on each cell it writes;
+      `break_drops::break_yield` takes the free bit as an input and every caller reads it before the cell is written
+      (the local arms, the joiner yield in Mirror and Strict, blasts, fire), one test per authority where a `TestHost`
+      seam exists (local, Mirror, Strict, blast). A mill filling a Shelf is nobody's Gave deed.
 - [ ] Only if S6 has already landed: the free-Wood Blueprint Paper exemption for `PlanCopy` (B §2, through
       `class_free_at`) and its test.
 
@@ -697,7 +736,6 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `crafting.rs` tests stays green.
 - Pure: `every_block_is_classed_or_explicitly_left_out`,
   `paid_cells_counts_only_cells_whose_destination_is_not_free`, `two_mills_over_one_wood_count_one_species`,
-  `transforms_in_place_names_tap_till_salt_and_grow_only`,
   `chunk_records_of_three_lengths_decode_and_any_other_is_damaged`, `chunk_files_use_the_record_codec`.
 - Authority (`TestHost`): `a_free_block_takes_nothing_to_place_and_drops_nothing_when_broken` (each species of log
   and of planks), `a_free_block_drops_nothing_after_the_place_slips_or_its_hearth_goes`,
@@ -708,8 +746,8 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `an_interrupted_save_never_reads_a_free_block_as_paid` (free blocks placed, some broken and replaced by paid ones
   and the reverse, then a save cut after every possible number of chunk writes, before `world.dat`, in the manual
   save, the autosave and the server's save: every free block standing drops nothing, every paid one drops),
-  `a_free_block_moved_across_a_chunk_border_survives_an_interrupted_save` (pushed by a piston, and fallen, from one
-  chunk into the next; cut with only the first, then only the second chunk written: wherever it stands, once or
+  `a_free_block_moved_across_a_chunk_border_survives_an_interrupted_save` (pushed by a piston from one chunk into
+  the next; the fall carry has its own pure test on a forced bit, because no classed block falls; cut with only the first, then only the second chunk written: wherever it stands, once or
   twice, it drops nothing), `repeated_interrupted_autosaves_keep_free_provenance` (three autosaves cut at different
   points, then a whole one; loaded from the autosave and from the manual save),
   `an_interrupted_save_after_breaking_a_mill_drops_its_record_and_counts_nothing`,
@@ -719,6 +757,8 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `cancelling_a_plan_build_refunds_only_paid_cells`, `a_plan_build_whose_place_slips_skips_unpaid_cells`,
   `a_plan_built_stone_mill_over_placed_ground_is_skipped_at_no_cost`,
   `a_plan_built_mill_gets_its_device_and_record`,
+  `a_plan_built_power_block_has_its_device`, `a_free_bit_is_carried_by_a_falling_block` (pure, forced bit),
+  `a_stone_mill_needs_natural_stone_on_every_path` (local, Mirror, Strict and Plan), `works_blocks_are_not_flammable`,
   `a_free_rubber_log_gives_nothing_tapped_cooled_broken_or_after_a_restart` (a seat taps it: no Rubber; 24,000 ticks
   later still none; broken: nothing; saved and loaded: still free),
   `a_sawmill_never_fells_a_player_built_or_free_tree_or_reaches_into_a_plot`,
