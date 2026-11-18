@@ -2427,18 +2427,20 @@ impl GameServer {
                 .collect();
             // Tier 3 S2 (T §7.2) — whose name each present body shows: a verified joiner by its
             // npub, a local seat by its slot (a joiner with no verified key has no standing key).
+            let local_seats = self.players.iter().filter(|sp| !sp.server_simulated && sp.is_in_world()).count();
             let present: Vec<crate::places::hooks::PresentName> = self
                 .players
                 .iter()
                 .enumerate()
                 .filter(|(_, sp)| sp.is_present_and_alive())
                 .filter_map(|(slot, sp)| {
-                    let key = if sp.server_simulated {
-                        crate::hosted_server::verified_npub(sp.verified_pubkey).map(crate::authorship::AuthorKey::Npub)?
+                    let (key, name) = if sp.server_simulated {
+                        (crate::hosted_server::verified_npub(sp.verified_pubkey).map(crate::authorship::AuthorKey::Npub)?, sp.display_name.clone())
                     } else {
-                        crate::authorship::AuthorKey::Local(u8::try_from(slot).ok()?)
+                        let seat = u8::try_from(slot).ok()?;
+                        (crate::authorship::AuthorKey::Local(seat), crate::places::standing::local_seat_name(Some(sp.display_name.clone()), seat, local_seats))
                     };
-                    Some(crate::places::hooks::PresentName { pos: sp.player.pos, key, name: sp.display_name.clone() })
+                    Some(crate::places::hooks::PresentName { pos: sp.player.pos, key, name })
                 })
                 .collect();
             crate::places_phase::run(

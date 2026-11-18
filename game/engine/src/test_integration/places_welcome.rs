@@ -481,10 +481,167 @@ fn the_clients_candidate_source_is_the_servers_players_with_a_server_and_its_own
     assert_eq!(
         alone.iter().map(|c| (c.token, c.key.clone(), c.pos, c.alive, c.name.as_str())).collect::<Vec<_>>(),
         [
-            (GuestToken::Seat { seat: 0 }, Some(AuthorKey::Local(0)), seats[0].0, true, ""),
-            (GuestToken::Seat { seat: 1 }, Some(AuthorKey::Local(1)), seats[1].0, false, ""),
+            (GuestToken::Seat { seat: 0 }, Some(AuthorKey::Local(0)), seats[0].0, true, "Player 1"),
+            (GuestToken::Seat { seat: 1 }, Some(AuthorKey::Local(1)), seats[1].0, false, "Player 2"),
         ],
-        "no server: its own seats, no names"
+        "no server: its own seats, each by its seat label (they share a screen)"
     );
+    let lone = guest_candidates_for(None, &seats[..1]);
+    assert_eq!(lone.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), [""], "a lone seat has no name to show");
     assert!(guest_candidates_for(None, &[]).is_empty());
+}
+
+// ── B6f: the local seat's Welcome and the split-screen names, without a window ────────────────
+
+/// A free-standing world with the founder's Hearth at (40, 64, 40) and four lived days, as seat 0 of a
+/// standalone game would have it.
+fn standalone_hearth() -> crate::test_harness::TestHost {
+    let mut h = host(2);
+    lived_days(&mut h.server.world, 4);
+    place_hearth(&mut h.server.world, HEARTH, &FOUNDER).expect("the founder's Hearth");
+    h
+}
+
+/// The eye of a seat standing `d` blocks east of [`EYE`].
+fn eye_beyond(d: f32) -> Vec3 {
+    EYE + Vec3::new(d, 0.0, 0.0)
+}
+
+/// `GameState::welcome_as_local_seat` is `hearth_game::welcome_for_local_seat`. For three standalone
+/// seats (the founder and two guests): the actor is the pressing seat's own (a guest seat's press is
+/// refused even though seat 0 is a member; seat 0's press lands on the named seat's row and no other),
+/// and the reach is the local one (an eye the server's slack would let through is refused).
+#[test]
+fn a_standalone_seats_welcome_acts_as_that_seat_with_the_local_reach_and_lands_on_the_right_row() {
+    use crate::hearth_game::welcome_for_local_seat;
+    use crate::container_window::{container_in_reach, container_in_server_reach};
+    let mut h = standalone_hearth();
+    let w = &mut h.server.world;
+    let cell = [40, 64, 40];
+    let seats = [(IN, true), (IN + Vec3::new(1.0, 0.0, 0.0), true), (IN + Vec3::new(0.0, 0.0, 1.0), true)];
+    let (two, three) = (GuestToken::Seat { seat: 1 }, GuestToken::Seat { seat: 2 });
+    let row = |w: &crate::world::World, n: u8| w.places.places[&PlaceKey::new(2, 2)].pending.get(&AuthorKey::Local(n)).map(|r| (r.welcomed, r.last_name.clone()));
+
+    // A guest seat is no member: its press welcomes nobody (the actor is its own key, not seat 0's).
+    assert!(!welcome_for_local_seat(w, None, &seats, 1, EYE, cell, three, 100), "seat 1 is a guest, not a member");
+    assert!(!welcome_for_local_seat(w, None, &seats, 2, EYE, cell, two, 100), "nor is seat 2");
+    assert_eq!((row(w, 1), row(w, 2)), (None, None), "nothing was welcomed");
+
+    // The local reach, not the joiner's slack: find an eye the server would accept and the window would not.
+    let far = (1..400).map(|i| i as f32 * 0.05).find(|&d| !container_in_reach(eye_beyond(d), cell)).expect("a reach has an end");
+    let far = eye_beyond(far + 0.05);
+    assert!(container_in_server_reach(far, cell) && !container_in_reach(far, cell), "an eye between the two reaches");
+    assert!(!welcome_for_local_seat(w, None, &seats, 0, far, cell, two, 100), "the founder out of the window's reach is refused");
+    assert_eq!(row(w, 1), None);
+
+    // Seat 0 in reach welcomes seat 2: its row, and only its row, is welcomed, under its seat label.
+    assert!(welcome_for_local_seat(w, None, &seats, 0, EYE, cell, three, 100));
+    assert_eq!(row(w, 2), Some((true, "Player 3".to_string())), "the named seat's row, carrying its label");
+    assert_eq!(row(w, 1), None, "no other seat's row");
+    assert_eq!(row(w, 0), None, "and not the founder's own");
+}
+
+/// The same from a lending host: seat 0 welcomes the second local seat and a joiner guest through the
+/// local call (the server's players are the candidates), as seat 0, with the window's reach; a guest
+/// local seat cannot, and the second local seat is listed by its seat label.
+#[test]
+fn a_lending_hosts_seat_welcomes_through_the_local_call_as_itself_with_the_local_reach() {
+    use super::lent_world::join_guest_lent;
+    use crate::container_window::{container_in_reach, container_in_server_reach};
+    use crate::hearth_game::welcome_for_local_seat;
+    use crate::hosted_server::RemoteTransport;
+    use crate::sim_lend::OwnedSimParts;
+    let _g = crate::save::WorldsRootGuard::new("welcome-lent-local");
+    let mut hs = crate::hosted_server::HostedServer::start(2, "welcome-lent-local".to_string(), 42, 0, RemoteTransport::WebSocket { port: 0 }).expect("a two-seat host starts");
+    hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    let mut host = OwnedSimParts::take_from(&mut hs);
+    host.world.pace = 2;
+    let (_client, slot) = join_guest_lent(&mut hs, &mut host, "Wren");
+    let pk = [0x46u8; 32];
+    hs.server.players[slot].verified_pubkey = Some(pk);
+    let at = hs.server.players[0].player.pos;
+    let cell = [at.x.floor() as i32 + 2, at.y.floor() as i32 - 1, at.z.floor() as i32];
+    place_hearth(&mut host.world, (cell[0], cell[1], cell[2]), &AuthorKey::Local(0)).expect("seat 0 founds a place");
+    for s in 1..hs.server.players.len() {
+        hs.server.players[s].player.pos = at;
+    }
+    for _ in 0..3 {
+        host.lend_tick(&mut hs);
+    }
+    let tick = hs.server.tick_counter;
+    let eye = glam::Vec3::new(at.x, at.y + 1.62, at.z);
+    let joiner_token = GuestToken::Joiner { slot: slot as u8, generation: hs.server.players[slot].attach_gen };
+    let npub = AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&pk));
+    let pending = |host: &OwnedSimParts, key: &AuthorKey| host.world.places.places.values().next().and_then(|p| p.pending.get(key)).map(|r| (r.welcomed, r.last_name.clone()));
+
+    let named: Vec<String> = hs.guest_candidates().into_iter().filter(|c| c.token == GuestToken::Seat { seat: 1 }).map(|c| c.name).collect();
+    assert_eq!(named, ["Player 2"], "the second local seat has no roster name: its seat label");
+
+    // The guest seat 1 is no member: its press, with its own key and eye, welcomes nobody.
+    assert!(!welcome_for_local_seat(&mut host.world, Some(&hs), &[], 1, eye, cell, joiner_token, tick), "a guest seat cannot welcome");
+    assert_eq!(pending(&host, &npub), None);
+
+    // The window's reach, not the joiner's slack.
+    let far = (1..400).map(|i| i as f32 * 0.05).find(|&d| !container_in_reach(eye + Vec3::new(d, 0.0, 0.0), cell)).expect("a reach has an end");
+    let far = eye + Vec3::new(far + 0.05, 0.0, 0.0);
+    assert!(container_in_server_reach(far, cell) && !container_in_reach(far, cell), "an eye between the two reaches");
+    assert!(!welcome_for_local_seat(&mut host.world, Some(&hs), &[], 0, far, cell, joiner_token, tick), "seat 0 beyond the window's reach is refused");
+    assert_eq!(pending(&host, &npub), None);
+
+    // In reach: seat 0 welcomes the joiner and the second seat; each lands on its own row.
+    assert!(welcome_for_local_seat(&mut host.world, Some(&hs), &[], 0, eye, cell, joiner_token, tick));
+    assert_eq!(pending(&host, &npub), Some((true, "Wren (guest)".to_string())), "the joiner's row, under its roster name");
+    assert_eq!(pending(&host, &AuthorKey::Local(1)), None, "not the second seat's");
+    assert!(welcome_for_local_seat(&mut host.world, Some(&hs), &[], 0, eye, cell, GuestToken::Seat { seat: 1 }, tick));
+    assert_eq!(pending(&host, &AuthorKey::Local(1)), Some((true, "Player 2".to_string())), "the second seat's row, by its label");
+}
+
+/// Split-screen standing (review S2 B5 minor 4a): two nameless guest seats are two names in a
+/// member's window, not two rows of "a traveller"; the welcomed row keeps the label for the roll;
+/// a lone seat keeps no name ("a traveller" in a list, "friend" in a greeting); the greeting reads
+/// the seat's label, a joiner with no handle keeps "friend", and a roster name wins over any label.
+#[test]
+fn two_nameless_guest_seats_show_two_distinct_names_in_a_members_window() {
+    use crate::hearth_game::guest_candidates_for;
+    use crate::standing_show::member_line;
+    use crate::standing_show_game::seat_shown_name_for;
+    let h = standalone_hearth();
+    let seats = [(IN, true), (IN + Vec3::new(1.0, 0.0, 0.0), true), (IN + Vec3::new(0.0, 0.0, 1.0), true)];
+    let candidates = guest_candidates_for(None, &seats);
+    let place = &h.server.world.places.places[&PlaceKey::new(2, 2)];
+    let guests = guests_of(place, &candidates).into_iter().map(|g| (g.token, g.name)).collect();
+    let viewer = standing_key(Body::Seat(0));
+    let body = view_body(place, &ViewInputs { viewer: viewer.as_ref(), current_name: &|_| None, guests, standing_on: standing_on(&h.server.world) });
+    assert!(body.may_welcome, "seat 0 is a member");
+    let names: Vec<String> = body.guest_rows().into_iter().map(|(_, n)| n).collect();
+    assert_eq!(names, ["Player 2", "Player 3"], "two guests, two names, not 'a traveller' twice");
+
+    // The greeting's name.
+    assert_eq!(seat_shown_name_for(None, None, 1, 3), "Player 2");
+    assert_eq!(member_line(&seat_shown_name_for(None, None, 2, 3)), "Good to see you, Player 3.");
+    assert_eq!(seat_shown_name_for(None, None, 0, 1), "", "a lone seat: no name, so 'friend'");
+    assert_eq!(member_line(&seat_shown_name_for(Some(String::new()), None, 0, 2)), "Good to see you, friend.", "a joiner with no handle stays 'friend'");
+    assert_eq!(seat_shown_name_for(Some("Wren".into()), None, 0, 2), "Wren");
+}
+
+/// The client's outcome arm for a Welcome (`apply_item_action_outcome`) is `hearth_game::note_welcome_outcome`:
+/// an answer to a Welcome reaches that guest's wait and hiding in the window's state and is spent; an answer
+/// to anything else touches nothing and is left for the arm's other branches.
+#[test]
+fn a_welcome_outcome_reaches_its_guests_window_state_and_no_other_outcome_does() {
+    use crate::hearth_game::note_welcome_outcome;
+    use crate::hearth_ui::WelcomeState;
+    use crate::joiner_actions::Asked;
+    let (bea, cal) = (GuestToken::Seat { seat: 1 }, GuestToken::Joiner { slot: 4, generation: 9 });
+    let t0 = web_time::Instant::now();
+    let mut s = WelcomeState::default();
+    s.begin_wait(bea, t0);
+    s.begin_wait(cal, t0);
+    assert!(note_welcome_outcome(&Asked::Welcome { token: bea }, &mut s, true, t0), "a Welcome's answer is taken");
+    assert_eq!((s.waiting.iter().map(|w| w.0).collect::<Vec<_>>(), s.hidden.iter().map(|w| w.0).collect::<Vec<_>>(), s.refused_at.is_some()), (vec![cal], vec![bea], false), "accepted: Bea hidden, Cal still waits");
+    assert!(note_welcome_outcome(&Asked::Welcome { token: cal }, &mut s, false, t0));
+    assert_eq!((s.waiting.is_empty(), s.hidden.len(), s.refused_at.is_some()), (true, 1, true), "refused: Cal stops waiting, is not hidden, and the note is up");
+    s.refused_at = None;
+    assert!(!note_welcome_outcome(&Asked::Eat, &mut s, true, t0), "another request's answer is not a Welcome's");
+    assert_eq!((s.waiting.is_empty(), s.hidden.len(), s.refused_at.is_some()), (true, 1, false), "and changes nothing");
 }

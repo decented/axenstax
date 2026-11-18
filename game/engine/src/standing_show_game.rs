@@ -54,6 +54,19 @@ impl Show {
     }
 }
 
+/// The name seat `seat` of `seats` is shown by: a joined seat's own signed handle (`joined` is
+/// `Some`, possibly empty: a joiner with no handle stays "friend"), else a local seat's roster name
+/// when the game has a server that holds one, else (split-screen) its seat label so two seats are not
+/// both "friend". Empty when none is known. A free function so the glue is tested without a window.
+pub(crate) fn seat_shown_name_for(joined: Option<String>, hosted: Option<&crate::hosted_server::HostedServer>, seat: usize, seats: usize) -> String {
+    if let Some(handle) = joined {
+        return handle;
+    }
+    let Ok(n) = u8::try_from(seat) else { return String::new() };
+    let roster = hosted.and_then(|hs| hs.roster_name(&AuthorKey::Local(n)));
+    crate::places::standing::local_seat_name(roster, n, seats)
+}
+
 impl GameState {
     /// The passes of how standing shows, from the main tick.
     pub(crate) fn tick_standing_show(&mut self) {
@@ -69,14 +82,10 @@ impl GameState {
         self.burn_lit_hearths();
     }
 
-    /// The name seat `pidx` is shown by: a local seat's roster name when the game has a server
-    /// that holds one, a joined seat's own signed handle. Empty when none is known.
+    /// The name seat `pidx` is shown by ([`seat_shown_name_for`]).
     fn seat_shown_name(&self, pidx: usize) -> String {
-        if let Some(rc) = self.remote_client.as_ref() {
-            return rc.own_handle().unwrap_or_default().to_string();
-        }
-        let Ok(seat) = u8::try_from(pidx) else { return String::new() };
-        self.hosted_server.as_ref().and_then(|hs| hs.roster_name(&AuthorKey::Local(seat))).unwrap_or_default()
+        let joined = self.remote_client.as_ref().map(|rc| rc.own_handle().unwrap_or_default().to_string());
+        seat_shown_name_for(joined, self.hosted_server.as_ref(), pidx, self.players.len())
     }
 
     // ── The player's own sign ─────────────────────────────────────────────────────────────

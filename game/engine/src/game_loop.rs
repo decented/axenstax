@@ -6878,6 +6878,7 @@ impl super::GameState {
             let bodies: Vec<glam::Vec3> =
                 self.players.iter().filter(|slot| !slot.combat.dead).map(|slot| slot.player.pos).collect();
             // Tier 3 S2 (T §7.2) — a local seat's standing key and, on a game with a roster, its name.
+            let seats = self.players.len();
             let present: Vec<crate::places::hooks::PresentName> = self
                 .players
                 .iter()
@@ -6885,7 +6886,8 @@ impl super::GameState {
                 .filter(|(_, slot)| !slot.combat.dead)
                 .filter_map(|(i, slot)| {
                     let key = crate::authorship::AuthorKey::seat(i)?;
-                    let name = self.hosted_server.as_ref().and_then(|hs| hs.roster_name(&key)).unwrap_or_default();
+                    let roster = self.hosted_server.as_ref().and_then(|hs| hs.roster_name(&key));
+                    let name = crate::places::standing::local_seat_name(roster, u8::try_from(i).ok()?, seats);
                     Some(crate::places::hooks::PresentName { pos: slot.player.pos, key, name })
                 })
                 .collect();
@@ -24136,8 +24138,7 @@ impl super::GameState {
         }
         // Tier 3 S2 (T §7.3) — a Welcome's answer: the button stops waiting; a refusal shows its one
         // note in the Hearth window. Nothing else changes: membership shows with the next `HearthReply`.
-        if let crate::joiner_actions::Asked::Welcome { token } = request.kind {
-            self.players[0].hearth_welcome.on_outcome(token, out.accepted, Instant::now());
+        if crate::hearth_game::note_welcome_outcome(&request.kind, &mut self.players[0].hearth_welcome, out.accepted, Instant::now()) {
             return;
         }
         if out.accepted {

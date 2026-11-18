@@ -99,6 +99,25 @@ pub struct ViewInputs<'a> {
     pub standing_on: bool,
 }
 
+/// The label a local seat goes by when it has no roster name and more than one seat shares the
+/// screen: "Player N", N counting from one (the label the pause menu and the tip jar already use).
+/// Split-screen seats have no signed handle, so without it every guest seat would read "a traveller".
+pub fn seat_label(seat: u8) -> String {
+    format!("Player {}", u16::from(seat) + 1)
+}
+
+/// The name standing shows for local seat `seat` of `seats` sharing one screen: its roster name when
+/// it has one, else its [`seat_label`] when the screen is shared, else nothing (a lone seat is
+/// "friend" in a greeting and "a traveller" in a list, as before). Used wherever standing shows a
+/// local seat's name: the guest list, the roll's last name and the villager's greeting.
+pub fn local_seat_name(roster: Option<String>, seat: u8, seats: usize) -> String {
+    match roster.filter(|n| !n.trim().is_empty()) {
+        Some(name) => name,
+        None if seats > 1 => seat_label(seat),
+        None => String::new(),
+    }
+}
+
 /// A name as the window shows it: sanitised (`display_text::sanitise`, 32 characters and 32
 /// bytes), and [`NAME_UNKNOWN`] when nothing is left.
 fn shown_name(raw: &str) -> String {

@@ -13,7 +13,7 @@ use crate::authorship::AuthorKey;
 use crate::hearth_wire::{HearthOp, HearthReply, HearthRequest, HearthViewBody};
 use crate::hearth_wire::GuestToken;
 use crate::item_actions::ItemNote;
-use crate::places::standing::{guests_of, standing_key, standing_on, view_body, welcome, Actor, Body, Candidate, ViewInputs, WelcomeRefused};
+use crate::places::standing::{guests_of, local_seat_name, standing_key, standing_on, view_body, welcome, Actor, Body, Candidate, ViewInputs, WelcomeRefused};
 
 impl HostedServer {
     /// The name the roster shows for `key` now: a joiner's display handle while it is in the
@@ -65,6 +65,7 @@ impl HostedServer {
     /// the roster's. `guests_of` is the one rule that picks guests from them, for the window's list
     /// and the Welcome's token check alike.
     pub(crate) fn guest_candidates(&self) -> Vec<Candidate> {
+        let local_seats = self.server.players.iter().filter(|sp| !sp.server_simulated && sp.is_in_world()).count();
         self.server
             .players
             .iter()
@@ -72,13 +73,15 @@ impl HostedServer {
             .filter(|(_, sp)| sp.is_in_world())
             .filter_map(|(slot, sp)| {
                 let slot = u8::try_from(slot).ok()?;
-                let (key, token) = if sp.server_simulated {
+                let (key, token, name) = if sp.server_simulated {
                     let npub = verified_npub(sp.verified_pubkey);
-                    (standing_key(Body::Joiner { npub: npub.as_deref() })?, GuestToken::Joiner { slot, generation: sp.attach_gen })
+                    (standing_key(Body::Joiner { npub: npub.as_deref() })?, GuestToken::Joiner { slot, generation: sp.attach_gen }, sp.display_name.clone())
                 } else {
-                    (standing_key(Body::Seat(slot))?, GuestToken::Seat { seat: slot })
+                    // A local seat with no name goes by its seat label when the screen is shared.
+                    let name = local_seat_name(Some(sp.display_name.clone()), slot, local_seats);
+                    (standing_key(Body::Seat(slot))?, GuestToken::Seat { seat: slot }, name)
                 };
-                Some(Candidate { key: Some(key), token, name: sp.display_name.clone(), pos: sp.player.pos, alive: !sp.combat.dead })
+                Some(Candidate { key: Some(key), token, name, pos: sp.player.pos, alive: !sp.combat.dead })
             })
             .collect()
     }

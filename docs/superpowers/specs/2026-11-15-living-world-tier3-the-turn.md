@@ -1257,7 +1257,8 @@ needed, and admission is still made only by the day mark's step.
 - **The Hearth's roll.** The Hearth window (a village's hearth's too) has a page "People of this place" listing
   members alphabetically by the name shown (never by seniority), with no numbers: by their current roster name when
   they are present, else by the last name the world saw for them, else "a traveller" (a member the world has never
-  seen by name) [P]. Guests are not listed on the roll.
+  seen by name) [P]. Guests are not listed on the roll. A local seat with no roster name takes its seat label where
+  more than one seat shares the screen (see the greeting bullet's As-built paragraph, "Split-screen names").
 - **Villagers greet.** Where villagers exist, a villager within 6 blocks of a member, at most once per villager per
   world day, shows a speech line "Good to see you, <name>."; a guest gets "Welcome, traveller." No such line exists
   today: the lines, the cooldown and drawing them over the villager are new client presentation, run from the member
@@ -1289,7 +1290,9 @@ sends nothing (`PlaceView.you_are_member` was already on the wire, §11.3).
   <name>." when the seat has a member row in that Place (the table for a local seat, `you_are_member` for a joined one) and
   "Welcome, traveller." otherwise (a guest, a keyless joiner, anyone not a member). The name is the seat's own shown name,
   sanitised (`display_text::sanitise`, 32 characters): a local seat's roster name when the game holds a `HostedServer`, a
-  joined seat's own signed handle (`RemoteClient::own_handle`, read from its join credential); a name nobody knows reads
+  joined seat's own signed handle (`RemoteClient::own_handle`, read from its join credential); a local seat with no
+  roster name on a screen shared by several seats goes by its seat label, "Player N" with N the seat's index plus one
+  (the label the pause menu already shows; `places::standing::local_seat_name`); any other name nobody knows reads
   "friend". Once per villager per world day (`shelf::day_of_tick(tick_counter)`), keyed by the entity (a joiner's mirror
   entity), runtime only, at most 512 villagers, emptied when the day changes; a full one greets no one new until the day
   changes. In split-screen the first seat to come near is greeted (the lowest-numbered one in range, so two seats near one
@@ -1312,8 +1315,20 @@ sends nothing (`PlaceView.you_are_member` was already on the wire, §11.3).
   world mesh serves every split-screen seat, so a lasting per-viewer look is impossible.
 - **The guest list follow-up (B5a).** An accepted Welcome now hides that guest from the Hearth window at once
   (`WelcomeState::on_outcome`, `WelcomeView.hidden`) until the next body, which no longer lists it, arrives (or five seconds);
-  a refused one leaves the guest listed with its note. `GameState::hearth_guest_candidates` is
+  a refused one leaves the guest listed with its note. The wait and the hiding are kept per guest, in lists bounded by the
+  guest cap (16): a second press while the first is in flight leaves the first's button waiting, and an answer clears only
+  the wait of the guest it answers and hides only that guest, so pressing Welcome beside two guests in a row never brings the
+  first back or makes the second's button live early. `GameState::hearth_guest_candidates` is
   `hearth_game::guest_candidates_for(hosted, seats)`, so both of its branches are tested without a window.
+- **Split-screen names (review of B5a, B4fd and B5b).** A standalone seat has no roster name, so with two guest seats a
+  member's window listed two rows of "a traveller" and a welcomed seat's row kept no name. When more than one seat shares
+  the screen, a local seat with no roster name now takes its seat label, "Player N" (N = seat index + 1, the label the pause
+  menu uses), through `places::standing::local_seat_name`, in each place standing shows a name: the guest list
+  (`hearth_game::guest_candidates_for`, and `HostedServer::guest_candidates` for a lending host's local seats), the name a
+  row keeps (a welcomed row's `last_name`, and the present-names the day mark refreshes rows with, so the roll shows it) and
+  the villager's greeting (`standing_show_game::seat_shown_name_for`). A lone seat has no label (it reads "a traveller" in a
+  list and "friend" in a greeting, as before); a roster name always wins; a joiner with no handle keeps "a traveller" and
+  "friend".
 - **Export and handover.** `places_save::scrub_for_export` and `places_save::neutralise` (S1) already covered every row S2
   fills; the tests now fill them: `an_exported_world_keeps_the_turn_and_drops_the_members` (members with names and joined
   days, pending rows with every field and a Welcome, lighters, runtime seen sets, none of them nor any name or key in the
@@ -1324,8 +1339,9 @@ sends nothing (`PlaceView.you_are_member` was already on the wire, §11.3).
   pending row is dropped, not merged. Pinned by `standing_show::tests`, `test_integration::standing_show`,
   `places_state_joined::a_joined_seat_gets_its_sign_only_when_a_known_place_names_it_a_member` and the `hearth_ui` tests.
 - **Four calls accepted at B5b.** (a) A seat whose own name nobody knows is greeted "Good to see you, friend.": a joiner
-  learns its own name only from its signed handle credential (the server never echoes `Joined` to the joiner itself) and a
-  standalone seat has no name at all. (b) The "You are of this place now." toast goes through the one shared toast field, so in
+  learns its own name only from its signed handle credential (the server never echoes `Joined` to the joiner itself), so a
+  joiner with no handle stays "friend" and "a traveller"; a standalone seat has no name at all, so on a screen shared by
+  several seats it takes its seat label instead (**Split-screen names**, below), and a lone seat stays "friend". (b) The "You are of this place now." toast goes through the one shared toast field, so in
   split-screen it is one toast on whichever screen shows toasts, not one per seat (also §15). (c) On a handover, when a
   seat's key and the source's own npub both hold a pending row in one Place, the seat's row is kept and the npub's is
   dropped, its deeds and Welcome with it, not merged (a rare double-row case; for members the earlier joiner's row is
@@ -1524,7 +1540,7 @@ click (a digest), an attack, an interaction, a shot, an eat and a drop (a full h
 an edit whose claimed hand (item kind and id), or whose mined tool (kind and tier, not wear), is not what the server's copy
 of that slot holds, and a door placement whose slot holds no door on the server's copy (the client's predicted wear broke
 the tool there, or a grant landed there on one copy only). These are served: a toggle, a cancelled no-op, a device's
-right-click, a creative give and a sleep, which read no window; the configuration ops (`OpenPlayer`, `OpenTable`,
+right-click, a creative give, a sleep and a Welcome, which read no window; the configuration ops (`OpenPlayer`, `OpenTable`,
 `SetAutoRefill`), valid whatever the window, served without comparing their digest (the stale-configuration path); and an
 edit or door placement whose slot both copies agree on, judged on the server's copy, so a protected retry meets the
 protection rule and coalesces and an own-block break is served. Every other refusal keeps its counted correction. The held
@@ -2098,7 +2114,10 @@ GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
   a standing Place's Hearth stands at `cell`, the actor's key is a member, the actor is within reach (a joiner's is
   the reach a container open uses on the server, `container_in_server_reach`; a local seat's is the one the Hearth
   window uses, `container_in_reach`), and the token names a guest in the list above, built now; anything else is
-  refused with the one note "That traveller isn't here now." (`ItemNote::NoSuchGuest`, shown in the window). On
+  refused with the one note "That traveller isn't here now." (`ItemNote::NoSuchGuest`, shown in the window). One
+  refusal comes first and is a different note: a Mirror member whose requests are blocked (dead, a death correction
+  unacknowledged, or its window not yet initialised) is answered `ItemNote::NotNow` before the Welcome is judged. Every
+  other refusal is `NoSuchGuest`; the client shows the same note for both. On
   success it sets `welcomed` on the guest's pending row (§7.3). Membership is never predicted: a joined client
   shows the result when the outcome and the next `HearthReply` arrive; a local seat sees it at once.
   - Mirror: the `ItemAction` packet (62) and its `ItemActionOutcome` (63), served by `item_actions` on the
@@ -2396,8 +2415,14 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - The "You are of this place now." toast shares the one toast field every toast uses, so in split-screen it is not per seat:
   one toast shows on whichever screen shows toasts, and a later toast replaces an earlier one. The "Entering" and "Leaving"
   edge toasts and Satoshi's place lines (§11.4) are chosen per seat but are shown through the same field, so they share
-  that limit. A seat whose name nobody knows is greeted by a villager as "friend", and
-  villagers greet no one in a world with no pace or in Creative (§7.4).
+  that limit. A joiner whose name nobody knows is greeted by a villager as "friend" (a local seat on a shared screen goes by
+  its seat label, §7.4), and villagers greet no one in a world with no pace or in Creative (§7.4).
+- Welcome is a button in the Hearth window, and the window has no controller navigation of its own: a controller-only seat
+  cannot press Welcome (it can still close the window with back). The one mouse pointer acts as the seat whose window it
+  clicks: once the pointer-owning seat's own window has released it, a press on a button in another seat's window is run as
+  that seat, so a guest seat at the keyboard can welcome itself through a member seat's open window. These are limits of
+  split-screen on one machine, where every seat shares one pointer and one screen; they open no path for a joined player,
+  whose Welcome is judged by the authority on its own key (§11.3).
 - A handover that finds a seat's key and the source's own npub both holding a pending row in one Place keeps the seat's row
   and drops the npub's, deeds and Welcome included; for members it keeps the earlier joiner's. It needs seat 0 and the source
   to both have done deeds there, so it is rare (§7.4).

@@ -9,7 +9,7 @@
 
 use crate::hearth_ui::{self, HearthUiOutcome};
 use crate::hearth_wire::{GuestToken, HearthViewBody};
-use crate::places::standing::{guests_of, standing_key, standing_on, view_body, welcome, Actor, Body, Candidate, ViewInputs};
+use crate::places::standing::{guests_of, local_seat_name, standing_key, standing_on, view_body, welcome, Actor, Body, Candidate, ViewInputs};
 use crate::GameState;
 
 /// How long after a joined seat's attempt to break a Hearth the Hearth coming back counts as the
@@ -40,9 +40,44 @@ pub(crate) fn guest_candidates_for(hosted: Option<&crate::hosted_server::HostedS
         .enumerate()
         .filter_map(|(i, &(pos, alive))| {
             let seat = u8::try_from(i).ok()?;
-            Some(Candidate { key: standing_key(Body::Seat(seat)), token: GuestToken::Seat { seat }, name: String::new(), pos, alive })
+            let name = local_seat_name(None, seat, seats.len());
+            Some(Candidate { key: standing_key(Body::Seat(seat)), token: GuestToken::Seat { seat }, name, pos, alive })
         })
         .collect()
+}
+
+/// Local seat `seat` welcomes the guest `token` names at the Hearth at `cell` (T §7.3): a direct
+/// call, no packet, to the one authority function (`places::standing::welcome`) with this
+/// authority's candidates ([`guest_candidates_for`]), the seat's own standing key and `eye`, and the
+/// local reach (the Hearth window's own, not a joiner's slack). `tick` is the authority's tick
+/// counter. `true` when it landed. A free function of only what it needs, so the actor and the
+/// candidate list are tested without a window (`GameState::welcome_as_local_seat` is its one caller).
+pub(crate) fn welcome_for_local_seat(
+    world: &mut crate::world::World,
+    hosted: Option<&crate::hosted_server::HostedServer>,
+    seats: &[(glam::Vec3, bool)],
+    seat: usize,
+    eye: glam::Vec3,
+    cell: [i32; 3],
+    token: GuestToken,
+    tick: u64,
+) -> bool {
+    let Ok(seat) = u8::try_from(seat) else { return false };
+    let actor = Actor { key: standing_key(Body::Seat(seat)), eye, joiner: false };
+    let candidates = guest_candidates_for(hosted, seats);
+    let today = crate::shelf::day_of_tick(tick);
+    welcome(world, cell, &actor, token, &candidates, today).is_ok()
+}
+
+/// A Welcome's answer reached a joined seat (the client's outcome arm): when the answered request
+/// was a Welcome, the seat's window state takes it (that guest's button stops waiting, and an
+/// accepted one is hidden) and `true` comes back, so the caller does nothing else with the
+/// outcome; any other request leaves the state alone and answers `false`. A free function of what it
+/// touches, so the arm is tested without a window (`apply_item_action_outcome` is its one caller).
+pub(crate) fn note_welcome_outcome(kind: &crate::joiner_actions::Asked, state: &mut hearth_ui::WelcomeState, accepted: bool, now: web_time::Instant) -> bool {
+    let crate::joiner_actions::Asked::Welcome { token } = *kind else { return false };
+    state.on_outcome(token, accepted, now);
+    true
 }
 
 impl GameState {
@@ -146,15 +181,12 @@ impl GameState {
         guest_candidates_for(self.hosted_server.as_ref(), &seats)
     }
 
-    /// A local seat welcomes the guest `token` names at the Hearth at `cell` (T §7.3): a direct call,
-    /// no packet, to the one authority function (`places::standing::welcome`) with this authority's
-    /// candidates and the seat's own eye and the window's reach. `true` when it landed.
+    /// A local seat welcomes the guest `token` names at the Hearth at `cell` (T §7.3): the seat's
+    /// own eye and this authority's candidates, through [`welcome_for_local_seat`]. `true` when it landed.
     pub(crate) fn welcome_as_local_seat(&mut self, pidx: usize, cell: [i32; 3], token: GuestToken) -> bool {
-        let Ok(seat) = u8::try_from(pidx) else { return false };
-        let actor = Actor { key: standing_key(Body::Seat(seat)), eye: self.players[pidx].player.eye_pos(), joiner: false };
-        let candidates = self.hearth_guest_candidates();
-        let today = crate::shelf::day_of_tick(self.tick_counter);
-        welcome(&mut self.world, cell, &actor, token, &candidates, today).is_ok()
+        let seats: Vec<(glam::Vec3, bool)> = self.players.iter().map(|slot| (slot.player.pos, !slot.combat.dead)).collect();
+        let eye = self.players[pidx].player.eye_pos();
+        welcome_for_local_seat(&mut self.world, self.hosted_server.as_ref(), &seats, pidx, eye, cell, token, self.tick_counter)
     }
 
     /// A Welcome button was pressed in seat `pidx`'s window. A joined seat asks the server and its
@@ -162,11 +194,11 @@ impl GameState {
     pub(crate) fn press_welcome(&mut self, pidx: usize, cell: [i32; 3], token: GuestToken) {
         let now = web_time::Instant::now();
         if self.joined() && pidx == 0 {
-            if self.players[pidx].hearth_welcome.waiting.is_some_and(|(t, _)| t == token) {
+            if self.players[pidx].hearth_welcome.is_waiting(token) {
                 return;
             }
             if self.send_welcome_request(pidx, cell, token) {
-                self.players[pidx].hearth_welcome.waiting = Some((token, now));
+                self.players[pidx].hearth_welcome.begin_wait(token, now);
             }
             return;
         }

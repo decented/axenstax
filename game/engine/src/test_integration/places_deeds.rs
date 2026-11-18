@@ -621,8 +621,11 @@ fn a_creative_planting_does_not_revive_a_failed_seen_cell() {
     for i in 0..2 {
         put(w, crop(i), block::WHEAT_STAGE_0, &guest());
     }
-    // A hand clearing in Creative drops an entry the same way.
+    // A hand clearing in Creative drops an entry the same way: the cell is a seen entry before, and no
+    // longer in the guest's set right after (the replanting below would otherwise count the same).
+    assert_eq!(seen(w, &guest(), DeedKind::Tended, crop(2)), (true, false), "crop 2 is a plain seen entry before the clearing");
     note_cleared(w, crop(2), &guest());
+    assert_eq!(seen(w, &guest(), DeedKind::Tended, crop(2)), (false, false), "the Creative clearing took it out of the guest's seen set");
     w.set_block(crop(2).0, crop(2).1, crop(2).2, block::AIR);
     w.places.creative = false;
     assert!(!seen(w, &guest(), DeedKind::Tended, crop(0)).0 && !seen(w, &guest(), DeedKind::Tended, crop(1)).0, "forgotten");
