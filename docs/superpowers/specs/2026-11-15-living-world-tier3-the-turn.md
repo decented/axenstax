@@ -976,7 +976,8 @@ restore leave it alone, and `discard_column`, `remove_chunk`, `retain_sections` 
   `set_placed` and `record_author`. A door's two
   halves always carry the same bit: the local door arm and Strict's `serve_strict_door_place` mark both cells from
   one decision, and a Mirror `DoorUpper` half copies the bit of the bottom half below it (§11.3);
-- **cleared** by `World::set_placed` (the author funnel every placement and break passes) and by `World::set_block`
+- **cleared** by the placement writer for a paid placement (it sets or clears the bit right after `set_placed`;
+  `World::set_placed` itself does not touch it [D] (S3, after C3, 2026-11-18)) and by `World::set_block`
   wherever it writes air or a fluid, whether or not its `edit` flag is set, so every write that empties a cell, by any
   path, clears it. `worldedit::write_cell` (an operator write) clears the bit on every cell it writes, whatever the
   block. Growth (`growth::advance_saplings`) clears placed, author and free explicitly on each cell it writes. A free
