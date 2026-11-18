@@ -115,6 +115,12 @@ pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>
 /// A Stone Mill's beat (T §5.3): one cobblestone, without consuming the block under it, when the
 /// destination can take it.
 fn stone_mill_beat(world: &mut World, cell: Cell, tick_counter: u64) {
+    // [D] (S3, review of C2, 2026-11-18) — asked on every cycle, before anything is staged: a Stone Mill
+    // whose natural stone has gone (mined away, or replaced by a placed block) makes nothing, and the beat
+    // passes as it does for a mill with no destination (the timer was reset by the caller).
+    if !works::stone_mill_stands_on_natural_stone(world, cell) {
+        return;
+    }
     let Some(staged) = stage(world, STONE_MILL_KIND, cell, &Item::Block(block::COBBLESTONE), 1) else { return };
     commit(world, staged);
     stamp(world, cell, tick_counter);

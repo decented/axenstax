@@ -3520,16 +3520,19 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     }
     // Spec 48 (Electricity) — restore the per-block meta byte + power-device
     // runtime state. Old saves have empty Vecs via `#[serde(default)]`. The
-    // transient power flood is NOT saved; `reseed_on_load` (below, after the
-    // devices are in place) re-enqueues every device so the next `power_tick`
-    // recomputes lit cables/lamps from the restored device state.
+    // transient power flood is NOT saved; `reseed_on_load` (in `places::works::restore`,
+    // after the devices are reconciled with their blocks) re-enqueues every surviving device so the
+    // next `power_tick` recomputes lit cables/lamps from the restored device state.
     for &(x, y, z, m) in &save.block_meta {
         world.block_meta.insert((x, y, z), m);
     }
     for d in &save.power_devices {
         world.insert_power_device((d.x, d.y, d.z), d.data.clone());
     }
-    crate::power::reseed_on_load(world);
+    // Power is NOT seeded here [D] (S3, review of C2, 2026-11-18): the restore reconciles every device
+    // against its block first and seeds once from the devices that survived, at the end of
+    // `places::works::restore` (reached through `places_save::restore` below, after every container
+    // is back, so a stale container's cell is not mistaken for an empty one).
     // Owner-inbox #1/2/3 — restore wallpaper face overlays (persisted, not
     // rebuilt from blocks). Old saves have an empty Vec via #[serde(default)].
     restore_face_overlays(world, &save.face_overlays);

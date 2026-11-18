@@ -44,16 +44,46 @@ pub fn standing_hearth_at(places: &Places, cell: Cell) -> Option<&Place> {
     places.place_at_column(cx, cz).filter(|p| !p.removed() && p.hearth == Some(cell))
 }
 
+/// Does the cell hold stored items a stamp or a plaque must never destroy [D] (S3, review of C2,
+/// 2026-11-18)? A chest block of any tier (a Commons Shelf included, opened or not: an unopened chest
+/// has no `ChestData` yet, and a mill fills it), or any block entity at the cell that holds items (a
+/// chest's data, a furnace, a vendor's stock, an auction lot, a grave, a dispenser or dropper, a
+/// composter, a campfire's food, an item frame). Power devices, signs, hives, tip jars and latent
+/// prints hold no item stack and are not containers here.
+pub fn holds_stored_items(world: &World, cell: Cell, block_here: BlockId) -> bool {
+    use crate::world::BlockEntityData as E;
+    crate::chest::ChestTier::from_block(block_here).is_some()
+        || matches!(
+            world.block_entities.get(&cell),
+            Some(
+                E::Chest(_)
+                    | E::Furnace(_)
+                    | E::Vendor(_)
+                    | E::Auction(_)
+                    | E::Grave(_)
+                    | E::Dispenser(_)
+                    | E::Composter(_)
+                    | E::Campfire(_)
+                    | E::ItemFrame(_)
+            )
+        )
+}
+
 /// A Plan stamp skips, at no material cost (T §5.3, §7.5): a cell of the Plan that is a Hearth
-/// (founding is by hand only); a cell already holding a standing Place's Hearth; a cell that already
-/// holds a Works block (a mill placed ahead of the stamp is never erased, whatever the Plan has
-/// there: the destination guard of the one predicate, `is_cell_keyed`'s Works half); and a Stone
-/// Mill of the Plan whose cell has no natural stone under it (the one placement rule, on every path).
-/// Checked before any material is taken. `is_place_block` stays Hearth-only, so a mill that is in
-/// the Plan remains buildable.
+/// (founding is by hand only); a cell already holding a Hearth, of any Place or none (a pace-0 or
+/// operator-placed Hearth is skipped as a standing one is: it guards the block id itself, review of
+/// C2, C2g); a cell holding a container (`holds_stored_items`, the same no-cost skip, so a stamp never
+/// destroys stored items); a cell that already holds a Works block other than the one it would
+/// stamp there (a mill placed ahead of the stamp is never erased, whatever the Plan has there: the
+/// destination guard of the one predicate, `is_cell_keyed`'s Works half); and a Stone Mill of the
+/// Plan whose cell has no natural stone under it (the one placement rule, on every path). The cell
+/// that already holds exactly the Works block the Plan would stamp is not skipped but settled before
+/// this is asked (`plan::tick_build`). Checked before any material is taken. `is_place_block` stays
+/// Hearth-only, so a mill that is in the Plan remains buildable.
 pub fn plan_skips(world: &World, plan_block: BlockId, cell: Cell, standing_block: BlockId) -> bool {
     plan_block == block::HEARTH
-        || (standing_block == block::HEARTH && standing_hearth_at(&world.places, cell).is_some())
+        || standing_block == block::HEARTH
+        || holds_stored_items(world, cell, standing_block)
         || (super::works::is_works_block(standing_block) && standing_block != plan_block)
         || super::works::placement_refusal(world, plan_block, cell).is_some()
 }
@@ -88,13 +118,30 @@ pub fn spares(world: &World, cell: Cell, by: Option<&AuthorKey>) -> bool {
 /// are not judged here: each has its own rule (`places_edit::judge`, §3.1), which a caller asks
 /// next, so a guest's Hearth break keeps its own refusal.
 pub fn guest_may_not_break(world: &World, cell: Cell, by: Option<&AuthorKey>, creative: bool) -> bool {
+    guest_rule(world, cell, by, creative, true)
+}
+
+/// [`guest_may_not_break`] for a path that may NOT ask the Works judge [D] (S3, review of C2, 2026-11-18):
+/// the exemption of the keyed blocks (a Works block has its own judge, `hearth::judge_works_break`) is
+/// only right where that judge is asked afterwards. A `--no-lend` host's joiner edits are not judged by it
+/// (`HostedServer::judge_hearth_edit` returns before `places_edit::judge`), so there the generic rule
+/// answers for a mill, as it did before the mill was exempt. BRIDGE: delete with `--no-lend`.
+pub fn guest_may_not_break_unjudged(world: &World, cell: Cell, by: Option<&AuthorKey>, creative: bool) -> bool {
+    guest_rule(world, cell, by, creative, false)
+}
+
+fn guest_rule(world: &World, cell: Cell, by: Option<&AuthorKey>, creative: bool, works_judged: bool) -> bool {
     if creative || world.pace == 0 || world.places.creative || world.places.places.is_empty() {
         return false;
     }
     let Some(author) = world.author_at(cell.0, cell.1, cell.2) else {
         return false;
     };
-    if is_cell_keyed(world.get_block(cell.0, cell.1, cell.2)) || Some(author) == by {
+    // The Hearth is exempt on every path (a guest's Hearth break keeps its own refusal); a Works block only
+    // where its own judge is asked next.
+    let here = world.get_block(cell.0, cell.1, cell.2);
+    let exempt = here == block::HEARTH || (works_judged && is_cell_keyed(here));
+    if exempt || Some(author) == by {
         return false;
     }
     let Some(place) = world.places.place_at_column(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2)) else {

@@ -816,7 +816,11 @@ fn recompute(world: &mut World, dirty: &[Pos], now: u64, out: &mut Vec<BlockChan
         }
     }
 
-    // Re-evaluate consumers (lamp, powered rail) + gates around the region.
+    // Re-evaluate consumers (lamp, powered rail) + gates around the region, in cell order (Spec 01
+    // §4.1.4; [D] (S3, review of C2, 2026-11-18)): the set is unordered, and the order decides which
+    // gate's settle is scheduled first, so two gates in a chain would otherwise settle either way round.
+    let mut device_cells: Vec<Pos> = device_cells.into_iter().collect();
+    device_cells.sort_unstable();
     for p in device_cells {
         update_consumer_or_gate(world, p, now, out);
     }
@@ -1277,8 +1281,10 @@ pub fn reseed_on_load(world: &mut World) {
 /// device gets a fresh one of its kind (facing from its meta). Only a cell whose column is in memory
 /// is judged: a device in a chunk that is not loaded is left as it is. A save cut short can hold a
 /// chunk from one save and `world.dat` from another, so a cell's block and its device can disagree
-/// (a lamp's device under a Sawmill would turn it back into a lamp at the next power update). Power
-/// is reseeded afterwards when anything changed. Returns `(devices dropped, devices made)`.
+/// (a lamp's device under a Sawmill would turn it back into a lamp at the next power update). It
+/// seeds nothing itself: the restore seeds power ONCE, from the devices that survive this check
+/// (`save::restore_world_save_state`: reconcile, then `reseed_on_load`) [D] (S3, review of C2,
+/// 2026-11-18), so a device it dropped is never enqueued. Returns `(devices dropped, devices made)`.
 pub fn reconcile_devices_with_blocks(world: &mut World) -> (usize, usize) {
     let mut wrong: Vec<Pos> = world
         .iter_power_devices()
@@ -1320,9 +1326,6 @@ pub fn reconcile_devices_with_blocks(world: &mut World) -> (usize, usize) {
             world.insert_power_device(cell, PowerDeviceData::new(kind, facing));
             made += 1;
         }
-    }
-    if !wrong.is_empty() || made > 0 {
-        reseed_on_load(world);
     }
     (wrong.len(), made)
 }
@@ -1936,6 +1939,35 @@ mod tests {
             !steady.iter().any(|bc| bc.new_block == block::WATER_WHEEL_TURNING),
             "a wheel that keeps turning reports nothing"
         );
+    }
+
+    /// Tick determinism (Spec 01 §4.1.4, review of C2, C2g): the recompute schedules consumers and gates in
+    /// cell order, so two NOT gates in a row (A at x = 0, B at x = 2, both facing East, both off) settle the
+    /// same way whatever order they were put in the world: A first, so B never reads a dark input and is
+    /// never on for a tick (a mill on B's output face would be powered by that tick). The set the recompute
+    /// gathers is hash-ordered and differs per instance, so many fresh worlds are run in each insertion order.
+    #[test]
+    fn two_not_gates_settle_in_cell_order_whatever_their_insertion_order() {
+        let mut histories: Vec<Vec<bool>> = Vec::new();
+        for round in 0..24 {
+            let mut w = World::new();
+            let mut gates = [(0, MY, 0), (2, MY, 0)];
+            if round % 2 == 1 {
+                gates.reverse();
+            }
+            for g in gates {
+                dev(&mut w, g, block::LOGIC_GATE, PowerDeviceKind::LogicGate, Facing::East);
+                w.power_device_at_mut(g).unwrap().gate_op = GateOp::Not;
+            }
+            let mut b_on = Vec::new();
+            for t in 1..=6 {
+                tick(&mut w, t, &[], WindSample::CALM);
+                b_on.push(w.power_device_at((2, MY, 0)).unwrap().on);
+            }
+            histories.push(b_on);
+        }
+        assert!(histories.iter().all(|h| *h == histories[0]), "every run settles alike: {histories:?}");
+        assert!(histories[0].iter().all(|on| !on), "the downstream gate is never on: {:?}", histories[0]);
     }
 
     /// Tick determinism (Spec 01 §4.1.4, review of C2): the reseed enqueues devices in cell order, whatever

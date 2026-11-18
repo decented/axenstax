@@ -43,9 +43,16 @@ pub fn facing_from_look(fx: f32, fy: f32, fz: f32) -> Facing {
 /// full-cube building/terrain blocks — deliberately excludes block-entities,
 /// fluids, bedrock, pistons, crops, etc. — so a push can never corrupt anything.
 pub fn is_pushable(id: BlockId) -> bool {
+    pushable_unless_keyed(id, crate::places::protect::is_cell_keyed)
+}
+
+/// The allow-list behind [`is_pushable`] with the keyed veto's predicate passed in, so a test can give the
+/// veto an input the list would otherwise allow (no keyed block is on the list today, so the veto is
+/// otherwise unobservable) [D] (S3, review of C2, 2026-11-18).
+fn pushable_unless_keyed(id: BlockId, keyed: impl Fn(BlockId) -> bool) -> bool {
     use block::*;
     // Tier 3 §7.5 — a Hearth (and the Works blocks) is never moved, whatever else the list says.
-    !crate::places::protect::is_cell_keyed(id)
+    !keyed(id)
         && matches!(
         id,
         STONE | COBBLESTONE | DIRT | GRASS | SAND | GRAVEL | SANDSTONE
@@ -240,6 +247,17 @@ pub fn tick_pistons(world: &mut World) -> Vec<Pos> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [D] (S3, review of C2, 2026-11-18): the keyed veto is tested with an input the allow-list allows, so
+    /// removing the veto fails here (no keyed block is on the list: stone stands in for one).
+    #[test]
+    fn the_keyed_veto_refuses_a_block_the_list_would_otherwise_allow() {
+        assert!(pushable_unless_keyed(block::STONE, |_| false), "stone is on the list");
+        assert!(!pushable_unless_keyed(block::STONE, |b| b == block::STONE), "a keyed block is never pushed");
+        for keyed in [block::HEARTH, block::SAWMILL, block::STONE_MILL] {
+            assert!(!is_pushable(keyed), "block {keyed} is never moved");
+        }
+    }
 
     #[test]
     fn facing_from_look_maps_to_offsets() {

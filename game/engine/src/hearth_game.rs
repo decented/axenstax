@@ -267,3 +267,15 @@ impl GameState {
         ));
     }
 }
+
+/// Show the refusal line for the refused Stone Mill placements a Strict client has drained, at most one
+/// toast, only for a cell whose reason `places::works::strict_refusal_line` gives (Tier 3 S3 §5.3).
+pub(crate) fn show_refused_stone_mills(
+    toast: &mut Option<(String, web_time::Instant)>,
+    world: &crate::world::World,
+    targets: &[[i32; 3]],
+) {
+    if let Some(line) = targets.iter().find_map(|&t| crate::places::works::strict_refusal_line(world, t)) {
+        *toast = Some((line.to_string(), web_time::Instant::now() + std::time::Duration::from_secs(3)));
+    }
+}

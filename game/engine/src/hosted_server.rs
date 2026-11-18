@@ -7295,17 +7295,23 @@ impl HostedServer {
         {
             return Err(EditRefusal::SomeoneElsesBuild);
         }
-        if !transform
-            && crate::places::protect::guest_may_not_break(
-                &self.server.world,
-                (x, y, z),
-                self.joiner_standing_key(i).as_ref(),
-                self.hearth_creative(),
-            )
-        {
+        if !transform && self.joiner_guest_rule_refuses(self.joiner_standing_key(i).as_ref(), (x, y, z)) {
             return Err(EditRefusal::SomeoneElsesBuild);
         }
         Ok(())
+    }
+
+    /// The guest rule for a joiner's edit at `cell`, as the path it runs on can honour it [D] (S3, review of
+    /// C2, 2026-11-18): the Works exemption of `guest_may_not_break` holds only where the Works judge is asked
+    /// next, which a `--no-lend` host's joiner edit never is (`judge_hearth_edit` returns before it). There
+    /// the generic rule answers for a mill. BRIDGE: delete with `--no-lend`.
+    pub(super) fn joiner_guest_rule_refuses(&self, key: Option<&crate::authorship::AuthorKey>, cell: (i32, i32, i32)) -> bool {
+        let ask = if self.mirrors_host_plots() {
+            crate::places::protect::guest_may_not_break_unjudged
+        } else {
+            crate::places::protect::guest_may_not_break
+        };
+        ask(&self.server.world, cell, key, self.hearth_creative())
     }
 
     /// The play-mode and plot gates a REMOTE player's world touch passes —

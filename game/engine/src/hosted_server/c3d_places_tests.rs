@@ -150,6 +150,8 @@ fn a_strict_stone_mill_needs_natural_stone_under_it() {
             // The floor was set natural; a player placed this one.
             j.hs.server.world.set_placed(cell[0], cell[1] - 1, cell[2], true);
         }
+        // The client's own world holds the floor as stone (it knows nothing of who placed it).
+        j.world.set_block(cell[0], cell[1] - 1, cell[2], crate::block::STONE);
         j.place(cell, 2);
         let action = j.newest_header();
         j.hs.tick();
@@ -166,11 +168,61 @@ fn a_strict_stone_mill_needs_natural_stone_under_it() {
             assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0));
             for _ in 0..10 { j.pump(); }
             assert_eq!(j.rc.refused_stone_mills, vec![cell], "the refused placement is named by its journaled edit, so the client says why");
+            // The client sees stone below the target (it cannot know the stone was placed): no stone reason
+            // is displayed; the generic refusal path answers.
+            assert_eq!(displayed_toast(&mut j), None, "the stone line is not shown over a stone the client sees");
             assert_eq!(j.hs.server.world.get_block(at.0, at.1, at.2), AIR, "nothing landed");
             assert!(j.hs.server.world.places.machines.is_empty());
         }
         j.assert_honest("a Stone Mill placement");
     }
+}
+
+/// What the game loop would now show for the refused Stone Mill placements the client has drained: the
+/// toast `release_retired_requests` sets, through the one function it calls, from the client's own world.
+fn displayed_toast(j: &mut Joined) -> Option<String> {
+    let refused = std::mem::take(&mut j.rc.refused_stone_mills);
+    let mut toast = None;
+    crate::hearth_game::show_refused_stone_mills(&mut toast, &j.world, &refused);
+    toast.map(|(text, _)| text)
+}
+
+/// [D] (S3, review of C2, 2026-11-18): the natural-stone line is shown only when the client's OWN view of
+/// the cell below the target is not a stone the mill could stand on; otherwise no reason (the generic
+/// refusal path). So a refusal by a foreign Plot over natural stone shows no stone line, and a refusal with
+/// no stone below shows it.
+#[test]
+fn a_strict_stone_mill_refusal_says_natural_stone_only_when_the_client_sees_no_stone_below() {
+    let cell = CELLS[1];
+    let new_mill = |j: &mut Joined| {
+        let mill = ItemStack::new_block(crate::block::STONE_MILL, 2);
+        j.inv.set_slot(2, Some(mill.clone()));
+        j.hs.server.players[j.i].inventory.set_slot(2, Some(mill));
+    };
+    // No stone below, on the client's view and the server's: refused, and the line is displayed.
+    let mut j = strict("mill-toast-dirt", None);
+    new_mill(&mut j);
+    j.hs.server.world.set_block(cell[0], cell[1] - 1, cell[2], crate::block::DIRT);
+    j.world.set_block(cell[0], cell[1] - 1, cell[2], crate::block::DIRT);
+    j.place(cell, 2);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Refused), "no stone below");
+    for _ in 0..10 { j.pump(); }
+    assert_eq!(displayed_toast(&mut j).as_deref(), Some(crate::places::works::TOAST_NEEDS_NATURAL_STONE), "the line is displayed");
+    // Natural stone below, but the cell lies in a Plot that is not the joiner's: refused for that reason, and
+    // the client (which sees stone) displays no stone line.
+    let mut j = strict("mill-toast-plot", None);
+    new_mill(&mut j);
+    j.hs.server.world.plots.push(crate::plot::PlotData::from_marker(crate::plot::PlotOwner::Npub("npub1other".into()), cell[0], cell[1], cell[2]));
+    j.world.set_block(cell[0], cell[1] - 1, cell[2], crate::block::STONE); // the client sees the stone floor
+    j.place(cell, 2);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Refused), "a foreign Plot refuses it");
+    for _ in 0..10 { j.pump(); }
+    assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), AIR, "nothing landed");
+    assert_eq!(displayed_toast(&mut j), None, "no stone line for a Plot refusal");
 }
 
 /// Tier 3 S2 (T §7.5) — a Strict joiner's typed `FIRE` edit over planks a player built in a place is

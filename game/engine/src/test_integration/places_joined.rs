@@ -493,6 +493,47 @@ fn a_no_lend_hosts_joiner_can_neither_place_nor_break_a_hearth() {
     }
 }
 
+/// [D] (S3, review of C2, 2026-11-18): the Works exemption from the generic guest rule holds only on paths
+/// that ask the Works judge. On a `--no-lend` host (a joiner's edit never reaches `places_edit::judge`) the
+/// old generic rule still answers, so a guest's break of a founder-authored mill outside a Commons or Plot is
+/// refused `SomeoneElsesBuild` there, as before the exemption. Control: on a dedicated server the Works judge
+/// answers the same break (`NotOfThisPlace`). BRIDGE test: delete the no-lend half with `--no-lend`.
+#[test]
+fn a_no_lend_hosts_guest_cannot_break_a_founders_mill_and_a_dedicated_servers_judge_answers_it() {
+    use super::joiner_authority::{join_guest, start_open_server};
+    for mill_block in [block::SAWMILL, block::STONE_MILL] {
+        // `--no-lend`: an owning server with a host seat.
+        let _g = WorldsRootGuard::new("places-no-lend-mill");
+        let mut hs = start_open_server("places-no-lend-mill");
+        assert!(hs.mirrors_host_plots());
+        let (_client, slot) = join_guest(&mut hs, "Visitor");
+        hs.server.players[slot].verified_pubkey = Some(nostr::Keys::new(nostr::SecretKey::from_slice(&SECRET).unwrap()).public_key().to_bytes());
+        hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+        hs.server.world.pace = 2;
+        let there = cell_beside(&hs, slot, 2, 0, 0);
+        founded_by_the_host(&mut hs, there);
+        let mill = cell_beside(&hs, slot, 4, 0, 0);
+        hs.server.world.place_player_block_as(mill.0, mill.1, mill.2, mill_block, Some(&AuthorKey::Local(0)));
+        assert_eq!(
+            verdict(&hs, slot, &edit(mill, block::AIR)),
+            Err(EditRefusal::SomeoneElsesBuild),
+            "block {mill_block}: the generic guest rule answers on a --no-lend host"
+        );
+        drop(hs);
+        // A dedicated server: the Works judge is asked, and answers the guest.
+        let (_g, mut hs, _j, slot) = rig("mill-judged", true);
+        let there = cell_beside(&hs, slot, 2, 0, 0);
+        founded_by_the_host(&mut hs, there);
+        let mill = cell_beside(&hs, slot, 4, 0, 0);
+        hs.server.world.place_player_block_as(mill.0, mill.1, mill.2, mill_block, Some(&AuthorKey::Local(0)));
+        assert_eq!(
+            verdict(&hs, slot, &edit(mill, block::AIR)),
+            Err(EditRefusal::NotOfThisPlace),
+            "block {mill_block}: the Works judge answers on a judged path"
+        );
+    }
+}
+
 // ── Tier 3 S2 step B2 — what a place spares from a joiner's strike and a joiner's FIRE edit ──────────
 
 fn flint_item() -> crate::item::Item {

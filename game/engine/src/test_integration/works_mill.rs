@@ -656,6 +656,27 @@ fn a_stone_mill_puts_out_one_cobblestone_every_hundred_ticks() {
     assert_eq!(h.get_block(MILL.0, Y - 1, MILL.2), block::STONE, "the stone under it is not consumed");
 }
 
+/// [D] (S3, review of C2, 2026-11-18): the placement rule is asked on every production cycle, before
+/// output is staged. A powered Stone Mill with a chest above it whose natural stone is mined away makes
+/// nothing, and placed stone put back under it is no support either.
+#[test]
+fn a_stone_mill_makes_nothing_while_it_does_not_stand_on_natural_stone() {
+    let mut h = stone_mill_on_stone();
+    chest_at(&mut h, above(MILL), vec![]);
+    let cobble = |h: &TestHost| count_of(h.chest_at(40, Y + 1, 40).unwrap(), block::COBBLESTONE);
+    h.tick(104);
+    assert_eq!(cobble(&h), 1, "control: on natural stone it works");
+    // The stone under it is mined away; the chest is still above it and the lever still on.
+    h.set_block(MILL.0, Y - 1, MILL.2, block::AIR);
+    assert!(!works::stone_mill_stands_on_natural_stone(&h.server.world, MILL));
+    h.tick(250);
+    assert_eq!(cobble(&h), 1, "no stone under it: no cobblestone over two and a half cycles");
+    // Placed stone put back is not natural stone.
+    h.server.world.place_player_block(MILL.0, Y - 1, MILL.2, block::STONE);
+    h.tick(250);
+    assert_eq!(cobble(&h), 1, "placed stone does not feed it either");
+}
+
 #[test]
 fn a_stone_mill_with_a_full_chest_on_top_idles_and_a_chest_below_is_never_its_destination() {
     let mut h = stone_mill_on_stone();
@@ -738,6 +759,9 @@ fn a_sawmill_with_no_grove_idles() {
     chest_at(&mut h, below(MILL), vec![]);
     tree(&mut h, 42, 40, WoodSpecies::Oak, 3);
     let before = h.chest_at(40, Y - 1, 40).unwrap().clone();
+    // A saved grove from earlier beats (oak and spruce): the idle beat must clear it, not keep it (an early
+    // return before the grove is recorded would leave a stale non-zero value that still counts).
+    h.server.world.places.machines.get_mut(&MILL).unwrap().grove = 0b101;
     beat(&mut h, MILL);
     assert_eq!(h.get_block(42, Y, 40), block::OAK_LOG, "the lone oak stands");
     assert_eq!(*h.chest_at(40, Y - 1, 40).unwrap(), before);
@@ -1028,6 +1052,36 @@ fn an_interrupted_save_that_leaves_a_sawmill_over_a_lamps_device_loads_a_sawmill
     }
 }
 
+/// [D] (S3, review of C2, 2026-11-18): the restore reconciles every device against its block FIRST and seeds
+/// power once from the devices that survived, so a device the check drops is never enqueued. The chunk holds
+/// stone where a lamp stood and `world.dat` still holds the lamp's device; a lever elsewhere is the survivor
+/// that proves power was seeded at all.
+#[test]
+fn the_restore_seeds_power_once_from_the_devices_that_survive_the_check() {
+    use super::places_interrupted::{Rig, SITES};
+    let _root = crate::save::WorldsRootGuard::new("mill-cut-seed");
+    for site in SITES {
+        let mut rig = Rig::new(site, "mill-cut-seed");
+        let (stale, survivor) = ((402, 64, 400), (410, 64, 400));
+        rig.world().pace = 0;
+        rig.world().set_block(stale.0, stale.1, stale.2, block::ELECTRIC_LAMP);
+        rig.world().insert_power_device(stale, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::ElectricLamp, Facing::North));
+        rig.world().set_block(survivor.0, survivor.1, survivor.2, block::LEVER);
+        rig.world().insert_power_device(survivor, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Lever, Facing::North));
+        rig.save().expect("the first save is whole");
+        // The lamp is broken and stone put there; killed after the chunk files, before world.dat.
+        rig.world().block_entities.remove(&stale);
+        rig.world().set_block(stale.0, stale.1, stale.2, block::STONE);
+        rig.save_cut_after(1);
+        let mut w = rig.load();
+        assert_eq!(w.get_block(stale.0, stale.1, stale.2), block::STONE, "{site:?}: the new chunk came back");
+        assert!(w.power_device_at(stale).is_none(), "{site:?}: the stale lamp device is dropped");
+        let pending = w.scheduler.take_pending(usize::MAX);
+        assert!(pending.contains(&survivor), "{site:?}: the surviving lever was seeded: {pending:?}");
+        assert!(!pending.contains(&stale), "{site:?}: the dropped device's cell was never enqueued: {pending:?}");
+    }
+}
+
 // ── A Plan's stamp ────────────────────────────────────────────────────
 
 fn plan_anchor(plan: crate::plan::PlanData, at: Cell, locked: Vec<ItemStack>) -> crate::plan::ConstructionAnchorData {
@@ -1210,6 +1264,123 @@ fn a_plan_resumed_after_an_interrupted_save_does_not_refund_a_mill_it_already_bu
     assert_eq!(h.get_block(cell.0, cell.1, cell.2), block::STONE_MILL, "the other mill stands");
     let done = crate::plan::complete_build(&mut h.server.world, (60, 63, 60)).expect("completed");
     assert!(done.leftovers.iter().any(|s| matches!(s.item, Item::Block(b) if b == block::SAWMILL) && s.count == 1), "{:?}", done.leftovers);
+}
+
+/// [D] (S3, review of C2, 2026-11-18) MAJOR 1: a resumed Plan settles an exact Works match BEFORE any
+/// guard for a new write. The Stone Mill's natural stone was mined away before the reload (so the
+/// placement rule would skip it), or the cell lies in a Plot that is not the starter's (so the Plot guard
+/// would): either way the cell already holds the very mill the stamp would write, no write happens
+/// there, and its locked mill is consumed, never handed back.
+#[test]
+fn a_resumed_plan_settles_an_exact_mill_match_before_any_guard_for_a_new_write() {
+    let cell = (60, 64, 60);
+    let hands_back_a_mill = |done: &crate::plan::CompletedBuild, id: block::BlockId| {
+        done.leftovers.iter().any(|s| matches!(s.item, Item::Block(b) if b == id))
+    };
+    // The Stone Mill stands; the natural stone under it was mined away before the reload.
+    let mut h = rig(0);
+    h.set_block(cell.0, cell.1 - 1, cell.2, block::STONE);
+    fit(&mut h, cell, block::STONE_MILL, None);
+    h.set_block(cell.0, cell.1 - 1, cell.2, block::AIR);
+    assert!(!works::stone_mill_stands_on_natural_stone(&h.server.world, cell));
+    let (placed, skipped) = stamp(&mut h, block::STONE_MILL);
+    assert!(!placed.contains(&cell) && !skipped.contains(&block::STONE_MILL), "settled, not skipped: {skipped:?}");
+    assert_eq!(h.get_block(cell.0, cell.1, cell.2), block::STONE_MILL, "the mill stands");
+    assert!(h.server.world.places.machines.contains_key(&cell), "with its record");
+    let done = crate::plan::complete_build(&mut h.server.world, (60, 63, 60)).expect("completed");
+    assert!(!hands_back_a_mill(&done, block::STONE_MILL), "the locked mill is consumed, not refunded: {:?}", done.leftovers);
+
+    // The Sawmill stands in a Plot that is not the starter's: the Plot guard would skip a write there, but
+    // nothing is written.
+    let mut h = rig(0);
+    fit(&mut h, cell, block::SAWMILL, None);
+    h.server.world.plots.push(crate::plot::PlotData::from_marker(crate::plot::PlotOwner::Npub("npub1other".into()), 61, 64, 61));
+    h.server.world.authors.set_starter((60, 63, 60), Some(&AuthorKey::Npub("npub1starter".into())));
+    let (placed, skipped) = stamp(&mut h, block::SAWMILL);
+    assert!(!placed.contains(&cell), "nothing written");
+    assert!(!skipped.contains(&block::SAWMILL), "settled, not skipped by the Plot guard: {skipped:?}");
+    let done = crate::plan::complete_build(&mut h.server.world, (60, 63, 60)).expect("completed");
+    assert!(!hands_back_a_mill(&done, block::SAWMILL), "consumed, not refunded: {:?}", done.leftovers);
+}
+
+/// [D] (S3, review of C2, 2026-11-18) MAJOR 2: a Plan stamp never destroys stored items. A chest of any
+/// tier (opened or not), a Shelf, or a furnace on the Plan's path is skipped at no cost, as a Hearth is. The
+/// headline case: a Stone Mill filled the chest above it; a stamp of a lamp reaches that cell.
+#[test]
+fn a_stamp_skips_a_container_at_no_cost_and_keeps_a_mill_filled_chest() {
+    let cell = (60, 64, 60);
+    // A Stone Mill on natural stone fills the unopened chest above it, then the Plan reaches that chest.
+    let mut h = rig(0);
+    h.set_block(60, 62, 60, block::STONE);
+    fit(&mut h, (60, 63, 60), block::STONE_MILL, None);
+    power(&mut h, (60, 63, 60));
+    h.set_block(cell.0, cell.1, cell.2, block::CHEST);
+    beat(&mut h, (60, 63, 60));
+    assert_eq!(count_of(h.chest_at(60, 64, 60).expect("the mill installed the chest"), block::COBBLESTONE), 1);
+    let (placed, skipped) = stamp(&mut h, block::ELECTRIC_LAMP);
+    assert!(!placed.contains(&cell), "nothing is written over the chest");
+    assert!(skipped.contains(&block::ELECTRIC_LAMP), "skipped at no cost: {skipped:?}");
+    assert_eq!(h.get_block(cell.0, cell.1, cell.2), block::CHEST, "the chest stands");
+    assert_eq!(count_of(h.chest_at(60, 64, 60).expect("and its data"), block::COBBLESTONE), 1, "with what the mill put in it");
+    let done = crate::plan::complete_build(&mut h.server.world, (60, 63, 60)).expect("completed");
+    assert!(
+        done.leftovers.iter().any(|s| matches!(s.item, Item::Block(b) if b == block::ELECTRIC_LAMP) && s.count == 1),
+        "the lamp's material was never taken: {:?}",
+        done.leftovers
+    );
+    // The other containers: an opened stocked chest, a bare chest block, a Shelf, a furnace.
+    for (what, id) in [("a stocked chest", block::CHEST), ("an unopened chest", block::CHEST), ("a Shelf", block::COMMONS_SHELF), ("a furnace", block::FURNACE)] {
+        let mut h = rig(0);
+        h.set_block(cell.0, cell.1, cell.2, id);
+        match what {
+            "a stocked chest" => {
+                let mut c = ChestData::new();
+                c.slots[0] = Some(ItemStack::new_block(block::DIAMOND_BLOCK, 3));
+                h.server.world.insert_chest(cell, c);
+            }
+            "a Shelf" => h.server.world.insert_chest(cell, ChestData::for_tier(crate::chest::ChestTier::Shelf)),
+            "a furnace" => h.server.world.insert_furnace(cell, crate::furnace::FurnaceData::default()),
+            _ => {}
+        }
+        let (placed, skipped) = stamp(&mut h, block::STONE);
+        assert!(!placed.contains(&cell) && skipped == vec![block::STONE], "{what}: skipped at no cost ({placed:?}, {skipped:?})");
+        assert_eq!(h.get_block(cell.0, cell.1, cell.2), id, "{what}: still there");
+        if what == "a stocked chest" {
+            assert_eq!(count_of(h.chest_at(60, 64, 60).unwrap(), block::DIAMOND_BLOCK), 3, "{what}: its items");
+        }
+    }
+}
+
+/// [D] (S3, review of C2, 2026-11-18) MAJOR 2: the completion plaque is never written over a container. It
+/// follows the rule it already follows for a Hearth or a Works block: it goes to the next free cell up.
+#[test]
+fn the_completion_plaque_never_goes_over_a_stocked_chest() {
+    let mut h = rig(0);
+    stamp(&mut h, block::STONE);
+    let centre = (61, 64, 61);
+    let mut c = ChestData::new();
+    c.slots[0] = Some(ItemStack::new_block(block::DIAMOND_BLOCK, 5));
+    h.set_block(centre.0, centre.1, centre.2, block::CHEST);
+    h.server.world.insert_chest(centre, c);
+    let done = crate::plan::complete_build(&mut h.server.world, (60, 63, 60)).expect("completed");
+    assert_eq!(h.get_block(centre.0, centre.1, centre.2), block::CHEST, "the chest stands");
+    assert_eq!(count_of(h.chest_at(61, 64, 61).expect("with its data"), block::DIAMOND_BLOCK), 5, "and its contents");
+    assert_eq!(done.plaque, Some((61, 65, 61)), "the plaque went to the next free cell up");
+}
+
+/// [D] (S3, review of C2, 2026-11-18) MINOR 3: the stamp's Hearth skip guards the Hearth block id itself,
+/// so a Hearth no standing Place names (a pace-0 world's, or an operator's) is skipped at no cost.
+#[test]
+fn a_stamp_skips_a_hearth_no_place_names_at_no_cost() {
+    let cell = (60, 64, 60);
+    let mut h = rig(0);
+    h.set_block(cell.0, cell.1, cell.2, block::HEARTH);
+    assert!(crate::places::protect::standing_hearth_at(&h.server.world.places, cell).is_none(), "no Place names it");
+    let (placed, skipped) = stamp(&mut h, block::STONE);
+    assert!(!placed.contains(&cell) && skipped == vec![block::STONE], "skipped at no cost ({placed:?}, {skipped:?})");
+    assert_eq!(h.get_block(cell.0, cell.1, cell.2), block::HEARTH, "the Hearth stands");
+    let done = crate::plan::complete_build(&mut h.server.world, (60, 63, 60)).expect("completed");
+    assert!(done.leftovers.iter().any(|s| matches!(s.item, Item::Block(b) if b == block::STONE) && s.count == 1), "its stone came back: {:?}", done.leftovers);
 }
 
 // ── Who may break a mill (T §7.5) ─────────────────────────────────────

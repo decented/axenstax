@@ -1504,6 +1504,21 @@ pub fn tick_build_reporting(
         let wx = ax + cell.rx as i32;
         let wy = ay + 1 + cell.ry as i32;
         let wz = az + cell.rz as i32;
+        // Tier 3 S3 (T §11.2, review of C2, C2g) [D] (S3, review of C2, 2026-11-18) — a cell that already holds
+        // exactly the Works block this stamp would write is settled as stamped BEFORE any guard for a new
+        // write is asked (a build resumed after an interrupted save finds the mill its chunk kept, even if the
+        // stone under it was mined since): no write happens there, so the skip, Commons, guest and Plot guards
+        // have nothing to protect. No write, no author or placed change, its device and record made if
+        // missing, and its locked material consumed, never refunded.
+        let standing = world.get_block(wx, wy, wz);
+        if crate::places::works::is_works_block(cell.block_id) && standing == cell.block_id {
+            crate::places::works::ensure_device_and_record(world, (wx, wy, wz));
+            if !data.is_creative_build {
+                consume_locked(&mut new_locked, cell.block_id);
+            }
+            next_index += 1;
+            continue;
+        }
         // Living world S3 (review L1) — a Plan may not stamp a claim that the
         // placement arm would refuse (a Commons Stone over a Plot, a Plot
         // Marker over a Commons, a Feast Marker): the cell is left as it is
@@ -1556,51 +1571,32 @@ pub fn tick_build_reporting(
         // with no kept credit (the cell's eligibility ends), and the build's starter is the
         // placement's actor, so the stamped block is noted for them like a hand placement (no
         // roster name here: a stamp may land after its starter has left).
-        let standing = world.get_block(wx, wy, wz);
-        // Tier 3 S3 (T §11.2, review of C2) — a cell that already holds exactly the Works block this
-        // stamp would write is settled as stamped (a build resumed after an interrupted save finds the
-        // mill its chunk kept): no write, no author or placed change, its device and record made if
-        // missing, and its locked material consumed below, never refunded.
-        let settled = crate::places::works::is_works_block(cell.block_id) && standing == cell.block_id;
-        if settled {
-            crate::places::works::ensure_device_and_record(world, (wx, wy, wz));
-        } else {
-            crate::places::standing::forget_cells(world, &[(wx, wy, wz)]);
-            // The old device goes before the new block is written, so the cleanup cannot delete a block
-            // entity that the write itself makes (a hive's), and the new one follows the write.
-            release_power_device(world, (wx, wy, wz), standing, cell.block_id);
-            world.place_player_block_as(wx, wy, wz, cell.block_id, starter.as_ref());
-            // Tier 3 S3 (T §5.6) — a stamp makes a power device for every power block it places, by the
-            // same call a joiner's accepted edit uses (the device follows the block kind), and a Works
-            // block's machine record with it. Before this a Plan-built Water Wheel or lamp had no device.
-            stamp_power_device(world, (wx, wy, wz), standing, cell.block_id);
-            // Owner-inbox #1/2/3 — a build stamping over a painted block clears its
-            // wallpaper overlays so none orphan beneath the newly-placed block.
-            world.remove_face_attachments_at((wx, wy, wz));
-            placed.push((wx, wy, wz, cell.block_id));
-        }
+        crate::places::standing::forget_cells(world, &[(wx, wy, wz)]);
+        // The old device goes before the new block is written, so the cleanup cannot delete a block
+        // entity that the write itself makes (a hive's), and the new one follows the write.
+        release_power_device(world, (wx, wy, wz), standing, cell.block_id);
+        world.place_player_block_as(wx, wy, wz, cell.block_id, starter.as_ref());
+        // Tier 3 S3 (T §5.6) — a stamp makes a power device for every power block it places, by the
+        // same call a joiner's accepted edit uses (the device follows the block kind), and a Works
+        // block's machine record with it. Before this a Plan-built Water Wheel or lamp had no device.
+        stamp_power_device(world, (wx, wy, wz), standing, cell.block_id);
+        // Owner-inbox #1/2/3 — a build stamping over a painted block clears its
+        // wallpaper overlays so none orphan beneath the newly-placed block.
+        world.remove_face_attachments_at((wx, wy, wz));
+        placed.push((wx, wy, wz, cell.block_id));
         // Survival: consume from locked_materials. Creative: skip.
         // Tier 3 S2 (T §7.2, review of B4a) — only a cell whose material was paid for can earn the
         // starter a deed: a Survival cell took its block from the locked materials; a commission
         // holds its materials outside the anchor (`builder_credit`), so its cells are paid for too;
         // a build started in Creative spent nothing and never earns, whatever the mode is by now.
         let mut paid = data.builder_credit.is_some();
-        if !data.is_creative_build {
-            for stack in new_locked.iter_mut() {
-                if matches!(stack.item, crate::item::Item::Block(b) if b == cell.block_id)
-                    && stack.count > 0
-                {
-                    stack.count -= 1;
-                    paid = true;
-                    break;
-                }
-            }
-            new_locked.retain(|s| s.count > 0);
+        if !data.is_creative_build && consume_locked(&mut new_locked, cell.block_id) {
+            paid = true;
         }
         // The starter is the placement's actor, so a paid stamp is noted for them like a hand
         // placement, under the name the roster shows now (empty for a starter who is not connected,
         // or a seat with no roster name: a stamp may land after its starter has left).
-        if paid && !settled && let Some(key) = starter.as_ref() {
+        if paid && let Some(key) = starter.as_ref() {
             let name = world.places.roster.name_of(key).to_string();
             crate::places::standing::note_author(world, (wx, wy, wz), key, &name, false);
         }
@@ -1621,11 +1617,31 @@ pub fn tick_build_reporting(
 /// Tier 3 S3 (T §5.6, review of C2) — the old block's power device goes BEFORE the new block is
 /// written at `cell` when the device kind changes, so the cleanup can never delete a block entity that
 /// the write itself makes (a hive's). Keyed on the kind changing, as it was when the cleanup followed the
-/// write: whatever block entity the old block left at the cell goes with it.
+/// write; the entity it removes is a power device and nothing else.
 fn release_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, new: BlockId) {
-    if crate::power::device_kind_for_block(old) != crate::power::device_kind_for_block(new) {
+    // [D] (S3, review of C2, 2026-11-18) — only a POWER DEVICE goes, never a container's data: a chest's
+    // items under a block a stamp replaces are not this function's to delete (a stamp skips a container
+    // cell and the plaque never goes over one, so none should be here; this is the second guard).
+    if crate::power::device_kind_for_block(old) != crate::power::device_kind_for_block(new)
+        && matches!(world.block_entities.get(&cell), Some(crate::world::BlockEntityData::PowerDevice(_)))
+    {
         world.block_entities.remove(&cell);
     }
+}
+
+/// Take one unit of `block` from the build's locked materials (Survival), dropping emptied stacks.
+/// True when a unit was found: that cell was paid for from the locked materials.
+fn consume_locked(locked: &mut Vec<crate::item::ItemStack>, block: BlockId) -> bool {
+    let mut paid = false;
+    for stack in locked.iter_mut() {
+        if matches!(stack.item, crate::item::Item::Block(b) if b == block) && stack.count > 0 {
+            stack.count -= 1;
+            paid = true;
+            break;
+        }
+    }
+    locked.retain(|s| s.count > 0);
+    paid
 }
 
 /// Tier 3 S3 (T §5.6) — the power device (and a Works block's machine record) a stamped block gets once
@@ -1769,6 +1785,9 @@ pub fn complete_build(
                 && !crate::places::protect::guest_may_not_break(world, (plaque_x, y, plaque_z), starter.as_ref(), false)
                 // Nor does it replace a Hearth or a Works block, any block keyed by its cell (Tier 3 §7.5).
                 && !crate::places::protect::is_cell_keyed(world.get_block(plaque_x, y, plaque_z))
+                // Nor does it go over a container: the same rule, a cell the plaque passes over for the
+                // next one up, and no plaque when all eight are taken (C2g, [D] review of C2, 2026-11-18).
+                && !crate::places::protect::holds_stored_items(world, (plaque_x, y, plaque_z), world.get_block(plaque_x, y, plaque_z))
         })
     else {
         return Some(CompletedBuild { plaque: None, leftovers });
@@ -1993,6 +2012,24 @@ pub fn build_is_complete(world: &World, anchor_pos: (i32, i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// [D] (S3, review of C2, 2026-11-18): `release_power_device` removes a power device and nothing else,
+    /// never a container's data, even when the device kind changes across the cell.
+    #[test]
+    fn release_power_device_removes_only_a_power_device_never_a_containers_data() {
+        let cell = (5, 64, 5);
+        let mut world = World::new();
+        let mut chest = crate::chest::ChestData::new();
+        chest.slots[0] = Some(crate::item::ItemStack::new_block(block::DIAMOND_BLOCK, 4));
+        world.set_block(cell.0, cell.1, cell.2, block::CHEST);
+        world.insert_chest(cell, chest);
+        release_power_device(&mut world, cell, block::CHEST, block::ELECTRIC_LAMP);
+        assert!(world.chest_at(cell).is_some_and(|c| c.slots[0].is_some()), "the chest's items stay");
+        // The control: a lamp's device does go when a different kind is written there.
+        world.insert_power_device(cell, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::ElectricLamp, crate::meta::Facing::North));
+        release_power_device(&mut world, cell, block::ELECTRIC_LAMP, block::STONE);
+        assert!(world.power_device_at(cell).is_none(), "the lamp's device is released");
+    }
+
     use super::*;
     use crate::world::World;
 

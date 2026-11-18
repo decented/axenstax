@@ -59,6 +59,9 @@ pub struct LeafDecaySystem {
     /// held to the mill's felling rules (`places::grove::may_decay_leaf`) when it is queued and again when
     /// it is removed. A leaf with no entry is an ordinary one. Session only: never digested, checkpointed
     /// or saved (a restored queue holds its leaves as ordinary ones, a limit named in §15).
+    /// [D] (S3, review of C2, 2026-11-18) The scope lives on the scheduled job: once a leaf is on the decay
+    /// queue no later support check clears it, and a mill's felling never queues, tags or re-tags a leaf
+    /// that is already queued or already scheduled. Only a player's break (`on_log_broken`) takes it off.
     mill_scope: AHashMap<(i32, i32, i32), (i32, i32, i32)>,
 }
 
@@ -143,6 +146,9 @@ impl LeafDecaySystem {
                     if block::is_any_leaves(world.get_block(cell.0, cell.1, cell.2))
                         && self.check_queue.len() < MAX_QUEUE
                         && !self.check_set.contains(&cell)
+                        // Already scheduled to decay (by a player's break, or by another felling): that
+                        // job keeps its own scope, or none; a mill's check never takes it over.
+                        && !self.decay_set.contains(&cell)
                         && crate::places::grove::may_decay_leaf(world, mill, cell)
                     {
                         self.check_set.insert(cell);
@@ -169,12 +175,12 @@ impl LeafDecaySystem {
 
             // Skip if already decayed or replaced
             if !block::is_any_leaves(world.get_block(lx, ly, lz)) {
-                self.mill_scope.remove(&(lx, ly, lz));
+                self.release_check_scope((lx, ly, lz));
                 continue;
             }
 
             if self.is_supported(lx, ly, lz, world) {
-                self.mill_scope.remove(&(lx, ly, lz));
+                self.release_check_scope((lx, ly, lz));
             } else {
                 // Random delay: 27-108 ticks at 5 Hz = 5.4-21.6 seconds.
                 // Schedule each leaf for decay at most once.
@@ -234,6 +240,14 @@ impl LeafDecaySystem {
         }
 
         dirty
+    }
+
+    /// A check that ends with no decay to schedule gives up its own scope. A leaf already scheduled to
+    /// decay keeps the scope it was scheduled with: a later check never clears it.
+    fn release_check_scope(&mut self, cell: (i32, i32, i32)) {
+        if !self.decay_set.contains(&cell) {
+            self.mill_scope.remove(&cell);
+        }
     }
 
     /// BFS from a leaf block through other leaves. Returns true if a log is
@@ -365,5 +379,106 @@ mod tests {
             block::AIR,
             "a birch leaf must decay once its only birch-log support is removed (#14)"
         );
+    }
+
+    // ── Tier 3 S3, review of C2 (C2g): a leaf decay keeps the scope it was scheduled with ──────────────
+
+    const MILL_A: (i32, i32, i32) = (0, 64, 0);
+    const MILL_B: (i32, i32, i32) = (1, 64, 0);
+    const LEAF: (i32, i32, i32) = (3, 70, 3);
+
+    /// A natural leaf a mill's felling queued (a log cell of the felled tree beside it), checked and
+    /// scheduled for decay. Returns the system holding it.
+    fn leaf_scheduled_by_a_mill(world: &mut World) -> LeafDecaySystem {
+        let mut sys = LeafDecaySystem::new();
+        world.set_block(LEAF.0, LEAF.1, LEAF.2, block::OAK_LEAVES);
+        sys.on_mill_log_felled(3, 69, 3, MILL_A, world);
+        sys.tick(world);
+        assert!(sys.decay_set.contains(&LEAF), "scheduled (no log holds it)");
+        assert_eq!(sys.mill_scope.get(&LEAF), Some(&MILL_A), "with the mill's scope");
+        sys
+    }
+
+    /// Past the longest decay delay.
+    fn run_out(sys: &mut LeafDecaySystem, world: &mut World) {
+        for _ in 0..200 {
+            sys.tick(world);
+        }
+    }
+
+    /// [D] (S3, review of C2, 2026-11-18): the scope lives on the scheduled job. A second mill's felling that
+    /// finds the leaf supported (a log was added since) does not clear it, so a decorative leaf put there
+    /// meanwhile is still protected when the first decay comes due.
+    #[test]
+    fn a_second_mills_check_never_clears_the_scope_of_a_decay_already_scheduled() {
+        let mut world = World::new();
+        let mut sys = leaf_scheduled_by_a_mill(&mut world);
+        // A supporting log arrives beside the leaf, and a second mill fells a different tree in scan range.
+        world.set_block(LEAF.0, LEAF.1 + 1, LEAF.2, block::OAK_LOG);
+        sys.on_mill_log_felled(4, 69, 4, MILL_B, &world);
+        sys.tick(&mut world);
+        assert!(sys.decay_set.contains(&LEAF), "the first decay is still scheduled");
+        assert_eq!(sys.mill_scope.get(&LEAF), Some(&MILL_A), "and still the first mill's: nothing cleared or took it");
+        // A player puts a decorative leaf where the leaf stood.
+        world.set_placed(LEAF.0, LEAF.1, LEAF.2, true);
+        run_out(&mut sys, &mut world);
+        assert_eq!(world.get_block(LEAF.0, LEAF.1, LEAF.2), block::OAK_LEAVES, "the decorative leaf survives the decay");
+    }
+
+    /// [D] (S3, review of C2, 2026-11-18): a mill's check never takes over a decay a player's break already
+    /// scheduled. That decay is an ordinary one (it takes a leaf a player has put there since, as ever); the
+    /// mill's rules do not apply to it.
+    #[test]
+    fn a_mill_check_never_takes_over_a_decay_a_players_break_scheduled() {
+        let mut world = World::new();
+        let mut sys = LeafDecaySystem::new();
+        world.set_block(LEAF.0, LEAF.1, LEAF.2, block::OAK_LEAVES);
+        sys.on_log_broken(3, 69, 3, &world);
+        sys.tick(&mut world);
+        assert!(sys.decay_set.contains(&LEAF) && !sys.mill_scope.contains_key(&LEAF), "scheduled by a player: no scope");
+        // A mill fells a tree nearby while the leaf is still a natural one the mill could bring down.
+        sys.on_mill_log_felled(4, 69, 4, MILL_A, &world);
+        sys.tick(&mut world);
+        assert!(!sys.mill_scope.contains_key(&LEAF), "the mill did not take it over");
+        world.set_placed(LEAF.0, LEAF.1, LEAF.2, true);
+        run_out(&mut sys, &mut world);
+        assert_eq!(world.get_block(LEAF.0, LEAF.1, LEAF.2), block::AIR, "the player's decay is ordinary: it ran");
+    }
+
+    /// The explicit override stays: a player's log break clears the scope of a leaf a mill had queued (but
+    /// not yet checked), so that leaf decays as an ordinary one.
+    #[test]
+    fn a_players_break_still_takes_a_queued_leaf_off_the_mills_rules() {
+        let mut world = World::new();
+        let mut sys = LeafDecaySystem::new();
+        world.set_block(LEAF.0, LEAF.1, LEAF.2, block::OAK_LEAVES);
+        sys.on_mill_log_felled(3, 69, 3, MILL_A, &world);
+        assert_eq!(sys.mill_scope.get(&LEAF), Some(&MILL_A), "queued by the mill");
+        sys.on_log_broken(4, 69, 4, &world);
+        assert!(!sys.mill_scope.contains_key(&LEAF), "a player's break owns the decay now");
+        world.set_placed(LEAF.0, LEAF.1, LEAF.2, true);
+        run_out(&mut sys, &mut world);
+        assert_eq!(world.get_block(LEAF.0, LEAF.1, LEAF.2), block::AIR, "so it decays as an ordinary leaf, placed or not");
+    }
+
+    /// The leaf-specific Plot restriction: a natural leaf inside a Plot that is not the mill author's is
+    /// never queued by the mill's felling and so never decays, while the same leaf outside it does.
+    #[test]
+    fn a_mills_felling_never_brings_down_a_leaf_in_a_plot_that_is_not_its_authors() {
+        let author = crate::authorship::AuthorKey::Npub("npub1miller".into());
+        for in_plot in [true, false] {
+            let mut world = World::new();
+            world.set_block(MILL_A.0, MILL_A.1, MILL_A.2, block::SAWMILL);
+            world.record_author(MILL_A.0, MILL_A.1, MILL_A.2, Some(&author));
+            if in_plot {
+                world.plots.push(crate::plot::PlotData::from_marker(crate::plot::PlotOwner::Npub("npub1other".into()), LEAF.0, 64, LEAF.2));
+            }
+            let mut sys = LeafDecaySystem::new();
+            world.set_block(LEAF.0, LEAF.1, LEAF.2, block::OAK_LEAVES);
+            sys.on_mill_log_felled(3, 69, 3, MILL_A, &world);
+            run_out(&mut sys, &mut world);
+            let expect = if in_plot { block::OAK_LEAVES } else { block::AIR };
+            assert_eq!(world.get_block(LEAF.0, LEAF.1, LEAF.2), expect, "in a foreign Plot: {in_plot}");
+        }
     }
 }

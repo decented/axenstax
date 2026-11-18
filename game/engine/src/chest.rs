@@ -267,7 +267,7 @@ pub const CHEST_ABSORB_RADIUS: f32 = 4.0;
 pub fn tick_chest_autocollect(world: &mut crate::world::World, ecs: &mut hecs::World) -> u32 {
     use crate::entity::{ItemEntity, Position};
     // Auto-collecting chest positions (block centres).
-    let chests: Vec<(i32, i32, i32)> = world
+    let mut chests: Vec<(i32, i32, i32)> = world
         .iter_chests()
         .filter(|(_, c)| c.tier.auto_collects())
         .map(|(p, _)| p)
@@ -275,6 +275,10 @@ pub fn tick_chest_autocollect(world: &mut crate::world::World, ecs: &mut hecs::W
     if chests.is_empty() {
         return 0;
     }
+    // [D] (S3, review of C2, 2026-11-18): a drop exactly between two chests goes to the one with the lowest
+    // cell in (x, y, z) order, not to whichever the chest map yields first (the scan keeps the first of
+    // equals, so a sorted list makes the tie-break the cell).
+    chests.sort_unstable();
     // First pass: pair each item with the nearest in-range auto-collect chest.
     let mut actions: Vec<(hecs::Entity, (i32, i32, i32))> = Vec::new();
     for (id, (pos, _item)) in ecs.query::<(&Position, &ItemEntity)>().iter() {
@@ -524,6 +528,30 @@ mod tests {
         let chest = world.chest_at((10, 64, 10)).unwrap();
         let total: u32 = chest.slots.iter().flatten().map(|s| s.count as u32).sum();
         assert_eq!(total, 5, "all 5 ingots landed in the chest");
+    }
+
+    /// [D] (S3, review of C2, 2026-11-18): a drop exactly between two auto-collecting chests goes to the one
+    /// with the lowest cell, whatever order the chests were put in (the map is hash-ordered and differs per
+    /// instance, so many fresh worlds are run in each order).
+    #[test]
+    fn an_item_exactly_between_two_chests_goes_to_the_lower_cell() {
+        use crate::entity::spawn_item;
+        for round in 0..24 {
+            let mut world = crate::world::World::new();
+            let mut cells = [(10, 64, 10), (14, 64, 10)];
+            if round % 2 == 1 {
+                cells.reverse();
+            }
+            for c in cells {
+                world.insert_chest(c, ChestData::for_tier(ChestTier::Diamond));
+            }
+            let mut ecs = hecs::World::new();
+            // Both chest centres are exactly two blocks from the item.
+            spawn_item(&mut ecs, glam::Vec3::new(12.5, 64.5, 10.5), ItemStack::new_material(MaterialId::IronIngot, 2), 1);
+            assert_eq!(tick_chest_autocollect(&mut world, &mut ecs), 1);
+            let held = |c| world.chest_at(c).unwrap().slots.iter().flatten().map(|s| s.count as u32).sum::<u32>();
+            assert_eq!((held((10, 64, 10)), held((14, 64, 10))), (2, 0), "round {round}: the lower cell took it");
+        }
     }
 
     #[test]

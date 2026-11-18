@@ -137,12 +137,16 @@ pub fn sweep(world: &mut World) -> usize {
 /// The restore check (T §11.2, "Interrupted saves"), run in the restore function that runs the Hearth
 /// sweep, after the chunks and the devices are in. First the power devices are checked against the
 /// blocks (`power::reconcile_devices_with_blocks`: a device whose kind does not fit the block at its
-/// cell is dropped, a power block with no device gets a fresh one), then the records: a record whose
+/// cell is dropped, a power block with no device gets a fresh one), power is seeded once from what is
+/// left, then the records: a record whose
 /// cell holds no Works block of its kind is dropped, and a Works block with no record gets a fresh
 /// one. A cell whose column is not in memory has no chunk file and regenerates from worldgen, which
 /// places no Works block, so it counts as missing. Returns `(records dropped, records made)`.
 pub fn restore(world: &mut World) -> (usize, usize) {
     crate::power::reconcile_devices_with_blocks(world);
+    // The restore's one power seed, from the devices that survived the check [D] (S3, review of C2,
+    // 2026-11-18): nothing seeds power before this, so a device the check dropped was never enqueued.
+    crate::power::reseed_on_load(world);
     let stale: Vec<Cell> = world
         .places
         .machines
@@ -210,6 +214,15 @@ pub fn stone_mill_stands_on_natural_stone(world: &World, cell: Cell) -> bool {
 /// Mill over anything but natural stone. `None` for every other block.
 pub fn placement_refusal(world: &World, id: BlockId, cell: Cell) -> Option<&'static str> {
     (id == block::STONE_MILL && !stone_mill_stands_on_natural_stone(world, cell)).then_some(TOAST_NEEDS_NATURAL_STONE)
+}
+
+/// The reason a Strict client gives for a Stone Mill placement its server refused, from the client's OWN
+/// view of the cell below the target [D] (S3, review of C2, 2026-11-18): the natural-stone line only when
+/// that cell is not a stone the mill could stand on. Provenance is ignored (a client may not know it, and
+/// a refusal over stone it sees was the server's other rule, a Plot or a guest's, or placed stone), and then
+/// no reason is given: the generic refusal path answers.
+pub fn strict_refusal_line(world: &World, target: [i32; 3]) -> Option<&'static str> {
+    (!is_stone_or_deepslate(world.get_block(target[0], target[1] - 1, target[2]))).then_some(TOAST_NEEDS_NATURAL_STONE)
 }
 
 /// The line a Stone Mill placed over anything but natural stone is refused with, on every path.
