@@ -21,8 +21,15 @@ pub fn deed_kind_of_block(id: BlockId) -> DeedKind {
 /// `class_of(block)`, then `boons::class_free_at` at the cell's column with the world's turn; false
 /// in Creative (which charges nothing anyway), with pace 0 and for a block in no class. The one
 /// decision of a placement, made before any taker runs.
+///
+/// BRIDGE (review of C3): false in a `--no-lend` process, whatever the Place has, so nothing is
+/// placed free before hosting or after, by the host's world or the owning server's copy (the two
+/// worlds there cannot share a free bit). Delete with `--no-lend`.
+///
+/// The Creative / pace-0 guard below is an equivalent mutant: `boons::live_place_at` already returns
+/// nothing for both, so removing it changes no answer. It stays as the decision's own statement.
 pub fn free_here(world: &World, cell: Cell, block: BlockId) -> bool {
-    if world.pace == 0 || world.places.creative {
+    if crate::hosted_server::is_no_lend() || world.pace == 0 || world.places.creative {
         return false;
     }
     super::materials::class_of(block)

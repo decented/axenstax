@@ -836,9 +836,12 @@ places, and honoured wherever the server reads the bit. Joiners stay paid in thi
 - *Takers.* `place_window(inv, slot, free)` and `joiner_inventory::check_placement(_hand)(.., free)` take the decision: a free
   placement takes nothing and a joiner's call passes `false`; `settle_joiner_placement` returns `!free` (paid) as its deed
   answer; in `serve_strict_edit` and `serve_strict_door` the decision is made before the boxed closure and moved into it.
-- *Clear sites.* `World::set_block` clears the bit on any air or fluid write (inside the write, whether or not `edit` is
-  set); `worldedit::write_cell` clears it on every cell it writes; growth clears it explicitly (`make_natural`);
-  `remove_chunk`, `retain_sections`, `discard_column` and `clear` drop the mask; eviction and restore leave it. A transformation
+- *Clear sites.* `World::set_block` clears the bit on any air, fluid or `FIRE` write (inside the write, whether or not `edit`
+  is set; fire is the one clear site for both writers, `fire::ignite` and the spread, so a free plank set alight loses its
+  bit at once and burnout leaves air; review of C3); `worldedit::write_cell` clears it on every cell it writes; growth clears
+  it explicitly (`make_natural`); `retain_sections`, `discard_column` and `clear` drop the mask, and `remove_chunk` drops it
+  only when it removes a live chunk (review of C3: it kept no mask for an evicted section that stays held, then lost it);
+  eviction and restore leave it. A transformation
   writes a non-air block and so keeps it (nothing in `apply_edit_world` touches it for one).
   `World::set_placed` does not clear the bit (the "cleared by `set_placed`" bullet above is not what was built, and growth
   clears explicitly for that reason): the placement writer sets or clears it right after `set_placed`, and a break's air write clears it.
@@ -854,6 +857,17 @@ places, and honoured wherever the server reads the bit. Joiners stay paid in thi
   replacement, from its own world, which holds no free bits). Blasts (`explosion::resolve_blast`), fire, a piston and a
   fall drop no items and never call `break_yield`: the air write clears the bit and nothing is yielded. Leaf decay,
   crop trampling and other system breaks touch no classed block.
+- *A Mirror door top (review of C3).* `process_one_edit` reads the free bit of the validated bottom half's cell (the cell
+  below, which `below_holds_a_door_bottom` just proved holds a door bottom) when the edit is an explained `DoorUpper`, and
+  passes it into `apply_edit_world` as the write's decision, so the refilled top takes the bottom's bit; breaking it
+  then drops nothing. A `DoorUpper` the server does not explain is an ordinary paid placement, as before.
+- *`--no-lend` (review of C3, BRIDGE).* One process-wide runtime flag, `hosted_server::is_no_lend()`, set by `set_no_lend`
+  from the `--no-lend` argument in `lib.rs::run` before any world is entered, never saved and never on the wire. While it is
+  set `places::free_here` (so `free_placement`, and every path that asks) is false, and `places::boons::announced_free`
+  gives 0 for `PlaceView.free` and for the Hearth window's body, so nothing is placed free in that process (before hosting or
+  after, by the host's world or the owning server's copy) and a joiner's client never claims free there (C5). Plentiful and
+  every other boon are unchanged. It says that nothing is *placed* free there, not that nothing free is ever there: see
+  §15. Delete it with `--no-lend`.
 - *Not in C3.* The wire claim and `NotFree` (C5); chunk records and interrupted saves (C4, so "after a restart" is not
   tested yet); Plans paying per cell (C3b); the Hearth window and the hotbar note (C6).
 
@@ -992,7 +1006,7 @@ Rules, inside a place where the class is in `free`:
 **The decision.** `places::materials::class_of(block) -> Option<Material>` names the block's class, and
 `places::free_here(world, cell, block) -> bool` is `class_of(block)`, then `places::boons::class_free_at` at the cell's
 column with the world's turn (built in S1, with `Material`, `Boons.free` and `place_boons`), and false in Creative or
-with pace 0. The free decision is made once, before any placement taker is called, and a free placement calls no taker
+with pace 0. It is also false in a `--no-lend` process (BRIDGE, review of C3; §15). The free decision is made once, before any placement taker is called, and a free placement calls no taker
 [D] (S3 spec check, 2026-11-18).
 
 **Free provenance.** The chunk's player-placed bit (`Chunk.placed`, read through `World::is_placed`) says only that a
@@ -1004,7 +1018,9 @@ cut short, can bring back a free block without its bit (§11.2, "Interrupted sav
 save, a Keep checkpoint and restore, a handover and world export. It is authority state: a joined client's world
 holds none, and no client predicts a free cell's yield (a break's yield is the authority's,
 `break_drops::break_yield`). Evicted chunks count as held: the map is keyed by chunk position on `World`, eviction and
-restore leave it alone, and `discard_column`, `remove_chunk`, `retain_sections` and `clear` drop it [D] (S3 spec check, 2026-11-18). The rules:
+restore leave it alone, and `discard_column`, `remove_chunk`, `retain_sections` and `clear` drop it, `remove_chunk` only when it really removes a live
+chunk (a mask beside a chunk it leaves held, an evicted one, is kept) [D] (S3 spec check, 2026-11-18; S3, review of C3,
+2026-11-18). The rules:
 - **set** by the free-placement writer right after `World::place_player_block_as`, on every path that places free:
   the local placement arms and a Plan build's free cell (both through `place_player_block_as`), and a joiner's
   accepted edit (Mirror and Strict), whose site is `apply_edit_world`'s placed branch, after `set_block`,
@@ -1015,9 +1031,11 @@ restore leave it alone, and `discard_column`, `remove_chunk`, `retain_sections` 
   `World::set_placed` itself does not touch it [D] (S3, after C3, 2026-11-18)) and by `World::set_block`
   wherever it writes air or a fluid, whether or not its `edit` flag is set, so every write that empties a cell, by any
   path, clears it. `worldedit::write_cell` (an operator write) clears the bit on every cell it writes, whatever the
-  block. Growth (`growth::advance_saplings`) clears placed, author and free explicitly on each cell it writes. A free
-  bit on a cell whose block some other non-air write swapped is kept, and that is accepted, because only
-  transformations do that [D] (S3 spec check, 2026-11-18);
+  block. Growth (`growth::advance_saplings`) clears placed, author and free explicitly on each cell it writes.
+  `World::set_block` also clears it when it writes `FIRE`: a flame consumes the block it is written over, and a
+  free plank must not carry its bit while it burns [D] (S3, review of C3, 2026-11-18). A free bit on a cell whose
+  block some other non-air write swapped is kept, and that is accepted, because apart from fire only transformations
+  do that [D] (S3 spec check, 2026-11-18);
 - **kept by a transformation.** A transformation changes a block in its cell without removing it: a meta-only change
   (a door opening), or an accepted use whose kind changes a solid block into another solid block in place, which in
   the engine today are exactly `UseKind::TapRubber`, `Till`, `Salt` and `GrowCrop` (`UseKind::transforms_in_place`
@@ -2629,6 +2647,20 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   alone. A Stone Mill the joiner preflights as natural stone (the ordinary block delta carries no placed bit) and the
   authority refuses because another player placed that stone first therefore costs the joiner its Stone Mill. That is
   the Mirror limit as built, not a mill rule; a Strict seat gets its window corrected (§11.3).
+- On a `--no-lend` host nothing is *placed* free (review of C3): one process-wide runtime flag (`hosted_server::is_no_lend`,
+  set from the command line, never saved, never on the wire) makes `places::free_here` false and announces no free class
+  (`PlaceView.free` and the Hearth window's body are 0), for the host's world and the owning server's copy alike, because
+  those are two worlds that cannot share a free bit. Plentiful and every other boon are unchanged. Residual: a free bit
+  already in the world from an earlier session (saved in its chunk files once C4 lands) can reach a `--no-lend` host, and
+  the owning server's copy may not carry it, so a joiner breaking that block there is given it. That is BRIDGE behaviour,
+  deleted together with the flag, which goes with the rest of `--no-lend`.
+- A Mirror joiner's client cannot see the free bit, so a tap on a free rubber log predicts Rubber until the refusal arrives.
+  If the player drops that Rubber first, the server may spawn it within the existing believed Q-drop bound (64, then 4 a
+  second): the same bounded belief as any Q-drop of an item the server's copy lacks. Trigger: possession enforcement (C3
+  of the multiplayer epic).
+- A Mirror tap on a cell that is no longer a log (a joiner taps the log it still sees after the host has broken it) is
+  judged `Impossible` and still lands as a placed block, as S2 specified (Mirror use verdicts are log-only). That is the
+  existing log-only possession rule (CLAUDE.md, "Possession check is log-only"), not a free-provenance gap. Same trigger.
 - A mill's felling and the leaves it sets off: the log notes that feed leaf decay (`World::note_log_fall`) and the
   mill tags on queued leaves are session only. A checkpoint taken between a felling and the decay pass loses the
   notes, so a canopy can hang there (presentation only), and a leaf a mill had queued when a checkpoint is restored

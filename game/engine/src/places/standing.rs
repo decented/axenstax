@@ -168,7 +168,7 @@ pub fn view_body(place: &Place, input: &ViewInputs<'_>) -> HearthViewBody {
         quiet_line: place.life_known && !place.alive() && place.was_alive,
         materials,
         asks: place.asks,
-        free: place_boons(place).free.0,
+        free: super::boons::announced_free(place_boons(place).free),
         members: BoundedList::new(members).expect("at most 64 names"),
         more_members,
         guests: BoundedList::new(guest_rows).expect("at most 16 guests"),

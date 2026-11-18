@@ -96,6 +96,15 @@ pub fn class_free_at(places: &Places, turn: u8, x: i32, z: i32, class: Material)
         .is_some_and(|p| p.alive() && p.rungs[class.rung().index()].is_plentiful())
 }
 
+/// Tier 3 S3 (T §6.2, review of C3) — the free classes a Place is TOLD as free: `free`'s bits, or none
+/// in a `--no-lend` process, where nothing is ever placed free (`places::free_here`). It is what
+/// `PlaceView.free` carries and what the Hearth window's body shows, so a joiner never claims free
+/// there (C5) and the window names no free class. Plentiful and every other boon are untouched.
+/// BRIDGE: the `--no-lend` half goes with the flag.
+pub fn announced_free(free: MaterialSet) -> u8 {
+    if crate::hosted_server::is_no_lend() { 0 } else { free.0 }
+}
+
 /// What a standing, alive Place grants, whatever the world's mode (T §6): the answer `boons_at`
 /// gives inside it, and the one the authority tells a joiner (`PlaceView`). `safe` is the Place's
 /// own (`is_safe`); a Place that is not alive grants nothing but that.

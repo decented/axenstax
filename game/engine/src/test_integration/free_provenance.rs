@@ -14,6 +14,7 @@ use crate::authorship::AuthorKey;
 use crate::block::{self, BlockId, WoodSpecies};
 use crate::hands::Hand;
 use crate::item::{Item, ItemStack};
+use crate::crafting::{Tool, ToolMaterial, ToolType};
 use crate::places::free_here;
 use crate::places::state::{Cell, PlaceKey, RungState, FULL};
 use crate::test_harness::TestHost;
@@ -88,13 +89,26 @@ fn a_free_block_takes_nothing_to_place_and_drops_nothing_when_broken() {
         assert!(!is_free(&h, SPOT), "{b}: the bit went with the block");
         assert!(h.server.world.free_cells.is_empty(), "{b}: and its emptied mask");
     }
-    // Stone and Iron, too: the class lists are `places::materials`, the rungs are the Place's.
+    // Stone and Iron, too: the class lists are `places::materials`, the rungs are the Place's. Each is mined
+    // with a pickaxe that is enough for it, so "yields nothing" is the free bit's and not a missing tool's;
+    // the paid control (the place short when it was placed) is mined the same way and does drop.
     for b in [block::STONE, block::COBBLESTONE, block::IRON_BLOCK] {
-        let mut h = free_world();
-        hold(&mut h, b, 3);
-        assert_eq!(h.place_held(Hand::Main, SPOT, &FOUNDER), Some((b, true)), "{b}");
-        assert_eq!(held(&h), 3, "{b}");
-        assert!(h.break_held(SPOT).drops.is_empty(), "{b}");
+        for free in [true, false] {
+            let mut h = free_world();
+            rungs(&mut h, free);
+            hold(&mut h, b, 3);
+            assert_eq!(h.place_held(Hand::Main, SPOT, &FOUNDER), Some((b, free)), "{b}, free {free}");
+            assert_eq!(held(&h), if free { 3 } else { 2 }, "{b}, free {free}");
+            let pick = Tool::new(ToolType::Pickaxe, ToolMaterial::Diamond);
+            h.server.players[0].inventory.set_slot(1, Some(ItemStack::new_tool(pick)));
+            h.server.players[0].hotbar_slot = 1;
+            let y = h.break_held(SPOT);
+            if free {
+                assert!(y.drops.is_empty() && y.gem.is_none(), "{b}: a free block yields nothing even to a good pickaxe: {y:?}");
+            } else {
+                assert!(!y.drops.is_empty(), "{b}: the paid control drops to the same pickaxe: {y:?}");
+            }
+        }
     }
 }
 
@@ -212,6 +226,10 @@ fn a_paid_block_drops_as_it_always_did() {
 
 /// Creative and a pace-0 world: a classed block placed there is paid (and Creative charges nothing
 /// anyway, so its answer is only that the decision is false).
+///
+/// `free_here`'s own Creative / pace-0 guard is an EQUIVALENT mutant: deleting it changes no answer,
+/// because `boons::live_place_at` (S1) already returns no Place for both. This test pins the answer,
+/// not the guard.
 #[test]
 fn creative_and_a_world_with_no_pace_never_decide_free() {
     let mut h = free_world();
@@ -232,6 +250,51 @@ fn creative_and_a_world_with_no_pace_never_decide_free() {
     hold(&mut h, block::GLASS, 2);
     assert_eq!(h.place_held(Hand::Main, SPOT, &FOUNDER), Some((block::GLASS, false)));
     assert_eq!(held(&h), 1);
+}
+
+// ── `--no-lend` ───────────────────────────────────────────────────────
+
+/// Review of C3 (BRIDGE, deleted with `--no-lend`) — in a `--no-lend` process nothing is placed free:
+/// a host seat's placement in a Place where Wood is free takes the block and leaves no free bit, and the
+/// Place is announced with no free class (`PlaceView.free` and the Hearth window's body are 0), while
+/// its Plentiful bits and every other boon are untouched. The control is the same place without the flag.
+#[test]
+fn a_no_lend_process_places_nothing_free_and_announces_no_free_class() {
+    use crate::places::standing::{view_body, ViewInputs};
+    use crate::places_wire::view_of;
+    let mut h = free_world();
+    let announced = |h: &TestHost| {
+        let p = &h.server.world.places.places[&key()];
+        (
+            view_of(p, false),
+            view_body(p, &ViewInputs { viewer: Some(&FOUNDER), current_name: &|_| None, guests: Vec::new(), standing_on: true }).free,
+        )
+    };
+    // The control: a lending host's process, where Wood is free here.
+    let (view, body_free) = announced(&h);
+    assert_ne!(view.free, 0, "control: the Place is announced with free classes");
+    assert_eq!(body_free, view.free, "control: and so is its window");
+    hold(&mut h, block::OAK_PLANKS, 5);
+    assert!(free_here(&h.server.world, SPOT, block::OAK_PLANKS), "control: free here");
+    assert_eq!(h.place_held(Hand::Main, SPOT, &FOUNDER), Some((block::OAK_PLANKS, true)));
+    assert_eq!(held(&h), 5);
+    assert!(is_free(&h, SPOT));
+
+    // `--no-lend`: the host's own seat pays, and no bit is made.
+    let _flag = crate::hosted_server::NoLendForTest::on();
+    assert!(!free_here(&h.server.world, (SPOT.0 + 1, SPOT.1, SPOT.2), block::OAK_PLANKS), "no free decision");
+    assert_eq!(crate::places::hooks::free_placement(&h.server.world, Some(block::OAK_PLANKS), SPOT), None, "nor a free placement");
+    let cell = (SPOT.0 + 1, SPOT.1, SPOT.2);
+    assert_eq!(h.place_held(Hand::Main, cell, &FOUNDER), Some((block::OAK_PLANKS, false)));
+    assert_eq!(held(&h), 4, "the block is taken");
+    assert_eq!(h.get_block(cell.0, cell.1, cell.2), block::OAK_PLANKS, "and placed");
+    assert!(!is_free(&h, cell), "with no free bit");
+    assert!(h.break_held(cell).drops.iter().any(|d| d.item == Item::Block(block::OAK_PLANKS)), "so it drops as a paid block");
+    let (view_nl, body_nl) = announced(&h);
+    assert_eq!(view_nl.free, 0, "PlaceView.free is 0");
+    assert_eq!(body_nl, 0, "and the Hearth window names no free class");
+    assert_eq!(view_nl, crate::places_wire::PlaceView { free: 0, ..view }, "every other field of the view is unchanged");
+    assert!(view_nl.plentiful & 2 != 0, "Wood is still Plentiful");
 }
 
 // ── Deeds ─────────────────────────────────────────────────────────────
@@ -307,6 +370,38 @@ fn the_free_bit_clears_on_any_air_or_fluid_write_and_survives_a_transformation_o
     mark(&mut w, (2, 70, 2), block::OAK_LOG);
     w.set_block(2, 70, 2, block::WATER);
     assert!(!w.is_free_cell(2, 70, 2), "a fluid clears it");
+    mark(&mut w, (3, 70, 3), block::OAK_LOG);
+    w.set_block(3, 70, 3, block::FIRE);
+    assert!(!w.is_free_cell(3, 70, 3), "a flame clears it: the block it was written over is consumed");
+}
+
+/// Review of C3 — a free plank set alight loses its bit at once, whether a hand strike lights it or the
+/// fire spreads to it (both write `FIRE` through `World::set_block`): the flame is no free block, and
+/// burnout leaves air.
+#[test]
+fn a_free_plank_set_alight_loses_its_bit_at_once() {
+    let mut h = free_world();
+    hold(&mut h, block::OAK_PLANKS, 5);
+    let beside = (SPOT.0 + 1, SPOT.1, SPOT.2);
+    assert_eq!(h.place_held(Hand::Main, SPOT, &FOUNDER), Some((block::OAK_PLANKS, true)));
+    // The neighbour has no recorded author, so the guest rule (T §7.5) never spares it from the spread.
+    h.server.world.place_player_block_as_deciding(beside.0, beside.1, beside.2, block::OAK_PLANKS, None, true);
+    assert!(is_free(&h, SPOT) && is_free(&h, beside));
+    let mut fire = crate::fire::FireSystem::new();
+    // A person of the place strikes the first plank (a block of the place is spared from anyone else).
+    assert!(fire.ignite(&mut h.server.world, SPOT.0, SPOT.1, SPOT.2, 0, Some(&FOUNDER)));
+    assert_eq!(h.get_block(SPOT.0, SPOT.1, SPOT.2), block::FIRE);
+    assert!(!is_free(&h, SPOT), "the flame holds no free bit");
+    assert!(is_free(&h, beside), "its neighbour is untouched until the fire reaches it");
+    // Spread: the fire's own events reach the neighbour, which is then a flame with no bit either.
+    for t in 1..400u64 {
+        fire.tick(&mut h.server.world, t, false, true);
+        if h.get_block(beside.0, beside.1, beside.2) == block::FIRE {
+            break;
+        }
+    }
+    assert_eq!(h.get_block(beside.0, beside.1, beside.2), block::FIRE, "the fire spread to the plank beside it");
+    assert!(!is_free(&h, beside), "and it lost its bit as it caught");
 }
 
 #[test]
@@ -342,6 +437,26 @@ fn the_free_mask_goes_where_its_chunk_goes_and_stays_where_it_is_only_evicted() 
     assert!(!w.free_cells.contains_key(&(0, 4, 2)));
     w.clear();
     assert!(w.free_cells.is_empty(), "clear");
+
+    // `remove_chunk` drops a mask only when it removes a LIVE chunk: beside an evicted chunk (still
+    // held) the mask is kept, and restoring the column brings the bit back (review of C3).
+    let mut w = World::new();
+    mark(&mut w, (1, 70, 1), block::OAK_LOG);
+    assert!(w.evict_column(0, 0));
+    w.remove_chunk(0, 4, 0);
+    assert!(w.free_cells.contains_key(&(0, 4, 0)), "an evicted chunk's mask survives a remove_chunk of its section");
+    assert!(w.restore_column(0, 0));
+    assert!(w.is_free_cell(1, 70, 1), "so the bit is still there once the column is back");
+
+    // `retain_sections` keeps the masks of the sections it keeps, live or evicted, and drops the rest.
+    let mut w = World::new();
+    for c in [(1, 70, 1), (33, 70, 1), (1, 70, 33)] {
+        mark(&mut w, c, block::OAK_LOG);
+    }
+    assert!(w.evict_column(2, 0), "one of them is evicted");
+    assert_eq!(w.free_cells.len(), 3);
+    w.retain_sections(|k| *k == (0, 4, 0) || *k == (2, 4, 0));
+    assert_eq!(w.free_cells.keys().copied().collect::<Vec<_>>(), vec![(0, 4, 0), (2, 4, 0)], "a mask goes with a section the manifest does not bind");
 }
 
 // ── A blast ───────────────────────────────────────────────────────────

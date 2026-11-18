@@ -235,8 +235,47 @@ pub enum HostWorld {
 /// server owns a second copy of the world (the pre-D1 behaviour, its
 /// host→server block-entity mirror included —
 /// [`HostedServer::mirror_host_world_state`]). Set once at startup.
-#[cfg(not(target_arch = "wasm32"))]
 static NO_LEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own `--no-lend`: the real flag is process-wide, so a test that turned it on would
+    /// switch it on under every test running beside it. This one is the calling thread's alone.
+    static TEST_NO_LEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tier 3 S3 (T §6.2, review of C3) — is this process a `--no-lend` one? One process-wide runtime
+/// flag, set from the command line before any world is entered (`set_no_lend`), never saved and never
+/// on the wire. `places::free_here` and the free classes a Place announces
+/// (`places::boons::announced_free`) read it: nothing in a `--no-lend` process is ever placed free,
+/// because its host's world and its owning server's copy are two worlds that cannot share a free bit.
+/// BRIDGE: delete with `--no-lend`. Always false on the web build, which has no flag.
+pub fn is_no_lend() -> bool {
+    #[cfg(test)]
+    if TEST_NO_LEND.with(std::cell::Cell::get) {
+        return true;
+    }
+    NO_LEND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A test's `--no-lend`, on for the calling thread until the guard drops.
+#[cfg(test)]
+pub(crate) struct NoLendForTest;
+
+#[cfg(test)]
+impl NoLendForTest {
+    pub(crate) fn on() -> Self {
+        TEST_NO_LEND.with(|c| c.set(true));
+        NoLendForTest
+    }
+}
+
+#[cfg(test)]
+impl Drop for NoLendForTest {
+    fn drop(&mut self) {
+        TEST_NO_LEND.with(|c| c.set(false));
+    }
+}
 
 /// Record the `--no-lend` command-line flag (`lib.rs::run`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -6244,7 +6283,13 @@ impl HostedServer {
         // Tier 3 S3 (T §6.2) — the placement's free decision is made once, here, before the settlement's
         // check and the world half read it. A joiner's placement is paid until its claim reaches the
         // wire (C5), so it is `false`; a free one would take nothing and earn no deed.
-        let free = false;
+        //
+        // The one exception is a door's top half (review of C3, T §6.2): a Mirror `DoorUpper` that
+        // reached here passed `below_holds_a_door_bottom`, and takes the free bit of the bottom
+        // half's cell, so the two halves never differ (breaking the top then drops nothing, as the
+        // bottom does). It is read from the validated bottom cell, before the top is written.
+        let free = joiner_use.as_ref().is_some_and(|u| u.kind == Some(crate::use_edits::UseKind::DoorUpper) && u.explained())
+            && self.server.world.is_free_cell(bc.x, bc.y - 1, bc.z);
         let mut deed = false;
         if let Some(crate::joiner_inventory::JoinerEdit::Place) = joiner_edit {
             deed |= self.settle_joiner_placement(i, bc, slot, use_hand, free);

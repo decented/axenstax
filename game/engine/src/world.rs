@@ -1252,9 +1252,14 @@ impl World {
     /// caller's). A joiner taking in a pushed all-air chunk removes its own
     /// copy rather than store an empty one: an absent section reads as open
     /// sky and costs nothing (`chunk_intake`).
+    ///
+    /// Tier 3 S3 (T §6.2, review of C3) — the section's free mask goes only when a live chunk really
+    /// went: a mask beside a chunk this call leaves held (an evicted one, which still counts as held)
+    /// is kept, so restoring that column brings its free bits back.
     pub fn remove_chunk(&mut self, cx: i32, cy: i32, cz: i32) {
-        self.chunks.remove(&(cx, cy, cz));
-        self.free_cells.remove(&(cx, cy, cz));
+        if self.chunks.remove(&(cx, cy, cz)).is_some() {
+            self.free_cells.remove(&(cx, cy, cz));
+        }
     }
 
     /// Keep slice 3 — drop every held section `named` doesn't say yes to, live or
@@ -2687,8 +2692,11 @@ impl World {
         chunk.set(lx, ly, lz, block);
         // Living world Tier 3 S3 (T §6.2) — a cell that is now empty or fluid holds no free block:
         // the bit goes with whatever emptied it (a break, a blast, a fire, a flood), whether or not
-        // `edit` is set. A non-air write keeps it (only a transformation writes one over a block).
-        if !self.free_cells.is_empty() && (block == block::AIR || block::is_fluid(block)) {
+        // `edit` is set. Fire clears it too (review of C3): a flame consumes the block it is written
+        // over, and `fire::ignite` and the spread both write `FIRE` through here, so the free bit
+        // would otherwise ride on the flame until burnout. Any other non-air write keeps it (only a
+        // transformation writes one over a block).
+        if !self.free_cells.is_empty() && (block == block::AIR || block == block::FIRE || block::is_fluid(block)) {
             self.clear_free_cell(x, y, z);
         }
         // Living world Tier 3 S1 — a Hearth gone from its cell, by any path (a break, an

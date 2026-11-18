@@ -101,7 +101,7 @@ pub fn view_of(place: &Place, member: bool) -> PlaceView {
         village: place.kind == PlaceKind::Village,
         alive: place.alive(),
         plentiful,
-        free: boons.free.0,
+        free: crate::places::boons::announced_free(boons.free),
         safe: is_safe(place),
         fed: boons.fed,
         turning: turning.map_or(NO_TURNING, |r| r.index() as u8),
