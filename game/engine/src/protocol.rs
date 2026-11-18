@@ -1287,7 +1287,7 @@ pub struct EntityInteractPacket {
 /// v100 `SiteBoard`). Wire-stable, APPEND ONLY: Eat = 0,
 /// Sleep = 1, Craft = 2, Drop = 3, GrantUnfit = 4, UseBlock = 5, Shoot = 6,
 /// PlaceCart = 7, Cast = 8, Reel = 9, PlanMinted = 10, Attach = 11, Detach = 12,
-/// OpenGrave = 13, CreativeGive = 14, SiteBoard = 15
+/// OpenGrave = 13, CreativeGive = 14, SiteBoard = 15, Hearth = 16 (v103)
 /// (pinned on the wire bytes by `item_action_packets_round_trip`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ItemAction {
@@ -1415,6 +1415,14 @@ pub enum ItemAction {
     /// client holding the chunk as a `BlockView::SiteBoard`. Anyone may do any op.
     /// Claims nothing from the hand.
     SiteBoard { pos: [i32; 3], op: crate::site_board::Op },
+    /// v103 (Tier 3 S2, step B5a) — an op on the Hearth at `cell`: today only
+    /// [`HearthOp::Welcome`], a person of the place welcoming the present guest `token`
+    /// names (T §7.3, §11.3). The authority decides everything (`places::standing::welcome`:
+    /// standing on, a standing Place's Hearth at `cell`, the asker a member within reach, the
+    /// token in the guest list built now) and answers with an `ItemActionOutcome`; anything
+    /// else is refused with the one note `ItemNote::NoSuchGuest`. Claims nothing from the
+    /// hand, predicts nothing: the new membership shows with the next `HearthReply`.
+    Hearth { cell: [i32; 3], op: crate::hearth_wire::HearthOp },
 }
 
 /// C3c-2 (v81) — the weapon an [`ItemAction::Shoot`] fires. Wire-stable,
@@ -1432,7 +1440,8 @@ pub enum ShotWeapon {
 /// [`peek_item_action_variant`]). The order is Eat = 0, Sleep = 1, Craft = 2,
 /// Drop = 3, GrantUnfit = 4 (v76), UseBlock = 5 (v79), Shoot = 6,
 /// PlaceCart = 7, Cast = 8, Reel = 9 (v81), PlanMinted = 10 (v83), Attach = 11,
-/// Detach = 12 (v84), pinned by `item_action_packets_round_trip`.
+/// Detach = 12 (v84), OpenGrave = 13, CreativeGive = 14, SiteBoard = 15 (v100),
+/// Hearth = 16 (v103), pinned by `item_action_packets_round_trip`.
 pub mod item_action_variant {
     /// `ItemAction::Drop`, paced by the joiner's drop bucket.
     pub const DROP: u32 = 3;
@@ -3127,7 +3136,13 @@ pub struct ServerAnnouncePacket {
 ///   allocated by the client per view (1 for the first `Open` of a connection); server to client
 ///   `HearthReply { hearth, incarnation, view: Option<HearthViewBody> }`, `None` meaning closed.
 ///   A full body is about 3 KiB: at most 64 names and 16 guests, each name 32 bytes.
-pub const PROTOCOL_VERSION: u32 = 102;
+///
+/// - v103 (2026-11-18, Tier 3 S2, the Welcome): `ItemAction::Hearth { cell, op }` (= 16,
+///   appended) with `HearthOp::Welcome { token: GuestToken }` (appended after `Close`), the
+///   member's Welcome of a present guest (T §7.3, §11.3); `ItemNote::NoSuchGuest` (33), the one
+///   refusal ("That traveller isn't here now."). This is **S2's one bump**. A v102 peer cannot
+///   decode the new variants, so the bump refuses it at join.
+pub const PROTOCOL_VERSION: u32 = 103;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3340,7 +3355,8 @@ mod tests {
         // v100 — living world Tier 2 S7: Site Board (379), ItemAction::SiteBoard, BlockView::SiteBoard.
         // v101 — off-hand plan slice 2: the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
         // v102 — Tier 3 S1: `WorldRules.pace` (packets 80 and 82 and block 381 follow in the same version).
-        assert_eq!(super::PROTOCOL_VERSION, 102);
+        // v103 — Tier 3 S2: `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
+        assert_eq!(super::PROTOCOL_VERSION, 103);
     }
 
     #[test]
@@ -4118,7 +4134,8 @@ mod tests {
         // v101 (off-hand review 4, appended before any build): `EntityUpdate.flags2` (`entity_flags2::BREED_BLOCKED`, `OWN_PET`).
         // v101 (off-hand plan slice 2): the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
         // v102 (Tier 3 S1, the Places slice): `WorldRules.pace`, appended last.
-        assert_eq!(PROTOCOL_VERSION, 102);
+        // v103 (Tier 3 S2, the Welcome): `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
+        assert_eq!(PROTOCOL_VERSION, 103);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -4587,6 +4604,36 @@ mod tests {
             }
             assert_eq!(&payload[25 + extra..29 + extra], &9u32.to_le_bytes(), "events_applied");
             assert_eq!(&payload[29 + extra..], &0u32.to_le_bytes(), "and the hand (v101) closes it");
+        }
+        // v103 (Tier 3 S2) — Hearth = 16: the cell, then the op (`HearthOp::Welcome` = 3, appended
+        // after Open = 0, Refresh = 1, Close = 2), then the token (`GuestToken::Seat` = 0,
+        // `Joiner` = 1).
+        for (token, variant, tail) in [
+            (crate::hearth_wire::GuestToken::Seat { seat: 3 }, 0u32, vec![3u8]),
+            (crate::hearth_wire::GuestToken::Joiner { slot: 2, generation: 7 }, 1, {
+                let mut t = vec![2u8];
+                t.extend_from_slice(&7u32.to_le_bytes());
+                t
+            }),
+        ] {
+            let hearth = ItemActionPacket {
+                seq: 25,
+                action: ItemAction::Hearth { cell: [-5, 70, 12], op: crate::hearth_wire::HearthOp::Welcome { token } },
+                events_applied: 9,
+                hand: crate::hands::Hand::Main,
+            };
+            let bytes = serialize_packet(PacketType::ItemAction, &hearth);
+            let (_, payload) = deserialize_header(&bytes).unwrap();
+            assert_eq!(safe_deserialize::<ItemActionPacket>(payload).unwrap(), hearth);
+            assert_eq!(&payload[4..8], &16u32.to_le_bytes(), "Hearth = 16");
+            assert_eq!(&payload[8..12], &(-5i32).to_le_bytes(), "the cell");
+            assert_eq!(&payload[16..20], &12i32.to_le_bytes());
+            assert_eq!(&payload[20..24], &3u32.to_le_bytes(), "HearthOp::Welcome = 3");
+            assert_eq!(&payload[24..28], &variant.to_le_bytes(), "the token's variant");
+            assert_eq!(&payload[28..28 + tail.len()], &tail[..], "the token");
+            let end = 28 + tail.len();
+            assert_eq!(&payload[end..end + 4], &9u32.to_le_bytes(), "events_applied");
+            assert_eq!(&payload[end + 4..], &0u32.to_le_bytes(), "and the hand closes it");
         }
 
         let outcome = ItemActionOutcomePacket {

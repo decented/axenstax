@@ -298,6 +298,9 @@ pub struct PlayerSlot {
     /// Hearth the server then sends back at that cell is a refused break, and the client shows
     /// the line its knowledge of the place picks (`hearth_ui::break_refused_line`).
     pub hearth_break_tried: Option<([i32; 3], web_time::Instant)>,
+    /// Tier 3 S2 (§7.3) — what the Hearth window shows of a Welcome: the guest whose button waits
+    /// for its answer, and the refusal note. Reset when a window opens or closes.
+    pub hearth_welcome: crate::hearth_ui::WelcomeState,
     /// Spec 33 Mob Bounty Board — world-space position of a
     /// BOUNTY_BOARD the player has open. None = no bounty UI is
     /// showing. Set on right-click; cleared on Close / Esc / break.
@@ -538,6 +541,7 @@ impl PlayerSlot {
             open_site_board: None,
             open_hearth: None,
             hearth_break_tried: None,
+            hearth_welcome: crate::hearth_ui::WelcomeState::default(),
             open_bounty_board: None,
             open_tip_jar: None,
             open_repair_bench: None,

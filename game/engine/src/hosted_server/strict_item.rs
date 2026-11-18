@@ -236,6 +236,31 @@ impl HostedServer {
         true
     }
 
+    /// Tier 3 S2 (T §7.3, §11.3) — a Strict seat's typed Welcome (`ItemAction::Hearth`): judged
+    /// by the one authority function (`welcome_for_joiner`, the one Mirror's request reaches), then
+    /// a terminal `Accepted` or `Refused` row and an `ItemActionOutcome`, on the pattern of
+    /// `serve_strict_sleep`. It claims no item and reads no window (so the owed-correction gate
+    /// never holds it, `owed_protection_holds`) and the client predicts nothing (membership shows
+    /// with the next `HearthReply`), so every refusal is a world fact: the one note and a `Refused`
+    /// row, uncorrected. A replay of the request gets the same terminal result through
+    /// `receive_typed_action`'s duplicate path and never reaches here again.
+    pub(super) fn serve_strict_hearth(&mut self, i: usize, action: ActionHeader, req: &protocol::ItemActionPacket, cell: [i32; 3], op: crate::hearth_wire::HearthOp) -> bool {
+        let included = self.server.players[i].window_events.last_number();
+        let Some(result) = self.prepare_typed_result(i, action, ActionFate::Accepted, included) else {
+            self.pause_typed_action(i, StrictTeardown::FellBehind, "Welcome result history is full"); return false;
+        };
+        if self.welcome_for_joiner(i, cell, op).is_err() {
+            // The reserved row is dropped; its capacity is reused by the refusal's own row.
+            drop(result);
+            return self.refuse_item_world_fact(i, action, req, ItemNote::NoSuchGuest);
+        }
+        let outcome = protocol::ItemActionOutcomePacket { seq: req.seq, accepted: true, consume_held: 0, note: ItemNote::None.to_wire(), window_event: 0, wear_held: false, bite_after: 0 };
+        let packet = protocol::serialize_packet(protocol::PacketType::ItemActionOutcome, &outcome);
+        self.complete_typed_result(i, action, ActionFate::Accepted, result);
+        self.send_to_joined_slot(i, &packet);
+        true
+    }
+
     /// A world fact refuses joiner `i`'s eat or give: Mirror's
     /// `ItemActionOutcome { accepted: false, note }`, then the `Refused` row
     /// alone, uncorrected (the client predicted nothing).

@@ -20,7 +20,7 @@ fn member(place: &mut Place, key: &str, last_name: &str) {
 }
 
 fn inputs<'a>(viewer: Option<&'a AuthorKey>, names: &'a dyn Fn(&AuthorKey) -> Option<String>) -> ViewInputs<'a> {
-    ViewInputs { viewer, current_name: names, guests: Vec::new() }
+    ViewInputs { viewer, current_name: names, guests: Vec::new(), standing_on: true }
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn guests_are_named_sorted_and_held_to_sixteen_and_welcome_needs_a_member_and_a_
         .map(|i| (GuestToken::Joiner { slot: i as u8, generation: 1 }, format!("g{i:02}")))
         .collect();
     let with = |viewer: Option<&AuthorKey>| {
-        view_body(&p, &ViewInputs { viewer, current_name: &|_| None, guests: guests.clone() })
+        view_body(&p, &ViewInputs { viewer, current_name: &|_| None, guests: guests.clone(), standing_on: true })
     };
     let as_member = with(Some(&me));
     assert_eq!(as_member.guests.as_slice().len(), MAX_GUESTS);

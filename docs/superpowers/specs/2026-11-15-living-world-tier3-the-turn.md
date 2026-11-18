@@ -1119,7 +1119,7 @@ can be reached at a day mark while the guest is away (Built and Tended are count
 row then carries the name the pending row last saw.
 
 The world keeps, per place, a pending row for each guest who has done a deed, a Shelf transfer, or a placement or
-planting that could count towards Built or Tended there (§11.2): the kinds earned, whether they were welcomed, the
+planting that could count towards Built or Tended there, or been welcomed (§7.3) (§11.2): the kinds earned, whether they were welcomed, the
 Shelf day and net, the lived day of their last deed and the last name seen. A row is removed when the player becomes
 a member, and dropped when 30 lived days pass with no new deed (`lived_day.saturating_sub(last_deed_lived_day) >=
 30`; a row made by a transfer, a placement or a planting alone counts from the day it was made).
@@ -1209,6 +1209,14 @@ name, each with a Welcome button. A welcomed guest needs **one deed fewer** (nev
 guest per place, recorded in the guest's pending row; any member may give it; it cannot be taken back; there is no
 way to un-welcome, vote, block or remove. Removing a player is the operator's job (kick and ban, as built). The
 authority decides every welcome; the client never predicts one (§11.3).
+
+A guest already welcomed in a place is **not listed** there, so every listed guest has a working button. A welcome
+makes the guest's pending row if it has none: nothing earned, `gave_net` 0, `gave_day` today, `last_deed_lived_day`
+today's lived day (the 30-day drop counts from the day the row was made, as for a row a transfer makes) and
+`last_name` the guest's sanitised roster name; an existing row keeps its timestamps and its earned kinds, and only
+`welcomed` changes. **A welcome never admits by itself:** it makes one deed enough, never none (`deeds_needed` is
+never below 1), and admission stays at the day mark (§7.2). With standing off (no pace, or Creative) no welcome
+lands and the window's `may_welcome` is false.
 
 ### 7.4 How it shows (J10)
 - **The Hearth's roll.** The Hearth window (a village's hearth's too) has a page "People of this place" listing
@@ -1936,7 +1944,16 @@ GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
   (`ServerPlayer.attach_gen`), valid while `GameServer::is_joiner_of_gen(slot, generation)` holds; a reconnect gives
   the slot a new generation, so every token from before is stale. A local seat's is `Seat { seat }`, valid while that
   seat is present and alive (in standalone, a seat of `GameState`; on a hosted world, a slot whose `server_simulated`
-  is false). The two kinds are told apart by the variant, never by a reserved generation number.
+  is false). The two kinds are told apart by the variant, never by a reserved generation number. **One rule lists them**
+  (`places::standing::guests_of(place, candidates)`): a candidate is a body with its standing key, token, roster name,
+  position and whether it is alive; a guest is a living candidate standing in the Place's footprint with a standing
+  key who is not a member and is **not already welcomed in this Place**, at most 16, sorted as the window sorts them
+  (lower-cased name, then token). The window's list and the Welcome's token check both come from it, each fed by
+  the one candidate source of its authority (`HostedServer::guest_candidates`: its players, a local slot as `Seat`
+  under `AuthorKey::Local`, a joiner with a verified key as `Joiner` under its npub, a keyless joiner never; a
+  standalone `GameState`: its seats). A lending host's own window and its local Welcome use the server's source, so a
+  host seat sees, and can welcome, joiner guests. A welcomed guest leaves the list, so every listed guest has a
+  working button; `HearthViewBody` is unchanged by it.
 - **Incarnation of a view**: the client allocates it [P]. Each `Open` carries a new number from the client's own counter
   for that connection (1 for the first `Open`, one more for each after; `u64`, never reused while the connection
   lasts); its `Refresh` and `Close` carry the same number. The server keeps, per joiner slot, the hearth and
@@ -1954,12 +1971,15 @@ GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
 - **Local seats** (standalone, a lending host's and `--solo-hosted` seats, split-screen included) open the same window
   from the authority's own table, with no packet: `hearth_ui` builds the same `HearthViewBody` through the same
   function the server uses (`places::standing::view_body`), with the same reach, guest and token rules.
-- **Welcome** (S2) is `ItemAction::Hearth { cell, op: Welcome { token } }` for a joiner, and a direct call to
-  `places::standing::welcome(world, cell, actor, token)` for a local seat. The authority checks that the actor is a
-  member and within reach, that the Place stands at `cell`, and that the token is valid (above) and names a present
-  guest in the footprint, not a member and not already welcomed; anything else is refused with the note "That
-  traveller isn't here now.". Membership is never predicted: a joined client shows the result when the outcome and the
-  next `HearthReply` arrive; a local seat sees it at once.
+- **Welcome** (S2) is `ItemAction::Hearth { cell, op: HearthOp::Welcome { token } }` for a joiner, and a direct call to
+  `places::standing::welcome(world, cell, actor, token, candidates, today)` for a local seat: one function decides
+  every welcome for every path. It refuses unless standing is on (a pace, not Creative: the gate of `hooks.rs`),
+  a standing Place's Hearth stands at `cell`, the actor's key is a member, the actor is within reach (a joiner's is
+  the reach a container open uses on the server, `container_in_server_reach`; a local seat's is the one the Hearth
+  window uses, `container_in_reach`), and the token names a guest in the list above, built now; anything else is
+  refused with the one note "That traveller isn't here now." (`ItemNote::NoSuchGuest`, shown in the window). On
+  success it sets `welcomed` on the guest's pending row (§7.3). Membership is never predicted: a joined client
+  shows the result when the outcome and the next `HearthReply` arrive; a local seat sees it at once.
   - Mirror: the `ItemAction` packet (62) and its `ItemActionOutcome` (63), served by `item_actions` on the
     authority.
   - Strict: `ItemAction::Hearth` joins the typed item actions the server recognises (`hosted_server/actions.rs`,
@@ -1998,8 +2018,28 @@ written), at most 64 with `more_members`; `quiet_line` is `life_known && !alive 
 column's key and `hearth_y`); the authority decides again. The refusal line for a joiner's refused Hearth break is shown when a
 Hearth is sent back into the cell a seat tried to break within the last 5 seconds (`GameState::note_hearth_sent_back`): the
 line is picked by `hearth_ui::break_refused_line` from the open view's, else the last Hearth view's, else the `PlaceState`
-view's stage and `you_are_member`, and is "Only people of this place can change that." when nothing is known. Welcome is not
-built: the window's guests section is its place, and `HearthViewBody.guests` and `may_welcome` are on the wire already.
+view's stage and `you_are_member`, and is "Only people of this place can change that." when nothing is known. Welcome was left
+for S2 (its place is the window's guests section; `HearthViewBody.guests` and `may_welcome` were on the wire already): see the
+S2 paragraph below.
+
+**As built (S2, step B5a): the Welcome.** One guest rule and one decision. `places::standing` holds the pure half
+(`Candidate`, `Guest`, `guests_of`, `welcome_row`) and `places::hooks` the world half (`welcome`, `Actor`, `standing_on`,
+`WelcomeRefused`), re-exported from `places::standing`. `welcome` takes `today` (the day of the authority's
+`tick_counter`, `shelf::day_of_tick`) beside the spec's arguments, for the row's `gave_day`. `view_body` takes
+`ViewInputs.standing_on`, so `may_welcome` is false whenever standing is off. The wire is `ItemAction::Hearth` (= 16) with
+`HearthOp::Welcome { token }` appended (= 3), `ItemNote::NoSuchGuest` (33), and `PROTOCOL_VERSION` 102 to 103 (Spec 04
+v103); a `HearthRequest` carrying `Welcome` is ignored. Mirror serves it through `item_actions` (`serve_hearth_item`) and,
+because Mirror item actions keep no row per request, remembers the last 16 answers per connection by request number
+(`HearthSlot::welcome_answered`), so a replay is answered as the first was and changes nothing more. Strict recognises it
+beside `Eat`, `CreativeGive`, `Drop`, `Sleep` and `Shoot`, `predicts_nothing`, serves it with `serve_strict_hearth` (a terminal
+`Accepted` or `Refused` row, uncorrected, and the same outcome), and a replay takes `receive_typed_action`'s duplicate path.
+The owed-correction gate (§7.5) lets a Welcome through: it reads the Place table and the bodies, never the client's window.
+A local seat's button calls `welcome` directly (`GameState::welcome_as_local_seat`) with the candidates of its authority
+(`HostedServer::guest_candidates` when the game has a hosted server, else its own seats). The window (`hearth_ui`) draws a
+Welcome button beside each listed guest when `may_welcome`; a pressed button shows as waiting (`WelcomeState`, five
+seconds at most, or until the guest is no longer listed) until the outcome; a refusal shows its note under the list for four
+seconds, in the window. Names go through `display_text::sanitise`. Pinned by `test_integration::places_welcome` and
+`hosted_server::c3d_welcome_tests`.
 
 ### 11.4 What the player sees
 - The **Hearth window** (packet 82): the place's stage, the five materials each as Short, Turning (one of four steps

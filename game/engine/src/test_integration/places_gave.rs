@@ -139,7 +139,8 @@ fn a_feast_records_feasted_for_the_holder_and_a_guest_with_a_share_not_a_member(
 // ── Two deeds and standing_deeds ──────────────────────────────────────────────────────────────
 
 /// Two deeds make a guest of the place, at the next day mark and not before. (Gave and Feasted
-/// here; the Welcome half, a Welcome plus one deed, is B5's.)
+/// here; the Welcome half, a real Welcome plus one deed, is
+/// `places_welcome::a_welcomed_guest_earning_built_alone_is_admitted_at_the_next_day_mark`.)
 #[test]
 fn two_deeds_make_a_guest_of_the_place_and_a_welcome_makes_it_one() {
     let mut h = deed_world();
@@ -155,8 +156,7 @@ fn two_deeds_make_a_guest_of_the_place_and_a_welcome_makes_it_one() {
     assert!(!is_member(&h.server.world, &guest()), "but admission waits for the day mark");
     day_mark(&mut h, 5);
     assert!(is_member(&h.server.world, &guest()), "two kinds, admitted at the next day mark");
-    // B5: the Welcome half (one welcome plus one deed makes a guest of the place) is written with
-    // Welcome in step B5.
+    // The Welcome half (one welcome plus one deed) is the sibling named above, driven by a real Welcome.
 }
 
 /// With `standing_deeds` 1 a single deed admits, at the day mark.

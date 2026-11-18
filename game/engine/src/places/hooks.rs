@@ -7,8 +7,9 @@ use crate::authorship::AuthorKey;
 use crate::block::{self, BlockId};
 use crate::world::World;
 
-use super::standing::{self, CellFacts, DeedKind};
+use super::standing::{self, CellFacts, Candidate, DeedKind};
 use super::state::{Cell, PlaceKey};
+use crate::hearth_wire::GuestToken;
 
 /// The deed a block counts for, if it is one a player placed: a crop or a sapling is Tended, any
 /// other block Built.
@@ -41,6 +42,12 @@ pub fn cell_facts(world: &World, cell: Cell) -> Option<CellFacts> {
 /// Nothing is judged where there is no turn (pace 0) or in Creative (T §7.2), or where no Place stands.
 fn off(world: &World) -> bool {
     world.pace == 0 || world.places.creative || world.places.places.is_empty()
+}
+
+/// Is standing on: the world has a pace and is not in Creative (the gate every hook here uses)?
+/// `true` also needs a Place to exist, since there is nothing to judge otherwise.
+pub fn standing_on(world: &World) -> bool {
+    !off(world)
 }
 
 /// The key of the Place whose footprint holds `cell`, if any.
@@ -195,4 +202,62 @@ pub fn refresh_names(world: &mut World, present: &[PresentName]) {
             standing::refresh_name(place, &who.key, &who.name);
         }
     }
+}
+
+/// Who is welcoming (T §7.3): the actor's standing key (`None` for a joiner with no verified key),
+/// its eye, and which reach applies: a joiner's is the server's ([`crate::container_window::container_in_server_reach`],
+/// with its slack), a local seat's the Hearth window's own ([`crate::container_window::container_in_reach`]).
+#[derive(Clone, Debug)]
+pub struct Actor {
+    pub key: Option<AuthorKey>,
+    pub eye: glam::Vec3,
+    pub joiner: bool,
+}
+
+/// A Welcome was refused, for any reason: the one refusal, whose note is
+/// [`super::hearth::TOAST_NO_SUCH_GUEST`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WelcomeRefused;
+
+/// Welcome the guest `token` names (T §7.3, §7.4): the one decision for every path (a Mirror or a
+/// Strict joiner's `ItemAction::Hearth`, a local seat's button). `Err(WelcomeRefused)` is the one refusal, whose
+/// note is [`super::hearth::TOAST_NO_SUCH_GUEST`]; it is given unless every one of these holds:
+/// - standing is on (a pace, not Creative: the same gate as every hook here);
+/// - a standing Place's Hearth stands at `cell`;
+/// - the actor's key is a member of that Place (the founder has a member row);
+/// - the actor is within reach of the Hearth;
+/// - `token` names a guest in [`standing::guests_of`], built now from `candidates`.
+///
+/// On success `welcomed` is set on the guest's pending row, made if there is none
+/// ([`standing::welcome_row`]); a welcome never admits by itself. `today` is the day of the
+/// authority's `tick_counter` (`shelf::day_of_tick`).
+pub fn welcome(
+    world: &mut World,
+    cell: [i32; 3],
+    actor: &Actor,
+    token: GuestToken,
+    candidates: &[Candidate],
+    today: u32,
+) -> Result<(), WelcomeRefused> {
+    if off(world) || world.get_block(cell[0], cell[1], cell[2]) != block::HEARTH {
+        return Err(WelcomeRefused);
+    }
+    let in_reach = if actor.joiner {
+        crate::container_window::container_in_server_reach(actor.eye, cell)
+    } else {
+        crate::container_window::container_in_reach(actor.eye, cell)
+    };
+    if !in_reach {
+        return Err(WelcomeRefused);
+    }
+    let lived_day = world.use_record.lived_day();
+    let Some(place) = super::protect::standing_hearth_at(&world.places, (cell[0], cell[1], cell[2])) else { return Err(WelcomeRefused) };
+    if !standing::is_member(place, actor.key.as_ref()) {
+        return Err(WelcomeRefused);
+    }
+    let Some(guest) = standing::guests_of(place, candidates).into_iter().find(|g| g.token == token) else { return Err(WelcomeRefused) };
+    let pk = place.key;
+    let Some(place) = world.places.places.get_mut(&pk) else { return Err(WelcomeRefused) };
+    standing::welcome_row(place, &guest.key, &guest.roster_name, today, lived_day);
+    Ok(())
 }

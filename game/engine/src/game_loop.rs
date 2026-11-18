@@ -23638,6 +23638,32 @@ impl super::GameState {
         crate::strict_requests::NoPrediction::check(no_prediction, &p.crafting_ui, &p.inventory, &p.armour_slots, &p.offhand);
     }
 
+    /// Tier 3 S2 (T §7.3, §11.3) — player `pidx` (a joined seat) welcomes the guest `token` names at
+    /// the Hearth at `cell`: `ItemAction::Hearth`, through [`Self::route_item_request`] (ONE reserved
+    /// typed `ActionIntent::Item` on a Strict seat, Mirror's legacy request otherwise). Claims nothing
+    /// and predicts nothing: membership shows with the outcome and the next `HearthReply`. Returns
+    /// whether a request went out.
+    pub(crate) fn send_welcome_request(&mut self, pidx: usize, cell: [i32; 3], token: crate::hearth_wire::GuestToken) -> bool {
+        if self.pack_window_frozen(pidx) { return false; }
+        let hot = self.players[pidx].hotbar_slot;
+        let pending = crate::joiner_actions::Pending {
+            kind: crate::joiner_actions::Asked::Welcome { token },
+            mob: None,
+            hotbar_slot: hot,
+            held: None,
+            hand: crate::hands::Hand::Main,
+        };
+        let action = crate::protocol::ItemAction::Hearth { cell, op: crate::hearth_wire::HearthOp::Welcome { token } };
+        let no_prediction = {
+            let p = &self.players[pidx];
+            crate::strict_requests::NoPrediction::begin(self.remote_client.as_ref(), &p.crafting_ui, &p.inventory, &p.armour_slots, &p.offhand, "welcome")
+        };
+        self.route_item_request(pidx, pending, action);
+        let p = &self.players[pidx];
+        crate::strict_requests::NoPrediction::check(no_prediction, &p.crafting_ui, &p.inventory, &p.armour_slots, &p.offhand);
+        true
+    }
+
     /// C3b-2 — player `pidx` (a joiner) right-clicked the `kind` block at
     /// `cell` (a composter, drying rack, campfire, item frame or hive): ask
     /// the server, which runs the shared rule (`block_use`) on its REAL one.
@@ -24101,6 +24127,16 @@ impl super::GameState {
         let note = crate::item_actions::ItemNote::from_wire(out.note);
         if request.kind == crate::joiner_actions::Asked::CreativeGive && !out.accepted && note == crate::item_actions::ItemNote::InventoryFull {
             self.toast = Some(("Inventory full — make room first".into(), Instant::now() + Duration::from_secs(3)));
+        }
+        // Tier 3 S2 (T §7.3) — a Welcome's answer: the button stops waiting; a refusal shows its one
+        // note in the Hearth window. Nothing else changes: membership shows with the next `HearthReply`.
+        if matches!(request.kind, crate::joiner_actions::Asked::Welcome { .. }) {
+            let state = &mut self.players[0].hearth_welcome;
+            state.waiting = None;
+            if !out.accepted {
+                state.refused_at = Some(Instant::now());
+            }
+            return;
         }
         if out.accepted {
             match request.kind {

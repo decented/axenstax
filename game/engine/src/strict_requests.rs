@@ -229,7 +229,7 @@ pub fn route_item(
     mut packet: protocol::ItemActionPacket,
 ) -> Result<Option<ActionHeader>, String> {
     let Some(remote) = remote.filter(|r| shot_goes_typed(Some(&**r))) else { return Ok(None) };
-    debug_assert!(matches!(packet.action, protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. }), "route_item carries an eat, a give or a sleep");
+    debug_assert!(matches!(packet.action, protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. }), "route_item carries an eat, a give, a sleep or a Welcome");
     ui.sync_auto_refill_joined(remote, inv, armour, offhand)?;
     let slot = u8::try_from(pending.hotbar_slot).unwrap_or(u8::MAX);
     let recipe = ItemRecipe { slot, digest: ui.digest(inv, armour, offhand) };

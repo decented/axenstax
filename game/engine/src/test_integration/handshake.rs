@@ -271,7 +271,8 @@ fn protocol_version_is_the_pinned_value() {
     // v100 (living world Tier 2 S7): block id 379; ItemAction::SiteBoard; BlockView::SiteBoard.
     // v101 (off-hand plan slice 2): the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
     // v102 — Tier 3 S1 (the Places slice): `WorldRules.pace`.
-    assert_eq!(protocol::PROTOCOL_VERSION, 102);
+    // v103 — Tier 3 S2 (the Welcome): `ItemAction::Hearth`, `HearthOp::Welcome`, `ItemNote::NoSuchGuest`.
+    assert_eq!(protocol::PROTOCOL_VERSION, 103);
 }
 
 #[test]

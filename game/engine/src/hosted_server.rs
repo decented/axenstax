@@ -103,6 +103,8 @@ mod c3d_shelf_tests; // Tier 3 S2 B4b: the Shelf hook for a Strict joiner.
 #[cfg(test)]
 mod c3d_owed_protection_tests; // Tier 3 S2 (T §7.5): a Strict seat while a protection correction is owed.
 #[cfg(test)]
+mod c3d_welcome_tests; // Tier 3 S2 B5a (T §7.3, §11.3): the Welcome, Mirror and Strict, on real clients.
+#[cfg(test)]
 mod strike_tests; // Tier 3 S2 B1 — a Strict seat sends no strike; a Mirror joiner's fence gate opens, nothing burns.
 #[cfg(test)]
 mod c3d_fed_tests;
@@ -2988,6 +2990,10 @@ impl HostedServer {
             // Living world Tier 2 S7 (v100) — an op on a Site Board's list.
             protocol::ItemAction::SiteBoard { pos, op } => {
                 return self.serve_site_board(i, req.seq, *pos, *op);
+            }
+            // Tier 3 S2 (v103) — a member's Welcome of a present guest (`hearth_view.rs`).
+            protocol::ItemAction::Hearth { cell, op } => {
+                return self.serve_hearth_item(i, req.seq, *cell, *op);
             }
         };
         let (accepted, consume_held, note) = match served {

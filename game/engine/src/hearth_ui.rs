@@ -3,23 +3,67 @@
 //! Using a Hearth that a standing Place names opens a window about that place: its stage, the
 //! five materials each as Short, Turning (one of four steps in words, never a bar or a number)
 //! or Plentiful, "This place has gone quiet." only when the body says so (§4.6), what the place
-//! is short of (§4.7) and the roll of its people (§7.4). Welcome for a member, with the present
-//! guests, is S2's: its place in the window is the guests section.
+//! is short of (§4.7) and the roll of its people (§7.4). Below the roll, the present guests (§7.3),
+//! each with a Welcome button for a member (S2): a button, never a key or a bindable action. A
+//! press is reported as [`HearthUiOutcome::Welcome`] and the caller sends it (a joined seat's
+//! request) or runs it (a local seat's call); a pressed button shows as waiting until the answer,
+//! and a refusal shows its one note under the list ([`WelcomeView`]).
 //!
 //! Pure render: it changes nothing. The body is `places::standing::view_body`'s, built by the
 //! authority and sent for a joiner (packet 82) and built in place for a local seat, so the
 //! window cannot tell which it was given. Opening runs through the existing `Action::Use`, and
 //! the one gesture hint reads `Bindings::hint(Action::Use)`: no key or button is named here.
 
-use crate::hearth_wire::{HearthViewBody, STATE_PLENTIFUL, STATE_TURNING};
+use crate::hearth_wire::{GuestToken, HearthViewBody, STATE_PLENTIFUL, STATE_TURNING};
 use crate::keybindings::{Action, Bindings};
-use crate::places::hearth::{TOAST_BELONGS, TOAST_GUEST, TOAST_NOT_YET};
+use crate::places::hearth::{TOAST_BELONGS, TOAST_GUEST, TOAST_NOT_YET, TOAST_NO_SUCH_GUEST};
 
 /// What the player did this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HearthUiOutcome {
     InProgress,
     Closed,
+    /// A member pressed Welcome beside the guest this token names (T §7.3).
+    Welcome(GuestToken),
+}
+
+/// What the window shows of a Welcome: the guest whose button was pressed and has no answer yet
+/// (the button reads as waiting and cannot be pressed again), and whether the authority refused one
+/// (the one note, [`NO_SUCH_GUEST_NOTE`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WelcomeView {
+    pub waiting: Option<GuestToken>,
+    pub refused: bool,
+}
+
+/// Per seat: the Welcome state the window is drawn with, kept by the game (`GameState`). A press
+/// that is not answered within [`WELCOME_WAIT`] stops waiting, so a lost answer never leaves a
+/// button dead.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WelcomeState {
+    pub waiting: Option<(GuestToken, web_time::Instant)>,
+    pub refused_at: Option<web_time::Instant>,
+}
+
+/// How long a pressed Welcome shows as waiting before the button works again.
+pub const WELCOME_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long the refusal note stays under the list.
+pub const WELCOME_NOTE_FOR: std::time::Duration = std::time::Duration::from_secs(4);
+
+impl WelcomeState {
+    /// The view for this frame at `now`; spent waits and notes are dropped. `body` is what is shown:
+    /// a wait ends too when its guest is no longer listed (the next body arrived).
+    pub fn view(&mut self, body: &HearthViewBody, now: web_time::Instant) -> WelcomeView {
+        if let Some((token, at)) = self.waiting
+            && (now.saturating_duration_since(at) >= WELCOME_WAIT || !body.guest_rows().iter().any(|(t, _)| *t == token))
+        {
+            self.waiting = None;
+        }
+        if self.refused_at.is_some_and(|at| now.saturating_duration_since(at) >= WELCOME_NOTE_FOR) {
+            self.refused_at = None;
+        }
+        WelcomeView { waiting: self.waiting.map(|(t, _)| t), refused: self.refused_at.is_some() }
+    }
 }
 
 /// The window's title for a place at `stage` (0 Wild to 4 Town).
@@ -84,6 +128,11 @@ pub const SHORT_OF_HEADING: &str = "This place is short of";
 pub const ROLL_HEADING: &str = "People of this place";
 pub const OTHERS_LINE: &str = "and others";
 pub const GUESTS_HEADING: &str = "Guests here";
+/// The Welcome button's text, and its text while an answer is awaited.
+pub const WELCOME_BUTTON: &str = "Welcome";
+pub const WELCOME_WAITING: &str = "Welcoming...";
+/// The one note a refused Welcome shows in the window (T §7.3).
+pub const NO_SUCH_GUEST_NOTE: &str = TOAST_NO_SUCH_GUEST;
 
 /// Does this Use press open the Hearth window? Only a press that reached play (the cursor is
 /// captured, so no chat line, text field or panel holds the keyboard or pointer) and no modal
@@ -199,19 +248,23 @@ pub fn draw_hearth_ui(
     player_index: usize,
     body: &HearthViewBody,
     bindings: &Bindings,
+    welcome: &WelcomeView,
 ) -> HearthUiOutcome {
-    draw_hearth_ui_measured(ctx, viewport, player_index, body, bindings).0
+    draw_hearth_ui_measured(ctx, viewport, player_index, body, bindings, welcome).0
 }
 
-/// [`draw_hearth_ui`], and where the Done button was laid out (points), for the layout test.
+/// [`draw_hearth_ui`], and where the Done button and each Welcome button were laid out (points), for
+/// the layout and click tests.
 fn draw_hearth_ui_measured(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
     body: &HearthViewBody,
     bindings: &Bindings,
-) -> (HearthUiOutcome, Option<egui::Rect>) {
+    welcome: &WelcomeView,
+) -> (HearthUiOutcome, Option<egui::Rect>, Vec<(GuestToken, egui::Rect)>) {
     let mut done_rect = None;
+    let mut welcome_rects = Vec::new();
     let (centre, bounds) = window_placement(viewport, ctx.pixels_per_point());
     let hint = use_hint(bindings);
     let (content_w, scroll_h) = content_limits(ctx, &bounds, &hint);
@@ -268,15 +321,30 @@ fn draw_hearth_ui_measured(
                 ui.label(egui::RichText::new(OTHERS_LINE).weak());
             }
 
-            // S2: each guest gets a Welcome button here for a member (`body.may_welcome`). S1's
-            // list is always empty, so nothing shows.
+            // Each present guest, with a Welcome button for a member (`body.may_welcome`). The
+            // press is the caller's to send; the button waits for its answer.
             let guests = body.guest_rows();
             if !guests.is_empty() {
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new(GUESTS_HEADING).strong());
-                for (_token, name) in guests {
-                    ui.label(name);
+                for (token, name) in guests {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(name);
+                        if body.may_welcome {
+                            let waiting = welcome.waiting == Some(token);
+                            let label = if waiting { WELCOME_WAITING } else { WELCOME_BUTTON };
+                            let button = ui.add_enabled(!waiting, egui::Button::new(label));
+                            welcome_rects.push((token, button.rect));
+                            if button.clicked() {
+                                outcome = HearthUiOutcome::Welcome(token);
+                            }
+                        }
+                    });
                 }
+            }
+            if welcome.refused {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(NO_SUCH_GUEST_NOTE).italics());
             }
 
             });
@@ -292,9 +360,9 @@ fn draw_hearth_ui_measured(
         });
 
     if !window_open {
-        return (HearthUiOutcome::Closed, done_rect);
+        return (HearthUiOutcome::Closed, done_rect, welcome_rects);
     }
-    (outcome, done_rect)
+    (outcome, done_rect, welcome_rects)
 }
 
 #[cfg(test)]
@@ -325,7 +393,7 @@ mod tests {
         let bindings = Bindings::defaults();
         let mut out = HearthUiOutcome::Closed;
         let full = crate::screen::ViewportRect::full(1280, 720);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| out = draw_hearth_ui(ctx, &full, 0, &body(1), &bindings));
+        let _ = ctx.run(egui::RawInput::default(), |ctx| out = draw_hearth_ui(ctx, &full, 0, &body(1), &bindings, &WelcomeView::default()));
         assert_eq!(out, HearthUiOutcome::InProgress);
     }
 
@@ -351,8 +419,8 @@ mod tests {
         };
         for _ in 0..2 {
             let _ = ctx.run(raw(), |ctx| {
-                draw_hearth_ui(ctx, &left, 0, &body(1), &bindings);
-                draw_hearth_ui(ctx, &right, 1, &body(2), &bindings);
+                draw_hearth_ui(ctx, &left, 0, &body(1), &bindings, &WelcomeView::default());
+                draw_hearth_ui(ctx, &right, 1, &body(2), &bindings, &WelcomeView::default());
             });
         }
         let area = |i: usize| ctx.memory(|m| m.area_rect(egui::Id::new(("hearth_window", i)))).expect("the window was shown");
@@ -430,7 +498,7 @@ mod tests {
             // The window's remembered rectangle lags the layout by a frame: let it settle.
             for _ in 0..6 {
                 let _ = ctx.run(raw(), |ctx| {
-                    done = draw_hearth_ui_measured(ctx, &seat, 0, &b, &bindings).1;
+                    done = draw_hearth_ui_measured(ctx, &seat, 0, &b, &bindings, &WelcomeView::default()).1;
                 });
             }
             let area = ctx.memory(|m| m.area_rect(egui::Id::new(("hearth_window", 0)))).expect("shown");
@@ -461,7 +529,7 @@ mod tests {
         };
         for _ in 0..2 {
             let _ = ctx.run(raw(), |ctx| {
-                draw_hearth_ui(ctx, &right, 1, &body(1), &bindings);
+                draw_hearth_ui(ctx, &right, 1, &body(1), &bindings, &WelcomeView::default());
             });
         }
         let area = ctx.memory(|m| m.area_rect(egui::Id::new(("hearth_window", 1)))).expect("shown");
@@ -493,5 +561,103 @@ mod tests {
         assert_eq!(break_refused_line(known(1, true)), "Not yet. New people of a place wait three days.", "a member");
         assert_eq!(break_refused_line(known(2, true)), "This hearth belongs to the place now.", "a Hamlet");
         assert_eq!(break_refused_line(known(4, false)), "This hearth belongs to the place now.", "a Town, for anyone");
+    }
+
+    fn body_with_guests(may_welcome: bool) -> HearthViewBody {
+        let mut b = body(1);
+        b.guests = BoundedList::new(vec![
+            (GuestToken::Seat { seat: 1 }, Name::new("Bea").unwrap()),
+            (GuestToken::Joiner { slot: 4, generation: 9 }, Name::new("Cal").unwrap()),
+        ])
+        .unwrap();
+        b.you_are_member = may_welcome;
+        b.may_welcome = may_welcome;
+        b
+    }
+
+    /// Lays the window out, then clicks at `at` (press and release) and returns what the frame did.
+    fn click_at(ctx: &egui::Context, b: &HearthViewBody, welcome: &WelcomeView, at: egui::Pos2) -> HearthUiOutcome {
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let bindings = Bindings::defaults();
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let mut out = HearthUiOutcome::InProgress;
+        for events in [vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            let raw = egui::RawInput { events, ..Default::default() };
+            let _ = ctx.run(raw, |ctx| {
+                let o = draw_hearth_ui(ctx, &full, 0, b, &bindings, welcome);
+                if o != HearthUiOutcome::InProgress {
+                    out = o;
+                }
+            });
+        }
+        out
+    }
+
+    fn welcome_buttons(b: &HearthViewBody, welcome: &WelcomeView) -> (egui::Context, Vec<(GuestToken, egui::Rect)>) {
+        let ctx = egui::Context::default();
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let bindings = Bindings::defaults();
+        let mut rects = Vec::new();
+        for _ in 0..4 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| rects = draw_hearth_ui_measured(ctx, &full, 0, b, &bindings, welcome).2);
+        }
+        (ctx, rects)
+    }
+
+    /// Every listed guest gets a Welcome button for a member, none for anyone else, and pressing one
+    /// reports the token of its own guest.
+    #[test]
+    fn a_member_gets_a_welcome_button_beside_each_guest_and_a_press_names_its_guest() {
+        let b = body_with_guests(true);
+        let (ctx, rects) = welcome_buttons(&b, &WelcomeView::default());
+        assert_eq!(rects.iter().map(|(t, _)| *t).collect::<Vec<_>>(), [GuestToken::Seat { seat: 1 }, GuestToken::Joiner { slot: 4, generation: 9 }], "one per guest, in order");
+        for (token, rect) in &rects {
+            assert_eq!(click_at(&ctx, &b, &WelcomeView::default(), rect.center()), HearthUiOutcome::Welcome(*token), "{token:?}");
+        }
+        let guest_view = body_with_guests(false);
+        assert!(welcome_buttons(&guest_view, &WelcomeView::default()).1.is_empty(), "a non-member sees the names and no button");
+    }
+
+    /// A pressed button waits and cannot be pressed again; another guest's still can; a refusal's note
+    /// is drawn under the list.
+    #[test]
+    fn a_pressed_welcome_waits_and_a_refusal_shows_its_note() {
+        let b = body_with_guests(true);
+        let waiting = WelcomeView { waiting: Some(GuestToken::Seat { seat: 1 }), refused: false };
+        let (ctx, rects) = welcome_buttons(&b, &waiting);
+        assert_eq!(click_at(&ctx, &b, &waiting, rects[0].1.center()), HearthUiOutcome::InProgress, "the waiting button does nothing");
+        assert_eq!(click_at(&ctx, &b, &waiting, rects[1].1.center()), HearthUiOutcome::Welcome(rects[1].0), "the other guest's still works");
+        assert_eq!(NO_SUCH_GUEST_NOTE, "That traveller isn't here now.");
+        let refused = WelcomeView { waiting: None, refused: true };
+        let ctx = egui::Context::default();
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let mut shown = false;
+        for _ in 0..3 {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                draw_hearth_ui(ctx, &full, 0, &b, &Bindings::defaults(), &refused);
+            });
+            shown |= out.shapes.iter().any(|s| matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.text() == NO_SUCH_GUEST_NOTE));
+        }
+        assert!(shown, "the one note is drawn in the window");
+    }
+
+    /// The state behind the button: it waits until the answer, five seconds, or the guest leaving the
+    /// list; the note fades after four seconds.
+    #[test]
+    fn the_welcome_state_waits_until_the_answer_the_time_or_the_guest_is_gone() {
+        let b = body_with_guests(true);
+        let token = GuestToken::Seat { seat: 1 };
+        let t0 = web_time::Instant::now();
+        let mut s = WelcomeState { waiting: Some((token, t0)), refused_at: Some(t0) };
+        let v = s.view(&b, t0 + std::time::Duration::from_secs(1));
+        assert_eq!((v.waiting, v.refused), (Some(token), true), "still waiting, note up");
+        let v = s.view(&b, t0 + WELCOME_NOTE_FOR);
+        assert_eq!((v.waiting, v.refused), (Some(token), false), "the note went, the wait stays");
+        let v = s.view(&b, t0 + WELCOME_WAIT);
+        assert_eq!(v.waiting, None, "five seconds on, the button works again");
+        let mut s = WelcomeState { waiting: Some((token, t0)), refused_at: None };
+        let mut gone = b.clone();
+        gone.guests = BoundedList::new(vec![(GuestToken::Joiner { slot: 4, generation: 9 }, Name::new("Cal").unwrap())]).unwrap();
+        assert_eq!(s.view(&gone, t0).waiting, None, "the guest is no longer listed: nothing to wait for");
     }
 }

@@ -178,6 +178,11 @@ pub enum ItemNote {
     /// Living world S1 — a Feast Table used in a column that has already
     /// feasted today. Nothing happens.
     FeastedToday = 32,
+    /// Tier 3 S2 (v103) — a Welcome refused, whatever the reason (T §7.3): standing is off, no
+    /// standing Place's Hearth at the cell, the asker no member or out of reach, or the token
+    /// names no present guest now. The one note: "That traveller isn't here now.". It is shown in
+    /// the Hearth window, not as a toast.
+    NoSuchGuest = 33,
 }
 
 impl ItemNote {
@@ -221,6 +226,7 @@ impl ItemNote {
             30 => NothingToShare,
             31 => NeedsFood,
             32 => FeastedToday,
+            33 => NoSuchGuest,
             _ => None,
         }
     }
@@ -229,7 +235,7 @@ impl ItemNote {
     pub fn toast(self) -> Option<&'static str> {
         use ItemNote::*;
         match self {
-            None | NotNow | TooSoon | NothingToTake | NoAmmo | NoLine => Option::None,
+            None | NotNow | TooSoon | NothingToTake | NoAmmo | NoLine | NoSuchGuest => Option::None,
             NotHungry => Some("You're not hungry."),
             NotFood => Some("You can't eat that."),
             NotNight => Some("You can only sleep at night."),
@@ -814,13 +820,17 @@ mod tests {
             ItemNote::NothingToShare,
             ItemNote::NeedsFood,
             ItemNote::FeastedToday,
+            ItemNote::NoSuchGuest,
         ] {
             assert_eq!(ItemNote::from_wire(n.to_wire()), n);
         }
         // Living world S1 — the Feast's two new refusals follow NothingToShare (30).
         // An older client reads them as nothing (a silent refusal), so no bump.
         assert_eq!((ItemNote::NeedsFood.to_wire(), ItemNote::FeastedToday.to_wire()), (31, 32));
-        assert_eq!(ItemNote::from_wire(33), ItemNote::None);
+        // Tier 3 S2 (v103) — the Welcome's one refusal follows FeastedToday; it has no toast (the Hearth window shows it).
+        assert_eq!(ItemNote::NoSuchGuest.to_wire(), 33);
+        assert_eq!(ItemNote::NoSuchGuest.toast(), None);
+        assert_eq!(ItemNote::from_wire(34), ItemNote::None);
         // C3c-2 (v81) — the use-request codes follow InventoryFull, in order.
         assert_eq!(ItemNote::NoAmmo.to_wire(), 19);
         assert_eq!(ItemNote::NotDryEnough.to_wire(), 26);

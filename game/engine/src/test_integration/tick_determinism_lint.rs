@@ -106,6 +106,10 @@ const TICK_PATH_FILES: &[&str] = &[
     "hosted_server/strict_container.rs",
     "hosted_server/feast.rs",
     "feast.rs",
+    // Tier 3 S2 (T §7.3) — the Welcome is decided in these: a joiner's request (Mirror), a Strict
+    // seat's typed action, and the guest candidates both list.
+    "hosted_server/hearth_view.rs",
+    "hosted_server/strict_item.rs",
     "places_save.rs",
     "bloom/scan.rs",
     "bloom/eco.rs",
@@ -296,12 +300,13 @@ fn every_production_file_of_places_is_covered() {
     }
 }
 
-/// Tier 3 S2 (T §7.2) — the files that decide the deeds Gave and Feasted are on the list: a Strict
-/// guest's Shelf commit, a joiner's Feast and the shares every Feast hands out.
+/// Tier 3 S2 (T §7.2, §7.3) — the files that decide the deeds Gave and Feasted and the Welcome are
+/// on the list: a Strict guest's Shelf commit, a joiner's Feast and the shares every Feast hands
+/// out, and the two paths a joiner's Welcome is served on.
 #[test]
 fn the_deed_paths_are_covered() {
     let files = covered_files();
-    for name in ["hosted_server/strict_container.rs", "hosted_server/feast.rs", "feast.rs"] {
+    for name in ["hosted_server/strict_container.rs", "hosted_server/feast.rs", "feast.rs", "hosted_server/hearth_view.rs", "hosted_server/strict_item.rs"] {
         assert!(files.iter().any(|f| f == name), "{name} is not covered by the tick determinism lint: {files:?}");
     }
 }

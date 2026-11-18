@@ -63,6 +63,10 @@ pub enum HearthOp {
     Open,
     Refresh,
     Close,
+    /// v103 (Tier 3 S2) — a member welcomes the present guest `token` names. Carried only by
+    /// `ItemAction::Hearth` (a Welcome changes standing, so it is a typed item action, never a
+    /// `HearthRequest`: the view's own handler ignores one that arrives there).
+    Welcome { token: GuestToken },
 }
 
 /// Client to server: open, refresh or close the view of the Hearth at `hearth`, under the
@@ -158,7 +162,14 @@ struct OpenView {
 pub struct HearthSlot {
     open: Option<OpenView>,
     highest: u64,
+    /// The last few Mirror Welcomes answered, by request number: `(seq, accepted)`. A repeat of one
+    /// is answered the same and changes nothing more (T §11.3). A connection's own state, so a new
+    /// connection starts empty.
+    welcomes: std::collections::VecDeque<(u32, bool)>,
 }
+
+/// How many answered Welcomes a slot remembers for a repeat of one.
+const WELCOMES_REMEMBERED: usize = 16;
 
 impl HearthSlot {
     /// An `Open` arrives: taken only when its incarnation is above the highest taken, and then
@@ -220,6 +231,19 @@ impl HearthSlot {
     /// The view ends (a `Close`, or the server closed it): the highest incarnation taken stays.
     pub fn end(&mut self) {
         self.open = None;
+    }
+
+    /// What Mirror answered the Welcome numbered `seq`, if it is one of the last few.
+    pub fn welcome_answered(&self, seq: u32) -> Option<bool> {
+        self.welcomes.iter().find(|(s, _)| *s == seq).map(|(_, accepted)| *accepted)
+    }
+
+    /// Remember that Mirror answered the Welcome numbered `seq` with `accepted`.
+    pub fn remember_welcome(&mut self, seq: u32, accepted: bool) {
+        if self.welcomes.len() == WELCOMES_REMEMBERED {
+            self.welcomes.pop_front();
+        }
+        self.welcomes.push_back((seq, accepted));
     }
 }
 

@@ -18,12 +18,14 @@ use crate::hearth_wire::{
 };
 
 use super::boons::place_boons;
-use super::state::{step_of, Cell, Member, Pending, Place, Rung, RungPhase, Stage};
+use super::state::{step_of, Cell, Member, Pending, Place, PlaceKey, Rung, RungPhase, Stage};
 
 /// Lived days a member must have been of a place before they may break its Hearth (T §7.5).
 pub const NEW_MEMBER_DAYS: u32 = 3;
 
-pub use super::hooks::{forget_cells, note_author, note_cleared, note_feast, note_shelf_transfer, shelf_delta};
+pub use super::hooks::{
+    forget_cells, note_author, note_cleared, note_feast, note_shelf_transfer, shelf_delta, standing_on, welcome, Actor, WelcomeRefused,
+};
 
 /// Whose standing is asked about: a local seat, or a joiner and the npub the server verified
 /// for it, if any.
@@ -85,7 +87,7 @@ pub fn break_rule(place: &Place, key: Option<&AuthorKey>, lived_day: u32) -> Res
 }
 
 /// What the Hearth window needs besides the Place (T §11.3): who is looking, how a member is
-/// named now, and the present guests (S2 fills them; S1 callers pass none).
+/// named now, the present guests ([`guests_of`], the one guest rule) and whether standing is on.
 pub struct ViewInputs<'a> {
     /// The viewer's standing key: `you_are_member` is whether it has a member row.
     pub viewer: Option<&'a AuthorKey>,
@@ -93,6 +95,8 @@ pub struct ViewInputs<'a> {
     pub current_name: &'a dyn Fn(&AuthorKey) -> Option<String>,
     /// The present, living guests of the place, each with its token and the name shown.
     pub guests: Vec<(GuestToken, String)>,
+    /// Is standing on (`hooks::standing_on`: a pace and not Creative)? A member may welcome only then.
+    pub standing_on: bool,
 }
 
 /// A name as the window shows it: sanitised (`display_text::sanitise`, 32 characters and 32
@@ -138,7 +142,7 @@ pub fn view_body(place: &Place, input: &ViewInputs<'_>) -> HearthViewBody {
     }
     let you_are_member = is_member(place, input.viewer);
     let guest_rows: Vec<(GuestToken, Name)> = guests.iter().map(|(t, n)| (*t, wire_name(n))).collect();
-    let may_welcome = you_are_member && !guest_rows.is_empty();
+    let may_welcome = input.standing_on && you_are_member && !guest_rows.is_empty();
     HearthViewBody {
         stage: place.stage() as u8,
         alive: place.alive(),
@@ -152,6 +156,77 @@ pub fn view_body(place: &Place, input: &ViewInputs<'_>) -> HearthViewBody {
         you_are_member,
         may_welcome,
     }
+}
+
+// ── Guests and Welcome (T §7.3, §11.3) ──────────────────────────────────────────────────────
+
+/// A body that might be a guest of a place: the one shape every authority lists its bodies in
+/// (`HostedServer` its players, a standalone `GameState` its seats), fed to [`guests_of`].
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    /// The body's standing key; `None` (a joiner with no verified key) is never a guest.
+    pub key: Option<AuthorKey>,
+    /// The token that names this body now: a seat, or a joiner's slot and connection generation.
+    pub token: GuestToken,
+    /// The roster name the body shows ("" when it has none).
+    pub name: String,
+    pub pos: glam::Vec3,
+    /// In the world and not dead.
+    pub alive: bool,
+}
+
+/// One present guest of a place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guest {
+    pub token: GuestToken,
+    pub key: AuthorKey,
+    /// The name as the window shows it (sanitised; "a traveller" when nothing is left).
+    pub name: String,
+    /// The sanitised roster name a pending row keeps (empty when the body has none).
+    pub roster_name: String,
+}
+
+/// The one guest rule (T §11.3): the present, living bodies standing in the footprint of `place`
+/// that have a standing key, are not members (the founder has a member row) and are not already
+/// welcomed here, at most [`MAX_GUESTS`], sorted as [`view_body`] sorts (lower-cased name, then token). The Hearth window's list and the Welcome's token check both come from
+/// here, so every guest listed has a working button and a token that is not in this list is not
+/// a guest.
+pub fn guests_of(place: &Place, candidates: &[Candidate]) -> Vec<Guest> {
+    if place.removed() {
+        return Vec::new();
+    }
+    let mut guests: Vec<Guest> = candidates
+        .iter()
+        .filter(|c| c.alive)
+        .filter(|c| {
+            let (cx, cz) = (PlaceKey::column_of(c.pos.x.floor() as i32), PlaceKey::column_of(c.pos.z.floor() as i32));
+            place.key.contains_column(cx, cz)
+        })
+        .filter_map(|c| {
+            let key = c.key.as_ref()?;
+            let welcomed = place.pending.get(key).is_some_and(|row| row.welcomed);
+            (!is_member(place, Some(key)) && !welcomed)
+                .then(|| Guest { token: c.token, key: key.clone(), name: shown_name(&c.name), roster_name: clean_name(&c.name) })
+        })
+        .collect();
+    guests.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.token.cmp(&b.token)));
+    guests.truncate(MAX_GUESTS);
+    guests
+}
+
+/// The pure half of a welcome (T §7.3): `welcomed` is set on the guest's pending row. With no row
+/// one is made: nothing earned, `gave_net` 0, `gave_day` `today`, `last_deed_lived_day`
+/// `lived_day` (the 30-day drop counts from the day it was made, as for a row a transfer makes)
+/// and `last_name` the guest's sanitised roster name. An existing row keeps its timestamps. A
+/// welcome never admits by itself: admission is the day mark's (`deeds_needed`).
+pub fn welcome_row(place: &mut Place, key: &AuthorKey, name: &str, today: u32, lived_day: u32) {
+    let row = place.pending.entry(key.clone()).or_insert_with(|| Pending {
+        gave_day: today,
+        last_deed_lived_day: lived_day,
+        last_name: clean_name(name),
+        ..Pending::default()
+    });
+    row.welcomed = true;
 }
 
 // ── Deeds: Built and Tended (T §7.2) ────────────────────────────────────────────────────────

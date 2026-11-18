@@ -11,7 +11,9 @@
 use super::*;
 use crate::authorship::AuthorKey;
 use crate::hearth_wire::{HearthOp, HearthReply, HearthRequest, HearthViewBody};
-use crate::places::standing::{view_body, ViewInputs};
+use crate::hearth_wire::GuestToken;
+use crate::item_actions::ItemNote;
+use crate::places::standing::{guests_of, standing_key, standing_on, view_body, welcome, Actor, Body, Candidate, ViewInputs, WelcomeRefused};
 
 impl HostedServer {
     /// The name the roster shows for `key` now: a joiner's display handle while it is in the
@@ -48,8 +50,84 @@ impl HostedServer {
         let place = crate::places::protect::standing_hearth_at(&self.server.world.places, (cell[0], cell[1], cell[2]))?;
         let viewer = self.joiner_standing_key(i);
         let names = |key: &AuthorKey| self.roster_name(key);
-        // S2 fills the guests; S1's list is empty.
-        Some(view_body(place, &ViewInputs { viewer: viewer.as_ref(), current_name: &names, guests: Vec::new() }))
+        let guests = guests_of(place, &self.guest_candidates()).into_iter().map(|g| (g.token, g.name)).collect();
+        Some(view_body(
+            place,
+            &ViewInputs { viewer: viewer.as_ref(), current_name: &names, guests, standing_on: standing_on(&self.server.world) },
+        ))
+    }
+
+    /// The bodies that might be guests of a place (T §11.3), the one candidate source of this
+    /// authority (`HostedServer`: a lending host, `--solo-hosted`, a dedicated server): its players
+    /// in the world. A local slot (`server_simulated` false) is `Seat { seat }` under
+    /// `AuthorKey::Local(seat)`; a joiner with a verified key is `Joiner { slot, generation:
+    /// attach_gen }` under its npub; a joiner with no verified key is never a candidate. The name is
+    /// the roster's. `guests_of` is the one rule that picks guests from them, for the window's list
+    /// and the Welcome's token check alike.
+    pub(crate) fn guest_candidates(&self) -> Vec<Candidate> {
+        self.server
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, sp)| sp.is_in_world())
+            .filter_map(|(slot, sp)| {
+                let slot = u8::try_from(slot).ok()?;
+                let (key, token) = if sp.server_simulated {
+                    let npub = verified_npub(sp.verified_pubkey);
+                    (standing_key(Body::Joiner { npub: npub.as_deref() })?, GuestToken::Joiner { slot, generation: sp.attach_gen })
+                } else {
+                    (standing_key(Body::Seat(slot))?, GuestToken::Seat { seat: slot })
+                };
+                Some(Candidate { key: Some(key), token, name: sp.display_name.clone(), pos: sp.player.pos, alive: !sp.combat.dead })
+            })
+            .collect()
+    }
+
+    /// Joiner `i`'s Welcome (T §7.3, §11.3), judged by the one authority function for Mirror and
+    /// Strict alike: the asker alive in the world with a standing key, then `places::standing::welcome`
+    /// with its candidates built now. `Err(WelcomeRefused)` is the one refusal (`ItemNote::NoSuchGuest`).
+    pub(super) fn welcome_for_joiner(&mut self, i: usize, cell: [i32; 3], op: HearthOp) -> Result<(), WelcomeRefused> {
+        let HearthOp::Welcome { token } = op else { return Err(WelcomeRefused) };
+        let Some(sp) = self.server.players.get(i) else { return Err(WelcomeRefused) };
+        if !sp.server_simulated || !sp.is_present_and_alive() {
+            return Err(WelcomeRefused);
+        }
+        let actor = Actor { key: self.joiner_standing_key(i), eye: sp.player.eye_pos(), joiner: true };
+        let candidates = self.guest_candidates();
+        let today = crate::shelf::day_of_tick(self.server.tick_counter);
+        welcome(&mut self.server.world, cell, &actor, token, &candidates, today)
+    }
+
+    /// A Mirror joiner's `ItemAction::Hearth` (T §11.3): answered with an `ItemActionOutcome`,
+    /// accepted or refused with the one note. Mirror keeps no row per request, so a repeat of the
+    /// same request number is answered as it was (remembered per connection, the last few) and
+    /// changes nothing more.
+    pub(super) fn serve_hearth_item(&mut self, i: usize, seq: u32, cell: [i32; 3], op: HearthOp) {
+        if i >= self.hearth_slots.len() {
+            return;
+        }
+        let accepted = match self.hearth_slots[i].welcome_answered(seq) {
+            Some(accepted) => accepted,
+            None => {
+                let accepted = self.welcome_for_joiner(i, cell, op).is_ok();
+                self.hearth_slots[i].remember_welcome(seq, accepted);
+                accepted
+            }
+        };
+        if accepted {
+            let out = protocol::ItemActionOutcomePacket {
+                seq,
+                accepted: true,
+                consume_held: 0,
+                note: ItemNote::None.to_wire(),
+                window_event: 0,
+                wear_held: false,
+                bite_after: 0,
+            };
+            self.send_item_outcome(i, &out);
+        } else {
+            self.refuse_item_action(i, seq, ItemNote::NoSuchGuest);
+        }
     }
 
     fn send_hearth_reply(&self, i: usize, hearth: [i32; 3], incarnation: u64, view: Option<HearthViewBody>) {
@@ -94,6 +172,9 @@ impl HostedServer {
                     self.hearth_slots[i].end();
                 }
             }
+            // A Welcome changes standing, so it is a typed item action (`ItemAction::Hearth`); one that
+            // arrives as a view request is ignored.
+            HearthOp::Welcome { .. } => {}
         }
     }
 

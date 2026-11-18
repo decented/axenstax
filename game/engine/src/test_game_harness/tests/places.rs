@@ -606,6 +606,48 @@ fn game_harness_two_local_seats_open_the_hearth_window() {
     two_seats_open_the_window(LocalRouting::SoloHosted, "window-solo");
 }
 
+/// Tier 3 S2 B5a (T §7.3) — seat 0 founds a place, seat 1 is its guest. The window lists seat 1 for
+/// both seats; the guest's own press is refused with the one note, the founder's lands at once, the
+/// guest is then off the list, and a second press is refused. Standalone lists its own seats; a
+/// hosted game asks its server's players.
+fn welcome_between_seats(routing: LocalRouting, tag: &str) {
+    use crate::authorship::AuthorKey;
+    use crate::hearth_wire::GuestToken;
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let cell = [feet[0] + 1, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(1));
+    place_hearth_by_click(&mut hg, 0, cell);
+    hg.logical_ticks(3);
+    let token = GuestToken::Seat { seat: 1 };
+    let body = hg.state.local_hearth_body(0, cell).expect("the founder's window");
+    assert_eq!(body.guest_rows().iter().map(|(t, _)| *t).collect::<Vec<_>>(), [token], "seat 1 is the one guest");
+    assert!(body.may_welcome, "the founder may welcome");
+    let as_guest = hg.state.local_hearth_body(1, cell).expect("the guest's window");
+    assert!(!as_guest.may_welcome && as_guest.guests.as_slice().len() == 1, "the guest sees the list and has no button");
+
+    hg.state.press_welcome(1, cell, token);
+    assert!(hg.state.players[1].hearth_welcome.refused_at.is_some(), "a guest's press is refused with the note");
+    assert!(place_of(&hg, cell).unwrap().pending.is_empty(), "and nothing is written");
+
+    hg.state.press_welcome(0, cell, token);
+    assert!(hg.state.players[0].hearth_welcome.refused_at.is_none(), "the founder's press landed");
+    let row = &place_of(&hg, cell).unwrap().pending[&AuthorKey::Local(1)];
+    assert!(row.welcomed && row.earned == 0, "seat 1 is welcomed, with nothing earned");
+    assert!(!place_of(&hg, cell).unwrap().members.contains_key(&AuthorKey::Local(1)), "and not admitted by it");
+    assert!(hg.state.local_hearth_body(0, cell).unwrap().guests.as_slice().is_empty(), "the window no longer lists it");
+
+    hg.state.press_welcome(0, cell, token);
+    assert!(hg.state.players[0].hearth_welcome.refused_at.is_some(), "a second welcome is refused");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_seat_welcomes_another_seat_standalone_and_solo_hosted() {
+    welcome_between_seats(LocalRouting::Standalone, "welcome-standalone");
+    welcome_between_seats(LocalRouting::SoloHosted, "welcome-solo");
+}
+
 // ─── 5. A joiner with no key ─────────────────────────────────────────────────────────────
 
 /// The keyless arm of the placement click, the one a local seat cannot reach (a local seat always

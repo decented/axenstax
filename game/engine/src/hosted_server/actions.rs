@@ -272,6 +272,10 @@ impl HostedServer {
                         protocol::ItemAction::Sleep { bed } => {
                             if !self.serve_strict_sleep(i, packet.action, &req, bed) { return; }
                         }
+                        // Tier 3 S2 (v103) — a member's Welcome (`strict_item.rs`).
+                        protocol::ItemAction::Hearth { cell, op } => {
+                            if !self.serve_strict_hearth(i, packet.action, &req, cell, op) { return; }
+                        }
                         _ => return self.pause_typed_action(i, StrictTeardown::Untyped, "Typed item handler is awaiting authoritative integration"),
                     }
                 }
@@ -432,7 +436,7 @@ impl HostedServer {
     /// - a toggle and a cancelled no-op, which read no window;
     /// - configuration (`OpenPlayer`, `OpenTable`, `SetAutoRefill`), valid whatever the window:
     ///   served without its digest (`serve_strict_config`, the stale-configuration path);
-    /// - a device's right-click, a creative give and a sleep, judged on world facts alone
+    /// - a device's right-click, a creative give, a sleep and a Welcome, judged on world facts alone
     ///   (refused uncorrected, `refuse_world_fact`);
     /// - an `Edit` whose claimed hand (item kind and id) is what the server's copy of that slot
     ///   holds (and, for a break, whose mined tool is of that tool's kind and tier), and a
@@ -454,7 +458,9 @@ impl HostedServer {
         let window_free = match &packet.intent {
             ActionIntent::ToggleBlock { .. } | ActionIntent::CancelledNoop | ActionIntent::Device { .. } => true,
             ActionIntent::Window(op) => matches!(op.op, protocol::WireWindowOp::SetAutoRefill { .. } | protocol::WireWindowOp::OpenPlayer | protocol::WireWindowOp::OpenTable { .. }),
-            ActionIntent::Item(req) => matches!(req.action, protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. }),
+            // A Welcome reads the authority's Place table and bodies alone (Tier 3 S2): never the
+            // client's window, so a protection correction owed does not hold it.
+            ActionIntent::Item(req) => matches!(req.action, protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. }),
             // The hand's item kind and id, and a break's tool by kind and tier (wear aside: the
             // client's predicted wear is what the owed correction undoes; `ItemRef` names a tool
             // by its tier alone, and the yield reads its kind).

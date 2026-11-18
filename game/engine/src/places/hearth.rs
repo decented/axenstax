@@ -22,6 +22,8 @@ pub const TOAST_SIGN_IN: &str = "Sign in to found a place.";
 pub const TOAST_BELONGS: &str = "This hearth belongs to the place now.";
 /// A member of fewer than three lived days.
 pub const TOAST_NOT_YET: &str = "Not yet. New people of a place wait three days.";
+/// A Welcome the authority refused for any reason (T §7.3): the one note.
+pub const TOAST_NO_SUCH_GUEST: &str = "That traveller isn't here now.";
 /// Anyone else.
 pub const TOAST_GUEST: &str = "Only people of this place can change that.";
 

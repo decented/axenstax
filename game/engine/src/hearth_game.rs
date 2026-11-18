@@ -8,8 +8,8 @@
 //! only for a Hearth that a standing Place names: any other Hearth is an ordinary block.
 
 use crate::hearth_ui::{self, HearthUiOutcome};
-use crate::hearth_wire::HearthViewBody;
-use crate::places::standing::{standing_key, view_body, Body, ViewInputs};
+use crate::hearth_wire::{GuestToken, HearthViewBody};
+use crate::places::standing::{guests_of, standing_key, standing_on, view_body, welcome, Actor, Body, Candidate, ViewInputs};
 use crate::GameState;
 
 /// How long after a joined seat's attempt to break a Hearth the Hearth coming back counts as the
@@ -41,6 +41,7 @@ impl GameState {
     /// the window shows when the body arrives).
     pub(crate) fn open_hearth_window(&mut self, pidx: usize, cell: [i32; 3]) {
         self.players[pidx].open_hearth = Some((cell[0], cell[1], cell[2]));
+        self.players[pidx].hearth_welcome = hearth_ui::WelcomeState::default();
         if self.joined()
             && pidx == 0
             && let Some(rc) = self.remote_client.as_mut()
@@ -55,6 +56,7 @@ impl GameState {
     /// Seat `pidx`'s Hearth window closes (a joined seat tells the server).
     pub(crate) fn close_hearth_window(&mut self, pidx: usize) {
         self.players[pidx].open_hearth = None;
+        self.players[pidx].hearth_welcome = hearth_ui::WelcomeState::default();
         if pidx == 0 {
             if let Some(rc) = self.remote_client.as_mut() {
                 rc.close_hearth();
@@ -108,8 +110,67 @@ impl GameState {
         let viewer = standing_key(Body::Seat(pidx as u8));
         let hosted = self.hosted_server.as_ref();
         let names = |key: &crate::authorship::AuthorKey| hosted.and_then(|hs| hs.roster_name(key));
-        // S2 fills the guests; S1's list is empty.
-        Some(view_body(place, &ViewInputs { viewer: viewer.as_ref(), current_name: &names, guests: Vec::new() }))
+        let guests = guests_of(place, &self.hearth_guest_candidates()).into_iter().map(|g| (g.token, g.name)).collect();
+        Some(view_body(
+            place,
+            &ViewInputs { viewer: viewer.as_ref(), current_name: &names, guests, standing_on: standing_on(&self.world) },
+        ))
+    }
+
+    /// The bodies that might be guests (T §11.3), from this authority's one candidate source: a
+    /// game with a `HostedServer` (a lending host, `--solo-hosted`, `--no-lend`) asks the server's
+    /// players, so a host seat sees joiner guests and can welcome them; a standalone game lists its
+    /// own seats (`Seat { seat }` under `AuthorKey::Local(seat)`, no roster name). `guests_of` is the
+    /// one rule that picks guests from them.
+    pub(crate) fn hearth_guest_candidates(&self) -> Vec<Candidate> {
+        if let Some(hs) = self.hosted_server.as_ref() {
+            return hs.guest_candidates();
+        }
+        self.players
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| {
+                let seat = u8::try_from(i).ok()?;
+                Some(Candidate {
+                    key: standing_key(Body::Seat(seat)),
+                    token: GuestToken::Seat { seat },
+                    name: String::new(),
+                    pos: slot.player.pos,
+                    alive: !slot.combat.dead,
+                })
+            })
+            .collect()
+    }
+
+    /// A local seat welcomes the guest `token` names at the Hearth at `cell` (T §7.3): a direct call,
+    /// no packet, to the one authority function (`places::standing::welcome`) with this authority's
+    /// candidates and the seat's own eye and the window's reach. `true` when it landed.
+    pub(crate) fn welcome_as_local_seat(&mut self, pidx: usize, cell: [i32; 3], token: GuestToken) -> bool {
+        let Ok(seat) = u8::try_from(pidx) else { return false };
+        let actor = Actor { key: standing_key(Body::Seat(seat)), eye: self.players[pidx].player.eye_pos(), joiner: false };
+        let candidates = self.hearth_guest_candidates();
+        let today = crate::shelf::day_of_tick(self.tick_counter);
+        welcome(&mut self.world, cell, &actor, token, &candidates, today).is_ok()
+    }
+
+    /// A Welcome button was pressed in seat `pidx`'s window. A joined seat asks the server and its
+    /// button waits for the answer; a local seat's call lands (or is refused) at once.
+    pub(crate) fn press_welcome(&mut self, pidx: usize, cell: [i32; 3], token: GuestToken) {
+        let now = web_time::Instant::now();
+        if self.joined() && pidx == 0 {
+            if self.players[pidx].hearth_welcome.waiting.is_some_and(|(t, _)| t == token) {
+                return;
+            }
+            if self.send_welcome_request(pidx, cell, token) {
+                self.players[pidx].hearth_welcome.waiting = Some((token, now));
+            }
+            return;
+        }
+        let state = &mut self.players[pidx].hearth_welcome;
+        state.refused_at = None;
+        if !self.welcome_as_local_seat(pidx, cell, token) {
+            self.players[pidx].hearth_welcome.refused_at = Some(now);
+        }
     }
 
     /// Draw seat `pidx`'s Hearth window. A joined seat shows nothing until the server's body
@@ -122,9 +183,12 @@ impl GameState {
             self.local_hearth_body(pidx, c)
         };
         let Some(body) = body else { return };
-        let outcome = hearth_ui::draw_hearth_ui(&self.renderer.egui.ctx, viewport, pidx, &body, self.input.bindings());
-        if outcome == HearthUiOutcome::Closed {
-            self.close_hearth_window(pidx);
+        let welcome = self.players[pidx].hearth_welcome.view(&body, web_time::Instant::now());
+        let outcome = hearth_ui::draw_hearth_ui(&self.renderer.egui.ctx, viewport, pidx, &body, self.input.bindings(), &welcome);
+        match outcome {
+            HearthUiOutcome::Closed => self.close_hearth_window(pidx),
+            HearthUiOutcome::Welcome(token) => self.press_welcome(pidx, c, token),
+            HearthUiOutcome::InProgress => {}
         }
     }
 

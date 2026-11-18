@@ -128,6 +128,9 @@ pub enum Asked {
     /// C3c-3b — peel the attachment off face `face` of the block at `cell`
     /// (`ItemAction::Detach`): claims nothing; the item comes as a grant.
     Detach { cell: [i32; 3], face: u8 },
+    /// Tier 3 S2 (v103) — welcome the present guest `token` names at the Hearth window open on
+    /// this seat (`ItemAction::Hearth`): claims nothing, takes nothing, answered by an outcome.
+    Welcome { token: crate::hearth_wire::GuestToken },
     OpenGrave { cell: [i32; 3] },
     /// Living world Tier 2 S7 — an op on the Site Board at `cell`
     /// (`ItemAction::SiteBoard`): claims nothing. Several may be in flight; the
@@ -504,6 +507,7 @@ pub fn uses(kind: Asked) -> u8 {
         | Asked::CreativeGive
         | Asked::OpenGrave { .. }
         | Asked::SiteBoard { .. }
+        | Asked::Welcome { .. }
         | Asked::Detach { .. } => 0,
         Asked::UseBlock { claim, .. } => claim,
         Asked::Light { lighter, .. } => u8::from(lighter != crate::block_use::Lighter::Firestarter),
@@ -943,6 +947,7 @@ pub fn apply_outcome(
         | Asked::CreativeGive
         | Asked::OpenGrave { .. }
         | Asked::SiteBoard { .. }
+        | Asked::Welcome { .. }
         | Asked::Detach { .. } => {}
     }
     applied

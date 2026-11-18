@@ -620,6 +620,7 @@ impl crate::GameState {
         for p in &mut self.players {
             p.open_hearth = None;
             p.hearth_break_tried = None;
+            p.hearth_welcome = crate::hearth_ui::WelcomeState::default();
         }
         // Spec 40 — the wardrobe is a GLOBAL asset, flushed whatever happened
         // to the world (the debounce may not have fired yet).
