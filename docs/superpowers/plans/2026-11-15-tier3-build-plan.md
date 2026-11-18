@@ -453,7 +453,7 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
 (Feasted), `server_main.rs` and the hosting panel (`standing_deeds`), `hearth_ui.rs`, villager presentation, `save.rs`
 (the lighter rows dropped at restore), tests.
 
-- [ ] Deed checks at the day mark (T §7.2), in its order: close older Gave days, count Built and Tended from the
+- [x] Deed checks at the day mark (T §7.2), in its order: close older Gave days, count Built and Tended from the
       authorship table and the provenance map, counting only cells in the row's runtime seen set (filled in
       `note_author`, never saved, empty after every load) and the cells marked kept, then admit. Kept credit has one
       source (T §7.2, and the last column of T §7.5's table): `places::standing::note_cleared(world, cell, by)`,
@@ -467,36 +467,36 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
       eligibility. A transformation calls neither hook (T §7.2). The derived removal of a door's other half
       (`clear_door_pair`, and the local door break for both halves) calls `note_cleared` with the accepted actor.
       Feasted from a Feast's shares. "Lent a hand" is wired in S9.
-- [ ] Transformations (T §6.2; moved here from S3 by the early S2 review): `UseKind::transforms_in_place` (TapRubber,
+- [x] Transformations (T §6.2; moved here from S3 by the early S2 review): `UseKind::transforms_in_place` (TapRubber,
       Till, Salt, GrowCrop); `apply_edit_world` is given the edit's use kind and judged verdict and skips
       `set_placed`, `record_author`, `note_cleared` and `note_author` for them only when the verdict is `Legal` or
       `Drift`; any other verdict keeps today's placed bit and author. The local arms already keep both.
-- [ ] The Shelf hook (T §7.2) after a committed op in Mirror, Strict and the local window: close an older day first,
+- [x] The Shelf hook (T §7.2) after a committed op in Mirror, Strict and the local window: close an older day first,
       then apply the actual delta (`i32`, saturating); no-op and refused ops count nothing; a transfer by a guest with
       no row makes one.
-- [ ] Member rows and pending rows (T §11.2) filled, with the pending `last_name` written and refreshed as T §7.2
+- [x] Member rows and pending rows (T §11.2) filled, with the pending `last_name` written and refreshed as T §7.2
       says and carried into the member row; the first accepted paid placement or planting that could count towards
       Built or Tended makes the guest's row (no deed earned, `last_deed_lived_day` that day, the current sanitised
       name) through `places::standing::note_author` beside every `record_author` call that names its actor (the local
       placement and planting arms, `apply_edit_world`, the Plan stamp), passed the placement's free decision (`false`
       until S3, which passes its own); `standing_deeds` operator setting and
       hosting-panel control; the 3-lived-day rule for breaking a Hearth now covers every member.
-- [ ] `ItemAction::Hearth { cell, op: Welcome { token } }` in Mirror and Strict, routed, judged, replayed and answered
+- [x] `ItemAction::Hearth { cell, op: Welcome { token } }` in Mirror and Strict, routed, judged, replayed and answered
       as T §11.3 says (Welcome is a button in the Hearth window, not a key or a new bindable action);
       `places::standing::welcome` for local seats; both token variants validated as T §11.3 says; membership never
       predicted.
-- [ ] The Hearth view's roll (members alphabetically by the name shown, sanitised names, "a traveller" for a name
+- [x] The Hearth view's roll (members alphabetically by the name shown, sanitised names, "a traveller" for a name
       never seen, cap 64; `joined_seq` and `next_seq` are reserved, read by nothing and never gate admission; the
       3-day rule reads `joined_lived_day` only)
       and guests (bodies with a standing key, local seats included; tokens, cap 16).
-- [ ] The guest rule [O] (T §7.5, J24), stated word for word: "Inside a place, in Survival, a guest may place blocks
+- [x] The guest rule [O] (T §7.5, J24), stated word for word: "Inside a place, in Survival, a guest may place blocks
       but may not break, harvest, blast or burn a block another player placed; people of the place may." Sites:
       network (`remote_authored_allows`), local sites and the Plan stamp; pistons and falls carry the author. A
       clarifying line follows it, and the sentence itself is unchanged: a detonating keg always consumes itself,
       including when a guest sets it off indirectly. Kept credit covers direct teardown by another player and
       member-lit destruction; Plan stamps and movement are excluded; help reused across different cells can earn a
       deed with nothing left standing, which is accepted as cooperation (T §7.2).
-- [ ] Hand lighting first (T §7.5, E14), verified unchanged after 0.2.41: the local keg and flame arms move out of
+- [x] Hand lighting first (T §7.5, E14), verified unchanged after 0.2.41: the local keg and flame arms move out of
       `game_loop.rs`'s campfire branch (the branch at about line 15800; the keg arm at 15913 and the flammable-block
       arm at 15942 sit inside it), where they never run today, into arms of their own; `tool_uses::flint_lights`
       (`tool_uses.rs:49`) answers a keg and a flammable block; the flame is set on the struck block itself; a Mirror
@@ -516,7 +516,7 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
       `ItemAction` closes a Strict session; it gains no block use here (T §15). This is an explicit Mirror-and-local-only
       exception to the parity rule above: typed routing, validation against the tool the server holds and terminal
       replay of a strike stay deferred with Strict block uses.
-- [ ] Blasts and fire inside a place [O] (T §7.5, E2, E3): one predicate, `places::protect::spares(world, cell, by)`,
+- [x] Blasts and fire inside a place [O] (T §7.5, E2, E3): one predicate, `places::protect::spares(world, cell, by)`,
       asked per cell of that cell's Place when the blast or flame resolves. `World::places.lighters` written or
       cleared at every site that starts a fuse (the two strike sites write the striker's key, the chain arm the
       blast's lighter, the power edge and the fire event clear it), taken in `sim_machines::step` for each keg
@@ -535,7 +535,7 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
 - [x] Villager greeting (new client presentation from `you_are_member`); toast and lit Hearth on joining.
 - [x] Export empties founders, members, pending and lighters (already from S1; extend the test to rows S2 fills);
       handover turns seat keys into the source's npub, lighter keys included.
-- [ ] Guide page "Guests and people of a place" (it states the J24 sentence above word for word, and what a keg or
+- [x] Guide page "Guests and people of a place" (it states the J24 sentence above word for word, and what a keg or
       a flame lit by hand does in a place); revise `who-built-it.md` and `explosives.md`; Spec 05's ignition line; the
       Tier 2 notes of T §12.
 
@@ -587,7 +587,7 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
   `kegs_going_off_in_the_same_tick_each_keep_their_own_lighter` (a member's, a guest's and an unlit-by-hand keg due in
   one tick, in both cell orders, and a full batch holding one back with its row),
   `bone_meal_on_a_guests_crop_keeps_it_the_guests` (the planter and a member, locally and as Mirror joiners),
-  `a_member_tearing_down_a_guests_door_keeps_both_halves_counting` (Mirror, Strict and a local seat).
+  `a_member_tearing_down_a_guests_door_keeps_both_halves_counting_mirror` and `_strict` (the real names), and the local seat's in `game_harness_a_seats_placement_and_break_feed_the_deed_hooks`.
 - Joined (real `HostedServer` and `RemoteClient`, Mirror and Strict):
   `a_welcome_from_a_mirror_and_a_strict_member_lands_once`, `a_welcome_with_a_stale_token_is_refused`,
   `a_welcome_token_from_before_a_reconnect_is_refused`, `a_replayed_welcome_returns_the_same_result`,
@@ -603,7 +603,7 @@ taken at detonation), `tool_uses.rs` and `hands.rs` (flint answers a keg and a f
   `the_hearth_view_lists_members_alphabetically_and_present_guests_only`.
 - Save: `an_exported_world_keeps_the_turn_and_drops_the_members` (every member, pending row and name gone from the
   decoded archive).
-- Lent (the lend window): `a_host_seat_welcomes_a_second_local_seat` (`AuthorKey::Local` keys, `GuestToken::Seat`),
+- Lent (the lend window): `a_host_seat_welcomes_a_second_local_seat_and_a_joiner_guest` (`AuthorKey::Local` keys, `GuestToken::Seat`),
   `a_lent_host_seat_strikes_with_a_lighter_in_the_off_hand` (both lighter types in the off-hand with a non-lighter
   main hand; also run for a local seat standalone).
 - Input (the existing library-test gate where the binding table can be driven without a window, and otherwise

@@ -57,7 +57,7 @@ Get any of these for testing with `/give <name>` in chat: `brimstone`,
 A lit keg burns a **~4-second fuse**, then detonates in place — enough time to get
 clear. There are two ways to light it:
 
-1. **By hand** — right-click the keg with the **Magnesium Firestarter**.
+1. **By hand** — right-click the keg with **flint and steel** or the **Magnesium Firestarter**, held in either hand. The same click on a flammable block (planks, logs, leaves) sets that block alight. A door, trapdoor or fence gate still opens or closes instead.
 2. **By Electricity** — the keg is a power **sink**: a fresh power signal lights
    the same fuse (see below).
 
@@ -96,6 +96,7 @@ The keg plugs straight into the [Electricity](electricity.md) tier — it's just
   equipped armour like any other hit (and wears it accordingly).
 - **No fire spread** — detonation doesn't start spreading fire (kid-friendly +
   anti-grief).
+- **Inside a place** — inside a place, in Survival, a guest may place blocks but may not break, harvest, blast or burn a block another player placed; people of the place may. A keg a guest lights goes off and is used up, and clears nothing else a player built there. The Hearth stands against every blast. See **[Guests and People of a Place](guests-and-people-of-a-place.md)**.
 
 ## Where it won't go off
 

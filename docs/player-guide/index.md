@@ -60,6 +60,7 @@ quick first-five-minutes summary.
 - **[The Grey Quarry](grey-quarry.md)** — a Trial: bring a stripped quarry back to life
 - **[Places and the Turn](places.md)** — pace, short and plentiful, and food that fills more in a place that has plenty
 - **[The Hearth](the-hearth.md)** — found a place with a Hearth and read its window
+- **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, how a guest becomes one, the Welcome, and what a place spares
 - **[The Tally](the-tally.md)** — the off-by-default grown-ups' panel
 
 ### More reference

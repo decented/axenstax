@@ -29,22 +29,24 @@ It shows:
 - the **stage** of the place in its title, such as "Hearth: Camp";
 - the five **materials**, each **Short**, a step in words (just begun, under way, well on, nearly there) or **Plentiful**;
 - "This place has gone quiet." when it has, and otherwise, under "This place is short of", what the place could use next: somewhere green, open ground, a filled shelf, more kinds of crop, a kitchen, animals or a feast;
-- **People of this place**: the names of those who belong to it. Right now that is the one who founded it.
+- **People of this place**: the names of those who belong to it, in alphabetical order, with no numbers. That is the one who founded it and everyone who has become of it since (a name the world has never seen reads "a traveller"). Guests are not on this list.
+- **Guests here now**: the people standing in the place who are not of it. If you are of the place, each has a **Welcome** button, which makes it one deed easier for them to become of the place. See **[Guests and People of a Place](guests-and-people-of-a-place.md)**.
 
 There is no bar and no number anywhere in it. In split-screen each player has a window of their own.
 
 ## Breaking it
 
 - A Hearth stands against **blasts, pistons and fire**. Nothing moves it and it does not burn.
-- In Survival, **only the founder** can take it down, and only while the place is **Wild or Camp**. Others are told: "Only people of this place can change that."
+- In Survival, **the founder** can take it down, and so can anyone who has been of the place for **3 days of play**, and only while the place is **Wild or Camp**. A guest is told: "Only people of this place can change that." Someone who became of the place only recently is told: "Not yet. New people of a place wait three days."
 - Once a place is bigger than a Camp: "This hearth belongs to the place now."
-- A village's Hearth has no founder, so nobody can take it down in Survival.
+- A village's Hearth has no founder, so nobody can take it down in Survival until the village has people of its own, who can once they have been of it for 3 days of play.
 - Taking a Hearth down does not delete the place. The place is **set aside** for a few days of play, keeping its land and what it had, so that putting a Hearth back restores it. After that it is forgotten and the land is free again.
 - **Creative** mode can always break a Hearth.
-- A copy of a world shared as a file keeps its places but leaves out who founded them. A Hearth with no founder cannot be taken down in Survival.
+- A copy of a world shared as a file keeps its places but leaves out who founded them and who is of them. The first person to become of such a place has no founder's right: they wait their three days like anyone else.
 
 ## See also
 
 - **[Places and the Turn](places.md)**
+- **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, the Welcome and what a place spares.
 - **[Commons](commons.md)** — common ground inside a place keeps its own rules.
 - **[Who Built It](who-built-it.md)** — what the world remembers about who placed a block.

@@ -2219,8 +2219,15 @@ fluid cadence. `FIRE` block id 304: non-solid, light 15, no drop, procedural
 flame texture (`TEX_FIRE` 449).
 
 - **Ignition**: flint & steel / Magnesium Firestarter right-click on a flammable
-  block lights the clicked-face cell (campfire `is_fas` idiom, durability wear);
-  lava ignites adjacent exposed flammables (deterministic one-in-12 roll per
+  block sets the struck block alight (a keg's fuse likewise), from the selected hand,
+  as the one `Action::Use`; flint and steel wears only when the strike took, and a
+  door, trapdoor or fence gate keeps its own Use. (Revised by Tier 3 S2, 2026-11-17:
+  it lit the clicked-face cell, and the keg and flame arms never ran. Inside a place,
+  in Survival, only a person of the place may strike a player-built block, and a
+  guest's strike on one is refused with nothing worn: `places::protect::spares`,
+  Tier 3 §7.5. A Mirror joiner's strike is a request, `HostedServer::serve_strike`,
+  answered `NotHere` when refused; a Strict seat sends none.)
+  Lava ignites adjacent exposed flammables (deterministic one-in-12 roll per
   settled lava cell, `ignite_from_lava`).
 - **Flammability**: `block::flammable(id)` — derived match over the wood
   families (logs | leaves | planks), the `light_emission` idiom. Extend there,
@@ -5240,7 +5247,7 @@ Modules `commons.rs`, `authorship.rs`. Block `COMMONS_STONE` 375. T1 §4; T2 §0
 Module `authorship.rs` (`AuthorKey { Local(seat), Npub(String) }`, `Authorship`, `SavedAuthorship`). T2 §2; Spec 02 "Who placed a block is saved".
 - The world records who placed a placed block: a per-chunk sparse map from cell to a key in a world table (`WorldSave.block_authors`, field 57). A guest (no verified key) is anonymous. At most 4096 entries a chunk and 65,535 keys.
 - It lives on the machine that owns the world. It is never sent on the wire and never shown per person. Exports and imports drop it; only a handover copy carries it, with seats neutralised.
-- Every placed-bit clear clears the author, and a block that becomes air loses its entry. Readers: Commons protection, bloom's `b`, succession.
+- Every placed-bit clear clears the author, and a block that becomes air loses its entry. A block that a piston or a fall moves is the one exception: it carries its author to its new cell (Tier 3 S2, T §7.5; at Tier 2 it landed anonymous). Readers: Commons protection, bloom's `b`, succession, and from Tier 3 S2 the guest rule and the Built and Tended deeds (Tier 3 §7.2, §7.5).
 - `b`: `n` = distinct recorded authors of placed blocks in the region, capped at 8 (`MAX_COUNTED_AUTHORS`). `b = 0` for fewer than two, else `1 - exp(-(n-1)/2)`.
 
 ### 16.5 The use record and Worn Paths

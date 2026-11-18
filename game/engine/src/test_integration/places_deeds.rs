@@ -230,6 +230,34 @@ fn a_new_member_cannot_break_the_hearth_for_three_lived_days() {
     assert!(break_hearth(w, HEARTH, Some(&guest()), false).is_ok(), "three lived days on");
 }
 
+/// What an export leaves of a Hearth place is its footprint with no founder and no member (T §11.2). The
+/// first guest to reach standing there is its first member and is no founder: the three-lived-day wait
+/// holds for them as for anyone, and the old founder, now nobody's, may not break the Hearth either.
+#[test]
+fn the_first_member_after_an_export_is_no_founder() {
+    let mut h = deed_world();
+    {
+        let place = h.server.world.places.places.get_mut(&key_a()).expect("place A");
+        place.founder = None;
+        place.members.clear();
+        place.pending.clear();
+    }
+    assert!(break_hearth(&mut h.server.world, HEARTH, Some(&FOUNDER), false).is_err(), "the old founder is no one's now");
+    build_walls(&mut h.server.world, &guest(), 16);
+    plant_crops(&mut h.server.world, &guest(), 8);
+    day_mark(&mut h, 1);
+    let w = &mut h.server.world;
+    assert!(is_member(w, &guest()), "the first guest to reach standing is admitted");
+    let place = &w.places.places[&key_a()];
+    assert!(place.founder.is_none(), "and no founder is made of them");
+    assert!(!crate::places::standing::is_founder(place, Some(&guest())));
+    assert!(break_hearth(w, HEARTH, Some(&guest()), false).is_err(), "the day they join, they wait like any new member");
+    lived_days(w, 2);
+    assert!(break_hearth(w, HEARTH, Some(&guest()), false).is_err(), "two lived days on");
+    lived_days(w, 1);
+    assert!(break_hearth(w, HEARTH, Some(&guest()), false).is_ok(), "three lived days on");
+}
+
 /// A row with no new deed for 30 lived days is dropped at a day mark; one a day short is kept.
 #[test]
 fn a_pending_row_is_dropped_after_thirty_lived_days() {

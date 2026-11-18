@@ -626,6 +626,14 @@ fn welcome_between_seats(routing: LocalRouting, tag: &str) {
     let as_guest = hg.state.local_hearth_body(1, cell).expect("the guest's window");
     assert!(!as_guest.may_welcome && as_guest.guests.as_slice().len() == 1, "the guest sees the list and has no button");
 
+    // The founder opens the Hearth window by Use, as a player does, and it is drawn; the button's
+    // press (`press_welcome`) is what the window's `HearthUiOutcome::Welcome` calls.
+    aim_block(&mut hg, 0, cell);
+    use_press(&mut hg, 0);
+    hg.frames(2);
+    assert_eq!(hg.state.players[0].open_hearth, Some((cell[0], cell[1], cell[2])), "the founder's window is open");
+    assert!(window_rect(&hg, 0).is_some(), "and drawn");
+
     hg.state.press_welcome(1, cell, token);
     assert!(hg.state.players[1].hearth_welcome.refused_at.is_some(), "a guest's press is refused with the note");
     assert!(place_of(&hg, cell).unwrap().pending.is_empty(), "and nothing is written");
@@ -636,6 +644,8 @@ fn welcome_between_seats(routing: LocalRouting, tag: &str) {
     assert!(row.welcomed && row.earned == 0, "seat 1 is welcomed, with nothing earned");
     assert!(!place_of(&hg, cell).unwrap().members.contains_key(&AuthorKey::Local(1)), "and not admitted by it");
     assert!(hg.state.local_hearth_body(0, cell).unwrap().guests.as_slice().is_empty(), "the window no longer lists it");
+    hg.frames(2);
+    assert_eq!(hg.state.players[0].open_hearth, Some((cell[0], cell[1], cell[2])), "the window is still open");
 
     hg.state.press_welcome(0, cell, token);
     assert!(hg.state.players[0].hearth_welcome.refused_at.is_some(), "a second welcome is refused");

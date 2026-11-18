@@ -1,6 +1,7 @@
 # Living World, Tier 3: the turn (from scarcity to plenty, place by place)
 
-Status: BUILD SPEC, 2026-11-15. Written from the owner's design conversation of 2026-11-15. Not built. Every
+Status: BUILD SPEC, 2026-11-15. Written from the owner's design conversation of 2026-11-15. S1 (the turn) and S2 (standing)
+are built on journey-spec, not yet shipped; the rest is not built. Every
 rule is tagged in §0 as owner-decided, delegated or proposed; a proposal is the spec's default until the owner
 changes it, and nobody should stop to ask before building it. Reworked later the same day after an independent
 readiness review of slices S0 to S4: integer Place state, active places, no-drop provenance, a private Hearth view,
@@ -983,6 +984,15 @@ guest everywhere. Local seats use their seat key, `AuthorKey::Local(seat)`, in s
 `--solo-hosted`, split-screen seats after seat 0 included (they have no verified identity of their own, and need
 none here). This standing key is the one §11.3 uses for the guest list and Welcome.
 
+**As built (S2, step B4a and the Welcome, B5a).** The rows are `Member { joined_seq, joined_lived_day, last_name }` and
+`Pending { earned, welcomed, gave_day, gave_net, last_deed_lived_day, last_name, seen }` in `places/state.rs`; `seen` is
+runtime only (§7.2). `joined_seq` and `Place.next_seq` are written and read by nothing: no rule or screen orders or admits
+by them. A standing key is made by `standing_key(Body)` (`places::standing`): a verified joiner's npub, or `Local(seat)` for
+a local seat, split-screen seats after seat 0 included, standalone, on a lending host and in `--solo-hosted`. A joiner
+with no verified key has none: it makes no row, is never a Welcome candidate, and is a guest of every place. The founder
+is of the place at once (`is_founder`); in a village, or in a Hearth place an export left with no founder and no member,
+the first player to reach standing is its first member and no founder is made.
+
 ### 7.2 How a guest becomes of the place
 By **deeds** done in the place. A deed is one of five kinds; doing the same kind twice counts once. Deeds must last:
 the two that count blocks are checked at the place's next day mark (§4.5), against what is standing then, with one
@@ -1236,6 +1246,13 @@ today's lived day (the 30-day drop counts from the day the row was made, as for 
 never below 1), and admission stays at the day mark (§7.2). With standing off (no pace, or Creative) no welcome
 lands and the window's `may_welcome` is false.
 
+**As built (S2, steps B5a and B5b): the Welcome.** One decision, `places::hooks::welcome` (§11.3 gives its path, wire and
+window). `deeds_needed(standing_deeds, welcomed)` is `standing_deeds` less one when welcomed and never below 1, so the usual
+two become one and an operator's 1 stays 1. The row a Welcome makes and the rule that a welcomed guest is not listed are as
+written above; a second Welcome for the same guest in the same place is refused with the one note, "That traveller isn't
+here now.", the same note as for a guest who has gone. A Welcome changes nothing about admission except the number of kinds
+needed, and admission is still made only by the day mark's step.
+
 ### 7.4 How it shows (J10)
 - **The Hearth's roll.** The Hearth window (a village's hearth's too) has a page "People of this place" listing
   members alphabetically by the name shown (never by seniority), with no numbers: by their current roster name when
@@ -1306,6 +1323,13 @@ sends nothing (`PlaceView.you_are_member` was already on the wire, §11.3).
   for pending rows the first in key order, which is the seat's (a `Local` key sorts before an `Npub`), so the npub's own
   pending row is dropped, not merged. Pinned by `standing_show::tests`, `test_integration::standing_show`,
   `places_state_joined::a_joined_seat_gets_its_sign_only_when_a_known_place_names_it_a_member` and the `hearth_ui` tests.
+- **Four calls accepted at B5b.** (a) A seat whose own name nobody knows is greeted "Good to see you, friend.": a joiner
+  learns its own name only from its signed handle credential (the server never echoes `Joined` to the joiner itself) and a
+  standalone seat has no name at all. (b) The "You are of this place now." toast goes through the one shared toast field, so in
+  split-screen it is one toast on whichever screen shows toasts, not one per seat (also §15). (c) On a handover, when a
+  seat's key and the source's own npub both hold a pending row in one Place, the seat's row is kept and the npub's is
+  dropped, its deeds and Welcome with it, not merged (a rare double-row case; for members the earlier joiner's row is
+  kept). (d) Villagers stay silent when standing is off (pace 0 or Creative): they say nothing and spend no cooldown.
 
 ### 7.5 What standing gates, and what a place protects
 Standing gates:
@@ -1521,6 +1545,28 @@ the edge, and a Blasting Keg itself, which its own blast always uses up however 
 beside it or another keg's blast sets off anyone's keg, whoever caused it, and unless a person of the place lit it
 by hand (or lit the blast that chained it) that keg is the only player-built block it takes. This tier does not
 promise that a place cannot be harmed; it protects what this table says.
+
+**As built (S2, steps B1 and B2): hand lighting, lighters, blasts and fire.** The strike's shared rules are in
+`hand_strike.rs`: `hand_lighter` (the selected hand's lighter), `would_take`, `guest_refused` and `strike`, which writes the
+keg's lighter row and passes `by` to `ignite`. A seat's keg and flame arms (`strike_keg` and `strike_flame` in `game_loop.rs`,
+through `strike_by_hand`, which reads, claims and wears that hand's lighter, reached by Use through
+`tool_uses::flint_lights` and the hand chooser) and a Mirror joiner's request (`strike_request` on the client,
+`hosted_server/strike.rs` `serve_strike` at the top of `serve_block_use` on the authority) all end in `strike`, so the
+three agree; a lending host's seat takes the seat arms. A flame is a break of the struck block, so the Commons rule (`commons_blocks_local_edit`, and
+`remote_authored_allows` for a joiner) and the play-mode and plot checks of any edit apply to it as well, and a keg
+already burning is left alone (a seat's click does nothing; a joiner gets `NotHere`). `serve_strike` answers every refusal
+with `NotHere`, a dead body's included. A Strict seat sends no strike (the stated exception above). The lighters,
+`places::protect::spares` and the rest follow the text above, with these as-built points: `spares` asks the Place of any
+kind, a Removed Place included, so a broken Hearth lifts no protection until its Place is forgotten; the batch of kegs due
+in one machine step is `Places.due_kegs`, a runtime set (never saved or digested) that `sim_machines::step` fills before
+its first detonation and empties after its last; `tick_keg_fuses_bounded` sweeps in cell order; a guest's strike on
+planks the guest built itself is refused as well (`spares` does not look at the author; only the keg arm compares the
+author with the striker); `water` and `lava` orphan retraction skip a cell `spares` holds, so lava a place spares that
+meets water keeps flowing; and a Strict window's FIRE edit over a spared block is a stale-world refusal, since the client
+holds no author table. Machine passes run every fourth tick, so a hand-lit fuse of 80 is 320 ticks. The guest rule is
+`places::protect::guest_may_not_break` (above); the carry of the author by pistons and falls and the transformation
+exemption (`use_edits::keeps_author`) are as in the B3 paragraph. `World::set_placed`'s comment and the Tier 2 notes are
+revised (§12). Player copy: `docs/player-guide/guests-and-people-of-a-place.md`.
 
 ### 7.6 Richer, not faster (J7)
 No rule in this tier gives a bonus for the number of players. What more people bring is variety, through rules that
@@ -1865,6 +1911,16 @@ Hearth and lighter sweep (`SweepScope::AfterRestore`: a cell whose chunk is not 
 writes at all three save sites. Pinned by `test_integration/places_save.rs`, `places_interrupted.rs` and `places_restore.rs`
 (the restore-equivalence test).
 
+**As built (S2).** No save number moves: the format stays at 64 fields and layout revision 10, and field 64's layout was
+already whole from S1. S2 fills `members` (with each member's `last_name`), `pending` (every field but `seen`) and
+`lighters`, all in `places_save::capture`, and restores them in `places_save::restore`, where a pending row's `seen` is
+empty and a lighter whose cell holds no burning keg is dropped (`save::apply_world_save_state`, and at every Places step).
+The seen set, its kept marks, `Places.due_kegs`, `Places.roster` and `Places.standing_deeds` are runtime only and never
+reach a save, a checkpoint, a handover or an export. The operator's `standing_deeds` is never saved either: it starts from
+the launch flag or the environment at every start (§7.2). An export empties founders, members, pending rows and lighters
+(`an_exported_world_keeps_the_turn_and_drops_the_members`), and a handover maps seat keys to the source's npub, keeping one
+row per key (§7.4). A world saved before S2 holds none of these rows and loads as before.
+
 ### 11.3 Wire
 `PROTOCOL_VERSION` bumps once per slice that adds ids or wire fields.
 
@@ -2107,6 +2163,9 @@ seconds at most, or until the guest is no longer listed) until the outcome; a re
 seconds, in the window. Names go through `display_text::sanitise`. Pinned by `test_integration::places_welcome` and
 `hosted_server::c3d_welcome_tests`.
 
+**As built (S2, step B5b).** The wire is unchanged since B5a: the greeting and the sign read `PlaceView.you_are_member`,
+which S1 already sent, so protocol 103 is S2's one bump. The window's accepted Welcome hides its guest at once (§7.4).
+
 ### 11.4 What the player sees
 - The **Hearth window** (packet 82): the place's stage, the five materials each as Short, Turning (one of four steps
   in words: "just begun", "under way", "well on", "nearly there"; never a bar or a number) or Plentiful, which
@@ -2185,13 +2244,15 @@ Edits each slice must make as it lands (S1 makes the first group; later slices t
 - Tier 1 spec D6, D7, §1.8 and Tier 2 spec T3, T10: add a dated note "revised by Tier 3 J1 and J18"; do not rewrite
   history. With S2, the Tier 2 authorship rule "a block that moves lands anonymous" gains the same kind of note
   (pistons and falls now carry the author, §7.5).
+  (Done in S2, B6: the notes are in Tier 2's spec at its authorship rows.)
 - With S2, Spec 05's fire section: "Ignition: flint & steel / Magnesium Firestarter right-click on a flammable block
   lights the clicked-face cell" becomes "sets the struck block alight", with the place rule of §7.5 and a joiner's
   strike as a request; and `docs/player-guide/explosives.md`, whose "By hand" line becomes true with S2, gains one
   sentence on what a place spares (§7.5), in the words of the guest rule.
+  (Done in S2, B6: the Spec 05 ignition line and its §16.4, `explosives.md`, and the new guide page.)
 - Code comments: `bloom/mod.rs`, `bloom/field.rs`, `bloom/glue.rs`, `bloom/present.rs`, `bloom/terms.rs`,
   `crew_mood.rs`, the `game_loop.rs` bloom tick comment, `tally.rs`, `tally_ui.rs`: "presentation only" becomes
-  "presentation; the rule is `places/`". With S2, the comment on `World::set_placed` about moved blocks. With S1,
+  "presentation; the rule is `places/`". With S2, the comment on `World::set_placed` about moved blocks. (Done in S2, B3.) With S1,
   the "runtime only, never serialised" notes on `shelf::DayMark` and `World::shelf_days` (saved in field 64 where the
   world has a carrier, §11.2). With S3, the notes on `Chunk::as_bytes` (renamed `wire_bytes`) and in the Keep
   manifest that a chunk file is exactly those bytes (a chunk record may carry its free section, §11.2), and Spec
@@ -2332,6 +2393,14 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   hand until Strict block uses land, and S2's strike sends nothing from it (§7.5); a Mirror joiner and every local
   seat can. This is an explicit exception to the plan's Mirror and Strict parity rule: typed routing, validation
   against the tool the server holds and terminal replay of a strike all wait for Strict block uses.
+- The "You are of this place now." toast shares the one toast field every toast uses, so in split-screen it is not per seat:
+  one toast shows on whichever screen shows toasts, and a later toast replaces an earlier one. The "Entering" and "Leaving"
+  edge toasts and Satoshi's place lines (§11.4) are chosen per seat but are shown through the same field, so they share
+  that limit. A seat whose name nobody knows is greeted by a villager as "friend", and
+  villagers greet no one in a world with no pace or in Creative (§7.4).
+- A handover that finds a seat's key and the source's own npub both holding a pending row in one Place keeps the seat's row
+  and drops the npub's, deeds and Welcome included; for members it keeps the earlier joiner's. It needs seat 0 and the source
+  to both have done deeds there, so it is rare (§7.4).
 - A guest can still be delayed on the way to standing by a server restart (§7.2) or by an operator setting
   `standing_deeds` high; people of the place cannot stop it (J13).
 - A save cut short, or a server save with a failed chunk write, leaves chunk files and the save record from different

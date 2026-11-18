@@ -10,17 +10,18 @@ The world remembers **which player placed each block**.
 
 - It works for **signed-in players** and for the **players sitting at the same computer** in split-screen.
 - **Guests** who are not signed in are anonymous. So are natural blocks, and so is everything placed before this feature existed.
-- A block that moves, pushed by a piston or fallen, becomes nobody's. So does a block that is broken, burnt or blown up.
+- A block that moves, pushed by a piston or fallen, **keeps its builder**: the credit goes with it to its new cell. A block that is broken, burnt or blown up is gone, and so is its credit. A sapling that grows into a tree is nobody's block any more; a crop that only grows a stage is still its planter's.
 
 That is all it is used for:
 
 1. **[Commons](commons.md) protection.** Inside a Commons, nobody can break another player's block.
-2. **Built together.** When more than one person has built in the same place, **[bloom](bloom.md)** gets a small lift.
-3. **Plots passing on.** See Commons: a friend's Plot passes to the village if they stay away for 60 real days.
+2. **Guests in a place.** Inside a **[place](places.md)**, in Survival, a guest cannot break, harvest, blast or burn a block another player placed; people of the place can. See **[Guests and People of a Place](guests-and-people-of-a-place.md)**. A block you built also counts towards becoming of a place, whoever moves it.
+3. **Built together.** When more than one person has built in the same place, **[bloom](bloom.md)** gets a small lift.
+4. **Plots passing on.** See Commons: a friend's Plot passes to the village if they stay away for 60 real days.
 
 **What it is not:**
 
-- It is **never shown per person.** No screen, message, toast or list names who built a block. The Commons refusal says "Someone else built this." and never says who.
+- It is **never shown per person.** No screen, message, toast or list names who built a block. The refusals say "Someone else built this." or "Only people of this place can change that." and never say who.
 - It is **kept on the computer that holds the world**, your own, or the host's or the server's. No names from it are ever sent to other players.
 - It is **left out when you export a world** or save a copy to share. Who built what is the world owner's own record, and it does not travel with the file.
 
@@ -50,9 +51,9 @@ Walk over the same grass often enough and it wears into a **Worn Path**.
 
 Half-worn grass is not saved. Only the finished path is.
 
-## The Hearth's founder
+## The Hearth's founder and the people of a place
 
-A place started by a **[Hearth](the-hearth.md)** remembers who set it down, and its Hearth window lists the people of the place by name. That is kept on the computer that holds the world, like block credit, and it goes no further than the window of someone who opens that Hearth. A world exported to a file keeps its places and leaves the founder out. See **[Places and the Turn](places.md)**.
+A place started by a **[Hearth](the-hearth.md)** remembers who set it down and who has become of it since, and its Hearth window lists those people by name. A name there says who belongs to the place, not who built what. That is kept on the computer that holds the world, like block credit, and it goes no further than the window of someone who opens that Hearth. A world exported to a file keeps its places and leaves the founder and the people of the place out. See **[Places and the Turn](places.md)**.
 
 ## Lived in
 
@@ -61,6 +62,7 @@ The world also notes which places people come back to and sleep in, as a count o
 ## See also
 
 - **[The Hearth](the-hearth.md)**
+- **[Guests and People of a Place](guests-and-people-of-a-place.md)**
 - **[Commons](commons.md)**
 - **[How Places Come Alive](bloom.md)**
 - **[Build Schematics](build-schematics.md)**
