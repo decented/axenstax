@@ -1556,6 +1556,9 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   missing tool byte (a newer peer, a non-tool) draws the plain tier slab, never a
   guess. `held_tool_model::parts` is an exhaustive `match` with no wildcard, so a new
   tool type fails to compile there until it has a shape (the shield has one, below).
+- **The Works blocks' textures (Tier 3 S3, step C1).** The Sawmill (382) and the Stone Mill (383) draw from existing
+  layers only (the oak log's top and side with the oak planks underneath; the iron block's top with cobblestone
+  round the sides), so `texture_count()` stays 512. Both are plain solid cubes with no model path.
 - **The shield's look and poses (off-hand plan slice 5).** `ToolType::Shield` is a board of four
   planks (the oak planks tile's light and dark texels, flat colour like every held tool box) with an
   iron rim round it and an iron boss on its +Z face, about 0.5 wide and 0.62 tall, centred on the

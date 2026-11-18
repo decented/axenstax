@@ -192,6 +192,9 @@ pub(super) static BLOCK_NAMES: &[(&[&str], BlockId)] = &[
     (&["lantern", "hand_lantern"], block::LANTERN),
     // Tier 3 S1 — the Hearth.
     (&["hearth"], block::HEARTH),
+    // Tier 3 S3 — the Works blocks.
+    (&["sawmill"], block::SAWMILL),
+    (&["stone_mill", "stonemill"], block::STONE_MILL),
     // Smelting + redstone-equivalent blocks — added so Trials challenge kits
     // (Smith / Engineer) can hand them out. The engine-managed PISTON_HEAD is
     // deliberately NOT giveable.

@@ -17,6 +17,7 @@ pub mod capacity;
 pub mod hearth;
 pub mod hooks;
 pub mod land;
+pub mod materials;
 pub mod protect;
 pub mod saved;
 pub mod scan;

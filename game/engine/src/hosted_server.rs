@@ -7152,7 +7152,7 @@ impl HostedServer {
         if bc.new_block == current {
             return Ok(());
         }
-        if bc.new_block == crate::block::FIRE && crate::places::protect::is_place_block(current) {
+        if bc.new_block == crate::block::FIRE && crate::places::protect::is_cell_keyed(current) {
             return Err(EditRefusal::Protected);
         }
         if self.mirrors_host_plots() {

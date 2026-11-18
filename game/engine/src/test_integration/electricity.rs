@@ -600,6 +600,29 @@ fn a_motion_sensor_trips_inside_its_radius_and_not_outside() {
 
 // ── The device table the client, the host and this harness all share ────────
 
+/// Tier 3 S3 (step C1): the Sawmill and the Stone Mill are power consumers placed and broken through
+/// the same power-block paths as a lamp: a device of their own kind on placing, dropped on breaking,
+/// and neither drives the network.
+#[test]
+fn the_works_blocks_place_and_break_through_the_power_block_paths() {
+    let mut h = host();
+    for (x, b, kind) in [
+        (0, block::SAWMILL, PowerDeviceKind::Sawmill),
+        (4, block::STONE_MILL, PowerDeviceKind::StoneMill),
+    ] {
+        h.place_power_block(x, Y, 0, b, Facing::North);
+        assert_eq!(h.get_block(x, Y, 0), b);
+        let d = h.power_device(x, Y, 0).unwrap_or_else(|| panic!("block {b} has no device"));
+        assert_eq!(d.kind, kind);
+        assert!(!crate::power::is_active_source(d), "a Works block is a consumer, never a source");
+        h.tick(2);
+        assert_eq!(h.get_block(x, Y, 0), b, "it stands through the power phase");
+        h.break_power_block(x, Y, 0);
+        assert_eq!(h.get_block(x, Y, 0), block::AIR);
+        assert!(h.power_device(x, Y, 0).is_none(), "the device went with the block");
+    }
+}
+
 #[test]
 fn every_power_block_maps_to_a_device_kind() {
     // `device_kind_for_block` is what turns a placed block into something the

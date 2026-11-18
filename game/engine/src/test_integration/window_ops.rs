@@ -637,6 +637,68 @@ fn a_joiner_fills_the_crafting_table_card_from_birch_planks_on_both_sides() {
     assert_eq!(rig.tally().window_refused, 0);
 }
 
+/// Tier 3 S3: a joiner fills a Works card from its bag and crafts it at a table, and the client's
+/// grid and the server's window (the whole of `step`'s lockstep check) are equal throughout. Returns
+/// the items the server's grid held after the fill.
+fn fill_and_craft_works_card(tag: &str, card: &str, bag: &[(Item, u8)], want: block::BlockId) -> Vec<Item> {
+    let mut rig = Rig::dedicated(tag);
+    for (slot, (item, n)) in bag.iter().enumerate() {
+        rig.give(slot, item.clone(), *n);
+    }
+    let table = rig.place_table(-2);
+    rig.open_table(table);
+    rig.flush();
+    rig.tick();
+    assert!(rig.step("autofill", WindowClick::Autofill { example: example(card) }).ok());
+    let laid = rig.sp().craft_grid.iter().flatten().flatten().map(|s| s.item.clone()).collect::<Vec<_>>();
+    let crafted = rig.step("the result click", WindowClick::Result);
+    assert!(
+        matches!(crafted, ClickResult::Crafted(ref s) if s.item == Item::Block(want) && s.count == 1),
+        "{card}: {crafted:?}"
+    );
+    assert_eq!(rig.tally().window_mismatch, 0);
+    assert_eq!(rig.tally().window_refused, 0);
+    laid
+}
+
+fn sawmill_rest() -> [(Item, u8); 3] {
+    [
+        (Item::Material(MaterialId::Stick), 2),
+        (Item::Block(block::COBBLESTONE), 2),
+        (Item::Material(MaterialId::IronIngot), 1),
+    ]
+}
+
+/// The Sawmill fills and crafts on both sides for each species of planks and for mixed planks.
+#[test]
+fn a_joiner_fills_and_crafts_the_sawmill_from_each_plank_species_and_from_mixed_planks() {
+    for (i, species) in block::ALL_WOOD_SPECIES.iter().enumerate() {
+        let planks = block::planks_block_for(*species);
+        let mut bag = vec![(Item::Block(planks), 4)];
+        bag.extend(sawmill_rest());
+        let laid = fill_and_craft_works_card(&format!("sawmill-{i}"), "Sawmill", &bag, block::SAWMILL);
+        assert_eq!(laid.iter().filter(|it| **it == Item::Block(planks)).count(), 4, "{species:?} planks on the server's grid");
+    }
+    let mixed = [block::BIRCH_PLANKS, block::SPRUCE_PLANKS, block::JUNGLE_PLANKS, block::ACACIA_PLANKS];
+    let mut bag: Vec<(Item, u8)> = mixed.iter().map(|b| (Item::Block(*b), 1)).collect();
+    bag.extend(sawmill_rest());
+    let laid = fill_and_craft_works_card("sawmill-mixed", "Sawmill", &bag, block::SAWMILL);
+    for b in mixed {
+        assert_eq!(laid.iter().filter(|it| **it == Item::Block(b)).count(), 1, "one {b} on the server's grid");
+    }
+}
+
+#[test]
+fn a_joiner_fills_and_crafts_the_stone_mill_on_both_sides() {
+    let bag = [
+        (Item::Block(block::COBBLESTONE), 6),
+        (Item::Material(MaterialId::IronIngot), 2),
+        (Item::Block(block::PISTON), 1),
+    ];
+    let laid = fill_and_craft_works_card("stone-mill", "Stone Mill", &bag, block::STONE_MILL);
+    assert_eq!(laid.len(), 9);
+}
+
 /// A joiner carrying only birch planks and sticks crafts a wooden pickaxe at
 /// a table: "Fill from bag" and the result click agree on both sides, and the
 /// tool is wood-tier.

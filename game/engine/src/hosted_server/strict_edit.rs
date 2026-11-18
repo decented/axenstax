@@ -82,7 +82,7 @@ impl HostedServer {
                 // Any other `Protected` refusal stays a rule refusal.
                 EditRefusal::Protected
                     if change.new_block == crate::block::FIRE
-                        && (crate::places::protect::is_place_block(self.server.world.get_block(change.x, change.y, change.z))
+                        && (crate::places::protect::is_cell_keyed(self.server.world.get_block(change.x, change.y, change.z))
                             || crate::places::protect::spares(&self.server.world, (change.x, change.y, change.z), None)) =>
                 {
                     RefusalKind::StaleWorld

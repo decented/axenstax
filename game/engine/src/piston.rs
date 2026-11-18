@@ -45,7 +45,7 @@ pub fn facing_from_look(fx: f32, fy: f32, fz: f32) -> Facing {
 pub fn is_pushable(id: BlockId) -> bool {
     use block::*;
     // Tier 3 §7.5 — a Hearth (and the Works blocks) is never moved, whatever else the list says.
-    !crate::places::protect::is_place_block(id)
+    !crate::places::protect::is_cell_keyed(id)
         && matches!(
         id,
         STONE | COBBLESTONE | DIRT | GRASS | SAND | GRAVEL | SANDSTONE

@@ -695,6 +695,17 @@ pub const LANTERN: BlockId = 380;
 /// it is the founder's, or a member's of three lived days, while the place is Wild or Camp.
 /// A Hearth no standing Place names is an ordinary block that drops itself.
 pub const HEARTH: BlockId = 381;
+// Living World Tier 3, S3 (2026-11-18). Spec: docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md §5.
+/// The Sawmill (a Works block): a powered consumer that, from step C2, fells a grown tree near it
+/// and puts planks in the chest below. Step C1 places the block only (inert). Oak log and plank
+/// layers; not flammable, not a falling block, blast-proof and never moved by a piston
+/// (`places::protect::is_cell_keyed`). Drops itself.
+pub const SAWMILL: BlockId = 382;
+/// The Stone Mill (a Works block): a powered consumer that, from step C2, puts cobblestone in the
+/// chest below it, standing on natural stone. Step C1 places the block only (inert). Cobblestone
+/// and iron layers; not flammable, not a falling block, blast-proof and never moved by a piston.
+/// Drops itself.
+pub const STONE_MILL: BlockId = 383;
 
 /// The planted-sapling block for a species. Symmetric counterpart to
 /// `species_for_sapling` (which IS live, via `is_sapling_block`); this forward
@@ -907,6 +918,9 @@ pub fn is_power_block(id: BlockId) -> bool {
             // Wind/Copper/Electricity §2.2 — the Windmill is a wind-driven source.
             | WINDMILL
             | WINDMILL_TURNING
+            // Tier 3 S3 — the Works blocks are powered consumers.
+            | SAWMILL
+            | STONE_MILL
     )
 }
 
@@ -3487,6 +3501,21 @@ impl BlockRegistry {
             color: [0.50, 0.46, 0.43],
             tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_FURNACE_TOP, tex_side: TEX_FURNACE_SIDE_UNLIT,
         });
+        // Tier 3 S3: the Works blocks reuse existing layers (the atlas is full at 512).
+        debug_assert_eq!(blocks.len(), SAWMILL as usize, "the Sawmill follows the Hearth");
+        blocks.push(BlockDef { // 382 SAWMILL
+            name: "genesis:sawmill",
+            solid: true, transparent: false, gravity: false,
+            color: [0.66, 0.50, 0.32],
+            tex_top: TEX_OAK_LOG_TOP, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_OAK_LOG_SIDE,
+        });
+        debug_assert_eq!(blocks.len(), STONE_MILL as usize, "the Stone Mill follows the Sawmill");
+        blocks.push(BlockDef { // 383 STONE_MILL
+            name: "genesis:stone_mill",
+            solid: true, transparent: false, gravity: false,
+            color: [0.48, 0.48, 0.50],
+            tex_top: TEX_IRON_BLOCK, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_COBBLESTONE,
+        });
 
         Self { blocks, leaves_fast: false }
     }
@@ -4092,12 +4121,21 @@ mod tests {
         assert!(!reg.is_solid(LANTERN) && reg.is_transparent(LANTERN), "light passes and you walk through it, like a torch");
         assert_eq!(reg.light_emission(LANTERN), 15);
         assert_eq!(reg.mine_drop(LANTERN), crate::item::ItemStack::new_block(LANTERN, 1), "a lantern drops itself");
-        // Tier 3 S1: the Hearth (381) follows the Lantern and is the last registered id.
+        // Tier 3 S1: the Hearth (381) follows the Lantern.
         assert_eq!(LANTERN + 1, HEARTH);
         assert!(reg.is_known(HEARTH) && reg.is_solid(HEARTH) && !reg.is_transparent(HEARTH));
         assert!(!flammable(HEARTH) && !reg.get(HEARTH).gravity, "a Hearth neither burns nor falls");
         assert_eq!(reg.mine_drop(HEARTH), crate::item::ItemStack::new_block(HEARTH, 1), "a Hearth drops itself");
-        assert!(!reg.is_known(HEARTH + 1));
+        // Tier 3 S3: the Sawmill (382) and the Stone Mill (383) follow the Hearth; 383 is the last registered id.
+        assert_eq!(HEARTH + 1, SAWMILL);
+        assert_eq!(SAWMILL + 1, STONE_MILL);
+        for works in [SAWMILL, STONE_MILL] {
+            assert!(reg.is_known(works) && reg.is_solid(works) && !reg.is_transparent(works));
+            assert!(!flammable(works) && !reg.get(works).gravity, "a Works block neither burns nor falls");
+            assert_eq!(reg.mine_drop(works), crate::item::ItemStack::new_block(works, 1), "a Works block drops itself");
+            assert!(is_power_block(works), "a Works block is a powered consumer");
+        }
+        assert!(!reg.is_known(STONE_MILL + 1));
         assert!(!reg.is_known(u16::MAX));
     }
 

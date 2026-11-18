@@ -65,6 +65,11 @@ pub enum PowerDeviceKind {
     // wind speed at its height plus [`windmill_is_exposed`]. Appended last, for
     // the same bincode-positional reason.
     Windmill,
+    // Living World Tier 3 S3 — the Works blocks are CONSUMERS (a Sawmill and a Stone Mill run
+    // while powered). Appended last, for the same bincode-positional reason: a save from before
+    // S3 never holds either, and reads every older kind unchanged.
+    Sawmill,
+    StoneMill,
 }
 
 /// Spec 49 (Explosives) — the Blasting Keg fuse length, in ticks (~4 s @ 20 TPS).
@@ -210,6 +215,9 @@ pub fn device_kind_for_block(block: crate::block::BlockId) -> Option<PowerDevice
         // Spec 48 Phase 4 — Water Wheel; Wind wave §2.2 — Windmill.
         b::WATER_WHEEL | b::WATER_WHEEL_TURNING => K::WaterWheel,
         b::WINDMILL | b::WINDMILL_TURNING => K::Windmill,
+        // Tier 3 S3 — the Works blocks are consumers.
+        b::SAWMILL => K::Sawmill,
+        b::STONE_MILL => K::StoneMill,
         _ => return None,
     })
 }
@@ -234,9 +242,12 @@ pub fn is_active_source(d: &PowerDeviceData) -> bool {
         // Wind wave §2.2 — a Windmill does the same, off the breeze.
         PowerDeviceKind::WaterWheel | PowerDeviceKind::Windmill => d.on,
         // Spec 49 — the Blasting Keg is a pure sink (never drives the network).
+        // Tier 3 S3 — a Works block is a consumer too: it never drives the network.
         PowerDeviceKind::ElectricLamp
         | PowerDeviceKind::Mirror
-        | PowerDeviceKind::BlastingKeg => false,
+        | PowerDeviceKind::BlastingKeg
+        | PowerDeviceKind::Sawmill
+        | PowerDeviceKind::StoneMill => false,
     }
 }
 

@@ -294,6 +294,61 @@ fn a_hearth_survives_a_keg_a_piston_and_fire() {
     every_named_hearth_stands(&h.server.world);
 }
 
+/// Tier 3 S3: the one predicate under blasts, pistons and fire. The Hearth, the Sawmill and the Stone
+/// Mill are cell-keyed; the Plan skip's `is_place_block` stays the Hearth alone.
+#[test]
+fn only_the_hearth_and_the_works_blocks_are_cell_keyed() {
+    use crate::places::protect::{is_cell_keyed, is_place_block};
+    for id in 0..crate::block::BlockRegistry::new().len() as block::BlockId {
+        let keyed = matches!(id, block::HEARTH | block::SAWMILL | block::STONE_MILL);
+        assert_eq!(is_cell_keyed(id), keyed, "block {id}");
+        assert_eq!(is_place_block(id), id == block::HEARTH, "block {id}: the Plan skip's predicate is the Hearth only");
+    }
+}
+
+/// Tier 3 S3 (T §5, §7.5): a Works block holds against a keg, no piston moves it and fire neither lights
+/// nor spreads into it, with no Place round it (a Works block is a machine in every world).
+#[test]
+fn a_works_block_survives_a_keg_a_piston_and_fire() {
+    for works in [block::SAWMILL, block::STONE_MILL] {
+        let mut h = host(2);
+        let cell = (40, 64, 40);
+        let w = &mut h.server.world;
+        w.set_block(cell.0, cell.1, cell.2, works);
+        // A blast a block away: the soft block goes, the Works block does not.
+        w.set_block(41, 64, 40, block::DIRT);
+        w.set_block(39, 64, 40, block::BLASTING_KEG);
+        let out = resolve_blast(w, (39, 64, 40), BLAST_RADIUS, KEG_BLAST_POWER, None);
+        assert!(out.destroyed.iter().any(|(p, _)| *p == (41, 64, 40)), "the control: the blast clears the dirt");
+        assert_eq!(w.get_block(40, 64, 40), works, "block {works} is blast-proof");
+        assert!(!out.destroyed.iter().any(|(p, _)| *p == cell));
+        assert!(crate::explosion::blast_resistance(works).is_infinite());
+        // A piston shoves a column of stone: the Works block in the column stops it.
+        w.set_block(36, 64, 40, block::PISTON);
+        w.set_meta((36, 64, 40), 5); // facing +X
+        w.set_block(37, 64, 40, block::STONE);
+        w.set_block(38, 64, 40, block::STONE);
+        w.set_block(39, 64, 40, block::STONE);
+        assert!(crate::piston::extend(w, (36, 64, 40), 5).is_empty(), "blocked by block {works}");
+        assert_eq!(w.get_block(40, 64, 40), works);
+        assert!(!crate::piston::is_pushable(works));
+        assert!(crate::piston::pushable_column(w, (40, 64, 40), (1, 0, 0)).is_none(), "nothing starts from it");
+        // Fire: never ignited, and spread round it never takes it.
+        let mut fire = FireSystem::new();
+        assert!(!fire.ignite(w, 40, 64, 40, 0, None), "block {works} is not flammable: never ignited");
+        w.set_block(40, 64, 41, block::OAK_PLANKS);
+        w.set_block(41, 64, 40, block::OAK_PLANKS);
+        w.set_block(40, 64, 39, block::OAK_PLANKS);
+        assert!(fire.ignite(w, 41, 65, 40, 0, None));
+        for t in 1..400 {
+            fire.tick(w, t, false, true);
+            assert_eq!(w.get_block(40, 64, 40), works, "spread never takes block {works} (tick {t})");
+        }
+        assert!(!crate::block::flammable(works));
+        assert!(!crate::block::BlockRegistry::new().has_gravity(works), "a Works block does not fall");
+    }
+}
+
 #[test]
 fn a_hearth_stays_in_its_cell_when_the_air_under_it_goes_and_when_water_flows_by() {
     let mut h = host(2);

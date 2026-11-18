@@ -8563,7 +8563,7 @@ mod tests {
     /// the older footers lose nothing.
     #[test]
     fn a_footer_71_save_from_before_the_lantern_and_a_footer_70_save_from_0_2_37_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 74, "the build under test writes footer 74");
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 75, "the build under test writes footer 75");
         for (version, fields) in [(72u32, 63u32), (71, 63), (70, 62)] {
             let (expected, body) = writer_with_fields(41, fields);
             let (back, damaged) = read_world_save_reporting(&with_footer(body, version))
@@ -8581,7 +8581,7 @@ mod tests {
         // footer one past this build's is the newer-version refusal.
         let (_, body) = writer_with_fields(42, 63);
         assert!(read_world_save(&with_footer(body.clone(), 71)).is_ok());
-        assert!(read_world_save(&with_footer(body, 75)).err().expect("a newer footer is refused").is_newer_version());
+        assert!(read_world_save(&with_footer(body, 76)).err().expect("a newer footer is refused").is_newer_version());
     }
 
     #[test]

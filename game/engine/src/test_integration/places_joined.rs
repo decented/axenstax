@@ -245,6 +245,20 @@ fn a_joiners_fire_edit_over_a_hearth_is_refused_whoever_it_is() {
     assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::HEARTH);
 }
 
+/// Tier 3 S3: the Works blocks are fire-proof against a joiner's `FIRE` edit as the Hearth is, by the
+/// same predicate (`places::protect::is_cell_keyed`).
+#[test]
+fn a_joiners_fire_edit_over_a_works_block_is_refused() {
+    let (_g, mut hs, mut j, slot) = rig("fire-works", true);
+    for (dz, works) in [(2, block::SAWMILL), (3, block::STONE_MILL)] {
+        let cell = cell_beside(&hs, slot, 2, 0, dz);
+        hs.server.world.set_block(cell.0, cell.1, cell.2, works);
+        assert_eq!(verdict(&hs, slot, &edit(cell, block::FIRE)), Err(EditRefusal::Protected), "block {works}");
+        wire(&mut j, &mut hs, edit(cell, block::FIRE));
+        assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), works, "the fire edit left it standing");
+    }
+}
+
 #[test]
 fn in_a_world_with_no_pace_a_joiners_hearth_is_an_ordinary_block() {
     let (_g, mut hs, mut j, slot) = rig("pace0", false);

@@ -2,7 +2,8 @@
 //!
 //! The Hearth, and from S3 the Works blocks, hold against every blast, piston and fire, and
 //! are never moved or burnt whoever asks. Every engine path that destroys or moves a block asks
-//! [`is_place_block`] (one predicate; S3 adds its ids here and nowhere else) and, where the
+//! [`is_cell_keyed`] (one predicate; the later Works blocks add their ids here and nowhere else),
+//! [`is_place_block`] (the Hearth alone) where the question is the Plan skip, and, where the
 //! question is "does a standing Place name this cell", [`standing_hearth_at`].
 //!
 //! The one predicate for an authored block against blasts and flames is [`spares`]: every blast
@@ -18,9 +19,22 @@ use crate::authorship::AuthorKey;
 use crate::block::{self, BlockId};
 use crate::world::World;
 
-/// Is this one of the blocks a place protects: a Hearth now, the Works blocks from S3?
+/// Is this the Hearth, the one block a Plan never stamps and the plaque never replaces (T §7.5)?
+/// The Hearth only: the Plan skip reads this, and a Works block is not skipped by it (a Works cell
+/// has its own placement rule, and `plan_skips` holds it). What blasts, pistons and fire read is
+/// [`is_cell_keyed`].
 pub const fn is_place_block(id: BlockId) -> bool {
     id == block::HEARTH
+}
+
+/// Is this a block whose state is keyed by its cell, so that it holds against every blast, is never
+/// moved by a piston and is never lit (T §5, §7.5)? The Hearth, and from S3 the Sawmill and the
+/// Stone Mill (the Bloomery and the Gas Works join it later). Blast resistance
+/// (`explosion::blast_resistance`), the piston's pushable check (`piston::is_pushable`) and fire
+/// (`hosted_server`'s FIRE-edit refusal and its Strict twin) read this and nothing else; the Works
+/// blocks are also not `block::flammable`, so spread never takes them.
+pub const fn is_cell_keyed(id: BlockId) -> bool {
+    id == block::HEARTH || id == block::SAWMILL || id == block::STONE_MILL
 }
 
 /// The standing (not Removed) Place whose Hearth is this cell: a founded place's own Hearth, or

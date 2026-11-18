@@ -176,3 +176,86 @@ fn old_save_without_power_fields_loads_clean() {
     assert!(parsed.block_meta.is_empty());
     assert!(parsed.power_devices.is_empty());
 }
+
+/// Tier 3 S3: `Sawmill` and `StoneMill` are APPENDED to the bincode-positional `PowerDeviceKind`, so a
+/// save from before S3 (devices of every older kind, each written as its variant index) loads with
+/// every kind unchanged, and a Sawmill or a Stone Mill placed after the load gets its own kind and
+/// round-trips as itself.
+#[test]
+fn an_old_save_with_power_devices_loads_with_the_new_kinds() {
+    // Every kind a save from before S3 can hold, in declaration order, with the block that carries it.
+    let old: [(PowerDeviceKind, block::BlockId); 15] = [
+        (PowerDeviceKind::Lever, block::LEVER),
+        (PowerDeviceKind::Button, block::BUTTON),
+        (PowerDeviceKind::PressurePlate, block::PRESSURE_PLATE),
+        (PowerDeviceKind::LogicGate, block::LOGIC_GATE),
+        (PowerDeviceKind::HandCrank, block::HAND_CRANK),
+        (PowerDeviceKind::SteamGenerator, block::STEAM_GENERATOR),
+        (PowerDeviceKind::Battery, block::BATTERY),
+        (PowerDeviceKind::ElectricLamp, block::ELECTRIC_LAMP),
+        (PowerDeviceKind::BeamSensor, block::BEAM_SENSOR),
+        (PowerDeviceKind::Mirror, block::MIRROR),
+        (PowerDeviceKind::MotionSensor, block::MOTION_SENSOR),
+        (PowerDeviceKind::BlastingKeg, block::BLASTING_KEG),
+        (PowerDeviceKind::PlungerDetonator, block::PLUNGER_DETONATOR),
+        (PowerDeviceKind::WaterWheel, block::WATER_WHEEL),
+        (PowerDeviceKind::Windmill, block::WINDMILL),
+    ];
+    // The bytes a pre-S3 build wrote: the variant index as a little-endian u32. Appending moved none.
+    for (index, (kind, _)) in old.iter().enumerate() {
+        assert_eq!(
+            bincode::serialize(kind).unwrap(),
+            (index as u32).to_le_bytes(),
+            "{kind:?} is still variant {index}"
+        );
+    }
+    assert_eq!(bincode::serialize(&PowerDeviceKind::Sawmill).unwrap(), 15u32.to_le_bytes());
+    assert_eq!(bincode::serialize(&PowerDeviceKind::StoneMill).unwrap(), 16u32.to_le_bytes());
+
+    let name = "__test_power_old_kinds__";
+    scrub(name);
+    let cell_of = |i: usize| (i as i32 * 2, 64, 3);
+    let mut world = World::new();
+    for (i, (kind, b)) in old.iter().enumerate() {
+        world.set_block(cell_of(i).0, cell_of(i).1, cell_of(i).2, *b);
+        // `charge` differs per device, so a shuffled or merged row would show.
+        let mut dev = PowerDeviceData::new(*kind, Facing::East);
+        dev.charge = 100 + i as u32;
+        world.insert_power_device(cell_of(i), dev);
+    }
+    let p1 = PlayerSlot::new(0, Vec3::new(0.0, 80.0, 0.0), 1.0);
+    save::save_world(name, &world, &[p1], 7, &[], &[], None, None).expect("save_world");
+
+    let mut loaded = World::new();
+    save::load_world(name, &mut loaded).expect("load_world");
+    for (i, (kind, b)) in old.iter().enumerate() {
+        let d = loaded.power_device_at(cell_of(i)).unwrap_or_else(|| panic!("{kind:?} lost"));
+        assert_eq!(d.kind, *kind, "{kind:?} loads unchanged");
+        assert_eq!(d.charge, 100 + i as u32, "{kind:?} keeps its own state");
+        assert_eq!(loaded.get_block(cell_of(i).0, cell_of(i).1, cell_of(i).2), *b);
+    }
+
+    // After the load, a Sawmill and a Stone Mill placed as a player places a power block get their own kinds ...
+    let (saw, mill) = ((40, 64, 3), (42, 64, 3));
+    for (cell, b, want) in [
+        (saw, block::SAWMILL, PowerDeviceKind::Sawmill),
+        (mill, block::STONE_MILL, PowerDeviceKind::StoneMill),
+    ] {
+        assert!(block::is_power_block(b));
+        let kind = crate::power::device_kind_for_block(b).expect("a Works block has a device kind");
+        assert_eq!(kind, want);
+        loaded.set_block(cell.0, cell.1, cell.2, b);
+        loaded.insert_power_device(cell, PowerDeviceData::new(kind, Facing::North));
+    }
+    // ... and a save with all seventeen reads back as itself.
+    let p2 = PlayerSlot::new(0, Vec3::new(0.0, 80.0, 0.0), 1.0);
+    save::save_world(name, &loaded, &[p2], 8, &[], &[], None, None).expect("save_world again");
+    let mut again = World::new();
+    save::load_world(name, &mut again).expect("load_world again");
+    for (i, (kind, _)) in old.iter().enumerate() {
+        assert_eq!(again.power_device_at(cell_of(i)).map(|d| d.kind), Some(*kind), "{kind:?} after the second round trip");
+    }
+    assert_eq!(again.power_device_at(saw).map(|d| d.kind), Some(PowerDeviceKind::Sawmill));
+    assert_eq!(again.power_device_at(mill).map(|d| d.kind), Some(PowerDeviceKind::StoneMill));
+    scrub(name);
+}

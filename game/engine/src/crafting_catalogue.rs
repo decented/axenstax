@@ -1374,6 +1374,38 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Stations,
     ));
 
+    // Tier 3 S3 — Sawmill: 4 planks (any species, mixtures included), 2 sticks, 2 cobblestone and
+    // 1 iron ingot, shaped → 1.
+    out.push(card(
+        "Sawmill",
+        ItemStack::new_block(block::SAWMILL, 1),
+        vec![
+            RecipeIngredient { item: Item::Block(block::OAK_PLANKS), count: 4, fuzzy: Some(FuzzyKind::Plank) },
+            mat(M::Stick, 2),
+            blk(block::COBBLESTONE, 2),
+            mat(M::IronIngot, 1),
+        ],
+        grid(&[
+            (0, 0, p), (0, 1, STICK), (0, 2, p),
+            (1, 0, cobble), (1, 1, iron), (1, 2, cobble),
+            (2, 0, p), (2, 1, STICK), (2, 2, p),
+        ]),
+        RecipeCategory::Stations,
+    ));
+
+    // Tier 3 S3 — Stone Mill: 6 cobblestone, 2 iron ingots and 1 piston, shaped → 1.
+    out.push(card(
+        "Stone Mill",
+        ItemStack::new_block(block::STONE_MILL, 1),
+        vec![blk(block::COBBLESTONE, 6), mat(M::IronIngot, 2), blk(block::PISTON, 1)],
+        grid(&[
+            (0, 0, cobble), (0, 1, cobble), (0, 2, cobble),
+            (1, 0, iron), (1, 1, CraftSlot::Block(block::PISTON)), (1, 2, iron),
+            (2, 0, cobble), (2, 1, cobble), (2, 2, cobble),
+        ]),
+        RecipeCategory::Stations,
+    ));
+
     // Living world Tier 2 S7 — Site Board: a column of three planks between
     // two posts of sticks → 1.
     out.push(card(
@@ -1727,7 +1759,8 @@ mod tests {
         // 353 as of the off-hand release (slice 4): + the Lantern.
         // 354 as of the off-hand release (slice 5): + the Shield.
         // 355 as of Tier 3 S1: + the Hearth.
-        assert_eq!(all_cards().len(), 355, "catalogue size changed to {}", all_cards().len());
+        // 357 as of Tier 3 S3: + the Sawmill and the Stone Mill.
+        assert_eq!(all_cards().len(), 357, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't
@@ -1942,6 +1975,88 @@ mod tests {
         assert!(crate::crafting::affordable_grid(&bag, &card_named("Fence Post").example_grid).is_none());
         // The campfire takes any log, wherever the card names one.
         assert!(can_craft(&bag, card_named("Campfire")));
+    }
+
+    /// A bag with the rest of the Sawmill (2 sticks, 2 cobblestone, 1 iron ingot) and the given planks.
+    fn sawmill_bag(planks: &[(block::BlockId, u8)]) -> Inventory {
+        let mut inv = Inventory::new();
+        for (i, (b, n)) in planks.iter().enumerate() {
+            inv.set_slot(i, Some(ItemStack::new_block(*b, *n)));
+        }
+        inv.set_slot(10, Some(ItemStack::new_material(MaterialId::Stick, 2)));
+        inv.set_slot(11, Some(ItemStack::new_block(block::COBBLESTONE, 2)));
+        inv.set_slot(12, Some(ItemStack::new_material(MaterialId::IronIngot, 1)));
+        inv
+    }
+
+    /// Tier 3 S3 (T §5.2): the Sawmill is shaped, takes any species of planks (mixtures included, by
+    /// `match_recipe`'s wood rule), and is a Sawmill whatever the planks are. The recipe book
+    /// (`can_craft`) and Fill from bag (`affordable_grid`) agree with the matcher for each species and
+    /// for mixed planks, and the grid they lay is the same for the same bag (it is pure in the card and
+    /// the bag, which is what lets a joiner's client and the server's window choose alike).
+    #[test]
+    fn the_sawmill_takes_every_plank_species_and_mixed_planks() {
+        let card = card_named("Sawmill");
+        assert_eq!(card.output.item, Item::Block(block::SAWMILL));
+        assert_eq!(card.output.count, 1);
+        for s in block::ALL_WOOD_SPECIES {
+            let grid = with_species(&card.example_grid, *s);
+            let got = match_recipe(&grid).unwrap_or_else(|| panic!("{s:?} planks make no Sawmill"));
+            assert_eq!((got.item, got.count), (Item::Block(block::SAWMILL), 1), "{s:?}");
+            let bag = sawmill_bag(&[(block::planks_block_for(*s), 4)]);
+            assert!(can_craft(&bag, card), "{s:?}: can_craft the Sawmill");
+            let laid = crate::crafting::affordable_grid(&bag, &card.example_grid)
+                .unwrap_or_else(|| panic!("{s:?}: autofill the Sawmill"));
+            assert_eq!(match_recipe(&laid).map(|o| (o.item, o.count)), Some((Item::Block(block::SAWMILL), 1)), "{s:?}");
+            assert_eq!(laid, grid, "{s:?}: the grid laid is the card's, with that species' planks in its four corners");
+            assert_eq!(crate::crafting::affordable_grid(&bag.clone(), &card.example_grid), Some(laid), "the same bag chooses the same grid");
+        }
+        // Four different species' planks, one in each corner.
+        let species = [
+            block::BIRCH_PLANKS,
+            block::SPRUCE_PLANKS,
+            block::JUNGLE_PLANKS,
+            block::ACACIA_PLANKS,
+        ];
+        let mut mixed = card.example_grid;
+        for ((r, c), planks) in [(0, 0), (0, 2), (2, 0), (2, 2)].into_iter().zip(species) {
+            assert_eq!(mixed[r][c], CraftSlot::Block(block::OAK_PLANKS));
+            mixed[r][c] = CraftSlot::Block(planks);
+        }
+        assert_eq!(match_recipe(&mixed).map(|o| (o.item, o.count)), Some((Item::Block(block::SAWMILL), 1)));
+        let bag = sawmill_bag(&species.map(|b| (b, 1)));
+        assert!(can_craft(&bag, card), "one plank of each of four species pays");
+        let laid = crate::crafting::affordable_grid(&bag, &card.example_grid).expect("autofill from mixed planks");
+        assert_eq!(match_recipe(&laid).map(|o| o.item), Some(Item::Block(block::SAWMILL)));
+        assert_eq!(laid, mixed, "species by species, in row-major order");
+        // Three planks are not four.
+        let short = sawmill_bag(&species[..3].iter().map(|b| (*b, 1)).collect::<Vec<_>>());
+        assert!(!can_craft(&short, card));
+        // Wrong shapes make no Sawmill: the planks and sticks swapped.
+        let mut swapped = card.example_grid;
+        swapped[0][1] = CraftSlot::Block(block::OAK_PLANKS);
+        assert_eq!(match_recipe(&swapped).map(|o| o.item).filter(|i| *i == Item::Block(block::SAWMILL)), None);
+    }
+
+    /// Tier 3 S3 (T §5.3): the Stone Mill is 6 cobblestone, 2 iron ingots and a piston, shaped.
+    #[test]
+    fn the_stone_mill_is_cobblestone_iron_and_a_piston() {
+        let card = card_named("Stone Mill");
+        assert_eq!(card.output.item, Item::Block(block::STONE_MILL));
+        assert_eq!(match_recipe(&card.example_grid).map(|o| (o.item, o.count)), Some((Item::Block(block::STONE_MILL), 1)));
+        let mut bag = Inventory::new();
+        bag.set_slot(0, Some(ItemStack::new_block(block::COBBLESTONE, 6)));
+        bag.set_slot(1, Some(ItemStack::new_material(MaterialId::IronIngot, 2)));
+        bag.set_slot(2, Some(ItemStack::new_block(block::PISTON, 1)));
+        assert!(can_craft(&bag, card));
+        let laid = crate::crafting::affordable_grid(&bag, &card.example_grid).expect("autofill");
+        assert_eq!(laid, card.example_grid);
+        // Five cobblestone are not six; a missing piston is no Stone Mill.
+        bag.set_slot(0, Some(ItemStack::new_block(block::COBBLESTONE, 5)));
+        assert!(!can_craft(&bag, card));
+        let mut no_piston = card.example_grid;
+        no_piston[1][1] = CraftSlot::Empty;
+        assert_ne!(match_recipe(&no_piston).map(|o| o.item), Some(Item::Block(block::STONE_MILL)));
     }
 
     /// Nothing may silently stop crafting: every card whose example uses oak
