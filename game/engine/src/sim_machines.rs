@@ -261,6 +261,9 @@ pub fn step(
             batch.rack_ready |= batch.deliver_local && !out.newly_mature_slots.is_empty();
         }
     }
+    // Tier 3 S3 (T §5) — the Works blocks' cycle: a machine in every world, whatever its pace, in
+    // loaded chunks only, in record (cell) order, never in the Places step.
+    crate::places::mill::tick(ctx.world, ctx.tick, changes);
     tick_construction(ctx.world, ctx.ecs, batch, changes);
 }
 

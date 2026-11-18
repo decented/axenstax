@@ -6449,6 +6449,10 @@ impl HostedServer {
                 );
             }
         }
+        // Tier 3 S3 (T §5.6) — a Works block's machine record follows its device, keyed on a change
+        // of Works kind: a same-kind re-place keeps both. The record is authority state, so only the
+        // authority's own world (this one) keeps it.
+        crate::places::works::follow_block(&mut self.server.world, cell, old_block, bc.new_block);
         // …and because that rebuild is keyed on the KIND,
         // a same-kind meta-only change — which is exactly
         // what a lever flip looks like on the wire, LEVER
@@ -7085,6 +7089,11 @@ impl HostedServer {
                     && crate::commons::plot_overlaps_a_commons(&world.commons_areas(), bc.x, bc.z))
             {
                 return Err(EditRefusal::Claimed);
+            }
+            // Tier 3 S3 (§5.3) — a Stone Mill stands on natural stone, for every seat and play mode,
+            // as the local arm judges it (the server holds the placed bits the client preflights from).
+            if crate::places::works::placement_refusal(world, bc.new_block, (bc.x, bc.y, bc.z)).is_some() {
+                return Err(EditRefusal::NeedsNaturalStone);
             }
             // Living world Tier 2 S5 — a verified joiner's Plot Marker is a
             // claim (`apply_edit_world` registers it): refused here, and the
@@ -8218,6 +8227,10 @@ pub(crate) enum EditRefusal {
     /// place with no verified key. Host-internal like the rest: the joiner only sees the
     /// authoritative block come back (a seat's own refusal carries the right line).
     NotOfThisPlace,
+    /// Tier 3 S3 (§5.3) — a Stone Mill placed over anything but natural stone (stone or deepslate
+    /// that is not placed). Host-internal like the rest: the joiner only sees the authoritative
+    /// block come back; the client preflights it from the placed bits it holds.
+    NeedsNaturalStone,
 }
 
 impl EditRefusal {
@@ -8245,6 +8258,7 @@ impl EditRefusal {
             | EditRefusal::Protected
             | EditRefusal::Claimed
             | EditRefusal::NotOfThisPlace
+            | EditRefusal::NeedsNaturalStone
             | EditRefusal::SomeoneElsesBuild => {
                 ItemNote::NotHere
             }

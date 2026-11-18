@@ -1517,7 +1517,7 @@ pub fn tick_build_reporting(
         // skipped, and a cell already holding a standing Place's Hearth is skipped as a
         // Commons-protected one is. Both cost no material (the item comes back with the
         // leftovers).
-        if crate::places::protect::plan_skips(&world.places, cell.block_id, (wx, wy, wz), world.get_block(wx, wy, wz)) {
+        if crate::places::protect::plan_skips(world, cell.block_id, (wx, wy, wz), world.get_block(wx, wy, wz)) {
             skipped.push(cell.block_id);
             next_index += 1;
             continue;
@@ -1557,7 +1557,12 @@ pub fn tick_build_reporting(
         // placement's actor, so the stamped block is noted for them like a hand placement (no
         // roster name here: a stamp may land after its starter has left).
         crate::places::standing::forget_cells(world, &[(wx, wy, wz)]);
+        let standing = world.get_block(wx, wy, wz);
         world.place_player_block_as(wx, wy, wz, cell.block_id, starter.as_ref());
+        // Tier 3 S3 (T §5.6) — a stamp makes a power device for every power block it places, by the
+        // same call a joiner's accepted edit uses (the device follows the block kind), and a Works
+        // block's machine record with it. Before this a Plan-built Water Wheel or lamp had no device.
+        stamp_power_device(world, (wx, wy, wz), standing, cell.block_id);
         // Owner-inbox #1/2/3 — a build stamping over a painted block clears its
         // wallpaper overlays so none orphan beneath the newly-placed block.
         world.remove_face_attachments_at((wx, wy, wz));
@@ -1599,6 +1604,24 @@ pub fn tick_build_reporting(
         *world.build_skips.entry(anchor_pos).or_default() += skipped.len();
     }
     BuildStep { placed, skipped }
+}
+
+/// Tier 3 S3 (T §5.6) — the power device (and a Works block's machine record) a stamped block gets,
+/// keyed on the kind changing as `finish_edit_world` keys it, then the dirty and neighbour nudge that
+/// seeds the network so the next power tick sees it.
+fn stamp_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, new: BlockId) {
+    let (old_kind, new_kind) = (crate::power::device_kind_for_block(old), crate::power::device_kind_for_block(new));
+    if old_kind != new_kind {
+        world.block_entities.remove(&cell);
+        if let Some(kind) = new_kind {
+            world.insert_power_device(cell, crate::power::PowerDeviceData::new(kind, crate::meta::facing(0)));
+        }
+    }
+    crate::places::works::follow_block(world, cell, old, new);
+    if block::is_power_block(new) || block::is_power_block(old) {
+        world.mark_dirty(cell);
+        world.notify_neighbours(cell);
+    }
 }
 
 /// Spec 24 Phase 11 — cancel an in-progress build. Refunds any
@@ -1722,8 +1745,8 @@ pub fn complete_build(
         .find(|&y| {
             !world.commons_protects(plaque_x, y, plaque_z, starter.as_ref())
                 && !crate::places::protect::guest_may_not_break(world, (plaque_x, y, plaque_z), starter.as_ref(), false)
-                // Nor does it replace a Hearth or any block a place protects (Tier 3 §7.5).
-                && !crate::places::protect::is_place_block(world.get_block(plaque_x, y, plaque_z))
+                // Nor does it replace a Hearth or a Works block, any block keyed by its cell (Tier 3 §7.5).
+                && !crate::places::protect::is_cell_keyed(world.get_block(plaque_x, y, plaque_z))
         })
     else {
         return Some(CompletedBuild { plaque: None, leftovers });

@@ -1584,6 +1584,15 @@ pub fn is_pure_deepslate_family(id: BlockId) -> bool {
     )
 }
 
+/// Tier 3 S3 (T §5.2) — a block a sapling grows on: grass and dirt. The one predicate for it: the
+/// planting rule (`sapling::can_plant_sapling_at`) and the Sawmill's root rule both read it. The
+/// registry has no podzol, coarse or rooted dirt variant, and tilled soil is reserved for crops, so
+/// those are not in it; a variant added later joins here and nowhere else.
+#[inline]
+pub const fn sapling_soil(id: BlockId) -> bool {
+    id == GRASS || id == DIRT
+}
+
 /// Owner-inbox #1/2/3 (2026-06-03) — is `id` one of the 16 solid wallpaper
 /// décor blocks (the painter for a face-overlay)? The ids are 145..=157 and
 /// 159..=161; `LATENT_PRINT = 158` splits the range and must be excluded.

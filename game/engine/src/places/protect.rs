@@ -44,10 +44,18 @@ pub fn standing_hearth_at(places: &Places, cell: Cell) -> Option<&Place> {
     places.place_at_column(cx, cz).filter(|p| !p.removed() && p.hearth == Some(cell))
 }
 
-/// A Plan stamp skips a cell of the Plan that is a Hearth (founding is by hand only), and a
-/// cell already holding a standing Place's Hearth, at no material cost (T §7.5).
-pub fn plan_skips(places: &Places, plan_block: BlockId, cell: Cell, standing_block: BlockId) -> bool {
-    plan_block == block::HEARTH || (standing_block == block::HEARTH && standing_hearth_at(places, cell).is_some())
+/// A Plan stamp skips, at no material cost (T §5.3, §7.5): a cell of the Plan that is a Hearth
+/// (founding is by hand only); a cell already holding a standing Place's Hearth; a cell that already
+/// holds a Works block (a mill placed ahead of the stamp is never erased, whatever the Plan has
+/// there: the destination guard of the one predicate, `is_cell_keyed`'s Works half); and a Stone
+/// Mill of the Plan whose cell has no natural stone under it (the one placement rule, on every path).
+/// Checked before any material is taken. `is_place_block` stays Hearth-only, so a mill that is in
+/// the Plan remains buildable.
+pub fn plan_skips(world: &World, plan_block: BlockId, cell: Cell, standing_block: BlockId) -> bool {
+    plan_block == block::HEARTH
+        || (standing_block == block::HEARTH && standing_hearth_at(&world.places, cell).is_some())
+        || super::works::is_works_block(standing_block)
+        || super::works::placement_refusal(world, plan_block, cell).is_some()
 }
 
 /// Does a blast or a flame at `cell`, lit by `by`, leave the block there standing (T §7.5)? True

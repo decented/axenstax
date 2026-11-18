@@ -7594,6 +7594,13 @@ impl super::GameState {
             }
 
             if self.sim_runs(SimSystem::LeafDecay) {
+                // Tier 3 S3 (T §5.2) — the logs a Sawmill felled since the last pass: their leaves are
+                // checked for support as a hand-felled log's are.
+                if self.remote_client.is_none() {
+                    for (x, y, z) in self.world.take_log_falls() {
+                        self.leaf_decay.on_log_broken(x, y, z, &self.world);
+                    }
+                }
                 // Leaf decay
                 let leaf_dirty = self.leaf_decay.tick(&mut self.world);
                 for &(x, y, z) in leaf_dirty.iter() {
@@ -12802,7 +12809,9 @@ impl super::GameState {
                         // Tier 3 S1 (§3.1, §7.5) — the Hearth a standing Place names breaks only
                         // for its founder, or a member of three lived days, while the place is
                         // Wild or Camp (Creative bypasses): the toast says which refusal.
-                        let hearth_break_blocked = blk == block::HEARTH
+                        // Tier 3 S3 (§5, §7.5) — a Works block inside a Place breaks only for its founder
+                        // or a member of three lived days (the same authority function, no stage rule).
+                        let hearth_break_blocked = (blk == block::HEARTH || crate::places::works::is_works_block(blk))
                             && !self.joined()
                             && match self.judge_hearth_edit(pidx, [pos[0], pos[1], pos[2]], blk, block::AIR) {
                                 Ok(_) => false,
@@ -13011,6 +13020,11 @@ impl super::GameState {
                                 // cable's network settles on the next power_tick.
                                 if crate::block::is_power_block(_prev) {
                                     self.world.block_entities.remove(&(pos[0], pos[1], pos[2]));
+                                }
+                                // Tier 3 S3 (T §5.6) — a Works block's machine record goes with its
+                                // device (records are authority state: a joined client keeps none).
+                                if !self.joined() {
+                                    crate::places::works::follow_block(&mut self.world, (pos[0], pos[1], pos[2]), _prev, block::AIR);
                                 }
                                 self.world.notify_neighbours((pos[0], pos[1], pos[2]));
                                 // Goal 1 — creative/instant breaks do NO work
@@ -13432,6 +13446,10 @@ impl super::GameState {
                                     // settles on the next power_tick.
                                     if crate::block::is_power_block(blk) {
                                         self.world.block_entities.remove(&(pos[0], pos[1], pos[2]));
+                                    }
+                                    // Tier 3 S3 (T §5.6) — the machine record goes with the device.
+                                    if !self.joined() {
+                                        crate::places::works::follow_block(&mut self.world, (pos[0], pos[1], pos[2]), blk, block::AIR);
                                     }
                                     self.world.notify_neighbours((pos[0], pos[1], pos[2]));
                                     // Spec 30 — re-light around the break.
@@ -17177,6 +17195,13 @@ impl super::GameState {
                                     Some(block::HEARTH) if self.hearth_placement_refusal(place_x, place_z).is_some() => {
                                         self.hearth_placement_refusal(place_x, place_z).map(|why| (why, 3))
                                     }
+                                    // Tier 3 S3 (T §5.3) — a Stone Mill stands on natural stone only, judged here
+                                    // on the placed bits this machine holds (a joined client's preflight too).
+                                    Some(block::STONE_MILL)
+                                        if crate::places::works::placement_refusal(&self.world, block::STONE_MILL, (place_x, place_y, place_z)).is_some() =>
+                                    {
+                                        Some((crate::places::works::TOAST_NEEDS_NATURAL_STONE, 3))
+                                    }
                                     // C3d run 21 (run-18 review L4) — joined, a top
                                     // above the world is refused too (before: a Mirror
                                     // half door, a Strict corrected refusal per click).
@@ -17503,6 +17528,13 @@ impl super::GameState {
                                             // `facing`, or an input device's clicked
                                             // face — was stamped with the placement,
                                             // `placement_meta`.)
+                                        }
+                                        // Tier 3 S3 (T §5.6) — a Works block's machine record is
+                                        // made with its device (fresh: timer 0, no output, grove
+                                        // 0). Records are authority state: a joined client keeps
+                                        // none (its server makes the real one).
+                                        if !self.joined() {
+                                            crate::places::works::follow_block(&mut self.world, ppos, existing, block_to_place);
                                         }
                                         self.world.mark_dirty(ppos);
                                     }

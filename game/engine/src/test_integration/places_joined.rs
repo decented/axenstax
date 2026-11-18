@@ -128,6 +128,120 @@ fn a_joiner_cannot_break_a_founders_hearth() {
     assert_eq!(p.removed_lived_day, hs.server.world.use_record.lived_day());
 }
 
+/// Tier 3 S3 (T §5, §7.5) — a Works block inside a place breaks for its founder or a member of three
+/// lived days only (a guest, and a member of fewer, are refused `NotOfThisPlace` and the block is sent
+/// back), with no stage rule; the break takes the device and the record with it (`finish_edit_world`).
+#[test]
+fn a_joiner_cannot_break_a_mill_in_a_place_it_is_not_of_until_it_is_of_three_days() {
+    let (_g, mut hs, mut j, slot) = rig("mill-break", true);
+    let hearth = cell_beside(&hs, slot, 2, 0, 0);
+    let key = founded_by_the_host(&mut hs, hearth);
+    let mill = cell_beside(&hs, slot, 4, 0, 0);
+    hs.server.world.set_block(mill.0, mill.1, mill.2, block::SAWMILL);
+    hs.server.world.insert_power_device(mill, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Sawmill, crate::meta::Facing::North));
+    crate::places::works::follow_block(&mut hs.server.world, mill, block::AIR, block::SAWMILL);
+    j.changes_seen.clear();
+    let breaking = edit(mill, block::AIR);
+    assert_eq!(verdict(&hs, slot, &breaking), Err(EditRefusal::NotOfThisPlace), "a guest cannot");
+    wire(&mut j, &mut hs, breaking.clone());
+    assert_eq!(hs.server.world.get_block(mill.0, mill.1, mill.2), block::SAWMILL, "it stands");
+    assert!(hs.server.world.places.machines.contains_key(&mill) && hs.server.world.power_device_at(mill).is_some());
+    assert!(j.changes_seen.iter().any(|c| (c.x, c.y, c.z) == mill && c.new_block == block::SAWMILL), "and is sent back");
+
+    for _ in 0..5 {
+        let next = 1000 + hs.server.world.use_record.lived_day() + 1;
+        hs.server.world.use_record.begin_day(next);
+    }
+    let today = hs.server.world.use_record.lived_day();
+    hs.server.world.places.places.get_mut(&key).unwrap().members.insert(
+        AuthorKey::Npub(npub()),
+        Member { joined_seq: 1, joined_lived_day: today, last_name: String::new() },
+    );
+    assert_eq!(verdict(&hs, slot, &breaking), Err(EditRefusal::NotOfThisPlace), "a member of fewer than three days waits");
+    for _ in 0..3 {
+        let next = 1000 + hs.server.world.use_record.lived_day() + 1;
+        hs.server.world.use_record.begin_day(next);
+    }
+    // No stage rule: even a Hamlet whose Hearth belongs to the place lets a member of three days break a mill.
+    for r in 0..3 {
+        hs.server.world.places.places.get_mut(&key).unwrap().rungs[r] = crate::places::state::RungState { progress: crate::places::state::FULL, plentiful: true };
+    }
+    assert_eq!(verdict(&hs, slot, &breaking), Ok(()));
+    wire(&mut j, &mut hs, breaking);
+    assert_eq!(hs.server.world.get_block(mill.0, mill.1, mill.2), block::AIR);
+    assert!(hs.server.world.places.machines.is_empty(), "the record went with the block");
+    assert!(hs.server.world.power_device_at(mill).is_none(), "and the device");
+}
+
+/// Tier 3 S3 (T §5.3) — Mirror: a Stone Mill stands on natural stone or deepslate only; a joiner's
+/// placement anywhere else is refused (`NeedsNaturalStone`) and put back, and one that lands gets its
+/// device and a fresh record (`finish_edit_world`, keyed on the kind change).
+#[test]
+fn a_joiners_stone_mill_needs_natural_stone_under_it() {
+    let (_g, mut hs, mut j, slot) = rig("stone-mill", true);
+    let cell = cell_beside(&hs, slot, 3, 2, 0);
+    let under = (cell.0, cell.1 - 1, cell.2);
+    for (label, under_block, placed, ok) in [
+        ("grass", block::GRASS, false, false),
+        ("natural stone", block::STONE, false, true),
+        ("placed stone", block::STONE, true, false),
+        ("natural deepslate", block::PURE_DEEPSLATE, false, true),
+        ("cobblestone", block::COBBLESTONE, false, false),
+    ] {
+        hs.server.world.set_block(cell.0, cell.1, cell.2, block::AIR);
+        hs.server.world.places.machines.remove(&cell);
+        hs.server.world.block_entities.remove(&cell);
+        hs.server.world.set_block(under.0, under.1, under.2, under_block);
+        hs.server.world.set_placed(under.0, under.1, under.2, placed);
+        let placing = edit(cell, block::STONE_MILL);
+        let want = if ok { Ok(()) } else { Err(EditRefusal::NeedsNaturalStone) };
+        assert_eq!(verdict(&hs, slot, &placing), want, "{label}");
+        j.changes_seen.clear();
+        wire(&mut j, &mut hs, placing);
+        let stands = hs.server.world.get_block(cell.0, cell.1, cell.2) == block::STONE_MILL;
+        assert_eq!(stands, ok, "{label}");
+        assert_eq!(hs.server.world.places.machines.contains_key(&cell), ok, "{label}: the record is made with the block");
+        assert_eq!(hs.server.world.power_device_at(cell).is_some(), ok, "{label}: and the device");
+        if !ok {
+            assert!(j.changes_seen.iter().any(|c| (c.x, c.y, c.z) == cell && c.new_block == block::AIR), "{label}: put back");
+        }
+    }
+}
+
+/// Tier 3 S3 (T §5, review of C1) — placed and broken through the real joiner path (`finish_edit_world`
+/// makes and drops the device), a mill is never a power source, even with its device latched on and
+/// charged: the lamp beside it stays dark through the power phase.
+#[test]
+fn a_joiner_placed_mill_is_never_a_source_even_latched_on_or_charged() {
+    let (_g, mut hs, mut j, slot) = rig("mill-source", true);
+    for (dz, works, kind) in [
+        (2, block::SAWMILL, crate::power::PowerDeviceKind::Sawmill),
+        (-2, block::STONE_MILL, crate::power::PowerDeviceKind::StoneMill),
+    ] {
+        let cell = cell_beside(&hs, slot, 2, 2, dz);
+        hs.server.world.set_block(cell.0, cell.1 - 1, cell.2, block::STONE);
+        let lamp = (cell.0 + 1, cell.1, cell.2);
+        wire(&mut j, &mut hs, edit(lamp, block::ELECTRIC_LAMP));
+        wire(&mut j, &mut hs, edit(cell, works));
+        assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), works, "placed by the joiner's edit");
+        let d = hs.server.world.power_device_at_mut(cell).expect("the edit made its device");
+        assert_eq!(d.kind, kind);
+        d.on = true;
+        d.charge = 500;
+        assert!(!crate::power::is_active_source(d), "latched on and charged, it is still a consumer");
+        hs.server.world.mark_dirty(cell);
+        hs.server.world.notify_neighbours(cell);
+        for _ in 0..6 {
+            hs.tick();
+        }
+        assert_eq!(hs.server.world.get_block(lamp.0, lamp.1, lamp.2), block::ELECTRIC_LAMP, "the lamp beside it stays dark");
+        wire(&mut j, &mut hs, edit(cell, block::AIR));
+        assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), block::AIR);
+        assert!(hs.server.world.power_device_at(cell).is_none(), "the break took the device");
+        assert!(!hs.server.world.places.machines.contains_key(&cell), "and the record");
+    }
+}
+
 #[test]
 fn creative_lets_a_joiner_break_any_hearth_and_still_removes_the_place() {
     let (_g, mut hs, mut j, slot) = rig("creative", true);

@@ -207,6 +207,33 @@ pub fn judge_break(
     standing::break_rule(place, key, lived_day).map(|()| Break::Allowed(place.key)).map_err(Refusal::from)
 }
 
+/// Judge breaking (or building over) a Works block at `cell` (T §5, §7.5): inside a Place of any kind
+/// (the guest rule's lookup: a Place whose Hearth was broken keeps its footprint and rows until it
+/// is forgotten) only the founder, or a member of at least three lived days, may; a member of fewer
+/// days is refused with `NotYet`, a guest with `Guest`. Outside every Place, and in Creative, it is an
+/// ordinary block. There is no stage rule here (that is the Hearth's).
+pub fn judge_works_break(
+    places: &Places,
+    cell: Cell,
+    key: Option<&AuthorKey>,
+    lived_day: u32,
+    creative: bool,
+) -> Result<(), Refusal> {
+    if creative {
+        return Ok(());
+    }
+    let Some(place) = places.place_at_column(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2)) else {
+        return Ok(());
+    };
+    if standing::is_founder(place, key) || standing::member_for_three_days(place, key, lived_day) {
+        Ok(())
+    } else if standing::is_member(place, key) {
+        Err(Refusal::NotYet)
+    } else {
+        Err(Refusal::Guest)
+    }
+}
+
 impl Places {
     /// The Hearth at `cell` is gone, by whatever path: the standing Place that names it loses it
     /// at once. A founded Place becomes Removed on `lived_day` (kept three lived days, its state

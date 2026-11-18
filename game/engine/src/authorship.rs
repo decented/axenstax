@@ -482,10 +482,10 @@ impl crate::GameState {
         if self.is_creative {
             return false;
         }
-        // Tier 3 §7.5 — the same sites refuse an edit of the Hearth a standing Place names
-        // when the break rule would (a tool, a bucket or a block over it).
+        // Tier 3 §7.5 — the same sites refuse an edit of the Hearth a standing Place names, or of a
+        // Works block inside a Place, when the break rule would (a tool, a bucket or a block over it).
         let there = self.world.get_block(cell[0], cell[1], cell[2]);
-        if there == crate::block::HEARTH
+        if (there == crate::block::HEARTH || crate::places::works::is_works_block(there))
             && !self.joined()
             && let Err(why) = self.judge_hearth_edit(pidx, cell, there, crate::block::AIR)
         {

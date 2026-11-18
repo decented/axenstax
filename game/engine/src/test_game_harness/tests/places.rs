@@ -1410,3 +1410,68 @@ fn game_harness_a_local_shelf_hook_counts_every_click_of_a_frame() {
     let r = row(&hg).expect("the row");
     assert_eq!((r.gave_day, r.gave_net), (1, 0), "the cancelling frame still closed day 0 and opened day 1");
 }
+
+// ── Tier 3 S3 step C2 — the Works blocks at the local arms ─────────────────────────────────────
+
+/// The Stone Mill's one placement rule at the local place arm (the toast, nothing taken, the same arm a
+/// joined client preflights with), the record and device a placement makes, and the break rule at the
+/// local break arm: a guest seat is refused with its line, the founder breaks it, and the break takes
+/// the device and the record with it.
+fn works_at_the_local_arms(routing: LocalRouting, tag: &str) {
+    use crate::places::works::TOAST_NEEDS_NATURAL_STONE;
+    let (mut hg, feet) = boot(tag, routing);
+    add_seat_1(&mut hg);
+    let cell = [feet[0], feet[1], feet[2] - 3];
+    let under = (cell[0], cell[1] - 1, cell[2]);
+    let at = (cell[0], cell[1], cell[2]);
+    hold(&mut hg, 0, ItemStack::new_block(block::STONE_MILL, 4));
+
+    // Over stone a player placed: refused before the item is taken.
+    hg.state.world.set_placed(under.0, under.1, under.2, true);
+    hg.state.toast = None;
+    aim_floor(&mut hg, 0, cell);
+    use_press(&mut hg, 0);
+    assert_eq!(toast(&hg).as_deref(), Some(TOAST_NEEDS_NATURAL_STONE));
+    assert_eq!(block_at(&hg, cell), block::AIR, "nothing went down");
+    assert_eq!(held_count(&hg, 0), Some(4), "and nothing was taken");
+    assert!(hg.state.world.places.machines.is_empty());
+
+    // Over natural stone: placed, with its device and a fresh record.
+    hg.state.world.set_placed(under.0, under.1, under.2, false);
+    hg.state.toast = None;
+    aim_floor(&mut hg, 0, cell);
+    use_press(&mut hg, 0);
+    assert_eq!(block_at(&hg, cell), block::STONE_MILL);
+    assert_eq!(held_count(&hg, 0), Some(3));
+    assert_eq!(hg.state.world.places.machines.get(&at), Some(&crate::places::works::fresh(crate::places::works::STONE_MILL_KIND)));
+    assert_eq!(hg.state.world.power_device_at(at).map(|d| d.kind), Some(crate::power::PowerDeviceKind::StoneMill));
+
+    // A Place round it: seat 0 founds it, so seat 1 is a guest.
+    let hearth = [feet[0] + 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(2));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    assert_eq!(block_at(&hg, hearth), block::HEARTH);
+    hg.logical_ticks(2);
+    hg.state.toast = None;
+    aim_block(&mut hg, 1, cell);
+    hold_break(&mut hg, 1, 3000, |hg| toast(hg).is_some() || block_at(hg, cell) != block::STONE_MILL);
+    assert_eq!(toast(&hg).as_deref(), Some(TOAST_GUEST), "a guest is told only the place's people may");
+    assert_eq!(block_at(&hg, cell), block::STONE_MILL, "the mill stands");
+    assert!(hg.state.world.places.machines.contains_key(&at) && hg.state.world.power_device_at(at).is_some());
+
+    // The founder breaks it, and it takes its record and device.
+    hg.state.toast = None;
+    aim_block(&mut hg, 0, cell);
+    hold_break(&mut hg, 0, 3000, |hg| block_at(hg, cell) != block::STONE_MILL);
+    assert_eq!(block_at(&hg, cell), block::AIR, "the founder broke it");
+    assert!(hg.state.world.places.machines.is_empty(), "the record went with it");
+    assert!(hg.state.world.power_device_at(at).is_none(), "and the device");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_stone_mill_needs_natural_stone_and_a_guest_cannot_break_a_mill() {
+    for routing in both_routings() {
+        works_at_the_local_arms(routing, if matches!(routing, LocalRouting::Standalone) { "works-standalone" } else { "works-solo-hosted" });
+    }
+}

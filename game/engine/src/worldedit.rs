@@ -106,6 +106,9 @@ pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut 
             crate::power::PowerDeviceData::new(kind, crate::meta::facing(0)),
         );
     }
+    // Tier 3 S3 (T §5.6) — the old block's machine record goes, the new block's fresh one is made
+    // (an operator's write over the same kind starts it afresh, as it drops the device above).
+    crate::places::works::follow_block(world, key, old, new);
     if crate::block::is_power_block(old) || crate::block::is_power_block(new) {
         world.mark_dirty(key);
         world.notify_neighbours(key);

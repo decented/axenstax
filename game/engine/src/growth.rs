@@ -514,6 +514,11 @@ pub fn advance_saplings(
         // Grow: the sapling sits at surface+1, so place_tree's blocks
         // (surface + 1 + dy) land exactly on the sapling column.
         world.set_block(x, y, z, crate::block::AIR);
+        // Tier 3 S3 (T §5.2, §6.2) — a grown tree is natural, whoever planted its sapling: the
+        // cell loses its placed bit, its author and its free bit explicitly (writing air over the
+        // sapling clears the author but not the bit), and so does every cell the tree is written
+        // into, so a tree grown from a planted sapling is one a Sawmill may fell.
+        make_natural(world, (x, y, z));
         dirty.push((x, y, z));
         for tb in crate::tree_shapes::place_tree(species, x, z, seed) {
             let (bx, by, bz) = (x + tb.dx, y + tb.dy, z + tb.dz);
@@ -521,11 +526,19 @@ pub fn advance_saplings(
             // canopy block there conjured a chunk its generation then skipped.
             if world.is_column_present_at(bx, bz) && world.get_block(bx, by, bz) == crate::block::AIR {
                 world.set_block(bx, by, bz, tb.id);
+                make_natural(world, (bx, by, bz));
                 dirty.push((bx, by, bz));
             }
         }
     }
     dirty
+}
+
+/// Tier 3 S3 (T §5.2, §6.2) — the cell a sapling's growth writes becomes natural: its placed bit, its
+/// recorded author (`set_placed(false)` drops both) and its free bit all go.
+fn make_natural(world: &mut World, (x, y, z): (i32, i32, i32)) {
+    world.set_placed(x, y, z, false);
+    world.clear_free_cell(x, y, z);
 }
 
 /// What one [`tick_growth`] pass changed.

@@ -595,7 +595,7 @@ the order of `PlaceKey`. A rung reads the rung below as it stood at the start of
 nothing. A new Place starts with `strain2` 2, `ballast15` 15 and no eco marks. The first wrap of the scan cursor decides the
 land, always; Life is set at the first wrap that has at least one scanned column. A footprint with no scanned column has
 `eco_mark` 0 and is never Stripped. Only the Food rung can reach Plentiful in S1, because no Works block exists to give the
-others capacity (§5.6). Asks 1 to 7 are in the build (`land::ASK_IN_BUILD`); 8 to 12 wait for their blocks.
+others capacity (§5.6). Asks 1 to 7 are in the build (`land::ASK_IN_BUILD`); 8 to 10 joined them in S3 (step C2); 11 and 12 wait for their blocks.
 
 ## 5. Works: what gives a place capacity
 
@@ -687,8 +687,11 @@ blocks on each axis; there is no cap on heat sources. A Feast Marker sets the Fe
     that Place, and a mill outside every Place fells only outside every Place, so no mill reaches across a Place's
     edge [D] (delegated to this spec by the owner, 2026-11-16). "The same Place" means that the cell's column and the
     mill's column give the same answer from the one function the guest rule uses to decide which Place a column is
-    in. That answer is an `Option`, so two "no Place" answers match too, and a Place whose Hearth is gone is no Place
-    [D] (S3 spec check, 2026-11-18). Never in a Plot that is not its author's
+    in. That answer is an `Option`, so two "no Place" answers match too. The lookup is the guest rule's own
+    (`Places::place_at_column`), with one filter: a Removed Place (its Hearth was broken) counts as no Place, so
+    it matches the open land beyond it. A village is a Place whether or not it has a hearth, so a hearthless
+    village matches itself. So: none matches none, Removed counts as none, a Hearth Place or a village matches
+    only itself [D] (S3 spec check, 2026-11-18; owner, review of C1). Never in a Plot that is not its author's
     (`plot::is_in_plot_foreign_to_author` with the mill's recorded author; a mill with no recorded author fells no
     cell inside any Plot) [D] (S3 spec check, 2026-11-18), and never a cell `World::commons_protects` would refuse. Every cell a mill
     fells is natural (not placed) and `World::commons_protects` is false for an authorless cell, so the Commons check
@@ -775,7 +778,7 @@ wherever the block's power device is made, and follows the device at every site 
 break arms in `game_loop.rs` (all of them); `finish_edit_world` (a joiner's accepted edit, Mirror and Strict, where the
 device follows the block kind), keyed on a kind change, so a same-kind re-place keeps device and record; a Plan
 build's stamp (§7.5); `worldedit::write_cell`, which drops the record for the old block and creates one for the new;
-the save restore (a Works block loaded with no record gets a fresh one: timer 0, `last_output_tick` `None`, grove 0);
+the save restore (a Works block loaded with no record gets a fresh one: timer 0, `last_output_tick` `None`, grove 0; a record whose cell holds no Works block of its kind is dropped, and a Works-kind device goes with it only when the cell's block does not call for that device kind, so a stale Sawmill record at a Stone Mill with its matching device drops only the record);
 and the `TestHost` place and break helpers. `chunk_intake.rs` (a joined client building devices for pushed chunks)
 never creates a record, because records are authority state. A Plan stamp makes a power device for every power block it
 places, by the same call `finish_edit_world` uses (the device follows the block kind), and a Works block's record with
@@ -803,6 +806,31 @@ revision 10 to 11, save format 74 to 75; the protocol moves 103 to 104 with the 
 `places::materials::class_of(block) -> Option<Material>` holds the class lists of §6.2, and
 `places::protect::is_cell_keyed` is what blast, piston and fire read. `PowerDeviceKind` gains `Sawmill` and
 `StoneMill`, appended; as consumers they are never active sources.
+
+**As built (S3, step C2): the mill machine.** The records and the cycle are `places/works.rs` (kinds, periods, the
+"working" rule `is_working`, `follow_block`, `sweep`, `restore`, the Stone Mill's placement rule), `places/mill.rs`
+(the cycle) and `places/grove.rs` (a Sawmill's reach, trees and grove). *Powered* is `power::is_block_powered`, the
+public wrapper over `consumer_powered`, the one read the Electric Lamp uses to decide that it is lit; the stride is
+`sim_clock::MACHINE_BEAT` (4). `sim_machines::step` calls `places::mill::tick` once per machine step after the drying
+racks, on every path that runs the step (standalone, a lending host, a dedicated server), whatever the world's pace.
+The output insert is the hopper's own: `hopper::dest_slot` and `hopper::put_one`, one unit at a time, into a clone of
+the destination's `ChestData` (`World::chest_at`, any tier, a Shelf included), committed only if every unit fits; the
+felled and replanted cells go out through `block_machines::cell_changes` into the step's change list, and each
+felled log is noted for leaf decay (`World::note_log_fall`, drained by the pass that owns decay). No deed hook runs.
+The record follows the block through `works::follow_block` at: the local place arm and both local break arms in
+`game_loop.rs` (not on a joined client); `finish_edit_world` (Mirror and Strict); `worldedit::write_cell`; a Plan
+stamp (`plan::stamp_power_device`, which also makes the power device for every power block it stamps; before it a
+Plan-built power block had none, and no lazy creation existed); and the `TestHost` place and break helpers. Never
+`chunk_intake.rs`. Two sweeps catch every other route: `works::sweep` in each machine step (loaded columns only) and
+`works::restore` in `places_save::restore`, the function that runs the Hearth sweep (`SweepScope::AfterRestore`), even for
+a save with no `places` field. `places_reads::WorldReads::count_reads` counts a record only while its cell holds its
+kind and `is_working`. A Plan skips (`places::protect::plan_skips`, before any material is taken) a Hearth cell, a
+standing Hearth, any cell already holding a Works block, and a Stone Mill with no natural stone under it; the
+completion plaque skips any `is_cell_keyed` cell. A Works block breaks only for the founder or a member of three
+lived days (`hearth::judge_works_break`, asked by `places_edit::judge`). Asks 8 to 10 are in the build.
+**Known gap:** a Stone Mill stands on natural stone, and its destination is a chest directly below it (or a hopper
+and a chest), which that cell can never hold; as specified it never puts anything out. The owner decides where a
+Stone Mill's output goes (C2 report).
 
 ## 6. The four freedoms
 
@@ -1997,7 +2025,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   | Free provenance (S3) | each chunk's own file | nothing: each chunk file comes back whole. A free block a piston or a fall moved across a chunk border can come back in both chunks, or in neither | none needed: both copies of a moved free block drop nothing. No paid block stops dropping and no free bit is lost |
   | A Place's Hearth cell (S1, `SavedPlace.hearth`) | the record; the block in a chunk | a Hearth broken since the commit: the record names a cell that holds no Hearth | at every restore, after every saved chunk file is in (`save::apply_world_save_state`; a cell whose chunk is not in memory then has no chunk file, so it regenerates from worldgen, which places no Hearth: it counts as missing, though the ordinary Places step's sweep keeps its unloaded-column guard), a Hearth Place whose `hearth` cell holds no Hearth is made Removed on the record's lived day, restorable for 3 lived days as any removed Place; a village Place's `hearth` that names no Hearth becomes `None`. In play no Place stands without its Hearth either: every path that can clear a Hearth's cell removes the Place at once (a break, §3.1, and an operator's `worldedit::write_cell`, §7.5), and the first thing every Places step does is the same check over every standing Place, a sweep for any route nobody has found, as the machine step sweeps orphaned records. So after a whole save the restore check finds nothing |
   | A Hearth no standing Place names (S1) | a chunk | a Hearth placed since the commit (its founding is not in the record), or, after a failed chunk write, one whose Place the record already holds as Removed; also, with no save cut short at all, a Hearth in a pace-0 world and one an operator's world-edit command wrote | it founds nothing, opens no window and counts in no rule; it is broken by hand as an ordinary placed block and drops itself; placed again, it is judged as any placement (§3.1) |
-  | Machine records (S3, `SavedMachine`; its device in field 41) | the record; the block in a chunk | a record whose cell no longer holds its Works block, or holds one of another kind; a Works block with no record | at every restore a record whose cell holds no Works block of its kind is dropped, and so is a Works-kind power device there; a Works block with no record gets a fresh one (§5.6) and, if it has no device, a fresh device of its kind (the check runs in the restore function that runs the Hearth sweep, `SweepScope::AfterRestore`, after chunks and devices are in; it compares only the block id at the cell with the record's kind, and a device mismatch stays the device restore's business); `capacity::count` counts only a record whose cell holds its kind. A mill of the same kind re-placed at the same cell since the commit keeps the old record and counts as working until that record's last output is 24,000 ticks old, as the last commit counted it: capacity only, never an item, a permission or membership (§15) |
+  | Machine records (S3, `SavedMachine`; its device in field 41) | the record; the block in a chunk | a record whose cell no longer holds its Works block, or holds one of another kind; a Works block with no record | at every restore a record whose cell holds no Works block of its kind is dropped (only the record goes), and a Works-kind power device there is dropped only when `power::device_kind_for_block` of the block at that cell is not the device's own kind (a stale Sawmill record at a Stone Mill with its matching device drops the record and keeps the device, and the Stone Mill then gets a fresh record); a Works block with no record gets a fresh one (§5.6) and, if it has no device, a fresh device of its kind (the check runs in the restore function that runs the Hearth sweep, `SweepScope::AfterRestore`, after chunks and devices are in; it compares only the block id at the cell with the record's kind, and a device mismatch stays the device restore's business); `capacity::count` counts only a record whose cell holds its kind. A mill of the same kind re-placed at the same cell since the commit keeps the old record and counts as working until that record's last output is 24,000 ticks old, as the last commit counted it: capacity only, never an item, a permission or membership (§15) |
   | Scan bytes, Life, capacity, rungs, asks, the day mark (S1) | the record | they describe the chunks as last scanned and counted | they roll back with the record to what the last commit held, and the next sweep and recount (§3.4, §4.2) measure the chunks as they stand |
   | Founder, members, pending rows and Welcomes, incarnations, `lived_ticks`, `scan_after` (S1, S2) | the record | none: they describe no cell | they roll back whole, so an admission or a Welcome since the commit is lost, never gained |
   | Keg lighters (S2, `SavedPlaces.lighters`) | the record, with each keg's fuse (`charge`, field 41) in the same commit; the keg block in a chunk | a keg broken since the commit: a row and a fuse for a cell that holds no keg | a row is cleared when its keg is removed in play, and at every restore a row whose cell holds no `BLASTING_KEG` whose fuse burns is dropped as the fallback (§7.5). So no row outlives its keg except by exception 5: a same-cell replacement keg inherits the last committed fuse and lighter, which restores no more than the last commit's permission. No row is otherwise given to a keg the commit did not hold burning |

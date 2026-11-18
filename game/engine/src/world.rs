@@ -953,6 +953,11 @@ pub struct World {
     /// saved, digested or sent, emptied by [`World::clear`], and it never decides
     /// what is scanned or found (a missing top is generated at once).
     pub places_memo: crate::bloom::natural::NaturalCache,
+    /// Tier 3 S3 (T §5.2) — the cells of logs a Sawmill felled since the leaf-decay pass last ran: a
+    /// machine phase holds no `LeafDecaySystem`, so it leaves the cells here and the pass that owns
+    /// decay (the host client's, or a dedicated server's) drains them into `on_log_broken` before it
+    /// ticks. Session only: never saved, digested or sent, emptied by [`World::clear`].
+    log_falls: Vec<(i32, i32, i32)>,
 }
 
 /// The most feasts [`World::feast_events`] holds undrained.
@@ -1074,6 +1079,7 @@ impl World {
             places: crate::places::state::Places::default(),
             free_cells: std::collections::BTreeMap::new(),
             places_memo: crate::bloom::natural::NaturalCache::default(),
+            log_falls: Vec::new(),
         }
     }
 
@@ -2214,6 +2220,7 @@ impl World {
         self.places = crate::places::state::Places::default();
         self.free_cells.clear();
         self.places_memo.clear();
+        self.log_falls.clear();
         self.build_skips.clear();
         // Plan registry deliberately preserved — engine-bundled
         // content is constant across world resets.
@@ -2754,6 +2761,38 @@ impl World {
         self.chunk_for_block_read(cx, cy, cz)
             .map(|c| c.is_placed(lx, ly, lz))
             .unwrap_or(false)
+    }
+
+    /// Tier 3 S3 (T §5.2) — a log at `cell` was felled by a machine: its leaves are left to leaf decay,
+    /// which hears of it at its next pass ([`Self::take_log_falls`]). Bounded, as the decay queue is.
+    pub fn note_log_fall(&mut self, cell: (i32, i32, i32)) {
+        if self.log_falls.len() < 4096 {
+            self.log_falls.push(cell);
+        }
+    }
+
+    /// Drain the felled logs the leaf-decay pass has not heard of yet, in the order they fell.
+    pub fn take_log_falls(&mut self) -> Vec<(i32, i32, i32)> {
+        std::mem::take(&mut self.log_falls)
+    }
+
+    /// Tier 3 T §6.2 — does the block at `(x, y, z)` carry free provenance (it was placed without
+    /// spending the placer's stock)? Read from [`World::free_cells`]; a cell in a chunk with no
+    /// mask is not free. Free implies placed.
+    pub fn is_free_cell(&self, x: i32, y: i32, z: i32) -> bool {
+        let (key, idx) = free_index(x, y, z);
+        self.free_cells.get(&key).is_some_and(|m| (m[idx / 64] >> (idx % 64)) & 1 == 1)
+    }
+
+    /// Tier 3 T §6.2, §11.2 — clear the free bit of `(x, y, z)`. A mask left with no bit is dropped,
+    /// so a chunk with no free cell holds no entry (the digest and the record read the same).
+    pub fn clear_free_cell(&mut self, x: i32, y: i32, z: i32) {
+        let (key, idx) = free_index(x, y, z);
+        let Some(mask) = self.free_cells.get_mut(&key) else { return };
+        mask[idx / 64] &= !(1u64 << (idx % 64));
+        if mask.iter().all(|w| *w == 0) {
+            self.free_cells.remove(&key);
+        }
     }
 
     /// Set / clear the player-placed bit at `(x, y, z)`. Setting `true`
@@ -3709,6 +3748,15 @@ fn veg_hash(x: i32, z: i32, seed: u32) -> u32 {
     h = (h ^ (h >> 15)).wrapping_mul(0x85EB_CA6B);
     h ^= h >> 13;
     h
+}
+
+/// The chunk key and the bit index (`x + z * 16 + y * 256`, the order of `Chunk.placed`) of a cell,
+/// for [`World::free_cells`].
+fn free_index(x: i32, y: i32, z: i32) -> ((i32, i32, i32), usize) {
+    let cs = CHUNK_SIZE as i32;
+    let key = (x.div_euclid(cs), y.div_euclid(cs), z.div_euclid(cs));
+    let (lx, ly, lz) = (x.rem_euclid(cs) as usize, y.rem_euclid(cs) as usize, z.rem_euclid(cs) as usize);
+    (key, lx + lz * CHUNK_SIZE + ly * CHUNK_SIZE * CHUNK_SIZE)
 }
 
 #[cfg(test)]

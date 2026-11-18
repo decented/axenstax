@@ -162,6 +162,8 @@ fn a_pace_zero_world_with_a_machine_row_keeps_its_carrier() {
     s.try_save().unwrap();
     assert!(saved_world_save("m").places.is_none(), "pace 0 and no row: no carrier");
 
+    // The row's cell holds its Works block (a restore drops a record whose cell does not, T §11.2).
+    s.world.set_block(4, 64, 4, block::SAWMILL);
     s.world.places.machines.insert((4, 64, 4), a_machine());
     s.world.places.lighters.insert((6, 64, 6), AuthorKey::Npub("npub1x".into()));
     s.try_save().unwrap();

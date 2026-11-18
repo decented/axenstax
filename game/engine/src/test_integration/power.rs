@@ -52,6 +52,17 @@ fn power_device_and_meta_survive_save_reload() {
 
     let p1 = PlayerSlot::new(0, Vec3::new(0.0, 80.0, 0.0), 1.0);
     save::save_world(name, &world, &[p1], 7, &[], &[], None, None).expect("save_world");
+    // The same file as a build at format 74 (before the Works blocks, layout revision 10) wrote it: the
+    // body is the same 64 fields, under footer 74.
+    let dat = save::world_dir(name).join("world.dat");
+    let bytes = std::fs::read(&dat).expect("world.dat");
+    let (body, footer) = crate::save_format::split_save_footer(&bytes);
+    assert_eq!(footer, Some(crate::save_format::SAVE_FORMAT_VERSION), "this build writes its own footer");
+    assert!(crate::save_format::allowed_field_counts(74).contains(&64), "the table keeps footer 74's row");
+    let mut as_74 = body.to_vec();
+    as_74.extend_from_slice(&crate::save_format::footer_bytes(74));
+    std::fs::write(&dat, as_74).expect("rewritten at footer 74");
+    assert_eq!(crate::save_format::file_footer_version(&dat), Ok(Some(74)));
 
     let mut loaded = World::new();
     let (saved, _chunks) = save::load_world(name, &mut loaded).expect("load_world");
@@ -246,6 +257,7 @@ fn an_old_save_with_power_devices_loads_with_the_new_kinds() {
         assert_eq!(kind, want);
         loaded.set_block(cell.0, cell.1, cell.2, b);
         loaded.insert_power_device(cell, PowerDeviceData::new(kind, Facing::North));
+        crate::places::works::follow_block(&mut loaded, cell, block::AIR, b);
     }
     // ... and a save with all seventeen reads back as itself.
     let p2 = PlayerSlot::new(0, Vec3::new(0.0, 80.0, 0.0), 1.0);
@@ -257,5 +269,6 @@ fn an_old_save_with_power_devices_loads_with_the_new_kinds() {
     }
     assert_eq!(again.power_device_at(saw).map(|d| d.kind), Some(PowerDeviceKind::Sawmill));
     assert_eq!(again.power_device_at(mill).map(|d| d.kind), Some(PowerDeviceKind::StoneMill));
+    assert_eq!(again.places.machines.len(), 2, "and both mills' records come back with them");
     scrub(name);
 }

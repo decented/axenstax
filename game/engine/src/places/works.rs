@@ -1,0 +1,214 @@
+//! The Works blocks' machine record (Tier 3 spec §5, §5.6, §11.2): which block is a Works block, the
+//! record that follows it, the "working" rule, and the placement rule of the Stone Mill.
+//!
+//! The record (`state::Machine`, keyed by the block's cell in `Places::machines`) is made wherever
+//! the block's power device is made and dropped wherever the device is dropped ([`follow_block`],
+//! called by the local place and break arms, `finish_edit_world`, `worldedit::write_cell`, the Plan
+//! stamp and the `TestHost` helpers; never by `chunk_intake.rs`, because records are authority
+//! state). Two sweeps catch every other route: [`sweep`] (each machine step, loaded cells only)
+//! and [`restore`] (every restore, after the chunks and devices are in). The cycle itself is
+//! `mill.rs`; the Sawmill's trees are `grove.rs`. Integers and ordered maps only.
+
+use super::state::{Cell, Machine, PlaceKey};
+use crate::block::{self, BlockId};
+use crate::power::PowerDeviceKind;
+use crate::world::World;
+
+/// `Machine::kind` of a Sawmill (the saved kinds: 0 Sawmill, 1 Stone Mill, 2 Bloomery, 3 Gas Works).
+pub const SAWMILL_KIND: u8 = 0;
+/// `Machine::kind` of a Stone Mill.
+pub const STONE_MILL_KIND: u8 = 1;
+/// A Sawmill's beat, in game ticks of powered time (T §5.2).
+pub const SAWMILL_PERIOD: u32 = 600;
+/// A Stone Mill's beat, in game ticks of powered time (T §5.3).
+pub const STONE_MILL_PERIOD: u32 = 100;
+/// A Works block counts towards capacity for this many ticks after its last output (T §5.6).
+pub const WORKING_TICKS: u64 = 24_000;
+
+/// The record kind of a Works block, `None` for any other block.
+pub const fn kind_of_block(id: BlockId) -> Option<u8> {
+    match id {
+        block::SAWMILL => Some(SAWMILL_KIND),
+        block::STONE_MILL => Some(STONE_MILL_KIND),
+        _ => None,
+    }
+}
+
+/// The block a record of `kind` stands for, `None` for a kind this build has no block for yet (the
+/// Bloomery and the Gas Works): such a record never matches a block, so a sweep drops it.
+pub const fn block_of_kind(kind: u8) -> Option<BlockId> {
+    match kind {
+        SAWMILL_KIND => Some(block::SAWMILL),
+        STONE_MILL_KIND => Some(block::STONE_MILL),
+        _ => None,
+    }
+}
+
+/// Is this block a Works block (one that keeps a machine record)?
+pub const fn is_works_block(id: BlockId) -> bool {
+    kind_of_block(id).is_some()
+}
+
+/// The ticks of powered time one cycle of `kind` takes, `None` for a kind with no block yet.
+pub const fn period_of(kind: u8) -> Option<u32> {
+    match kind {
+        SAWMILL_KIND => Some(SAWMILL_PERIOD),
+        STONE_MILL_KIND => Some(STONE_MILL_PERIOD),
+        _ => None,
+    }
+}
+
+/// A fresh record: timer 0, no output yet, grove 0 (T §5.6).
+pub const fn fresh(kind: u8) -> Machine {
+    Machine { kind, last_output_tick: None, timer: 0, grove: 0 }
+}
+
+/// The one "working" rule (T §5.6): the record has put an item out within the last 24,000 ticks of
+/// the world's monotonic `tick_counter`. `None` never counts, and a stamp ahead of the counter
+/// (`checked_sub` is `None`) does not either.
+pub fn is_working(m: &Machine, tick_counter: u64) -> bool {
+    m.last_output_tick
+        .and_then(|t| tick_counter.checked_sub(t))
+        .is_some_and(|age| age < WORKING_TICKS)
+}
+
+/// Does the record at `cell` stand over a block of its own kind?
+pub fn holds_its_kind(world: &World, cell: Cell, m: &Machine) -> bool {
+    block_of_kind(m.kind) == Some(world.get_block(cell.0, cell.1, cell.2))
+}
+
+/// The standing (not Removed) Place whose footprint holds `(x, z)`, as the guest rule's own lookup
+/// (`Places::place_at_column`) answers it. A Place whose Hearth is gone (Removed) is no Place, so
+/// two cells outside every Place, or in a Place and in none, differ from two cells of one Place
+/// (T §5.2, "the same Place").
+pub fn place_key_at(world: &World, x: i32, z: i32) -> Option<PlaceKey> {
+    world
+        .places
+        .place_at_column(PlaceKey::column_of(x), PlaceKey::column_of(z))
+        .filter(|p| !p.removed())
+        .map(|p| p.key)
+}
+
+/// Mark the Place whose footprint holds `cell` due for a recount (T §4.2: placing or breaking a
+/// Works block inside the Place sets its `counted_tick` to `None`).
+fn mark_recount_due(world: &mut World, cell: Cell) {
+    if let Some(key) = place_key_at(world, cell.0, cell.2)
+        && let Some(place) = world.places.places.get_mut(&key)
+    {
+        place.counted_tick = None;
+    }
+}
+
+/// The record follows the block at `cell` turning from `old` into `new` (T §5.6, "A machine
+/// record's life"). Keyed on a change of Works kind, so a same-kind re-place keeps its record: the
+/// old kind's record goes, the new kind's fresh one is made. The caller makes or drops the power
+/// device by the same rule (`power::device_kind_for_block`).
+pub fn follow_block(world: &mut World, cell: Cell, old: BlockId, new: BlockId) {
+    let (was, is) = (kind_of_block(old), kind_of_block(new));
+    if was == is {
+        return;
+    }
+    if was.is_some() {
+        world.places.machines.remove(&cell);
+    }
+    if let Some(kind) = is {
+        world.places.machines.insert(cell, fresh(kind));
+    }
+    mark_recount_due(world, cell);
+}
+
+/// The machine step's sweep: every record whose cell lies in a loaded column and no longer holds its
+/// Works block is dropped (a route that cleared the cell without telling the table). A cell in an
+/// unloaded column reads as air, which is no evidence, so it is left. Returns how many went.
+pub fn sweep(world: &mut World) -> usize {
+    let gone: Vec<Cell> = world
+        .places
+        .machines
+        .iter()
+        .filter(|(c, m)| world.is_column_present_at(c.0, c.2) && !holds_its_kind(world, **c, m))
+        .map(|(&c, _)| c)
+        .collect();
+    for &c in &gone {
+        world.places.machines.remove(&c);
+        mark_recount_due(world, c);
+    }
+    gone.len()
+}
+
+/// Is `kind` one of the Works power devices?
+fn is_works_device(kind: PowerDeviceKind) -> bool {
+    matches!(kind, PowerDeviceKind::Sawmill | PowerDeviceKind::StoneMill)
+}
+
+/// The restore check (T §11.2, "Interrupted saves"), run in the restore function that runs the Hearth
+/// sweep, after the chunks and the devices are in: a record whose cell holds no Works block of its
+/// kind is dropped, and so is a Works-kind device there; a Works block with no record gets a fresh
+/// one, and a device if it has none. It compares only the block id at the cell with the record's
+/// kind; a device that does not fit its block stays the device restore's business. A cell whose
+/// column is not in memory has no chunk file and regenerates from worldgen, which places no Works
+/// block, so it counts as missing. Returns `(records dropped, records made)`.
+pub fn restore(world: &mut World) -> (usize, usize) {
+    let stale: Vec<Cell> = world
+        .places
+        .machines
+        .iter()
+        .filter(|(c, m)| !holds_its_kind(world, **c, m))
+        .map(|(&c, _)| c)
+        .collect();
+    for &c in &stale {
+        world.places.machines.remove(&c);
+        // Only the record goes with a stale cell, unless the device there is a Works-kind device its
+        // cell's block does not call for (`device_kind_for_block`): a stale Sawmill record at a Stone
+        // Mill with its matching device drops the record and keeps the device.
+        let wanted = crate::power::device_kind_for_block(world.get_block(c.0, c.1, c.2));
+        if world.power_device_at(c).is_some_and(|d| is_works_device(d.kind) && Some(d.kind) != wanted) {
+            world.block_entities.remove(&c);
+        }
+        log::warn!("places: dropped a machine record at {c:?}: no Works block of its kind stands there");
+    }
+    let mut missing: Vec<(Cell, u8)> = Vec::new();
+    for (id, kind) in [(block::SAWMILL, SAWMILL_KIND), (block::STONE_MILL, STONE_MILL_KIND)] {
+        for (chunk, c) in world.persistable_chunks() {
+            let cs = crate::chunk::CHUNK_SIZE as i32;
+            let origin = (chunk.0 * cs, chunk.1 * cs, chunk.2 * cs);
+            c.for_each_cell_of(id, |x, y, z| {
+                let cell = (origin.0 + x as i32, origin.1 + y as i32, origin.2 + z as i32);
+                if !world.places.machines.contains_key(&cell) {
+                    missing.push((cell, kind));
+                }
+            });
+        }
+    }
+    missing.sort_unstable();
+    missing.dedup();
+    for &(cell, kind) in &missing {
+        world.places.machines.insert(cell, fresh(kind));
+        if world.power_device_at(cell).is_none()
+            && let Some(device) = block_of_kind(kind).and_then(crate::power::device_kind_for_block)
+        {
+            let facing = crate::meta::facing(world.meta_at(cell.0, cell.1, cell.2));
+            world.insert_power_device(cell, crate::power::PowerDeviceData::new(device, facing));
+        }
+    }
+    (stale.len(), missing.len())
+}
+
+/// Stone or deepslate: the blocks a Stone Mill may stand on, once they are natural (T §5.3).
+pub fn is_stone_or_deepslate(id: BlockId) -> bool {
+    id == block::STONE || block::is_pure_deepslate_family(id)
+}
+
+/// The Stone Mill's one placement rule (T §5.3): the cell below must hold stone or deepslate that is
+/// not placed (free implies placed, so "not placed" covers both). Inside a Place or not.
+pub fn stone_mill_stands_on_natural_stone(world: &World, cell: Cell) -> bool {
+    is_stone_or_deepslate(world.get_block(cell.0, cell.1 - 1, cell.2)) && !world.is_placed(cell.0, cell.1 - 1, cell.2)
+}
+
+/// What a placement of `id` at `cell` is refused with, before any item is taken (T §5.3): the Stone
+/// Mill over anything but natural stone. `None` for every other block.
+pub fn placement_refusal(world: &World, id: BlockId, cell: Cell) -> Option<&'static str> {
+    (id == block::STONE_MILL && !stone_mill_stands_on_natural_stone(world, cell)).then_some(TOAST_NEEDS_NATURAL_STONE)
+}
+
+/// The line a Stone Mill placed over anything but natural stone is refused with, on every path.
+pub const TOAST_NEEDS_NATURAL_STONE: &str = "This needs natural stone under it.";

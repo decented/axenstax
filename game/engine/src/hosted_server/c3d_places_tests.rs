@@ -131,6 +131,41 @@ fn a_strict_fire_over_a_hearth_is_a_stale_world_refusal() {
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), HEARTH, "the Hearth stands");
 }
 
+/// Tier 3 S3 (T §5.3) — a Strict joiner's typed Stone Mill placement is judged by the same
+/// `validate_block_edit` the Mirror half asks: over placed stone it is a refused, corrected,
+/// stale-world edit (the client preflights from the placed bits it holds, so a refusal is the server's
+/// world differing) and nothing lands; over natural stone it lands with its device and a fresh record.
+#[test]
+fn a_strict_stone_mill_needs_natural_stone_under_it() {
+    for natural in [false, true] {
+        let cell = CELLS[1];
+        let mut j = strict(if natural { "mill-natural" } else { "mill-placed" }, None);
+        let mill = ItemStack::new_block(crate::block::STONE_MILL, 2);
+        j.inv.set_slot(2, Some(mill.clone()));
+        j.hs.server.players[j.i].inventory.set_slot(2, Some(mill));
+        if !natural {
+            // The floor was set natural; a player placed this one.
+            j.hs.server.world.set_placed(cell[0], cell[1] - 1, cell[2], true);
+        }
+        j.place(cell, 2);
+        let action = j.newest_header();
+        j.hs.tick();
+        let at = (cell[0], cell[1], cell[2]);
+        if natural {
+            assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "natural stone");
+            assert_eq!(j.hs.server.world.get_block(at.0, at.1, at.2), crate::block::STONE_MILL);
+            assert_eq!(j.hs.server.world.places.machines.get(&at), Some(&crate::places::works::fresh(crate::places::works::STONE_MILL_KIND)));
+            assert_eq!(j.hs.server.world.power_device_at(at).map(|d| d.kind), Some(crate::power::PowerDeviceKind::StoneMill));
+        } else {
+            assert_eq!(fate(&j, action), Some(ActionFate::Refused), "placed stone");
+            assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0));
+            assert_eq!(j.hs.server.world.get_block(at.0, at.1, at.2), AIR, "nothing landed");
+            assert!(j.hs.server.world.places.machines.is_empty());
+        }
+        j.assert_honest("a Stone Mill placement");
+    }
+}
+
 /// Tier 3 S2 (T §7.5) — a Strict joiner's typed `FIRE` edit over planks a player built in a place is
 /// `Protected`, a stale-world refusal, for a guest and for the place's own founder alike (the same
 /// `validate_block_edit` check the Mirror half asks), and the planks stand.
@@ -414,6 +449,51 @@ fn a_strict_guest_joiner_cannot_break_a_members_block_in_a_place() {
     assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "a member may");
     j.assert_honest("a member's break");
     assert_eq!(j.hs.server.world.get_block(theirs[0], theirs[1], theirs[2]), AIR);
+}
+
+/// Tier 3 S3 (T §5, §7.5) — a Works block inside a place: a Strict guest's typed break is a refused,
+/// stale-world edit (the client cannot know), and a member of three lived days may break it, which
+/// takes its device and its record with it.
+#[test]
+fn a_strict_guest_cannot_break_a_mill_and_a_member_of_three_days_can() {
+    let mill = CELLS[1];
+    let at = (mill[0], mill[1], mill[2]);
+    let pk = nostr::Keys::new(nostr::SecretKey::from_slice(&[0x73; 32]).unwrap()).public_key().to_bytes();
+    let me = AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&pk));
+    let mut j = strict("mill-break", Some(pk));
+    let founder = crate::test_integration::places::FOUNDER;
+    for _ in 0..5 {
+        let next = 1000 + j.hs.server.world.use_record.lived_day() + 1;
+        j.hs.server.world.use_record.begin_day(next);
+    }
+    crate::test_integration::places::place_hearth(&mut j.hs.server.world, (30, 80, 30), &founder).expect("a Place");
+    j.hs.server.world.set_block(at.0, at.1, at.2, crate::block::SAWMILL);
+    j.hs.server.world.insert_power_device(at, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Sawmill, crate::meta::Facing::North));
+    crate::places::works::follow_block(&mut j.hs.server.world, at, AIR, crate::block::SAWMILL);
+    j.world.set_block(at.0, at.1, at.2, crate::block::SAWMILL);
+
+    j.harvest(mill, 1);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Refused), "a guest's break of a mill is refused");
+    j.assert_honest("a refused break of a mill");
+    assert_eq!((j.sp().strict_refusals.stale_world, j.sp().strict_refusals.other), (1, 0), "a stale-world refusal");
+    assert_eq!(j.hs.server.world.get_block(at.0, at.1, at.2), crate::block::SAWMILL);
+    assert!(j.hs.server.world.places.machines.contains_key(&at) && j.hs.server.world.power_device_at(at).is_some());
+    assert_eq!(j.world.get_block(at.0, at.1, at.2), crate::block::SAWMILL, "the client's guess is put back");
+
+    let today = j.hs.server.world.use_record.lived_day();
+    j.hs.server.world.places.places.get_mut(&key_of([30, 80, 30])).unwrap().members.insert(
+        me,
+        crate::places::state::Member { joined_seq: 1, joined_lived_day: today - 3, last_name: String::new() },
+    );
+    j.harvest(mill, 1);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "a member of three lived days may");
+    j.assert_honest("a member's break of a mill");
+    assert_eq!(j.hs.server.world.get_block(at.0, at.1, at.2), AIR);
+    assert!(j.hs.server.world.places.machines.is_empty() && j.hs.server.world.power_device_at(at).is_none());
 }
 
 /// A Strict guest and a founded place with the founder's Hearth, for the guest rule's tests: the

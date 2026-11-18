@@ -50,16 +50,17 @@ pub fn capture(world: &World) -> Option<SavedPlaces> {
 /// fill a Shelf can have; any other row is dropped with a warning.
 pub fn restore(world: &mut World, save: &WorldSave) {
     world.places = Places::default();
-    let Some(saved) = save.places.clone() else { return };
-    let (mut places, _pace) = Places::from_saved(saved);
-    for (cell, day) in std::mem::take(&mut places.shelf_days) {
-        if day.start_fill > FILL_MAX || world.get_block(cell.0, cell.1, cell.2) != block::COMMONS_SHELF {
-            log::warn!("places: dropped a shelf baseline at {cell:?}: no Commons Shelf stands there");
-            continue;
+    if let Some(saved) = save.places.clone() {
+        let (mut places, _pace) = Places::from_saved(saved);
+        for (cell, day) in std::mem::take(&mut places.shelf_days) {
+            if day.start_fill > FILL_MAX || world.get_block(cell.0, cell.1, cell.2) != block::COMMONS_SHELF {
+                log::warn!("places: dropped a shelf baseline at {cell:?}: no Commons Shelf stands there");
+                continue;
+            }
+            world.shelf_days.insert(cell, DayMark { day: day.day, start_fill: day.start_fill });
         }
-        world.shelf_days.insert(cell, DayMark { day: day.day, start_fill: day.start_fill });
+        world.places = places;
     }
-    world.places = places;
     // Interrupted saves (T §11.2): every saved chunk file has been read before a record is applied
     // (native load, autosave, a server's or a Keep's open, the archive unpack the web build uses), so
     // a Hearth the record names that a later chunk write broke is gone: its Place is Removed on the
@@ -69,6 +70,9 @@ pub fn restore(world: &mut World, save: &WorldSave) {
     // Places step's sweep keeps its unloaded-column guard). After a whole save both find nothing.
     crate::places_phase::sweep_hearths(world, crate::places_phase::SweepScope::AfterRestore);
     crate::places_phase::sweep_lighters(world, crate::places_phase::SweepScope::AfterRestore);
+    // Tier 3 S3 (T §5.6, §11.2): the Works records, in the same restore, after chunks and devices are
+    // in, and even for a save with no places field (a Works block with no record gets a fresh one).
+    crate::places::works::restore(world);
 }
 
 /// World export (T §11.2, "Identity"): every founder `None`, and the members,

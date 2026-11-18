@@ -660,6 +660,7 @@ impl TestHost {
             "place_power_block on a non-power block ({block})"
         );
         let pos = (x, y, z);
+        let prev = self.server.world.get_block(x, y, z);
         self.server.world.set_block(x, y, z, block);
         if let Some(kind) = crate::power::device_kind_for_block(block) {
             self.server
@@ -667,6 +668,8 @@ impl TestHost {
                 .insert_power_device(pos, crate::power::PowerDeviceData::new(kind, facing));
             self.server.world.set_meta(pos, crate::meta::with_facing(0, facing));
         }
+        // Tier 3 S3 (T §5.6) — a Works block's machine record is made with its device.
+        crate::places::works::follow_block(&mut self.server.world, pos, prev, block);
         self.server.world.mark_dirty(pos);
         self.server.world.notify_neighbours(pos);
     }
@@ -690,6 +693,7 @@ impl TestHost {
         if crate::block::is_power_block(prev) {
             self.server.world.block_entities.remove(&pos);
         }
+        crate::places::works::follow_block(&mut self.server.world, pos, prev, crate::block::AIR);
         self.server.world.notify_neighbours(pos);
     }
 

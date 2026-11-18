@@ -76,6 +76,9 @@ impl HostedServer {
             // `Claimed` is also a Commons Stone's or a Plot Marker's, so it counts only for a Hearth placed.
             let kind = match why {
                 EditRefusal::NotOfThisPlace => RefusalKind::StaleWorld,
+                // T §5.3: the client preflights a Stone Mill from the placed bits it holds, so a refusal
+                // here is the server's world differing from the client's.
+                EditRefusal::NeedsNaturalStone => RefusalKind::StaleWorld,
                 EditRefusal::Claimed if change.new_block == crate::block::HEARTH => RefusalKind::StaleWorld,
                 // T §7.5: fire over a Hearth, or over a player-built block in a place (B2), which the
                 // client's preflight cannot know is protected (it holds no author table).
