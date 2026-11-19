@@ -123,6 +123,8 @@ pub mod tall_world;
 pub mod twin_run; // Keep slice 1 — twin-run determinism (two seeded servers, one digest).
 pub mod tick_determinism_lint; // Keep slice 1 — no wall clock or OS randomness in tick paths.
 mod pace_lint; // Tier 3 S1 — a world's pace is written only on the paths T §2.2 names; unknown paces are refused.
+mod chunk_record_lint; // Tier 3 S3 C4 — a chunk file is read and written through the record codec only (T §11.2).
+mod chunk_records; // Tier 3 S3 C4 — free provenance in every chunk file: the writers, readers, binders, interrupted saves.
 pub(crate) mod places; // Tier 3 S1 — the Hearth on the authority: founding, restoring, the break rule, the protection table.
 pub(crate) mod places_system; // Tier 3 S1 — the Places system on the authority and in the lend window: scans, Life, recounts, villages, expiry, Creative.
 mod places_deeds; // Tier 3 S2 B4a — the deeds Built and Tended: the seen set, kept credit, the day mark and admission.

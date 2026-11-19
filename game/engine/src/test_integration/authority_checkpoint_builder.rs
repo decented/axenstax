@@ -54,7 +54,7 @@ fn a_save_writes_what_the_plain_encoder_gives() {
         let mut seen = 0;
         for ((cx, cy, cz), chunk) in h.server.world.persistable_chunks().filter(|(_, c)| !c.is_empty()) {
             let file = std::fs::read(dir.join("chunks").join(format!("{cx}_{cy}_{cz}.chunk"))).unwrap();
-            assert_eq!(file, chunk.as_bytes(), "chunk ({cx}, {cy}, {cz}) at tick {tick}");
+            assert_eq!(file, chunk.wire_bytes(), "chunk ({cx}, {cy}, {cz}) at tick {tick}");
             seen += 1;
         }
         assert!(seen > 0);

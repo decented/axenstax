@@ -153,7 +153,7 @@ fn tick_bench_joiners_at_sim_distance_8() {
             .persistable_chunks()
             .filter(|(_, c)| c.persist() && !c.is_empty())
             .count();
-        let touched_bytes = touched * crate::chunk::Chunk::new().as_bytes().len();
+        let touched_bytes = touched * crate::chunk::Chunk::new().wire_bytes().len();
         h.server.try_save().expect("bench world saves");
         let dir = crate::save::world_dir(&name);
         let (chunk_bytes, chunk_files) = dir_bytes(&dir.join("chunks"));

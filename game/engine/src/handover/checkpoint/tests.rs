@@ -229,7 +229,7 @@ fn handover_checkpoint_real_world_roundtrip_preserves_members_and_source() {
     let mut old = Chunk::new();
     old.set(1, 1, 1, crate::block::STONE);
     for x in [0, 3, 4] {
-        fs::write(disk.join(format!("{x}_0_0.chunk")), old.as_bytes()).unwrap();
+        fs::write(disk.join(format!("{x}_0_0.chunk")), old.wire_bytes()).unwrap();
     }
     let mut world = World::new();
     world.set_block(1, 1, 1, crate::block::GLASS);
@@ -352,12 +352,12 @@ fn handover_checkpoint_real_world_roundtrip_preserves_members_and_source() {
     let receipt = import.complete(0, &mut import::NoFault).unwrap();
     let raw = receipt.received_world();
     let working = receipt.working_world();
-    let current = Chunk::from_bytes(&fs::read(raw.join("chunks/0_0_0.chunk")).unwrap()).unwrap();
+    let current = Chunk::from_wire_bytes(&fs::read(raw.join("chunks/0_0_0.chunk")).unwrap()).unwrap();
     assert_eq!(current.get(1, 1, 1), crate::block::GLASS);
-    let evicted = Chunk::from_bytes(&fs::read(raw.join("chunks/2_0_0.chunk")).unwrap()).unwrap();
+    let evicted = Chunk::from_wire_bytes(&fs::read(raw.join("chunks/2_0_0.chunk")).unwrap()).unwrap();
     assert_eq!(evicted.get(1, 1, 1), crate::block::GLASS);
     assert_eq!(evicted.get(2, 2, 2), crate::block::AIR);
-    let disk_only = Chunk::from_bytes(&fs::read(raw.join("chunks/3_0_0.chunk")).unwrap()).unwrap();
+    let disk_only = Chunk::from_wire_bytes(&fs::read(raw.join("chunks/3_0_0.chunk")).unwrap()).unwrap();
     assert_eq!(disk_only.get(1, 1, 1), crate::block::STONE);
     let back = bounded_decode::world(&fs::read(raw.join("world.dat")).unwrap()).unwrap();
     assert_eq!(back.carts[0].data.progress, 0.45);
@@ -1624,5 +1624,112 @@ fn a_handover_copy_keeps_the_pace() {
         let read = |dir: PathBuf| -> WorldMeta { serde_json::from_slice(&fs::read(dir.join("world_meta.json")).unwrap()).unwrap() };
         assert_eq!(read(receipt.received_world()).pace, pace, "pace {pace}: the received copy keeps it");
         assert_eq!(read(receipt.working_world()).pace, pace, "pace {pace}: the working world keeps it");
+    }
+}
+
+/// Tier 3 S3 C4 (T §11.2, "Chunk records"): a handover pack carries a chunk's free bits in its member, and
+/// the import hands them to the received world as they were packed: a loaded chunk, an evicted one, a
+/// snapshot's owned copy, and a chunk file taken from disk as it is. Called by
+/// `test_integration::chunk_records::free_provenance_survives_every_chunk_writer_and_reader`.
+pub(crate) fn free_provenance_through_a_handover() {
+    let decode_member = |raw: &Path, name: &str| {
+        crate::chunk_record::decode(&fs::read(raw.join("chunks").join(name)).unwrap()).expect("a record")
+    };
+    for via_snapshot in [false, true] {
+        let t = Temp::new();
+        let f = Fixture::new();
+        let disk = t.0.join("chunks");
+        fs::create_dir(&disk).unwrap();
+        // A chunk file on disk with a free section, packed as it is.
+        let mut on_disk = Chunk::new();
+        on_disk.set(1, 1, 1, crate::block::OAK_LOG);
+        on_disk.set_placed(1, 1, 1, true);
+        let mut mask = [0u64; crate::chunk::PLACED_WORDS];
+        let idx = 1 + 16 + 256; // x + z * 16 + y * 256 with (1, 1, 1)
+        mask[idx / 64] |= 1u64 << (idx % 64);
+        fs::write(disk.join("9_0_0.chunk"), crate::chunk_record::encode(&on_disk, Some(&mask))).unwrap();
+        let mut world = World::new();
+        for c in [(1, 70, 1), (40, 70, 1)] {
+            world.place_player_block_as_deciding(c.0, c.1, c.2, crate::block::OAK_LOG, None, true);
+        }
+        world.place_player_block_as_deciding(3, 70, 3, crate::block::OAK_LOG, None, false);
+        assert!(world.evict_column(2, 0), "the second free log's column is evicted");
+        let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+        let save = neutral_save(42);
+        let packed = if via_snapshot {
+            let snap = Snapshot::take(
+                neutral_save(42),
+                SnapshotSource { meta: &meta, world: &world, disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
+                Limits::default(),
+            )
+            .unwrap();
+            pack_snapshot(&snap, f.binding(vec![]), &t.0, Limits::default(), &PackControl::default()).unwrap()
+        } else {
+            pack(
+                CheckpointSource { meta: &meta, save: &save, world: &world, disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
+                f.binding(vec![]),
+                &t.0,
+            )
+            .unwrap()
+        };
+        let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+        feed(&mut import, packed.archive());
+        let receipt = import.complete(0, &mut import::NoFault).unwrap();
+        let raw = receipt.received_world();
+        let bit = |m: &Option<[u64; crate::chunk::PLACED_WORDS]>, x: usize, y: usize, z: usize| {
+            let i = x + z * 16 + y * 256;
+            m.as_ref().is_some_and(|m| (m[i / 64] >> (i % 64)) & 1 == 1)
+        };
+        // Loaded: (1, 70, 1) is free; (3, 70, 3), beside it, is paid, so the mask names one cell.
+        let (_, m) = decode_member(&raw, "0_4_0.chunk");
+        assert!(bit(&m, 1, 6, 1) && !bit(&m, 3, 6, 3), "snapshot {via_snapshot}: the loaded chunk's free bit, and only it");
+        // Evicted: (40, 70, 1) lives in the evicted store, and its mask went with it.
+        let (_, m) = decode_member(&raw, "2_4_0.chunk");
+        assert!(bit(&m, 8, 6, 1), "snapshot {via_snapshot}: the evicted chunk's free bit");
+        // A disk file the pack takes as it is keeps its section.
+        let (_, m) = decode_member(&raw, "9_0_0.chunk");
+        assert!(bit(&m, 1, 1, 1), "snapshot {via_snapshot}: the disk file carries its section");
+        // The received world reads them back through the loader.
+        let mut back = World::new();
+        let dir = raw.to_path_buf();
+        for (name, key) in [("0_4_0.chunk", (0, 4, 0)), ("2_4_0.chunk", (2, 4, 0))] {
+            let (chunk, free) = decode_member(&dir, name);
+            back.insert_chunk_with_free(key.0, key.1, key.2, chunk, free);
+        }
+        assert!(back.is_free_cell(1, 70, 1) && back.is_free_cell(40, 70, 1) && !back.is_free_cell(3, 70, 3));
+    }
+}
+
+/// Tier 3 S3 C4: a chunk member is 8,192, 8,704 or 9,216 bytes, and the pack refuses a file of any
+/// other length from the disk index before it writes a member.
+#[test]
+fn a_handover_pack_refuses_a_chunk_file_of_a_wrong_length() {
+    for len in [0usize, 1, 8_191, 8_193, 8_703, 8_705, 9_215, 9_217, 9_300] {
+        let t = Temp::new();
+        let f = Fixture::new();
+        let disk = t.0.join("chunks");
+        fs::create_dir(&disk).unwrap();
+        fs::write(disk.join("0_0_0.chunk"), vec![0u8; len]).unwrap();
+        let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+        let result = pack(
+            CheckpointSource { meta: &meta, save: &neutral_save(42), world: &World::new(), disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
+            f.binding(vec![]),
+            &t.0,
+        );
+        assert!(result.is_err(), "{len} bytes is not a chunk record");
+    }
+    for len in [8_192usize, 8_704, 9_216] {
+        let t = Temp::new();
+        let f = Fixture::new();
+        let disk = t.0.join("chunks");
+        fs::create_dir(&disk).unwrap();
+        fs::write(disk.join("0_0_0.chunk"), vec![0u8; len]).unwrap();
+        let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+        let result = pack(
+            CheckpointSource { meta: &meta, save: &neutral_save(42), world: &World::new(), disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
+            f.binding(vec![]),
+            &t.0,
+        );
+        assert!(result.is_ok(), "{len} bytes is a chunk record");
     }
 }

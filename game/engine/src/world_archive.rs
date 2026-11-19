@@ -181,7 +181,7 @@ pub fn pack_world(
             if chunk.is_empty() {
                 continue;
             }
-            let bytes = chunk.as_bytes();
+            let bytes = world.chunk_record_bytes((cx, cy, cz), chunk);
             let path = format!("chunks/{cx}_{cy}_{cz}.chunk");
             let mut header = tar::Header::new_gnu();
             header.set_size(bytes.len() as u64);
@@ -318,8 +318,8 @@ fn unpack_world_inner(
                 let cx: i32 = parts[0].parse().map_err(|_| format!("{path} isn't a chunk file name"))?;
                 let cy: i32 = parts[1].parse().map_err(|_| format!("{path} isn't a chunk file name"))?;
                 let cz: i32 = parts[2].parse().map_err(|_| format!("{path} isn't a chunk file name"))?;
-                match crate::chunk::Chunk::from_bytes(&data) {
-                    Some(chunk) => world.insert_chunk(cx, cy, cz, chunk),
+                match crate::chunk_record::decode(&data) {
+                    Some((chunk, free)) => world.insert_chunk_with_free(cx, cy, cz, chunk, free),
                     None if strict_chunks => return Err(format!("{path} is damaged")),
                     None => log::warn!("skipping damaged chunk {path} in archive"),
                 }

@@ -2177,7 +2177,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   leaves a world with free cells, a machine and a Place and enters another at the same coordinates: none of it is
   there.
 - **Chunk records** (S3). Free provenance is saved in each chunk's own file, not in this field, so a chunk's blocks,
-  placed bits and free bits are one unit on disk. A chunk file is `Chunk::as_bytes()` as built (8,704 bytes: the
+  placed bits and free bits are one unit on disk. A chunk file is `Chunk::wire_bytes()` (named `as_bytes` before S3; 8,704 bytes: the
   blocks, then the placed mask), followed, only when the chunk has at least one free cell, by its free mask: 64
   little-endian `u64`, 512 bytes, 9,216 in all. One small codec on every target, `chunk_record` (new, beside
   `chunk.rs`), writes and reads it: `chunk_record::encode(chunk, free)` and `chunk_record::decode(bytes) ->
@@ -2289,6 +2289,37 @@ reach a save, a checkpoint, a handover or an export. The operator's `standing_de
 the launch flag or the environment at every start (§7.2). An export empties founders, members, pending rows and lighters
 (`an_exported_world_keeps_the_turn_and_drops_the_members`), and a handover maps seat keys to the source's npub, keeping one
 row per key (§7.4). A world saved before S2 holds none of these rows and loads as before.
+
+**As built (S3, step C4): chunk records.** `chunk_record.rs` (beside `chunk.rs`, every target): `encode(chunk, free:
+Option<&FreeMask>) -> Vec<u8>`, `decode(bytes) -> Option<(Chunk, Option<FreeMask>)>` (`FreeMask = [u64; 64]`) and
+`is_record_len(u64)`; the three lengths are `BLOCKS_LEN` 8,192, `WIRE_LEN` 8,704 and `FREE_LEN` 9,216. `Chunk::as_bytes`,
+`from_bytes` and `feed_bytes` are now `wire_bytes`, `from_wire_bytes` and `feed_wire_bytes` (the bytes are the same; the
+unrelated `RecoveryBundle::wire_bytes` byte count became `packet_bytes`, so the lint can read the name whole). `World` has the
+one accessor `persistable_free_mask(key)` (the mask of a chunk held live or evicted, so eviction keeps a chunk's free bits in its
+file), `chunk_record_bytes(key, chunk)` (the record every writer and binder calls) and `insert_chunk_with_free(cx, cy, cz,
+chunk, free)` (the mask-taking insert: a loaded chunk with no section leaves the cell with no mask; a section the evicted
+store holds is left as it is). Every site, by name:
+- writers: `save::write_first_save` (the staged first save), `save::write_world_folder_at` (the manual save and an import),
+  `save::autosave_world_with`, `GameServer::commit_world_files` (the server's save; its first save is `write_first_save`),
+  `world_archive::pack_world` (export, the web save, `strip_secret_from_archive`), and the handover pack
+  (`handover/checkpoint/pack.rs`: `Snapshot::take`'s owned copy, `Input::Chunk(chunk, mask)` and the digest of it; a file taken
+  from disk is carried as it is);
+- readers: `save::load_chunk_dir` (a world, its autosave and a Keep restore), `world_archive::unpack_world` (lenient, and the
+  strict `unpack_world_to_play`), and the handover member checks (`handover/manifest.rs`, `check_member` in `pack.rs` and
+  `validate_member` in `import.rs`, all through `chunk_record::is_record_len` and `decode`); a received handover chunk file is
+  read by `load_chunk_dir` once the world is opened;
+- binders: `authority_checkpoint::manifest::entries` and `record_set::RecordSet::build` (each chunk's record);
+- wire sites, which keep the wire codec and are the lint's allow-list: `chunk.rs`, `chunk_record.rs`, `chunk_push.rs`,
+  `chunk_intake.rs`, `chunk_verdict.rs` (the column hash) and `sim_digest.rs` (a test-only module today, so the lint never
+  reads it; it is listed so that it stays a wire site if it ships).
+No site the spec's list missed was found: the console's archive check reads member names only, and
+`handover/live/personal_adapter.rs` only syncs the chunk files it already wrote. Tests: `chunk_record::tests`, the lint
+`test_integration/chunk_record_lint.rs` (`chunk_files_use_the_record_codec`) and `test_integration/chunk_records.rs` (every
+writer and reader, every cut point of the three save sites for a free block, a block moved across a chunk border, three
+cut autosaves, a broken mill and a newly placed one, a pre-S3 folder, a world left behind, and a resumed Plan from real files,
+with and without `--no-lend`). The fall case of the border test is the pure carry test, since no classed block falls. One case
+is pinned and ignored: a Plan resumed from a MIXED cut (the paid chunk new, the free chunk old) under `--no-lend` can still turn
+one locked unit into two paid blocks (review of C3c, BLOCKER 1); a later step fixes it with a restore-time reconciliation.
 
 ### 11.3 Wire
 `PROTOCOL_VERSION` bumps once per slice that adds ids or wire fields.

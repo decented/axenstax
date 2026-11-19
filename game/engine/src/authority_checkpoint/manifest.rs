@@ -423,7 +423,7 @@ pub(super) fn entries(s: &GameServer) -> Result<Vec<Entry>, String> {
     let mut list = held_entries(s)?;
     for ((cx, cy, cz), chunk) in s.world.persistable_chunks() {
         if !chunk.is_empty() {
-            list.push((chunk_key(cx, cy, cz), sha256(&chunk.as_bytes())));
+            list.push((chunk_key(cx, cy, cz), sha256(&s.world.chunk_record_bytes((cx, cy, cz), chunk))));
         }
     }
     list.sort_unstable_by(|a, b| a.0.cmp(&b.0));

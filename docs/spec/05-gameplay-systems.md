@@ -3123,7 +3123,7 @@ Simple prototype format (production region files are future):
 - `worlds/<folder>/world_meta.json` — JSON: display name, description, game mode, creation date, icon (reserved). See World Metadata below.
 - `worlds/<folder>/chunks/<cx>_<cy>_<cz>.chunk` — raw little-endian u16 array (4096 blocks × 2 bytes = 8192 bytes per chunk). Only non-empty chunks saved.
 
-`Chunk::as_bytes()` / `Chunk::from_bytes()` for serialization.
+`chunk_record::encode` / `chunk_record::decode` for the files (the chunk's `Chunk::wire_bytes()` plus, when it has a free cell, its 512-byte free mask: Tier 3 S3, Spec "Tier 3" §11.2); `Chunk::wire_bytes()` / `Chunk::from_wire_bytes()` for the wire.
 
 **Save triggers:** Escape→quit, window close. **Load triggers:** On initial_load if save exists.
 

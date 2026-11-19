@@ -138,7 +138,7 @@ impl Snapshot {
                 chunks.push((at, None));
                 continue;
             }
-            let b = chunk.as_bytes();
+            let b = source.world.chunk_record_bytes(at, chunk);
             bytes = bytes.saturating_add(b.len() as u64);
             if bytes > limits.logical {
                 return Err(Error::Limit("logical members"));
@@ -301,7 +301,7 @@ fn pack_parts(
         Chunks::World(world) => Box::new(
             world
                 .persistable_chunks()
-                .map(|(at, c)| (at, (!c.is_empty()).then_some(Input::Chunk(c)))),
+                .map(|(at, c)| (at, (!c.is_empty()).then_some(Input::Chunk(c, world.persistable_free_mask(at))))),
         ),
         Chunks::Owned(rows) => Box::new(
             rows.iter()
@@ -393,9 +393,8 @@ fn pack_parts(
             let (length, digest) = match &input {
                 Input::File(p, _, _) => files::digest(files::open(p)?, DECOMPRESSED_LIMIT)?,
                 Input::Bytes(b, _, _) => (b.len() as u64, super::super::hash(b)),
-                Input::Chunk(c) => {
-                    let mut bytes = Vec::with_capacity(8704);
-                    c.feed_bytes(|b| bytes.extend_from_slice(b));
+                Input::Chunk(c, free) => {
+                    let bytes = crate::chunk_record::encode(c, *free);
                     (bytes.len() as u64, super::super::hash(&bytes))
                 }
             };
@@ -426,7 +425,7 @@ fn pack_parts(
                     Ok(())
                 }
                 Input::Bytes(b, _, _) => ar.append_data(&mut header, &path, Cursor::new(b)),
-                Input::Chunk(c) => ar.append_data(&mut header, &path, Cursor::new(c.as_bytes())),
+                Input::Chunk(c, free) => ar.append_data(&mut header, &path, Cursor::new(crate::chunk_record::encode(c, free))),
             }
             .map_err(|_| Error::Io)?;
             members.push(Member {
@@ -483,13 +482,14 @@ fn write_codec(
 enum Input<'a> {
     File(PathBuf, MemberKind, u32),
     Bytes(&'a [u8], MemberKind, u32),
-    Chunk(&'a crate::chunk::Chunk),
+    /// A chunk held in memory and its free mask: the record (`chunk_record::encode`).
+    Chunk(&'a crate::chunk::Chunk, Option<&'a crate::chunk_record::FreeMask>),
 }
 impl Input<'_> {
     fn kind_schema(&self) -> (MemberKind, u32) {
         match self {
             Self::File(_, k, s) | Self::Bytes(_, k, s) => (*k, *s),
-            Self::Chunk(_) => (MemberKind::Chunk, 1),
+            Self::Chunk(..) => (MemberKind::Chunk, 1),
         }
     }
 }
@@ -502,7 +502,7 @@ fn check_member(path: &str, kind: MemberKind, length: u64, schema: u32) -> Resul
         schema,
     })?;
     match kind {
-        MemberKind::Chunk if schema != 1 || ![8192, 8704].contains(&length) => {
+        MemberKind::Chunk if schema != 1 || !crate::chunk_record::is_record_len(length) => {
             Err(Error::Invalid("chunk size/schema"))
         }
         MemberKind::Sidecar if schema != 1 || length > 65536 => {

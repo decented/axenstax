@@ -34,13 +34,13 @@ pub struct Chunk {
     /// Flat array of block IDs. Index = x + z * 16 + y * 256.
     blocks: [BlockId; CHUNK_VOLUME],
     /// How many cells of `blocks` are not `AIR`. Maintained on every write
-    /// (`set`, `from_bytes`) so [`Chunk::is_empty`] is O(1) — the world sims ask
+    /// (`set`, `from_wire_bytes`) so [`Chunk::is_empty`] is O(1) — the world sims ask
     /// "does this column hold a real block?" per entity per tick. `blocks` is
     /// private, so those two are the only places it can change; the
     /// `non_air_count_*` tests pin the count against a full recount.
     non_air: u16,
     /// How many cells hold a piston (plain or sticky), and how many a hopper.
-    /// Maintained exactly like `non_air` (in `set` and `from_bytes`, the only
+    /// Maintained exactly like `non_air` (in `set` and `from_wire_bytes`, the only
     /// writers of `blocks`), so the per-tick machine passes can skip every
     /// chunk that has none instead of reading all 4096 cells of every loaded
     /// chunk (`World::chunks_with_pistons` / `chunks_with_hoppers`). The
@@ -80,9 +80,9 @@ pub struct Chunk {
     pub mesh_dirty: bool,
     /// Spec 02 §7.5 — "this chunk must survive an unload": it differs from pure
     /// world-gen (a post-generation block / placed-bit change) or it came from a
-    /// save / the network (`from_bytes`). An unloaded column with any `persist`
+    /// save / the network (`from_wire_bytes`). An unloaded column with any `persist`
     /// chunk moves to `World::evicted` instead of being dropped. Runtime-only:
-    /// NOT serialised (`as_bytes` / `from_bytes` layout unchanged). Set by the
+    /// NOT serialised (`wire_bytes` / `from_wire_bytes` layout unchanged). Set by the
     /// `World` block setters outside world-gen; light writes never touch it.
     persist: bool,
 }
@@ -362,6 +362,13 @@ impl Chunk {
         }
     }
 
+    /// Tier 3 S3 (T §11.2) — the placed mask as its 64 words, in the order of the wire bytes: what
+    /// `chunk_record` keeps a free bit against (free implies placed).
+    #[inline]
+    pub(crate) fn placed_words(&self) -> &[u64; PLACED_WORDS] {
+        &self.placed
+    }
+
     /// Living world Tier 2 S3 — how many non-air cells hold a player-placed
     /// bit. A stale bit on a cell that has since become AIR (a known gap) is
     /// not counted. Walks the set bits only, so an unbuilt chunk costs 64 word
@@ -444,7 +451,7 @@ impl Chunk {
     /// Serialize chunk to raw bytes: the little-endian `u16` block array
     /// followed by the little-endian `u64` placed mask. Light is not
     /// persisted (recomputed on load).
-    pub fn as_bytes(&self) -> Vec<u8> {
+    pub fn wire_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(CHUNK_VOLUME * 2 + PLACED_MASK_BYTES);
         for &block in &self.blocks {
             bytes.extend_from_slice(&block.to_le_bytes());
@@ -455,12 +462,12 @@ impl Chunk {
         bytes
     }
 
-    /// Phase B2b — hand `sink` exactly the bytes [`Self::as_bytes`] returns,
+    /// Phase B2b — hand `sink` exactly the bytes [`Self::wire_bytes`] returns,
     /// in order (each `u16` block, then each `u64` placed word, little-endian),
     /// a slice at a time through a small stack buffer: no allocation. For
     /// hashing a column (`chunk_verdict::column_hash`), where an 8.7 KB `Vec`
     /// per chunk per check added up.
-    pub(crate) fn feed_bytes(&self, mut sink: impl FnMut(&[u8])) {
+    pub(crate) fn feed_wire_bytes(&self, mut sink: impl FnMut(&[u8])) {
         let mut buf = [0u8; 1024];
         for blocks in self.blocks.chunks(buf.len() / 2) {
             for (out, block) in buf.chunks_exact_mut(2).zip(blocks) {
@@ -481,7 +488,7 @@ impl Chunk {
     /// and the current length (block array + placed mask). Any other length
     /// is rejected rather than silently truncated, matching the append-only
     /// WorldSave invariant.
-    pub fn from_bytes(data: &[u8]) -> Option<Self> {
+    pub fn from_wire_bytes(data: &[u8]) -> Option<Self> {
         let block_bytes = CHUNK_VOLUME * 2;
         let has_mask = match data.len() {
             n if n == block_bytes => false,
@@ -578,9 +585,9 @@ mod tests {
                 }
             }
         }
-        let bytes = c.as_bytes();
+        let bytes = c.wire_bytes();
         assert_eq!(bytes.len(), CHUNK_VOLUME * 2 + PLACED_MASK_BYTES);
-        let back = Chunk::from_bytes(&bytes).expect("valid roundtrip");
+        let back = Chunk::from_wire_bytes(&bytes).expect("valid roundtrip");
         for y in 0..CHUNK_SIZE {
             for z in 0..CHUNK_SIZE {
                 for x in 0..CHUNK_SIZE {
@@ -592,16 +599,16 @@ mod tests {
 
     #[test]
     fn from_bytes_accepts_legacy_and_masked_lengths_only() {
-        assert!(Chunk::from_bytes(&[]).is_none());
-        assert!(Chunk::from_bytes(&[0u8; 1]).is_none());
-        assert!(Chunk::from_bytes(&[0u8; CHUNK_VOLUME * 2 - 1]).is_none());
+        assert!(Chunk::from_wire_bytes(&[]).is_none());
+        assert!(Chunk::from_wire_bytes(&[0u8; 1]).is_none());
+        assert!(Chunk::from_wire_bytes(&[0u8; CHUNK_VOLUME * 2 - 1]).is_none());
         // Legacy pre-feature length (no mask) is still valid.
-        assert!(Chunk::from_bytes(&[0u8; CHUNK_VOLUME * 2]).is_some());
+        assert!(Chunk::from_wire_bytes(&[0u8; CHUNK_VOLUME * 2]).is_some());
         // A partial mask is rejected, not silently truncated.
-        assert!(Chunk::from_bytes(&[0u8; CHUNK_VOLUME * 2 + 1]).is_none());
+        assert!(Chunk::from_wire_bytes(&[0u8; CHUNK_VOLUME * 2 + 1]).is_none());
         // Full block array + full placed mask is the new canonical length.
-        assert!(Chunk::from_bytes(&[0u8; CHUNK_VOLUME * 2 + PLACED_MASK_BYTES]).is_some());
-        assert!(Chunk::from_bytes(&[0u8; CHUNK_VOLUME * 2 + PLACED_MASK_BYTES + 1]).is_none());
+        assert!(Chunk::from_wire_bytes(&[0u8; CHUNK_VOLUME * 2 + PLACED_MASK_BYTES]).is_some());
+        assert!(Chunk::from_wire_bytes(&[0u8; CHUNK_VOLUME * 2 + PLACED_MASK_BYTES + 1]).is_none());
     }
 
     // ── Spec 06 §2.2 — placed mask ───────────────────────────────────
@@ -658,9 +665,9 @@ mod tests {
         c.set(1, 2, 3, STONE);
         c.set_placed(1, 2, 3, true);
         c.set_placed(15, 0, 7, true);
-        let bytes = c.as_bytes();
+        let bytes = c.wire_bytes();
         assert_eq!(bytes.len(), CHUNK_VOLUME * 2 + PLACED_MASK_BYTES);
-        let back = Chunk::from_bytes(&bytes).expect("roundtrip");
+        let back = Chunk::from_wire_bytes(&bytes).expect("roundtrip");
         assert!(back.is_placed(1, 2, 3));
         assert!(back.is_placed(15, 0, 7));
         assert!(!back.is_placed(0, 0, 0));
@@ -670,7 +677,7 @@ mod tests {
     #[test]
     fn feed_bytes_hands_out_exactly_the_as_bytes_stream() {
         // Phase B2b: the column hash feeds a hasher straight from here, and
-        // its value must not move off what `as_bytes` defined it over.
+        // its value must not move off what `wire_bytes` defined it over.
         let mut c = Chunk::new();
         for i in 0..CHUNK_VOLUME {
             if i % 7 == 0 {
@@ -680,15 +687,15 @@ mod tests {
         c.set_placed(1, 2, 3, true);
         c.set_placed(15, 15, 15, true);
         let mut fed = Vec::new();
-        c.feed_bytes(|b| fed.extend_from_slice(b));
-        assert_eq!(fed, c.as_bytes());
+        c.feed_wire_bytes(|b| fed.extend_from_slice(b));
+        assert_eq!(fed, c.wire_bytes());
     }
 
     #[test]
     fn from_bytes_legacy_without_mask_is_all_natural() {
         // A pre-feature save: exactly CHUNK_VOLUME*2 block bytes, no mask.
         let legacy = vec![0u8; CHUNK_VOLUME * 2];
-        let c = Chunk::from_bytes(&legacy).expect("legacy decodes");
+        let c = Chunk::from_wire_bytes(&legacy).expect("legacy decodes");
         for y in 0..CHUNK_SIZE {
             for z in 0..CHUNK_SIZE {
                 for x in 0..CHUNK_SIZE {
@@ -786,14 +793,14 @@ mod tests {
             let r = next(&mut rng);
             c.set((r & 15) as usize, ((r >> 4) & 15) as usize, ((r >> 8) & 15) as usize, ((r >> 16) % 50) as u16);
         }
-        let back = Chunk::from_bytes(&c.as_bytes()).expect("roundtrip");
+        let back = Chunk::from_wire_bytes(&c.wire_bytes()).expect("roundtrip");
         assert_eq!(back.non_air_count(), c.non_air_count());
-        assert_count_exact(&back, "from_bytes");
+        assert_count_exact(&back, "from_wire_bytes");
         // The legacy (no placed mask) layout counts the same way.
-        let legacy = &c.as_bytes()[..CHUNK_VOLUME * 2];
-        assert_count_exact(&Chunk::from_bytes(legacy).expect("legacy"), "from_bytes legacy");
+        let legacy = &c.wire_bytes()[..CHUNK_VOLUME * 2];
+        assert_count_exact(&Chunk::from_wire_bytes(legacy).expect("legacy"), "from_wire_bytes legacy");
         // An all-air payload is empty; an edit after loading keeps the count exact.
-        let mut empty = Chunk::from_bytes(&[0u8; CHUNK_VOLUME * 2]).expect("all-air");
+        let mut empty = Chunk::from_wire_bytes(&[0u8; CHUNK_VOLUME * 2]).expect("all-air");
         assert!(empty.is_empty());
         empty.set(0, 0, 0, STONE);
         assert_count_exact(&empty, "edit after load");
@@ -829,8 +836,8 @@ mod tests {
             }
         }
         exact(&c, "after 20,000 random edits");
-        let back = Chunk::from_bytes(&c.as_bytes()).expect("round trip");
-        exact(&back, "from_bytes");
+        let back = Chunk::from_wire_bytes(&c.wire_bytes()).expect("round trip");
+        exact(&back, "from_wire_bytes");
         assert_eq!(back.recount_gatherings(), c.recount_gatherings());
         let mut d = Chunk::new();
         d.set(1, 1, 1, COMMONS_STONE);
@@ -878,8 +885,8 @@ mod tests {
         }
         assert_farming_exact(&c, "after 20,000 random edits");
         // A byte round trip rebuilds the counters from the cells.
-        let back = Chunk::from_bytes(&c.as_bytes()).expect("round trip");
-        assert_farming_exact(&back, "from_bytes");
+        let back = Chunk::from_wire_bytes(&c.wire_bytes()).expect("round trip");
+        assert_farming_exact(&back, "from_wire_bytes");
         assert_eq!(back.recount_farming(), c.recount_farming());
         // Replacing one kind with another (a crop growing a stage, a crop blighting,
         // a sapling becoming a tree) moves the count between the right counters.
@@ -936,8 +943,8 @@ mod tests {
         }
         assert_machines_exact(&c, "after 20,000 random edits");
         // A byte round trip rebuilds the counters from the cells.
-        let back = Chunk::from_bytes(&c.as_bytes()).expect("round trip");
-        assert_machines_exact(&back, "from_bytes");
+        let back = Chunk::from_wire_bytes(&c.wire_bytes()).expect("round trip");
+        assert_machines_exact(&back, "from_wire_bytes");
         assert_eq!(back.recount_machines(), c.recount_machines());
         // Overwriting a machine with itself, or with another machine kind, stays exact.
         let mut d = Chunk::new();

@@ -2235,7 +2235,7 @@ pub struct ChunkDataPacket {
     pub cx: i32,
     pub cy: i32,
     pub cz: i32,
-    /// LZ4-compressed `Chunk::as_bytes()` ([`compress_chunk`]) — 8192 bytes
+    /// LZ4-compressed `Chunk::wire_bytes()` ([`compress_chunk`]) — 8192 bytes
     /// of u16 block IDs plus the 512-byte player-placed mask = 8704 bytes
     /// uncompressed (Spec 6 §2.2). An all-air chunk is sent too (about 50
     /// bytes): it is how a dug-out chunk reaches the client. EMPTY = a
@@ -3267,7 +3267,7 @@ pub fn compress_chunk(block_data: &[u8]) -> Vec<u8> {
 
 /// Maximum expected uncompressed chunk size.
 /// A 16x16x16 chunk is 8192 bytes of u16 block IDs + a 512-byte player-placed
-/// mask = 8704 bytes (`Chunk::as_bytes`). 16 KiB keeps ~2x headroom.
+/// mask = 8704 bytes (`Chunk::wire_bytes`). 16 KiB keeps ~2x headroom.
 const MAX_CHUNK_DECOMPRESSED: usize = 16_384;
 
 /// Decompress LZ4 chunk data with size limit to prevent decompression bombs.

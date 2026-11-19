@@ -2071,7 +2071,7 @@ pub(crate) fn write_first_save(
         first_save_cut(FirstSaveCut::AfterChunks(staged.len()))?;
         let (cx, cy, cz) = key;
         let filename = format!("{cx}_{cy}_{cz}.chunk");
-        write_atomic_nosync(&staging.join(&filename), &chunk.as_bytes())
+        write_atomic_nosync(&staging.join(&filename), &world.chunk_record_bytes(key, chunk))
             .map_err(|e| format!("write chunk {filename}: {e}"))?;
         staged.push(key);
     }
@@ -2298,7 +2298,7 @@ fn write_world_folder_at(
         }
         let filename = format!("{cx}_{cy}_{cz}.chunk");
         let path = chunks_dir.join(&filename);
-        let bytes = chunk.as_bytes();
+        let bytes = world.chunk_record_bytes((cx, cy, cz), chunk);
         write_atomic_nosync(&path, &bytes).map_err(|e| format!("write chunk {filename}: {e}"))?;
         world.note_disk_chunk((cx, cy, cz));
         #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -3421,7 +3421,7 @@ fn load_chunk_dir(chunks_dir: &std::path::Path, world: &mut World, at_load: AtLo
     };
 
     // Pass 1 — read + decode, no side effects.
-    let mut good: Vec<((i32, i32, i32), Chunk)> = Vec::new();
+    let mut good: Vec<((i32, i32, i32), Chunk, Option<crate::chunk_record::FreeMask>)> = Vec::new();
     let mut damaged: Vec<(PathBuf, String, usize)> = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| format!("{rel}/ can't be listed ({e})"))?;
@@ -3446,8 +3446,8 @@ fn load_chunk_dir(chunks_dir: &std::path::Path, world: &mut World, at_load: AtLo
 
         let data = fs::read(entry.path())
             .map_err(|e| format!("{rel}/{name_str} can't be read ({e})"))?;
-        match Chunk::from_bytes(&data) {
-            Some(chunk) => good.push((key, chunk)),
+        match crate::chunk_record::decode(&data) {
+            Some((chunk, free)) => good.push((key, chunk, free)),
             None => damaged.push((entry.path(), format!("{rel}/{name_str}"), data.len())),
         }
     }
@@ -3475,8 +3475,8 @@ fn load_chunk_dir(chunks_dir: &std::path::Path, world: &mut World, at_load: AtLo
 
     // Pass 3 — insert.
     let loaded = good.len() as u32;
-    for ((cx, cy, cz), chunk) in good {
-        world.insert_chunk(cx, cy, cz, chunk);
+    for ((cx, cy, cz), chunk, free) in good {
+        world.insert_chunk_with_free(cx, cy, cz, chunk, free);
         world.note_disk_chunk((cx, cy, cz));
     }
     Ok(loaded)
@@ -5162,7 +5162,7 @@ pub(crate) fn autosave_world_with(
     for (cx, cy, cz) in to_write {
         if let Some(chunk) = world.persistable_chunk(cx, cy, cz) {
             let filename = format!("{cx}_{cy}_{cz}.chunk");
-            write_atomic_nosync(&chunks_dir.join(&filename), &chunk.as_bytes())
+            write_atomic_nosync(&chunks_dir.join(&filename), &world.chunk_record_bytes((cx, cy, cz), chunk))
                 .map_err(|e| format!("write autosave chunk {filename}: {e}"))?;
             world.note_disk_chunk((cx, cy, cz));
             saved += 1;

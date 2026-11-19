@@ -517,7 +517,7 @@ fn a_stale_chunk_file_under_a_live_empty_section_restores_empty() {
     let mut stale = crate::chunk::Chunk::new();
     stale.set(1, 1, 1, crate::block::STONE);
     let file = crate::save::world_dir("ckpt-stale-section").join("chunks").join(format!("{cx}_{cy}_{cz}.chunk"));
-    std::fs::write(&file, stale.as_bytes()).expect("writes the stale file");
+    std::fs::write(&file, crate::chunk_record::encode(&stale, None)).expect("writes the stale file");
     let bytes = a.server.checkpoint().expect("checkpoints");
     let b = restore(&a, &bytes).expect("a good root restores with a stale file under a live empty section");
     assert!(b.world.get_chunk(cx, cy, cz).is_some_and(|c| c.is_empty()), "the section comes back empty");

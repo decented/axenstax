@@ -155,7 +155,7 @@ impl Manifest {
                     }
                 }
                 MemberKind::Chunk => {
-                    if m.schema != 1 || ![8192, 8704].contains(&m.length) {
+                    if m.schema != 1 || !crate::chunk_record::is_record_len(m.length) {
                         return Err(Error::Invalid("chunk schema/size"));
                     }
                 }
@@ -386,6 +386,24 @@ mod tests {
                     schema: 1,
                 },
             ],
+        }
+    }
+    /// Tier 3 S3 C4 (T §11.2): a chunk member has one of the three record lengths and schema 1, and a manifest
+    /// that declares any other length is refused, so a handover import refuses a member of a wrong length.
+    #[test]
+    fn a_handover_manifest_refuses_a_chunk_member_of_a_wrong_length() {
+        for len in 0..=9_300u64 {
+            let mut m = fixture();
+            m.members.push(Member {
+                path: "chunks/0_0_0.chunk".into(),
+                kind: MemberKind::Chunk,
+                length: len,
+                digest: [7; 32],
+                schema: 1,
+            });
+            m.members.sort_by(|a, b| a.path.cmp(&b.path));
+            let ok = matches!(len, 8_192 | 8_704 | 9_216);
+            assert_eq!(m.validate().is_ok(), ok, "{len} bytes");
         }
     }
     #[test]

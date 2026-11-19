@@ -220,9 +220,9 @@ pub(crate) fn column_matches(live: &World, pristine: &World, col: (i32, i32)) ->
 
 /// The hash a "local" note carries for column `col` of `world`
 /// (`ColumnLocalPacket.hash`): SHA-256 over its sixteen chunks' block arrays and
-/// player-placed masks (the `Chunk::as_bytes` byte stream: each `u16` block,
+/// player-placed masks (the `Chunk::wire_bytes` byte stream: each `u16` block,
 /// then each `u64` placed word, little-endian — fed straight to the hasher
-/// by `Chunk::feed_bytes`, no allocation), each chunk preceded by a presence
+/// by `Chunk::feed_wire_bytes`, no allocation), each chunk preceded by a presence
 /// byte, truncated to the first four bytes read as a little-endian `u32`.
 /// Light and side data are not in it. An absent chunk hashes as one that is
 /// all air with no placed bit, as the verdict compares them. Stable across
@@ -234,7 +234,7 @@ pub fn column_hash(world: &World, col: (i32, i32)) -> u32 {
         match world.get_chunk(col.0, cy, col.1).filter(|c| !c.is_bare()) {
             Some(chunk) => {
                 hasher.update([1u8]);
-                chunk.feed_bytes(|bytes| hasher.update(bytes));
+                chunk.feed_wire_bytes(|bytes| hasher.update(bytes));
             }
             None => hasher.update([0u8]),
         }
@@ -537,14 +537,14 @@ mod tests {
         b.generate_column(0, 0, &biome);
         assert_eq!(column_hash(&a, (0, 0)), column_hash(&b, (0, 0)), "order-independent");
         // B2b fix LOW-3 fed the hasher without allocating: the byte stream —
-        // and so every hash — is the one first defined over `as_bytes`.
+        // and so every hash — is the one first defined over `wire_bytes`.
         use sha2::{Digest, Sha256};
         let mut old = Sha256::new();
         for cy in 0..=MAX_CHUNK_Y {
             match a.get_chunk(0, cy, 0).filter(|c| !c.is_bare()) {
                 Some(chunk) => {
                     old.update([1u8]);
-                    old.update(chunk.as_bytes());
+                    old.update(chunk.wire_bytes());
                 }
                 None => old.update([0u8]),
             }
@@ -554,10 +554,10 @@ mod tests {
     }
 
     /// B2b fix-2 N2: the empty-column pin above hashes only presence bytes and
-    /// never reaches `feed_bytes`, so it proves nothing about the byte stream.
+    /// never reaches `feed_wire_bytes`, so it proves nothing about the byte stream.
     /// This one pins a hand-built column — distinct block ids in several
     /// chunks, placed bits among them, no worldgen — so a change to the byte
-    /// stream (`Chunk::as_bytes` / `feed_bytes`: the block width, the placed
+    /// stream (`Chunk::wire_bytes` / `feed_wire_bytes`: the block width, the placed
     /// word order, the endianness, the presence byte) or a platform
     /// difference fails here with a number, not on a joiner.
     #[test]

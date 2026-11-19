@@ -339,9 +339,8 @@ fn free_blocks_earn_no_built_deed() {
 
 // ── Rubber ────────────────────────────────────────────────────────────
 
-/// A free rubber log gives no Rubber tapped, nothing when its cooldown would have run out, and nothing
-/// broken. NOT covered here: after a restart. Free bits are not saved until C4 (the chunk records), so
-/// "after a restart" has nothing to read yet; C4 adds that part to this test.
+/// A free rubber log gives no Rubber tapped, nothing when its cooldown would have run out, nothing
+/// broken, and nothing after a restart (the bit is saved in its chunk's own file, C4).
 #[test]
 fn a_free_rubber_log_gives_nothing_tapped_cooled_broken_or_after_a_restart() {
     let mut h = free_world();
@@ -358,6 +357,19 @@ fn a_free_rubber_log_gives_nothing_tapped_cooled_broken_or_after_a_restart() {
     assert!(crate::rubber::restore_expired_taps(&mut h.server.world, now).is_empty());
     assert!(!crate::rubber::apply_tap(&mut h.server.world, SPOT, now), "and still not tappable");
     assert!(is_free(&h, SPOT));
+    // Saved and loaded again (C4: the bit is in the chunk's own file): still a free rubber log, still not
+    // tappable, and it still gives nothing when it is broken.
+    {
+        let _root = crate::save::WorldsRootGuard::new("free-rubber-restart");
+        h.server.try_save().expect("the world saves");
+        let mut back = crate::server::GameServer::new(0, h.server.world_name.clone(), 42);
+        back.initial_load().expect("the world loads");
+        assert_eq!(back.world.get_block(SPOT.0, SPOT.1, SPOT.2), block::RUBBER_LOG);
+        assert!(back.world.is_free_cell(SPOT.0, SPOT.1, SPOT.2), "still free after the restart");
+        assert!(!crate::rubber::apply_tap(&mut back.world, SPOT, now), "and still not tappable");
+        let y = crate::break_drops::break_yield(&back.world, &back.registry, block::RUBBER_LOG, SPOT, None, 0, &back.pop_keys(), true);
+        assert!(y.drops.is_empty() && y.gem.is_none(), "and it breaks to nothing: {y:?}");
+    }
     // Broken: nothing.
     assert!(h.break_held(SPOT).drops.is_empty());
     assert_eq!(rubber(&h), 0);

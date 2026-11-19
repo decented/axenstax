@@ -106,7 +106,7 @@ fn validate_neutral(save: &WorldSave) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Small caller limits exercise the same real paths; hard protocol caps cannot
 /// be raised. Logical bytes exclude separately bounded tar headers/padding.

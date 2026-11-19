@@ -4093,7 +4093,7 @@ impl GameServer {
                 if chunk.is_empty() { continue; }
                 chunk_attempts += 1;
                 let path = chunks_dir.join(format!("{cx}_{cy}_{cz}.chunk"));
-                match crate::save::write_atomic_nosync(&path, &chunk.as_bytes()) {
+                match crate::save::write_atomic_nosync(&path, &self.world.chunk_record_bytes((cx, cy, cz), chunk)) {
                     // Known on disk from here: a later save may delete it once mined out.
                     Ok(()) => {
                         self.world.note_disk_chunk((cx, cy, cz));

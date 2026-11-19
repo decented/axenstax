@@ -55,11 +55,11 @@ const ALLOWED: &[(&str, &str, usize)] = &[
     ("world.rs", "self.pace = if meta.pace <= crate::save::PACE_MAX { meta.pace } else { 0 };", 1),
 ];
 
-fn src_dir() -> PathBuf {
+pub(super) fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(super) fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir).expect("read src").map(|e| e.expect("entry").path()).collect();
     entries.sort();
     for path in entries {
@@ -186,7 +186,7 @@ fn declarations(file: &Path, text: &str) -> Vec<Decl> {
 /// transitively, every file such a file declares in turn (`test_game_harness/tests/*.rs` are
 /// test code because `test_game_harness.rs` declares them inside its `#[cfg(test)]` block).
 /// `test_integration/` is all test code and is skipped by the caller.
-fn test_files(files: &[PathBuf]) -> BTreeSet<PathBuf> {
+pub(super) fn test_files(files: &[PathBuf]) -> BTreeSet<PathBuf> {
     let decls: Vec<(PathBuf, Vec<Decl>)> =
         files.iter().map(|f| (f.clone(), declarations(f, &std::fs::read_to_string(f).expect("read")))).collect();
     let mut out = BTreeSet::new();

@@ -81,7 +81,7 @@
 //! included ([`ClientChunkPush::push_everything_from_now`]).
 //!
 //! **What a push carries** ([`build_chunk_packets`]): the blocks and the
-//! player-placed mask (`Chunk::as_bytes`, LZ4), the chunk's `block_meta`, the
+//! player-placed mask (`Chunk::wire_bytes`, LZ4), the chunk's `block_meta`, the
 //! render-visible block entities (sign text, item-frame item, campfire burn
 //! state — never a container's contents, an escrow or a plan) and face
 //! attachments as render stubs. Not carried: drying racks, plots, rigs,
@@ -89,7 +89,7 @@
 //!
 //! **Anti-X-ray is NOT applied** (`anti_xray.rs` stays unwired). The seam is
 //! [`build_chunk_packets`]: obfuscating buried ore there is one pass over the
-//! chunk's cells before `as_bytes`. It only hides anything once the seed
+//! chunk's cells before `wire_bytes`. It only hides anything once the seed
 //! stops shipping to joiners (they regenerate natural ore from it), which is
 //! an owner decision.
 //!
@@ -846,7 +846,7 @@ pub(crate) fn pushed_attachment(a: &FaceAttachment) -> PushedAttachment {
 /// The compressed bytes of an all-air chunk (every absent chunk's push).
 fn empty_chunk_bytes() -> &'static [u8] {
     static EMPTY: std::sync::LazyLock<Vec<u8>> =
-        std::sync::LazyLock::new(|| protocol::compress_chunk(&Chunk::new().as_bytes()));
+        std::sync::LazyLock::new(|| protocol::compress_chunk(&Chunk::new().wire_bytes()));
     &EMPTY
 }
 
@@ -866,7 +866,7 @@ pub fn build_chunk_packets(world: &World, coord: ChunkCoord) -> Vec<Vec<u8>> {
     let (cx, cy, cz) = coord;
     let chunk = world.get_chunk(cx, cy, cz).filter(|c| !c.is_empty());
     let blocks = match chunk {
-        Some(c) => protocol::compress_chunk(&c.as_bytes()),
+        Some(c) => protocol::compress_chunk(&c.wire_bytes()),
         None => empty_chunk_bytes().to_vec(),
     };
     let mut side: Vec<Side> = Vec::new();
@@ -967,7 +967,7 @@ mod tests {
         let p = decode(&packets[0]);
         assert_eq!((p.cx, p.cy, p.cz), (3, 2, -1));
         let raw = protocol::decompress_chunk(&p.compressed_blocks).unwrap();
-        assert!(Chunk::from_bytes(&raw).unwrap().is_empty());
+        assert!(Chunk::from_wire_bytes(&raw).unwrap().is_empty());
         assert!(packets[0].len() < 100, "an all-air chunk is tiny ({} bytes)", packets[0].len());
     }
 
@@ -1009,7 +1009,7 @@ mod tests {
         let packets = build_chunk_packets(&world, (1, 1, 0));
         assert_eq!(packets.len(), 1);
         let p = decode(&packets[0]);
-        let chunk = Chunk::from_bytes(&protocol::decompress_chunk(&p.compressed_blocks).unwrap()).unwrap();
+        let chunk = Chunk::from_wire_bytes(&protocol::decompress_chunk(&p.compressed_blocks).unwrap()).unwrap();
         assert_eq!(chunk.get(1, 4, 1), block::STONE);
         let cell = |x: i32, y: i32, z: i32| ((x - 16) + z * 16 + (y - 16) * 256) as u16;
         assert_eq!(p.meta, vec![(cell(17, 20, 1), 5)], "only this chunk's meta");
@@ -1469,7 +1469,7 @@ mod tests {
         assert!(out.is_empty(), "the ring goes first: {} planned", out.len());
     }
 
-    /// Size distribution of `compress_chunk(Chunk::as_bytes())`.
+    /// Size distribution of `compress_chunk(Chunk::wire_bytes())`.
     fn stats(label: &str, mut sizes: Vec<usize>) {
         sizes.sort_unstable();
         let n = sizes.len();
@@ -1505,8 +1505,8 @@ mod tests {
                     continue;
                 }
                 let bytes = std::fs::read(&p).unwrap();
-                let chunk = Chunk::from_bytes(&bytes).expect("a chunk file");
-                sizes.push(protocol::compress_chunk(&chunk.as_bytes()).len());
+                let chunk = Chunk::from_wire_bytes(&bytes).expect("a chunk file");
+                sizes.push(protocol::compress_chunk(&chunk.wire_bytes()).len());
             }
             stats(d, sizes);
         }

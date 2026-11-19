@@ -693,7 +693,7 @@ Payload Header:
 The compressed data, once decompressed, contains the full serialized ChunkColumn.
 
 > **Implementation note (current engine — 2026-06-08).** The alpha engine uses a
-> simpler per-sub-chunk byte format (`Chunk::as_bytes` / `from_bytes`) ahead of the
+> simpler per-sub-chunk byte format (`Chunk::wire_bytes` / `from_wire_bytes`, renamed from `as_bytes` / `from_bytes` in Tier 3 S3; a chunk FILE is `chunk_record`: these bytes, then, only when the chunk has a free cell, its 512-byte free mask, 9,216 bytes in all, and a reader accepts 8,192, 8,704 and 9,216) ahead of the
 > rkyv ChunkColumn above: the `CHUNK_VOLUME` block IDs as little-endian `u16`
 > (8192 bytes) **followed by the per-voxel "player-placed" mask** — 4096 bits =
 > `PLACED_MASK_BYTES` (512 bytes) of little-endian `u64` words (Spec 6 §2.2
@@ -1665,7 +1665,7 @@ It is set:
   `generate_column` holds a `worldgen_depth` guard, so terrain, trees, villages
   and structures (including spill into a neighbour's chunks) never set it, and a
   neighbour's existing flag is left alone.
-- by `Chunk::from_bytes`, i.e. every chunk from a save, an archive import or the
+- by `chunk_record::decode` (`Chunk::from_wire_bytes`), i.e. every chunk from a save, an archive import or the
   network.
 - never by light writes (`set_block_light_at`, `set_sky_light_at`, the lighting
   BFS).
@@ -1927,7 +1927,7 @@ generation later skipped, leaving a 16³ hole.
 **Pushed columns are never evicted (Phase B2a, 2026-10-07).** A joined client
 generates columns locally, but the server pushes the real chunks round it
 (Spec 04 §4.1 "As built"), and a pushed chunk replaces the local one. Pushed
-chunks come through `Chunk::from_bytes`, so they carry `persist`; left to the
+chunks come through `chunk_record::decode`, so they carry `persist`; left to the
 streamer they would sit in the evicted store and a later restore would bring
 back a stale copy. So a joiner never evicts a pushed column: when it unloads
 one it drops it outright (`World::discard_column`, its side data too) and tells

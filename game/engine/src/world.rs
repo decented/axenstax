@@ -571,7 +571,7 @@ pub struct World {
     /// shared verdict cache), so single-player and a joiner keep nothing.
     /// Never set by world-gen (`worldgen_depth`), by a save restore
     /// ([`World::without_edit_tracking`]) or by `insert_chunk`
-    /// (`Chunk::from_bytes`). Runtime-only.
+    /// (`Chunk::from_wire_bytes`). Runtime-only.
     edited_columns: Option<ahash::AHashSet<(i32, i32)>>,
     /// C3b-fix-d (A-L5) — the cells that stopped being a crafting table
     /// outside world-gen since the last [`World::take_tables_gone`], oldest
@@ -1237,6 +1237,33 @@ impl World {
         self.chunks.insert((cx, cy, cz), chunk);
     }
 
+    /// Tier 3 S3 (T §11.2, "Chunk records") — [`Self::insert_chunk`] for a chunk a file or an archive
+    /// brought with its free mask (`chunk_record::decode`): the mask goes back beside the chunk, and
+    /// a chunk loaded with none leaves the cell with none (a load replaces the section whole). A
+    /// section the evicted store holds is left as it is, mask and all, as `insert_chunk` leaves it.
+    pub fn insert_chunk_with_free(
+        &mut self,
+        cx: i32,
+        cy: i32,
+        cz: i32,
+        chunk: Chunk,
+        free: Option<crate::chunk_record::FreeMask>,
+    ) {
+        let key = (cx, cy, cz);
+        if self.evicted.contains_key(&key) {
+            return;
+        }
+        self.chunks.insert(key, chunk);
+        match free {
+            Some(mask) => {
+                self.free_cells.insert(key, mask);
+            }
+            None => {
+                self.free_cells.remove(&key);
+            }
+        }
+    }
+
     pub fn has_chunk(&self, cx: i32, cy: i32, cz: i32) -> bool {
         self.chunks.contains_key(&(cx, cy, cz))
     }
@@ -1760,6 +1787,24 @@ impl World {
     /// Look up one chunk the way `persistable_chunks` sees it (evicted first).
     pub fn persistable_chunk(&self, cx: i32, cy: i32, cz: i32) -> Option<&Chunk> {
         self.evicted.get(&(cx, cy, cz)).or_else(|| self.chunks.get(&(cx, cy, cz)))
+    }
+
+    /// Tier 3 S3 (T §11.2) — the free mask of the chunk at `key` as a save writes it: held means live
+    /// or evicted, as [`Self::persistable_chunks`] counts it (eviction leaves the mask alone), so a
+    /// chunk streamed out keeps its free bits in its file. `None` when the chunk has no free cell or
+    /// this world holds no chunk there.
+    pub fn persistable_free_mask(&self, key: (i32, i32, i32)) -> Option<&crate::chunk_record::FreeMask> {
+        if !self.evicted.contains_key(&key) && !self.chunks.contains_key(&key) {
+            return None;
+        }
+        self.free_cells.get(&key)
+    }
+
+    /// Tier 3 S3 (T §11.2) — the record a chunk file holds for the chunk at `key`: its wire bytes and,
+    /// when it has a free cell, its free section (`chunk_record::encode`). The one call every writer
+    /// and binder makes, so a chunk file never leaves without its free bits.
+    pub fn chunk_record_bytes(&self, key: (i32, i32, i32), chunk: &Chunk) -> Vec<u8> {
+        crate::chunk_record::encode(chunk, self.persistable_free_mask(key))
     }
 
     // ── Spec 20 Phase 2: block-entity convenience accessors ──
@@ -4428,8 +4473,8 @@ mod tests {
         let cx = 5i32.div_euclid(16);
         let cy = 6i32.div_euclid(16);
         let cz = 7i32.div_euclid(16);
-        let bytes = w.chunks.get(&(cx, cy, cz)).unwrap().as_bytes();
-        let restored = crate::chunk::Chunk::from_bytes(&bytes).unwrap();
+        let bytes = w.chunks.get(&(cx, cy, cz)).unwrap().wire_bytes();
+        let restored = crate::chunk::Chunk::from_wire_bytes(&bytes).unwrap();
         assert!(restored.is_placed(5, 6, 7), "placed bit must survive serialization");
     }
 
@@ -5255,9 +5300,9 @@ mod tests {
         let bg = crate::biome::BiomeGenerator::new(7, crate::biome::Generator::V2);
         let mut src = World::new();
         src.generate_column(0, 0, &bg);
-        let bytes = src.get_chunk(0, 0, 0).unwrap().as_bytes();
+        let bytes = src.get_chunk(0, 0, 0).unwrap().wire_bytes();
         let mut w = World::new();
-        w.insert_chunk(0, 0, 0, Chunk::from_bytes(&bytes).unwrap());
+        w.insert_chunk(0, 0, 0, Chunk::from_wire_bytes(&bytes).unwrap());
         assert!(w.get_chunk(0, 0, 0).unwrap().persist());
         assert!(w.evict_column(0, 0));
         assert!(w.is_column_evicted(0, 0));
@@ -5523,9 +5568,9 @@ mod tests {
         let mut dst = World::new();
         for cy in 0..=MAX_CHUNK_Y {
             let Some(chunk) = src.get_chunk(0, cy, 0) else { continue };
-            let wire = crate::protocol::compress_chunk(&chunk.as_bytes());
+            let wire = crate::protocol::compress_chunk(&chunk.wire_bytes());
             let raw = crate::protocol::decompress_chunk(&wire).expect("valid LZ4");
-            let loaded = Chunk::from_bytes(&raw).expect("valid chunk bytes");
+            let loaded = Chunk::from_wire_bytes(&raw).expect("valid chunk bytes");
             assert_eq!(loaded.non_air_count(), chunk.non_air_count(), "cy {cy}");
             dst.insert_chunk(0, cy, 0, loaded);
         }

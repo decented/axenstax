@@ -61,6 +61,7 @@ mod bloom;
 mod block;
 mod camera;
 mod chunk;
+mod chunk_record;
 mod meta;
 mod block_shape;
 mod building_variants;
