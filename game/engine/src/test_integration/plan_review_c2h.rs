@@ -570,6 +570,11 @@ fn a_plan_build_resumed_after_an_interrupted_save_pays_nothing_twice() {
     // The replay [D] (S3, review of C3b, 2026-11-18): a cell that already holds its block is settled by the block's
     // own free bit (a free one takes nothing, a paid one takes a locked unit), and a cell not yet stamped
     // takes a unit only if it is paid. Over the whole replay the three paid cells are paid for exactly once.
+    // Tightened in C3r (the review of C3c, its table row 2): the first two cells in stamp order are free matches
+    // inside the Place, so right after them the lock is still the three it was; and after the replay every
+    // destination holds its stone with the bit its place gives it (the six inside free, the three outside paid).
+    plan::tick_build_reporting(&mut h.server.world, anchor);
+    assert_eq!(locked_stone(&h, anchor), 3, "the first two cells were free matches and consumed nothing");
     let mut took = 0;
     while !plan::build_is_complete(&h.server.world, anchor) {
         let before = locked_stone(&h, anchor);
@@ -577,6 +582,13 @@ fn a_plan_build_resumed_after_an_interrupted_save_pays_nothing_twice() {
         took += before - locked_stone(&h, anchor);
     }
     assert_eq!(took, 3, "the three paid cells are paid for once more from the locked units, no more");
+    for dx in 0..3 {
+        for dz in 0..3 {
+            let c = (anchor.0 + dx, anchor.1 + 1, anchor.2 + dz);
+            let got = (h.get_block(c.0, c.1, c.2), h.server.world.is_free_cell(c.0, c.1, c.2));
+            assert_eq!(got, (block::STONE, dx < 2), "the destination {c:?} after the replay");
+        }
+    }
     let done = plan::complete_build(&mut h.server.world, anchor).expect("completed");
     assert!(done.leftovers.is_empty(), "no unit is refunded twice (all three were used): {:?}", done.leftovers);
     assert_eq!(stone_in(&inv), 2, "the bag was charged once, at the start");

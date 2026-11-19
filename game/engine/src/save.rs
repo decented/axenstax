@@ -2448,7 +2448,7 @@ pub fn build_world_save(
     let construction_anchors: Vec<SavedConstructionAnchor> = world
         .construction_anchors
         .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: data.clone() })
+        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
         .collect();
     let architect_plaques: Vec<SavedArchitectPlaque> = world
         .architect_plaques
@@ -2709,7 +2709,7 @@ pub fn save_world(
     let construction_anchors: Vec<SavedConstructionAnchor> = world
         .construction_anchors
         .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: data.clone() })
+        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
         .collect();
     let architect_plaques: Vec<SavedArchitectPlaque> = world
         .architect_plaques
@@ -3718,6 +3718,10 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
         .iter()
         .map(|&(vid, pk, c)| ((vid, pk), c))
         .collect();
+    // Tier 3 S3 (T §6.2, C3r) [D] (S3, review of C3c, 2026-11-19) — last, once the chunks and the whole record
+    // are in and before anything can tick, edit or cancel: every build's remaining cells that already stand
+    // exactly as designed are presettled against its lock (`plan::presettle_on_restore`).
+    crate::plan::presettle_on_restore(world);
 }
 
 
@@ -5056,7 +5060,7 @@ pub(crate) fn autosave_world_with(
     let construction_anchors: Vec<SavedConstructionAnchor> = world
         .construction_anchors
         .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: data.clone() })
+        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
         .collect();
     let architect_plaques: Vec<SavedArchitectPlaque> = world
         .architect_plaques

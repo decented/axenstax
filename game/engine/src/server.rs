@@ -3885,7 +3885,7 @@ impl GameServer {
             .construction_anchors
             .iter()
             .map(|(&(x, y, z), data)| crate::save::SavedConstructionAnchor {
-                x, y, z, data: data.clone(),
+                x, y, z, data: crate::plan::anchor_for_save(&self.world, (x, y, z), data),
             })
             .collect();
         let architect_plaques: Vec<crate::save::SavedArchitectPlaque> = self

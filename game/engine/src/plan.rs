@@ -1330,6 +1330,25 @@ pub struct ConstructionAnchorData {
 
 fn default_pace_divider() -> u8 { 1 }
 
+/// One cell a restore found standing exactly as its Plan designed it, ahead of the build's cursor
+/// (`presettle_on_restore`) [D] (S3, review of C3c, 2026-11-19).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Presettled {
+    /// The block the Plan stamps there (a lit twin standing there counts as it, `settles_as`).
+    pub planned: BlockId,
+    /// The standing block's free bit when it was presettled.
+    pub free: bool,
+    /// Did presettling it take one unit of `planned` from the build's lock? (Never for a free block; not
+    /// for a paid one when no unit remained.)
+    pub debited: bool,
+    /// Its place in the build's stamp order: a save adds a debit back only for a cell still ahead of the cursor.
+    pub index: usize,
+}
+
+/// A build's presettled cells, by destination (`World::presettled`, keyed by the build's anchor). Runtime
+/// only: a save adds the debits of the cells still standing back to the lock it writes instead.
+pub type PresettledCells = std::collections::BTreeMap<(i32, i32, i32), Presettled>;
+
 /// Plaque attribution stored per-block in `World::architect_plaques`.
 /// Holds the plan's derivation chain plus the root plan's `authored_in`
 /// game-mode so the dialog can render the badge without re-looking up
@@ -1555,6 +1574,8 @@ pub fn start_build(
     // position via the AHashMap. Reduces complexity at the cost of a
     // visible "marker block" (which Spec 8 ghost-preview would
     // replace anyway).
+    // [D] (S3, review of C3c, 2026-11-19) — a new build at this anchor starts with nothing presettled.
+    world.presettled.remove(&anchor);
     world.construction_anchors.insert(
         anchor,
         ConstructionAnchorData {
@@ -1646,6 +1667,20 @@ pub fn tick_build_reporting(
         }
         let cell = ordered[next_index];
         let (wx, wy, wz) = stamp_destination(data.anchor, &cell);
+        // Tier 3 S3 (T §6.2, C3r) [D] (S3, review of C3c, 2026-11-19) — a cell the restore presettled is settled
+        // here, FIRST, with no further debit: its unit (if it took one) was debited from the lock at the restore,
+        // before any guard, edit, cancel or stamp could spend or return it. It leaves the set either way. One
+        // that no longer stands as it was presettled (broken, replaced, or its bit changed) keeps its debit for
+        // good and is decided below as any other cell.
+        if let Some(entry) = world.presettled.get_mut(&anchor_pos).and_then(|cells| cells.remove(&(wx, wy, wz)))
+            && presettled_stands(world, (wx, wy, wz), &entry)
+        {
+            if crate::places::works::is_works_block(cell.block_id) {
+                crate::places::works::ensure_device_and_record(world, (wx, wy, wz));
+            }
+            next_index += 1;
+            continue;
+        }
         // Tier 3 S3 (T §6.2, T §11.2, review of C2, C2g, C3b) [D] (S3, review of C3b, 2026-11-18) — a cell that
         // already holds exactly the block this stamp would write is SETTLED, never written again, and what
         // it consumed is read off the standing block's own free bit, not off the decision made now: a free
@@ -1786,6 +1821,9 @@ pub fn tick_build_reporting(
         }
         next_index += 1;
     }
+    if world.presettled.get(&anchor_pos).is_some_and(|cells| cells.is_empty()) {
+        world.presettled.remove(&anchor_pos);
+    }
     // Update placed_index + locked_materials + pace_counter in-place.
     if let Some(d) = world.construction_anchors.get_mut(&anchor_pos) {
         d.placed_index = next_index;
@@ -1874,6 +1912,83 @@ fn settle_by_standing_bit(
     consume_locked(locked, planned)
 }
 
+/// Does the presettled cell `at` still stand exactly as it was presettled [D] (S3, review of C3c, 2026-11-19):
+/// its planned block (or the lit twin) with the same free bit? Read where it matters (the stamp that reaches
+/// it, a save that writes the lock), so a cell broken or replaced since, or one whose bit changed, has left
+/// the set and keeps its debit for good.
+fn presettled_stands(world: &World, at: (i32, i32, i32), entry: &Presettled) -> bool {
+    settles_as(world.get_block(at.0, at.1, at.2), entry.planned) && world.is_free_cell(at.0, at.1, at.2) == entry.free
+}
+
+/// Tier 3 S3 (T §6.2, T §11.2, C3r) [D] (S3, review of C3c, 2026-11-19) — the restore's reconciliation of every
+/// build with the world it finds. Run at the end of every restore (`save::apply_world_save_state`: the native
+/// load, the autosave, a server's open, the web unpack and a handover's import all pass there), after the
+/// chunks and the record are in and before any tick, edit or cancel. For each build that holds its own
+/// materials (not one started in Creative, not a commission, whose materials are held outside the anchor),
+/// in anchor order, every remaining cell (the cursor to the end, in stamp order) whose destination stands
+/// exactly as designed (`settles_as`: a lit twin counts as its base) is PRESETTLED: with no free bit it debits
+/// one unit of its material from the lock when a unit remains; with the free bit it debits nothing. Each is
+/// recorded in `World::presettled`, which is not saved. Nothing is written, and no guard (Plot, Commons,
+/// `plan_skips`, Hearth, stored items) is asked: they protect a write, and none happens. So an earlier cell
+/// that a mixed cut left as air can no longer spend the unit a later paid block already stands for, and a
+/// guard can no longer refund a paid block that stands. Only the standing block and its bit are read, never
+/// the decision `free_here` would make now.
+pub fn presettle_on_restore(world: &mut World) {
+    world.presettled.clear();
+    let mut anchors: Vec<(i32, i32, i32)> = world.construction_anchors.keys().copied().collect();
+    anchors.sort_unstable();
+    for pos in anchors {
+        let Some(data) = world.construction_anchors.get(&pos) else { continue };
+        if data.is_creative_build || data.builder_credit.is_some() {
+            continue;
+        }
+        let ordered = order_cells_for_build(&rotate_cells(&data.plan.cells, data.rotations, data.plan.width, data.plan.depth));
+        let mut locked = data.locked_materials.clone();
+        let mut cells = PresettledCells::new();
+        for (index, cell) in ordered.iter().enumerate().skip(data.placed_index) {
+            let at = stamp_destination(data.anchor, cell);
+            if !settles_as(world.get_block(at.0, at.1, at.2), cell.block_id) {
+                continue;
+            }
+            let free = world.is_free_cell(at.0, at.1, at.2);
+            let debited = !free && consume_locked(&mut locked, cell.block_id);
+            cells.insert(at, Presettled { planned: cell.block_id, free, debited, index });
+        }
+        if cells.is_empty() {
+            continue;
+        }
+        if let Some(d) = world.construction_anchors.get_mut(&pos) {
+            d.locked_materials = locked;
+        }
+        world.presettled.insert(pos, cells);
+    }
+}
+
+/// The anchor record a save writes for the build at `pos` [D] (S3, review of C3c, 2026-11-19): `data` with the
+/// debits of its presettled cells that still stand as presettled, ahead of the cursor, added back to the lock, so the next restore
+/// derives them again and nothing is debited twice across restores. No field is added to the record. Every
+/// save builder writes its anchors through this (`save::build_world_save`, `save::save_world`,
+/// `save::autosave_world_with`, `GameServer::encode_world_dat`).
+pub fn anchor_for_save(world: &World, pos: (i32, i32, i32), data: &ConstructionAnchorData) -> ConstructionAnchorData {
+    let mut out = data.clone();
+    if let Some(cells) = world.presettled.get(&pos) {
+        for (at, entry) in cells {
+            if entry.debited && entry.index >= data.placed_index && presettled_stands(world, *at, entry) {
+                add_locked(&mut out.locked_materials, entry.planned);
+            }
+        }
+    }
+    out
+}
+
+/// Put one unit of `block` back into a lock (the stack of that block, or a new one).
+fn add_locked(locked: &mut Vec<crate::item::ItemStack>, block: BlockId) {
+    match locked.iter_mut().find(|s| matches!(s.item, crate::item::Item::Block(b) if b == block) && s.count < u8::MAX) {
+        Some(stack) => stack.count += 1,
+        None => locked.push(crate::item::ItemStack::new_block(block, 1)),
+    }
+}
+
 /// Tier 3 S3 (T §5.6) — the power device (and a Works block's machine record) a stamped block gets once
 /// it is written, keyed on the kind changing as `finish_edit_world` keys it (the old device was already
 /// released by [`release_power_device`]), then the dirty and neighbour nudge that seeds the network so
@@ -1912,6 +2027,9 @@ pub fn cancel_build(
     inventory: &mut crate::inventory::Inventory,
 ) -> Vec<crate::item::ItemStack> {
     world.authors.clear_starter(anchor_pos);
+    // [D] (S3, review of C3c, 2026-11-19) — the lock is refunded as it stands: a presettled cell's debit was
+    // already taken at the restore, and its block stands.
+    world.presettled.remove(&anchor_pos);
     let mut remainder = Vec::new();
     if let Some(data) = world.construction_anchors.remove(&anchor_pos) {
         // [D] (S3, review of C3c, 2026-11-19) — in block-id order BEFORE the bag is filled: which material takes
@@ -2014,6 +2132,7 @@ pub fn complete_build(
     anchor_pos: (i32, i32, i32),
 ) -> Option<CompletedBuild> {
     let data = world.construction_anchors.remove(&anchor_pos)?;
+    world.presettled.remove(&anchor_pos);
     // Living world Tier 2 S4 — a finished build counts for its design and, once
     // each, for the designs it descends from. Every completion (a player's build,
     // a creative one, an NPC commission) passes here; a cancelled or refunded

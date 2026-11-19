@@ -635,6 +635,12 @@ pub struct World {
     /// each entry at 2 cells/tick; entry is removed on completion or
     /// player-abandon. Persisted on save (Phase 13).
     pub construction_anchors: AHashMap<(i32, i32, i32), crate::plan::ConstructionAnchorData>,
+    /// Tier 3 S3 (T §6.2, C3r) [D] (S3, review of C3c, 2026-11-19) — the cells each build (keyed by its anchor)
+    /// found standing exactly as designed ahead of its cursor when the world was restored, and what each one
+    /// debited from the build's lock then (`plan::presettle_on_restore`). Runtime only: never saved. A save
+    /// writes the lock with the debits of the cells still standing added back (`plan::anchor_for_save`), so
+    /// the next restore derives them again.
+    pub presettled: std::collections::BTreeMap<(i32, i32, i32), crate::plan::PresettledCells>,
     /// Spec 24 — Architect's Plaques placed by completed builds.
     /// Keyed by plaque block position; value is the derivation chain
     /// for the build. Right-click the plaque opens an attribution
@@ -1014,6 +1020,7 @@ impl World {
             populated_villages: ahash::AHashSet::new(),
             village_bells: Vec::new(),
             construction_anchors: AHashMap::new(),
+            presettled: std::collections::BTreeMap::new(),
             architect_plaques: AHashMap::new(),
             pending_legacy_meat_drops: Vec::new(),
             village_treasuries: AHashMap::new(),
@@ -2235,6 +2242,7 @@ impl World {
         self.populated_villages.clear();
         self.village_bells.clear();
         self.construction_anchors.clear();
+        self.presettled.clear();
         self.architect_plaques.clear();
         self.village_treasuries.clear();
         self.active_raids.clear();

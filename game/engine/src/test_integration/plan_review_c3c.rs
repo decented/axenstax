@@ -106,12 +106,23 @@ fn plank_count(h: &TestHost, cells: &[Cell]) -> usize {
 /// two free ones consume nothing, the paid one consumes the one locked plank. Exactly one paid plank stands,
 /// the lock is spent exactly once, nothing is refunded twice, and nothing is written (no free bit changes).
 /// Run with `--no-lend` (nothing is free now) and without.
+///
+/// Tightened in C3r (the review of C3c, its table row 1): the lock is read right after the first two cells (two
+/// free matches consumed nothing, so it is still one), and every destination's block and bit after the replay.
+/// The stamp-time settlement is what this drives (the world is built by hand, with no restore); the mixed cut
+/// the restore reconciles is the second half, and `plan_cut_matrix.rs` runs it on real files.
 #[test]
 fn a_replay_settles_each_standing_plank_by_its_own_bit() {
     for no_lend in [true, false] {
         let _flag = no_lend.then(NoLendForTest::on);
         let (mut h, anchor, cells) = after_a_cut([true, true, false], 1);
-        let step = replay(&mut h, anchor);
+        let first = plan::tick_build_reporting(&mut h.server.world, anchor);
+        assert_eq!(first.placed.len() + first.skipped.len(), 0, "no_lend {no_lend}: the first two cells are settled, not written: {first:?}");
+        assert_eq!(locked_planks(&h, anchor), 1, "no_lend {no_lend}: two free matches consumed nothing: the lock is still one");
+        let mut step = replay(&mut h, anchor);
+        step.placed.extend(first.placed);
+        let states: Vec<_> = cells.iter().map(|c| (h.get_block(c.0, c.1, c.2), h.server.world.is_free_cell(c.0, c.1, c.2))).collect();
+        assert_eq!(states, [(block::OAK_PLANKS, true), (block::OAK_PLANKS, true), (block::OAK_PLANKS, false)], "no_lend {no_lend}: every destination");
         assert!(step.placed.is_empty() && step.skipped.is_empty(), "no_lend {no_lend}: nothing is written or skipped: {step:?}");
         assert_eq!(plank_count(&h, &cells), 3, "no_lend {no_lend}");
         assert_eq!(free_count(&h, &cells), 2, "no_lend {no_lend}: the free bits are unchanged");
@@ -119,6 +130,28 @@ fn a_replay_settles_each_standing_plank_by_its_own_bit() {
         assert_eq!(locked_planks(&h, anchor), 0, "no_lend {no_lend}: the one locked plank paid for it");
         let done = plan::complete_build(&mut h.server.world, anchor).expect("done");
         assert!(done.leftovers.is_empty(), "no_lend {no_lend}: nothing is refunded for a plank that stands: {:?}", done.leftovers);
+    }
+    // The mixed cut of BLOCKER 1 (review of C3c): the inside chunk is old (its two cells are air), the outside one
+    // is new (its paid plank stands), the anchor is from the start. The restore presettles the standing plank
+    // ([D] (S3, review of C3c, 2026-11-19)), so under `--no-lend` the two air cells find nothing locked and are
+    // skipped: one locked plank stays one paid plank.
+    for no_lend in [true, false] {
+        let _flag = no_lend.then(NoLendForTest::on);
+        let (mut h, anchor, cells) = after_a_cut([true, true, false], 1);
+        for c in &cells[..2] {
+            h.server.world.set_block(c.0, c.1, c.2, block::AIR);
+            h.server.world.set_placed(c.0, c.1, c.2, false);
+        }
+        plan::presettle_on_restore(&mut h.server.world);
+        assert_eq!(locked_planks(&h, anchor), 0, "mixed, no_lend {no_lend}: the restore debited the standing paid plank");
+        plan::tick_build_reporting(&mut h.server.world, anchor);
+        assert_eq!(locked_planks(&h, anchor), 0, "mixed, no_lend {no_lend}: right after the first two cells");
+        replay(&mut h, anchor);
+        let states: Vec<_> = cells.iter().map(|c| (h.get_block(c.0, c.1, c.2), h.server.world.is_free_cell(c.0, c.1, c.2))).collect();
+        let inside = if no_lend { (block::AIR, false) } else { (block::OAK_PLANKS, true) };
+        assert_eq!(states, [inside, inside, (block::OAK_PLANKS, false)], "mixed, no_lend {no_lend}: every destination");
+        let done = plan::complete_build(&mut h.server.world, anchor).expect("done");
+        assert!(done.leftovers.is_empty(), "mixed, no_lend {no_lend}: {:?}", done.leftovers);
     }
 }
 

@@ -571,9 +571,12 @@ fn replayed_plan(cut: PlanCut, no_lend: bool) {
     assert_eq!(loaded_free, if free_standing_on_disk { 6 } else { 0 }, "{label}: the standing free blocks still carry their bit after the reload");
     let loaded_stamped = stamped(&h.server.world);
     assert_eq!(loaded_stamped, 6 * usize::from(free_standing_on_disk) + 2 * usize::from(paid_standing_on_disk), "{label}: the cells that stand are the chunks' own");
-    assert_eq!(locked_stone(&h, anchor), 3, "{label}: world.dat still holds the three locked units");
+    // world.dat still holds the three locked units; the restore presettled each paid block standing ahead of the
+    // cursor against them ([D] (S3, review of C3c, 2026-11-19)), so each of those took its unit at the load.
+    let presettled = 2 * u32::from(paid_standing_on_disk);
+    assert_eq!(locked_stone(&h, anchor), 3 - presettled, "{label}: the restore debited one unit for each standing paid block");
 
-    let mut took = 0;
+    let mut took = presettled;
     while !plan::build_is_complete(&h.server.world, anchor) {
         let before = locked_stone(&h, anchor);
         plan::tick_build_reporting(&mut h.server.world, anchor);
@@ -601,10 +604,10 @@ fn a_plan_build_resumed_from_real_files_after_an_interrupted_save_pays_nothing_t
 }
 
 /// The mix whose paid chunk is new and whose free chunk is old, under `--no-lend`: the old free cells are
-/// decided paid again and take the unit a paid cell stands for. Reviewed as BLOCKER 1 of the review of C3c
-/// (`reviews/s3c3c-codex-1.md`); a later step fixes it with a restore-time reconciliation.
+/// decided paid again, and before C3r they took the unit a paid cell stands for (BLOCKER 1 of the review of
+/// C3c). The restore now presettles the two standing paid blocks first [D] (S3, review of C3c, 2026-11-19), so
+/// the free cells find one unit left, not three.
 #[test]
-#[ignore = "s3c3c review BLOCKER 1: mixed cut, fixed by the restore reconciliation step"]
 fn a_plan_build_resumed_from_a_mixed_cut_under_no_lend_pays_nothing_twice() {
     replayed_plan(PlanCut::PaidChunkNewFreeChunkOld, true);
 }
