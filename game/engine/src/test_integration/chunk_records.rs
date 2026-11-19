@@ -357,8 +357,12 @@ fn repeated_interrupted_autosaves_keep_free_provenance() {
         change(&mut w);
         history.push(snapshot(&w));
         SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(k)));
-        let _ = autosave(&w);
+        let cut = autosave(&w);
         SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
+        // [D] (S3, review of C4, 2026-11-19): each requested cut is the cut that stopped the save,
+        // at the requested count, not a save that finished.
+        let err = cut.expect_err(&format!("cut {k}: the autosave was cut short"));
+        assert!(err.contains(&format!("save cut short after {k} chunk file(s)")), "cut {k}: the cut was {err:?}");
         let got = loaded(&format!("cut {k}"));
         // Whatever mix of chunk versions is on disk, each cell is a (block, bit) that existed, and a
         // standing free block still carries its bit.

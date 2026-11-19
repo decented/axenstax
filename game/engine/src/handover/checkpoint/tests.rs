@@ -1689,14 +1689,60 @@ pub(crate) fn free_provenance_through_a_handover() {
         // A disk file the pack takes as it is keeps its section.
         let (_, m) = decode_member(&raw, "9_0_0.chunk");
         assert!(bit(&m, 1, 1, 1), "snapshot {via_snapshot}: the disk file carries its section");
-        // The received world reads them back through the loader.
-        let mut back = World::new();
-        let dir = raw.to_path_buf();
-        for (name, key) in [("0_4_0.chunk", (0, 4, 0)), ("2_4_0.chunk", (2, 4, 0))] {
-            let (chunk, free) = decode_member(&dir, name);
-            back.insert_chunk_with_free(key.0, key.1, key.2, chunk, free);
+        // [D] (S3, review of C4, 2026-11-19): the successor's WORKING copy, loaded the way a world is
+        // loaded, holds the free blocks: the import's chunk members reached the world it plays.
+        let _root = crate::save::WorldsRootGuard::new("c4-handover-working");
+        fn copy_tree(from: &Path, to: &Path) {
+            fs::create_dir_all(to).unwrap();
+            for entry in fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                let target = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    copy_tree(&entry.path(), &target);
+                } else {
+                    fs::copy(entry.path(), &target).unwrap();
+                }
+            }
         }
-        assert!(back.is_free_cell(1, 70, 1) && back.is_free_cell(40, 70, 1) && !back.is_free_cell(3, 70, 3));
+        copy_tree(&receipt.working_world(), &crate::save::world_dir("c4-successor"));
+        let mut back = World::new();
+        crate::save::load_world_writing_nothing("c4-successor", &mut back).expect("the working copy loads");
+        assert!(back.is_free_cell(1, 70, 1), "snapshot {via_snapshot}: the loaded free block is free in the working copy");
+        assert!(back.is_free_cell(40, 70, 1), "snapshot {via_snapshot}: the evicted free block is free in the working copy");
+        assert!(!back.is_free_cell(3, 70, 3), "snapshot {via_snapshot}: the paid block is paid in the working copy");
+        assert!(back.is_free_cell(9 * 16 + 1, 1, 1), "snapshot {via_snapshot}: the disk file's free block is free in the working copy");
+    }
+}
+
+/// [D] (S3, review of C4, 2026-11-19): the import's member check reads a chunk member through the record
+/// codec, so a member of a length no record has is refused here, whatever the manifest said of it.
+#[test]
+fn the_import_member_check_refuses_a_chunk_of_a_wrong_length() {
+    use super::super::manifest::{Manifest, Member};
+    let t = Temp::new();
+    let manifest = Manifest {
+        source: [0; 32],
+        receiver: [0; 32],
+        world: [1; 16],
+        lineage: [1; 16],
+        transfer: [1; 16],
+        generation: 0,
+        stream_length: 1,
+        stream_hash: [1; 32],
+        agreements: vec![],
+        members: vec![],
+    };
+    let check = |len: usize| {
+        let path = t.0.join("member.chunk");
+        fs::write(&path, vec![0u8; len]).unwrap();
+        let member = Member { path: "chunks/0_0_0.chunk".into(), kind: MemberKind::Chunk, length: len as u64, digest: [0; 32], schema: 1 };
+        import::validate_member(&path, &member, &manifest)
+    };
+    for len in [0usize, 1, 100, 8_191, 8_193, 8_703, 8_705, 9_215, 9_217] {
+        assert!(check(len).is_err(), "{len} bytes is not a chunk record");
+    }
+    for len in [8_192usize, 8_704, 9_216] {
+        assert!(check(len).is_ok(), "{len} bytes is a chunk record");
     }
 }
 

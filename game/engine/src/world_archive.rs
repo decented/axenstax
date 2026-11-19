@@ -140,19 +140,61 @@ pub fn strip_secret_from_archive(compressed: &[u8]) -> Result<Vec<u8>, String> {
 /// the browser and a native binary. `exhibit_images` are added as `exhibits/<ref>`
 /// members so a gallery world's art travels with it (build spec §2.3); pass `&[]`
 /// for worlds with no art.
+///
+/// [D] (S3, review of C4, 2026-11-19): the uncompressed tar, with its headers, padding and trailer,
+/// may not pass [`MAX_IMPORT_DECOMPRESSED_BYTES`], the size [`unpack_world`] reads back. A world that
+/// would pack past it is refused here with an `Err`, so the blob that the reader would refuse never
+/// replaces the last playable copy: every caller (the web save, the web import re-pack, the export
+/// funnel) returns this error before it writes to its store.
 pub fn pack_world(
     meta: &WorldMeta,
     save: &WorldSave,
     world: &World,
     exhibit_images: &[ExhibitImage],
 ) -> Result<Vec<u8>, String> {
+    pack_world_within(meta, save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES)
+}
+
+/// A writer that counts the bytes passing through it and fails the write that would pass `limit`.
+struct LimitedWriter<W> {
+    inner: W,
+    written: u64,
+    limit: u64,
+    exceeded: bool,
+}
+
+impl<W: std::io::Write> std::io::Write for LimitedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.written.saturating_add(buf.len() as u64) > self.limit {
+            self.exceeded = true;
+            return Err(std::io::Error::other("the archive passes its size limit"));
+        }
+        let n = self.inner.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// [`pack_world`] with the uncompressed tar limit as a parameter (the test seam for the limit).
+fn pack_world_within(
+    meta: &WorldMeta,
+    save: &WorldSave,
+    world: &World,
+    exhibit_images: &[ExhibitImage],
+    limit: u64,
+) -> Result<Vec<u8>, String> {
     if save.local_personal.is_some() {
         return Err("A bound personal snapshot needs its complete world directory; this archive omits its authority proof.".into());
     }
     let gz_buf = Vec::new();
     let mut gz = GzEncoder::new(gz_buf, Compression::default());
-    {
-        let mut ar = tar::Builder::new(&mut gz);
+    let mut counted = LimitedWriter { inner: &mut gz, written: 0, limit, exceeded: false };
+    let built: Result<(), String> = (|| {
+        let mut ar = tar::Builder::new(&mut counted);
 
         let meta_json = serde_json::to_vec_pretty(meta)
             .map_err(|e| format!("serialise meta: {e}"))?;
@@ -177,7 +219,12 @@ pub fn pack_world(
         // packs its live world here, so a pristine column is left out and
         // regenerates on load. A world read from a folder or an archive is all
         // `persist`, so an export or a publish carries every saved chunk.
-        for ((cx, cy, cz), chunk) in world.saved_chunks() {
+        //
+        // [D] (S3, review of C4, 2026-11-19): in coordinate order, so two worlds holding the same
+        // chunks pack to the same bytes whatever order the hash maps walk them in.
+        let mut saved: Vec<_> = world.saved_chunks().collect();
+        saved.sort_unstable_by_key(|&(key, _)| key);
+        for ((cx, cy, cz), chunk) in saved {
             if chunk.is_empty() {
                 continue;
             }
@@ -216,7 +263,14 @@ pub fn pack_world(
         }
 
         ar.finish().map_err(|e| format!("tar finish: {e}"))?;
+        Ok(())
+    })();
+    if counted.exceeded {
+        return Err(format!(
+            "This world is too large to save as one archive (over {limit} bytes before compression); nothing was changed."
+        ));
     }
+    built?;
     gz.finish().map_err(|e| format!("gzip finish: {e}"))
 }
 
@@ -928,5 +982,81 @@ pub(crate) mod tests {
         assert_eq!(lenient.get_block(3, 64, 5), block::BEDROCK);
         // An intact archive plays.
         unpack_world_to_play(&packed, &mut World::new()).expect("an intact world plays");
+    }
+
+    /// The uncompressed tar of a packed archive.
+    fn tar_of(blob: &[u8]) -> Vec<u8> {
+        crate::save::read_bounded(GzDecoder::new(blob), MAX_IMPORT_DECOMPRESSED_BYTES).expect("gunzips")
+    }
+
+    /// [D] (S3, review of C4, 2026-11-19): `pack_world` refuses a tar over the reader's limit,
+    /// counting headers, padding and the trailer, so a blob the reader would refuse never replaces
+    /// the last playable copy. The limit is a parameter of the inner function; the boundary is the
+    /// exact tar length.
+    #[test]
+    fn pack_refuses_a_world_whose_tar_passes_the_limit() {
+        let mut world = World::new();
+        world.set_block(0, 64, 0, block::STONE);
+        world.set_block(16, 64, 0, block::DIRT);
+        let meta = WorldMeta::new("big");
+        let save = minimal_world_save(3);
+
+        let open = pack_world_within(&meta, &save, &world, &[], u64::MAX).expect("no limit");
+        let tar_len = tar_of(&open).len() as u64;
+        // Two chunk members of 8,704 bytes (and a 512-byte header each) are in it, and the trailer.
+        assert!(tar_len > 2 * (8_704 + 512) + 1_024, "the tar holds the members and the trailer: {tar_len}");
+
+        // Exactly at the limit packs (to the same bytes); one byte under is refused.
+        let at = pack_world_within(&meta, &save, &world, &[], tar_len).expect("a tar at the limit packs");
+        assert_eq!(at, open);
+        let err = pack_world_within(&meta, &save, &world, &[], tar_len - 1).err().expect("one byte over is refused");
+        assert!(err.contains("too large") && err.contains("nothing was changed"), "{err}");
+        // The bytes before the trailer alone are under the limit, so the trailer is counted too.
+        assert!(pack_world_within(&meta, &save, &world, &[], tar_len - 1_024).is_err());
+        // A far lower limit is refused as well, with the same plain line.
+        let low = pack_world_within(&meta, &save, &world, &[], 1_000).err().expect("refused");
+        assert!(low.contains("too large"), "{low}");
+
+        // The public funnel packs a world this size under the real limit.
+        assert_eq!(pack_world(&meta, &save, &world, &[]).expect("packs"), open);
+    }
+
+    /// [D] (S3, review of C4, 2026-11-19): chunk members are appended in coordinate order, so two
+    /// worlds holding the same chunks, inserted in opposite orders, pack to identical tar bytes.
+    #[test]
+    fn pack_appends_chunks_in_coordinate_order() {
+        let cells: Vec<i32> = (0..24).map(|i| (i * 7 % 24) * 16).collect();
+        let build = |order: &[i32]| {
+            let mut w = World::new();
+            for &x in order {
+                w.set_block(x, 64, (x / 16) * 16, block::STONE);
+            }
+            w
+        };
+        let mut reversed = cells.clone();
+        reversed.reverse();
+        let (a, b) = (build(&cells), build(&reversed));
+        let meta = WorldMeta::new("order");
+        let save = minimal_world_save(4);
+        let pa = pack_world(&meta, &save, &a, &[]).expect("pack a");
+        let pb = pack_world(&meta, &save, &b, &[]).expect("pack b");
+        let (ta, tb) = (tar_of(&pa), tar_of(&pb));
+        assert_eq!(ta, tb, "the same chunks pack to the same tar bytes");
+        assert_eq!(pa, pb, "and to the same archive bytes");
+
+        // The members are in ascending coordinate order.
+        let mut ar = tar::Archive::new(&ta[..]);
+        let keys: Vec<(i32, i32, i32)> = ar
+            .entries()
+            .expect("entries")
+            .filter_map(|e| {
+                let path = e.expect("entry").path().expect("path").to_string_lossy().to_string();
+                let stem = path.strip_prefix("chunks/")?.strip_suffix(".chunk")?.to_string();
+                let p: Vec<i32> = stem.split('_').map(|n| n.parse().expect("number")).collect();
+                Some((p[0], p[1], p[2]))
+            })
+            .collect();
+        assert_eq!(keys.len(), 24);
+        assert!(keys.windows(2).all(|w| w[0] < w[1]), "{keys:?}");
     }
 }

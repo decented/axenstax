@@ -1665,8 +1665,9 @@ It is set:
   `generate_column` holds a `worldgen_depth` guard, so terrain, trees, villages
   and structures (including spill into a neighbour's chunks) never set it, and a
   neighbour's existing flag is left alone.
-- by `chunk_record::decode` (`Chunk::from_wire_bytes`), i.e. every chunk from a save, an archive import or the
-  network.
+- by `chunk_record::decode` (which calls `Chunk::from_wire_bytes`), i.e. every chunk from a save or an archive
+  import, and by `Chunk::from_wire_bytes` directly for a chunk pushed over the network (a joiner's pushed chunk carries
+  no free mask: free provenance is the authority's and never goes on the wire).
 - never by light writes (`set_block_light_at`, `set_sky_light_at`, the lighting
   BFS).
 
@@ -1927,7 +1928,7 @@ generation later skipped, leaving a 16³ hole.
 **Pushed columns are never evicted (Phase B2a, 2026-10-07).** A joined client
 generates columns locally, but the server pushes the real chunks round it
 (Spec 04 §4.1 "As built"), and a pushed chunk replaces the local one. Pushed
-chunks come through `chunk_record::decode`, so they carry `persist`; left to the
+chunks are read with `Chunk::from_wire_bytes` (no mask: a joiner's pushed chunk carries none), so they carry `persist`; left to the
 streamer they would sit in the evicted store and a later restore would bring
 back a stale copy. So a joiner never evicts a pushed column: when it unloads
 one it drops it outright (`World::discard_column`, its side data too) and tells
