@@ -1095,6 +1095,46 @@ pub fn ghost_tint(check: PlacementCheck, materials_sufficient: bool, is_creative
     }
 }
 
+/// What the ghost quotes for placing `plan` with its foundation cell at `anchor` (turned `rotations`) [D] (S3,
+/// review of C3b, 2026-11-18): the cells whose destination is not free (`places::paid_cells`, the list
+/// `start_build` locks), so the tint, the quote and the confirmation ask for what THIS place costs, not for the
+/// Plan's contents. Picking a site for a Builder commission quotes the commission's own list (every cell: the
+/// commission pays for all of them, outside the anchor).
+pub fn ghost_price(
+    world: &World,
+    plan: &PlanData,
+    anchor: (i32, i32, i32),
+    rotations: u8,
+    commissioning: bool,
+) -> ahash::AHashMap<BlockId, u32> {
+    if commissioning {
+        crate::builder::cell_block_counts(plan).into_iter().collect()
+    } else {
+        crate::places::paid_cells(world, plan, anchor, rotations)
+    }
+}
+
+/// What a left-click on a ghost that is not red does [D] (S3, review of C3b, 2026-11-18). A commission's site
+/// pick keeps the site; otherwise a Survival player who does not hold the destination's price is shown a build
+/// guide, and one who does (or Creative) is offered the Auto / Guided choice. `sufficient` is the check of
+/// [`ghost_price`] against the bag, never of the Plan's contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GhostConfirm {
+    CommissionSite,
+    BuildGuide,
+    Choose,
+}
+
+pub fn ghost_confirm(commissioning: bool, creative: bool, sufficient: bool) -> GhostConfirm {
+    if commissioning {
+        GhostConfirm::CommissionSite
+    } else if !creative && !sufficient {
+        GhostConfirm::BuildGuide
+    } else {
+        GhostConfirm::Choose
+    }
+}
+
 /// 90°-step rotation of `cells` about the centre of the W×D footprint.
 /// `rotations ∈ {0, 1, 2, 3}` for 0° / 90° / 180° / 270° clockwise.
 pub fn rotate_cells(cells: &[CapturedCell], rotations: u8, width: u8, depth: u8) -> Vec<CapturedCell> {
@@ -1529,36 +1569,30 @@ pub fn tick_build_reporting(
             break;
         }
         let cell = ordered[next_index];
-        let (ax, ay, az) = data.anchor;
-        let wx = ax + cell.rx as i32;
-        let wy = ay + 1 + cell.ry as i32;
-        let wz = az + cell.rz as i32;
-        // Tier 3 S3 (T §11.2, review of C2, C2g) [D] (S3, review of C2, 2026-11-18) — a cell that already holds
-        // exactly the Works block this stamp would write is settled as stamped BEFORE any guard for a new
-        // write is asked (a build resumed after an interrupted save finds the mill its chunk kept, even if the
-        // stone under it was mined since): no write happens there, so the skip, Commons, guest and Plot guards
-        // have nothing to protect. No write, no author or placed change, its device and record made if
-        // missing, and its locked material consumed, never refunded.
+        let (wx, wy, wz) = stamp_destination(data.anchor, &cell);
+        // Tier 3 S3 (T §6.2, T §11.2, review of C2, C2g, C3b) [D] (S3, review of C3b, 2026-11-18) — a cell that
+        // already holds exactly the block this stamp would write is SETTLED, never written again, and what
+        // it consumed is read off the standing block's own free bit, not off the decision made now: a free
+        // block (stamped free) consumes nothing, a paid one consumes one locked unit when a unit remains.
+        // The bit says what was paid for that block, whatever the Place says today (a build resumed after an
+        // interrupted save may find a cell free that was paid at the start, or the reverse), so no unit is
+        // spent twice and none is refunded for a block that stands. One rule, three settlement points:
+        //   (1) a Works block, before any guard for a new write is asked (the skip, Commons, guest and Plot
+        //       guards have nothing to protect where nothing is written);
+        //   (2) a container (`holds_stored_items`), before the container guard would skip it and refund it;
+        //   (3) any other block, at the point the stamp would have written it, after every guard.
+        // A lit twin counts as its unlit block (`settles_as`).
         let standing = world.get_block(wx, wy, wz);
         if crate::places::works::is_works_block(cell.block_id) && standing == cell.block_id {
             crate::places::works::ensure_device_and_record(world, (wx, wy, wz));
-            if !data.is_creative_build {
-                consume_locked(&mut new_locked, cell.block_id);
-            }
+            settle_by_standing_bit(world, (wx, wy, wz), &mut new_locked, cell.block_id, data.is_creative_build);
             next_index += 1;
             continue;
         }
-        // [D] (S3, review of C2g, 2026-11-18) — and a cell that already holds exactly the container this stamp
-        // would write (a chest, a furnace, any `holds_stored_items` block) is settled as stamped BEFORE the
-        // container guard skips it: a build resumed after an interrupted save finds the chest its chunk
-        // kept, and a skip would refund the locked chest a second time. Nothing is written, nothing in it
-        // is touched, and its locked material is consumed unless the cell is free now (a free cell has
-        // none locked for it). A matching container someone else placed there also consumes the Plan's
-        // locked one (the Works trade-off, T §11.2); plain blocks and the other guards are NOT settled here.
-        if standing == cell.block_id && crate::places::protect::holds_stored_items(world, (wx, wy, wz), standing) {
-            if !data.is_creative_build && !crate::places::free_here(world, (wx, wy, wz), cell.block_id) {
-                consume_locked(&mut new_locked, cell.block_id);
-            }
+        if settles_as(standing, cell.block_id) && crate::places::protect::holds_stored_items(world, (wx, wy, wz), standing) {
+            // A matching container someone else placed there also consumes the Plan's locked one (the Works
+            // trade-off, T §11.2); nothing in it is touched.
+            settle_by_standing_bit(world, (wx, wy, wz), &mut new_locked, cell.block_id, data.is_creative_build);
             next_index += 1;
             continue;
         }
@@ -1598,7 +1632,10 @@ pub fn tick_build_reporting(
         //   - paid now with none locked (the Place slipped since the start): skipped, costing nothing.
         let own_materials = !data.is_creative_build && data.builder_credit.is_none();
         let free = own_materials && crate::places::free_here(world, (wx, wy, wz), cell.block_id);
-        if own_materials && !free && !has_locked(&new_locked, cell.block_id) {
+        // [D] (S3, review of C3b, 2026-11-18) — a cell that already holds its block is settled by the block's own
+        // bit below, so the decision made now (and a lock that may be spent) does not skip it.
+        let exact = settles_as(standing, cell.block_id);
+        if own_materials && !free && !exact && !has_locked(&new_locked, cell.block_id) {
             skipped.push(cell.block_id);
             next_index += 1;
             continue;
@@ -1629,6 +1666,20 @@ pub fn tick_build_reporting(
         // with no kept credit (the cell's eligibility ends), and the build's starter is the
         // placement's actor, so the stamped block is noted for them like a hand placement (no
         // roster name here: a stamp may land after its starter has left).
+        if exact {
+            // Settled (3): nothing is written, so nothing is forgotten, released or recovered here.
+            let paid = settle_by_standing_bit(world, (wx, wy, wz), &mut new_locked, cell.block_id, data.is_creative_build);
+            // A paid block the starter placed keeps its Built deed on a resumed build, as its re-stamp did.
+            if paid
+                && let Some(key) = starter.as_ref()
+                && world.author_at(wx, wy, wz) == Some(key)
+            {
+                let name = world.places.roster.name_of(key).to_string();
+                crate::places::standing::note_author(world, (wx, wy, wz), key, &name, false);
+            }
+            next_index += 1;
+            continue;
+        }
         crate::places::standing::forget_cells(world, &[(wx, wy, wz)]);
         // The old device goes before the new block is written, so the cleanup cannot delete a block
         // entity that the write itself makes (a hive's), and the new one follows the write.
@@ -1668,9 +1719,6 @@ pub fn tick_build_reporting(
         d.locked_materials = new_locked;
         d.pace_counter = next_counter;
     }
-    if !skipped.is_empty() {
-        *world.build_skips.entry(anchor_pos).or_default() += skipped.len();
-    }
     BuildStep { placed, skipped, recovered }
 }
 
@@ -1709,6 +1757,37 @@ fn consume_locked(locked: &mut Vec<crate::item::ItemStack>, block: BlockId) -> b
     paid
 }
 
+/// The destination of a Plan cell: the anchor plus the rotated offset, one above the foundation (the
+/// anchor is the foundation's own cell). The one place a stamp, the price of a build (`places::paid_cells`)
+/// and the ghost's wireframe all take a cell's position from [D] (S3, review of C3b, 2026-11-18).
+pub fn stamp_destination(anchor: (i32, i32, i32), cell: &CapturedCell) -> (i32, i32, i32) {
+    (anchor.0 + i32::from(cell.rx), anchor.1 + 1 + i32::from(cell.ry), anchor.2 + i32::from(cell.rz))
+}
+
+/// Does a cell holding `standing` already hold what the Plan would stamp for `planned` [D] (S3, review of
+/// C3b, 2026-11-18)? The same block, or its lit twin (`block::unlit_base`): a lit furnace standing where the
+/// Plan stamps a furnace is that furnace. Air is never a match.
+pub fn settles_as(standing: BlockId, planned: BlockId) -> bool {
+    planned != block::AIR && block::unlit_base(standing) == block::unlit_base(planned)
+}
+
+/// Settle a cell that already holds the block the Plan would stamp [D] (S3, review of C3b, 2026-11-18): read
+/// what was paid off the standing block's own free bit. A free block consumes nothing; a paid one consumes one
+/// locked unit of `planned` when a unit remains. A build started in Creative (or a commission, which holds its
+/// materials outside the anchor) locked nothing. True when a unit was consumed.
+fn settle_by_standing_bit(
+    world: &World,
+    at: (i32, i32, i32),
+    locked: &mut Vec<crate::item::ItemStack>,
+    planned: BlockId,
+    creative_build: bool,
+) -> bool {
+    if creative_build || world.is_free_cell(at.0, at.1, at.2) {
+        return false;
+    }
+    consume_locked(locked, planned)
+}
+
 /// Tier 3 S3 (T §5.6) — the power device (and a Works block's machine record) a stamped block gets once
 /// it is written, keyed on the kind changing as `finish_edit_world` keys it (the old device was already
 /// released by [`release_power_device`]), then the dirty and neighbour nudge that seeds the network so
@@ -1731,25 +1810,34 @@ fn stamp_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, ne
 /// remaining `locked_materials` to the inventory (already-placed
 /// blocks remain in the world) + removes the anchor data.
 ///
+/// [D] (S3, review of C3b, 2026-11-18) — what does not fit the bag is returned, never discarded: the caller
+/// puts it on the ground with [`spill_leftovers`], the one path every finished build's leftovers take. The
+/// anchor is gone after this call, so the remainder is handed out exactly once.
+///
 /// In creative `locked_materials` is empty, so the refund is a
 /// no-op; the cancel still works. No UI "cancel my self-build" button calls
 /// this yet (only NPC-commissioned builds can be cancelled today, via
 /// `builder::cancel_commission_refund`) — tested directly.
+#[must_use = "what did not fit the bag is spilled with spill_leftovers"]
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn cancel_build(
     world: &mut World,
     anchor_pos: (i32, i32, i32),
     inventory: &mut crate::inventory::Inventory,
-) {
+) -> Vec<crate::item::ItemStack> {
     world.authors.clear_starter(anchor_pos);
-    world.build_skips.remove(&anchor_pos);
+    let mut remainder = Vec::new();
     if let Some(data) = world.construction_anchors.remove(&anchor_pos) {
         for stack in data.locked_materials {
-            if stack.count > 0 {
-                let _ = inventory.add_item(stack);
+            if stack.count > 0
+                && let Some(rest) = inventory.add_item(stack)
+                && rest.count > 0
+            {
+                remainder.push(rest);
             }
         }
     }
+    remainder
 }
 
 /// What [`complete_build`] settled: where the plaque went, and the materials
@@ -1841,8 +1929,16 @@ pub fn complete_build(
     // build never does, so it counts nothing. Nor does one that skipped every
     // cell (all in a Commons block, a foreign Plot or a refused claim): it built
     // nothing.
-    let skipped = world.build_skips.remove(&anchor_pos).unwrap_or(0);
-    if skipped < data.plan.cells.len() || data.plan.cells.is_empty() {
+    // [D] (S3, review of C3b, 2026-11-18) — read off the world, not a counter: a build counts when at least
+    // one of its cells holds its planned block now (a stamp, or a resumed build's settled cell), so a build
+    // resumed after a reload is judged by what stands, not by a count the reload lost.
+    let stands = |c: &CapturedCell| {
+        let (x, y, z) = stamp_destination(data.anchor, c);
+        settles_as(world.get_block(x, y, z), c.block_id)
+    };
+    if data.plan.cells.is_empty()
+        || rotate_cells(&data.plan.cells, data.rotations, data.plan.width, data.plan.depth).iter().any(stands)
+    {
         world
             .plan_builds
             .note_completed(crate::plan_builds::build_key(&data.plan), &crate::plan_builds::ancestors_of(&data.plan));
@@ -1900,7 +1996,13 @@ pub fn complete_build(
     let plaque_cell = (plaque_x, plaque_y, plaque_z);
     let under = world.get_block(plaque_x, plaque_y, plaque_z);
     release_power_device(world, plaque_cell, under, block::ARCHITECT_PLAQUE);
-    world.place_player_block_as(plaque_x, plaque_y, plaque_z, block::ARCHITECT_PLAQUE, starter.as_ref());
+    // [D] (S3, review of C3b, 2026-11-18) — the plaque takes the free bit of the cell it replaces: a plaque over
+    // a block stamped free is free (breaking it drops nothing, so a wholly free Plan yields no collectible),
+    // over a paid stamped block it stays paid as before, and over air (stepped past a container) it is free
+    // in a build that held its own materials. A commission or a Creative build keeps the paid plaque.
+    let own_materials = !data.is_creative_build && data.builder_credit.is_none();
+    let plaque_free = own_materials && (under == block::AIR || world.is_free_cell(plaque_x, plaque_y, plaque_z));
+    world.place_player_block_as_deciding(plaque_x, plaque_y, plaque_z, block::ARCHITECT_PLAQUE, starter.as_ref(), plaque_free);
     stamp_power_device(world, plaque_cell, under, block::ARCHITECT_PLAQUE);
     // Owner-inbox #1/2/3 — the plaque overrides whatever cell sat here; clear any
     // wallpaper overlays so none orphan beneath it.
@@ -1943,6 +2045,8 @@ pub enum PlacementCheck {
     /// Some chunks the build would span are not loaded — can't place
     /// across a chunk boundary if we haven't seen the far side yet.
     ChunksMissing,
+    /// A build is already under way at this anchor [D] (S3, review of C3b, 2026-11-18).
+    BuildUnderway,
 }
 
 /// Pure function — validates whether a plan can be placed with its
@@ -1962,6 +2066,12 @@ pub fn validate_placement(
     rotations: u8,
     player_positions: &[(i32, i32, i32)],
 ) -> PlacementCheck {
+    // [D] (S3, review of C3b, 2026-11-18) — a build already under way at this anchor is refused BEFORE any
+    // material is taken: its cells are still air, so two seats confirming the same anchor before the first
+    // stamp would both validate, both pay, and the second record would replace the first's locked materials.
+    if world.construction_anchors.contains_key(&anchor) {
+        return PlacementCheck::BuildUnderway;
+    }
     let rotated = rotate_cells(&data.cells, rotations, data.width, data.depth);
     let (rotated_w, rotated_d) = match rotations % 4 {
         1 | 3 => (data.depth, data.width),
@@ -2050,6 +2160,7 @@ pub fn placement_check_message(check: PlacementCheck) -> &'static str {
         PlacementCheck::VolumeOccupied => "Something's in the way — clear the build site first",
         PlacementCheck::PlayerInside => "A player is standing where the build would go",
         PlacementCheck::ChunksMissing => "Too close to unloaded chunks — move closer to a loaded area",
+        PlacementCheck::BuildUnderway => "A build is already under way here",
     }
 }
 
@@ -2764,6 +2875,7 @@ mod tests {
             PlacementCheck::VolumeOccupied,
             PlacementCheck::PlayerInside,
             PlacementCheck::ChunksMissing,
+            PlacementCheck::BuildUnderway,
         ] {
             assert!(!placement_check_message(c).is_empty());
         }
@@ -3109,7 +3221,7 @@ mod tests {
         let mut inv = inv_with_blocks(&[(block::STONE, 9)]);
         start_build(&mut world, &reg, "survival", plan, 0, (0, 60, 0), &mut inv, &[(100, 100, 100)]).unwrap();
         tick_build(&mut world, (0, 60, 0)); // 2 placed, 7 remain locked
-        cancel_build(&mut world, (0, 60, 0), &mut inv);
+        assert!(cancel_build(&mut world, (0, 60, 0), &mut inv).is_empty());
         // Anchor gone.
         assert!(world.construction_anchors.get(&(0, 60, 0)).is_none());
         // 7 stone refunded.
@@ -3628,6 +3740,7 @@ mod tests {
             PlacementCheck::NotFlat,
             PlacementCheck::PlayerInside,
             PlacementCheck::ChunksMissing,
+            PlacementCheck::BuildUnderway,
         ] {
             assert_eq!(ghost_tint(check, true, true), GhostTint::Red);
             assert_eq!(ghost_tint(check, false, false), GhostTint::Red);

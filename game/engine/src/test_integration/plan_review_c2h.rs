@@ -96,61 +96,128 @@ fn named_design(name: &str) -> PlanData {
     d
 }
 
-/// [D] (S3, review of C2g, 2026-11-18) item 1: the stamp's recogniser covers every store the blast's spill code
-/// is written for (a stocked Steam Generator, a stocked Drying Rack, a saved Latent Print, a chest, a
-/// furnace, an item frame, a composter): each is one `holds_stored_items` recognises, an empty generator or
-/// rack and a lever are not, and whatever `spill_block_contents` actually empties is always recognised, so the
-/// stamp can never destroy what a blast would spill.
+/// [D] (S3, review of C3b, 2026-11-18) item 9 (re-based from C2h's pin): the stamp's recogniser means EVERY block
+/// that holds a player's items, not "what a blast spills today". The store list: a Steam Generator that holds
+/// fuel, a Drying Rack that holds a log, a saved Latent Print, a chest of every tier and a Commons Shelf, a
+/// furnace in either lit state, an item frame, a composter, a dispenser and a dropper, a grave, a campfire in
+/// either lit state, a vendor with stock. Each is recognised; an empty generator or rack, a lever, a Tip Jar,
+/// a hive, a sign and nothing are not.
 ///
-/// KNOWN GAP (found writing this, reported, NOT changed here): `explosion::spill_block_contents` calls
-/// `cleanup_chest` first, and `cleanup_chest` (like `cleanup_furnace` and `cleanup_grave`) removes whatever
-/// block entity is at the cell, so a blast today spills only a Steam Generator's fuel, a chest and a Drying Rack
-/// (the rack is not a block entity): a furnace, a Latent Print, an item frame, a composter, a dispenser, a
-/// grave and a campfire lose what they hold (the later handlers find the entity gone). The `spills_today`
-/// column pins that exactly, so a fix to the spill fails here and the column is updated with it; the
-/// recogniser names every one of them regardless, and "spilled implies recognised" holds either way.
+/// The `spills_today` column is a RECORD of what `explosion::spill_block_contents` actually empties (it never
+/// decides the list, and the blast is not changed in S3): `cleanup_chest` (like `cleanup_furnace` and
+/// `cleanup_grave`) removes whatever block entity is at the cell, so a blast spills only a chest, a Steam
+/// Generator's fuel and a Drying Rack (not a block entity) and DELETES what a furnace, a Latent Print, an item
+/// frame, a composter, a dispenser or dropper, a grave, a campfire or a vendor holds. A fix to the spill fails
+/// the column here and the column is updated with it. "Spilled implies recognised" holds either way.
 #[test]
-fn the_stamp_predicate_and_the_blast_spill_recognise_the_same_stores() {
+fn the_stamp_predicate_recognises_every_item_holding_store() {
+    use crate::chest::ChestTier;
     // (what, how to make it, is it a store, does a blast spill it today)
-    type Fixture = (&'static str, fn(&mut World, Cell), bool, bool);
-    fn chest(w: &mut World, c: Cell) {
-        w.set_block(c.0, c.1, c.2, block::CHEST);
-        let mut d = ChestData::new();
-        d.slots[0] = Some(ItemStack::new_block(block::DIAMOND_BLOCK, 2));
-        w.insert_chest(c, d);
+    type Make = Box<dyn Fn(&mut World, Cell)>;
+    let mut fixtures: Vec<(String, Make, bool, bool)> = Vec::new();
+    fixtures.push(("a stocked Steam Generator".into(), Box::new(stocked_generator), true, true));
+    fixtures.push(("a stocked Drying Rack".into(), Box::new(stocked_rack), true, true));
+    fixtures.push(("a saved Latent Print".into(), Box::new(latent_print), true, false));
+    for tier in ChestTier::ALL.into_iter().chain([ChestTier::Shelf]) {
+        fixtures.push((
+            format!("a stocked {tier:?} chest"),
+            Box::new(move |w: &mut World, c: Cell| {
+                w.set_block(c.0, c.1, c.2, tier.block_id());
+                let mut d = ChestData::for_tier(tier);
+                d.slots[0] = Some(ItemStack::new_block(block::DIAMOND_BLOCK, 2));
+                w.insert_chest(c, d);
+            }),
+            true,
+            true,
+        ));
     }
-    fn furnace(w: &mut World, c: Cell) {
-        let f = crate::furnace::FurnaceData { input: Some(coal(1)), ..Default::default() };
-        w.insert_furnace(c, f);
+    for lit in [false, true] {
+        fixtures.push((
+            format!("a furnace holding an item (lit {lit})"),
+            Box::new(move |w: &mut World, c: Cell| {
+                w.set_block(c.0, c.1, c.2, if lit { block::FURNACE_LIT } else { block::FURNACE });
+                w.insert_furnace(c, crate::furnace::FurnaceData { input: Some(coal(1)), ..Default::default() });
+            }),
+            true,
+            false,
+        ));
     }
-    fn frame(w: &mut World, c: Cell) {
-        w.insert_item_frame(c, crate::item_frame::ItemFrameData { item: Some(coal(1)), rotation: 0 });
+    fixtures.push((
+        "an item frame holding an item".into(),
+        Box::new(|w: &mut World, c: Cell| {
+            w.set_block(c.0, c.1, c.2, block::ITEM_FRAME);
+            w.insert_item_frame(c, crate::item_frame::ItemFrameData { item: Some(coal(1)), rotation: 0 });
+        }),
+        true,
+        false,
+    ));
+    fixtures.push((
+        "a composter holding an item".into(),
+        Box::new(|w: &mut World, c: Cell| {
+            w.set_block(c.0, c.1, c.2, block::COMPOSTER);
+            w.insert_composter(c, crate::workstation::WorkstationState { input: Some(coal(1)), ..Default::default() });
+        }),
+        true,
+        false,
+    ));
+    for (what, id) in [("a dispenser", block::DISPENSER), ("a dropper", block::DROPPER)] {
+        fixtures.push((
+            format!("{what} holding an item"),
+            Box::new(move |w: &mut World, c: Cell| {
+                w.set_block(c.0, c.1, c.2, id);
+                let mut d = crate::dispenser::DispenserData::new();
+                d.chest.slots[0] = Some(coal(1));
+                w.insert_dispenser(c, d);
+            }),
+            true,
+            false,
+        ));
     }
-    fn composter(w: &mut World, c: Cell) {
-        w.insert_composter(c, crate::workstation::WorkstationState { input: Some(coal(1)), ..Default::default() });
+    fixtures.push((
+        "a grave holding an item".into(),
+        Box::new(|w: &mut World, c: Cell| {
+            w.set_block(c.0, c.1, c.2, block::GRAVE);
+            w.insert_grave(c, crate::grave::GraveData::from_snapshot(vec![Some(coal(2))], 0));
+        }),
+        true,
+        false,
+    ));
+    for lit in [false, true] {
+        fixtures.push((
+            format!("a campfire (lit {lit})"),
+            Box::new(move |w: &mut World, c: Cell| {
+                w.set_block(c.0, c.1, c.2, if lit { block::CAMPFIRE } else { block::CAMPFIRE_UNLIT });
+                let mut d = crate::campfire::CampfireData::default();
+                d.slots[0].item = Some(MaterialId::Coal);
+                w.insert_campfire(c, d);
+            }),
+            true,
+            false,
+        ));
     }
-    fn empty_generator(w: &mut World, c: Cell) {
-        w.insert_power_device(c, PowerDeviceData::new(PowerDeviceKind::SteamGenerator, Facing::Up));
-    }
-    fn empty_rack(w: &mut World, c: Cell) {
-        w.drying_racks.insert(c, crate::drying_rack::DryingRackData::default());
-    }
-    fn lever(w: &mut World, c: Cell) {
-        w.insert_power_device(c, PowerDeviceData::new(PowerDeviceKind::Lever, Facing::Up));
-    }
-    let fixtures: [Fixture; 11] = [
-        ("a stocked Steam Generator", stocked_generator, true, true),
-        ("a stocked Drying Rack", stocked_rack, true, true),
-        ("a saved Latent Print", latent_print, true, false),
-        ("a stocked chest", chest, true, true),
-        ("a furnace holding an item", furnace, true, false),
-        ("an item frame holding an item", frame, true, false),
-        ("a composter holding an item", composter, true, false),
-        ("an empty Steam Generator", empty_generator, false, false),
-        ("an empty Drying Rack", empty_rack, false, false),
-        ("a lever", lever, false, false),
-        ("nothing", |_, _| {}, false, false),
+    fixtures.push((
+        "a vendor with stock".into(),
+        Box::new(|w: &mut World, c: Cell| {
+            w.set_block(c.0, c.1, c.2, block::VENDOR_BLOCK);
+            w.insert_vendor(c, crate::vendor::VendorData { slot: Some(coal(1)), ..Default::default() });
+        }),
+        true,
+        false,
+    ));
+    let not_stores: [(&str, fn(&mut World, Cell)); 7] = [
+        ("an empty Steam Generator", |w, c| w.insert_power_device(c, PowerDeviceData::new(PowerDeviceKind::SteamGenerator, Facing::Up))),
+        ("an empty Drying Rack", |w, c| {
+            w.drying_racks.insert(c, crate::drying_rack::DryingRackData::default());
+        }),
+        ("a lever", |w, c| w.insert_power_device(c, PowerDeviceData::new(PowerDeviceKind::Lever, Facing::Up))),
+        ("a Tip Jar", |w, c| w.insert_tip_jar(c, crate::tip_jar::TipJarData::default())),
+        ("a hive", |w, c| w.insert_hive(c, crate::bee_hive::HiveData::default())),
+        ("a sign", |w, c| w.insert_sign(c, crate::sign::SignData::default())),
+        ("nothing", |_, _| {}),
     ];
+    for (what, make) in not_stores {
+        fixtures.push((what.into(), Box::new(make), false, false));
+    }
     for (what, make, stocked, spills_today) in fixtures {
         let mut w = World::new();
         let cell = (5, 70, 5);
@@ -161,6 +228,45 @@ fn the_stamp_predicate_and_the_blast_spill_recognise_the_same_stores() {
         assert_eq!(recognised, stocked, "{what}: the stamp's recogniser");
         assert_eq!(!spilled.is_empty(), spills_today, "{what}: what the blast spills today ({spilled:?})");
         assert!(!spills_today || recognised, "{what}: the blast spills it but the stamp's recogniser misses it");
+    }
+}
+
+/// [D] (S3, review of C3b, 2026-11-18) item 9: a stocked furnace (unlit and lit) and a grave on a Plan's path
+/// keep their contents through the stamp (skipped at no cost) and through the plaque (which steps past them).
+#[test]
+fn a_stocked_furnace_and_grave_survive_a_stamp_and_the_plaque() {
+    type Store = (&'static str, fn(&mut World, Cell), fn(&World, Cell) -> bool);
+    fn furnace(lit: bool, w: &mut World, c: Cell) {
+        w.set_block(c.0, c.1, c.2, if lit { block::FURNACE_LIT } else { block::FURNACE });
+        w.insert_furnace(c, crate::furnace::FurnaceData { input: Some(coal(3)), ..Default::default() });
+    }
+    let stores: [Store; 3] = [
+        ("a stocked furnace", |w, c| furnace(false, w, c), |w, c| w.furnace_at(c).and_then(|f| f.input.as_ref()).map(|s| s.count) == Some(3)),
+        ("a stocked lit furnace", |w, c| furnace(true, w, c), |w, c| w.furnace_at(c).and_then(|f| f.input.as_ref()).map(|s| s.count) == Some(3)),
+        (
+            "a grave",
+            |w, c| {
+                w.set_block(c.0, c.1, c.2, block::GRAVE);
+                w.insert_grave(c, crate::grave::GraveData::from_snapshot(vec![Some(coal(2))], 0));
+            },
+            |w, c| w.grave_at(c).is_some_and(|g| g.remaining().iter().map(|s| u32::from(s.count)).sum::<u32>() == 2),
+        ),
+    ];
+    for (what, make, intact) in stores {
+        let mut h = host(0);
+        make(&mut h.server.world, FIRST);
+        let here = h.get_block(FIRST.0, FIRST.1, FIRST.2);
+        let step = stamp(&mut h, block::STONE);
+        assert!(!step.placed.iter().any(|&(x, y, z, _)| (x, y, z) == FIRST), "{what}: nothing is written over it");
+        assert_eq!(step.skipped, vec![block::STONE], "{what}: skipped at no cost");
+        assert_eq!(h.get_block(FIRST.0, FIRST.1, FIRST.2), here, "{what}: the block stands");
+        assert!(intact(&h.server.world, FIRST), "{what}: what it holds is intact after the stamp");
+        let mut h = host(0);
+        stamp(&mut h, block::STONE);
+        make(&mut h.server.world, CENTRE);
+        let done = plan::complete_build(&mut h.server.world, ANCHOR).expect("completed");
+        assert_eq!(done.plaque, Some((61, 65, 61)), "{what}: the plaque steps past it to the next cell up");
+        assert!(intact(&h.server.world, CENTRE), "{what}: what it holds is intact after the plaque");
     }
 }
 
@@ -287,8 +393,8 @@ fn the_machine_phase_spills_a_laid_plan_from_a_stamp_and_from_the_plaque_exactly
 
 /// [D] (S3, review of C2g, 2026-11-18) item 3: a resumed Plan settles a cell that already holds exactly the
 /// container it would stamp BEFORE the container guard: its locked material is consumed, nothing is written,
-/// the contents are untouched, and completion hands back no second chest. Not widened: a plain block that
-/// already matches is stamped again, and a different container is still skipped (and its item returned).
+/// the contents are untouched, and completion hands back no second chest. A different container is still
+/// skipped (and its item returned); a plain block that already matches is settled too (C3c, below).
 #[test]
 fn a_resumed_plan_settles_an_exact_container_match_and_refunds_nothing() {
     let has = |done: &plan::CompletedBuild, id: block::BlockId| {
@@ -316,11 +422,15 @@ fn a_resumed_plan_settles_an_exact_container_match_and_refunds_nothing() {
     let done = plan::complete_build(&mut h.server.world, ANCHOR).expect("completed");
     assert!(has(&done, block::CHEST), "its chest comes back: {:?}", done.leftovers);
 
-    // A plain block that matches is stamped again, not settled.
+    // A plain block that matches is settled too, by its own bit [D] (S3, review of C3b, 2026-11-18): it is not
+    // written again (a re-stamp would pay again on a resumed build), and its locked unit is used, not refunded.
     let mut h = host(0);
     h.set_block(FIRST.0, FIRST.1, FIRST.2, block::STONE);
     let step = stamp(&mut h, block::STONE);
-    assert!(step.placed.iter().any(|&(x, y, z, _)| (x, y, z) == FIRST), "a plain match is written again");
+    assert!(!step.placed.iter().any(|&(x, y, z, _)| (x, y, z) == FIRST), "a plain match is not written again");
+    assert!(step.skipped.is_empty(), "and not skipped: {:?}", step.skipped);
+    let done = plan::complete_build(&mut h.server.world, ANCHOR).expect("completed");
+    assert!(!has(&done, block::STONE), "its stone was used, not refunded: {:?}", done.leftovers);
 }
 
 /// [D] (S3, review of C2g, 2026-11-18) item 5: the plaque's candidates are legal heights. A chest at the
@@ -408,20 +518,21 @@ fn a_plan_build_resumed_after_an_interrupted_save_pays_nothing_twice() {
     assert_eq!((free_before_cut, locked_stone(&h, anchor)), (6, 1), "six free cells took nothing and two paid ones took two of the three locked");
     h.server.world.construction_anchors.insert(anchor, at_start);
 
-    // The replay: each step takes a locked unit for each paid cell it stamps and none for a free one.
+    // The replay [D] (S3, review of C3b, 2026-11-18): a cell that already holds its block is settled by the block's
+    // own free bit (a free one takes nothing, a paid one takes a locked unit), and a cell not yet stamped
+    // takes a unit only if it is paid. Over the whole replay the three paid cells are paid for exactly once.
     let mut took = 0;
     while !plan::build_is_complete(&h.server.world, anchor) {
         let before = locked_stone(&h, anchor);
-        let step = plan::tick_build_reporting(&mut h.server.world, anchor);
-        let paid_here = step.placed.iter().filter(|&&(x, y, z, _)| !h.server.world.is_free_cell(x, y, z)).count() as u32;
-        assert_eq!(before - locked_stone(&h, anchor), paid_here, "a free cell takes nothing on the replay");
-        took += paid_here;
+        plan::tick_build_reporting(&mut h.server.world, anchor);
+        took += before - locked_stone(&h, anchor);
     }
     assert_eq!(took, 3, "the three paid cells are paid for once more from the locked units, no more");
     let done = plan::complete_build(&mut h.server.world, anchor).expect("completed");
     assert!(done.leftovers.is_empty(), "no unit is refunded twice (all three were used): {:?}", done.leftovers);
     assert_eq!(stone_in(&inv), 2, "the bag was charged once, at the start");
-    // The plaque replaces the Plan's centre cell, which is inside the Place: of the six free cells, five stay free.
+    // The plaque replaces the Plan's centre cell, which is inside the Place, and takes its free bit (C3c, [D] review of
+    // C3b): all six cells inside the Place stay free, and the three outside were not.
     let free_count = (0..3).flat_map(|dx| (0..3).map(move |dz| (anchor.0 + dx, anchor.1 + 1, anchor.2 + dz))).filter(|c| h.server.world.is_free_cell(c.0, c.1, c.2)).count();
-    assert_eq!(free_count, 5, "the six cells inside the Place were free (the plaque took the centre one), and the three outside were not");
+    assert_eq!(free_count, 6, "the six cells inside the Place are free (the plaque over the centre one is free too), and the three outside were not");
 }

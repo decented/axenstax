@@ -12190,14 +12190,9 @@ impl super::GameState {
                         plan.width,
                         plan.depth,
                     );
-                    let cell_positions: Vec<(i32, i32, i32)> = rotated
-                        .iter()
-                        .map(|c| (
-                            new_anchor.0 + c.rx as i32,
-                            new_anchor.1 + c.ry as i32,
-                            new_anchor.2 + c.rz as i32,
-                        ))
-                        .collect();
+                    // [D] (S3, review of C3b, 2026-11-18) — each cell is drawn where the stamp will write it.
+                    let cell_positions: Vec<(i32, i32, i32)> =
+                        rotated.iter().map(|c| crate::plan::stamp_destination(new_anchor, c)).collect();
                     let player_positions: Vec<(i32, i32, i32)> = self
                         .players
                         .iter()
@@ -12215,12 +12210,18 @@ impl super::GameState {
                         new_rot,
                         &player_positions,
                     );
-                    // Tier 3 S3 (T §6.2, C3b) — the tint asks for the paid cells only, the same list
-                    // `start_build` locks from.
-                    let sufficient = crate::plan::inventory_has_materials(
-                        &crate::places::paid_cells(&self.world, &plan, new_anchor, new_rot),
-                        &self.players[pidx].inventory,
-                    );
+                    // Tier 3 S3 (T §6.2, C3b, C3c) — the quote, the tint and the confirmation ask for what THIS
+                    // destination costs (the cells that are not free there), the same list `start_build` locks
+                    // from; a commission's site pick quotes the commission's own list.
+                    let commissioning = self.players[pidx].pending_commission.is_some();
+                    let price = crate::plan::ghost_price(&self.world, &plan, new_anchor, new_rot, commissioning);
+                    let sufficient = crate::plan::inventory_has_materials(&price, &self.players[pidx].inventory);
+                    if pidx == 0 && !self.is_creative && (new_anchor != ghost.anchor || new_rot != ghost.rotations) {
+                        self.toast = Some((
+                            crate::plan_ui::ghost_price_line(&price, &self.registry),
+                            Instant::now() + Duration::from_secs(3),
+                        ));
+                    }
                     let tint = crate::plan::ghost_tint(check, sufficient, self.is_creative);
                     self.renderer.set_ghost_wireframe(pidx, &cell_positions, tint.rgb());
 
@@ -12261,7 +12262,8 @@ impl super::GameState {
                         // Spec 26 — commission pick mode: don't kick off
                         // start_build here. Stash the anchor + rotation
                         // on the draft, clear ghost, re-open the dialog.
-                        if self.players[pidx].pending_commission.is_some() {
+                        let confirm = crate::plan::ghost_confirm(commissioning, self.is_creative, sufficient);
+                        if confirm == crate::plan::GhostConfirm::CommissionSite {
                             if let Some(draft) =
                                 self.players[pidx].pending_commission.as_mut()
                             {
@@ -12273,7 +12275,7 @@ impl super::GameState {
                             self.players[pidx].ghost_state = None;
                             self.renderer.set_ghost_wireframe(pidx, &[], [0.0, 0.0, 0.0]);
                             if pidx == 0 { self.release_cursor(); }
-                        } else if !self.is_creative && !sufficient {
+                        } else if confirm == crate::plan::GhostConfirm::BuildGuide {
                             // Survival without the materials — lay it as a build
                             // GUIDE so the player can see what to gather and build
                             // along, instead of failing with "not enough materials".

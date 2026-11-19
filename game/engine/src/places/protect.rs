@@ -45,15 +45,17 @@ pub fn standing_hearth_at(places: &Places, cell: Cell) -> Option<&Place> {
 }
 
 /// Does the cell hold stored items a stamp or a plaque must never destroy [D] (S3, review of C2,
-/// 2026-11-18)? A chest block of any tier (a Commons Shelf included, opened or not: an unopened chest
-/// has no `ChestData` yet, and a mill fills it), or any block entity at the cell that holds items (a
-/// chest's data, a furnace, a vendor's stock, an auction lot, a grave, a dispenser or dropper, a
-/// composter, a campfire's food, an item frame), AND every store the blast's spill code recognises
-/// (`explosion::spill_block_contents`) [D] (S3, review of C2g, 2026-11-18): a Steam Generator that holds
-/// fuel, a Drying Rack that holds a log, and a saved Latent Print (a recoverable Plan). An empty
-/// Steam Generator or Drying Rack holds nothing to lose and is not a store. Signs, hives, tip jars and
-/// the other power devices hold no item stack and are not containers here. The two lists are pinned
-/// together by `the_stamp_predicate_and_the_blast_spill_recognise_the_same_stores`.
+/// 2026-11-18)? EVERY block that holds a player's items [D] (S3, review of C3b, 2026-11-18), not "what a
+/// blast spills today": a chest block of any tier (a Commons Shelf included, opened or not: an unopened chest
+/// has no `ChestData` yet, and a mill fills it), or any block entity at the cell that holds items (a chest's
+/// data, a furnace in any lit state, a vendor's stock, an auction lot, a grave, a dispenser or dropper, a
+/// composter, a campfire's food, an item frame), a Steam Generator that holds fuel, a Drying Rack that holds
+/// a log, and a saved Latent Print (a recoverable Plan). An empty Steam Generator or Drying Rack holds nothing
+/// to lose and is not a store. Signs, hives, tip jars and the other power devices hold no item stack and are
+/// not containers here. The blast's spill (`explosion::spill_block_contents`) deletes the contents of most
+/// of these today (a predating loss, left as it is in S3); the pin test
+/// `the_stamp_predicate_recognises_every_item_holding_store` fixes THIS list, and records what a blast spills
+/// beside it without ever deciding it.
 pub fn holds_stored_items(world: &World, cell: Cell, block_here: BlockId) -> bool {
     use crate::world::BlockEntityData as E;
     let generator_has_fuel = world.power_device_at(cell).and_then(|d| d.fuel.as_ref()).is_some_and(|f| {

@@ -103,7 +103,17 @@ fn paid_cells_counts_only_cells_whose_destination_is_not_free() {
     };
     assert_eq!(count(&h, 60, 0), 0, "a Plan wholly inside a Place whose Stone is plentiful costs nothing");
     assert_eq!(count(&h, edge - 2, 0), 3, "the three cells in the first column outside are paid");
-    assert_eq!(count(&h, edge - 2, 1), 3, "and so are they after a quarter turn (a column of three)");
+    // An asymmetric Plan whose price changes with rotation [D] (S3, review of C3b, 2026-11-18): a row of three
+    // stones along x. Turned a quarter, the row runs along z and lies wholly inside the Place's column.
+    let mut row = plan.clone();
+    row.width = 3;
+    row.depth = 1;
+    row.cells.retain(|c| c.rz == 0);
+    let row_count = |h: &TestHost, rot: u8| {
+        paid_cells(&h.server.world, &row, (edge - 1, FLOOR_Y, 60), rot).get(&block::STONE).copied().unwrap_or(0)
+    };
+    assert_eq!(row_count(&h, 0), 2, "the row's last two cells are outside the Place");
+    assert_eq!(row_count(&h, 1), 0, "after a quarter turn all three are inside: the price follows the rotation");
     assert_eq!(count(&h, edge, 0), 9, "a Plan wholly outside pays for all nine");
     // The cell's own class counts: wood is free there too, a Plan of nothing in a class pays in full.
     let mut mixed = plan.clone();
@@ -152,7 +162,9 @@ fn a_plan_build_over_the_edge_pays_only_for_cells_outside() {
 }
 
 /// Cancelling refunds what is still locked, which is the paid cells not yet placed: before any stamp, only
-/// the three paid stones (never the nine the old rule locked); part-way, minus the paid cells already stamped.
+/// the three paid stones (never the nine the old rule locked); part-way, minus the paid cells already stamped
+/// [D] (S3, review of C3b, 2026-11-18): four ticks stamp the six free cells and TWO of the three paid ones, so
+/// exactly one stone comes back (a refund of the whole initial lock would give three).
 #[test]
 fn cancelling_a_plan_build_refunds_only_paid_cells() {
     let mut h = free_world();
@@ -161,25 +173,51 @@ fn cancelling_a_plan_build_refunds_only_paid_cells() {
     let mut inv = bag(9);
     start(&mut h, anchor, &mut inv).unwrap();
     assert_eq!(stone_in(&inv), 6, "only the three paid cells were taken of nine");
-    plan::cancel_build(&mut h.server.world, anchor, &mut inv);
+    assert!(plan::cancel_build(&mut h.server.world, anchor, &mut inv).is_empty());
     assert_eq!(stone_in(&inv), 9, "a cancel before any stamp refunds exactly the three it took");
     assert!(!h.server.world.construction_anchors.contains_key(&anchor));
-    // Part-way: stamp two ticks, then cancel; the refund is three less the paid cells already placed.
+    // Part-way: stamp four ticks, then cancel.
     let anchor = prepare_site(&mut h, edge - 2);
     let mut inv = bag(3);
     start(&mut h, anchor, &mut inv).unwrap();
-    let (placed, _) = run(&mut h, anchor, 2);
+    let (placed, _) = run(&mut h, anchor, 4);
     let paid_so_far = placed.iter().filter(|c| c.0 >= edge).count() as u32;
-    assert_eq!(locked_stone(&h, anchor), 3 - paid_so_far);
-    plan::cancel_build(&mut h.server.world, anchor, &mut inv);
-    assert_eq!(stone_in(&inv), 3 - paid_so_far, "exactly what was still locked comes back");
+    assert_eq!(paid_so_far, 2, "the six free cells and two paid ones are stamped");
+    assert_eq!(locked_stone(&h, anchor), 1);
+    assert!(plan::cancel_build(&mut h.server.world, anchor, &mut inv).is_empty());
+    assert_eq!(stone_in(&inv), 1, "exactly the one still-locked stone comes back");
     for c in &placed {
         assert_eq!(h.server.world.get_block(c.0, c.1, c.2), block::STONE, "what was stamped stays");
     }
 }
 
+/// The reverse transition [D] (S3, review of C3b, 2026-11-18): paid at the start (the Place's Stone was short:
+/// all nine locked), free at the stamp (it is plentiful now). Every cell is stamped free, takes nothing, and
+/// completion hands the nine retained units back exactly once.
+#[test]
+fn a_build_paid_at_the_start_and_free_at_the_stamp_spills_the_retained_lock_once() {
+    let mut h = free_world();
+    rungs(&mut h, false);
+    let anchor = prepare_site(&mut h, 60);
+    let mut inv = bag(9);
+    start(&mut h, anchor, &mut inv).unwrap();
+    assert_eq!((stone_in(&inv), locked_stone(&h, anchor)), (0, 9), "paid for every cell at the start");
+    rungs(&mut h, true);
+    let (placed, skipped) = run(&mut h, anchor, 5);
+    assert_eq!((placed.len(), skipped), (9, 0));
+    assert!(placed.iter().all(|c| is_free(&h, *c)), "every cell is free now");
+    assert_eq!(locked_stone(&h, anchor), 9, "free cells took nothing");
+    let done = plan::complete_build(&mut h.server.world, anchor).expect("done");
+    let units: u32 = done.leftovers.iter().map(|s| u32::from(s.count)).sum();
+    assert_eq!(units, 9, "the nine come back: {:?}", done.leftovers);
+    let mut ecs = hecs::World::new();
+    plan::spill_leftovers(&mut ecs, anchor, done.leftovers);
+    let on_ground: u32 = ecs.query::<&crate::entity::ItemEntity>().iter().map(|(_, it)| u32::from(it.stack.count)).sum();
+    assert_eq!(on_ground, 9, "thrown exactly once");
+}
+
 /// The Place slips between the start and the stamp: a build that started free (nothing locked) finds every cell
-/// paid now with nothing locked for it, so each is skipped at no cost (counted in `build_skips`, nothing
+/// paid now with nothing locked for it, so each is skipped at no cost (nothing
 /// conjured); and a build that locked three finds its six inside cells paid now and skips them, stamping only
 /// the three it holds material for.
 #[test]
@@ -194,7 +232,6 @@ fn a_plan_build_whose_place_slips_skips_unpaid_cells() {
     let (placed, skipped) = run(&mut h, anchor, 5);
     assert!(placed.is_empty(), "no cell was stamped: {placed:?}");
     assert_eq!(skipped, 9, "all nine skipped");
-    assert_eq!(h.server.world.build_skips[&anchor], 9, "and counted");
     for dx in 0..3 {
         assert_eq!(h.server.world.get_block(60 + dx, FLOOR_Y + 1, 60), block::AIR, "no block was conjured");
     }

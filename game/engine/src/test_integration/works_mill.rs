@@ -1115,6 +1115,29 @@ fn a_restore_that_drops_a_lever_wakes_the_powered_track_beside_it() {
     }
 }
 
+/// [D] (S3, review of C3b, 2026-11-18) item 11: a lit cable run saved beside a lever the restore dropped. The
+/// restore wakes the dropped device's neighbours (`power::reseed_on_load`), and the cable is recomputed, but
+/// `recompute` compares the cable's new state with the `energised` map (cleared by the reseed), not with the
+/// block it stands as, so an undriven `CABLE_LIT` is not swapped back: it stays lit. This is NOT the consumers'
+/// one-line wake (the cable is already woken); the fix is a change to `recompute`'s comparison, so it is
+/// written into spec §15 as a residual and pinned here exactly: when `recompute` reads the block, this
+/// assertion flips and the spec line goes.
+#[test]
+fn a_lit_cable_run_beside_a_dropped_lever_stays_lit_after_a_restore_known_residual() {
+    let (cable, lever) = ((6, 70, 5), (5, 70, 5));
+    let mut w = World::new();
+    w.set_block(cable.0, cable.1, cable.2, block::CABLE_LIT);
+    crate::power::reseed_on_load(&mut w, &[lever]);
+    let pending = w.scheduler.take_pending(usize::MAX);
+    assert!(pending.contains(&cable), "the cable beside the dropped lever IS woken: {pending:?}");
+    let mut w = World::new();
+    w.set_block(cable.0, cable.1, cable.2, block::CABLE_LIT);
+    crate::power::reseed_on_load(&mut w, &[lever]);
+    let reg = crate::block::BlockRegistry::new();
+    crate::power::power_tick(&mut w, 1, &[], crate::wind::WindSample::CALM, &reg);
+    assert_eq!(w.get_block(cable.0, cable.1, cable.2), block::CABLE_LIT, "residual: nothing drives it, and it is not swapped back");
+}
+
 // ── A Plan's stamp ────────────────────────────────────────────────────
 
 fn plan_anchor(plan: crate::plan::PlanData, at: Cell, locked: Vec<ItemStack>) -> crate::plan::ConstructionAnchorData {

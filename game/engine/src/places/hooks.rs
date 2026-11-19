@@ -51,7 +51,7 @@ pub fn paid_cells(
 ) -> ahash::AHashMap<BlockId, u32> {
     let mut counts = ahash::AHashMap::new();
     for c in crate::plan::rotate_cells(&plan.cells, rotations, plan.width, plan.depth) {
-        let dest = (anchor.0 + i32::from(c.rx), anchor.1 + 1 + i32::from(c.ry), anchor.2 + i32::from(c.rz));
+        let dest = crate::plan::stamp_destination(anchor, &c);
         if !super::free_here(world, dest, c.block_id) {
             *counts.entry(c.block_id).or_insert(0u32) += 1;
         }

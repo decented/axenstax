@@ -965,14 +965,13 @@ in cell order.
 *One recogniser.* `places::protect::holds_stored_items` now also names a Steam Generator whose fuel box holds a stack, a Drying
 Rack that holds a log (`World::drying_racks`) and a saved Latent Print, beside the containers C2g named, so the stamp and the
 plaque skip them at no cost. A test pins it against `explosion::spill_block_contents` (a store the blast spills is always one
-the recogniser names). *Attachments.* A stamp or the plaque that replaces a block hands back every recoverable face attachment
+the recogniser names; C3c re-based the pin on the full list of stores, §6.2). *Attachments.* A stamp or the plaque that replaces a block hands back every recoverable face attachment
 once, as the items `blueprint_attach::recovered_item_for` names (a laid captured Plan is an `Item::Plan` with its design):
 `BuildStep::recovered` and `CompletedBuild::recovered` carry them with their cell, and the callers spill them there
 (`plan::spill_recovered`; the generic sweep in `sim_machines` and a commission in `builder.rs`). `plan::tick_build` is now
 test-only: no production caller discards them. *Exact container match.* `plan::tick_build_reporting` settles a cell that holds
 exactly the container the stamp would write (`holds_stored_items` and the same block) before the container guard, as it
-settles a Works match: nothing written, contents untouched, locked material consumed unless the cell is free now (§11.2,
-Plan builds). *Restore.* `power::reconcile_devices_with_blocks` returns the cells it dropped; `places::works::restore`
+settles a Works match: nothing written, contents untouched, locked material consumed unless the standing block is free (C3c: the standing bit, not the decision made now; §11.2, Plan builds). *Restore.* `power::reconcile_devices_with_blocks` returns the cells it dropped; `places::works::restore`
 passes them to `power::reseed_on_load`, which enqueues their neighbours in the one seed (§11.2, Machine records).
 *Plaque.* Its eight candidate cells are only legal heights (`0..WORLD_HEIGHT`); when all are taken or off the world there is
 no plaque: nothing is recorded, written or broadcast. *Order.* `plan::lock_materials_for_mode` builds the locked stacks in
@@ -1152,10 +1151,32 @@ section. A mask goes with its chunk: it is dropped wherever a chunk is dropped w
   `places::paid_cells(world, plan, anchor, rotations)`;
 - each cell is decided again when it is placed. A cell free at that moment is placed free: marked, nothing consumed,
   and any item locked for it stays locked. A cell not free is paid from `locked_materials`. A cell not free with
-  nothing of its block left locked is skipped as a Commons-refused cell is (counted in `build_skips`), so a place
-  that slips mid-build never conjures a block;
+  nothing of its block left locked is skipped as a Commons-refused cell is, so a place that slips mid-build never
+  conjures a block;
+- **a cell that already holds exactly the planned block is settled by the standing block's own free bit, and is
+  never written again** [D] (S3, review of C3b, 2026-11-18; this supersedes C2h's "containers only"): a block that
+  carries the free bit consumes nothing; a block that does not consumes one locked unit of its material when a unit
+  remains. The decision made now (the Place may have slipped or lifted since) is NOT read for a settled cell: the
+  bit says what was paid for that block. A lit twin counts as its unlit block (a lit furnace where the Plan stamps
+  a furnace). One rule, three settlement points: a Works block (before any guard for a new write), a container
+  (before the container guard) and any other block (at the point the stamp would have written it, after the
+  guards). So a build resumed after an interrupted save pays each paid cell exactly once and refunds nothing for a
+  block that stands, whichever bits the lost session set;
 - what is still locked at the end comes back with the leftovers (`plan::spill_leftovers`), and `plan::cancel_build`
-  refunds what is still locked: exactly the paid cells not placed.
+  refunds what is still locked: exactly the paid cells not placed. What does not fit the bag is returned to the
+  caller, which throws it through `plan::spill_leftovers` once [D] (S3, review of C3b, 2026-11-18);
+- **the plaque takes the free bit of the cell it replaces** [D] (S3, review of C3b, 2026-11-18): a plaque over a
+  block stamped free is free (breaking it drops nothing, so a wholly free Plan yields no collectible); over a paid
+  stamped block it stays paid, as in Tier 2; over air (stepped past a container) it is written free in a build that
+  held its own materials;
+- **a build already under way at an anchor refuses a second start there** [D] (S3, review of C3b, 2026-11-18):
+  `plan::validate_placement` returns `BuildUnderway` before any material is taken, so two seats confirming one
+  anchor before the first stamp cannot replace the first build's locked materials;
+- **the ghost asks only for what the destination costs** [D] (S3, review of C3b, 2026-11-18): Inspect's "Place in
+  world" is offered whenever the player holds the Plan, and lists the Plan's contents, not a price; the ghost quotes
+  `places::paid_cells` for the place it is over (`plan::ghost_price`, a one-line toast when it moves) and the
+  confirmation enforces that list (`plan::ghost_confirm`); a Builder commission's site pick quotes the commission's own
+  list. A cell is drawn where the stamp writes it (`plan::stamp_destination`, the one destination function).
 Which cells were paid is therefore saved by what already exists: a placed cell has free provenance or not, and the
 unplaced paid cells are the anchor's `locked_materials`. `ConstructionAnchorData` gains no field: it sits nested in
 the middle of the save, and growing it would shift every later byte. An NPC Builder commission (`builder.rs`,
@@ -1171,11 +1192,29 @@ a new write (the exact Works match, the claim, `plan_skips`, the Commons) and be
 its own materials (not one started in Creative, not a commission, which pays for every cell outside the anchor), a
 cell free now is written through `place_player_block_as_deciding` with the free bit and takes nothing (anything locked
 for it stays locked), a paid cell takes its unit from `locked_materials`, and a paid cell with no unit of its block
-left locked (the Place slipped since the start) is skipped at no cost and counted in `build_skips`, so nothing is
-conjured. A free stamp makes no Built row for the starter, as a free hand placement makes none. A resumed build runs
+left locked (the Place slipped since the start) is skipped at no cost, so nothing is
+conjured (C3c: unless the cell already holds its block, which is settled). A free stamp makes no Built row for the starter, as a free hand placement makes none. A resumed build runs
 the same decision for each cell it has left, and `cancel_build` refunds exactly what is still locked. Nothing is saved
 for the decision (§11.2). A build saved before this step locked every cell, so it resumes with every cell backed.
 Tests: `plan_paid_cells.rs`.
+
+**As built (S3, step C3c): the review of C3b.** Every rule below is [D] (S3, review of C3b, 2026-11-18). *Settling.*
+`plan::tick_build_reporting` settles a cell that already holds the planned block (or its lit twin, `block::unlit_base`,
+`plan::settles_as`) by the standing block's own free bit (`settle_by_standing_bit`: free consumes nothing, paid
+consumes one locked unit if one remains); the Works and container settlements read the same function, and a plain
+exact match is settled after every guard instead of being re-stamped, so the reviewer's case (two free cells and one
+paid, one plank locked, a save cut, a replay with `--no-lend`) leaves exactly one paid plank and no unit refunded
+twice. A settled paid block the starter placed keeps its Built row. The "paid with nothing locked" skip no longer
+applies to a cell that already stands. *UI.* `plan_ui::inspect_place_enabled` is always true, Inspect labels the
+counts "Plan contents", and `plan::ghost_price`, `plan::ghost_confirm` and `plan_ui::ghost_price_line` carry the
+destination's list. *Plaque, anchor, cancel.* See the bullets above (`BuildUnderway` is a new `PlacementCheck`;
+`cancel_build` returns the remainder). *Order and credit.* Material verification and locking run in block-id order
+(`lock_materials_for_mode`; a refusal names the lowest short id). A completed build credits the design only if a
+cell of it holds its planned block at completion, read from the world (`build_skips` is gone: nothing is added to
+the save). *Stores.* `places::protect::holds_stored_items` names every block that holds a player's items (the C2h
+list, and a furnace in any lit state, a dispenser, a dropper, a grave, a campfire and a vendor); it is not "what a
+blast spills": a blast still deletes the contents of most of them, which predates S3 and is not changed here
+(§15). Tests: `plan_review_c3c.rs`, `plan_paid_cells.rs`, `plan_review_c2h.rs`.
 
 **Every site that takes or checks a placed block** asks `places::free_here(world, cell, block) -> bool` (above), and passes the answer through reservation, prediction, execution and
 recovery, not only to the final take, or the client, the joiner shadow and the Strict window disagree:
@@ -2220,7 +2259,7 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   | Keg lighters (S2, `SavedPlaces.lighters`) | the record, with each keg's fuse (`charge`, field 41) in the same commit; the keg block in a chunk | a keg broken since the commit: a row and a fuse for a cell that holds no keg | a row is cleared when its keg is removed in play, and at every restore a row whose cell holds no `BLASTING_KEG` whose fuse burns is dropped as the fallback (§7.5). So no row outlives its keg except by exception 5: a same-cell replacement keg inherits the last committed fuse and lighter, which restores no more than the last commit's permission. No row is otherwise given to a keg the commit did not hold burning |
   | Shelf baselines (S1) | the record, with the Shelf's contents and meta byte | none: one commit holds both | a baseline whose cell holds no Commons Shelf is dropped at restore; a Shelf placed since the commit has no contents, so its byte is 0, as built |
   | Authorship (Tier 2; S2 reads it for Built, Tended and the guest rule) | the record | a block placed since the commit comes back with no author; a cell re-placed since keeps its earlier author | as built, `World::reconcile_authors` drops an entry whose cell is no longer placed. A block with no author counts for no deed and is anonymous under the guest rule, as a block from before Tier 2 is. A re-placed cell's earlier author is read as the last commit recorded it (§15) |
-  | Plan builds (Tier 2; S3 decides each cell) | the record (the anchor's cursor and `locked_materials`); the cells in chunks | cells placed since the commit stand beyond the saved cursor | as built, the build resumes from its saved cursor and stamps again over cells already standing; S3 decides each cell again, so a paid cell takes from what is still locked and a free cell takes nothing: nothing is paid or refunded twice. A cell that already holds exactly the Works block the Plan would stamp there (the mill's chunk reached disk, the cursor did not) is settled as stamped, before any guard for a new write is asked [D] (S3, review of C2, 2026-11-18): the placement rule (a Stone Mill whose natural stone was mined away since), the Commons check, the guest rule and the foreign-Plot check protect a write, and none happens there. Its locked material is consumed, never refunded, and the cell gets its device and record if missing; another Works block or a Hearth there is still skipped at no cost. A stamp also never destroys stored items [D] (S3, review of C2, 2026-11-18): a cell that holds a container (a chest of any tier, opened or not, a Shelf, or a block entity that holds items: a furnace, a vendor's stock, an auction lot, a grave, a dispenser or dropper, a composter, a campfire's food, an item frame) or any other store the blast's spill code is written for (a Steam Generator that holds fuel, a Drying Rack that holds a log, a saved Latent Print) is skipped at no cost, as a Hearth is (`places::protect::holds_stored_items`, the one recogniser; a test pins it against `explosion::spill_block_contents`), and `plan::release_power_device` removes a power device only, never a container's data. **An exact container match is settled too** [D] (S3, review of C2g, 2026-11-18): a cell that already holds exactly the block the Plan would stamp and that `holds_stored_items` names (the chest's chunk reached disk, the cursor did not) is settled as stamped BEFORE the container guard skips it: nothing is written, its contents are untouched, and its locked material is consumed (unless the cell is free now, which has none locked), so no second chest comes back with the leftovers. A plain block that matches is stamped again, and a different container is still skipped. Accepted consequence: a player who places by hand the very mill the Plan would stamp at that cell, or the very chest, loses that Plan's locked mill or chest, which is a loss, never a gain |
+  | Plan builds (Tier 2; S3 decides each cell) | the record (the anchor's cursor and `locked_materials`); the cells in chunks | cells placed since the commit stand beyond the saved cursor | as built, the build resumes from its saved cursor; a cell that already stands is settled by its own free bit (below), and any other cell is decided again, so a paid cell takes from what is still locked and a free cell takes nothing: nothing is paid or refunded twice. A cell that already holds exactly the Works block the Plan would stamp there (the mill's chunk reached disk, the cursor did not) is settled as stamped, before any guard for a new write is asked [D] (S3, review of C2, 2026-11-18): the placement rule (a Stone Mill whose natural stone was mined away since), the Commons check, the guest rule and the foreign-Plot check protect a write, and none happens there. Its locked material is consumed, never refunded, and the cell gets its device and record if missing; another Works block or a Hearth there is still skipped at no cost. A stamp also never destroys stored items [D] (S3, review of C2, 2026-11-18): a cell that holds a container (a chest of any tier, opened or not, a Shelf, or a block entity that holds items: a furnace, a vendor's stock, an auction lot, a grave, a dispenser or dropper, a composter, a campfire's food, an item frame) or any other store the blast's spill code is written for (a Steam Generator that holds fuel, a Drying Rack that holds a log, a saved Latent Print) is skipped at no cost, as a Hearth is (`places::protect::holds_stored_items`, the one recogniser, which names every block that holds a player's items [D] (S3, review of C3b, 2026-11-18); a test pins its list and records beside it what `explosion::spill_block_contents` does today), and `plan::release_power_device` removes a power device only, never a container's data. **An exact container match is settled too** [D] (S3, review of C2g, 2026-11-18): a cell that already holds exactly the block the Plan would stamp and that `holds_stored_items` names (the chest's chunk reached disk, the cursor did not) is settled as stamped BEFORE the container guard skips it: nothing is written, its contents are untouched, and its locked material is consumed (unless the cell is free now, which has none locked), so no second chest comes back with the leftovers. A plain block that matches is settled too [D] (S3, review of C3b, 2026-11-18): every exact match (a Works block, a container, any other block, a lit twin counting as its unlit block) is settled by the standing block's own free bit and never written again: a free block consumes nothing, a paid one consumes one locked unit when a unit remains, whatever the Place says today, so a replay pays each paid cell once and refunds nothing for a block that stands; a different container is still skipped. Accepted consequence: a player who places by hand the very mill the Plan would stamp at that cell, or the very chest, loses that Plan's locked mill or chest, which is a loss, never a gain |
   | A mined-out chunk's file | deleted by the save before its commit | nothing this table reads | an all-air chunk holds no Hearth and no Works block, and no free cell, since writing air clears the bit |
   | Hearth views, the Hearth return (S1, S4) | memory only | nothing | not saved |
 
@@ -2683,6 +2722,18 @@ mill fed player-built logs, a free rubber log tapped, cooled and broken); machin
 and a Shelf day closed after an empty spell; and safe death with debt owed and grants pending, across a restart.
 
 ## 15. Known limits at this tier
+
+- A blast deletes what most stores hold [D] (S3, review of C3b, 2026-11-18). `explosion::spill_block_contents` calls
+  `cleanup_chest` first, which removes whatever block entity stands at the cell, so a blast spills only a chest, a
+  Steam Generator's fuel and a Drying Rack and deletes the contents of a furnace, a Latent Print, an item frame, a
+  composter, a dispenser or dropper, a grave, a campfire and a vendor. This predates S3, is not changed in S3, and is
+  recorded by the `spills_today` column of `the_stamp_predicate_recognises_every_item_holding_store`.
+- A lit cable run saved beside a device that the restore drops stays lit [D] (S3, review of C3b, 2026-11-18). The
+  restore wakes the cable (`power::reseed_on_load` enqueues the dropped device's neighbours), but `power::recompute`
+  compares a cable's new state with the `energised` map the reseed has cleared, not with the block it stands as,
+  so an undriven `CABLE_LIT` is not swapped back. It is not the consumers' one-line wake (the cable is already
+  woken); the fix is a change to `recompute`'s comparison. Pinned by
+  `a_lit_cable_run_beside_a_dropped_lever_stays_lit_after_a_restore_known_residual`.
 
 - Satoshi's "first" lines about a Place (§11.4) are said once per seat per world session, so they repeat when a
   world is reopened; keeping them once per world needs a saved field (accepted for the first tester build).

@@ -82,11 +82,20 @@ pub fn left_out(id: BlockId) -> Option<&'static str> {
     // family NAMED here: a new variant family is in no arm, so the registry test refuses it until
     // somebody decides, and never inherits "rock" through `bv::info`. A wood variant and the stone
     // and cobblestone ones are classed (`class_of`) and are named by no arm.
-    if let Some((material, _shape)) = bv::info(id) {
-        return match (material.family, material.base) {
-            (Family::Stone, SANDSTONE | GRANITE | MARBLE | LIMESTONE | SLATE | PURE_DEEPSLATE) => Some("rock"),
-            _ => None,
-        };
+    // [D] (S3, review of C3b, 2026-11-18) — returned early for those named families ONLY: any other registered
+    // variant (a door, a wood slab) falls through to the explicit id arms below, so an arm that names one is
+    // reached and the walk's `both` branch sees it.
+    if let Some((material, _shape)) = bv::info(id)
+        && matches!(
+            (material.family, material.base),
+            (Family::Stone, SANDSTONE | GRANITE | MARBLE | LIMESTONE | SLATE | PURE_DEEPSLATE)
+        )
+    {
+        return Some("rock");
+    }
+    #[cfg(test)]
+    if TEST_ARM.with(|c| c.get() == Some(id)) {
+        return Some("entity");
     }
     Some(match id {
         // Natural ground and snow.
@@ -147,6 +156,9 @@ pub fn left_out(id: BlockId) -> Option<&'static str> {
 
 #[cfg(test)]
 thread_local! {
+    /// A test's block that the explicit id arms name as well (this thread's alone): the stand-in for a future arm
+    /// that names a registered variant such as `OAK_DOOR`, which the registry has none of today.
+    static TEST_ARM: std::cell::Cell<Option<BlockId>> = const { std::cell::Cell::new(None) };
     /// A test's block that `class_of` answers `Stone` for as well as its own lists (this thread's alone), so
     /// an id that is both classed and left out is observable: the registry has none.
     static TEST_CLASSED: std::cell::Cell<Option<BlockId>> = const { std::cell::Cell::new(None) };
@@ -197,6 +209,22 @@ mod tests {
         TEST_CLASSED.with(|c| c.set(None));
         assert!(undecided.is_empty());
         assert_eq!(both.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![block::SANDSTONE]);
+    }
+
+    /// [D] (S3, review of C3b, 2026-11-18): the same overlap through a REGISTERED VARIANT that no stone family
+    /// names. `OAK_DOOR` is a `bv::info` variant: `left_out` must let it reach the explicit id arms (here the
+    /// test's `TEST_ARM`), not answer `None` at the variant branch. Classed too (`TEST_CLASSED`), it is in
+    /// both.
+    #[test]
+    fn a_registered_variant_in_a_class_and_in_an_arm_reaches_the_both_branch() {
+        assert!(bv::info(block::OAK_DOOR).is_some(), "OAK_DOOR is a registered variant");
+        TEST_CLASSED.with(|c| c.set(Some(block::OAK_DOOR)));
+        TEST_ARM.with(|c| c.set(Some(block::OAK_DOOR)));
+        let (undecided, both) = registry_walk();
+        TEST_CLASSED.with(|c| c.set(None));
+        TEST_ARM.with(|c| c.set(None));
+        assert!(undecided.is_empty());
+        assert_eq!(both.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![block::OAK_DOOR]);
     }
 
     /// Review of C1 (C3b): the excluded stone variant families are named, the hearth's reason is "place",

@@ -349,6 +349,24 @@ fn a_works_block_survives_a_keg_a_piston_and_fire() {
     }
 }
 
+/// A dispenser one cell west of `target`, facing east, ejects a Magnesium Firestarter through the real eject path
+/// (`dispenser::eject_decision` then `dispenser::realise_order`); what it did.
+fn dispense_flame(w: &mut World, fire: &mut FireSystem, target: Cell) -> crate::dispenser::EjectEffect {
+    let (mut ecs, mut water, mut lava) = (hecs::World::new(), crate::water::WaterSystem::new(), crate::lava::LavaSystem::new());
+    let registry = crate::block::BlockRegistry::new();
+    let mut ctx = crate::block_machines::MachineCtx { world: w, ecs: &mut ecs, water: &mut water, lava: &mut lava, fire, registry: &registry, tick: 0 };
+    let item = crate::item::Item::Material(crate::item::MaterialId::MagnesiumFirestarter);
+    let kind = crate::dispenser::eject_decision(block::DISPENSER, &item);
+    assert_eq!(kind, crate::dispenser::EjectKind::Ignite, "the dispenser's own decision for a Firestarter");
+    let order = crate::dispenser::EjectOrder {
+        pos: (target.0 - 1, target.1, target.2),
+        facing: crate::meta::Facing::East,
+        stack: crate::item::ItemStack { item, count: 1 },
+        kind,
+    };
+    crate::dispenser::realise_order(&mut ctx, order).effect
+}
+
 /// Review of C1 (C3b): the cell-keyed veto is in the ONE shared flammability rule (`block::flammable`), so
 /// every standalone fire path honours it, not only the joined-edit veto. No Works block is in a wood family
 /// today, so the test makes each one burn-able the way a family would (`block::TEST_FLAMMABLE`, this thread's
@@ -371,9 +389,16 @@ fn fire_on_every_standalone_path_leaves_a_works_block_even_if_a_family_would_bur
         assert!(crate::hand_strike::strike(w, &mut fire, &reg, cell, 0, None).is_none(), "block {works}: a strike takes nothing");
         assert!(!crate::hand_strike::would_take(w, &fire, cell));
         assert_eq!(w.get_block(cell.0, cell.1, cell.2), works);
-        // A dispenser's ignite, lava and lightning: the same call.
-        assert!(!fire.ignite(w, cell.0, cell.1, cell.2, 0, None), "block {works}: a dispenser lights nothing here");
+        // A dispenser's ignite [D] (S3, review of C3b, 2026-11-18): the real eject path, `dispenser::realise_order`
+        // with the order the dispenser's own decision makes for a Firestarter, not `FireSystem::ignite` direct.
+        assert!(
+            matches!(dispense_flame(w, &mut fire, cell), crate::dispenser::EjectEffect::Refused),
+            "block {works}: a dispenser lights nothing here"
+        );
         assert_eq!(fire.active(), 0);
+        assert_eq!(w.get_block(cell.0, cell.1, cell.2), works);
+        // Lava and lightning call the same `FireSystem::ignite`.
+        assert!(!fire.ignite(w, cell.0, cell.1, cell.2, 0, None), "block {works}: nor does lava or lightning");
         // Spreading fire beside it.
         w.set_block(cell.0, cell.1, cell.2 + 1, block::OAK_PLANKS);
         w.set_block(cell.0 + 1, cell.1, cell.2, block::OAK_PLANKS);
@@ -391,6 +416,12 @@ fn fire_on_every_standalone_path_leaves_a_works_block_even_if_a_family_would_bur
         let mut fire = FireSystem::new();
         assert!(crate::block::flammable(block::STONE), "control: a stone the seam burns");
         assert!(crate::hand_strike::strike(w, &mut fire, &reg, cell, 0, None).is_some(), "control: and a strike takes it");
+        w.set_block(cell.0, cell.1, cell.2, block::STONE);
+        let mut fire = FireSystem::new();
+        assert!(
+            matches!(dispense_flame(w, &mut fire, cell), crate::dispenser::EjectEffect::Ignited { .. }),
+            "control: and a dispenser's Firestarter lights it"
+        );
         crate::block::TEST_FLAMMABLE.with(|c| c.set(None));
     }
 }

@@ -497,3 +497,25 @@ fn a_mirror_hung_print_above_a_free_plank_is_not_a_door_top_and_is_not_stamped_f
     assert!(!rig.world().is_free_cell(ABOVE[0], ABOVE[1], ABOVE[2]), "it takes no free bit from the plank below");
     assert!(seen_as(&mut rig, ABOVE, DeedKind::Built), "and its deed is made as normal");
 }
+
+/// [D] (S3, review of C3b, 2026-11-18): the free rule for a door's top half needs the tag to be EXPLAINED as a door top
+/// (`explained()`), not only the kind. An ORDINARY placement of a stone that carries a `DoorUpper` tag, in the cell
+/// above a free plank, is a use the judge cannot explain: it is classified as an ordinary edit, so it is paid
+/// (the placement check takes the stone from the copy's hand) and it takes no free bit from the plank below.
+/// It fails if the `explained()` condition is removed (the stone would be stamped free and cost nothing).
+#[test]
+fn an_unexplained_door_upper_tag_on_an_ordinary_placement_above_a_free_plank_is_paid() {
+    let mut rig = rig("deed-door-unexplained");
+    rig.world().place_player_block_as_deciding(FLOOR[0], FLOOR[1], FLOOR[2], block::OAK_PLANKS, None, true);
+    assert!(rig.world().is_free_cell(FLOOR[0], FLOOR[1], FLOOR[2]), "control: the plank below is free");
+    rig.give(0, Item::Block(block::STONE), 2);
+    assert_eq!(rig.c.inv.take_placeable_from_hotbar(0), Some(block::STONE));
+    let (slot, (kind, id)) = rig.hand_now();
+    let stone = crate::protocol::BlockChange { x: ABOVE[0], y: ABOVE[1], z: ABOVE[2], new_block: block::STONE, meta: 0 };
+    let tag = crate::use_edits::tag(UseKind::DoorUpper, ABOVE, 0, crate::hands::Hand::Main, None);
+    rig.send_input(vec![stone], vec![(slot as u8, kind, id, crate::hands::Hand::Main)], vec![tag]);
+    rig.tick();
+    assert_eq!(rig.block(ABOVE), block::STONE, "the stone landed");
+    assert!(!rig.world().is_free_cell(ABOVE[0], ABOVE[1], ABOVE[2]), "it takes no free bit from the plank below");
+    assert_eq!(rig.tally().matched, 1, "the placement check took its stone: it was paid");
+}

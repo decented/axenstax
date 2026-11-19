@@ -97,50 +97,24 @@ pub fn ascii_footprint(data: &crate::plan::PlanData) -> String {
 /// In survival, `sufficient` controls whether the "Place in world"
 /// button can be clicked (all rows must be sufficient). In creative
 /// the field is ignored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MaterialDeltaRow {
-    pub block_id: BlockId,
-    pub needed: u32,
-    pub owned: u32,
-    pub sufficient: bool,
+/// Whether Inspect's "Place in world" is offered [D] (S3, review of C3b, 2026-11-18): whenever the player holds
+/// the Plan, whatever their bag holds. What a Plan asks for depends on where it goes (a cell in a Place that
+/// gives its material asks for nothing), so the ghost quotes and the confirmation enforces the destination's
+/// own list (`plan::ghost_price`); Inspect only lists what the Plan holds and never gates on all of it.
+pub fn inspect_place_enabled(_plan: &crate::plan::PlanData, _inventory: &crate::inventory::Inventory, _is_creative: bool) -> bool {
+    true
 }
 
-/// Compute the Inspect dialog's material list with green/red inventory
-/// delta info. Aggregates plan cells by block_id and counts how many
-/// of each block the player currently owns across their inventory.
-pub fn material_delta_summary(
-    data: &crate::plan::PlanData,
-    inventory: &crate::inventory::Inventory,
-) -> Vec<MaterialDeltaRow> {
-    let summary = material_summary(data);
-    summary
-        .into_iter()
-        .map(|(block_id, needed)| {
-            let owned: u32 = (0..36)
-                .filter_map(|i| inventory.slot(i))
-                .filter_map(|s| match s.item {
-                    crate::item::Item::Block(b) if b == block_id => Some(s.count as u32),
-                    _ => None,
-                })
-                .sum();
-            MaterialDeltaRow {
-                block_id,
-                needed,
-                owned,
-                sufficient: owned >= needed,
-            }
-        })
-        .collect()
-}
-
-/// Whether the player has enough materials to place the plan. In
-/// creative this is always `true`; in survival it requires every row
-/// in the summary to be `sufficient`.
-pub fn has_sufficient_materials(rows: &[MaterialDeltaRow], is_creative: bool) -> bool {
-    if is_creative {
-        return true;
+/// The ghost's one-line quote [D] (S3, review of C3b, 2026-11-18): what placing the Plan here asks of the bag,
+/// from the destination's own list (`plan::ghost_price`), in block-id order. Short and concrete.
+pub fn ghost_price_line(price: &ahash::AHashMap<BlockId, u32>, registry: &BlockRegistry) -> String {
+    let mut rows: Vec<(BlockId, u32)> = price.iter().filter(|&(_, &n)| n > 0).map(|(&b, &n)| (b, n)).collect();
+    rows.sort_unstable_by_key(|&(b, _)| b);
+    if rows.is_empty() {
+        return "Here it asks for nothing from your bag.".to_string();
     }
-    rows.iter().all(|r| r.sufficient)
+    let list: Vec<String> = rows.iter().map(|&(b, n)| format!("{n}\u{00D7} {}", display_block_name(registry, b))).collect();
+    format!("Here it asks for {}.", list.join(", "))
 }
 
 // ─── Capture dialog (Phase 5) ─────────────────────────────────────────
@@ -532,8 +506,9 @@ pub fn show_inspect_dialog(
         viewport.y as f32 + viewport.height as f32 / 2.0 - panel_h / 2.0,
     );
 
-    let rows = material_delta_summary(plan, inventory);
-    let can_place = has_sufficient_materials(&rows, is_creative);
+    // The Plan's contents, never its price: the price is the destination's (`inspect_place_enabled`).
+    let rows = material_summary(plan);
+    let can_place = inspect_place_enabled(plan, inventory, is_creative);
     let footprint_ascii = ascii_footprint(plan);
     let mut outcome = InspectDialogOutcome::InProgress;
 
@@ -616,44 +591,36 @@ pub fn show_inspect_dialog(
             });
             ui.add_space(12.0);
 
-            // Material list. Creative = informational; survival =
-            // green/red inventory delta.
+            // What the Plan holds. Not what it costs: that depends on where it goes, and the ghost says.
             ui.horizontal(|ui| {
                 ui.add_space(20.0);
                 ui.label(
-                    egui::RichText::new(if is_creative {
-                        "Plan contents (creative — no inventory required):"
-                    } else {
-                        "Materials needed:"
-                    })
-                    .size(13.0)
-                    .strong()
-                    .color(egui::Color32::from_rgb(200, 200, 220)),
+                    egui::RichText::new("Plan contents:")
+                        .size(13.0)
+                        .strong()
+                        .color(egui::Color32::from_rgb(200, 200, 220)),
                 );
             });
-            for row in &rows {
-                let name = display_block_name(registry, row.block_id);
-                let (text, colour) = if is_creative {
-                    (
-                        format!("{}\u{00D7} {}", row.needed, name),
-                        egui::Color32::from_rgb(180, 180, 180),
-                    )
-                } else {
-                    let symbol = if row.sufficient { "\u{2713}" } else { "\u{2717}" };
-                    let label = format!(
-                        "{symbol}  {}\u{00D7} {}  (have {})",
-                        row.needed, name, row.owned
-                    );
-                    let colour = if row.sufficient {
-                        egui::Color32::from_rgb(140, 200, 140)
-                    } else {
-                        egui::Color32::from_rgb(220, 130, 130)
-                    };
-                    (label, colour)
-                };
+            for &(block_id, count) in &rows {
+                let name = display_block_name(registry, block_id);
                 ui.horizontal(|ui| {
                     ui.add_space(40.0);
-                    ui.label(egui::RichText::new(text).size(13.0).color(colour));
+                    ui.label(
+                        egui::RichText::new(format!("{count}\u{00D7} {name}"))
+                            .size(13.0)
+                            .color(egui::Color32::from_rgb(180, 180, 180)),
+                    );
+                });
+            }
+            if !is_creative {
+                ui.horizontal(|ui| {
+                    ui.add_space(20.0);
+                    ui.label(
+                        egui::RichText::new("Where you place it decides how much of this you bring.")
+                            .size(12.0)
+                            .italics()
+                            .color(egui::Color32::from_rgb(140, 140, 180)),
+                    );
                 });
             }
             ui.add_space(20.0);
@@ -1181,62 +1148,31 @@ mod tests {
         inv
     }
 
+    /// [D] (S3, review of C3b, 2026-11-18): Inspect offers "Place in world" to whoever holds the Plan, whatever
+    /// their bag holds. A nine-stone Plan with an empty bag (or three stones) is offered.
     #[test]
-    fn material_delta_summary_reports_owned_and_needed() {
-        let plan = PlanData::debug_3x3_stone(); // 9 stone needed
-        let inv = inventory_with_blocks(&[(block::STONE, 5)]);
-        let rows = material_delta_summary(&plan, &inv);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].block_id, block::STONE);
-        assert_eq!(rows[0].needed, 9);
-        assert_eq!(rows[0].owned, 5);
-        assert!(!rows[0].sufficient);
-    }
-
-    #[test]
-    fn material_delta_summary_marks_sufficient_when_owned_meets_needed() {
+    fn inspect_offers_the_ghost_whatever_the_bag_holds() {
         let plan = PlanData::debug_3x3_stone();
-        let inv = inventory_with_blocks(&[(block::STONE, 9)]);
-        let rows = material_delta_summary(&plan, &inv);
-        assert_eq!(rows[0].owned, 9);
-        assert!(rows[0].sufficient);
+        for stones in [0u32, 3, 9] {
+            let inv = inventory_with_blocks(&[(block::STONE, stones)]);
+            assert!(inspect_place_enabled(&plan, &inv, false), "{stones} stones in the bag");
+        }
     }
 
+    /// The quote is the destination's own list, in block-id order, in short UK English; an empty list says so.
     #[test]
-    fn material_delta_summary_treats_excess_as_sufficient() {
-        let plan = PlanData::debug_3x3_stone();
-        let inv = inventory_with_blocks(&[(block::STONE, 200)]);
-        let rows = material_delta_summary(&plan, &inv);
-        assert_eq!(rows[0].owned, 200);
-        assert!(rows[0].sufficient);
-    }
-
-    #[test]
-    fn has_sufficient_materials_always_true_in_creative() {
-        let rows = vec![MaterialDeltaRow {
-            block_id: block::STONE,
-            needed: 100,
-            owned: 0,
-            sufficient: false,
-        }];
-        assert!(has_sufficient_materials(&rows, true));
-    }
-
-    #[test]
-    fn has_sufficient_materials_requires_all_rows_in_survival() {
-        let rows = vec![
-            MaterialDeltaRow { block_id: block::STONE, needed: 5, owned: 5, sufficient: true },
-            MaterialDeltaRow { block_id: block::DIRT, needed: 3, owned: 0, sufficient: false },
-        ];
-        assert!(!has_sufficient_materials(&rows, false));
-    }
-
-    #[test]
-    fn has_sufficient_materials_returns_true_in_survival_when_all_sufficient() {
-        let rows = vec![
-            MaterialDeltaRow { block_id: block::STONE, needed: 5, owned: 5, sufficient: true },
-            MaterialDeltaRow { block_id: block::DIRT, needed: 3, owned: 7, sufficient: true },
-        ];
-        assert!(has_sufficient_materials(&rows, false));
+    fn the_ghost_quote_names_the_destinations_list() {
+        let reg = BlockRegistry::new();
+        let none = ahash::AHashMap::new();
+        assert_eq!(ghost_price_line(&none, &reg), "Here it asks for nothing from your bag.");
+        let mut some = ahash::AHashMap::new();
+        some.insert(block::STONE, 3u32);
+        some.insert(block::DIRT, 1u32);
+        some.insert(block::OAK_PLANKS, 0u32); // a zero count is not asked for
+        let line = ghost_price_line(&some, &reg);
+        assert!(line.starts_with("Here it asks for ") && line.ends_with('.'), "{line}");
+        assert!(line.contains("3\u{00D7}") && line.contains("1\u{00D7}"), "{line}");
+        assert!(line.find("3\u{00D7}").unwrap() < line.find("1\u{00D7}").unwrap(), "block-id order (Stone, then Dirt): {line}");
+        assert!(!line.contains('0'), "no zero row: {line}");
     }
 }

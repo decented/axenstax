@@ -891,6 +891,20 @@ pub fn is_cable(id: BlockId) -> bool {
     matches!(id, CABLE | CABLE_LIT)
 }
 
+/// The unlit block a lit twin stands for [D] (S3, review of C3b, 2026-11-18): a lit furnace, cable, lamp,
+/// Steam Generator or campfire is the same block in another state, so a Plan that stamps the unlit one
+/// finds its cell settled when the lit one stands there (`plan::settles_as`). Any other block is its own base.
+pub const fn unlit_base(id: BlockId) -> BlockId {
+    match id {
+        FURNACE_LIT => FURNACE,
+        CABLE_LIT => CABLE,
+        ELECTRIC_LAMP_LIT => ELECTRIC_LAMP,
+        STEAM_GENERATOR_LIT => STEAM_GENERATOR,
+        CAMPFIRE => CAMPFIRE_UNLIT,
+        other => other,
+    }
+}
+
 /// Spec 48 (Electricity) — any block belonging to the power/logic tier.
 pub fn is_power_block(id: BlockId) -> bool {
     matches!(
