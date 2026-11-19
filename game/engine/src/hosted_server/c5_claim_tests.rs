@@ -6,7 +6,12 @@
 //! (`PendingEdits::push_claimed`) and sent by the real `RemoteClient::send_input`. The arm's own glue is
 //! not driven here (it needs a GPU: `test_game_harness`).
 //!
-//! The server's judge on raw inputs is `test_integration/use_edits/claim.rs`. Strict half: C5b.
+//! The server's judge on raw inputs is `test_integration/use_edits/claim.rs`.
+//!
+//! Tier 3 S3 step C5b — the same rig in Strict. A Strict seat sends no edits on the movement packet: the
+//! placement is ONE reserved typed `Edit` (`strict_edits::route_place`, the router the arm itself calls),
+//! carrying the claim, its window predicted by the server's own rule (`place_window` with the claim), and
+//! sent at once. So `Mirror::place` reserves and sends in Strict and `Mirror::send` is a no-op there.
 use super::c3d_client_edit_tests::{joined_in, Joined};
 use crate::action_identity::InventoryMode;
 use crate::block::{self, AIR, OAK_PLANKS};
@@ -31,7 +36,12 @@ pub(super) struct Mirror {
 }
 
 pub(super) fn mirror(tag: &str, items: &[(usize, ItemStack)], wood_plentiful: bool) -> Mirror {
-    let mut j = joined_in(tag, items, true, InventoryMode::Mirror);
+    rig(tag, items, wood_plentiful, InventoryMode::Mirror)
+}
+
+/// [`mirror`] in either inventory mode (C5b).
+pub(super) fn rig(tag: &str, items: &[(usize, ItemStack)], wood_plentiful: bool, mode: InventoryMode) -> Mirror {
+    let mut j = joined_in(tag, items, true, mode);
     j.hs.server.players[j.i].inventory.auto_refill = true;
     j.hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
     j.hs.server.players[j.i].verified_pubkey =
@@ -84,6 +94,19 @@ impl Mirror {
         let new = self.j.inv.hotbar_slot(slot).and_then(|s| crate::joiner_inventory::placeable_block(&s.item)).expect("a placeable block");
         let at = (cell[0], cell[1], cell[2]);
         let free = crate::places_client::free_placement(self.j.rc.remote_places(), self.j.world.pace, false, Some(new), at);
+        if self.j.rc.inventory_mode == InventoryMode::Strict {
+            // The Strict arm: the claim decided once, then ONE typed edit that carries it; the window takes
+            // nothing for a free one (`place_window`) and the action is sent now.
+            let j = &mut self.j;
+            let meta = j.world.meta_at(cell[0], cell[1], cell[2]);
+            let old = j.world.get_block(cell[0], cell[1], cell[2]);
+            let change = BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: new, meta };
+            let routed = crate::strict_edits::route_place(Some(&mut j.rc), &mut j.ui, &mut j.inv, &mut j.armour, &mut j.offhand, slot, free.is_some(), change, (old, meta), &j.reg)
+                .expect("reserved and sent");
+            assert!(matches!(routed, crate::strict_edits::Routed::Typed(Some(b)) if b == new), "the placement went typed");
+            j.world.place_player_block(cell[0], cell[1], cell[2], new);
+            return free.is_some();
+        }
         let inv = &mut self.j.inv;
         let (placed, claimed) = crate::places_client::decide_then_take(free, || inv.take_placeable_from_hotbar(slot));
         assert_eq!(placed, Some(new), "the hand's block was placed");
@@ -94,8 +117,46 @@ impl Mirror {
         claimed
     }
 
+    /// A door from hotbar `slot` with its bottom at `cell`, as the game loop's arm makes it in either mode.
+    /// The claim is decided ONCE from the bottom cell (`places_client::free_placement`) and is the door's
+    /// only one. Mirror: the bottom is an ordinary edit with the claim and the top a `DoorUpper` use edit
+    /// (claim false), queued for `send`. Strict: ONE typed `DoorPlace` carrying the claim, sent now.
+    /// Returns the claim.
+    pub(super) fn place_door(&mut self, cell: [i32; 3], slot: usize) -> bool {
+        let hand = self.hand(slot);
+        let at = (cell[0], cell[1], cell[2]);
+        let facing = crate::meta::Facing::North.to_bits();
+        let halves = crate::strict_doors::door_halves(cell, facing).expect("a horizontal facing");
+        let free = crate::places_client::free_placement(self.j.rc.remote_places(), self.j.world.pace, false, Some(block::OAK_DOOR), at).is_some();
+        if self.j.rc.inventory_mode == InventoryMode::Strict {
+            let j = &mut self.j;
+            let placed = crate::strict_doors::place_door_joined(&mut j.rc, &mut j.ui, &mut j.inv, &mut j.armour, &mut j.offhand, slot, free, cell, facing, &j.reg)
+                .expect("reserved and sent");
+            assert_eq!(placed, Some(block::OAK_DOOR), "the window gave the door");
+        } else {
+            let inv = &mut self.j.inv;
+            let (placed, claimed) = crate::places_client::decide_then_take(free.then_some(block::OAK_DOOR), || inv.take_placeable_from_hotbar(slot));
+            assert_eq!((placed, claimed), (Some(block::OAK_DOOR), free));
+        }
+        for (c, meta) in halves {
+            self.j.world.place_player_block(c[0], c[1], c[2], block::OAK_DOOR);
+            self.j.world.set_meta((c[0], c[1], c[2]), meta);
+        }
+        if self.j.rc.inventory_mode != InventoryMode::Strict {
+            let [(bottom, bottom_meta), (top, top_meta)] = halves;
+            self.pending.push_claimed(BlockChange { x: bottom[0], y: bottom[1], z: bottom[2], new_block: block::OAK_DOOR, meta: bottom_meta }, free);
+            self.pending.stamp_hands(hand);
+            let tag = crate::use_edits::tag(crate::use_edits::UseKind::DoorUpper, top, slot, Hand::Main, None);
+            self.pending.push_use(BlockChange { x: top[0], y: top[1], z: top[2], new_block: block::OAK_DOOR, meta: top_meta }, tag);
+        }
+        free
+    }
+
     /// Send what waits as one input, through the real `RemoteClient::send_input`.
     pub(super) fn send(&mut self, slot: usize) {
+        if self.j.rc.inventory_mode == InventoryMode::Strict {
+            return; // a typed action was sent when it was reserved
+        }
         let hand = self.hand(slot);
         let (block_changes, edit_hands, stamps, uses, edit_free) = self.pending.take(hand);
         self.j.rc.note_edit_stamps(stamps);
@@ -129,13 +190,18 @@ impl Mirror {
 /// The joiner's shadow and its client agree on a free placement: the client took nothing for a free one and
 /// the copy takes nothing, the paid control (a block outside every class) is taken on both, and the two
 /// windows end identical, slot for slot and by digest.
-// Strict half: C5b.
 #[test]
 fn the_joiner_shadow_and_the_client_agree_on_a_free_placement_in_mirror_and_in_strict() {
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        agree_on_a_free_placement(mode);
+    }
+}
+
+fn agree_on_a_free_placement(mode: InventoryMode) {
     let cells = [[41, 80, 40], [41, 80, 41], [39, 80, 40]];
     let wood = Item::Block(OAK_PLANKS);
     let glass = Item::Block(block::GLASS);
-    let mut m = mirror("c5-agree", &[(0, ItemStack::new_block(OAK_PLANKS, 8)), (1, ItemStack::new_block(block::GLASS, 8))], true);
+    let mut m = rig(&format!("c5-agree-{mode:?}"), &[(0, ItemStack::new_block(OAK_PLANKS, 8)), (1, ItemStack::new_block(block::GLASS, 8))], true, mode);
     assert!(m.j.rc.remote_places().live_at_column(2, 2).is_some_and(|(_, _, v)| v.free & 1 != 0), "the client was told Wood is free here");
     let claims = [m.place(cells[0], 0), m.place(cells[1], 1), m.place(cells[2], 0)];
     assert_eq!(claims, [true, false, true], "Wood is claimed free; glass is in no class, so paid");
@@ -152,17 +218,26 @@ fn the_joiner_shadow_and_the_client_agree_on_a_free_placement_in_mirror_and_in_s
     assert_eq!(client, server, "the 36 slots are identical");
     assert_eq!(m.j.client_digest(), m.j.server_digest(), "and the digests agree");
     assert_eq!(m.built(), 1, "only the paid cell is a Built deed");
+    if mode == InventoryMode::Strict {
+        // A Strict seat has no shadow: its raw window is the server's, and none of its actions was refused.
+        assert!(m.j.sp().strict_refusals.summary().is_none(), "no Strict edit was refused");
+    }
 }
 
 /// PlaceState delayed, the edit in flight: the Place slips after the client predicted free. The server finds
 /// the cell not free and refuses; the client took nothing and the copy takes nothing, so no window needs
 /// correcting, and the block is put back. Then the client, told, predicts again as paid.
-// Strict half: C5b.
 #[test]
 fn a_free_claim_made_stale_by_a_slip_is_refused_in_mirror_and_in_strict() {
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        a_slipped_free_claim(mode);
+    }
+}
+
+fn a_slipped_free_claim(mode: InventoryMode) {
     let cell = [41, 80, 40];
     let wood = Item::Block(OAK_PLANKS);
-    let mut m = mirror("c5-slip", &[(0, ItemStack::new_block(OAK_PLANKS, 8))], true);
+    let mut m = rig(&format!("c5-slip-{mode:?}"), &[(0, ItemStack::new_block(OAK_PLANKS, 8))], true, mode);
     assert!(m.place(cell, 0), "the client's view says free");
     m.set_wood(false); // the server's Place slips before the client can hear
     m.send(0);
@@ -172,6 +247,10 @@ fn a_free_claim_made_stale_by_a_slip_is_refused_in_mirror_and_in_strict() {
     assert_eq!(m.units(&wood), (8, 8), "nothing taken from either window");
     assert_eq!(m.j.sp().possession.matched + m.j.sp().possession.mismatched + m.j.sp().possession.unchecked, 0, "never classified: not converted to paid");
     assert_eq!(m.built(), 0, "no Built row");
+    if mode == InventoryMode::Strict {
+        let t = m.j.sp().strict_refusals;
+        assert_eq!((t.stale_world, t.other, t.world_fact), (1, 0, 0), "a stale-world refusal, once: refused, not converted to paid");
+    }
     for _ in 0..4 {
         m.j.pump();
     }
@@ -191,12 +270,17 @@ fn a_free_claim_made_stale_by_a_slip_is_refused_in_mirror_and_in_strict() {
 
 /// The mirror image: the place rises after the client predicted paid. The server accepts it as a paid
 /// placement: the client took one, the copy takes one, the cell has no free bit and the Built deed is made.
-// Strict half: C5b.
 #[test]
 fn a_paid_claim_made_stale_by_a_rise_is_accepted_as_paid_in_mirror_and_in_strict() {
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        a_risen_paid_claim(mode);
+    }
+}
+
+fn a_risen_paid_claim(mode: InventoryMode) {
     let cell = [41, 80, 40];
     let wood = Item::Block(OAK_PLANKS);
-    let mut m = mirror("c5-rise", &[(0, ItemStack::new_block(OAK_PLANKS, 8))], false);
+    let mut m = rig(&format!("c5-rise-{mode:?}"), &[(0, ItemStack::new_block(OAK_PLANKS, 8))], false, mode);
     assert!(!m.place(cell, 0), "the client's view says Wood is short: a paid claim");
     m.set_wood(true); // the server's Place rises before the client can hear
     m.send(0);
@@ -205,6 +289,7 @@ fn a_paid_claim_made_stale_by_a_rise_is_accepted_as_paid_in_mirror_and_in_strict
     assert!(!m.free_at(cell), "as a paid placement: no free bit");
     assert_eq!(m.units(&wood), (7, 7), "the client took one, so did the copy");
     assert_eq!(m.built(), 1, "and it is a Built deed");
+    assert!(m.j.sp().strict_refusals.summary().is_none(), "no refusal in either mode: a paid claim is always acceptable");
     for _ in 0..4 {
         m.j.pump();
     }
@@ -313,4 +398,74 @@ fn the_pack_flight_branch_clears_the_claims_with_the_edits() {
         "and its session is still up",
     );
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), AIR, "the edit was refused, not applied");
+}
+
+/// A door is ONE claim. In a free place the whole door is free in either mode: nothing taken from either
+/// window, both halves carry the free bit and neither earns a Built row. The control is the same door
+/// claimed paid (Wood short): both halves paid, one door taken from each window, both halves earn a row.
+/// Mirror's top half takes the bit of the bottom half's cell; Strict decides once from the bottom.
+#[test]
+fn a_door_in_a_free_place_is_free_in_both_halves_in_mirror_and_in_strict() {
+    let door = Item::Block(block::OAK_DOOR);
+    let cell = [41, 80, 40];
+    let top = [cell[0], cell[1] + 1, cell[2]];
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        for wood_plentiful in [true, false] {
+            let what = format!("{mode:?}, {}", if wood_plentiful { "a free door" } else { "a paid door" });
+            let mut m = rig(&format!("c5-door-{mode:?}-{wood_plentiful}"), &[(0, ItemStack::new_block(block::OAK_DOOR, 3))], wood_plentiful, mode);
+            assert_eq!(m.place_door(cell, 0), wood_plentiful, "{what}: the claim follows the client's view");
+            m.send(0);
+            for _ in 0..4 {
+                m.j.pump();
+            }
+            assert_eq!((m.server_block(cell), m.server_block(top)), (block::OAK_DOOR, block::OAK_DOOR), "{what}: both halves landed");
+            assert_eq!((m.free_at(cell), m.free_at(top)), (wood_plentiful, wood_plentiful), "{what}: both halves carry the one bit");
+            assert_eq!(m.units(&door), if wood_plentiful { (3, 3) } else { (2, 2) }, "{what}: a free door takes nothing from either window");
+            assert_eq!(m.built() == 0, wood_plentiful, "{what}: a free door earns no Built row, a paid one does");
+            assert_eq!(m.j.client_digest(), m.j.server_digest(), "{what}: both copies of the window end equal");
+        }
+    }
+}
+
+/// The place slips after the client predicted a free door: ONE decision refuses the whole door, in either
+/// mode. Neither half lands, nothing is taken, no bit is set, and the client's guess of both halves goes
+/// (Strict: `refuse_door` with a stale-world refusal and one window correction; Mirror: the bottom is
+/// refused as `NotFree` and its top, standing over nothing, as a top over a refused bottom). The server
+/// never converts it to a paid door. Told, the client claims paid and the same door lands whole and paid.
+#[test]
+fn a_stale_free_door_is_refused_whole_in_mirror_and_in_strict() {
+    let door = Item::Block(block::OAK_DOOR);
+    let cell = [41, 80, 40];
+    let top = [cell[0], cell[1] + 1, cell[2]];
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        let mut m = rig(&format!("c5-stale-door-{mode:?}"), &[(0, ItemStack::new_block(block::OAK_DOOR, 3))], true, mode);
+        assert!(m.place_door(cell, 0), "{mode:?}: the client's view says free");
+        m.set_wood(false); // the Place slips before the client can hear
+        m.send(0);
+        m.j.hs.tick();
+        assert_eq!((m.server_block(cell), m.server_block(top)), (AIR, AIR), "{mode:?}: neither half landed");
+        assert_eq!((m.free_at(cell), m.free_at(top)), (false, false), "{mode:?}: no bit on either");
+        assert_eq!(m.units(&door), (3, 3), "{mode:?}: nothing taken from either window");
+        assert_eq!(m.built(), 0, "{mode:?}: no Built row");
+        if mode == InventoryMode::Strict {
+            let t = m.j.sp().strict_refusals;
+            assert_eq!((t.stale_world, t.other, t.world_fact), (1, 0, 0), "{mode:?}: one stale-world refusal for the whole door");
+        }
+        for _ in 0..4 {
+            m.j.pump();
+        }
+        assert_eq!((m.j.world.get_block(cell[0], cell[1], cell[2]), m.j.world.get_block(top[0], top[1], top[2])), (AIR, AIR), "{mode:?}: the client's guess of both halves goes");
+        assert_eq!(m.j.client_digest(), m.j.server_digest(), "{mode:?}: both copies of the window end equal");
+        // Told, it claims paid and the door lands whole.
+        m.hear();
+        assert!(!m.place_door(cell, 0), "{mode:?}: the newer PlaceState makes it a paid claim");
+        m.send(0);
+        for _ in 0..4 {
+            m.j.pump();
+        }
+        assert_eq!((m.server_block(cell), m.server_block(top)), (block::OAK_DOOR, block::OAK_DOOR), "{mode:?}: the paid door landed whole");
+        assert_eq!((m.free_at(cell), m.free_at(top)), (false, false), "{mode:?}: paid");
+        assert_eq!(m.units(&door), (2, 2), "{mode:?}: one door taken on both");
+        assert_eq!(m.j.client_digest(), m.j.server_digest(), "{mode:?}");
+    }
 }

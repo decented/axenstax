@@ -17288,14 +17288,16 @@ impl super::GameState {
                                 // joined Mirror seat reads the Places it was told of
                                 // (`places_client::free_placement`) and the answer is the claim its edit
                                 // carries (C5, T §11.3): the server decides, and refuses a claim it
-                                // finds stale. Strict: C5b (its typed `Edit` carries no claim yet, so a
-                                // Strict seat stays paid and keeps its typed router).
+                                // finds stale. A Strict seat claims the same way for its main hand: its typed
+                                // `Edit` or `DoorPlace` carries the claim (`take_for_placement`), and its window
+                                // takes nothing for a free one (C5b). Its off-hand has no typed path (BRIDGE),
+                                // so an off-hand placement there stays paid.
                                 let free_block = if refusal.is_none() && !self.is_creative {
                                     let placeable = self.players[pidx].placeable_id_for(hand);
                                     let cell = (place_x, place_y, place_z);
                                     if !self.joined() {
                                         crate::places::hooks::free_placement(&self.world, placeable, cell)
-                                    } else if self.strict_remote(pidx) {
+                                    } else if self.strict_remote(pidx) && hand == crate::hands::Hand::Off {
                                         None
                                     } else {
                                         self.remote_client.as_ref().and_then(|rc| {
@@ -17312,12 +17314,17 @@ impl super::GameState {
                                 if self.joined() && hand == crate::hands::Hand::Off && !self.is_creative && refusal.is_none() {
                                     off_edit_hand = Some(self.edit_hand_of(hand));
                                 }
+                                // A Strict seat's free placement goes through its typed router (the window takes
+                                // nothing, the intent carries the claim), not the shared free branch: that one runs
+                                // no taker, and a Strict edit is only sent from inside it.
+                                let strict_free = self.strict_remote(pidx) && free_block.is_some();
+                                let mut strict_free_typed = false;
                                 let (block_to_place, free_place) = if refusal.is_some() {
                                     (None, false)
                                 } else if self.is_creative {
                                     (self.players[pidx].placeable_id_for(hand), false)
                                 } else {
-                                    crate::places_client::decide_then_take(free_block, || {
+                                    crate::places_client::decide_then_take(free_block.filter(|_| !strict_free), || {
                                         if hand == crate::hands::Hand::Off {
                                             // v101 — the off-hand's own rule (no refill).
                                             let p = &self.players[pidx];
@@ -17327,10 +17334,11 @@ impl super::GameState {
                                                 });
                                             if claimed { None } else { self.players[pidx].take_placeable_for(hand) }
                                         } else if self.hand_may_spend(pidx, hand) {
-                                            match self.take_for_placement(pidx, hotbar, [place_x, place_y, place_z], existing, face) {
+                                            match self.take_for_placement(pidx, hotbar, [place_x, place_y, place_z], existing, face, strict_free) {
                                                 crate::strict_edits::PlaceRoute::Legacy(taken) => taken,
                                                 crate::strict_edits::PlaceRoute::Typed(taken) => {
                                                     typed_place = true;
+                                                    strict_free_typed = strict_free;
                                                     taken
                                                 }
                                                 crate::strict_edits::PlaceRoute::Wait => {
@@ -17343,6 +17351,7 @@ impl super::GameState {
                                         }
                                     })
                                 };
+                                let free_place = free_place || (strict_free_typed && block_to_place.is_some());
                                 if let Some(block_to_place) = block_to_place {
                                     if existing == block::WATER {
                                         self.water.remove_source(place_x, place_y, place_z);

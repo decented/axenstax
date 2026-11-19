@@ -142,6 +142,72 @@ fn tilling_salting_and_tapping_keep_the_cells_author() {
     assert_eq!(rig.tally().use_mismatch, 0, "every use was legal");
 }
 
+fn free_bit(rig: &mut Rig, cell: [i32; 3]) -> bool {
+    rig.world().is_free_cell(cell[0], cell[1], cell[2])
+}
+
+/// Tier 3 S3 (C5b, T §6.2) — a joiner's tap changes a log in its cell without removing it, so the cell
+/// keeps all three provenance bits it had: its author, its placed bit and its free bit. A natural log
+/// stays natural (no author, not placed, not free: a Sawmill still fells it); another player's placed log
+/// stays theirs and paid; a free log is not tapped at all (a free log yields no Rubber) and keeps its bit.
+#[test]
+fn a_joiners_tap_keeps_the_logs_author_and_natural_bit() {
+    let mut rig = rig("tap-bits");
+    rig.give(0, mat(MaterialId::Bucket), 1);
+    let others = planter();
+
+    // A natural log: tapped, and nothing about it changes but the block.
+    put(&mut rig, BESIDE, block::RUBBER_LOG, None);
+    assert_eq!((author(&mut rig, BESIDE), placed(&mut rig, BESIDE), free_bit(&mut rig, BESIDE)), (None, false, false), "before");
+    rig.use_at(UseKind::TapRubber, BESIDE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(BESIDE), block::RUBBER_LOG_TAPPED, "tapped");
+    assert_eq!(
+        (author(&mut rig, BESIDE), placed(&mut rig, BESIDE), free_bit(&mut rig, BESIDE)),
+        (None, false, false),
+        "a natural log stays natural: no author, not placed, not free, whoever tapped it"
+    );
+
+    // Another player's paid log: tapped, it stays theirs, placed and paid.
+    put(&mut rig, ABOVE, block::RUBBER_LOG, Some(&others));
+    assert_eq!((author(&mut rig, ABOVE), placed(&mut rig, ABOVE), free_bit(&mut rig, ABOVE)), (Some(others.clone()), true, false), "before");
+    rig.use_at(UseKind::TapRubber, ABOVE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(ABOVE), block::RUBBER_LOG_TAPPED, "tapped");
+    assert_eq!(
+        (author(&mut rig, ABOVE), placed(&mut rig, ABOVE), free_bit(&mut rig, ABOVE)),
+        (Some(others.clone()), true, false),
+        "the planter stays its author, it stays placed and it does not turn free"
+    );
+
+    // A free log: refused (no Rubber from a free cell), so the block, its author and both bits stand.
+    let free_cell = [ABOVE[0], ABOVE[1], ABOVE[2] + 1];
+    put(&mut rig, free_cell, block::RUBBER_LOG, Some(&others));
+    rig.world().set_free_cell(free_cell[0], free_cell[1], free_cell[2]);
+    rig.use_at(UseKind::TapRubber, free_cell, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(free_cell), block::RUBBER_LOG, "a free log is not tapped");
+    assert_eq!(
+        (author(&mut rig, free_cell), placed(&mut rig, free_cell), free_bit(&mut rig, free_cell)),
+        (Some(others), true, true),
+        "and it keeps its author, its placed bit and its free bit"
+    );
+}
+
+/// Tier 3 S3 (C5b, T §6.2) — a use judged `Impossible` is not a transformation. A tap tag on AIR that
+/// "turns into" a tapped log lands as an ordinary placement: a placed block, the joiner its author, and
+/// (the free bit's own half of the rule) NOT free: it was no claimed free placement and cost nothing the
+/// server could have waived. `an_impossible_verdict_keeps_todays_placed_and_authored_block` covers the
+/// placed and author halves among its other cases; this is the thin case that also asserts the bit.
+#[test]
+fn a_tap_tag_on_air_lands_as_a_placed_block() {
+    let mut rig = rig("tap-on-air");
+    rig.give(0, mat(MaterialId::Bucket), 1);
+    rig.set(BESIDE, block::AIR);
+    rig.use_at(UseKind::TapRubber, BESIDE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(BESIDE), block::RUBBER_LOG_TAPPED, "log-only: applied");
+    assert!(placed(&mut rig, BESIDE), "a placed block, not a natural log a Sawmill would fell");
+    assert_eq!(author(&mut rig, BESIDE), Some(me()), "the joiner its author");
+    assert!(!free_bit(&mut rig, BESIDE), "and not free: a tag is no claim");
+}
+
 /// A verdict other than `Legal` or `Drift` keeps today's behaviour: the edit still lands (it is
 /// log-only), as a placed block the joiner authored. Bone meal "from" a Salt in hand is `Impossible`
 /// (the rule never makes it); a tap tag on air is no transformation either. A `Drift` (bone meal that

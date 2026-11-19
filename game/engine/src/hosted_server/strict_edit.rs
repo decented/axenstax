@@ -64,7 +64,7 @@ impl HostedServer {
     /// precede the first effect; then the world, raw R, the numbered grants
     /// and the terminal row commit together. `false` stops this tick's queue.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn serve_strict_edit(&mut self, i: usize, action: ActionHeader, change: &protocol::BlockChange, hand: protocol::EditHand, mined: Option<&protocol::MinedBlock>, seen: (u16, u8), budget: &mut EditTickBudget) -> bool {
+    pub(super) fn serve_strict_edit(&mut self, i: usize, action: ActionHeader, change: &protocol::BlockChange, hand: protocol::EditHand, mined: Option<&protocol::MinedBlock>, seen: (u16, u8), claim: bool, budget: &mut EditTickBudget) -> bool {
         let slot = usize::from(hand.0);
         // Decision 8: an invalid action slot refuses; no latest-slot fallback.
         if slot >= 9 { return self.refuse_strict_edit(i, action, change, budget, "invalid action slot", RefusalKind::Rule); }
@@ -118,6 +118,8 @@ impl HostedServer {
         let old = self.server.world.get_block(change.x, change.y, change.z);
         let old_meta = self.server.world.meta_at(change.x, change.y, change.z);
         let edit = judge(old, change, mined, slot, held.as_ref(), self.hearth_creative(), Some(crate::strict_edits::Received { meta: old_meta, seen }));
+        // The placement's free decision, kept for the world half below (a break never sets it).
+        let mut placed_free = false;
         let (direct, grants, yielded): (Box<dyn FnOnce(&mut crate::window::WindowMut)>, Vec<crate::item::ItemStack>, bool) = match edit {
             StrictEdit::Refuse(why) => {
                 let kind = if why == crate::strict_edits::DRIFT { RefusalKind::StaleWorld } else { RefusalKind::Rule };
@@ -128,9 +130,17 @@ impl HostedServer {
             // refusal; only a real Drift (`judge`'s DRIFT) is stale-world.
             StrictEdit::Unsupported(why) => return self.refuse_strict_edit(i, action, change, budget, why, RefusalKind::Rule),
             StrictEdit::Place { slot } => {
-                // Tier 3 S3 (T §6.2) — the free decision is made once, here, before the boxed closure, and
-                // moved into it. A joiner's placement is paid until its claim reaches the wire (C5).
-                let free = false;
+                // Tier 3 S3 (C5b, T §11.3) — the free decision is made once, here, before the boxed closure,
+                // and moved into it. Claimed free where the server finds the cell free (`places::free_here`
+                // on its own world, as Mirror's `judge_free_claim`): free, the staged window takes nothing
+                // and the free bit is set. Claimed free where it does not: refused, never paid (a stale-world
+                // refusal: the block is put back, one window correction, as any refused Strict edit). Claimed
+                // paid: paid, even where the cell is free. A claim on a mined break is never read.
+                let free = claim && crate::places::free_here(&self.server.world, (change.x, change.y, change.z), change.new_block);
+                if claim && !free {
+                    return self.refuse_strict_edit(i, action, change, budget, "NotFree: the cell is not free for that block", RefusalKind::StaleWorld);
+                }
+                placed_free = free;
                 (Box::new(move |v: &mut crate::window::WindowMut| { place_window(v.inv, slot, free); }), Vec::new(), false)
             }
             StrictEdit::Break { slot, tool } => {
@@ -211,9 +221,10 @@ impl HostedServer {
         let change = &applied;
         // Strict has no use-tagged edit today (a use's edit pauses a Strict session); when one is
         // added it goes through the same transformation skip (T §6.2): no use is passed here.
-        // T §7.2: a Strict placement was paid for from the server's own window (`place_window`); a
-        // Strict break (`yielded`) places nothing. Nothing else reaches here.
-        self.apply_edit_world(i, change, old, true, yielded, None, !yielded, false);
+        // T §7.2: a paid Strict placement was paid for from the server's own window (`place_window`) and
+        // earns a deed; a free one (C5b) took nothing and earns none; a Strict break (`yielded`) places
+        // nothing. Nothing else reaches here.
+        self.apply_edit_world(i, change, old, true, yielded, None, !yielded && !placed_free, placed_free);
         if yielded { crate::break_drops::mark_exposed_neighbours(&mut self.server.world, change.x, change.y, change.z, now); }
         let (inv, armour, offhand, cursor, grid) = after.into_parts();
         let sp = &mut self.server.players[i];

@@ -3167,7 +3167,7 @@ pub struct ServerAnnouncePacket {
 ///   it was predicted free; read by the server only for a placement. A length different from
 ///   `block_changes` makes the input's edits malformed (all refused). A v103 peer cannot decode the
 ///   longer input, so the bump refuses it at join. S3's other wire item is the Strict action's
-///   `free` (`ActionIntent::Edit` and `DoorPlace`, appended; C5b), in this same version.
+///   `free` (`ActionIntent::Edit` and `DoorPlace`, appended), in this same version.
 pub const PROTOCOL_VERSION: u32 = 104;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this

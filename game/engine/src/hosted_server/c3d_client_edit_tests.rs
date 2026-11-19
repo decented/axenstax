@@ -188,7 +188,7 @@ impl Joined {
         let new = held.as_ref().and_then(crate::joiner_inventory::placeable_block).expect("a placeable block");
         let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: new, meta: self.world.meta_at(cell[0], cell[1], cell[2]) };
         let old = self.world.get_block(cell[0], cell[1], cell[2]);
-        match route_place(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, change.clone(), (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent") {
+        match route_place(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, false, change.clone(), (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent") {
             Routed::Typed(placed) => assert_eq!(placed, Some(new), "the window gave the block"),
             Routed::Legacy => {
                 self.inv.take_placeable_from_hotbar(slot);
@@ -229,7 +229,7 @@ impl Joined {
         let meta = stamped.unwrap_or_else(|| self.world.meta_at(cell[0], cell[1], cell[2]));
         let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: new, meta };
         let old = self.world.get_block(cell[0], cell[1], cell[2]);
-        let routed = route_place(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, change, (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent");
+        let routed = route_place(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, false, change, (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent");
         assert!(matches!(routed, Routed::Typed(Some(b)) if b == new), "a shaped placement goes typed");
         self.world.place_player_block(cell[0], cell[1], cell[2], new);
         if let Some(m) = stamped { self.world.set_meta((cell[0], cell[1], cell[2]), m); }

@@ -245,7 +245,7 @@ impl Joined {
     /// arm, then both halves in its world).
     pub(super) fn place_door(&mut self, bottom: [i32; 3], slot: usize, f: Facing) {
         let facing = f.to_bits();
-        let placed = place_door_joined(&mut self.rc, &mut self.ui, &mut self.inv, &mut self.armour, &mut None, slot, bottom, facing, &self.reg).expect("reserved and sent");
+        let placed = place_door_joined(&mut self.rc, &mut self.ui, &mut self.inv, &mut self.armour, &mut None, slot, false, bottom, facing, &self.reg).expect("reserved and sent");
         assert_eq!(placed, Some(OAK_DOOR), "the window gave a door");
         for (c, m) in door_halves(bottom, facing).unwrap() {
             self.world.place_player_block(c[0], c[1], c[2], OAK_DOOR);
@@ -396,7 +396,7 @@ fn c3d_strict_spruce_door_place_and_break_use_the_held_door() {
     let mut j = joined("spruce-door", &[(0, held)], false);
     let bottom = [41, 80, 40];
     let facing = Facing::West.to_bits();
-    let placed = place_door_joined(&mut j.rc, &mut j.ui, &mut j.inv, &mut j.armour, &mut None, 0, bottom, facing, &j.reg).expect("reserved and sent");
+    let placed = place_door_joined(&mut j.rc, &mut j.ui, &mut j.inv, &mut j.armour, &mut None, 0, false, bottom, facing, &j.reg).expect("reserved and sent");
     assert_eq!(placed, Some(spruce), "the window gave the spruce door");
     for (c, m) in door_halves(bottom, facing).unwrap() {
         j.world.place_player_block(c[0], c[1], c[2], spruce);
