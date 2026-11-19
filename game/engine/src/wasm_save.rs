@@ -612,16 +612,20 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
                     name: e.name.clone(),
                     bytes,
                 }),
-                // The export funnel's refusal (a Plan names who drew it): the same
-                // plain line, and no bundle is written at all.
-                Err(err) if err == crate::world_export::PLAN_AUTHOR_REFUSAL => {
-                    log::warn!("Profile export refused for world '{}': {err}", e.name);
-                    return Err(format!("{err} ({})", e.name));
-                }
-                Err(err) => {
-                    skipped += 1;
-                    log::warn!("Profile export: couldn't re-pack world '{}': {err}", e.name);
-                }
+                // The export funnel's refusal (a Plan names who drew it) and a size refusal (the
+                // world is over the archive limit) are the world's own: the same plain line, and no
+                // bundle is written at all, so the download bridge is never called with a backup that
+                // leaves a world out. Any other failure skips the world and says so.
+                Err(err) => match crate::world_archive::profile_repack_failure(&e.name, &err) {
+                    Err(refusal) => {
+                        log::warn!("Profile export refused for world '{}': {err}", e.name);
+                        return Err(refusal);
+                    }
+                    Ok(()) => {
+                        skipped += 1;
+                        log::warn!("Profile export: couldn't re-pack world '{}': {err}", e.name);
+                    }
+                },
             },
             _ => {
                 skipped += 1;

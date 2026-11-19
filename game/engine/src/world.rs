@@ -2735,6 +2735,15 @@ impl World {
             chunk.mark_persist();
         }
         chunk.set(lx, ly, lz, block);
+        // Tier 3 S3 (T §6.2, C3s) [D] (S3, review of C3r, 2026-11-19) — retire-on-write: a block written over
+        // a cell a Plan build presettled at the restore takes the cell out of the set at once, unless it is
+        // the planned block's lit twin. Its debit is permanent from here, so a block that later stands there
+        // again (another paid plank pushed in by a piston, one placed by hand) is not the one the debit stood
+        // for. Every writer reaches this funnel (a break, a piston, a blast, a fall, a fire, an operator's
+        // edit, a received change, the stamp), so none can put the debit back.
+        if was != block && !self.presettled.is_empty() {
+            self.retire_presettled((x, y, z), |entry| crate::plan::settles_as(block, entry.planned));
+        }
         // Living world Tier 3 S3 (T §6.2) — a cell that is now empty or fluid holds no free block:
         // the bit goes with whatever emptied it (a break, a blast, a fire, a flood), whether or not
         // `edit` is set. Fire clears it too (review of C3): a flame consumes the block it is written
@@ -2858,6 +2867,21 @@ impl World {
             return;
         }
         self.free_cells.entry(key).or_insert([0; crate::chunk::PLACED_WORDS])[idx / 64] |= 1u64 << (idx % 64);
+        // [D] (S3, review of C3r, 2026-11-19) — a presettled cell whose bit changes has left the set.
+        if !self.presettled.is_empty() {
+            self.retire_presettled((x, y, z), |entry| entry.free);
+        }
+    }
+
+    /// Take `at` out of every build's presettled set unless `keep` says the entry still stands for it
+    /// (`plan::presettle_on_restore`, [D] (S3, review of C3r, 2026-11-19)). A set left with no cell goes.
+    pub(crate) fn retire_presettled(&mut self, at: (i32, i32, i32), keep: impl Fn(&crate::plan::Presettled) -> bool) {
+        self.presettled.retain(|_, cells| {
+            if cells.get(&at).is_some_and(|entry| !keep(entry)) {
+                cells.remove(&at);
+            }
+            !cells.is_empty()
+        });
     }
 
     /// Tier 3 T §6.2, §11.2 — clear the free bit of `(x, y, z)`. A mask left with no bit is dropped,
@@ -2868,6 +2892,10 @@ impl World {
         mask[idx / 64] &= !(1u64 << (idx % 64));
         if mask.iter().all(|w| *w == 0) {
             self.free_cells.remove(&key);
+        }
+        // [D] (S3, review of C3r, 2026-11-19) — as `set_free_cell`: the bit changed, the entry is retired.
+        if !self.presettled.is_empty() {
+            self.retire_presettled((x, y, z), |entry| !entry.free);
         }
     }
 

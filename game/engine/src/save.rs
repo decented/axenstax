@@ -2456,7 +2456,7 @@ pub fn build_world_save(
         .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
         .collect();
 
-    Some(WorldSave {
+    let mut save = WorldSave {
         seed,
         player_x: p0.x,
         player_y: p0.y,
@@ -2539,7 +2539,13 @@ pub fn build_world_save(
             .iter_power_devices()
             .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
             .collect(),
-    })
+    };
+    // [D] (S3, review of C3r, 2026-11-19) — rows kept in a hash map's order (the construction anchors among
+    // them) are written in the canonical order the server's `world.dat` has (`sort_unordered_rows`), so two
+    // equivalent worlds save to the same bytes on every path: the manual save, the autosave, the web save and a
+    // handover's capture.
+    save.sort_unordered_rows();
+    Some(save)
 }
 
 /// [`save_world`], doing `at_commit` to the autosave the moment `world.dat`
@@ -2716,7 +2722,7 @@ pub fn save_world(
         .iter()
         .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
         .collect();
-    let save_data = WorldSave {
+    let mut save_data = WorldSave {
         seed,
         player_x: p0.x,
         player_y: p0.y,
@@ -2800,6 +2806,8 @@ pub fn save_world(
             .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
             .collect(),
     };
+    // [D] (S3, review of C3r, 2026-11-19) — the canonical row order (see `build_world_save`).
+    save_data.sort_unordered_rows();
 
     // Bump version in cached meta (native increments via save_world_meta; WASM
     // does the same via the thread_local so reloading the world comes up to date).
@@ -5067,7 +5075,7 @@ pub(crate) fn autosave_world_with(
         .iter()
         .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
         .collect();
-    let save = WorldSave {
+    let mut save = WorldSave {
         seed,
         player_x: p0.x,
         player_y: p0.y,
@@ -5151,6 +5159,9 @@ pub(crate) fn autosave_world_with(
             .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
             .collect(),
     };
+    // [D] (S3, review of C3r, 2026-11-19) — rows kept in a hash map's order are written in the canonical
+    // order, as the server's `world.dat` is, so two equivalent worlds save to the same bytes.
+    save.sort_unordered_rows();
 
     let encoded = crate::save_format::encode_world_save(&save)?;
     before_commit(&encoded)?;

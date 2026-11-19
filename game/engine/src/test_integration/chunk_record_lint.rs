@@ -15,19 +15,38 @@
 //! `chunk_record::encode(<anything>, None)` fails: a disk site gives the encoder the chunk's free mask
 //! (`World::chunk_record_bytes` obtains it), never none. The reader test
 //! `the_record_lint_reads_a_line_as_the_spec_says` holds a fixture for each dodge.
+//!
+//! [D] (S3, review of C3r, 2026-11-19): a site is pinned to its APPROVED FUNCTION, not only to a count
+//! for its file: each wire reference must sit inside the function the list names for it, and so must each
+//! production call of `chunk_record::encode` ([`ENCODE_SITES`]: `World::chunk_record_bytes`, which obtains the
+//! mask, and the handover pack's `pack_parts`, which hands it each chunk's mask). A call moved into a wrapper in an allowed file therefore fails, whatever the file's
+//! count; and an import that renames the module (`use crate::chunk_record as record`, `use
+//! super::chunk_record as ..`, `chunk_record::{self as ..}`, a glob) or the encoder (`chunk_record::{encode as
+//! ..}`) fails outright, because the call that follows would no longer carry the path the lint reads.
 
 use super::pace_lint::{rust_files, src_dir, test_files};
 use super::tick_determinism_lint::production_lines;
 
-/// The wire sites: the only production files that may name the wire codec, how many references each
-/// makes (whole identifiers, in production code), and why.
-const WIRE_SITES: &[(&str, usize, &str)] = &[
-    ("chunk.rs", 3, "defines the wire codec: the block array and the placed mask, with no free bits"),
-    ("chunk_record.rs", 3, "the record codec is the wire bytes plus the free section"),
-    ("chunk_push.rs", 2, "the chunk push packet carries the wire bytes (LZ4); free bits never go on the wire"),
-    ("chunk_intake.rs", 1, "a pushed chunk is decoded from the wire bytes on the joiner"),
-    ("chunk_verdict.rs", 1, "the column hash (`column_hash`) is over the wire byte stream, which the note carries"),
-    ("sim_digest.rs", 2, "the digest hashes the wire bytes plus its own `free_cells` line (T §11.2, decisions: it does not take the record)"),
+/// The wire sites: the only production files that may name the wire codec, the function each reference sits
+/// in, how many references that function makes (whole identifiers, in production code), and why.
+const WIRE_SITES: &[(&str, &str, usize, &str)] = &[
+    ("chunk.rs", "wire_bytes", 1, "defines the wire codec: the block array and the placed mask, with no free bits"),
+    ("chunk.rs", "feed_wire_bytes", 1, "the same bytes fed to a hasher with no allocation"),
+    ("chunk.rs", "from_wire_bytes", 1, "the decoder of the same bytes"),
+    ("chunk_record.rs", "encode", 1, "the record codec is the wire bytes plus the free section"),
+    ("chunk_record.rs", "decode", 2, "the record codec reads the wire bytes, then the free section"),
+    ("chunk_push.rs", "empty_chunk_bytes", 1, "the chunk push packet carries the wire bytes (LZ4); free bits never go on the wire"),
+    ("chunk_push.rs", "build_chunk_packets", 1, "the same packet for a held chunk"),
+    ("chunk_intake.rs", "apply", 1, "a pushed chunk is decoded from the wire bytes on the joiner"),
+    ("chunk_verdict.rs", "column_hash", 1, "the column hash is over the wire byte stream, which the note carries"),
+    ("sim_digest.rs", "digest_chunks", 2, "the digest hashes the wire bytes plus its own `free_cells` line (T §11.2, decisions: it does not take the record)"),
+];
+
+/// The functions that may call `chunk_record::encode` in production code, as (file, function): the one
+/// call every chunk writer goes through, which obtains the chunk's free mask.
+const ENCODE_SITES: &[(&str, &str)] = &[
+    ("world.rs", "chunk_record_bytes"),
+    ("handover/checkpoint/pack.rs", "pack_parts"),
 ];
 
 /// A wire site that is test-only code today (`lib.rs` declares `sim_digest` under `#[cfg(test)]`), so the walk
@@ -96,7 +115,8 @@ fn call_args(rest: &str) -> Vec<String> {
 
 /// Every place `text` (production code) encodes a chunk record with no free mask, or in a way this
 /// lint cannot read: `chunk_record::encode(.., None)`, `chunk_record::encode` used as a value or
-/// imported bare (so it could be called as `encode(.., None)` elsewhere).
+/// imported bare (so it could be called as `encode(.., None)` elsewhere), and any import that renames
+/// the module or the encoder, or globs it (a call through the new name carries no path to read).
 fn maskless_encodes(text: &str) -> Vec<String> {
     const PATH: &str = "chunk_record::encode";
     let mut found = Vec::new();
@@ -117,37 +137,110 @@ fn maskless_encodes(text: &str) -> Vec<String> {
     }
     for (at, _) in text.match_indices("chunk_record::{") {
         let group = text[at..].split('}').next().unwrap_or("");
-        if group.split(|c: char| !is_ident(c)).any(|w| w == "encode") {
+        let words: Vec<&str> = group.split(|c: char| !is_ident(c)).collect();
+        if words.contains(&"encode") {
             found.push("`encode` is imported bare from `chunk_record`; call it as `chunk_record::encode(chunk, mask)`".to_string());
         }
+        if words.contains(&"as") || group.contains('*') {
+            found.push("`chunk_record` is imported under a new name or as a glob; name it by its path, `chunk_record::..`".to_string());
+        }
     }
+    for (at, _) in text.match_indices("chunk_record") {
+        let before_ok = !text[..at].chars().next_back().is_some_and(is_ident);
+        let rest = &text[at + "chunk_record".len()..];
+        if !before_ok || rest.chars().next().is_some_and(is_ident) {
+            continue;
+        }
+        let rest = rest.trim_start();
+        let renamed = rest.strip_prefix("as").is_some_and(|r| r.starts_with(|c: char| c.is_whitespace()));
+        if renamed || rest.starts_with("::*") {
+            found.push("`chunk_record` is imported under a new name or as a glob; name it by its path, `chunk_record::..`".to_string());
+        }
+    }
+    found.dedup();
     found
 }
 
-/// The lint over `files` (path under `src/`, text), each already known to be production code, against
-/// `sites`: every problem as a message.
-fn lint_sources(files: &[(String, String)], sites: &[(&str, usize, &str)]) -> Vec<String> {
-    let mut problems = Vec::new();
-    let mut seen = vec![false; sites.len()];
-    for (rel, text) in files {
-        let code = production_lines(text);
-        let refs: usize = code.iter().map(|(_, c)| wire_name_refs(c)).sum();
-        match sites.iter().position(|(f, _, _)| f == rel) {
-            Some(i) => {
-                seen[i] = true;
-                if refs != sites[i].1 {
-                    problems.push(format!(
-                        "{rel}: names the wire codec {refs} times and the list pins {} ({}); a new reference here is a new way to write a chunk without its free bits: change the pin only if it cannot reach a chunk file",
-                        sites[i].1, sites[i].2
-                    ));
+/// The name of the function the code line at `idx` sits in: the nearest `fn <name>` on that line or above it
+/// (a function nested inside another is read as the nearer one). `None` outside any function.
+fn enclosing_fn(code: &[(usize, String)], idx: usize) -> Option<String> {
+    for (_, line) in code[..=idx].iter().rev() {
+        let mut last = None;
+        for (at, _) in line.match_indices("fn ") {
+            if !line[..at].chars().next_back().is_some_and(is_ident) {
+                let name: String = line[at + 3..].trim_start().chars().take_while(|c| is_ident(*c)).collect();
+                if !name.is_empty() {
+                    last = Some(name);
                 }
             }
-            None => {
-                for (n, c) in &code {
-                    if names_the_wire_codec(c) {
-                        problems.push(format!("{rel}:{n}: names the wire codec and is not a wire site: {}", c.trim()));
+        }
+        if last.is_some() {
+            return last;
+        }
+    }
+    None
+}
+
+/// Does this line call (or name) `chunk_record::encode`?
+fn names_the_encoder(code: &str) -> bool {
+    const PATH: &str = "chunk_record::encode";
+    code.match_indices(PATH).any(|(at, _)| !code[at + PATH.len()..].chars().next().is_some_and(is_ident))
+}
+
+/// The lint over `files` (path under `src/`, text), each already known to be production code, against
+/// the wire `sites` and the `encoders` allowed to call the record encoder: every problem as a message.
+fn lint_sources(files: &[(String, String)], sites: &[(&str, &str, usize, &str)], encoders: &[(&str, &str)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut seen = vec![false; sites.len()];
+    let mut encoder_seen = vec![false; encoders.len()];
+    for (rel, text) in files {
+        let code = production_lines(text);
+        // The wire references, by the function they sit in.
+        let mut by_fn: Vec<(Option<String>, usize, usize)> = Vec::new();
+        for (idx, (n, c)) in code.iter().enumerate() {
+            let refs = wire_name_refs(c);
+            if refs == 0 {
+                continue;
+            }
+            let f = enclosing_fn(&code, idx);
+            match by_fn.iter_mut().find(|(g, _, _)| *g == f) {
+                Some(entry) => entry.1 += refs,
+                None => by_fn.push((f, refs, *n)),
+            }
+        }
+        let file_has_sites = sites.iter().any(|(f, _, _, _)| f == rel);
+        for (f, refs, line) in &by_fn {
+            let pinned = f.as_deref().and_then(|name| sites.iter().position(|(sf, sn, _, _)| sf == rel && *sn == name));
+            match pinned {
+                Some(i) => {
+                    seen[i] = true;
+                    if *refs != sites[i].2 {
+                        problems.push(format!(
+                            "{rel}: `{}` names the wire codec {refs} times and the list pins {} ({}); a new reference here is a new way to write a chunk without its free bits: change the pin only if it cannot reach a chunk file",
+                            sites[i].1, sites[i].2, sites[i].3
+                        ));
                     }
                 }
+                None if file_has_sites => problems.push(format!(
+                    "{rel}:{line}: `{}` names the wire codec {refs} time(s) and is not an approved function of this wire site; a call moved into a wrapper is a new way to write a chunk without its free bits",
+                    f.as_deref().unwrap_or("(no function)")
+                )),
+                None => problems.push(format!("{rel}:{line}: names the wire codec and is not a wire site")),
+            }
+        }
+        // Each production call of the record encoder sits in an approved function.
+        for (idx, (n, c)) in code.iter().enumerate() {
+            if !names_the_encoder(c) {
+                continue;
+            }
+            let f = enclosing_fn(&code, idx);
+            let ok = f.as_deref().and_then(|name| encoders.iter().position(|(ef, en)| ef == rel && *en == name));
+            match ok {
+                Some(i) => encoder_seen[i] = true,
+                None => problems.push(format!(
+                    "{rel}:{n}: `{}` calls `chunk_record::encode` and is not an approved encoder; a chunk record is built by `World::chunk_record_bytes`, which obtains the free mask",
+                    f.as_deref().unwrap_or("(no function)")
+                )),
             }
         }
         let joined: String = code.iter().map(|(_, c)| format!("{c}\n")).collect();
@@ -155,11 +248,19 @@ fn lint_sources(files: &[(String, String)], sites: &[(&str, usize, &str)]) -> Ve
             problems.push(format!("{rel}: {m}"));
         }
     }
-    for (i, (file, count, why)) in sites.iter().enumerate() {
-        if !seen[i] && !TEST_ONLY_TODAY.contains(file) {
-            problems.push(format!("allow-list entry is stale ({file}: {why}): the file is not read"));
+    for (i, (file, name, count, why)) in sites.iter().enumerate() {
+        let read = files.iter().any(|(rel, _)| rel == file);
+        if !read && !TEST_ONLY_TODAY.contains(file) {
+            problems.push(format!("allow-list entry is stale ({file}::{name}: {why}): the file is not read"));
+        } else if read && !seen[i] {
+            problems.push(format!("allow-list entry is stale ({file}::{name}: {why}): the function names no wire reference"));
         } else if seen[i] && *count == 0 {
-            problems.push(format!("allow-list entry is stale ({file}: {why}): it pins no reference"));
+            problems.push(format!("allow-list entry is stale ({file}::{name}: {why}): it pins no reference"));
+        }
+    }
+    for (i, (file, name)) in encoders.iter().enumerate() {
+        if !encoder_seen[i] && files.iter().any(|(rel, _)| rel == file) {
+            problems.push(format!("encoder entry is stale ({file}::{name}): the function does not call `chunk_record::encode`"));
         }
     }
     problems
@@ -186,31 +287,61 @@ fn the_record_lint_reads_a_line_as_the_spec_says() {
     }
 }
 
-/// [D] (S3, review of C4, 2026-11-19): a fixture for each dodge the review found. The list is a
-/// small one of its own, so the fixtures do not depend on the real tree.
+/// [D] (S3, review of C4, 2026-11-19), extended [D] (S3, review of C3r, 2026-11-19): a fixture for each dodge
+/// the reviews found. The lists are small ones of their own, so the fixtures do not depend on the real tree.
 #[test]
 fn the_record_lint_fails_each_dodge_and_passes_the_clean_tree() {
-    const SITES: &[(&str, usize, &str)] = &[("chunk.rs", 1, "defines the codec")];
+    const SITES: &[(&str, &str, usize, &str)] = &[("chunk.rs", "wire_bytes", 1, "defines the codec")];
+    const ENCODERS: &[(&str, &str)] = &[("world.rs", "chunk_record_bytes")];
     let file = |rel: &str, text: &str| (rel.to_string(), text.to_string());
     let clean = [
         file("chunk.rs", "pub fn wire_bytes(&self) -> Vec<u8> { v }\n"),
         file("save.rs", "let bytes = world.chunk_record_bytes(key, chunk);\n"),
-        file("world.rs", "crate::chunk_record::encode(chunk, self.persistable_free_mask(key))\n"),
+        file("world.rs", "pub fn chunk_record_bytes(&self) -> Vec<u8> {\n    crate::chunk_record::encode(chunk, self.persistable_free_mask(key))\n}\n"),
     ];
-    assert_eq!(lint_sources(&clean, SITES), Vec::<String>::new(), "the clean fixture passes");
+    assert_eq!(lint_sources(&clean, SITES, ENCODERS), Vec::<String>::new(), "the clean fixture passes");
 
     // Dodge 1: a new helper in an allowed file hands a saver the bytes with no mask. The file stays
-    // on the list, so only the pinned count can catch it.
+    // on the list, and so does the function that makes the one pinned reference.
     let helper = [
         file("chunk.rs", "pub fn wire_bytes(&self) -> Vec<u8> { v }\npub fn plain_bytes(&self) -> Vec<u8> { self.wire_bytes() }\n"),
         file("save.rs", "let bytes = chunk.plain_bytes();\n"),
     ];
-    let problems = lint_sources(&helper, SITES);
+    let problems = lint_sources(&helper, SITES, ENCODERS);
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].starts_with("chunk.rs: names the wire codec 2 times and the list pins 1"), "{problems:?}");
+    assert!(problems[0].starts_with("chunk.rs:2: `plain_bytes` names the wire codec 1 time(s) and is not an approved function"), "{problems:?}");
     // A reference in test code of an allowed file is not counted.
     let tested = [file("chunk.rs", "pub fn wire_bytes(&self) -> Vec<u8> { v }\n#[cfg(test)]\nmod tests {\n fn t() { c.wire_bytes(); }\n}\n")];
-    assert_eq!(lint_sources(&tested, SITES), Vec::<String>::new());
+    assert_eq!(lint_sources(&tested, SITES, ENCODERS), Vec::<String>::new());
+    // A second reference inside the approved function still fails the count.
+    let twice = [file("chunk.rs", "pub fn wire_bytes(&self) -> Vec<u8> { let a = self.wire_bytes(); a }\n")];
+    let problems = lint_sources(&twice, SITES, ENCODERS);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("chunk.rs: `wire_bytes` names the wire codec 2 times and the list pins 1"), "{problems:?}");
+
+    // Dodge 1b (the review of C3r): the one existing call moved into a wrapper in the same allowed file. The
+    // file's count is unchanged, so only the function pin can catch it; the same for the encoder.
+    const CODEC: &[(&str, &str, usize, &str)] = &[("chunk_record.rs", "encode", 1, "the record codec")];
+    let record_ok = [file("chunk_record.rs", "pub fn encode(c: &Chunk) -> Vec<u8> {\n    c.wire_bytes()\n}\n")];
+    assert_eq!(lint_sources(&record_ok, CODEC, &[]), Vec::<String>::new());
+    let moved = [file(
+        "chunk_record.rs",
+        "pub fn encode(c: &Chunk) -> Vec<u8> {\n    plain(c)\n}\nfn plain(c: &Chunk) -> Vec<u8> {\n    c.wire_bytes()\n}\n",
+    )];
+    let problems = lint_sources(&moved, CODEC, &[]);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems.iter().any(|p| p.starts_with("chunk_record.rs:5: `plain` names the wire codec")), "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("chunk_record.rs::encode") && p.contains("names no wire reference")), "{problems:?}");
+    let wrapped = [
+        file("chunk.rs", "pub fn wire_bytes(&self) -> Vec<u8> { v }\n"),
+        file(
+            "world.rs",
+            "pub fn chunk_record_bytes(&self) -> Vec<u8> {\n    self.encode_with(chunk, self.mask(key))\n}\nfn encode_with(&self, c: &Chunk, m: Option<&FreeMask>) -> Vec<u8> {\n    crate::chunk_record::encode(c, m)\n}\n",
+        ),
+    ];
+    let problems = lint_sources(&wrapped, SITES, ENCODERS);
+    assert!(problems.iter().any(|p| p.starts_with("world.rs:5: `encode_with` calls `chunk_record::encode` and is not an approved encoder")), "{problems:?}");
+    assert!(problems.iter().any(|p| p.starts_with("encoder entry is stale (world.rs::chunk_record_bytes)")), "{problems:?}");
 
     // Dodge 2: a production call that encodes a record with no mask, on one line or over several,
     // with a type annotation, with the encoder imported bare, or taken as a value.
@@ -224,28 +355,47 @@ fn the_record_lint_fails_each_dodge_and_passes_the_clean_tree() {
         ("as a value", "chunks.iter().map(chunk_record::encode);\n"),
     ] {
         let dodge = [file("save.rs", text)];
-        let problems = lint_sources(&dodge, &[]);
-        assert_eq!(problems.len(), 1, "{what}: {problems:?}");
-        assert!(problems[0].starts_with("save.rs: "), "{what}: {problems:?}");
+        let problems = lint_sources(&dodge, &[], &[]);
+        assert!(!problems.is_empty() && problems.iter().all(|p| p.starts_with("save.rs")), "{what}: {problems:?}");
+        assert!(problems.iter().any(|p| !p.contains("not an approved encoder")), "{what}: the maskless reading itself fires: {problems:?}");
     }
-    // Calls that carry a mask pass, in any shape; so does a maskless encode in test code.
-    for text in [
-        "let b = chunk_record::encode(chunk, free);\n",
-        "let b = chunk_record::encode(chunk, Some(&mask));\n",
-        "let b = chunk_record::encode(chunk, self.free.get(&key));\n",
-        "let b = chunk_record::encode(c, w.persistable_free_mask(key)); // not None\n",
-        "#[cfg(test)]\nmod tests {\n fn t() { chunk_record::encode(c, None); }\n}\n",
+    // Dodge 3 (the review of C3r): the module (or the encoder) renamed by an import, so the call that follows
+    // carries no `chunk_record::encode` path. The import itself fails.
+    for (what, text) in [
+        ("crate alias", "use crate::chunk_record as record;\nlet b = record::encode(chunk, None);\n"),
+        ("super alias", "use super::chunk_record as record;\nlet b = record::encode(chunk, None);\n"),
+        ("alias in a group", "use crate::{chunk_record as rec, world::World};\nlet b = rec::encode(c, None);\n"),
+        ("self alias", "use crate::chunk_record::{self as rec, FreeMask};\n"),
+        ("encoder alias", "use crate::chunk_record::{encode as enc, FreeMask};\nlet b = enc(c, None);\n"),
+        ("glob", "use crate::chunk_record::*;\nlet b = encode(c, None);\n"),
     ] {
-        let fine = [file("save.rs", text)];
-        assert_eq!(lint_sources(&fine, &[]), Vec::<String>::new(), "{text}");
+        let dodge = [file("save.rs", text)];
+        let problems = lint_sources(&dodge, &[], &[]);
+        assert!(!problems.is_empty() && problems.iter().all(|p| p.starts_with("save.rs: ")), "{what}: {problems:?}");
     }
+    // Calls that carry a mask pass, in any shape (inside the approved function); so does a maskless encode in
+    // test code, and a module named like the lint's text in prose.
+    for body in [
+        "let b = chunk_record::encode(chunk, free);",
+        "let b = chunk_record::encode(chunk, Some(&mask));",
+        "let b = chunk_record::encode(chunk, self.free.get(&key));",
+        "let b = chunk_record::encode(c, w.persistable_free_mask(key)); // not None",
+    ] {
+        let text = format!("fn chunk_record_bytes() {{\n    {body}\n}}\n");
+        let fine = [file("world.rs", &text)];
+        assert_eq!(lint_sources(&fine, &[], ENCODERS), Vec::<String>::new(), "{body}");
+    }
+    let in_test = [file("save.rs", "#[cfg(test)]\nmod tests {\n fn t() { chunk_record::encode(c, None); }\n}\n")];
+    assert_eq!(lint_sources(&in_test, &[], &[]), Vec::<String>::new());
+    let plain_use = [file("save.rs", "use crate::chunk_record::{decode, FreeMask};\nuse crate::chunk_record;\n")];
+    assert_eq!(lint_sources(&plain_use, &[], &[]), Vec::<String>::new());
 
     // A stale entry fails; a test-only entry may match nothing.
-    let stale = lint_sources(&[], SITES);
+    let stale = lint_sources(&[], SITES, &[]);
     assert_eq!(stale.len(), 1, "{stale:?}");
-    assert!(lint_sources(&[], &[("sim_digest.rs", 2, "test-only")]).is_empty());
+    assert!(lint_sources(&[], &[("sim_digest.rs", "digest_chunks", 2, "test-only")], &[]).is_empty());
     // A wire reference outside the list still fails, with its line.
-    let outside = lint_sources(&[file("save.rs", "let a = 1;\nlet b = chunk.wire_bytes();\n")], &[]);
+    let outside = lint_sources(&[file("save.rs", "let a = 1;\nlet b = chunk.wire_bytes();\n")], &[], &[]);
     assert_eq!(outside.len(), 1);
     assert!(outside[0].starts_with("save.rs:2: names the wire codec and is not a wire site"), "{outside:?}");
 }
@@ -266,7 +416,7 @@ fn chunk_files_use_the_record_codec() {
         }
         production.push((rel, text));
     }
-    let problems = lint_sources(&production, WIRE_SITES);
+    let problems = lint_sources(&production, WIRE_SITES, ENCODE_SITES);
     assert!(
         problems.is_empty(),
         "a chunk file is written and read through chunk_record (T §11.2); the wire codec belongs to the wire sites:\n{}",

@@ -1171,8 +1171,14 @@ section. A mask goes with its chunk: it is dropped wherever a chunk is dropped w
   items) is asked: nothing is written, so they have nothing to protect. A save writes the lock with the debits of
   the presettled cells still standing ahead of the cursor added back, so the next restore derives them again and
   none is debited twice. When the stamp reaches a presettled cell it settles it with no further debit and drops
-  it from the set. A presettled cell broken or replaced before then has left the set: its debit is permanent, and
-  the stamp decides it as any other cell. A cancel refunds the lock as it stands (the presettled debits are
+  it from the set. A presettled cell broken or replaced before then has left the set AT ONCE [D] (S3, review of
+  C3r, 2026-11-19): any write that changes the block at its destination (to anything but the planned block's lit
+  twin), or its free bit, retires the entry in the world's block-write funnel (`World::set_block`, which every
+  writer reaches: a break, a piston, a blast, a fall, a fire, an operator's edit, a received change, the stamp).
+  Its debit is permanent, so another block that comes to stand there later (a different paid plank a sticky piston
+  pushes in, one placed by hand) is not the plank the debit stood for, and the stamp decides the cell as any
+  other. The read-time check (`presettled_stands`: the planned block with the same bit) stays as defence in depth,
+  for a writer that bypasses the funnel (below). A cancel refunds the lock as it stands (the presettled debits are
   already taken). The stamp-time settlement above stays for a cell that was not standing at the restore (a match
   placed by hand since). So with a mixed cut (some chunks new, some old, the anchor old) an earlier cell left as
   air can no longer spend the unit a later standing paid block stands for, and a guard can no longer refund a
@@ -1280,13 +1286,46 @@ guard: one still standing as presettled (its block or the lit twin, with the sam
 Works block still gets `ensure_device_and_record`), and the cell leaves the set either way. Every save builder writes
 its anchors through `plan::anchor_for_save` (`save::build_world_save`, which the handover pack uses, `save::save_world`,
 `save::autosave_world_with` and `GameServer::encode_world_dat`), which adds back one unit for each debited cell still
-standing as presettled. "Broken or replaced" is read where it matters, at the stamp and at a save: a break undone by an
-identical placement before either reads the cell is not seen, and the player's own block then stands for the unit, so
-nothing is lost or made. Tests: `plan_cut_matrix.rs` (120 combinations on real files, each ending with exactly the
-units locked at the start; the review's finding 2, a foreign Plot restored by the cut; every restore site and the
+standing as presettled. (C3r read "broken or replaced" lazily, at the stamp and at a save, and claimed an identical
+replacement costs nothing across saves. That was wrong, review of C3r BLOCKER 2: a mined cell refilled by a different
+paid plank looked untouched at the next clean save, so its unit was added back beside the mined item. C3s retires on
+write, below.) Tests: `plan_cut_matrix.rs` (120 combinations on real files (C3s: every unit conserved or lost, eight losses named in §15, none made); the review's finding 2, a foreign Plot restored by the cut; every restore site and the
 add-back; the finding 11 pin, §15), C4's mixed-cut replay in `chunk_records.rs` (no longer ignored), and the two
 replay tests of `plan_review_c3c.rs` and `plan_review_c2h.rs`, which now read the lock after the first two cells and
 every destination's block and bit.
+
+**As built (S3, step C3s): the review of C3r.** Every rule is [D] (S3, review of C3r, 2026-11-19).
+- *Retire-on-write.* `World::set_block` (the one funnel: no writer outside world generation and the whole-section
+  inserts of a load or a stream-in puts a block in a held chunk any other way) retires a presettled entry whose
+  destination it changes to anything but the planned block's lit twin, and `World::set_free_cell` /
+  `clear_free_cell` retire one whose bit changes (`World::retire_presettled`; the check is one `is_empty` on the set
+  unless a build has presettled cells). Writers left uncovered, all of them read by `presettled_stands` instead: a
+  whole section replaced at once (`insert_chunk`, `insert_chunk_with_free`, a column generated or streamed in), and a
+  section dropped (`remove_chunk`, `retain_sections`, `discard_column`); none of them changes a held block of a
+  presettled cell during play. Tests: `a_piston_pushed_replacement_cannot_revive_a_mined_cells_debit` and
+  `a_replacement_placed_by_hand_cannot_revive_a_mined_cells_debit` (`plan_cut_matrix.rs`: the review's exact
+  sequence, then the by-hand variant, on real files, counting the lock and the reopened bag).
+- *Keep reconciles once.* `authority_checkpoint::restore` undoes the load's presettlement (`plan::unpresettle`),
+  drops the chunk sections the checkpoint does not bind, puts the layout's empty ones back and presettles again
+  (`plan::presettle_on_restore`) from the saved lock, so a paid plank in an unbound older file is never debited
+  and then removed with its file. Test: `a_stale_chunk_file_under_a_live_empty_section_restores_empty`
+  (`authority_checkpoint.rs`).
+- *Profile export.* A size refusal of any listed world refuses the whole `.axeprofile` export, naming the world,
+  before the download bridge is called (`world_archive::profile_repack_failure`, the one decision, with the Plan
+  author refusal; any other re-pack failure still skips the world and says so). Test:
+  `a_size_refusal_refuses_the_whole_profile_export_naming_the_world`.
+- *Canonical anchor rows.* `save::build_world_save` (the manual save and a handover's capture), the web `save_world`
+  and `autosave_world_with` call `WorldSave::sort_unordered_rows` as the server's `world.dat` already did. Test:
+  `two_equivalent_worlds_with_their_anchors_inserted_in_opposite_orders_save_the_same_bytes`.
+- *The matrix is the real thing.* The stamps and the completion run through the machine phase (`GameServer::tick`,
+  so the plaque and the leftovers' spill are production's), the dedicated server opens with one local seat whose bag
+  the save restores, and the units are counted from the reopened bag, the ground items and the cells. The 24 rows
+  that select mining with an old outside chunk mine nothing and say so in their name. The restore-site test also runs a
+  handover successor (`handover::checkpoint::tests::a_handed_over_plan_is_presettled_by_the_successor`) and a Keep
+  restore (`a_successor_and_a_keep_restore_presettle_a_handed_over_plan`).
+- *Two interrupted-save exceptions, no mechanism (the stop rule), listed in §15:* a piston-displaced paid plank
+  (pinned by `a_piston_displaced_paid_plank_and_a_cut_save_make_two_from_one_known_limit`) and a failed chunk write
+  beside one that succeeds.
 
 **Every site that takes or checks a placed block** asks `places::free_here(world, cell, block) -> bool` (above), and passes the answer through reservation, prediction, execution and
 recovery, not only to the final take, or the client, the joiner shadow and the Strict window disagree:
@@ -2339,7 +2378,11 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   | Hearth views, the Hearth return (S1, S4) | memory only | nothing | not saved |
 
   After a whole save every rule above changes nothing, so restore-equivalence (§11.1) and a Keep restore's check
-  that it rebuilt the server its checkpoint binds both still hold. Tests cut a save after any number of chunk writes
+  that it rebuilt the server its checkpoint binds both still hold, with one accepted exception on the Plan row
+  [D] (S3, review of C3r, 2026-11-19): a matching PAID plank placed by hand ahead of a build's cursor, then a clean
+  save, then a cancel. Cancelled at once, the build refunds its full lock; reopened first, the restore presettles
+  the plank and debits one unit, so the cancel refunds one unit less. That is a loss, never a gain, and it is
+  accepted (the hand-placed plank stands for the unit). Tests cut a save after any number of chunk writes
   and before `world.dat`, through a test-only cut in `write_world_folder_at`, `autosave_world_with` and
   `commit_world_files`, as `save::first_save_cut` and `joiner_stage::Cut` already do for the first save and the
   joiner sidecars.
@@ -2399,9 +2442,12 @@ save and the web import re-pack return the error before any IndexedDB write, and
 backup and `.axeprofile`) returns it before any file is written. `pack_world` appends chunks in coordinate order, so equal worlds
 pack to equal bytes. Decoding and encoding drop a free bit on an air cell as on an unplaced one (`Chunk::placed_solid_words`).
 The lint also pins the number of wire-name references in each allowed file and fails a production
-`chunk_record::encode(.., None)`. One case
-is pinned and ignored: a Plan resumed from a MIXED cut (the paid chunk new, the free chunk old) under `--no-lend` can still turn
-one locked unit into two paid blocks (review of C3c, BLOCKER 1); a later step fixes it with a restore-time reconciliation.
+`chunk_record::encode(.., None)`. [D] (S3, review of C3r, 2026-11-19): the pins are now per FUNCTION (each wire
+reference must sit in the function the list names, and the one production call of `chunk_record::encode` in
+`World::chunk_record_bytes`), so a call moved into a wrapper in an allowed file fails, and an import that renames the
+module or the encoder (`use crate::chunk_record as ..`, `chunk_record::{encode as ..}`, `{self as ..}`, a glob) fails
+outright. The mixed-cut replay under `--no-lend` is no longer pinned or ignored: C3r's restore-time reconciliation
+fixed it, and `a_plan_build_resumed_after_an_interrupted_save_pays_nothing_twice` runs it.
 
 ### 11.3 Wire
 `PROTOCOL_VERSION` bumps once per slice that adds ids or wire fields.
@@ -2986,9 +3032,30 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - A server save whose chunk write fails while another succeeds still commits `world.dat`, so it can lose a paid unit
   of a Plan build: the record's cursor has moved past a paid cell and its lock no longer holds the unit, but the
   chunk that held the stamped block is the old one, so the reload finds air behind the cursor and never revisits it.
-  A loss, never a gain (scanning back and filling the holes would bring back blocks a player mined during the build).
-  Same class as the interrupted-save exceptions of §11.2 [D] (S3, review of C3c, 2026-11-19). Trigger: atomic saves
-  (withholding `world.dat` when a build's chunk write fails).
+  Scanning back and filling the holes would bring back blocks a player mined during the build. Same class as the
+  interrupted-save exceptions of §11.2 [D] (S3, review of C3c, 2026-11-19). **It is not only a loss** [D] (S3,
+  review of C3r, 2026-11-19): when the failed chunk is one that held a MINED Plan plank (the plank restore debited
+  was mined and its item kept, in a chest the same save committed), `world.dat` commits the new chest and the empty
+  lock while the old chunk still holds the paid plank, so the reload finds a plank to presettle with no unit left to
+  debit, and the player holds the chest's plank AND the standing one: two from one. No failure-injection seam exists
+  for one failing chunk write beside one that succeeds (the cut seam stops before `world.dat`, which a commit with a
+  failed write needs), so it is not pinned by a test. Referred to the owner. Trigger: atomic saves (withholding
+  `world.dat` when a build's chunk write fails).
+- A completed build's plaque overrides its centre cell, and a replay can have paid that cell [D] (S3, review of C3r,
+  2026-11-19): a one-paid row (three cells, one unit) completes in the session's second machine phase, the plaque
+  taking the free centre cell, and the next save is cut after the chunk files. If the replay then has nothing free (a
+  `--no-lend` host, or the Place removed since) and the outside chunk is the old one, the centre cell (holding the
+  plaque) is stamped PAID with the one unit and the completion's plaque overrides it again: the unit is lost, never
+  made. The matrix lists these eight combinations (`ACCEPTED_LOSSES` in `plan_cut_matrix.rs`); every other of the 120
+  conserves its units exactly or loses none.
+- A piston can displace a stamped paid plank before a cut save: two from one [D] (S3, review of C3r, 2026-11-19). A
+  Plan stamps a paid plank away from the future plaque, a plain piston pushes it outside the footprint and retracts,
+  and the next save is cut after the chunk files (both cells in one chunk) and before `world.dat`. The restore sees
+  air at the planned cell, so nothing is presettled and the old unit stays locked; the replay stamps a second paid
+  plank, and the displaced original stands beside it. Pinned by
+  `a_piston_displaced_paid_plank_and_a_cut_save_make_two_from_one_known_limit`. No Plan mechanism can tell a stamped
+  plank that moved from one that was never stamped (the stop rule), so it is referred to the owner. Same class as
+  the interrupted-save exceptions (§11.2). Trigger: atomic saves.
 - A save cut after a chunk write can bring a laid captured Plan (or other face attachment) back on the block a Plan
   stamp put in its cell since: the old record lays it on the new block, which the reload presettles and the stamp
   settles without writing, so nothing is recovered from it. The Plan is RETAINED on the stamped block, still there to
