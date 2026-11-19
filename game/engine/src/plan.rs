@@ -1964,6 +1964,21 @@ pub fn presettle_on_restore(world: &mut World) {
     }
 }
 
+/// Undo a restore's presettlement [D] (S3, review of C3r, 2026-11-19): every debit it took goes back into its
+/// build's lock and the set is emptied, so the locks are the saved ones again. A Keep restore calls it right
+/// after the load and before it drops the chunk sections the checkpoint does not bind, then reconciles once
+/// more (`presettle_on_restore`) over the sections that remain: presettlement must never see a block that
+/// section removal then takes away, which would leave its unit debited for a block that is not there.
+pub fn unpresettle(world: &mut World) {
+    for (pos, cells) in std::mem::take(&mut world.presettled) {
+        if let Some(data) = world.construction_anchors.get_mut(&pos) {
+            for entry in cells.values().filter(|entry| entry.debited) {
+                add_locked(&mut data.locked_materials, entry.planned);
+            }
+        }
+    }
+}
+
 /// The anchor record a save writes for the build at `pos` [D] (S3, review of C3c, 2026-11-19): `data` with the
 /// debits of its presettled cells that still stand as presettled, ahead of the cursor, added back to the lock, so the next restore
 /// derives them again and nothing is debited twice across restores. No field is added to the record. Every

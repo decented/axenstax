@@ -1779,3 +1779,83 @@ fn a_handover_pack_refuses_a_chunk_file_of_a_wrong_length() {
         assert!(result.is_ok(), "{len} bytes is a chunk record");
     }
 }
+
+/// Tier 3 S3 C3s (T §6.2, T §11.2), [D] (S3, review of C3r, 2026-11-19): a Plan build carried by a handover
+/// reaches the successor presettled. The source holds a three-plank build (nothing free: no Place) with its
+/// first two paid planks standing; the pack's save is the handover's own (`save::build_world_save`, which adds
+/// the presettled debits back, here none, so the lock is the source's three). The successor's working copy,
+/// loaded the way a world is loaded, debits the two standing planks (one unit left) and ends with three paid
+/// planks from three units. Called by
+/// `test_integration::plan_cut_matrix::a_successor_and_a_keep_restore_presettle_a_handed_over_plan`.
+pub(crate) fn a_handed_over_plan_is_presettled_by_the_successor() {
+    use crate::block::OAK_PLANKS as PLANK;
+    use crate::plan::{CapturedCell, ConstructionAnchorData, PlanData};
+    let t = Temp::new();
+    let f = Fixture::new();
+    let anchor = (400, 63, 420);
+    let mut design = PlanData::debug_3x3_stone();
+    (design.width, design.depth, design.height) = (3, 1, 1);
+    design.cells = (0..3u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK }).collect();
+    let mut world = World::new();
+    world.set_block(anchor.0, anchor.1, anchor.2, crate::block::DIRT);
+    world.place_player_block(anchor.0, anchor.1 + 1, anchor.2, PLANK);
+    world.place_player_block(anchor.0 + 1, anchor.1 + 1, anchor.2, PLANK);
+    world.construction_anchors.insert(
+        anchor,
+        ConstructionAnchorData {
+            plan: design,
+            rotations: 0,
+            anchor,
+            placed_index: 0,
+            locked_materials: vec![crate::item::ItemStack::new_block(PLANK, 3)],
+            is_creative_build: false,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    );
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0);
+    // The handover's own rows for the anchors (`build_world_save` adds the presettled debits back), in the pack's
+    // neutral save (no personal attribution).
+    let record = crate::save::build_world_save(&world, std::slice::from_ref(&slot), 42, &[], &[], None, None).expect("the handover's record");
+    let mut save = neutral_save(42);
+    save.construction_anchors = record.construction_anchors;
+    let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    let packed = pack(
+        CheckpointSource { meta: &meta, save: &save, world: &world, disk_chunks: None, exhibit_dir: None, participants: &[] },
+        f.binding(vec![]),
+        &t.0,
+    )
+    .unwrap();
+    let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+    feed(&mut import, packed.archive());
+    let receipt = import.complete(0, &mut import::NoFault).unwrap();
+    let _root = crate::save::WorldsRootGuard::new("c3s-handover-plan");
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+    copy_tree(&receipt.working_world(), &crate::save::world_dir("c3s-successor"));
+    let mut back = World::new();
+    crate::save::load_world_writing_nothing("c3s-successor", &mut back).expect("the working copy loads");
+    let locked = |w: &World| -> u32 {
+        w.construction_anchors[&anchor].locked_materials.iter().map(|s| u32::from(s.count)).sum()
+    };
+    assert_eq!(locked(&back), 1, "the successor's restore debited the two standing paid planks");
+    assert_eq!(back.presettled.get(&anchor).map(|s| s.len()), Some(2), "both are presettled");
+    while !crate::plan::build_is_complete(&back, anchor) {
+        crate::plan::tick_build_reporting(&mut back, anchor);
+    }
+    let paid = (0..3).filter(|dx| back.get_block(anchor.0 + dx, anchor.1 + 1, anchor.2) == PLANK && !back.is_free_cell(anchor.0 + dx, anchor.1 + 1, anchor.2)).count();
+    assert_eq!(paid, 3, "three paid planks from three units");
+    let done = crate::plan::complete_build(&mut back, anchor).expect("completed");
+    assert!(done.leftovers.is_empty(), "nothing is returned: {:?}", done.leftovers);
+}

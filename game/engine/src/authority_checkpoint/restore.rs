@@ -119,8 +119,14 @@ impl GameServer {
         // empty, or never held it, and left an older file in the folder. Keeping it would
         // put its blocks into a section the run held empty and refuse a good root.
         let bound: ahash::AHashSet<(i32, i32, i32)> = manifest.iter().filter_map(|(key, _)| chunk_key(key)).collect();
+        // [D] (S3, review of C3r, 2026-11-19) — the load presettled each Plan build against every chunk file in
+        // the folder, bound or not. Undo that, drop the sections the checkpoint does not bind, put the layout's
+        // empty ones back, and reconcile once: from the saved lock, over the blocks that remain. A paid plank
+        // in an unbound older file would otherwise have its unit debited and then be removed with its file.
+        crate::plan::unpresettle(&mut server.world);
         server.world.retain_sections(|key| bound.contains(key));
         restored.apply_layout(&mut server);
+        crate::plan::presettle_on_restore(&mut server.world);
         let found = super::manifest::entries(&server).map_err(RestoreError::Fault)?;
         // The state records have been checked as they lie, and what they restore is
         // checked by the last comparison below.

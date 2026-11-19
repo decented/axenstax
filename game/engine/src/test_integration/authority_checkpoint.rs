@@ -501,8 +501,15 @@ fn evicted_and_dropped_columns_stay_so() {
 /// A section the run holds live and empty, while a non-empty file of the same
 /// position lies in the folder (the file of an earlier life of that column, never
 /// deleted): the restore leaves it empty, and the root is good.
+///
+/// [D] (S3, review of C3r, 2026-11-19): the stale file holds a PAID plank at the planned cell of a Plan build
+/// whose one locked plank is still in the lock (the run's section was empty there). The restore reconciles the
+/// build once, after the unbound file is dropped, so the lock is left intact: presettling first would debit the
+/// unit against the plank of a file the restore then removes, leaving an empty cell and an empty lock.
 #[test]
 fn a_stale_chunk_file_under_a_live_empty_section_restores_empty() {
+    use crate::block::OAK_PLANKS;
+    use crate::plan::{CapturedCell, ConstructionAnchorData, PlanData};
     let _root = WorldsRootGuard::new("keep-s3a-stale-section");
     let mut a = fixture("ckpt-stale-section", 1);
     run_to(&mut a, 20);
@@ -512,15 +519,39 @@ fn a_stale_chunk_file_under_a_live_empty_section_restores_empty() {
         .find(|cy| !a.server.world.has_chunk(cx, *cy, cz))
         .expect("a free section");
     a.server.world.insert_chunk(cx, cy, cz, crate::chunk::Chunk::new());
+    // The build: one plank locked, its destination the stale plank's cell (1, 1, 1) of the section.
+    let planned = (cx * 16 + 1, cy * 16 + 1, cz * 16 + 1);
+    let anchor = (planned.0, planned.1 - 1, planned.2);
+    let mut plan = PlanData::debug_3x3_stone();
+    (plan.width, plan.depth, plan.height) = (1, 1, 1);
+    plan.cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: OAK_PLANKS }];
+    a.server.world.construction_anchors.insert(
+        anchor,
+        ConstructionAnchorData {
+            plan,
+            rotations: 0,
+            anchor,
+            placed_index: 0,
+            locked_materials: vec![crate::item::ItemStack::new_block(OAK_PLANKS, 1)],
+            is_creative_build: false,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    );
     settle(&mut a);
     a.server.persist_authority().expect("persists");
     let mut stale = crate::chunk::Chunk::new();
-    stale.set(1, 1, 1, crate::block::STONE);
+    stale.set(1, 1, 1, OAK_PLANKS);
     let file = crate::save::world_dir("ckpt-stale-section").join("chunks").join(format!("{cx}_{cy}_{cz}.chunk"));
     std::fs::write(&file, crate::chunk_record::encode(&stale, None)).expect("writes the stale file");
     let bytes = a.server.checkpoint().expect("checkpoints");
     let b = restore(&a, &bytes).expect("a good root restores with a stale file under a live empty section");
     assert!(b.world.get_chunk(cx, cy, cz).is_some_and(|c| c.is_empty()), "the section comes back empty");
+    assert_eq!(b.world.get_block(planned.0, planned.1, planned.2), crate::block::AIR, "the stale plank is gone");
+    let locked: u32 = b.world.construction_anchors[&anchor].locked_materials.iter().map(|s| u32::from(s.count)).sum();
+    assert_eq!(locked, 1, "the build keeps its locked plank: nothing was presettled against the unbound file");
+    assert!(b.world.presettled.is_empty(), "and no cell is presettled");
 }
 
 /// A restored joiner has what its sidecar and the checkpoint carry, and a save

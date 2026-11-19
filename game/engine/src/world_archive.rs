@@ -123,6 +123,28 @@ pub fn unpack_world_for_import(
     Ok((meta, save, images))
 }
 
+/// How the size refusal of [`pack_world`] begins: the one text a caller reads it by (`profile_repack_failure`).
+pub const PACK_SIZE_REFUSAL_LEAD: &str = "This world is too large to save as one archive";
+
+/// What the web `.axeprofile` export does with a world it could not re-pack [D] (S3, review of C3r,
+/// 2026-11-19): `Err` is a refusal of the WHOLE export, with the line to show (the Plan author preflight, and a
+/// size refusal, which names the world); `Ok` is a world skipped and counted (a blob that would not read).
+/// A bundle replaces the player's earlier backup, so one that silently leaves a world out is a worse file
+/// than none: only a failure that is not about this world's content is allowed to skip it. The download bridge
+/// is never called after an `Err`.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn profile_repack_failure(world_name: &str, err: &str) -> Result<(), String> {
+    if err == crate::world_export::PLAN_AUTHOR_REFUSAL {
+        return Err(format!("{err} ({world_name})"));
+    }
+    if err.starts_with(PACK_SIZE_REFUSAL_LEAD) {
+        return Err(format!(
+            "No profile backup was made: the world \"{world_name}\" is too large to export. Export your other worlds one at a time, or make that world smaller."
+        ));
+    }
+    Ok(())
+}
+
 /// Re-pack an owner-persistence blob (which carries the secret) as a
 /// shareable archive with the secret stripped. Used by the web Backup download
 /// and the web `.axeprofile` export, which start from the raw IndexedDB blob.
@@ -267,7 +289,7 @@ fn pack_world_within(
     })();
     if counted.exceeded {
         return Err(format!(
-            "This world is too large to save as one archive (over {limit} bytes before compression); nothing was changed."
+            "{PACK_SIZE_REFUSAL_LEAD} (over {limit} bytes before compression); nothing was changed."
         ));
     }
     built?;
@@ -1019,6 +1041,71 @@ pub(crate) mod tests {
 
         // The public funnel packs a world this size under the real limit.
         assert_eq!(pack_world(&meta, &save, &world, &[]).expect("packs"), open);
+    }
+
+    /// [D] (S3, review of C3r, 2026-11-19): a size refusal of any listed world refuses the whole profile
+    /// export, naming the world, before the download bridge is called (the web export reads the verdict
+    /// through `profile_repack_failure`, the one decision; the bridge call itself is wasm-only). A refusal
+    /// that is not about the world's content (a blob that would not read) still only skips the world.
+    #[test]
+    fn a_size_refusal_refuses_the_whole_profile_export_naming_the_world() {
+        let mut world = World::new();
+        world.set_block(0, 64, 0, block::STONE);
+        let meta = WorldMeta::new("big");
+        let size = pack_world_within(&meta, &minimal_world_save(3), &world, &[], 1_000).err().expect("over the limit");
+        assert!(size.starts_with(PACK_SIZE_REFUSAL_LEAD), "{size}");
+        let refusal = profile_repack_failure("Castle", &size).expect_err("a size refusal refuses the export");
+        assert!(refusal.contains("Castle") && refusal.contains("No profile backup was made"), "{refusal}");
+        // The Plan author preflight still refuses, naming the world.
+        let plan = profile_repack_failure("Castle", crate::world_export::PLAN_AUTHOR_REFUSAL).expect_err("refused");
+        assert!(plan.contains("Castle") && plan.starts_with(crate::world_export::PLAN_AUTHOR_REFUSAL), "{plan}");
+        // A blob that would not read is skipped and counted, as before.
+        assert_eq!(profile_repack_failure("Castle", "not a gzip stream"), Ok(()));
+    }
+
+    /// [D] (S3, review of C3r, 2026-11-19): anchor rows follow no hash order in any save builder. Two
+    /// equivalent worlds whose ten construction anchors were inserted in opposite orders (each map has its own
+    /// hash state) save to the same `world.dat` bytes through the handover's record, the manual save and the
+    /// autosave.
+    #[test]
+    fn two_equivalent_worlds_with_their_anchors_inserted_in_opposite_orders_save_the_same_bytes() {
+        let anchor = |at: (i32, i32, i32)| crate::plan::ConstructionAnchorData {
+            plan: crate::plan::PlanData::debug_3x3_stone(),
+            rotations: 0,
+            anchor: at,
+            placed_index: 0,
+            locked_materials: vec![crate::item::ItemStack::new_block(block::STONE, 9)],
+            is_creative_build: false,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        };
+        let spots: Vec<(i32, i32, i32)> = (0..10).map(|i| (i * 40 + 3, 64, 7 - i)).collect();
+        let build = |order: &[(i32, i32, i32)]| {
+            let mut w = World::new();
+            for &at in order {
+                w.construction_anchors.insert(at, anchor(at));
+            }
+            w
+        };
+        let mut backwards = spots.clone();
+        backwards.reverse();
+        let (a, b) = (build(&spots), build(&backwards));
+        let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0);
+        let slots = std::slice::from_ref(&slot);
+        let record = |w: &World| {
+            let save = crate::save::build_world_save(w, slots, 42, &[], &[], None, None).expect("a record");
+            crate::save_format::encode_world_save(&save).expect("encodes")
+        };
+        assert_eq!(record(&a), record(&b), "the handover's record (and the manual save's) is canonical");
+        let _root = crate::save::WorldsRootGuard::new("c3s-anchor-order");
+        for (name, w) in [("anchors-a", &a), ("anchors-b", &b)] {
+            crate::save::save_world(name, w, slots, 42, &[], &[], None, None).expect("saves");
+            crate::save::autosave_world(name, w, slots, 42, &[], &[], None, None).expect("autosaves");
+        }
+        let read = |name: &str, rel: &str| std::fs::read(crate::save::world_dir(name).join(rel)).expect("a world.dat");
+        assert_eq!(read("anchors-a", "world.dat"), read("anchors-b", "world.dat"), "the manual save");
+        assert_eq!(read("anchors-a", "autosave/world.dat"), read("anchors-b", "autosave/world.dat"), "the autosave");
     }
 
     /// [D] (S3, review of C4, 2026-11-19): chunk members are appended in coordinate order, so two
