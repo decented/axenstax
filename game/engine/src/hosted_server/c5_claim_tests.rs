@@ -304,10 +304,13 @@ fn the_pack_flight_branch_clears_the_claims_with_the_edits() {
         edit_free: vec![true],
         ..Default::default()
     });
-    j.hs.tick();
+    for _ in 0..3 {
+        j.pump();
+    }
+    assert!(j.sp().is_present_and_alive(), "the seat is still in the world: a claim left behind would have released the Strict seat");
     assert!(
         matches!(j.rc.state, crate::remote_client::ConnectionState::Connected { .. }),
-        "the session is still up: a claim left behind would have failed the Strict seat closed",
+        "and its session is still up",
     );
     assert_eq!(j.hs.server.world.get_block(cell[0], cell[1], cell[2]), AIR, "the edit was refused, not applied");
 }
