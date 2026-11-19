@@ -175,7 +175,7 @@ impl Rig {
             mined: mined.to_vec(),
             edit_hands,
             ..Default::default()
-        };
+        }.with_paid_claims();
         self.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     }
 

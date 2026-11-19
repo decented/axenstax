@@ -523,7 +523,7 @@ fn a_break_into_a_full_shadow_still_grants_its_whole_yield() {
             tool: crate::inventory::item_to_wire_full(&Item::Tool(wood)),
         }],
         ..Default::default()
-    };
+    }.with_paid_claims();
     rig.joiners[0].client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     rig.tick();
     assert_eq!(rig.world().get_block(floor.0, floor.1, floor.2), block::AIR);
@@ -565,7 +565,7 @@ fn a_joiner_breaking_a_species_log_is_granted_that_log_block() {
                 tool: crate::inventory::item_to_wire_full(&Item::Tool(axe)),
             }],
             ..Default::default()
-        };
+        }.with_paid_claims();
         rig.joiners[0].client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
         rig.tick();
         assert_eq!(rig.world().get_block(floor.0, floor.1, floor.2), block::AIR, "{species:?}");

@@ -1856,6 +1856,11 @@ impl RemoteClient {
         let fresh_edits = std::mem::take(&mut input.block_changes);
         let mut hands = std::mem::take(&mut input.edit_hands);
         hands.resize(fresh_edits.len(), (u8::MAX, input.held_kind, input.held_id, crate::hands::Hand::Main));
+        // Tier 3 S3 (C5, T §11.3) — and with its free claim, captured when the game loop predicted the edit
+        // (`PendingEdits::push_claimed`); an edit the loop noted none for was never predicted free.
+        let mut frees = std::mem::take(&mut input.edit_free);
+        frees.truncate(fresh_edits.len());
+        frees.resize(fresh_edits.len(), false);
         // C3b-fix-d (A-L3) — and with its own order stamp (one taken now for
         // an edit the game loop noted none for).
         let mut stamps = std::mem::take(&mut self.next_edit_stamps);
@@ -1873,7 +1878,8 @@ impl RemoteClient {
                 .zip(hands)
                 .zip(stamps)
                 .zip(uses)
-                .map(|(((bc, hand), stamp), use_tag)| (bc, hand, stamp, use_tag))
+                .zip(frees)
+                .map(|((((bc, hand), stamp), use_tag), free)| (bc, hand, stamp, use_tag, free))
                 .collect(),
             std::mem::take(&mut input.mined),
         );
@@ -1933,7 +1939,7 @@ impl RemoteClient {
     /// input that carries it. C3b-fix-d (A-L3) — that edit's own stamp, so
     /// what was made before it (after an edit that already went) goes now.
     pub fn first_carried_stamp(&self) -> Option<u64> {
-        self.input_carry_over.first().map(|(_, _, _, stamp)| *stamp)
+        self.input_carry_over.first().map(|(_, _, _, stamp, _)| *stamp)
     }
 
     /// C3b-fix-b (B-M1) — hold `request`, made at order stamp `stamp` while
@@ -2392,12 +2398,12 @@ impl RemoteClient {
     /// Test-only: the `mined` tags still waiting with their edits.
     #[cfg(test)]
     fn carried_tags(&self) -> usize {
-        self.input_carry_over.iter().filter(|(_, tag, _, _)| tag.is_some()).count()
+        self.input_carry_over.iter().filter(|(_, tag, _, _, _)| tag.is_some()).count()
     }
 
     #[cfg(test)]
     fn carried_use_tags(&self) -> usize {
-        self.input_carry_over.iter().filter(|(_, tag, _, _)| tag.as_ref().is_some_and(|t| t.use_tag().is_some())).count()
+        self.input_carry_over.iter().filter(|(_, tag, _, _, _)| tag.as_ref().is_some_and(|t| t.use_tag().is_some())).count()
     }
 }
 
@@ -2427,18 +2433,24 @@ const INPUT_CARRY_OVER_MAX_CHANGES: usize = 16_384;
 /// (`None` for every other edit), (C3a-fix-1, C-M1) the hotbar slot and hand
 /// it was made with, and (C3b-fix-d, A-L3) its order stamp, which never goes
 /// on the wire.
-type PairedEdit = (protocol::BlockChange, Option<protocol::EditTag>, protocol::EditHand, u64);
+///
+/// Tier 3 S3 (C5, T §11.3) — and the fifth member is the edit's free claim (`InputPacket.edit_free`):
+/// captured once when the client predicted the edit, so an edit trimmed from one packet or held back
+/// for a later one keeps its own claim and is judged with it.
+type PairedEdit = (protocol::BlockChange, Option<protocol::EditTag>, protocol::EditHand, u64, bool);
 
 /// Write `edits` into `input`: its block changes in order, and beside them the
 /// tags of the tagged ones, in the same order (the mined ones in `mined`,
-/// C3c-1 the use ones in `use_tags`), and every edit's hand (`edit_hands`, in
-/// step with the block changes).
+/// C3c-1 the use ones in `use_tags`), every edit's hand (`edit_hands`, in
+/// step with the block changes) and (Tier 3 S3, C5) its free claim (`edit_free`).
 fn set_input_edits(input: &mut protocol::InputPacket, edits: &[PairedEdit]) {
-    input.block_changes = edits.iter().map(|(bc, _, _, _)| bc.clone()).collect();
-    input.mined = edits.iter().filter_map(|(_, tag, _, _)| tag.as_ref().and_then(|t| t.mined()).copied()).collect();
+    input.block_changes = edits.iter().map(|(bc, _, _, _, _)| bc.clone()).collect();
+    input.mined = edits.iter().filter_map(|(_, tag, _, _, _)| tag.as_ref().and_then(|t| t.mined()).copied()).collect();
     input.use_tags =
-        edits.iter().filter_map(|(_, tag, _, _)| tag.as_ref().and_then(|t| t.use_tag()).cloned()).collect();
-    input.edit_hands = edits.iter().map(|(_, _, hand, _)| *hand).collect();
+        edits.iter().filter_map(|(_, tag, _, _, _)| tag.as_ref().and_then(|t| t.use_tag()).cloned()).collect();
+    input.edit_hands = edits.iter().map(|(_, _, hand, _, _)| *hand).collect();
+    // Tier 3 S3 (C5) — and every edit's free claim, from the same list, so the two stay index-aligned.
+    input.edit_free = edits.iter().map(|(_, _, _, _, free)| *free).collect();
 }
 
 /// Serialize a `ClientInput` carrying `edits`, trimming them (newest first)
@@ -2459,17 +2471,19 @@ fn serialize_input_within_cap(
 ) -> (Vec<u8>, Vec<PairedEdit>) {
     set_input_edits(input, &edits);
     let packet = protocol::serialize_packet(PacketType::ClientInput, &*input);
-    let Some((first, _, hand, _)) = edits.first() else {
+    let Some((first, _, hand, _, _)) = edits.first() else {
         return (packet, Vec::new());
     };
     if packet.len() <= protocol::MAX_WIRE_PACKET_LEN {
         return (packet, Vec::new());
     }
-    // Each edit dropped frees at least its block change and (C3a-fix-1) its
-    // hand in `edit_hands` (a tagged one, its tag in `mined` or `use_tags`
-    // too), so dropping this many always fits.
+    // Each edit dropped frees at least its block change, (C3a-fix-1) its
+    // hand in `edit_hands` and (Tier 3 S3, C5) its claim's byte in `edit_free`
+    // (a tagged one, its tag in `mined` or `use_tags` too), so dropping this
+    // many always fits.
     let per_change = (bincode::serialized_size(first).expect("a block change sizes")
-        + bincode::serialized_size(hand).expect("a hand sizes")) as usize;
+        + bincode::serialized_size(hand).expect("a hand sizes")
+        + bincode::serialized_size(&false).expect("a claim sizes")) as usize;
     let excess = packet.len() - protocol::MAX_WIRE_PACKET_LEN;
     let keep = edits.len().saturating_sub(excess.div_ceil(per_change));
     log::warn!(
@@ -2493,16 +2507,16 @@ fn serialize_input_within_cap(
 /// tick has nothing to yield and is not sent. A use's edit already has its
 /// tag and takes no mined one.
 fn pair_tags_with_edits(
-    edits: Vec<(protocol::BlockChange, protocol::EditHand, u64, Option<protocol::UseTag>)>,
+    edits: Vec<(protocol::BlockChange, protocol::EditHand, u64, Option<protocol::UseTag>, bool)>,
     tags: Vec<protocol::MinedBlock>,
 ) -> Vec<PairedEdit> {
     let mut paired: Vec<PairedEdit> = edits
         .into_iter()
-        .map(|(bc, hand, stamp, use_tag)| (bc, use_tag.map(protocol::EditTag::Use), hand, stamp))
+        .map(|(bc, hand, stamp, use_tag, free)| (bc, use_tag.map(protocol::EditTag::Use), hand, stamp, free))
         .collect();
     for tag in tags {
         let cell = (tag.x, tag.y, tag.z);
-        let free_here = |(bc, t, _, _): &PairedEdit| t.is_none() && (bc.x, bc.y, bc.z) == cell;
+        let free_here = |(bc, t, _, _, _): &PairedEdit| t.is_none() && (bc.x, bc.y, bc.z) == cell;
         let at = paired
             .iter()
             .rposition(|p| free_here(p) && p.0.new_block == crate::block::AIR)
@@ -2537,7 +2551,7 @@ fn tag_cut(edits: &[PairedEdit]) -> usize {
     let mut tagged = 0;
     let mut untagged_cells = std::collections::HashSet::new();
     let mut used_cells = std::collections::HashSet::new();
-    for (i, (bc, tag, _, _)) in edits.iter().enumerate() {
+    for (i, (bc, tag, _, _, _)) in edits.iter().enumerate() {
         let cell = (bc.x, bc.y, bc.z);
         if used_cells.contains(&cell) {
             return i;
@@ -2566,7 +2580,7 @@ fn tag_cut(edits: &[PairedEdit]) -> usize {
 /// waiting), so that op or request goes ahead of it.
 fn order_cut_at(edits: &[PairedEdit], cut: Option<u64>) -> usize {
     match cut {
-        Some(cut) => edits.iter().position(|(_, _, _, stamp)| *stamp > cut).unwrap_or(edits.len()),
+        Some(cut) => edits.iter().position(|(_, _, _, stamp, _)| *stamp > cut).unwrap_or(edits.len()),
         None => edits.len(),
     }
 }
@@ -3045,7 +3059,7 @@ mod tests {
             block_changes: vec![protocol::BlockChange::with_meta(1, 2, 3, 4, 0)],
             ..Default::default()
         };
-        let edits = small.block_changes.iter().map(|bc| (bc.clone(), None, (0, 0, 0, crate::hands::Hand::Main), 0)).collect();
+        let edits = small.block_changes.iter().map(|bc| (bc.clone(), None, (0, 0, 0, crate::hands::Hand::Main), 0, false)).collect();
         let (pkt, trimmed) = serialize_input_within_cap(&mut small, edits);
         assert!(trimmed.is_empty(), "nothing trimmed under the cap");
         assert_eq!(small.block_changes.len(), 1, "a packet under the cap is untouched");
@@ -3057,7 +3071,7 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let edits = big.block_changes.iter().map(|bc| (bc.clone(), None, (0, 0, 0, crate::hands::Hand::Main), 0)).collect();
+        let edits = big.block_changes.iter().map(|bc| (bc.clone(), None, (0, 0, 0, crate::hands::Hand::Main), 0, false)).collect();
         let (pkt, trimmed) = serialize_input_within_cap(&mut big, edits);
         assert!(pkt.len() <= protocol::MAX_WIRE_PACKET_LEN, "{} bytes", pkt.len());
         let (_, payload) = protocol::deserialize_header(&pkt).unwrap();
@@ -3065,7 +3079,7 @@ mod tests {
         // C3a-fix-1 — each edit is 19 bytes on the wire: its 15-byte block
         // change and its 4-byte hand (`edit_hands`); v101: the hand it was
         // made with adds a 4-byte variant index (23 bytes).
-        let per_edit = 15 + 4 + 4;
+        let per_edit = 15 + 4 + 4 + 1; // v104 (C5): and its claim's byte in `edit_free`
         assert!(
             back.block_changes.len() >= protocol::MAX_WIRE_PACKET_LEN / per_edit - 16,
             "only the overflow is trimmed: {} kept",
@@ -3075,7 +3089,7 @@ mod tests {
         assert_eq!(back.block_changes[0].x, 0, "the oldest changes are the ones kept");
         // The trimmed tail is handed back, not lost: kept + trimmed is the lot, in order.
         assert_eq!(back.block_changes.len() + trimmed.len(), 10_000);
-        let xs: Vec<i32> = back.block_changes.iter().chain(trimmed.iter().map(|(b, _, _, _)| b)).map(|b| b.x).collect();
+        let xs: Vec<i32> = back.block_changes.iter().chain(trimmed.iter().map(|(b, _, _, _, _)| b)).map(|b| b.x).collect();
         assert_eq!(xs, (0..10_000).collect::<Vec<_>>());
     }
 
@@ -3115,6 +3129,57 @@ mod tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    /// Tier 3 S3 (C5, T §11.3) — the claim of an edit trimmed off one packet rides with it into the next,
+    /// and what the first packet kept is index-aligned. Claims alternate by x, so a claim shifted onto its
+    /// neighbour anywhere (the cut, the carry-over, a newer edit behind it) fails an assertion.
+    #[test]
+    fn a_trimmed_edit_keeps_its_free_claim_into_the_next_packets() {
+        let claim = |x: i32| x % 2 == 0;
+        let (srv, mut rc) = connected_client();
+        let mut first = input_with(0..10_000);
+        first.edit_free = (0..10_000).map(claim).collect();
+        rc.send_input(&first);
+        let take = |srv: &dyn ServerTransport| -> Vec<(i32, bool)> {
+            let pkt = next_input(srv);
+            assert_eq!(pkt.edit_free.len(), pkt.block_changes.len(), "claims are one to one with the edits in every packet");
+            pkt.block_changes.iter().zip(&pkt.edit_free).map(|(b, f)| (b.x, *f)).collect()
+        };
+        let mut delivered = take(&*srv);
+        assert!(delivered.len() < 10_000, "the first packet had to be trimmed");
+        // A newer edit lands behind the carried-over ones, with its own claim; an edit with no claim noted is paid.
+        let mut newer = input_with([50_000, 50_001]);
+        newer.edit_free = vec![true];
+        rc.send_input(&newer);
+        for _ in 0..10 {
+            delivered.extend(take(&*srv));
+            rc.send_input(&protocol::InputPacket::default());
+        }
+        let mut expect: Vec<(i32, bool)> = (0..10_000).map(|x| (x, claim(x))).collect();
+        expect.extend([(50_000, true), (50_001, false)]);
+        assert_eq!(delivered, expect, "every edit went out once, in order, with the claim it was made with");
+    }
+
+    /// Tier 3 S3 (C5) — `serialize_input_within_cap` counts the claim's byte: an edit costs 24 bytes (15 for
+    /// the change, 8 for its hand, 1 for its claim), so the cut keeps exactly what that sum leaves. A
+    /// count that left the claim out (23) would trim more, and a count that did not trim fewer.
+    #[test]
+    fn serialize_input_within_cap_counts_the_claims_byte() {
+        let n = 10_000usize;
+        let mut input = input_with(0..n as i32);
+        input.edit_free = vec![true; n];
+        let edits: Vec<PairedEdit> =
+            input.block_changes.iter().map(|bc| (bc.clone(), None, (0, 0, 0, crate::hands::Hand::Main), 0, true)).collect();
+        let mut full = input.clone();
+        set_input_edits(&mut full, &edits);
+        let over = protocol::serialize_packet(PacketType::ClientInput, &full).len() - protocol::MAX_WIRE_PACKET_LEN;
+        let (pkt, trimmed) = serialize_input_within_cap(&mut input, edits);
+        let kept = n - trimmed.len();
+        assert_eq!(kept, n - over.div_ceil(15 + 8 + 1), "the cut drops excess / 24 edits, rounded up");
+        assert!(pkt.len() <= protocol::MAX_WIRE_PACKET_LEN, "{} bytes", pkt.len());
+        assert_eq!(input.edit_free.len(), kept, "the kept edits carry their claims");
+        assert!(trimmed.iter().all(|e| e.4), "and the trimmed ones keep theirs");
     }
 
     /// Review fix: the edits `serialize_input_within_cap` trims off one packet
@@ -3280,12 +3345,12 @@ mod tests {
         let paired = pair_tags_with_edits(
             vec![edit(1, crate::block::AIR), edit(1, 3), edit(2, crate::block::TILLED_SOIL)]
                 .into_iter()
-                .map(|e| (e, (0, 0, 0, crate::hands::Hand::Main), 0, None))
+                .map(|e| (e, (0, 0, 0, crate::hands::Hand::Main), 0, None, false))
                 .collect(),
             vec![tag(1), tag(2), tag(9)],
         );
         let tags: Vec<Option<i32>> =
-            paired.iter().map(|(_, t, _, _)| t.as_ref().and_then(|t| t.mined()).map(|m| m.x)).collect();
+            paired.iter().map(|(_, t, _, _, _)| t.as_ref().and_then(|t| t.mined()).map(|m| m.x)).collect();
         assert_eq!(tags, vec![Some(1), None, Some(2)]);
     }
 
@@ -3313,7 +3378,7 @@ mod tests {
         assert_eq!(sent.use_tags, vec![use_tag(2)]);
         assert!(sent.mined.is_empty());
         let paired = pair_tags_with_edits(
-            vec![(edit(2, crate::block::AIR), (0, 0, 0, crate::hands::Hand::Main), 0, Some(use_tag(2)))],
+            vec![(edit(2, crate::block::AIR), (0, 0, 0, crate::hands::Hand::Main), 0, Some(use_tag(2)), false)],
             vec![protocol::MinedBlock { x: 2, y: 64, z: 0, tool: protocol::WireItem::None }],
         );
         assert_eq!(paired[0].1, Some(protocol::EditTag::Use(use_tag(2))), "the use keeps its own tag");

@@ -302,7 +302,7 @@ impl Rig {
             block_changes: vec![protocol::BlockChange { x: pos.0, y: pos.1, z: pos.2, new_block: b, meta }],
             events_applied: c.events,
             ..Default::default()
-        };
+        }.with_paid_claims();
         c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     }
 

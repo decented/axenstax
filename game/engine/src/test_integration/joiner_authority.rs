@@ -174,6 +174,7 @@ pub(super) fn send_edits(
     };
     for &((x, y, z), b) in edits {
         input.block_changes.push(protocol::BlockChange { x, y, z, new_block: b, meta: 0 });
+        input.edit_free.push(false);
     }
     client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
 }
@@ -459,6 +460,7 @@ pub(super) fn send_host_edits(hs: &HostedServer, tick: u64, edits: &[((i32, i32,
         protocol::InputPacket { tick, x: at.x, y: at.y, z: at.z, health: 20.0, ..Default::default() };
     for &((x, y, z), b) in edits {
         input.block_changes.push(protocol::BlockChange { x, y, z, new_block: b, meta: 0 });
+        input.edit_free.push(false);
     }
     hs.local_transports[0]
         .send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));

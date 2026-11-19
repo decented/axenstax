@@ -47,9 +47,16 @@ pub(super) struct Joined {
 /// whose joiner stands on a stone floor; both windows then hold `items`
 /// (slot, stack) and the client's auto-refill is `refill`.
 pub(super) fn joined(tag: &str, items: &[(usize, ItemStack)], refill: bool) -> Joined {
+    joined_in(tag, items, refill, InventoryMode::Strict)
+}
+
+/// [`joined`] in either inventory mode: Tier 3 S3 (C5) drives the free claim through the same rig in
+/// Mirror (`c5_claim_tests`), where the same window is the server's shadow and edits ride the
+/// movement packet.
+pub(super) fn joined_in(tag: &str, items: &[(usize, ItemStack)], refill: bool, mode: InventoryMode) -> Joined {
     let g = crate::save::WorldsRootGuard::new(&format!("c3d-client-edit-{tag}"));
     let mut hs = super::tests::start_room_test_server(&format!("c3d-client-edit-{tag}"), 0);
-    hs.select_inventory_mode(InventoryMode::Strict).expect("a dedicated server selects Strict");
+    hs.select_inventory_mode(mode).expect("a dedicated server selects the mode");
     hs.server.column_streamer = None;
     hs.server.column_refill_per_tick = 0;
     hs.server.difficulty = crate::survival::Difficulty::Peaceful;
@@ -80,7 +87,7 @@ pub(super) fn joined(tag: &str, items: &[(usize, ItemStack)], refill: bool) -> J
     j.pump();
     j.pump();
     j.i = j.rc.player_index().expect("the guest joined") as usize;
-    assert_eq!(j.rc.inventory_mode, InventoryMode::Strict, "the session is Strict");
+    assert_eq!(j.rc.inventory_mode, mode, "the session is in the mode asked for");
     // The joiner holds its column, as a real push would leave it: it hears
     // the server's changes there (B2a), the send-back of a refusal included.
     j.hs.hold_column_for_test(j.i, (40i32.div_euclid(cs), 40i32.div_euclid(cs)));

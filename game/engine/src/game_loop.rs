@@ -17283,53 +17283,65 @@ impl super::GameState {
                                 // Tier 3 S3 (T §6.2) — the placement's free decision, made ONCE here
                                 // from what the hand holds, before any taker runs: a free placement
                                 // takes nothing from the stack (no `take_for_placement`, no refill),
-                                // and the one held block is the pattern. A joined client's claim is
-                                // C5's (its server decides), so it is always paid here.
-                                let free_block = if refusal.is_none() && !self.is_creative && !self.joined() {
-                                    crate::places::hooks::free_placement(
-                                        &self.world,
-                                        self.players[pidx].placeable_id_for(hand),
-                                        (place_x, place_y, place_z),
-                                    )
+                                // and the one held block is the pattern. A local seat reads the
+                                // authority's own Place table (`free_placement`, never mispredicts). A
+                                // joined Mirror seat reads the Places it was told of
+                                // (`places_client::free_placement`) and the answer is the claim its edit
+                                // carries (C5, T §11.3): the server decides, and refuses a claim it
+                                // finds stale. Strict: C5b (its typed `Edit` carries no claim yet, so a
+                                // Strict seat stays paid and keeps its typed router).
+                                let free_block = if refusal.is_none() && !self.is_creative {
+                                    let placeable = self.players[pidx].placeable_id_for(hand);
+                                    let cell = (place_x, place_y, place_z);
+                                    if !self.joined() {
+                                        crate::places::hooks::free_placement(&self.world, placeable, cell)
+                                    } else if self.strict_remote(pidx) {
+                                        None
+                                    } else {
+                                        self.remote_client.as_ref().and_then(|rc| {
+                                            crate::places_client::free_placement(rc.remote_places(), self.world.pace, self.is_creative, placeable, cell)
+                                        })
+                                    }
                                 } else {
                                     None
                                 };
-                                let free_place = free_block.is_some();
-                                let block_to_place = if refusal.is_some() {
-                                    None
+                                // v101 — an off-hand placement on a joined client is stamped with the
+                                // off-hand before any take (`off_edit_hand`), so the server charges it
+                                // there (or, claimed free, charges nothing); nothing a request in
+                                // flight claims is spent.
+                                if self.joined() && hand == crate::hands::Hand::Off && !self.is_creative && refusal.is_none() {
+                                    off_edit_hand = Some(self.edit_hand_of(hand));
+                                }
+                                let (block_to_place, free_place) = if refusal.is_some() {
+                                    (None, false)
                                 } else if self.is_creative {
-                                    self.players[pidx].placeable_id_for(hand)
-                                } else if free_place {
-                                    free_block
-                                } else if hand == crate::hands::Hand::Off {
-                                    // v101 — the off-hand's own rule (no refill).
-                                    // A joined client stamps the edit with the
-                                    // off-hand before the take (`off_edit_hand`),
-                                    // so the server charges it there; nothing a
-                                    // request in flight claims is spent.
-                                    if self.joined() {
-                                        off_edit_hand = Some(self.edit_hand_of(hand));
-                                    }
-                                    let p = &self.players[pidx];
-                                    let claimed = self.joined()
-                                        && p.offhand.as_ref().is_some_and(|s| {
-                                            !self.joiner_actions.can_spend(&p.inventory, &p.crafting_ui, &p.offhand, &s.item, 1)
-                                        });
-                                    if claimed { None } else { self.players[pidx].take_placeable_for(hand) }
-                                } else if self.hand_may_spend(pidx, hand) {
-                                    match self.take_for_placement(pidx, hotbar, [place_x, place_y, place_z], existing, face) {
-                                        crate::strict_edits::PlaceRoute::Legacy(taken) => taken,
-                                        crate::strict_edits::PlaceRoute::Typed(taken) => {
-                                            typed_place = true;
-                                            taken
-                                        }
-                                        crate::strict_edits::PlaceRoute::Wait => {
-                                            self.players[pidx].place_cooldown = BLOCK_PLACE_COOLDOWN_TICKS;
+                                    (self.players[pidx].placeable_id_for(hand), false)
+                                } else {
+                                    crate::places_client::decide_then_take(free_block, || {
+                                        if hand == crate::hands::Hand::Off {
+                                            // v101 — the off-hand's own rule (no refill).
+                                            let p = &self.players[pidx];
+                                            let claimed = self.joined()
+                                                && p.offhand.as_ref().is_some_and(|s| {
+                                                    !self.joiner_actions.can_spend(&p.inventory, &p.crafting_ui, &p.offhand, &s.item, 1)
+                                                });
+                                            if claimed { None } else { self.players[pidx].take_placeable_for(hand) }
+                                        } else if self.hand_may_spend(pidx, hand) {
+                                            match self.take_for_placement(pidx, hotbar, [place_x, place_y, place_z], existing, face) {
+                                                crate::strict_edits::PlaceRoute::Legacy(taken) => taken,
+                                                crate::strict_edits::PlaceRoute::Typed(taken) => {
+                                                    typed_place = true;
+                                                    taken
+                                                }
+                                                crate::strict_edits::PlaceRoute::Wait => {
+                                                    self.players[pidx].place_cooldown = BLOCK_PLACE_COOLDOWN_TICKS;
+                                                    None
+                                                }
+                                            }
+                                        } else {
                                             None
                                         }
-                                    }
-                                } else {
-                                    None
+                                    })
                                 };
                                 if let Some(block_to_place) = block_to_place {
                                     if existing == block::WATER {
@@ -17351,7 +17363,7 @@ impl super::GameState {
                                         place_z,
                                         block_to_place,
                                         author.as_ref(),
-                                        free_place,
+                                        free_place && !self.joined(),
                                     );
                                     self.note_local_author(pidx, [place_x, place_y, place_z], free_place);
                                     // Tier 3 S1 — a Hearth now stands (`apply` checks it does): restore, village hearth or founding, as judged.
@@ -17393,7 +17405,7 @@ impl super::GameState {
                                         .then_some([place_x, place_y + 1, place_z]);
                                     if let Some([ax, ay, az]) = door_top {
                                         let bottom_m = self.world.meta_at(place_x, place_y, place_z);
-                                        self.world.place_player_block_as_deciding(ax, ay, az, block_to_place, author.as_ref(), free_place);
+                                        self.world.place_player_block_as_deciding(ax, ay, az, block_to_place, author.as_ref(), free_place && !self.joined());
                                         self.note_local_author(pidx, [ax, ay, az], free_place);
                                         self.world.set_meta((ax, ay, az), crate::use_edits::door_top_meta(bottom_m));
                                         crate::lighting::update_for_block_change(
@@ -17702,9 +17714,11 @@ impl super::GameState {
                                                         broadcast_change(&self.world, place_x, place_y, place_z, standing),
                                                         before,
                                                         off,
+                                                        free_place,
                                                     );
                                                 }
-                                                None => self.pending_block_changes.push(broadcast_change(&self.world, place_x, place_y, place_z, standing)),
+                                                // Tier 3 S3 (C5) — the claim is the decision made above, once.
+                                                None => self.pending_block_changes.push_claimed(broadcast_change(&self.world, place_x, place_y, place_z, standing), free_place),
                                             }
                                         }
                                     }
@@ -24834,7 +24848,7 @@ impl super::GameState {
         // C3a-fix-1 — the edits, each with the slot and hand it was made
         // with (stamped when the selection changed; the rest are this one's).
         let hand_now = self.edit_hand_now();
-        let (block_changes, edit_hands, edit_stamps, edit_uses) = self.pending_block_changes.take(hand_now);
+        let (block_changes, edit_hands, edit_stamps, edit_uses, edit_free) = self.pending_block_changes.take(hand_now);
         let slot = &self.players[0];
         let input = crate::protocol::InputPacket {
             tick: send_tick,
@@ -24883,6 +24897,9 @@ impl super::GameState {
             // v101 — the raise the tick latched on this input's intent (a shield
             // held up): the server slows the body by it and counts the raise.
             shield_raised: self.net_local_intent.guarding,
+            // Tier 3 S3 (C5) — each edit's free claim, beside the edit (T §11.3): captured once at
+            // prediction, kept through any trimming or holding back by `RemoteClient::send_input`.
+            edit_free,
         };
 
         // Serialize once, send to whichever transport is active

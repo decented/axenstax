@@ -116,6 +116,7 @@ pub(super) fn send_input(
     };
     for &((x, y, z), b) in edits {
         input.block_changes.push(protocol::BlockChange { x, y, z, new_block: b, meta: 0 });
+        input.edit_free.push(false);
     }
     client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
 }
@@ -622,6 +623,7 @@ fn a_frame_that_lands_after_the_fill_is_read_before_its_closed_slot_is_freed() {
     let cell = (at.x.floor() as i32 + 1, at.y as i32, at.z.floor() as i32);
     let mut last = protocol::InputPacket { tick: 1, x: at.x, y: at.y, z: at.z, health: 20.0, ..Default::default() };
     last.block_changes.push(protocol::BlockChange { x: cell.0, y: cell.1, z: cell.2, new_block: block::STONE, meta: 0 });
+    last.edit_free.push(false);
     *late.lock().unwrap() = Some(protocol::serialize_packet(protocol::PacketType::ClientInput, &last));
     drop(client);
 

@@ -145,7 +145,7 @@ fn a_mirror_door_top_takes_the_free_bit_of_the_bottom_half() {
             mined: vec![MinedBlock { x: top[0], y: top[1], z: top[2], tool: WireItem::None }],
             events_applied: rig.c.events,
             ..Default::default()
-        };
+        }.with_paid_claims();
         rig.c.transport.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::ClientInput, &input));
         rig.tick();
         assert_eq!(rig.block(top), block::AIR, "{what}: the top is broken");

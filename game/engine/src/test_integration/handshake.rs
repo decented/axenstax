@@ -272,7 +272,8 @@ fn protocol_version_is_the_pinned_value() {
     // v101 (off-hand plan slice 2): the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
     // v102 — Tier 3 S1 (the Places slice): `WorldRules.pace`.
     // v103 — Tier 3 S2 (the Welcome): `ItemAction::Hearth`, `HearthOp::Welcome`, `ItemNote::NoSuchGuest`.
-    assert_eq!(protocol::PROTOCOL_VERSION, 103);
+    // v104 — Tier 3 S3 (the free claim): `InputPacket.edit_free`, appended.
+    assert_eq!(protocol::PROTOCOL_VERSION, 104);
 }
 
 #[test]

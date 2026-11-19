@@ -236,7 +236,7 @@ impl Rig {
                 .collect(),
             events_applied: self.c.events,
             ..Default::default()
-        };
+        }.with_paid_claims();
         self.c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     }
 
@@ -269,7 +269,7 @@ impl Rig {
             edit_hands: vec![(0, kind, id, crate::hands::Hand::Main)],
             events_applied: self.c.events,
             ..Default::default()
-        };
+        }.with_paid_claims();
         self.c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     }
 
@@ -301,7 +301,7 @@ impl Rig {
             edit_hands: vec![(0, used_kind, used_id, hand)],
             events_applied: self.c.events,
             ..Default::default()
-        };
+        }.with_paid_claims();
         self.c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     }
 

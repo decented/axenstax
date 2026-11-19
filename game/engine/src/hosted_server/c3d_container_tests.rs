@@ -383,7 +383,7 @@ fn c3d_strict_movement_packet_edit_fails_closed_with_a_reason() {
     let (x, y, z) = (eye.x.floor() as i32 + 1, eye.y.floor() as i32, eye.z.floor() as i32);
     let block = hs.server.world.get_block(x, y, z);
     let edit = protocol::BlockChange { x, y, z, new_block: crate::block::STONE, meta: 0 };
-    let input = protocol::InputPacket { tick: 1, health: 20.0, events_applied: j.applied, block_changes: vec![edit], ..Default::default() };
+    let input = protocol::InputPacket { tick: 1, health: 20.0, events_applied: j.applied, block_changes: vec![edit], ..Default::default() }.with_paid_claims();
     j.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     hs.tick();
     let heard = hear(&j.client);

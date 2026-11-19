@@ -352,7 +352,7 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // The off-hand release's Lantern (380) took it to 9; Tier 3 S1's Hearth (381) to 10; S3's Works blocks (382, 383) to 11.
     assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 11);
     assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 75, "64 fields + layout revision 11");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 103);
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 104);
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

@@ -2494,7 +2494,9 @@ edit wherever it waits:
   its hand (`edit_queue.rs`), so a deferred edit is judged with the claim it was made with. An input whose
   `edit_free` length differs from its `block_changes` length is malformed: every edit in it is refused and sent back
   (`send_back_refused_edit`), with its use tags refused, as for any refused edit [P]. The claim for any non-placement
-  edit (a break or a use) is `false`. The pack-flight branch of the intake, which clears `edit_hands`, clears
+  edit (a break or a use) is `false`, and a `true` on one is ignored: the server reads the claim only for a placement
+  (no break, no use it explains, a block that is not air), never refusing a break or a use for it [D] (S3, C5 brief,
+  2026-11-18). The pack-flight branch of the intake, which clears `edit_hands`, clears
   `edit_free` too, and every `InputPacket` literal gains the field [D] (S3 spec check, 2026-11-18). The client's claim is `free_here` on
   its own view: `class_of(block)`, the Place's `free` bits from `RemotePlaces`, and false in Creative. The client queue
   sites: `window_ops::PendingEdits` carries the claim beside each edit; `PairedEdit` gains a fifth member;

@@ -253,6 +253,42 @@ pub fn boons_at(places: &RemotePlaces<PlaceView>, turn: u8, creative: bool, x: i
     }
 }
 
+/// Tier 3 S3 (C5, T §11.3) — the joined client's free claim for placing `placeable` at `cell`: the block
+/// it would put there when that placement is free on this client's view, else `None` (the placement is
+/// paid and the client's takers run as they always did). It is `class_of(block)` and the Place's `free`
+/// bits from `RemotePlaces` (`Material::bit`: Wood 1, Stone 2, Iron 4), false with no pace and in
+/// Creative ([`boons_at`]), and in a `--no-lend` process, where the server tells every view `free` 0.
+/// The authority alone decides whether the edit was free; this only predicts, and the prediction is the
+/// claim the edit carries (`InputPacket.edit_free`). Made once, at prediction, before any taker.
+pub fn free_placement(
+    places: &RemotePlaces<PlaceView>,
+    turn: u8,
+    creative: bool,
+    placeable: Option<crate::block::BlockId>,
+    cell: (i32, i32, i32),
+) -> Option<crate::block::BlockId> {
+    placeable.filter(|&b| {
+        crate::places::materials::class_of(b)
+            .is_some_and(|class| boons_at(places, turn, creative, cell.0, cell.2).free.contains(class))
+    })
+}
+
+/// Tier 3 S3 (C5) — the one decide-then-take of a placement, shared by the local arm and the joined
+/// one: `free` is the decision, made before this call; a free placement is the block it names and
+/// runs NO taker (`take` is not called, so nothing leaves the stack and no auto-refill runs), and the
+/// answer's `bool` says it was free (the claim a joined client's edit carries). A paid one runs `take`
+/// as it always did. A client that took on a predicted free placement would leave its window one block
+/// short of the server's copy, which takes nothing for a free one.
+pub fn decide_then_take(
+    free: Option<crate::block::BlockId>,
+    take: impl FnOnce() -> Option<crate::block::BlockId>,
+) -> (Option<crate::block::BlockId>, bool) {
+    match free {
+        Some(block) => (Some(block), true),
+        None => (take(), false),
+    }
+}
+
 /// The live view of the Place a joined client's column `(x, z)` is in, for what a seat sees at a
 /// Place's edge (T §11.4): a world with no pace or in Creative has none, as the authority's
 /// `places::boons::live_place_at`.
