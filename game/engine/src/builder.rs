@@ -64,6 +64,9 @@ pub enum FailureReason {
     PathTimeoutReturn,
     /// Player cancelled mid-commission.
     Cancelled,
+    /// Another build holds the site [D] (S3, review of C3c, 2026-11-19): the Builder arrived and found an
+    /// anchor that is not its own commission's. Refunded in full, like a path timeout.
+    SiteTaken,
 }
 
 /// Lifecycle status of one commission. The state machine drives the
@@ -313,6 +316,10 @@ fn remove_blocks_from_inventory(
 /// Return everything in `locked_materials` to the player's inventory.
 /// Any blocks that can't fit (full inventory) are returned in the
 /// `overflow` Vec so the caller can drop them at the player's feet.
+///
+/// [D] (S3, review of C3c, 2026-11-19) — the overflow is the ACTUAL remainder: `add_item` hands back what it
+/// could not place (a stack that half fitted returns the half that did not), so a unit that went into the bag
+/// is never reported again, plus every unit beyond the stack that was attempted.
 pub fn refund_locked_materials(
     locked: &[(BlockId, u32)],
     inventory: &mut crate::inventory::Inventory,
@@ -327,15 +334,70 @@ pub fn refund_locked_materials(
         while remaining > 0 {
             let chunk = remaining.min(u8::MAX as u32) as u8;
             let stack = crate::item::ItemStack::new_block(id, chunk);
-            let inserted = inventory.add_item(stack).is_none();
-            if !inserted {
-                overflow.push((id, remaining));
+            if let Some(rest) = inventory.add_item(stack) {
+                // The bag is full: what came back plus every unit beyond this stack.
+                let beyond = remaining - u32::from(chunk);
+                overflow.push((id, u32::from(rest.count) + beyond));
                 break;
             }
-            remaining -= chunk as u32;
+            remaining -= u32::from(chunk);
         }
     }
     overflow
+}
+
+/// Why a commission's confirmation was refused before anything was taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommissionRefusal {
+    /// A build is already under way at the site, or another Builder is already headed there [D] (S3, review
+    /// of C3c, 2026-11-19): the same refusal as a self-build's `PlacementCheck::BuildUnderway`.
+    SiteTaken,
+    /// The bag is short of a material: `(block, needed, held)`.
+    Short(BlockId, u32, u32),
+}
+
+/// Does a build hold the site `anchor`, or is a Builder already headed to it [D] (S3, review of C3c,
+/// 2026-11-19)? An anchor in the world is a build under way (any seat's, or a commission's); a villager whose
+/// commission is walking to the site or building there has claimed it before its anchor exists.
+pub fn site_is_taken(world: &crate::world::World, ecs: &hecs::World, anchor: [i32; 3]) -> bool {
+    if world.construction_anchors.contains_key(&(anchor[0], anchor[1], anchor[2])) {
+        return true;
+    }
+    ecs.query::<&crate::villager::VillagerComponent>().iter().any(|(_, vc)| {
+        vc.commission.as_ref().is_some_and(|c| {
+            c.anchor == anchor
+                && matches!(c.status, CommissionStatus::PathingToSite | CommissionStatus::Building { .. })
+        })
+    })
+}
+
+/// The commission's confirmation, up to the debit [D] (S3, review of C3c, 2026-11-19): the site is claimed
+/// BEFORE any material is taken. A site that is taken is refused with the bag untouched; otherwise the Plan's
+/// materials are locked as [`lock_materials_for_commission`] does. The caller attaches the commission to the
+/// Builder in the same step, so the next confirmation at the site finds it claimed.
+pub fn confirm_commission_site(
+    world: &crate::world::World,
+    ecs: &hecs::World,
+    plan: &PlanData,
+    anchor: [i32; 3],
+    inventory: &mut crate::inventory::Inventory,
+) -> Result<Vec<(BlockId, u32)>, CommissionRefusal> {
+    if site_is_taken(world, ecs, anchor) {
+        return Err(CommissionRefusal::SiteTaken);
+    }
+    lock_materials_for_commission(plan, inventory).map_err(|(id, need, have)| CommissionRefusal::Short(id, need, have))
+}
+
+/// Is the anchor at the commission's site this commission's own [D] (S3, review of C3c, 2026-11-19)? Its own is
+/// one a Builder seeded for it: a commission's credit (a self-build has none), the same commissioner, the same
+/// design and the same turn. Anything else at the site is another build, which a Builder never ticks or
+/// completes.
+pub fn anchor_is_commissions_own(data: &crate::plan::ConstructionAnchorData, commission: &BuilderCommission) -> bool {
+    data.builder_credit
+        .as_ref()
+        .is_some_and(|credit| credit.commissioner_npub == commission.commissioner_npub)
+        && data.rotations == commission.rotations
+        && data.plan.same_plan(&commission.plan)
 }
 
 /// Compute the remaining `(BlockId, count)` after a partial build has
@@ -582,12 +644,18 @@ pub fn process_builder_commissions(
         // Drive the build half-rate placement when in Building status.
         let mut placed = Vec::new();
         let mut skipped_materials: Vec<(BlockId, u32)> = Vec::new();
+        // [D] (S3, review of C3c, 2026-11-19) — a Builder ticks and completes only its OWN anchor. An anchor at
+        // the site that is another build's (a seat's self-build, or another commission's) is never driven:
+        // the commission is refunded in full below and the Builder stands down.
+        let anchor_key = (commission.anchor[0], commission.anchor[1], commission.anchor[2]);
+        let site_is_foreign = |w: &crate::world::World| {
+            w.construction_anchors.get(&anchor_key).is_some_and(|d| !anchor_is_commissions_own(d, &commission))
+        };
         let placed_index_in_anchor = if matches!(
             commission.status,
             CommissionStatus::Building { .. }
         ) {
-            let anchor_key = (commission.anchor[0], commission.anchor[1], commission.anchor[2]);
-            if online {
+            if online && !site_is_foreign(world) {
                 let step = crate::plan::tick_build_reporting(world, anchor_key);
                 placed = step.placed;
                 // What the stamps took off the cells they replaced (a laid Plan, wallpaper) is spilled
@@ -610,13 +678,25 @@ pub fn process_builder_commissions(
             None
         };
 
-        let action = decide_commission_tick(
+        let mut action = decide_commission_tick(
             &commission,
             npc_pos,
             placed_index_in_anchor,
             current_tick,
             online,
         );
+        if (matches!(commission.status, CommissionStatus::Building { .. })
+            || matches!(action, CommissionTickAction::StartBuilding))
+            && site_is_foreign(world)
+        {
+            action = CommissionTickAction::Refund(RefundIntent {
+                commissioner_npub: commission.commissioner_npub.clone(),
+                fee_sats: commission.fee_sats,
+                fee_fraction: 1.0,
+                materials: commission.locked_materials.clone(),
+                reason: FailureReason::SiteTaken,
+            });
+        }
 
         // Apply state transitions to the villager component before
         // returning the outcome so caller-side mutations don't race.
@@ -624,7 +704,6 @@ pub fn process_builder_commissions(
         match &action {
             CommissionTickAction::StartBuilding => {
                 // Seed a ConstructionAnchor for this build at NPC pace.
-                let anchor_key = (commission.anchor[0], commission.anchor[1], commission.anchor[2]);
                 if world.construction_anchors.get(&anchor_key).is_none() {
                     let credit = BuilderCredit {
                         villager_name: villager_display_name(id),
@@ -663,7 +742,6 @@ pub fn process_builder_commissions(
                     }
             }
             CommissionTickAction::BuildComplete => {
-                let anchor_key = (commission.anchor[0], commission.anchor[1], commission.anchor[2]);
                 // A commission locks no materials on its anchor (the commission
                 // holds them); the cells it skipped were handed back as they were
                 // skipped (`CommissionTickOutcome::skipped_materials`), so there

@@ -105,16 +105,17 @@ pub fn inspect_place_enabled(_plan: &crate::plan::PlanData, _inventory: &crate::
     true
 }
 
-/// The ghost's one-line quote [D] (S3, review of C3b, 2026-11-18): what placing the Plan here asks of the bag,
-/// from the destination's own list (`plan::ghost_price`), in block-id order. Short and concrete.
-pub fn ghost_price_line(price: &ahash::AHashMap<BlockId, u32>, registry: &BlockRegistry) -> String {
-    let mut rows: Vec<(BlockId, u32)> = price.iter().filter(|&(_, &n)| n > 0).map(|(&b, &n)| (b, n)).collect();
-    rows.sort_unstable_by_key(|&(b, _)| b);
+/// The ghost's one-line quote [D] (S3, review of C3b, 2026-11-18; the label review of C3c, 2026-11-19): what
+/// placing the Plan here locks from the bag AT THE START, from the destination's own list (`plan::ghost_frame`'s
+/// quote, block-id order). Short and concrete. It is the initial lock: a Place that slips, or a cell that is
+/// skipped at stamp time, can change what is finally used.
+pub fn ghost_price_line(quote: &[(BlockId, u32)], registry: &BlockRegistry) -> String {
+    let rows: Vec<&(BlockId, u32)> = quote.iter().filter(|&&(_, n)| n > 0).collect();
     if rows.is_empty() {
-        return "Here it asks for nothing from your bag.".to_string();
+        return "Locks nothing from your bag at the start.".to_string();
     }
-    let list: Vec<String> = rows.iter().map(|&(b, n)| format!("{n}\u{00D7} {}", display_block_name(registry, b))).collect();
-    format!("Here it asks for {}.", list.join(", "))
+    let list: Vec<String> = rows.iter().map(|&&(b, n)| format!("{n}\u{00D7} {}", display_block_name(registry, b))).collect();
+    format!("Locks at the start: {}.", list.join(", "))
 }
 
 // ─── Capture dialog (Phase 5) ─────────────────────────────────────────
@@ -1159,20 +1160,15 @@ mod tests {
         }
     }
 
-    /// The quote is the destination's own list, in block-id order, in short UK English; an empty list says so.
+    /// The quote is the destination's own list, in block-id order, in short UK English, labelled as the initial
+    /// lock; an empty list says so. The whole rendered line is pinned (Stone, then Dirt).
     #[test]
     fn the_ghost_quote_names_the_destinations_list() {
         let reg = BlockRegistry::new();
-        let none = ahash::AHashMap::new();
-        assert_eq!(ghost_price_line(&none, &reg), "Here it asks for nothing from your bag.");
-        let mut some = ahash::AHashMap::new();
-        some.insert(block::STONE, 3u32);
-        some.insert(block::DIRT, 1u32);
-        some.insert(block::OAK_PLANKS, 0u32); // a zero count is not asked for
-        let line = ghost_price_line(&some, &reg);
-        assert!(line.starts_with("Here it asks for ") && line.ends_with('.'), "{line}");
-        assert!(line.contains("3\u{00D7}") && line.contains("1\u{00D7}"), "{line}");
-        assert!(line.find("3\u{00D7}").unwrap() < line.find("1\u{00D7}").unwrap(), "block-id order (Stone, then Dirt): {line}");
-        assert!(!line.contains('0'), "no zero row: {line}");
+        assert_eq!(ghost_price_line(&[], &reg), "Locks nothing from your bag at the start.");
+        // Block-id order and a zero count is not asked for.
+        let rows = [(block::STONE, 3u32), (block::DIRT, 1u32), (block::OAK_PLANKS, 0u32)];
+        assert_eq!(ghost_price_line(&rows, &reg), "Locks at the start: 3\u{00D7} Stone, 1\u{00D7} Dirt.");
+        assert!(block::STONE < block::DIRT, "the pinned order is block-id order");
     }
 }

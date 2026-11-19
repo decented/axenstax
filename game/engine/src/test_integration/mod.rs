@@ -131,6 +131,7 @@ mod places_deeds; // Tier 3 S2 B4a — the deeds Built and Tended: the seen set,
 mod free_provenance; // Tier 3 S3 C3 — free placement, free break, lifetime of the free bit on the local paths.
 mod plan_paid_cells; // Tier 3 S3 C3b — a Plan build pays per cell: the list, the stamp, the cancel and the slip.
 mod plan_review_c3c; // Tier 3 S3 C3c — the review of C3b: a replay settles by the standing bit, the ghost's price, the plaque, the anchor, the cancel, the verify order.
+mod plan_review_c3q; // Tier 3 S3 C3q — the live-play findings of the review of C3c: a commission claims its site, refunds, the paid plaque, the ghost's price, the guide, a settlement writes nothing.
 mod plan_review_c2h; // Tier 3 S3 C2h — the review of C2g: stores a stamp and the plaque never destroy, attachments back once, exact container settle, plaque height, locked order, a resumed build pays once.
 mod works_mill; // Tier 3 S3 C2 — the Works machine: records, cycle, output, felling, grove, counting, a Plan's stamp.
 mod places_welcome; // Tier 3 S2 B5a — the Welcome: the one guest rule, the one decision, local seats and a lending host.

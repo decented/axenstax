@@ -19,7 +19,7 @@ use crate::plan::{CapturedCell, PlanData, PlanLicense};
 use crate::villager::{Profession, VillagerComponent};
 use crate::world::World;
 
-fn fixture_plan(cells: Vec<CapturedCell>) -> PlanData {
+pub(super) fn fixture_plan(cells: Vec<CapturedCell>) -> PlanData {
     let (max_x, max_y, max_z) = cells.iter().fold((0u8, 0u8, 0u8), |acc, c| {
         (acc.0.max(c.rx), acc.1.max(c.ry), acc.2.max(c.rz))
     });
@@ -41,11 +41,11 @@ fn fixture_plan(cells: Vec<CapturedCell>) -> PlanData {
     }
 }
 
-fn cell(rx: u8, ry: u8, rz: u8, b: u16) -> CapturedCell {
+pub(super) fn cell(rx: u8, ry: u8, rz: u8, b: u16) -> CapturedCell {
     CapturedCell { rx, ry, rz, block_id: b }
 }
 
-fn spawn_builder_at(
+pub(super) fn spawn_builder_at(
     ecs: &mut hecs::World,
     pos: glam::Vec3,
     workstation: [i32; 3],
@@ -67,7 +67,7 @@ fn spawn_builder_at(
     id
 }
 
-fn make_commission(
+pub(super) fn make_commission(
     plan: PlanData,
     anchor: [i32; 3],
     workstation: [i32; 3],
@@ -265,7 +265,13 @@ fn offline_commissioner_pauses_build_progress() {
             is_creative_build: true,
             pace_divider: 2,
             pace_counter: 0,
-            builder_credit: None,
+            // Its own anchor, as `StartBuilding` seeds it: a Builder drives only an anchor with its commission's
+            // credit [D] (S3, review of C3c, 2026-11-19).
+            builder_credit: Some(builder::BuilderCredit {
+                villager_name: "Villager #1".into(),
+                village_name: None,
+                commissioner_npub: c.commissioner_npub.clone(),
+            }),
         },
     );
     {

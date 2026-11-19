@@ -4583,8 +4583,12 @@ impl super::GameState {
             })
             .collect();
         let mode = if self.is_creative { "creative" } else { "survival" };
+        // [D] (S3, review of C3c, 2026-11-19) — Auto debits only the price the panel showed: the quote it kept
+        // is compared with the destination's list at the moment of the debit, and a changed list is refused
+        // with the new quote (nothing taken); the panel stays open and asks again.
+        let quoted = self.players[pidx].pending_build_choice.as_ref().map(|c| c.3.clone()).unwrap_or_default();
         let inv = &mut self.players[pidx].inventory;
-        let res = crate::plan::start_build(
+        let res = crate::plan::start_quoted_build(
             &mut self.world,
             &self.registry,
             mode,
@@ -4593,7 +4597,21 @@ impl super::GameState {
             (anchor[0], anchor[1], anchor[2]),
             inv,
             &player_positions,
+            &quoted,
         );
+        if let Err(crate::plan::BuildStartError::PriceChanged(now)) = &res {
+            let line = crate::plan_ui::ghost_price_line(now, &self.registry);
+            if let Some(choice) = self.players[pidx].pending_build_choice.as_mut() {
+                choice.3 = now.clone();
+            }
+            if pidx == 0 {
+                self.toast = Some((
+                    format!("The price has changed. {line} Choose again."),
+                    Instant::now() + std::time::Duration::from_secs(4),
+                ));
+            }
+            return;
+        }
         // Living world S2 — whoever starts a build is its author: the key is kept
         // beside the anchor, so a reload mid-build still credits them.
         if res.is_ok() {
@@ -12202,27 +12220,26 @@ impl super::GameState {
                             p.player.pos.z.floor() as i32,
                         ))
                         .collect();
-                    let check = crate::plan::validate_placement(
+                    // Tier 3 S3 (T §6.2, C3b, C3c) — the quote, the tint and the confirmation ask for what THIS
+                    // destination costs (the cells that are not free there), the same list `start_build` locks
+                    // from; a commission's site pick quotes the commission's own list.
+                    // [D] (S3, review of C3c, 2026-11-19) — one call per frame, for every seat: the quote is
+                    // recomputed whenever the tint is (a Place that slips under a still ghost changes both) and
+                    // is kept on the seat while the ghost is up (drawn under the keys, no expiry).
+                    let commissioning = self.players[pidx].pending_commission.is_some();
+                    let frame = crate::plan::ghost_frame(
                         &self.world,
                         &self.registry,
                         &plan,
                         new_anchor,
                         new_rot,
                         &player_positions,
+                        commissioning,
+                        &self.players[pidx].inventory,
+                        self.is_creative,
                     );
-                    // Tier 3 S3 (T §6.2, C3b, C3c) — the quote, the tint and the confirmation ask for what THIS
-                    // destination costs (the cells that are not free there), the same list `start_build` locks
-                    // from; a commission's site pick quotes the commission's own list.
-                    let commissioning = self.players[pidx].pending_commission.is_some();
-                    let price = crate::plan::ghost_price(&self.world, &plan, new_anchor, new_rot, commissioning);
-                    let sufficient = crate::plan::inventory_has_materials(&price, &self.players[pidx].inventory);
-                    if pidx == 0 && !self.is_creative && (new_anchor != ghost.anchor || new_rot != ghost.rotations) {
-                        self.toast = Some((
-                            crate::plan_ui::ghost_price_line(&price, &self.registry),
-                            Instant::now() + Duration::from_secs(3),
-                        ));
-                    }
-                    let tint = crate::plan::ghost_tint(check, sufficient, self.is_creative);
+                    let (check, sufficient, tint) = (frame.check, frame.sufficient, frame.tint);
+                    self.players[pidx].ghost_quote = (!self.is_creative).then_some(frame.quote);
                     self.renderer.set_ghost_wireframe(pidx, &cell_positions, tint.rgb());
 
                     // Task 17 — surface WHY the ghost is blocked. The tint
@@ -12282,7 +12299,9 @@ impl super::GameState {
                             // Laid layer-by-layer: the panel's "go and gather"
                             // list is then scoped to the layer in front of you,
                             // which is a shopping list you can actually act on.
-                            self.build_guide = Some(crate::build_guide::BuildGuide::new(
+                            // [D] (S3, review of C3c, 2026-11-19) — its first layer stands where the stamp
+                            // writes it (`for_stamp`), not one block lower on the foundation.
+                            self.build_guide = Some(crate::build_guide::BuildGuide::for_stamp(
                                 plan.name.clone(),
                                 [new_anchor.0, new_anchor.1, new_anchor.2],
                                 rotated.clone(),
@@ -12307,6 +12326,7 @@ impl super::GameState {
                                 plan.clone(),
                                 [new_anchor.0, new_anchor.1, new_anchor.2],
                                 new_rot,
+                                self.players[pidx].ghost_quote.clone().unwrap_or_default(),
                             ));
                             self.players[pidx].ghost_state = None;
                             self.renderer.set_ghost_wireframe(pidx, &[], [0.0, 0.0, 0.0]);
@@ -19101,13 +19121,15 @@ impl super::GameState {
                         crate::satoshi::SatoshiAction::None => {}
                     }
                 }
-            } else if let Some((plan, anchor, rot)) = pending_build.clone() {
+            } else if let Some((plan, anchor, rot, quote)) = pending_build.clone() {
                 // Guided build-along — "how do you want this built?" choice.
+                let quote_line = (!self.is_creative).then(|| crate::plan_ui::ghost_price_line(&quote, &self.registry));
                 let choice = crate::hud_ui::draw_build_choice(
                     &self.renderer.egui.ctx,
                     &screen.viewport,
                     pidx,
                     &plan.name,
+                    quote_line.as_deref(),
                 );
                 match choice {
                     crate::hud_ui::BuildChoice::Auto => {
@@ -19128,7 +19150,7 @@ impl super::GameState {
                         };
                         let rotated =
                             crate::plan::rotate_cells(&plan.cells, rot, plan.width, plan.depth);
-                        self.build_guide = Some(crate::build_guide::BuildGuide::new(
+                        self.build_guide = Some(crate::build_guide::BuildGuide::for_stamp(
                             plan.name.clone(),
                             anchor,
                             rotated,
@@ -19599,10 +19621,19 @@ impl super::GameState {
                             // material shortfall (defensive — the gate
                             // shouldn't have allowed the click).
                             let plan_data = plan.clone().unwrap();
-                            let lock_result = crate::builder::lock_materials_for_commission(
-                                &plan_data,
-                                &mut self.players[pidx].inventory,
-                            );
+                            // [D] (S3, review of C3c, 2026-11-19) — the site is claimed BEFORE any material is
+                            // taken: a site where a build stands or another Builder is headed is refused here,
+                            // with the bag untouched.
+                            let lock_result = match draft_mut.site_anchor {
+                                Some(site) => crate::builder::confirm_commission_site(
+                                    &self.world,
+                                    &self.ecs,
+                                    &plan_data,
+                                    site,
+                                    &mut self.players[pidx].inventory,
+                                ),
+                                None => Err(crate::builder::CommissionRefusal::SiteTaken),
+                            };
                             match lock_result {
                                 Ok(locked) => {
                                     // Settle the fee → village treasury.
@@ -19644,7 +19675,14 @@ impl super::GameState {
                                         Instant::now() + Duration::from_secs(4),
                                     ));
                                 }
-                                Err((id, need, have)) => {
+                                Err(crate::builder::CommissionRefusal::SiteTaken) => {
+                                    self.toast = Some((
+                                        crate::plan::placement_check_message(crate::plan::PlacementCheck::BuildUnderway)
+                                            .to_string(),
+                                        Instant::now() + Duration::from_secs(3),
+                                    ));
+                                }
+                                Err(crate::builder::CommissionRefusal::Short(id, need, have)) => {
                                     let name = crate::plan_ui::display_block_name(
                                         &self.registry, id,
                                     );
@@ -22124,11 +22162,16 @@ impl super::GameState {
                     // TB-10 — the ghost placer's controls stay on screen for
                     // its whole life (the old 4-second toast was gone before
                     // a kid finished reading it).
+                    let quote_line = self.players[pidx]
+                        .ghost_quote
+                        .as_ref()
+                        .map(|q| crate::plan_ui::ghost_price_line(q, &self.registry));
                     crate::hud_ui::draw_ghost_controls(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
                         pidx,
                         self.input.bindings(),
+                        quote_line.as_deref(),
                     );
                 }
             }
@@ -25112,6 +25155,7 @@ impl super::GameState {
             crate::builder::FailureReason::PathTimeoutToSite => "Builder couldn't reach the site",
             crate::builder::FailureReason::PathTimeoutReturn => "Builder lost on the way back",
             crate::builder::FailureReason::Cancelled => "Commission cancelled",
+            crate::builder::FailureReason::SiteTaken => "Another build holds that site",
         };
         self.toast = Some((
             format!(
