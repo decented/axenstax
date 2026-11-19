@@ -455,7 +455,8 @@ fn extract(
     )?;
     Ok(())
 }
-fn validate_member(path: &Path, member: &Member, manifest: &Manifest) -> Result<()> {
+// `pub(super)`: the handover tests call it directly with a wrong-length chunk member.
+pub(super) fn validate_member(path: &Path, member: &Member, manifest: &Manifest) -> Result<()> {
     let (kind, schema) = (member.kind, member.schema);
     match kind {
         MemberKind::WorldData => {

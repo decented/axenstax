@@ -2256,9 +2256,11 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   Option<(Chunk, Option<[u64; 64]>)>`. It accepts 8,192 bytes (blocks only), 8,704 and 9,216, keeps only free bits on
   placed cells, reads an all-zero section as none, and rejects any other length, which each reader handles as it
   handles a damaged chunk today (`load_chunk_dir` sets the file aside and the chunk regenerates; `unpack_world` skips
-  it, or refuses it on the web's play path; a handover import refuses it). The section goes in the same atomic write
-  as the chunk's blocks (`write_atomic_nosync`: a temporary file, then a rename), so whatever a save leaves on disk,
-  each chunk file's free bits are the ones written with its blocks. The wire codec does not change and carries no free
+  it, or refuses it on the web's play path; a handover import refuses it). The section goes in the same write
+  as the chunk's blocks (`write_atomic_nosync`: a temporary file, then a rename), so the write is atomic against a
+  process interruption: whatever an interrupted save leaves on disk, each chunk file's free bits are the ones
+  written with its blocks. It is not durable against a power loss (§15) [D] (S3, review of C4, 2026-11-19): chunk
+  files are written without a sync of each file, by design, with one directory sync per save. The wire codec does not change and carries no free
   bits: S3 renames `Chunk::as_bytes`, `Chunk::from_bytes` and `Chunk::feed_bytes` to `wire_bytes`, `from_wire_bytes`
   and `feed_wire_bytes` (a mechanical rename; the bytes are the same), which the chunk push, the pushed-chunk intake
   and the column hashes keep using. Every site that writes, reads, binds or digests a chunk file uses the codec:
@@ -2291,7 +2293,8 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   after a crash or a failed write the save record can be older than some chunk files, or newer. As built, that
   already lets a block placed since the last commit come back both in its chunk and in the old record's inventory,
   and a block broken since be lost; this tier changes none of that (§15). What this tier promises is narrower, and
-  is exactly what holds. First, without exception: a surviving free block is never read as paid. Second: for the rest
+  is exactly what holds. First, without exception, against a process interruption: a surviving free block is never read as
+  paid (a power loss is the limit named in §15). Second: for the rest
   of its state, what a mismatch leaves never gives a cell more than the last commit gave it, with seven named
   exceptions (the first six give more than the save that was cut short would have; the seventh gives less, a power
   block with no device), and none of which closes without a link between a chunk and the record, or staged saves (§15):
@@ -2368,7 +2371,7 @@ Option<&FreeMask>) -> Vec<u8>`, `decode(bytes) -> Option<(Chunk, Option<FreeMask
 `from_bytes` and `feed_bytes` are now `wire_bytes`, `from_wire_bytes` and `feed_wire_bytes` (the bytes are the same; the
 unrelated `RecoveryBundle::wire_bytes` byte count became `packet_bytes`, so the lint can read the name whole). `World` has the
 one accessor `persistable_free_mask(key)` (the mask of a chunk held live or evicted, so eviction keeps a chunk's free bits in its
-file), `chunk_record_bytes(key, chunk)` (the record every writer and binder calls) and `insert_chunk_with_free(cx, cy, cz,
+file), `chunk_record_bytes(key, chunk)` (the record the saves, the export and web save, the Keep manifest and records and the snapshot's owned copy call; the borrowed handover input calls `chunk_record::encode` directly, for its digest and its payload) and `insert_chunk_with_free(cx, cy, cz,
 chunk, free)` (the mask-taking insert: a loaded chunk with no section leaves the cell with no mask; a section the evicted
 store holds is left as it is). Every site, by name:
 - writers: `save::write_first_save` (the staged first save), `save::write_world_folder_at` (the manual save and an import),
@@ -2380,7 +2383,7 @@ store holds is left as it is). Every site, by name:
   strict `unpack_world_to_play`), and the handover member checks (`handover/manifest.rs`, `check_member` in `pack.rs` and
   `validate_member` in `import.rs`, all through `chunk_record::is_record_len` and `decode`); a received handover chunk file is
   read by `load_chunk_dir` once the world is opened;
-- binders: `authority_checkpoint::manifest::entries` and `record_set::RecordSet::build` (each chunk's record);
+- binders: `authority_checkpoint::manifest::entries` and `GameServer::record_set_of` (each chunk's record);
 - wire sites, which keep the wire codec and are the lint's allow-list: `chunk.rs`, `chunk_record.rs`, `chunk_push.rs`,
   `chunk_intake.rs`, `chunk_verdict.rs` (the column hash) and `sim_digest.rs` (a test-only module today, so the lint never
   reads it; it is listed so that it stays a wire site if it ships).
@@ -2389,7 +2392,14 @@ No site the spec's list missed was found: the console's archive check reads memb
 `test_integration/chunk_record_lint.rs` (`chunk_files_use_the_record_codec`) and `test_integration/chunk_records.rs` (every
 writer and reader, every cut point of the three save sites for a free block, a block moved across a chunk border, three
 cut autosaves, a broken mill and a newly placed one, a pre-S3 folder, a world left behind, and a resumed Plan from real files,
-with and without `--no-lend`). The fall case of the border test is the pure carry test, since no classed block falls. One case
+with and without `--no-lend`). The fall case of the border test is the pure carry test, since no classed block falls. Review of C4 (C4f, [D] (S3, review of C4, 2026-11-19)): `pack_world` refuses a tar larger than the reader's
+`MAX_IMPORT_DECOMPRESSED_BYTES`, counting headers, padding and the trailer (a counting writer under the tar builder; the
+inner `pack_world_within` takes the limit), so a blob the reader would refuse never replaces the last playable copy: the web
+save and the web import re-pack return the error before any IndexedDB write, and the export funnel (native export, the web
+backup and `.axeprofile`) returns it before any file is written. `pack_world` appends chunks in coordinate order, so equal worlds
+pack to equal bytes. Decoding and encoding drop a free bit on an air cell as on an unplaced one (`Chunk::placed_solid_words`).
+The lint also pins the number of wire-name references in each allowed file and fails a production
+`chunk_record::encode(.., None)`. One case
 is pinned and ignored: a Plan resumed from a MIXED cut (the paid chunk new, the free chunk old) under `--no-lend` can still turn
 one locked unit into two paid blocks (review of C3c, BLOCKER 1); a later step fixes it with a restore-time reconciliation.
 
@@ -2986,6 +2996,10 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   plaque, still hand an attachment back once. Pinned by
   `a_cut_replay_leaves_a_laid_plan_attached_to_the_stamped_block_known_limit` [D] (S3, review of C3c, 2026-11-19).
   Trigger: atomic saves, or a way to tell a restored attachment from one laid on an exact match since.
+- A power loss during a save can leave a chunk file renamed in place with part of its data unwritten (chunk files are
+  written by `write_atomic_nosync` with one directory sync per save, by design): a zeroed free-mask section reads that
+  chunk's free blocks as paid. The same power loss can already zero a chunk's blocks; this predates S3, and a process
+  interruption is not affected (§11.2). Trigger: a per-file sync for chunk files [D] (S3, review of C4, 2026-11-19).
 - A build from before S3, opening a world whose first S3 save was cut short, sets aside any chunk file that holds a
   free section, as it does any file of a length it does not know, and regenerates that chunk.
 - Material classes are hand lists; a modded or future block must be classed by hand (the exhaustive test forces it).

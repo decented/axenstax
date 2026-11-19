@@ -362,11 +362,23 @@ impl Chunk {
         }
     }
 
-    /// Tier 3 S3 (T §11.2) — the placed mask as its 64 words, in the order of the wire bytes: what
-    /// `chunk_record` keeps a free bit against (free implies placed).
-    #[inline]
-    pub(crate) fn placed_words(&self) -> &[u64; PLACED_WORDS] {
-        &self.placed
+    /// Tier 3 S3 (T §11.2) — the placed mask as its 64 words, in the order of the wire bytes, with
+    /// every bit on an air cell cleared: the cells `chunk_record` may keep a free bit against (free
+    /// implies placed and standing; a stale placed bit on air, as [`Self::placed_count`] knows, does
+    /// not count). [D] (S3, review of C4, 2026-11-19).
+    pub(crate) fn placed_solid_words(&self) -> [u64; PLACED_WORDS] {
+        let mut out = self.placed;
+        for (w, word) in out.iter_mut().enumerate() {
+            let mut bits = *word;
+            while bits != 0 {
+                let b = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if self.blocks[w * 64 + b] == crate::block::AIR {
+                    *word &= !(1u64 << b);
+                }
+            }
+        }
+        out
     }
 
     /// Living world Tier 2 S3 — how many non-air cells hold a player-placed

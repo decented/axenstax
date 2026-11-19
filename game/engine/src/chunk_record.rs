@@ -31,17 +31,20 @@ pub(crate) fn is_record_len(len: u64) -> bool {
     [BLOCKS_LEN, WIRE_LEN, FREE_LEN].iter().any(|&n| n as u64 == len)
 }
 
-/// `mask` with every bit off a placed cell cleared (free implies placed), or `None` when no bit is left.
+/// `mask` with every bit off a placed, standing cell cleared (free implies placed, and an air cell
+/// holds nothing to be free), or `None` when no bit is left. [D] (S3, review of C4, 2026-11-19): a
+/// free bit on air is dropped as one on an unplaced cell is, so a damaged record cannot restore
+/// free provenance on air.
 fn on_placed_cells(chunk: &Chunk, mask: &FreeMask) -> Option<FreeMask> {
     let mut kept = [0u64; PLACED_WORDS];
-    for ((out, &free), &placed) in kept.iter_mut().zip(mask).zip(chunk.placed_words()) {
+    for ((out, &free), placed) in kept.iter_mut().zip(mask).zip(chunk.placed_solid_words()) {
         *out = free & placed;
     }
     kept.iter().any(|&w| w != 0).then_some(kept)
 }
 
 /// The record of `chunk` with free mask `free`: the wire bytes, plus the 512-byte free section only
-/// when the mask has a bit set on a placed cell. A bit on a cell that is not placed is dropped.
+/// when the mask has a bit set on a placed cell. A bit on a cell that is not placed, or is air, is dropped.
 pub(crate) fn encode(chunk: &Chunk, free: Option<&FreeMask>) -> Vec<u8> {
     let mut bytes = chunk.wire_bytes();
     if let Some(mask) = free.and_then(|m| on_placed_cells(chunk, m)) {
@@ -54,7 +57,7 @@ pub(crate) fn encode(chunk: &Chunk, free: Option<&FreeMask>) -> Vec<u8> {
 }
 
 /// The chunk and free mask a record holds. Accepts exactly 8,192 bytes (blocks only: every cell
-/// natural), 8,704 and 9,216; keeps only free bits on placed cells; reads an all-zero section as
+/// natural), 8,704 and 9,216; keeps only free bits on placed, non-air cells; reads an all-zero section as
 /// `None`; any other length is `None` (damaged), which each reader handles as it handles a damaged
 /// chunk today.
 pub(crate) fn decode(bytes: &[u8]) -> Option<(Chunk, Option<FreeMask>)> {
@@ -159,5 +162,62 @@ mod tests {
             only_forged.extend_from_slice(&word.to_le_bytes());
         }
         assert_eq!(decode(&only_forged).expect("decodes").1, None, "a section of stray bits only is none");
+    }
+
+    /// [D] (S3, review of C4, 2026-11-19): the encoder compares bytes, not decodes. A mask with a bit
+    /// off a placed cell and another on air encodes to exactly the bytes of the clean mask.
+    #[test]
+    fn a_mixed_mask_encodes_to_the_bytes_of_the_clean_mask() {
+        let mut c = chunk_with_placed(&[(1, 2, 3), (4, 5, 6)]);
+        c.set_placed(7, 7, 7, true); // a stale placed bit on air
+        let mut clean = [0u64; PLACED_WORDS];
+        let (w, b) = bit(1, 2, 3);
+        clean[w] |= b;
+        let mut mixed = clean;
+        for cell in [(9, 9, 9), (7, 7, 7)] {
+            let (w, b) = bit(cell.0, cell.1, cell.2);
+            mixed[w] |= b; // off a placed cell; on air
+        }
+        let from_clean = encode(&c, Some(&clean));
+        assert_eq!(from_clean.len(), FREE_LEN);
+        assert_eq!(encode(&c, Some(&mixed)), from_clean, "the same bytes, with no decode between");
+
+        // A mask whose every bit is unusable writes the wire bytes alone.
+        let mut unusable = [0u64; PLACED_WORDS];
+        for cell in [(9, 9, 9), (7, 7, 7)] {
+            let (w, b) = bit(cell.0, cell.1, cell.2);
+            unusable[w] |= b;
+        }
+        assert_eq!(encode(&c, Some(&unusable)), c.wire_bytes());
+    }
+
+    /// [D] (S3, review of C4, 2026-11-19): a free bit on an air cell is dropped as one on an unplaced
+    /// cell is. An all-air record with a placed and a free bit set decodes with no free cell.
+    #[test]
+    fn an_all_air_record_with_placed_and_free_bits_decodes_with_no_free_cell() {
+        let mut air = Chunk::new();
+        air.set_placed(3, 4, 5, true);
+        assert_eq!(air.get(3, 4, 5), block::AIR);
+        let mut free = [0u64; PLACED_WORDS];
+        let (w, b) = bit(3, 4, 5);
+        free[w] |= b;
+
+        let mut forged = air.wire_bytes();
+        for word in free {
+            forged.extend_from_slice(&word.to_le_bytes());
+        }
+        assert_eq!(forged.len(), FREE_LEN);
+        let (back, mask) = decode(&forged).expect("decodes");
+        assert_eq!(mask, None, "no free cell on air");
+        assert!(back.is_empty());
+
+        // The encoder agrees: the bit is not written.
+        assert_eq!(encode(&air, Some(&free)), air.wire_bytes());
+
+        // The same bit on a standing, placed cell is kept (the filter drops air only).
+        let mut stone = Chunk::new();
+        stone.set(3, 4, 5, block::STONE);
+        stone.set_placed(3, 4, 5, true);
+        assert_eq!(decode(&encode(&stone, Some(&free))).expect("decodes").1, Some(free));
     }
 }
