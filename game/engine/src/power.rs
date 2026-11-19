@@ -791,7 +791,10 @@ fn recompute(world: &mut World, dirty: &[Pos], now: u64, out: &mut Vec<BlockChan
     // mains flag is refreshed for every cell in the region (not just the ones
     // that changed): it is a property of what is driving the component, which
     // can change without the lit-ness changing at all.
-    for &c in &comp_cables {
+    // [D] (S3, review of C3c, 2026-11-19) — in cell order: the set is hash-ordered, and the changes are
+    // emitted in the order they are applied (`server.rs` broadcasts them as they come), so two energised
+    // cables would otherwise be announced either way round.
+    for c in in_cell_order(comp_cables.iter().copied()) {
         if mains_now.contains(&c) {
             world.power.mains.insert(c);
         } else {
@@ -2001,6 +2004,31 @@ mod tests {
         }
         assert!(histories.iter().all(|h| *h == histories[0]), "every run settles alike: {histories:?}");
         assert!(histories[0].iter().all(|on| !on), "the downstream gate is never on: {:?}", histories[0]);
+    }
+
+    /// [D] (S3, review of C3c, 2026-11-19) item 12: the cables a power tick lights are announced in ascending cell
+    /// order, whichever order they were laid in. The set the recompute gathers is hash-ordered and differs per
+    /// instance, so with twelve cables a run in hash order is sorted by chance once in 479 million.
+    #[test]
+    fn energised_cables_are_announced_in_cell_order_whatever_the_order_they_were_laid() {
+        for round in 0..6 {
+            let mut w = World::new();
+            let mut xs: Vec<i32> = (1..=12).collect();
+            if round % 2 == 1 {
+                xs.reverse();
+            }
+            dev(&mut w, (0, MY, 0), block::LEVER, PowerDeviceKind::Lever, Facing::East);
+            for &x in &xs {
+                w.set_block(x, MY, 0, block::CABLE);
+            }
+            set_on(&mut w, (0, MY, 0), true);
+            let changes = tick(&mut w, 1, &[], WindSample::CALM);
+            let lit: Vec<i32> = changes.iter().filter(|c| c.new_block == block::CABLE_LIT).map(|c| c.x).collect();
+            assert_eq!(lit.len(), 12, "round {round}: every cable lit: {changes:?}");
+            let mut sorted = lit.clone();
+            sorted.sort_unstable();
+            assert_eq!(lit, sorted, "round {round}: announced in cell order");
+        }
     }
 
     /// The production ordering, fed a deliberately reversed candidate order: ascending (x, y, z) whatever

@@ -173,11 +173,21 @@ fn sentence_case(label: &str) -> String {
 }
 
 /// TB-10 — persistent ghost-placement controls (replaces the 4-second toast).
-pub fn draw_ghost_controls(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, keys: &Bindings) {
+///
+/// [D] (S3, review of C3c, 2026-11-19) — `quote_line` is the seat's current quote (`plan_ui::ghost_price_line`),
+/// shown for the ghost's whole life under the keys, for every seat: it is refreshed with the tint each frame,
+/// so it never goes stale and never expires. `None` in Creative (nothing is locked).
+pub fn draw_ghost_controls(
+    ctx: &egui::Context,
+    viewport: &ViewportRect,
+    player_index: usize,
+    keys: &Bindings,
+    quote_line: Option<&str>,
+) {
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     let origin = egui::pos2(
         vp.x + vp.width / 2.0 - 180.0,
-        vp.y + vp.height - 96.0,
+        vp.y + vp.height - if quote_line.is_some() { 120.0 } else { 96.0 },
     );
     egui::Area::new(egui::Id::new(("ghost_controls", player_index)))
         .fixed_pos(origin)
@@ -192,6 +202,13 @@ pub fn draw_ghost_controls(ctx: &egui::Context, viewport: &ViewportRect, player_
                             .size(14.0)
                             .color(egui::Color32::LIGHT_GRAY),
                     );
+                    if let Some(line) = quote_line {
+                        ui.label(
+                            egui::RichText::new(line)
+                                .size(14.0)
+                                .color(egui::Color32::from_rgb(230, 220, 150)),
+                        );
+                    }
                 });
         });
 }
@@ -350,6 +367,7 @@ pub fn draw_build_choice(
     viewport: &ViewportRect,
     player_index: usize,
     plan_name: &str,
+    quote_line: Option<&str>,
 ) -> BuildChoice {
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     let overlay_rect = egui::Rect::from_min_size(
@@ -394,6 +412,16 @@ pub fn draw_build_choice(
                     .size(12.0)
                     .color(egui::Color32::from_rgb(190, 190, 200)),
                 );
+                // [D] (S3, review of C3c, 2026-11-19) — the quote this panel kept; "Build it automatically"
+                // takes exactly this, or asks again with the new one if the list has changed.
+                if let Some(line) = quote_line {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(line)
+                            .size(13.0)
+                            .color(egui::Color32::from_rgb(230, 220, 150)),
+                    );
+                }
                 ui.add_space(12.0);
                 let button = |ui: &mut egui::Ui, text: &str, fill: egui::Color32| -> bool {
                     ui.add_sized(
@@ -679,19 +707,17 @@ pub fn draw_build_guide_panel(
     let total = cells.len() as u32;
     let remaining =
         crate::build_guide::remaining_materials(cells, origin, |x, y, z| world.get_block(x, y, z));
-    // What this step alone still wants (stepped modes only) + what the player
-    // is short of for it. Both empty in `Whole` mode / Creative.
+    // What this step alone still wants (stepped modes only). Empty in `Whole` mode.
     let step_needs: Vec<(crate::block::BlockId, u32)> = guide
         .steps
         .get(guide.current_step)
         .filter(|_| guide.mode.is_stepped())
         .map(|step| crate::build_steps::step_materials(step, cells, &statuses))
         .unwrap_or_default();
+    // [D] (S3, review of C3c, 2026-11-19) — the "go and gather" list counts only what the destinations COST
+    // (a cell in a Place that gives its material asks for none), plus one of a kind a free cell needs in hand.
     let short = match inventory {
-        Some(inv) => crate::build_steps::shortfall(
-            if step_needs.is_empty() { &remaining } else { &step_needs },
-            |b| crate::plan::inventory_block_count(inv, b),
-        ),
+        Some(inv) => crate::build_guide::gather_list(guide, world, |b| crate::plan::inventory_block_count(inv, b)),
         None => Vec::new(),
     };
 
@@ -3520,7 +3546,7 @@ mod phone_placement_tests {
     #[test]
     fn the_build_choice_panel_is_inside_a_phone_screen_and_centred() {
         let rect = placed(phone_viewport(), egui::Id::new(("build_choice", 0usize)), |ctx, vp| {
-            draw_build_choice(ctx, vp, 0, "Cottage");
+            draw_build_choice(ctx, vp, 0, "Cottage", Some("Locks at the start: 3\u{00D7} Stone."));
         });
         assert_centred_across(rect, egui::Rangef::new(0.0, SCREEN.x), 460.0, "the build-choice panel");
         assert!(rect.top() >= 0.0, "the build-choice panel {rect:?} starts above the screen");

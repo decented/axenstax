@@ -4143,7 +4143,7 @@ mod tests {
         let feet = clear_pad(&mut hg, Some(&mut server));
         let anchor = [feet[0], feet[1] - 1, feet[2] - 4];
         let plan = crate::plan::PlanData::debug_3x3_stone();
-        hg.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0));
+        hg.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, Vec::new()));
         let blocks_before = hg.state.world.get_block(anchor[0], anchor[1], anchor[2]);
         hg.state.choose_auto_build(0, &plan, anchor, 0);
         assert_eq!(toast_text(&hg).as_deref(), Some(crate::remote_mobs::JOINED_AUTO_BUILD_TOAST));

@@ -277,11 +277,11 @@ fn a_nine_stone_plan_with_six_free_destinations_is_placed_by_a_player_holding_th
     assert_eq!(plan::ghost_confirm(true, false, false), plan::GhostConfirm::CommissionSite);
 }
 
-/// [D] (S3, review of C3b, 2026-11-18) item 3: a wholly free Plan's plaque is free, so breaking it drops nothing
-/// (it was no collectible); a paid build's plaque still drops a plaque (Tier 2 is unchanged); and a plaque that
-/// steps past a container onto air is written free too.
+/// [D] (S3, review of C3c, 2026-11-19) item 7: the plaque is written by the paid writer and drops exactly one
+/// Mason's Mark (`ARCHITECT_PLAQUE`) whatever the build cost: a wholly free build's and a paid build's alike.
+/// (C3c's rule that a plaque took the free bit of the cell it replaced, and its tests, are gone.)
 #[test]
-fn a_free_builds_plaque_is_free_and_a_paid_builds_plaque_still_drops() {
+fn a_wholly_free_builds_plaque_and_a_paid_builds_plaque_each_drop_exactly_one_masons_mark() {
     let pick = Tool::new(ToolType::Pickaxe, ToolMaterial::Diamond);
     let centre = (61, Y, 61);
     for free in [true, false] {
@@ -296,27 +296,12 @@ fn a_free_builds_plaque_is_free_and_a_paid_builds_plaque_still_drops() {
         let done = plan::complete_build(&mut h.server.world, anchor).expect("done");
         assert_eq!(done.plaque, Some(centre), "free {free}");
         assert_eq!(h.get_block(centre.0, centre.1, centre.2), block::ARCHITECT_PLAQUE);
-        assert_eq!(h.server.world.is_free_cell(centre.0, centre.1, centre.2), free, "free {free}: the plaque takes the free bit of the cell it replaced");
+        assert!(!h.server.world.is_free_cell(centre.0, centre.1, centre.2), "free {free}: the plaque is written paid");
         h.server.players[0].inventory.set_slot(1, Some(ItemStack::new_tool(pick.clone())));
         h.server.players[0].hotbar_slot = 1;
         let y = h.break_held(centre);
-        assert_eq!(y.drops.is_empty(), free, "free {free}: breaking the plaque yields {y:?}");
+        assert_eq!(y.drops, vec![ItemStack::new_block(block::ARCHITECT_PLAQUE, 1)], "free {free}: exactly one Mason's Mark");
     }
-    // Stepped past a container: the plaque goes up one onto air and is free in a build that held its own materials.
-    let mut h = free_world();
-    let anchor = prepare_site(&mut h, 60);
-    let mut inv = bag(0);
-    start(&mut h, anchor, &mut inv).unwrap();
-    // A chest stands on the Plan's centre cell by the time the stamp reaches it (placed after the start validated).
-    h.set_block(centre.0, centre.1, centre.2, block::CHEST);
-    h.server.world.insert_chest(centre, crate::chest::ChestData::new());
-    for _ in 0..5 {
-        plan::tick_build_reporting(&mut h.server.world, anchor);
-    }
-    let done = plan::complete_build(&mut h.server.world, anchor).expect("done");
-    let up = (centre.0, centre.1 + 1, centre.2);
-    assert_eq!(done.plaque, Some(up), "the plaque steps past the chest");
-    assert!(h.server.world.is_free_cell(up.0, up.1, up.2), "and over air it is written free");
 }
 
 /// [D] (S3, review of C3b, 2026-11-18) item 4: two local seats confirm the same anchor before the first stamp.

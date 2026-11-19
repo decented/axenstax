@@ -518,4 +518,8 @@ fn an_unexplained_door_upper_tag_on_an_ordinary_placement_above_a_free_plank_is_
     assert_eq!(rig.block(ABOVE), block::STONE, "the stone landed");
     assert!(!rig.world().is_free_cell(ABOVE[0], ABOVE[1], ABOVE[2]), "it takes no free bit from the plank below");
     assert_eq!(rig.tally().matched, 1, "the placement check took its stone: it was paid");
+    // [D] (S3, review of C3c, 2026-11-19) item 14: and it took it from the SERVER's copy of the hand: the stack
+    // there fell from two stones to one (a tally with no decrement would still read `Matched`).
+    let held = rig.sp().inventory.slot(0).cloned().expect("the server still holds a stone");
+    assert_eq!((held.item, held.count), (Item::Block(block::STONE), 1), "the server's held stack fell from two stones to one");
 }

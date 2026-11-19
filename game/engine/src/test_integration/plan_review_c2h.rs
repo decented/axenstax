@@ -131,6 +131,28 @@ fn the_stamp_predicate_recognises_every_item_holding_store() {
             true,
         ));
     }
+    // [D] (S3, review of C3c, 2026-11-19) item 14: an UNOPENED chest of every tier and the Shelf (the block with no
+    // `ChestData` yet, which a mill fills) is a store by its block id alone, and a stocked auction is one by its
+    // entity. Each fixture fails the test when its half of the recogniser is removed.
+    for tier in ChestTier::ALL.into_iter().chain([ChestTier::Shelf]) {
+        fixtures.push((
+            format!("an unopened {tier:?} chest (no data yet)"),
+            Box::new(move |w: &mut World, c: Cell| w.set_block(c.0, c.1, c.2, tier.block_id())),
+            true,
+            false,
+        ));
+    }
+    fixtures.push((
+        "an auction holding a lot".into(),
+        Box::new(|w: &mut World, c: Cell| {
+            w.set_block(c.0, c.1, c.2, block::AUCTION_BLOCK);
+            let mut d = crate::auction::AuctionData::new(crate::auction::AuctionOwner::LocalPlayer(0));
+            d.lot = Some(coal(1));
+            w.insert_auction(c, d);
+        }),
+        true,
+        false,
+    ));
     for lit in [false, true] {
         fixtures.push((
             format!("a furnace holding an item (lit {lit})"),
@@ -318,18 +340,33 @@ fn a_stamp_and_the_plaque_hand_back_every_recoverable_attachment_exactly_once() 
     };
     let items_in = |ecs: &mut hecs::World| ecs.query::<&crate::entity::ItemEntity>().iter().count();
 
+    // [D] (S3, review of C3c, 2026-11-19) item 14: the exact items, counts and cleared faces of all three
+    // kinds of attachment (a captured Plan, a wallpaper, a laid blank sheet), in face order, once each.
+    let recovered_of = |recovered: &[(Cell, ItemStack)]| -> Vec<(Cell, Item, u8)> {
+        recovered.iter().map(|(cell, stack)| (*cell, stack.item.clone(), stack.count)).collect()
+    };
+    let no_face_left = |w: &World, cell: Cell| (0..6).all(|f| w.face_attachment_at(cell, f).is_none());
+
     // An ordinary stamp.
     let mut h = host(0);
     h.server.world.set_face_attachment(FIRST, 0, FaceAttachment::Blueprint(Box::new(design.clone())));
     h.server.world.set_face_attachment(FIRST, 1, FaceAttachment::Wallpaper(block::WALLPAPER_GREEN));
+    h.server.world.set_face_attachment(FIRST, 2, FaceAttachment::BlueprintBlank);
     let step = stamp(&mut h, block::STONE);
-    assert_eq!(step.recovered.len(), 2, "both attachments come back: {:?}", step.recovered);
-    assert!(step.recovered.iter().all(|(cell, _)| *cell == FIRST), "at the cell they came off");
+    assert_eq!(
+        recovered_of(&step.recovered),
+        vec![
+            (FIRST, Item::Plan(design.clone()), 1),
+            (FIRST, Item::Block(block::WALLPAPER_GREEN), 1),
+            (FIRST, Item::Block(block::BLUEPRINT_PAPER), 1),
+        ],
+        "the captured Plan with its design, the wallpaper block and the blank sheet, once each, at the cell they came off"
+    );
     let mut ecs = hecs::World::new();
     plan::spill_recovered(&mut ecs, step.recovered);
     assert_eq!(plans_in(&mut ecs), vec![design.clone()], "the captured Plan is a real item, once, with its design");
-    assert_eq!(items_in(&mut ecs), 2, "and the wallpaper is the other item");
-    assert!(h.server.world.face_attachment_at(FIRST, 0).is_none(), "nothing is left on the cell");
+    assert_eq!(items_in(&mut ecs), 3, "and the wallpaper and the blank sheet are the other two items");
+    assert!(no_face_left(&h.server.world, FIRST), "every face of the cell is clear");
 
     // The plaque, over the cell above a chest it stepped past (the reviewer's case).
     let mut h = host(0);
@@ -341,12 +378,24 @@ fn a_stamp_and_the_plaque_hand_back_every_recoverable_attachment_exactly_once() 
     h.server.world.insert_chest(CENTRE, chest);
     h.set_block(61, 65, 61, block::STONE);
     h.server.world.set_face_attachment((61, 65, 61), 5, FaceAttachment::Blueprint(Box::new(design.clone())));
+    h.server.world.set_face_attachment((61, 65, 61), 3, FaceAttachment::Wallpaper(block::WALLPAPER_GREEN));
+    h.server.world.set_face_attachment((61, 65, 61), 0, FaceAttachment::BlueprintBlank);
     let done = plan::complete_build(&mut h.server.world, ANCHOR).expect("completed");
     assert_eq!(done.plaque, Some((61, 65, 61)), "the plaque went over the solid block above the chest");
-    assert_eq!(done.recovered.len(), 1, "{:?}", done.recovered);
+    assert_eq!(
+        recovered_of(&done.recovered),
+        vec![
+            ((61, 65, 61), Item::Block(block::BLUEPRINT_PAPER), 1),
+            ((61, 65, 61), Item::Block(block::WALLPAPER_GREEN), 1),
+            ((61, 65, 61), Item::Plan(design.clone()), 1),
+        ],
+        "the blank sheet (top), the wallpaper (south) and the laid Plan (west) in face order, once each"
+    );
+    assert!(no_face_left(&h.server.world, (61, 65, 61)), "every face of the plaque's cell is clear");
     let mut ecs = hecs::World::new();
     plan::spill_recovered(&mut ecs, done.recovered);
     assert_eq!(plans_in(&mut ecs), vec![design], "the laid Plan came back once, with its design");
+    assert_eq!(items_in(&mut ecs), 3, "three items in all");
     assert_eq!(count_of(h.chest_at(61, 64, 61).expect("the chest"), block::DIAMOND_BLOCK), 4);
 }
 
@@ -531,8 +580,9 @@ fn a_plan_build_resumed_after_an_interrupted_save_pays_nothing_twice() {
     let done = plan::complete_build(&mut h.server.world, anchor).expect("completed");
     assert!(done.leftovers.is_empty(), "no unit is refunded twice (all three were used): {:?}", done.leftovers);
     assert_eq!(stone_in(&inv), 2, "the bag was charged once, at the start");
-    // The plaque replaces the Plan's centre cell, which is inside the Place, and takes its free bit (C3c, [D] review of
-    // C3b): all six cells inside the Place stay free, and the three outside were not.
+    // The plaque replaces the Plan's centre cell, which is inside the Place, and is written PAID whatever the
+    // build cost ([D] review of C3c, 2026-11-19): five of the six cells inside the Place stay free, the plaque's
+    // cell is paid, and the three outside were not free.
     let free_count = (0..3).flat_map(|dx| (0..3).map(move |dz| (anchor.0 + dx, anchor.1 + 1, anchor.2 + dz))).filter(|c| h.server.world.is_free_cell(c.0, c.1, c.2)).count();
-    assert_eq!(free_count, 6, "the six cells inside the Place are free (the plaque over the centre one is free too), and the three outside were not");
+    assert_eq!(free_count, 5, "five cells inside the Place are free; the plaque over the centre one is paid, and the three outside were not");
 }
