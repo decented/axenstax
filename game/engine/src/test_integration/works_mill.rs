@@ -1073,12 +1073,45 @@ fn the_restore_seeds_power_once_from_the_devices_that_survive_the_check() {
         rig.world().block_entities.remove(&stale);
         rig.world().set_block(stale.0, stale.1, stale.2, block::STONE);
         rig.save_cut_after(1);
+        crate::power::SEED_CALLS.with(|c| c.set(0));
         let mut w = rig.load();
+        assert_eq!(crate::power::SEED_CALLS.with(|c| c.get()), 1, "{site:?}: the restore seeds power exactly once");
         assert_eq!(w.get_block(stale.0, stale.1, stale.2), block::STONE, "{site:?}: the new chunk came back");
         assert!(w.power_device_at(stale).is_none(), "{site:?}: the stale lamp device is dropped");
         let pending = w.scheduler.take_pending(usize::MAX);
         assert!(pending.contains(&survivor), "{site:?}: the surviving lever was seeded: {pending:?}");
         assert!(!pending.contains(&stale), "{site:?}: the dropped device's cell was never enqueued: {pending:?}");
+    }
+}
+
+/// [D] (S3, review of C2g, 2026-11-18) item 4: when the restore's reconciliation drops a device, the consumers
+/// next to it are woken. A powered track beside its only lever; the lever is removed and a save cut after the
+/// chunk file, before `world.dat`; on the restore the track still reads "powered" from its own saved
+/// metadata, and after one power tick it is unpowered as a cart sees it.
+#[test]
+fn a_restore_that_drops_a_lever_wakes_the_powered_track_beside_it() {
+    use super::places_interrupted::{Rig, SITES};
+    let cart_sees_power = |w: &World, c: Cell| w.get_block(c.0, c.1, c.2) == crate::rail::TRACK && crate::meta::state(w.meta_at(c.0, c.1, c.2)) != 0;
+    let _root = crate::save::WorldsRootGuard::new("mill-cut-rail");
+    for site in SITES {
+        let mut rig = Rig::new(site, "mill-cut-rail");
+        let (track, lever) = ((402, 64, 400), (403, 64, 400));
+        rig.world().pace = 0;
+        rig.world().set_block(track.0, track.1, track.2, crate::rail::TRACK);
+        rig.world().set_meta(track, crate::meta::with_state(0, 1));
+        rig.world().set_block(lever.0, lever.1, lever.2, block::LEVER);
+        rig.world().insert_power_device(lever, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Lever, Facing::North));
+        rig.save().expect("the first save is whole");
+        // The lever is broken; killed after the chunk file, before world.dat.
+        rig.world().block_entities.remove(&lever);
+        rig.world().set_block(lever.0, lever.1, lever.2, block::AIR);
+        rig.save_cut_after(1);
+        let mut w = rig.load();
+        assert!(w.power_device_at(lever).is_none(), "{site:?}: the stale lever device is dropped");
+        assert!(cart_sees_power(&w, track), "{site:?}: the track still reads powered from its saved metadata");
+        let reg = crate::block::BlockRegistry::new();
+        crate::power::power_tick(&mut w, 1, &[], crate::wind::WindSample::CALM, &reg);
+        assert!(!cart_sees_power(&w, track), "{site:?}: after one power tick no lever drives it, and a cart sees it unpowered");
     }
 }
 

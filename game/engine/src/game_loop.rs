@@ -24541,14 +24541,13 @@ impl super::GameState {
             self.joiner_actions.release(seq);
         }
         // Tier 3 S1 (§3.1) — a Strict seat's refused Hearth break says why.
-        let refused_stone_mills = std::mem::take(&mut client.refused_stone_mills);
         for cell in std::mem::take(&mut client.refused_hearth_breaks) {
             self.note_hearth_break_refused(cell);
         }
         // Tier 3 S3 (§5.3) — and a refused Stone Mill placement says why, when the client can tell.
         // [D] (S3, review of C2, 2026-11-18): the natural-stone line only when this client's own view of the
         // cell below is not a stone the mill could stand on; otherwise the generic refusal path answers.
-        crate::hearth_game::show_refused_stone_mills(&mut self.toast, &self.world, &refused_stone_mills);
+        crate::hearth_game::show_refused_stone_mills_from(self.remote_client.as_mut(), &mut self.toast, &self.world);
     }
 
     pub(crate) fn apply_window_inbox(&mut self) {

@@ -703,7 +703,7 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
       reservation, prediction, execution and recovery: ordinary blocks, auto-refill (`take_placeable_for`,
       `take_block_for`, `GameState::take_for_placement` in `strict_edits.rs` and the refill layer), compound doors,
       the Mirror off-hand; the Strict main-hand rule kept. A free placement calls no taker.
-- [ ] Plan builds pay per cell (T §6.2): `places::paid_cells` in `start_build`, the material check and the
+- [x] Plan builds pay per cell (T §6.2): `places::paid_cells` in `start_build`, the material check and the
       preview; each cell decided when placed; cancel refunds only what is still locked. A Works cell of a Plan is
       placed only if its placement rule holds, with its device and record, before any material is taken (T §7.5).
 - [ ] The free claim and its one rule (T §11.3), carried with each edit: the client claim captured at prediction,

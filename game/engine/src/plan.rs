@@ -1346,8 +1346,13 @@ pub fn lock_materials_for_mode(
         return Ok(Vec::new());
     }
     // Survival — verify the requirements.
+    // [D] (S3, review of C2g, 2026-11-18) — in block-id order, whatever the map's order: the locked stacks
+    // are refunded and spilled in the order they are held, so a hash order here would decide which
+    // material a refund throws where (and which short material a refusal names first).
+    let mut ordered: Vec<(BlockId, u32)> = counts.iter().map(|(&b, &n)| (b, n)).collect();
+    ordered.sort_unstable_by_key(|&(b, _)| b);
     // Verify before mutating so a partial decrement can't leak.
-    for (&block_id, &needed) in counts {
+    for &(block_id, needed) in &ordered {
         let owned = inventory_block_count(inventory, block_id);
         if owned < needed {
             return Err(BuildStartError::MissingMaterials(block_id, needed, owned));
@@ -1355,7 +1360,7 @@ pub fn lock_materials_for_mode(
     }
     // Decrement + build snapshot.
     let mut locked = Vec::new();
-    for (&block_id, &needed) in counts {
+    for &(block_id, needed) in &ordered {
         let mut remaining = needed;
         // Walk slots until decrement satisfied.
         for i in 0..36 {
@@ -1456,6 +1461,7 @@ pub fn start_build(
 /// can broadcast block-changes + rebuild affected chunks.
 ///
 /// Returns an empty Vec when the build is complete or stalled.
+#[cfg(test)]
 pub fn tick_build(
     world: &mut World,
     anchor_pos: (i32, i32, i32),
@@ -1471,6 +1477,20 @@ pub fn tick_build(
 pub struct BuildStep {
     pub placed: Vec<(i32, i32, i32, BlockId)>,
     pub skipped: Vec<BlockId>,
+    /// What the stamps took off the cells they replaced [D] (S3, review of C2g, 2026-11-18): every
+    /// recoverable face attachment (a laid captured Plan as the `Item::Plan` with its design, a wallpaper
+    /// or a blank sheet as its block), once each, with the cell it came off. The caller spills them
+    /// there ([`spill_recovered`]); nothing is discarded.
+    pub recovered: Vec<((i32, i32, i32), crate::item::ItemStack)>,
+}
+
+/// The recoverable attachments of the cell `at` as stacks (one each), taken off it: the one rule a
+/// stamp and the plaque both use when they replace a block (`blueprint_attach::take_recoverable_attachments`).
+fn take_recovered(world: &mut World, at: (i32, i32, i32)) -> Vec<((i32, i32, i32), crate::item::ItemStack)> {
+    crate::blueprint_attach::take_recoverable_attachments(world, at)
+        .into_iter()
+        .map(|item| (at, crate::item::ItemStack { item, count: 1 }))
+        .collect()
 }
 
 /// [`tick_build`], also reporting the skipped cells.
@@ -1501,6 +1521,7 @@ pub fn tick_build_reporting(
     let starter = world.authors.starter(anchor_pos).cloned();
     let mut placed = Vec::new();
     let mut skipped = Vec::new();
+    let mut recovered = Vec::new();
     let mut next_index = data.placed_index;
     let mut new_locked = data.locked_materials.clone();
     for _ in 0..BLOCKS_PER_BUILD_TICK {
@@ -1522,6 +1543,20 @@ pub fn tick_build_reporting(
         if crate::places::works::is_works_block(cell.block_id) && standing == cell.block_id {
             crate::places::works::ensure_device_and_record(world, (wx, wy, wz));
             if !data.is_creative_build {
+                consume_locked(&mut new_locked, cell.block_id);
+            }
+            next_index += 1;
+            continue;
+        }
+        // [D] (S3, review of C2g, 2026-11-18) — and a cell that already holds exactly the container this stamp
+        // would write (a chest, a furnace, any `holds_stored_items` block) is settled as stamped BEFORE the
+        // container guard skips it: a build resumed after an interrupted save finds the chest its chunk
+        // kept, and a skip would refund the locked chest a second time. Nothing is written, nothing in it
+        // is touched, and its locked material is consumed unless the cell is free now (a free cell has
+        // none locked for it). A matching container someone else placed there also consumes the Plan's
+        // locked one (the Works trade-off, T §11.2); plain blocks and the other guards are NOT settled here.
+        if standing == cell.block_id && crate::places::protect::holds_stored_items(world, (wx, wy, wz), standing) {
+            if !data.is_creative_build && !crate::places::free_here(world, (wx, wy, wz), cell.block_id) {
                 consume_locked(&mut new_locked, cell.block_id);
             }
             next_index += 1;
@@ -1604,8 +1639,9 @@ pub fn tick_build_reporting(
         // block's machine record with it. Before this a Plan-built Water Wheel or lamp had no device.
         stamp_power_device(world, (wx, wy, wz), standing, cell.block_id);
         // Owner-inbox #1/2/3 — a build stamping over a painted block clears its
-        // wallpaper overlays so none orphan beneath the newly-placed block.
-        world.remove_face_attachments_at((wx, wy, wz));
+        // wallpaper overlays so none orphan beneath the newly-placed block. What they recover is handed
+        // back (a laid captured Plan is a real item with its design), once, for the caller to spill.
+        recovered.extend(take_recovered(world, (wx, wy, wz)));
         placed.push((wx, wy, wz, cell.block_id));
         // Survival: consume from locked_materials. Creative: skip.
         // Tier 3 S2 (T §7.2, review of B4a) — only a cell whose material was paid for can earn the
@@ -1635,7 +1671,7 @@ pub fn tick_build_reporting(
     if !skipped.is_empty() {
         *world.build_skips.entry(anchor_pos).or_default() += skipped.len();
     }
-    BuildStep { placed, skipped }
+    BuildStep { placed, skipped, recovered }
 }
 
 /// Tier 3 S3 (T §5.6, review of C2) — the old block's power device goes BEFORE the new block is
@@ -1730,6 +1766,9 @@ pub struct CompletedBuild {
     /// them (a Commons Stone over a Plot, a Plot Marker over a Commons). The
     /// caller hands them back with [`spill_leftovers`]. Empty in creative.
     pub leftovers: Vec<crate::item::ItemStack>,
+    /// What the plaque took off the cell it replaced (see [`BuildStep::recovered`]); the caller
+    /// spills it with [`spill_recovered`]. Empty when no plaque was placed.
+    pub recovered: Vec<((i32, i32, i32), crate::item::ItemStack)>,
 }
 
 /// Put a finished build's `leftovers` on the ground, just outside the build's
@@ -1740,11 +1779,36 @@ pub struct CompletedBuild {
 pub fn spill_leftovers(
     ecs: &mut hecs::World,
     anchor: (i32, i32, i32),
-    leftovers: Vec<crate::item::ItemStack>,
+    mut leftovers: Vec<crate::item::ItemStack>,
 ) {
     let at = glam::Vec3::new(anchor.0 as f32 - 0.5, anchor.1 as f32 + 1.0, anchor.2 as f32 - 0.5);
+    // [D] (S3, review of C2g, 2026-11-18) — in block-id order (a stable sort: stacks of one block keep their
+    // order): each stack gets its own throw, so the order decides which material lands where, and an anchor
+    // saved before the locked stacks were built in id order must spill the same way.
+    leftovers.sort_by_key(spill_order_key);
+    spill_stacks_at(ecs, at, leftovers);
+}
+
+/// Where a stack sorts when a build's items are spilled: blocks by id, then everything else.
+fn spill_order_key(stack: &crate::item::ItemStack) -> (u8, u32) {
+    match stack.item {
+        crate::item::Item::Block(b) => (0, u32::from(b)),
+        _ => (1, 0),
+    }
+}
+
+/// Put what a stamp or the plaque took off the cells it replaced on the ground at those cells [D] (S3,
+/// review of C2g, 2026-11-18): a laid captured Plan comes back as the item, with its design.
+pub fn spill_recovered(ecs: &mut hecs::World, recovered: Vec<((i32, i32, i32), crate::item::ItemStack)>) {
+    for (cell, stack) in recovered {
+        let at = glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32 + 0.5, cell.2 as f32 + 0.5);
+        spill_stacks_at(ecs, at, vec![stack]);
+    }
+}
+
+fn spill_stacks_at(ecs: &mut hecs::World, at: glam::Vec3, stacks: Vec<crate::item::ItemStack>) {
     let mut k = 0u32;
-    for stack in leftovers {
+    for stack in stacks {
         let limit = stack.item.max_stack().max(1);
         let mut left = stack.count;
         while left > 0 {
@@ -1805,10 +1869,13 @@ pub fn complete_build(
     if let Some(key) = starter.as_ref()
         && crate::plot::is_in_plot_foreign_to_author(&world.plots, plaque_x, plaque_z, key)
     {
-        return Some(CompletedBuild { plaque: None, leftovers });
+        return Some(CompletedBuild { plaque: None, leftovers, recovered: Vec::new() });
     }
     let Some(plaque_y) = (0..8)
         .map(|dy| ay + 1 + dy)
+        // [D] (S3, review of C2g, 2026-11-18) — only a legal height is a candidate: a chest at the build
+        // ceiling must not send the plaque (its record and its broadcast) outside the world.
+        .filter(|&y| (0..crate::world::WORLD_HEIGHT).contains(&y))
         .find(|&y| {
             !world.commons_protects(plaque_x, y, plaque_z, starter.as_ref())
                 && !crate::places::protect::guest_may_not_break(world, (plaque_x, y, plaque_z), starter.as_ref(), false)
@@ -1819,7 +1886,7 @@ pub fn complete_build(
                 && !crate::places::protect::holds_stored_items(world, (plaque_x, y, plaque_z), world.get_block(plaque_x, y, plaque_z))
         })
     else {
-        return Some(CompletedBuild { plaque: None, leftovers });
+        return Some(CompletedBuild { plaque: None, leftovers, recovered: Vec::new() });
     };
     // Place plaque block. Note that this OVERRIDES whatever cell from
     // the plan sits at the central position. v1 accepts this; v2 could
@@ -1837,7 +1904,7 @@ pub fn complete_build(
     stamp_power_device(world, plaque_cell, under, block::ARCHITECT_PLAQUE);
     // Owner-inbox #1/2/3 — the plaque overrides whatever cell sat here; clear any
     // wallpaper overlays so none orphan beneath it.
-    world.remove_face_attachments_at((plaque_x, plaque_y, plaque_z));
+    let recovered = take_recovered(world, (plaque_x, plaque_y, plaque_z));
     world.architect_plaques.insert(
         (plaque_x, plaque_y, plaque_z),
         ArchitectPlaqueData::from_plan_with_credit(&data.plan, data.builder_credit.clone()),
@@ -1845,6 +1912,7 @@ pub fn complete_build(
     Some(CompletedBuild {
         plaque: Some((plaque_x, plaque_y, plaque_z)),
         leftovers,
+        recovered,
     })
 }
 

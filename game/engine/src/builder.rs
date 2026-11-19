@@ -590,6 +590,9 @@ pub fn process_builder_commissions(
             if online {
                 let step = crate::plan::tick_build_reporting(world, anchor_key);
                 placed = step.placed;
+                // What the stamps took off the cells they replaced (a laid Plan, wallpaper) is spilled
+                // there, once (review of C2g, C2h).
+                crate::plan::spill_recovered(ecs, step.recovered);
                 // The cells it skipped (a claim, or someone else's work in a
                 // Commons) cost nothing: their materials go back to the commissioner.
                 for block_id in step.skipped {
@@ -665,7 +668,10 @@ pub fn process_builder_commissions(
                 // holds them); the cells it skipped were handed back as they were
                 // skipped (`CommissionTickOutcome::skipped_materials`), so there
                 // are no leftovers here.
-                plaque_out = crate::plan::complete_build(world, anchor_key).and_then(|done| done.plaque);
+                plaque_out = crate::plan::complete_build(world, anchor_key).and_then(|done| {
+                    crate::plan::spill_recovered(ecs, done.recovered);
+                    done.plaque
+                });
                 if let Ok(mut vc) = ecs.get::<&mut crate::villager::VillagerComponent>(id)
                     && let Some(c) = vc.commission.as_mut() {
                         c.status = CommissionStatus::Returning;

@@ -143,10 +143,11 @@ pub fn sweep(world: &mut World) -> usize {
 /// one. A cell whose column is not in memory has no chunk file and regenerates from worldgen, which
 /// places no Works block, so it counts as missing. Returns `(records dropped, records made)`.
 pub fn restore(world: &mut World) -> (usize, usize) {
-    crate::power::reconcile_devices_with_blocks(world);
+    let (dropped, _made) = crate::power::reconcile_devices_with_blocks(world);
     // The restore's one power seed, from the devices that survived the check [D] (S3, review of C2,
-    // 2026-11-18): nothing seeds power before this, so a device the check dropped was never enqueued.
-    crate::power::reseed_on_load(world);
+    // 2026-11-18): nothing seeds power before this, so a device the check dropped was never enqueued;
+    // the consumers beside it are (a powered rail saved lit next to a lever that is gone is set right).
+    crate::power::reseed_on_load(world, &dropped);
     let stale: Vec<Cell> = world
         .places
         .machines

@@ -481,4 +481,51 @@ mod tests {
             assert_eq!(world.get_block(LEAF.0, LEAF.1, LEAF.2), expect, "in a foreign Plot: {in_plot}");
         }
     }
+
+    /// [D] (S3, review of C2g, 2026-11-18) item 7, the enqueue half: a leaf in a Plot that is not the mill
+    /// author's is never QUEUED by the felling (the queue, the set and the scope all stay empty), while the
+    /// same leaf outside it is.
+    #[test]
+    fn a_foreign_plot_leaf_is_never_queued_by_a_mills_felling() {
+        let author = crate::authorship::AuthorKey::Npub("npub1miller".into());
+        for in_plot in [true, false] {
+            let mut world = World::new();
+            world.set_block(MILL_A.0, MILL_A.1, MILL_A.2, block::SAWMILL);
+            world.record_author(MILL_A.0, MILL_A.1, MILL_A.2, Some(&author));
+            if in_plot {
+                world.plots.push(crate::plot::PlotData::from_marker(crate::plot::PlotOwner::Npub("npub1other".into()), LEAF.0, 64, LEAF.2));
+            }
+            world.set_block(LEAF.0, LEAF.1, LEAF.2, block::OAK_LEAVES);
+            let mut sys = LeafDecaySystem::new();
+            sys.on_mill_log_felled(3, 69, 3, MILL_A, &world);
+            assert_eq!(sys.check_queue.contains(&LEAF), !in_plot, "queued only outside the Plot (in a Plot: {in_plot})");
+            assert_eq!(sys.check_set.contains(&LEAF), !in_plot);
+            assert_eq!(sys.mill_scope.contains_key(&LEAF), !in_plot);
+        }
+    }
+
+    /// [D] (S3, review of C2g, 2026-11-18) item 7, the removal half: a leaf is queued by a felling and scheduled to
+    /// decay, THEN a foreign Plot is made over it. Only the check at removal can save it. The control: the same
+    /// sequence with no Plot made decays it.
+    #[test]
+    fn a_plot_made_after_a_leaf_was_scheduled_still_saves_it_at_removal() {
+        let author = crate::authorship::AuthorKey::Npub("npub1miller".into());
+        for plot_made in [true, false] {
+            let mut world = World::new();
+            world.set_block(MILL_A.0, MILL_A.1, MILL_A.2, block::SAWMILL);
+            world.record_author(MILL_A.0, MILL_A.1, MILL_A.2, Some(&author));
+            world.set_block(LEAF.0, LEAF.1, LEAF.2, block::OAK_LEAVES);
+            let mut sys = LeafDecaySystem::new();
+            sys.on_mill_log_felled(3, 69, 3, MILL_A, &world);
+            assert!(sys.check_queue.contains(&LEAF), "queued legitimately (plot made later: {plot_made})");
+            sys.tick(&mut world);
+            assert!(sys.decay_set.contains(&LEAF), "and scheduled to decay");
+            if plot_made {
+                world.plots.push(crate::plot::PlotData::from_marker(crate::plot::PlotOwner::Npub("npub1other".into()), LEAF.0, 64, LEAF.2));
+            }
+            run_out(&mut sys, &mut world);
+            let expect = if plot_made { block::OAK_LEAVES } else { block::AIR };
+            assert_eq!(world.get_block(LEAF.0, LEAF.1, LEAF.2), expect, "a Plot made after scheduling: {plot_made}");
+        }
+    }
 }

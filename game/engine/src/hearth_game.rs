@@ -268,13 +268,17 @@ impl GameState {
     }
 }
 
-/// Show the refusal line for the refused Stone Mill placements a Strict client has drained, at most one
-/// toast, only for a cell whose reason `places::works::strict_refusal_line` gives (Tier 3 S3 §5.3).
-pub(crate) fn show_refused_stone_mills(
+/// Drain the refused Stone Mill placements a Strict client holds and show their refusal line, at most one
+/// toast, only for a cell whose reason `places::works::strict_refusal_line` gives (Tier 3 S3 §5.3, [D]
+/// (S3, review of C2g, 2026-11-18): the receipt drain and the display are one function, which
+/// `GameState::release_retired_requests` calls in one line, so the tests drive what the loop runs).
+pub(crate) fn show_refused_stone_mills_from(
+    client: Option<&mut crate::remote_client::RemoteClient>,
     toast: &mut Option<(String, web_time::Instant)>,
     world: &crate::world::World,
-    targets: &[[i32; 3]],
 ) {
+    let Some(client) = client else { return };
+    let targets = std::mem::take(&mut client.refused_stone_mills);
     if let Some(line) = targets.iter().find_map(|&t| crate::places::works::strict_refusal_line(world, t)) {
         *toast = Some((line.to_string(), web_time::Instant::now() + std::time::Duration::from_secs(3)));
     }

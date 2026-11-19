@@ -256,6 +256,29 @@ pub fn cleanup_chest(
 /// items. Measured from the chest block centre.
 pub const CHEST_ABSORB_RADIUS: f32 = 4.0;
 
+/// The chest cells in ascending `(x, y, z)` order, whatever order they come in [D] (S3, review of C2g,
+/// 2026-11-18): a drop exactly between two chests goes to the one with the lowest cell, not to whichever the
+/// chest map yields first ([`nearest_chest`] keeps the first of equals, so a sorted list makes the tie-break
+/// the cell).
+fn in_cell_order(mut chests: Vec<(i32, i32, i32)>) -> Vec<(i32, i32, i32)> {
+    chests.sort_unstable();
+    chests
+}
+
+/// The nearest in-range chest to `p` among `chests` (block cells, in the order given: the first of equal
+/// distances wins), if any lies within [`CHEST_ABSORB_RADIUS`].
+fn nearest_chest(chests: &[(i32, i32, i32)], p: glam::Vec3) -> Option<(i32, i32, i32)> {
+    let mut best: Option<((i32, i32, i32), f32)> = None;
+    for &c in chests {
+        let centre = glam::Vec3::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5, c.2 as f32 + 0.5);
+        let d = (centre - p).length();
+        if d <= CHEST_ABSORB_RADIUS && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+            best = Some((c, d));
+        }
+    }
+    best.map(|(c, _)| c)
+}
+
 /// #15 auto-collect: pull nearby dropped `ItemEntity`s into auto-collecting
 /// chests (top tiers). Each item goes to the nearest in-range auto-collect
 /// chest; fully-absorbed items are despawned, partial absorbs leave the
@@ -267,31 +290,17 @@ pub const CHEST_ABSORB_RADIUS: f32 = 4.0;
 pub fn tick_chest_autocollect(world: &mut crate::world::World, ecs: &mut hecs::World) -> u32 {
     use crate::entity::{ItemEntity, Position};
     // Auto-collecting chest positions (block centres).
-    let mut chests: Vec<(i32, i32, i32)> = world
-        .iter_chests()
-        .filter(|(_, c)| c.tier.auto_collects())
-        .map(|(p, _)| p)
-        .collect();
+    let chests = in_cell_order(
+        world.iter_chests().filter(|(_, c)| c.tier.auto_collects()).map(|(p, _)| p).collect(),
+    );
     if chests.is_empty() {
         return 0;
     }
-    // [D] (S3, review of C2, 2026-11-18): a drop exactly between two chests goes to the one with the lowest
-    // cell in (x, y, z) order, not to whichever the chest map yields first (the scan keeps the first of
-    // equals, so a sorted list makes the tie-break the cell).
-    chests.sort_unstable();
     // First pass: pair each item with the nearest in-range auto-collect chest.
     let mut actions: Vec<(hecs::Entity, (i32, i32, i32))> = Vec::new();
     for (id, (pos, _item)) in ecs.query::<(&Position, &ItemEntity)>().iter() {
         let p = pos.0;
-        let mut best: Option<((i32, i32, i32), f32)> = None;
-        for &c in &chests {
-            let centre = glam::Vec3::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5, c.2 as f32 + 0.5);
-            let d = (centre - p).length();
-            if d <= CHEST_ABSORB_RADIUS && best.map(|(_, bd)| d < bd).unwrap_or(true) {
-                best = Some((c, d));
-            }
-        }
-        if let Some((c, _)) = best {
+        if let Some(c) = nearest_chest(&chests, p) {
             actions.push((id, c));
         }
     }
@@ -552,6 +561,17 @@ mod tests {
             let held = |c| world.chest_at(c).unwrap().slots.iter().flatten().map(|s| s.count as u32).sum::<u32>();
             assert_eq!((held((10, 64, 10)), held((14, 64, 10))), (2, 0), "round {round}: the lower cell took it");
         }
+    }
+
+    /// The production ordering and scan, fed a deliberately reversed chest order: the item between the two
+    /// chests still goes to the lower cell (deterministic; the chest map's own order cannot be reversed).
+    #[test]
+    fn the_chest_order_puts_the_lower_cell_first_whatever_order_it_is_given() {
+        let (low, high) = ((10, 64, 10), (14, 64, 10));
+        let between = glam::Vec3::new(12.5, 64.5, 10.5);
+        assert_eq!(in_cell_order(vec![high, low]), vec![low, high]);
+        assert_eq!(nearest_chest(&in_cell_order(vec![high, low]), between), Some(low));
+        assert_eq!(nearest_chest(&in_cell_order(vec![low, high]), between), Some(low));
     }
 
     #[test]

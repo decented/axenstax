@@ -48,11 +48,21 @@ pub fn standing_hearth_at(places: &Places, cell: Cell) -> Option<&Place> {
 /// 2026-11-18)? A chest block of any tier (a Commons Shelf included, opened or not: an unopened chest
 /// has no `ChestData` yet, and a mill fills it), or any block entity at the cell that holds items (a
 /// chest's data, a furnace, a vendor's stock, an auction lot, a grave, a dispenser or dropper, a
-/// composter, a campfire's food, an item frame). Power devices, signs, hives, tip jars and latent
-/// prints hold no item stack and are not containers here.
+/// composter, a campfire's food, an item frame), AND every store the blast's spill code recognises
+/// (`explosion::spill_block_contents`) [D] (S3, review of C2g, 2026-11-18): a Steam Generator that holds
+/// fuel, a Drying Rack that holds a log, and a saved Latent Print (a recoverable Plan). An empty
+/// Steam Generator or Drying Rack holds nothing to lose and is not a store. Signs, hives, tip jars and
+/// the other power devices hold no item stack and are not containers here. The two lists are pinned
+/// together by `the_stamp_predicate_and_the_blast_spill_recognise_the_same_stores`.
 pub fn holds_stored_items(world: &World, cell: Cell, block_here: BlockId) -> bool {
     use crate::world::BlockEntityData as E;
-    crate::chest::ChestTier::from_block(block_here).is_some()
+    let generator_has_fuel = world.power_device_at(cell).and_then(|d| d.fuel.as_ref()).is_some_and(|f| {
+        [&f.input, &f.fuel, &f.output].into_iter().flatten().any(|s| s.count > 0)
+    });
+    generator_has_fuel
+        || world.drying_racks.get(&cell).is_some_and(|r| r.occupied_slots() > 0)
+        || world.latent_print_at(cell).is_some()
+        || crate::chest::ChestTier::from_block(block_here).is_some()
         || matches!(
             world.block_entities.get(&cell),
             Some(

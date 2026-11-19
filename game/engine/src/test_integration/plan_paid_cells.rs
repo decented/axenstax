@@ -25,14 +25,14 @@ const FLOOR_Y: i32 = 63;
 const ELSEWHERE: [(i32, i32, i32); 1] = [(1000, 1000, 1000)];
 
 /// The first x east of the Place where a stone is no longer free (the Place's edge), at row z = 60.
-fn first_x_outside(h: &TestHost) -> i32 {
+pub(super) fn first_x_outside(h: &TestHost) -> i32 {
     (60..400)
         .find(|&x| !free_here(&h.server.world, (x, FLOOR_Y + 1, 60), block::STONE))
         .expect("the Place ends somewhere")
 }
 
 /// A foundation of dirt under a 3 x 3 site at `(x, FLOOR_Y, 60)` and air over it, so `start_build` accepts it.
-fn prepare_site(h: &mut TestHost, x: i32) -> (i32, i32, i32) {
+pub(super) fn prepare_site(h: &mut TestHost, x: i32) -> (i32, i32, i32) {
     let w = &mut h.server.world;
     for dx in 0..3 {
         for dz in 0..3 {
@@ -45,7 +45,7 @@ fn prepare_site(h: &mut TestHost, x: i32) -> (i32, i32, i32) {
 }
 
 /// `n` stone in a fresh bag.
-fn bag(n: u8) -> Inventory {
+pub(super) fn bag(n: u8) -> Inventory {
     let mut inv = Inventory::new();
     if n > 0 {
         let _ = inv.add_item(ItemStack::new_block(block::STONE, n));
@@ -53,11 +53,11 @@ fn bag(n: u8) -> Inventory {
     inv
 }
 
-fn stone_in(inv: &Inventory) -> u32 {
+pub(super) fn stone_in(inv: &Inventory) -> u32 {
     plan::inventory_block_count(inv, block::STONE)
 }
 
-fn locked_stone(h: &TestHost, anchor: (i32, i32, i32)) -> u32 {
+pub(super) fn locked_stone(h: &TestHost, anchor: (i32, i32, i32)) -> u32 {
     h.server.world.construction_anchors[&anchor]
         .locked_materials
         .iter()
@@ -66,7 +66,7 @@ fn locked_stone(h: &TestHost, anchor: (i32, i32, i32)) -> u32 {
         .sum()
 }
 
-fn start(h: &mut TestHost, anchor: (i32, i32, i32), inv: &mut Inventory) -> Result<(i32, i32, i32), plan::BuildStartError> {
+pub(super) fn start(h: &mut TestHost, anchor: (i32, i32, i32), inv: &mut Inventory) -> Result<(i32, i32, i32), plan::BuildStartError> {
     let reg = crate::block::BlockRegistry::new();
     let r = plan::start_build(&mut h.server.world, &reg, "survival", PlanData::debug_3x3_stone(), 0, anchor, inv, &ELSEWHERE);
     if r.is_ok() {

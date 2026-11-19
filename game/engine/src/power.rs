@@ -819,11 +819,18 @@ fn recompute(world: &mut World, dirty: &[Pos], now: u64, out: &mut Vec<BlockChan
     // Re-evaluate consumers (lamp, powered rail) + gates around the region, in cell order (Spec 01
     // §4.1.4; [D] (S3, review of C2, 2026-11-18)): the set is unordered, and the order decides which
     // gate's settle is scheduled first, so two gates in a chain would otherwise settle either way round.
-    let mut device_cells: Vec<Pos> = device_cells.into_iter().collect();
-    device_cells.sort_unstable();
-    for p in device_cells {
+    for p in in_cell_order(device_cells) {
         update_consumer_or_gate(world, p, now, out);
     }
+}
+
+/// The cells in ascending `(x, y, z)` order, whatever order they come in (the hash set the recompute
+/// gathers is unordered and differs per instance): the one ordering the consumers and gates are
+/// evaluated in, so which gate settles first never depends on it [D] (S3, review of C2g, 2026-11-18).
+fn in_cell_order(cells: impl IntoIterator<Item = Pos>) -> Vec<Pos> {
+    let mut cells: Vec<Pos> = cells.into_iter().collect();
+    cells.sort_unstable();
+    cells
 }
 
 /// Update a single consumer (lamp / powered rail) or gate at `p`.
@@ -1255,10 +1262,26 @@ pub fn try_load_generator_fuel(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only: how many times this thread's restore seeded power (the restore must seed exactly once).
+    pub(crate) static SEED_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// Rederive transient power state after a world load: clear energised + enqueue
 /// every power block so the next `power_tick` recomputes lit cables/lamps from
 /// the saved device state. Cheap one-shot scan of the loaded block-entities.
-pub fn reseed_on_load(world: &mut World) {
+///
+/// Also enqueues the consumers next to every device the restore's reconciliation dropped [D] (S3, review of
+/// C2g, 2026-11-18): a powered rail saved lit beside a lever that is no longer there reads its lit state from
+/// its own saved metadata, and nothing else would ever wake it (the dropped device is not enqueued, and it is
+/// not there to be recomputed). `dropped` are the cells of those devices (empty for a restore that dropped
+/// none); their six neighbours are enqueued after the surviving devices, in cell order, so the next power
+/// tick sets every consumer, cable and gate beside them from the devices that are left (a rail, a lamp, a
+/// gate, a keg).
+pub fn reseed_on_load(world: &mut World, dropped: &[Pos]) {
+    #[cfg(test)]
+    SEED_CALLS.with(|c| c.set(c.get() + 1));
     world.power.energised.clear();
     world.power.mains.clear();
     let mut positions: Vec<Pos> = world
@@ -1273,6 +1296,12 @@ pub fn reseed_on_load(world: &mut World) {
         world.mark_dirty(p);
         world.notify_neighbours(p);
     }
+    let mut dropped = dropped.to_vec();
+    dropped.sort_unstable();
+    dropped.dedup();
+    for p in dropped {
+        world.notify_neighbours(p);
+    }
 }
 
 /// The restore check of power devices against blocks (T §11.2, "Interrupted saves", the machine row),
@@ -1283,9 +1312,10 @@ pub fn reseed_on_load(world: &mut World) {
 /// chunk from one save and `world.dat` from another, so a cell's block and its device can disagree
 /// (a lamp's device under a Sawmill would turn it back into a lamp at the next power update). It
 /// seeds nothing itself: the restore seeds power ONCE, from the devices that survive this check
-/// (`save::restore_world_save_state`: reconcile, then `reseed_on_load`) [D] (S3, review of C2,
-/// 2026-11-18), so a device it dropped is never enqueued. Returns `(devices dropped, devices made)`.
-pub fn reconcile_devices_with_blocks(world: &mut World) -> (usize, usize) {
+/// (`places::works::restore`: reconcile, then `reseed_on_load`) [D] (S3, review of C2g,
+/// 2026-11-18), so a device it dropped is never enqueued itself, but its neighbours are
+/// ([`reseed_on_load`]). Returns `(the cells of the devices dropped, devices made)`.
+pub fn reconcile_devices_with_blocks(world: &mut World) -> (Vec<Pos>, usize) {
     let mut wrong: Vec<Pos> = world
         .iter_power_devices()
         .filter(|&(p, d)| {
@@ -1327,7 +1357,7 @@ pub fn reconcile_devices_with_blocks(world: &mut World) -> (usize, usize) {
             made += 1;
         }
     }
-    (wrong.len(), made)
+    (wrong, made)
 }
 
 #[cfg(test)]
@@ -1964,10 +1994,54 @@ mod tests {
                 tick(&mut w, t, &[], WindSample::CALM);
                 b_on.push(w.power_device_at((2, MY, 0)).unwrap().on);
             }
+            // The upstream gate (nothing feeds it) turns on, so the downstream one has something to read: a
+            // scheduler that never settled a gate would leave B dark throughout and pass the history check.
+            assert!(w.power_device_at((0, MY, 0)).unwrap().on, "round {round}: the upstream gate turned on");
             histories.push(b_on);
         }
         assert!(histories.iter().all(|h| *h == histories[0]), "every run settles alike: {histories:?}");
         assert!(histories[0].iter().all(|on| !on), "the downstream gate is never on: {:?}", histories[0]);
+    }
+
+    /// The production ordering, fed a deliberately reversed candidate order: ascending (x, y, z) whatever
+    /// the input (a deterministic check; the hash set the recompute gathers cannot be made to come out
+    /// reversed).
+    #[test]
+    fn the_consumer_order_is_ascending_cell_order_for_a_reversed_input() {
+        let reversed = [(2, MY, 0), (1, MY + 1, 0), (1, MY, 5), (1, MY, 0), (0, MY, 9)];
+        assert_eq!(
+            in_cell_order(reversed),
+            vec![(0, MY, 9), (1, MY, 0), (1, MY, 5), (1, MY + 1, 0), (2, MY, 0)]
+        );
+    }
+
+    /// The reviewer's feedback circuit (review of C2g, item 7): two XOR gates diagonally adjacent, A at
+    /// x = 0 facing East and B at x = 1 facing West, each output one input of the other, each spare input held
+    /// high: a flip-flop whose settled state is whichever gate settles first. Cell order picks the lower-x
+    /// gate A, in every insertion order.
+    #[test]
+    fn two_cross_coupled_xor_gates_settle_the_same_whatever_their_insertion_order() {
+        let (a, b) = ((0, MY, 0), (1, MY, 1));
+        let mut settled: Vec<(bool, bool)> = Vec::new();
+        for round in 0..24 {
+            let mut w = World::new();
+            let mut gates = [(a, Facing::East), (b, Facing::West)];
+            if round % 2 == 1 {
+                gates.reverse();
+            }
+            for (g, facing) in gates {
+                dev(&mut w, g, block::LOGIC_GATE, PowerDeviceKind::LogicGate, facing);
+                w.power_device_at_mut(g).unwrap().gate_op = GateOp::Xor;
+            }
+            // The spare inputs: A reads (0, MY, -1) and (0, MY, 1); B reads (1, MY, 0) and (1, MY, 2).
+            feed_input(&mut w, (0, MY, -1), true);
+            feed_input(&mut w, (1, MY, 2), true);
+            for t in 1..=10 {
+                tick(&mut w, t, &[], WindSample::CALM);
+            }
+            settled.push((w.power_device_at(a).unwrap().on, w.power_device_at(b).unwrap().on));
+        }
+        assert!(settled.iter().all(|s| *s == (true, false)), "the lower-x gate wins every time: {settled:?}");
     }
 
     /// Tick determinism (Spec 01 §4.1.4, review of C2): the reseed enqueues devices in cell order, whatever
@@ -1984,7 +2058,7 @@ mod tests {
             for &p in &build {
                 w.block_entities.insert(p, BlockEntityData::PowerDevice(PowerDeviceData::new(PowerDeviceKind::Lever, Facing::Up)));
             }
-            reseed_on_load(&mut w);
+            reseed_on_load(&mut w, &[]);
             orders.push(w.scheduler.take_pending(usize::MAX));
         }
         assert_eq!(orders[0], orders[1], "the same queue whatever the insertion order");
@@ -2013,7 +2087,7 @@ mod tests {
         w.set_block(1, MY, 3, block::ELECTRIC_LAMP);
         assert!(!w.power.is_on((1, MY, 2)), "nothing is energised before the reseed");
 
-        reseed_on_load(&mut w);
+        reseed_on_load(&mut w, &[]);
         tick(&mut w, 1, &[], gust(0.70));
         assert!(w.power_device_at(p).unwrap().on, "the mill is still turning after the load");
         assert_eq!(w.get_block(p.0, p.1, p.2), block::WINDMILL_TURNING);

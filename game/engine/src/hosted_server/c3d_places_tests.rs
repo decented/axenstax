@@ -181,9 +181,9 @@ fn a_strict_stone_mill_needs_natural_stone_under_it() {
 /// What the game loop would now show for the refused Stone Mill placements the client has drained: the
 /// toast `release_retired_requests` sets, through the one function it calls, from the client's own world.
 fn displayed_toast(j: &mut Joined) -> Option<String> {
-    let refused = std::mem::take(&mut j.rc.refused_stone_mills);
     let mut toast = None;
-    crate::hearth_game::show_refused_stone_mills(&mut toast, &j.world, &refused);
+    crate::hearth_game::show_refused_stone_mills_from(Some(&mut j.rc), &mut toast, &j.world);
+    assert!(j.rc.refused_stone_mills.is_empty(), "the one function drains the receipts");
     toast.map(|(text, _)| text)
 }
 
