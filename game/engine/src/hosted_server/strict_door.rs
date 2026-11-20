@@ -211,6 +211,9 @@ impl HostedServer {
         // AIR (`settle_edit_attachments`, run-18 review L6): a door's top is
         // a placement, so `true` and `false` act alike here.
         self.finish_edit_world(i, &upper, AIR, 0, true, true);
+        if free {
+            self.send_free_placement_note(i, door);
+        }
         self.strict_fold_holds(i, "door")
     }
 

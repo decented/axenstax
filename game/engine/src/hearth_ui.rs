@@ -143,6 +143,15 @@ pub const fn stage_name(stage: u8) -> &'static str {
 /// The five materials, in the body's order.
 pub const MATERIAL_NAMES: [&str; 5] = ["Food", "Wood", "Stone", "Iron", "Air"];
 
+fn free_material_words(free: u8) -> Option<String> {
+    use crate::places::boons::{Material, MaterialSet};
+    let names: Vec<_> = [(Material::Wood, "Wood"), (Material::Stone, "Stone"), (Material::Iron, "Iron")]
+        .into_iter()
+        .filter_map(|(class, name)| MaterialSet(free).contains(class).then_some(name))
+        .collect();
+    (!names.is_empty()).then(|| format!("Free to place here: {}", names.join(", ")))
+}
+
 /// A Turning material's step in words (T §11.4); never a bar or a number.
 pub const fn step_words(step: u8) -> &'static str {
     match step {
@@ -360,6 +369,10 @@ fn draw_hearth_ui_measured(
                     ui.end_row();
                 }
             });
+
+            if let Some(words) = free_material_words(body.free) {
+                ui.label(words);
+            }
 
             let asks: Vec<&str> = body.asks.iter().filter_map(|&id| ask_words(id)).collect();
             if !asks.is_empty() {
@@ -600,6 +613,9 @@ mod tests {
     fn the_words_are_steps_not_numbers_and_every_ask_has_a_row() {
         assert_eq!(material_words(STATE_SHORT, 0), "Short");
         assert_eq!(material_words(STATE_PLENTIFUL, 3), "Plentiful");
+        assert_eq!(free_material_words(0), None);
+        assert_eq!(free_material_words(3).as_deref(), Some("Free to place here: Wood, Stone"));
+        assert_eq!(free_material_words(4).as_deref(), Some("Free to place here: Iron"));
         let steps: Vec<&str> = (0..4).map(|s| material_words(STATE_TURNING, s)).collect();
         assert_eq!(steps, ["just begun", "under way", "well on", "nearly there"]);
         for id in 1..=12 {

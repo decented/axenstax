@@ -17396,6 +17396,9 @@ impl super::GameState {
                                         free_place && !self.joined(),
                                     );
                                     self.note_local_author(pidx, [place_x, place_y, place_z], free_place);
+                                    if free_place && !self.joined() {
+                                        self.place_edges.placed_free(pidx, block_to_place, Instant::now());
+                                    }
                                     // Tier 3 S1 — a Hearth now stands (`apply` checks it does): restore, village hearth or founding, as judged.
                                     if block_to_place == block::HEARTH
                                         && let Some(Ok(edit)) = hearth_judged
@@ -21704,6 +21707,9 @@ impl super::GameState {
                 if !self.is_creative && self.seat_fed(pidx) {
                     crate::hud_ui::draw_fed_leaf(&self.renderer.egui.ctx, &screen.viewport, pidx, slot.combat.max_hunger);
                 }
+                if let Some(note) = self.place_edges.free_note(pidx, Instant::now()) {
+                    crate::hud_ui::draw_free_placement_note(&self.renderer.egui.ctx, &screen.viewport, pidx, note);
+                }
                 // W2 — breath bubbles (survival, only while underwater or
                 // refilling) + the red hurt vignette at the screen edge.
                 if !self.is_creative && crate::survival::show_breath_bar(&slot.combat.breath) {
@@ -23181,6 +23187,9 @@ impl super::GameState {
                     }
                     // Review D2b B2 — a baby born to an animal we fed: the
                     // breed challenge single-player fires for its feeder.
+                    crate::remote_client::OwnLifeEvent::FreePlacement(block) => {
+                        self.place_edges.placed_free(0, block, Instant::now());
+                    }
                     crate::remote_client::OwnLifeEvent::Bred(offspring) => {
                         self.fire_challenge(crate::scenario::ChallengeEvent::BreedAnimals {
                             offspring: Some(offspring),

@@ -640,6 +640,8 @@ While unpowered the timer holds: it neither advances nor resets, so power return
 unloaded chunk nothing runs. "Powered" is exactly the read the Electric Lamp uses to decide that it is lit (its
 consumer device is on); the As-built paragraph of §5.6 names the function when the cycle is built.
 
+**As built (S3).** The two powered mills and their destinations are described in §5.2 and §5.3. The mill phase runs on each world authority.
+
 ### 5.1 Food (rung 0), `need = 12`
 No new block. Capacity is the sum, over the place, of:
 - **Fields**: `+2` for each food crop kind with at least 16 cells in the place, cap 4 kinds (`+8`), so variety
@@ -734,6 +736,8 @@ blocks on each axis; there is no cap on heat sources. A Feast Marker sets the Fe
   the Place's working Sawmills ORed together, then counted (`count_ones`), cap `+3`. Two mills over one oak wood give
   1, not 2. A mill with no grove idles: the grove is the living half (J11, J12).
 
+**As built (S3).** A powered Sawmill checks its eligible grove every 600 ticks, stages all planks into the chest directly below or through one hopper and fells only when the batch fits.
+
 ### 5.3 Stone (rung 2), `need = 8`
 - **Block 383, `STONE_MILL`.** Recipe: 6 cobblestone, 2 iron ingots and 1 piston, shaped 3 x 3 (C cobblestone,
   I iron ingot, T piston; mirrored as other shaped recipes are) [D] (S3 spec check, 2026-11-18):
@@ -766,6 +770,8 @@ blocks on each axis; there is no cap on heat sources. A Feast Marker sets the Fe
   refusal carries no reason of its own and the generic refusal path answers: a refusal by a foreign Plot, a guest rule or
   placed stone the client did not know of says nothing about stone.
 - Capacity: `+3` per Stone Mill in the Place that is working (§5.6), cap 3.
+
+**As built (S3).** A powered Stone Mill checks its natural stone or deepslate floor each beat and stages one cobblestone into the chest directly above every 100 ticks.
 
 ### 5.4 Iron (rung 3), `need = 9`
 - **Block 384, `BLOOMERY`.** Recipe: 8 bricks or stone bricks round 1 furnace, plus 2 copper ingots. Must have a
@@ -832,7 +838,7 @@ revision 10 to 11, save format 74 to 75; the protocol moves 103 to 104 with the 
 `StoneMill`, appended; as consumers they are never active sources.
 
 **As built (S3, step C3): free provenance on every local path (§6.2).** Decided and recorded wherever a seat
-places, and honoured wherever the server reads the bit. Joiners stay paid in this step (C5 carries the claim).
+places, and honoured wherever the server reads the bit. Native joiners carry the claim in Mirror and Strict (§11.3).
 - *The decision.* `places::free_here(world, cell, block)` (`places/hooks.rs`, re-exported as `places::free_here`) is
   `materials::class_of(block)`, then `boons::class_free_at` at the cell's column with `world.pace`; false with pace 0, in
   Creative (`world.places.creative`) and for a block in no class. The local half is `places::hooks::free_placement(world,
@@ -883,8 +889,7 @@ places, and honoured wherever the server reads the bit. Joiners stay paid in thi
   reader decides both (C3b; a test build keeps the flag per thread, so the real setter and reader are tested without
   switching the process-wide flag on). It says that nothing is *placed* free there, not that nothing free is ever there: see
   §15. Delete it with `--no-lend`.
-- *Not in C3.* The wire claim and `NotFree` (C5); chunk records and interrupted saves (C4, so "after a restart" is not
-  tested yet); (Plans paying per cell are C3b, built: §6.2); the Hearth window and the hotbar note (C6).
+- *Not in C3.* The wire claim and `NotFree` (C5); chunk records and interrupted saves (built and tested in C4); (Plans paying per cell are C3b, built: §6.2); the Hearth window and the hotbar note (C6).
 
 **As built (S3, step C2): the mill machine.** The records and the cycle are `places/works.rs` (kinds, periods, the
 "working" rule `is_working`, `follow_block`, `sweep`, `restore`, the Stone Mill's placement rule), `places/mill.rs`
@@ -980,6 +985,8 @@ way whatever the map's order (existing anchors too). The orderings of `power::re
 named functions `power::in_cell_order` and `chest::in_cell_order`, tested with a reversed input. *Toast.* The Strict refusal
 receipts are drained and shown by one function, `hearth_game::show_refused_stone_mills_from`, which `game_loop` calls in one
 line; the function is tested, the line is not (the harness tests that reach `GameState` need a GPU).
+
+**As built (S3).** Mill records follow their devices and reconcile after restore. The recount uses a live record with output younger than 24,000 ticks. Sawmill output into a Commons Shelf credits no Gave deed.
 
 ## 6. The four freedoms
 
@@ -1349,6 +1356,8 @@ modified client that claims a free placement where none is free gains nothing: t
 was taken.
 When enforcement (C3) lands, `free_here` is part of the rule it enforces. No part of this tier adds a new
 believed-items path.
+
+**As built (S3).** Local seats and the authority decide free provenance at the destination. Mirror and Strict claims use §11.3. Plans lock paid cells and settle or stamp by the rules above; chunk records preserve the provenance of every standing free block.
 
 ### 6.3 From fear (`safe`: stage Hamlet or above)
 - **No night spawns in the place.** `spawning::tick_mob_spawning` checks every position it would spawn at, each
@@ -2027,6 +2036,10 @@ holds no author table. Machine passes run every fourth tick, so a hand-lit fuse 
 exemption (`use_edits::keeps_author`) are as in the B3 paragraph. `World::set_placed`'s comment and the Tier 2 notes are
 revised (§12). Player copy: `docs/player-guide/guests-and-people-of-a-place.md`.
 
+**As built (S3).** Mills hold against blasts, pistons and fire through the cell-keyed guard. A founder or member of
+three lived days may break one in a Place subject to building permissions. Plan stamping checks the Works rule and
+skips a blocked cell without consuming any locked material.
+
 ### 7.6 Richer, not faster (J7)
 No rule in this tier gives a bonus for the number of players. What more people bring is variety, through rules that
 already count kinds and not heads:
@@ -2449,6 +2462,8 @@ module or the encoder (`use crate::chunk_record as ..`, `chunk_record::{encode a
 outright. The mixed-cut replay under `--no-lend` is no longer pinned or ignored: C3r's restore-time reconciliation
 fixed it, and `a_plan_build_resumed_after_an_interrupted_save_pays_nothing_twice` runs it.
 
+**As built (S3).** A chunk record carries the free mask when required. Wire chunks use the original bytes and keep the provenance on the authority. Mill records are in field 64. The cut-save limits are recorded in §15.
+
 ### 11.3 Wire
 `PROTOCOL_VERSION` bumps once per slice that adds ids or wire fields.
 
@@ -2779,6 +2794,10 @@ which S1 already sent, so protocol 103 is S2's one bump. The window's accepted W
 - **A hotbar note**, once per seat per session and not saved: on the seat's first free placement, a toast names the
   class, "Wood is plentiful here: placing it uses none of yours." (Stone and Iron alike). It lives in a file `copy_lint`
   scans [D] (S3 spec check, 2026-11-18).
+  **As built (S3, C6).** The Hearth reads the free mask from its view body and names Wood, Stone and Iron as applicable.
+  The first free placement note draws inside its seat's viewport. Local placement records the note after the write.
+  The authority sends the placing joiner an appended `PlayerEventType::FreePlacement` after acceptance, once per
+  connection. This presentation event uses the v104 player-event packet and carries only the placed block id.
 - **Satoshi** gains lines for the first Camp, the first slip, and the first walk out of a turned place into a
   scarce one.
 - **Crossing a Place's edge**: a two-word toast at most once a minute, "Entering <stage>" / "Leaving <stage>", and

@@ -1544,6 +1544,26 @@ fn draw_hunger(
         });
 }
 
+/// The first free placement note for one viewport (T §11.4).
+pub fn draw_free_placement_note(ctx: &egui::Context, viewport: &ViewportRect, seat: usize, note: &str) {
+    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let stack = hud_stack(vp, hud_scale(vp.width));
+    egui::Area::new(egui::Id::new(("free_placement_note", seat)))
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(egui::pos2(vp.x + vp.width * 0.5, stack.name_y - 8.0))
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgba_premultiplied(20, 24, 32, 220))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(12, 6))
+                .show(ui, |ui| {
+                    ui.set_max_width((vp.width - 40.0).clamp(80.0, 520.0));
+                    ui.add(egui::Label::new(note).wrap());
+                });
+        });
+}
+
 /// Tier 3 S1 (T §11.4) — a small leaf at the right end of the hunger bar while the body is fed
 /// (it stands in a place whose Food is Plentiful). No number and no words: the child sees a leaf.
 /// Survival only, as the bar itself; the caller passes `fed`.

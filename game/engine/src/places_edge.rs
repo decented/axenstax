@@ -65,6 +65,8 @@ struct Seat {
     seen: Option<Option<PlaceView>>,
     last_toast: Option<u64>,
     told: [bool; 3],
+    /// Retained until world exit so the first free placement is noted once.
+    free_note: Option<(&'static str, Instant)>,
 }
 
 /// What a look decided to show, at most one thing.
@@ -91,6 +93,24 @@ impl Edges {
     /// Forget everything: a world was left or a new one entered.
     pub fn clear(&mut self) {
         self.seats.clear();
+    }
+
+    /// Record the first accepted free placement in this seat's world session.
+    pub fn placed_free(&mut self, seat: usize, block: crate::block::BlockId, now: Instant) {
+        use crate::places::boons::Material;
+        let note = match crate::places::materials::class_of(block) {
+            Some(Material::Wood) => "Wood is plentiful here: placing it uses none of yours.",
+            Some(Material::Stone) => "Stone is plentiful here: placing it uses none of yours.",
+            Some(Material::Iron) => "Iron is plentiful here: placing it uses none of yours.",
+            None => return,
+        };
+        self.seats.entry(seat).or_default().free_note
+            .get_or_insert((note, now + Duration::from_secs(4)));
+    }
+
+    pub fn free_note(&self, seat: usize, now: Instant) -> Option<&'static str> {
+        let (note, until) = self.seats.get(&seat)?.free_note?;
+        (now < until).then_some(note)
     }
 
     /// Has Satoshi said this seat's line already (test aid)?
@@ -269,6 +289,22 @@ mod tests {
         e.look(0, 0, Some(view(WILD, 0)));
         assert_eq!(e.look(0, 20, Some(view(2, 0b111))), Shown::Satoshi(crate::satoshi::SATOSHI_FIRST_CAMP));
         assert_eq!(e.look(0, 40, Some(view(3, 0b1111))), Shown::Nothing);
+    }
+
+    #[test]
+    fn the_first_free_placement_note_is_per_seat_and_resets_with_the_world() {
+        let mut edges = Edges::default();
+        let now = Instant::now();
+        edges.placed_free(0, crate::block::OAK_PLANKS, now);
+        edges.placed_free(1, crate::block::STONE, now);
+        assert_eq!(edges.free_note(0, now), Some("Wood is plentiful here: placing it uses none of yours."));
+        assert_eq!(edges.free_note(1, now), Some("Stone is plentiful here: placing it uses none of yours."));
+        let later = now + Duration::from_secs(5);
+        edges.placed_free(0, crate::block::IRON_BLOCK, later);
+        assert_eq!(edges.free_note(0, later), None);
+        edges.clear();
+        edges.placed_free(0, crate::block::IRON_BLOCK, later);
+        assert_eq!(edges.free_note(0, later), Some("Iron is plentiful here: placing it uses none of yours."));
     }
 
     #[test]

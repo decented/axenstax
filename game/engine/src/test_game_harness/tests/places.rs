@@ -1521,3 +1521,32 @@ fn game_harness_a_free_block_takes_nothing_and_drops_nothing_at_the_local_arms()
         free_at_the_local_arms(routing, if matches!(routing, LocalRouting::Standalone) { "free-standalone" } else { "free-solo-hosted" });
     }
 }
+
+
+#[test]
+#[ignore = "needs a GPU adapter for the block atlas"]
+fn game_harness_free_placement_with_auto_refill_standalone() {
+    let (mut hg, feet) = boot("free-refill", LocalRouting::Standalone);
+    let hearth = [feet[0] + 3, feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(1));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    assert_eq!(block_at(&hg, hearth), block::HEARTH);
+    let key = key_of(hearth);
+    pin(&mut hg, key, true);
+    hg.state.world.places.places.get_mut(&key).unwrap().rungs[1] =
+        RungState { progress: FULL, plentiful: true };
+
+    hold(&mut hg, 0, ItemStack::new_block(block::OAK_LOG, 1));
+    hg.state.players[0].inventory.set_slot(9, Some(ItemStack::new_block(block::OAK_LOG, 8)));
+    let before = hg.state.players[0].inventory.raw_slots().clone();
+    for cell in [[feet[0], feet[1], feet[2] - 3], [feet[0] - 2, feet[1], feet[2] - 3]] {
+        aim_floor(&mut hg, 0, cell);
+        use_press(&mut hg, 0);
+        let [x, y, z] = cell;
+        assert_eq!(block_at(&hg, cell), block::OAK_LOG);
+        assert!(hg.state.world.is_free_cell(x, y, z));
+        assert_eq!(hg.state.players[0].inventory.raw_slots().clone(), before);
+    }
+    assert_eq!(hg.state.place_edges.free_note(0, web_time::Instant::now()),
+        Some("Wood is plentiful here: placing it uses none of yours."));
+}

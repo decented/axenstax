@@ -226,6 +226,9 @@ fn agree_on_a_free_placement(mode: InventoryMode) {
     assert_eq!(client, server, "the 36 slots are identical");
     assert_eq!(m.j.client_digest(), m.j.server_digest(), "and the digests agree");
     assert_eq!(m.built(), 1, "only the paid cell is a Built deed");
+    assert_eq!(m.j.rc.pending_life_events.iter().filter(|event| matches!(event,
+        crate::remote_client::OwnLifeEvent::FreePlacement(OAK_PLANKS))).count(), 1,
+        "the authority reports the first free placement once");
     if mode == InventoryMode::Strict {
         // A Strict seat has no shadow: its raw window is the server's, and none of its actions was refused.
         assert!(m.j.sp().strict_refusals.summary().is_none(), "no Strict edit was refused");
@@ -262,6 +265,8 @@ fn a_slipped_free_claim(mode: InventoryMode) {
     for _ in 0..4 {
         m.j.pump();
     }
+    assert!(m.j.rc.pending_life_events.iter().all(|event| !matches!(event,
+        crate::remote_client::OwnLifeEvent::FreePlacement(_))), "refusal reports no free placement");
     assert_eq!(m.j.world.get_block(cell[0], cell[1], cell[2]), AIR, "the real block is sent back and the client's guess goes");
     assert_eq!(m.j.client_digest(), m.j.server_digest(), "both copies of the window end equal");
     // Told now, the client predicts again, as paid.

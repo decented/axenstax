@@ -234,6 +234,9 @@ impl HostedServer {
         super::actions::commit_fault::after_commit(sp);
         self.complete_typed_result(i, action, ActionFate::Accepted, result);
         self.finish_edit_world(i, change, old, old_meta, true, false);
+        if placed_free {
+            self.send_free_placement_note(i, change.new_block);
+        }
         for packet in packets { self.send_to_joined_slot(i, &packet); }
         self.strict_fold_holds(i, "edit")
     }

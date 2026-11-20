@@ -50,3 +50,5 @@ There is no bar and no number anywhere in it. In split-screen each player has a 
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, the Welcome and what a place spares.
 - **[Commons](commons.md)** — common ground inside a place keeps its own rules.
 - **[Who Built It](who-built-it.md)** — what the world remembers about who placed a block.
+
+Working [Sawmills and Stone Mills](sawmill-and-stone-mill.md) help a place turn Wood and Stone Plentiful. The window lists the classes you can place for free.

@@ -2453,6 +2453,8 @@ pub enum PlayerEventType {
     /// event, applied in the client's order like `ArmourWorn`, and the cue for the
     /// clack. Sent to that player alone.
     ShieldWorn { slot: u8, hand: crate::hands::Hand, durability: u16, amount: u16 },
+    /// The server accepted this joiner's first free placement in the session.
+    FreePlacement { block: crate::block::BlockId },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

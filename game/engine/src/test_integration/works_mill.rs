@@ -733,6 +733,23 @@ fn a_mill_fills_a_chest_nobody_has_opened_and_a_shelf() {
     assert_eq!(count_of(h.chest_at(40, Y - 2, 40).expect("installed"), block::OAK_PLANKS), 8);
 }
 
+#[test]
+fn a_mill_filling_a_shelf_records_no_gave_deed() {
+    let mut h = mill_and_tree(2);
+    let world = &mut h.server.world;
+    world.pace = 2;
+    place_hearth(world, (36, Y, 40), &FOUNDER).expect("a Place");
+    world.record_author(MILL.0, MILL.1, MILL.2, Some(&FOUNDER));
+    world.remove_block_entity(below(MILL));
+    h.set_block(MILL.0, Y - 1, MILL.2, block::COMMONS_SHELF);
+    beat(&mut h, MILL);
+    let chest = h.chest_at(MILL.0, Y - 1, MILL.2).expect("the mill filled the Shelf");
+    assert_eq!(count_of(chest, block::OAK_PLANKS), 8);
+    for place in h.server.world.places.places.values() {
+        assert!(place.pending.values().all(|row| row.gave_net == 0));
+    }
+}
+
 /// Storage left at a cell whose block is no longer a chest is never a destination.
 #[test]
 fn storage_at_a_cell_that_holds_no_chest_is_never_a_destination() {

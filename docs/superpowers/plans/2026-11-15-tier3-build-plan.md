@@ -646,19 +646,19 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
 `authority_checkpoint/manifest.rs`, `authority_checkpoint/record_set.rs`, `sim_digest.rs`, and the wire rename in
 `chunk.rs`, `chunk_push.rs`, `chunk_intake.rs`, `chunk_verdict.rs`; tests.
 
-- [ ] `places/materials.rs`: the class lists as `class_of(block) -> Option<Material>` and the exhaustive registry test
+- [x] `places/materials.rs`: the class lists as `class_of(block) -> Option<Material>` and the exhaustive registry test
       (Stone leaves out gravel, sand and glass; Iron is the iron-only list; never in a class: any block with a block
       entity, every Works block and the hopper). Wood is every species log block, a tapped rubber log, planks and the
       wooden variants of the seven species (the baseline above). `places::free_here(world, cell, block)` is
       `class_of`, then the built `places::boons::class_free_at` at the cell's column, and false in Creative or with
       pace 0.
-- [ ] Both recipes are shaped 3 x 3 (T §5.2, §5.3). The Sawmill's four planks (P S P / C I C / P S P) accept any
+- [x] Both recipes are shaped 3 x 3 (T §5.2, §5.3). The Sawmill's four planks (P S P / C I C / P S P) accept any
       species of planks, mixtures included, through the existing `match_recipe` wrapper (it tries the exact table, then
       reads species logs and planks as oak and accepts only an output that does not depend on species); the Stone
       Mill is C C C / I T I / C C C with a piston. Planks, wooden variants and fence posts are species-bearing outputs and keep exact
       matching. The recipe book and Fill from bag reuse `affordable_grid`, and the client and the authority choose the
       same window grid.
-- [ ] Blocks 382 and 383 with the machine checklist: registered in `block.rs` (layout revision, block-count pin),
+- [x] Blocks 382 and 383 with the machine checklist: registered in `block.rs` (layout revision, block-count pin),
       their recipes added to `match_recipe_exact` in `crafting.rs` with matching catalogue cards, not flammable,
       blast-proof and piston-immune everywhere through `places::protect::is_cell_keyed` (Hearth, `SAWMILL`,
       `STONE_MILL`; `is_place_block` stays the Hearth only for the Plan skip); both power registries, `block::is_power_block` and
@@ -674,31 +674,31 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
       only; output to a chest below, or through one hopper to the chest below it, staged whole into a clone and
       committed with the felling only if it all fits (T §5); felled and replanted cells through the machine phase's
       change list; `every_power_block_maps_to_a_device_kind` extended.
-- [ ] The Sawmill's felling rule (T §5.2: the same Place as the mill, none for none; any Plot for a mill with no
+- [x] The Sawmill's felling rule (T §5.2: the same Place as the mill, none for none; any Plot for a mill with no
       author; `block::sapling_soil`; the grove bitmask at every beat) and the Stone Mill's natural-stone rule
       (T §5.3: `EditRefusal::NeedsNaturalStone`, the client preflight, `refuse_strict_edit`, and
       `places::protect::plan_skips` for a Plan, one test per path) on every placement path; sapling growth clears the
       placed bit, author and provenance on each cell it writes.
-- [ ] `places_reads::WorldReads::count_reads` reads the machine records (the working count per rung, the OR of the
+- [x] `places_reads::WorldReads::count_reads` reads the machine records (the working count per rung, the OR of the
       working Sawmills' groves) into the built `capacity::wood` and `capacity::stone` (built in S1; the grove `& 0x7f`
       and `CountReads`'s machine fields too), with the one "working" rule (`last_output_tick` `Some` and checked age
       below 24,000, T §5.6); rung order gate; asks 8 to 10. The BRIDGE `places/hooks.rs` `cell_is_free` reads
       `World::free_cells`.
-- [ ] Free provenance (`World::free_cells` in memory): set, cleared, kept by a transformation, carried and read as T
+- [x] Free provenance (`World::free_cells` in memory): set, cleared, kept by a transformation, carried and read as T
       §6.2 says; door halves share one bit (the local door arm, `serve_strict_door_place`, the Mirror `DoorUpper`
       half); dropped with its chunk (`retain_sections`, `remove_chunk`, `discard_column`).
-- [ ] Chunk records (T §11.2): `chunk_record::encode` and `decode` (8,192, 8,704 and 9,216 bytes; the 512-byte free
+- [x] Chunk records (T §11.2): `chunk_record::encode` and `decode` (8,192, 8,704 and 9,216 bytes; the 512-byte free
       section only when the chunk has a free cell; free bits kept only on placed cells), written in the chunk's own
       atomic write, at every writer, reader, binder and digest T §11.2 names; the wire codec renamed (`wire_bytes`,
       `from_wire_bytes`, `feed_wire_bytes`; same bytes) for the chunk push, the pushed-chunk intake and the column
       hashes only, and the lint `chunk_files_use_the_record_codec` with its file allowlist. The tests below reuse the
       test-only save cut S1 added.
-- [ ] Transformations (T §6.2; `UseKind::transforms_in_place`, `use_edits::keeps_author` and `apply_edit_world`'s
+- [x] Transformations (T §6.2; `UseKind::transforms_in_place`, `use_edits::keeps_author` and `apply_edit_world`'s
       verdict-gated skip were built in S2): a transformation keeps the cell's free bit too.
       A free rubber log yields nothing: `rubber::apply_tap` returns
       `false` on a free cell; `process_one_edit` refuses a joiner's `TapRubber` on a free cell before
       `apply_edit_world` and the settlement.
-- [ ] `places::class_free_at` (built in S1) is the one predicate under `places::free_here` and the `free` bits of
+- [x] `places::class_free_at` (built in S1) is the one predicate under `places::free_here` and the `free` bits of
       `Boons`; `free_here` at every site of T §6.2, decided once before any taker is called and passed through
       reservation, prediction, execution and recovery: ordinary blocks, auto-refill (`take_placeable_for`,
       `take_block_for`, `GameState::take_for_placement` in `strict_edits.rs` and the refill layer), compound doors,
@@ -706,7 +706,7 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
 - [x] Plan builds pay per cell (T §6.2): `places::paid_cells` in `start_build`, the material check and the
       preview; each cell decided when placed; cancel refunds only what is still locked. A Works cell of a Plan is
       placed only if its placement rule holds, with its device and record, before any material is taken (T §7.5).
-- [ ] The free claim and its one rule (T §11.3), carried with each edit: the client claim captured at prediction,
+- [x] The free claim and its one rule (T §11.3), carried with each edit: the client claim captured at prediction,
       kept in `PairedEdit` through trimming and holding back, written by `set_input_edits` to
       `InputPacket.edit_free`; `InputHand.edit_free` and the claim beside each `EditGroup` edit on the server; a
       length mismatch refuses the input's edits (the pack-flight branch clears `edit_free` too; every `InputPacket`
@@ -716,16 +716,16 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
       `process_one_edit` before `validate_block_edit` (Mirror `EditRefusal::NotFree`, Strict stale refusal,
       `refuse_door` for a door). The client queue sites: `window_ops::PendingEdits`, a fifth `PairedEdit` member,
       `serialize_input_within_cap`'s byte, `edit_queue`'s pair and its memory-bound test. Protocol 103 to 104.
-- [ ] Works blocks get every Works row of T §7.5's table; the break rule of T §7.5.
-- [ ] Hearth window shows which classes are free (`PlaceView.free` bits are `Material::bit`: Wood 1, Stone 2,
+- [x] Works blocks get every Works row of T §7.5's table; the break rule of T §7.5.
+- [x] Hearth window shows which classes are free (`PlaceView.free` bits are `Material::bit`: Wood 1, Stone 2,
       Iron 4); a hotbar toast once per seat per session, not saved, on the first free placement: "Wood is plentiful
       here: placing it uses none of yours." (Stone and Iron alike), in a file `copy_lint` scans.
-- [ ] `World::set_block` clears the free bit wherever it writes air or a fluid; `worldedit::write_cell` clears it on
+- [x] `World::set_block` clears the free bit wherever it writes air or a fluid; `worldedit::write_cell` clears it on
       every cell it writes; `growth::advance_saplings` clears placed, author and free on each cell it writes;
       `break_drops::break_yield` takes the free bit as an input and every caller reads it before the cell is written
       (the local arms, the joiner yield in Mirror and Strict, blasts, fire), one test per authority where a `TestHost`
-      seam exists (local, Mirror, Strict, blast). A mill filling a Shelf is nobody's Gave deed.
-- [ ] Only if S6 has already landed: the free-Wood Blueprint Paper exemption for `PlanCopy` (B §2, through
+      seam exists (local, Mirror, Strict, blast). A mill filling a Shelf is nobody's Gave deed (`a_mill_filling_a_shelf_records_no_gave_deed`).
+- [ ] S6 pending. The free-Wood Blueprint Paper exemption for `PlanCopy` (B §2, through
       `class_free_at`) and its test.
 
 **Done when** these pass, all in `./check.sh` unless marked:
@@ -735,7 +735,7 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `crafting_catalogue.rs` covers the new oak-based cards without change, and the mixed-species guard in the
   `crafting.rs` tests stays green.
 - Pure: `every_block_is_classed_or_explicitly_left_out`,
-  `paid_cells_counts_only_cells_whose_destination_is_not_free`, `two_mills_over_one_wood_count_one_species`,
+  `paid_cells_counts_only_cells_whose_destination_is_not_free`, `a_mill_records_its_grove_at_each_beat_and_two_mills_over_one_wood_count_one_species`,
   `chunk_records_of_three_lengths_decode_and_any_other_is_damaged`, `chunk_files_use_the_record_codec`.
 - Authority (`TestHost`): `a_free_block_takes_nothing_to_place_and_drops_nothing_when_broken` (each species of log
   and of planks), `a_free_block_drops_nothing_after_the_place_slips_or_its_hearth_goes`,
@@ -757,8 +757,11 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `cancelling_a_plan_build_refunds_only_paid_cells`, `a_plan_build_whose_place_slips_skips_unpaid_cells`,
   `a_plan_built_stone_mill_over_placed_ground_is_skipped_at_no_cost`,
   `a_plan_built_mill_gets_its_device_and_record`,
-  `a_plan_built_power_block_has_its_device`, `a_free_bit_is_carried_by_a_falling_block` (pure, forced bit),
-  `a_stone_mill_needs_natural_stone_on_every_path` (local, Mirror, Strict and Plan), `works_blocks_are_not_flammable`,
+  `a_plan_built_power_block_has_its_device`, `a_forced_free_bit_travels_with_a_falling_block` (pure, forced bit),
+  `game_harness_a_stone_mill_needs_natural_stone_and_a_guest_cannot_break_a_mill` (local),
+  `a_joiners_stone_mill_needs_natural_stone_under_it` (Mirror),
+  `a_strict_stone_mill_needs_natural_stone_under_it` (Strict) and
+  `a_plan_built_stone_mill_over_placed_ground_is_skipped_at_no_cost` (Plan), `fire_on_every_standalone_path_leaves_a_works_block_even_if_a_family_would_burn_it`,
   `a_free_rubber_log_gives_nothing_tapped_cooled_broken_or_after_a_restart` (a seat taps it: no Rubber; 24,000 ticks
   later still none; broken: nothing; saved and loaded: still free),
   `a_sawmill_never_fells_a_player_built_or_free_tree_or_reaches_into_a_plot`,

@@ -348,6 +348,7 @@ pub enum OwnLifeEvent {
     /// Review D2b B2 — a baby of this species was born to an animal we fed
     /// (the `BreedAnimals` challenge).
     Bred(crate::mob::MobType),
+    FreePlacement(crate::block::BlockId),
 }
 
 /// The server's answer to one of our requests, in arrival order (MP-D2b,
@@ -1388,6 +1389,14 @@ impl RemoteClient {
                                 }
                                 // Review D2b B2 — an unknown species (a newer
                                 // server) is ignored.
+                                protocol::PlayerEventType::FreePlacement { block } => {
+                                    if self.player_index() == Some(event.player_index)
+                                        && self.pending_life_events.len() < MAX_LIFE_EVENTS_PER_POLL
+                                    {
+                                        self.pending_life_events.push(OwnLifeEvent::FreePlacement(*block));
+                                        changed = true;
+                                    }
+                                }
                                 protocol::PlayerEventType::Bred { offspring } => {
                                     if self.player_index() == Some(event.player_index)
                                         && self.pending_life_events.len() < MAX_LIFE_EVENTS_PER_POLL

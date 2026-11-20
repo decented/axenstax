@@ -2614,6 +2614,19 @@ impl HostedServer {
         }
     }
 
+    /// Tell only the placing joiner about their first accepted free edit.
+    pub(super) fn send_free_placement_note(&mut self, i: usize, block: crate::block::BlockId) {
+        if std::mem::replace(&mut self.edit_queues[i].free_placement_note_sent, true) {
+            return;
+        }
+        let event = protocol::PlayerEventPacket {
+            player_index: i as u32,
+            event: protocol::PlayerEventType::FreePlacement { block },
+            window_event: 0,
+        };
+        self.send_to_joined_slot(i, &protocol::serialize_packet(protocol::PacketType::PlayerEvent, &event));
+    }
+
     /// OC test hook — queue `correction` for joiner `i` as its next
     /// numbered window event and send its `WindowSlotSet`, as a served
     /// container op does. Returns the event's number.
@@ -6380,6 +6393,9 @@ impl HostedServer {
             self.settle_joiner_edit(i, bc, slot, edit, break_yield);
         }
         self.finish_edit_world(i, bc, old_block, old_meta, remote, as_use);
+        if placement_free == Ok(true) && old_block != bc.new_block {
+            self.send_free_placement_note(i, bc.new_block);
+        }
     }
 
     /// Tier 3 S3 (C5, T §11.3) — the free claim of one Mirror edit, judged before anything else about

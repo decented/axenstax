@@ -349,6 +349,8 @@ pub struct EditQueue {
     /// A refused free door bottom, for the adjacent upper edit in this stream.
     /// The two edits can fall on either side of a packet or tick boundary.
     pub(crate) refused_free_door: Option<(u32, BlockChange)>,
+    /// The connection's first free-placement note has been sent.
+    pub(crate) free_placement_note_sent: bool,
 }
 
 impl EditQueue {
