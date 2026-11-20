@@ -1444,6 +1444,8 @@ Place read at the death position. A local `/kill` and a reported joiner death sa
 The seat physics step skips dead seats, and a server caches deaths that precede the Places beat before
 stepping it. Local seats skip burial and the death marker. A joiner's replacement uses the folded window
 and debt after terminal grants settle. The joined death screen reads its own Place view.
+A joined death marker comes from the server's `GraveAt` and marks that cell. A joined death without a grave
+has no marker, including an ordinary death with nothing to scatter or with scattered items. [D] (owner, 2026-11-20)
 `HearthReturn` records the Place and incarnation at death. The local and server respawn paths check each
 Hearth candidate for dry standing and physical clearance before advancing the search or using the bed rule. The lent streamer anchors the Hearth ring while
 a return is pending, and `GameServer::respawn_player` checks the column it will use before reviving the body.

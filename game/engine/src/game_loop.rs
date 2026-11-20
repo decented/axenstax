@@ -8070,7 +8070,7 @@ impl super::GameState {
                 } else {
                     seat.capture_hearth_death(&self.world, self.tick_counter)
                 };
-                if !kept_at_hearth {
+                if !joined && !kept_at_hearth {
                     crate::waypoint::push_death_marker(&mut self.world.waypoints, [x, y, z]);
                 }
                 if self.joined() || self.world.keep_inventory || kept_at_hearth {
@@ -23228,6 +23228,7 @@ impl super::GameState {
                     // MP-D2b — with the cause the server recorded, for the
                     // death-screen line.
                     crate::remote_client::OwnLifeEvent::GraveAt(cell) => {
+                        crate::waypoint::push_death_marker(&mut self.world.waypoints, cell);
                         self.players[0].last_grave = Some(cell);
                         self.players[0].death_kept_at_hearth = None;
                         self.toast = Some((format!("Your grave is at {}, {}, {} — go and reclaim it", cell[0], cell[1], cell[2]), Instant::now() + Duration::from_secs(6)));
