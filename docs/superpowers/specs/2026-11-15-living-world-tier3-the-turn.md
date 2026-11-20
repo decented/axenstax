@@ -1434,7 +1434,8 @@ the 200-tick window for targeting and contact. Standalone checks before `tick_mo
 before forming `HostileContacts`; joiners check before `hostile_melee_tick`; species hits check in
 `land_hit_on_joiner` and the local `SimEvent::Hit` arm. Night spawning checks each candidate and each hyena offset.
 The current village anchor governs the daily raid roll and warning call-off. The explicit `CalledOff` settlement refunds
-the treasury and shows its note, then the terminal drain clears smoke around the anchor recorded at the warning.
+the treasury and shows its note. The terminal drain clears smoke around the anchor recorded at the warning. A
+shared campfire stays red while another Warning or Active raid covers it.
 
 ### 6.4 To build big (`crews` at Village, `air` at Town)
 `crews` is §8. `air` (the blimp) and the Great Work are the companion spec.

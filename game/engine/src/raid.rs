@@ -603,29 +603,26 @@ pub fn set_warning_on_village_campfires(
 ) -> ahash::AHashSet<(i32, i32, i32)> {
     world.village_anchors.get(&village_id).copied().map_or_else(
         ahash::AHashSet::new,
-        |anchor| set_warning_near_anchor(world, anchor, active),
+        |anchor| update_warning_near_anchor(world, anchor, |_| active),
     )
 }
 
-fn set_warning_near_anchor(
+fn campfire_in_warning_range((x, y, z): (i32, i32, i32), [ax, ay, az]: [i32; 3]) -> bool {
+    let offset = glam::Vec3::new(x as f32 - ax as f32, y as f32 - ay as f32, z as f32 - az as f32);
+    offset.length() <= DEFENDER_RADIUS_BLOCKS
+}
+
+fn update_warning_near_anchor(
     world: &mut crate::world::World,
     anchor: [i32; 3],
-    active: bool,
+    warning_at: impl Fn((i32, i32, i32)) -> bool,
 ) -> ahash::AHashSet<(i32, i32, i32)> {
     use crate::block;
     let mut dirty = ahash::AHashSet::new();
-    let anchor_pos = glam::Vec3::new(
-        anchor[0] as f32 + 0.5,
-        anchor[1] as f32 + 0.5,
-        anchor[2] as f32 + 0.5,
-    );
     let positions: Vec<(i32, i32, i32)> = world
         .iter_campfires()
         .map(|(p, _)| p)
-        .filter(|(x, y, z)| {
-            let p = glam::Vec3::new(*x as f32 + 0.5, *y as f32 + 0.5, *z as f32 + 0.5);
-            (p - anchor_pos).length() <= DEFENDER_RADIUS_BLOCKS
-        })
+        .filter(|&pos| campfire_in_warning_range(pos, anchor))
         .filter(|(x, y, z)| {
             let b = world.get_block(*x, *y, *z);
             b == block::CAMPFIRE || b == block::CAMPFIRE_UNLIT
@@ -633,7 +630,7 @@ fn set_warning_near_anchor(
         .collect();
     for pos in positions {
         if let Some(cf) = world.campfire_at_mut(pos) {
-            cf.raid_warning_active = active;
+            cf.raid_warning_active = warning_at(pos);
         }
         // Mark the campfire's chunk + every chunk the smoke pillar
         // could span (column of SMOKE_PILLAR_HEIGHT cells above).
@@ -667,8 +664,16 @@ pub(crate) fn drain_terminal_raids(world: &mut crate::world::World) -> Vec<(i32,
         .filter(|raid| raid.is_terminal())
         .map(|raid| raid.village_anchor)
         .collect();
+    if warning_anchors.is_empty() {
+        return Vec::new();
+    }
     world.active_raids.retain(|raid| !raid.is_terminal());
-    warning_anchors.into_iter().flat_map(|anchor| set_warning_near_anchor(world, anchor, false)).collect()
+    let remaining_anchors: Vec<_> = world.active_raids.iter().map(|raid| raid.village_anchor).collect();
+    warning_anchors.into_iter().flat_map(|anchor| {
+        update_warning_near_anchor(world, anchor, |pos| {
+            remaining_anchors.iter().any(|&other| campfire_in_warning_range(pos, other))
+        })
+    }).collect()
 }
 
 /// Spec 22 Phase 4 + Phase 6 — per-tick raid lifecycle update.

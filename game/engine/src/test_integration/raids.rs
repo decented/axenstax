@@ -587,3 +587,39 @@ fn a_raid_warning_is_called_off_when_its_village_becomes_safe() {
     assert!(world.active_raids.is_empty());
     assert!(raid::tick_raids(&mut world, due + 1).1.is_empty());
 }
+
+#[test]
+fn calling_off_one_raid_keeps_smoke_for_another_raid() {
+    let mut world = World::new();
+    let retiring = (0, 0);
+    let remaining = (1, 0);
+    let left = [500, 64, 0];
+    let right = [520, 64, 0];
+    world.village_anchors.insert(retiring, left);
+    world.village_anchors.insert(remaining, right);
+    let warning = Raid::new_warning(1, retiring, left, WaveKind::Small, 100, 1000);
+    let due = warning.spawn_tick();
+    world.active_raids.push(warning);
+    world.active_raids.push(Raid::new_warning(2, remaining, right, WaveKind::Small, 100, 1001));
+    let shared = (510, 64, 0);
+    let exclusive = (490, 64, 0);
+    for (x, y, z) in [shared, exclusive] {
+        world.set_block(x, y, z, crate::block::CAMPFIRE);
+        world.insert_campfire((x, y, z), crate::campfire::CampfireData::default());
+    }
+    raid::set_warning_on_village_campfires(&mut world, retiring, true);
+    raid::set_warning_on_village_campfires(&mut world, remaining, true);
+    assert!(world.campfire_at(shared).unwrap().raid_warning_active);
+    assert!(world.campfire_at(exclusive).unwrap().raid_warning_active);
+
+    world.village_anchors.insert(retiring, [400, 64, 0]);
+    super::quiet_nights::hamlet(&mut world, [400, 64, 0]);
+    let (_, resolutions) = raid::tick_raids(&mut world, due);
+    assert_eq!(resolutions.len(), 1);
+    assert_eq!(resolutions[0].status, RaidStatus::CalledOff);
+    raid::drain_terminal_raids(&mut world);
+    assert_eq!(world.active_raids.len(), 1);
+    assert_eq!(world.active_raids[0].status, RaidStatus::Warning);
+    assert!(world.campfire_at(shared).unwrap().raid_warning_active);
+    assert!(!world.campfire_at(exclusive).unwrap().raid_warning_active);
+}
