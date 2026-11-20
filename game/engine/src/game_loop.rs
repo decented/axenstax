@@ -17279,7 +17279,7 @@ impl super::GameState {
                                 // predicted by the server's own rule, never on
                                 // the movement packet (`take_for_placement`).
                                 let mut typed_place = false;
-                                let mut off_edit_hand: Option<crate::protocol::EditHand> = None;
+                                let mut placement_hand = None;
                                 // Tier 3 S3 (T §6.2) — the placement's free decision, made ONCE here
                                 // from what the hand holds, before any taker runs: a free placement
                                 // takes nothing from the stack (no `take_for_placement`, no refill),
@@ -17290,14 +17290,15 @@ impl super::GameState {
                                 // carries (C5, T §11.3): the server decides, and refuses a claim it
                                 // finds stale. A Strict seat claims the same way for its main hand: its typed
                                 // `Edit` or `DoorPlace` carries the claim (`take_for_placement`), and its window
-                                // takes nothing for a free one (C5b). Its off-hand has no typed path (BRIDGE),
-                                // so an off-hand placement there stays paid.
-                                let free_block = if refusal.is_none() && !self.is_creative {
+                                // takes nothing for a free one (C5b). Strict uses the main hand.
+                                // An item already promised to a request cannot serve as the pattern.
+                                let free_block = if refusal.is_none() && !self.is_creative && self.hand_may_spend(pidx, hand) {
                                     let placeable = self.players[pidx].placeable_id_for(hand);
                                     let cell = (place_x, place_y, place_z);
                                     if !self.joined() {
                                         crate::places::hooks::free_placement(&self.world, placeable, cell)
-                                    } else if self.strict_remote(pidx) && hand == crate::hands::Hand::Off {
+                                    } else if !self.edits_reach_server() {
+                                        // Browser guests use local mining drops and need to pay for placements.
                                         None
                                     } else {
                                         self.remote_client.as_ref().and_then(|rc| {
@@ -17307,12 +17308,13 @@ impl super::GameState {
                                 } else {
                                     None
                                 };
-                                // v101 — an off-hand placement on a joined client is stamped with the
-                                // off-hand before any take (`off_edit_hand`), so the server charges it
-                                // there (or, claimed free, charges nothing); nothing a request in
-                                // flight claims is spent.
-                                if self.joined() && hand == crate::hands::Hand::Off && !self.is_creative && refusal.is_none() {
-                                    off_edit_hand = Some(self.edit_hand_of(hand));
+                                // Capture the pattern and slot before the take can empty or
+                                // refill the hand. Stamped placements remain identifiable through
+                                // queueing, even if another builder changes the cell in flight.
+                                if self.edits_reach_server() && !self.is_creative && refusal.is_none() {
+                                    let mut stamp = self.edit_hand_of(hand);
+                                    stamp.0 |= crate::protocol::EDIT_HAND_PLACEMENT;
+                                    placement_hand = Some(stamp);
                                 }
                                 // A Strict seat's free placement goes through its typed router (the window takes
                                 // nothing, the intent carries the claim), not the shared free branch: that one runs
@@ -17352,7 +17354,26 @@ impl super::GameState {
                                     })
                                 };
                                 let free_place = free_place || (strict_free_typed && block_to_place.is_some());
-                                if let Some(block_to_place) = block_to_place {
+                                if free_place && self.joined() && !typed_place
+                                    && let Some(block) = block_to_place
+                                {
+                                    // Mirror waits for the authoritative voxel before making it
+                                    // interactable. A refused placement then has no local block
+                                    // that the player could tap or mine while the edit waits.
+                                    let meta = crate::placement_meta::placement_meta(block, face, self.players[pidx].camera.forward()).unwrap_or_else(|| self.world.meta_at(place_x, place_y, place_z));
+                                    let change = crate::protocol::BlockChange::with_meta(place_x, place_y, place_z, block, meta);
+                                    let main = self.edit_hand_now();
+                                    self.pending_block_changes.push_stamped(change, main, placement_hand.unwrap_or(main), true);
+                                    if crate::block_shape::is_door(block) {
+                                        let top = [place_x, place_y + 1, place_z];
+                                        let upper = crate::protocol::BlockChange::with_meta(
+                                            top[0], top[1], top[2], block, crate::use_edits::door_top_meta(meta),
+                                        );
+                                        let tag = crate::use_edits::tag(crate::use_edits::UseKind::DoorUpper, top, hotbar, hand, None);
+                                        self.pending_block_changes.push_use(upper, tag);
+                                    }
+                                    self.players[pidx].place_cooldown = BLOCK_PLACE_COOLDOWN_TICKS;
+                                } else if let Some(block_to_place) = block_to_place {
                                     if existing == block::WATER {
                                         self.water.remove_source(place_x, place_y, place_z);
                                     }
@@ -17715,14 +17736,13 @@ impl super::GameState {
                                         {
                                             let standing =
                                                 self.world.get_block(place_x, place_y, place_z);
-                                            match off_edit_hand {
-                                                // v101 — an off-hand placement, charged there.
-                                                Some(off) => {
+                                            match placement_hand {
+                                                Some(stamp) => {
                                                     let before = self.edit_hand_now();
                                                     self.pending_block_changes.push_stamped(
                                                         broadcast_change(&self.world, place_x, place_y, place_z, standing),
                                                         before,
-                                                        off,
+                                                        stamp,
                                                         free_place,
                                                     );
                                                 }

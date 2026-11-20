@@ -840,6 +840,10 @@ impl InputPacket {
 /// off-hand edit does not touch.
 pub type EditHand = (u8, u8, u16, crate::hands::Hand);
 
+/// On a stamped hotbar slot (0–8), this bit identifies a hand placement.
+/// An unstamped edit still uses the input's legacy hand and slot rules.
+pub const EDIT_HAND_PLACEMENT: u8 = 0x80;
+
 /// A local column whose generation differed from the server's (v71, Phase
 /// B2b): which one, the hash the server's note carried and the hash of the
 /// client's own generation.

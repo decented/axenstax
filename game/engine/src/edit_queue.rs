@@ -111,6 +111,7 @@ pub struct InputHand {
 pub struct Hand {
     /// The hotbar slot (below 9), or [`Hand::LATEST`].
     slot: u8,
+    placement: bool,
     /// The held item's wire pair.
     kind: u8,
     id: u16,
@@ -128,14 +129,28 @@ impl Hand {
     fn of(input: &InputHand, k: usize) -> Self {
         let input_slot = input.hotbar_slot.filter(|&s| s < 9).unwrap_or(Self::LATEST);
         match input.edit_hands.get(k) {
-            Some(&(slot, kind, id, hand)) => Hand { slot: if slot < 9 { slot } else { input_slot }, kind, id, hand },
-            None => Hand { slot: input_slot, kind: input.held.0, id: input.held.1, hand: crate::hands::Hand::Main },
+            Some(&(stamp, kind, id, hand)) => {
+                let slot = stamp & !crate::protocol::EDIT_HAND_PLACEMENT;
+                Hand {
+                    slot: if slot < 9 { slot } else { input_slot },
+                    placement: slot < 9 && stamp != slot,
+                    kind,
+                    id,
+                    hand,
+                }
+            }
+            None => Hand { slot: input_slot, placement: false, kind: input.held.0, id: input.held.1, hand: crate::hands::Hand::Main },
         }
     }
 
     /// The hotbar slot, below 9; `None` = the latest input's.
     pub fn slot(self) -> Option<u8> {
         (self.slot < 9).then_some(self.slot)
+    }
+
+    /// Whether the client stamped this edit as a hand placement.
+    pub fn is_placement(self) -> bool {
+        self.placement
     }
 
     /// The held item's wire pair (`item_kind`, id).
@@ -297,7 +312,7 @@ fn pair_tags(
 /// already paired with one (the client's own pairing: it sends no edit of a
 /// cell behind a use-tagged edit of that cell in one input,
 /// `remote_client::tag_cut`). A use tag with no edit of its cell is dropped.
-fn pair_use_tags(edits: &[BlockChange], uses: &[UseTag]) -> Vec<(u32, UseTag)> {
+pub(crate) fn pair_use_tags(edits: &[BlockChange], uses: &[UseTag]) -> Vec<(u32, UseTag)> {
     let mut paired: Vec<(u32, UseTag)> = Vec::with_capacity(uses.len());
     for tag in uses.iter().rev() {
         let cell = (tag.x, tag.y, tag.z);
@@ -331,6 +346,9 @@ pub struct EditQueue {
     len: usize,
     /// Whether the cap's warning was logged since the queue was last empty.
     cap_warned: bool,
+    /// A refused free door bottom, for the adjacent upper edit in this stream.
+    /// The two edits can fall on either side of a packet or tick boundary.
+    pub(crate) refused_free_door: Option<(u32, BlockChange)>,
 }
 
 impl EditQueue {

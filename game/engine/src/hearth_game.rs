@@ -218,7 +218,10 @@ impl GameState {
         } else {
             self.local_hearth_body(pidx, c)
         };
-        let Some(body) = body else { return };
+        let Some(mut body) = body else { return };
+        if self.joined() && !self.edits_reach_server() {
+            body.free = 0;
+        }
         let welcome = self.players[pidx].hearth_welcome.view(&body, web_time::Instant::now());
         let outcome = hearth_ui::draw_hearth_ui(&self.renderer.egui.ctx, viewport, pidx, &body, self.input.bindings(), &welcome);
         match outcome {

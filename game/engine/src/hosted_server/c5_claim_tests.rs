@@ -87,8 +87,8 @@ impl Mirror {
     }
 
     /// Placement of what hotbar `slot` holds at `cell`, as the game loop's Mirror arm makes it: the claim
-    /// decided once from the views, a free placement runs no taker, the prediction written into the
-    /// client's world and the edit queued with its claim. Returns the claim.
+    /// decided once from the views. A free placement runs no taker and Mirror waits for the
+    /// authority before showing its voxel. Returns the claim.
     pub(super) fn place(&mut self, cell: [i32; 3], slot: usize) -> bool {
         let hand = self.hand(slot);
         let new = self.j.inv.hotbar_slot(slot).and_then(|s| crate::joiner_inventory::placeable_block(&s.item)).expect("a placeable block");
@@ -110,10 +110,18 @@ impl Mirror {
         let inv = &mut self.j.inv;
         let (placed, claimed) = crate::places_client::decide_then_take(free, || inv.take_placeable_from_hotbar(slot));
         assert_eq!(placed, Some(new), "the hand's block was placed");
-        self.j.world.place_player_block(cell[0], cell[1], cell[2], new);
+        if !claimed {
+            self.j.world.place_player_block(cell[0], cell[1], cell[2], new);
+        }
         let meta = self.j.world.meta_at(cell[0], cell[1], cell[2]);
-        self.pending.push_claimed(BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: new, meta }, claimed);
-        self.pending.stamp_hands(hand);
+        let mut placement_hand = hand;
+        placement_hand.0 |= crate::protocol::EDIT_HAND_PLACEMENT;
+        self.pending.push_stamped(
+            BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: new, meta },
+            hand,
+            placement_hand,
+            claimed,
+        );
         claimed
     }
 
@@ -468,4 +476,69 @@ fn a_stale_free_door_is_refused_whole_in_mirror_and_in_strict() {
         assert_eq!(m.units(&door), (2, 2), "{mode:?}: one door taken on both");
         assert_eq!(m.j.client_digest(), m.j.server_digest(), "{mode:?}");
     }
+}
+
+
+#[test]
+fn a_stale_mirror_free_door_preserves_the_standing_paid_pair() {
+    let bottom = [41, 80, 40];
+    let door = Item::Block(block::OAK_DOOR);
+    let mut m = mirror("c5-door-race", &[(0, ItemStack::new_block(block::OAK_DOOR, 2))], true);
+    assert!(m.place_door(bottom, 0));
+    m.set_wood(false);
+    let world = &mut m.j.hs.server.world;
+    let facing = crate::meta::Facing::South.to_bits();
+    let standing = crate::strict_doors::door_halves(bottom, facing).unwrap();
+    for ([x, y, z], meta) in standing {
+        world.place_player_block(x, y, z, block::OAK_DOOR);
+        world.set_meta((x, y, z), meta);
+    }
+
+    // Deliver the upper in a later input, after the bottom's refusal.
+    let (edits, hands, _, tags, claims) = m.pending.take(m.hand(0));
+    m.j.rc.send_input(&InputPacket {
+        health: 20.0,
+        block_changes: vec![edits[0].clone()],
+        edit_hands: vec![hands[0]],
+        edit_free: vec![claims[0]],
+        ..Default::default()
+    });
+    m.j.pump();
+    m.j.rc.note_edit_uses(vec![tags[1].clone()]);
+    m.j.rc.send_input(&InputPacket {
+        health: 20.0,
+        block_changes: vec![edits[1].clone()],
+        edit_hands: vec![hands[1]],
+        edit_free: vec![claims[1]],
+        ..Default::default()
+    });
+    for _ in 0..4 {
+        m.j.pump();
+    }
+    for ([x, y, z], meta) in standing {
+        assert_eq!(m.server_block([x, y, z]), block::OAK_DOOR);
+        assert_eq!(m.j.hs.server.world.meta_at(x, y, z), meta);
+        assert_eq!(m.j.world.meta_at(x, y, z), meta);
+        assert!(!m.free_at([x, y, z]));
+    }
+    assert_eq!(m.units(&door), (2, 2));
+}
+
+#[test]
+fn a_paid_mirror_hand_placement_still_debits_when_the_cell_fills_in_flight() {
+    let cell = [41, 80, 40];
+    let wood = Item::Block(OAK_PLANKS);
+    let mut m = mirror("c5-paid-fill", &[(0, ItemStack::new_block(OAK_PLANKS, 2))], false);
+    assert!(!m.place(cell, 0));
+    m.set_wood(true);
+    m.j.hs.server.world.set_block(cell[0], cell[1], cell[2], block::GLASS);
+    m.send(0);
+    for _ in 0..4 {
+        m.j.pump();
+    }
+    assert_eq!(m.server_block(cell), OAK_PLANKS);
+    assert!(!m.free_at(cell));
+    assert_eq!(m.units(&wood), (1, 1));
+    assert_eq!(m.built(), 1);
+    assert_eq!(m.j.client_digest(), m.j.server_digest());
 }

@@ -2581,13 +2581,19 @@ refusal, in both modes.
   bits Wood 1, Stone 2, Iron 4; false in Creative, in a world with no pace and under `--no-lend`). A free placement runs
   no taker (`places_client::decide_then_take`), so the client takes nothing for it, hotbar auto-refill included. The
   answer is the edit's claim. A joined client's own world gets no free bit (only the server holds provenance).
+  Browser guests on dedicated servers use local block edits and mining drops (Spec 04 §4.2). Their placements use
+  inventory and their Hearth window shows no free classes. The native joiner checks that its hand still has a
+  pattern available after outstanding item requests before it claims a placement as free. Mirror waits for the
+  authority's block update before a free placement is visible or interactable. A match on the existing authoritative
+  voxel needs no extra acknowledgement.
 - *Where a claim waits.* Mirror: `window_ops::PendingEdits.frees` (`push_claimed`, `push_stamped`; `take` returns a fifth
   list) into `InputPacket.edit_free`; `remote_client::PairedEdit`'s fifth member keeps it through trimming and hold-back;
   `serialize_input_within_cap` counts its byte; on the server `InputHand.edit_free`, and each `EditGroup` edit is
-  `(BlockChange, Hand, bool)` (`edit_queue.rs`), so a deferred edit is judged with its own claim. Strict:
+  `(BlockChange, Hand, bool)` (`edit_queue.rs`), so a deferred edit is judged with its own claim. The high bit of a valid
+  `EditHand` slot marks a hand placement and its item and slot are stamped before the take. This distinguishes a paid
+  placement racing a write to the same cell from an unrelated world edit. Strict:
   `ActionIntent::Edit` and `ActionIntent::DoorPlace` carry `free` as their LAST field (`strict_edits::place_joined`,
-  `strict_doors::place_door_joined`), and the journal's `EditRecipe` keeps it (`EditRecipe.free`, after `slot`), so a replay stages the same window half and sends the same claim. A Strict seat's main hand claims; its
-  off-hand has no typed path (BRIDGE) and stays paid. Neither journal nor action is saved across a restart, so the
+  `strict_doors::place_door_joined`), and the journal's `EditRecipe` keeps it (`EditRecipe.free`, after `slot`), and resend transmits the retained intent bytes with the original claim. A Strict seat places with its main hand. Neither journal nor action is saved across a restart, so the
   appended field changes only how a peer from before 104 decodes, which the protocol bump already refuses at join.
 - *Every server read.* Mirror: `HostedServer::judge_free_claim` in `process_one_edit`, before `validate_block_edit`.
   Strict: `serve_strict_edit` decides in its `StrictEdit::Place` arm and `serve_strict_door_place` after the room check,
@@ -2598,13 +2604,15 @@ refusal, in both modes.
   the copy takes one, both windows agree); **claimed free where it is not free here, refused, never paid**, a block
   outside every class and open land included. A door is one claim: Strict decides once from the bottom cell and
   both halves get the one bit; Mirror's bottom half is an ordinary edit with the claim and the `DoorUpper` top takes the
-  bottom's bit as it lands.
+  bottom's bit as it lands. The server remembers a refused free bottom for the immediately following matching
+  upper edit from the same joiner and life, even across a tick or packet boundary.
 - *The refusals.* Mirror: `EditRefusal::NotFree` (host-internal, no wire), the real block sent back, nothing taken.
   Strict: `refuse_strict_edit` (or `refuse_door` for the whole door) with `RefusalKind::StaleWorld`; the block (both
   halves of a door) is put back, one `Refused` row and one window correction as for any refused Strict edit. A length
   mismatch between `edit_free` and `block_changes` refuses every edit of the input with its use tags (after the Strict
   fail-closed guard, which an input with edits on a Strict seat still trips). The pack-flight branch clears `edit_free`
-  with the edits. No correction path was added; the owed-correction code is unchanged.
+  with the edits. Refusals of malformed claims and edits during a pack flight run after the freshness check and
+  emit one undo per paired use. No correction path was added; the owed-correction code is unchanged.
 - *`--no-lend`* (BRIDGE, §15): a joiner there never claims free (`PlaceView.free` is sent as 0), and a claim of true from a
   modified client is refused like any stale one, `NotFree` in Mirror and stale-world in Strict.
 

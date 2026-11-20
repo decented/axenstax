@@ -171,25 +171,40 @@ fn a_free_claim_the_server_finds_stale_is_refused_and_never_converted_to_paid() 
 /// judged as it always was, never refused for the claim). Placed paid first so the break has a block.
 #[test]
 fn a_true_claim_on_a_break_or_a_use_is_ignored() {
-    let mut rig = rig("claim-ignored");
-    // A break: the joiner's own placed block, broken with a claim of `true` beside the AIR edit.
-    rig.world().place_player_block_as(ABOVE[0], ABOVE[1], ABOVE[2], block::OAK_PLANKS, Some(&me()));
-    let hand = hand_of(&rig);
-    rig.send_input_claims(vec![BlockChange { x: ABOVE[0], y: ABOVE[1], z: ABOVE[2], new_block: block::AIR, meta: 0 }], vec![hand], vec![], vec![true]);
-    rig.tick();
-    assert_eq!(rig.block(ABOVE), block::AIR, "the break landed: its claim was ignored, not refused");
-    assert!(rig.c.refused.is_empty());
-    // A use: a bucket filled from a water source, again claimed free.
-    let source = [ABOVE[0] + 1, ABOVE[1], ABOVE[2]];
-    rig.water_source(source);
-    rig.give(0, mat(MaterialId::Bucket), 2);
-    let (tag, edit, hand, _) = rig.make_use(UseKind::BucketFill, source, block::AIR, 0);
+    let mut harvest = rig("claim-ignored-harvest");
+    use crate::protocol::{InputPacket, MinedBlock, WireItem};
+    use crate::transport::ClientTransport;
+    harvest.set(ABOVE, block::WHEAT_STAGE_3);
+    harvest.c.input_seq += 1;
+    let sp = &harvest.hs.server.players[harvest.c.slot];
+    let [x, y, z] = ABOVE;
+    let packet = InputPacket {
+        tick: harvest.c.input_seq,
+        x: sp.player.pos.x,
+        y: sp.player.pos.y,
+        z: sp.player.pos.z,
+        health: 20.0,
+        block_changes: vec![BlockChange::with_meta(x, y, z, block::TILLED_SOIL, 0)],
+        mined: vec![MinedBlock { x, y, z, tool: WireItem::None }],
+        edit_free: vec![true],
+        ..Default::default()
+    };
+    harvest.c.transport.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::ClientInput, &packet));
+    harvest.tick();
+    assert_eq!(harvest.block(ABOVE), block::TILLED_SOIL);
+    assert!(harvest.c.inv.slots_iter().flatten().any(|stack| stack.item == mat(MaterialId::Wheat)));
+
+    let mut rig = rig("claim-ignored-till");
+    let soil = [x, y - 1, z];
+    rig.set(soil, block::DIRT);
+    rig.give(0, Item::Tool(crate::crafting::Tool::new(crate::crafting::ToolType::Hoe, crate::crafting::ToolMaterial::Stone)), 1);
+    let (tag, edit, hand, _) = rig.make_use(UseKind::Till, soil, block::TILLED_SOIL, 0);
     rig.used_on = rig.next_tick();
     rig.send_input_claims(vec![edit], vec![hand], vec![tag], vec![true]);
     rig.tick();
-    rig.assert_mirrored("a use claimed free", source, block::AIR);
+    rig.assert_mirrored("tilling with a free claim", soil, block::TILLED_SOIL);
     assert!(rig.c.refused.is_empty());
-    assert!(!free(&mut rig, source), "a use earns no free bit");
+    assert!(!free(&mut rig, soil));
 }
 
 /// A door is one claim: the bottom half carries it as an ordinary edit, its top (a `DoorUpper` use edit,

@@ -5750,15 +5750,6 @@ impl HostedServer {
                         else {
                             continue;
                         };
-                        if self.server.players.get(i).is_some_and(|sp| sp.pack_flight.is_some()) && !input.block_changes.is_empty() {
-                            for change in &input.block_changes { self.send_back_refused_edit(change, &mut budget); }
-                            input.block_changes.clear();
-                            input.mined.clear();
-                            input.use_tags.clear();
-                            input.edit_hands.clear();
-                            // Tier 3 S3 (C5) — and the claims, which are one to one with the edits.
-                            input.edit_free.clear();
-                        }
                         // C2b verify M4 — in a catch-up, one new input is one
                         // client tick of drop-bucket credit. D-M1 — only an
                         // input whose tick advances past the last credited one
@@ -5773,34 +5764,6 @@ impl HostedServer {
                         // undo a newer one; taken from EVERY input — one refused
                         // below (non-finite, stale, from a dead joiner) included.
                         self.take_chunk_feedback(i, &input);
-                        // C3d review L2 — a Strict movement packet carries no
-                        // mutation authority. Edits on one are never dropped
-                        // silently (the client's predicted cells would stay as
-                        // ghosts, uncounted): the session fails closed with a
-                        // reason, like every other untyped inventory arm.
-                        if sp_inventory_is_strict(&self.server.players, i)
-                            && (!input.block_changes.is_empty() || !input.mined.is_empty() || !input.use_tags.is_empty() || !input.edit_hands.is_empty() || !input.edit_free.is_empty())
-                        {
-                            self.reject_legacy_inventory(i);
-                            break;
-                        }
-                        // Tier 3 S3 (C5, T §11.3) — an input whose `edit_free` is not the length of its
-                        // `block_changes` is malformed: every edit in it is refused and sent back (within
-                        // the per-tick send-back cap), with its use tags refused as for any refused edit,
-                        // and nothing of it queued. A claim can then never be read against another edit.
-                        if input.edit_free.len() != input.block_changes.len() {
-                            for change in &input.block_changes { self.send_back_refused_edit(change, &mut budget); }
-                            for tag in input.use_tags.iter().take(protocol::MAX_MINED_PER_INPUT) {
-                                if let Some(change) = input.block_changes.iter().rev().find(|c| (c.x, c.y, c.z) == (tag.x, tag.y, tag.z)) {
-                                    self.refuse_use(i, change, tag.kind, crate::item_actions::ItemNote::None);
-                                }
-                            }
-                            input.block_changes.clear();
-                            input.mined.clear();
-                            input.use_tags.clear();
-                            input.edit_hands.clear();
-                            input.edit_free.clear();
-                        }
                         if !input.x.is_finite()
                             || !input.y.is_finite()
                             || !input.z.is_finite()
@@ -5819,6 +5782,39 @@ impl HostedServer {
                             continue;
                         }
                         sp.last_input_tick = input.tick;
+                        let pack_flight = sp.pack_flight.is_some() && !input.block_changes.is_empty();
+                        let malformed_claims = input.edit_free.len() != input.block_changes.len();
+                        // While a pack is in flight, return predicted edits rather than
+                        // treating them as a Strict protocol error.
+                        if !pack_flight && sp.server_simulated && sp.inventory_mode == crate::action_identity::InventoryMode::Strict
+                            && (!input.block_changes.is_empty() || !input.mined.is_empty() || !input.use_tags.is_empty() || !input.edit_hands.is_empty() || !input.edit_free.is_empty())
+                        {
+                            self.reject_legacy_inventory(i);
+                            break;
+                        }
+                        // Refuse each paired use once. Freshness was checked above, so a
+                        // replay cannot undo a more recent prediction of the same use.
+                        if pack_flight || malformed_claims {
+                            let edits = std::mem::take(&mut input.block_changes);
+                            let use_limit = protocol::MAX_MINED_PER_INPUT.saturating_sub(input.mined.len());
+                            let mut uses = crate::edit_queue::pair_use_tags(
+                                &edits,
+                                &input.use_tags[..input.use_tags.len().min(use_limit)],
+                            );
+                            uses.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
+                            for (index, change) in edits.iter().enumerate() {
+                                self.send_back_refused_edit(change, &mut budget);
+                                if uses.last().is_some_and(|(at, _)| *at as usize == index) {
+                                    let (_, tag) = uses.pop().expect("paired use");
+                                    self.refuse_use(i, change, tag.kind, crate::item_actions::ItemNote::None);
+                                }
+                            }
+                            input.mined.clear();
+                            input.use_tags.clear();
+                            input.edit_hands.clear();
+                            input.edit_free.clear();
+                        }
+                        let sp = &mut self.server.players[i];
                         // C3a-fix-1 — an input with no edits brings the
                         // server's copy of the window up to the events its
                         // client had applied (one with edits does so when its
@@ -6179,6 +6175,7 @@ impl HostedServer {
         self.apply_window_events(i, group.events_applied);
         let earlier_life = self.server.players.get(i).is_some_and(|sp| sp.respawns != group.life);
         if self.joiner_requests_blocked(i) || earlier_life {
+            self.edit_queues[i].refused_free_door = None;
             while let Some((bc, tag, _, _)) = group.pop_front() {
                 self.send_back_refused_edit(&bc, budget);
                 if let Some(use_tag) = tag.as_ref().and_then(|t| t.use_tag()) {
@@ -6197,7 +6194,7 @@ impl HostedServer {
             // C3a-fix-1 (C-M1) — and the slot and hand the edit itself was
             // made with, when its input said (`InputPacket.edit_hands`).
             let slot = hand.slot().map_or_else(|| self.server.players[i].hotbar_slot, usize::from);
-            self.process_one_edit(i, &bc, tag, hand.held(), slot, hand.hand(), claim, budget);
+            self.process_one_edit(i, &bc, tag, hand, slot, claim, budget);
         }
     }
 
@@ -6211,14 +6208,27 @@ impl HostedServer {
         i: usize,
         bc: &protocol::BlockChange,
         tag: Option<protocol::EditTag>,
-        hand: (u8, u16),
+        edit_hand: crate::edit_queue::Hand,
         slot: usize,
-        use_hand: crate::hands::Hand,
         claim: bool,
         budget: &mut EditTickBudget,
     ) {
+        let hand = edit_hand.held();
         let remote = self.server.players[i].server_simulated;
         let use_tag = tag.as_ref().and_then(|t| t.use_tag()).filter(|_| remote);
+        let life = self.server.players[i].respawns;
+        if let Some((bottom_life, bottom)) = self.edit_queues[i].refused_free_door.take()
+            && life == bottom_life
+            && let Some(use_tag) = use_tag
+            && use_tag.kind == crate::use_edits::UseKind::DoorUpper.to_wire()
+            && (bc.x, bc.z, bc.new_block) == (bottom.x, bottom.z, bottom.new_block)
+            && bottom.y.checked_add(1) == Some(bc.y)
+            && bc.meta == crate::use_edits::door_top_meta(bottom.meta)
+        {
+            self.send_back_refused_edit(bc, budget);
+            self.refuse_use(i, bc, use_tag.kind, crate::item_actions::ItemNote::None);
+            return;
+        }
         // Tier 3 S2 (T §6.2) — a use whose kind transforms its cell in place and whose verdict is
         // `Legal` or `Drift` is no break: the guest rule lets it through, `apply_edit_world`
         // keeps the cell's author. Judged on the world as it stands, before the edit.
@@ -6233,6 +6243,12 @@ impl HostedServer {
         let placement_free = self.judge_free_claim(bc, claim, remote, tag.as_ref(), hand);
         let verdict = placement_free.and_then(|_| self.validate_block_edit_as(i, bc, hand, slot, transform));
         if let Err(why) = verdict {
+            if remote && claim && tag.is_none()
+                && crate::block_shape::is_door(bc.new_block)
+                && !crate::block_shape::door_is_top(bc.meta)
+            {
+                self.edit_queues[i].refused_free_door = Some((life, bc.clone()));
+            }
             log::debug!("Refused slot {i}'s edit at ({}, {}, {}): {why:?}", bc.x, bc.y, bc.z);
             // Un-ghost the refused edit on the sender: re-send what is
             // really there.
@@ -6313,8 +6329,19 @@ impl HostedServer {
         // world (`break_drops`).
         let mined = tag.as_ref().and_then(|t| t.mined());
         let as_use = joiner_use.as_ref().is_some_and(JoinerUse::explained);
-        let joiner_edit =
-            (remote && !as_use).then(|| self.classify_joiner_edit(bc, old_block, mined, hand));
+        let joiner_edit = (remote && !as_use).then(|| {
+            if edit_hand.is_placement()
+                && tag.is_none()
+                && old_block != bc.new_block
+                && !self.server.play_mode.is_creative()
+                && crate::joiner_inventory::Hand::from_wire(hand.0, hand.1, &self.server.registry)
+                    == crate::joiner_inventory::Hand::Places(bc.new_block)
+            {
+                crate::joiner_inventory::JoinerEdit::Place
+            } else {
+                self.classify_joiner_edit(bc, old_block, mined, hand)
+            }
+        });
         let break_yield = match joiner_edit {
             Some(crate::joiner_inventory::JoinerEdit::Break { tool }) => {
                 self.joiner_break_yield(bc, old_block, tool)
@@ -6343,7 +6370,7 @@ impl HostedServer {
                 && self.server.world.is_free_cell(bc.x, bc.y - 1, bc.z));
         let mut deed = false;
         if let Some(crate::joiner_inventory::JoinerEdit::Place) = joiner_edit {
-            deed |= self.settle_joiner_placement(i, bc, slot, use_hand, free);
+            deed |= self.settle_joiner_placement(i, bc, slot, edit_hand.hand(), free);
         }
         if let Some(judged) = joiner_use {
             deed |= self.settle_joiner_use(i, bc, judged);
