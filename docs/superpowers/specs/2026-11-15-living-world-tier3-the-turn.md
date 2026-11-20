@@ -2901,7 +2901,7 @@ Edits each slice must make as it lands (S1 makes the first group; later slices t
 - With S4, revise Spec 05’s death and grave rules, Spec 01’s mob targets and Spec 04’s spawn protection rules.
   Update the grave notes in `combat-and-mobs.md`, `tips-and-tricks.md`, `inventory-and-tools.md`,
   `off-hand-shield-lantern.md`, `tools-reference.md`, `blocks-and-mining.md` and `whats-coming.md`.
-  Add a player-guide page about quiet nights and the Hearth return.
+  Done in S4, D3. The new player guide is `quiet-nights.md`, linked from the wiki index and the Place and Hearth guides.
 - Code comments: `bloom/mod.rs`, `bloom/field.rs`, `bloom/glue.rs`, `bloom/present.rs`, `bloom/terms.rs`,
   `crew_mood.rs`, the `game_loop.rs` bloom tick comment, `tally.rs`, `tally_ui.rs`: "presentation only" becomes
   "presentation; the rule is `places/`". With S2, the comment on `World::set_placed` about moved blocks. (Done in S2, B3.) With S1,
@@ -3024,8 +3024,11 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - A Place's edge is a chunk line and can cut through a build. The Hearth window shows the edge on request (a brief
   outline of particles). A block a piston or a fall carries over the edge leaves its protection behind (it keeps its
   free provenance).
-- The Hearth return after a safe death is held in memory; a body that is dead across a restart comes back at its bed.
-  A safe death is a way back to the Hearth from anywhere under or in the place, with everything carried (§6.3).
+- The Hearth return is held in memory. A body still dead after a restart, Keep restore or handover wakes at its bed.
+  `/kill` and a client-reported death count as a way home. The joined death-screen line can lag behind the authority's
+  Place state. A joined map marker requires the authority's grave report.
+- Hideout brigands and active raid waves still spawn in a place. Hostile creatures leave bodies there alone unless
+  those bodies recently struck a hostile (§6.3).
 - Dedicated servers show no villagers, so greetings and crew figures are absent there until villager population
   reaches dedicated servers. They schedule no raids either.
 - Crews and "Lent a hand" wait on companion slices.

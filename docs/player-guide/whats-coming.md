@@ -27,7 +27,7 @@ the relevant Player Guide pages:
   and feel settings.
 - **Recipe book** — browse a 294-recipe catalogue and click a card to auto-fill the grid.
   See **[Crafting](crafting.md)**.
-- **Graves + Keep Inventory** — die and your stuff waits in a grave; or toggle keep-inventory.
+- **Graves and quiet nights** — ordinary Survival deaths leave a grave. In a lively Hamlet or above, your bag and off-hand stay with you and you usually wake at its Hearth. [Quiet nights](quiet-nights.md)
   See **[Cheats](cheats.md)** and **[Combat & Mobs](combat-and-mobs.md)**.
 - **Minimap, waypoints & WorldEdit** — an in-world minimap, player waypoints, and built-in
   `/we` region tools (set/replace/walls/copy/paste/stack) plus Minecraft `.schem` import.

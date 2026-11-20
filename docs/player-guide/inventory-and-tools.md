@@ -111,6 +111,8 @@ Dropped items become a small floating cube that other players can walk into to p
 
 Drops despawn after 5 minutes.
 
+In ordinary Survival, your bag and off-hand go to a grave when you die. If you die in a lively Hamlet or above, you keep both and usually wake at the Hearth. [Quiet nights](quiet-nights.md)
+
 ## When the bag is full
 
 If you try to pick up something and your bag is full, you don't pick it up. Some quest rewards drop at the villager's feet if your bag is full — the toast tells you.

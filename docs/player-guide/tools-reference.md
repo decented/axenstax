@@ -89,6 +89,8 @@ A block only **drops** when you break it with a pickaxe of the **required tier o
 
 ⚠️ **No block currently needs a Diamond or Satori pickaxe to mine.** But digging up the raw **Satori gem** itself, deep underground, needs a **Diamond-or-better** pickaxe — see [Blocks & Mining](blocks-and-mining.md).
 
+Tools in your bag and off-hand usually go to a grave when you die in Survival. In a lively Hamlet or above you keep them and usually wake at its Hearth. [Quiet nights](quiet-nights.md)
+
 ## A note on two recipes
 
 Two single-tier recipes are easy to get wrong, so to be clear:

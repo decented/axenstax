@@ -3155,7 +3155,7 @@ tracks the live render distance (fixing the pop-in bug when the dial moves; see
 
 **Full-screen map (`M` outside the Workshop).** `MapScreen { open, centre, bpp, texture, dirty }` — recomposited only when `dirty` (open/pan/zoom). Scroll-zoom, drag-pan, recentre, pin-centre, waypoint list (teleport-in-creative, remove). Gameplay input is frozen while open (same gate as chat). Player 0 / local only in v1; split-screen + gamepad/touch map nav = deferred.
 
-**Waypoints.** `Waypoint { id, name, pos, colour, kind: Manual|Death }` persisted in `WorldSave.waypoints` (append-only serde-default). Death markers auto-drop on death (rolling cap `MAX_DEATH_MARKERS`), regardless of keep-inventory. Surface: `/waypoint add|list|remove|tp` (`OpLevel::None`; tp creative-only) + the full-map UI. See Spec 05.
+**Waypoints.** `Waypoint { id, name, pos, colour, kind: Manual|Death }` persisted in `WorldSave.waypoints` (append-only serde-default). A local seat marks an ordinary death, including with keep-inventory. A joined client marks only the grave cell reported by the server. Death markers roll off at `MAX_DEATH_MARKERS`. The full-map UI and `/waypoint add|list|remove|tp` manage markers (`OpLevel::None`, with teleport for Creative only). See Spec 05.
 
 ## 13. Creator Gallery — Exhibit Rendering (Phase 1 delivered 2026-06-19)
 

@@ -46,6 +46,8 @@ There is no bar and no number anywhere in it. In split-screen each player has a 
 
 ## See also
 
+- **[Quiet nights](quiet-nights.md)** — what changes at Hamlet and where you wake if you die.
+
 - **[Places and the Turn](places.md)**
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, the Welcome and what a place spares.
 - **[Commons](commons.md)** — common ground inside a place keeps its own rules.

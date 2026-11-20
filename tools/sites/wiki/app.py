@@ -130,6 +130,7 @@ SECTIONS = {
             {"path": "player-guide/grey-quarry.md", "title": "The Grey Quarry", "short": "A Trial: bring a stripped quarry back to life"},
             {"path": "player-guide/places.md", "title": "Places and the Turn", "short": "Pace, short and plentiful, and food that fills more in a place with plenty"},
             {"path": "player-guide/the-hearth.md", "title": "The Hearth", "short": "Found a place with a Hearth and read its window"},
+            {"path": "player-guide/quiet-nights.md", "title": "Quiet nights", "short": "What a Hamlet changes about monsters, raids and coming back at the Hearth"},
             {"path": "player-guide/sawmill-and-stone-mill.md", "title": "Sawmill and Stone Mill", "short": "Craft, place and power both mills"},
             {"path": "player-guide/guests-and-people-of-a-place.md", "title": "Guests and People of a Place", "short": "Who is of a place, how a guest becomes one, the Welcome, and what a place spares"},
             {"path": "player-guide/the-tally.md", "title": "The Tally (Grown-Ups' Panel)", "short": "An off-by-default panel for grown-ups: what was made, and how alive the world is"},

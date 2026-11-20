@@ -17,7 +17,7 @@ You have two hands. The one you use for the selected hotbar slot is your **main 
 - **Left-click always uses your main hand.** The off-hand never mines or attacks.
 - **A bow or slingshot** takes its ammo from the off-hand first, then from your bag.
 - **Light:** a torch or lantern in **either** hand lights up the dark round you.
-- **If you are defeated,** the off-hand item goes into your grave with your bag. Your armour stays on. Open the grave and the item goes back in your off-hand if that is empty, or into your bag if not.
+- **If you are defeated,** in a lively Hamlet or above you keep the off-hand item and your bag and usually wake at the Hearth. In ordinary Survival the off-hand goes into the grave with your bag and armour stays on. When you reclaim a local grave, the item goes back in an empty off-hand or into the bag. A joined reclaim puts it in the bag. [Quiet nights](quiet-nights.md)
 
 ## The shield
 
