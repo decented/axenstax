@@ -527,3 +527,99 @@ fn leaderboard_top_defenders_via_world_state() {
     let top = top_defenders(&world.raid_kills, vid, 3);
     assert_eq!(top, vec![(p1, 22), (p0, 14), (p2, 3)]);
 }
+
+
+#[test]
+fn no_raid_is_rolled_for_a_safe_village() {
+    let bg = BiomeGenerator::new(42, crate::biome::Generator::V2);
+    let village = (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z)))
+        .find(|&id| raid::house_count_for_village(&bg, id) >= raid::MIN_ELIGIBLE_HOUSES)
+        .expect("the fixture has an eligible village");
+    let treasury = 100_000;
+    let day = (1..1000).find(|&day| raid::roll_for_day(bg.seed, village, day, treasury).is_some()).unwrap();
+    let (mut world, ecs) = make_eligible_world([0, 64, 0], village, treasury, 10);
+    let mut control = make_eligible_world([0, 64, 0], village, treasury, 10).0;
+    assert_eq!(raid::tick_scheduler_daily(&mut control, &ecs, &bg, day, 100).len(), 1);
+    super::quiet_nights::hamlet(&mut world, [0, 64, 0]);
+    assert!(raid::tick_scheduler_daily(&mut world, &ecs, &bg, day, 100).is_empty());
+    assert_eq!(world.raid_scheduler.last_rolled_day, day);
+    assert_eq!(world.village_treasuries[&village], treasury);
+}
+
+#[test]
+fn a_raid_warning_is_called_off_when_its_village_becomes_safe() {
+    let village = (0, 0);
+    let original_anchor = [200, 64, 0];
+    let (mut world, mut ecs) = make_eligible_world(original_anchor, village, 900, 10);
+    let warning = Raid::new_warning(1, village, original_anchor, WaveKind::Small, 100, 1000);
+    let due = warning.spawn_tick();
+    world.active_raids.push(warning);
+    let campfire = (201, 64, 0);
+    world.set_block(campfire.0, campfire.1, campfire.2, crate::block::CAMPFIRE);
+    world.insert_campfire(campfire, crate::campfire::CampfireData::default());
+    raid::set_warning_on_village_campfires(&mut world, village, true);
+    assert!(world.campfire_at(campfire).unwrap().raid_warning_active);
+    assert!(raid::tick_raids(&mut world, due - 1).1.is_empty());
+
+    // A new bell in the same village grid cell becomes the live anchor.
+    world.village_anchors.insert(village, [0, 64, 0]);
+    super::quiet_nights::hamlet(&mut world, [0, 64, 0]);
+    assert!(crate::places::boons::quiet_place_at(&world.places, world.pace, original_anchor[0], 0).is_none());
+    let (spawns, resolutions) = raid::tick_raids(&mut world, due);
+    assert!(spawns.is_empty());
+    assert_eq!(resolutions.len(), 1);
+    assert_eq!(resolutions[0].status, RaidStatus::CalledOff);
+    assert_eq!(resolutions[0].treasury_drain, 100);
+    assert!(world.active_raids[0].is_terminal());
+    assert!(raid::active_raid_for_village(&world, village).is_none());
+
+    let mut players = [crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0)];
+    players[0].reputation.adjust(village, 42);
+    let toast = crate::GameState::settle_raid_resolution(
+        &mut world, &mut ecs, &mut players, &crate::economy::ServerSatsPolicy::default(),
+        resolutions.into_iter().next().unwrap(),
+    );
+    assert_eq!(toast.as_deref(), Some("The raiders turned back."));
+    assert_eq!(players[0].reputation.score(village), 42);
+    assert_eq!(world.village_treasuries[&village], 1000);
+    assert!(!raid::drain_terminal_raids(&mut world).is_empty());
+    assert!(!world.campfire_at(campfire).unwrap().raid_warning_active);
+    assert!(world.active_raids.is_empty());
+    assert!(raid::tick_raids(&mut world, due + 1).1.is_empty());
+}
+
+#[test]
+fn calling_off_one_raid_keeps_smoke_for_another_raid() {
+    let mut world = World::new();
+    let retiring = (0, 0);
+    let remaining = (1, 0);
+    let left = [500, 64, 0];
+    let right = [520, 64, 0];
+    world.village_anchors.insert(retiring, left);
+    world.village_anchors.insert(remaining, right);
+    let warning = Raid::new_warning(1, retiring, left, WaveKind::Small, 100, 1000);
+    let due = warning.spawn_tick();
+    world.active_raids.push(warning);
+    world.active_raids.push(Raid::new_warning(2, remaining, right, WaveKind::Small, 100, 1001));
+    let shared = (510, 64, 0);
+    let exclusive = (490, 64, 0);
+    for (x, y, z) in [shared, exclusive] {
+        world.set_block(x, y, z, crate::block::CAMPFIRE);
+        world.insert_campfire((x, y, z), crate::campfire::CampfireData::default());
+    }
+    raid::set_warning_on_village_campfires(&mut world, retiring, true);
+    raid::set_warning_on_village_campfires(&mut world, remaining, true);
+    assert!(world.campfire_at(shared).unwrap().raid_warning_active);
+    assert!(world.campfire_at(exclusive).unwrap().raid_warning_active);
+
+    world.village_anchors.insert(retiring, [400, 64, 0]);
+    super::quiet_nights::hamlet(&mut world, [400, 64, 0]);
+    let (_, resolutions) = raid::tick_raids(&mut world, due);
+    assert_eq!(resolutions.len(), 1);
+    assert_eq!(resolutions[0].status, RaidStatus::CalledOff);
+    raid::drain_terminal_raids(&mut world);
+    assert_eq!(world.active_raids.len(), 1);
+    assert_eq!(world.active_raids[0].status, RaidStatus::Warning);
+    assert!(world.campfire_at(shared).unwrap().raid_warning_active);
+    assert!(!world.campfire_at(exclusive).unwrap().raid_warning_active);
+}

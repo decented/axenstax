@@ -617,6 +617,12 @@ impl crate::GameState {
         // world (a joined client's own view state goes with its connection, dropped below).
         // The edge toasts and Satoshi's Place lines (T §11.4) end with the world too.
         self.place_edges.clear();
+        for seat in &mut self.players {
+            seat.struck_hostile_tick = None;
+            seat.hearth_return = None;
+            seat.last_hearth_return_tick = None;
+            seat.death_kept_at_hearth = None;
+        }
         self.standing_show.clear();
         for p in &mut self.players {
             p.open_hearth = None;

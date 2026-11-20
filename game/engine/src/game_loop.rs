@@ -2705,9 +2705,12 @@ impl super::GameState {
     /// reputation. For Failed: refund the drained sats back into the
     /// village treasury + apply the cross-player reputation penalty.
     pub(crate) fn settle_raid_resolution(
-        &mut self,
+        world: &mut crate::world::World,
+        ecs: &mut hecs::World,
+        players: &mut [crate::player_slot::PlayerSlot],
+        sats_policy: &crate::economy::ServerSatsPolicy,
         resolution: crate::raid::RaidResolution,
-    ) {
+    ) -> Option<String> {
         match resolution.status {
             crate::raid::RaidStatus::Cleared => {
                 // Bounty distribution. Compute per-player shares from
@@ -2721,22 +2724,22 @@ impl super::GameState {
                 // Remainder rolls back to the treasury (rounding loss).
                 if remainder > 0 {
                     crate::raid::credit_treasury(
-                        &mut self.world.village_treasuries,
+                        &mut world.village_treasuries,
                         resolution.village_id,
                         remainder,
                     );
                 }
                 let mut any_paid = 0u64;
                 for (pidx, share) in &shares {
-                    if *pidx >= self.players.len() { continue; }
-                    let charter = self.players[*pidx].charter_allows_sats
+                    if *pidx >= players.len() { continue; }
+                    let charter = players[*pidx].charter_allows_sats
                         && !crate::nostrich_vow::is_vow_active(
-                            self.players[*pidx].nostrich_vow.as_ref(),
+                            players[*pidx].nostrich_vow.as_ref(),
                         );
                     let payout = crate::economy::apply_sats_payout(
                         *share,
                         crate::economy::PayoutKind::RaidBounty,
-                        &self.sats_policy,
+                        sats_policy,
                         charter,
                     );
                     if payout.suppressed {
@@ -2753,14 +2756,14 @@ impl super::GameState {
                 }
                 // Reputation: +10 per defender, +20 for killing blow.
                 for (pidx, _kills) in &shares {
-                    if *pidx >= self.players.len() { continue; }
+                    if *pidx >= players.len() { continue; }
                     let mut delta = crate::raid::DEFENDER_REP_GAIN;
                     if resolution.killing_blow == Some(*pidx) {
                         delta = delta.saturating_add(
                             crate::raid::KILLING_BLOW_REP_BONUS,
                         );
                     }
-                    self.players[*pidx]
+                    players[*pidx]
                         .reputation
                         .adjust(resolution.village_id, delta);
                 }
@@ -2773,22 +2776,20 @@ impl super::GameState {
                 // Look up the wave kind from the now-terminal raid in
                 // world.active_raids — it's still there until the caller
                 // drains terminal entries on the next tick.
-                let wave_kind = self
-                    .world
+                let wave_kind = world
                     .active_raids
                     .iter()
                     .find(|r| r.id == resolution.raid_id)
                     .map(|r| r.wave_kind);
                 if let Some(kind) = wave_kind {
-                    let economy = if self.sats_policy.bitcoin_enabled {
+                    let economy = if sats_policy.bitcoin_enabled {
                         crate::raid::ServerEconomyMode::BitcoinEnabled
                     } else {
                         crate::raid::ServerEconomyMode::BitcoinDisabled
                     };
                     let bonus = crate::raid::bonus_drops_for(kind, economy);
                     if !bonus.is_empty() {
-                        let anchor = self
-                            .world
+                        let anchor = world
                             .village_anchors
                             .get(&resolution.village_id)
                             .copied();
@@ -2800,9 +2801,9 @@ impl super::GameState {
                             )
                         });
                         for (pidx, _kills) in &shares {
-                            if *pidx >= self.players.len() { continue; }
+                            if *pidx >= players.len() { continue; }
                             for stack in &bonus {
-                                let added = self.players[*pidx]
+                                let added = players[*pidx]
                                     .inventory
                                     .add_item(stack.clone()).is_none();
                                 if !added
@@ -2810,7 +2811,7 @@ impl super::GameState {
                                         let seed = resolution.raid_id
                                             .wrapping_add(*pidx as u32);
                                         crate::entity::spawn_item(
-                                            &mut self.ecs,
+                                            ecs,
                                             pos,
                                             stack.clone(),
                                             seed,
@@ -2825,7 +2826,7 @@ impl super::GameState {
                 // no UI side-effect here (villager dialogue reads on
                 // demand).
                 crate::raid::tally_raid_kills_into_leaderboard(
-                    &mut self.world.raid_kills,
+                    &mut world.raid_kills,
                     resolution.village_id,
                     &resolution.contribution_table,
                 );
@@ -2841,30 +2842,35 @@ impl super::GameState {
                         any_paid,
                     ));
                 }
-                self.toast = Some((msg, Instant::now() + Duration::from_secs(4)));
+                Some(msg)
             }
             crate::raid::RaidStatus::Failed => {
                 // Failure path — refund the drained sats and apply the
                 // -1-tier reputation penalty to every player.
                 if resolution.treasury_drain > 0 {
                     crate::raid::credit_treasury(
-                        &mut self.world.village_treasuries,
+                        &mut world.village_treasuries,
                         resolution.village_id,
                         resolution.treasury_drain,
                     );
                 }
-                for slot in self.players.iter_mut() {
+                for slot in players.iter_mut() {
                     slot.reputation.adjust(
                         resolution.village_id,
                         crate::raid::FAILED_RAID_REP_PENALTY,
                     );
                 }
-                self.toast = Some((
-                    "The village fell. Reputation lost with every player.".to_string(),
-                    Instant::now() + Duration::from_secs(4),
-                ));
+                Some("The village fell. Reputation lost with every player.".to_string())
             }
-            _ => {}
+            crate::raid::RaidStatus::CalledOff => {
+                crate::raid::credit_treasury(
+                    &mut world.village_treasuries,
+                    resolution.village_id,
+                    resolution.treasury_drain,
+                );
+                Some(crate::hearth_ui::RAID_CALLED_OFF.to_string())
+            }
+            crate::raid::RaidStatus::Warning | crate::raid::RaidStatus::Active => None,
         }
     }
 
@@ -3249,6 +3255,12 @@ impl super::GameState {
         self.bloom.reset();
         self.gardener_told.reset();
         self.place_edges.clear();
+        for seat in &mut self.players {
+            seat.struck_hostile_tick = None;
+            seat.hearth_return = None;
+            seat.last_hearth_return_tick = None;
+            seat.death_kept_at_hearth = None;
+        }
         self.standing_show.clear();
         self.bloom_present.reset();
         // A new world, a new first walk into a passed-on Commons.
@@ -5126,6 +5138,18 @@ impl super::GameState {
         map
     }
 
+    /// The local seats visible to the generic hostile and brigand passes.
+    fn hostile_mob_targets(&self) -> Vec<glam::Vec3> {
+        self.players.iter().map(|seat| {
+            let pos = seat.player.pos;
+            if crate::places::boons::recently_struck_hostile(self.tick_counter, seat.struck_hostile_tick) {
+                pos
+            } else {
+                crate::places::boons::targetable_pos(&self.world.places, self.world.pace, pos)
+            }
+        }).collect()
+    }
+
     /// The player bodies this client's own mob phases see (`sim_mobs`, in a
     /// standalone or joined game): its players at their slots, with their
     /// look yaws. A lent world's mob phases run in its server, which lists
@@ -5134,6 +5158,9 @@ impl super::GameState {
         crate::sim_mobs::MobBodies {
             positions: self.players.iter().map(|s| s.player.pos).collect(),
             yaws: self.players.iter().map(|s| s.camera.yaw).collect(),
+            spawn_protected: self.players.iter().map(|s| crate::places::boons::protects_body(
+                &self.world.places, self.world.pace, s.player.pos, self.tick_counter, s.struck_hostile_tick,
+            )).collect(),
             local_slots: (0..self.players.len()).collect(),
             ..Default::default()
         }
@@ -5202,7 +5229,10 @@ impl super::GameState {
             match event {
                 SimEvent::Hit { slot, damage, cause, knock, from } => {
                     let mut landed = false;
-                    if let Some(p) = self.players.get_mut(slot) {
+                    if let Some(p) = self.players.get_mut(slot)
+                        && (!crate::places::boons::hostile_cause(cause)
+                            || !crate::places::boons::protects_body(&self.world.places, self.world.pace, p.player.pos, self.tick_counter, p.struck_hostile_tick))
+                    {
                         landed = p.take_hit_from(damage, cause, from, knock);
                     }
                     if landed {
@@ -5316,6 +5346,7 @@ impl super::GameState {
             sp.player.pending_landing = local.player.pending_landing;
             sp.combat.health = local.combat.health;
             sp.combat.dead = local.combat.dead;
+            sp.struck_hostile_tick = local.struck_hostile_tick;
             sp.local_seated = local.seated();
         }
     }
@@ -6473,6 +6504,13 @@ impl super::GameState {
         if authority_clock.is_none() {
             self.tick_counter = crate::sim_clock::next_tick(self.tick_counter);
         }
+        if !self.joined() {
+            for seat in &mut self.players {
+                if seat.combat.just_died {
+                    seat.capture_hearth_death(&self.world, self.tick_counter);
+                }
+            }
+        }
         self.advance_native_gameplay();
         // Trials (⚡ Race) — record the runner's ghost frame this tick and finish
         // the run when they reach the beacon. Runs at the sim rate so ghost
@@ -6981,7 +7019,8 @@ impl super::GameState {
         // here.
         let runs_mob_ai = self.sim_runs(SimSystem::MobAi);
         if runs_mob_ai {
-            crate::sim_mobs::pre_pass(&mut self.ecs, &player_positions, eff_world_time);
+            let targets = self.hostile_mob_targets();
+            crate::sim_mobs::pre_pass(&mut self.ecs, &targets, eff_world_time);
         }
         // Salt feature — snowfall painter. Self-throttled on
         // SNOWFALL_PERIOD_TICKS so cheap on intermediate ticks. Runs
@@ -7195,30 +7234,16 @@ impl super::GameState {
                 let _ = raid_id;
             }
             for resolution in resolutions {
-                self.settle_raid_resolution(resolution);
-            }
-            // Drain terminal raids + clear their warning flag.
-            let terminal_vids: Vec<crate::reputation::VillageId> = self
-                .world
-                .active_raids
-                .iter()
-                .filter(|r| r.is_terminal())
-                .map(|r| r.village_id)
-                .collect();
-            self.world.active_raids.retain(|r| !r.is_terminal());
-            for vid in terminal_vids {
-                let smoke_dirty = crate::raid::set_warning_on_village_campfires(
-                    &mut self.world, vid, false,
-                );
-                // Spec 22 Phase 7 — same red-shift→grey rebuild path as
-                // the warning-set side; clearing the flag must repaint
-                // the pillar grey on the next frame.
-                for (cx, cy, cz) in smoke_dirty {
-                    let meshes = crate::mesh::build_chunk_meshes(
-                        cx, cy, cz, &self.world, &self.registry,
-                    );
-                    self.renderer.upload_chunk((cx, cy, cz), &meshes);
+                if let Some(message) = Self::settle_raid_resolution(
+                    &mut self.world, &mut self.ecs, &mut self.players, &self.sats_policy, resolution,
+                ) {
+                    self.toast = Some((message, Instant::now() + Duration::from_secs(4)));
                 }
+            }
+            // Repaint warning smoke grey when the raid leaves the terminal list.
+            for (cx, cy, cz) in crate::raid::drain_terminal_raids(&mut self.world) {
+                let meshes = crate::mesh::build_chunk_meshes(cx, cy, cz, &self.world, &self.registry);
+                self.renderer.upload_chunk((cx, cy, cz), &meshes);
             }
         }
 
@@ -7431,6 +7456,9 @@ impl super::GameState {
             // shield has been held up (it blocks from `shield::RAISE_TICKS`).
             let raised = intent.guarding && slot.shield_guard().is_some();
             slot.shield_ticks = crate::shield::next_raised_ticks(slot.shield_ticks, raised);
+            if slot.combat.dead {
+                continue;
+            }
             // Ride-along — a seated player is carried by its mount, not by
             // walk/gravity physics. Skip the physics tick entirely; the
             // post-physics follow (`apply_riding_follow`) pins their eye to
@@ -7653,7 +7681,8 @@ impl super::GameState {
         // joiners as targets.)
         let player_positions: Vec<glam::Vec3> = self.players.iter().map(|s| s.player.pos).collect();
         if runs_mob_ai {
-            crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &player_positions);
+            let targets = self.hostile_mob_targets();
+            crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &player_positions, &targets);
         }
 
         // P5 — animal breeding: pair in-love adults into babies + grow
@@ -7903,7 +7932,11 @@ impl super::GameState {
         // outbox (`apply_sim_events`), by these same rules.
         if !joined && !self.is_creative && difficulty.rules().hostiles_attack && !self.sim_lent() {
             for i in 0..self.players.len() {
-                let attackers = crate::combat::tick_mob_attacks(&self.ecs, &mut self.players[i], difficulty);
+                let seat = &mut self.players[i];
+                if crate::places::boons::protects_body(&self.world.places, self.world.pace, seat.player.pos, self.tick_counter, seat.struck_hostile_tick) {
+                    continue;
+                }
+                let attackers = crate::combat::tick_mob_attacks(&self.ecs, seat, difficulty);
                 self.after_mob_attacks(i, attackers);
             }
         }
@@ -8026,14 +8059,21 @@ impl super::GameState {
                 // W2 — the death screen's grave line; set below if a grave
                 // is actually placed this death.
                 if !self.joined() { self.players[i].last_grave = None; }
-                // #6 — drop a death marker where the player fell, regardless of
-                // keep-inventory, so the map shows the way back (rolling, capped).
                 let dp = self.players[i].player.pos;
-                crate::waypoint::push_death_marker(
-                    &mut self.world.waypoints,
-                    [dp.x.floor() as i32, dp.y.floor() as i32, dp.z.floor() as i32],
-                );
-                if self.joined() || self.world.keep_inventory {
+                let [x, y, z] = [dp.x.floor() as i32, dp.y.floor() as i32, dp.z.floor() as i32];
+                let seat = &mut self.players[i];
+                let kept_at_hearth = if let Some(client) = &self.remote_client {
+                    let kept = self.world.pace != 0 && seat.last_grave.is_none()
+                        && crate::places_client::safe_at(client.remote_places(), x, z).is_some();
+                    seat.death_kept_at_hearth = Some(kept);
+                    kept
+                } else {
+                    seat.capture_hearth_death(&self.world, self.tick_counter)
+                };
+                if !joined && !kept_at_hearth {
+                    crate::waypoint::push_death_marker(&mut self.world.waypoints, [x, y, z]);
+                }
+                if self.joined() || self.world.keep_inventory || kept_at_hearth {
                     // Keep-inventory worlds (e.g. blank-canvas / parkour): the
                     // inventory survives death untouched — no grave, no scatter.
                 } else {
@@ -8095,8 +8135,15 @@ impl super::GameState {
             if self.players[i].combat.should_respawn() {
                 self.players[i].combat.respawn();
                 let asked = self.players[i].spawn_pos;
+                let choice = self.players[i].hearth_return.take();
+                self.players[i].death_kept_at_hearth = None;
                 let spawn = if self.joined() {
                     asked
+                } else if let Some(at) = choice.and_then(|choice| choice.cell(&self.world))
+                    .and_then(|cell| crate::spawn_safety::hearth_respawn_point(self, cell))
+                {
+                    self.players[i].last_hearth_return_tick = Some(self.tick_counter);
+                    at
                 } else {
                     crate::spawn_safety::safe_respawn_point(self, asked)
                 };
@@ -12499,6 +12546,9 @@ impl super::GameState {
                         tool_damage,
                         pidx,
                     );
+                    if hit {
+                        self.record_hostile_strikes();
+                    }
                     // Refresh the warn timer if this was a successful damage
                     // swing on a villager — keeps the 30 s window rolling so
                     // a sustained sequence stays in damage-mode.
@@ -18914,8 +18964,12 @@ impl super::GameState {
                 // W2 — say what happened, and where the items went.
                 let cause_line =
                     crate::survival::death_message(self.players[pidx].combat.last_damage);
-                let grave_line =
-                    self.players[pidx].last_grave.map(crate::survival::grave_message);
+                let seat = &self.players[pidx];
+                let grave_line = if seat.death_kept_at_hearth == Some(true) {
+                    Some(crate::hearth_ui::DEATH_KEPT.to_string())
+                } else {
+                    seat.last_grave.map(crate::survival::grave_message)
+                };
                 // Per-seat respawn inputs (no auto-respawn — W2 2026-10-06):
                 // the button (mouse / touch tap) for anyone with a pointer;
                 // Enter for the keyboard seat (P1 only, never while chat owns
@@ -23174,7 +23228,9 @@ impl super::GameState {
                     // MP-D2b — with the cause the server recorded, for the
                     // death-screen line.
                     crate::remote_client::OwnLifeEvent::GraveAt(cell) => {
+                        crate::waypoint::push_death_marker(&mut self.world.waypoints, cell);
                         self.players[0].last_grave = Some(cell);
+                        self.players[0].death_kept_at_hearth = None;
                         self.toast = Some((format!("Your grave is at {}, {}, {} — go and reclaim it", cell[0], cell[1], cell[2]), Instant::now() + Duration::from_secs(6)));
                     }
                     crate::remote_client::OwnLifeEvent::Died(cause) => {
@@ -23212,6 +23268,7 @@ impl super::GameState {
                         if let Some(client) = self.remote_client.as_mut() && !client.apply_actor_respawn(respawns) { continue; }
                         if let Some(client) = self.remote_client.as_mut() { let life = client.applied_actor_respawns(); if let Some(inbox) = &mut client.personal_inbox { inbox.life = life; } }
                         self.players[0].last_grave = None;
+                        self.players[0].death_kept_at_hearth = None;
                         // Back at full health: nothing reported before the
                         // death still applies.
                         self.own_health.reset();

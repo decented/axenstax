@@ -1550,3 +1550,107 @@ fn game_harness_free_placement_with_auto_refill_standalone() {
     assert_eq!(hg.state.place_edges.free_note(0, web_time::Instant::now()),
         Some("Wood is plentiful here: placing it uses none of yours."));
 }
+
+fn hamlet_for_quiet_nights(hg: &mut HeadlessGame, hearth: [i32; 3]) {
+    let key = key_of(hearth);
+    pin(hg, key, true);
+    for rung in &mut hg.state.world.places.places.get_mut(&key).unwrap().rungs[1..3] {
+        *rung = RungState { progress: FULL, plentiful: true };
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU adapter for the block atlas"]
+fn game_harness_a_standalone_seat_is_not_chased_in_a_hamlet() {
+    use crate::entity;
+    use crate::mob::MobType;
+    use crate::mob_ai::{AiState, MobAi};
+
+    let (mut hg, feet) = boot("quiet-night-chase", LocalRouting::Standalone);
+    let hearth = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(1));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    assert_eq!(block_at(&hg, hearth), block::HEARTH);
+    let mob_pos = hg.state.players[0].player.pos + Vec3::X * 2.5;
+    let mob = entity::spawn_mob(&mut hg.state.ecs, MobType::Brigand, mob_pos);
+    hg.state.ecs.get::<&mut MobAi>(mob).unwrap().state = AiState::Idle { timer: 0 };
+    hg.logical_ticks(1);
+    assert!(matches!(hg.state.ecs.get::<&MobAi>(mob).unwrap().state, AiState::Chase));
+    hamlet_for_quiet_nights(&mut hg, hearth);
+    hg.logical_ticks(1);
+    assert!(!matches!(hg.state.ecs.get::<&MobAi>(mob).unwrap().state, AiState::Chase));
+}
+
+pub(super) fn verify_hamlet_death(routing: LocalRouting) {
+    let (mut hg, feet) = boot("quiet-night-death", routing);
+    let hearth = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(1));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    assert_eq!(block_at(&hg, hearth), block::HEARTH);
+    hamlet_for_quiet_nights(&mut hg, hearth);
+
+    let offhand = ItemStack::new_block(block::TORCH, 2);
+    let bag = ItemStack::new_block(block::STONE, 7);
+    let before = hg.state.players[0].player.pos;
+    let seat = &mut hg.state.players[0];
+    seat.spawn_pos = before;
+    seat.inventory.set_slot(0, Some(bag.clone()));
+    seat.offhand = Some(offhand.clone());
+    seat.player.velocity = Vec3::X;
+    seat.combat.die(crate::survival::DamageCause::Generic);
+
+    let reports = hg.logical_ticks(5);
+    assert!(reports.iter().all(|r| r.faults.is_empty()));
+    assert_eq!(hg.state.players[0].player.pos, before, "the dead seat does not drift");
+    assert_eq!(hg.state.players[0].death_kept_at_hearth, Some(true));
+    assert!(hg.state.world.iter_graves().next().is_none());
+    assert!(hg.state.ecs.query::<&crate::entity::ItemEntity>().iter().next().is_none());
+    assert!(hg.state.world.waypoints.iter().all(|p| p.kind != crate::waypoint::WaypointKind::Death));
+    assert_eq!(hg.state.players[0].inventory.slot(0), Some(&bag));
+    assert_eq!(hg.state.players[0].offhand, Some(offhand));
+    assert!(hg.state.players[0].combat.request_respawn());
+    hg.logical_ticks(1);
+    assert!(!hg.state.players[0].combat.dead);
+    let [x, y, z] = hearth;
+    assert_eq!(hg.state.players[0].player.pos, Vec3::new(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5));
+    assert!(hg.state.players[0].hearth_return.is_none());
+}
+
+#[test]
+#[ignore = "needs a GPU adapter for the block atlas"]
+fn game_harness_a_standalone_safe_death_keeps_the_inventory() {
+    verify_hamlet_death(LocalRouting::Standalone);
+}
+
+#[test]
+#[ignore = "needs a GPU adapter for the block atlas"]
+fn game_harness_joined_map_marks_only_a_confirmed_grave() {
+    use crate::remote_client::{OwnLifeEvent, RemoteClient, build_join_request_guest};
+    use crate::waypoint::WaypointKind;
+
+    let (mut hg, _) = boot("quiet-night-joined-marker", LocalRouting::Standalone);
+    let (_server_transport, client_transport) = crate::transport::channel_pair();
+    let mut client = RemoteClient::from_transport(
+        Box::new(client_transport), build_join_request_guest("Traveller", 0), None,
+    );
+    // An authority can already have a Hamlet while the joined view still
+    // knows nothing of it. The death report alone gives no map location.
+    client.pending_life_events.push(OwnLifeEvent::Died(crate::survival::DamageCause::Generic));
+    hg.state.remote_client = Some(client);
+    hg.state.handover_test_network_receive();
+    assert!(hg.state.players[0].combat.just_died);
+    hg.logical_ticks(1);
+    assert!(!hg.state.players[0].combat.just_died);
+    assert!(hg.state.world.waypoints.iter().all(|p| p.kind != WaypointKind::Death));
+
+    // For a death that had a grave, possibly displaced from the death cell,
+    // the reported cell is the marker's position.
+    let grave = [22, 71, 24];
+    hg.state.remote_client.as_mut().unwrap().pending_life_events.push(OwnLifeEvent::GraveAt(grave));
+    hg.state.handover_test_network_receive();
+    let markers: Vec<_> = hg.state.world.waypoints.iter()
+        .filter(|p| p.kind == WaypointKind::Death)
+        .map(|p| p.pos)
+        .collect();
+    assert_eq!(markers, [grave]);
+}

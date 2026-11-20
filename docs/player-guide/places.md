@@ -87,6 +87,8 @@ The stages, from the bottom: **Wild** (nothing plentiful), **Camp** (Food plenti
 
 ## See also
 
+- **[Quiet nights](quiet-nights.md)** — what changes at Hamlet and where you wake if you die.
+
 - **[The Hearth](the-hearth.md)** — found a place and read its window.
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, the Welcome and what a place spares.
 - **[How Places Come Alive (Bloom)](bloom.md)** — the colour and sound of a place.

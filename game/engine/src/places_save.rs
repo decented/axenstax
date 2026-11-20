@@ -35,12 +35,13 @@ pub fn saved_form(world: &World) -> SavedPlaces {
 
 /// Field 64 of a save of `world` (T §11.2, "Present when it matters"): `Some`
 /// whenever the pace is not 0 (it carries the pace, even with no Place yet) and
-/// whenever `machines` or `crews` is not empty, whatever the pace. `shelf_days`
+/// whenever `places`, `machines` or `crews` holds a row, whatever the pace. `shelf_days`
 /// alone never makes it present: in a world with no carrier the baselines stay
 /// runtime only, as built.
 pub fn capture(world: &World) -> Option<SavedPlaces> {
     let saved = saved_form(world);
-    (saved.pace != 0 || !saved.machines.is_empty() || !saved.crews.is_empty()).then_some(saved)
+    (saved.pace != 0 || !saved.places.is_empty() || !saved.machines.is_empty() || !saved.crews.is_empty())
+        .then_some(saved)
 }
 
 /// Put a save's Places state back on `world`, after its chunks are in. A save

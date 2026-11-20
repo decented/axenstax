@@ -799,25 +799,25 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
 `server.rs` (`ServerPlayer.hearth_return`, `mob_targets`, `tick_player_hazards`, `respawn_player`), `raid.rs`,
 `hosted_server/death.rs`, `world_exit.rs` (clearing the return on leaving), tests.
 
-- [ ] `places::targetable_pos`; apply it to the standalone target lists (the brigand pre-pass and `mob_ai` in
+- [x] `places::boons::targetable_pos`; apply it to the standalone target lists (the brigand pre-pass and `mob_ai` in
       `game_loop.rs`) and to `GameServer::mob_targets` for local seats and joiners (T §6.3).
-- [ ] Spawn skip at every position `tick_mob_spawning` would use, pack members included; the raid rules; no contact
+- [x] Spawn skip at every position `tick_mob_spawning` would use, pack members included; the raid rules; no contact
       damage on the three paths.
-- [ ] Safe death: the death sweep asks `safe_at` once and keeps the source Place; a safe death bypasses `death::bury`
+- [x] Safe death: the death sweep asks `safe_at` once and keeps the source Place; a safe death bypasses `death::bury`
       entirely on both paths (the local death loop and `handle_joiner_deaths`), so the bag and the off-hand are both
       kept, with no grave and nothing scattered; the cursor, crafting grid and armour keep their existing treatment;
       the joiner's replacement carries its current correction debt; grants settled once. Outside a safe place an
       ordinary death is unchanged from 0.2.41: `death::bury` puts the bag and the off-hand into a 37-slot grave
       (a joiner keeps a Plan wherever it is held, bag or off-hand), and the existing ordinary-death tests stay as
       they are.
-- [ ] The Hearth return (T §6.3): `hearth_return` stored at death and kept across the respawn delay;
+- [x] The Hearth return (T §6.3): `hearth_return` stored at death and kept across the respawn delay;
       `spawn_safety::hearth_respawn_point` returning `Option<Vec3>` tried first, then the ordinary bed respawn on
       `None`, on the 200-tick anti-loop, or when the Place is gone; cleared at respawn, on leaving and on slot
       release. Both the local respawn and `GameServer::respawn_player`.
 
 **Done when** these pass, all in `./check.sh` unless marked:
 - Authority (`TestHost`): `no_hostile_spawns_or_chases_in_a_hamlet` (every hyena pack member's position checked),
-  `a_hostile_already_chasing_loses_its_target_at_the_edge`, `day_wildlife_is_unchanged_in_a_hamlet`.
+  `a_hostile_already_chasing_loses_its_target_at_the_edge`, `day_wildlife_still_spawns_in_a_hamlet_and_only_hostiles_leave_bodies_alone`.
 - Lent (the lend window): `a_lending_hosts_seat_is_not_chased_in_a_hamlet`.
 - Raids (the `raid` functions on a `World`, as `test_integration/raids.rs` drives them; raids are scheduled by a
   standalone client and a lending host's client, not inside the lend window):
@@ -830,19 +830,24 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `a_death_deep_under_a_hamlet_returns_at_its_hearth_with_everything_and_refilled`,
   `the_hearth_chosen_at_death_is_kept_through_the_respawn_delay` (the body dies in a Hamlet, which slips below
   Hamlet before the joiner asks to respawn; it still comes back at that Hearth),
-  `a_hearth_beside_lava_sends_the_body_to_its_bed` (`hearth_respawn_point` returns `None`),
+  `a_hearth_with_no_dry_standing_sends_the_body_to_its_bed` (`hearth_respawn_point` returns `None`),
   `dying_again_within_200_ticks_of_a_hearth_return_sends_the_body_to_its_bed`,
   `a_joiner_is_not_hit_by_a_hostile_in_a_hamlet`.
 - Client (`HeadlessGame`, run locally, not in the gate): `game_harness_a_standalone_seat_is_not_chased_in_a_hamlet`,
   `game_harness_a_standalone_safe_death_keeps_the_inventory` (with a non-Plan item in the off-hand: it survives, and
-  no grave and no scattered item appear).
+  no grave and no scattered item appear), `game_harness_a_hamlet_death_keeps_the_window_in_both_routings` and
+  `game_harness_joined_map_marks_only_a_confirmed_grave`.
 - Ordinary death and the keep-inventory path, kept as covered today and not weakened
   (`test_integration/death_window.rs`):
   `a_joiners_off_hand_item_goes_into_the_grave_and_the_armour_stays`,
   `a_keep_inventory_world_keeps_a_joiners_off_hand` and
-  `with_no_safe_grave_cell_the_off_hand_item_scatters_with_the_rest`; and, in `HeadlessGame` and run locally,
-  `game_harness_offhand_f_swaps_the_hands_and_death_buries_the_off_hand`.
-- `./check.sh` green.
+  `with_no_safe_grave_cell_the_off_hand_item_scatters_with_the_rest` and the hosted-server control
+  `oc_death_replace_clears_both_copies_debt`. Run `game_harness_offhand_f_swaps_the_hands_and_death_buries_the_off_hand`
+  and `game_harness_one_death_makes_one_grave_in_both_routings` locally with HeadlessGame.
+- Add outside controls for joined protection tests after disarming spawn protection. Cover prey flight,
+  hostile wildlife, the 200-tick strike window, an incoming shark hit, raid refund and smoke, and clearing
+  the Hearth return on world entry and slot reuse. [D] (S4 spec check, 2026-11-18)
+- Run the combined `./check.sh` on the local merge after this step.
 
 **This is the first build for a tester.** Before it is released (the Gates constraint above): the Android script
 and an on-device check of the Hearth window and Welcome, and the split-screen check of two seats with different

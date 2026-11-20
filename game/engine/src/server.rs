@@ -210,6 +210,12 @@ pub struct ServerPlayer {
     /// [`ServerPlayer::enter_world`] and `GameServer::respawn_player`, ended
     /// early by a hit on a mob; 0 otherwise.
     pub spawn_protection: u32,
+    /// The last tick this body damaged a hostile.
+    pub(crate) struck_hostile_tick: Option<u64>,
+    pub(crate) hearth_return: Option<crate::hearth_return::HearthReturn>,
+    /// Whether this life had quiet nights when it ended. None until sampled.
+    pub(crate) hearth_death_kept: Option<bool>,
+    pub(crate) last_hearth_return_tick: Option<u64>,
     /// MP-D2a — the armour points this joiner's latest input says it wears
     /// (`InputPacket.armour_points`). Its armour lives in its client's
     /// inventory (known debt); the server only needs the total to soak the
@@ -648,6 +654,10 @@ impl ServerPlayer {
             awaiting_join: false,
             awaiting_reattach: false,
             spawn_protection: 0,
+            struck_hostile_tick: None,
+            hearth_return: None,
+            hearth_death_kept: None,
+            last_hearth_return_tick: None,
             armour_points: 0,
             armour_wear_hits: 0,
             shield_latch: false,
@@ -715,6 +725,19 @@ impl ServerPlayer {
         crate::hosted_server::verified_npub(self.verified_pubkey)
     }
 
+    pub(crate) fn capture_hearth_death(&mut self, world: &World, tick: u64) -> bool {
+        if let Some(kept) = self.hearth_death_kept {
+            return kept;
+        }
+        let place = crate::hearth_return::death_place(world, self.player.pos);
+        self.hearth_return = crate::hearth_return::HearthReturn::at_death(
+            world, place, self.last_hearth_return_tick, tick,
+        );
+        let kept = place.is_some();
+        self.hearth_death_kept = Some(kept);
+        kept
+    }
+
     /// Does this player's client generate terrain differently from this
     /// server (another fingerprint for this world's generator)? Such a client needs real chunks
     /// pushed rather than regenerating them from the seed (Phase B).
@@ -739,6 +762,10 @@ impl ServerPlayer {
     /// hunger and breath, whatever was done to the copy while it waited, with
     /// no fall in progress and no death pending.
     pub fn enter_world(&mut self) {
+        self.struck_hostile_tick = None;
+        self.hearth_return = None;
+        self.hearth_death_kept = None;
+        self.last_hearth_return_tick = None;
         self.death_handled = false;
         self.awaiting_join = false;
         self.awaiting_reattach = false;
@@ -2416,6 +2443,14 @@ impl GameServer {
             self.pending_block_changes.extend(passed);
         }
 
+        // Retain the answer for bodies that died before this beat can quiet
+        // their Place. Later deaths are sampled during their settlement.
+        for sp in &mut self.players {
+            if sp.server_simulated && sp.is_in_world() && sp.combat.dead && !sp.death_handled {
+                sp.capture_hearth_death(&self.world, self.tick_counter);
+            }
+        }
+
         // Living world Tier 3 S1 — the Places system, every 20 ticks, in a world with a pace:
         // on a dedicated server (a Keep's world included: it counts ticks and nothing else)
         // and inside a lending host's window, over every present, living body.
@@ -2467,7 +2502,7 @@ impl GameServer {
         // What lands on a local slot's player (a lent world's host players)
         // is queued in `sim_events` for its client; a joiner's lands now.
         let bodies = self.mob_bodies();
-        let targets = self.mob_targets();
+        let (player_positions, targets) = self.mob_targets();
         if self.runs(SimSystem::Products) {
             crate::sim_mobs::products(&mut self.ecs, self.tick_counter);
         }
@@ -2505,7 +2540,7 @@ impl GameServer {
         if self.runs(SimSystem::MobAi) {
             crate::sim_mobs::pre_pass(&mut self.ecs, &targets, eff_world_time);
             crate::sim_mobs::golems(&mut self.ecs);
-            crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &targets);
+            crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &player_positions, &targets);
         }
         let mut mob_events = crate::sim_mobs::SimEvents::default();
         if self.runs(SimSystem::Breeding) {
@@ -2629,6 +2664,9 @@ impl GameServer {
             let sneaking: std::collections::HashMap<usize, bool> =
                 self.players.iter().enumerate().map(|(i, sp)| (i, sp.last_sneak)).collect();
             crate::entity::tick_projectiles(&mut self.ecs, &self.world, &self.registry, &sneaking);
+            for attacker in crate::combat::take_hostile_strikes(&mut self.ecs) {
+                self.record_joiner_hostile_strike(attacker);
+            }
         }
         if self.runs(SimSystem::ItemLifetimes) {
             crate::entity::tick_item_lifetimes(&mut self.ecs);
@@ -3186,7 +3224,10 @@ impl GameServer {
             let here = if sp.server_simulated { sp.is_in_world() } else { sp.connected };
             bodies.positions.push(if here { sp.player.pos } else { crate::species_ai::ABSENT_PLAYER });
             bodies.yaws.push(sp.yaw);
-            bodies.spawn_protected.push(sp.server_simulated && crate::spawn_protection::shielded(sp));
+            bodies.spawn_protected.push(
+                (sp.server_simulated && crate::spawn_protection::shielded(sp))
+                    || crate::places::boons::protects_body(&self.world.places, self.world.pace, sp.player.pos, self.tick_counter, sp.struck_hostile_tick),
+            );
             if here && !sp.server_simulated {
                 bodies.local_slots.push(slot);
             }
@@ -3205,17 +3246,28 @@ impl GameServer {
     /// (`spawn_protection::targetable_pos`: a protected joiner is no target).
     /// A lent world's local slots are its host players, listed as their
     /// client always listed them (every connected seat, at its body).
-    fn mob_targets(&self) -> Vec<Vec3> {
+    fn mob_targets(&self) -> (Vec<Vec3>, Vec<Vec3>) {
         self.players
             .iter()
-            .filter_map(|sp| {
-                if self.lent && !sp.server_simulated {
-                    sp.connected.then_some(sp.player.pos)
-                } else {
-                    sp.is_present_and_alive().then(|| crate::spawn_protection::targetable_pos(sp))
-                }
+            .filter(|sp| {
+                if self.lent && !sp.server_simulated { sp.connected } else { sp.is_present_and_alive() }
             })
-            .collect()
+            .map(|sp| {
+                // Prey keeps the pre-Place spawn-protection filter. A lent
+                // host's own seats keep the real positions they already used.
+                let visible = if self.lent && !sp.server_simulated {
+                    sp.player.pos
+                } else {
+                    crate::spawn_protection::targetable_pos(sp)
+                };
+                let target = if crate::places::boons::recently_struck_hostile(self.tick_counter, sp.struck_hostile_tick) {
+                    visible
+                } else {
+                    crate::places::boons::targetable_pos(&self.world.places, self.world.pace, visible)
+                };
+                (visible, target)
+            })
+            .unzip()
     }
 
     /// D4 slice 3 — whom Satoshi walks to when summoned: a lent world's
@@ -3288,7 +3340,9 @@ impl GameServer {
         // physics.
         if self.lent {
             for (slot, sp) in self.players.iter().enumerate() {
-                if sp.server_simulated || !sp.connected {
+                if sp.server_simulated || !sp.connected
+                    || crate::places::boons::protects_body(&self.world.places, self.world.pace, sp.player.pos, self.tick_counter, sp.struck_hostile_tick)
+                {
                     continue;
                 }
                 let contacts = crate::combat::hostiles_in_reach(&self.ecs, sp.player.pos);
@@ -3308,7 +3362,9 @@ impl GameServer {
             // MP-D2b — every hit that lands wears the joiner's armour once
             // (reported as `ArmourWorn`), the single-player rule
             // (`combat::tick_mob_attacks`, `take_damage_with_armour_from`).
-            if hostiles_attack && !crate::spawn_protection::shielded(sp) {
+            if hostiles_attack && !crate::spawn_protection::shielded(sp)
+                && !crate::places::boons::protects_body(&self.world.places, self.world.pace, sp.player.pos, self.tick_counter, sp.struck_hostile_tick)
+            {
                 let pos = sp.player.pos;
                 let mut shield = sp.shield_ctx();
                 let landed = crate::combat::hostile_melee_tick(
@@ -3363,9 +3419,9 @@ impl GameServer {
         if !sp.server_simulated || !sp.is_present_and_alive() {
             return false;
         }
-        if crate::spawn_protection::shielded(sp)
-            && matches!(cause, crate::survival::DamageCause::Mob(kind)
-                if crate::mob::mob_def(kind).category == crate::mob::MobCategory::Hostile)
+        if crate::places::boons::hostile_cause(cause)
+            && (crate::spawn_protection::shielded(sp)
+                || crate::places::boons::protects_body(&self.world.places, self.world.pace, sp.player.pos, self.tick_counter, sp.struck_hostile_tick))
         {
             return false;
         }
@@ -3388,6 +3444,14 @@ impl GameServer {
             sp.player.velocity += knock;
         }
         landed
+    }
+
+    pub(crate) fn record_joiner_hostile_strike(&mut self, attacker: crate::combat::Attacker) {
+        if let crate::combat::Attacker::Remote { slot, generation } = attacker
+            && self.is_joiner_of_gen(slot, generation)
+        {
+            self.players[slot].struck_hostile_tick = Some(self.tick_counter);
+        }
     }
 
     /// Is `slot` held by the joiner connection of generation `generation` — the one
@@ -3583,6 +3647,7 @@ impl GameServer {
             .sum();
         let killed_by_reported_changes = sp.combat.health + queued_change <= 0.0;
         sp.combat.die(crate::survival::DamageCause::Generic);
+        sp.capture_hearth_death(&self.world, self.tick_counter);
         if !killed_by_reported_changes {
             sp.combat.just_died = false;
         }
@@ -3614,11 +3679,42 @@ impl GameServer {
         // columns are its client's streamer's, and the server's own world
         // outside the lend window is an empty placeholder to generate nothing into.
         let asked = sp.spawn_pos;
-        let spawn = crate::spawn_safety::safe_respawn_point(
-            &mut crate::spawn_safety::ServerRespawn { server: self, may_load },
-            asked,
-        );
+        let hearth = sp.hearth_return.and_then(|choice| choice.cell(&self.world));
+        let mut ctx = crate::spawn_safety::ServerRespawn { server: self, may_load };
+        let hearth_spawn = if let Some(cell) = hearth {
+            if !may_load && !crate::spawn_safety::hearth_columns(cell)
+                .all(|col| ctx.server.loaded_columns.contains(&col))
+            {
+                return None;
+            }
+            crate::spawn_safety::hearth_respawn_point(&mut ctx, cell)
+        } else {
+            None
+        };
+        let spawn = if let Some(at) = hearth_spawn {
+            at
+        } else {
+            // The old bed column gate still applies to a lent bed fallback.
+            if !may_load && !ctx.server.loaded_columns.contains(&crate::chunk_stream::column_of(asked)) {
+                return None;
+            }
+            crate::spawn_safety::safe_respawn_point(&mut ctx, asked)
+        };
+        let column = crate::chunk_stream::column_of(spawn);
+        if may_load {
+            let limit = crate::commands::builtins::tp::MAX_COORD;
+            if spawn.is_finite() && spawn.abs().max_element() <= limit {
+                self.ensure_column_loaded(column.0, column.1);
+            }
+        } else if !self.loaded_columns.contains(&column) {
+            return None;
+        }
         let sp = &mut self.players[idx];
+        sp.hearth_return = None;
+        sp.hearth_death_kept = None;
+        if hearth_spawn.is_some() {
+            sp.last_hearth_return_tick = Some(self.tick_counter);
+        }
         // MP-D2c-1 — a respawn never keeps a seat (its death already ended
         // the ride, `end_dead_riders`; this is the backstop): the follow
         // must not pin the body back to the mount.

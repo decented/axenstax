@@ -208,6 +208,8 @@ pub enum RaidStatus {
     /// Deadline expired with mobs still alive. Reputation penalty
     /// applied; no bounty.
     Failed,
+    /// The village gained quiet nights before the wave was due.
+    CalledOff,
 }
 
 /// One in-flight raid. Lives in `World::active_raids`. The
@@ -286,7 +288,7 @@ impl Raid {
     }
 
     pub fn is_terminal(&self) -> bool {
-        matches!(self.status, RaidStatus::Cleared | RaidStatus::Failed)
+        matches!(self.status, RaidStatus::Cleared | RaidStatus::Failed | RaidStatus::CalledOff)
     }
 }
 
@@ -546,6 +548,9 @@ pub fn tick_scheduler_daily(
     let mut scheduled: Vec<RaidId> = Vec::new();
 
     for (vid, anchor) in anchors {
+        if crate::places::boons::quiet_place_at(&world.places, world.pace, anchor[0], anchor[2]).is_some() {
+            continue;
+        }
         // Skip villages that already have an active (non-terminal) raid.
         let already = world
             .active_raids
@@ -596,25 +601,28 @@ pub fn set_warning_on_village_campfires(
     village_id: VillageId,
     active: bool,
 ) -> ahash::AHashSet<(i32, i32, i32)> {
+    world.village_anchors.get(&village_id).copied().map_or_else(
+        ahash::AHashSet::new,
+        |anchor| update_warning_near_anchor(world, anchor, |_| active),
+    )
+}
+
+fn campfire_in_warning_range((x, y, z): (i32, i32, i32), [ax, ay, az]: [i32; 3]) -> bool {
+    let offset = glam::Vec3::new(x as f32 - ax as f32, y as f32 - ay as f32, z as f32 - az as f32);
+    offset.length() <= DEFENDER_RADIUS_BLOCKS
+}
+
+fn update_warning_near_anchor(
+    world: &mut crate::world::World,
+    anchor: [i32; 3],
+    warning_at: impl Fn((i32, i32, i32)) -> bool,
+) -> ahash::AHashSet<(i32, i32, i32)> {
     use crate::block;
-    let mut dirty: ahash::AHashSet<(i32, i32, i32)> = ahash::AHashSet::new();
-    // Walk every campfire-block-entity position; flip the flag on
-    // those within the defender radius of the village's anchor.
-    let Some(anchor) = world.village_anchors.get(&village_id).copied() else {
-        return dirty;
-    };
-    let anchor_pos = glam::Vec3::new(
-        anchor[0] as f32 + 0.5,
-        anchor[1] as f32 + 0.5,
-        anchor[2] as f32 + 0.5,
-    );
+    let mut dirty = ahash::AHashSet::new();
     let positions: Vec<(i32, i32, i32)> = world
         .iter_campfires()
         .map(|(p, _)| p)
-        .filter(|(x, y, z)| {
-            let p = glam::Vec3::new(*x as f32 + 0.5, *y as f32 + 0.5, *z as f32 + 0.5);
-            (p - anchor_pos).length() <= DEFENDER_RADIUS_BLOCKS
-        })
+        .filter(|&pos| campfire_in_warning_range(pos, anchor))
         .filter(|(x, y, z)| {
             let b = world.get_block(*x, *y, *z);
             b == block::CAMPFIRE || b == block::CAMPFIRE_UNLIT
@@ -622,7 +630,7 @@ pub fn set_warning_on_village_campfires(
         .collect();
     for pos in positions {
         if let Some(cf) = world.campfire_at_mut(pos) {
-            cf.raid_warning_active = active;
+            cf.raid_warning_active = warning_at(pos);
         }
         // Mark the campfire's chunk + every chunk the smoke pillar
         // could span (column of SMOKE_PILLAR_HEIGHT cells above).
@@ -650,10 +658,29 @@ pub struct RaidResolution {
     pub killing_blow: Option<usize>,
 }
 
+/// Remove completed raids and return the chunks whose warning smoke changed.
+pub(crate) fn drain_terminal_raids(world: &mut crate::world::World) -> Vec<(i32, i32, i32)> {
+    let warning_anchors: Vec<_> = world.active_raids.iter()
+        .filter(|raid| raid.is_terminal())
+        .map(|raid| raid.village_anchor)
+        .collect();
+    if warning_anchors.is_empty() {
+        return Vec::new();
+    }
+    world.active_raids.retain(|raid| !raid.is_terminal());
+    let remaining_anchors: Vec<_> = world.active_raids.iter().map(|raid| raid.village_anchor).collect();
+    warning_anchors.into_iter().flat_map(|anchor| {
+        update_warning_near_anchor(world, anchor, |pos| {
+            remaining_anchors.iter().any(|&other| campfire_in_warning_range(pos, other))
+        })
+    }).collect()
+}
+
 /// Spec 22 Phase 4 + Phase 6 — per-tick raid lifecycle update.
 ///
 /// For each active raid:
-/// - `Warning` + tick ≥ spawn_tick → spawn the wave's mobs at the
+/// - `Warning` + tick ≥ spawn_tick in a village with quiet nights → `CalledOff`.
+/// - Otherwise, `Warning` + tick ≥ spawn_tick → spawn the wave's mobs at the
 ///   perimeter, flip to `Active`, tag each spawned mob with
 ///   `RaidMember(raid_id)` (entity attachment happens in game_loop —
 ///   this fn just produces the spawn list).
@@ -661,7 +688,7 @@ pub struct RaidResolution {
 /// - `Active` + tick ≥ deadline → flip to `Failed`.
 ///
 /// Returns the spawn list (for `Warning -> Active` transitions) plus
-/// the resolutions for `Cleared` / `Failed` raids that the caller
+/// the resolutions for `Cleared`, `Failed` and `CalledOff` raids that the caller
 /// settles. Terminal raids are NOT removed from `world.active_raids`
 /// here — the caller drains them after applying the resolution so the
 /// PlayerSlot reputation + sats updates have the contribution table.
@@ -676,6 +703,20 @@ pub fn tick_raids(
         match raid.status {
             RaidStatus::Warning => {
                 if current_tick >= raid.spawn_tick() {
+                    let [x, _, z] = world.village_anchors.get(&raid.village_id)
+                        .copied().unwrap_or(raid.village_anchor);
+                    if crate::places::boons::quiet_place_at(&world.places, world.pace, x, z).is_some() {
+                        raid.status = RaidStatus::CalledOff;
+                        resolutions.push(RaidResolution {
+                            raid_id: raid.id,
+                            village_id: raid.village_id,
+                            status: RaidStatus::CalledOff,
+                            treasury_drain: raid.treasury_drain,
+                            contribution_table: raid.contribution_table.clone(),
+                            killing_blow: raid.killing_blow,
+                        });
+                        continue;
+                    }
                     // Build the spawn list deterministically.
                     let mut spawns: Vec<(MobType, glam::Vec3)> = Vec::new();
                     let mut i = 0u32;
@@ -717,7 +758,7 @@ pub fn tick_raids(
                     }
             }
             // Terminal — should have been drained last tick. Skip.
-            RaidStatus::Cleared | RaidStatus::Failed => {}
+            RaidStatus::Cleared | RaidStatus::Failed | RaidStatus::CalledOff => {}
         }
     }
     (to_spawn, resolutions)

@@ -61,6 +61,7 @@ quick first-five-minutes summary.
 - **[Sawmill and Stone Mill](sawmill-and-stone-mill.md)** — build, power and place both mills
 - **[Places and the Turn](places.md)** — pace, short and plentiful, and food that fills more in a place that has plenty
 - **[The Hearth](the-hearth.md)** — found a place with a Hearth and read its window
+- **[Quiet nights](quiet-nights.md)** — what a Hamlet changes about monsters, raids and coming back at the Hearth
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, how a guest becomes one, the Welcome, and what a place spares
 - **[The Tally](the-tally.md)** — the off-by-default grown-ups' panel
 

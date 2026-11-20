@@ -289,8 +289,8 @@ pub fn golems(ecs: &mut hecs::World) {
 /// Phase 4 — the generic mob AI, chasing the nearest of `targets` (living
 /// player bodies; a spawn-protected joiner is listed as
 /// [`crate::species_ai::ABSENT_PLAYER`], `spawn_protection::targetable_pos`).
-pub fn mob_ai(ecs: &mut hecs::World, world: &World, registry: &BlockRegistry, targets: &[Vec3]) {
-    crate::mob_ai::tick_mob_ai(ecs, world, registry, targets);
+pub fn mob_ai(ecs: &mut hecs::World, world: &World, registry: &BlockRegistry, player_positions: &[Vec3], targets: &[Vec3]) {
+    crate::mob_ai::tick_mob_ai_with_targets(ecs, world, registry, player_positions, targets);
 }
 
 /// Phase 5 — P5 animal breeding: pair in-love adults into babies and grow

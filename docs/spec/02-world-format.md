@@ -2533,11 +2533,11 @@ against the slice before allocating.
       (`crews`), each Commons Shelf's day baseline (`shelf_days`: `shelf::DayMark`) and the keg lighters
       (`lighters`). The whole layout is in the Tier 3 spec §11.2 and lands in S1 with later slices' rows present and
       empty, so S2 moves no save number. It is **present** whenever the pace is not 0 (even with no Place yet, since
-      it carries the pace) and whenever `machines` or `crews` is not empty at any pace; never for `shelf_days`
-      alone (a pace-0 world keeps its Shelf baselines runtime only, as built), and `lighters` is written only where
-      the pace is not 0 (`places_save::capture`). A world saved before it (any footer up to 72, no `pace` key in
-      `world_meta.json`) opens with `pace` 0, no Place and no turn, and its next save writes no carrier unless a
-      machine row asks for one; there is no migration and no offer (T §2.4). **Restore** (`places_save::restore`,
+      it carries the pace) and whenever `places`, `machines` or `crews` holds a row at any pace. A pace-0 world
+      can keep saved Places with the turn off. `shelf_days` rides in an existing carrier, and `lighters` is written
+      only where the pace is not 0 (`places_save::capture`). A world saved before it (any footer up to 72, no
+      `pace` key in `world_meta.json`) opens with `pace` 0, no Place and no turn. Its next save writes a carrier
+      only if one of those lists has a row (T §2.4). **Restore** (`places_save::restore`,
       from `apply_world_save_state`, after the chunks are in): an invalid row (a bad kind, a footprint that is not 81
       columns, a cursor, Life or strain out of range, a name past 32 bytes, a repeated key) is a warned drop, never a
       refusal; a Shelf baseline goes back only onto a cell that holds a Commons Shelf and only with a start fill of

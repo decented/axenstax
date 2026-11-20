@@ -1050,8 +1050,11 @@ it.
 **Spawn protection** (`spawn_protection`) covers joiners on every server,
 lent or owned: no hostile melee, no target for the mob AI or the brigand
 pre-pass, no blast (`explosion::apply_joiner_blast_damage`). A host's local
-players are unprotected, as in a standalone game. No wire or save field
-changed (`PROTOCOL_VERSION` unchanged).
+players use the standalone rules. Tier 3 S4 adds quiet nights on all routes.
+A lively Hamlet or above hides a body from hostile targets and rejects
+hostile contact and species hits. After the body damages a hostile, the Place
+protection opens for 200 ticks. Existing joiner spawn protection also applies,
+and night spawning reads the Place at each candidate. No wire or save field changed.
 
 **The clock and weather (D4 slice 2, 2026-10-27).** One implementation,
 `sim_clock` (pure): the counter (`next_tick`), the day clock

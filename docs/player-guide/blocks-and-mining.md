@@ -236,6 +236,8 @@ These exist in the game's data but aren't live yet. You can't find them in the w
 - Hunt ore in **cave walls** instead of digging blind. Exposed ore is the real deal.
 - For Satori, remember the freshness rule: mine **into** new deepslate, never the stuff already sitting open in a cave.
 
+If you die mining under a lively Hamlet or above, you keep your bag and off-hand and usually wake at its Hearth. Ordinary Survival deaths leave a grave. [Quiet nights](quiet-nights.md)
+
 ## See also
 
 - [Crafting](crafting.md)

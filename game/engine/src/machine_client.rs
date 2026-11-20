@@ -112,6 +112,18 @@ impl GameState {
         }
     }
 
+    pub(crate) fn record_hostile_strikes(&mut self) {
+        for attacker in crate::combat::take_hostile_strikes(&mut self.ecs) {
+            if let Some(slot) = attacker.local_slot() {
+                if let Some(seat) = self.players.get_mut(slot) {
+                    seat.struck_hostile_tick = Some(self.tick_counter);
+                }
+            } else if let Some(server) = self.hosted_server.as_mut() {
+                server.server.record_joiner_hostile_strike(attacker);
+            }
+        }
+    }
+
     pub(crate) fn tick_projectile_phase(&mut self) {
         let sneaking = self.shooter_sneaking();
         if self.sim_lent() {
@@ -126,6 +138,7 @@ impl GameState {
         } else if self.sim_runs(SimSystem::Projectiles) {
             crate::entity::tick_projectiles(&mut self.ecs, &self.world, &self.registry, &sneaking);
         }
+        self.record_hostile_strikes();
     }
 
     pub(crate) fn apply_machine_batch(&mut self, batch: MachineBatch) {

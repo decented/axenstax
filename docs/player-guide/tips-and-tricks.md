@@ -53,6 +53,8 @@ The toast warns you at 10%. By the time you see it, you have maybe 5 more swings
 
 A 3×3 cobble box with a **bed** in the back corner keeps you safe overnight. Put one near every interesting cave entrance — when night falls you're 10 seconds from safety, and right-clicking the bed at night skips to morning + restores full health + sets your respawn point. See **[Crafting](crafting.md)** for the bed recipe (3 wool + 3 planks).
 
+If you die in a mine under a lively Hamlet or above, your bag and off-hand stay with you and you usually wake at its Hearth. An ordinary Survival death leaves a grave near where you fell. [Quiet nights](quiet-nights.md)
+
 ## Village reputation strategy
 
 - **Carpenter quests are cheap and easy.** 16 sticks for 10 sats + 5 rep. Knock out 3 of these and you're at +15 (Friendly tier).

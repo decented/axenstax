@@ -314,6 +314,7 @@ mod standing_show_game; // Living world Tier 3 S2 B5b — the client's half of h
 mod places_edge; // Living world Tier 3 S1 — what a seat sees at a Place's edge: the two-word toast and Satoshi's three lines (Tier 3 spec §11.4).
 mod places_fed; // Living world Tier 3 S1 — freedom from hunger on the client: the one `fed` question a seat asks (Tier 3 spec §6.1).
 mod hearth_game; // Living world Tier 3 S1 — the client's half of the Hearth window: opening, keeping true, closing (Tier 3 spec §11.3, §11.4).
+mod hearth_return;
 mod hearth_ui; // Living world Tier 3 S1 — the Hearth window (Tier 3 spec §11.4).
 mod places_wire; // Living world Tier 3 S1 — packet 80 PlaceState: PlaceView, the authority's per-joiner plan (Tier 3 spec §11.3).
 mod use_record; // Living world Tier 2 S3 — lived days and nights slept per region (spec §3).

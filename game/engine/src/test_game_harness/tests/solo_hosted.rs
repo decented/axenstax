@@ -661,3 +661,11 @@ fn game_harness_solo_hosted_save_carries_the_clock_across_a_reopen() {
     assert!(game.state.hosted_server.is_some());
     clock_survives_a_reopen(&name, game);
 }
+
+#[test]
+#[ignore = "needs a GPU adapter for the block atlas"]
+fn game_harness_a_hamlet_death_keeps_the_window_in_both_routings() {
+    for routing in [LocalRouting::Standalone, LocalRouting::SoloHosted] {
+        super::places::verify_hamlet_death(routing);
+    }
+}

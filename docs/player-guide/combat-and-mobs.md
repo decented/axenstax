@@ -42,13 +42,12 @@ See [Food & Cooking](food-and-cooking.md) for what to eat and how much it heals.
 
 ## Death + respawn
 
-When your hearts hit zero you die. The screen goes red and a **Respawn** button appears. Click it (or wait — there's an auto-respawn timer).
+When your hearts hit zero, the death screen stays up until you choose **Respawn**.
 
-- In **Survival**, your full inventory (hotbar + bag, all 36 slots) is snapshotted into a **Grave** block placed at or near the death spot. A toast tells you the exact coordinates: *"Your grave is at x, y, z — go and reclaim it."*
-- The Grave does **not** despawn or time out — it sits there until you (or anyone) mines/opens it to recover the items. Nothing is lost by taking your time getting back.
-- If there's genuinely no safe air pocket to place a Grave in (rare), the game falls back to the old behaviour: items scatter as floating pickups at the death spot and despawn after **5 minutes**. This is a fallback, not the normal case.
-- A death marker also drops on the map so you can find your way back either way.
-- You respawn at your **spawn point** (your saved spawn, or world origin if no bed is set).
+- In a lively place at **Hamlet or above**, you keep your bag and off-hand, leave no grave and usually wake at its Hearth. [Quiet nights](quiet-nights.md)
+- In ordinary Survival, your bag and off-hand go into a **Grave** near where you died. Your armour stays on. Anyone can open the grave, and it stays until emptied or broken.
+- If there is no clear cell for a grave, your items scatter where you fell and expire after **five minutes**. In a joined world, a map marker appears at a grave the server reports. For a local seat, an ordinary death marks where you fell.
+- If you aren’t returning to a Hearth, you wake at your bed or the world’s spawn.
 
 In **Creative** you can't die — health stays full, you don't drop inventory.
 

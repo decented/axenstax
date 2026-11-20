@@ -42,6 +42,10 @@ pub struct PlayerSlot {
     pub inventory: Inventory,
     /// Combat state (health, attack cooldown, death).
     pub combat: PlayerCombat,
+    /// The last tick this body damaged a hostile.
+    pub(crate) struck_hostile_tick: Option<u64>,
+    pub(crate) hearth_return: Option<crate::hearth_return::HearthReturn>,
+    pub(crate) last_hearth_return_tick: Option<u64>,
     /// Currently selected hotbar slot.
     pub hotbar_slot: usize,
     /// Earliest tick at which the mouse-wheel may advance the hotbar again.
@@ -394,6 +398,8 @@ pub struct PlayerSlot {
     /// screen's "Your items are in a grave at x, y, z" line. Cleared at each
     /// death, set when a grave is placed. Transient.
     pub last_grave: Option<[i32; 3]>,
+    /// Death-screen presentation for the current death.
+    pub(crate) death_kept_at_hearth: Option<bool>,
 }
 
 impl PlayerSlot {
@@ -483,6 +489,20 @@ impl PlayerSlot {
         self.riding.is_some() || self.mirror_mount.is_some()
     }
 
+    /// Remember the Place before a subsequent tick can change it.
+    pub(crate) fn capture_hearth_death(&mut self, world: &crate::world::World, tick: u64) -> bool {
+        if let Some(kept) = self.death_kept_at_hearth {
+            return kept;
+        }
+        let place = crate::hearth_return::death_place(world, self.player.pos);
+        self.hearth_return = crate::hearth_return::HearthReturn::at_death(
+            world, place, self.last_hearth_return_tick, tick,
+        );
+        let kept = place.is_some();
+        self.death_kept_at_hearth = Some(kept);
+        kept
+    }
+
     pub fn new(index: usize, spawn: Vec3, aspect: f32) -> Self {
         Self {
             player: Player::new(spawn),
@@ -490,6 +510,9 @@ impl PlayerSlot {
             input: InputState::new(),
             inventory: Inventory::new_client(),
             combat: PlayerCombat::new(),
+            struck_hostile_tick: None,
+            hearth_return: None,
+            last_hearth_return_tick: None,
             hotbar_slot: 0,
             hotbar_scroll_ready_tick: 0,
             drop_ready_tick: 0,
@@ -567,6 +590,7 @@ impl PlayerSlot {
             mirror_mount: None,
             worldedit: crate::worldedit::WorldEditSession::default(),
             last_grave: None,
+            death_kept_at_hearth: None,
         }
     }
 

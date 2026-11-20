@@ -997,10 +997,10 @@ question every call site asks:
 Boons { fed: bool, free: MaterialSet (bits Wood, Stone, Iron), safe: bool, crews: bool, air: bool }
 ```
 
-Outside every Place, in a quiet, removed or not yet measured place, and in a Creative or pace-0 world, every field is
-false except `safe`. `safe` is never stored: it is always `places::safe_at(world, x, z).is_some()` (§3.3), so from S9
-it can be true there too where a safe Place's halo covers the column, and a halo added later reaches every caller
-that reads `Boons`. The `free` bits come from one shared predicate, `places::class_free_at(world, x, z, class) ->
+The turn gives no ordinary boons outside a Place, in a quiet, removed or not yet measured Place, or in a
+Creative or pace-0 world. S4's `safe` read follows the frozen table in Creative and requires an alive Place at
+Hamlet or above. Pace zero leaves S4 inactive even when a save retains Places. The Place table is preserved [D] (owner, 2026-11-20). The value is computed by `places::boons::safe_at(&world.places, x, z)`;
+S9 halos will reach the same callers. [D] (S4 spec check, 2026-11-18) The `free` bits come from one shared predicate, `places::class_free_at(world, x, z, class) ->
 bool` (true where the class's rung is Plentiful and the place alive, false in every case the first sentence lists),
 which `places::free_here` (§6.2) is built on. `free` itself waives only the cost of placing a block of a free
 class: an item cost a later slice wants to waive (Blueprint Paper, B §2) is its own explicit rule, written where that
@@ -1360,33 +1360,42 @@ believed-items path.
 **As built (S3).** Local seats and the authority decide free provenance at the destination. Mirror and Strict claims use §11.3. Plans lock paid cells and settle or stamp by the rules above; chunk records preserve the provenance of every standing free block.
 
 ### 6.3 From fear (`safe`: stage Hamlet or above)
-- **No night spawns in the place.** `spawning::tick_mob_spawning` checks every position it would spawn at, each
-  member of a hyena pack at its own offset included, and skips any whose column is safe (`places::safe_at`). That
-  covers the bears and hyena packs the night spawn also makes. Animals that are dangerous by day and come by other
-  paths (bear, hyena, shark, bee, goat) are unchanged: they are wildlife, not night.
-- **Hostiles do not chase a body in the place.** `places::targetable_pos` (the `spawn_protection::targetable_pos`
-  idiom, generalised) gives the absent position for a body standing in a safe place. It is applied to the hostile
-  target lists on every path: standalone, the brigand pre-pass and `mob_ai` targets in `game_loop.rs` (which pass raw
-  positions today, with no spawn protection); on a lending host and a dedicated server, `GameServer::mob_targets`
-  (`server.rs`), for local seats and joiners alike. A hostile already chasing a body loses its target on the step the
-  body is inside. This covers night spawns, hideout brigands and Berserkers. Wildlife, pets and species interactions
-  keep their own body list (`sim_mobs::species`, `MobBodies`), unchanged.
-- **Hostile melee contact on a body in a safe place does no damage**: host seats through the `HostileContacts` arm
-  (`game_loop.rs`), standalone through `tick_mob_attacks`, joiners in `GameServer::tick_player_hazards`.
-- **Raids skip a safe place.** `raid::tick_scheduler_daily` rolls no raid for a village whose Place is safe. A raid
-  that has been warned but not yet started is called off if its village is safe when its spawn tick comes [D]
-  (delegated to this spec by the owner, 2026-11-16); a raid already under way goes on, but its raiders cannot
-  target bodies in the place. (Raids are scheduled by a standalone client and a lending host only; a dedicated
-  server schedules none.)
-- **Dying in the place keeps everything.** When a body dies, the death sweep asks `places::safe_at` at the death
-  position once and keeps the answer, the source Place (§3.3: the place itself, or from S9 the Place whose halo
+- **No night spawns in the place.** `spawning::tick_mob_spawning` reads `world.places` and checks every candidate
+  including each hyena pack member's own offset. The pure skip checks `places::boons::safe_at(&world.places, x, z)`.
+  Raw player positions still anchor spawns. Day wildlife, the hideout replenisher, active raid waves, trial arenas,
+  authored mobs, `/spawn` and `sim_mobs::population` keep their spawn rules. Hostiles already inside stay there.
+  [D] (S4 spec check, 2026-11-18)
+- **Hostiles leave bodies in the place alone.** `places::boons::targetable_pos` uses the body's floored column and
+  returns `species_ai::ABSENT_PLAYER` for a protected body. The standalone brigand pre-pass and generic `mob_ai`
+  use the filtered targets. `GameServer::mob_targets` composes the same check with spawn protection on lent and
+  dedicated worlds. Prey flight reads raw positions. Hostile species such as bears, hyenas, polar bears and sharks
+  use the protection flag in `MobBodies`, populated by both standalone and authority builders. A hostile loses a
+  protected target at its next step. Bees, goats, wolves, pets and prey keep their behaviour. [D] (S4 spec check, 2026-11-18)
+- **Striking a hostile opens the body to hostiles for 200 ticks.** Damage from melee or an owned projectile records
+  `struck_hostile_tick` on the body. The same window applies to targeting and contact. The body's other place
+  freedoms continue. [D] (S4 spec check, 2026-11-18)
+- **Hostile contact is skipped for a protected body.** Check the body's current position at contact. Standalone
+  checks `combat::tick_mob_attacks`. A lent server checks before building `HostileContacts` for each local seat.
+  The joiner path checks before `hostile_melee_tick`. Species hits with Hostile causes check `land_hit_on_joiner`
+  and the local seat's `SimEvent::Hit` arm. A skipped hit applies no damage, knockback, armour or shield wear or
+  pet revenge. [D] (S4 spec check, 2026-11-18)
+- **Raids skip a protected village.** `raid::tick_scheduler_daily` checks the Place covering the village anchor and
+  records the roll day even when it skips. A `Warning` raid whose anchor is protected at its spawn tick becomes
+  `RaidStatus::CalledOff`. That terminal state clears the warning smoke, refunds the drained treasury and leaves
+  reputation alone. The toast says “The raiders turned back.” Active raids continue and their hostiles follow the
+  same targeting and contact rules. Scheduling runs on standalone and lending hosts. `CalledOff` appends to the
+  saved enum and is drained on its terminal tick. [D] (S4 spec check, 2026-11-18)
+- **Dying in the place keeps everything.** The local seat’s death branch in `game_loop.rs` and
+  `HostedServer::handle_joiner_deaths` ask `places::boons::safe_at` at the death position once for every cause.
+  [D] (S4 spec check, 2026-11-18) Each keeps the answer, the source Place (§3.3: the place itself, or from S9 the Place whose halo
   covers the spot). If it is `Some`:
   - **the inventory and the off-hand are kept and no grave is made.** A safe death bypasses `death::bury` entirely,
     on both paths. Local seats: the death loop in `game_loop.rs` takes the branch it already takes in a
     `keep_inventory` world, which never calls `death::bury`. Joiners: `HostedServer::handle_joiner_deaths` settles
     terminal grants once (`settle_terminal_grants`, as now), skips `death::bury` (so neither the bag nor the off-hand
     is moved and no grave is made), and sends the replacement window (`send_inventory_sync`) carrying the copy's
-    **current correction debt** instead of the empty debt it sends today. The old life's obligations survive the
+    **current correction debt** through `effective_window_and_debt`. Keep-inventory and Creative deaths
+    outside this rule carry the usual empty correction debt. [D] (S4 spec check, 2026-11-18) The old life's obligations survive the
     death, so a death in a safe place cannot clear them. The bag and the off-hand are both kept; the cursor, crafting
     grid and armour keep the treatment they have today. Outside a safe place an ordinary death is unchanged: since
     0.2.41 `death::bury` puts the bag and the off-hand into a grave of 37 slots (index 36 is the off-hand), and a
@@ -1400,18 +1409,49 @@ believed-items path.
     `spawn_safety::hearth_respawn_point(ctx, cell) -> Option<Vec3>`, a new bounded search: steps 1 and 2 of
     `safe_respawn_point` round that cell (its 3 x 3 columns made to exist where the caller may load them; the cell's
     own column, then the cells beside it, then the column's top, then the nearest clear column within
-    `SEARCH_RADIUS`), returning `Some` only for dry standing (`is_dry_standing`) and `None` otherwise, never falling
+    `SEARCH_RADIUS`), returning `Some` only when `is_dry_standing` and `can_stand_exactly` both hold [D] (S4 spec check, 2026-11-18) and `None` otherwise, never falling
     through to the world spawn. On `None`, or when the body died again within 200 ticks of last coming back at that
-    Hearth (`last_hearth_return_tick`, memory only), or when the Place is gone, it respawns as today:
+    Hearth, including a different one (`last_hearth_return_tick`, memory only, stamped at Hearth respawn) [D] (S4 spec check, 2026-11-18), or when the Place is gone, it respawns as today:
     `safe_respawn_point` from its stored spawn, its bed [P]. Both the local respawn and `GameServer::respawn_player`
     take this order. `hearth_return` is cleared at every respawn, on leaving the world and when a joiner's slot is
-    released; a body still dead across a restart comes back at its bed.
+    released. Clear it and the anti-loop tick at world entry, world exit and joiner slot release. The respawn
+    column gate checks the destination actually used. An owning server loads the columns it searches. A lent
+    world's streamer keeps the 3×3 ring around the pending Hearth as well as the bed fallback. The dry standing
+    search can reach one column past the dead body's anchor at the edge of a village Place.
+    [D] (owner, 2026-11-20)
   - **What this means, plainly.** A death inside a safe place, or from S9 inside a Lighthouse's halo, brings the
     body back at that place's Hearth with everything it carried, from any depth (a mine under the place counts, since
     height does not matter, §3.3), and the respawn refills health, hunger and breath as every respawn does
     (`PlayerCombat::respawn`). That is a way home, confirmed by the owner [O] (owner, 2026-11-16; E8). It is what
     the internal name `safe` means here; player copy says "quiet nights" (§12).
-  Fall, drowning, lava and starvation still kill.
+  Fall, drowning, lava and starvation still kill. The death screen says “You kept everything you carried.”
+  and the body has no grave marker when this rule applies. Pace zero leaves S4 inactive even when a save retains Places. The Place table is preserved [D] (owner, 2026-11-20). Creative reads the frozen Place
+  table. The protection requires an alive Place until S9 introduces halos. [D] (S4 spec check, 2026-11-18)
+
+**As built (S4, D1).** The pace guard in `places::boons::quiet_place_at` preserves saved Place rows at pace zero. The
+standalone brigand pre-pass and generic AI and the server's target lists hide bodies through `targetable_pos`. Prey flight
+reads positions with the existing joiner spawn-protection filter and no Place filter. Both species body builders pass the protection flag to bear, hyena and shark targeting.
+Local and server melee and owned projectile hits record a strike only on actual damage to a Hostile. Both paths use
+the 200-tick window for targeting and contact. Standalone checks before `tick_mob_attacks`; the lent server checks
+before forming `HostileContacts`; joiners check before `hostile_melee_tick`; species hits check in
+`land_hit_on_joiner` and the local `SimEvent::Hit` arm. Night spawning checks each candidate and each hyena offset.
+The current village anchor governs the daily raid roll and warning call-off. The explicit `CalledOff` settlement refunds
+the treasury and shows its note. The terminal drain clears smoke around the anchor recorded at the warning. A
+shared campfire stays red while another Warning or Active raid covers it.
+
+**As built (S4, D2).** The local death loop and `HostedServer::handle_joiner_deaths` use the pace-guarded
+Place read at the death position. A local `/kill` and a reported joiner death sample the Place immediately.
+The seat physics step skips dead seats, and a server caches deaths that precede the Places beat before
+stepping it. Local seats skip burial and the death marker. A joiner's replacement uses the folded window
+and debt after terminal grants settle. The joined death screen reads its own Place view.
+A joined death marker comes from the server's `GraveAt` and marks that cell. A joined death without a grave
+has no marker, including an ordinary death with nothing to scatter or with scattered items. [D] (owner, 2026-11-20)
+`HearthReturn` records the Place and incarnation at death. The local and server respawn paths check each
+Hearth candidate for dry standing and physical clearance before advancing the search or using the bed rule. The lent streamer anchors the Hearth ring while
+a return is pending, and `GameServer::respawn_player` checks the column it will use before reviving the body.
+A successful respawn consumes the choice and stamps the anti-loop clock only for a Hearth return.
+`world_exit::leave_world`, `reset_for_world_change`, `HostedServer::release_slot` and
+`ServerPlayer::enter_world` clear the choice and clock. The cached death decision and return fields are left out of the authority checkpoint.
 
 ### 6.4 To build big (`crews` at Village, `air` at Town)
 `crews` is §8. `air` (the blimp) and the Great Work are the companion spec.
@@ -1907,7 +1947,7 @@ mid-fuse). As a fallback, a row whose cell does not hold a `BLASTING_KEG` whose 
 every Places step and at every restore (`save::apply_world_save_state`).
 The rows are saved in field 64 (`SavedPlaces.lighters`, §11.2), a new list in the Places carrier that changes no
 existing record's layout, so a fuse that survives a save and a restart keeps its lighter; the fuse itself is the
-device's `charge` in field 41, as built. A world whose pace is 0 has no Place and writes no row. A lighter who has
+device's `charge` in field 41, as built. At pace 0 the turn is off and no lighter row is written. A lighter who has
 left is judged by the Place's rows as they stand when the blast resolves; nobody needs to be present.
 
 **One predicate.** `places::protect::spares(world, cell, by: Option<&AuthorKey>) -> bool` is true when the world is
@@ -2260,10 +2300,10 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   with each slice's new block ids (381 to 385 across the slices); the Spec 02 sentence and footer table move per the
   built procedure.
 - **Present when it matters**: `places` is `Some` in every save of a world whose pace is not 0 (even one with no
-  Place yet, because it carries the pace) **and** in every save of any world, pace 0 included, whose `machines` or
-  `crews` is not empty. Pace 0 switches the turn off (no Places, no stepping), never the persistence of a machine: a
-  Sawmill in an old, flat or Creative world keeps its record (§5). It is `None` only when the pace is 0 and both lists
-  are empty; `shelf_days` alone never makes it present, and `lighters` is written only where the pace is not 0 (§7.5).
+  Place yet, because it carries the pace) **and** whenever `places`, `machines` or `crews` holds a row, including
+  at pace 0. Pace 0 switches the turn off and keeps those records. It is `None` only when pace is 0 and all three
+  lists are empty. `shelf_days` alone never makes it present, and `lighters` is written only where the pace is not 0 (§7.5).
+  [D] (S4 D1 review, 2026-11-20)
   `save::recovered_meta` reads `pace` from it when it rebuilds
   a torn `world_meta.json`; a carrier with pace 0 restores pace 0, the same as no carrier.
 - **Identity**: `founder`, `members`, `pending` and `lighters` name players (every `AuthorKey`, every `last_name`),
@@ -2858,6 +2898,10 @@ Edits each slice must make as it lands (S1 makes the first group; later slices t
   strike as a request; and `docs/player-guide/explosives.md`, whose "By hand" line becomes true with S2, gains one
   sentence on what a place spares (§7.5), in the words of the guest rule.
   (Done in S2, B6: the Spec 05 ignition line and its §16.4, `explosives.md`, and the new guide page.)
+- With S4, revise Spec 05’s death and grave rules, Spec 01’s mob targets and Spec 04’s spawn protection rules.
+  Update the grave notes in `combat-and-mobs.md`, `tips-and-tricks.md`, `inventory-and-tools.md`,
+  `off-hand-shield-lantern.md`, `tools-reference.md`, `blocks-and-mining.md` and `whats-coming.md`.
+  Done in S4, D3. The new player guide is `quiet-nights.md`, linked from the wiki index and the Place and Hearth guides.
 - Code comments: `bloom/mod.rs`, `bloom/field.rs`, `bloom/glue.rs`, `bloom/present.rs`, `bloom/terms.rs`,
   `crew_mood.rs`, the `game_loop.rs` bloom tick comment, `tally.rs`, `tally_ui.rs`: "presentation only" becomes
   "presentation; the rule is `places/`". With S2, the comment on `World::set_placed` about moved blocks. (Done in S2, B3.) With S1,
@@ -2945,6 +2989,10 @@ mill fed player-built logs, a free rubber log tapped, cooled and broken); machin
 and a Shelf day closed after an empty spell; and safe death with debt owed and grants pending, across a restart.
 
 ## 15. Known limits at this tier
+- S4 keeps inventory for all deaths in a qualifying Place, including `/kill` and client-reported death. A dead body
+  restored after restart, Keep restore or handover returns to its bed, since the Hearth and anti-loop fields are
+  runtime only. The joined death screen may use a momentarily stale Place view. [D] (S4 spec check, 2026-11-18)
+
 
 - A blast deletes what most stores hold [D] (S3, review of C3b, 2026-11-18). `explosion::spill_block_contents` calls
   `cleanup_chest` first, which removes whatever block entity stands at the cell, so a blast spills only a chest, a
@@ -2976,8 +3024,11 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - A Place's edge is a chunk line and can cut through a build. The Hearth window shows the edge on request (a brief
   outline of particles). A block a piston or a fall carries over the edge leaves its protection behind (it keeps its
   free provenance).
-- The Hearth return after a safe death is held in memory; a body that is dead across a restart comes back at its bed.
-  A safe death is a way back to the Hearth from anywhere under or in the place, with everything carried (§6.3).
+- The Hearth return is held in memory. A body still dead after a restart, Keep restore or handover wakes at its bed.
+  `/kill` and a client-reported death count as a way home. The joined death-screen line can lag behind the authority's
+  Place state. A joined map marker requires the authority's grave report.
+- Hideout brigands and active raid waves still spawn in a place. Hostile creatures leave bodies there alone unless
+  those bodies recently struck a hostile (§6.3).
 - Dedicated servers show no villagers, so greetings and crew figures are absent there until villager population
   reaches dedicated servers. They schedule no raids either.
 - Crews and "Lent a hand" wait on companion slices.
