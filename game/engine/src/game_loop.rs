@@ -3259,7 +3259,7 @@ impl super::GameState {
             seat.struck_hostile_tick = None;
             seat.hearth_return = None;
             seat.last_hearth_return_tick = None;
-            seat.death_kept_at_hearth = false;
+            seat.death_kept_at_hearth = None;
         }
         self.standing_show.clear();
         self.bloom_present.reset();
@@ -6504,6 +6504,13 @@ impl super::GameState {
         if authority_clock.is_none() {
             self.tick_counter = crate::sim_clock::next_tick(self.tick_counter);
         }
+        if !self.joined() {
+            for seat in &mut self.players {
+                if seat.combat.just_died {
+                    seat.capture_hearth_death(&self.world, self.tick_counter);
+                }
+            }
+        }
         self.advance_native_gameplay();
         // Trials (⚡ Race) — record the runner's ghost frame this tick and finish
         // the run when they reach the beacon. Runs at the sim rate so ghost
@@ -7449,6 +7456,9 @@ impl super::GameState {
             // shield has been held up (it blocks from `shield::RAISE_TICKS`).
             let raised = intent.guarding && slot.shield_guard().is_some();
             slot.shield_ticks = crate::shield::next_raised_ticks(slot.shield_ticks, raised);
+            if slot.combat.dead {
+                continue;
+            }
             // Ride-along — a seated player is carried by its mount, not by
             // walk/gravity physics. Skip the physics tick entirely; the
             // post-physics follow (`apply_riding_follow`) pins their eye to
@@ -8052,17 +8062,14 @@ impl super::GameState {
                 let dp = self.players[i].player.pos;
                 let [x, y, z] = [dp.x.floor() as i32, dp.y.floor() as i32, dp.z.floor() as i32];
                 let seat = &mut self.players[i];
-                seat.death_kept_at_hearth = if let Some(client) = &self.remote_client {
-                    self.world.pace != 0 && seat.last_grave.is_none()
-                        && crate::places_client::safe_at(client.remote_places(), x, z).is_some()
+                let kept_at_hearth = if let Some(client) = &self.remote_client {
+                    let kept = self.world.pace != 0 && seat.last_grave.is_none()
+                        && crate::places_client::safe_at(client.remote_places(), x, z).is_some();
+                    seat.death_kept_at_hearth = Some(kept);
+                    kept
                 } else {
-                    let place = crate::hearth_return::death_place(&self.world, dp);
-                    seat.hearth_return = crate::hearth_return::HearthReturn::at_death(
-                        &self.world, place, seat.last_hearth_return_tick, self.tick_counter,
-                    );
-                    place.is_some()
+                    seat.capture_hearth_death(&self.world, self.tick_counter)
                 };
-                let kept_at_hearth = seat.death_kept_at_hearth;
                 if !kept_at_hearth {
                     crate::waypoint::push_death_marker(&mut self.world.waypoints, [x, y, z]);
                 }
@@ -8129,7 +8136,7 @@ impl super::GameState {
                 self.players[i].combat.respawn();
                 let asked = self.players[i].spawn_pos;
                 let choice = self.players[i].hearth_return.take();
-                self.players[i].death_kept_at_hearth = false;
+                self.players[i].death_kept_at_hearth = None;
                 let spawn = if self.joined() {
                     asked
                 } else if let Some(at) = choice.and_then(|choice| choice.cell(&self.world))
@@ -18958,7 +18965,7 @@ impl super::GameState {
                 let cause_line =
                     crate::survival::death_message(self.players[pidx].combat.last_damage);
                 let seat = &self.players[pidx];
-                let grave_line = if seat.death_kept_at_hearth {
+                let grave_line = if seat.death_kept_at_hearth == Some(true) {
                     Some(crate::hearth_ui::DEATH_KEPT.to_string())
                 } else {
                     seat.last_grave.map(crate::survival::grave_message)
@@ -23222,7 +23229,7 @@ impl super::GameState {
                     // death-screen line.
                     crate::remote_client::OwnLifeEvent::GraveAt(cell) => {
                         self.players[0].last_grave = Some(cell);
-                        self.players[0].death_kept_at_hearth = false;
+                        self.players[0].death_kept_at_hearth = None;
                         self.toast = Some((format!("Your grave is at {}, {}, {} — go and reclaim it", cell[0], cell[1], cell[2]), Instant::now() + Duration::from_secs(6)));
                     }
                     crate::remote_client::OwnLifeEvent::Died(cause) => {
@@ -23260,7 +23267,7 @@ impl super::GameState {
                         if let Some(client) = self.remote_client.as_mut() && !client.apply_actor_respawn(respawns) { continue; }
                         if let Some(client) = self.remote_client.as_mut() { let life = client.applied_actor_respawns(); if let Some(inbox) = &mut client.personal_inbox { inbox.life = life; } }
                         self.players[0].last_grave = None;
-                        self.players[0].death_kept_at_hearth = false;
+                        self.players[0].death_kept_at_hearth = None;
                         // Back at full health: nothing reported before the
                         // death still applies.
                         self.own_health.reset();

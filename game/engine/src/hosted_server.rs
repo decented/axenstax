@@ -2514,6 +2514,7 @@ impl HostedServer {
         if let Some(sp) = self.server.players.get_mut(i) {
             sp.connected = false;
             sp.hearth_return = None;
+            sp.hearth_death_kept = None;
             sp.last_hearth_return_tick = None;
             sp.pending_intent = None;
             sp.intent_queue.clear();

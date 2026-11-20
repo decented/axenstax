@@ -399,7 +399,7 @@ pub struct PlayerSlot {
     /// death, set when a grave is placed. Transient.
     pub last_grave: Option<[i32; 3]>,
     /// Death-screen presentation for the current death.
-    pub(crate) death_kept_at_hearth: bool,
+    pub(crate) death_kept_at_hearth: Option<bool>,
 }
 
 impl PlayerSlot {
@@ -489,6 +489,20 @@ impl PlayerSlot {
         self.riding.is_some() || self.mirror_mount.is_some()
     }
 
+    /// Remember the Place before a subsequent tick can change it.
+    pub(crate) fn capture_hearth_death(&mut self, world: &crate::world::World, tick: u64) -> bool {
+        if let Some(kept) = self.death_kept_at_hearth {
+            return kept;
+        }
+        let place = crate::hearth_return::death_place(world, self.player.pos);
+        self.hearth_return = crate::hearth_return::HearthReturn::at_death(
+            world, place, self.last_hearth_return_tick, tick,
+        );
+        let kept = place.is_some();
+        self.death_kept_at_hearth = Some(kept);
+        kept
+    }
+
     pub fn new(index: usize, spawn: Vec3, aspect: f32) -> Self {
         Self {
             player: Player::new(spawn),
@@ -576,7 +590,7 @@ impl PlayerSlot {
             mirror_mount: None,
             worldedit: crate::worldedit::WorldEditSession::default(),
             last_grave: None,
-            death_kept_at_hearth: false,
+            death_kept_at_hearth: None,
         }
     }
 

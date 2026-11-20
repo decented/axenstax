@@ -704,10 +704,12 @@ fn a_lent_hearth_return_waits_for_the_dry_destination_across_the_place_edge() {
             host.world.set_block(79 + dx, 201, dz, block::LAVA);
         }
     }
+    let site = glam::Vec3::new(-63.5, 180.0, 0.5);
     let sp = &mut hs.server.players[slot];
-    sp.player.pos = glam::Vec3::new(-63.5, 180.0, 0.5);
+    sp.player.pos = site;
     sp.spawn_pos = glam::Vec3::new(600.5, 100.0, 600.5);
-    assert!(hs.server.report_player_death(slot));
+    // The report must reach the authority while it holds the lent world.
+    super::joiner_death::send_input(&client, 1, site, 0.0, 0.0, &[]);
     host.lend_tick(&mut hs);
     assert!(hs.server.players[slot].hearth_return.is_some());
     let cols = hs.lent_respawn_columns(&host.world);

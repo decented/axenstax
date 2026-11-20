@@ -1440,14 +1440,16 @@ the treasury and shows its note. The terminal drain clears smoke around the anch
 shared campfire stays red while another Warning or Active raid covers it.
 
 **As built (S4, D2).** The local death loop and `HostedServer::handle_joiner_deaths` use the pace-guarded
-Place read at the death position. Local seats skip burial and the death marker. A joiner's replacement uses
-the folded window and debt after terminal grants settle. The joined death screen reads its own Place view.
-`HearthReturn` records the Place and incarnation at death, and the local and server respawn paths try the
-bounded dry standing search before the existing bed rule. The lent streamer anchors the Hearth ring while
+Place read at the death position. A local `/kill` and a reported joiner death sample the Place immediately.
+The seat physics step skips dead seats, and a server caches deaths that precede the Places beat before
+stepping it. Local seats skip burial and the death marker. A joiner's replacement uses the folded window
+and debt after terminal grants settle. The joined death screen reads its own Place view.
+`HearthReturn` records the Place and incarnation at death. The local and server respawn paths check each
+Hearth candidate for dry standing and physical clearance before advancing the search or using the bed rule. The lent streamer anchors the Hearth ring while
 a return is pending, and `GameServer::respawn_player` checks the column it will use before reviving the body.
 A successful respawn consumes the choice and stamps the anti-loop clock only for a Hearth return.
 `world_exit::leave_world`, `reset_for_world_change`, `HostedServer::release_slot` and
-`ServerPlayer::enter_world` clear the choice and clock. Both fields are left out of the authority checkpoint.
+`ServerPlayer::enter_world` clear the choice and clock. The cached death decision and return fields are left out of the authority checkpoint.
 
 ### 6.4 To build big (`crews` at Village, `air` at Town)
 `crews` is §8. `air` (the blimp) and the Great Work are the companion spec.

@@ -621,7 +621,7 @@ impl crate::GameState {
             seat.struck_hostile_tick = None;
             seat.hearth_return = None;
             seat.last_hearth_return_tick = None;
-            seat.death_kept_at_hearth = false;
+            seat.death_kept_at_hearth = None;
         }
         self.standing_show.clear();
         for p in &mut self.players {

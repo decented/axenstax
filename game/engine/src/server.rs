@@ -213,6 +213,8 @@ pub struct ServerPlayer {
     /// The last tick this body damaged a hostile.
     pub(crate) struck_hostile_tick: Option<u64>,
     pub(crate) hearth_return: Option<crate::hearth_return::HearthReturn>,
+    /// Whether this life had quiet nights when it ended. None until sampled.
+    pub(crate) hearth_death_kept: Option<bool>,
     pub(crate) last_hearth_return_tick: Option<u64>,
     /// MP-D2a — the armour points this joiner's latest input says it wears
     /// (`InputPacket.armour_points`). Its armour lives in its client's
@@ -654,6 +656,7 @@ impl ServerPlayer {
             spawn_protection: 0,
             struck_hostile_tick: None,
             hearth_return: None,
+            hearth_death_kept: None,
             last_hearth_return_tick: None,
             armour_points: 0,
             armour_wear_hits: 0,
@@ -722,6 +725,19 @@ impl ServerPlayer {
         crate::hosted_server::verified_npub(self.verified_pubkey)
     }
 
+    pub(crate) fn capture_hearth_death(&mut self, world: &World, tick: u64) -> bool {
+        if let Some(kept) = self.hearth_death_kept {
+            return kept;
+        }
+        let place = crate::hearth_return::death_place(world, self.player.pos);
+        self.hearth_return = crate::hearth_return::HearthReturn::at_death(
+            world, place, self.last_hearth_return_tick, tick,
+        );
+        let kept = place.is_some();
+        self.hearth_death_kept = Some(kept);
+        kept
+    }
+
     /// Does this player's client generate terrain differently from this
     /// server (another fingerprint for this world's generator)? Such a client needs real chunks
     /// pushed rather than regenerating them from the seed (Phase B).
@@ -748,6 +764,7 @@ impl ServerPlayer {
     pub fn enter_world(&mut self) {
         self.struck_hostile_tick = None;
         self.hearth_return = None;
+        self.hearth_death_kept = None;
         self.last_hearth_return_tick = None;
         self.death_handled = false;
         self.awaiting_join = false;
@@ -2426,6 +2443,14 @@ impl GameServer {
             self.pending_block_changes.extend(passed);
         }
 
+        // Retain the answer for bodies that died before this beat can quiet
+        // their Place. Later deaths are sampled during their settlement.
+        for sp in &mut self.players {
+            if sp.server_simulated && sp.is_in_world() && sp.combat.dead && !sp.death_handled {
+                sp.capture_hearth_death(&self.world, self.tick_counter);
+            }
+        }
+
         // Living world Tier 3 S1 — the Places system, every 20 ticks, in a world with a pace:
         // on a dedicated server (a Keep's world included: it counts ticks and nothing else)
         // and inside a lending host's window, over every present, living body.
@@ -3622,6 +3647,7 @@ impl GameServer {
             .sum();
         let killed_by_reported_changes = sp.combat.health + queued_change <= 0.0;
         sp.combat.die(crate::survival::DamageCause::Generic);
+        sp.capture_hearth_death(&self.world, self.tick_counter);
         if !killed_by_reported_changes {
             sp.combat.just_died = false;
         }
@@ -3685,6 +3711,7 @@ impl GameServer {
         }
         let sp = &mut self.players[idx];
         sp.hearth_return = None;
+        sp.hearth_death_kept = None;
         if hearth_spawn.is_some() {
             sp.last_hearth_return_tick = Some(self.tick_counter);
         }

@@ -241,3 +241,45 @@ fn a_village_without_a_hearth_returns_at_its_current_anchor() {
     j.hs.server.world.village_anchors.insert((0, 0), [42, 80, 40]);
     assert_eq!(respawn(&mut j), Vec3::new(42.5, 80.0, 40.5));
 }
+
+
+#[test]
+fn a_reported_death_keeps_its_window_if_the_hearth_is_removed_before_settlement() {
+    let mut j = rig("hearth-death-same-poll", InventoryMode::Mirror);
+    let stone = Item::Block(block::STONE);
+    j.hs.server.players[j.i].window_events.debt =
+        CorrectionDebt::from_entries(vec![(stone.clone(), 2)]).unwrap();
+    assert!(j.hs.server.report_player_death(j.i));
+    // An operator edit or a Places beat can change the Place before the
+    // existing end-of-tick grant and window settlement.
+    j.hs.server.world.places.places.remove(&PLACE);
+    j.hs.server.world.set_block(HEARTH[0], HEARTH[1], HEARTH[2], block::AIR);
+    j.pump();
+    no_grave(&j);
+    assert_eq!(j.inv.slot(0).unwrap().count, 4);
+    assert_eq!(j.inbox.debt.owed(&stone), 2);
+    assert_eq!(respawn(&mut j), BED);
+}
+
+#[test]
+fn the_hearth_search_continues_past_a_burning_neighbour_to_a_dry_alcove() {
+    let mut j = rig("hearth-death-alcove", InventoryMode::Mirror);
+    die(&mut j);
+    let [x, y, z] = HEARTH;
+    let radius = crate::spawn_safety::SEARCH_RADIUS;
+    let world = &mut j.hs.server.world;
+    for dx in -radius..=radius {
+        for dz in -radius..=radius {
+            world.set_block(x + dx, y + 4, z + dz, block::LAVA);
+            if [(0, -1), (-1, 0)].contains(&(dx, dz)) {
+                world.set_block(x + dx, y, z + dz, block::STONE);
+                world.set_block(x + dx, y + 1, z + dz, block::AIR);
+                world.set_block(x + dx, y + 2, z + dz, block::AIR);
+            } else {
+                world.set_block(x + dx, y + 1, z + dz, block::LAVA);
+            }
+        }
+    }
+    world.set_block(x, y + 1, z - 1, block::FIRE);
+    assert_eq!(respawn(&mut j), Vec3::new(43.5, 81.0, 40.5));
+}

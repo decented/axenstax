@@ -17,14 +17,11 @@ impl HostedServer {
             sp.open_container = None;
             sp.container_sent.open_kind = None;
             sp.container_sent.seen = None;
-            let place = crate::hearth_return::death_place(&self.server.world, pos);
-            sp.hearth_return = crate::hearth_return::HearthReturn::at_death(
-                &self.server.world, place, sp.last_hearth_return_tick, self.server.tick_counter,
-            );
+            let kept_at_hearth = sp.capture_hearth_death(&self.server.world, self.server.tick_counter);
             let crate::window_events::EffectiveFold { mut window, debt, .. } =
                 crate::window_events::effective_window_and_debt(sp);
             let mut grave_at = None;
-            if place.is_none() && !self.server.world.keep_inventory && !self.server.play_mode.is_creative() {
+            if !kept_at_hearth && !self.server.world.keep_inventory && !self.server.play_mode.is_creative() {
                 // Held things drop (the bag and the off-hand item); armour, the
                 // cursor and the craft grid stay. Plans stay where they are.
                 let grave = crate::death::bury(&mut window.inv, &mut window.offhand, true);
@@ -99,7 +96,7 @@ impl HostedServer {
             }
             // A Hamlet death keeps the current obligations with the window.
             // Other deaths retain the existing empty debt on both copies.
-            let debt = if place.is_some() { debt } else { Default::default() };
+            let debt = if kept_at_hearth { debt } else { Default::default() };
             let n = self.send_inventory_sync(i, window, debt);
             self.server.players[i].window_events.death_replace = Some(n);
             #[cfg(not(target_arch = "wasm32"))]

@@ -119,6 +119,7 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         // Left out: runtime Place protection and returns do not survive a restore.
         struck_hostile_tick: _,
         hearth_return: _,
+        hearth_death_kept: _,
         last_hearth_return_tick: _,
         // encoded
         armour_points: _,

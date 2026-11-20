@@ -34,6 +34,9 @@ impl Command for KillCommand {
         // Funnel through take_damage so just_died fires + the rest of the
         // death loop (inventory drop, respawn timer) runs normally.
         slot.combat.take_damage(slot.combat.max_health + 1.0);
+        if slot.combat.just_died {
+            slot.capture_hearth_death(ctx.world, ctx.current_tick);
+        }
         // /kill is a deliberate cheat for testing the death loop.
         *ctx.cheats_used_marker = true;
         *ctx.pure_survival_broken_marker = true;
@@ -53,6 +56,7 @@ mod tests {
     fn kill_drops_health_to_zero_and_flags_dead() {
         let cmd = KillCommand;
         let mut world = World::new();
+        crate::test_integration::quiet_nights::hamlet(&mut world, [0, 5, 0]);
         let mut t = 0u32;
         let mut s = 4u32;
         let mut creative = false;
@@ -74,6 +78,8 @@ mod tests {
         assert_eq!(players[0].combat.health, 0.0);
         assert!(players[0].combat.dead);
         assert!(players[0].combat.just_died, "must fire just_died for the inventory-drop handler");
+        assert_eq!(players[0].death_kept_at_hearth, Some(true));
+        assert!(players[0].hearth_return.is_some(), "the command captures the Place before the next tick");
         assert!(ch, "must mark cheats_used");
         assert!(ps, "must break pure-survival");
     }

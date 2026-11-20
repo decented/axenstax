@@ -149,38 +149,40 @@ pub fn fix_up(world: &World, registry: &BlockRegistry, pos: Vec3) -> Vec3 {
     if !pos.is_finite() {
         return pos;
     }
+    let accepts = |candidate| is_dry_standing(world, registry, candidate);
+    find_clear_ground(world, registry, pos, accepts)
+        .or_else(|| above_column_top(world, pos.x.floor() as i32, pos.z.floor() as i32)
+            .map(|y| Vec3::new(pos.x, y as f32, pos.z)))
+        .unwrap_or(pos)
+}
+
+fn find_clear_ground(
+    world: &World,
+    registry: &BlockRegistry,
+    pos: Vec3,
+    accepts: impl Fn(Vec3) -> bool,
+) -> Option<Vec3> {
     let (x, fy, z) = (pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
-    if stands_clear(world, registry, x, fy, z) {
-        return pos;
+    if accepts(pos) {
+        return Some(pos);
     }
     for step in 1..=NUDGE {
         for y in [fy.saturating_add(step), fy.saturating_sub(step)] {
-            if stands_clear(world, registry, x, y, z) {
-                return Vec3::new(pos.x, y as f32, pos.z);
+            let at = Vec3::new(pos.x, y as f32, pos.z);
+            if accepts(at) {
+                return Some(at);
             }
         }
     }
     if let Some(y) = surface_feet(world, registry, x, z) {
-        return Vec3::new(pos.x, y as f32, pos.z);
-    }
-    for ring in 1..=SEARCH_RADIUS {
-        for dz in -ring..=ring {
-            for dx in -ring..=ring {
-                if dx.abs().max(dz.abs()) != ring {
-                    continue;
-                }
-                let (nx, nz) = (x.saturating_add(dx), z.saturating_add(dz));
-                if let Some(y) = surface_feet(world, registry, nx, nz) {
-                    return Vec3::new(nx as f32 + 0.5, y as f32, nz as f32 + 0.5);
-                }
-            }
+        let at = Vec3::new(pos.x, y as f32, pos.z);
+        if accepts(at) {
+            return Some(at);
         }
     }
-    match above_column_top(world, x, z) {
-        Some(y) => Vec3::new(pos.x, y as f32, pos.z),
-        None => pos,
-    }
+    surface_ring(world, registry, pos, 1, SEARCH_RADIUS, accepts)
 }
+
 
 /// Is a camera at `eye` inside (or against) the body of a player standing at
 /// `feet`? Horizontally within a body's width of its centre and vertically
@@ -289,13 +291,14 @@ fn standing_in_column(world: &World, spawn: Vec3) -> Option<Vec3> {
 /// the ceiling and puts the body on the roof. `None` when the spawn is clear
 /// already or no cell beside it is.
 fn beside_spawn(world: &World, registry: &BlockRegistry, at: Vec3) -> Option<Vec3> {
-    if !at.is_finite() {
+    if !at.is_finite() || is_dry_standing(world, registry, at) {
         return None;
     }
+    beside_standing(at, |pos| is_dry_standing(world, registry, pos))
+}
+
+fn beside_standing(at: Vec3, accepts: impl Fn(Vec3) -> bool) -> Option<Vec3> {
     let (x, fy, z) = (at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32);
-    if stands_clear(world, registry, x, fy, z) {
-        return None;
-    }
     // Nearest first: ring 1 before ring 2, and within a ring the cells straight
     // beside the spawn before the diagonal ones (a bed in a hut's corner steps
     // into the room, not out through the doorway), then a fixed order.
@@ -307,8 +310,9 @@ fn beside_spawn(world: &World, registry: &BlockRegistry, at: Vec3) -> Option<Vec
     for (dx, dz) in offsets {
         let (nx, nz) = (x.saturating_add(dx), z.saturating_add(dz));
         for y in [fy.saturating_sub(1), fy] {
-            if stands_clear(world, registry, nx, y, nz) {
-                return Some(Vec3::new(nx as f32 + 0.5, y as f32, nz as f32 + 0.5));
+            let pos = Vec3::new(nx as f32 + 0.5, y as f32, nz as f32 + 0.5);
+            if accepts(pos) {
+                return Some(pos);
             }
         }
     }
@@ -335,32 +339,33 @@ const DRY_SEARCH_RADIUS: i32 = 32;
 /// guarantee for a world whose own spawn is sea: land close by, if the loaded
 /// ground holds any.
 fn dry_land_near(world: &World, registry: &BlockRegistry, near: Vec3) -> Option<Vec3> {
-    dry_surface_near(world, registry, near, DRY_SEARCH_RADIUS, |_| true)
+    surface_ring(world, registry, near, 0, DRY_SEARCH_RADIUS, |pos| {
+        world.is_column_present_at(pos.x.floor() as i32, pos.z.floor() as i32)
+    })
 }
 
-fn dry_surface_near(
+fn surface_ring(
     world: &World,
     registry: &BlockRegistry,
     near: Vec3,
+    first: i32,
     radius: i32,
-    acceptable: impl Fn(Vec3) -> bool,
+    accepts: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     if !near.is_finite() {
         return None;
     }
     let (x, z) = (near.x.floor() as i32, near.z.floor() as i32);
-    for ring in 0..=radius {
+    for ring in first..=radius {
         for dz in -ring..=ring {
             for dx in -ring..=ring {
                 if dx.abs().max(dz.abs()) != ring {
                     continue;
                 }
                 let (nx, nz) = (x.saturating_add(dx), z.saturating_add(dz));
-                if world.is_column_present_at(nx, nz)
-                    && let Some(y) = surface_feet(world, registry, nx, nz)
-                {
+                if let Some(y) = surface_feet(world, registry, nx, nz) {
                     let at = Vec3::new(nx as f32 + 0.5, y as f32, nz as f32 + 0.5);
-                    if acceptable(at) {
+                    if accepts(at) {
                         return Some(at);
                     }
                 }
@@ -397,12 +402,10 @@ pub(crate) fn hearth_respawn_point(
     let (world, registry, _) = ctx.respawn_parts();
     let accepts = |pos| is_dry_standing(world, registry, pos)
         && can_stand_exactly(world, registry, pos);
-    let at = settle(world, registry, start);
-    if accepts(at) {
-        Some(at)
-    } else {
-        dry_surface_near(world, registry, start, SEARCH_RADIUS, accepts)
-    }
+    let ground = standing_in_column(world, start).unwrap_or(start);
+    Some(ground).filter(|&at| accepts(at))
+        .or_else(|| beside_standing(ground, accepts))
+        .or_else(|| find_clear_ground(world, registry, ground, accepts))
 }
 
 /// Is `pos` a place to stand on dry land: feet and head cells open, and a
