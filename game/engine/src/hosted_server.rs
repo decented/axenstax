@@ -99,6 +99,8 @@ mod c3d_refusal_correction_tests;
 #[cfg(test)]
 mod c3d_places_tests;
 #[cfg(test)]
+mod hearth_death_tests;
+#[cfg(test)]
 mod c3d_shelf_tests; // Tier 3 S2 B4b: the Shelf hook for a Strict joiner.
 #[cfg(test)]
 mod c3d_owed_protection_tests; // Tier 3 S2 (T §7.5): a Strict seat while a protection correction is owed.
@@ -1747,31 +1749,24 @@ impl HostedServer {
         cols
     }
 
-    /// Final review fix 1 — the spawn column of every DEAD joiner, on a world
-    /// this host lends (empty otherwise; sorted, deduplicated). A respawn
-    /// stands the body on the first solid block of its spawn point's column
-    /// (`spawn_safety::safe_respawn_point`), which reads only air while that column is
-    /// unloaded — and after a long trip with the host that column is: the
-    /// streamer kept it for the host's own players and the joiner's body, both
-    /// far away by now. The host client's streamer anchors each at a ring of
-    /// one column (`chunk_stream::client_stream_anchors`), and
-    /// [`Self::handle_respawn`] waits until it is loaded.
-    pub fn lent_respawn_columns(&self) -> Vec<(i32, i32)> {
+    /// Bed and pending Hearth columns for dead joiners. The host's streamer
+    /// keeps a 3×3 ring at each, including a dry spot across the Place edge.
+    pub(crate) fn lent_respawn_columns(&self, world: &crate::world::World) -> Vec<(i32, i32)> {
         if !self.lends_host_world() {
             return Vec::new();
         }
-        let mut cols: Vec<(i32, i32)> = self
-            .server
-            .players
-            .iter()
-            .filter(|sp| {
-                sp.server_simulated
-                    && sp.connected
-                    && sp.combat.dead
-                    && sp.spawn_pos.is_finite()
-            })
-            .map(|sp| crate::chunk_stream::column_of(sp.spawn_pos))
-            .collect();
+        let mut cols = Vec::new();
+        for sp in &self.server.players {
+            if !sp.server_simulated || !sp.connected || !sp.combat.dead {
+                continue;
+            }
+            if sp.spawn_pos.is_finite() {
+                cols.push(crate::chunk_stream::column_of(sp.spawn_pos));
+            }
+            if let Some((x, _, z)) = sp.hearth_return.and_then(|choice| choice.cell(world)) {
+                cols.push(crate::chunk_stream::column_of_block(x, z));
+            }
+        }
         cols.sort_unstable();
         cols.dedup();
         cols
@@ -2518,6 +2513,8 @@ impl HostedServer {
         self.edit_queues[i].clear();
         if let Some(sp) = self.server.players.get_mut(i) {
             sp.connected = false;
+            sp.hearth_return = None;
+            sp.last_hearth_return_tick = None;
             sp.pending_intent = None;
             sp.intent_queue.clear();
             // C1 — one line on what the log-only possession check saw.
@@ -4560,20 +4557,6 @@ impl HostedServer {
             if let Some(left) = self.release_slot(i, Some("This player's life counter is exhausted. Rejoin to continue.")) { self.send_to_joined_except(i, &left); }
             return;
         };
-        let column = crate::chunk_stream::column_of(sp.spawn_pos);
-        // C2a — a bed spawn can be anywhere, far from every column an owning
-        // server keeps loaded (its players' and the world spawn's): it loads
-        // that one column itself, once the respawn is due. A lent world's is
-        // the host client's to stream (`lent_respawn_columns`).
-        if !self.lends_host_world()
-            && sp.combat.dead
-            && sp.dead_ticks >= crate::server::MIN_DEAD_TICKS_BEFORE_RESPAWN
-        {
-            self.server.ensure_column_loaded(column.0, column.1);
-        }
-        if !self.server.loaded_columns.contains(&column) {
-            return;
-        }
         if let Some(at) = self.server.respawn_player(i, !self.lends_host_world()) {
             // FU4a (FU3 verify L1) — a new life: edits still waiting from the
             // last one are sent back, not applied (`process_edit_group`).

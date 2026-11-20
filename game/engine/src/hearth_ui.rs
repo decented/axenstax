@@ -192,6 +192,7 @@ pub const fn ask_words(id: u8) -> Option<&'static str> {
 
 pub const QUIET_LINE: &str = "This place has gone quiet.";
 pub const RAID_CALLED_OFF: &str = "The raiders turned back.";
+pub const DEATH_KEPT: &str = "You kept everything you carried.";
 pub const SHORT_OF_HEADING: &str = "This place is short of";
 pub const ROLL_HEADING: &str = "People of this place";
 pub const OTHERS_LINE: &str = "and others";

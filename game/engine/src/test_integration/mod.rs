@@ -12,7 +12,7 @@ mod save_pristine_columns; // Spec 02 §7.5.1 — a save writes the edited colum
 pub mod villages;
 pub mod audits;
 pub mod raids;
-mod quiet_nights;
+pub(crate) mod quiet_nights;
 pub mod builder;
 pub mod salt;
 pub mod rubber;

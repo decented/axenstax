@@ -1415,8 +1415,10 @@ believed-items path.
     `safe_respawn_point` from its stored spawn, its bed [P]. Both the local respawn and `GameServer::respawn_player`
     take this order. `hearth_return` is cleared at every respawn, on leaving the world and when a joiner's slot is
     released. Clear it and the anti-loop tick at world entry, world exit and joiner slot release. The respawn
-    column gate checks the destination actually used. An owning server loads that column. A lent world relies
-    on the dead body’s own anchor within simulation distance. [D] (S4 spec check, 2026-11-18)
+    column gate checks the destination actually used. An owning server loads the columns it searches. A lent
+    world's streamer keeps the 3×3 ring around the pending Hearth as well as the bed fallback. The dry standing
+    search can reach one column past the dead body's anchor at the edge of a village Place.
+    [D] (owner, 2026-11-20)
   - **What this means, plainly.** A death inside a safe place, or from S9 inside a Lighthouse's halo, brings the
     body back at that place's Hearth with everything it carried, from any depth (a mine under the place counts, since
     height does not matter, §3.3), and the respawn refills health, hunger and breath as every respawn does
@@ -1436,6 +1438,16 @@ before forming `HostileContacts`; joiners check before `hostile_melee_tick`; spe
 The current village anchor governs the daily raid roll and warning call-off. The explicit `CalledOff` settlement refunds
 the treasury and shows its note. The terminal drain clears smoke around the anchor recorded at the warning. A
 shared campfire stays red while another Warning or Active raid covers it.
+
+**As built (S4, D2).** The local death loop and `HostedServer::handle_joiner_deaths` use the pace-guarded
+Place read at the death position. Local seats skip burial and the death marker. A joiner's replacement uses
+the folded window and debt after terminal grants settle. The joined death screen reads its own Place view.
+`HearthReturn` records the Place and incarnation at death, and the local and server respawn paths try the
+bounded dry standing search before the existing bed rule. The lent streamer anchors the Hearth ring while
+a return is pending, and `GameServer::respawn_player` checks the column it will use before reviving the body.
+A successful respawn consumes the choice and stamps the anti-loop clock only for a Hearth return.
+`world_exit::leave_world`, `reset_for_world_change`, `HostedServer::release_slot` and
+`ServerPlayer::enter_world` clear the choice and clock. Both fields are left out of the authority checkpoint.
 
 ### 6.4 To build big (`crews` at Village, `air` at Town)
 `crews` is §8. `air` (the blimp) and the Great Work are the companion spec.

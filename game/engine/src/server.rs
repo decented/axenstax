@@ -212,6 +212,8 @@ pub struct ServerPlayer {
     pub spawn_protection: u32,
     /// The last tick this body damaged a hostile.
     pub(crate) struck_hostile_tick: Option<u64>,
+    pub(crate) hearth_return: Option<crate::hearth_return::HearthReturn>,
+    pub(crate) last_hearth_return_tick: Option<u64>,
     /// MP-D2a — the armour points this joiner's latest input says it wears
     /// (`InputPacket.armour_points`). Its armour lives in its client's
     /// inventory (known debt); the server only needs the total to soak the
@@ -651,6 +653,8 @@ impl ServerPlayer {
             awaiting_reattach: false,
             spawn_protection: 0,
             struck_hostile_tick: None,
+            hearth_return: None,
+            last_hearth_return_tick: None,
             armour_points: 0,
             armour_wear_hits: 0,
             shield_latch: false,
@@ -743,6 +747,8 @@ impl ServerPlayer {
     /// no fall in progress and no death pending.
     pub fn enter_world(&mut self) {
         self.struck_hostile_tick = None;
+        self.hearth_return = None;
+        self.last_hearth_return_tick = None;
         self.death_handled = false;
         self.awaiting_join = false;
         self.awaiting_reattach = false;
@@ -3647,11 +3653,41 @@ impl GameServer {
         // columns are its client's streamer's, and the server's own world
         // outside the lend window is an empty placeholder to generate nothing into.
         let asked = sp.spawn_pos;
-        let spawn = crate::spawn_safety::safe_respawn_point(
-            &mut crate::spawn_safety::ServerRespawn { server: self, may_load },
-            asked,
-        );
+        let hearth = sp.hearth_return.and_then(|choice| choice.cell(&self.world));
+        let mut ctx = crate::spawn_safety::ServerRespawn { server: self, may_load };
+        let hearth_spawn = if let Some(cell) = hearth {
+            if !may_load && !crate::spawn_safety::hearth_columns(cell)
+                .all(|col| ctx.server.loaded_columns.contains(&col))
+            {
+                return None;
+            }
+            crate::spawn_safety::hearth_respawn_point(&mut ctx, cell)
+        } else {
+            None
+        };
+        let spawn = if let Some(at) = hearth_spawn {
+            at
+        } else {
+            // The old bed column gate still applies to a lent bed fallback.
+            if !may_load && !ctx.server.loaded_columns.contains(&crate::chunk_stream::column_of(asked)) {
+                return None;
+            }
+            crate::spawn_safety::safe_respawn_point(&mut ctx, asked)
+        };
+        let column = crate::chunk_stream::column_of(spawn);
+        if may_load {
+            let limit = crate::commands::builtins::tp::MAX_COORD;
+            if spawn.is_finite() && spawn.abs().max_element() <= limit {
+                self.ensure_column_loaded(column.0, column.1);
+            }
+        } else if !self.loaded_columns.contains(&column) {
+            return None;
+        }
         let sp = &mut self.players[idx];
+        sp.hearth_return = None;
+        if hearth_spawn.is_some() {
+            sp.last_hearth_return_tick = Some(self.tick_counter);
+        }
         // MP-D2c-1 — a respawn never keeps a seat (its death already ended
         // the ride, `end_dead_riders`; this is the backstop): the follow
         // must not pin the body back to the mount.

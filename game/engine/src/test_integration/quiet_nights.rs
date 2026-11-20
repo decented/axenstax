@@ -8,7 +8,7 @@ use crate::mob_ai::{AiState, MobAi};
 use crate::places::state::{PlaceKey, RungState, FULL};
 use crate::world::World;
 
-pub(super) fn hamlet(world: &mut World, at: [i32; 3]) {
+pub(crate) fn hamlet(world: &mut World, at: [i32; 3]) {
     world.pace = 2;
     let [x, y, z] = at;
     place_hearth(world, (x, y, z), &FOUNDER).unwrap();

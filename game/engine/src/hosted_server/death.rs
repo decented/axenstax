@@ -17,9 +17,14 @@ impl HostedServer {
             sp.open_container = None;
             sp.container_sent.open_kind = None;
             sp.container_sent.seen = None;
-            let mut window = crate::window_events::effective_window(sp);
+            let place = crate::hearth_return::death_place(&self.server.world, pos);
+            sp.hearth_return = crate::hearth_return::HearthReturn::at_death(
+                &self.server.world, place, sp.last_hearth_return_tick, self.server.tick_counter,
+            );
+            let crate::window_events::EffectiveFold { mut window, debt, .. } =
+                crate::window_events::effective_window_and_debt(sp);
             let mut grave_at = None;
-            if !self.server.world.keep_inventory && !self.server.play_mode.is_creative() {
+            if place.is_none() && !self.server.world.keep_inventory && !self.server.play_mode.is_creative() {
                 // Held things drop (the bag and the off-hand item); armour, the
                 // cursor and the craft grid stay. Plans stay where they are.
                 let grave = crate::death::bury(&mut window.inv, &mut window.offhand, true);
@@ -92,10 +97,10 @@ impl HostedServer {
                     ),
                 );
             }
-            // OC — death clears the correction debt (accepted Mirror
-            // behaviour since v86): what the old life owed dies with it, on
-            // both copies. The replacement carries an empty debt, explicitly.
-            let n = self.send_inventory_sync(i, window, crate::container_window::CorrectionDebt::default());
+            // A Hamlet death keeps the current obligations with the window.
+            // Other deaths retain the existing empty debt on both copies.
+            let debt = if place.is_some() { debt } else { Default::default() };
+            let n = self.send_inventory_sync(i, window, debt);
             self.server.players[i].window_events.death_replace = Some(n);
             #[cfg(not(target_arch = "wasm32"))]
             if self.server.players[i].personal.is_some() && let Err(error) = self.start_personal(i, n, true) {

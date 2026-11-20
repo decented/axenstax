@@ -335,24 +335,74 @@ const DRY_SEARCH_RADIUS: i32 = 32;
 /// guarantee for a world whose own spawn is sea: land close by, if the loaded
 /// ground holds any.
 fn dry_land_near(world: &World, registry: &BlockRegistry, near: Vec3) -> Option<Vec3> {
+    dry_surface_near(world, registry, near, DRY_SEARCH_RADIUS, |_| true)
+}
+
+fn dry_surface_near(
+    world: &World,
+    registry: &BlockRegistry,
+    near: Vec3,
+    radius: i32,
+    acceptable: impl Fn(Vec3) -> bool,
+) -> Option<Vec3> {
     if !near.is_finite() {
         return None;
     }
     let (x, z) = (near.x.floor() as i32, near.z.floor() as i32);
-    for ring in 0..=DRY_SEARCH_RADIUS {
+    for ring in 0..=radius {
         for dz in -ring..=ring {
             for dx in -ring..=ring {
                 if dx.abs().max(dz.abs()) != ring {
                     continue;
                 }
                 let (nx, nz) = (x.saturating_add(dx), z.saturating_add(dz));
-                if let Some(y) = surface_feet(world, registry, nx, nz) {
-                    return Some(Vec3::new(nx as f32 + 0.5, y as f32, nz as f32 + 0.5));
+                if world.is_column_present_at(nx, nz)
+                    && let Some(y) = surface_feet(world, registry, nx, nz)
+                {
+                    let at = Vec3::new(nx as f32 + 0.5, y as f32, nz as f32 + 0.5);
+                    if acceptable(at) {
+                        return Some(at);
+                    }
                 }
             }
         }
     }
     None
+}
+
+fn hearth_position((x, y, z): crate::places::state::Cell) -> Vec3 {
+    Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5)
+}
+
+pub(crate) fn hearth_columns(cell: crate::places::state::Cell) -> impl Iterator<Item = (i32, i32)> {
+    columns_round(hearth_position(cell))
+}
+
+/// Try the Hearth and nearby dry ground within the ordinary six-block search.
+pub(crate) fn hearth_respawn_point(
+    ctx: &mut impl RespawnWorld,
+    cell: crate::places::state::Cell,
+) -> Option<Vec3> {
+    let limit = crate::commands::builtins::tp::MAX_COORD;
+    let start = hearth_position(cell);
+    if start.abs().max_element() > limit {
+        return None;
+    }
+    let loaded: Vec<_> = hearth_columns(cell)
+        .filter(|&(cx, cz)| ctx.ensure_respawn_column(cx, cz))
+        .collect();
+    if !loaded.is_empty() {
+        ctx.respawn_loaded(&loaded);
+    }
+    let (world, registry, _) = ctx.respawn_parts();
+    let accepts = |pos| is_dry_standing(world, registry, pos)
+        && can_stand_exactly(world, registry, pos);
+    let at = settle(world, registry, start);
+    if accepts(at) {
+        Some(at)
+    } else {
+        dry_surface_near(world, registry, start, SEARCH_RADIUS, accepts)
+    }
 }
 
 /// Is `pos` a place to stand on dry land: feet and head cells open, and a

@@ -426,7 +426,7 @@ fn stream_frame(
 ) {
     use crate::chunk_stream::{client_stream_anchors, plan_stream_step_for};
     let joiners = hs.lent_joiner_columns();
-    let respawns = hs.lent_respawn_columns();
+    let respawns = hs.lent_respawn_columns(&host.world);
     let anchors = client_stream_anchors(&[host_col], rd, false, &joiners, &respawns);
     let mut nearest = vec![host_col];
     nearest.extend_from_slice(&joiners);
@@ -503,7 +503,7 @@ fn a_joiner_who_dies_far_from_home_respawns_only_once_its_spawn_column_loads() {
         host.lend_tick(&mut hs);
     }
     assert!(hs.server.players[slot].combat.dead);
-    assert_eq!(hs.lent_respawn_columns(), vec![spawn_col], "a dead joiner's spawn is an anchor");
+    assert_eq!(hs.lent_respawn_columns(&host.world), vec![spawn_col], "a dead joiner's spawn is an anchor");
     while client.try_recv_from_server().is_some() {}
 
     // Asked at once — before the streamer has loaded it — the Respawn is
@@ -676,4 +676,56 @@ fn a_lending_hosts_seat_is_not_chased_in_a_hamlet() {
         )), !quiet);
         host.ecs.despawn(mob).unwrap();
     }
+}
+
+#[test]
+fn a_lent_hearth_return_waits_for_the_dry_destination_across_the_place_edge() {
+    use crate::places::state::{PlaceKey, PlaceKind};
+    use crate::transport::ClientTransport;
+
+    let (mut hs, mut host) = start_lent("hearth-edge-respawn");
+    let (client, slot) = join_guest_lent(&mut hs, &mut host, "Traveller");
+    hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    let key = PlaceKey::new(0, 0);
+    super::quiet_nights::hamlet(&mut host.world, [0, 200, 0]);
+    let village = host.world.places.places.get_mut(&key).unwrap();
+    village.kind = PlaceKind::Village;
+    village.hearth = None;
+    host.world.set_block(0, 200, 0, block::AIR);
+    super::places::place_hearth(&mut host.world, (79, 200, 0), &super::places::FOUNDER).unwrap();
+    let dry = glam::Vec3::new(80.5, 201.0, 0.5);
+    let radius = crate::spawn_safety::SEARCH_RADIUS;
+    for dx in -radius..=radius {
+        for dz in -radius..=radius {
+            if (dx, dz) == (1, 0) {
+                host.world.set_block(80, 200, 0, block::STONE);
+                continue;
+            }
+            host.world.set_block(79 + dx, 201, dz, block::LAVA);
+        }
+    }
+    let sp = &mut hs.server.players[slot];
+    sp.player.pos = glam::Vec3::new(-63.5, 180.0, 0.5);
+    sp.spawn_pos = glam::Vec3::new(600.5, 100.0, 600.5);
+    assert!(hs.server.report_player_death(slot));
+    host.lend_tick(&mut hs);
+    assert!(hs.server.players[slot].hearth_return.is_some());
+    let cols = hs.lent_respawn_columns(&host.world);
+    assert_eq!(cols, [(4, 0), (37, 37)], "Hearth ring and bed fallback");
+    assert_eq!(crate::chunk_stream::column_of(dry), (5, 0));
+    assert_eq!(hs.lent_joiner_columns(), [(-4, 0)]);
+    assert_eq!(crate::chunk_stream::LENT_JOINER_SIM_DISTANCE, 8);
+    let cell = (79, 200, 0);
+    host.loaded_columns.extend(crate::spawn_safety::hearth_columns(cell));
+    host.loaded_columns.remove(&(5, 0));
+
+    hs.server.players[slot].dead_ticks = crate::server::MIN_DEAD_TICKS_BEFORE_RESPAWN;
+    let ask = || client.send_to_server(&protocol::serialize_packet(protocol::PacketType::Respawn, &()));
+    ask();
+    host.lend_tick(&mut hs);
+    assert!(respawns_seen(&client).is_empty() && hs.server.players[slot].combat.dead);
+    host.loaded_columns.insert((5, 0));
+    ask();
+    host.lend_tick(&mut hs);
+    assert_eq!(respawns_seen(&client), [dry]);
 }

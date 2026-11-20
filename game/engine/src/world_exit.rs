@@ -619,6 +619,9 @@ impl crate::GameState {
         self.place_edges.clear();
         for seat in &mut self.players {
             seat.struck_hostile_tick = None;
+            seat.hearth_return = None;
+            seat.last_hearth_return_tick = None;
+            seat.death_kept_at_hearth = false;
         }
         self.standing_show.clear();
         for p in &mut self.players {

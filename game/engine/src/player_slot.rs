@@ -44,6 +44,8 @@ pub struct PlayerSlot {
     pub combat: PlayerCombat,
     /// The last tick this body damaged a hostile.
     pub(crate) struck_hostile_tick: Option<u64>,
+    pub(crate) hearth_return: Option<crate::hearth_return::HearthReturn>,
+    pub(crate) last_hearth_return_tick: Option<u64>,
     /// Currently selected hotbar slot.
     pub hotbar_slot: usize,
     /// Earliest tick at which the mouse-wheel may advance the hotbar again.
@@ -396,6 +398,8 @@ pub struct PlayerSlot {
     /// screen's "Your items are in a grave at x, y, z" line. Cleared at each
     /// death, set when a grave is placed. Transient.
     pub last_grave: Option<[i32; 3]>,
+    /// Death-screen presentation for the current death.
+    pub(crate) death_kept_at_hearth: bool,
 }
 
 impl PlayerSlot {
@@ -493,6 +497,8 @@ impl PlayerSlot {
             inventory: Inventory::new_client(),
             combat: PlayerCombat::new(),
             struck_hostile_tick: None,
+            hearth_return: None,
+            last_hearth_return_tick: None,
             hotbar_slot: 0,
             hotbar_scroll_ready_tick: 0,
             drop_ready_tick: 0,
@@ -570,6 +576,7 @@ impl PlayerSlot {
             mirror_mount: None,
             worldedit: crate::worldedit::WorldEditSession::default(),
             last_grave: None,
+            death_kept_at_hearth: false,
         }
     }
 

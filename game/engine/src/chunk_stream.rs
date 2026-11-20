@@ -69,7 +69,7 @@ impl super::GameState {
         let respawn_cols = respawn_anchor_columns(
             self.hosted_server
                 .as_ref()
-                .map(|hs| hs.lent_respawn_columns())
+                .map(|hs| hs.lent_respawn_columns(&self.world))
                 .unwrap_or_default(),
             world_spawn_chunk(&self.world, &self.biome_gen),
         );

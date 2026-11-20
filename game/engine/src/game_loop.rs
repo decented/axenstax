@@ -3257,6 +3257,9 @@ impl super::GameState {
         self.place_edges.clear();
         for seat in &mut self.players {
             seat.struck_hostile_tick = None;
+            seat.hearth_return = None;
+            seat.last_hearth_return_tick = None;
+            seat.death_kept_at_hearth = false;
         }
         self.standing_show.clear();
         self.bloom_present.reset();
@@ -8046,14 +8049,24 @@ impl super::GameState {
                 // W2 — the death screen's grave line; set below if a grave
                 // is actually placed this death.
                 if !self.joined() { self.players[i].last_grave = None; }
-                // #6 — drop a death marker where the player fell, regardless of
-                // keep-inventory, so the map shows the way back (rolling, capped).
                 let dp = self.players[i].player.pos;
-                crate::waypoint::push_death_marker(
-                    &mut self.world.waypoints,
-                    [dp.x.floor() as i32, dp.y.floor() as i32, dp.z.floor() as i32],
-                );
-                if self.joined() || self.world.keep_inventory {
+                let [x, y, z] = [dp.x.floor() as i32, dp.y.floor() as i32, dp.z.floor() as i32];
+                let seat = &mut self.players[i];
+                seat.death_kept_at_hearth = if let Some(client) = &self.remote_client {
+                    self.world.pace != 0 && seat.last_grave.is_none()
+                        && crate::places_client::safe_at(client.remote_places(), x, z).is_some()
+                } else {
+                    let place = crate::hearth_return::death_place(&self.world, dp);
+                    seat.hearth_return = crate::hearth_return::HearthReturn::at_death(
+                        &self.world, place, seat.last_hearth_return_tick, self.tick_counter,
+                    );
+                    place.is_some()
+                };
+                let kept_at_hearth = seat.death_kept_at_hearth;
+                if !kept_at_hearth {
+                    crate::waypoint::push_death_marker(&mut self.world.waypoints, [x, y, z]);
+                }
+                if self.joined() || self.world.keep_inventory || kept_at_hearth {
                     // Keep-inventory worlds (e.g. blank-canvas / parkour): the
                     // inventory survives death untouched — no grave, no scatter.
                 } else {
@@ -8115,8 +8128,15 @@ impl super::GameState {
             if self.players[i].combat.should_respawn() {
                 self.players[i].combat.respawn();
                 let asked = self.players[i].spawn_pos;
+                let choice = self.players[i].hearth_return.take();
+                self.players[i].death_kept_at_hearth = false;
                 let spawn = if self.joined() {
                     asked
+                } else if let Some(at) = choice.and_then(|choice| choice.cell(&self.world))
+                    .and_then(|cell| crate::spawn_safety::hearth_respawn_point(self, cell))
+                {
+                    self.players[i].last_hearth_return_tick = Some(self.tick_counter);
+                    at
                 } else {
                     crate::spawn_safety::safe_respawn_point(self, asked)
                 };
@@ -18937,8 +18957,12 @@ impl super::GameState {
                 // W2 — say what happened, and where the items went.
                 let cause_line =
                     crate::survival::death_message(self.players[pidx].combat.last_damage);
-                let grave_line =
-                    self.players[pidx].last_grave.map(crate::survival::grave_message);
+                let seat = &self.players[pidx];
+                let grave_line = if seat.death_kept_at_hearth {
+                    Some(crate::hearth_ui::DEATH_KEPT.to_string())
+                } else {
+                    seat.last_grave.map(crate::survival::grave_message)
+                };
                 // Per-seat respawn inputs (no auto-respawn — W2 2026-10-06):
                 // the button (mouse / touch tap) for anyone with a pointer;
                 // Enter for the keyboard seat (P1 only, never while chat owns
@@ -23198,6 +23222,7 @@ impl super::GameState {
                     // death-screen line.
                     crate::remote_client::OwnLifeEvent::GraveAt(cell) => {
                         self.players[0].last_grave = Some(cell);
+                        self.players[0].death_kept_at_hearth = false;
                         self.toast = Some((format!("Your grave is at {}, {}, {} — go and reclaim it", cell[0], cell[1], cell[2]), Instant::now() + Duration::from_secs(6)));
                     }
                     crate::remote_client::OwnLifeEvent::Died(cause) => {
@@ -23235,6 +23260,7 @@ impl super::GameState {
                         if let Some(client) = self.remote_client.as_mut() && !client.apply_actor_respawn(respawns) { continue; }
                         if let Some(client) = self.remote_client.as_mut() { let life = client.applied_actor_respawns(); if let Some(inbox) = &mut client.personal_inbox { inbox.life = life; } }
                         self.players[0].last_grave = None;
+                        self.players[0].death_kept_at_hearth = false;
                         // Back at full health: nothing reported before the
                         // death still applies.
                         self.own_health.reset();
