@@ -116,6 +116,7 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         awaiting_reattach: _,
         // encoded
         spawn_protection: _,
+        struck_hostile_tick: _,
         // encoded
         armour_points: _,
         // encoded

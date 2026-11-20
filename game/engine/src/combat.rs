@@ -886,6 +886,27 @@ pub struct Swing<'a> {
     pub base_damage: f32,
 }
 
+#[derive(Clone, Copy)]
+struct HostileStrike(Attacker);
+
+/// Stamp actual damage to a hostile for the Place protection window.
+pub(crate) fn note_hostile_strike(ecs: &mut hecs::World, target: hecs::Entity, attacker: Attacker) {
+    let hostile = ecs.get::<&crate::entity::MobKind>(target).is_ok_and(|kind| {
+        crate::mob::mob_def(kind.0).category == crate::mob::MobCategory::Hostile
+    });
+    if hostile {
+        let _ = ecs.insert_one(target, HostileStrike(attacker));
+    }
+}
+
+pub(crate) fn take_hostile_strikes(ecs: &mut hecs::World) -> Vec<Attacker> {
+    let strikes: Vec<_> = ecs.query::<&HostileStrike>().iter().map(|(id, mark)| (id, mark.0)).collect();
+    strikes.into_iter().map(|(id, attacker)| {
+        let _ = ecs.remove_one::<HostileStrike>(id);
+        attacker
+    }).collect()
+}
+
 /// Land a swing on `target_id`: damage (×crit), knockback, `LastAttacker`,
 /// the prey/Bear/Hyena reactions, and the #23 sweep over everything else in
 /// the arc. The one melee rule, run by single-player's [`player_attack`] and
@@ -924,6 +945,7 @@ pub fn strike(ecs: &mut hecs::World, target_id: hecs::Entity, swing: &Swing) -> 
     // any prior LastAttacker so the most recent damaging hit wins.
     if damage_landed {
         let _ = ecs.insert_one(target_id, LastAttacker(attacker));
+        note_hostile_strike(ecs, target_id, attacker);
         spook_if_prey(ecs, target_id);
         if let Some(slot) = attacker.slot() {
             notify_hit_bear_or_hyena(ecs, target_id, slot);
@@ -970,6 +992,7 @@ pub fn strike(ecs: &mut hecs::World, target_id: hecs::Entity, swing: &Swing) -> 
                 }
             if landed {
                 let _ = ecs.insert_one(oid, LastAttacker(attacker));
+                note_hostile_strike(ecs, oid, attacker);
                 spook_if_prey(ecs, oid);
                 if let Some(slot) = attacker.slot() {
                     notify_hit_bear_or_hyena(ecs, oid, slot);

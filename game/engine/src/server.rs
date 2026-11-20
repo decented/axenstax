@@ -210,6 +210,8 @@ pub struct ServerPlayer {
     /// [`ServerPlayer::enter_world`] and `GameServer::respawn_player`, ended
     /// early by a hit on a mob; 0 otherwise.
     pub spawn_protection: u32,
+    /// The last tick this body damaged a hostile.
+    pub(crate) struck_hostile_tick: Option<u64>,
     /// MP-D2a — the armour points this joiner's latest input says it wears
     /// (`InputPacket.armour_points`). Its armour lives in its client's
     /// inventory (known debt); the server only needs the total to soak the
@@ -648,6 +650,7 @@ impl ServerPlayer {
             awaiting_join: false,
             awaiting_reattach: false,
             spawn_protection: 0,
+            struck_hostile_tick: None,
             armour_points: 0,
             armour_wear_hits: 0,
             shield_latch: false,
@@ -739,6 +742,7 @@ impl ServerPlayer {
     /// hunger and breath, whatever was done to the copy while it waited, with
     /// no fall in progress and no death pending.
     pub fn enter_world(&mut self) {
+        self.struck_hostile_tick = None;
         self.death_handled = false;
         self.awaiting_join = false;
         self.awaiting_reattach = false;
@@ -2467,7 +2471,7 @@ impl GameServer {
         // What lands on a local slot's player (a lent world's host players)
         // is queued in `sim_events` for its client; a joiner's lands now.
         let bodies = self.mob_bodies();
-        let targets = self.mob_targets();
+        let (player_positions, targets) = self.mob_targets();
         if self.runs(SimSystem::Products) {
             crate::sim_mobs::products(&mut self.ecs, self.tick_counter);
         }
@@ -2505,7 +2509,7 @@ impl GameServer {
         if self.runs(SimSystem::MobAi) {
             crate::sim_mobs::pre_pass(&mut self.ecs, &targets, eff_world_time);
             crate::sim_mobs::golems(&mut self.ecs);
-            crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &targets);
+            crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &player_positions, &targets);
         }
         let mut mob_events = crate::sim_mobs::SimEvents::default();
         if self.runs(SimSystem::Breeding) {
@@ -2629,6 +2633,9 @@ impl GameServer {
             let sneaking: std::collections::HashMap<usize, bool> =
                 self.players.iter().enumerate().map(|(i, sp)| (i, sp.last_sneak)).collect();
             crate::entity::tick_projectiles(&mut self.ecs, &self.world, &self.registry, &sneaking);
+            for attacker in crate::combat::take_hostile_strikes(&mut self.ecs) {
+                self.record_joiner_hostile_strike(attacker);
+            }
         }
         if self.runs(SimSystem::ItemLifetimes) {
             crate::entity::tick_item_lifetimes(&mut self.ecs);
@@ -3186,7 +3193,10 @@ impl GameServer {
             let here = if sp.server_simulated { sp.is_in_world() } else { sp.connected };
             bodies.positions.push(if here { sp.player.pos } else { crate::species_ai::ABSENT_PLAYER });
             bodies.yaws.push(sp.yaw);
-            bodies.spawn_protected.push(sp.server_simulated && crate::spawn_protection::shielded(sp));
+            bodies.spawn_protected.push(
+                (sp.server_simulated && crate::spawn_protection::shielded(sp))
+                    || crate::places::boons::protects_body(&self.world.places, self.world.pace, sp.player.pos, self.tick_counter, sp.struck_hostile_tick),
+            );
             if here && !sp.server_simulated {
                 bodies.local_slots.push(slot);
             }
@@ -3205,17 +3215,23 @@ impl GameServer {
     /// (`spawn_protection::targetable_pos`: a protected joiner is no target).
     /// A lent world's local slots are its host players, listed as their
     /// client always listed them (every connected seat, at its body).
-    fn mob_targets(&self) -> Vec<Vec3> {
+    fn mob_targets(&self) -> (Vec<Vec3>, Vec<Vec3>) {
         self.players
             .iter()
-            .filter_map(|sp| {
-                if self.lent && !sp.server_simulated {
-                    sp.connected.then_some(sp.player.pos)
-                } else {
-                    sp.is_present_and_alive().then(|| crate::spawn_protection::targetable_pos(sp))
-                }
+            .filter(|sp| {
+                if self.lent && !sp.server_simulated { sp.connected } else { sp.is_present_and_alive() }
             })
-            .collect()
+            .map(|sp| {
+                let pos = sp.player.pos;
+                let visible = crate::spawn_protection::targetable_pos(sp);
+                let target = if crate::places::boons::recently_struck_hostile(self.tick_counter, sp.struck_hostile_tick) {
+                    visible
+                } else {
+                    crate::places::boons::targetable_pos(&self.world.places, self.world.pace, visible)
+                };
+                (pos, target)
+            })
+            .unzip()
     }
 
     /// D4 slice 3 — whom Satoshi walks to when summoned: a lent world's
@@ -3288,7 +3304,9 @@ impl GameServer {
         // physics.
         if self.lent {
             for (slot, sp) in self.players.iter().enumerate() {
-                if sp.server_simulated || !sp.connected {
+                if sp.server_simulated || !sp.connected
+                    || crate::places::boons::protects_body(&self.world.places, self.world.pace, sp.player.pos, self.tick_counter, sp.struck_hostile_tick)
+                {
                     continue;
                 }
                 let contacts = crate::combat::hostiles_in_reach(&self.ecs, sp.player.pos);
@@ -3308,7 +3326,9 @@ impl GameServer {
             // MP-D2b — every hit that lands wears the joiner's armour once
             // (reported as `ArmourWorn`), the single-player rule
             // (`combat::tick_mob_attacks`, `take_damage_with_armour_from`).
-            if hostiles_attack && !crate::spawn_protection::shielded(sp) {
+            if hostiles_attack && !crate::spawn_protection::shielded(sp)
+                && !crate::places::boons::protects_body(&self.world.places, self.world.pace, sp.player.pos, self.tick_counter, sp.struck_hostile_tick)
+            {
                 let pos = sp.player.pos;
                 let mut shield = sp.shield_ctx();
                 let landed = crate::combat::hostile_melee_tick(
@@ -3363,9 +3383,9 @@ impl GameServer {
         if !sp.server_simulated || !sp.is_present_and_alive() {
             return false;
         }
-        if crate::spawn_protection::shielded(sp)
-            && matches!(cause, crate::survival::DamageCause::Mob(kind)
-                if crate::mob::mob_def(kind).category == crate::mob::MobCategory::Hostile)
+        if crate::places::boons::hostile_cause(cause)
+            && (crate::spawn_protection::shielded(sp)
+                || crate::places::boons::protects_body(&self.world.places, self.world.pace, sp.player.pos, self.tick_counter, sp.struck_hostile_tick))
         {
             return false;
         }
@@ -3388,6 +3408,14 @@ impl GameServer {
             sp.player.velocity += knock;
         }
         landed
+    }
+
+    pub(crate) fn record_joiner_hostile_strike(&mut self, attacker: crate::combat::Attacker) {
+        if let crate::combat::Attacker::Remote { slot, generation } = attacker
+            && self.is_joiner_of_gen(slot, generation)
+        {
+            self.players[slot].struck_hostile_tick = Some(self.tick_counter);
+        }
     }
 
     /// Is `slot` held by the joiner connection of generation `generation` — the one

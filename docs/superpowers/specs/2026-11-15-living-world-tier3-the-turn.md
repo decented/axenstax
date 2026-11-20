@@ -1426,6 +1426,16 @@ believed-items path.
   and the body has no grave marker when this rule applies. Pace zero leaves S4 inactive even when a save retains Places. The Place table is preserved [D] (owner, 2026-11-20). Creative reads the frozen Place
   table. The protection requires an alive Place until S9 introduces halos. [D] (S4 spec check, 2026-11-18)
 
+**As built (S4, D1).** The pace guard in `places::boons::quiet_place_at` preserves saved Place rows at pace zero. The
+standalone brigand pre-pass and generic AI and the server's target lists hide bodies through `targetable_pos`. Prey flight
+reads the raw positions. Both species body builders pass the protection flag to bear, hyena and shark targeting.
+Local and server melee and owned projectile hits record a strike only on actual damage to a Hostile. Both paths use
+the 200-tick window for targeting and contact. Standalone checks before `tick_mob_attacks`; the lent server checks
+before forming `HostileContacts`; joiners check before `hostile_melee_tick`; species hits check in
+`land_hit_on_joiner` and the local `SimEvent::Hit` arm. Night spawning checks each candidate and each hyena offset.
+The village anchor governs the daily raid roll and warning call-off. The explicit `CalledOff` settlement refunds the
+treasury and shows its note, then the terminal drain clears warning smoke.
+
 ### 6.4 To build big (`crews` at Village, `air` at Town)
 `crews` is §8. `air` (the blimp) and the Great Work are the companion spec.
 

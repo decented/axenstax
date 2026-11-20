@@ -527,3 +527,50 @@ fn leaderboard_top_defenders_via_world_state() {
     let top = top_defenders(&world.raid_kills, vid, 3);
     assert_eq!(top, vec![(p1, 22), (p0, 14), (p2, 3)]);
 }
+
+
+#[test]
+fn no_raid_is_rolled_for_a_safe_village() {
+    let bg = BiomeGenerator::new(42, crate::biome::Generator::V2);
+    let village = (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z)))
+        .find(|&id| raid::house_count_for_village(&bg, id) >= raid::MIN_ELIGIBLE_HOUSES)
+        .expect("the fixture has an eligible village");
+    let treasury = 100_000;
+    let day = (1..1000).find(|&day| raid::roll_for_day(bg.seed, village, day, treasury).is_some()).unwrap();
+    let (mut world, ecs) = make_eligible_world([0, 64, 0], village, treasury, 10);
+    let mut control = make_eligible_world([0, 64, 0], village, treasury, 10).0;
+    assert_eq!(raid::tick_scheduler_daily(&mut control, &ecs, &bg, day, 100).len(), 1);
+    super::quiet_nights::hamlet(&mut world, [0, 64, 0]);
+    assert!(raid::tick_scheduler_daily(&mut world, &ecs, &bg, day, 100).is_empty());
+    assert_eq!(world.raid_scheduler.last_rolled_day, day);
+    assert_eq!(world.village_treasuries[&village], treasury);
+}
+
+#[test]
+fn a_raid_warning_is_called_off_when_its_village_becomes_safe() {
+    let (mut world, _) = make_eligible_world([0, 64, 0], (0, 0), 900, 10);
+    let warning = Raid::new_warning(1, (0, 0), [0, 64, 0], WaveKind::Small, 100, 1000);
+    let due = warning.spawn_tick();
+    world.active_raids.push(warning);
+    let campfire = (1, 64, 0);
+    world.set_block(campfire.0, campfire.1, campfire.2, crate::block::CAMPFIRE);
+    world.insert_campfire(campfire, crate::campfire::CampfireData::default());
+    raid::set_warning_on_village_campfires(&mut world, (0, 0), true);
+    assert!(world.campfire_at(campfire).unwrap().raid_warning_active);
+    assert!(raid::tick_raids(&mut world, due - 1).1.is_empty());
+    super::quiet_nights::hamlet(&mut world, [0, 64, 0]);
+    let (spawns, resolutions) = raid::tick_raids(&mut world, due);
+    assert!(spawns.is_empty());
+    assert_eq!(resolutions.len(), 1);
+    assert_eq!(resolutions[0].status, RaidStatus::CalledOff);
+    assert_eq!(resolutions[0].treasury_drain, 100);
+    assert!(world.active_raids[0].is_terminal());
+    assert!(raid::active_raid_for_village(&world, (0, 0)).is_none());
+    let toast = raid::settle_call_off(&mut world, resolutions.into_iter().next().unwrap());
+    assert_eq!(toast, "The raiders turned back.");
+    assert_eq!(world.village_treasuries[&(0, 0)], 1000);
+    assert!(!raid::drain_terminal_raids(&mut world).is_empty());
+    assert!(!world.campfire_at(campfire).unwrap().raid_warning_active);
+    assert!(world.active_raids.is_empty());
+    assert!(raid::tick_raids(&mut world, due + 1).1.is_empty());
+}

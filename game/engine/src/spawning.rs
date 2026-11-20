@@ -128,15 +128,10 @@ pub fn tick_mob_spawning(
                         if matches!(kind, MobType::Hyena) {
                             // HP-2 pack-spawn. 2-4 hyenas in a tight cluster.
                             let pack = hyena_ai::pack_size_for_seed(h);
-                            for (dx, dz) in hyena_ai::pack_offsets(pack) {
-                                let p = Vec3::new(
-                                    spawn_pos.x + dx as f32,
-                                    spawn_pos.y,
-                                    spawn_pos.z + dz as f32,
-                                );
-                                spawn_night_mob(ecs, MobType::Hyena, p);
+                            for pos in night_hyena_positions(&world.places, world.pace, spawn_pos, pack) {
+                                spawn_night_mob(ecs, MobType::Hyena, pos);
                             }
-                        } else {
+                        } else if night_spawn_allowed(&world.places, world.pace, spawn_pos) {
                             spawn_night_mob(ecs, kind, spawn_pos);
                         }
                     }
@@ -144,6 +139,22 @@ pub fn tick_mob_spawning(
             }
         }
     }
+}
+
+pub(crate) fn night_hyena_positions(
+    places: &crate::places::state::Places,
+    pace: u8,
+    origin: Vec3,
+    pack: u32,
+) -> impl Iterator<Item = Vec3> + '_ {
+    hyena_ai::pack_offsets(pack)
+        .into_iter()
+        .map(move |(dx, dz)| origin + Vec3::new(dx as f32, 0.0, dz as f32))
+        .filter(move |&pos| night_spawn_allowed(places, pace, pos))
+}
+
+fn night_spawn_allowed(places: &crate::places::state::Places, pace: u8, pos: Vec3) -> bool {
+    crate::places::boons::quiet_place_at(places, pace, pos.x.floor() as i32, pos.z.floor() as i32).is_none()
 }
 
 /// Phase B1 review — despawn every night spawn standing in a column that is not

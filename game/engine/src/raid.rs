@@ -208,6 +208,8 @@ pub enum RaidStatus {
     /// Deadline expired with mobs still alive. Reputation penalty
     /// applied; no bounty.
     Failed,
+    /// The village gained quiet nights before the wave was due.
+    CalledOff,
 }
 
 /// One in-flight raid. Lives in `World::active_raids`. The
@@ -286,7 +288,7 @@ impl Raid {
     }
 
     pub fn is_terminal(&self) -> bool {
-        matches!(self.status, RaidStatus::Cleared | RaidStatus::Failed)
+        matches!(self.status, RaidStatus::Cleared | RaidStatus::Failed | RaidStatus::CalledOff)
     }
 }
 
@@ -546,6 +548,9 @@ pub fn tick_scheduler_daily(
     let mut scheduled: Vec<RaidId> = Vec::new();
 
     for (vid, anchor) in anchors {
+        if crate::places::boons::quiet_place_at(&world.places, world.pace, anchor[0], anchor[2]).is_some() {
+            continue;
+        }
         // Skip villages that already have an active (non-terminal) raid.
         let already = world
             .active_raids
@@ -650,10 +655,24 @@ pub struct RaidResolution {
     pub killing_blow: Option<usize>,
 }
 
+/// Refund a wave that turned back, before any defender rewards or penalties.
+pub(crate) fn settle_call_off(world: &mut crate::world::World, resolution: RaidResolution) -> &'static str {
+    credit_treasury(&mut world.village_treasuries, resolution.village_id, resolution.treasury_drain);
+    crate::hearth_ui::RAID_CALLED_OFF
+}
+
+/// Remove completed raids and return the chunks whose warning smoke changed.
+pub(crate) fn drain_terminal_raids(world: &mut crate::world::World) -> Vec<(i32, i32, i32)> {
+    let terminal: Vec<_> = world.active_raids.iter().filter(|r| r.is_terminal()).map(|r| r.village_id).collect();
+    world.active_raids.retain(|r| !r.is_terminal());
+    terminal.into_iter().flat_map(|vid| set_warning_on_village_campfires(world, vid, false)).collect()
+}
+
 /// Spec 22 Phase 4 + Phase 6 — per-tick raid lifecycle update.
 ///
 /// For each active raid:
-/// - `Warning` + tick ≥ spawn_tick → spawn the wave's mobs at the
+/// - `Warning` + tick ≥ spawn_tick in a village with quiet nights → `CalledOff`.
+/// - Otherwise, `Warning` + tick ≥ spawn_tick → spawn the wave's mobs at the
 ///   perimeter, flip to `Active`, tag each spawned mob with
 ///   `RaidMember(raid_id)` (entity attachment happens in game_loop —
 ///   this fn just produces the spawn list).
@@ -661,7 +680,7 @@ pub struct RaidResolution {
 /// - `Active` + tick ≥ deadline → flip to `Failed`.
 ///
 /// Returns the spawn list (for `Warning -> Active` transitions) plus
-/// the resolutions for `Cleared` / `Failed` raids that the caller
+/// the resolutions for `Cleared`, `Failed` and `CalledOff` raids that the caller
 /// settles. Terminal raids are NOT removed from `world.active_raids`
 /// here — the caller drains them after applying the resolution so the
 /// PlayerSlot reputation + sats updates have the contribution table.
@@ -676,6 +695,19 @@ pub fn tick_raids(
         match raid.status {
             RaidStatus::Warning => {
                 if current_tick >= raid.spawn_tick() {
+                    let [x, _, z] = raid.village_anchor;
+                    if crate::places::boons::quiet_place_at(&world.places, world.pace, x, z).is_some() {
+                        raid.status = RaidStatus::CalledOff;
+                        resolutions.push(RaidResolution {
+                            raid_id: raid.id,
+                            village_id: raid.village_id,
+                            status: RaidStatus::CalledOff,
+                            treasury_drain: raid.treasury_drain,
+                            contribution_table: raid.contribution_table.clone(),
+                            killing_blow: raid.killing_blow,
+                        });
+                        continue;
+                    }
                     // Build the spawn list deterministically.
                     let mut spawns: Vec<(MobType, glam::Vec3)> = Vec::new();
                     let mut i = 0u32;
@@ -717,7 +749,7 @@ pub fn tick_raids(
                     }
             }
             // Terminal — should have been drained last tick. Skip.
-            RaidStatus::Cleared | RaidStatus::Failed => {}
+            RaidStatus::Cleared | RaidStatus::Failed | RaidStatus::CalledOff => {}
         }
     }
     (to_spawn, resolutions)

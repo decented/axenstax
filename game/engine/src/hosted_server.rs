@@ -2895,6 +2895,9 @@ impl HostedServer {
                 base_damage,
             },
         );
+        for attacker in crate::combat::take_hostile_strikes(&mut self.server.ecs) {
+            self.server.record_joiner_hostile_strike(attacker);
+        }
         let kick =
             crate::combat::after_swing(&mut self.server.ecs, target, &key, None, sneak, eye, tick);
         if let Some(kick) = kick {

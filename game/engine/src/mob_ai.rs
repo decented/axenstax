@@ -136,11 +136,22 @@ fn respects_cat_ward(kind: MobType) -> bool {
 }
 
 /// Run one AI tick for all mobs. Call at 20 TPS.
+#[cfg(test)]
 pub fn tick_mob_ai(
+    ecs: &mut hecs::World,
+    world: &crate::world::World,
+    registry: &BlockRegistry,
+    player_positions: &[Vec3],
+) {
+    tick_mob_ai_with_targets(ecs, world, registry, player_positions, player_positions);
+}
+
+pub fn tick_mob_ai_with_targets(
     ecs: &mut hecs::World,
     world: &World,
     registry: &BlockRegistry,
     player_positions: &[Vec3],
+    hostile_targets: &[Vec3],
 ) {
     if player_positions.is_empty() { return; }
 
@@ -248,16 +259,17 @@ pub fn tick_mob_ai(
         // ward. `Cow` avoids an allocation for the common case (no cats,
         // or a non-ward species) where the raw `player_positions` is used
         // unfiltered.
+        let candidates = if def.category == MobCategory::Hostile { hostile_targets } else { player_positions };
         let targets: Cow<[Vec3]> = if respects_cat_ward(kind.0) && !cats.is_empty() {
             Cow::Owned(
-                player_positions
+                candidates
                     .iter()
                     .copied()
                     .filter(|&p| !companion::warded(p, &cats))
                     .collect(),
             )
         } else {
-            Cow::Borrowed(player_positions)
+            Cow::Borrowed(candidates)
         };
 
         match &ai.state {

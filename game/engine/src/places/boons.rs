@@ -76,6 +76,43 @@ pub fn safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
         .min()
 }
 
+/// The number of ticks a damaging hit opens the body to hostiles.
+pub const HOSTILE_STRIKE_TICKS: u64 = 200;
+
+pub fn recently_struck_hostile(now: u64, struck: Option<u64>) -> bool {
+    struck.is_some_and(|tick| now.saturating_sub(tick) < HOSTILE_STRIKE_TICKS)
+}
+
+/// The quiet-nights rule reads only worlds with a turn. The saved table may
+/// still contain Places when missing metadata leaves a world at pace zero.
+pub(crate) fn quiet_place_at(places: &Places, pace: u8, x: i32, z: i32) -> Option<PlaceKey> {
+    if pace == 0 { return None; }
+    safe_at(places, x, z)
+}
+
+fn in_safe_place(places: &Places, pace: u8, pos: glam::Vec3) -> bool {
+    quiet_place_at(places, pace, pos.x.floor() as i32, pos.z.floor() as i32).is_some()
+}
+
+/// The position a hostile can target when the body has no recent strike.
+pub fn targetable_pos(places: &Places, pace: u8, pos: glam::Vec3) -> glam::Vec3 {
+    if in_safe_place(places, pace, pos) {
+        crate::species_ai::ABSENT_PLAYER
+    } else {
+        pos
+    }
+}
+
+/// Whether a hostile contact should leave this body alone.
+pub fn protects_body(places: &Places, pace: u8, pos: glam::Vec3, now: u64, struck: Option<u64>) -> bool {
+    !recently_struck_hostile(now, struck) && in_safe_place(places, pace, pos)
+}
+
+pub fn hostile_cause(cause: crate::survival::DamageCause) -> bool {
+    matches!(cause, crate::survival::DamageCause::Mob(kind)
+        if crate::mob::mob_def(kind).category == crate::mob::MobCategory::Hostile)
+}
+
 /// The live Place a column is in, when the turn is on for it: not Removed, and
 /// the world is not in Creative. Quiet or not: what a seat sees at a Place's edge (T §11.4) is
 /// the place, whatever its Life; the freedoms ask `alive` as well.

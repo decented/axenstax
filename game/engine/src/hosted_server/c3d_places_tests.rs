@@ -826,3 +826,86 @@ fn a_strict_guests_break_makes_no_row_and_its_placement_does() {
     assert!(row.seen.contains(crate::places::standing::DeedKind::Built, (placed[0], placed[1], placed[2])), "and its cell is seen");
     assert_eq!(row.seen.len(crate::places::standing::DeedKind::Built), 1, "and nothing else");
 }
+
+
+#[test]
+fn a_joiner_is_not_hit_by_a_hostile_in_a_hamlet() {
+    use crate::action_identity::InventoryMode;
+    use crate::mob::MobType;
+    use crate::survival::DamageCause;
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        let mut m = super::c5_claim_tests::rig("quiet-shark", &[], true, mode);
+        let i = m.j.i;
+        let server = &mut m.j.hs.server;
+        server.difficulty = crate::survival::Difficulty::Normal;
+        let key = crate::places::state::PlaceKey::new(2, 2);
+        server.world.places.places.get_mut(&key).unwrap().rungs[1] =
+            crate::places::state::RungState { progress: crate::places::state::FULL, plentiful: true };
+        crate::spawn_protection::disarm(&mut server.players[i]);
+        assert!(crate::places::boons::safe_at(&server.world.places, 40, 40).is_some());
+        server.players[i].player.pos = glam::Vec3::new(40.5, 80.0, 40.5);
+        let health = server.players[i].combat.health;
+        for x in [40, 120] {
+            server.players[i].player.pos.x = x as f32 + 0.5;
+            server.loaded_columns.insert((x / 16, 2));
+            for dx in -1..=2 {
+                server.world.set_block(x + dx, 79, 40, crate::block::STONE);
+            }
+            let site = server.players[i].player.pos + glam::Vec3::X;
+            let mob = crate::entity::spawn_mob(&mut server.ecs, MobType::Brigand, site);
+            server.tick();
+            assert_eq!(server.players[i].combat.health < health, x == 120, "melee contact {mode:?}, x={x}");
+            server.ecs.despawn(mob).unwrap();
+        }
+        server.players[i].combat.invincible_timer = 0;
+        server.players[i].player.pos.x = 40.5;
+        assert!(!server.land_hit_on_joiner(i, 4.0, DamageCause::Mob(MobType::Shark), glam::Vec3::X, None), "{mode:?}");
+        server.players[i].player.pos.x = 120.0;
+        assert!(server.land_hit_on_joiner(i, 4.0, DamageCause::Mob(MobType::Shark), glam::Vec3::X, None), "outside control {mode:?}");
+    }
+}
+
+#[test]
+fn striking_a_hostile_exposes_the_body_to_chase_and_contact_for_200_ticks() {
+    use crate::action_identity::InventoryMode;
+    use crate::entity;
+    use crate::mob::MobType;
+    use crate::mob_ai::{AiState, MobAi};
+
+    let mut m = super::c5_claim_tests::rig("quiet-strike", &[], true, InventoryMode::Strict);
+    let i = m.j.i;
+    m.j.hs.server.difficulty = crate::survival::Difficulty::Normal;
+    let key = crate::places::state::PlaceKey::new(2, 2);
+    let server = &mut m.j.hs.server;
+    server.world.places.places.get_mut(&key).unwrap().rungs[1] =
+        crate::places::state::RungState { progress: crate::places::state::FULL, plentiful: true };
+    crate::spawn_protection::disarm(&mut server.players[i]);
+    let pos = glam::Vec3::new(40.5, 80.0, 40.5);
+    for x in 39..=43 {
+        server.world.set_block(x, 79, 40, crate::block::STONE);
+    }
+    server.loaded_columns.insert((2, 2));
+    server.players[i].player.pos = pos;
+    server.players[i].player.on_ground = true;
+    let mob_pos = pos + glam::Vec3::X;
+    let mob = entity::spawn_mob(&mut server.ecs, MobType::Brigand, mob_pos);
+    let now = server.tick_counter;
+    m.j.hs.strike_joiner_swing(i, mob, false, false, 2.0);
+    let server = &mut m.j.hs.server;
+    assert_eq!(server.players[i].struck_hostile_tick, Some(now));
+    for elapsed in [1, 199, 200] {
+        server.tick_counter = now + elapsed - 1;
+        let sp = &mut server.players[i];
+        sp.player.pos = pos;
+        sp.player.velocity = glam::Vec3::ZERO;
+        sp.combat.invincible_timer = 0;
+        let health = sp.combat.health;
+        server.ecs.get::<&mut entity::Position>(mob).unwrap().0 = mob_pos;
+        server.ecs.get::<&mut entity::Velocity>(mob).unwrap().0 = glam::Vec3::ZERO;
+        server.ecs.get::<&mut MobAi>(mob).unwrap().state = AiState::Idle { timer: 0 };
+        server.tick();
+        assert_eq!(server.players[i].combat.health < health, elapsed < 200, "contact at tick {elapsed}");
+        assert_eq!(matches!(server.ecs.get::<&MobAi>(mob).unwrap().state, AiState::Chase),
+            elapsed < 200, "chase at tick {elapsed}");
+    }
+}

@@ -921,14 +921,15 @@ pub fn tick_projectiles(
         if shielded {
             continue;
         }
-        if let Ok(mut h) = ecs.get::<&mut crate::combat::Health>(mob_id) {
-            h.take_damage(dmg);
-        }
+        let damaged = ecs.get::<&mut crate::combat::Health>(mob_id).is_ok_and(|mut h| h.take_damage(dmg));
         // Stamp the firing player as the last attacker so the kill is
         // attributed to the shooter (bounties / kill_counter), matching
         // the melee path in `combat::player_attack`. Most-recent
         // damaging hit wins, so this overwrites any prior attacker.
         if let Some(shooter) = owner {
+            if damaged {
+                crate::combat::note_hostile_strike(ecs, mob_id, shooter.who);
+            }
             let _ = ecs.insert_one(mob_id, crate::combat::LastAttacker(shooter.who));
             // Task 13 (bug-hardening, 2026-07-07) — an arrow landing on a
             // Bear or Hyena provokes it the same as a melee hit. See

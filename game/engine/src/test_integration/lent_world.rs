@@ -648,3 +648,32 @@ fn a_hosts_local_slot_never_dies_on_its_server_copy() {
     assert_eq!(hs.server.players[1].combat.health, 1.0, "its client's health, untouched");
     assert!(hs.server.players[0].is_present_and_alive());
 }
+
+
+#[test]
+fn a_lending_hosts_seat_is_not_chased_in_a_hamlet() {
+    use crate::mob_ai::{AiState, MobAi};
+    use crate::sim_mobs::SimEvent;
+
+    let (mut hs, mut host) = start_lent("quiet-nights");
+    super::quiet_nights::hamlet(&mut host.world, [0, 79, 0]);
+    for (x, quiet) in [(81, false), (78, true)] {
+        for dx in -1..=2 {
+            host.world.set_block(x + dx, 90, 1, crate::block::STONE);
+        }
+        host.loaded_columns.insert((x / 16, 0));
+        let body = glam::Vec3::new(x as f32 + 0.5, 91.0, 1.5);
+        hs.server.players[0].player.pos = body;
+        let mob = crate::entity::spawn_mob(
+            &mut host.ecs, crate::mob::MobType::Brigand, body + glam::Vec3::X,
+        );
+        host.ecs.get::<&mut MobAi>(mob).unwrap().state = AiState::Chase;
+        host.events.clear();
+        host.lend_tick(&mut hs);
+        assert_eq!(matches!(host.ecs.get::<&MobAi>(mob).unwrap().state, AiState::Chase), !quiet);
+        assert_eq!(host.events.iter().any(|event| matches!(event,
+            SimEvent::HostileContacts { slot: 0, contacts } if contacts.iter().any(|c| c.mob == mob)
+        )), !quiet);
+        host.ecs.despawn(mob).unwrap();
+    }
+}

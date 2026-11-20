@@ -2864,7 +2864,11 @@ impl super::GameState {
                     Instant::now() + Duration::from_secs(4),
                 ));
             }
-            _ => {}
+            crate::raid::RaidStatus::CalledOff => {
+                let msg = crate::raid::settle_call_off(&mut self.world, resolution);
+                self.toast = Some((msg.to_string(), Instant::now() + Duration::from_secs(4)));
+            }
+            crate::raid::RaidStatus::Warning | crate::raid::RaidStatus::Active => {}
         }
     }
 
@@ -3249,6 +3253,9 @@ impl super::GameState {
         self.bloom.reset();
         self.gardener_told.reset();
         self.place_edges.clear();
+        for seat in &mut self.players {
+            seat.struck_hostile_tick = None;
+        }
         self.standing_show.clear();
         self.bloom_present.reset();
         // A new world, a new first walk into a passed-on Commons.
@@ -5126,6 +5133,18 @@ impl super::GameState {
         map
     }
 
+    /// The local seats visible to the generic hostile and brigand passes.
+    fn hostile_mob_targets(&self) -> Vec<glam::Vec3> {
+        self.players.iter().map(|seat| {
+            let pos = seat.player.pos;
+            if crate::places::boons::recently_struck_hostile(self.tick_counter, seat.struck_hostile_tick) {
+                pos
+            } else {
+                crate::places::boons::targetable_pos(&self.world.places, self.world.pace, pos)
+            }
+        }).collect()
+    }
+
     /// The player bodies this client's own mob phases see (`sim_mobs`, in a
     /// standalone or joined game): its players at their slots, with their
     /// look yaws. A lent world's mob phases run in its server, which lists
@@ -5134,6 +5153,9 @@ impl super::GameState {
         crate::sim_mobs::MobBodies {
             positions: self.players.iter().map(|s| s.player.pos).collect(),
             yaws: self.players.iter().map(|s| s.camera.yaw).collect(),
+            spawn_protected: self.players.iter().map(|s| crate::places::boons::protects_body(
+                &self.world.places, self.world.pace, s.player.pos, self.tick_counter, s.struck_hostile_tick,
+            )).collect(),
             local_slots: (0..self.players.len()).collect(),
             ..Default::default()
         }
@@ -5202,7 +5224,10 @@ impl super::GameState {
             match event {
                 SimEvent::Hit { slot, damage, cause, knock, from } => {
                     let mut landed = false;
-                    if let Some(p) = self.players.get_mut(slot) {
+                    if let Some(p) = self.players.get_mut(slot)
+                        && (!crate::places::boons::hostile_cause(cause)
+                            || !crate::places::boons::protects_body(&self.world.places, self.world.pace, p.player.pos, self.tick_counter, p.struck_hostile_tick))
+                    {
                         landed = p.take_hit_from(damage, cause, from, knock);
                     }
                     if landed {
@@ -5316,6 +5341,7 @@ impl super::GameState {
             sp.player.pending_landing = local.player.pending_landing;
             sp.combat.health = local.combat.health;
             sp.combat.dead = local.combat.dead;
+            sp.struck_hostile_tick = local.struck_hostile_tick;
             sp.local_seated = local.seated();
         }
     }
@@ -6981,7 +7007,8 @@ impl super::GameState {
         // here.
         let runs_mob_ai = self.sim_runs(SimSystem::MobAi);
         if runs_mob_ai {
-            crate::sim_mobs::pre_pass(&mut self.ecs, &player_positions, eff_world_time);
+            let targets = self.hostile_mob_targets();
+            crate::sim_mobs::pre_pass(&mut self.ecs, &targets, eff_world_time);
         }
         // Salt feature — snowfall painter. Self-throttled on
         // SNOWFALL_PERIOD_TICKS so cheap on intermediate ticks. Runs
@@ -7197,28 +7224,10 @@ impl super::GameState {
             for resolution in resolutions {
                 self.settle_raid_resolution(resolution);
             }
-            // Drain terminal raids + clear their warning flag.
-            let terminal_vids: Vec<crate::reputation::VillageId> = self
-                .world
-                .active_raids
-                .iter()
-                .filter(|r| r.is_terminal())
-                .map(|r| r.village_id)
-                .collect();
-            self.world.active_raids.retain(|r| !r.is_terminal());
-            for vid in terminal_vids {
-                let smoke_dirty = crate::raid::set_warning_on_village_campfires(
-                    &mut self.world, vid, false,
-                );
-                // Spec 22 Phase 7 — same red-shift→grey rebuild path as
-                // the warning-set side; clearing the flag must repaint
-                // the pillar grey on the next frame.
-                for (cx, cy, cz) in smoke_dirty {
-                    let meshes = crate::mesh::build_chunk_meshes(
-                        cx, cy, cz, &self.world, &self.registry,
-                    );
-                    self.renderer.upload_chunk((cx, cy, cz), &meshes);
-                }
+            // Repaint warning smoke grey when the raid leaves the terminal list.
+            for (cx, cy, cz) in crate::raid::drain_terminal_raids(&mut self.world) {
+                let meshes = crate::mesh::build_chunk_meshes(cx, cy, cz, &self.world, &self.registry);
+                self.renderer.upload_chunk((cx, cy, cz), &meshes);
             }
         }
 
@@ -7653,7 +7662,8 @@ impl super::GameState {
         // joiners as targets.)
         let player_positions: Vec<glam::Vec3> = self.players.iter().map(|s| s.player.pos).collect();
         if runs_mob_ai {
-            crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &player_positions);
+            let targets = self.hostile_mob_targets();
+            crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &player_positions, &targets);
         }
 
         // P5 — animal breeding: pair in-love adults into babies + grow
@@ -7903,7 +7913,11 @@ impl super::GameState {
         // outbox (`apply_sim_events`), by these same rules.
         if !joined && !self.is_creative && difficulty.rules().hostiles_attack && !self.sim_lent() {
             for i in 0..self.players.len() {
-                let attackers = crate::combat::tick_mob_attacks(&self.ecs, &mut self.players[i], difficulty);
+                let seat = &mut self.players[i];
+                if crate::places::boons::protects_body(&self.world.places, self.world.pace, seat.player.pos, self.tick_counter, seat.struck_hostile_tick) {
+                    continue;
+                }
+                let attackers = crate::combat::tick_mob_attacks(&self.ecs, seat, difficulty);
                 self.after_mob_attacks(i, attackers);
             }
         }
@@ -12499,6 +12513,9 @@ impl super::GameState {
                         tool_damage,
                         pidx,
                     );
+                    if hit {
+                        self.record_hostile_strikes();
+                    }
                     // Refresh the warn timer if this was a successful damage
                     // swing on a villager — keeps the 30 s window rolling so
                     // a sustained sequence stays in damage-mode.

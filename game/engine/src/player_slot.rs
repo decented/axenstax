@@ -42,6 +42,8 @@ pub struct PlayerSlot {
     pub inventory: Inventory,
     /// Combat state (health, attack cooldown, death).
     pub combat: PlayerCombat,
+    /// The last tick this body damaged a hostile.
+    pub(crate) struck_hostile_tick: Option<u64>,
     /// Currently selected hotbar slot.
     pub hotbar_slot: usize,
     /// Earliest tick at which the mouse-wheel may advance the hotbar again.
@@ -490,6 +492,7 @@ impl PlayerSlot {
             input: InputState::new(),
             inventory: Inventory::new_client(),
             combat: PlayerCombat::new(),
+            struck_hostile_tick: None,
             hotbar_slot: 0,
             hotbar_scroll_ready_tick: 0,
             drop_ready_tick: 0,
