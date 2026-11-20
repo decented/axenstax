@@ -51,7 +51,7 @@ fn edit(r: &mut Rig, cell: (i32, i32, i32), new: u16, slot: u8, claimed: Option<
         tool: tool.map_or(protocol::WireItem::None, |t| crate::inventory::item_to_wire_full(&Item::Tool(t))),
     });
     let old = (r.hs.server.world.get_block(cell.0, cell.1, cell.2), r.hs.server.world.meta_at(cell.0, cell.1, cell.2));
-    r.send(action, ActionIntent::Edit { source_tick: 0, change, hand: (slot, kind, id, crate::hands::Hand::Main), mined, use_tag: None, old });
+    r.send(action, ActionIntent::Edit { source_tick: 0, change, hand: (slot, kind, id, crate::hands::Hand::Main), mined, use_tag: None, old, free: false });
     action
 }
 
@@ -309,7 +309,7 @@ fn mined_edit(r: &mut Rig, cell: (i32, i32, i32), claimed: Tool) -> (ActionHeade
     let (kind, id) = crate::inventory::item_to_ref(&Item::Tool(claimed)).to_wire();
     let mined = Some(protocol::MinedBlock { x: cell.0, y: cell.1, z: cell.2, tool: crate::inventory::item_to_wire_full(&Item::Tool(claimed)) });
     let old = (r.hs.server.world.get_block(cell.0, cell.1, cell.2), r.hs.server.world.meta_at(cell.0, cell.1, cell.2));
-    (r.next(), ActionIntent::Edit { source_tick: 0, change, hand: (0, kind, id, crate::hands::Hand::Main), mined, use_tag: None, old })
+    (r.next(), ActionIntent::Edit { source_tick: 0, change, hand: (0, kind, id, crate::hands::Hand::Main), mined, use_tag: None, old, free: false })
 }
 
 /// C3d run 10 (run-6 review LOW-4) — an `Edit` sent twice under one
@@ -387,7 +387,7 @@ fn c3d_strict_five_edits_in_a_tick_meet_the_budget() {
     for (x, y, z) in cells {
         let action = r.next();
         let change = protocol::BlockChange { x, y, z, new_block: STONE, meta: 0 };
-        let intent = ActionIntent::Edit { source_tick: 0, change, hand: (0, kind, id, crate::hands::Hand::Main), mined: None, use_tag: None, old: (r.hs.server.world.get_block(x, y, z), r.hs.server.world.meta_at(x, y, z)) };
+        let intent = ActionIntent::Edit { source_tick: 0, change, hand: (0, kind, id, crate::hands::Hand::Main), mined: None, use_tag: None, old: (r.hs.server.world.get_block(x, y, z), r.hs.server.world.meta_at(x, y, z)), free: false };
         r.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::Action, &crate::action_wire::ActionPacket { action, intent }));
         actions.push(action);
     }
@@ -456,7 +456,7 @@ fn crop_claim(r: &mut Rig, seen_meta: u8) -> ActionHeader {
     let change = protocol::BlockChange { x: ABOVE.0, y: ABOVE.1, z: ABOVE.2, new_block: crate::block::DIRT, meta: 0 };
     let mined = Some(protocol::MinedBlock { x: ABOVE.0, y: ABOVE.1, z: ABOVE.2, tool: protocol::WireItem::None });
     let seen = (crate::block::WHEAT_STAGE_3, server_meta.wrapping_add(seen_meta));
-    r.send(action, ActionIntent::Edit { source_tick: 0, change, hand: (0, protocol::item_kind::EMPTY, 0, crate::hands::Hand::Main), mined, use_tag: None, old: seen });
+    r.send(action, ActionIntent::Edit { source_tick: 0, change, hand: (0, protocol::item_kind::EMPTY, 0, crate::hands::Hand::Main), mined, use_tag: None, old: seen, free: false });
     action
 }
 
@@ -480,4 +480,29 @@ fn c3d_strict_doesnt_break_that_way_on_a_meta_only_difference_is_a_rule_refusal(
     assert_eq!(r.row(action).map(|row| row.fate), Some(ActionFate::Refused));
     assert_eq!((r.sp().strict_refusals.stale_world, r.sp().strict_refusals.other), (0, 1), "a meta-only difference is a rule refusal");
     assert_eq!(block_at(&r, ABOVE), crate::block::WHEAT_STAGE_3, "nothing broken");
+}
+
+/// Tier 3 S3 (T §6.2) — Strict: a break of a block a lending host's own seat placed free is accepted
+/// and wears the tool as ever, but yields nothing: no numbered grant, nothing in the window or on the
+/// ground. The control is the same planks placed paid, which grant themselves.
+#[test]
+fn c3d_strict_break_of_a_free_block_grants_nothing() {
+    for free in [true, false] {
+        let mut r = edit_rig(if free { "free-break" } else { "paid-break" });
+        r.hs.server.world.place_player_block_as_deciding(ABOVE.0, ABOVE.1, ABOVE.2, crate::block::OAK_PLANKS, None, free);
+        let wood = pick(ToolMaterial::Wood);
+        r.hs.server.players[r.i].inventory.set_slot(0, Some(ItemStack { item: Item::Tool(wood), count: 1 }));
+        let events = r.hs.server.players[r.i].window_events.last_number();
+        let action = edit(&mut r, ABOVE, AIR, 0, Some(&Item::Tool(wood)), Some(Some(wood)));
+        let heard = listen(&r);
+        assert!(heard.rejects.is_empty(), "free {free}: never torn down: {:?}", heard.rejects);
+        assert_eq!(r.row(action).map(|row| row.fate), Some(ActionFate::Accepted), "free {free}");
+        assert_eq!(block_at(&r, ABOVE), AIR);
+        assert!(!r.hs.server.world.is_free_cell(ABOVE.0, ABOVE.1, ABOVE.2), "free {free}: the bit went");
+        assert_eq!(heard.grants.len(), usize::from(!free), "free {free}");
+        let sp = &mut r.hs.server.players[r.i];
+        crate::window_events::apply_through(sp, events + u32::from(!free), 0);
+        assert_eq!(count(sp, crate::block::OAK_PLANKS), u32::from(!free), "free {free}");
+        assert_eq!(ground_items(&r), 0);
+    }
 }

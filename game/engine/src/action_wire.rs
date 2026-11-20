@@ -23,6 +23,12 @@ pub enum ActionIntent {
         /// saw it when it acted (block id, meta): the server's Drift check
         /// compares its own cell with it (`strict_edits::drifted`).
         old: (u16, u8),
+        /// Tier 3 S3 (C5, T §11.3), appended (v104) — the client's claim that this placement was
+        /// predicted free. The server reads it only for a plain placement and decides itself: claimed
+        /// free where it finds the cell free, the edit is free; where it does not, the edit is
+        /// refused as stale-world, never paid; claimed paid, it is paid. A `true` on a mined break
+        /// is ignored.
+        free: bool,
     },
     Window(protocol::WindowOpPacket),
     Attack(protocol::EntityAttackPacket),
@@ -30,7 +36,9 @@ pub enum ActionIntent {
     Item(protocol::ItemActionPacket),
     Device { cell: [i32; 3], hotbar_slot: u8 },
     /// Only the bottom is asserted; the server derives both halves atomically.
-    DoorPlace { bottom: [i32; 3], facing: u8, hotbar_slot: u8 },
+    /// Tier 3 S3 (C5), appended (v104): `free` is the one claim for the whole door, decided once by the
+    /// server from the bottom cell.
+    DoorPlace { bottom: [i32; 3], facing: u8, hotbar_slot: u8, free: bool },
     /// C3d run 19 — `hotbar_slot` (appended, v89 unreleased): the toggle's
     /// reach uses the server copy's item in that slot, as an edit's does
     /// (a Reach Claw counts), in both modes.
@@ -221,6 +229,7 @@ mod tests {
             mined: Some(protocol::MinedBlock { x: 1, y: -2, z: 3, tool: protocol::WireItem::None }),
             use_tag: None,
             old: (0x0506, 7),
+            free: true,
         };
         let bytes = ActionPacket { action, intent }.encode().unwrap();
         let mut want: Vec<u8> = vec![7; 16];
@@ -242,11 +251,18 @@ mod tests {
         want.push(0); // use_tag: None
         want.extend(0x0506u16.to_le_bytes());
         want.push(7);
-        assert_eq!(&*bytes, &want[..], "the v89 Edit layout");
+        want.push(1); // v104: free, the claim, appended last
+        assert_eq!(&*bytes, &want[..], "the v104 Edit layout");
         // Run 13 (run-12 review LOW-4) — the negative: a payload without
         // `old` (the run-10 layout) doesn't decode.
         assert!(ActionPacket::decode(&want).is_ok(), "the pinned bytes decode");
-        assert!(ActionPacket::decode(&want[..want.len() - 3]).is_err(), "a payload without `old` fails to decode");
+        assert!(ActionPacket::decode(&want[..want.len() - 4]).is_err(), "a payload without `old` fails to decode");
+        // v104: a payload without the appended claim (the v103 layout) does not decode.
+        assert!(ActionPacket::decode(&want[..want.len() - 1]).is_err(), "a v103 Edit without `free` fails to decode");
+        match ActionPacket::decode(&want).unwrap().intent {
+            ActionIntent::Edit { free, .. } => assert!(free, "the claim survives the round trip"),
+            other => panic!("decoded {other:?}"),
+        }
     }
 
     #[test]
@@ -332,6 +348,31 @@ mod tests {
         match ActionPacket::decode(&want).unwrap().intent {
             ActionIntent::ToggleBlock { cell, expected_block, hotbar_slot } => assert_eq!((cell, expected_block, hotbar_slot), ([1, -2, 3], 0x0102, 5)),
             other => panic!("decoded {other:?}"),
+        }
+    }
+
+    /// Tier 3 S3 (C5b) — a `DoorPlace` carries its one claim as a last, appended byte, and the claim
+    /// survives the round trip (variant tag 6, after `Device`).
+    #[test]
+    fn a_door_place_carries_its_free_claim_as_its_last_byte() {
+        let action = ActionHeader { session: [7; 16], epoch: 0, life: 0, seq: 1, events_applied: 0 };
+        for free in [false, true] {
+            let bytes = ActionPacket { action, intent: ActionIntent::DoorPlace { bottom: [1, -2, 3], facing: 2, hotbar_slot: 5, free } }.encode().unwrap();
+            let mut want = Vec::new();
+            want.extend_from_slice(&[7; 16]);
+            want.extend_from_slice(&0u32.to_le_bytes());
+            want.extend_from_slice(&1u64.to_le_bytes());
+            want.extend_from_slice(&0u32.to_le_bytes());
+            want.extend_from_slice(&0u32.to_le_bytes());
+            want.extend_from_slice(&6u32.to_le_bytes());
+            for v in [1i32, -2, 3] { want.extend_from_slice(&v.to_le_bytes()); }
+            want.extend_from_slice(&[2, 5, u8::from(free)]);
+            assert_eq!(&bytes[..], &want[..], "the DoorPlace layout");
+            assert!(ActionPacket::decode(&want[..want.len() - 1]).is_err(), "a v103 DoorPlace fails to decode");
+            match ActionPacket::decode(&want).unwrap().intent {
+                ActionIntent::DoorPlace { free: got, .. } => assert_eq!(got, free),
+                other => panic!("decoded {other:?}"),
+            }
         }
     }
 

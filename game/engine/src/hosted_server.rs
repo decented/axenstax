@@ -105,6 +105,8 @@ mod c3d_owed_protection_tests; // Tier 3 S2 (T §7.5): a Strict seat while a pro
 #[cfg(test)]
 mod c3d_welcome_tests; // Tier 3 S2 B5a (T §7.3, §11.3): the Welcome, Mirror and Strict, on real clients.
 #[cfg(test)]
+mod c5_claim_tests; // Tier 3 S3 C5a (T §11.3): the free claim on the wire, Mirror, on a real client.
+#[cfg(test)]
 mod strike_tests; // Tier 3 S2 B1 — a Strict seat sends no strike; a Mirror joiner's fence gate opens, nothing burns.
 #[cfg(test)]
 mod c3d_fed_tests;
@@ -235,13 +237,72 @@ pub enum HostWorld {
 /// server owns a second copy of the world (the pre-D1 behaviour, its
 /// host→server block-entity mirror included —
 /// [`HostedServer::mirror_host_world_state`]). Set once at startup.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(test))]
 static NO_LEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    /// The flag's storage in a test build: the calling thread's own, so a test can run the real
+    /// setter and reader (`set_no_lend`, `is_no_lend`, `host_world_mode`) without switching the
+    /// process-wide flag on under every test running beside it.
+    static NO_LEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(not(test))]
+fn read_no_lend_flag() -> bool {
+    NO_LEND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+fn read_no_lend_flag() -> bool {
+    NO_LEND.with(std::cell::Cell::get)
+}
+
+#[cfg(all(not(test), not(target_arch = "wasm32")))]
+fn write_no_lend_flag(no_lend: bool) {
+    NO_LEND.store(no_lend, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+fn write_no_lend_flag(no_lend: bool) {
+    NO_LEND.with(|c| c.set(no_lend));
+}
+
+/// Tier 3 S3 (T §6.2, review of C3) — is this process a `--no-lend` one? One process-wide runtime
+/// flag, set from the command line before any world is entered (`set_no_lend`), never saved and never
+/// on the wire. `places::free_here` and the free classes a Place announces
+/// (`places::boons::announced_free`) read it, and so does `host_world_mode` (Owned vs Lent): this is
+/// the one reader that decides both. Nothing in a `--no-lend` process is ever placed free,
+/// because its host's world and its owning server's copy are two worlds that cannot share a free bit.
+/// BRIDGE: delete with `--no-lend`. Always false on the web build, which has no flag.
+pub fn is_no_lend() -> bool {
+    read_no_lend_flag()
+}
+
+/// A test's `--no-lend`, on for the calling thread until the guard drops. In a test build the
+/// flag's storage is per thread (see `NO_LEND`), so this never touches another test's process.
+#[cfg(test)]
+pub(crate) struct NoLendForTest;
+
+#[cfg(test)]
+impl NoLendForTest {
+    pub(crate) fn on() -> Self {
+        write_no_lend_flag(true);
+        NoLendForTest
+    }
+}
+
+#[cfg(test)]
+impl Drop for NoLendForTest {
+    fn drop(&mut self) {
+        write_no_lend_flag(false);
+    }
+}
 
 /// Record the `--no-lend` command-line flag (`lib.rs::run`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn set_no_lend(no_lend: bool) {
-    NO_LEND.store(no_lend, std::sync::atomic::Ordering::Relaxed);
+    write_no_lend_flag(no_lend);
 }
 
 /// How a host client's embedded server holds its world: lent, unless the
@@ -249,7 +310,7 @@ pub fn set_no_lend(no_lend: bool) {
 /// the dedicated server always owns its world (`HostedServer::start`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn host_world_mode() -> HostWorld {
-    if NO_LEND.load(std::sync::atomic::Ordering::Relaxed) {
+    if is_no_lend() {
         HostWorld::Owned
     } else {
         HostWorld::Lent
@@ -436,7 +497,7 @@ fn is_grant_unfit(payload: &[u8]) -> bool {
 fn is_pack_safe_packet(packet: &[u8]) -> bool {
     if is_control_packet(packet) { return true; }
     matches!(protocol::deserialize_header(packet), Some((protocol::PacketType::ClientInput, payload))
-        if protocol::safe_deserialize::<protocol::InputPacket>(payload).is_ok_and(|input| input.block_changes.is_empty() && input.mined.is_empty() && input.use_tags.is_empty() && input.edit_hands.is_empty()))
+        if protocol::safe_deserialize::<protocol::InputPacket>(payload).is_ok_and(|input| input.block_changes.is_empty() && input.mined.is_empty() && input.use_tags.is_empty() && input.edit_hands.is_empty() && input.edit_free.is_empty()))
 }
 
 /// FU3 — does `packet` (at the front of a client's queue) wait for the next
@@ -2551,6 +2612,19 @@ impl HostedServer {
         {
             self.transports[i].send_to_client(pkt);
         }
+    }
+
+    /// Tell only the placing joiner about their first accepted free edit.
+    pub(super) fn send_free_placement_note(&mut self, i: usize, block: crate::block::BlockId) {
+        if std::mem::replace(&mut self.edit_queues[i].free_placement_note_sent, true) {
+            return;
+        }
+        let event = protocol::PlayerEventPacket {
+            player_index: i as u32,
+            event: protocol::PlayerEventType::FreePlacement { block },
+            window_event: 0,
+        };
+        self.send_to_joined_slot(i, &protocol::serialize_packet(protocol::PacketType::PlayerEvent, &event));
     }
 
     /// OC test hook — queue `correction` for joiner `i` as its next
@@ -5689,13 +5763,6 @@ impl HostedServer {
                         else {
                             continue;
                         };
-                        if self.server.players.get(i).is_some_and(|sp| sp.pack_flight.is_some()) && !input.block_changes.is_empty() {
-                            for change in &input.block_changes { self.send_back_refused_edit(change, &mut budget); }
-                            input.block_changes.clear();
-                            input.mined.clear();
-                            input.use_tags.clear();
-                            input.edit_hands.clear();
-                        }
                         // C2b verify M4 — in a catch-up, one new input is one
                         // client tick of drop-bucket credit. D-M1 — only an
                         // input whose tick advances past the last credited one
@@ -5710,17 +5777,6 @@ impl HostedServer {
                         // undo a newer one; taken from EVERY input — one refused
                         // below (non-finite, stale, from a dead joiner) included.
                         self.take_chunk_feedback(i, &input);
-                        // C3d review L2 — a Strict movement packet carries no
-                        // mutation authority. Edits on one are never dropped
-                        // silently (the client's predicted cells would stay as
-                        // ghosts, uncounted): the session fails closed with a
-                        // reason, like every other untyped inventory arm.
-                        if sp_inventory_is_strict(&self.server.players, i)
-                            && (!input.block_changes.is_empty() || !input.mined.is_empty() || !input.use_tags.is_empty() || !input.edit_hands.is_empty())
-                        {
-                            self.reject_legacy_inventory(i);
-                            break;
-                        }
                         if !input.x.is_finite()
                             || !input.y.is_finite()
                             || !input.z.is_finite()
@@ -5739,6 +5795,39 @@ impl HostedServer {
                             continue;
                         }
                         sp.last_input_tick = input.tick;
+                        let pack_flight = sp.pack_flight.is_some() && !input.block_changes.is_empty();
+                        let malformed_claims = input.edit_free.len() != input.block_changes.len();
+                        // While a pack is in flight, return predicted edits rather than
+                        // treating them as a Strict protocol error.
+                        if !pack_flight && sp.server_simulated && sp.inventory_mode == crate::action_identity::InventoryMode::Strict
+                            && (!input.block_changes.is_empty() || !input.mined.is_empty() || !input.use_tags.is_empty() || !input.edit_hands.is_empty() || !input.edit_free.is_empty())
+                        {
+                            self.reject_legacy_inventory(i);
+                            break;
+                        }
+                        // Refuse each paired use once. Freshness was checked above, so a
+                        // replay cannot undo a more recent prediction of the same use.
+                        if pack_flight || malformed_claims {
+                            let edits = std::mem::take(&mut input.block_changes);
+                            let use_limit = protocol::MAX_MINED_PER_INPUT.saturating_sub(input.mined.len());
+                            let mut uses = crate::edit_queue::pair_use_tags(
+                                &edits,
+                                &input.use_tags[..input.use_tags.len().min(use_limit)],
+                            );
+                            uses.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
+                            for (index, change) in edits.iter().enumerate() {
+                                self.send_back_refused_edit(change, &mut budget);
+                                if uses.last().is_some_and(|(at, _)| *at as usize == index) {
+                                    let (_, tag) = uses.pop().expect("paired use");
+                                    self.refuse_use(i, change, tag.kind, crate::item_actions::ItemNote::None);
+                                }
+                            }
+                            input.mined.clear();
+                            input.use_tags.clear();
+                            input.edit_hands.clear();
+                            input.edit_free.clear();
+                        }
+                        let sp = &mut self.server.players[i];
                         // C3a-fix-1 — an input with no edits brings the
                         // server's copy of the window up to the events its
                         // client had applied (one with edits does so when its
@@ -5847,6 +5936,7 @@ impl HostedServer {
                             held: (input.held_kind, input.held_id),
                             hotbar_slot: input.hotbar_slot,
                             edit_hands: std::mem::take(&mut input.edit_hands),
+                            edit_free: std::mem::take(&mut input.edit_free),
                             events_applied: input.events_applied,
                             use_tags: std::mem::take(&mut input.use_tags),
                         };
@@ -6098,7 +6188,8 @@ impl HostedServer {
         self.apply_window_events(i, group.events_applied);
         let earlier_life = self.server.players.get(i).is_some_and(|sp| sp.respawns != group.life);
         if self.joiner_requests_blocked(i) || earlier_life {
-            while let Some((bc, tag, _)) = group.pop_front() {
+            self.edit_queues[i].refused_free_door = None;
+            while let Some((bc, tag, _, _)) = group.pop_front() {
                 self.send_back_refused_edit(&bc, budget);
                 if let Some(use_tag) = tag.as_ref().and_then(|t| t.use_tag()) {
                     self.refuse_use(i, &bc, use_tag.kind, crate::item_actions::ItemNote::NotNow);
@@ -6107,7 +6198,7 @@ impl HostedServer {
             return;
         }
         while budget.edits < MAX_BLOCK_CHANGES_PER_TICK {
-            let Some((bc, tag, hand)) = group.pop_front() else {
+            let Some((bc, tag, hand, claim)) = group.pop_front() else {
                 break;
             };
             budget.edits += 1;
@@ -6116,7 +6207,7 @@ impl HostedServer {
             // C3a-fix-1 (C-M1) — and the slot and hand the edit itself was
             // made with, when its input said (`InputPacket.edit_hands`).
             let slot = hand.slot().map_or_else(|| self.server.players[i].hotbar_slot, usize::from);
-            self.process_one_edit(i, &bc, tag, hand.held(), slot, hand.hand(), budget);
+            self.process_one_edit(i, &bc, tag, hand, slot, claim, budget);
         }
     }
 
@@ -6130,13 +6221,27 @@ impl HostedServer {
         i: usize,
         bc: &protocol::BlockChange,
         tag: Option<protocol::EditTag>,
-        hand: (u8, u16),
+        edit_hand: crate::edit_queue::Hand,
         slot: usize,
-        use_hand: crate::hands::Hand,
+        claim: bool,
         budget: &mut EditTickBudget,
     ) {
+        let hand = edit_hand.held();
         let remote = self.server.players[i].server_simulated;
         let use_tag = tag.as_ref().and_then(|t| t.use_tag()).filter(|_| remote);
+        let life = self.server.players[i].respawns;
+        if let Some((bottom_life, bottom)) = self.edit_queues[i].refused_free_door.take()
+            && life == bottom_life
+            && let Some(use_tag) = use_tag
+            && use_tag.kind == crate::use_edits::UseKind::DoorUpper.to_wire()
+            && (bc.x, bc.z, bc.new_block) == (bottom.x, bottom.z, bottom.new_block)
+            && bottom.y.checked_add(1) == Some(bc.y)
+            && bc.meta == crate::use_edits::door_top_meta(bottom.meta)
+        {
+            self.send_back_refused_edit(bc, budget);
+            self.refuse_use(i, bc, use_tag.kind, crate::item_actions::ItemNote::None);
+            return;
+        }
         // Tier 3 S2 (T §6.2) — a use whose kind transforms its cell in place and whose verdict is
         // `Legal` or `Drift` is no break: the guest rule lets it through, `apply_edit_world`
         // keeps the cell's author. Judged on the world as it stands, before the edit.
@@ -6144,7 +6249,19 @@ impl HostedServer {
             let before = self.server.world.get_block(bc.x, bc.y, bc.z);
             self.judge_joiner_use(bc, before, t).keeps_author(before, bc.new_block)
         });
-        if let Err(why) = self.validate_block_edit_as(i, bc, hand, slot, transform) {
+        // Tier 3 S3 (C5, T §11.3) — the free claim, judged BEFORE `validate_block_edit_as`: a placement
+        // claimed free where the server finds the cell not free (a block outside every class included) is
+        // refused as `NotFree`, never converted to paid, and costs the shadow nothing. `placement_free` is
+        // the decision for the rest of the edit: true only for a claimed placement the server finds free.
+        let placement_free = self.judge_free_claim(bc, claim, remote, tag.as_ref(), hand);
+        let verdict = placement_free.and_then(|_| self.validate_block_edit_as(i, bc, hand, slot, transform));
+        if let Err(why) = verdict {
+            if remote && claim && tag.is_none()
+                && crate::block_shape::is_door(bc.new_block)
+                && !crate::block_shape::door_is_top(bc.meta)
+            {
+                self.edit_queues[i].refused_free_door = Some((life, bc.clone()));
+            }
             log::debug!("Refused slot {i}'s edit at ({}, {}, {}): {why:?}", bc.x, bc.y, bc.z);
             // Un-ghost the refused edit on the sender: re-send what is
             // really there.
@@ -6186,6 +6303,18 @@ impl HostedServer {
                 self.refuse_use(i, bc, u.tag.kind, crate::item_actions::ItemNote::None);
                 return;
             }
+            // Tier 3 S3 (T §6.2) — a free log yields no Rubber to anyone: a tap on a free cell is refused
+            // before the world half and the settlement, so the copy's product is never made and the
+            // believed path for an unfit product never runs. The joiner predicted the tap (its world
+            // holds no free bits) and undoes it from its own record when the refusal arrives.
+            if u.kind == Some(crate::use_edits::UseKind::TapRubber)
+                && u.explained()
+                && self.server.world.is_free_cell(bc.x, bc.y, bc.z)
+            {
+                self.send_back_refused_edit(bc, budget);
+                self.refuse_use(i, bc, u.tag.kind, crate::item_actions::ItemNote::None);
+                return;
+            }
         }
         if let Some(u) = joiner_use.as_ref().filter(|u| u.judged.keeps_server_cell) {
             // C3c-1-fix (L-1) — a crop accelerator (or bone meal on grass)
@@ -6213,8 +6342,19 @@ impl HostedServer {
         // world (`break_drops`).
         let mined = tag.as_ref().and_then(|t| t.mined());
         let as_use = joiner_use.as_ref().is_some_and(JoinerUse::explained);
-        let joiner_edit =
-            (remote && !as_use).then(|| self.classify_joiner_edit(bc, old_block, mined, hand));
+        let joiner_edit = (remote && !as_use).then(|| {
+            if edit_hand.is_placement()
+                && tag.is_none()
+                && old_block != bc.new_block
+                && !self.server.play_mode.is_creative()
+                && crate::joiner_inventory::Hand::from_wire(hand.0, hand.1, &self.server.registry)
+                    == crate::joiner_inventory::Hand::Places(bc.new_block)
+            {
+                crate::joiner_inventory::JoinerEdit::Place
+            } else {
+                self.classify_joiner_edit(bc, old_block, mined, hand)
+            }
+        });
         let break_yield = match joiner_edit {
             Some(crate::joiner_inventory::JoinerEdit::Break { tool }) => {
                 self.joiner_break_yield(bc, old_block, tool)
@@ -6228,18 +6368,73 @@ impl HostedServer {
         // print, a door's top half). Nothing else makes a row or fills a seen set: an untagged write,
         // bone meal, a bucket's emptying, a block the copy did not hold. Neither settlement reads the
         // world, so the order against the world half changes nothing else.
+        //
+        // Tier 3 S3 (T §6.2) — the placement's free decision is made once, here, before the settlement's
+        // check and the world half read it. C5: it is the claim the edit carried, found free by the server
+        // (`judge_free_claim` above, which refused a stale one); a free placement takes nothing from the
+        // copy (`check_placement(_hand)` with it true), sets the free bit and earns no deed.
+        //
+        // The one other source is a door's top half (review of C3, T §6.2): a Mirror `DoorUpper` that
+        // reached here passed `below_holds_a_door_bottom`, and takes the free bit of the bottom
+        // half's cell, so the two halves never differ (breaking the top then drops nothing, as the
+        // bottom does). It is read from the validated bottom cell, before the top is written.
+        let free = placement_free.expect("a refused claim returned above")
+            || (joiner_use.as_ref().is_some_and(|u| u.kind == Some(crate::use_edits::UseKind::DoorUpper) && u.explained())
+                && self.server.world.is_free_cell(bc.x, bc.y - 1, bc.z));
         let mut deed = false;
         if let Some(crate::joiner_inventory::JoinerEdit::Place) = joiner_edit {
-            deed |= self.settle_joiner_placement(i, bc, slot, use_hand);
+            deed |= self.settle_joiner_placement(i, bc, slot, edit_hand.hand(), free);
         }
         if let Some(judged) = joiner_use {
             deed |= self.settle_joiner_use(i, bc, judged);
         }
-        self.apply_edit_world(i, bc, old_block, remote, break_yield.is_some(), judged_use, deed);
+        self.apply_edit_world(i, bc, old_block, remote, break_yield.is_some(), judged_use, deed, free);
         if let Some(edit) = joiner_edit {
             self.settle_joiner_edit(i, bc, slot, edit, break_yield);
         }
         self.finish_edit_world(i, bc, old_block, old_meta, remote, as_use);
+        if placement_free == Ok(true) && old_block != bc.new_block {
+            self.send_free_placement_note(i, bc.new_block);
+        }
+    }
+
+    /// Tier 3 S3 (C5, T §11.3) — the free claim of one Mirror edit, judged before anything else about
+    /// it: `Ok(true)` when the edit is a placement claimed free and the server finds the cell free
+    /// (`places::free_here` on the server's own world, the one decision every seat makes), `Ok(false)`
+    /// when it is paid (claimed paid, even where the cell is free: accepted as a paid placement), and
+    /// `Err(EditRefusal::NotFree)` when it was claimed free and the server finds it is not (a slipped
+    /// Place, a block outside every class, a modified client): never converted to paid.
+    ///
+    /// The claim is read only for a PLACEMENT, by the edit's shape: from a server-simulated joiner, with
+    /// no use tag the server explains, no mined break and a block that is not air. A `true` on a break
+    /// or a use is ignored (decision 2): it earns nothing and is never refused.
+    pub(crate) fn judge_free_claim(
+        &self,
+        bc: &protocol::BlockChange,
+        claim: bool,
+        remote: bool,
+        tag: Option<&protocol::EditTag>,
+        hand: (u8, u16),
+    ) -> Result<bool, EditRefusal> {
+        if !claim || !remote || bc.new_block == crate::block::AIR {
+            return Ok(false);
+        }
+        let old = self.server.world.get_block(bc.x, bc.y, bc.z);
+        // A use the server explains is a transformation, a planting or a door top: its own rules decide
+        // (the door top takes its bottom half's bit when it lands). One it does not explain is an ordinary
+        // edit and is judged like one.
+        if tag.and_then(|t| t.use_tag()).is_some_and(|t| self.judge_joiner_use(bc, old, t).explained()) {
+            return Ok(false);
+        }
+        // A mined break is no placement.
+        if matches!(self.classify_joiner_edit(bc, old, tag.and_then(|t| t.mined()), hand), crate::joiner_inventory::JoinerEdit::Break { .. }) {
+            return Ok(false);
+        }
+        if crate::places::free_here(&self.server.world, (bc.x, bc.y, bc.z), bc.new_block) {
+            Ok(true)
+        } else {
+            Err(EditRefusal::NotFree)
+        }
     }
 
     /// C3d run 6 — the world half of an accepted edit that precedes its
@@ -6255,7 +6450,7 @@ impl HostedServer {
     /// is authored whatever it says (today's authorship), but an edit that paid for nothing makes no
     /// row and adds nothing to a seen set.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn apply_edit_world(&mut self, i: usize, bc: &protocol::BlockChange, old_block: crate::block::BlockId, remote: bool, yielded: bool, judged_use: Option<(crate::use_edits::UseKind, crate::use_edits::Verdict)>, deed: bool) {
+    pub(super) fn apply_edit_world(&mut self, i: usize, bc: &protocol::BlockChange, old_block: crate::block::BlockId, remote: bool, yielded: bool, judged_use: Option<(crate::use_edits::UseKind, crate::use_edits::Verdict)>, deed: bool, free: bool) {
         self.spill_container_on_change(
             (bc.x, bc.y, bc.z),
             old_block,
@@ -6325,12 +6520,19 @@ impl HostedServer {
                 if placed {
                     let author = self.joiner_author_key(i);
                     self.server.world.record_author(bc.x, bc.y, bc.z, author.as_ref());
+                    // Tier 3 S3 (T §6.2) — the free bit, set right after the placed bit and the author
+                    // (the joiner site of the free-placement writer); a paid placement clears any stale one.
+                    if free {
+                        self.server.world.set_free_cell(bc.x, bc.y, bc.z);
+                    } else {
+                        self.server.world.clear_free_cell(bc.x, bc.y, bc.z);
+                    }
                     // Tier 3 S2 (T §7.2) — the guest's pending row and seen set, with the roster name
-                    // now (a joiner with no verified key has no standing and makes no row). `free`
-                    // is false until S3.
+                    // now (a joiner with no verified key has no standing and makes no row). A free
+                    // placement makes none (S3).
                     if deed && let Some(key) = author.as_ref() {
                         let name = self.server.players[i].display_name.clone();
-                        crate::places::standing::note_author(&mut self.server.world, (bc.x, bc.y, bc.z), key, &name, false);
+                        crate::places::standing::note_author(&mut self.server.world, (bc.x, bc.y, bc.z), key, &name, free);
                     }
                 }
             }
@@ -6449,6 +6651,10 @@ impl HostedServer {
                 );
             }
         }
+        // Tier 3 S3 (T §5.6) — a Works block's machine record follows its device, keyed on a change
+        // of Works kind: a same-kind re-place keeps both. The record is authority state, so only the
+        // authority's own world (this one) keeps it.
+        crate::places::works::follow_block(&mut self.server.world, cell, old_block, bc.new_block);
         // …and because that rebuild is keyed on the KIND,
         // a same-kind meta-only change — which is exactly
         // what a lever flip looks like on the wire, LEVER
@@ -6835,6 +7041,9 @@ impl HostedServer {
             tool.as_ref(),
             self.server.tick_counter,
             &self.server.pop_keys(),
+            // Tier 3 S3 (T §6.2) — a free block yields nothing, Mirror and Strict alike; read before
+            // `apply_edit_world` writes the cell (its air write clears the bit).
+            self.server.world.is_free_cell(bc.x, bc.y, bc.z),
         );
         (bc.new_block == crate::block::AIR || bc.new_block == y.replacement).then_some(y)
     }
@@ -6893,16 +7102,16 @@ impl HostedServer {
     /// shadow's held slot (or off-hand, v101), consuming one from it on a match. Returns whether the
     /// check took an item, that is whether the placement was paid for (Tier 3 S2, T §7.2: only a paid
     /// placement can earn a deed). A mismatch is logged and accepted as ever, and pays nothing.
-    fn settle_joiner_placement(&mut self, i: usize, bc: &protocol::BlockChange, slot: usize, use_hand: crate::hands::Hand) -> bool {
+    fn settle_joiner_placement(&mut self, i: usize, bc: &protocol::BlockChange, slot: usize, use_hand: crate::hands::Hand, free: bool) -> bool {
         use crate::joiner_inventory::PlaceCheck;
         let tick = self.server.tick_counter;
         let sp = &mut self.server.players[i];
         // v101 — an off-hand placement is checked against, and
         // paid from, the copy's off-hand (log-only, as the main hand).
-        match crate::joiner_inventory::check_placement_hand(&mut sp.inventory, &mut sp.offhand, use_hand, slot, bc.new_block) {
+        match crate::joiner_inventory::check_placement_hand(&mut sp.inventory, &mut sp.offhand, use_hand, slot, bc.new_block, free) {
             PlaceCheck::Matched => {
                 sp.possession.matched += 1;
-                true
+                !free
             }
             PlaceCheck::Mismatched { held } => {
                 let due = sp.possession.note_mismatch(tick);
@@ -7086,6 +7295,11 @@ impl HostedServer {
             {
                 return Err(EditRefusal::Claimed);
             }
+            // Tier 3 S3 (§5.3) — a Stone Mill stands on natural stone, for every seat and play mode,
+            // as the local arm judges it (the server holds the placed bits the client preflights from).
+            if crate::places::works::placement_refusal(world, bc.new_block, (bc.x, bc.y, bc.z)).is_some() {
+                return Err(EditRefusal::NeedsNaturalStone);
+            }
             // Living world Tier 2 S5 — a verified joiner's Plot Marker is a
             // claim (`apply_edit_world` registers it): refused here, and the
             // ghost put back, when its footprint would overlap another owner's
@@ -7152,7 +7366,7 @@ impl HostedServer {
         if bc.new_block == current {
             return Ok(());
         }
-        if bc.new_block == crate::block::FIRE && crate::places::protect::is_place_block(current) {
+        if bc.new_block == crate::block::FIRE && crate::places::protect::is_cell_keyed(current) {
             return Err(EditRefusal::Protected);
         }
         if self.mirrors_host_plots() {
@@ -7214,17 +7428,23 @@ impl HostedServer {
         {
             return Err(EditRefusal::SomeoneElsesBuild);
         }
-        if !transform
-            && crate::places::protect::guest_may_not_break(
-                &self.server.world,
-                (x, y, z),
-                self.joiner_standing_key(i).as_ref(),
-                self.hearth_creative(),
-            )
-        {
+        if !transform && self.joiner_guest_rule_refuses(self.joiner_standing_key(i).as_ref(), (x, y, z)) {
             return Err(EditRefusal::SomeoneElsesBuild);
         }
         Ok(())
+    }
+
+    /// The guest rule for a joiner's edit at `cell`, as the path it runs on can honour it [D] (S3, review of
+    /// C2, 2026-11-18): the Works exemption of `guest_may_not_break` holds only where the Works judge is asked
+    /// next, which a `--no-lend` host's joiner edit never is (`judge_hearth_edit` returns before it). There
+    /// the generic rule answers for a mill. BRIDGE: delete with `--no-lend`.
+    pub(super) fn joiner_guest_rule_refuses(&self, key: Option<&crate::authorship::AuthorKey>, cell: (i32, i32, i32)) -> bool {
+        let ask = if self.mirrors_host_plots() {
+            crate::places::protect::guest_may_not_break_unjudged
+        } else {
+            crate::places::protect::guest_may_not_break
+        };
+        ask(&self.server.world, cell, key, self.hearth_creative())
     }
 
     /// The play-mode and plot gates a REMOTE player's world touch passes —
@@ -8218,6 +8438,15 @@ pub(crate) enum EditRefusal {
     /// place with no verified key. Host-internal like the rest: the joiner only sees the
     /// authoritative block come back (a seat's own refusal carries the right line).
     NotOfThisPlace,
+    /// Tier 3 S3 (§5.3) — a Stone Mill placed over anything but natural stone (stone or deepslate
+    /// that is not placed). Host-internal like the rest: the joiner only sees the authoritative
+    /// block come back; the client preflights it from the placed bits it holds.
+    NeedsNaturalStone,
+    /// Tier 3 S3 (C5, T §11.3) — a placement the client claimed free where the server finds the cell
+    /// is not free (the Place slipped, or the block is in no class, or a modified client): refused,
+    /// never converted to paid. Host-internal like the rest: the joiner only sees the authoritative
+    /// block come back, and predicts again from its newer `PlaceState`.
+    NotFree,
 }
 
 impl EditRefusal {
@@ -8245,10 +8474,11 @@ impl EditRefusal {
             | EditRefusal::Protected
             | EditRefusal::Claimed
             | EditRefusal::NotOfThisPlace
+            | EditRefusal::NeedsNaturalStone
             | EditRefusal::SomeoneElsesBuild => {
                 ItemNote::NotHere
             }
-            EditRefusal::Malformed | EditRefusal::OutOfWorld | EditRefusal::Unloaded => ItemNote::None,
+            EditRefusal::Malformed | EditRefusal::OutOfWorld | EditRefusal::Unloaded | EditRefusal::NotFree => ItemNote::None,
         }
     }
 }

@@ -111,7 +111,7 @@ impl GameServer {
         }
         for ((cx, cy, cz), chunk) in self.world.persistable_chunks() {
             if !chunk.is_empty() {
-                hold(manifest::chunk_key(cx, cy, cz), chunk.as_bytes(), &mut flat);
+                hold(manifest::chunk_key(cx, cy, cz), self.world.chunk_record_bytes((cx, cy, cz), chunk), &mut flat);
             }
         }
         let state_pieces = volatile::state_records(self)?.pieces();

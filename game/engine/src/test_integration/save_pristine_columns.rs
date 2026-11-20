@@ -94,7 +94,7 @@ fn sections(w: &World, (cx, cz): (i32, i32)) -> BTreeSet<(i32, i32, i32)> {
 /// Every section's bytes in column `(cx, cz)` (`None` for an absent or empty one).
 fn column_bytes(w: &World, (cx, cz): (i32, i32)) -> Vec<Option<Vec<u8>>> {
     (0..=MAX_CHUNK_Y)
-        .map(|cy| w.get_chunk(cx, cy, cz).filter(|c| !c.is_empty()).map(|c| c.as_bytes()))
+        .map(|cy| w.get_chunk(cx, cy, cz).filter(|c| !c.is_empty()).map(|c| c.wire_bytes()))
         .collect()
 }
 

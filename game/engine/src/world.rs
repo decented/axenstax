@@ -571,7 +571,7 @@ pub struct World {
     /// shared verdict cache), so single-player and a joiner keep nothing.
     /// Never set by world-gen (`worldgen_depth`), by a save restore
     /// ([`World::without_edit_tracking`]) or by `insert_chunk`
-    /// (`Chunk::from_bytes`). Runtime-only.
+    /// (`Chunk::from_wire_bytes`). Runtime-only.
     edited_columns: Option<ahash::AHashSet<(i32, i32)>>,
     /// C3b-fix-d (A-L5) — the cells that stopped being a crafting table
     /// outside world-gen since the last [`World::take_tables_gone`], oldest
@@ -635,6 +635,12 @@ pub struct World {
     /// each entry at 2 cells/tick; entry is removed on completion or
     /// player-abandon. Persisted on save (Phase 13).
     pub construction_anchors: AHashMap<(i32, i32, i32), crate::plan::ConstructionAnchorData>,
+    /// Tier 3 S3 (T §6.2, C3r) [D] (S3, review of C3c, 2026-11-19) — the cells each build (keyed by its anchor)
+    /// found standing exactly as designed ahead of its cursor when the world was restored, and what each one
+    /// debited from the build's lock then (`plan::presettle_on_restore`). Runtime only: never saved. A save
+    /// writes the lock with the debits of the cells still standing added back (`plan::anchor_for_save`), so
+    /// the next restore derives them again.
+    pub presettled: std::collections::BTreeMap<(i32, i32, i32), crate::plan::PresettledCells>,
     /// Spec 24 — Architect's Plaques placed by completed builds.
     /// Keyed by plaque block position; value is the derivation chain
     /// for the build. Right-click the plaque opens an attribution
@@ -728,12 +734,6 @@ pub struct World {
     /// carrier it stays runtime only and a day begins at whatever the shelf holds
     /// after a reload. Cleaned when the shelf leaves its cell.
     pub(crate) shelf_days: std::collections::HashMap<(i32, i32, i32), crate::shelf::DayMark>,
-    /// Living world Tier 2 — per build anchor, how many of its cells `plan::tick_build`
-    /// skipped (a claim, a Commons block or a foreign Plot) since this world was
-    /// opened. A build that skipped every cell placed nothing and counts for
-    /// nothing (`plan::complete_build`). Runtime only, never serialised: after a
-    /// reload a build resumed part-way counts as before.
-    pub(crate) build_skips: std::collections::HashMap<(i32, i32, i32), usize>,
 
     // ─── Blank-canvas world config (Task B1) — runtime mirrors of WorldMeta ──
     // Set from meta at every load/entry seam so world-gen + gameplay systems can
@@ -953,6 +953,11 @@ pub struct World {
     /// saved, digested or sent, emptied by [`World::clear`], and it never decides
     /// what is scanned or found (a missing top is generated at once).
     pub places_memo: crate::bloom::natural::NaturalCache,
+    /// Tier 3 S3 (T §5.2) — the cells of logs a Sawmill felled since the leaf-decay pass last ran, each
+    /// with the mill that felled it: a machine phase holds no `LeafDecaySystem`, so it leaves them here
+    /// and the pass that owns decay (the host client's, or a dedicated server's) drains them into
+    /// `on_mill_log_felled` before it ticks. Session only: never saved, digested or sent, emptied by [`World::clear`].
+    log_falls: Vec<((i32, i32, i32), (i32, i32, i32))>,
 }
 
 /// The most feasts [`World::feast_events`] holds undrained.
@@ -1015,6 +1020,7 @@ impl World {
             populated_villages: ahash::AHashSet::new(),
             village_bells: Vec::new(),
             construction_anchors: AHashMap::new(),
+            presettled: std::collections::BTreeMap::new(),
             architect_plaques: AHashMap::new(),
             pending_legacy_meat_drops: Vec::new(),
             village_treasuries: AHashMap::new(),
@@ -1029,7 +1035,6 @@ impl World {
             is_workshop: false,
             trial_running: false,
             shelf_days: std::collections::HashMap::new(),
-            build_skips: std::collections::HashMap::new(),
             world_type: "normal".to_string(),
             ground: "grass".to_string(),
             water_depth: 3,
@@ -1074,6 +1079,7 @@ impl World {
             places: crate::places::state::Places::default(),
             free_cells: std::collections::BTreeMap::new(),
             places_memo: crate::bloom::natural::NaturalCache::default(),
+            log_falls: Vec::new(),
         }
     }
 
@@ -1238,6 +1244,33 @@ impl World {
         self.chunks.insert((cx, cy, cz), chunk);
     }
 
+    /// Tier 3 S3 (T §11.2, "Chunk records") — [`Self::insert_chunk`] for a chunk a file or an archive
+    /// brought with its free mask (`chunk_record::decode`): the mask goes back beside the chunk, and
+    /// a chunk loaded with none leaves the cell with none (a load replaces the section whole). A
+    /// section the evicted store holds is left as it is, mask and all, as `insert_chunk` leaves it.
+    pub fn insert_chunk_with_free(
+        &mut self,
+        cx: i32,
+        cy: i32,
+        cz: i32,
+        chunk: Chunk,
+        free: Option<crate::chunk_record::FreeMask>,
+    ) {
+        let key = (cx, cy, cz);
+        if self.evicted.contains_key(&key) {
+            return;
+        }
+        self.chunks.insert(key, chunk);
+        match free {
+            Some(mask) => {
+                self.free_cells.insert(key, mask);
+            }
+            None => {
+                self.free_cells.remove(&key);
+            }
+        }
+    }
+
     pub fn has_chunk(&self, cx: i32, cy: i32, cz: i32) -> bool {
         self.chunks.contains_key(&(cx, cy, cz))
     }
@@ -1246,8 +1279,14 @@ impl World {
     /// caller's). A joiner taking in a pushed all-air chunk removes its own
     /// copy rather than store an empty one: an absent section reads as open
     /// sky and costs nothing (`chunk_intake`).
+    ///
+    /// Tier 3 S3 (T §6.2, review of C3) — the section's free mask goes only when a live chunk really
+    /// went: a mask beside a chunk this call leaves held (an evicted one, which still counts as held)
+    /// is kept, so restoring that column brings its free bits back.
     pub fn remove_chunk(&mut self, cx: i32, cy: i32, cz: i32) {
-        self.chunks.remove(&(cx, cy, cz));
+        if self.chunks.remove(&(cx, cy, cz)).is_some() {
+            self.free_cells.remove(&(cx, cy, cz));
+        }
     }
 
     /// Keep slice 3 — drop every held section `named` doesn't say yes to, live or
@@ -1258,6 +1297,7 @@ impl World {
     pub(crate) fn retain_sections(&mut self, named: impl Fn(&(i32, i32, i32)) -> bool) {
         self.chunks.retain(|key, _| named(key));
         self.evicted.retain(|key, _| named(key));
+        self.free_cells.retain(|key, _| named(key));
     }
 
     /// The highest section of column `(cx, cz)` holding a real block (live or
@@ -1450,6 +1490,7 @@ impl World {
         for cy in 0..=MAX_CHUNK_Y {
             self.chunks.remove(&(cx, cy, cz));
             self.evicted.remove(&(cx, cy, cz));
+            self.free_cells.remove(&(cx, cy, cz));
         }
     }
 
@@ -1753,6 +1794,24 @@ impl World {
     /// Look up one chunk the way `persistable_chunks` sees it (evicted first).
     pub fn persistable_chunk(&self, cx: i32, cy: i32, cz: i32) -> Option<&Chunk> {
         self.evicted.get(&(cx, cy, cz)).or_else(|| self.chunks.get(&(cx, cy, cz)))
+    }
+
+    /// Tier 3 S3 (T §11.2) — the free mask of the chunk at `key` as a save writes it: held means live
+    /// or evicted, as [`Self::persistable_chunks`] counts it (eviction leaves the mask alone), so a
+    /// chunk streamed out keeps its free bits in its file. `None` when the chunk has no free cell or
+    /// this world holds no chunk there.
+    pub fn persistable_free_mask(&self, key: (i32, i32, i32)) -> Option<&crate::chunk_record::FreeMask> {
+        if !self.evicted.contains_key(&key) && !self.chunks.contains_key(&key) {
+            return None;
+        }
+        self.free_cells.get(&key)
+    }
+
+    /// Tier 3 S3 (T §11.2) — the record a chunk file holds for the chunk at `key`: its wire bytes and,
+    /// when it has a free cell, its free section (`chunk_record::encode`). The one call every writer
+    /// and binder makes, so a chunk file never leaves without its free bits.
+    pub fn chunk_record_bytes(&self, key: (i32, i32, i32), chunk: &Chunk) -> Vec<u8> {
+        crate::chunk_record::encode(chunk, self.persistable_free_mask(key))
     }
 
     // ── Spec 20 Phase 2: block-entity convenience accessors ──
@@ -2183,6 +2242,7 @@ impl World {
         self.populated_villages.clear();
         self.village_bells.clear();
         self.construction_anchors.clear();
+        self.presettled.clear();
         self.architect_plaques.clear();
         self.village_treasuries.clear();
         self.active_raids.clear();
@@ -2214,7 +2274,7 @@ impl World {
         self.places = crate::places::state::Places::default();
         self.free_cells.clear();
         self.places_memo.clear();
-        self.build_skips.clear();
+        self.log_falls.clear();
         // Plan registry deliberately preserved — engine-bundled
         // content is constant across world resets.
     }
@@ -2675,6 +2735,24 @@ impl World {
             chunk.mark_persist();
         }
         chunk.set(lx, ly, lz, block);
+        // Tier 3 S3 (T §6.2, C3s) [D] (S3, review of C3r, 2026-11-19) — retire-on-write: a block written over
+        // a cell a Plan build presettled at the restore takes the cell out of the set at once, unless it is
+        // the planned block's lit twin. Its debit is permanent from here, so a block that later stands there
+        // again (another paid plank pushed in by a piston, one placed by hand) is not the one the debit stood
+        // for. Every writer reaches this funnel (a break, a piston, a blast, a fall, a fire, an operator's
+        // edit, a received change, the stamp), so none can put the debit back.
+        if was != block && !self.presettled.is_empty() {
+            self.retire_presettled((x, y, z), |entry| crate::plan::settles_as(block, entry.planned));
+        }
+        // Living world Tier 3 S3 (T §6.2) — a cell that is now empty or fluid holds no free block:
+        // the bit goes with whatever emptied it (a break, a blast, a fire, a flood), whether or not
+        // `edit` is set. Fire clears it too (review of C3): a flame consumes the block it is written
+        // over, and `fire::ignite` and the spread both write `FIRE` through here, so the free bit
+        // would otherwise ride on the flame until burnout. Any other non-air write keeps it (only a
+        // transformation writes one over a block).
+        if !self.free_cells.is_empty() && (block == block::AIR || block == block::FIRE || block::is_fluid(block)) {
+            self.clear_free_cell(x, y, z);
+        }
         // Living world Tier 3 S1 — a Hearth gone from its cell, by any path (a break, an
         // operator's fill, and world-gen too: a void-column repair writing over one), takes its
         // Place with it at once (T §3.1, §7.5). Outside `edit` on purpose; one id compare.
@@ -2754,6 +2832,71 @@ impl World {
         self.chunk_for_block_read(cx, cy, cz)
             .map(|c| c.is_placed(lx, ly, lz))
             .unwrap_or(false)
+    }
+
+    /// Tier 3 S3 (T §5.2) — a log at `cell` was felled by the mill at `mill`: its leaves are left to leaf
+    /// decay, which hears of it at its next pass ([`Self::take_log_falls`]) with the mill's name, so the
+    /// leaves it brings down are held to the mill's felling rules. Bounded (4,096 logs a pass, which a
+    /// mill never reaches: it fells at most 64 a beat), as the decay queue is.
+    pub fn note_log_fall(&mut self, cell: (i32, i32, i32), mill: (i32, i32, i32)) {
+        if self.log_falls.len() < 4096 {
+            self.log_falls.push((cell, mill));
+        }
+    }
+
+    /// Drain the felled logs, each with the mill that felled it, that the leaf-decay pass has not heard
+    /// of yet, in the order they fell.
+    pub fn take_log_falls(&mut self) -> Vec<((i32, i32, i32), (i32, i32, i32))> {
+        std::mem::take(&mut self.log_falls)
+    }
+
+    /// Tier 3 T §6.2 — does the block at `(x, y, z)` carry free provenance (it was placed without
+    /// spending the placer's stock)? Read from [`World::free_cells`]; a cell in a chunk with no
+    /// mask is not free. Free implies placed.
+    pub fn is_free_cell(&self, x: i32, y: i32, z: i32) -> bool {
+        let (key, idx) = free_index(x, y, z);
+        self.free_cells.get(&key).is_some_and(|m| (m[idx / 64] >> (idx % 64)) & 1 == 1)
+    }
+
+    /// Tier 3 S3 (T §6.2) — mark `(x, y, z)` as a free placement (it took nothing from the placer).
+    /// Free implies placed, so the caller sets the placed bit first (`place_player_block_as`); a
+    /// cell in a chunk this world does not hold is not marked.
+    pub fn set_free_cell(&mut self, x: i32, y: i32, z: i32) {
+        let (key, idx) = free_index(x, y, z);
+        if !self.chunks.contains_key(&key) && !self.evicted.contains_key(&key) {
+            return;
+        }
+        self.free_cells.entry(key).or_insert([0; crate::chunk::PLACED_WORDS])[idx / 64] |= 1u64 << (idx % 64);
+        // [D] (S3, review of C3r, 2026-11-19) — a presettled cell whose bit changes has left the set.
+        if !self.presettled.is_empty() {
+            self.retire_presettled((x, y, z), |entry| entry.free);
+        }
+    }
+
+    /// Take `at` out of every build's presettled set unless `keep` says the entry still stands for it
+    /// (`plan::presettle_on_restore`, [D] (S3, review of C3r, 2026-11-19)). A set left with no cell goes.
+    pub(crate) fn retire_presettled(&mut self, at: (i32, i32, i32), keep: impl Fn(&crate::plan::Presettled) -> bool) {
+        self.presettled.retain(|_, cells| {
+            if cells.get(&at).is_some_and(|entry| !keep(entry)) {
+                cells.remove(&at);
+            }
+            !cells.is_empty()
+        });
+    }
+
+    /// Tier 3 T §6.2, §11.2 — clear the free bit of `(x, y, z)`. A mask left with no bit is dropped,
+    /// so a chunk with no free cell holds no entry (the digest and the record read the same).
+    pub fn clear_free_cell(&mut self, x: i32, y: i32, z: i32) {
+        let (key, idx) = free_index(x, y, z);
+        let Some(mask) = self.free_cells.get_mut(&key) else { return };
+        mask[idx / 64] &= !(1u64 << (idx % 64));
+        if mask.iter().all(|w| *w == 0) {
+            self.free_cells.remove(&key);
+        }
+        // [D] (S3, review of C3r, 2026-11-19) — as `set_free_cell`: the bit changed, the entry is retired.
+        if !self.presettled.is_empty() {
+            self.retire_presettled((x, y, z), |entry| !entry.free);
+        }
     }
 
     /// Set / clear the player-placed bit at `(x, y, z)`. Setting `true`
@@ -3711,6 +3854,15 @@ fn veg_hash(x: i32, z: i32, seed: u32) -> u32 {
     h
 }
 
+/// The chunk key and the bit index (`x + z * 16 + y * 256`, the order of `Chunk.placed`) of a cell,
+/// for [`World::free_cells`].
+fn free_index(x: i32, y: i32, z: i32) -> ((i32, i32, i32), usize) {
+    let cs = CHUNK_SIZE as i32;
+    let key = (x.div_euclid(cs), y.div_euclid(cs), z.div_euclid(cs));
+    let (lx, ly, lz) = (x.rem_euclid(cs) as usize, y.rem_euclid(cs) as usize, z.rem_euclid(cs) as usize);
+    (key, lx + lz * CHUNK_SIZE + ly * CHUNK_SIZE * CHUNK_SIZE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4357,8 +4509,8 @@ mod tests {
         let cx = 5i32.div_euclid(16);
         let cy = 6i32.div_euclid(16);
         let cz = 7i32.div_euclid(16);
-        let bytes = w.chunks.get(&(cx, cy, cz)).unwrap().as_bytes();
-        let restored = crate::chunk::Chunk::from_bytes(&bytes).unwrap();
+        let bytes = w.chunks.get(&(cx, cy, cz)).unwrap().wire_bytes();
+        let restored = crate::chunk::Chunk::from_wire_bytes(&bytes).unwrap();
         assert!(restored.is_placed(5, 6, 7), "placed bit must survive serialization");
     }
 
@@ -5184,9 +5336,9 @@ mod tests {
         let bg = crate::biome::BiomeGenerator::new(7, crate::biome::Generator::V2);
         let mut src = World::new();
         src.generate_column(0, 0, &bg);
-        let bytes = src.get_chunk(0, 0, 0).unwrap().as_bytes();
+        let bytes = src.get_chunk(0, 0, 0).unwrap().wire_bytes();
         let mut w = World::new();
-        w.insert_chunk(0, 0, 0, Chunk::from_bytes(&bytes).unwrap());
+        w.insert_chunk(0, 0, 0, Chunk::from_wire_bytes(&bytes).unwrap());
         assert!(w.get_chunk(0, 0, 0).unwrap().persist());
         assert!(w.evict_column(0, 0));
         assert!(w.is_column_evicted(0, 0));
@@ -5452,9 +5604,9 @@ mod tests {
         let mut dst = World::new();
         for cy in 0..=MAX_CHUNK_Y {
             let Some(chunk) = src.get_chunk(0, cy, 0) else { continue };
-            let wire = crate::protocol::compress_chunk(&chunk.as_bytes());
+            let wire = crate::protocol::compress_chunk(&chunk.wire_bytes());
             let raw = crate::protocol::decompress_chunk(&wire).expect("valid LZ4");
-            let loaded = Chunk::from_bytes(&raw).expect("valid chunk bytes");
+            let loaded = Chunk::from_wire_bytes(&raw).expect("valid chunk bytes");
             assert_eq!(loaded.non_air_count(), chunk.non_air_count(), "cy {cy}");
             dst.insert_chunk(0, cy, 0, loaded);
         }

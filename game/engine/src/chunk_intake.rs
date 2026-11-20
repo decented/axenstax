@@ -682,7 +682,7 @@ impl ChunkIntake {
         }
         let chunk = match crate::protocol::decompress_chunk(&pkt.compressed_blocks)
             .ok()
-            .and_then(|raw| Chunk::from_bytes(&raw))
+            .and_then(|raw| Chunk::from_wire_bytes(&raw))
         {
             Some(c) => c,
             None => {

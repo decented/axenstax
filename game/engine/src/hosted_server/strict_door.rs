@@ -131,7 +131,7 @@ impl HostedServer {
     /// every cell's permission (reach to the bottom only) are checked; one
     /// door is taken; both cells and one row commit together. The caller
     /// charged [`DOOR_EDIT_CREDITS`]. `false` stops this tick's queue.
-    pub(super) fn serve_strict_door_place(&mut self, i: usize, action: ActionHeader, bottom: [i32; 3], facing: u8, hotbar_slot: u8, budget: &mut EditTickBudget) -> bool {
+    pub(super) fn serve_strict_door_place(&mut self, i: usize, action: ActionHeader, bottom: [i32; 3], facing: u8, hotbar_slot: u8, claim: bool, budget: &mut EditTickBudget) -> bool {
         let top = [bottom[0], bottom[1].saturating_add(1), bottom[2]];
         let cells = [bottom, top];
         let slot = usize::from(hotbar_slot);
@@ -170,7 +170,15 @@ impl HostedServer {
             return self.refuse_door(i, action, &cells, budget, "no room for the door", RefusalKind::StaleWorld);
         }
         let sp = &self.server.players[i];
-        let place: Box<dyn FnOnce(&mut crate::window::WindowMut)> = Box::new(move |v: &mut crate::window::WindowMut| { crate::strict_edits::place_window(v.inv, slot); });
+        // Tier 3 S3 (C5b, T §11.3) — the door's ONE free decision, made once from the BOTTOM cell for both
+        // halves (never half by half), before the closure. Claimed free where the server finds the bottom
+        // free for the door: free (nothing taken, both cells get the bit, no deed). Claimed free where it
+        // does not: the whole door is refused as stale-world, never paid. Claimed paid: paid.
+        let free = claim && crate::places::free_here(&self.server.world, (bottom[0], bottom[1], bottom[2]), door);
+        if claim && !free {
+            return self.refuse_door(i, action, &cells, budget, "NotFree: the cell is not free for that door", RefusalKind::StaleWorld);
+        }
+        let place: Box<dyn FnOnce(&mut crate::window::WindowMut)> = Box::new(move |v: &mut crate::window::WindowMut| { crate::strict_edits::place_window(v.inv, slot, free); });
         let after = match crate::window_events::stage_strict_edit(sp, &self.server.registry, place, &[]) {
             Ok(after) => after,
             Err(StrictStageError::Debt) => return self.strict_debt_at_staging(i, "door"),
@@ -188,9 +196,10 @@ impl HostedServer {
         };
         // Effects: both cells, raw R (one door), the row; then the shared
         // world finish for each half.
-        // Both halves of a paid door earn (T §7.2): the door was taken from the server's own window.
-        self.apply_edit_world(i, &lower, old, true, false, None, true);
-        self.apply_edit_world(i, &upper, AIR, true, false, None, true);
+        // Both halves of a paid door earn (T §7.2): the door was taken from the server's own window. A
+        // free door (C5b) took nothing and earns nothing; both halves carry the one decision's bit.
+        self.apply_edit_world(i, &lower, old, true, false, None, !free, free);
+        self.apply_edit_world(i, &upper, AIR, true, false, None, !free, free);
         let (inv, armour, offhand, cursor, grid) = after.into_parts();
         let sp = &mut self.server.players[i];
         sp.inventory = inv; sp.armour = armour; sp.offhand = offhand; sp.cursor = cursor; sp.craft_grid = grid;
@@ -202,6 +211,9 @@ impl HostedServer {
         // AIR (`settle_edit_attachments`, run-18 review L6): a door's top is
         // a placement, so `true` and `false` act alike here.
         self.finish_edit_world(i, &upper, AIR, 0, true, true);
+        if free {
+            self.send_free_placement_note(i, door);
+        }
         self.strict_fold_holds(i, "door")
     }
 

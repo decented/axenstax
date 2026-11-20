@@ -66,6 +66,64 @@ impl BuildGuide {
     }
 }
 
+impl BuildGuide {
+    /// A guide laid by the ghost's confirmation or the Plan Build panel's Guided choice [D] (S3, review of
+    /// C3c, 2026-11-19): its first layer stands where the stamp would write it, one above the anchor's
+    /// foundation (`plan::stamp_origin`), so every cell is checked at its `plan::stamp_destination`.
+    pub fn for_stamp(
+        name: String,
+        anchor: [i32; 3],
+        cells: Vec<CapturedCell>,
+        mode: crate::build_steps::StepMode,
+    ) -> Self {
+        Self::new(name, crate::plan::stamp_origin(anchor), cells, mode)
+    }
+}
+
+/// What the guide's "go and gather" list is short of [D] (S3, review of C3c, 2026-11-19): the blocks the
+/// destinations still COST (a cell whose destination is free in its Place asks for none:
+/// `places::free_here`), plus one of each block kind a free cell still needs in hand to be placed free (the
+/// held block is the pattern, so a hand that holds none places nothing free), less what `held` reports. The
+/// current step's cells in a stepped mode, else the whole guide's.
+pub fn gather_list(
+    guide: &BuildGuide,
+    world: &crate::world::World,
+    held: impl Fn(BlockId) -> u32,
+) -> Vec<(BlockId, u32)> {
+    let needs_of = |cells: &mut dyn Iterator<Item = &CapturedCell>| -> Vec<(BlockId, u32)> {
+        let mut paid: BTreeMap<BlockId, u32> = BTreeMap::new();
+        let mut free_kinds: Vec<BlockId> = Vec::new();
+        for c in cells {
+            let dest = (
+                guide.origin[0] + i32::from(c.rx),
+                guide.origin[1] + i32::from(c.ry),
+                guide.origin[2] + i32::from(c.rz),
+            );
+            if world.get_block(dest.0, dest.1, dest.2) == c.block_id {
+                continue; // already stands
+            }
+            if crate::places::free_here(world, dest, c.block_id) {
+                free_kinds.push(c.block_id);
+            } else {
+                *paid.entry(c.block_id).or_default() += 1;
+            }
+        }
+        for kind in free_kinds {
+            paid.entry(kind).or_insert(1);
+        }
+        sort_counts(paid)
+    };
+    let step = guide.steps.get(guide.current_step).filter(|_| guide.mode.is_stepped());
+    let mut needs = match step {
+        Some(step) => needs_of(&mut step.iter().filter_map(|&i| guide.cells.get(i))),
+        None => Vec::new(),
+    };
+    if needs.is_empty() {
+        needs = needs_of(&mut guide.cells.iter());
+    }
+    crate::build_steps::shortfall(&needs, held)
+}
+
 /// The blocks a plan needs, `(block, count)` sorted by count desc then id.
 /// No production caller — tested directly.
 #[cfg_attr(not(test), allow(dead_code))]

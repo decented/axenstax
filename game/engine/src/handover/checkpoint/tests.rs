@@ -229,7 +229,7 @@ fn handover_checkpoint_real_world_roundtrip_preserves_members_and_source() {
     let mut old = Chunk::new();
     old.set(1, 1, 1, crate::block::STONE);
     for x in [0, 3, 4] {
-        fs::write(disk.join(format!("{x}_0_0.chunk")), old.as_bytes()).unwrap();
+        fs::write(disk.join(format!("{x}_0_0.chunk")), old.wire_bytes()).unwrap();
     }
     let mut world = World::new();
     world.set_block(1, 1, 1, crate::block::GLASS);
@@ -352,12 +352,12 @@ fn handover_checkpoint_real_world_roundtrip_preserves_members_and_source() {
     let receipt = import.complete(0, &mut import::NoFault).unwrap();
     let raw = receipt.received_world();
     let working = receipt.working_world();
-    let current = Chunk::from_bytes(&fs::read(raw.join("chunks/0_0_0.chunk")).unwrap()).unwrap();
+    let current = Chunk::from_wire_bytes(&fs::read(raw.join("chunks/0_0_0.chunk")).unwrap()).unwrap();
     assert_eq!(current.get(1, 1, 1), crate::block::GLASS);
-    let evicted = Chunk::from_bytes(&fs::read(raw.join("chunks/2_0_0.chunk")).unwrap()).unwrap();
+    let evicted = Chunk::from_wire_bytes(&fs::read(raw.join("chunks/2_0_0.chunk")).unwrap()).unwrap();
     assert_eq!(evicted.get(1, 1, 1), crate::block::GLASS);
     assert_eq!(evicted.get(2, 2, 2), crate::block::AIR);
-    let disk_only = Chunk::from_bytes(&fs::read(raw.join("chunks/3_0_0.chunk")).unwrap()).unwrap();
+    let disk_only = Chunk::from_wire_bytes(&fs::read(raw.join("chunks/3_0_0.chunk")).unwrap()).unwrap();
     assert_eq!(disk_only.get(1, 1, 1), crate::block::STONE);
     let back = bounded_decode::world(&fs::read(raw.join("world.dat")).unwrap()).unwrap();
     assert_eq!(back.carts[0].data.progress, 0.45);
@@ -1625,4 +1625,237 @@ fn a_handover_copy_keeps_the_pace() {
         assert_eq!(read(receipt.received_world()).pace, pace, "pace {pace}: the received copy keeps it");
         assert_eq!(read(receipt.working_world()).pace, pace, "pace {pace}: the working world keeps it");
     }
+}
+
+/// Tier 3 S3 C4 (T §11.2, "Chunk records"): a handover pack carries a chunk's free bits in its member, and
+/// the import hands them to the received world as they were packed: a loaded chunk, an evicted one, a
+/// snapshot's owned copy, and a chunk file taken from disk as it is. Called by
+/// `test_integration::chunk_records::free_provenance_survives_every_chunk_writer_and_reader`.
+pub(crate) fn free_provenance_through_a_handover() {
+    let decode_member = |raw: &Path, name: &str| {
+        crate::chunk_record::decode(&fs::read(raw.join("chunks").join(name)).unwrap()).expect("a record")
+    };
+    for via_snapshot in [false, true] {
+        let t = Temp::new();
+        let f = Fixture::new();
+        let disk = t.0.join("chunks");
+        fs::create_dir(&disk).unwrap();
+        // A chunk file on disk with a free section, packed as it is.
+        let mut on_disk = Chunk::new();
+        on_disk.set(1, 1, 1, crate::block::OAK_LOG);
+        on_disk.set_placed(1, 1, 1, true);
+        let mut mask = [0u64; crate::chunk::PLACED_WORDS];
+        let idx = 1 + 16 + 256; // x + z * 16 + y * 256 with (1, 1, 1)
+        mask[idx / 64] |= 1u64 << (idx % 64);
+        fs::write(disk.join("9_0_0.chunk"), crate::chunk_record::encode(&on_disk, Some(&mask))).unwrap();
+        let mut world = World::new();
+        for c in [(1, 70, 1), (40, 70, 1)] {
+            world.place_player_block_as_deciding(c.0, c.1, c.2, crate::block::OAK_LOG, None, true);
+        }
+        world.place_player_block_as_deciding(3, 70, 3, crate::block::OAK_LOG, None, false);
+        assert!(world.evict_column(2, 0), "the second free log's column is evicted");
+        let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+        let save = neutral_save(42);
+        let packed = if via_snapshot {
+            let snap = Snapshot::take(
+                neutral_save(42),
+                SnapshotSource { meta: &meta, world: &world, disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
+                Limits::default(),
+            )
+            .unwrap();
+            pack_snapshot(&snap, f.binding(vec![]), &t.0, Limits::default(), &PackControl::default()).unwrap()
+        } else {
+            pack(
+                CheckpointSource { meta: &meta, save: &save, world: &world, disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
+                f.binding(vec![]),
+                &t.0,
+            )
+            .unwrap()
+        };
+        let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+        feed(&mut import, packed.archive());
+        let receipt = import.complete(0, &mut import::NoFault).unwrap();
+        let raw = receipt.received_world();
+        let bit = |m: &Option<[u64; crate::chunk::PLACED_WORDS]>, x: usize, y: usize, z: usize| {
+            let i = x + z * 16 + y * 256;
+            m.as_ref().is_some_and(|m| (m[i / 64] >> (i % 64)) & 1 == 1)
+        };
+        // Loaded: (1, 70, 1) is free; (3, 70, 3), beside it, is paid, so the mask names one cell.
+        let (_, m) = decode_member(&raw, "0_4_0.chunk");
+        assert!(bit(&m, 1, 6, 1) && !bit(&m, 3, 6, 3), "snapshot {via_snapshot}: the loaded chunk's free bit, and only it");
+        // Evicted: (40, 70, 1) lives in the evicted store, and its mask went with it.
+        let (_, m) = decode_member(&raw, "2_4_0.chunk");
+        assert!(bit(&m, 8, 6, 1), "snapshot {via_snapshot}: the evicted chunk's free bit");
+        // A disk file the pack takes as it is keeps its section.
+        let (_, m) = decode_member(&raw, "9_0_0.chunk");
+        assert!(bit(&m, 1, 1, 1), "snapshot {via_snapshot}: the disk file carries its section");
+        // [D] (S3, review of C4, 2026-11-19): the successor's WORKING copy, loaded the way a world is
+        // loaded, holds the free blocks: the import's chunk members reached the world it plays.
+        let _root = crate::save::WorldsRootGuard::new("c4-handover-working");
+        fn copy_tree(from: &Path, to: &Path) {
+            fs::create_dir_all(to).unwrap();
+            for entry in fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                let target = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    copy_tree(&entry.path(), &target);
+                } else {
+                    fs::copy(entry.path(), &target).unwrap();
+                }
+            }
+        }
+        copy_tree(&receipt.working_world(), &crate::save::world_dir("c4-successor"));
+        let mut back = World::new();
+        crate::save::load_world_writing_nothing("c4-successor", &mut back).expect("the working copy loads");
+        assert!(back.is_free_cell(1, 70, 1), "snapshot {via_snapshot}: the loaded free block is free in the working copy");
+        assert!(back.is_free_cell(40, 70, 1), "snapshot {via_snapshot}: the evicted free block is free in the working copy");
+        assert!(!back.is_free_cell(3, 70, 3), "snapshot {via_snapshot}: the paid block is paid in the working copy");
+        assert!(back.is_free_cell(9 * 16 + 1, 1, 1), "snapshot {via_snapshot}: the disk file's free block is free in the working copy");
+    }
+}
+
+/// [D] (S3, review of C4, 2026-11-19): the import's member check reads a chunk member through the record
+/// codec, so a member of a length no record has is refused here, whatever the manifest said of it.
+#[test]
+fn the_import_member_check_refuses_a_chunk_of_a_wrong_length() {
+    use super::super::manifest::{Manifest, Member};
+    let t = Temp::new();
+    let manifest = Manifest {
+        source: [0; 32],
+        receiver: [0; 32],
+        world: [1; 16],
+        lineage: [1; 16],
+        transfer: [1; 16],
+        generation: 0,
+        stream_length: 1,
+        stream_hash: [1; 32],
+        agreements: vec![],
+        members: vec![],
+    };
+    let check = |len: usize| {
+        let path = t.0.join("member.chunk");
+        fs::write(&path, vec![0u8; len]).unwrap();
+        let member = Member { path: "chunks/0_0_0.chunk".into(), kind: MemberKind::Chunk, length: len as u64, digest: [0; 32], schema: 1 };
+        import::validate_member(&path, &member, &manifest)
+    };
+    for len in [0usize, 1, 100, 8_191, 8_193, 8_703, 8_705, 9_215, 9_217] {
+        assert!(check(len).is_err(), "{len} bytes is not a chunk record");
+    }
+    for len in [8_192usize, 8_704, 9_216] {
+        assert!(check(len).is_ok(), "{len} bytes is a chunk record");
+    }
+}
+
+/// Tier 3 S3 C4: a chunk member is 8,192, 8,704 or 9,216 bytes, and the pack refuses a file of any
+/// other length from the disk index before it writes a member.
+#[test]
+fn a_handover_pack_refuses_a_chunk_file_of_a_wrong_length() {
+    for len in [0usize, 1, 8_191, 8_193, 8_703, 8_705, 9_215, 9_217, 9_300] {
+        let t = Temp::new();
+        let f = Fixture::new();
+        let disk = t.0.join("chunks");
+        fs::create_dir(&disk).unwrap();
+        fs::write(disk.join("0_0_0.chunk"), vec![0u8; len]).unwrap();
+        let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+        let result = pack(
+            CheckpointSource { meta: &meta, save: &neutral_save(42), world: &World::new(), disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
+            f.binding(vec![]),
+            &t.0,
+        );
+        assert!(result.is_err(), "{len} bytes is not a chunk record");
+    }
+    for len in [8_192usize, 8_704, 9_216] {
+        let t = Temp::new();
+        let f = Fixture::new();
+        let disk = t.0.join("chunks");
+        fs::create_dir(&disk).unwrap();
+        fs::write(disk.join("0_0_0.chunk"), vec![0u8; len]).unwrap();
+        let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+        let result = pack(
+            CheckpointSource { meta: &meta, save: &neutral_save(42), world: &World::new(), disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
+            f.binding(vec![]),
+            &t.0,
+        );
+        assert!(result.is_ok(), "{len} bytes is a chunk record");
+    }
+}
+
+/// Tier 3 S3 C3s (T §6.2, T §11.2), [D] (S3, review of C3r, 2026-11-19): a Plan build carried by a handover
+/// reaches the successor presettled. The source holds a three-plank build (nothing free: no Place) with its
+/// first two paid planks standing; the pack's save is the handover's own (`save::build_world_save`, which adds
+/// the presettled debits back, here none, so the lock is the source's three). The successor's working copy,
+/// loaded the way a world is loaded, debits the two standing planks (one unit left) and ends with three paid
+/// planks from three units. Called by
+/// `test_integration::plan_cut_matrix::a_successor_and_a_keep_restore_presettle_a_handed_over_plan`.
+pub(crate) fn a_handed_over_plan_is_presettled_by_the_successor() {
+    use crate::block::OAK_PLANKS as PLANK;
+    use crate::plan::{CapturedCell, ConstructionAnchorData, PlanData};
+    let t = Temp::new();
+    let f = Fixture::new();
+    let anchor = (400, 63, 420);
+    let mut design = PlanData::debug_3x3_stone();
+    (design.width, design.depth, design.height) = (3, 1, 1);
+    design.cells = (0..3u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK }).collect();
+    let mut world = World::new();
+    world.set_block(anchor.0, anchor.1, anchor.2, crate::block::DIRT);
+    world.place_player_block(anchor.0, anchor.1 + 1, anchor.2, PLANK);
+    world.place_player_block(anchor.0 + 1, anchor.1 + 1, anchor.2, PLANK);
+    world.construction_anchors.insert(
+        anchor,
+        ConstructionAnchorData {
+            plan: design,
+            rotations: 0,
+            anchor,
+            placed_index: 0,
+            locked_materials: vec![crate::item::ItemStack::new_block(PLANK, 3)],
+            is_creative_build: false,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    );
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0);
+    // The handover's own rows for the anchors (`build_world_save` adds the presettled debits back), in the pack's
+    // neutral save (no personal attribution).
+    let record = crate::save::build_world_save(&world, std::slice::from_ref(&slot), 42, &[], &[], None, None).expect("the handover's record");
+    let mut save = neutral_save(42);
+    save.construction_anchors = record.construction_anchors;
+    let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    let packed = pack(
+        CheckpointSource { meta: &meta, save: &save, world: &world, disk_chunks: None, exhibit_dir: None, participants: &[] },
+        f.binding(vec![]),
+        &t.0,
+    )
+    .unwrap();
+    let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+    feed(&mut import, packed.archive());
+    let receipt = import.complete(0, &mut import::NoFault).unwrap();
+    let _root = crate::save::WorldsRootGuard::new("c3s-handover-plan");
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+    copy_tree(&receipt.working_world(), &crate::save::world_dir("c3s-successor"));
+    let mut back = World::new();
+    crate::save::load_world_writing_nothing("c3s-successor", &mut back).expect("the working copy loads");
+    let locked = |w: &World| -> u32 {
+        w.construction_anchors[&anchor].locked_materials.iter().map(|s| u32::from(s.count)).sum()
+    };
+    assert_eq!(locked(&back), 1, "the successor's restore debited the two standing paid planks");
+    assert_eq!(back.presettled.get(&anchor).map(|s| s.len()), Some(2), "both are presettled");
+    while !crate::plan::build_is_complete(&back, anchor) {
+        crate::plan::tick_build_reporting(&mut back, anchor);
+    }
+    let paid = (0..3).filter(|dx| back.get_block(anchor.0 + dx, anchor.1 + 1, anchor.2) == PLANK && !back.is_free_cell(anchor.0 + dx, anchor.1 + 1, anchor.2)).count();
+    assert_eq!(paid, 3, "three paid planks from three units");
+    let done = crate::plan::complete_build(&mut back, anchor).expect("completed");
+    assert!(done.leftovers.is_empty(), "nothing is returned: {:?}", done.leftovers);
 }

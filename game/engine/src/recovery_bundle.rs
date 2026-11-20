@@ -11,7 +11,7 @@ pub struct RecoveryBundle {
     cut: RecoveryCut,
     packets: Box<[Box<[u8]>]>,
     next: usize,
-    wire_bytes: usize,
+    packet_bytes: usize,
 }
 
 impl RecoveryBundle {
@@ -41,22 +41,22 @@ impl RecoveryBundle {
         packets.push(encode(RecoveryPacket::End(manifest.cut)));
         packets.push(encode(RecoveryPacket::Fence(manifest.cut)));
         let packets = packets.into_boxed_slice();
-        let wire_bytes = packets.iter().try_fold(0usize, |sum, page| sum.checked_add(page.len())).ok_or("Recovery byte count overflow")?;
-        let retained = wire_bytes.checked_add(std::mem::size_of::<Self>())
+        let packet_bytes = packets.iter().try_fold(0usize, |sum, page| sum.checked_add(page.len())).ok_or("Recovery byte count overflow")?;
+        let retained = packet_bytes.checked_add(std::mem::size_of::<Self>())
             .and_then(|n| packets.len().checked_mul(std::mem::size_of::<Box<[u8]>>()).and_then(|slots| n.checked_add(slots)))
             .and_then(|n| n.checked_add(owner_overhead)).ok_or("Recovery byte count overflow")?;
         if retained > MAX_BUNDLE_BYTES { return Err("Recovery bundle exceeds its byte limit"); }
-        Ok(Self { cut: manifest.cut, packets, next: 0, wire_bytes })
+        Ok(Self { cut: manifest.cut, packets, next: 0, packet_bytes })
     }
 
     pub fn cut(&self) -> RecoveryCut { self.cut }
-    pub fn wire_bytes(&self) -> usize { self.wire_bytes }
+    pub fn packet_bytes(&self) -> usize { self.packet_bytes }
     pub fn front(&self) -> Option<&[u8]> { self.packets.get(self.next).map(AsRef::as_ref) }
     pub fn pop_front(&mut self) -> Option<Vec<u8>> {
         let packet = self.packets.get_mut(self.next)?;
         self.next += 1;
         let packet = std::mem::take(packet);
-        self.wire_bytes -= packet.len();
+        self.packet_bytes -= packet.len();
         Some(packet.into_vec())
     }
     pub fn is_empty(&self) -> bool { self.next == self.packets.len() }

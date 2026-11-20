@@ -400,6 +400,7 @@ fn a_block_a_joiner_places_gets_its_device_and_its_facing_on_the_host() {
         cell.2,
         block::LOGIC_GATE,
     ));
+    input.edit_free.push(false);
     client.send_to_server(&protocol::serialize_packet(
         protocol::PacketType::ClientInput,
         &input,
@@ -437,6 +438,7 @@ fn a_block_a_joiner_places_gets_its_device_and_its_facing_on_the_host() {
         cell.2,
         block::AIR,
     ));
+    breaker.edit_free.push(false);
     client.send_to_server(&protocol::serialize_packet(
         protocol::PacketType::ClientInput,
         &breaker,
@@ -706,6 +708,7 @@ fn a_meta_only_lever_flip_latches_the_servers_own_device() {
         block::LEVER,
         crate::meta::with_state(facing_meta, 1),
     ));
+    input.edit_free.push(false);
     client.send_to_server(&protocol::serialize_packet(
         protocol::PacketType::ClientInput,
         &input,

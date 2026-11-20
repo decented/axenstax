@@ -142,6 +142,72 @@ fn tilling_salting_and_tapping_keep_the_cells_author() {
     assert_eq!(rig.tally().use_mismatch, 0, "every use was legal");
 }
 
+fn free_bit(rig: &mut Rig, cell: [i32; 3]) -> bool {
+    rig.world().is_free_cell(cell[0], cell[1], cell[2])
+}
+
+/// Tier 3 S3 (C5b, T §6.2) — a joiner's tap changes a log in its cell without removing it, so the cell
+/// keeps all three provenance bits it had: its author, its placed bit and its free bit. A natural log
+/// stays natural (no author, not placed, not free: a Sawmill still fells it); another player's placed log
+/// stays theirs and paid; a free log is not tapped at all (a free log yields no Rubber) and keeps its bit.
+#[test]
+fn a_joiners_tap_keeps_the_logs_author_and_natural_bit() {
+    let mut rig = rig("tap-bits");
+    rig.give(0, mat(MaterialId::Bucket), 1);
+    let others = planter();
+
+    // A natural log: tapped, and nothing about it changes but the block.
+    put(&mut rig, BESIDE, block::RUBBER_LOG, None);
+    assert_eq!((author(&mut rig, BESIDE), placed(&mut rig, BESIDE), free_bit(&mut rig, BESIDE)), (None, false, false), "before");
+    rig.use_at(UseKind::TapRubber, BESIDE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(BESIDE), block::RUBBER_LOG_TAPPED, "tapped");
+    assert_eq!(
+        (author(&mut rig, BESIDE), placed(&mut rig, BESIDE), free_bit(&mut rig, BESIDE)),
+        (None, false, false),
+        "a natural log stays natural: no author, not placed, not free, whoever tapped it"
+    );
+
+    // Another player's paid log: tapped, it stays theirs, placed and paid.
+    put(&mut rig, ABOVE, block::RUBBER_LOG, Some(&others));
+    assert_eq!((author(&mut rig, ABOVE), placed(&mut rig, ABOVE), free_bit(&mut rig, ABOVE)), (Some(others.clone()), true, false), "before");
+    rig.use_at(UseKind::TapRubber, ABOVE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(ABOVE), block::RUBBER_LOG_TAPPED, "tapped");
+    assert_eq!(
+        (author(&mut rig, ABOVE), placed(&mut rig, ABOVE), free_bit(&mut rig, ABOVE)),
+        (Some(others.clone()), true, false),
+        "the planter stays its author, it stays placed and it does not turn free"
+    );
+
+    // A free log: refused (no Rubber from a free cell), so the block, its author and both bits stand.
+    let free_cell = [ABOVE[0], ABOVE[1], ABOVE[2] + 1];
+    put(&mut rig, free_cell, block::RUBBER_LOG, Some(&others));
+    rig.world().set_free_cell(free_cell[0], free_cell[1], free_cell[2]);
+    rig.use_at(UseKind::TapRubber, free_cell, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(free_cell), block::RUBBER_LOG, "a free log is not tapped");
+    assert_eq!(
+        (author(&mut rig, free_cell), placed(&mut rig, free_cell), free_bit(&mut rig, free_cell)),
+        (Some(others), true, true),
+        "and it keeps its author, its placed bit and its free bit"
+    );
+}
+
+/// Tier 3 S3 (C5b, T §6.2) — a use judged `Impossible` is not a transformation. A tap tag on AIR that
+/// "turns into" a tapped log lands as an ordinary placement: a placed block, the joiner its author, and
+/// (the free bit's own half of the rule) NOT free: it was no claimed free placement and cost nothing the
+/// server could have waived. `an_impossible_verdict_keeps_todays_placed_and_authored_block` covers the
+/// placed and author halves among its other cases; this is the thin case that also asserts the bit.
+#[test]
+fn a_tap_tag_on_air_lands_as_a_placed_block() {
+    let mut rig = rig("tap-on-air");
+    rig.give(0, mat(MaterialId::Bucket), 1);
+    rig.set(BESIDE, block::AIR);
+    rig.use_at(UseKind::TapRubber, BESIDE, block::RUBBER_LOG_TAPPED, 0);
+    assert_eq!(rig.block(BESIDE), block::RUBBER_LOG_TAPPED, "log-only: applied");
+    assert!(placed(&mut rig, BESIDE), "a placed block, not a natural log a Sawmill would fell");
+    assert_eq!(author(&mut rig, BESIDE), Some(me()), "the joiner its author");
+    assert!(!free_bit(&mut rig, BESIDE), "and not free: a tag is no claim");
+}
+
 /// A verdict other than `Legal` or `Drift` keeps today's behaviour: the edit still lands (it is
 /// log-only), as a placed block the joiner authored. Bone meal "from" a Salt in hand is `Impossible`
 /// (the rule never makes it); a tap tag on air is no transformation either. A `Drift` (bone meal that
@@ -472,4 +538,54 @@ fn rig_with_door_bottom(tag: &str) -> Rig {
     let mut rig = rig(tag);
     put(&mut rig, ABOVE, block::OAK_DOOR, Some(&planter()));
     rig
+}
+
+/// Review of C3f — the free rule for a door's top half reads the cell below only for an explained
+/// `DoorUpper`. A Mirror `HangPrint` (any other write) in the cell above a free plank is no door top:
+/// it is not stamped free: it carries no free bit (which is what makes `break_yield` give nothing) and it
+/// earns its deed row as a paid hang does (a free placement makes none). The break itself is not driven: a
+/// hung print returns its Plan through the print's own path, not `break_yield`, so the bit and the deed are
+/// what the guard decides. It fails if the kind guard is removed.
+#[test]
+fn a_mirror_hung_print_above_a_free_plank_is_not_a_door_top_and_is_not_stamped_free() {
+    use crate::places::standing::DeedKind;
+    let mut rig = rig("deed-hang-free-below");
+    // A plank the host's seat placed free sits under the print's cell.
+    rig.world().place_player_block_as_deciding(FLOOR[0], FLOOR[1], FLOOR[2], block::OAK_PLANKS, None, true);
+    assert!(rig.world().is_free_cell(FLOOR[0], FLOOR[1], FLOOR[2]), "control: the plank below is free");
+    rig.set([ABOVE[0] + 1, ABOVE[1], ABOVE[2]], block::STONE);
+    let plan = super::developed_plan("Hung");
+    rig.c.inv.set_slot(0, Some(crate::item::ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
+    rig.sp().inventory.set_slot(0, Some(crate::item::ItemStack { item: super::placeholder_of(&plan), count: 1 }));
+    rig.use_at(UseKind::HangPrint, ABOVE, block::CYANOTYPE_PRINT, 0);
+    assert_eq!(rig.block(ABOVE), block::CYANOTYPE_PRINT, "the print is hung");
+    assert_eq!(rig.tally().use_mirrored, 1, "as a mirrored use, never refused");
+    assert!(!rig.world().is_free_cell(ABOVE[0], ABOVE[1], ABOVE[2]), "it takes no free bit from the plank below");
+    assert!(seen_as(&mut rig, ABOVE, DeedKind::Built), "and its deed is made as normal");
+}
+
+/// [D] (S3, review of C3b, 2026-11-18): the free rule for a door's top half needs the tag to be EXPLAINED as a door top
+/// (`explained()`), not only the kind. An ORDINARY placement of a stone that carries a `DoorUpper` tag, in the cell
+/// above a free plank, is a use the judge cannot explain: it is classified as an ordinary edit, so it is paid
+/// (the placement check takes the stone from the copy's hand) and it takes no free bit from the plank below.
+/// It fails if the `explained()` condition is removed (the stone would be stamped free and cost nothing).
+#[test]
+fn an_unexplained_door_upper_tag_on_an_ordinary_placement_above_a_free_plank_is_paid() {
+    let mut rig = rig("deed-door-unexplained");
+    rig.world().place_player_block_as_deciding(FLOOR[0], FLOOR[1], FLOOR[2], block::OAK_PLANKS, None, true);
+    assert!(rig.world().is_free_cell(FLOOR[0], FLOOR[1], FLOOR[2]), "control: the plank below is free");
+    rig.give(0, Item::Block(block::STONE), 2);
+    assert_eq!(rig.c.inv.take_placeable_from_hotbar(0), Some(block::STONE));
+    let (slot, (kind, id)) = rig.hand_now();
+    let stone = crate::protocol::BlockChange { x: ABOVE[0], y: ABOVE[1], z: ABOVE[2], new_block: block::STONE, meta: 0 };
+    let tag = crate::use_edits::tag(UseKind::DoorUpper, ABOVE, 0, crate::hands::Hand::Main, None);
+    rig.send_input(vec![stone], vec![(slot as u8, kind, id, crate::hands::Hand::Main)], vec![tag]);
+    rig.tick();
+    assert_eq!(rig.block(ABOVE), block::STONE, "the stone landed");
+    assert!(!rig.world().is_free_cell(ABOVE[0], ABOVE[1], ABOVE[2]), "it takes no free bit from the plank below");
+    assert_eq!(rig.tally().matched, 1, "the placement check took its stone: it was paid");
+    // [D] (S3, review of C3c, 2026-11-19) item 14: and it took it from the SERVER's copy of the hand: the stack
+    // there fell from two stones to one (a tally with no decrement would still read `Matched`).
+    let held = rig.sp().inventory.slot(0).cloned().expect("the server still holds a stone");
+    assert_eq!((held.item, held.count), (Item::Block(block::STONE), 1), "the server's held stack fell from two stones to one");
 }

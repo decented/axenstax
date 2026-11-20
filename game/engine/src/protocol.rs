@@ -808,6 +808,26 @@ pub struct InputPacket {
     /// window holds a shield (`ServerPlayer::shield_guard`), so a lying client
     /// gains nothing a modified client could not claim already.
     pub shield_raised: bool,
+    /// v104 (Tier 3 S3, C5; appended) — parallel to `block_changes`: the client's FREE CLAIM for each
+    /// edit (T §11.3). `true` says the client predicted this placement as free (its Place's `free`
+    /// bits and the block's class, `places_client::free_here`) and took nothing for it. The server
+    /// reads the claim only for a placement and decides itself: claimed free where the cell is free,
+    /// it is free; claimed free where it is not, the edit is refused (`EditRefusal::NotFree`), never
+    /// converted to paid; claimed paid, it is paid even where the cell is free. The claim for a break
+    /// or a use is `false`, and a `true` on one is ignored. A list whose length differs from
+    /// `block_changes` is malformed: every edit of the input is refused.
+    pub edit_free: Vec<bool>,
+}
+
+impl InputPacket {
+    /// Tier 3 S3 (C5) — every edit claimed paid: `edit_free` as long as `block_changes`, all `false`.
+    /// For a sender that makes no free claim (a test's hand-built input): a list of any other length
+    /// makes the input's edits malformed (`edit_free`).
+    #[cfg(test)]
+    pub fn with_paid_claims(mut self) -> Self {
+        self.edit_free = vec![false; self.block_changes.len()];
+        self
+    }
 }
 
 /// v76 (C3a-fix-1) — one edit's hand ([`InputPacket::edit_hands`]): the
@@ -819,6 +839,10 @@ pub struct InputPacket {
 /// that item; the slot is still the selected hotbar slot, which an
 /// off-hand edit does not touch.
 pub type EditHand = (u8, u8, u16, crate::hands::Hand);
+
+/// On a stamped hotbar slot (0–8), this bit identifies a hand placement.
+/// An unstamped edit still uses the input's legacy hand and slot rules.
+pub const EDIT_HAND_PLACEMENT: u8 = 0x80;
 
 /// A local column whose generation differed from the server's (v71, Phase
 /// B2b): which one, the hash the server's note carried and the hash of the
@@ -2235,7 +2259,7 @@ pub struct ChunkDataPacket {
     pub cx: i32,
     pub cy: i32,
     pub cz: i32,
-    /// LZ4-compressed `Chunk::as_bytes()` ([`compress_chunk`]) — 8192 bytes
+    /// LZ4-compressed `Chunk::wire_bytes()` ([`compress_chunk`]) — 8192 bytes
     /// of u16 block IDs plus the 512-byte player-placed mask = 8704 bytes
     /// uncompressed (Spec 6 §2.2). An all-air chunk is sent too (about 50
     /// bytes): it is how a dug-out chunk reaches the client. EMPTY = a
@@ -2429,6 +2453,8 @@ pub enum PlayerEventType {
     /// event, applied in the client's order like `ArmourWorn`, and the cue for the
     /// clack. Sent to that player alone.
     ShieldWorn { slot: u8, hand: crate::hands::Hand, durability: u16, amount: u16 },
+    /// The server accepted this joiner's first free placement in the session.
+    FreePlacement { block: crate::block::BlockId },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -3142,7 +3168,13 @@ pub struct ServerAnnouncePacket {
 ///   member's Welcome of a present guest (T §7.3, §11.3); `ItemNote::NoSuchGuest` (33), the one
 ///   refusal ("That traveller isn't here now."). This is **S2's one bump**. A v102 peer cannot
 ///   decode the new variants, so the bump refuses it at join.
-pub const PROTOCOL_VERSION: u32 = 103;
+/// - v104 (2026-11-19, Tier 3 S3, C5, the free claim): `InputPacket.edit_free: Vec<bool>`, appended
+///   after `shield_raised` and index-aligned to `block_changes` (T §11.3). A placement's claim that
+///   it was predicted free; read by the server only for a placement. A length different from
+///   `block_changes` makes the input's edits malformed (all refused). A v103 peer cannot decode the
+///   longer input, so the bump refuses it at join. S3's other wire item is the Strict action's
+///   `free` (`ActionIntent::Edit` and `DoorPlace`, appended), in this same version.
+pub const PROTOCOL_VERSION: u32 = 104;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3267,7 +3299,7 @@ pub fn compress_chunk(block_data: &[u8]) -> Vec<u8> {
 
 /// Maximum expected uncompressed chunk size.
 /// A 16x16x16 chunk is 8192 bytes of u16 block IDs + a 512-byte player-placed
-/// mask = 8704 bytes (`Chunk::as_bytes`). 16 KiB keeps ~2x headroom.
+/// mask = 8704 bytes (`Chunk::wire_bytes`). 16 KiB keeps ~2x headroom.
 const MAX_CHUNK_DECOMPRESSED: usize = 16_384;
 
 /// Decompress LZ4 chunk data with size limit to prevent decompression bombs.
@@ -3356,7 +3388,7 @@ mod tests {
         // v101 — off-hand plan slice 2: the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
         // v102 — Tier 3 S1: `WorldRules.pace` (packets 80 and 82 and block 381 follow in the same version).
         // v103 — Tier 3 S2: `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
-        assert_eq!(super::PROTOCOL_VERSION, 103);
+        assert_eq!(super::PROTOCOL_VERSION, 104);
     }
 
     #[test]
@@ -3590,9 +3622,12 @@ mod tests {
                 unfit: 1, hand: crate::hands::Hand::Main,
             }], held_tool: crate::protocol::HeldWire::NO_TOOL, off_id: 0, off_kind: 0, off_tool: crate::protocol::HeldWire::NO_TOOL,
             shield_raised: true,
+            edit_free: vec![true],
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: InputPacket = safe_deserialize(&bytes).unwrap();
+        // v104 (Tier 3 S3, C5) — the free claim of each edit survives the round trip.
+        assert_eq!(back.edit_free, vec![true]);
         // C3c-1 (v80) — the use tags survive the round-trip.
         assert_eq!(back.use_tags, pkt.use_tags);
         assert_eq!(back.column_mismatch, pkt.column_mismatch);
@@ -3651,6 +3686,7 @@ mod tests {
                 tool: WireItem::None,
                 unfit: 1, hand: crate::hands::Hand::Main,
             }],
+            edit_free: vec![true],
             ..head.clone()
         };
         let base = bincode::serialize(&head).unwrap();
@@ -3711,12 +3747,15 @@ mod tests {
         // shield_raised (a bool, one byte) close the packet (all zero in a
         // default-built one).
         tail.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        // v104 (Tier 3 S3, C5): edit_free (u64 length + one byte a claim) closes the packet.
+        tail.extend_from_slice(&1u64.to_le_bytes());
+        tail.push(1);
         // Everything before the appended fields is unchanged, and the
         // appended fields close the packet in append order (`None` is one
         // `0` byte).
         let prefix = bytes.len() - tail.len();
         assert_eq!(&bytes[prefix..], &tail[..]);
-        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 6)]);
+        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 6 + 8)]);
     }
 
     #[test]
@@ -4135,7 +4174,7 @@ mod tests {
         // v101 (off-hand plan slice 2): the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
         // v102 (Tier 3 S1, the Places slice): `WorldRules.pace`, appended last.
         // v103 (Tier 3 S2, the Welcome): `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
-        assert_eq!(PROTOCOL_VERSION, 103);
+        assert_eq!(PROTOCOL_VERSION, 104);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -5669,7 +5708,10 @@ mod oc_wire_tests {
             let bytes = serialize_packet(PacketType::ClientInput, &input);
             let back: InputPacket = safe_deserialize(&bytes[1..]).unwrap();
             assert_eq!(back.shield_raised, raised);
-            assert_eq!(*bytes.last().unwrap(), raised as u8, "the flag is the last byte: appended after off_tool");
+            // v104: `edit_free` (an empty list, its u64 length) now closes the packet, so the flag is the byte
+            // before those eight: still appended right after off_tool.
+            assert_eq!(bytes[bytes.len() - 9], raised as u8, "the flag sits right after off_tool");
+            assert_eq!(&bytes[bytes.len() - 8..], &[0u8; 8], "an empty `edit_free` closes the packet");
         }
         // The default (an input built with `..Default::default()`) is lowered.
         assert!(!InputPacket::default().shield_raised);

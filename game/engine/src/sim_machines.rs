@@ -261,6 +261,9 @@ pub fn step(
             batch.rack_ready |= batch.deliver_local && !out.newly_mature_slots.is_empty();
         }
     }
+    // Tier 3 S3 (T §5) — the Works blocks' cycle: a machine in every world, whatever its pace, in
+    // loaded chunks only, in record (cell) order, never in the Places step.
+    crate::places::mill::tick(ctx.world, ctx.tick, changes);
     tick_construction(ctx.world, ctx.ecs, batch, changes);
 }
 
@@ -318,9 +321,12 @@ fn tick_construction(
     // tick never let hash order decide which of them takes a seen set's last slot (T §7.2).
     anchors.sort_unstable();
     for anchor in anchors {
-        for (x, y, z, block) in crate::plan::tick_build(world, anchor) {
+        let step = crate::plan::tick_build_reporting(world, anchor);
+        for (x, y, z, block) in step.placed {
             changes.push(crate::game_loop::broadcast_change(world, x, y, z, block));
         }
+        // What the stamps took off the cells they replaced (a laid Plan, wallpaper) is spilled there, once.
+        crate::plan::spill_recovered(ecs, step.recovered);
         if crate::plan::build_is_complete(world, anchor) {
             if let Some(data) = world.construction_anchors.get(&anchor) {
                 batch.build_finished(&data.plan.name);
@@ -329,6 +335,7 @@ fn tick_construction(
                 // A Plan that skipped a claim cell hands its item back as a
                 // ground stack, on every path (the same world the build ran in).
                 crate::plan::spill_leftovers(ecs, anchor, done.leftovers);
+                crate::plan::spill_recovered(ecs, done.recovered);
                 if let Some(pos) = done.plaque {
                     changes.push(crate::game_loop::broadcast_change(
                         world,

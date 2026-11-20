@@ -455,7 +455,8 @@ fn extract(
     )?;
     Ok(())
 }
-fn validate_member(path: &Path, member: &Member, manifest: &Manifest) -> Result<()> {
+// `pub(super)`: the handover tests call it directly with a wrong-length chunk member.
+pub(super) fn validate_member(path: &Path, member: &Member, manifest: &Manifest) -> Result<()> {
     let (kind, schema) = (member.kind, member.schema);
     match kind {
         MemberKind::WorldData => {
@@ -468,8 +469,8 @@ fn validate_member(path: &Path, member: &Member, manifest: &Manifest) -> Result<
             &files::read(path, 2 * 1024 * 1024)?,
         )?)?,
         MemberKind::Chunk => {
-            let bytes = files::read(path, 8704)?;
-            if crate::chunk::Chunk::from_bytes(&bytes).is_none() {
+            let bytes = files::read(path, crate::chunk_record::FREE_LEN)?;
+            if crate::chunk_record::decode(&bytes).is_none() {
                 return Err(Error::Invalid("chunk payload"));
             }
         }

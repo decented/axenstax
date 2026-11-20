@@ -1,0 +1,35 @@
+# Sawmill and Stone Mill
+
+Both mills need power. Their output goes into a chest with room for the whole batch. A working mill helps its place turn Wood or Stone Plentiful.
+
+## Sawmill
+
+On a crafting table, arrange four planks of any mix, two sticks, two cobblestone and an iron ingot.
+
+| Left | Middle | Right |
+|---|---|---|
+| Plank | Stick | Plank |
+| Cobblestone | Iron ingot | Cobblestone |
+| Plank | Stick | Plank |
+
+Put a chest directly below the Sawmill, or put a hopper below the mill and a chest directly under the hopper. A powered Sawmill checks for a tree every 600 ticks, about 30 seconds. It can fell a grown tree rooted within six blocks sideways and makes four planks per log.
+
+It leaves player-built trees and trees with free logs standing. The whole tree must be on the same side of a place's edge as the mill. Inside a Plot, it only fells trees that the mill's builder has permission to reach.
+
+## Stone Mill
+
+On a crafting table, arrange six cobblestone, two iron ingots and a piston.
+
+| Left | Middle | Right |
+|---|---|---|
+| Cobblestone | Cobblestone | Cobblestone |
+| Iron ingot | Piston | Iron ingot |
+| Cobblestone | Cobblestone | Cobblestone |
+
+Stand the mill on natural stone or deepslate, and put a chest directly above it. When powered it makes one cobblestone every 100 ticks, about five seconds. The ground under it stays in place.
+
+## Who can take a mill down
+
+In a place, the founder and members of at least three lived days can break a mill. Guests leave it standing. Plot and Commons permissions still apply.
+
+[Places and the Turn](places.md) · [The Hearth](the-hearth.md)

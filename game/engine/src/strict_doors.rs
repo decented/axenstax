@@ -168,6 +168,8 @@ pub fn door_halves(bottom: [i32; 3], facing: u8) -> Option<[([i32; 3], u8); 2]> 
 /// judging the slot a door): ONE reserved compound `DoorPlace` naming the
 /// bottom, its window half (one door taken, refill included) predicted by
 /// the server's own rule, then sent. Returns the block the window gave.
+/// Tier 3 S3 (C5b, T §11.3) — `free` is the door's ONE claim, decided by the caller from the bottom
+/// cell: the intent and the recipe carry it, and a free door takes nothing (no refill).
 #[allow(clippy::too_many_arguments)]
 pub fn place_door_joined(
     remote: &mut RemoteClient,
@@ -175,6 +177,7 @@ pub fn place_door_joined(
     inv: &mut Inventory,
     armour: &mut [Option<ArmourItem>; 4], offhand: &mut Option<crate::item::ItemStack>,
     slot: usize,
+    free: bool,
     bottom: [i32; 3],
     facing: u8,
     registry: &crate::block::BlockRegistry,
@@ -185,12 +188,12 @@ pub fn place_door_joined(
     crate::window_prediction::retain_private_window(inv, offhand, &ui.cursor_item, &ui.grid)?;
     let raw = crate::staged_window::MarkerWindow::capture_parts(inv, armour, offhand, &ui.cursor_item, &ui.grid, registry);
     let mut after = raw.clone();
-    crate::strict_edits::place_window(after.view().inv, slot);
-    let recipe = crate::strict_edits::EditRecipe::new_place(slot_u8, &raw, &after, ui.station())?;
+    crate::strict_edits::place_window(after.view().inv, slot, free);
+    let recipe = crate::strict_edits::EditRecipe::new_place(slot_u8, free, &raw, &after, ui.station())?;
     let bytes = bincode::serialize(&recipe).map_err(|e| e.to_string())?.into_boxed_slice();
-    let intent = crate::action_wire::ActionIntent::DoorPlace { bottom, facing, hotbar_slot: slot_u8 };
+    let intent = crate::action_wire::ActionIntent::DoorPlace { bottom, facing, hotbar_slot: slot_u8, free };
     let action = remote.reserve_action(intent, bytes, vec![halves[0].0, halves[1].0].into_boxed_slice())?;
-    let placed = crate::strict_edits::place_window(inv, slot);
+    let placed = crate::strict_edits::place_window(inv, slot, free);
     if let Err(error) = remote.send_reserved_action(action) {
         log::warn!("Reserved door placement {} could not be sent: {error}", action.seq);
     }

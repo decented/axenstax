@@ -17,10 +17,59 @@ pub fn deed_kind_of_block(id: BlockId) -> DeedKind {
     if crate::growth::is_crop(id) || block::is_sapling_block(id) { DeedKind::Tended } else { DeedKind::Built }
 }
 
-/// BRIDGE: free provenance (T §6.2) is S3's; nothing writes `World::free_cells` yet, so no cell is
-/// free. S3 reads its mask here and nowhere else.
-fn cell_is_free(_world: &World, _cell: Cell) -> bool {
-    false
+/// Tier 3 S3 (T §6.2) — would a block of `block`'s class placed at `cell` cost the placer nothing?
+/// `class_of(block)`, then `boons::class_free_at` at the cell's column with the world's turn; false
+/// in Creative (which charges nothing anyway), with pace 0 and for a block in no class. The one
+/// decision of a placement, made before any taker runs.
+///
+/// BRIDGE (review of C3): false in a `--no-lend` process, whatever the Place has, so nothing is
+/// placed free before hosting or after, by the host's world or the owning server's copy (the two
+/// worlds there cannot share a free bit). Delete with `--no-lend`.
+///
+/// The Creative / pace-0 guard below is an equivalent mutant: `boons::live_place_at` already returns
+/// nothing for both, so removing it changes no answer. It stays as the decision's own statement.
+pub fn free_here(world: &World, cell: Cell, block: BlockId) -> bool {
+    if crate::hosted_server::is_no_lend() || world.pace == 0 || world.places.creative {
+        return false;
+    }
+    super::materials::class_of(block)
+        .is_some_and(|class| super::boons::class_free_at(&world.places, world.pace, cell.0, cell.2, class))
+}
+
+/// Tier 3 S3 (T §6.2, C3b) — what a Plan build at `anchor` (turned `rotations` quarter turns) costs, cell by
+/// cell: the `(block, count)` shopping list of only the cells whose destination is NOT free right now
+/// (`free_here` false at that cell for that block). The destination is the one the stamp computes
+/// (`plan::tick_build_reporting`): the anchor plus the rotated offset, one above the foundation. It is the
+/// one list `plan::start_build` locks from, the material check (`plan::inventory_has_materials`) and the
+/// ghost preview's tint read, so a player is asked only for the paid cells. A world in Creative, with no
+/// pace or in a `--no-lend` process has no free cell, so it counts every cell as before.
+pub fn paid_cells(
+    world: &World,
+    plan: &crate::plan::PlanData,
+    anchor: (i32, i32, i32),
+    rotations: u8,
+) -> ahash::AHashMap<BlockId, u32> {
+    let mut counts = ahash::AHashMap::new();
+    for c in crate::plan::rotate_cells(&plan.cells, rotations, plan.width, plan.depth) {
+        let dest = crate::plan::stamp_destination(anchor, &c);
+        if !super::free_here(world, dest, c.block_id) {
+            *counts.entry(c.block_id).or_insert(0u32) += 1;
+        }
+    }
+    counts
+}
+
+/// Tier 3 S3 (T §6.2) — the free half of a local placement (standalone, the lending host's own seats,
+/// solo-hosted): `placeable`, the block the hand would put at `cell` when that placement is free, or `None`
+/// when it is paid (the caller's takers then run as they always did). Nothing is taken: the one held
+/// block is the pattern, so a hand that holds none is never free. Made once, before any taker.
+pub fn free_placement(world: &World, placeable: Option<BlockId>, cell: Cell) -> Option<BlockId> {
+    placeable.filter(|&b| super::free_here(world, cell, b))
+}
+
+/// Is the block at `cell` a free placement (its provenance, read from `World::free_cells`)?
+fn cell_is_free(world: &World, cell: Cell) -> bool {
+    world.is_free_cell(cell.0, cell.1, cell.2)
 }
 
 /// One cell as the day mark reads it (T §7.2): the recorded author of the block there, and the deed

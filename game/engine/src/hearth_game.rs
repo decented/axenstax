@@ -218,7 +218,10 @@ impl GameState {
         } else {
             self.local_hearth_body(pidx, c)
         };
-        let Some(body) = body else { return };
+        let Some(mut body) = body else { return };
+        if self.joined() && !self.edits_reach_server() {
+            body.free = 0;
+        }
         let welcome = self.players[pidx].hearth_welcome.view(&body, web_time::Instant::now());
         let outcome = hearth_ui::draw_hearth_ui(&self.renderer.egui.ctx, viewport, pidx, &body, self.input.bindings(), &welcome);
         match outcome {
@@ -265,5 +268,21 @@ impl GameState {
             hearth_ui::break_refused_line(known).to_string(),
             web_time::Instant::now() + std::time::Duration::from_secs(2),
         ));
+    }
+}
+
+/// Drain the refused Stone Mill placements a Strict client holds and show their refusal line, at most one
+/// toast, only for a cell whose reason `places::works::strict_refusal_line` gives (Tier 3 S3 §5.3, [D]
+/// (S3, review of C2g, 2026-11-18): the receipt drain and the display are one function, which
+/// `GameState::release_retired_requests` calls in one line, so the tests drive what the loop runs).
+pub(crate) fn show_refused_stone_mills_from(
+    client: Option<&mut crate::remote_client::RemoteClient>,
+    toast: &mut Option<(String, web_time::Instant)>,
+    world: &crate::world::World,
+) {
+    let Some(client) = client else { return };
+    let targets = std::mem::take(&mut client.refused_stone_mills);
+    if let Some(line) = targets.iter().find_map(|&t| crate::places::works::strict_refusal_line(world, t)) {
+        *toast = Some((line.to_string(), web_time::Instant::now() + std::time::Duration::from_secs(3)));
     }
 }

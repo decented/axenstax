@@ -2329,6 +2329,10 @@ impl GameServer {
             // keeps owning decay of its own breaks). Not flag-gated. On a lent
             // world the queue is the host's own, fed by both kinds of break.
             if self.runs(SimSystem::LeafDecay) {
+                // Tier 3 S3 (T §5.2) — the logs a Sawmill felled since the last pass.
+                for ((x, y, z), mill) in self.world.take_log_falls() {
+                    self.leaf_decay.on_mill_log_felled(x, y, z, mill, &self.world);
+                }
                 let leaf_dirty = self.leaf_decay.tick(&mut self.world);
                 for &(x, y, z) in &leaf_dirty {
                     let nb = self.world.get_block(x, y, z);
@@ -3881,7 +3885,7 @@ impl GameServer {
             .construction_anchors
             .iter()
             .map(|(&(x, y, z), data)| crate::save::SavedConstructionAnchor {
-                x, y, z, data: data.clone(),
+                x, y, z, data: crate::plan::anchor_for_save(&self.world, (x, y, z), data),
             })
             .collect();
         let architect_plaques: Vec<crate::save::SavedArchitectPlaque> = self
@@ -4089,7 +4093,7 @@ impl GameServer {
                 if chunk.is_empty() { continue; }
                 chunk_attempts += 1;
                 let path = chunks_dir.join(format!("{cx}_{cy}_{cz}.chunk"));
-                match crate::save::write_atomic_nosync(&path, &chunk.as_bytes()) {
+                match crate::save::write_atomic_nosync(&path, &self.world.chunk_record_bytes((cx, cy, cz), chunk)) {
                     // Known on disk from here: a later save may delete it once mined out.
                     Ok(()) => {
                         self.world.note_disk_chunk((cx, cy, cz));

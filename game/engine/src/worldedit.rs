@@ -82,7 +82,14 @@ pub fn affected_chunks(min: [i32; 3], max: [i32; 3]) -> Vec<(i32, i32, i32)> {
 /// would flood the update scheduler for nothing.
 pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut Vec<[i32; 3]>) -> bool {
     let [x, y, z] = pos;
+    // Tier 3 S3 (review of C2) — a cell outside the world's height is no cell: `World::set_block` drops
+    // the voxel write there, so nothing else (a device, a record, a notification) may follow it.
+    if !(0..crate::world::WORLD_HEIGHT).contains(&y) {
+        return false;
+    }
     let old = world.get_block(x, y, z);
+    // The same block already stands there: nothing is written, and the cell keeps its device and its
+    // record (a Works block's timer included).
     if old == new {
         return false;
     }
@@ -100,12 +107,19 @@ pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut 
     // Hearth: `set_block` tells the Place table in this same call, so the Place is Removed (or a
     // village's hearth cleared) on this tick and no Place stands without its Hearth.
     world.set_block(x, y, z, new);
+    // Tier 3 S3 (T §6.2) — an operator's write clears the free bit on every cell it writes, whatever the
+    // block (a free block overwritten by another is not a free placement of the new one).
+    world.clear_free_cell(x, y, z);
     if let Some(kind) = crate::power::device_kind_for_block(new) {
         world.insert_power_device(
             key,
             crate::power::PowerDeviceData::new(kind, crate::meta::facing(0)),
         );
     }
+    // Tier 3 S3 (T §5.6) — the old block's machine record goes, the new block's fresh one is made.
+    // (A write of the block that already stands there returned above and changed nothing, so it keeps
+    // device and record.)
+    crate::places::works::follow_block(world, key, old, new);
     if crate::block::is_power_block(old) || crate::block::is_power_block(new) {
         world.mark_dirty(key);
         world.notify_neighbours(key);

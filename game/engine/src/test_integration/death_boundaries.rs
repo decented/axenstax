@@ -181,7 +181,7 @@ fn stale_post_respawn_placements_and_hang_uses_are_refused_and_undone() {
             ..Default::default()
         }],
         ..Default::default()
-    };
+    }.with_paid_claims();
     client.send_to_server(&protocol::serialize_packet(
         protocol::PacketType::ClientInput,
         &input,

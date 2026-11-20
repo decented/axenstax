@@ -460,7 +460,7 @@ impl ClientOutbox {
 
     fn push_entry(&mut self, delta: Delta) {
         let size = match &delta {
-            Delta::Recovery(bundle) => bundle.wire_bytes(),
+            Delta::Recovery(bundle) => bundle.packet_bytes(),
             Delta::Receipt(receipt) => 1 + wire_size(receipt),
             Delta::PackResult { packet, .. } => packet.len(),
             Delta::Block(b) => wire_size(b),

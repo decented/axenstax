@@ -154,7 +154,9 @@ and people can look after them together:
 - **The Tally** — an off-by-default panel for grown-ups. See **[The Tally](the-tally.md)**.
 - **Places and the Hearth** — in a world made with a pace, a Hearth founds a place, and a
   place whose Food turns Plentiful makes food fill more and hunger come slower for everyone
-  standing in it. See **[Places and the Turn](places.md)** and **[The Hearth](the-hearth.md)**.
+  standing in it. Working mills help Wood and Stone turn Plentiful, and a place can make those
+  blocks free to place. See **[Places and the Turn](places.md)**, **[The Hearth](the-hearth.md)**
+  and **[Sawmill and Stone Mill](sawmill-and-stone-mill.md)**.
 
 ## Partially shipped — finish-the-loop work pending
 

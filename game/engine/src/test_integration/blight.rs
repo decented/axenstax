@@ -204,6 +204,7 @@ fn a_blighted_crop_breaks_to_nothing_for_every_breaker() {
         None,
         100,
         &crate::break_drops::PopKeys { secret: &[7u8; 32], world_seed: 42, epoch: 0 },
+        false,
     );
     assert!(y.drops.is_empty(), "no drops: {:?}", y.drops);
     assert_eq!(y.replacement, block::AIR);

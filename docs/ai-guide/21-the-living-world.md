@@ -80,10 +80,12 @@ Behind **Settings → "Grown-up panel (F3)"**, **off by default**, press F3 to s
 
 In a world made with a **pace** (Sprint, Steady or Saga, chosen when the world is made and never changed), a **Hearth** (eight cobblestone round a campfire) founds a **place** over the 9 x 9 chunk columns round it, and each village the world made is a place too. Worlds from before this, Creative and flat worlds, the Workshop and Trial arenas have **no turn**: a Hearth there is an ordinary block.
 
-- A place's five materials, **Food, Wood, Stone, Iron, Air**, are each **Short**, **Turning** (shown as "just begun", "under way", "well on", "nearly there") or **Plentiful**. **Only Food can turn today.** Food needs variety of crops, a pair or more of each farm animal kind, a kitchen and a feast; the Hearth window lists what a place is short of.
+- A place's five materials, **Food, Wood, Stone, Iron, Air**, are each **Short**, **Turning** (shown as "just begun", "under way", "well on", "nearly there") or **Plentiful**. Food, Wood and Stone can turn. Food needs variety of crops, a pair or more of each farm animal kind, a kitchen and a feast; the Hearth window lists what a place is short of.
 - A place has to be **alive**. A grey, stripped or walled-in place goes quiet and gives nothing, whatever colour a player sees. A place moves only while someone stands in it, and not at all in Creative.
 - **Food Plentiful makes a Camp, which gives freedom from hunger** to everyone standing in it, whoever they are: food fills half as much again, hunger comes half as often, health comes back twice as fast. It stays behind when you walk out.
-- The **Hearth window** opens with Use on the Hearth: stage, five materials in words, what the place is short of, and the people of the place by name. No bar, no number. Only the founder can take a Hearth down in Survival, and only while the place is Wild or Camp.
+- **Wood and Stone.** Working Sawmills and Stone Mills count towards their rungs. In a living place with a material Plentiful, a matching block can be placed using a held block as a pattern. Its free provenance persists in the world and it gives no drop. A Plan asks only for the cells that cost materials. Joined browser guests on a dedicated server use inventory for placements.
+- **Standing.** Members and guests use the same Plentiful materials. Welcome lets a member welcome a present guest from the Hearth.
+- The **Hearth window** opens with Use on the Hearth: stage, five materials in words, what the place is short of, and the people of the place by name. No bar, no number. The founder or a member of three lived days can take a Hearth down in Survival while the place is Wild or Camp.
 - Rules to hold: the turn belongs to a **place**, never a person; there is no score, rank or contribution count; nothing it gives can be traded or turned into anything; never call a place "safe" or say it cannot be harmed.
 
 ## 12. How to talk about it
@@ -91,12 +93,12 @@ In a world made with a **pace** (Sprint, Steady or Saga, chosen when the world i
 - Lead with the feeling: a grey place waking up, birds coming back, a table full of friends.
 - Say "place" and "world", not "player's bloom". Never compare worlds or friends.
 - If asked "what do I get for it?": the answer is that the place comes alive. There is no reward, no points and no sats.
-- If asked "does it change the game?": bloom itself changes colour, sound and small creatures of light and pollen; crops, animals and villagers do not read it. One thing does change what you can do: in a world made with a pace, a place with plenty of food (a Camp) fills you more when you eat and makes you hungry more slowly, for everyone standing in it (section 11). Nothing else changes yet, and nothing is a score.
+- If asked "does it change the game?": bloom itself changes colour, sound and small creatures of light and pollen; crops, animals and villagers do not read it. One thing does change what you can do: in a world made with a pace, a place with plenty of food (a Camp) fills you more when you eat and makes you hungry more slowly, for everyone standing in it (section 11). Plentiful Wood or Stone also changes what you spend when you build. The turn records progress for the place as a whole.
 
 ## Deferred / not yet — do not present as available
 
-- **Effects of bloom colour on crops, animals or villagers.** Colour is presentation only. The one thing a place gives today is freedom from hunger in a Camp (section 11).
-- **Anything beyond Food turning:** Wood, Stone, Iron and Air stay Short, so no place is above a Camp. There are no guests or standing yet (everyone in a place treats it alike), no free building of wood, stone or iron, no mills, no quiet nights or fear rule, no crews, no blimp or Great Work. Do not promise any of them.
+- **Effects of bloom colour on crops, animals or villagers.** Colour is presentation only. The place rules in section 11 govern hunger and free placement.
+- **Later place rules.** Iron and Air stay Short. Quiet nights, the death rule, crews and Great Works are future slices.
 - **Seasons, weathering and moss on old builds, ruins as generated places, forest regrowth.** Not in the game.
 - **Plans moving between worlds** (federation), and any change to Plan licences.
 - **More act-two trials** than the Grey Quarry (a feast trial, a blight trial and the like).

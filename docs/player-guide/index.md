@@ -58,6 +58,7 @@ quick first-five-minutes summary.
 - **[The Site Board](site-board.md)** — a shared job list for a crew (not the J-key Challenge Board)
 - **[Who Built It](who-built-it.md)** — block credit, Plan credit lines on the plaque, and Worn Paths
 - **[The Grey Quarry](grey-quarry.md)** — a Trial: bring a stripped quarry back to life
+- **[Sawmill and Stone Mill](sawmill-and-stone-mill.md)** — build, power and place both mills
 - **[Places and the Turn](places.md)** — pace, short and plentiful, and food that fills more in a place that has plenty
 - **[The Hearth](the-hearth.md)** — found a place with a Hearth and read its window
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, how a guest becomes one, the Welcome, and what a place spares

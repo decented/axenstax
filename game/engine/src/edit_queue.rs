@@ -51,7 +51,9 @@ use crate::protocol::{BlockChange, EditHand, EditTag, MinedBlock, UseTag};
 /// deserialized buffer, about 69 KB, for the four edits that fitted: a modified
 /// joiner sending one full input a tick at the cap pinned about 280 MB). The
 /// worst case is now the cap's edits (20 B each since C3a-fix-1: the block
-/// change and the four-byte hand it was made with), as many group headers (a
+/// change and the four-byte hand it was made with; Tier 3 S3, C5, adds the
+/// claim's byte, which the 24-byte `(BlockChange, Hand, bool)` pair holds in
+/// the padding it already had), as many group headers (a
 /// group holds at least one edit: 72 B each), a tag for each edit at most
 /// (C3c-1: a mined or a use tag, `(u32, EditTag)`, 40 B since a use tag
 /// carries the stack it used and the tool it wore; 24 B before; 92 B since
@@ -91,6 +93,11 @@ pub struct InputHand {
     /// C3a-fix-1 — each edit's own slot and hand, parallel to the edits
     /// (`InputPacket.edit_hands`); may be short or empty.
     pub edit_hands: Vec<EditHand>,
+    /// Tier 3 S3 (C5, T §11.3) — each edit's free claim, parallel to the edits
+    /// (`InputPacket.edit_free`). The intake refuses an input whose list is not
+    /// the length of its edits before a group is made, so a group's claims are
+    /// one to one; a claim past the list (a test's short list) reads `false`.
+    pub edit_free: Vec<bool>,
     /// C3a-fix-1 — `InputPacket.events_applied`.
     pub events_applied: u32,
     /// C3c-1 — `InputPacket.use_tags`: the hand before each of the input's
@@ -104,6 +111,7 @@ pub struct InputHand {
 pub struct Hand {
     /// The hotbar slot (below 9), or [`Hand::LATEST`].
     slot: u8,
+    placement: bool,
     /// The held item's wire pair.
     kind: u8,
     id: u16,
@@ -121,14 +129,28 @@ impl Hand {
     fn of(input: &InputHand, k: usize) -> Self {
         let input_slot = input.hotbar_slot.filter(|&s| s < 9).unwrap_or(Self::LATEST);
         match input.edit_hands.get(k) {
-            Some(&(slot, kind, id, hand)) => Hand { slot: if slot < 9 { slot } else { input_slot }, kind, id, hand },
-            None => Hand { slot: input_slot, kind: input.held.0, id: input.held.1, hand: crate::hands::Hand::Main },
+            Some(&(stamp, kind, id, hand)) => {
+                let slot = stamp & !crate::protocol::EDIT_HAND_PLACEMENT;
+                Hand {
+                    slot: if slot < 9 { slot } else { input_slot },
+                    placement: slot < 9 && stamp != slot,
+                    kind,
+                    id,
+                    hand,
+                }
+            }
+            None => Hand { slot: input_slot, placement: false, kind: input.held.0, id: input.held.1, hand: crate::hands::Hand::Main },
         }
     }
 
     /// The hotbar slot, below 9; `None` = the latest input's.
     pub fn slot(self) -> Option<u8> {
         (self.slot < 9).then_some(self.slot)
+    }
+
+    /// Whether the client stamped this edit as a hand placement.
+    pub fn is_placement(self) -> bool {
+        self.placement
     }
 
     /// The held item's wire pair (`item_kind`, id).
@@ -146,8 +168,9 @@ impl Hand {
 /// are judged by.
 pub struct EditGroup {
     /// In the order the client made them, each with the hand it was made
-    /// with (C3a-fix-1).
-    edits: VecDeque<(BlockChange, Hand)>,
+    /// with (C3a-fix-1) and (Tier 3 S3, C5) the free claim it was made with,
+    /// so a deferred edit is judged with the claim it carried.
+    edits: VecDeque<(BlockChange, Hand, bool)>,
     /// FU4a (L2) — the input's `mined` tags (C3c-1: and its use tags), each
     /// paired with its own edit (by the edit's place in the input, 0 its
     /// first), newest place first so the front edit's tag is the last. At
@@ -198,7 +221,9 @@ impl EditGroup {
         paired.sort_by_key(|&(at, _)| std::cmp::Reverse(at));
         paired.shrink_to_fit();
         let mut handed = VecDeque::with_capacity(edits.len());
-        handed.extend(edits.into_iter().enumerate().map(|(k, bc)| (bc, Hand::of(&input, k))));
+        handed.extend(
+            edits.into_iter().enumerate().map(|(k, bc)| (bc, Hand::of(&input, k), input.edit_free.get(k).copied().unwrap_or(false))),
+        );
         (Self { edits: handed, tags: paired, next: 0, life, events_applied: input.events_applied }, dropped)
     }
 
@@ -211,15 +236,15 @@ impl EditGroup {
         self.edits.is_empty()
     }
 
-    /// Take the next edit, with its own tag and hand.
-    pub fn pop_front(&mut self) -> Option<(BlockChange, Option<EditTag>, Hand)> {
-        let (bc, hand) = self.edits.pop_front()?;
+    /// Take the next edit, with its own tag, hand and (Tier 3 S3, C5) free claim.
+    pub fn pop_front(&mut self) -> Option<(BlockChange, Option<EditTag>, Hand, bool)> {
+        let (bc, hand, free) = self.edits.pop_front()?;
         let tag = match self.tags.last() {
             Some(&(at, _)) if at == self.next => self.tags.pop().map(|(_, m)| m),
             _ => None,
         };
         self.next += 1;
-        Some((bc, tag, hand))
+        Some((bc, tag, hand, free))
     }
 
     /// FU4a (M1) — keep the first `keep` edits waiting, with their tags, and
@@ -287,7 +312,7 @@ fn pair_tags(
 /// already paired with one (the client's own pairing: it sends no edit of a
 /// cell behind a use-tagged edit of that cell in one input,
 /// `remote_client::tag_cut`). A use tag with no edit of its cell is dropped.
-fn pair_use_tags(edits: &[BlockChange], uses: &[UseTag]) -> Vec<(u32, UseTag)> {
+pub(crate) fn pair_use_tags(edits: &[BlockChange], uses: &[UseTag]) -> Vec<(u32, UseTag)> {
     let mut paired: Vec<(u32, UseTag)> = Vec::with_capacity(uses.len());
     for tag in uses.iter().rev() {
         let cell = (tag.x, tag.y, tag.z);
@@ -321,6 +346,11 @@ pub struct EditQueue {
     len: usize,
     /// Whether the cap's warning was logged since the queue was last empty.
     cap_warned: bool,
+    /// A refused free door bottom, for the adjacent upper edit in this stream.
+    /// The two edits can fall on either side of a packet or tick boundary.
+    pub(crate) refused_free_door: Option<(u32, BlockChange)>,
+    /// The connection's first free-placement note has been sent.
+    pub(crate) free_placement_note_sent: bool,
 }
 
 impl EditQueue {
@@ -395,7 +425,7 @@ impl EditQueue {
                 .groups
                 .iter()
                 .map(|g| {
-                    g.edits.capacity() * size_of::<(BlockChange, Hand)>()
+                    g.edits.capacity() * size_of::<(BlockChange, Hand, bool)>()
                         + g.tags.capacity() * size_of::<(u32, EditTag)>()
                 })
                 .sum::<usize>()
@@ -431,7 +461,7 @@ mod tests {
 
     /// Each edit with its mined tag, in order.
     fn drain(mut g: EditGroup) -> Vec<(i32, Option<MinedBlock>)> {
-        std::iter::from_fn(|| g.pop_front()).map(|(bc, t, _)| (bc.x, t.and_then(|t| t.mined().copied()))).collect()
+        std::iter::from_fn(|| g.pop_front()).map(|(bc, t, _, _)| (bc.x, t.and_then(|t| t.mined().copied()))).collect()
     }
 
     fn use_tag(x: i32) -> UseTag {
@@ -440,7 +470,7 @@ mod tests {
 
     /// C3c-1 — each edit with its tag of either kind, in order.
     fn drain_tags(mut g: EditGroup) -> Vec<(i32, Option<EditTag>)> {
-        std::iter::from_fn(|| g.pop_front()).map(|(bc, t, _)| (bc.x, t)).collect()
+        std::iter::from_fn(|| g.pop_front()).map(|(bc, t, _, _)| (bc.x, t)).collect()
     }
 
     /// C3c-1 — a use tag pairs with the last edit of its cell, and a mined
@@ -484,7 +514,7 @@ mod tests {
         assert_eq!(q.push_back(group(&[], &[tag(9)])), 0, "an empty group is not kept");
         assert_eq!(q.len(), 3);
         let mut first = q.pop_front().expect("oldest");
-        assert_eq!(first.pop_front().map(|(e, _, _)| e.x), Some(1));
+        assert_eq!(first.pop_front().map(|(e, _, _, _)| e.x), Some(1));
         q.push_front(first);
         assert_eq!(q.len(), 2);
         let order: Vec<i32> =
@@ -554,6 +584,7 @@ mod tests {
             held: (4, 40),
             hotbar_slot: Some(5),
             edit_hands: vec![(2, 1, 10, crate::hands::Hand::Main), (11, 1, 11, crate::hands::Hand::Main)],
+            edit_free: Vec::new(),
             events_applied: 7,
             use_tags: Vec::new(),
         };
@@ -561,12 +592,43 @@ mod tests {
         let (mut g, _) = EditGroup::new(edits.to_vec(), usize::MAX, &[], input, 0, |_, _, _| AIR);
         assert_eq!(g.events_applied, 7);
         let hands: Vec<(Option<u8>, (u8, u16))> =
-            std::iter::from_fn(|| g.pop_front()).map(|(_, _, h)| (h.slot(), h.held())).collect();
+            std::iter::from_fn(|| g.pop_front()).map(|(_, _, h, _)| (h.slot(), h.held())).collect();
         assert_eq!(hands, vec![(Some(2), (1, 10)), (Some(5), (1, 11)), (Some(5), (4, 40))]);
         // No input slot either: the latest input's, at processing.
         let (mut g, _) = EditGroup::new(vec![edit(1, STONE)], usize::MAX, &[], InputHand::default(), 0, |_, _, _| AIR);
-        assert_eq!(g.pop_front().map(|(_, _, h)| h.slot()), Some(None));
+        assert_eq!(g.pop_front().map(|(_, _, h, _)| h.slot()), Some(None));
         assert_eq!(std::mem::size_of::<Hand>(), 6, "five bytes (six with padding) beside each waiting edit");
+    }
+
+    /// Tier 3 S3 (C5, T §11.3) — each waiting edit keeps the free claim it was made with: through a
+    /// partial drain, a put-back group, the cap's truncation and a claim list shorter than its edits
+    /// (the missing ones read paid). A claim shifted onto the next edit fails every assertion here.
+    #[test]
+    fn each_waiting_edit_keeps_its_own_free_claim() {
+        let claims = [true, false, false, true, true, false];
+        let input = InputHand { edit_free: claims.to_vec(), ..InputHand::default() };
+        let edits: Vec<BlockChange> = (0..6).map(|x| edit(x, STONE)).collect();
+        let (g, _) = EditGroup::new(edits.clone(), usize::MAX, &[], input.clone(), 0, |_, _, _| AIR);
+        let mut q = EditQueue::default();
+        q.push_back(g);
+        // Two taken, the rest put back at the front: the claims stay with their edits.
+        let mut front = q.pop_front().expect("waiting");
+        let first: Vec<(i32, bool)> = (0..2).filter_map(|_| front.pop_front()).map(|(bc, _, _, free)| (bc.x, free)).collect();
+        assert_eq!(first, vec![(0, true), (1, false)]);
+        q.push_front(front);
+        let rest: Vec<(i32, bool)> =
+            std::iter::from_fn(|| q.pop_front()).flat_map(|mut g| std::iter::from_fn(move || g.pop_front())).map(|(bc, _, _, free)| (bc.x, free)).collect();
+        assert_eq!(rest, vec![(2, false), (3, true), (4, true), (5, false)]);
+        // Past the cap the newest are dropped with their claims; the kept ones keep theirs.
+        let (g, dropped) = EditGroup::new(edits.clone(), 4, &[], input.clone(), 0, |_, _, _| AIR);
+        assert_eq!(dropped, 2);
+        let kept: Vec<bool> = std::iter::from_fn({ let mut g = g; move || g.pop_front() }).map(|(_, _, _, free)| free).collect();
+        assert_eq!(kept, vec![true, false, false, true]);
+        // A short list: what it does not cover reads paid, never free.
+        let short = InputHand { edit_free: vec![true], ..InputHand::default() };
+        let (mut g, _) = EditGroup::new(edits, usize::MAX, &[], short, 0, |_, _, _| AIR);
+        let all: Vec<bool> = std::iter::from_fn(|| g.pop_front()).map(|(_, _, _, free)| free).collect();
+        assert_eq!(all, vec![true, false, false, false, false, false]);
     }
 
     /// FU4a (FU3 verify M1) — the M1 scenario: the queue at the cap, then
@@ -584,7 +646,7 @@ mod tests {
         let per_edit = bincode::serialized_size(&edit(0, 1)).expect("sizes") as usize;
         let max_input = crate::protocol::MAX_WIRE_PACKET_LEN / per_edit;
         let bound = MAX_DEFERRED_EDITS * size_of::<EditGroup>()
-            + (MAX_DEFERRED_EDITS + max_input) * size_of::<(BlockChange, Hand)>()
+            + (MAX_DEFERRED_EDITS + max_input) * size_of::<(BlockChange, Hand, bool)>()
             + (MAX_DEFERRED_EDITS + crate::protocol::MAX_MINED_PER_INPUT) * size_of::<(u32, EditTag)>();
         // A full input, its buffer exactly its length (as bincode leaves it),
         // with its tags on cells it mines.
@@ -629,7 +691,7 @@ mod tests {
                 "edit queue at the cap: peak {peak} bytes allocated (bound {bound}; {} B a group, \
                  {} B an edit, {} B a tag, {max_input} edits an input)",
                 size_of::<EditGroup>(),
-                size_of::<(BlockChange, Hand)>(),
+                size_of::<(BlockChange, Hand, bool)>(),
                 size_of::<(u32, EditTag)>(),
             );
             assert!(bound < 3_500_000, "the bound the docs state: under 3.5 MB ({bound})");

@@ -65,6 +65,11 @@ pub enum PowerDeviceKind {
     // wind speed at its height plus [`windmill_is_exposed`]. Appended last, for
     // the same bincode-positional reason.
     Windmill,
+    // Living World Tier 3 S3 — the Works blocks are CONSUMERS (a Sawmill and a Stone Mill run
+    // while powered). Appended last, for the same bincode-positional reason: a save from before
+    // S3 never holds either, and reads every older kind unchanged.
+    Sawmill,
+    StoneMill,
 }
 
 /// Spec 49 (Explosives) — the Blasting Keg fuse length, in ticks (~4 s @ 20 TPS).
@@ -210,6 +215,9 @@ pub fn device_kind_for_block(block: crate::block::BlockId) -> Option<PowerDevice
         // Spec 48 Phase 4 — Water Wheel; Wind wave §2.2 — Windmill.
         b::WATER_WHEEL | b::WATER_WHEEL_TURNING => K::WaterWheel,
         b::WINDMILL | b::WINDMILL_TURNING => K::Windmill,
+        // Tier 3 S3 — the Works blocks are consumers.
+        b::SAWMILL => K::Sawmill,
+        b::STONE_MILL => K::StoneMill,
         _ => return None,
     })
 }
@@ -234,9 +242,12 @@ pub fn is_active_source(d: &PowerDeviceData) -> bool {
         // Wind wave §2.2 — a Windmill does the same, off the breeze.
         PowerDeviceKind::WaterWheel | PowerDeviceKind::Windmill => d.on,
         // Spec 49 — the Blasting Keg is a pure sink (never drives the network).
+        // Tier 3 S3 — a Works block is a consumer too: it never drives the network.
         PowerDeviceKind::ElectricLamp
         | PowerDeviceKind::Mirror
-        | PowerDeviceKind::BlastingKeg => false,
+        | PowerDeviceKind::BlastingKeg
+        | PowerDeviceKind::Sawmill
+        | PowerDeviceKind::StoneMill => false,
     }
 }
 
@@ -440,11 +451,14 @@ fn tick_devices(
     registry: &crate::block::BlockRegistry,
     out: &mut Vec<BlockChange>,
 ) {
-    let positions: Vec<Pos> = world
+    let mut positions: Vec<Pos> = world
         .block_entities
         .iter()
         .filter_map(|(p, e)| matches!(e, BlockEntityData::PowerDevice(_)).then_some(*p))
         .collect();
+    // Tick determinism (Spec 01 §4.1.4): the sweep marks devices dirty as it goes, so its order is the
+    // order of the bounded recompute queue; it goes in cell order, not hash order.
+    positions.sort_unstable();
 
     // Pre-compute which plate cells have an entity standing on them.
     let occupied: AHashSet<Pos> = entity_positions
@@ -777,7 +791,10 @@ fn recompute(world: &mut World, dirty: &[Pos], now: u64, out: &mut Vec<BlockChan
     // mains flag is refreshed for every cell in the region (not just the ones
     // that changed): it is a property of what is driving the component, which
     // can change without the lit-ness changing at all.
-    for &c in &comp_cables {
+    // [D] (S3, review of C3c, 2026-11-19) — in cell order: the set is hash-ordered, and the changes are
+    // emitted in the order they are applied (`server.rs` broadcasts them as they come), so two energised
+    // cables would otherwise be announced either way round.
+    for c in in_cell_order(comp_cables.iter().copied()) {
         if mains_now.contains(&c) {
             world.power.mains.insert(c);
         } else {
@@ -802,10 +819,21 @@ fn recompute(world: &mut World, dirty: &[Pos], now: u64, out: &mut Vec<BlockChan
         }
     }
 
-    // Re-evaluate consumers (lamp, powered rail) + gates around the region.
-    for p in device_cells {
+    // Re-evaluate consumers (lamp, powered rail) + gates around the region, in cell order (Spec 01
+    // §4.1.4; [D] (S3, review of C2, 2026-11-18)): the set is unordered, and the order decides which
+    // gate's settle is scheduled first, so two gates in a chain would otherwise settle either way round.
+    for p in in_cell_order(device_cells) {
         update_consumer_or_gate(world, p, now, out);
     }
+}
+
+/// The cells in ascending `(x, y, z)` order, whatever order they come in (the hash set the recompute
+/// gathers is unordered and differs per instance): the one ordering the consumers and gates are
+/// evaluated in, so which gate settles first never depends on it [D] (S3, review of C2g, 2026-11-18).
+fn in_cell_order(cells: impl IntoIterator<Item = Pos>) -> Vec<Pos> {
+    let mut cells: Vec<Pos> = cells.into_iter().collect();
+    cells.sort_unstable();
+    cells
 }
 
 /// Update a single consumer (lamp / powered rail) or gate at `p`.
@@ -1237,21 +1265,102 @@ pub fn try_load_generator_fuel(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only: how many times this thread's restore seeded power (the restore must seed exactly once).
+    pub(crate) static SEED_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// Rederive transient power state after a world load: clear energised + enqueue
 /// every power block so the next `power_tick` recomputes lit cables/lamps from
 /// the saved device state. Cheap one-shot scan of the loaded block-entities.
-pub fn reseed_on_load(world: &mut World) {
+///
+/// Also enqueues the consumers next to every device the restore's reconciliation dropped [D] (S3, review of
+/// C2g, 2026-11-18): a powered rail saved lit beside a lever that is no longer there reads its lit state from
+/// its own saved metadata, and nothing else would ever wake it (the dropped device is not enqueued, and it is
+/// not there to be recomputed). `dropped` are the cells of those devices (empty for a restore that dropped
+/// none); their six neighbours are enqueued after the surviving devices, in cell order, so the next power
+/// tick sets every consumer, cable and gate beside them from the devices that are left (a rail, a lamp, a
+/// gate, a keg).
+pub fn reseed_on_load(world: &mut World, dropped: &[Pos]) {
+    #[cfg(test)]
+    SEED_CALLS.with(|c| c.set(c.get() + 1));
     world.power.energised.clear();
     world.power.mains.clear();
-    let positions: Vec<Pos> = world
+    let mut positions: Vec<Pos> = world
         .block_entities
         .iter()
         .filter_map(|(p, e)| matches!(e, BlockEntityData::PowerDevice(_)).then_some(*p))
         .collect();
+    // Tick determinism (Spec 01 §4.1.4): the map is unordered, and the dirty set is a bounded queue
+    // whose first budget decides which grid is recomputed first, so a reload enqueues in cell order.
+    positions.sort_unstable();
     for p in positions {
         world.mark_dirty(p);
         world.notify_neighbours(p);
     }
+    let mut dropped = dropped.to_vec();
+    dropped.sort_unstable();
+    dropped.dedup();
+    for p in dropped {
+        world.notify_neighbours(p);
+    }
+}
+
+/// The restore check of power devices against blocks (T §11.2, "Interrupted saves", the machine row),
+/// run at every restore after the chunks are in: a power device whose kind is not
+/// `device_kind_for_block` of the block now at its cell is dropped, then every power block with no
+/// device gets a fresh one of its kind (facing from its meta). Only a cell whose column is in memory
+/// is judged: a device in a chunk that is not loaded is left as it is. A save cut short can hold a
+/// chunk from one save and `world.dat` from another, so a cell's block and its device can disagree
+/// (a lamp's device under a Sawmill would turn it back into a lamp at the next power update). It
+/// seeds nothing itself: the restore seeds power ONCE, from the devices that survive this check
+/// (`places::works::restore`: reconcile, then `reseed_on_load`) [D] (S3, review of C2g,
+/// 2026-11-18), so a device it dropped is never enqueued itself, but its neighbours are
+/// ([`reseed_on_load`]). Returns `(the cells of the devices dropped, devices made)`.
+pub fn reconcile_devices_with_blocks(world: &mut World) -> (Vec<Pos>, usize) {
+    let mut wrong: Vec<Pos> = world
+        .iter_power_devices()
+        .filter(|&(p, d)| {
+            world.is_column_present_at(p.0, p.2)
+                && device_kind_for_block(world.get_block(p.0, p.1, p.2)) != Some(d.kind)
+        })
+        .map(|(p, _)| p)
+        .collect();
+    wrong.sort_unstable();
+    for p in &wrong {
+        world.block_entities.remove(p);
+        log::warn!("power: dropped a device at {p:?}: its kind does not fit the block that stands there");
+    }
+    let mut missing: Vec<Pos> = Vec::new();
+    for (chunk, c) in world.persistable_chunks() {
+        let cs = crate::chunk::CHUNK_SIZE as i32;
+        let origin = (chunk.0 * cs, chunk.1 * cs, chunk.2 * cs);
+        c.for_each_cell_where(
+            |b| device_kind_for_block(b).is_some(),
+            |_, x, y, z| {
+                let cell = (origin.0 + x as i32, origin.1 + y as i32, origin.2 + z as i32);
+                if world.power_device_at(cell).is_none() {
+                    missing.push(cell);
+                }
+            },
+        );
+    }
+    missing.sort_unstable();
+    missing.dedup();
+    let mut made = 0;
+    for &cell in &missing {
+        // A cell holding some other block entity (a chest under a stale block id) is not ours to replace.
+        if world.block_entities.contains_key(&cell) {
+            continue;
+        }
+        if let Some(kind) = device_kind_for_block(world.get_block(cell.0, cell.1, cell.2)) {
+            let facing = crate::meta::facing(world.meta_at(cell.0, cell.1, cell.2));
+            world.insert_power_device(cell, PowerDeviceData::new(kind, facing));
+            made += 1;
+        }
+    }
+    (wrong, made)
 }
 
 #[cfg(test)]
@@ -1865,6 +1974,125 @@ mod tests {
         );
     }
 
+    /// Tick determinism (Spec 01 §4.1.4, review of C2, C2g): the recompute schedules consumers and gates in
+    /// cell order, so two NOT gates in a row (A at x = 0, B at x = 2, both facing East, both off) settle the
+    /// same way whatever order they were put in the world: A first, so B never reads a dark input and is
+    /// never on for a tick (a mill on B's output face would be powered by that tick). The set the recompute
+    /// gathers is hash-ordered and differs per instance, so many fresh worlds are run in each insertion order.
+    #[test]
+    fn two_not_gates_settle_in_cell_order_whatever_their_insertion_order() {
+        let mut histories: Vec<Vec<bool>> = Vec::new();
+        for round in 0..24 {
+            let mut w = World::new();
+            let mut gates = [(0, MY, 0), (2, MY, 0)];
+            if round % 2 == 1 {
+                gates.reverse();
+            }
+            for g in gates {
+                dev(&mut w, g, block::LOGIC_GATE, PowerDeviceKind::LogicGate, Facing::East);
+                w.power_device_at_mut(g).unwrap().gate_op = GateOp::Not;
+            }
+            let mut b_on = Vec::new();
+            for t in 1..=6 {
+                tick(&mut w, t, &[], WindSample::CALM);
+                b_on.push(w.power_device_at((2, MY, 0)).unwrap().on);
+            }
+            // The upstream gate (nothing feeds it) turns on, so the downstream one has something to read: a
+            // scheduler that never settled a gate would leave B dark throughout and pass the history check.
+            assert!(w.power_device_at((0, MY, 0)).unwrap().on, "round {round}: the upstream gate turned on");
+            histories.push(b_on);
+        }
+        assert!(histories.iter().all(|h| *h == histories[0]), "every run settles alike: {histories:?}");
+        assert!(histories[0].iter().all(|on| !on), "the downstream gate is never on: {:?}", histories[0]);
+    }
+
+    /// [D] (S3, review of C3c, 2026-11-19) item 12: the cables a power tick lights are announced in ascending cell
+    /// order, whichever order they were laid in. The set the recompute gathers is hash-ordered and differs per
+    /// instance, so with twelve cables a run in hash order is sorted by chance once in 479 million.
+    #[test]
+    fn energised_cables_are_announced_in_cell_order_whatever_the_order_they_were_laid() {
+        for round in 0..6 {
+            let mut w = World::new();
+            let mut xs: Vec<i32> = (1..=12).collect();
+            if round % 2 == 1 {
+                xs.reverse();
+            }
+            dev(&mut w, (0, MY, 0), block::LEVER, PowerDeviceKind::Lever, Facing::East);
+            for &x in &xs {
+                w.set_block(x, MY, 0, block::CABLE);
+            }
+            set_on(&mut w, (0, MY, 0), true);
+            let changes = tick(&mut w, 1, &[], WindSample::CALM);
+            let lit: Vec<i32> = changes.iter().filter(|c| c.new_block == block::CABLE_LIT).map(|c| c.x).collect();
+            assert_eq!(lit.len(), 12, "round {round}: every cable lit: {changes:?}");
+            let mut sorted = lit.clone();
+            sorted.sort_unstable();
+            assert_eq!(lit, sorted, "round {round}: announced in cell order");
+        }
+    }
+
+    /// The production ordering, fed a deliberately reversed candidate order: ascending (x, y, z) whatever
+    /// the input (a deterministic check; the hash set the recompute gathers cannot be made to come out
+    /// reversed).
+    #[test]
+    fn the_consumer_order_is_ascending_cell_order_for_a_reversed_input() {
+        let reversed = [(2, MY, 0), (1, MY + 1, 0), (1, MY, 5), (1, MY, 0), (0, MY, 9)];
+        assert_eq!(
+            in_cell_order(reversed),
+            vec![(0, MY, 9), (1, MY, 0), (1, MY, 5), (1, MY + 1, 0), (2, MY, 0)]
+        );
+    }
+
+    /// The reviewer's feedback circuit (review of C2g, item 7): two XOR gates diagonally adjacent, A at
+    /// x = 0 facing East and B at x = 1 facing West, each output one input of the other, each spare input held
+    /// high: a flip-flop whose settled state is whichever gate settles first. Cell order picks the lower-x
+    /// gate A, in every insertion order.
+    #[test]
+    fn two_cross_coupled_xor_gates_settle_the_same_whatever_their_insertion_order() {
+        let (a, b) = ((0, MY, 0), (1, MY, 1));
+        let mut settled: Vec<(bool, bool)> = Vec::new();
+        for round in 0..24 {
+            let mut w = World::new();
+            let mut gates = [(a, Facing::East), (b, Facing::West)];
+            if round % 2 == 1 {
+                gates.reverse();
+            }
+            for (g, facing) in gates {
+                dev(&mut w, g, block::LOGIC_GATE, PowerDeviceKind::LogicGate, facing);
+                w.power_device_at_mut(g).unwrap().gate_op = GateOp::Xor;
+            }
+            // The spare inputs: A reads (0, MY, -1) and (0, MY, 1); B reads (1, MY, 0) and (1, MY, 2).
+            feed_input(&mut w, (0, MY, -1), true);
+            feed_input(&mut w, (1, MY, 2), true);
+            for t in 1..=10 {
+                tick(&mut w, t, &[], WindSample::CALM);
+            }
+            settled.push((w.power_device_at(a).unwrap().on, w.power_device_at(b).unwrap().on));
+        }
+        assert!(settled.iter().all(|s| *s == (true, false)), "the lower-x gate wins every time: {settled:?}");
+    }
+
+    /// Tick determinism (Spec 01 §4.1.4, review of C2): the reseed enqueues devices in cell order, whatever
+    /// order they were put in the map, so a reload never depends on hash order.
+    #[test]
+    fn reseed_on_load_enqueues_devices_in_cell_order() {
+        let cells: Vec<Pos> = (0..24).map(|i| ((i * 37) % 23 * 4, MY, (i * 11) % 7 * 4)).collect();
+        let mut sorted = cells.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut orders = Vec::new();
+        for build in [cells.clone(), sorted.iter().rev().copied().collect::<Vec<_>>()] {
+            let mut w = World::new();
+            for &p in &build {
+                w.block_entities.insert(p, BlockEntityData::PowerDevice(PowerDeviceData::new(PowerDeviceKind::Lever, Facing::Up)));
+            }
+            reseed_on_load(&mut w, &[]);
+            orders.push(w.scheduler.take_pending(usize::MAX));
+        }
+        assert_eq!(orders[0], orders[1], "the same queue whatever the insertion order");
+        assert_eq!(orders[0].first(), sorted.first(), "led by the lowest cell");
+    }
+
     #[test]
     fn reseed_on_load_re_drives_a_saved_turning_windmill() {
         // A world saved mid-gale reloads with `on: true` and the turning block,
@@ -1887,7 +2115,7 @@ mod tests {
         w.set_block(1, MY, 3, block::ELECTRIC_LAMP);
         assert!(!w.power.is_on((1, MY, 2)), "nothing is energised before the reseed");
 
-        reseed_on_load(&mut w);
+        reseed_on_load(&mut w, &[]);
         tick(&mut w, 1, &[], gust(0.70));
         assert!(w.power_device_at(p).unwrap().on, "the mill is still turning after the load");
         assert_eq!(w.get_block(p.0, p.1, p.2), block::WINDMILL_TURNING);

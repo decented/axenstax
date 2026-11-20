@@ -250,8 +250,8 @@ impl HostedServer {
                 ActionIntent::Interact(req) if self.strict_slot(i) && req.hand == crate::hands::Hand::Off => {
                     return self.pause_typed_action(i, StrictTeardown::Untyped, "An off-hand interaction is not typed on a Strict seat");
                 }
-                ActionIntent::Edit { change, hand, mined, use_tag: None, old, .. } if self.strict_slot(i) => {
-                    if !self.serve_strict_edit(i, packet.action, &change, hand, mined.as_ref(), old, budget) { return; }
+                ActionIntent::Edit { change, hand, mined, use_tag: None, old, free, .. } if self.strict_slot(i) => {
+                    if !self.serve_strict_edit(i, packet.action, &change, hand, mined.as_ref(), old, free, budget) { return; }
                 }
                 ActionIntent::Item(req) if self.strict_slot(i) => {
                     match req.action.clone() {
@@ -284,8 +284,8 @@ impl HostedServer {
                     if !self.serve_strict_device(i, packet.action, cell, hotbar_slot) { return; }
                 }
                 // C3d run 18 — Decision 20 (`strict_door.rs`).
-                ActionIntent::DoorPlace { bottom, facing, hotbar_slot } if self.strict_slot(i) => {
-                    if !self.serve_strict_door_place(i, packet.action, bottom, facing, hotbar_slot, budget) { return; }
+                ActionIntent::DoorPlace { bottom, facing, hotbar_slot, free } if self.strict_slot(i) => {
+                    if !self.serve_strict_door_place(i, packet.action, bottom, facing, hotbar_slot, free, budget) { return; }
                 }
                 ActionIntent::ToggleBlock { cell, expected_block, hotbar_slot } if self.strict_slot(i) => {
                     if !self.serve_toggle(i, packet.action, cell, expected_block, hotbar_slot, budget) { return; }

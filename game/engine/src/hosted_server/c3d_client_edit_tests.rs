@@ -47,9 +47,16 @@ pub(super) struct Joined {
 /// whose joiner stands on a stone floor; both windows then hold `items`
 /// (slot, stack) and the client's auto-refill is `refill`.
 pub(super) fn joined(tag: &str, items: &[(usize, ItemStack)], refill: bool) -> Joined {
+    joined_in(tag, items, refill, InventoryMode::Strict)
+}
+
+/// [`joined`] in either inventory mode: Tier 3 S3 (C5) drives the free claim through the same rig in
+/// Mirror (`c5_claim_tests`), where the same window is the server's shadow and edits ride the
+/// movement packet.
+pub(super) fn joined_in(tag: &str, items: &[(usize, ItemStack)], refill: bool, mode: InventoryMode) -> Joined {
     let g = crate::save::WorldsRootGuard::new(&format!("c3d-client-edit-{tag}"));
     let mut hs = super::tests::start_room_test_server(&format!("c3d-client-edit-{tag}"), 0);
-    hs.select_inventory_mode(InventoryMode::Strict).expect("a dedicated server selects Strict");
+    hs.select_inventory_mode(mode).expect("a dedicated server selects the mode");
     hs.server.column_streamer = None;
     hs.server.column_refill_per_tick = 0;
     hs.server.difficulty = crate::survival::Difficulty::Peaceful;
@@ -80,7 +87,7 @@ pub(super) fn joined(tag: &str, items: &[(usize, ItemStack)], refill: bool) -> J
     j.pump();
     j.pump();
     j.i = j.rc.player_index().expect("the guest joined") as usize;
-    assert_eq!(j.rc.inventory_mode, InventoryMode::Strict, "the session is Strict");
+    assert_eq!(j.rc.inventory_mode, mode, "the session is in the mode asked for");
     // The joiner holds its column, as a real push would leave it: it hears
     // the server's changes there (B2a), the send-back of a refusal included.
     j.hs.hold_column_for_test(j.i, (40i32.div_euclid(cs), 40i32.div_euclid(cs)));
@@ -181,7 +188,7 @@ impl Joined {
         let new = held.as_ref().and_then(crate::joiner_inventory::placeable_block).expect("a placeable block");
         let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: new, meta: self.world.meta_at(cell[0], cell[1], cell[2]) };
         let old = self.world.get_block(cell[0], cell[1], cell[2]);
-        match route_place(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, change.clone(), (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent") {
+        match route_place(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, false, change.clone(), (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent") {
             Routed::Typed(placed) => assert_eq!(placed, Some(new), "the window gave the block"),
             Routed::Legacy => {
                 self.inv.take_placeable_from_hotbar(slot);
@@ -222,7 +229,7 @@ impl Joined {
         let meta = stamped.unwrap_or_else(|| self.world.meta_at(cell[0], cell[1], cell[2]));
         let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: new, meta };
         let old = self.world.get_block(cell[0], cell[1], cell[2]);
-        let routed = route_place(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, change, (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent");
+        let routed = route_place(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, false, change, (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent");
         assert!(matches!(routed, Routed::Typed(Some(b)) if b == new), "a shaped placement goes typed");
         self.world.place_player_block(cell[0], cell[1], cell[2], new);
         if let Some(m) = stamped { self.world.set_meta((cell[0], cell[1], cell[2]), m); }
@@ -238,7 +245,7 @@ impl Joined {
         let old = self.world.get_block(cell[0], cell[1], cell[2]);
         let tool = match self.inv.slot(slot).map(|s| &s.item) { Some(Item::Tool(t)) => Some(*t), _ => None };
         let keys = crate::break_drops::PopKeys { secret: &[0; 32], world_seed: 0, epoch: 0 };
-        let replacement = crate::break_drops::break_yield(&self.world, &self.reg, old, (cell[0], cell[1], cell[2]), tool.as_ref(), 0, &keys).replacement;
+        let replacement = crate::break_drops::break_yield(&self.world, &self.reg, old, (cell[0], cell[1], cell[2]), tool.as_ref(), 0, &keys, false).replacement;
         let meta = if replacement == AIR { 0 } else { self.world.meta_at(cell[0], cell[1], cell[2]) };
         let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: replacement, meta };
         let routed = route_break(Some(&mut self.rc), &mut self.ui, &mut self.inv, &mut self.armour, &mut self.offhand, slot, change.clone(), (old, self.world.meta_at(cell[0], cell[1], cell[2])), &self.reg).expect("reserved and sent");
@@ -605,7 +612,7 @@ fn c3d_client_strict_crop_harvest_writes_the_servers_meta() {
     }
     j.hs.server.world.set_meta((cell[0], cell[1], cell[2]), 2);
     let keys = crate::break_drops::PopKeys { secret: &[0; 32], world_seed: 0, epoch: 0 };
-    let replacement = crate::break_drops::break_yield(&j.world, &j.reg, WHEAT_STAGE_3, (cell[0], cell[1], cell[2]), None, 0, &keys).replacement;
+    let replacement = crate::break_drops::break_yield(&j.world, &j.reg, WHEAT_STAGE_3, (cell[0], cell[1], cell[2]), None, 0, &keys, false).replacement;
     assert_ne!(replacement, AIR, "a harvest that leaves a block");
     // A modified client: its change claims meta 9.
     let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: replacement, meta: 9 };

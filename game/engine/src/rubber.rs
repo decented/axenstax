@@ -30,12 +30,17 @@ pub fn is_tappable(id: BlockId) -> bool {
 
 /// Apply a tap at `pos`. Returns `true` on success (block was a live
 /// RUBBER_LOG and got converted); `false` otherwise (already tapped,
-/// felled, or not a rubber log). On success: flips the block to
+/// felled, a free cell, or not a rubber log). On success: flips the block to
 /// RUBBER_LOG_TAPPED + stamps the cooldown index. Caller is
 /// responsible for spawning the Rubber material into the player's
 /// inventory.
 pub fn apply_tap(world: &mut World, pos: (i32, i32, i32), current_tick: u64) -> bool {
     if !is_tappable(world.get_block(pos.0, pos.1, pos.2)) {
+        return false;
+    }
+    // Tier 3 S3 (T §6.2) — a free log (placed without a stack's cost, inside a place with Wood plenty)
+    // yields no Rubber and changes nothing: no tapped block, no cooldown entry, nothing for the caller to pocket.
+    if world.is_free_cell(pos.0, pos.1, pos.2) {
         return false;
     }
     world.set_block(pos.0, pos.1, pos.2, block::RUBBER_LOG_TAPPED);

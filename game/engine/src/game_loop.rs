@@ -4583,8 +4583,12 @@ impl super::GameState {
             })
             .collect();
         let mode = if self.is_creative { "creative" } else { "survival" };
+        // [D] (S3, review of C3c, 2026-11-19) — Auto debits only the price the panel showed: the quote it kept
+        // is compared with the destination's list at the moment of the debit, and a changed list is refused
+        // with the new quote (nothing taken); the panel stays open and asks again.
+        let quoted = self.players[pidx].pending_build_choice.as_ref().map(|c| c.3.clone()).unwrap_or_default();
         let inv = &mut self.players[pidx].inventory;
-        let res = crate::plan::start_build(
+        let res = crate::plan::start_quoted_build(
             &mut self.world,
             &self.registry,
             mode,
@@ -4593,7 +4597,21 @@ impl super::GameState {
             (anchor[0], anchor[1], anchor[2]),
             inv,
             &player_positions,
+            &quoted,
         );
+        if let Err(crate::plan::BuildStartError::PriceChanged(now)) = &res {
+            let line = crate::plan_ui::ghost_price_line(now, &self.registry);
+            if let Some(choice) = self.players[pidx].pending_build_choice.as_mut() {
+                choice.3 = now.clone();
+            }
+            if pidx == 0 {
+                self.toast = Some((
+                    format!("The price has changed. {line} Choose again."),
+                    Instant::now() + std::time::Duration::from_secs(4),
+                ));
+            }
+            return;
+        }
         // Living world S2 — whoever starts a build is its author: the key is kept
         // beside the anchor, so a reload mid-build still credits them.
         if res.is_ok() {
@@ -7594,6 +7612,13 @@ impl super::GameState {
             }
 
             if self.sim_runs(SimSystem::LeafDecay) {
+                // Tier 3 S3 (T §5.2) — the logs a Sawmill felled since the last pass: their leaves are
+                // checked for support as a hand-felled log's are.
+                if self.remote_client.is_none() {
+                    for ((x, y, z), mill) in self.world.take_log_falls() {
+                        self.leaf_decay.on_mill_log_felled(x, y, z, mill, &self.world);
+                    }
+                }
                 // Leaf decay
                 let leaf_dirty = self.leaf_decay.tick(&mut self.world);
                 for &(x, y, z) in leaf_dirty.iter() {
@@ -12183,14 +12208,9 @@ impl super::GameState {
                         plan.width,
                         plan.depth,
                     );
-                    let cell_positions: Vec<(i32, i32, i32)> = rotated
-                        .iter()
-                        .map(|c| (
-                            new_anchor.0 + c.rx as i32,
-                            new_anchor.1 + c.ry as i32,
-                            new_anchor.2 + c.rz as i32,
-                        ))
-                        .collect();
+                    // [D] (S3, review of C3b, 2026-11-18) — each cell is drawn where the stamp will write it.
+                    let cell_positions: Vec<(i32, i32, i32)> =
+                        rotated.iter().map(|c| crate::plan::stamp_destination(new_anchor, c)).collect();
                     let player_positions: Vec<(i32, i32, i32)> = self
                         .players
                         .iter()
@@ -12200,19 +12220,26 @@ impl super::GameState {
                             p.player.pos.z.floor() as i32,
                         ))
                         .collect();
-                    let check = crate::plan::validate_placement(
+                    // Tier 3 S3 (T §6.2, C3b, C3c) — the quote, the tint and the confirmation ask for what THIS
+                    // destination costs (the cells that are not free there), the same list `start_build` locks
+                    // from; a commission's site pick quotes the commission's own list.
+                    // [D] (S3, review of C3c, 2026-11-19) — one call per frame, for every seat: the quote is
+                    // recomputed whenever the tint is (a Place that slips under a still ghost changes both) and
+                    // is kept on the seat while the ghost is up (drawn under the keys, no expiry).
+                    let commissioning = self.players[pidx].pending_commission.is_some();
+                    let frame = crate::plan::ghost_frame(
                         &self.world,
                         &self.registry,
                         &plan,
                         new_anchor,
                         new_rot,
                         &player_positions,
-                    );
-                    let sufficient = crate::plan::inventory_has_materials(
-                        &rotated,
+                        commissioning,
                         &self.players[pidx].inventory,
+                        self.is_creative,
                     );
-                    let tint = crate::plan::ghost_tint(check, sufficient, self.is_creative);
+                    let (check, sufficient, tint) = (frame.check, frame.sufficient, frame.tint);
+                    self.players[pidx].ghost_quote = (!self.is_creative).then_some(frame.quote);
                     self.renderer.set_ghost_wireframe(pidx, &cell_positions, tint.rgb());
 
                     // Task 17 — surface WHY the ghost is blocked. The tint
@@ -12252,7 +12279,8 @@ impl super::GameState {
                         // Spec 26 — commission pick mode: don't kick off
                         // start_build here. Stash the anchor + rotation
                         // on the draft, clear ghost, re-open the dialog.
-                        if self.players[pidx].pending_commission.is_some() {
+                        let confirm = crate::plan::ghost_confirm(commissioning, self.is_creative, sufficient);
+                        if confirm == crate::plan::GhostConfirm::CommissionSite {
                             if let Some(draft) =
                                 self.players[pidx].pending_commission.as_mut()
                             {
@@ -12264,14 +12292,16 @@ impl super::GameState {
                             self.players[pidx].ghost_state = None;
                             self.renderer.set_ghost_wireframe(pidx, &[], [0.0, 0.0, 0.0]);
                             if pidx == 0 { self.release_cursor(); }
-                        } else if !self.is_creative && !sufficient {
+                        } else if confirm == crate::plan::GhostConfirm::BuildGuide {
                             // Survival without the materials — lay it as a build
                             // GUIDE so the player can see what to gather and build
                             // along, instead of failing with "not enough materials".
                             // Laid layer-by-layer: the panel's "go and gather"
                             // list is then scoped to the layer in front of you,
                             // which is a shopping list you can actually act on.
-                            self.build_guide = Some(crate::build_guide::BuildGuide::new(
+                            // [D] (S3, review of C3c, 2026-11-19) — its first layer stands where the stamp
+                            // writes it (`for_stamp`), not one block lower on the foundation.
+                            self.build_guide = Some(crate::build_guide::BuildGuide::for_stamp(
                                 plan.name.clone(),
                                 [new_anchor.0, new_anchor.1, new_anchor.2],
                                 rotated.clone(),
@@ -12296,6 +12326,7 @@ impl super::GameState {
                                 plan.clone(),
                                 [new_anchor.0, new_anchor.1, new_anchor.2],
                                 new_rot,
+                                self.players[pidx].ghost_quote.clone().unwrap_or_default(),
                             ));
                             self.players[pidx].ghost_state = None;
                             self.renderer.set_ghost_wireframe(pidx, &[], [0.0, 0.0, 0.0]);
@@ -12802,7 +12833,9 @@ impl super::GameState {
                         // Tier 3 S1 (§3.1, §7.5) — the Hearth a standing Place names breaks only
                         // for its founder, or a member of three lived days, while the place is
                         // Wild or Camp (Creative bypasses): the toast says which refusal.
-                        let hearth_break_blocked = blk == block::HEARTH
+                        // Tier 3 S3 (§5, §7.5) — a Works block inside a Place breaks only for its founder
+                        // or a member of three lived days (the same authority function, no stage rule).
+                        let hearth_break_blocked = (blk == block::HEARTH || crate::places::works::is_works_block(blk))
                             && !self.joined()
                             && match self.judge_hearth_edit(pidx, [pos[0], pos[1], pos[2]], blk, block::AIR) {
                                 Ok(_) => false,
@@ -13011,6 +13044,11 @@ impl super::GameState {
                                 // cable's network settles on the next power_tick.
                                 if crate::block::is_power_block(_prev) {
                                     self.world.block_entities.remove(&(pos[0], pos[1], pos[2]));
+                                }
+                                // Tier 3 S3 (T §5.6) — a Works block's machine record goes with its
+                                // device (records are authority state: a joined client keeps none).
+                                if !self.joined() {
+                                    crate::places::works::follow_block(&mut self.world, (pos[0], pos[1], pos[2]), _prev, block::AIR);
                                 }
                                 self.world.notify_neighbours((pos[0], pos[1], pos[2]));
                                 // Goal 1 — creative/instant breaks do NO work
@@ -13349,6 +13387,9 @@ impl super::GameState {
                                         tool.as_ref(),
                                         self.tick_counter,
                                         &self.pop_keys(),
+                                        // Tier 3 S3 (T §6.2) — a free block yields nothing; read here,
+                                        // before `set_block` below empties the cell and clears the bit.
+                                        self.world.is_free_cell(pos[0], pos[1], pos[2]),
                                     );
                                     let pop_work = crate::crafting::break_work(
                                         blk,
@@ -13432,6 +13473,10 @@ impl super::GameState {
                                     // settles on the next power_tick.
                                     if crate::block::is_power_block(blk) {
                                         self.world.block_entities.remove(&(pos[0], pos[1], pos[2]));
+                                    }
+                                    // Tier 3 S3 (T §5.6) — the machine record goes with the device.
+                                    if !self.joined() {
+                                        crate::places::works::follow_block(&mut self.world, (pos[0], pos[1], pos[2]), blk, block::AIR);
                                     }
                                     self.world.notify_neighbours((pos[0], pos[1], pos[2]));
                                     // Spec 30 — re-light around the break.
@@ -15090,7 +15135,7 @@ impl super::GameState {
                                                 crate::block::CYANOTYPE_PRINT,
                                                 author.as_ref(),
                                             );
-                                            self.note_local_author(pidx, [place.0, place.1, place.2]);
+                                            self.note_local_author(pidx, [place.0, place.1, place.2], false);
                                             let _ = self.players[pidx].take_one_for(hand);
                                             let spent = Some(crate::item::Item::Plan(plan.clone()));
                                             self.push_use_edit_costing(cell, crate::block::CYANOTYPE_PRINT, tag, spent, None, 0);
@@ -16572,7 +16617,7 @@ impl super::GameState {
                                 // the produce but no proof-of-play work.
                                 let author = self.author_for_seat(pidx);
                                 self.world.place_player_block_as(above[0], above[1], above[2], stage_0, author.as_ref());
-                                self.note_local_author(pidx, above);
+                                self.note_local_author(pidx, above, false);
                                 self.push_use_edit(above, stage_0, tag, None, 0);
                                 self.rebuild_chunk_at(above[0], above[1], above[2]);
                                 self.audio.play_place();
@@ -16663,7 +16708,7 @@ impl super::GameState {
                             // Spec 06 §2.2 — planted papyrus is player-placed.
                             let author = self.author_for_seat(pidx);
                             self.world.place_player_block_as(pos[0], pos[1] + 1, pos[2], block::PAPYRUS_STAGE_0, author.as_ref());
-                            self.note_local_author(pidx, reed_cell);
+                            self.note_local_author(pidx, reed_cell, false);
                             self.push_use_edit(reed_cell, block::PAPYRUS_STAGE_0, tag, None, 0);
                             self.rebuild_chunk_at(pos[0], pos[1] + 1, pos[2]);
                             self.audio.play_place();
@@ -17177,6 +17222,13 @@ impl super::GameState {
                                     Some(block::HEARTH) if self.hearth_placement_refusal(place_x, place_z).is_some() => {
                                         self.hearth_placement_refusal(place_x, place_z).map(|why| (why, 3))
                                     }
+                                    // Tier 3 S3 (T §5.3) — a Stone Mill stands on natural stone only, judged here
+                                    // on the placed bits this machine holds (a joined client's preflight too).
+                                    Some(block::STONE_MILL)
+                                        if crate::places::works::placement_refusal(&self.world, block::STONE_MILL, (place_x, place_y, place_z)).is_some() =>
+                                    {
+                                        Some((crate::places::works::TOAST_NEEDS_NATURAL_STONE, 3))
+                                    }
                                     // C3d run 21 (run-18 review L4) — joined, a top
                                     // above the world is refused too (before: a Mirror
                                     // half door, a Strict corrected refusal per click).
@@ -17227,42 +17279,101 @@ impl super::GameState {
                                 // predicted by the server's own rule, never on
                                 // the movement packet (`take_for_placement`).
                                 let mut typed_place = false;
-                                let mut off_edit_hand: Option<crate::protocol::EditHand> = None;
-                                let block_to_place = if refusal.is_some() {
-                                    None
-                                } else if self.is_creative {
-                                    self.players[pidx].placeable_id_for(hand)
-                                } else if hand == crate::hands::Hand::Off {
-                                    // v101 — the off-hand's own rule (no refill).
-                                    // A joined client stamps the edit with the
-                                    // off-hand before the take (`off_edit_hand`),
-                                    // so the server charges it there; nothing a
-                                    // request in flight claims is spent.
-                                    if self.joined() {
-                                        off_edit_hand = Some(self.edit_hand_of(hand));
-                                    }
-                                    let p = &self.players[pidx];
-                                    let claimed = self.joined()
-                                        && p.offhand.as_ref().is_some_and(|s| {
-                                            !self.joiner_actions.can_spend(&p.inventory, &p.crafting_ui, &p.offhand, &s.item, 1)
-                                        });
-                                    if claimed { None } else { self.players[pidx].take_placeable_for(hand) }
-                                } else if self.hand_may_spend(pidx, hand) {
-                                    match self.take_for_placement(pidx, hotbar, [place_x, place_y, place_z], existing, face) {
-                                        crate::strict_edits::PlaceRoute::Legacy(taken) => taken,
-                                        crate::strict_edits::PlaceRoute::Typed(taken) => {
-                                            typed_place = true;
-                                            taken
-                                        }
-                                        crate::strict_edits::PlaceRoute::Wait => {
-                                            self.players[pidx].place_cooldown = BLOCK_PLACE_COOLDOWN_TICKS;
-                                            None
-                                        }
+                                let mut placement_hand = None;
+                                // Tier 3 S3 (T §6.2) — the placement's free decision, made ONCE here
+                                // from what the hand holds, before any taker runs: a free placement
+                                // takes nothing from the stack (no `take_for_placement`, no refill),
+                                // and the one held block is the pattern. A local seat reads the
+                                // authority's own Place table (`free_placement`, never mispredicts). A
+                                // joined Mirror seat reads the Places it was told of
+                                // (`places_client::free_placement`) and the answer is the claim its edit
+                                // carries (C5, T §11.3): the server decides, and refuses a claim it
+                                // finds stale. A Strict seat claims the same way for its main hand: its typed
+                                // `Edit` or `DoorPlace` carries the claim (`take_for_placement`), and its window
+                                // takes nothing for a free one (C5b). Strict uses the main hand.
+                                // An item already promised to a request cannot serve as the pattern.
+                                let free_block = if refusal.is_none() && !self.is_creative && self.hand_may_spend(pidx, hand) {
+                                    let placeable = self.players[pidx].placeable_id_for(hand);
+                                    let cell = (place_x, place_y, place_z);
+                                    if !self.joined() {
+                                        crate::places::hooks::free_placement(&self.world, placeable, cell)
+                                    } else if !self.edits_reach_server() {
+                                        // Browser guests use local mining drops and need to pay for placements.
+                                        None
+                                    } else {
+                                        self.remote_client.as_ref().and_then(|rc| {
+                                            crate::places_client::free_placement(rc.remote_places(), self.world.pace, self.is_creative, placeable, cell)
+                                        })
                                     }
                                 } else {
                                     None
                                 };
-                                if let Some(block_to_place) = block_to_place {
+                                // Capture the pattern and slot before the take can empty or
+                                // refill the hand. Stamped placements remain identifiable through
+                                // queueing, even if another builder changes the cell in flight.
+                                if self.edits_reach_server() && !self.is_creative && refusal.is_none() {
+                                    let mut stamp = self.edit_hand_of(hand);
+                                    stamp.0 |= crate::protocol::EDIT_HAND_PLACEMENT;
+                                    placement_hand = Some(stamp);
+                                }
+                                // A Strict seat's free placement goes through its typed router (the window takes
+                                // nothing, the intent carries the claim), not the shared free branch: that one runs
+                                // no taker, and a Strict edit is only sent from inside it.
+                                let strict_free = self.strict_remote(pidx) && free_block.is_some();
+                                let mut strict_free_typed = false;
+                                let (block_to_place, free_place) = if refusal.is_some() {
+                                    (None, false)
+                                } else if self.is_creative {
+                                    (self.players[pidx].placeable_id_for(hand), false)
+                                } else {
+                                    crate::places_client::decide_then_take(free_block.filter(|_| !strict_free), || {
+                                        if hand == crate::hands::Hand::Off {
+                                            // v101 — the off-hand's own rule (no refill).
+                                            let p = &self.players[pidx];
+                                            let claimed = self.joined()
+                                                && p.offhand.as_ref().is_some_and(|s| {
+                                                    !self.joiner_actions.can_spend(&p.inventory, &p.crafting_ui, &p.offhand, &s.item, 1)
+                                                });
+                                            if claimed { None } else { self.players[pidx].take_placeable_for(hand) }
+                                        } else if self.hand_may_spend(pidx, hand) {
+                                            match self.take_for_placement(pidx, hotbar, [place_x, place_y, place_z], existing, face, strict_free) {
+                                                crate::strict_edits::PlaceRoute::Legacy(taken) => taken,
+                                                crate::strict_edits::PlaceRoute::Typed(taken) => {
+                                                    typed_place = true;
+                                                    strict_free_typed = strict_free;
+                                                    taken
+                                                }
+                                                crate::strict_edits::PlaceRoute::Wait => {
+                                                    self.players[pidx].place_cooldown = BLOCK_PLACE_COOLDOWN_TICKS;
+                                                    None
+                                                }
+                                            }
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                };
+                                let free_place = free_place || (strict_free_typed && block_to_place.is_some());
+                                if free_place && self.joined() && !typed_place
+                                    && let Some(block) = block_to_place
+                                {
+                                    // Mirror waits for the authoritative voxel before making it
+                                    // interactable. A refused placement then has no local block
+                                    // that the player could tap or mine while the edit waits.
+                                    let meta = crate::placement_meta::placement_meta(block, face, self.players[pidx].camera.forward()).unwrap_or_else(|| self.world.meta_at(place_x, place_y, place_z));
+                                    let change = crate::protocol::BlockChange::with_meta(place_x, place_y, place_z, block, meta);
+                                    let main = self.edit_hand_now();
+                                    self.pending_block_changes.push_stamped(change, main, placement_hand.unwrap_or(main), true);
+                                    if crate::block_shape::is_door(block) {
+                                        let top = [place_x, place_y + 1, place_z];
+                                        let upper = crate::protocol::BlockChange::with_meta(
+                                            top[0], top[1], top[2], block, crate::use_edits::door_top_meta(meta),
+                                        );
+                                        let tag = crate::use_edits::tag(crate::use_edits::UseKind::DoorUpper, top, hotbar, hand, None);
+                                        self.pending_block_changes.push_use(upper, tag);
+                                    }
+                                    self.players[pidx].place_cooldown = BLOCK_PLACE_COOLDOWN_TICKS;
+                                } else if let Some(block_to_place) = block_to_place {
                                     if existing == block::WATER {
                                         self.water.remove_source(place_x, place_y, place_z);
                                     }
@@ -17276,9 +17387,18 @@ impl super::GameState {
                                     if existing != block::AIR {
                                         self.note_local_cleared(pidx, [place_x, place_y, place_z]);
                                     }
-                                    self.world
-                                        .place_player_block_as(place_x, place_y, place_z, block_to_place, author.as_ref());
-                                    self.note_local_author(pidx, [place_x, place_y, place_z]);
+                                    self.world.place_player_block_as_deciding(
+                                        place_x,
+                                        place_y,
+                                        place_z,
+                                        block_to_place,
+                                        author.as_ref(),
+                                        free_place && !self.joined(),
+                                    );
+                                    self.note_local_author(pidx, [place_x, place_y, place_z], free_place);
+                                    if free_place && !self.joined() {
+                                        self.place_edges.placed_free(pidx, block_to_place, Instant::now());
+                                    }
                                     // Tier 3 S1 — a Hearth now stands (`apply` checks it does): restore, village hearth or founding, as judged.
                                     if block_to_place == block::HEARTH
                                         && let Some(Ok(edit)) = hearth_judged
@@ -17318,8 +17438,8 @@ impl super::GameState {
                                         .then_some([place_x, place_y + 1, place_z]);
                                     if let Some([ax, ay, az]) = door_top {
                                         let bottom_m = self.world.meta_at(place_x, place_y, place_z);
-                                        self.world.place_player_block_as(ax, ay, az, block_to_place, author.as_ref());
-                                        self.note_local_author(pidx, [ax, ay, az]);
+                                        self.world.place_player_block_as_deciding(ax, ay, az, block_to_place, author.as_ref(), free_place && !self.joined());
+                                        self.note_local_author(pidx, [ax, ay, az], free_place);
                                         self.world.set_meta((ax, ay, az), crate::use_edits::door_top_meta(bottom_m));
                                         crate::lighting::update_for_block_change(
                                             &mut self.world,
@@ -17504,6 +17624,13 @@ impl super::GameState {
                                             // face — was stamped with the placement,
                                             // `placement_meta`.)
                                         }
+                                        // Tier 3 S3 (T §5.6) — a Works block's machine record is
+                                        // made with its device (fresh: timer 0, no output, grove
+                                        // 0). Records are authority state: a joined client keeps
+                                        // none (its server makes the real one).
+                                        if !self.joined() {
+                                            crate::places::works::follow_block(&mut self.world, ppos, existing, block_to_place);
+                                        }
                                         self.world.mark_dirty(ppos);
                                     }
                                     // Spec 48 §2.3 — EVERY manual placement (not
@@ -17612,17 +17739,18 @@ impl super::GameState {
                                         {
                                             let standing =
                                                 self.world.get_block(place_x, place_y, place_z);
-                                            match off_edit_hand {
-                                                // v101 — an off-hand placement, charged there.
-                                                Some(off) => {
+                                            match placement_hand {
+                                                Some(stamp) => {
                                                     let before = self.edit_hand_now();
                                                     self.pending_block_changes.push_stamped(
                                                         broadcast_change(&self.world, place_x, place_y, place_z, standing),
                                                         before,
-                                                        off,
+                                                        stamp,
+                                                        free_place,
                                                     );
                                                 }
-                                                None => self.pending_block_changes.push(broadcast_change(&self.world, place_x, place_y, place_z, standing)),
+                                                // Tier 3 S3 (C5) — the claim is the decision made above, once.
+                                                None => self.pending_block_changes.push_claimed(broadcast_change(&self.world, place_x, place_y, place_z, standing), free_place),
                                             }
                                         }
                                     }
@@ -19039,13 +19167,15 @@ impl super::GameState {
                         crate::satoshi::SatoshiAction::None => {}
                     }
                 }
-            } else if let Some((plan, anchor, rot)) = pending_build.clone() {
+            } else if let Some((plan, anchor, rot, quote)) = pending_build.clone() {
                 // Guided build-along — "how do you want this built?" choice.
+                let quote_line = (!self.is_creative).then(|| crate::plan_ui::ghost_price_line(&quote, &self.registry));
                 let choice = crate::hud_ui::draw_build_choice(
                     &self.renderer.egui.ctx,
                     &screen.viewport,
                     pidx,
                     &plan.name,
+                    quote_line.as_deref(),
                 );
                 match choice {
                     crate::hud_ui::BuildChoice::Auto => {
@@ -19066,7 +19196,7 @@ impl super::GameState {
                         };
                         let rotated =
                             crate::plan::rotate_cells(&plan.cells, rot, plan.width, plan.depth);
-                        self.build_guide = Some(crate::build_guide::BuildGuide::new(
+                        self.build_guide = Some(crate::build_guide::BuildGuide::for_stamp(
                             plan.name.clone(),
                             anchor,
                             rotated,
@@ -19537,10 +19667,19 @@ impl super::GameState {
                             // material shortfall (defensive — the gate
                             // shouldn't have allowed the click).
                             let plan_data = plan.clone().unwrap();
-                            let lock_result = crate::builder::lock_materials_for_commission(
-                                &plan_data,
-                                &mut self.players[pidx].inventory,
-                            );
+                            // [D] (S3, review of C3c, 2026-11-19) — the site is claimed BEFORE any material is
+                            // taken: a site where a build stands or another Builder is headed is refused here,
+                            // with the bag untouched.
+                            let lock_result = match draft_mut.site_anchor {
+                                Some(site) => crate::builder::confirm_commission_site(
+                                    &self.world,
+                                    &self.ecs,
+                                    &plan_data,
+                                    site,
+                                    &mut self.players[pidx].inventory,
+                                ),
+                                None => Err(crate::builder::CommissionRefusal::SiteTaken),
+                            };
                             match lock_result {
                                 Ok(locked) => {
                                     // Settle the fee → village treasury.
@@ -19582,7 +19721,14 @@ impl super::GameState {
                                         Instant::now() + Duration::from_secs(4),
                                     ));
                                 }
-                                Err((id, need, have)) => {
+                                Err(crate::builder::CommissionRefusal::SiteTaken) => {
+                                    self.toast = Some((
+                                        crate::plan::placement_check_message(crate::plan::PlacementCheck::BuildUnderway)
+                                            .to_string(),
+                                        Instant::now() + Duration::from_secs(3),
+                                    ));
+                                }
+                                Err(crate::builder::CommissionRefusal::Short(id, need, have)) => {
                                     let name = crate::plan_ui::display_block_name(
                                         &self.registry, id,
                                     );
@@ -21561,6 +21707,9 @@ impl super::GameState {
                 if !self.is_creative && self.seat_fed(pidx) {
                     crate::hud_ui::draw_fed_leaf(&self.renderer.egui.ctx, &screen.viewport, pidx, slot.combat.max_hunger);
                 }
+                if let Some(note) = self.place_edges.free_note(pidx, Instant::now()) {
+                    crate::hud_ui::draw_free_placement_note(&self.renderer.egui.ctx, &screen.viewport, pidx, note);
+                }
                 // W2 — breath bubbles (survival, only while underwater or
                 // refilling) + the red hurt vignette at the screen edge.
                 if !self.is_creative && crate::survival::show_breath_bar(&slot.combat.breath) {
@@ -22062,11 +22211,16 @@ impl super::GameState {
                     // TB-10 — the ghost placer's controls stay on screen for
                     // its whole life (the old 4-second toast was gone before
                     // a kid finished reading it).
+                    let quote_line = self.players[pidx]
+                        .ghost_quote
+                        .as_ref()
+                        .map(|q| crate::plan_ui::ghost_price_line(q, &self.registry));
                     crate::hud_ui::draw_ghost_controls(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
                         pidx,
                         self.input.bindings(),
+                        quote_line.as_deref(),
                     );
                 }
             }
@@ -23033,6 +23187,9 @@ impl super::GameState {
                     }
                     // Review D2b B2 — a baby born to an animal we fed: the
                     // breed challenge single-player fires for its feeder.
+                    crate::remote_client::OwnLifeEvent::FreePlacement(block) => {
+                        self.place_edges.placed_free(0, block, Instant::now());
+                    }
                     crate::remote_client::OwnLifeEvent::Bred(offspring) => {
                         self.fire_challenge(crate::scenario::ChallengeEvent::BreedAnimals {
                             offspring: Some(offspring),
@@ -24484,6 +24641,10 @@ impl super::GameState {
         for cell in std::mem::take(&mut client.refused_hearth_breaks) {
             self.note_hearth_break_refused(cell);
         }
+        // Tier 3 S3 (§5.3) — and a refused Stone Mill placement says why, when the client can tell.
+        // [D] (S3, review of C2, 2026-11-18): the natural-stone line only when this client's own view of the
+        // cell below is not a stone the mill could stand on; otherwise the generic refusal path answers.
+        crate::hearth_game::show_refused_stone_mills_from(self.remote_client.as_mut(), &mut self.toast, &self.world);
     }
 
     pub(crate) fn apply_window_inbox(&mut self) {
@@ -24725,7 +24886,7 @@ impl super::GameState {
         // C3a-fix-1 — the edits, each with the slot and hand it was made
         // with (stamped when the selection changed; the rest are this one's).
         let hand_now = self.edit_hand_now();
-        let (block_changes, edit_hands, edit_stamps, edit_uses) = self.pending_block_changes.take(hand_now);
+        let (block_changes, edit_hands, edit_stamps, edit_uses, edit_free) = self.pending_block_changes.take(hand_now);
         let slot = &self.players[0];
         let input = crate::protocol::InputPacket {
             tick: send_tick,
@@ -24774,6 +24935,9 @@ impl super::GameState {
             // v101 — the raise the tick latched on this input's intent (a shield
             // held up): the server slows the body by it and counts the raise.
             shield_raised: self.net_local_intent.guarding,
+            // Tier 3 S3 (C5) — each edit's free claim, beside the edit (T §11.3): captured once at
+            // prediction, kept through any trimming or holding back by `RemoteClient::send_input`.
+            edit_free,
         };
 
         // Serialize once, send to whichever transport is active
@@ -25046,6 +25210,7 @@ impl super::GameState {
             crate::builder::FailureReason::PathTimeoutToSite => "Builder couldn't reach the site",
             crate::builder::FailureReason::PathTimeoutReturn => "Builder lost on the way back",
             crate::builder::FailureReason::Cancelled => "Commission cancelled",
+            crate::builder::FailureReason::SiteTaken => "Another build holds that site",
         };
         self.toast = Some((
             format!(

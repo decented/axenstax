@@ -237,9 +237,14 @@ pub struct PlayerSlot {
     pub ghost_state: Option<crate::plan::GhostState>,
     /// Guided build-along — after confirming a plan's placement with the
     /// materials in hand (or in Creative), the "build it automatically vs build
-    /// it myself (guide)" choice is pending. Carries `(plan, anchor, rotations)`.
+    /// it myself (guide)" choice is pending. Carries `(plan, anchor, rotations, quote)`: the quote is the
+    /// initial lock the panel showed (`plan::quote_rows`), which Auto must still match at the debit
+    /// [D] (S3, review of C3c, 2026-11-19). Transient — never serialised.
+    pub pending_build_choice: Option<(crate::plan::PlanData, [i32; 3], u8, Vec<(crate::block::BlockId, u32)>)>,
+    /// The seat's ghost's current quote (`plan::ghost_frame`), refreshed every frame the ghost is up and shown
+    /// under its keys; `None` in Creative and when no ghost is up [D] (S3, review of C3c, 2026-11-19).
     /// Transient — never serialised.
-    pub pending_build_choice: Option<(crate::plan::PlanData, [i32; 3], u8)>,
+    pub ghost_quote: Option<Vec<(crate::block::BlockId, u32)>>,
     /// Spec 20 Phase 5 — world-space position of a Furnace block the
     /// player has open. None = no Furnace UI is showing. Set on
     /// sneak-right-click of the furnace; cleared on Close / Esc.
@@ -530,6 +535,7 @@ impl PlayerSlot {
             pending_bell: None,
             ghost_state: None,
             pending_build_choice: None,
+            ghost_quote: None,
             open_furnace: None,
             open_vendor: None,
             open_chest: None,

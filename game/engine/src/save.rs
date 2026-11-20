@@ -2071,7 +2071,7 @@ pub(crate) fn write_first_save(
         first_save_cut(FirstSaveCut::AfterChunks(staged.len()))?;
         let (cx, cy, cz) = key;
         let filename = format!("{cx}_{cy}_{cz}.chunk");
-        write_atomic_nosync(&staging.join(&filename), &chunk.as_bytes())
+        write_atomic_nosync(&staging.join(&filename), &world.chunk_record_bytes(key, chunk))
             .map_err(|e| format!("write chunk {filename}: {e}"))?;
         staged.push(key);
     }
@@ -2298,7 +2298,7 @@ fn write_world_folder_at(
         }
         let filename = format!("{cx}_{cy}_{cz}.chunk");
         let path = chunks_dir.join(&filename);
-        let bytes = chunk.as_bytes();
+        let bytes = world.chunk_record_bytes((cx, cy, cz), chunk);
         write_atomic_nosync(&path, &bytes).map_err(|e| format!("write chunk {filename}: {e}"))?;
         world.note_disk_chunk((cx, cy, cz));
         #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -2448,7 +2448,7 @@ pub fn build_world_save(
     let construction_anchors: Vec<SavedConstructionAnchor> = world
         .construction_anchors
         .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: data.clone() })
+        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
         .collect();
     let architect_plaques: Vec<SavedArchitectPlaque> = world
         .architect_plaques
@@ -2456,7 +2456,7 @@ pub fn build_world_save(
         .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
         .collect();
 
-    Some(WorldSave {
+    let mut save = WorldSave {
         seed,
         player_x: p0.x,
         player_y: p0.y,
@@ -2539,7 +2539,13 @@ pub fn build_world_save(
             .iter_power_devices()
             .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
             .collect(),
-    })
+    };
+    // [D] (S3, review of C3r, 2026-11-19) — rows kept in a hash map's order (the construction anchors among
+    // them) are written in the canonical order the server's `world.dat` has (`sort_unordered_rows`), so two
+    // equivalent worlds save to the same bytes on every path: the manual save, the autosave, the web save and a
+    // handover's capture.
+    save.sort_unordered_rows();
+    Some(save)
 }
 
 /// [`save_world`], doing `at_commit` to the autosave the moment `world.dat`
@@ -2709,14 +2715,14 @@ pub fn save_world(
     let construction_anchors: Vec<SavedConstructionAnchor> = world
         .construction_anchors
         .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: data.clone() })
+        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
         .collect();
     let architect_plaques: Vec<SavedArchitectPlaque> = world
         .architect_plaques
         .iter()
         .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
         .collect();
-    let save_data = WorldSave {
+    let mut save_data = WorldSave {
         seed,
         player_x: p0.x,
         player_y: p0.y,
@@ -2800,6 +2806,8 @@ pub fn save_world(
             .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
             .collect(),
     };
+    // [D] (S3, review of C3r, 2026-11-19) — the canonical row order (see `build_world_save`).
+    save_data.sort_unordered_rows();
 
     // Bump version in cached meta (native increments via save_world_meta; WASM
     // does the same via the thread_local so reloading the world comes up to date).
@@ -3421,7 +3429,7 @@ fn load_chunk_dir(chunks_dir: &std::path::Path, world: &mut World, at_load: AtLo
     };
 
     // Pass 1 — read + decode, no side effects.
-    let mut good: Vec<((i32, i32, i32), Chunk)> = Vec::new();
+    let mut good: Vec<((i32, i32, i32), Chunk, Option<crate::chunk_record::FreeMask>)> = Vec::new();
     let mut damaged: Vec<(PathBuf, String, usize)> = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| format!("{rel}/ can't be listed ({e})"))?;
@@ -3446,8 +3454,8 @@ fn load_chunk_dir(chunks_dir: &std::path::Path, world: &mut World, at_load: AtLo
 
         let data = fs::read(entry.path())
             .map_err(|e| format!("{rel}/{name_str} can't be read ({e})"))?;
-        match Chunk::from_bytes(&data) {
-            Some(chunk) => good.push((key, chunk)),
+        match crate::chunk_record::decode(&data) {
+            Some((chunk, free)) => good.push((key, chunk, free)),
             None => damaged.push((entry.path(), format!("{rel}/{name_str}"), data.len())),
         }
     }
@@ -3475,8 +3483,8 @@ fn load_chunk_dir(chunks_dir: &std::path::Path, world: &mut World, at_load: AtLo
 
     // Pass 3 — insert.
     let loaded = good.len() as u32;
-    for ((cx, cy, cz), chunk) in good {
-        world.insert_chunk(cx, cy, cz, chunk);
+    for ((cx, cy, cz), chunk, free) in good {
+        world.insert_chunk_with_free(cx, cy, cz, chunk, free);
         world.note_disk_chunk((cx, cy, cz));
     }
     Ok(loaded)
@@ -3520,16 +3528,19 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     }
     // Spec 48 (Electricity) — restore the per-block meta byte + power-device
     // runtime state. Old saves have empty Vecs via `#[serde(default)]`. The
-    // transient power flood is NOT saved; `reseed_on_load` (below, after the
-    // devices are in place) re-enqueues every device so the next `power_tick`
-    // recomputes lit cables/lamps from the restored device state.
+    // transient power flood is NOT saved; `reseed_on_load` (in `places::works::restore`,
+    // after the devices are reconciled with their blocks) re-enqueues every surviving device so the
+    // next `power_tick` recomputes lit cables/lamps from the restored device state.
     for &(x, y, z, m) in &save.block_meta {
         world.block_meta.insert((x, y, z), m);
     }
     for d in &save.power_devices {
         world.insert_power_device((d.x, d.y, d.z), d.data.clone());
     }
-    crate::power::reseed_on_load(world);
+    // Power is NOT seeded here [D] (S3, review of C2, 2026-11-18): the restore reconciles every device
+    // against its block first and seeds once from the devices that survived, at the end of
+    // `places::works::restore` (reached through `places_save::restore` below, after every container
+    // is back, so a stale container's cell is not mistaken for an empty one).
     // Owner-inbox #1/2/3 — restore wallpaper face overlays (persisted, not
     // rebuilt from blocks). Old saves have an empty Vec via #[serde(default)].
     restore_face_overlays(world, &save.face_overlays);
@@ -3715,6 +3726,10 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
         .iter()
         .map(|&(vid, pk, c)| ((vid, pk), c))
         .collect();
+    // Tier 3 S3 (T §6.2, C3r) [D] (S3, review of C3c, 2026-11-19) — last, once the chunks and the whole record
+    // are in and before anything can tick, edit or cancel: every build's remaining cells that already stand
+    // exactly as designed are presettled against its lock (`plan::presettle_on_restore`).
+    crate::plan::presettle_on_restore(world);
 }
 
 
@@ -5053,14 +5068,14 @@ pub(crate) fn autosave_world_with(
     let construction_anchors: Vec<SavedConstructionAnchor> = world
         .construction_anchors
         .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: data.clone() })
+        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
         .collect();
     let architect_plaques: Vec<SavedArchitectPlaque> = world
         .architect_plaques
         .iter()
         .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
         .collect();
-    let save = WorldSave {
+    let mut save = WorldSave {
         seed,
         player_x: p0.x,
         player_y: p0.y,
@@ -5144,6 +5159,9 @@ pub(crate) fn autosave_world_with(
             .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
             .collect(),
     };
+    // [D] (S3, review of C3r, 2026-11-19) — rows kept in a hash map's order are written in the canonical
+    // order, as the server's `world.dat` is, so two equivalent worlds save to the same bytes.
+    save.sort_unordered_rows();
 
     let encoded = crate::save_format::encode_world_save(&save)?;
     before_commit(&encoded)?;
@@ -5159,7 +5177,7 @@ pub(crate) fn autosave_world_with(
     for (cx, cy, cz) in to_write {
         if let Some(chunk) = world.persistable_chunk(cx, cy, cz) {
             let filename = format!("{cx}_{cy}_{cz}.chunk");
-            write_atomic_nosync(&chunks_dir.join(&filename), &chunk.as_bytes())
+            write_atomic_nosync(&chunks_dir.join(&filename), &world.chunk_record_bytes((cx, cy, cz), chunk))
                 .map_err(|e| format!("write autosave chunk {filename}: {e}"))?;
             world.note_disk_chunk((cx, cy, cz));
             saved += 1;
@@ -8563,7 +8581,7 @@ mod tests {
     /// the older footers lose nothing.
     #[test]
     fn a_footer_71_save_from_before_the_lantern_and_a_footer_70_save_from_0_2_37_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 74, "the build under test writes footer 74");
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 75, "the build under test writes footer 75");
         for (version, fields) in [(72u32, 63u32), (71, 63), (70, 62)] {
             let (expected, body) = writer_with_fields(41, fields);
             let (back, damaged) = read_world_save_reporting(&with_footer(body, version))
@@ -8581,7 +8599,7 @@ mod tests {
         // footer one past this build's is the newer-version refusal.
         let (_, body) = writer_with_fields(42, 63);
         assert!(read_world_save(&with_footer(body.clone(), 71)).is_ok());
-        assert!(read_world_save(&with_footer(body, 75)).err().expect("a newer footer is refused").is_newer_version());
+        assert!(read_world_save(&with_footer(body, 76)).err().expect("a newer footer is refused").is_newer_version());
     }
 
     #[test]

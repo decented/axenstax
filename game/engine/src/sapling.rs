@@ -30,15 +30,15 @@ pub fn can_plant_sapling_at(x: i32, y: i32, z: i32, world: &World) -> bool {
     // Block below must be plantable soil (grass or dirt). Tilled
     // soil is reserved for crops; saplings prefer the wild surface.
     let below = world.get_block(x, y - 1, z);
-    matches!(below, b if b == block::GRASS || b == block::DIRT)
+    block::sapling_soil(below)
 }
 
 /// Convenience: is this BlockId a sapling-plantable surface? No production
-/// caller — `can_plant_sapling_at` above inlines the same grass/dirt match
-/// rather than delegating here; exercised by the tests below.
+/// caller; it is `block::sapling_soil`, the one predicate the planting rule and the Sawmill read
+/// (Tier 3 S3, T §5.2). Exercised by the tests below.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn is_plantable_surface(id: BlockId) -> bool {
-    id == block::GRASS || id == block::DIRT
+    block::sapling_soil(id)
 }
 
 #[cfg(test)]

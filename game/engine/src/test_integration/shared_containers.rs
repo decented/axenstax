@@ -463,7 +463,7 @@ impl Rig {
             edit_hands: vec![(0, kind, id, crate::hands::Hand::Main)],
             events_applied: c.events,
             ..Default::default()
-        };
+        }.with_paid_claims();
         c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     }
 
@@ -2005,7 +2005,7 @@ fn a_joiner_cannot_forge_a_shelfs_byte() {
             block_changes: vec![protocol::BlockChange { x: at.0, y: at.1, z: at.2, new_block: block::COMMONS_SHELF, meta }],
             events_applied: c.events,
             ..Default::default()
-        };
+        }.with_paid_claims();
         c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
         rig.tick();
     };

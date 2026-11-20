@@ -14,9 +14,12 @@
 
 pub mod boons;
 pub mod capacity;
+pub mod grove;
 pub mod hearth;
 pub mod hooks;
 pub mod land;
+pub mod materials;
+pub mod mill;
 pub mod protect;
 pub mod saved;
 pub mod scan;
@@ -24,6 +27,9 @@ pub mod standing;
 pub mod state;
 pub mod step;
 pub mod village;
+pub mod works;
+
+pub use hooks::{free_here, paid_cells};
 
 #[cfg(test)]
 mod tests;

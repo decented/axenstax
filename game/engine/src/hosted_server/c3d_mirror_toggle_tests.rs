@@ -59,7 +59,7 @@ fn c3d_mirror_deferred_toggle_is_not_overtaken_by_a_later_input() {
     for _ in 0..5 { click(&mut m, [41, 80, 40]); }
     let air = |y: i32| protocol::BlockChange { x: 41, y, z: 40, new_block: crate::block::AIR, meta: 0 };
     for y in [80, 81] { m.world.set_block(41, y, 40, crate::block::AIR); }
-    m.rc.send_input(&protocol::InputPacket { block_changes: vec![air(80), air(81)], health: 20.0, ..Default::default() });
+    m.rc.send_input(&protocol::InputPacket { block_changes: vec![air(80), air(81)], health: 20.0, ..Default::default() }.with_paid_claims());
     for _ in 0..6 { m.pump(); }
     assert!(!m.hs.disconnected[i], "never torn down");
     assert_eq!(m.fates, vec![ActionFate::Accepted; 5], "all five clicks served before the later break");
@@ -90,7 +90,7 @@ fn c3d_mirror_toggle_waits_behind_the_joiners_waiting_edits() {
         m.world.set_block(e.x, e.y, e.z, e.new_block);
         m.world.set_meta((e.x, e.y, e.z), e.meta);
     }
-    m.rc.send_input(&protocol::InputPacket { block_changes: edits, health: 20.0, ..Default::default() });
+    m.rc.send_input(&protocol::InputPacket { block_changes: edits, health: 20.0, ..Default::default() }.with_paid_claims());
     click(&mut m, [42, 80, 41]);
     for _ in 0..6 { m.pump(); }
     assert!(!m.hs.disconnected[i], "never torn down");

@@ -208,6 +208,13 @@ impl RemoteClient {
             } else {
                 None
             };
+            // Tier 3 S3 (§5.3, review of C2) — the same for a refused placement of a Stone Mill: the
+            // journaled edit names the cell, and the game loop says "This needs natural stone under it."
+            let refused_stone_mill = if receipt.fate == crate::action_identity::ActionFate::Refused {
+                journal.actions().find(|a| a.header == receipt.action).and_then(|a| stone_mill_place_cell(&a.intent))
+            } else {
+                None
+            };
             if let Err(error) = journal.retire_receipt(receipt, self.events_applied, receipt.action.seq) {
                 self.state = ConnectionState::Failed(format!("Invalid applied action receipt: {error:?}"));
                 break;
@@ -215,6 +222,10 @@ impl RemoteClient {
             if let Some(cell) = refused_hearth_break {
                 if self.refused_hearth_breaks.len() >= 4 { self.refused_hearth_breaks.remove(0); }
                 self.refused_hearth_breaks.push(cell);
+            }
+            if let Some(cell) = refused_stone_mill {
+                if self.refused_stone_mills.len() >= 4 { self.refused_stone_mills.remove(0); }
+                self.refused_stone_mills.push(cell);
             }
             if let Some(seq) = released {
                 if self.released_requests.len() >= crate::joiner_actions::MAX_PENDING { self.released_requests.remove(0); }
@@ -253,6 +264,16 @@ fn unanswered_request(intent: &[u8]) -> Option<u32> {
 fn hearth_break_cell(intent: &[u8]) -> Option<[i32; 3]> {
     match crate::action_wire::ActionPacket::decode(intent).ok()?.intent {
         crate::action_wire::ActionIntent::Edit { change, old, .. } if change.new_block == crate::block::AIR && old.0 == crate::block::HEARTH => {
+            Some([change.x, change.y, change.z])
+        }
+        _ => None,
+    }
+}
+
+/// Tier 3 S3 (§5.3) — the cell of a journaled typed edit that places a Stone Mill, else `None`.
+fn stone_mill_place_cell(intent: &[u8]) -> Option<[i32; 3]> {
+    match crate::action_wire::ActionPacket::decode(intent).ok()?.intent {
+        crate::action_wire::ActionIntent::Edit { change, .. } if change.new_block == crate::block::STONE_MILL => {
             Some([change.x, change.y, change.z])
         }
         _ => None,

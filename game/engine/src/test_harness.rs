@@ -507,6 +507,67 @@ impl TestHost {
         Some(drop)
     }
 
+    /// Tier 3 S3 (T §6.2) — player 0 places what `hand` holds at `cell`, as the local placement arm
+    /// does: the free decision first (`places::hooks::free_placement`, before any taker), a free
+    /// placement takes nothing, any other the stack's one block (`take_placeable_for`); then the
+    /// writer (`World::place_player_block_as_deciding`) and the deed hook with the same decision.
+    /// `by` is the recorded author. Returns the block placed and whether it was free, or `None`
+    /// (placing nothing) when the hand holds nothing placeable.
+    pub fn place_held(
+        &mut self,
+        hand: crate::hands::Hand,
+        cell: (i32, i32, i32),
+        by: &crate::authorship::AuthorKey,
+    ) -> Option<(crate::block::BlockId, bool)> {
+        let sp = &mut self.server.players[0];
+        let held = match hand {
+            crate::hands::Hand::Main => sp.inventory.hotbar_placeable_id(sp.hotbar_slot),
+            crate::hands::Hand::Off => sp.offhand.as_ref().and_then(|s| crate::hands::placeable_id(&s.item)),
+        };
+        let (block, free) = match crate::places::hooks::free_placement(&self.server.world, held, cell) {
+            Some(b) => (b, true),
+            None => {
+                let sp = &mut self.server.players[0];
+                let taken = match hand {
+                    crate::hands::Hand::Main => sp.inventory.take_placeable_from_hotbar(sp.hotbar_slot),
+                    crate::hands::Hand::Off => crate::inventory::take_placeable_cell(&mut sp.offhand).map(|(b, _)| b),
+                };
+                (taken?, false)
+            }
+        };
+        self.server.world.place_player_block_as_deciding(cell.0, cell.1, cell.2, block, Some(by), free);
+        crate::places::standing::note_author(&mut self.server.world, cell, by, "", free);
+        Some((block, free))
+    }
+
+    /// Tier 3 S3 (T §6.2) — player 0 breaks the block at `cell` with the held tool, as the local
+    /// break arm does: the yield is `break_drops::break_yield` with the cell's free bit read BEFORE
+    /// the cell is written, the cell then takes the yield's replacement and loses its placed bit,
+    /// and the drops go into the inventory. Returns the yield.
+    pub fn break_held(&mut self, cell: (i32, i32, i32)) -> crate::break_drops::BreakYield {
+        let blk = self.server.world.get_block(cell.0, cell.1, cell.2);
+        let held = self.server.players[0].hotbar_slot;
+        let tool = self.server.players[0].inventory.hotbar_slot(held).and_then(|s| match &s.item {
+            crate::item::Item::Tool(t) => Some(t.clone()),
+            _ => None,
+        });
+        let free = self.server.world.is_free_cell(cell.0, cell.1, cell.2);
+        let y = crate::break_drops::break_yield(
+            &self.server.world,
+            &self.server.registry,
+            blk,
+            cell,
+            tool.as_ref(),
+            self.server.tick_counter,
+            &self.server.pop_keys(),
+            free,
+        );
+        self.server.world.set_block(cell.0, cell.1, cell.2, y.replacement);
+        self.server.world.set_placed(cell.0, cell.1, cell.2, false);
+        crate::break_drops::take_yield(&mut self.server.players[0].inventory, &y, false);
+        y
+    }
+
     /// Craft `grid` for player 0: every filled cell spends ONE matching item out
     /// of the inventory, the recipe is resolved by the production
     /// [`crate::crafting::match_recipe`], and the result goes back in. Returns
@@ -660,13 +721,21 @@ impl TestHost {
             "place_power_block on a non-power block ({block})"
         );
         let pos = (x, y, z);
+        let prev = self.server.world.get_block(x, y, z);
         self.server.world.set_block(x, y, z, block);
         if let Some(kind) = crate::power::device_kind_for_block(block) {
-            self.server
-                .world
-                .insert_power_device(pos, crate::power::PowerDeviceData::new(kind, facing));
+            // As the real arms key it (`finish_edit_world`): the device follows a change of kind, so a
+            // same-kind placement keeps its device (and, below, its record).
+            let keeps = crate::power::device_kind_for_block(prev) == Some(kind) && self.server.world.power_device_at(pos).is_some();
+            if !keeps {
+                self.server
+                    .world
+                    .insert_power_device(pos, crate::power::PowerDeviceData::new(kind, facing));
+            }
             self.server.world.set_meta(pos, crate::meta::with_facing(0, facing));
         }
+        // Tier 3 S3 (T §5.6) — a Works block's machine record is made with its device.
+        crate::places::works::follow_block(&mut self.server.world, pos, prev, block);
         self.server.world.mark_dirty(pos);
         self.server.world.notify_neighbours(pos);
     }
@@ -690,6 +759,7 @@ impl TestHost {
         if crate::block::is_power_block(prev) {
             self.server.world.block_entities.remove(&pos);
         }
+        crate::places::works::follow_block(&mut self.server.world, pos, prev, crate::block::AIR);
         self.server.world.notify_neighbours(pos);
     }
 

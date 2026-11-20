@@ -15,6 +15,7 @@ use crate::block::{self, BlockId};
 use crate::places::hearth::{self, Break, Placement, Refusal};
 use crate::places::state::{Cell, PlaceKey};
 use crate::places::village;
+use crate::places::works;
 use crate::world::World;
 
 /// What a Hearth edit is, once judged.
@@ -52,6 +53,12 @@ pub fn judge(
             Break::Allowed(k) => HearthEdit::Break(k),
             Break::Ordinary => HearthEdit::None,
         });
+    }
+    // Tier 3 S3 (§5, §7.5) — a Works block inside a Place is broken (or built over) only by the
+    // Place's founder or a member of three lived days; Creative bypasses. No stage rule: that is the
+    // Hearth's.
+    if works::is_works_block(old) && new != old {
+        hearth::judge_works_break(&world.places, cell, key, lived_day, creative)?;
     }
     Ok(HearthEdit::None)
 }

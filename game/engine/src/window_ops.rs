@@ -258,7 +258,10 @@ impl OpLog {
 ///   scrolled to before the input went out;
 /// - C3c-1 — a use's tag ([`UseTag`], `InputPacket.use_tags`), kept beside
 ///   the edit it was made with from the moment it is made, so it never
-///   travels without it.
+///   travels without it;
+/// - Tier 3 S3 (C5, T §11.3) — a placement's free claim (`InputPacket.edit_free`), captured once when
+///   the client predicts the edit and kept beside it from then on; `false` for every edit but a
+///   placement the client predicted free.
 #[derive(Debug, Default)]
 pub struct PendingEdits {
     edits: Vec<BlockChange>,
@@ -269,6 +272,8 @@ pub struct PendingEdits {
     /// C3c-1 — each edit's use tag (`None` for every edit but a use's), in
     /// step with `edits`.
     uses: Vec<Option<UseTag>>,
+    /// Tier 3 S3 (C5) — each edit's free claim, in step with `edits`.
+    frees: Vec<bool>,
 }
 
 impl PendingEdits {
@@ -276,6 +281,16 @@ impl PendingEdits {
         self.stamps.push(order_stamp());
         self.edits.push(edit);
         self.uses.push(None);
+        self.frees.push(false);
+    }
+
+    /// Tier 3 S3 (C5) — push a placement with its free claim (`free` true: the client predicted it free
+    /// and took nothing for it). The claim is made once, before the edit is queued, and never changes.
+    pub fn push_claimed(&mut self, edit: BlockChange, free: bool) {
+        self.push(edit);
+        if let Some(last) = self.frees.last_mut() {
+            *last = free;
+        }
     }
 
     /// C3c-1 — push a use's edit with its tag (`use_edits::tag`, stamped
@@ -321,9 +336,9 @@ impl PendingEdits {
     /// edits before it keep the selection they were made under (`before`),
     /// and this one is stamped with its own hand now (`hand`, `Off`), so the
     /// server charges it to the off-hand.
-    pub fn push_stamped(&mut self, edit: BlockChange, before: EditHand, hand: EditHand) {
+    pub fn push_stamped(&mut self, edit: BlockChange, before: EditHand, hand: EditHand, free: bool) {
         self.stamp_hands(before);
-        self.push(edit);
+        self.push_claimed(edit, free);
         self.hands.push(hand);
     }
 
@@ -342,13 +357,13 @@ impl PendingEdits {
     }
 
     /// Take everything for the input going out, the edits not stamped yet
-    /// made with `hand`: the edits, their hands, their order stamps and
-    /// (C3c-1) their use tags, in step.
+    /// made with `hand`: the edits, their hands, their order stamps,
+    /// (C3c-1) their use tags and (Tier 3 S3, C5) their free claims, in step.
     #[allow(clippy::type_complexity)]
-    pub fn take(&mut self, hand: EditHand) -> (Vec<BlockChange>, Vec<EditHand>, Vec<u64>, Vec<Option<UseTag>>) {
+    pub fn take(&mut self, hand: EditHand) -> (Vec<BlockChange>, Vec<EditHand>, Vec<u64>, Vec<Option<UseTag>>, Vec<bool>) {
         self.stamp_hands(hand);
         let taken = std::mem::take(self);
-        (taken.edits, taken.hands, taken.stamps, taken.uses)
+        (taken.edits, taken.hands, taken.stamps, taken.uses, taken.frees)
     }
 }
 
@@ -1478,7 +1493,7 @@ mod tests {
         let pairs = |ops: Vec<LoggedOp>| ops.into_iter().map(|l| (l.op, l.digest)).collect::<Vec<_>>();
         assert_eq!(pairs(log.take_before(edits.first_stamp())), vec![(WireWindowOp::Click(WindowClick::Close), 1)]);
         assert_eq!(pairs(log.take_before(edits.first_stamp())), vec![], "the rest wait for the input");
-        let (sent, _, stamps, _) = edits.take((0, 0, 0, crate::hands::Hand::Main));
+        let (sent, _, stamps, _, _) = edits.take((0, 0, 0, crate::hands::Hand::Main));
         assert_eq!(sent.len(), 2);
         assert!(stamps[0] < stamps[1], "each edit keeps its own stamp (C3b-fix-d, A-L3)");
         assert_eq!(edits.first_stamp(), None);
@@ -1502,13 +1517,37 @@ mod tests {
         edits.stamp_hands((5, 4, 9, crate::hands::Hand::Main));
         edits.stamp_hands((6, 0, 0, crate::hands::Hand::Main));
         edits.push(edit(4));
-        let (sent, hands, _, _) = edits.take((8, 1, 3, crate::hands::Hand::Main));
+        let (sent, hands, _, _, _) = edits.take((8, 1, 3, crate::hands::Hand::Main));
         assert_eq!(sent.iter().map(|b| b.x).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
         assert_eq!(hands, vec![(2, 1, 7, crate::hands::Hand::Main), (2, 1, 7, crate::hands::Hand::Main), (5, 4, 9, crate::hands::Hand::Main), (8, 1, 3, crate::hands::Hand::Main)]);
         assert!(edits.is_empty() && edits.take((0, 0, 0, crate::hands::Hand::Main)).1.is_empty());
         edits.push(edit(9));
         edits.clear();
         assert_eq!((edits.len(), edits.first_stamp()), (0, None));
+    }
+
+    /// Tier 3 S3 (C5, T §11.3) — a placement's free claim is made once and kept beside its edit: through
+    /// a plain push, a claimed push, an off-hand stamped one and a use's, in step with the edits.
+    #[test]
+    fn each_unsent_edit_keeps_the_free_claim_it_was_made_with() {
+        let mut edits = PendingEdits::default();
+        let edit = |x| BlockChange { x, y: 70, z: 0, new_block: 1, meta: 0 };
+        let hand = |slot| (slot, 1, 7, crate::hands::Hand::Main);
+        edits.push(edit(1));
+        edits.push_claimed(edit(2), true);
+        edits.push_claimed(edit(3), false);
+        edits.push_stamped(edit(4), hand(2), (2, 1, 9, crate::hands::Hand::Off), true);
+        edits.extend([edit(5)]);
+        edits.push_use(edit(6), crate::use_edits::tag(crate::use_edits::UseKind::DoorUpper, [6, 70, 0], 0, crate::hands::Hand::Main, None));
+        let (sent, hands, stamps, uses, frees) = edits.take(hand(3));
+        assert_eq!(sent.iter().map(|b| b.x).collect::<Vec<_>>(), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(frees, vec![false, true, false, true, false, false], "a claim sits beside its own edit");
+        assert_eq!((hands.len(), stamps.len(), uses.len()), (6, 6, 6), "and every list is in step");
+        assert_eq!(hands[3].3, crate::hands::Hand::Off, "the off-hand placement is stamped with its hand and its claim");
+        assert!(edits.is_empty(), "taken");
+        edits.push_claimed(edit(7), true);
+        edits.clear();
+        assert!(edits.take(hand(0)).4.is_empty(), "a cleared queue holds no claim");
     }
 
     /// C3b-fix-d (A-L5) — a world a server runs on logs every crafting table

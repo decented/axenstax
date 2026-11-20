@@ -693,7 +693,7 @@ Payload Header:
 The compressed data, once decompressed, contains the full serialized ChunkColumn.
 
 > **Implementation note (current engine — 2026-06-08).** The alpha engine uses a
-> simpler per-sub-chunk byte format (`Chunk::as_bytes` / `from_bytes`) ahead of the
+> simpler per-sub-chunk byte format (`Chunk::wire_bytes` / `from_wire_bytes`, renamed from `as_bytes` / `from_bytes` in Tier 3 S3; a chunk FILE is `chunk_record`: these bytes, then, only when the chunk has a free cell, its 512-byte free mask, 9,216 bytes in all, and a reader accepts 8,192, 8,704 and 9,216) ahead of the
 > rkyv ChunkColumn above: the `CHUNK_VOLUME` block IDs as little-endian `u16`
 > (8192 bytes) **followed by the per-voxel "player-placed" mask** — 4096 bits =
 > `PLACED_MASK_BYTES` (512 bytes) of little-endian `u64` words (Spec 6 §2.2
@@ -1665,8 +1665,9 @@ It is set:
   `generate_column` holds a `worldgen_depth` guard, so terrain, trees, villages
   and structures (including spill into a neighbour's chunks) never set it, and a
   neighbour's existing flag is left alone.
-- by `Chunk::from_bytes`, i.e. every chunk from a save, an archive import or the
-  network.
+- by `chunk_record::decode` (which calls `Chunk::from_wire_bytes`), i.e. every chunk from a save or an archive
+  import, and by `Chunk::from_wire_bytes` directly for a chunk pushed over the network (a joiner's pushed chunk carries
+  no free mask: free provenance is the authority's and never goes on the wire).
 - never by light writes (`set_block_light_at`, `set_sky_light_at`, the lighting
   BFS).
 
@@ -1927,7 +1928,7 @@ generation later skipped, leaving a 16³ hole.
 **Pushed columns are never evicted (Phase B2a, 2026-10-07).** A joined client
 generates columns locally, but the server pushes the real chunks round it
 (Spec 04 §4.1 "As built"), and a pushed chunk replaces the local one. Pushed
-chunks come through `Chunk::from_bytes`, so they carry `persist`; left to the
+chunks are read with `Chunk::from_wire_bytes` (no mask: a joiner's pushed chunk carries none), so they carry `persist`; left to the
 streamer they would sit in the evicted store and a later restore would bring
 back a stale copy. So a joiner never evicts a pushed column: when it unloads
 one it drops it outright (`World::discard_column`, its side data too) and tells
@@ -2358,7 +2359,7 @@ against the slice before allocating.
       2026-11-16: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
       `weather_clear_until` 62, `player_offhands` 63, `places` 64) +
-      `SAVE_LAYOUT_REVISION` (10 today; see the block-ids bullets below) = 74. The current `SAVE_FORMAT_VERSION` is `74` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `SAVE_LAYOUT_REVISION` (11 today; see the block-ids bullets below) = 75. The current `SAVE_FORMAT_VERSION` is `75` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
@@ -2572,6 +2573,17 @@ against the slice before allocating.
       a joiner's edit and an operator's `/fill` all remove the Place in the same call: no Place stands
       without its Hearth in play). A Hearth no standing Place names (a pace-0 world, a Hearth left by a
       save cut short) is an ordinary block. See the Tier 3 spec §3.1 and §7.5.
+    - **Layout revision 11 and the Works blocks (format 75, Tier 3 S3, 2026-11-18).** Block ids 382, `SAWMILL`, and
+      383, `STONE_MILL` (solid, not transparent, existing atlas layers because the atlas is full at 512: the oak
+      log and planks, and the iron block and cobblestone; not flammable, not falling; mined by hand in about the
+      time of cobblestone, the Sawmill with an axe and the Stone Mill with a pickaxe; each drops itself), follow
+      the Hearth at 381, so the revision moves to 11 (an older build would read the ids as AIR and save a hole).
+      No `WorldSave` field was added: a Works machine's record rides in field 64 (`SavedPlaces.machines`, which S1
+      wrote whole). `PowerDeviceKind` gains `Sawmill` and `StoneMill`, appended at the end (the enum is
+      bincode-positional, so a save from before S3 reads every old kind unchanged). Footer arithmetic: field
+      count 64 + revision 11 = 75; `FOOTER_FIELD_COUNTS` gains `(75, [64])` and keeps `(74, [64])`. Step C1 places
+      the two blocks inert, with a power device wherever any power consumer gets one and no machine record. See the
+      Tier 3 spec §5.
     - **The off-hand slot and field 63 (format 71, 2026-11-13).** A local player's off-hand item
       (`PlayerSlot.offhand: Option<ItemStack>`, beside the armour, not slot 36 of the inventory) is saved as the
       appended field 63, `WorldSave.player_offhands: Option<Vec<SavedSlot>>`, element `i` = local player `i`'s

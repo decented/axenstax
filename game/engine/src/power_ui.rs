@@ -167,6 +167,9 @@ pub fn power_hover_text(
                 "Blasting Keg — idle".to_string()
             }
         }
+        // Tier 3 S3 (step C1) — the Works blocks are inert for now: their names only.
+        PowerDeviceKind::Sawmill => "Sawmill".to_string(),
+        PowerDeviceKind::StoneMill => "Stone Mill".to_string(),
     }
 }
 

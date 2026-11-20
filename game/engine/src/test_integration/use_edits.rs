@@ -38,6 +38,8 @@ use super::joiners_act::floor_and_stand;
 use super::lent_world::{join_guest_lent, start_lent};
 
 mod author; // Tier 3 S2 B3 — a transformation keeps its cell's author.
+mod free; // Tier 3 S3 C3 — a free log is not tappable by a joiner.
+mod claim; // Tier 3 S3 C5 — the free claim on the wire, the server's judge, Mirror.
 
 /// The floor cell beside the joiner's feet (in reach), and the air above it.
 const FLOOR: [i32; 3] = [41, 79, 40];
@@ -220,6 +222,13 @@ impl Rig {
 
     /// One input: `edits`, each with its hand, and the use tags beside them.
     fn send_input(&mut self, edits: Vec<protocol::BlockChange>, hands: Vec<protocol::EditHand>, use_tags: Vec<UseTag>) {
+        let claims = vec![false; edits.len()];
+        self.send_input_claims(edits, hands, use_tags, claims);
+    }
+
+    /// [`Self::send_input`] with each edit's free claim given (Tier 3 S3, C5): `claims` is sent as it
+    /// stands, so a list of another length is a malformed input.
+    fn send_input_claims(&mut self, edits: Vec<protocol::BlockChange>, hands: Vec<protocol::EditHand>, use_tags: Vec<UseTag>, claims: Vec<bool>) {
         self.c.input_seq += 1;
         let sp = &self.hs.server.players[self.c.slot];
         let (held_kind, held_id) = self.hand_now().1;
@@ -238,6 +247,7 @@ impl Rig {
             edit_hands: hands,
             use_tags,
             events_applied: self.c.events,
+            edit_free: claims,
             ..Default::default()
         };
         self.c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
@@ -731,11 +741,11 @@ fn through_the_real_send_path_uses_keep_their_tags_and_their_order() {
     assert!(inv.add_item(ItemStack::new_material(MaterialId::WaterBucket, 1)).is_none());
     pending.push_use(protocol::BlockChange { x: ABOVE[0], y: ABOVE[1], z: ABOVE[2], new_block: block::AIR, meta: 0 }, fill_tag);
     let send = |rc: &mut crate::remote_client::RemoteClient, pending: &mut crate::window_ops::PendingEdits, cut: Option<u64>| {
-        let (edits, hands, stamps, uses) = pending.take((0, 0, 0, crate::hands::Hand::Main));
+        let (edits, hands, stamps, uses, frees) = pending.take((0, 0, 0, crate::hands::Hand::Main));
         rc.note_edit_stamps(stamps);
         rc.note_edit_uses(uses);
         rc.note_order_cut(cut);
-        rc.send_input(&protocol::InputPacket { block_changes: edits, edit_hands: hands, health: 20.0, ..Default::default() });
+        rc.send_input(&protocol::InputPacket { block_changes: edits, edit_hands: hands, edit_free: frees, health: 20.0, ..Default::default() });
     };
     send(&mut rc, &mut pending, None);
     assert!(rc.has_carry_over(), "the second use of the cell waits");
@@ -1097,7 +1107,7 @@ fn a_door_broken_at_the_reach_edge_breaks_whole_on_the_server() {
         mined: vec![mined],
         events_applied: rig.c.events,
         ..Default::default()
-    };
+    }.with_paid_claims();
     rig.c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     for _ in 0..3 {
         rig.tick();
@@ -1179,7 +1189,7 @@ fn a_joiner_breaking_either_half_of_a_door_takes_the_whole_door_everywhere() {
             mined: vec![mined],
             events_applied: rig.c.events,
             ..Default::default()
-        };
+        }.with_paid_claims();
         rig.c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
         for _ in 0..3 {
             rig.tick();
@@ -1646,7 +1656,7 @@ fn smallfix_two_mined_door_halves_yield_one_door_and_recover_both_wallpapers_onc
         block_changes: [ABOVE, top].map(|c| protocol::BlockChange { x: c[0], y: c[1], z: c[2], new_block: block::AIR, meta: 0 }).to_vec(),
         edit_hands: vec![(0, k, id, crate::hands::Hand::Main); 2],
         mined: [ABOVE, top].map(|c| protocol::MinedBlock { x: c[0], y: c[1], z: c[2], tool: protocol::WireItem::None }).to_vec(),
-        events_applied: rig.c.events, ..Default::default() };
+        events_applied: rig.c.events, ..Default::default() }.with_paid_claims();
     rig.c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
     for _ in 0..3 { rig.tick(); }
     assert_eq!((rig.block(ABOVE), rig.block(top)), (block::AIR, block::AIR));
@@ -1691,7 +1701,7 @@ fn smallfix_refused_primary_restores_both_standing_door_halves() {
             block_changes: vec![protocol::BlockChange { x: primary[0], y: primary[1], z: primary[2], new_block: block::AIR, meta: 0 }],
             edit_hands: vec![(0, k, id, crate::hands::Hand::Main)],
             mined: vec![protocol::MinedBlock { x: primary[0], y: primary[1], z: primary[2], tool: protocol::WireItem::None }],
-            events_applied: rig.c.events, ..Default::default() };
+            events_applied: rig.c.events, ..Default::default() }.with_paid_claims();
         rig.c.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
         for _ in 0..3 { rig.tick(); }
         assert_eq!((rig.block(bottom), rig.block(top)), (block::OAK_DOOR, block::OAK_DOOR));

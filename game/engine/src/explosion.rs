@@ -48,7 +48,7 @@ pub fn blast_resistance(id: BlockId) -> f32 {
         block::BEDROCK | block::SATORI_BLOCK | block::OBSIDIAN => IMMUNE,
         id if is_economy_block(id) => IMMUNE,
         // Tier 3 §7.5 — a Hearth (and, from S3, the Works blocks) holds against every blast.
-        id if crate::places::protect::is_place_block(id) => IMMUNE,
+        id if crate::places::protect::is_cell_keyed(id) => IMMUNE,
         // Deepslate stays hard — a single keg shouldn't trivialise deep mining.
         id if block::is_pure_deepslate_family(id) => 30.0,
         block::DEEPSLATE_COAL_ORE | block::DEEPSLATE_IRON_ORE | block::DEEPSLATE_DIAMOND_ORE => {

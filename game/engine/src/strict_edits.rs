@@ -150,8 +150,15 @@ pub struct Received {
 }
 
 /// A placement's window half: the placed block taken from hotbar `slot`
-/// (auto-refill included).
-pub fn place_window(inv: &mut Inventory, slot: usize) -> Option<BlockId> {
+/// (auto-refill included). Tier 3 S3 (T §6.2) — `free` is the placement's free decision, made once
+/// before this runs: a free placement takes nothing (the held block is only its pattern, so the
+/// answer is what the slot would place) and so never refills. A Strict client passes its claim (the
+/// decision it predicted with), the server the decision it made from that claim (C5, T §11.3): the
+/// one rule both copies' windows follow.
+pub fn place_window(inv: &mut Inventory, slot: usize, free: bool) -> Option<BlockId> {
+    if free {
+        return inv.hotbar_placeable_id(slot);
+    }
     inv.take_placeable_from_hotbar(slot)
 }
 
@@ -174,6 +181,9 @@ pub enum EditKind {
 pub struct EditRecipe {
     pub kind: EditKind,
     pub slot: u8,
+    /// Tier 3 S3 (C5b, T §11.3) — the placement's free claim, kept with the recipe so a replay stages the
+    /// same window half (a free placement changes nothing) and sends the same claim the intent carries.
+    pub free: bool,
     /// The digest of the window the edit predicts (after its window half).
     pub digest: u32,
     /// The initial sources of the places the window half changes.
@@ -183,17 +193,17 @@ pub struct EditRecipe {
 impl EditRecipe {
     /// The recipe of a window half staged from `raw` to `after`: the
     /// predicted digest and the changed places' initial sources.
-    pub fn from_windows(kind: EditKind, slot: u8, raw: &crate::staged_window::MarkerWindow, after: &crate::staged_window::MarkerWindow, station: crate::window::Station) -> Result<Self, String> {
+    pub fn from_windows(kind: EditKind, slot: u8, free: bool, raw: &crate::staged_window::MarkerWindow, after: &crate::staged_window::MarkerWindow, station: crate::window::Station) -> Result<Self, String> {
         let (before, now) = (raw.slots(), after.slots());
         let sources: Vec<protocol::WireSlot> = (0..crate::staged_window::PLAYER_PLACES)
             .map(|i| if before[i] != now[i] { before[i].clone() } else { None })
             .collect();
-        Ok(EditRecipe { kind, slot, digest: after.digest_with(station, None), sources: crate::action_wire::BoundedList::new(sources)? })
+        Ok(EditRecipe { kind, slot, free, digest: after.digest_with(station, None), sources: crate::action_wire::BoundedList::new(sources)? })
     }
 
-    /// C3d run 18 — a door placement's recipe (one door taken).
-    pub fn new_place(slot: u8, raw: &crate::staged_window::MarkerWindow, after: &crate::staged_window::MarkerWindow, station: crate::window::Station) -> Result<Self, String> {
-        Self::from_windows(EditKind::Place, slot, raw, after, station)
+    /// C3d run 18 — a door placement's recipe (one door taken, or none for a free one).
+    pub fn new_place(slot: u8, free: bool, raw: &crate::staged_window::MarkerWindow, after: &crate::staged_window::MarkerWindow, station: crate::window::Station) -> Result<Self, String> {
+        Self::from_windows(EditKind::Place, slot, free, raw, after, station)
     }
 }
 
@@ -215,6 +225,7 @@ fn reserve(
     armour: &[Option<ArmourItem>; 4], offhand: &Option<crate::item::ItemStack>,
     kind: EditKind,
     slot: usize,
+    free: bool,
     change: protocol::BlockChange,
     mined: Option<protocol::MinedBlock>,
     old: (BlockId, u8),
@@ -227,11 +238,11 @@ fn reserve(
     {
         let view = after.view();
         match kind {
-            EditKind::Place => { place_window(view.inv, slot); }
+            EditKind::Place => { place_window(view.inv, slot, free); }
             EditKind::Break => { break_window(view.inv, slot); }
         }
     }
-    let recipe = EditRecipe::from_windows(kind, slot_u8, &raw, &after, ui.station())?;
+    let recipe = EditRecipe::from_windows(kind, slot_u8, free, &raw, &after, ui.station())?;
     let (kind_id, item_id) = inv.slot(slot).map_or((protocol::item_kind::EMPTY, 0), |s| crate::inventory::item_to_ref(&s.item).to_wire());
     let cell = [change.x, change.y, change.z];
     let intent = crate::action_wire::ActionIntent::Edit {
@@ -242,6 +253,8 @@ fn reserve(
         mined,
         use_tag: None,
         old,
+        // A mined break claims nothing (the server ignores a claim there).
+        free: free && matches!(kind, EditKind::Place),
     };
     let bytes = bincode::serialize(&recipe).map_err(|e| e.to_string())?.into_boxed_slice();
     // C3d run 21 (run-18 review L3) — the journal holds every cell the
@@ -258,7 +271,9 @@ fn reserve(
 
 /// A Strict client's plain placement of `change` from hotbar `slot`: the
 /// auto-refill setting first (the server stages on it), then the
-/// reservation, then the window half; then it is sent. Returns the block
+/// reservation, then the window half; then it is sent. Tier 3 S3 (C5b) — `free` is the claim, decided
+/// once by the caller before this runs: the reservation's recipe and intent carry it, and a free
+/// placement takes nothing from the window (no refill either). Returns the block
 /// the window gave (the caller places it in its world). On `Err` nothing
 /// changed unless the reservation was already made and only its send failed
 /// (as a click's).
@@ -269,13 +284,14 @@ pub fn place_joined(
     inv: &mut Inventory,
     armour: &mut [Option<ArmourItem>; 4], offhand: &mut Option<crate::item::ItemStack>,
     slot: usize,
+    free: bool,
     change: protocol::BlockChange,
     old: (BlockId, u8),
     registry: &crate::block::BlockRegistry,
 ) -> Result<Option<BlockId>, String> {
     ui.sync_auto_refill_joined(remote, inv, armour, offhand)?;
-    let action = reserve(remote, ui, inv, armour, offhand, EditKind::Place, slot, change, None, old, registry)?;
-    let placed = place_window(inv, slot);
+    let action = reserve(remote, ui, inv, armour, offhand, EditKind::Place, slot, free, change, None, old, registry)?;
+    let placed = place_window(inv, slot, free);
     send_reserved(remote, action);
     Ok(placed)
 }
@@ -305,7 +321,7 @@ pub fn break_joined(
         z: change.z,
         tool: claimed.map_or(protocol::WireItem::None, |t| crate::inventory::item_to_wire_full(&Item::Tool(t))),
     };
-    let action = reserve(remote, ui, inv, armour, offhand, EditKind::Break, slot, change, Some(mined), old, registry)?;
+    let action = reserve(remote, ui, inv, armour, offhand, EditKind::Break, slot, false, change, Some(mined), old, registry)?;
     let wear = break_window(inv, slot);
     send_reserved(remote, action);
     Ok(wear)
@@ -341,6 +357,7 @@ pub fn route_place(
     inv: &mut Inventory,
     armour: &mut [Option<ArmourItem>; 4], offhand: &mut Option<crate::item::ItemStack>,
     slot: usize,
+    free: bool,
     change: protocol::BlockChange,
     old: (BlockId, u8),
     registry: &crate::block::BlockRegistry,
@@ -349,7 +366,7 @@ pub fn route_place(
     let held = inv.slot(slot).map(|s| s.item.clone());
     let judged = judge(old.0, &change, None, slot, held.as_ref(), false, None);
     match remote {
-        Some(remote) if sends_typed(Some(remote), &judged) => place_joined(remote, ui, inv, armour, offhand, slot, change, old, registry).map(Routed::Typed),
+        Some(remote) if sends_typed(Some(remote), &judged) => place_joined(remote, ui, inv, armour, offhand, slot, free, change, old, registry).map(Routed::Typed),
         _ => Ok(Routed::Legacy),
     }
 }
@@ -431,7 +448,12 @@ impl crate::GameState {
     /// and every unjoined world take it as before; a Strict client reserves
     /// a typed `Edit` (its meta hoisted, `placement_meta`) before the window
     /// is predicted, and the edit never rides the movement packet.
-    pub(crate) fn take_for_placement(&mut self, pidx: usize, hotbar: usize, cell: [i32; 3], existing: BlockId, face: [i32; 3]) -> PlaceRoute {
+    ///
+    /// Tier 3 S3 (C5b, T §11.3) — `free` is the placement's claim, decided once by the arm before this
+    /// runs (a Strict seat's own view of the Places). A typed edit carries it (and a free one takes
+    /// nothing from the window); a legacy placement (a paused class, Mirror) is always paid here: the
+    /// arm reads `Typed` for the claim, so a free claim never reaches the old path.
+    pub(crate) fn take_for_placement(&mut self, pidx: usize, hotbar: usize, cell: [i32; 3], existing: BlockId, face: [i32; 3], free: bool) -> PlaceRoute {
         if self.pack_window_frozen(pidx) { return PlaceRoute::Wait; }
         let new = self.players[pidx].inventory.hotbar_placeable_id(hotbar);
         let Some(new) = new.filter(|_| self.strict_remote(pidx)) else {
@@ -446,7 +468,7 @@ impl crate::GameState {
             let facing = crate::meta::facing(meta).to_bits();
             let p = &mut self.players[pidx];
             let remote = self.remote_client.as_mut().expect("a Strict seat is joined");
-            return match crate::strict_doors::place_door_joined(remote, &mut p.crafting_ui, &mut p.inventory, &mut p.armour_slots, &mut p.offhand, hotbar, cell, facing, &self.registry) {
+            return match crate::strict_doors::place_door_joined(remote, &mut p.crafting_ui, &mut p.inventory, &mut p.armour_slots, &mut p.offhand, hotbar, free, cell, facing, &self.registry) {
                 Ok(placed) => PlaceRoute::Typed(placed),
                 Err(error) => { self.typed_edit_failed(error); PlaceRoute::Wait }
             };
@@ -454,7 +476,7 @@ impl crate::GameState {
         let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: new, meta };
         let seen = (existing, self.world.meta_at(cell[0], cell[1], cell[2]));
         let p = &mut self.players[pidx];
-        match route_place(self.remote_client.as_mut(), &mut p.crafting_ui, &mut p.inventory, &mut p.armour_slots, &mut p.offhand, hotbar, change, seen, &self.registry) {
+        match route_place(self.remote_client.as_mut(), &mut p.crafting_ui, &mut p.inventory, &mut p.armour_slots, &mut p.offhand, hotbar, free, change, seen, &self.registry) {
             Ok(Routed::Legacy) => PlaceRoute::Legacy(p.inventory.take_placeable_from_hotbar(hotbar)),
             Ok(Routed::Typed(placed)) => PlaceRoute::Typed(placed),
             Err(error) => { self.typed_edit_failed(error); PlaceRoute::Wait }
@@ -472,7 +494,7 @@ impl crate::GameState {
         let cell = (pos[0], pos[1], pos[2]);
         // The cell's replacement (AIR, or a harvested crop's) and the meta
         // the old path's `broadcast_change` would carry after it.
-        let replacement = crate::break_drops::break_yield(&self.world, &self.registry, blk, cell, tool.as_ref(), self.tick_counter, &self.pop_keys()).replacement;
+        let replacement = crate::break_drops::break_yield(&self.world, &self.registry, blk, cell, tool.as_ref(), self.tick_counter, &self.pop_keys(), self.world.is_free_cell(cell.0, cell.1, cell.2)).replacement;
         let meta = if replacement == crate::block::AIR { 0 } else { self.world.meta_at(pos[0], pos[1], pos[2]) };
         let change = protocol::BlockChange { x: pos[0], y: pos[1], z: pos[2], new_block: replacement, meta };
         let seen = (blk, self.world.meta_at(pos[0], pos[1], pos[2]));
@@ -497,6 +519,22 @@ mod drift_rule_tests {
 
     /// C3d run 12 — Drift compares ids; meta never (the allow-list is empty);
     /// AIR and water are one replaceable class for a placement.
+    #[test]
+    fn a_free_placements_window_half_takes_nothing_and_a_paid_one_takes_one() {
+        // Tier 3 S3 (T §6.2) — `place_window` takes the decision: free takes nothing (and never refills),
+        // paid takes one by the shared rule. Both answer what the slot places.
+        let mut inv = Inventory::new();
+        inv.set_slot(0, Some(crate::item::ItemStack::new_block(COBBLESTONE, 1)));
+        inv.set_slot(9, Some(crate::item::ItemStack::new_block(COBBLESTONE, 5)));
+        inv.auto_refill = true;
+        let mut free = inv.clone();
+        assert_eq!(place_window(&mut free, 0, true), Some(COBBLESTONE));
+        assert_eq!(free.slot(0).map(|s| s.count), Some(1), "free: nothing taken, nothing refilled");
+        assert_eq!(free.slot(9).map(|s| s.count), Some(5));
+        assert_eq!(place_window(&mut inv, 0, false), Some(COBBLESTONE));
+        assert_eq!(inv.slot(0).map(|s| s.count), Some(5), "paid: the last one went and the slot refilled");
+    }
+
     #[test]
     fn c3d_drift_compares_ids_with_one_replaceable_class() {
         assert!(DRIFT_META_BLOCKS.is_empty(), "no Place or Break outcome reads meta today");

@@ -123,6 +123,28 @@ pub fn unpack_world_for_import(
     Ok((meta, save, images))
 }
 
+/// How the size refusal of [`pack_world`] begins: the one text a caller reads it by (`profile_repack_failure`).
+pub const PACK_SIZE_REFUSAL_LEAD: &str = "This world is too large to save as one archive";
+
+/// What the web `.axeprofile` export does with a world it could not re-pack [D] (S3, review of C3r,
+/// 2026-11-19): `Err` is a refusal of the WHOLE export, with the line to show (the Plan author preflight, and a
+/// size refusal, which names the world); `Ok` is a world skipped and counted (a blob that would not read).
+/// A bundle replaces the player's earlier backup, so one that silently leaves a world out is a worse file
+/// than none: only a failure that is not about this world's content is allowed to skip it. The download bridge
+/// is never called after an `Err`.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn profile_repack_failure(world_name: &str, err: &str) -> Result<(), String> {
+    if err == crate::world_export::PLAN_AUTHOR_REFUSAL {
+        return Err(format!("{err} ({world_name})"));
+    }
+    if err.starts_with(PACK_SIZE_REFUSAL_LEAD) {
+        return Err(format!(
+            "No profile backup was made: the world \"{world_name}\" is too large to export. Export your other worlds one at a time, or make that world smaller."
+        ));
+    }
+    Ok(())
+}
+
 /// Re-pack an owner-persistence blob (which carries the secret) as a
 /// shareable archive with the secret stripped. Used by the web Backup download
 /// and the web `.axeprofile` export, which start from the raw IndexedDB blob.
@@ -140,19 +162,61 @@ pub fn strip_secret_from_archive(compressed: &[u8]) -> Result<Vec<u8>, String> {
 /// the browser and a native binary. `exhibit_images` are added as `exhibits/<ref>`
 /// members so a gallery world's art travels with it (build spec §2.3); pass `&[]`
 /// for worlds with no art.
+///
+/// [D] (S3, review of C4, 2026-11-19): the uncompressed tar, with its headers, padding and trailer,
+/// may not pass [`MAX_IMPORT_DECOMPRESSED_BYTES`], the size [`unpack_world`] reads back. A world that
+/// would pack past it is refused here with an `Err`, so the blob that the reader would refuse never
+/// replaces the last playable copy: every caller (the web save, the web import re-pack, the export
+/// funnel) returns this error before it writes to its store.
 pub fn pack_world(
     meta: &WorldMeta,
     save: &WorldSave,
     world: &World,
     exhibit_images: &[ExhibitImage],
 ) -> Result<Vec<u8>, String> {
+    pack_world_within(meta, save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES)
+}
+
+/// A writer that counts the bytes passing through it and fails the write that would pass `limit`.
+struct LimitedWriter<W> {
+    inner: W,
+    written: u64,
+    limit: u64,
+    exceeded: bool,
+}
+
+impl<W: std::io::Write> std::io::Write for LimitedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.written.saturating_add(buf.len() as u64) > self.limit {
+            self.exceeded = true;
+            return Err(std::io::Error::other("the archive passes its size limit"));
+        }
+        let n = self.inner.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// [`pack_world`] with the uncompressed tar limit as a parameter (the test seam for the limit).
+fn pack_world_within(
+    meta: &WorldMeta,
+    save: &WorldSave,
+    world: &World,
+    exhibit_images: &[ExhibitImage],
+    limit: u64,
+) -> Result<Vec<u8>, String> {
     if save.local_personal.is_some() {
         return Err("A bound personal snapshot needs its complete world directory; this archive omits its authority proof.".into());
     }
     let gz_buf = Vec::new();
     let mut gz = GzEncoder::new(gz_buf, Compression::default());
-    {
-        let mut ar = tar::Builder::new(&mut gz);
+    let mut counted = LimitedWriter { inner: &mut gz, written: 0, limit, exceeded: false };
+    let built: Result<(), String> = (|| {
+        let mut ar = tar::Builder::new(&mut counted);
 
         let meta_json = serde_json::to_vec_pretty(meta)
             .map_err(|e| format!("serialise meta: {e}"))?;
@@ -177,11 +241,16 @@ pub fn pack_world(
         // packs its live world here, so a pristine column is left out and
         // regenerates on load. A world read from a folder or an archive is all
         // `persist`, so an export or a publish carries every saved chunk.
-        for ((cx, cy, cz), chunk) in world.saved_chunks() {
+        //
+        // [D] (S3, review of C4, 2026-11-19): in coordinate order, so two worlds holding the same
+        // chunks pack to the same bytes whatever order the hash maps walk them in.
+        let mut saved: Vec<_> = world.saved_chunks().collect();
+        saved.sort_unstable_by_key(|&(key, _)| key);
+        for ((cx, cy, cz), chunk) in saved {
             if chunk.is_empty() {
                 continue;
             }
-            let bytes = chunk.as_bytes();
+            let bytes = world.chunk_record_bytes((cx, cy, cz), chunk);
             let path = format!("chunks/{cx}_{cy}_{cz}.chunk");
             let mut header = tar::Header::new_gnu();
             header.set_size(bytes.len() as u64);
@@ -216,7 +285,14 @@ pub fn pack_world(
         }
 
         ar.finish().map_err(|e| format!("tar finish: {e}"))?;
+        Ok(())
+    })();
+    if counted.exceeded {
+        return Err(format!(
+            "{PACK_SIZE_REFUSAL_LEAD} (over {limit} bytes before compression); nothing was changed."
+        ));
     }
+    built?;
     gz.finish().map_err(|e| format!("gzip finish: {e}"))
 }
 
@@ -318,8 +394,8 @@ fn unpack_world_inner(
                 let cx: i32 = parts[0].parse().map_err(|_| format!("{path} isn't a chunk file name"))?;
                 let cy: i32 = parts[1].parse().map_err(|_| format!("{path} isn't a chunk file name"))?;
                 let cz: i32 = parts[2].parse().map_err(|_| format!("{path} isn't a chunk file name"))?;
-                match crate::chunk::Chunk::from_bytes(&data) {
-                    Some(chunk) => world.insert_chunk(cx, cy, cz, chunk),
+                match crate::chunk_record::decode(&data) {
+                    Some((chunk, free)) => world.insert_chunk_with_free(cx, cy, cz, chunk, free),
                     None if strict_chunks => return Err(format!("{path} is damaged")),
                     None => log::warn!("skipping damaged chunk {path} in archive"),
                 }
@@ -928,5 +1004,146 @@ pub(crate) mod tests {
         assert_eq!(lenient.get_block(3, 64, 5), block::BEDROCK);
         // An intact archive plays.
         unpack_world_to_play(&packed, &mut World::new()).expect("an intact world plays");
+    }
+
+    /// The uncompressed tar of a packed archive.
+    fn tar_of(blob: &[u8]) -> Vec<u8> {
+        crate::save::read_bounded(GzDecoder::new(blob), MAX_IMPORT_DECOMPRESSED_BYTES).expect("gunzips")
+    }
+
+    /// [D] (S3, review of C4, 2026-11-19): `pack_world` refuses a tar over the reader's limit,
+    /// counting headers, padding and the trailer, so a blob the reader would refuse never replaces
+    /// the last playable copy. The limit is a parameter of the inner function; the boundary is the
+    /// exact tar length.
+    #[test]
+    fn pack_refuses_a_world_whose_tar_passes_the_limit() {
+        let mut world = World::new();
+        world.set_block(0, 64, 0, block::STONE);
+        world.set_block(16, 64, 0, block::DIRT);
+        let meta = WorldMeta::new("big");
+        let save = minimal_world_save(3);
+
+        let open = pack_world_within(&meta, &save, &world, &[], u64::MAX).expect("no limit");
+        let tar_len = tar_of(&open).len() as u64;
+        // Two chunk members of 8,704 bytes (and a 512-byte header each) are in it, and the trailer.
+        assert!(tar_len > 2 * (8_704 + 512) + 1_024, "the tar holds the members and the trailer: {tar_len}");
+
+        // Exactly at the limit packs (to the same bytes); one byte under is refused.
+        let at = pack_world_within(&meta, &save, &world, &[], tar_len).expect("a tar at the limit packs");
+        assert_eq!(at, open);
+        let err = pack_world_within(&meta, &save, &world, &[], tar_len - 1).err().expect("one byte over is refused");
+        assert!(err.contains("too large") && err.contains("nothing was changed"), "{err}");
+        // The bytes before the trailer alone are under the limit, so the trailer is counted too.
+        assert!(pack_world_within(&meta, &save, &world, &[], tar_len - 1_024).is_err());
+        // A far lower limit is refused as well, with the same plain line.
+        let low = pack_world_within(&meta, &save, &world, &[], 1_000).err().expect("refused");
+        assert!(low.contains("too large"), "{low}");
+
+        // The public funnel packs a world this size under the real limit.
+        assert_eq!(pack_world(&meta, &save, &world, &[]).expect("packs"), open);
+    }
+
+    /// [D] (S3, review of C3r, 2026-11-19): a size refusal of any listed world refuses the whole profile
+    /// export, naming the world, before the download bridge is called (the web export reads the verdict
+    /// through `profile_repack_failure`, the one decision; the bridge call itself is wasm-only). A refusal
+    /// that is not about the world's content (a blob that would not read) still only skips the world.
+    #[test]
+    fn a_size_refusal_refuses_the_whole_profile_export_naming_the_world() {
+        let mut world = World::new();
+        world.set_block(0, 64, 0, block::STONE);
+        let meta = WorldMeta::new("big");
+        let size = pack_world_within(&meta, &minimal_world_save(3), &world, &[], 1_000).err().expect("over the limit");
+        assert!(size.starts_with(PACK_SIZE_REFUSAL_LEAD), "{size}");
+        let refusal = profile_repack_failure("Castle", &size).expect_err("a size refusal refuses the export");
+        assert!(refusal.contains("Castle") && refusal.contains("No profile backup was made"), "{refusal}");
+        // The Plan author preflight still refuses, naming the world.
+        let plan = profile_repack_failure("Castle", crate::world_export::PLAN_AUTHOR_REFUSAL).expect_err("refused");
+        assert!(plan.contains("Castle") && plan.starts_with(crate::world_export::PLAN_AUTHOR_REFUSAL), "{plan}");
+        // A blob that would not read is skipped and counted, as before.
+        assert_eq!(profile_repack_failure("Castle", "not a gzip stream"), Ok(()));
+    }
+
+    /// [D] (S3, review of C3r, 2026-11-19): anchor rows follow no hash order in any save builder. Two
+    /// equivalent worlds whose ten construction anchors were inserted in opposite orders (each map has its own
+    /// hash state) save to the same `world.dat` bytes through the handover's record, the manual save and the
+    /// autosave.
+    #[test]
+    fn two_equivalent_worlds_with_their_anchors_inserted_in_opposite_orders_save_the_same_bytes() {
+        let anchor = |at: (i32, i32, i32)| crate::plan::ConstructionAnchorData {
+            plan: crate::plan::PlanData::debug_3x3_stone(),
+            rotations: 0,
+            anchor: at,
+            placed_index: 0,
+            locked_materials: vec![crate::item::ItemStack::new_block(block::STONE, 9)],
+            is_creative_build: false,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        };
+        let spots: Vec<(i32, i32, i32)> = (0..10).map(|i| (i * 40 + 3, 64, 7 - i)).collect();
+        let build = |order: &[(i32, i32, i32)]| {
+            let mut w = World::new();
+            for &at in order {
+                w.construction_anchors.insert(at, anchor(at));
+            }
+            w
+        };
+        let mut backwards = spots.clone();
+        backwards.reverse();
+        let (a, b) = (build(&spots), build(&backwards));
+        let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0);
+        let slots = std::slice::from_ref(&slot);
+        let record = |w: &World| {
+            let save = crate::save::build_world_save(w, slots, 42, &[], &[], None, None).expect("a record");
+            crate::save_format::encode_world_save(&save).expect("encodes")
+        };
+        assert_eq!(record(&a), record(&b), "the handover's record (and the manual save's) is canonical");
+        let _root = crate::save::WorldsRootGuard::new("c3s-anchor-order");
+        for (name, w) in [("anchors-a", &a), ("anchors-b", &b)] {
+            crate::save::save_world(name, w, slots, 42, &[], &[], None, None).expect("saves");
+            crate::save::autosave_world(name, w, slots, 42, &[], &[], None, None).expect("autosaves");
+        }
+        let read = |name: &str, rel: &str| std::fs::read(crate::save::world_dir(name).join(rel)).expect("a world.dat");
+        assert_eq!(read("anchors-a", "world.dat"), read("anchors-b", "world.dat"), "the manual save");
+        assert_eq!(read("anchors-a", "autosave/world.dat"), read("anchors-b", "autosave/world.dat"), "the autosave");
+    }
+
+    /// [D] (S3, review of C4, 2026-11-19): chunk members are appended in coordinate order, so two
+    /// worlds holding the same chunks, inserted in opposite orders, pack to identical tar bytes.
+    #[test]
+    fn pack_appends_chunks_in_coordinate_order() {
+        let cells: Vec<i32> = (0..24).map(|i| (i * 7 % 24) * 16).collect();
+        let build = |order: &[i32]| {
+            let mut w = World::new();
+            for &x in order {
+                w.set_block(x, 64, (x / 16) * 16, block::STONE);
+            }
+            w
+        };
+        let mut reversed = cells.clone();
+        reversed.reverse();
+        let (a, b) = (build(&cells), build(&reversed));
+        let meta = WorldMeta::new("order");
+        let save = minimal_world_save(4);
+        let pa = pack_world(&meta, &save, &a, &[]).expect("pack a");
+        let pb = pack_world(&meta, &save, &b, &[]).expect("pack b");
+        let (ta, tb) = (tar_of(&pa), tar_of(&pb));
+        assert_eq!(ta, tb, "the same chunks pack to the same tar bytes");
+        assert_eq!(pa, pb, "and to the same archive bytes");
+
+        // The members are in ascending coordinate order.
+        let mut ar = tar::Archive::new(&ta[..]);
+        let keys: Vec<(i32, i32, i32)> = ar
+            .entries()
+            .expect("entries")
+            .filter_map(|e| {
+                let path = e.expect("entry").path().expect("path").to_string_lossy().to_string();
+                let stem = path.strip_prefix("chunks/")?.strip_suffix(".chunk")?.to_string();
+                let p: Vec<i32> = stem.split('_').map(|n| n.parse().expect("number")).collect();
+                Some((p[0], p[1], p[2]))
+            })
+            .collect();
+        assert_eq!(keys.len(), 24);
+        assert!(keys.windows(2).all(|w| w[0] < w[1]), "{keys:?}");
     }
 }

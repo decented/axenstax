@@ -156,8 +156,8 @@ fn the_machine_index_equals_a_full_scan_through_edits_loads_and_evictions() {
         // Bytes round trip: how a saved or pushed chunk is rebuilt.
         let r = next(&mut rng);
         let (cx, cy, cz) = ((r % COLS as u64) as i32, ((r >> 8) % (MAX_CHUNK_Y as u64 + 1)) as i32, ((r >> 16) % COLS as u64) as i32);
-        if let Some(bytes) = world.get_chunk(cx, cy, cz).map(|c| c.as_bytes()) {
-            world.insert_chunk(cx, cy, cz, Chunk::from_bytes(&bytes).expect("round trip"));
+        if let Some(bytes) = world.get_chunk(cx, cy, cz).map(|c| c.wire_bytes()) {
+            world.insert_chunk(cx, cy, cz, Chunk::from_wire_bytes(&bytes).expect("round trip"));
             assert_index_matches_scan(&world, &format!("round {round}: from_bytes"));
         }
 

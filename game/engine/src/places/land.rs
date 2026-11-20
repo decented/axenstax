@@ -126,8 +126,8 @@ pub const ASK_IN_BUILD: [bool; 13] = [
     false, // 0 is "no ask"
     true, true, true, // 1 to 3: Life
     true, true, true, true, // 4 to 7: Food
-    false, false, // 8, 9: Sawmill and grove (S3)
-    false, // 10: Stone Mill (S3)
+    true, true, // 8, 9: Sawmill and grove (S3)
+    true, // 10: Stone Mill (S3)
     false, // 11: Bloomery (S5)
     false, // 12: Gas Works (S8)
 ];

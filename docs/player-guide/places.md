@@ -32,7 +32,7 @@ A place keeps a list of five **materials**: Food, Wood, Stone, Iron and Air. Eac
 - **Turning.** The place is on its way. You see how far in words, never a bar: **just begun**, **under way**, **well on**, **nearly there**.
 - **Plentiful.** The place has turned it. It stays Plentiful until it slips well back.
 
-Each material can only start turning once the one above it on the list is Plentiful, so Food comes first. **In this build only Food can turn.** Wood, Stone, Iron and Air stay Short.
+Each material can only start turning once the one above it on the list is Plentiful, so Food comes first. Working [mills](sawmill-and-stone-mill.md) help Wood and Stone turn. Iron and Air still stay Short.
 
 ### What Food needs
 
@@ -44,6 +44,12 @@ Food turns when the place has enough of what makes food:
 - **A feast.** A **[Feast](the-feast.md)** held in the place.
 
 How much a place must have depends on the pace and on the land. Plains and savanna places turn Food a little sooner, and mountain places a little later. The need eases the longer the world has been lived in. The Hearth window tells you what a place is short of.
+
+## Plentiful materials
+
+When Wood, Stone or Iron is Plentiful in a living place, placing a block of that class uses none of yours. Hold one to show the game what to place. The Hearth lists what is free to place here. Browser guests on a dedicated server use inventory for placements.
+
+A block placed for free drops nothing when broken. A free rubber log gives no rubber when tapped. A Plan asks for materials only for cells that cost something at their destination.
 
 ## Life: a place has to be alive
 

@@ -43,9 +43,16 @@ pub fn facing_from_look(fx: f32, fy: f32, fz: f32) -> Facing {
 /// full-cube building/terrain blocks — deliberately excludes block-entities,
 /// fluids, bedrock, pistons, crops, etc. — so a push can never corrupt anything.
 pub fn is_pushable(id: BlockId) -> bool {
+    pushable_unless_keyed(id, crate::places::protect::is_cell_keyed)
+}
+
+/// The allow-list behind [`is_pushable`] with the keyed veto's predicate passed in, so a test can give the
+/// veto an input the list would otherwise allow (no keyed block is on the list today, so the veto is
+/// otherwise unobservable) [D] (S3, review of C2, 2026-11-18).
+fn pushable_unless_keyed(id: BlockId, keyed: impl Fn(BlockId) -> bool) -> bool {
     use block::*;
     // Tier 3 §7.5 — a Hearth (and the Works blocks) is never moved, whatever else the list says.
-    !crate::places::protect::is_place_block(id)
+    !keyed(id)
         && matches!(
         id,
         STONE | COBBLESTONE | DIRT | GRASS | SAND | GRAVEL | SANDSTONE
@@ -110,10 +117,16 @@ pub fn extend(world: &mut World, piston: Pos, meta: u8) -> Vec<Pos> {
         // (T §7.2: movement is no clearing and gives no new eligibility, no kept credit).
         crate::places::standing::forget_cells(world, &[from, to]);
         let placed = world.is_placed(from.0, from.1, from.2);
+        // Tier 3 S3 (T §6.2) — and its free bit: a free block pushed out of its place stays free (and
+        // so still yields nothing). Read before the cell is touched; `set_block(from, AIR)` clears it.
+        let free = world.is_free_cell(from.0, from.1, from.2);
         let author = world.author_at(from.0, from.1, from.2).cloned();
         world.set_block(to.0, to.1, to.2, b);
         world.set_meta(to, m);
         world.set_placed(to.0, to.1, to.2, placed);
+        if free {
+            world.set_free_cell(to.0, to.1, to.2);
+        }
         if author.is_some() {
             world.record_author(to.0, to.1, to.2, author.as_ref());
         }
@@ -155,6 +168,8 @@ pub fn retract(world: &mut World, piston: Pos, meta: u8, sticky: bool) -> Vec<Po
             let m = world.meta_at(beyond.0, beyond.1, beyond.2);
             // Spec 06 §2.2 — carry the player-placed flag with the pulled block.
             let placed = world.is_placed(beyond.0, beyond.1, beyond.2);
+            // Tier 3 S3 (T §6.2) — and its free bit, as `extend` does.
+            let free = world.is_free_cell(beyond.0, beyond.1, beyond.2);
             // Tier 3 S2 — and its author, as `extend` does; both cells leave every seen set.
             crate::places::standing::forget_cells(world, &[beyond, front]);
             let author = world.author_at(beyond.0, beyond.1, beyond.2).cloned();
@@ -162,6 +177,9 @@ pub fn retract(world: &mut World, piston: Pos, meta: u8, sticky: bool) -> Vec<Po
             world.set_block(front.0, front.1, front.2, b);
             world.set_meta(front, m);
             world.set_placed(front.0, front.1, front.2, placed);
+            if free {
+                world.set_free_cell(front.0, front.1, front.2);
+            }
             if author.is_some() {
                 world.record_author(front.0, front.1, front.2, author.as_ref());
             }
@@ -229,6 +247,17 @@ pub fn tick_pistons(world: &mut World) -> Vec<Pos> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [D] (S3, review of C2, 2026-11-18): the keyed veto is tested with an input the allow-list allows, so
+    /// removing the veto fails here (no keyed block is on the list: stone stands in for one).
+    #[test]
+    fn the_keyed_veto_refuses_a_block_the_list_would_otherwise_allow() {
+        assert!(pushable_unless_keyed(block::STONE, |_| false), "stone is on the list");
+        assert!(!pushable_unless_keyed(block::STONE, |b| b == block::STONE), "a keyed block is never pushed");
+        for keyed in [block::HEARTH, block::SAWMILL, block::STONE_MILL] {
+            assert!(!is_pushable(keyed), "block {keyed} is never moved");
+        }
+    }
 
     #[test]
     fn facing_from_look_maps_to_offsets() {

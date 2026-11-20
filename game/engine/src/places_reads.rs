@@ -311,11 +311,34 @@ impl StepReads for WorldReads<'_> {
         let commons_stone = self.commons().iter().any(|a| {
             key.contains_column((a.min_x + h).div_euclid(CHUNK_SIZE as i32), (a.min_z + h).div_euclid(CHUNK_SIZE as i32))
         });
+        // Tier 3 S3 (T §5.6) — the machine records of the Works blocks inside the footprint: a record
+        // counts only while its cell holds its own kind, and only while it is working (the one rule,
+        // `works::is_working`). The Sawmills' groves are ORed together.
+        let (mut sawmills, mut grove_mask, mut stone_mills) = (0u8, 0u8, 0u8);
+        for (&cell, m) in &self.world.places.machines {
+            if !key.contains_column(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2))
+                || !crate::places::works::holds_its_kind(self.world, cell, m)
+                || !crate::places::works::is_working(m, self.tick)
+            {
+                continue;
+            }
+            match m.kind {
+                crate::places::works::SAWMILL_KIND => {
+                    sawmills = sawmills.saturating_add(1);
+                    grove_mask |= m.grove;
+                }
+                crate::places::works::STONE_MILL_KIND => stone_mills = stone_mills.saturating_add(1),
+                _ => {}
+            }
+        }
         CountReads {
             animal_kinds: animals.iter().filter(|&&n| n >= 2).count() as u8,
+            sawmills,
+            grove_mask,
+            stone_mills,
             commons_stone,
             shelf_filled,
-            // Works (Wood, Stone, Iron, Air) count 0 until S3 and later.
+            // The Bloomery and the Gas Works have no block yet (S5, S8).
             ..CountReads::default()
         }
     }

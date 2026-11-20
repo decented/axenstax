@@ -313,6 +313,8 @@ pub fn block_hardness(block_id: BlockId) -> f32 {
         block::COBBLESTONE => 2.0,
         // Tier 3 S1 — a Hearth is eight cobblestone and a fire: it breaks like cobblestone.
         block::HEARTH => 2.0,
+        // Tier 3 S3 — the Sawmill is logs and planks; the Stone Mill is cobblestone and iron.
+        block::SAWMILL | block::STONE_MILL => 2.0,
         // Every log (any species, the tapped rubber log too) takes oak's
         // owner-tuned 4.5 s by hand; one rule, not one entry per species.
         id if block::is_any_log_block(id) => 4.5,   // playtest-tuned: 4.5s
@@ -391,7 +393,7 @@ pub fn break_work(block_id: BlockId, harvestable: bool, was_player_placed: bool)
 /// Best tool type for a block.
 pub fn best_tool_for(block_id: BlockId) -> Option<ToolType> {
     match block_id {
-        block::STONE | block::COBBLESTONE | block::SANDSTONE | block::COMMONS_STONE | block::HEARTH
+        block::STONE | block::COBBLESTONE | block::SANDSTONE | block::COMMONS_STONE | block::HEARTH | block::STONE_MILL
         | block::COAL_ORE | block::IRON_ORE | block::DIAMOND_ORE
         | block::COAL_BLOCK | block::IRON_BLOCK | block::DIAMOND_BLOCK
         | block::DEEPSLATE_COAL_ORE
@@ -407,7 +409,8 @@ pub fn best_tool_for(block_id: BlockId) -> Option<ToolType> {
         id if block::is_any_log_block(id) => Some(ToolType::Axe),
         id if block::is_any_planks(id) => Some(ToolType::Axe),
         block::CRAFTING_TABLE
-        | block::FEAST_TABLE | block::FEAST_MARKER | block::COMMONS_SHELF | block::SITE_BOARD => Some(ToolType::Axe),
+        | block::FEAST_TABLE | block::FEAST_MARKER | block::COMMONS_SHELF | block::SITE_BOARD
+        | block::SAWMILL => Some(ToolType::Axe),
         // Building variants: woods want an axe, stones a pickaxe.
         id => crate::building_variants::best_tool(id),
     }
@@ -2213,6 +2216,42 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
             && matches!(grid[min_r + 1][min_c + 1], CraftSlot::Block(b) if b == block::CAMPFIRE_UNLIT || b == block::CAMPFIRE)
         {
             return Some(ItemStack::new_block(block::HEARTH, 1));
+        }
+
+        // Tier 3 S3 — Sawmill (T §5.2): 4 planks, 2 sticks, 2 cobblestone and 1 iron ingot.
+        //   P S P
+        //   C I C
+        //   P S P
+        // Written with oak planks: `match_recipe`'s wood rule reads any species, mixtures
+        // included, as oak (a Sawmill carries no wood species). The pattern is its own mirror.
+        {
+            let planks = CraftSlot::Block(block::OAK_PLANKS);
+            let cobble = CraftSlot::Block(block::COBBLESTONE);
+            let iron = CraftSlot::Material(MaterialId::IronIngot);
+            let at = |r: usize, c: usize| grid[min_r + r][min_c + c];
+            if at(0, 0) == planks && at(0, 1) == stick && at(0, 2) == planks
+                && at(1, 0) == cobble && at(1, 1) == iron && at(1, 2) == cobble
+                && at(2, 0) == planks && at(2, 1) == stick && at(2, 2) == planks
+            {
+                return Some(ItemStack::new_block(block::SAWMILL, 1));
+            }
+        }
+
+        // Tier 3 S3 — Stone Mill (T §5.3): 6 cobblestone, 2 iron ingots and 1 piston.
+        //   C C C
+        //   I T I
+        //   C C C
+        // The pattern is its own mirror.
+        {
+            let cobble = CraftSlot::Block(block::COBBLESTONE);
+            let iron = CraftSlot::Material(MaterialId::IronIngot);
+            let piston = CraftSlot::Block(block::PISTON);
+            let at = |r: usize, c: usize| grid[min_r + r][min_c + c];
+            if (0..3).all(|c| at(0, c) == cobble && at(2, c) == cobble)
+                && at(1, 0) == iron && at(1, 1) == piston && at(1, 2) == iron
+            {
+                return Some(ItemStack::new_block(block::STONE_MILL, 1));
+            }
         }
     }
 
