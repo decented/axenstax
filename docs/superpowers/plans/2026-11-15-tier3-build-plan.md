@@ -799,7 +799,7 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
 `server.rs` (`ServerPlayer.hearth_return`, `mob_targets`, `tick_player_hazards`, `respawn_player`), `raid.rs`,
 `hosted_server/death.rs`, `world_exit.rs` (clearing the return on leaving), tests.
 
-- [ ] `places::targetable_pos`; apply it to the standalone target lists (the brigand pre-pass and `mob_ai` in
+- [ ] `places::boons::targetable_pos`; apply it to the standalone target lists (the brigand pre-pass and `mob_ai` in
       `game_loop.rs`) and to `GameServer::mob_targets` for local seats and joiners (T §6.3).
 - [ ] Spawn skip at every position `tick_mob_spawning` would use, pack members included; the raid rules; no contact
       damage on the three paths.
@@ -817,7 +817,7 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
 
 **Done when** these pass, all in `./check.sh` unless marked:
 - Authority (`TestHost`): `no_hostile_spawns_or_chases_in_a_hamlet` (every hyena pack member's position checked),
-  `a_hostile_already_chasing_loses_its_target_at_the_edge`, `day_wildlife_is_unchanged_in_a_hamlet`.
+  `a_hostile_already_chasing_loses_its_target_at_the_edge`, `day_wildlife_still_spawns_in_a_hamlet_and_only_hostiles_leave_bodies_alone`.
 - Lent (the lend window): `a_lending_hosts_seat_is_not_chased_in_a_hamlet`.
 - Raids (the `raid` functions on a `World`, as `test_integration/raids.rs` drives them; raids are scheduled by a
   standalone client and a lending host's client, not inside the lend window):
@@ -830,7 +830,7 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `a_death_deep_under_a_hamlet_returns_at_its_hearth_with_everything_and_refilled`,
   `the_hearth_chosen_at_death_is_kept_through_the_respawn_delay` (the body dies in a Hamlet, which slips below
   Hamlet before the joiner asks to respawn; it still comes back at that Hearth),
-  `a_hearth_beside_lava_sends_the_body_to_its_bed` (`hearth_respawn_point` returns `None`),
+  `a_hearth_with_no_dry_standing_sends_the_body_to_its_bed` (`hearth_respawn_point` returns `None`),
   `dying_again_within_200_ticks_of_a_hearth_return_sends_the_body_to_its_bed`,
   `a_joiner_is_not_hit_by_a_hostile_in_a_hamlet`.
 - Client (`HeadlessGame`, run locally, not in the gate): `game_harness_a_standalone_seat_is_not_chased_in_a_hamlet`,
@@ -841,7 +841,12 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
   `a_joiners_off_hand_item_goes_into_the_grave_and_the_armour_stays`,
   `a_keep_inventory_world_keeps_a_joiners_off_hand` and
   `with_no_safe_grave_cell_the_off_hand_item_scatters_with_the_rest`; and, in `HeadlessGame` and run locally,
-  `game_harness_offhand_f_swaps_the_hands_and_death_buries_the_off_hand`.
+  `game_harness_offhand_f_swaps_the_hands_and_death_buries_the_off_hand`,
+  `game_harness_one_death_makes_one_grave_in_both_routings` and
+  `oc_death_replace_clears_both_copies_debt`.
+- Add outside controls for joined protection tests after disarming spawn protection. Cover prey flight,
+  hostile wildlife, the 200-tick strike window, an incoming shark hit, raid refund and smoke, and clearing
+  the Hearth return on world entry and slot reuse. [D] (S4 spec check, 2026-11-18)
 - `./check.sh` green.
 
 **This is the first build for a tester.** Before it is released (the Gates constraint above): the Android script
