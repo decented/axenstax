@@ -3222,14 +3222,19 @@ impl GameServer {
                 if self.lent && !sp.server_simulated { sp.connected } else { sp.is_present_and_alive() }
             })
             .map(|sp| {
-                let pos = sp.player.pos;
-                let visible = crate::spawn_protection::targetable_pos(sp);
+                // Prey keeps the pre-Place spawn-protection filter. A lent
+                // host's own seats keep the real positions they already used.
+                let visible = if self.lent && !sp.server_simulated {
+                    sp.player.pos
+                } else {
+                    crate::spawn_protection::targetable_pos(sp)
+                };
                 let target = if crate::places::boons::recently_struck_hostile(self.tick_counter, sp.struck_hostile_tick) {
                     visible
                 } else {
                     crate::places::boons::targetable_pos(&self.world.places, self.world.pace, visible)
                 };
-                (pos, target)
+                (visible, target)
             })
             .unzip()
     }

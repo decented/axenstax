@@ -601,13 +601,19 @@ pub fn set_warning_on_village_campfires(
     village_id: VillageId,
     active: bool,
 ) -> ahash::AHashSet<(i32, i32, i32)> {
+    world.village_anchors.get(&village_id).copied().map_or_else(
+        ahash::AHashSet::new,
+        |anchor| set_warning_near_anchor(world, anchor, active),
+    )
+}
+
+fn set_warning_near_anchor(
+    world: &mut crate::world::World,
+    anchor: [i32; 3],
+    active: bool,
+) -> ahash::AHashSet<(i32, i32, i32)> {
     use crate::block;
-    let mut dirty: ahash::AHashSet<(i32, i32, i32)> = ahash::AHashSet::new();
-    // Walk every campfire-block-entity position; flip the flag on
-    // those within the defender radius of the village's anchor.
-    let Some(anchor) = world.village_anchors.get(&village_id).copied() else {
-        return dirty;
-    };
+    let mut dirty = ahash::AHashSet::new();
     let anchor_pos = glam::Vec3::new(
         anchor[0] as f32 + 0.5,
         anchor[1] as f32 + 0.5,
@@ -655,17 +661,14 @@ pub struct RaidResolution {
     pub killing_blow: Option<usize>,
 }
 
-/// Refund a wave that turned back, before any defender rewards or penalties.
-pub(crate) fn settle_call_off(world: &mut crate::world::World, resolution: RaidResolution) -> &'static str {
-    credit_treasury(&mut world.village_treasuries, resolution.village_id, resolution.treasury_drain);
-    crate::hearth_ui::RAID_CALLED_OFF
-}
-
 /// Remove completed raids and return the chunks whose warning smoke changed.
 pub(crate) fn drain_terminal_raids(world: &mut crate::world::World) -> Vec<(i32, i32, i32)> {
-    let terminal: Vec<_> = world.active_raids.iter().filter(|r| r.is_terminal()).map(|r| r.village_id).collect();
-    world.active_raids.retain(|r| !r.is_terminal());
-    terminal.into_iter().flat_map(|vid| set_warning_on_village_campfires(world, vid, false)).collect()
+    let warning_anchors: Vec<_> = world.active_raids.iter()
+        .filter(|raid| raid.is_terminal())
+        .map(|raid| raid.village_anchor)
+        .collect();
+    world.active_raids.retain(|raid| !raid.is_terminal());
+    warning_anchors.into_iter().flat_map(|anchor| set_warning_near_anchor(world, anchor, false)).collect()
 }
 
 /// Spec 22 Phase 4 + Phase 6 — per-tick raid lifecycle update.
@@ -695,7 +698,8 @@ pub fn tick_raids(
         match raid.status {
             RaidStatus::Warning => {
                 if current_tick >= raid.spawn_tick() {
-                    let [x, _, z] = raid.village_anchor;
+                    let [x, _, z] = world.village_anchors.get(&raid.village_id)
+                        .copied().unwrap_or(raid.village_anchor);
                     if crate::places::boons::quiet_place_at(&world.places, world.pace, x, z).is_some() {
                         raid.status = RaidStatus::CalledOff;
                         resolutions.push(RaidResolution {

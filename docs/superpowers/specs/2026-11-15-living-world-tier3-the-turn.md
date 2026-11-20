@@ -1428,13 +1428,13 @@ believed-items path.
 
 **As built (S4, D1).** The pace guard in `places::boons::quiet_place_at` preserves saved Place rows at pace zero. The
 standalone brigand pre-pass and generic AI and the server's target lists hide bodies through `targetable_pos`. Prey flight
-reads the raw positions. Both species body builders pass the protection flag to bear, hyena and shark targeting.
+reads positions with the existing joiner spawn-protection filter and no Place filter. Both species body builders pass the protection flag to bear, hyena and shark targeting.
 Local and server melee and owned projectile hits record a strike only on actual damage to a Hostile. Both paths use
 the 200-tick window for targeting and contact. Standalone checks before `tick_mob_attacks`; the lent server checks
 before forming `HostileContacts`; joiners check before `hostile_melee_tick`; species hits check in
 `land_hit_on_joiner` and the local `SimEvent::Hit` arm. Night spawning checks each candidate and each hyena offset.
-The village anchor governs the daily raid roll and warning call-off. The explicit `CalledOff` settlement refunds the
-treasury and shows its note, then the terminal drain clears warning smoke.
+The current village anchor governs the daily raid roll and warning call-off. The explicit `CalledOff` settlement refunds
+the treasury and shows its note, then the terminal drain clears smoke around the anchor recorded at the warning.
 
 ### 6.4 To build big (`crews` at Village, `air` at Town)
 `crews` is §8. `air` (the blimp) and the Great Work are the companion spec.
@@ -1930,7 +1930,7 @@ mid-fuse). As a fallback, a row whose cell does not hold a `BLASTING_KEG` whose 
 every Places step and at every restore (`save::apply_world_save_state`).
 The rows are saved in field 64 (`SavedPlaces.lighters`, §11.2), a new list in the Places carrier that changes no
 existing record's layout, so a fuse that survives a save and a restart keeps its lighter; the fuse itself is the
-device's `charge` in field 41, as built. A world whose pace is 0 has no Place and writes no row. A lighter who has
+device's `charge` in field 41, as built. At pace 0 the turn is off and no lighter row is written. A lighter who has
 left is judged by the Place's rows as they stand when the blast resolves; nobody needs to be present.
 
 **One predicate.** `places::protect::spares(world, cell, by: Option<&AuthorKey>) -> bool` is true when the world is
@@ -2283,10 +2283,10 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   with each slice's new block ids (381 to 385 across the slices); the Spec 02 sentence and footer table move per the
   built procedure.
 - **Present when it matters**: `places` is `Some` in every save of a world whose pace is not 0 (even one with no
-  Place yet, because it carries the pace) **and** in every save of any world, pace 0 included, whose `machines` or
-  `crews` is not empty. Pace 0 switches the turn off (no Places, no stepping), never the persistence of a machine: a
-  Sawmill in an old, flat or Creative world keeps its record (§5). It is `None` only when the pace is 0 and both lists
-  are empty; `shelf_days` alone never makes it present, and `lighters` is written only where the pace is not 0 (§7.5).
+  Place yet, because it carries the pace) **and** whenever `places`, `machines` or `crews` holds a row, including
+  at pace 0. Pace 0 switches the turn off and keeps those records. It is `None` only when pace is 0 and all three
+  lists are empty. `shelf_days` alone never makes it present, and `lighters` is written only where the pace is not 0 (§7.5).
+  [D] (S4 D1 review, 2026-11-20)
   `save::recovered_meta` reads `pace` from it when it rebuilds
   a torn `world_meta.json`; a carrier with pace 0 restores pace 0, the same as no carrier.
 - **Identity**: `founder`, `members`, `pending` and `lighters` name players (every `AuthorKey`, every `last_name`),

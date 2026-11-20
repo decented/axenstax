@@ -2705,9 +2705,12 @@ impl super::GameState {
     /// reputation. For Failed: refund the drained sats back into the
     /// village treasury + apply the cross-player reputation penalty.
     pub(crate) fn settle_raid_resolution(
-        &mut self,
+        world: &mut crate::world::World,
+        ecs: &mut hecs::World,
+        players: &mut [crate::player_slot::PlayerSlot],
+        sats_policy: &crate::economy::ServerSatsPolicy,
         resolution: crate::raid::RaidResolution,
-    ) {
+    ) -> Option<String> {
         match resolution.status {
             crate::raid::RaidStatus::Cleared => {
                 // Bounty distribution. Compute per-player shares from
@@ -2721,22 +2724,22 @@ impl super::GameState {
                 // Remainder rolls back to the treasury (rounding loss).
                 if remainder > 0 {
                     crate::raid::credit_treasury(
-                        &mut self.world.village_treasuries,
+                        &mut world.village_treasuries,
                         resolution.village_id,
                         remainder,
                     );
                 }
                 let mut any_paid = 0u64;
                 for (pidx, share) in &shares {
-                    if *pidx >= self.players.len() { continue; }
-                    let charter = self.players[*pidx].charter_allows_sats
+                    if *pidx >= players.len() { continue; }
+                    let charter = players[*pidx].charter_allows_sats
                         && !crate::nostrich_vow::is_vow_active(
-                            self.players[*pidx].nostrich_vow.as_ref(),
+                            players[*pidx].nostrich_vow.as_ref(),
                         );
                     let payout = crate::economy::apply_sats_payout(
                         *share,
                         crate::economy::PayoutKind::RaidBounty,
-                        &self.sats_policy,
+                        sats_policy,
                         charter,
                     );
                     if payout.suppressed {
@@ -2753,14 +2756,14 @@ impl super::GameState {
                 }
                 // Reputation: +10 per defender, +20 for killing blow.
                 for (pidx, _kills) in &shares {
-                    if *pidx >= self.players.len() { continue; }
+                    if *pidx >= players.len() { continue; }
                     let mut delta = crate::raid::DEFENDER_REP_GAIN;
                     if resolution.killing_blow == Some(*pidx) {
                         delta = delta.saturating_add(
                             crate::raid::KILLING_BLOW_REP_BONUS,
                         );
                     }
-                    self.players[*pidx]
+                    players[*pidx]
                         .reputation
                         .adjust(resolution.village_id, delta);
                 }
@@ -2773,22 +2776,20 @@ impl super::GameState {
                 // Look up the wave kind from the now-terminal raid in
                 // world.active_raids — it's still there until the caller
                 // drains terminal entries on the next tick.
-                let wave_kind = self
-                    .world
+                let wave_kind = world
                     .active_raids
                     .iter()
                     .find(|r| r.id == resolution.raid_id)
                     .map(|r| r.wave_kind);
                 if let Some(kind) = wave_kind {
-                    let economy = if self.sats_policy.bitcoin_enabled {
+                    let economy = if sats_policy.bitcoin_enabled {
                         crate::raid::ServerEconomyMode::BitcoinEnabled
                     } else {
                         crate::raid::ServerEconomyMode::BitcoinDisabled
                     };
                     let bonus = crate::raid::bonus_drops_for(kind, economy);
                     if !bonus.is_empty() {
-                        let anchor = self
-                            .world
+                        let anchor = world
                             .village_anchors
                             .get(&resolution.village_id)
                             .copied();
@@ -2800,9 +2801,9 @@ impl super::GameState {
                             )
                         });
                         for (pidx, _kills) in &shares {
-                            if *pidx >= self.players.len() { continue; }
+                            if *pidx >= players.len() { continue; }
                             for stack in &bonus {
-                                let added = self.players[*pidx]
+                                let added = players[*pidx]
                                     .inventory
                                     .add_item(stack.clone()).is_none();
                                 if !added
@@ -2810,7 +2811,7 @@ impl super::GameState {
                                         let seed = resolution.raid_id
                                             .wrapping_add(*pidx as u32);
                                         crate::entity::spawn_item(
-                                            &mut self.ecs,
+                                            ecs,
                                             pos,
                                             stack.clone(),
                                             seed,
@@ -2825,7 +2826,7 @@ impl super::GameState {
                 // no UI side-effect here (villager dialogue reads on
                 // demand).
                 crate::raid::tally_raid_kills_into_leaderboard(
-                    &mut self.world.raid_kills,
+                    &mut world.raid_kills,
                     resolution.village_id,
                     &resolution.contribution_table,
                 );
@@ -2841,34 +2842,35 @@ impl super::GameState {
                         any_paid,
                     ));
                 }
-                self.toast = Some((msg, Instant::now() + Duration::from_secs(4)));
+                Some(msg)
             }
             crate::raid::RaidStatus::Failed => {
                 // Failure path — refund the drained sats and apply the
                 // -1-tier reputation penalty to every player.
                 if resolution.treasury_drain > 0 {
                     crate::raid::credit_treasury(
-                        &mut self.world.village_treasuries,
+                        &mut world.village_treasuries,
                         resolution.village_id,
                         resolution.treasury_drain,
                     );
                 }
-                for slot in self.players.iter_mut() {
+                for slot in players.iter_mut() {
                     slot.reputation.adjust(
                         resolution.village_id,
                         crate::raid::FAILED_RAID_REP_PENALTY,
                     );
                 }
-                self.toast = Some((
-                    "The village fell. Reputation lost with every player.".to_string(),
-                    Instant::now() + Duration::from_secs(4),
-                ));
+                Some("The village fell. Reputation lost with every player.".to_string())
             }
             crate::raid::RaidStatus::CalledOff => {
-                let msg = crate::raid::settle_call_off(&mut self.world, resolution);
-                self.toast = Some((msg.to_string(), Instant::now() + Duration::from_secs(4)));
+                crate::raid::credit_treasury(
+                    &mut world.village_treasuries,
+                    resolution.village_id,
+                    resolution.treasury_drain,
+                );
+                Some(crate::hearth_ui::RAID_CALLED_OFF.to_string())
             }
-            crate::raid::RaidStatus::Warning | crate::raid::RaidStatus::Active => {}
+            crate::raid::RaidStatus::Warning | crate::raid::RaidStatus::Active => None,
         }
     }
 
@@ -7222,7 +7224,11 @@ impl super::GameState {
                 let _ = raid_id;
             }
             for resolution in resolutions {
-                self.settle_raid_resolution(resolution);
+                if let Some(message) = Self::settle_raid_resolution(
+                    &mut self.world, &mut self.ecs, &mut self.players, &self.sats_policy, resolution,
+                ) {
+                    self.toast = Some((message, Instant::now() + Duration::from_secs(4)));
+                }
             }
             // Repaint warning smoke grey when the raid leaves the terminal list.
             for (cx, cy, cz) in crate::raid::drain_terminal_raids(&mut self.world) {

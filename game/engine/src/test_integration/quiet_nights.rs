@@ -80,6 +80,10 @@ fn a_struck_prey_animal_in_a_hamlet_flees_away_from_the_player() {
         h.set_block(x, 4, 1, crate::block::STONE);
     }
     h.teleport_player(0, Vec3::new(4.5, 5.0, 1.5));
+    let mut arrival = crate::server::ServerPlayer::new(Vec3::new(7.5, 5.0, 1.5));
+    arrival.server_simulated = true;
+    crate::spawn_protection::arm(&mut arrival);
+    h.server.players.push(arrival);
     let mob = entity::spawn_mob(&mut h.server.ecs, MobType::Sheep, Vec3::new(6.5, 5.0, 1.5));
     h.server.ecs.get::<&mut MobAi>(mob).unwrap().state = AiState::Flee { timer: 20 };
     h.tick(1);
@@ -88,15 +92,35 @@ fn a_struck_prey_animal_in_a_hamlet_flees_away_from_the_player() {
 
 #[test]
 fn a_pace_zero_world_keeps_its_places_without_quiet_nights() {
-    let mut world = World::new();
-    hamlet(&mut world, [0, 5, 0]);
-    let at = Vec3::new(0.5, 5.0, 0.5);
-    world.pace = 0;
-    assert!(crate::places::boons::safe_at(&world.places, 0, 0).is_some());
+    use crate::save::{self, WorldsRootGuard};
+    use crate::server::GameServer;
+
+    let _root = WorldsRootGuard::new("quiet-nights-missing-meta");
+    let name = "hamlet";
+    let mut original = GameServer::new(0, name.into(), 42);
+    hamlet(&mut original.world, [0, 64, 0]);
+    let mut meta = save::WorldMeta::new(name);
+    meta.seed = 42;
+    meta.pace = 2;
+    save::save_world_meta(name, &meta).unwrap();
+    original.try_save().unwrap();
+    std::fs::remove_file(save::world_dir(name).join("world_meta.json")).unwrap();
+
+    let mut missing_meta = GameServer::new(0, name.into(), 42);
+    missing_meta.initial_load().unwrap();
+    assert_eq!(missing_meta.world.pace, 0);
+    assert!(crate::places::boons::safe_at(&missing_meta.world.places, 0, 0).is_some());
+    missing_meta.try_save().unwrap();
+
+    let mut reopened = GameServer::new(0, name.into(), 42);
+    reopened.initial_load().unwrap();
+    let world = &reopened.world;
+    let at = Vec3::new(0.5, 65.0, 0.5);
+    assert_eq!(world.pace, 0);
+    assert_eq!(crate::places::boons::safe_at(&world.places, 0, 0), Some(PlaceKey::new(0, 0)));
     assert_eq!(crate::places::boons::targetable_pos(&world.places, world.pace, at), at);
     assert!(!crate::places::boons::protects_body(&world.places, world.pace, at, 0, None));
     assert_eq!(crate::spawning::night_hyena_positions(&world.places, world.pace, at, 4).count(), 4);
-    assert_eq!(world.places.places.len(), 1);
 }
 
 #[test]
