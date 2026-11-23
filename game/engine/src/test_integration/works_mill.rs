@@ -1779,3 +1779,63 @@ fn a_bloomery_survives_a_guests_keg_and_a_piston() {
     assert_eq!(h.server.world.places.machines[&bloomery].timer, 33, "and its timer (it is unpowered, so it holds)");
     assert_eq!(at(&h, (111, Y, 50)), block::BLOOMERY, "the pushed-at Bloomery stands too");
 }
+
+/// A Bloomery's device keeps only the burn time of the unit burning, never an item. A burning Bloomery,
+/// fuel chest above and iron chest below, is broken by a joiner's accepted edit (the authority's real
+/// route, Mirror, which is where a broken container's contents would spill): no item comes out of it but
+/// the block, the device, the record and the burning unit go, and both chests are exactly as they were,
+/// then and through the steps after.
+#[test]
+fn a_broken_bloomery_spills_nothing_and_leaves_both_chests_as_they_were() {
+    use super::places_joined::{cell_beside, edit, rig as joined_rig, wire};
+    use crate::power::{PowerDeviceData, PowerDeviceKind};
+    let (_g, mut hs, mut j, slot) = joined_rig("bloomery-spill", true);
+    hs.server.simulates_block_machines = true;
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    let (lever, feed) = ((cell.0 + 1, cell.1, cell.2), (cell.0, cell.1, cell.2 + 3));
+    let w = &mut hs.server.world;
+    for (c, id, kind) in [(cell, block::BLOOMERY, PowerDeviceKind::Bloomery), (lever, block::LEVER, PowerDeviceKind::Lever), (feed, block::STONE_MILL, PowerDeviceKind::StoneMill)] {
+        let old = w.get_block(c.0, c.1, c.2);
+        w.set_block(c.0, c.1, c.2, id);
+        let mut dev = PowerDeviceData::new(kind, Facing::North);
+        dev.on = kind == PowerDeviceKind::Lever;
+        w.insert_power_device(c, dev);
+        works::follow_block(w, c, old, id);
+    }
+    let mut fuel = ChestData::new();
+    fuel.slots[0] = Some(ItemStack::new_block(block::OAK_LEAVES, 20));
+    let mut out = ChestData::new();
+    out.slots[4] = Some(ItemStack::new_material(crate::item::MaterialId::IronIngot, 3));
+    for (c, data) in [(above(cell), fuel), (below(cell), out)] {
+        w.set_block(c.0, c.1, c.2, block::CHEST);
+        w.insert_chest(c, data);
+    }
+    let items = |hs: &crate::hosted_server::HostedServer| -> Vec<ItemStack> {
+        hs.server.ecs.query::<&crate::entity::ItemEntity>().iter().map(|(_, e)| e.stack.clone()).collect()
+    };
+    let before = items(&hs);
+    for _ in 0..12 {
+        j.ack();
+        hs.tick();
+        j.take_in();
+    }
+    let left = burn_left(&hs.server.world, cell).expect("a unit burning");
+    assert!(left > 0 && left < 20, "part-way through a leaf: {left}");
+    let (fuel, out) = (hs.server.world.chest_at(above(cell)).cloned(), hs.server.world.chest_at(below(cell)).cloned());
+    assert_eq!(fuel.as_ref().and_then(|c| c.slots[0].as_ref()).map(|s| s.count), Some(19), "one leaf drawn");
+    wire(&mut j, &mut hs, edit(cell, block::AIR));
+    let w = &hs.server.world;
+    assert_eq!(w.get_block(cell.0, cell.1, cell.2), block::AIR, "the break was accepted");
+    assert!(w.power_device_at(cell).is_none(), "the device went, and the burning unit with it");
+    assert!(!w.places.machines.contains_key(&cell), "and the record");
+    let spilled: Vec<ItemStack> = items(&hs).into_iter().filter(|s| !before.contains(s)).collect();
+    assert!(spilled.iter().all(|s| s.item == Item::Block(block::BLOOMERY)), "nothing but the block itself: {spilled:?}");
+    assert_eq!((w.chest_at(above(cell)).cloned(), w.chest_at(below(cell)).cloned()), (fuel.clone(), out.clone()), "both chests as they were");
+    for _ in 0..40 {
+        j.ack();
+        hs.tick();
+        j.take_in();
+    }
+    let w = &hs.server.world;
+    assert_eq!((w.chest_at(above(cell)).cloned(), w.chest_at(below(cell)).cloned()), (fuel, out), "and through the steps after");
+}

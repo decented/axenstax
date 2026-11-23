@@ -289,7 +289,7 @@ fn a_footer_75_sawmill_saved_at_599_reopens_at_599_and_resets_on_its_next_step()
 /// The restore clamps a Bloomery record's timer to at most 399, so the step that reaches 400 puts out one
 /// ingot and never two; the mills' timers (a Sawmill's 800, a Stone Mill's 450) and the stamp are untouched.
 #[test]
-fn a_bloomery_record_saved_at_timer_800_restores_at_399() {
+fn a_bloomery_record_saved_at_timer_800_restores_at_399_and_puts_out_one_ingot() {
     let _root = WorldsRootGuard::new("bloomery-800");
     let name = "timer800";
     let saw = Machine { kind: works::SAWMILL_KIND, last_output_tick: Some(6), timer: 800, grove: 0 };
@@ -301,8 +301,22 @@ fn a_bloomery_record_saved_at_timer_800_restores_at_399() {
     s.try_save().expect("the world saves");
     let rows = save::read_world_save(&world_dat(name)).expect("readable").places.expect("field 64").machines;
     assert_eq!(rows.iter().find(|r| r.cell == AT).map(|r| r.timer), Some(800), "saved as it stood");
-    let h = reopen(name);
+    let mut h = reopen(name);
     assert_eq!(record(&h, AT), Machine { kind: works::BLOOMERY_KIND, last_output_tick: Some(5), timer: 399, grove: 0 });
     assert_eq!(record(&h, SAW), saw, "a Sawmill's timer is left as saved");
     assert_eq!(record(&h, MILL), mill, "and a Stone Mill's");
+    // Powered, fed by the Stone Mill four blocks off, an unopened chest below and a unit burning with 10
+    // ticks left: the next step reaches 400 and puts out one ingot, keeping 3, and never a second.
+    powered(&mut h.server.world, AT);
+    h.set_block(AT.0, AT.1 - 1, AT.2, block::CHEST);
+    h.server.world.power_device_at_mut(AT).unwrap().fuel = Some(crate::furnace::FurnaceData { fuel_ticks_remaining: 10, ..Default::default() });
+    let iron = |h: &TestHost| {
+        let chest = h.server.world.chest_at((AT.0, AT.1 - 1, AT.2));
+        chest.map_or(0, |c| c.slots.iter().flatten().filter(|s| s.item == Item::Material(MaterialId::IronIngot)).map(|s| u32::from(s.count)).sum::<u32>())
+    };
+    h.tick(MACHINE_BEAT as u32);
+    let after = record(&h, AT);
+    assert_eq!((iron(&h), after.timer, after.last_output_tick), (1, 3, Some(h.server.tick_counter)), "one ingot, remainder 3");
+    h.tick(MACHINE_BEAT as u32);
+    assert_eq!((iron(&h), record(&h, AT).timer), (1, 7), "and no second");
 }

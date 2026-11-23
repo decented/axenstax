@@ -137,6 +137,7 @@ mod plan_cut_matrix; // Tier 3 S3 C3r — the restore presettles a Plan's standi
 mod plan_review_c2h; // Tier 3 S3 C2h — the review of C2g: stores a stamp and the plaque never destroy, attachments back once, exact container settle, plaque height, locked order, a resumed build pays once.
 mod works_mill; // Tier 3 S3 C2 — the Works machine: records, cycle, output, felling, grove, counting, a Plan's stamp.
 mod bloomery; // Tier 3 S5 E1 — the Bloomery in the registry, its recipe from Survival, and footer 76.
+mod bloomery_step; // Tier 3 S5 E2 — the Bloomery's machine step: fuel from the chest above, the feed, room, burn ticks.
 mod places_welcome; // Tier 3 S2 B5a — the Welcome: the one guest rule, the one decision, local seats and a lending host.
 mod standing_show; // Tier 3 S2 B5b — how standing shows on the authority's table: the sign across a real day mark, the greeting, the Hearth found.
 mod places_gave; // Tier 3 S2 B4b — the deeds Gave and Feasted and the standing_deeds policy.
