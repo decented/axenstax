@@ -320,3 +320,91 @@ fn a_bloomery_record_saved_at_timer_800_restores_at_399_and_puts_out_one_ingot()
     h.tick(MACHINE_BEAT as u32);
     assert_eq!((iron(&h), record(&h, AT).timer), (1, 7), "and no second");
 }
+
+// ── Restore: a restored run against the uninterrupted one ─────────────
+
+/// What a restore must carry for the Bloomery at `AT`: the fuel chest's slots, the burn time left, the
+/// timer, the world tick, the iron ingots below and the stamp.
+type BloomeryState = (Vec<Option<ItemStack>>, u32, u32, u64, u32, Option<u64>);
+
+fn bloomery_state(h: &TestHost) -> BloomeryState {
+    let w = &h.server.world;
+    let fuel = w.chest_at((AT.0, AT.1 + 1, AT.2)).map(|c| c.slots.clone()).unwrap_or_default();
+    let burn = w.power_device_at(AT).and_then(|d| d.fuel.as_ref()).map_or(0, |f| f.fuel_ticks_remaining);
+    let iron = w.chest_at((AT.0, AT.1 - 1, AT.2)).map_or(0, |c| {
+        c.slots.iter().flatten().filter(|s| s.item == Item::Material(MaterialId::IronIngot)).map(|s| u32::from(s.count)).sum()
+    });
+    let m = record(h, AT);
+    (fuel, burn, m.timer, h.server.tick_counter, iron, m.last_output_tick)
+}
+
+/// A powered Bloomery at `AT` fed by a Stone Mill at `MILL`, 25 leaves in the chest above, an opened empty
+/// chest below: every record and device fresh, as placed.
+fn stocked(w: &mut World) {
+    works_at(w, AT, block::BLOOMERY, works::fresh(works::BLOOMERY_KIND));
+    powered(w, AT);
+    works_at(w, MILL, block::STONE_MILL, works::fresh(works::STONE_MILL_KIND));
+    let mut fuel = ChestData::new();
+    fuel.slots[0] = Some(ItemStack::new_block(block::OAK_LEAVES, 25));
+    for (y, chest) in [(AT.1 + 1, fuel), (AT.1 - 1, ChestData::new())] {
+        w.set_block(AT.0, y, AT.2, block::CHEST);
+        w.insert_chest((AT.0, y, AT.2), chest);
+    }
+}
+
+/// Real ticks until the timer reads 396: one step before the output, twenty leaves drawn, the last with
+/// four burn ticks left.
+fn run_to_396(h: &mut TestHost) {
+    for _ in 0..500 {
+        if record(h, AT).timer == 396 {
+            let (fuel, burn, _, _, iron, stamp) = bloomery_state(h);
+            assert_eq!((fuel[0].as_ref().map(|s| s.count), burn, iron, stamp), (Some(5), 4, 0, None), "one step before the output");
+            return;
+        }
+        h.tick(1);
+    }
+    panic!("the timer never read 396");
+}
+
+/// The two runs side by side, tick by tick, through the next output and the next draw after it: never two
+/// ingots, never none.
+fn side_by_side(a: &mut TestHost, b: &mut TestHost, what: &str) {
+    assert_eq!(bloomery_state(a), bloomery_state(b), "{what}: straight after the restore");
+    for t in 1..=12 {
+        a.tick(1);
+        b.tick(1);
+        assert_eq!(bloomery_state(a), bloomery_state(b), "{what}: tick {t} after the restore");
+    }
+    let (fuel, burn, timer, _, iron, stamp) = bloomery_state(b);
+    assert_eq!((iron, timer, burn, fuel[0].as_ref().map(|s| s.count)), (1, 8, 12, Some(4)), "{what}: one ingot, then the next leaf drawn");
+    assert!(stamp.is_some(), "{what}: stamped");
+}
+
+/// A Bloomery saved one step before its output (timer 396, a leaf with four burn ticks left, five leaves in
+/// the chest) puts out exactly one ingot on the same tick as the run that never stopped, and goes on to draw
+/// its next leaf the same: through an ordinary reopen and through an `authority_checkpoint` restore.
+#[test]
+fn a_bloomery_restored_one_step_before_output_puts_out_one_ingot_as_the_uninterrupted_run_does() {
+    let _root = WorldsRootGuard::new("bloomery-restore");
+    // An ordinary reopen.
+    let name = "restore";
+    let mut s = new_world(name);
+    stocked(&mut s.world);
+    s.try_save().expect("the world saves");
+    let mut a = reopen(name);
+    run_to_396(&mut a);
+    a.server.try_save().expect("saved one step before the output");
+    let mut b = reopen(name);
+    side_by_side(&mut a, &mut b, "a reopen");
+
+    // A Keep checkpoint and its restore.
+    let mut h = super::authority_checkpoint::fixture("bloomery-ckpt", 0);
+    stocked(&mut h.server.world);
+    run_to_396(&mut h);
+    let bytes = super::authority_checkpoint::persist_and_checkpoint(&mut h);
+    run_to_396(&mut h);
+    let restored = super::authority_checkpoint::restore(&h, &bytes).expect("the checkpoint restores");
+    let mut r = TestHost::adopt(restored);
+    assert!(r.server.simulates_block_machines, "the restored authority runs its machine phase");
+    side_by_side(&mut h, &mut r, "a checkpoint restore");
+}

@@ -573,3 +573,222 @@ fn c3d_strict_push_of_a_large_plan_counts_its_placeholder() {
     let Some(ItemStack { item: Item::Plan(kept), .. }) = real.get(1) else { panic!("the real chest keeps the Plan") };
     assert_eq!(crate::plan::marker(kept), marker, "the real body, untouched");
 }
+
+// ── Tier 3 S5 step E2 — the Bloomery's fuel chest for a Strict joiner (the S5 plan's decision 2) ──────
+
+/// A Bloomery standing one block beside the joiner's feet (where `place_chest` puts a chest): its Lever
+/// east of it (latched `on`), an unpowered Stone Mill four blocks east to feed it, a chest above holding
+/// `fuel` and an empty chest below. Returns the Bloomery's cell.
+fn strict_bloomery(hs: &mut HostedServer, i: usize, fuel: &[(usize, ItemStack)], on: bool) -> [i32; 3] {
+    use crate::power::{PowerDeviceData, PowerDeviceKind};
+    let eye = hs.server.players[i].player.eye_pos();
+    let b = [eye.x.floor() as i32 + 1, eye.y.floor() as i32 - 1, eye.z.floor() as i32];
+    let w = &mut hs.server.world;
+    for (c, id) in [(b, crate::block::BLOOMERY), ([b[0] + 4, b[1], b[2]], crate::block::STONE_MILL)] {
+        let at = (c[0], c[1], c[2]);
+        w.set_block(at.0, at.1, at.2, id);
+        w.insert_power_device(at, PowerDeviceData::new(crate::power::device_kind_for_block(id).unwrap(), crate::meta::Facing::North));
+        crate::places::works::follow_block(w, at, crate::block::AIR, id);
+    }
+    let lever = (b[0] + 1, b[1], b[2]);
+    w.set_block(lever.0, lever.1, lever.2, crate::block::LEVER);
+    let mut dev = PowerDeviceData::new(PowerDeviceKind::Lever, crate::meta::Facing::North);
+    dev.on = on;
+    w.insert_power_device(lever, dev);
+    for (c, stacks) in [([b[0], b[1] + 1, b[2]], fuel), ([b[0], b[1] - 1, b[2]], &[][..])] {
+        let mut chest = crate::chest::ChestData::new();
+        for (slot, stack) in stacks {
+            chest.slots[*slot] = Some(stack.clone());
+        }
+        w.set_block(c[0], c[1], c[2], crate::block::CHEST);
+        w.insert_chest((c[0], c[1], c[2]), chest);
+    }
+    b
+}
+
+fn above(b: [i32; 3]) -> [i32; 3] {
+    [b[0], b[1] + 1, b[2]]
+}
+
+fn below(b: [i32; 3]) -> [i32; 3] {
+    [b[0], b[1] - 1, b[2]]
+}
+
+fn bloomery_lever(hs: &mut HostedServer, b: [i32; 3], on: bool) {
+    hs.server.world.power_device_at_mut((b[0] + 1, b[1], b[2])).expect("the Lever").on = on;
+}
+
+/// The burn time left of the Bloomery's unit and its timer.
+fn bloomery_burn(hs: &HostedServer, b: [i32; 3]) -> (u32, u32) {
+    let at = (b[0], b[1], b[2]);
+    let burn = hs.server.world.power_device_at(at).and_then(|d| d.fuel.as_ref()).map_or(0, |f| f.fuel_ticks_remaining);
+    (burn, hs.server.world.places.machines[&at].timer)
+}
+
+/// Units of `item` in the chest at `c`.
+fn chest_units(hs: &HostedServer, c: [i32; 3], item: &Item) -> u32 {
+    hs.server.world.chest_at((c[0], c[1], c[2])).map_or(0, |ch| ch.slots.iter().flatten().filter(|s| &s.item == item).map(|s| u32::from(s.count)).sum())
+}
+
+fn s5_leaves(n: u8) -> ItemStack {
+    ItemStack::new_block(crate::block::OAK_LEAVES, n)
+}
+
+fn s5_coal(n: u8) -> ItemStack {
+    ItemStack::new_material(crate::item::MaterialId::Coal, n)
+}
+
+/// A Strict dedicated server with one signed (verified) joiner.
+fn strict_room(tag: &str) -> (HostedServer, Joiner) {
+    let mut hs = start_room_test_server(tag, 0);
+    hs.select_inventory_mode(InventoryMode::Strict).expect("a dedicated server selects any mode");
+    let j = join_as(&mut hs, KEY, 17);
+    assert!(hs.server.players[j.i].verified_pubkey.is_some(), "a verified joiner");
+    (hs, j)
+}
+
+/// The joiner opens the chest at `cell` (typed `OpenContainer`) and applies its view.
+fn strict_open(hs: &mut HostedServer, j: &mut Joiner, cell: [i32; 3]) {
+    let digest = Joiner::digest(hs, j.i);
+    let open = j.op(hs, protocol::WireWindowOp::OpenContainer { cell }, digest, true);
+    let (heard, opens) = heard_with_opens(&j.client);
+    assert!(heard.rejects.is_empty() && opens.len() == 1 && opens[0].refused.is_none(), "open: {:?} {opens:?}", heard.rejects);
+    assert_eq!(heard.receipts.last().map(|r| (r.action, r.fate)), Some((open, ActionFate::Accepted)));
+    j.apply_all(hs);
+}
+
+/// Tick, the joiner applying nothing, until the Bloomery draws a unit of `item` from its fuel chest (which
+/// holds `from`), within two machine steps.
+fn strict_hold_until_drawn(hs: &mut HostedServer, b: [i32; 3], item: &Item, from: u32) {
+    for _ in 0..2 * crate::sim_clock::MACHINE_BEAT {
+        hs.tick();
+        if chest_units(hs, above(b), item) < from {
+            return;
+        }
+    }
+    panic!("no draw within two machine steps");
+}
+
+/// The Strict half (the Mirror half is in `test_integration/shared_containers/bloomery_fuel.rs`): a Strict
+/// joiner deposits twenty leaves its window holds through the typed container op as built: Accepted, the
+/// chest holds them and the server's copy of the bag gave them, with no believed unit (Strict has no
+/// allowance); then the Bloomery burns them into one ingot while the session stays.
+#[test]
+fn a_joiner_fills_the_fuel_chest_in_mirror_and_in_strict_and_the_bloomery_burns_it() {
+    let _g = crate::save::WorldsRootGuard::new("c3d-bloomery-fill");
+    let (mut hs, mut j) = strict_room("c3d-bloomery-fill");
+    hs.server.players[j.i].inventory.set_slot(9, Some(s5_leaves(20)));
+    let b = strict_bloomery(&mut hs, j.i, &[], false);
+    strict_open(&mut hs, &mut j, above(b));
+    let deposit = j.click(&mut hs, ContainerClick::Deposit { slot: 9, all: true });
+    let (heard, _) = heard_with_opens(&j.client);
+    assert!(heard.rejects.is_empty(), "{:?}", heard.rejects);
+    assert_eq!(heard.receipts.last().map(|r| (r.action, r.fate)), Some((deposit, ActionFate::Accepted)));
+    let leaf = Item::Block(crate::block::OAK_LEAVES);
+    assert_eq!(chest_units(&hs, above(b), &leaf), 20, "the chest holds the twenty");
+    assert!(hs.server.players[j.i].inventory.slot(9).is_none(), "the server's copy of the bag gave them");
+    assert_eq!(hs.server.players[j.i].possession.container_believed, 0, "nothing believed");
+    j.apply_all(&mut hs);
+    bloomery_lever(&mut hs, b, true);
+    for _ in 0..420 {
+        hs.tick();
+        j.apply_all(&mut hs);
+    }
+    let iron = Item::Material(crate::item::MaterialId::IronIngot);
+    assert_eq!((chest_units(&hs, below(b), &iron), chest_units(&hs, above(b), &leaf)), (1, 0), "burnt into one ingot");
+    assert_eq!(bloomery_burn(&hs, b), (0, 0));
+    let (heard, _) = heard_with_opens(&j.client);
+    assert!(heard.rejects.is_empty() && !hs.slot_is_free(j.i), "the session stays: {:?}", heard.rejects);
+}
+
+/// The Strict half: a deposit of leaves the server's copy does not hold is Refused (no believed deposit in
+/// Strict) and the session closed; the fuel chest stays empty, and the Bloomery, powered and fed, burns
+/// nothing: burn time and timer stay 0.
+#[test]
+fn a_refused_deposit_changes_neither_the_chest_nor_the_burn_time() {
+    let _g = crate::save::WorldsRootGuard::new("c3d-bloomery-refused");
+    let (mut hs, mut j) = strict_room("c3d-bloomery-refused");
+    let b = strict_bloomery(&mut hs, j.i, &[], true);
+    strict_open(&mut hs, &mut j, above(b));
+    let _ = hear(&j.client);
+    let window = server_places(&hs.server.players[j.i]);
+    let fake = {
+        let sp = &mut hs.server.players[j.i];
+        let real = sp.inventory.slot(20).cloned();
+        sp.inventory.set_slot(20, Some(s5_leaves(64)));
+        let fake = Joiner::predict(&hs, j.i, &ContainerClick::Deposit { slot: 20, all: true });
+        hs.server.players[j.i].inventory.set_slot(20, real);
+        fake
+    };
+    let refused = j.op(&mut hs, protocol::WireWindowOp::Container(ContainerClick::Deposit { slot: 20, all: true }), fake.0, fake.1);
+    let heard = hear(&j.client);
+    assert_eq!(j.row(&mut hs, refused), Some((refused, ActionFate::Refused)), "no believed deposit");
+    assert!(heard.rejects.iter().any(|m| m == StrictTeardown::Unconfirmed.reason()), "{:?}", heard.rejects);
+    assert_eq!(server_places(&hs.server.players[j.i]), window, "zero effect on the window");
+    let leaf = Item::Block(crate::block::OAK_LEAVES);
+    for _ in 0..40 {
+        hs.tick();
+    }
+    assert_eq!(chest_units(&hs, above(b), &leaf), 0, "the chest gained nothing");
+    assert_eq!(bloomery_burn(&hs, b), (0, 0), "nothing burnt: burn time and timer 0");
+}
+
+/// Decision 2(b), the inherited S4 limit, pinned as `c3d_strict_deposit_contest_with_the_push_in_flight_..`
+/// pins it: a verified Strict joiner with items in its bag has the fuel chest open; the Bloomery draws one
+/// coal and the push of that change is still on its way when the joiner withdraws the stack it saw (four).
+/// The click's starting contents differ from the chest's: nothing is committed for it
+/// (`ActionFate::NormalisedAcceptedNoop`) and the session is closed (`StrictTeardown::Unconfirmed`). The
+/// server's copy of the bag is unchanged, the chest lost exactly the one unit the machine drew, and the seat
+/// rejoins with that saved bag.
+#[test]
+fn a_strict_click_made_before_the_machines_slot_update_arrives_closes_the_session_and_commits_nothing() {
+    let _g = crate::save::WorldsRootGuard::new("c3d-bloomery-contest");
+    let (mut hs, mut j) = strict_room("c3d-bloomery-contest");
+    hs.server.players[j.i].inventory.set_slot(9, Some(ItemStack::new_block(crate::block::STONE, 10)));
+    hs.server.players[j.i].inventory.set_slot(10, Some(s5_coal(2)));
+    let b = strict_bloomery(&mut hs, j.i, &[(0, s5_coal(4))], false);
+    strict_open(&mut hs, &mut j, above(b));
+    let _ = hear(&j.client);
+    let window = server_places(&hs.server.players[j.i]);
+    let coal = Item::Material(crate::item::MaterialId::Coal);
+    bloomery_lever(&mut hs, b, true);
+    strict_hold_until_drawn(&mut hs, b, &coal, 4);
+    assert_eq!(chest_units(&hs, above(b), &coal), 3, "the machine drew one coal");
+    assert!(matches!(hs.server.players[j.i].window_events.waiting_events().last(), Some(crate::window_events::WindowEvent::ContainerView(_))), "its push is in flight");
+    let take = j.click(&mut hs, ContainerClick::Withdraw { slot: 0, all: true });
+    let (heard, _) = heard_with_opens(&j.client);
+    assert_eq!(j.row(&mut hs, take), Some((take, ActionFate::NormalisedAcceptedNoop)), "the contested click's typed fate");
+    assert!(heard.rejects.iter().any(|m| m == StrictTeardown::Unconfirmed.reason()), "the session is closed: {:?}", heard.rejects);
+    assert_eq!(server_places(&hs.server.players[j.i]), window, "the server's copy of the bag: zero effect");
+    assert_eq!(chest_units(&hs, above(b), &coal), 3, "the chest lost exactly the one unit the machine drew");
+    let (burn, timer) = bloomery_burn(&hs, b);
+    assert_eq!(burn + timer, 4800, "that unit is burning");
+    assert!(hs.slot_is_free(j.i), "the seat is released");
+    let back = join_as(&mut hs, KEY, 19);
+    assert_eq!(server_places(&hs.server.players[back.i]), window, "it rejoins with that saved bag");
+}
+
+/// Decision 2(b): only the slots a click changes are compared, so with the machine's push of slot 0 in
+/// flight, a Strict withdrawal of slot 1 of the same fuel chest (stone, no fuel) is Accepted and the
+/// session stays.
+#[test]
+fn a_strict_click_on_another_slot_of_the_fuel_chest_succeeds_while_the_update_is_in_flight() {
+    let _g = crate::save::WorldsRootGuard::new("c3d-bloomery-other-slot");
+    let (mut hs, mut j) = strict_room("c3d-bloomery-other-slot");
+    let stone = ItemStack::new_block(crate::block::STONE, 6);
+    let b = strict_bloomery(&mut hs, j.i, &[(0, s5_coal(4)), (1, stone.clone())], false);
+    strict_open(&mut hs, &mut j, above(b));
+    let _ = hear(&j.client);
+    let coal = Item::Material(crate::item::MaterialId::Coal);
+    bloomery_lever(&mut hs, b, true);
+    strict_hold_until_drawn(&mut hs, b, &coal, 4);
+    assert!(matches!(hs.server.players[j.i].window_events.waiting_events().last(), Some(crate::window_events::WindowEvent::ContainerView(_))), "the push of slot 0 is in flight");
+    let take = j.click(&mut hs, ContainerClick::Withdraw { slot: 1, all: true });
+    let (heard, _) = heard_with_opens(&j.client);
+    assert!(heard.rejects.is_empty(), "the session stays: {:?}", heard.rejects);
+    assert_eq!(heard.receipts.last().map(|r| (r.action, r.fate)), Some((take, ActionFate::Accepted)));
+    assert!(!hs.slot_is_free(j.i));
+    let held: u32 = hs.server.players[j.i].inventory.slots_iter().flatten().filter(|s| s.item == stone.item).map(|s| u32::from(s.count)).sum();
+    assert_eq!(held, 6, "the stone is in the bag");
+    assert_eq!((chest_units(&hs, above(b), &coal), chest_units(&hs, above(b), &stone.item)), (3, 0), "the chest: the machine's draw and the take");
+}

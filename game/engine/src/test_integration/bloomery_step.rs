@@ -812,3 +812,29 @@ fn a_bloomery_cell_holding_another_entity_takes_no_fuel_though_it_reads_powered(
     assert_eq!((count(&h, up(AT), &leaf()), timer(&h, AT), stamp(&h, AT)), (20, 0, None), "no fuel taken");
     assert!(h.server.world.sign_at(AT).is_some() && h.server.world.power_device_at(AT).is_none());
 }
+
+// ── Three executions: the dedicated one ───────────────────────────────
+
+/// A dedicated server runs the machine phase inside its own tick (`tick_block_machines`), once every four
+/// ticks and never twice in one: twenty leaves give the first ingot at tick 400 (a doubled phase would give
+/// it at 200), its stamp that tick, the twenty leaves taken and `stage` called once.
+#[test]
+fn a_dedicated_bloomery_cycle_puts_out_one_ingot_at_its_tick() {
+    use crate::sim_lend::SimSystem;
+    let mut h = bloomery(vec![leaves(20)]);
+    assert!(h.server.simulates_block_machines && !h.server.lent, "a dedicated server's own machine phase");
+    let t0 = h.server.tick_counter;
+    let phases = |h: &TestHost| h.server.world.sim_tally.get(SimSystem::Machines);
+    let from = phases(&h);
+    for _ in 0..399 {
+        let before = phases(&h);
+        h.tick(1);
+        assert!(phases(&h) - before <= 1, "never two machine phases in one tick");
+        assert_eq!(ingots(&h, down(AT)), 0, "no ingot before tick 400");
+    }
+    h.tick(1);
+    assert_eq!(phases(&h) - from, 100, "one phase every four ticks");
+    assert_eq!(h.server.tick_counter, t0 + 400);
+    assert_eq!((ingots(&h, down(AT)), stamp(&h, AT), stages()), (1, Some(t0 + 400), 1), "the first ingot at tick 400");
+    assert_eq!(count(&h, up(AT), &leaf()), 0, "the twenty leaves taken");
+}

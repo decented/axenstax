@@ -1832,3 +1832,125 @@ fn game_harness_a_player_placed_bloomery_gets_its_device_and_record_and_each_loc
         }
     }
 }
+
+// ── Tier 3 S5 step E2 — the Bloomery's cycle and fuel chest through the client ───────────────────────
+
+fn leaves_stack(n: u8) -> ItemStack {
+    ItemStack::new_block(block::OAK_LEAVES, n)
+}
+
+/// A powered, fed Bloomery at `cell`: its Lever latched east of it, an unpowered Stone Mill four blocks east,
+/// `fuel` in a chest above it and an opened empty chest below.
+fn stocked_bloomery_in(w: &mut crate::world::World, cell: [i32; 3], fuel: ItemStack) {
+    bloomery_in(w, cell);
+    let lever = (cell[0] + 1, cell[1], cell[2]);
+    w.set_block(lever.0, lever.1, lever.2, block::LEVER);
+    let mut dev = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Lever, crate::meta::Facing::North);
+    dev.on = true;
+    w.insert_power_device(lever, dev);
+    let mill = (cell[0] + 4, cell[1], cell[2]);
+    w.set_block(mill.0, mill.1, mill.2, block::STONE_MILL);
+    w.insert_power_device(mill, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::StoneMill, crate::meta::Facing::North));
+    crate::places::works::follow_block(w, mill, block::AIR, block::STONE_MILL);
+    let mut chest = crate::chest::ChestData::new();
+    chest.slots[0] = Some(fuel);
+    w.set_block(cell[0], cell[1] + 1, cell[2], block::CHEST);
+    w.insert_chest((cell[0], cell[1] + 1, cell[2]), chest);
+    w.set_block(cell[0], cell[1] - 1, cell[2], block::CHEST);
+    w.insert_chest((cell[0], cell[1] - 1, cell[2]), crate::chest::ChestData::new());
+}
+
+/// Units of `item` in the chest at `at`.
+fn chest_units(hg: &HeadlessGame, at: (i32, i32, i32), item: &crate::item::Item) -> u32 {
+    hg.state.world.chest_at(at).map_or(0, |c| c.slots.iter().flatten().filter(|s| &s.item == item).map(|s| u32::from(s.count)).sum())
+}
+
+/// The Bloomery's burn time left and its timer.
+fn bloomery_burn(hg: &HeadlessGame, at: (i32, i32, i32)) -> (u32, u32) {
+    let burn = hg.state.world.power_device_at(at).and_then(|d| d.fuel.as_ref()).map_or(0, |f| f.fuel_ticks_remaining);
+    (burn, hg.state.world.places.machines[&at].timer)
+}
+
+/// The third execution (S5 plan, "Three executions"): the client's own, standalone (`GameState::tick` runs
+/// the machine phase) and `--solo-hosted` (the local authority borrows the world at the early machine
+/// boundary). Twenty leaves: the first ingot 396 ticks after the first draw (one phase a step), the twenty
+/// taken, one ingot.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_bloomery_cycle_runs_through_the_client_in_both_routings() {
+    let leaf = crate::item::Item::Block(block::OAK_LEAVES);
+    let iron = crate::item::Item::Material(MaterialId::IronIngot);
+    for routing in both_routings() {
+        let why = format!("{routing:?}");
+        let (mut hg, feet) = boot(&format!("bloomery-cycle-{routing:?}").to_lowercase(), routing);
+        let cell = [feet[0], feet[1], feet[2] - 3];
+        let at = (cell[0], cell[1], cell[2]);
+        let (fuel, out) = ((at.0, at.1 + 1, at.2), (at.0, at.1 - 1, at.2));
+        stocked_bloomery_in(&mut hg.state.world, cell, leaves_stack(20));
+        let mut first = None;
+        for _ in 0..8 {
+            hg.logical_ticks(1);
+            if chest_units(&hg, fuel, &leaf) < 20 {
+                first = Some(hg.state.tick_counter);
+                break;
+            }
+        }
+        let t1 = first.unwrap_or_else(|| panic!("{why}: the first draw within two steps"));
+        assert_eq!((chest_units(&hg, fuel, &leaf), bloomery_burn(&hg, at)), (19, (16, 4)), "{why}: one leaf, four burn ticks");
+        let mut made = None;
+        for _ in 0..400 {
+            hg.logical_ticks(1);
+            if chest_units(&hg, out, &iron) > 0 {
+                made = Some(hg.state.tick_counter);
+                break;
+            }
+        }
+        let made = made.unwrap_or_else(|| panic!("{why}: an ingot"));
+        assert_eq!(made, t1 + 396, "{why}: the first ingot 396 ticks after the first draw");
+        let stamp = hg.state.world.places.machines[&at].last_output_tick.unwrap_or_else(|| panic!("{why}: stamped"));
+        assert!(made.abs_diff(stamp) <= 1, "{why}: stamped on the output tick ({stamp} against {made})");
+        assert_eq!((chest_units(&hg, out, &iron), chest_units(&hg, fuel, &leaf)), (1, 0), "{why}: one ingot, the twenty taken");
+    }
+}
+
+/// S5 plan, "Joiners and the fuel chest": a local seat's chest window, driven as S4's local Shelf test drives
+/// it, stays open across a machine draw; the frame writes no stale copy of the chest back over the draw, and
+/// the remaining fuel is taken out through the window. Bag, live chest and burning unit after the next frame.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_local_seat_with_the_fuel_chest_open_loses_no_click_and_writes_back_no_stale_chest() {
+    use crate::container_window::ContainerClick;
+    use crate::handover_game::TestHudClick;
+    let leaf = crate::item::Item::Block(block::OAK_LEAVES);
+    for routing in both_routings() {
+        let why = format!("{routing:?}");
+        let (mut hg, feet) = boot(&format!("bloomery-window-{routing:?}").to_lowercase(), routing);
+        let cell = [feet[0], feet[1], feet[2] - 3];
+        let at = (cell[0], cell[1], cell[2]);
+        let fuel = (at.0, at.1 + 1, at.2);
+        stocked_bloomery_in(&mut hg.state.world, cell, leaves_stack(10));
+        hg.state.players[0].open_chest = Some(fuel);
+        hg.frames(1);
+        let mut drawn = false;
+        for _ in 0..8 {
+            hg.logical_ticks(1);
+            if chest_units(&hg, fuel, &leaf) < 10 {
+                drawn = true;
+                break;
+            }
+        }
+        assert!(drawn, "{why}: the machine drew with the window open");
+        assert_eq!(chest_units(&hg, fuel, &leaf), 9);
+        hg.frames(1);
+        assert_eq!(chest_units(&hg, fuel, &leaf), 9, "{why}: the open window wrote no stale chest back");
+        assert_eq!(hg.state.players[0].open_chest, Some(fuel), "{why}: the window stays open");
+        hg.state.test_hud_click = Some(TestHudClick::Chest(ContainerClick::Withdraw { slot: 0, all: true }));
+        hg.frames(2);
+        let held: u32 = hg.state.players[0].inventory.slots_iter().flatten().filter(|s| s.item == leaf).map(|s| u32::from(s.count)).sum();
+        let left = chest_units(&hg, fuel, &leaf);
+        let (burn, timer) = bloomery_burn(&hg, at);
+        assert_eq!(left, 0, "{why}: the remaining fuel came out through the window");
+        assert!(held >= 8, "{why}: into the bag ({held})");
+        assert_eq!(20 * (10 - held - left), timer + burn, "{why}: every leaf not in the bag was drawn and is burnt or burning");
+    }
+}
