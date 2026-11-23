@@ -635,7 +635,7 @@ container cell and the plaque never goes over one (§11.2, Plan builds) [D] (S3,
 
 **The cycle [D] (S3 spec check, 2026-11-18).** A Works record's `timer` counts game ticks. Each `sim_machines::step` (the four-tick
 phase; its own stride constant is the amount) adds that stride while the block is powered. A beat happens when
-`timer >= period` (Sawmill 600, Stone Mill 100), and the timer is then reset to 0 whether or not the output committed.
+`timer >= period` (Sawmill 600, Stone Mill 100), and the timer is then reset to 0 whether or not the output committed. (The Bloomery, proposed for S5, differs on both points: it advances only when its output has room, and it keeps the remainder over its period; §5.4.)
 While unpowered the timer holds: it neither advances nor resets, so power returning resumes at once (J12). In an
 unloaded chunk nothing runs. "Powered" is exactly the read the Electric Lamp uses to decide that it is lit (its
 consumer device is on); the As-built paragraph of §5.6 names the function when the cycle is built.
@@ -774,11 +774,13 @@ blocks on each axis; there is no cap on heat sources. A Feast Marker sets the Fe
 **As built (S3).** A powered Stone Mill checks its natural stone or deepslate floor each beat and stages one cobblestone into the chest directly above every 100 ticks.
 
 ### 5.4 Iron (rung 3), `need = 9`
-- **Block 384, `BLOOMERY`.** Recipe: 8 bricks or stone bricks round 1 furnace, plus 2 copper ingots. Must have a
-  Stone Mill within 16 blocks (its ore feed) and fuel (any furnace fuel in its slot; charcoal counts; a species log
-  burns 30 seconds and smoky, planks 12 seconds and leaves 1 second, as the furnace's fuel rule now reads them). When
-  powered and fuelled it yields 1 iron ingot every 400 ticks.
+- **Block 384, `BLOOMERY`.** The top and bottom rows of the workbench each hold three cobblestone. Two copper ingots flank a furnace in the middle row. Must have a
+  Stone Mill within 16 blocks (its ore feed) and fuel, which it draws one item at a time from the chest directly above
+  it (any furnace fuel, at the furnace's values: coal burns 240 seconds, a species log 30 seconds, planks 12 seconds
+  and leaves 1 second). When powered, fed and fuelled it yields 1 iron ingot every 400 ticks.
 - Capacity: `+3` per Bloomery that is working (§5.6), cap 3.
+
+**Proposed (S5, not yet built).** The ore feed is a Stone Mill block standing in a loaded column, at most 16 blocks away on every axis and within a radius of 16. It need not be powered, but it must have its machine record (a Stone Mill a joiner placed in a `--no-lend` world feeds nothing while the host lacks that record; §15). Nobody fuels a Bloomery by hand: it takes one unit of the first fuel in the chest directly above it (any chest but a Commons Shelf) each time its burning unit runs out, and keeps only that unit's remaining burn time, in its saved power device. The chest must be a chest block that has been opened or filled at least once. Players, joined or not, fill it as they fill any chest; a Sawmill standing on it fills it with planks. The Bloomery takes fuel, burns and advances its 400-tick timer only while it is powered, fed and its destination has room for one ingot; otherwise the chest, the burn time and the timer all hold. Output goes to the chest below, or the chest below one hopper. Breaking it spills nothing and loses at most the unit that was burning. A blast does not harm it or its burn time. It has no lit look. Site Boards show the place's current asks above their jobs. An ask whose own condition has stopped holding at a recount is shown ticked until the next recount; the tick is not saved. Joined seats read the asks from the authority's Place view (packet 80).
 
 ### 5.5 Air (rung 4), `need = 6`
 - **Block 385, `GAS_WORKS`.** Specified in the companion spec with the blimp. Capacity `+3` per working Gas Works
