@@ -699,6 +699,38 @@ fn a_joiner_fills_and_crafts_the_stone_mill_on_both_sides() {
     assert_eq!(laid.len(), 9);
 }
 
+/// Tier 3 S5 (decision 1): the Bloomery card's "Fill from bag" lays the recipe from a bag holding more than
+/// it needs, and the result click takes exactly 6 cobblestone, 2 copper ingots and 1 furnace and gives one
+/// Bloomery, on the client's window and the server's alike (each step's lockstep check).
+#[test]
+fn the_bloomery_card_fills_the_grid_and_crafts_exactly() {
+    let (cobble, copper, furnace) = (Item::Block(block::COBBLESTONE), Item::Material(MaterialId::CopperIngot), Item::Block(block::FURNACE));
+    let mut rig = Rig::dedicated("bloomery-card");
+    rig.give(0, cobble.clone(), 7);
+    rig.give(1, copper.clone(), 3);
+    rig.give(2, furnace.clone(), 2);
+    let table = rig.place_table(-2);
+    rig.open_table(table);
+    rig.flush();
+    rig.tick();
+    assert!(rig.step("autofill", WindowClick::Autofill { example: example("Bloomery") }).ok());
+    let laid = rig.sp().craft_grid.iter().flatten().flatten().map(|s| (s.item.clone(), s.count)).collect::<Vec<_>>();
+    let on_grid = |item: &Item| laid.iter().filter(|(i, _)| i == item).map(|(_, n)| u32::from(*n)).sum::<u32>();
+    assert_eq!(laid.len(), 9, "every cell of the grid is filled");
+    assert_eq!((on_grid(&cobble), on_grid(&copper), on_grid(&furnace)), (6, 2, 1), "one of each per cell");
+    let crafted = rig.step("the result click", WindowClick::Result);
+    assert!(matches!(crafted, ClickResult::Crafted(ref s) if s.item == Item::Block(block::BLOOMERY) && s.count == 1), "{crafted:?}");
+    let sp = rig.sp();
+    let held = |item: &Item| sp.inventory.slots_iter().flatten().filter(|s| &s.item == item).map(|s| u32::from(s.count)).sum::<u32>();
+    assert_eq!((held(&cobble), held(&copper), held(&furnace)), (1, 1, 1), "exactly 6, 2 and 1 were taken");
+    assert!(sp.craft_grid.iter().flatten().all(Option::is_none), "the grid is spent");
+    let made = sp.cursor.iter().chain(sp.inventory.slots_iter().flatten())
+        .filter(|s| s.item == Item::Block(block::BLOOMERY)).map(|s| u32::from(s.count)).sum::<u32>();
+    assert_eq!(made, 1, "and one Bloomery was made");
+    assert_eq!(rig.tally().window_mismatch, 0);
+    assert_eq!(rig.tally().window_refused, 0);
+}
+
 /// A joiner carrying only birch planks and sticks crafts a wooden pickaxe at
 /// a table: "Fill from bag" and the result click agree on both sides, and the
 /// tool is wood-tier.

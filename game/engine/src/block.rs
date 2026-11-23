@@ -706,6 +706,11 @@ pub const SAWMILL: BlockId = 382;
 /// and iron layers; not flammable, not a falling block, blast-proof and never moved by a piston.
 /// Drops itself.
 pub const STONE_MILL: BlockId = 383;
+/// The Bloomery (a Works block, Tier 3 S5): a powered consumer that burns fuel from the chest above
+/// it and puts iron ingots in the chest below, while a Stone Mill stands within 16 blocks. Furnace
+/// and cobblestone layers, one block id (no lit variant); not flammable, not a falling block,
+/// blast-proof and never moved by a piston. Drops itself. A right-click on it has no use of its own.
+pub const BLOOMERY: BlockId = 384;
 
 /// The planted-sapling block for a species. Symmetric counterpart to
 /// `species_for_sapling` (which IS live, via `is_sapling_block`); this forward
@@ -932,9 +937,10 @@ pub fn is_power_block(id: BlockId) -> bool {
             // Wind/Copper/Electricity §2.2 — the Windmill is a wind-driven source.
             | WINDMILL
             | WINDMILL_TURNING
-            // Tier 3 S3 — the Works blocks are powered consumers.
+            // Tier 3 S3 and S5 — the Works blocks are powered consumers.
             | SAWMILL
             | STONE_MILL
+            | BLOOMERY
     )
 }
 
@@ -3554,6 +3560,14 @@ impl BlockRegistry {
             color: [0.48, 0.48, 0.50],
             tex_top: TEX_IRON_BLOCK, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_COBBLESTONE,
         });
+        // Tier 3 S5: the Bloomery, on existing layers too.
+        debug_assert_eq!(blocks.len(), BLOOMERY as usize, "the Bloomery follows the Stone Mill");
+        blocks.push(BlockDef { // 384 BLOOMERY
+            name: "genesis:bloomery",
+            solid: true, transparent: false, gravity: false,
+            color: [0.55, 0.34, 0.27],
+            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_FURNACE_SIDE_UNLIT,
+        });
 
         Self { blocks, leaves_fast: false }
     }
@@ -4164,16 +4178,18 @@ mod tests {
         assert!(reg.is_known(HEARTH) && reg.is_solid(HEARTH) && !reg.is_transparent(HEARTH));
         assert!(!flammable(HEARTH) && !reg.get(HEARTH).gravity, "a Hearth neither burns nor falls");
         assert_eq!(reg.mine_drop(HEARTH), crate::item::ItemStack::new_block(HEARTH, 1), "a Hearth drops itself");
-        // Tier 3 S3: the Sawmill (382) and the Stone Mill (383) follow the Hearth; 383 is the last registered id.
+        // Tier 3 S3: the Sawmill (382) and the Stone Mill (383) follow the Hearth; Tier 3 S5's Bloomery
+        // (384) follows them and is the last registered id.
         assert_eq!(HEARTH + 1, SAWMILL);
         assert_eq!(SAWMILL + 1, STONE_MILL);
-        for works in [SAWMILL, STONE_MILL] {
+        assert_eq!(STONE_MILL + 1, BLOOMERY);
+        for works in [SAWMILL, STONE_MILL, BLOOMERY] {
             assert!(reg.is_known(works) && reg.is_solid(works) && !reg.is_transparent(works));
             assert!(!flammable(works) && !reg.get(works).gravity, "a Works block neither burns nor falls");
             assert_eq!(reg.mine_drop(works), crate::item::ItemStack::new_block(works, 1), "a Works block drops itself");
             assert!(is_power_block(works), "a Works block is a powered consumer");
         }
-        assert!(!reg.is_known(STONE_MILL + 1));
+        assert!(!reg.is_known(BLOOMERY + 1));
         assert!(!reg.is_known(u16::MAX));
     }
 

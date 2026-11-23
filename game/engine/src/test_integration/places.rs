@@ -300,7 +300,7 @@ fn a_hearth_survives_a_keg_a_piston_and_fire() {
 fn only_the_hearth_and_the_works_blocks_are_cell_keyed() {
     use crate::places::protect::{is_cell_keyed, is_place_block};
     for id in 0..crate::block::BlockRegistry::new().len() as block::BlockId {
-        let keyed = matches!(id, block::HEARTH | block::SAWMILL | block::STONE_MILL);
+        let keyed = matches!(id, block::HEARTH | block::SAWMILL | block::STONE_MILL | block::BLOOMERY);
         assert_eq!(is_cell_keyed(id), keyed, "block {id}");
         assert_eq!(is_place_block(id), id == block::HEARTH, "block {id}: the Plan skip's predicate is the Hearth only");
     }
@@ -310,7 +310,7 @@ fn only_the_hearth_and_the_works_blocks_are_cell_keyed() {
 /// nor spreads into it, with no Place round it (a Works block is a machine in every world).
 #[test]
 fn a_works_block_survives_a_keg_a_piston_and_fire() {
-    for works in [block::SAWMILL, block::STONE_MILL] {
+    for works in [block::SAWMILL, block::STONE_MILL, block::BLOOMERY] {
         let mut h = host(2);
         let cell = (40, 64, 40);
         let w = &mut h.server.world;
@@ -377,7 +377,7 @@ fn dispense_flame(w: &mut World, fire: &mut FireSystem, target: Cell) -> crate::
 fn fire_on_every_standalone_path_leaves_a_works_block_even_if_a_family_would_burn_it() {
     let reg = crate::block::BlockRegistry::new();
     let cell = (40, 64, 40);
-    for works in [block::SAWMILL, block::STONE_MILL, block::HEARTH] {
+    for works in [block::SAWMILL, block::STONE_MILL, block::BLOOMERY, block::HEARTH] {
         crate::block::TEST_FLAMMABLE.with(|c| c.set(Some(works)));
         assert!(!crate::block::flammable(works), "block {works}: the rule vetoes a cell-keyed block");
         let mut h = host(2);

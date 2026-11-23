@@ -201,8 +201,8 @@ fn an_old_format_save_fixture_loads_with_todays_defaults() {
     let _g = WorldsRootGuard::new("clock-save-footer59");
     let bytes = WORLD_FOOTER_59;
     assert_eq!(crate::save_format::split_save_footer(bytes).1, Some(59));
-    // 75 since Tier 3 S3's Works blocks (74 was S1's Hearth; 73 its `places` field; 72 the hand lantern, block 380, layout revision 9): 59 is an older format still.
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 75, "59 is an older format than this one");
+    // 76 since Tier 3 S5's Bloomery (75 was S3's Works blocks; 74 S1's Hearth; 73 its `places` field; 72 the hand lantern, block 380, layout revision 9): 59 is an older format still.
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 76, "59 is an older format than this one");
     let (save, damaged) = crate::save::read_world_save_reporting(bytes).expect("the old save is read");
     assert!(!damaged);
     assert_eq!(save.seed, 42);

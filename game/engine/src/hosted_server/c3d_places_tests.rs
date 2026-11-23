@@ -116,7 +116,7 @@ fn a_creative_lending_hosts_strict_joiner_placing_a_hearth_takes_the_creative_re
 /// the same for both Works blocks, which are keyed by their cell as the Hearth is.
 #[test]
 fn a_strict_fire_over_a_hearth_or_a_mill_is_a_stale_world_refusal() {
-    for keyed in [HEARTH, crate::block::SAWMILL, crate::block::STONE_MILL] {
+    for keyed in [HEARTH, crate::block::SAWMILL, crate::block::STONE_MILL, crate::block::BLOOMERY] {
         let cell = CELLS[0];
         let mut j = strict("fire", None);
         // The block stands on the server only: the client's copy is stale (it sees open air), so its
@@ -908,4 +908,53 @@ fn striking_a_hostile_exposes_the_body_to_chase_and_contact_for_200_ticks() {
         assert_eq!(matches!(server.ecs.get::<&MobAi>(mob).unwrap().state, AiState::Chase),
             elapsed < 200, "chase at tick {elapsed}");
     }
+}
+
+/// Tier 3 S5 (T §5.6, the Works record): a Bloomery a joiner places through an accepted edit gets its power
+/// device and a fresh record (`finish_edit_world`, by kind), and an accepted break leaves neither: in Mirror
+/// (the edit on the movement packet, `places_joined`'s rig) and in Strict (one typed edit each, this file's
+/// rig). No Place stands round it, so no Place rule is asked.
+#[test]
+fn a_joiner_placed_bloomery_gets_its_device_and_record_and_a_broken_one_leaves_neither() {
+    use crate::block::BLOOMERY;
+    use crate::places::works::{fresh, BLOOMERY_KIND};
+    use crate::power::PowerDeviceKind;
+    use crate::test_integration::places_joined::{cell_beside, edit, rig, wire};
+    // Mirror.
+    let (_g, mut hs, mut mirror, slot) = rig("bloomery-record", true);
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    wire(&mut mirror, &mut hs, edit(cell, BLOOMERY));
+    assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), BLOOMERY, "Mirror: the edit was accepted");
+    assert_eq!(hs.server.world.power_device_at(cell).map(|d| d.kind), Some(PowerDeviceKind::Bloomery), "Mirror: its device");
+    assert_eq!(hs.server.world.places.machines.get(&cell), Some(&fresh(BLOOMERY_KIND)), "Mirror: and a fresh record");
+    wire(&mut mirror, &mut hs, edit(cell, AIR));
+    assert_eq!(hs.server.world.get_block(cell.0, cell.1, cell.2), AIR, "Mirror: the break was accepted");
+    assert!(hs.server.world.power_device_at(cell).is_none(), "Mirror: the break took the device");
+    assert!(!hs.server.world.places.machines.contains_key(&cell), "Mirror: and the record");
+    // Strict.
+    let pick = Tool::new(ToolType::Pickaxe, ToolMaterial::Stone);
+    let mut j = joined(
+        "bloomery-record",
+        &[(0, ItemStack::new_block(BLOOMERY, 2)), (1, ItemStack { item: Item::Tool(pick), count: 1 })],
+        true,
+    );
+    j.hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    let cell = CELLS[0];
+    let at = (cell[0], cell[1], cell[2]);
+    j.place(cell, 0);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "Strict: the placement was accepted");
+    assert_eq!(j.hs.server.world.get_block(at.0, at.1, at.2), BLOOMERY);
+    assert_eq!(j.hs.server.world.power_device_at(at).map(|d| d.kind), Some(PowerDeviceKind::Bloomery), "Strict: its device");
+    assert_eq!(j.hs.server.world.places.machines.get(&at), Some(&fresh(BLOOMERY_KIND)), "Strict: and a fresh record");
+    j.assert_honest("a Strict Bloomery placement");
+    j.harvest(cell, 1);
+    let action = j.newest_header();
+    j.hs.tick();
+    assert_eq!(fate(&j, action), Some(ActionFate::Accepted), "Strict: the break was accepted");
+    assert_eq!(j.hs.server.world.get_block(at.0, at.1, at.2), AIR);
+    assert!(j.hs.server.world.power_device_at(at).is_none(), "Strict: the break took the device");
+    assert!(!j.hs.server.world.places.machines.contains_key(&at), "Strict: and the record");
+    j.assert_honest("a Strict Bloomery break");
 }

@@ -1654,3 +1654,181 @@ fn game_harness_joined_map_marks_only_a_confirmed_grave() {
         .collect();
     assert_eq!(markers, [grave]);
 }
+
+
+// ── Tier 3 S5 step E1 — the Bloomery at the real arms ──────────────────────────────────────────
+
+fn coal(n: u8) -> ItemStack {
+    ItemStack::new_material(MaterialId::Coal, n)
+}
+
+/// Aim seat 0 at the face of the block at `cell` that looks back at a seat standing south of it (+z).
+fn aim_south_face(hg: &mut HeadlessGame, cell: [i32; 3]) {
+    aim_seat(hg, 0, Vec3::new(cell[0] as f32 + 0.5, cell[1] as f32 + 0.5, cell[2] as f32 + 1.0));
+}
+
+/// A Bloomery standing at `cell` in `w` as a placement leaves it: the block, its device and its record.
+fn bloomery_in(w: &mut crate::world::World, cell: [i32; 3]) {
+    let at = (cell[0], cell[1], cell[2]);
+    w.set_block(at.0, at.1, at.2, block::BLOOMERY);
+    w.insert_power_device(at, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Bloomery, crate::meta::Facing::North));
+    crate::places::works::follow_block(w, at, block::AIR, block::BLOOMERY);
+}
+
+/// A joined seat (a real `GameState` and `RemoteClient` on a real dedicated server in `mode`) with a
+/// Bloomery two blocks ahead of it in both worlds. Returns the game, the server, the joiner's slot and the
+/// Bloomery's cell.
+fn joined_bloomery(tag: &str, mode: crate::action_identity::InventoryMode) -> (HeadlessGame, crate::hosted_server::HostedServer, usize, [i32; 3]) {
+    isolate_saves();
+    let (mut hg, mut server, slot) = joined_window_client_mode(&format!("{tag}-{mode:?}").to_lowercase(), mode);
+    let feet = clear_pad(&mut hg, Some(&mut server));
+    let cell = [feet[0], feet[1], feet[2] - 2];
+    bloomery_in(&mut server.server.world, cell);
+    hg.state.world.set_block(cell[0], cell[1], cell[2], block::BLOOMERY);
+    for _ in 0..3 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert_eq!(hg.state.strict_window_connection(), mode == crate::action_identity::InventoryMode::Strict);
+    (hg, server, slot, cell)
+}
+
+/// `stack` in hotbar slot 0 of both copies of the joined seat's window, the off-hand empty on both.
+fn hold_joined(hg: &mut HeadlessGame, server: &mut crate::hosted_server::HostedServer, slot: usize, stack: ItemStack) {
+    let p = &mut hg.state.players[0];
+    p.hotbar_slot = 0;
+    p.inventory.set_slot(0, Some(stack.clone()));
+    p.offhand = None;
+    let sp = &mut server.server.players[slot];
+    sp.hotbar_slot = 0;
+    sp.inventory.set_slot(0, Some(stack));
+    sp.offhand = None;
+}
+
+fn joined_and_connected(hg: &HeadlessGame) -> bool {
+    hg.state.joined() && hg.state.remote_client.as_ref().is_some_and(|rc| rc.is_connected())
+}
+
+/// Decision 2: nobody fuels a Bloomery by hand. A right-click with coal on it (the other hand empty) is what
+/// it is on any solid block: coal is not placeable, so nothing is placed, nothing leaves the bag, no request
+/// is sent and no fuel reaches the machine. A local seat on both routings, and a joined seat in Mirror and
+/// in Strict, whose session stays.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_right_click_with_coal_on_a_bloomery_takes_and_sends_nothing() {
+    for routing in both_routings() {
+        let (mut hg, feet) = boot(&format!("bloomery-coal-{routing:?}").to_lowercase(), routing);
+        let cell = [feet[0], feet[1], feet[2] - 3];
+        bloomery_in(&mut hg.state.world, cell);
+        hold(&mut hg, 0, coal(2));
+        hg.state.players[0].offhand = None;
+        aim_block(&mut hg, 0, cell);
+        use_press(&mut hg, 0);
+        hg.frames(2);
+        let why = format!("{routing:?}");
+        assert_eq!(held_count(&hg, 0), Some(2), "{why}: the coal stays in the hand");
+        assert_eq!(block_at(&hg, cell), block::BLOOMERY, "{why}: the Bloomery stands");
+        assert_eq!(block_at(&hg, [cell[0], cell[1] + 1, cell[2]]), block::AIR, "{why}: nothing was placed above it");
+        assert_eq!(block_at(&hg, [cell[0], cell[1], cell[2] + 1]), block::AIR, "{why}: nor in front of it");
+        let d = hg.state.world.power_device_at((cell[0], cell[1], cell[2])).expect("its device");
+        assert!(d.fuel.is_none(), "{why}: no fuel reached the machine");
+    }
+    for mode in [crate::action_identity::InventoryMode::Mirror, crate::action_identity::InventoryMode::Strict] {
+        let (mut hg, mut server, slot, cell) = joined_bloomery("bloomery-coal", mode);
+        hold_joined(&mut hg, &mut server, slot, coal(2));
+        aim_block(&mut hg, 0, cell);
+        use_press(&mut hg, 0);
+        for _ in 0..4 {
+            harness_step(&mut server, &mut hg);
+        }
+        let why = format!("{mode:?}");
+        assert_eq!(hg.state.joiner_actions.len(), 0, "{why}: no request recorded");
+        let rc = hg.state.remote_client.as_ref().expect("joined");
+        assert_eq!(rc.action_journal.as_ref().map_or(0, |j| j.len()), 0, "{why}: no typed action reserved");
+        assert_eq!(hg.state.players[0].inventory.slot(0), Some(&coal(2)), "{why}: the client's bag is unchanged");
+        assert_eq!(server.server.players[slot].inventory.slot(0), Some(&coal(2)), "{why}: and the server's copy");
+        let at = (cell[0], cell[1], cell[2]);
+        assert!(server.server.world.power_device_at(at).is_some_and(|d| d.fuel.is_none()), "{why}: no fuel on the authority");
+        assert_eq!(server.server.world.get_block(cell[0], cell[1] + 1, cell[2]), block::AIR, "{why}: nothing placed");
+        assert!(joined_and_connected(&hg), "{why}: the session stays");
+    }
+}
+
+/// A chest and planks go against a Bloomery as against any solid block: the chest onto its top face (that is
+/// how the fuel chest goes on), the planks onto its side, each taking one from the hand. The same three seats.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_chest_and_planks_place_against_a_bloomery_as_on_any_block() {
+    for routing in both_routings() {
+        let (mut hg, feet) = boot(&format!("bloomery-against-{routing:?}").to_lowercase(), routing);
+        let cell = [feet[0], feet[1], feet[2] - 3];
+        bloomery_in(&mut hg.state.world, cell);
+        let (top, front) = ([cell[0], cell[1] + 1, cell[2]], [cell[0], cell[1], cell[2] + 1]);
+        let why = format!("{routing:?}");
+        hold(&mut hg, 0, ItemStack::new_block(block::CHEST, 2));
+        aim_floor(&mut hg, 0, top);
+        use_press(&mut hg, 0);
+        assert_eq!(block_at(&hg, top), block::CHEST, "{why}: the chest is on top");
+        assert_eq!(held_count(&hg, 0), Some(1), "{why}: one chest taken");
+        hold(&mut hg, 0, ItemStack::new_block(block::OAK_PLANKS, 2));
+        aim_south_face(&mut hg, cell);
+        use_press(&mut hg, 0);
+        assert_eq!(block_at(&hg, front), block::OAK_PLANKS, "{why}: the planks are against its side");
+        assert_eq!(held_count(&hg, 0), Some(1), "{why}: one plank taken");
+        assert_eq!(block_at(&hg, cell), block::BLOOMERY, "{why}: the Bloomery stands");
+    }
+    for mode in [crate::action_identity::InventoryMode::Mirror, crate::action_identity::InventoryMode::Strict] {
+        let (mut hg, mut server, slot, cell) = joined_bloomery("bloomery-against", mode);
+        let (top, front) = ([cell[0], cell[1] + 1, cell[2]], [cell[0], cell[1], cell[2] + 1]);
+        let why = format!("{mode:?}");
+        let on_server = |server: &crate::hosted_server::HostedServer, c: [i32; 3]| server.server.world.get_block(c[0], c[1], c[2]);
+        let count = |inv: &crate::inventory::Inventory| inv.slot(0).map(|s| s.count);
+        hold_joined(&mut hg, &mut server, slot, ItemStack::new_block(block::CHEST, 2));
+        aim_floor(&mut hg, 0, top);
+        use_press(&mut hg, 0);
+        settle(&mut server, &mut hg);
+        assert_eq!(on_server(&server, top), block::CHEST, "{why}: the chest is on top on the authority");
+        assert_eq!((count(&hg.state.players[0].inventory), count(&server.server.players[slot].inventory)), (Some(1), Some(1)), "{why}: one chest taken on both copies");
+        hold_joined(&mut hg, &mut server, slot, ItemStack::new_block(block::OAK_PLANKS, 2));
+        aim_south_face(&mut hg, cell);
+        use_press(&mut hg, 0);
+        settle(&mut server, &mut hg);
+        assert_eq!(on_server(&server, front), block::OAK_PLANKS, "{why}: the planks are against its side on the authority");
+        assert_eq!((count(&hg.state.players[0].inventory), count(&server.server.players[slot].inventory)), (Some(1), Some(1)), "{why}: one plank taken on both copies");
+        assert_eq!(on_server(&server, cell), block::BLOOMERY, "{why}: the Bloomery stands");
+        assert!(joined_and_connected(&hg), "{why}: the session stays");
+    }
+}
+
+/// T §5.6: a Bloomery a seat places by its real input has its device and a fresh record at once (checked
+/// right after the press, before any machine step could sweep), and each local break arm, Survival's and
+/// Creative's (separate branches), leaves neither. Both routings.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_player_placed_bloomery_gets_its_device_and_record_and_each_local_break_leaves_neither() {
+    use crate::places::works::{fresh, BLOOMERY_KIND};
+    for routing in both_routings() {
+        let (mut hg, feet) = boot(&format!("bloomery-record-{routing:?}").to_lowercase(), routing);
+        let cell = [feet[0], feet[1], feet[2] - 3];
+        let at = (cell[0], cell[1], cell[2]);
+        for creative in [false, true] {
+            let why = format!("{routing:?}, creative {creative}");
+            hg.state.set_play_mode(PlayMode::Survival);
+            hold(&mut hg, 0, ItemStack::new_block(block::BLOOMERY, 2));
+            aim_floor(&mut hg, 0, cell);
+            use_press(&mut hg, 0);
+            assert_eq!(block_at(&hg, cell), block::BLOOMERY, "{why}: placed");
+            assert_eq!(hg.state.world.power_device_at(at).map(|d| d.kind), Some(crate::power::PowerDeviceKind::Bloomery), "{why}: its device at once");
+            assert_eq!(hg.state.world.places.machines.get(&at), Some(&fresh(BLOOMERY_KIND)), "{why}: and a fresh record at once");
+            if creative {
+                hg.state.set_play_mode(PlayMode::Creative);
+            } else {
+                hold(&mut hg, 0, pickaxe_stack());
+            }
+            aim_block(&mut hg, 0, cell);
+            hold_break(&mut hg, 0, 3000, |hg| block_at(hg, cell) != block::BLOOMERY);
+            assert_eq!(block_at(&hg, cell), block::AIR, "{why}: broken");
+            assert!(hg.state.world.power_device_at(at).is_none(), "{why}: the break took the device");
+            assert!(!hg.state.world.places.machines.contains_key(&at), "{why}: and the record");
+        }
+    }
+}

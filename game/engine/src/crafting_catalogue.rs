@@ -1406,6 +1406,20 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Stations,
     ));
 
+    // Tier 3 S5 — Bloomery: 6 cobblestone, 2 copper ingots and 1 furnace, shaped → 1.
+    let copper_ingot = CraftSlot::Material(M::CopperIngot);
+    out.push(card(
+        "Bloomery",
+        ItemStack::new_block(block::BLOOMERY, 1),
+        vec![blk(block::COBBLESTONE, 6), mat(M::CopperIngot, 2), blk(block::FURNACE, 1)],
+        grid(&[
+            (0, 0, cobble), (0, 1, cobble), (0, 2, cobble),
+            (1, 0, copper_ingot), (1, 1, CraftSlot::Block(block::FURNACE)), (1, 2, copper_ingot),
+            (2, 0, cobble), (2, 1, cobble), (2, 2, cobble),
+        ]),
+        RecipeCategory::Stations,
+    ));
+
     // Living world Tier 2 S7 — Site Board: a column of three planks between
     // two posts of sticks → 1.
     out.push(card(
@@ -1741,7 +1755,12 @@ mod tests {
         // (25 tools + 5 bows + 17 armour + 80 dye = 127) + generated literals
         // (species/storage/food/dye-mix/wallpaper) + one-off literals now put
         // the catalogue well over 200. If this drops, a family stopped
-        // generating.
+        // generating. The exact size is `the_catalogue_has_358_cards`.
+        assert!(all_cards().len() > 200, "a family stopped generating: {}", all_cards().len());
+    }
+
+    #[test]
+    fn the_catalogue_has_358_cards() {
         // Exact count locks the catalogue size (295 as of 2026-09-07: 294 prior
         // + 1, the Windmill card, Wind/Copper/Electricity wave §2.2. The 294
         // was 293 + the Water Wheel card, Spec 48 Phase 4; the 293 was 292 +
@@ -1760,7 +1779,8 @@ mod tests {
         // 354 as of the off-hand release (slice 5): + the Shield.
         // 355 as of Tier 3 S1: + the Hearth.
         // 357 as of Tier 3 S3: + the Sawmill and the Stone Mill.
-        assert_eq!(all_cards().len(), 357, "catalogue size changed to {}", all_cards().len());
+        // 358 as of Tier 3 S5: + the Bloomery.
+        assert_eq!(all_cards().len(), 358, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't
@@ -2036,6 +2056,48 @@ mod tests {
         let mut swapped = card.example_grid;
         swapped[0][1] = CraftSlot::Block(block::OAK_PLANKS);
         assert_eq!(match_recipe(&swapped).map(|o| o.item).filter(|i| *i == Item::Block(block::SAWMILL)), None);
+    }
+
+    /// Tier 3 S5 (decision 1): the Bloomery is 6 cobblestone, 2 copper ingots and a furnace, shaped, through
+    /// the shaped matcher; five cobblestone, six stone, raw copper, a missing furnace and the furnace
+    /// off-centre make nothing.
+    #[test]
+    fn six_cobblestone_two_copper_ingots_and_a_furnace_make_one_bloomery() {
+        let card = card_named("Bloomery");
+        let cobble = CraftSlot::Block(block::COBBLESTONE);
+        let copper = CraftSlot::Material(MaterialId::CopperIngot);
+        let furnace = CraftSlot::Block(block::FURNACE);
+        let full = [[cobble; 3], [copper, furnace, copper], [cobble; 3]];
+        assert_eq!(card.example_grid, full, "the card shows the recipe");
+        assert_eq!(card.output, ItemStack::new_block(block::BLOOMERY, 1));
+        assert_eq!(match_recipe(&full), Some(ItemStack::new_block(block::BLOOMERY, 1)));
+        let is_bloomery = |g: &[[CraftSlot; 3]; 3]| match_recipe(g).is_some_and(|o| o.item == Item::Block(block::BLOOMERY));
+        // Five cobblestone (any one of the six left out).
+        for (r, c) in [(0, 0), (0, 1), (0, 2), (2, 0), (2, 1), (2, 2)] {
+            let mut five = full;
+            five[r][c] = CraftSlot::Empty;
+            assert!(!is_bloomery(&five), "five cobblestone ({r}, {c} empty)");
+        }
+        // Six stone in place of the cobblestone.
+        let stone = CraftSlot::Block(block::STONE);
+        assert!(!is_bloomery(&[[stone; 3], [copper, furnace, copper], [stone; 3]]), "six stone");
+        // Raw copper in place of the ingots.
+        let raw = CraftSlot::Material(MaterialId::Copper);
+        assert!(!is_bloomery(&[[cobble; 3], [raw, furnace, raw], [cobble; 3]]), "raw copper");
+        // No furnace.
+        assert!(!is_bloomery(&[[cobble; 3], [copper, CraftSlot::Empty, copper], [cobble; 3]]), "a missing furnace");
+        // The furnace off-centre, either side.
+        assert!(!is_bloomery(&[[cobble; 3], [furnace, copper, copper], [cobble; 3]]), "furnace on the left");
+        assert!(!is_bloomery(&[[cobble; 3], [copper, copper, furnace], [cobble; 3]]), "furnace on the right");
+        // The bag the card needs.
+        let mut bag = Inventory::new();
+        bag.set_slot(0, Some(ItemStack::new_block(block::COBBLESTONE, 6)));
+        bag.set_slot(1, Some(ItemStack::new_material(MaterialId::CopperIngot, 2)));
+        bag.set_slot(2, Some(ItemStack::new_block(block::FURNACE, 1)));
+        assert!(can_craft(&bag, card));
+        assert_eq!(crate::crafting::affordable_grid(&bag, &card.example_grid), Some(full), "autofill lays the recipe");
+        bag.set_slot(0, Some(ItemStack::new_block(block::COBBLESTONE, 5)));
+        assert!(!can_craft(&bag, card), "five cobblestone are not six");
     }
 
     /// Tier 3 S3 (T §5.3): the Stone Mill is 6 cobblestone, 2 iron ingots and a piston, shaped.

@@ -84,7 +84,12 @@ pub const WORLD_SAVE_FIELD_COUNT: u32 = 64;
 /// No `WorldSave` field was added (the machine records ride in field 64, which S1 wrote whole),
 /// and `PowerDeviceKind` only gained appended variants, so the footer is 75 = 64 fields +
 /// revision 11.
-pub const SAVE_LAYOUT_REVISION: u32 = 11;
+///
+/// 12 (Tier 3 S5, block id 384: the Bloomery): the same reason again. No `WorldSave` field was
+/// added (its burn time rides the power device's existing `fuel`, field 41, and its timer and stamp
+/// the machine record in field 64, kind 2), and `PowerDeviceKind` only gained an appended variant
+/// (tag 17), so the footer is 76 = 64 fields + revision 12.
+pub const SAVE_LAYOUT_REVISION: u32 = 12;
 
 /// The `world.dat` format version this build writes, and the newest it opens.
 /// Monotonic: both terms only ever increase.
@@ -129,7 +134,8 @@ pub const SAVE_FORMAT_VERSION: u32 = WORLD_SAVE_FIELD_COUNT + SAVE_LAYOUT_REVISI
 /// | 72     | 63     | 9        | the hand lantern, block 380                       | `player_offhands` |
 /// | 73     | 64     | 9        | Tier 3 S1, the Places table (before the Hearth)   | `places`          |
 /// | 74     | 64     | 10       | Tier 3 S1, the Hearth, block 381                  | `places`          |
-/// | 75     | 64     | 11       | Tier 3 S3, the Sawmill and Stone Mill, blocks 382, 383 (this build) | `places` |
+/// | 75     | 64     | 11       | Tier 3 S3, the Sawmill and Stone Mill, blocks 382, 383 | `places`  |
+/// | 76     | 64     | 12       | Tier 3 S5, the Bloomery, block 384 (this build)   | `places`          |
 ///
 /// (No commit wrote footer 63: S3 moved the field count and the layout revision together.)
 ///
@@ -160,6 +166,7 @@ pub const FOOTER_FIELD_COUNTS: &[(u32, &[u32])] = &[
     (73, &[64]),
     (74, &[64]),
     (75, &[64]),
+    (76, &[64]),
 ];
 
 /// The field counts a footer `version` was written with (empty for a footer the
@@ -448,17 +455,17 @@ mod tests {
     /// loading them as AIR and saving the holes back.
     #[test]
     fn a_world_written_now_carries_the_building_variants_version() {
-        // 75 as of Tier 3 S3's Sawmill and Stone Mill (blocks 382 and 383, layout revision 11), over 74 = Tier 3 S1's Hearth (block 381, layout revision 10), 73 = Tier 3 S1's `places` field (64), 72 = the hand lantern (block 380, layout revision 9), 71 = the off-hand slot's `player_offhands` field, 70 = the `/weather clear` hold's `weather_clear_until` field and 69 = living world Tier 2 S7's `site_boards` field and block 379; S6 took 378): 64 fields + layout revision 9.
-        assert_eq!(SAVE_FORMAT_VERSION, 75, "64 fields + layout revision 11");
+        // 76 as of Tier 3 S5's Bloomery (block 384, layout revision 12), over 75 = Tier 3 S3's Sawmill and Stone Mill (blocks 382 and 383, layout revision 11), 74 = Tier 3 S1's Hearth (block 381, layout revision 10), 73 = Tier 3 S1's `places` field (64), 72 = the hand lantern (block 380, layout revision 9), 71 = the off-hand slot's `player_offhands` field, 70 = the `/weather clear` hold's `weather_clear_until` field and 69 = living world Tier 2 S7's `site_boards` field and block 379; S6 took 378): 64 fields + layout revision 9.
+        assert_eq!(SAVE_FORMAT_VERSION, 76, "64 fields + layout revision 12");
         // The world holds no new block, and still carries the new version.
         let bytes = encode_world_save(&minimal_world_save_for_tests(5)).unwrap();
-        assert_eq!(split_save_footer(&bytes).1, Some(75));
+        assert_eq!(split_save_footer(&bytes).1, Some(76));
         assert!(check_version(split_save_footer(&bytes).1).is_ok(), "this build opens its own save");
-        // A build that stopped at 74 refuses this footer (75 > 74) the same
-        // way this build refuses 76: `check_version` is the one rule.
+        // A build that stopped at 75 refuses this footer (76 > 75) the same
+        // way this build refuses 77: `check_version` is the one rule.
         assert_eq!(
-            check_version(Some(75 + 1)),
-            Err(WorldSaveError::NewerVersion { found: 76, supported: 75 }),
+            check_version(Some(76 + 1)),
+            Err(WorldSaveError::NewerVersion { found: 77, supported: 76 }),
             "a footer one version past this build is refused"
         );
         let mut next = bincode::serialize(&minimal_world_save_for_tests(5)).unwrap();

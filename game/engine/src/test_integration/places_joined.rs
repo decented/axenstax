@@ -29,12 +29,12 @@ pub(crate) fn cell_beside(hs: &HostedServer, slot: usize, dx: i32, dy: i32, dz: 
     (at.x.floor() as i32 + dx, at.y.floor() as i32 + dy, at.z.floor() as i32 + dz)
 }
 
-pub(super) fn edit(cell: (i32, i32, i32), new_block: block::BlockId) -> protocol::BlockChange {
+pub(crate) fn edit(cell: (i32, i32, i32), new_block: block::BlockId) -> protocol::BlockChange {
     protocol::BlockChange { x: cell.0, y: cell.1, z: cell.2, new_block, meta: 0 }
 }
 
 /// The joiner sends one edit over the wire, the server ticks, the client takes in the reply.
-pub(super) fn wire(j: &mut Joiner, hs: &mut HostedServer, change: protocol::BlockChange) {
+pub(crate) fn wire(j: &mut Joiner, hs: &mut HostedServer, change: protocol::BlockChange) {
     let mut input = j.input();
     let at = hs.server.players[j.slot].player.pos;
     (input.x, input.y, input.z) = (at.x, at.y, at.z);
@@ -369,7 +369,7 @@ fn a_joiners_fire_edit_over_a_hearth_is_refused_whoever_it_is() {
 #[test]
 fn a_joiners_fire_edit_over_a_works_block_is_refused() {
     let (_g, mut hs, mut j, slot) = rig("fire-works", true);
-    for (dz, works) in [(2, block::SAWMILL), (3, block::STONE_MILL)] {
+    for (dz, works) in [(2, block::SAWMILL), (3, block::STONE_MILL), (4, block::BLOOMERY)] {
         let cell = cell_beside(&hs, slot, 2, 0, dz);
         hs.server.world.set_block(cell.0, cell.1, cell.2, works);
         assert_eq!(verdict(&hs, slot, &edit(cell, block::FIRE)), Err(EditRefusal::Protected), "block {works}");
@@ -501,7 +501,7 @@ fn a_no_lend_hosts_joiner_can_neither_place_nor_break_a_hearth() {
 #[test]
 fn a_no_lend_hosts_guest_cannot_break_a_founders_mill_and_a_dedicated_servers_judge_answers_it() {
     use super::joiner_authority::{join_guest, start_open_server};
-    for mill_block in [block::SAWMILL, block::STONE_MILL] {
+    for mill_block in [block::SAWMILL, block::STONE_MILL, block::BLOOMERY] {
         // `--no-lend`: an owning server with a host seat.
         let _g = WorldsRootGuard::new("places-no-lend-mill");
         let mut hs = start_open_server("places-no-lend-mill");
