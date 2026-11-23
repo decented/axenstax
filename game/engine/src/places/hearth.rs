@@ -162,6 +162,9 @@ pub fn apply_placement(
                 p.kind = PlaceKind::Hearth;
                 p.hearth = Some(cell);
                 p.removed_lived_day = 0;
+                // S5 decision 8: a revived Place starts with no closed-ask ticks. A village Place that
+                // stood throughout keeps its ticks when a Hearth is attached again (the arm below).
+                p.closed_asks = 0;
                 true
             }
             _ => false,

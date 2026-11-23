@@ -253,6 +253,14 @@ fn step_place(place: &mut Place, ctx: &StepCtx, lived_ticks: u64, unit: u64, rea
         place.capacity = capacity;
         place.counted_tick = Some(ctx.tick_counter);
         let s = supplies(&place.capacity, &need);
+        // S5 decision 8: each ask shown until now is closed when its own condition no longer holds,
+        // read before the new asks overwrite it. An ask that only fell out of the top three still holds.
+        place.closed_asks = place
+            .asks
+            .iter()
+            .copied()
+            .filter(|&id| id > 0 && !super::land::ask_holds(id, place.quiet(), &gaps))
+            .fold(0, |mask, id| mask | (1u16 << id));
         place.asks = asks(place.quiet(), &gaps, &place.rungs, s, need);
     }
     let s = supplies(&place.capacity, &need);

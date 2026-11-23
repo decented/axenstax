@@ -331,6 +331,11 @@ pub struct Place {
     /// `None`: a recount is due.
     pub counted_tick: Option<u64>,
     pub asks: [u8; 3],
+    /// S5 decision 8: bit N is set when ask N was shown at the previous recount and its own condition
+    /// (`land::ask_holds`) is false at the latest one. It lasts until the next recount, is never saved,
+    /// and is 0 for a new Place, after a reopen and when a Removed Place is revived. Falling out of the
+    /// top three is not closing.
+    pub closed_asks: u16,
     pub day_marked: u32,
     pub eco_mark: u16,
     pub eco_mark_prev: u16,
@@ -362,6 +367,7 @@ impl Place {
             capacity: [0; 5],
             counted_tick: None,
             asks: [0; 3],
+            closed_asks: 0,
             day_marked: 0,
             eco_mark: 0,
             eco_mark_prev: 0,
