@@ -11,7 +11,7 @@ use crate::authorship::AuthorKey;
 use crate::block;
 use crate::hosted_server::HostedServer;
 use crate::places::state::{Member, PlaceKey, PlaceKind, Rung, RungState};
-use crate::places_wire::{PlaceGone, PlaceStatePacket, PlaceView, NO_TURNING};
+use crate::places_wire::{view_of, PlaceGone, PlaceStatePacket, PlaceView, NO_TURNING};
 use crate::protocol::{self, PacketType};
 use crate::remote_client::{build_join_request_guest, RemoteClient};
 use crate::save::WorldsRootGuard;
@@ -42,6 +42,11 @@ fn place_state_sends_a_full_snapshot_on_join_and_gone_when_a_place_is_forgotten(
     let cell = cell_beside(&hs, slot_a, 2, 0, 0);
     let key = founded_by_the_host(&mut hs, cell);
     let incarnation = hs.server.world.places.places[&key].incarnation;
+    // A view carries the Place's asks (protocol 105), which its first recount sets on the first Places
+    // step; a view that differs by its asks is sent again on the next beat. That recount comes before B
+    // joins, so B's snapshot holds the Place as it stands and nothing changes after it.
+    run(&mut hs, &mut [&mut a], 25);
+    assert!(hs.server.world.places.places[&key].counted_tick.is_some(), "recounted before B joins");
 
     // A second joiner: its connection's first PlaceState is the full snapshot, with the place in it.
     let mut b = Joiner::join(&mut hs, 2, false);
@@ -245,6 +250,226 @@ fn take(hs: &mut HostedServer, client: &crate::transport::ChannelClientTransport
     }
 }
 
+// ── Tier 3 S5: the asks on the view (protocol 105) ───────────────────
+
+/// Run one tick at a time, at most `cap`, until `done` holds of the server.
+fn run_until(hs: &mut HostedServer, j: &mut Joiner, cap: u32, what: &str, done: impl Fn(&HostedServer) -> bool) {
+    for _ in 0..cap {
+        if done(hs) {
+            return;
+        }
+        run(hs, &mut [&mut *j], 1);
+    }
+    assert!(done(hs), "{what}: not within {cap} ticks");
+}
+
+/// Run until the Place at `key` is recounted (its `counted_tick` moves).
+fn to_recount(hs: &mut HostedServer, j: &mut Joiner, key: PlaceKey) {
+    let before = hs.server.world.places.places[&key].counted_tick;
+    run(hs, &mut [&mut *j], 1);
+    run_until(hs, j, 1_400, "a recount", |hs| hs.server.world.places.places[&key].counted_tick != before);
+}
+
+/// A quiet Place founded by the host beside a keyless joiner and told to it; then a Commons Stone placed
+/// in its footprint, which closes ask 2 at the NEXT recount. Returns the rig, the key and the view the
+/// joiner holds before that recount.
+///
+/// The seed's land here is lush enough to make the Place alive once its scan knows Life, and aliveness is
+/// on the view, so once Life is known it is set low by hand (Life is not what these tests are about):
+/// eased up from 0 it stays below 450 for far longer than the two recounts a test runs through. One
+/// recount then shows the quiet Place's asks, and its view reaches the joiner on the next beat.
+fn place_about_to_close_ask_2(tag: &str) -> (WorldsRootGuard, HostedServer, Joiner, usize, PlaceKey, PlaceView) {
+    let (g, mut hs, mut a, slot) = rig(tag, false);
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    let key = founded_by_the_host(&mut hs, cell);
+    run_until(&mut hs, &mut a, 3_000, "Life known", |hs| hs.server.world.places.places[&key].life_known);
+    {
+        let p = hs.server.world.places.places.get_mut(&key).unwrap();
+        p.life = 0;
+        p.life_rem = 0;
+    }
+    to_recount(&mut hs, &mut a, key);
+    run(&mut hs, &mut [&mut a], 2 * crate::places_wire::BEAT_TICKS as u32);
+    let place = hs.server.world.places.places[&key].clone();
+    assert!(place.life_known && place.quiet(), "a quiet Place asks for Life first");
+    assert!(place.asks.contains(&2), "and among those for a Commons Stone: {:?}", place.asks);
+    let told = live(&a, key).expect("told of the Place").1;
+    assert_eq!(told, view_of(&place, false), "the joiner holds the Place as it stands, its asks included");
+    hs.server.world.place_player_block(cell.0 + 2, cell.1, cell.2, block::COMMONS_STONE);
+    (g, hs, a, slot, key, told)
+}
+
+/// Run until the Place at `key` is recounted, asserting that the joiner holds `held` on every tick
+/// before it: nothing else reaches it meanwhile.
+fn to_recount_holding(hs: &mut HostedServer, j: &mut Joiner, key: PlaceKey, held: PlaceView) {
+    let before = hs.server.world.places.places[&key].counted_tick;
+    for _ in 0..1_400 {
+        assert_eq!(live(j, key).map(|(_, v)| v), Some(held), "the view the joiner holds until the recount");
+        run(hs, &mut [&mut *j], 1);
+        if hs.server.world.places.places[&key].counted_tick != before {
+            return;
+        }
+    }
+    panic!("no recount within 1,400 ticks");
+}
+
+/// After a recount: the server's new view differs from `told` in the asks and nothing else, and it
+/// reaches the joiner on the next beat (at most `BEAT_TICKS` ticks on), as one more delivery.
+fn reaches_on_the_next_beat(hs: &mut HostedServer, j: &mut Joiner, slot: usize, key: PlaceKey, told: PlaceView, seq: u32) -> PlaceView {
+    use crate::places_wire::BEAT_TICKS;
+    let now = view_of(&hs.server.world.places.places[&key], false);
+    assert_ne!((now.asks, now.closed_asks), (told.asks, told.closed_asks), "the recount moved the asks");
+    assert_eq!(PlaceView { asks: told.asks, closed_asks: told.closed_asks, ..now }, told, "an ask-only change: every other field is as told");
+    let mut waited = 0;
+    while live(j, key).map(|(_, v)| v) != Some(now) {
+        assert!(waited < BEAT_TICKS, "not on the joiner {BEAT_TICKS} ticks after the recount (the step-only hold is 200)");
+        run(hs, &mut [&mut *j], 1);
+        waited += 1;
+    }
+    assert_eq!(hs.place_sent_for_test(slot).last_seq(), seq + 1, "one delivery, the ask-only change");
+    now
+}
+
+#[test]
+fn an_ask_only_change_reaches_a_joiner_on_the_next_beat_and_so_does_its_expiry() {
+    let (_g, mut hs, mut a, slot, key, told) = place_about_to_close_ask_2("ask-only");
+    let seq = hs.place_sent_for_test(slot).last_seq();
+    // The recount closes ask 2 (the Commons Stone): the tick, and ask 2 gone from the current asks.
+    to_recount_holding(&mut hs, &mut a, key, told);
+    let place = hs.server.world.places.places[&key].clone();
+    assert_eq!(place.closed_asks & (1 << 2), 1 << 2, "ask 2 closed at the recount");
+    assert!(!place.asks.contains(&2), "and is no longer asked: {:?}", place.asks);
+    let ticked = reaches_on_the_next_beat(&mut hs, &mut a, slot, key, told, seq);
+    assert_eq!(ticked.closed_asks & (1 << 2), 1 << 2, "the joiner holds the tick");
+
+    // Its expiry: the tick stays on the joiner until the next recount clears it (ask 2 is no longer shown,
+    // so it cannot close there), and the cleared view reaches the joiner on the next beat too.
+    let seq = hs.place_sent_for_test(slot).last_seq();
+    to_recount_holding(&mut hs, &mut a, key, ticked);
+    assert_eq!(hs.server.world.places.places[&key].closed_asks & (1 << 2), 0, "the tick expires at the next recount");
+    let expired = reaches_on_the_next_beat(&mut hs, &mut a, slot, key, ticked, seq);
+    assert_eq!(expired.closed_asks & (1 << 2), 0, "and on the joiner");
+}
+
+#[test]
+fn a_first_snapshot_between_recounts_carries_the_closed_asks() {
+    let (_g, mut hs, mut a, _slot, key, told) = place_about_to_close_ask_2("first-ticks");
+    to_recount_holding(&mut hs, &mut a, key, told);
+    let at = hs.server.world.places.places[&key].counted_tick;
+    assert_eq!(hs.server.world.places.places[&key].closed_asks & (1 << 2), 1 << 2, "ask 2 closed at the recount");
+    // A second joiner arrives between that recount and the next.
+    let mut b = Joiner::join(&mut hs, 2, false);
+    settle(&mut b, &mut hs);
+    run(&mut hs, &mut [&mut a, &mut b], 25);
+    assert_eq!(hs.server.world.places.places[&key].counted_tick, at, "still between the two recounts");
+    let (_, v) = live(&b, key).expect("the place is in B's snapshot");
+    assert_eq!(hs.place_sent_for_test(b.slot).last_seq(), 1, "one delivery so far: the snapshot");
+    assert_eq!(v, view_of(&hs.server.world.places.places[&key], false), "the snapshot is the Place as it stands");
+    assert_eq!(v.closed_asks & (1 << 2), 1 << 2, "with the tick of the recount before it");
+    assert!(!v.asks.contains(&2), "and its current asks");
+}
+
+/// The client's map rule with the asks on the view: a view delayed past the `gone` of an interest loss
+/// does not bring the Place, or its ticks, back; a view of an old incarnation delayed past a refounding
+/// does not replace the new Place's asks, at a lower or a higher `seq`.
+#[test]
+fn a_delayed_place_view_after_interest_loss_or_a_refounding_is_ignored() {
+    let k = PlaceKey::new(3, -4);
+    let asking = |incarnation: u32, asks: [u8; 3], closed_asks: u16| PlaceView { asks, closed_asks, ..view(k, incarnation, 1) };
+    let (srv, mut rc) = bare_client();
+    send(&srv, 1, true, vec![asking(1, [1, 2, 3], 0)], vec![]);
+    send(&srv, 2, false, vec![asking(1, [1, 3, 0], 1 << 2)], vec![]);
+    rc.poll();
+    assert_eq!(rc.remote_places().view(k).map(|(_, v)| (v.asks, v.closed_asks)), Some(([1, 3, 0], 1 << 2)), "the tick reached it");
+    // Interest lost: `gone` at seq 3. A copy of the seq-2 view arriving after it changes nothing.
+    send(&srv, 3, false, vec![], vec![gone(k, 1)]);
+    rc.poll();
+    send(&srv, 2, false, vec![asking(1, [1, 3, 0], 1 << 2)], vec![]);
+    rc.poll();
+    assert!(rc.remote_places().view(k).is_none(), "a delayed view does not bring back a Place out of interest, nor its ticks");
+    assert_eq!(rc.remote_places().tombstone(k), Some((1, 3)), "the tombstone stands");
+
+    // Refounded: a new incarnation, its own asks and no ticks.
+    let fresh = asking(2, [1, 2, 3], 0);
+    send(&srv, 4, false, vec![fresh], vec![]);
+    rc.poll();
+    assert_eq!(rc.remote_places().view(k).map(|(i, v)| (i, *v)), Some((2, fresh)));
+    // The old incarnation's ticked views, delayed: at a lower seq and at a higher one.
+    send(&srv, 2, false, vec![asking(1, [1, 3, 0], 1 << 2)], vec![]);
+    send(&srv, 9, false, vec![asking(1, [4, 5, 6], 1 << 1)], vec![]);
+    rc.poll();
+    assert_eq!(rc.remote_places().view(k).map(|(i, v)| (i, *v)), Some((2, fresh)), "the new Place's asks stand, with no tick");
+    // And the new incarnation's own older view, delayed past a newer one, is ignored too.
+    let closed = asking(2, [1, 3, 0], 1 << 2);
+    send(&srv, 10, false, vec![closed], vec![]);
+    rc.poll();
+    send(&srv, 8, false, vec![fresh], vec![]);
+    rc.poll();
+    assert_eq!(rc.remote_places().view(k).map(|(i, v)| (i, *v)), Some((2, closed)), "a lower seq never undoes a tick");
+}
+
+/// A joiner's `ItemAction::SiteBoard`, as `GameState::send_site_board_op` sends it; the server answers
+/// and the answer is accepted.
+fn board_op(rig: &mut super::block_use::Rig, cell: [i32; 3], op: crate::site_board::Op) {
+    use crate::joiner_actions::{Asked, Pending};
+    use crate::transport::ClientTransport;
+    let c = &mut rig.cs[0];
+    let before = c.outcomes.len();
+    let seq = c.actions.record(
+        Pending { kind: Asked::SiteBoard { cell }, mob: None, hotbar_slot: 0, held: None, hand: crate::hands::Hand::Main },
+        c.input_seq + 1,
+    );
+    let pkt = protocol::ItemActionPacket {
+        seq,
+        action: protocol::ItemAction::SiteBoard { pos: cell, op },
+        events_applied: c.events,
+        hand: crate::hands::Hand::Main,
+    };
+    c.transport.send_to_server(&protocol::serialize_packet(PacketType::ItemAction, &pkt));
+    rig.ticks(3);
+    assert_eq!(rig.cs[0].outcomes.len(), before + 1, "answered once");
+    assert!(rig.cs[0].last().accepted, "accepted: {:?}", rig.cs[0].last());
+}
+
+/// The asks ride the Place view; a board's player jobs still ride the board's block view, untouched by
+/// them: the joiner is shown exactly the jobs, an op's index names a job, and the board's own list holds
+/// no ask. On a dedicated server and on a lending host.
+#[test]
+fn ordinary_board_jobs_still_reach_a_joiner_as_the_block_view() {
+    use super::block_use::Rig;
+    use crate::places::state::Place;
+    use crate::protocol::BlockView;
+    use crate::site_board::{Job, Op, Task};
+    for lent in [false, true] {
+        let _g = WorldsRootGuard::new(if lent { "asks-board-lent" } else { "asks-board" });
+        let mut rig = if lent { Rig::lent("asks-board", 1) } else { Rig::dedicated("asks-board", 1) };
+        let cell = rig.place(2, block::SITE_BOARD);
+        // The board stands in a Place showing three asks and two ticks. The world has no pace, so no
+        // recount moves them: the jobs' path is what is under test.
+        rig.world().pace = 0;
+        let key = PlaceKey::new(cell[0].div_euclid(16), cell[2].div_euclid(16));
+        let mut place = Place::new(key, PlaceKind::Village, 1);
+        place.asks = [1, 3, 7];
+        place.closed_asks = (1 << 2) | (1 << 5);
+        rig.world().places.places.insert(key, place);
+
+        board_op(&mut rig, cell, Op::add(Job::DigWell));
+        board_op(&mut rig, cell, Op::add(Job::BuildRoof));
+        board_op(&mut rig, cell, Op::toggle(0, Job::DigWell));
+        let want = vec![Task { job: Job::DigWell, done: true }, Task { job: Job::BuildRoof, done: false }];
+        let at = (cell[0], cell[1], cell[2]);
+        assert_eq!(rig.world().site_boards[&at].tasks, want, "lent {lent}: the board's own list is the jobs, index 0 the first job");
+        assert_eq!(
+            rig.cs[0].view_at(cell),
+            Some(&BlockView::SiteBoard { tasks: vec![(Job::DigWell.to_u8(), true), (Job::BuildRoof.to_u8(), false)] }),
+            "lent {lent}: the joiner is shown the jobs, and only the jobs, as the block view"
+        );
+        assert_eq!(rig.cs[0].world.site_boards.get(&at).map(|b| &b.tasks), Some(&want), "lent {lent}: in its own world");
+        let v = view_of(&rig.world().places.places[&key], false);
+        assert_eq!((v.asks, v.closed_asks), ([1, 3, 7], (1 << 2) | (1 << 5)), "lent {lent}: the asks ride the Place view, untouched by the jobs");
+    }
+}
+
 // ── The client's map rule, fed by hand ───────────────────────────────
 
 fn bare_client() -> (ChannelServerTransport, RemoteClient) {
@@ -269,6 +494,8 @@ fn view(key: PlaceKey, incarnation: u32, stage: u8) -> PlaceView {
         turning: NO_TURNING,
         step: 0,
         you_are_member: false,
+        asks: [0; 3],
+        closed_asks: 0,
     }
 }
 

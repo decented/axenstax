@@ -353,7 +353,7 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // S5's Bloomery (384) to 12.
     assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 12);
     assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 76, "64 fields + layout revision 12");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 104);
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 105);
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

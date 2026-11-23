@@ -88,14 +88,16 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // the Welcome): the same script, which reproduced all three 102 values exactly
     // again, gives the 103 fence and both messages. Protocol 104 (Tier 3 S3, the free
     // claim): the same script (sha256 over the layouts in `park.rs`), which reproduced all
-    // three 103 values exactly, gives the 104 fence and both messages below.
+    // three 103 values exactly, gives the 104 fence and both messages. Protocol 105 (Tier 3 S5,
+    // `PlaceView.asks` and `closed_asks`): the same script, which reproduced all three 104 values
+    // exactly, gives the 105 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "77c6aab665e4777dd01bada4343dda150ac33bcb000ab243ea1d79233fbf7beb"
+        "7b2f18050c268311650ab6dace0dfc029705834eed6fe3a013f70e91c97dd652"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -103,7 +105,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "7a31c29c0398a0dbd25e8281945264b4b3f2d2f8a849ea863da7d2ea27ebae15"
+        "94f7505b68d4a99ec557fc75ac2ac44c4aae97d7441821b89e5a3618e76c3c6c"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -120,7 +122,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "2f279f9ff7e06761d6c87b96cd06d27e929a17ff05751f95c9a7c3e4fe343827"
+        "674e0bc3822aa678d8f9d6842e67b2387ad0ccd2b34209ebf489bf2aa30f8ca4"
     );
 }
 

@@ -273,7 +273,8 @@ fn protocol_version_is_the_pinned_value() {
     // v102 — Tier 3 S1 (the Places slice): `WorldRules.pace`.
     // v103 — Tier 3 S2 (the Welcome): `ItemAction::Hearth`, `HearthOp::Welcome`, `ItemNote::NoSuchGuest`.
     // v104 — Tier 3 S3 (the free claim): `InputPacket.edit_free`, appended.
-    assert_eq!(protocol::PROTOCOL_VERSION, 104);
+    // v105 — Tier 3 S5 (the Bloomery and the Village stage): `PlaceView.asks` and `closed_asks`, appended.
+    assert_eq!(protocol::PROTOCOL_VERSION, 105);
 }
 
 #[test]

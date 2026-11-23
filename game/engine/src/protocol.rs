@@ -3151,8 +3151,8 @@ pub struct ServerAnnouncePacket {
 ///
 ///   Packet 80, `PlaceState` (step 5a), server to client: `PlaceStatePacket { seq, full,
 ///   places: Vec<PlaceView>, gone: Vec<PlaceGone> }` (at most 64 of each list per packet),
-///   the Places in the joiner's interest. A `PlaceView` is 23 bincode bytes of bits and a
-///   coarse step, never a name, a key or a progress value. The first packet of a connection
+///   the Places in the joiner's interest. A `PlaceView` was 24 bincode bytes of bits and a
+///   coarse step (29 from v105, below), never a name, a key or a progress value. The first packet of a connection
 ///   is the one full snapshot; then changed-only, each packet numbered with the joiner's own
 ///   `seq`. An older peer drops the unknown tag, but the bump refuses it at join first.
 ///
@@ -3174,7 +3174,14 @@ pub struct ServerAnnouncePacket {
 ///   `block_changes` makes the input's edits malformed (all refused). A v103 peer cannot decode the
 ///   longer input, so the bump refuses it at join. S3's other wire item is the Strict action's
 ///   `free` (`ActionIntent::Edit` and `DoorPlace`, appended), in this same version.
-pub const PROTOCOL_VERSION: u32 = 104;
+/// - v105 (2026-11-23, Tier 3 S5, the Bloomery and the Village stage): `PlaceView` (packet 80)
+///   appends `asks: [u8; 3]` (the Place's current asks, 0 an empty slot) and `closed_asks: u16`
+///   (bit N set while ask N, shown at the previous recount, is closed until the next one; never
+///   saved). A view is 29 bincode bytes. `PlaceSent::plan` sends any view difference on the next
+///   beat, so an ask-only change needs no new rule. This is S5's only wire change (block 384 rides
+///   it; `ItemAction` is unchanged). A v104 peer cannot decode the longer view, so the bump refuses
+///   it at join.
+pub const PROTOCOL_VERSION: u32 = 105;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3388,7 +3395,8 @@ mod tests {
         // v101 — off-hand plan slice 2: the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
         // v102 — Tier 3 S1: `WorldRules.pace` (packets 80 and 82 and block 381 follow in the same version).
         // v103 — Tier 3 S2: `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
-        assert_eq!(super::PROTOCOL_VERSION, 104);
+        // v104 — Tier 3 S3: `InputPacket.edit_free`, appended.
+        assert_eq!(super::PROTOCOL_VERSION, 105);
     }
 
     #[test]
@@ -4174,7 +4182,8 @@ mod tests {
         // v101 (off-hand plan slice 2): the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
         // v102 (Tier 3 S1, the Places slice): `WorldRules.pace`, appended last.
         // v103 (Tier 3 S2, the Welcome): `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
-        assert_eq!(PROTOCOL_VERSION, 104);
+        // v104 (Tier 3 S3, the free claim): `InputPacket.edit_free`, appended.
+        assert_eq!(PROTOCOL_VERSION, 105);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
