@@ -49,6 +49,20 @@ const KEY: PlaceKey = PlaceKey::new(2, 2);
 // ── The system runs ─────────────────────────────────────────────────────
 
 #[test]
+fn the_live_places_recount_reads_working_mills_and_keeps_their_records() {
+    let mut h = host(2);
+    stand(&mut h, HOME);
+    place_hearth(&mut h.server.world, (40, 64, 40), &FOUNDER).unwrap();
+    for (x, block) in [(41, block::SAWMILL), (42, block::STONE_MILL)] {
+        h.place_power_block(x, 64, 40, block, crate::meta::Facing::North);
+        h.server.world.places.machines.get_mut(&(x, 64, 40)).unwrap().last_output_tick = Some(1);
+    }
+    h.tick(20);
+    assert_eq!(place(&h, KEY).capacity[1..3], [2, 3]);
+    assert_eq!(h.server.world.places.machines.len(), 2);
+}
+
+#[test]
 fn the_places_system_runs_on_a_dedicated_server() {
     let mut h = host(2);
     stand(&mut h, HOME);

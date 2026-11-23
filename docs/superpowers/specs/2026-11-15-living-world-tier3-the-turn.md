@@ -795,6 +795,8 @@ records [D] (S3 spec check, 2026-11-18). `Gaps` holds
 the figures §4.7's ask conditions read: food crop kinds counted, animal kinds counted, the kitchen and Feast marks, and
 per rung the working machines and (Wood) the grove term.
 
+The live Places phase keeps the Works records available to the world-backed reader throughout each recount.
+
 **Working.** One rule for every Works block: it counts towards capacity if it put out an item within the last 24,000
 ticks of the world tick counter: `last_output_tick` is `Some(t)` and `tick_counter.checked_sub(t)` is `Some(age)` with
 `age < 24,000`. A block that has never put anything out (`None`) never counts, so an unpowered mill in a world's first

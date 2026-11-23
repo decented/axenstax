@@ -131,11 +131,15 @@ pub fn run(
     };
     // The table and the memo come out of the world so the reads can borrow it whole.
     let mut places = std::mem::take(&mut world.places);
+    // The recount reads Works records through WorldReads while the step mutates
+    // the Place rows. Keep the records on the world for the duration of the step.
+    world.places.machines = std::mem::take(&mut places.machines);
     let mut memo = std::mem::take(&mut world.places_memo);
     {
         let mut reads = WorldReads::new(world, &mut memo, biome_gen, registry, ecs, bodies, tick_counter);
         step_places(&mut places, &ctx, &mut reads);
     }
+    places.machines = std::mem::take(&mut world.places.machines);
     world.places = places;
     world.places_memo = memo;
     // T §7.2: the names of the bodies standing in a Place, into their rows, after the step.
