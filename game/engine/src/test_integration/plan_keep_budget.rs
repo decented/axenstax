@@ -10,12 +10,15 @@
 //! lengths measured here, the engine's own deflated encoding of each award, never through the admission's
 //! own cache.
 //!
-//! A "resumed" build (an anchor that a restore brings back) is an anchor put into the world directly, and a
-//! world resumed awake is a role switched from Asleep to Keeps, as entry does; the real reopen legs are step
-//! F2's (its notes list them).
+//! A "resumed" build (an anchor that a restore brings back) is first an anchor put into the world directly,
+//! and a world resumed awake a role switched from Asleep to Keeps, as entry does; each of those tests then
+//! repeats it through a real save and reopen (`plan_keep_save`'s `fresh` / `open_as` / `reopen`: the world is
+//! written by `GameServer::try_save` and opened again by `initial_load`, its role fixed before the load).
 
 use super::builder::spawn_builder_at;
 use super::plan_keep::{anchor_data, assert_copies, design, generate_village, host, plaque_of};
+use super::plan_keep_save::{fresh as fresh_world, open_as, reopen};
+use crate::save::WorldsRootGuard;
 use crate::block;
 use crate::builder::{self, CommissionOrder, CommissionRefusal, CommissionStatus};
 use crate::inventory::Inventory;
@@ -575,6 +578,23 @@ fn a_commissioned_anchor_holds_room_only_while_its_builder_lives() {
     };
     refused_at_both(&mut fresh(true), &b, site(1), "A's commission is live");
     admitted_at_each(&|| fresh(false), &b, site(1), "A's anchor has no Builder");
+
+    // The real reopen: the world is saved once Builder A has made its anchor. A save carries no ordinary
+    // villager (`GameServer::initial_load` restores tamed pets only), so the reopened anchor has no Builder.
+    let _g = WorldsRootGuard::new("keep-budget-builder-reopen");
+    let mut h = fresh_world("w");
+    let villager = try_confirm(&mut h, &a, site(0)).expect("A's commission");
+    drive(&mut h, villager, |s| matches!(s, Some(CommissionStatus::Building { .. })));
+    assert!(h.server.world.construction_anchors[&site(0)].builder_credit.is_some(), "the Builder has made its anchor");
+    refused_at_both(&mut h, &b, site(1), "A's commission is live in the saved session");
+    h.server.try_save().unwrap();
+    drop(h);
+    let probe = reopen("w");
+    assert!(probe.server.world.construction_anchors[&site(0)].builder_credit.is_some(), "A's anchor came back");
+    let live = probe.server.ecs.query::<&VillagerComponent>().iter().filter(|(_, v)| v.commission.is_some()).count();
+    assert_eq!(live, 0, "with no Builder");
+    drop(probe);
+    admitted_at_each(&|| reopen("w"), &b, site(1), "after a real reopen");
 }
 
 #[test]
@@ -660,7 +680,7 @@ fn a_start_that_adds_nothing_is_allowed_when_village_awards_have_taken_the_keep_
     refused_at_both(&mut h, &b, site(3), "a distinct design");
 }
 
-// ── Resumed builds (in memory; F2 adds the reopen) ──────────────────
+// ── Resumed builds (in memory, then through a real reopen) ──────────
 
 #[test]
 fn a_build_started_asleep_at_a_full_keep_and_resumed_awake_counts_binds_and_keeps_others_out() {
@@ -678,6 +698,25 @@ fn a_build_started_asleep_at_a_full_keep_and_resumed_awake_counts_binds_and_keep
     let cell = finish(&mut h, &b, site(1));
     assert_copies(&mut h.server.world, cell, &washed(&b), "the resumed build");
     refused_at_both(&mut h, &c, site(2), "B finished: its plaque holds its room");
+
+    // The real legs: B is started in a world opened asleep (as a two-world host's owning server opens it),
+    // that world is saved, and it is opened again awake.
+    let _g = WorldsRootGuard::new("keep-budget-asleep-reopen");
+    let mut h = fresh_world("w");
+    assert_eq!(try_auto(&mut h, &a, site(0)), Ok(site(0)));
+    finish(&mut h, &a, site(0));
+    h.server.try_save().unwrap();
+    drop(h);
+    let mut asleep = open_as("w", KeepRole::Asleep);
+    assert_eq!(try_auto(&mut asleep, &b, site(1)), Ok(site(1)), "opened asleep: not asked");
+    asleep.server.try_save().unwrap();
+    drop(asleep);
+    let mut back = reopen("w");
+    assert!(back.server.world.construction_anchors.contains_key(&site(1)), "B came back under way");
+    refused_at_both(&mut back, &c, site(2), "B resumed by a real reopen");
+    let cell = finish(&mut back, &b, site(1));
+    assert_copies(&mut back.server.world, cell, &washed(&b), "the resumed build, after a reopen");
+    refused_at_both(&mut back, &c, site(2), "B finished after a reopen");
 }
 
 #[test]
@@ -696,4 +735,22 @@ fn a_resumed_build_holds_its_share_before_it_finishes() {
     };
     refused_at_both(&mut fresh(false), &b, site(1), "A resumed and under way");
     admitted_at_each(&|| fresh(true), &b, site(1), "A cancelled");
+
+    // The real leg: A's anchor is saved under way and brought back by a reopen.
+    let _g = WorldsRootGuard::new("keep-budget-resumed-reopen");
+    let mut h = fresh_world("w");
+    prepare(&mut h, &a, site(0));
+    h.server.world.construction_anchors.insert(site(0), anchor_data(a.clone(), site(0)));
+    h.server.try_save().unwrap();
+    drop(h);
+    let mut back = reopen("w");
+    assert!(back.server.world.construction_anchors.contains_key(&site(0)), "A came back under way");
+    refused_at_both(&mut back, &b, site(1), "A resumed by a real reopen");
+    let cancelled = || {
+        let mut h = reopen("w");
+        let mut inv = Inventory::new();
+        let _ = plan::cancel_build(&mut h.server.world, site(0), &mut inv);
+        h
+    };
+    admitted_at_each(&cancelled, &b, site(1), "A cancelled after the reopen");
 }

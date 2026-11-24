@@ -230,3 +230,87 @@ fn game_harness_a_no_lend_hosts_own_world_sleeps_until_it_is_entered_again() {
     assert!(game.state.hosted_server.is_none());
     assert_eq!(game.state.world.plan_keep.role(), KeepRole::Keeps, "entered again: it keeps");
 }
+
+/// The field 65 bytes in `name`'s `world.dat`.
+fn keep_field(name: &str) -> Vec<u8> {
+    let bytes = std::fs::read(crate::save::world_dir(name).join("world.dat")).expect("world.dat");
+    bincode::serialize(&crate::save::read_world_save(&bytes).expect("reads").plan_keep).unwrap()
+}
+
+/// Tier 3 S6a F2b — `a_two_world_hosts_keep_sleeps` on the host client's own world (the owning server's
+/// legs are `test_integration::plan_keep_save::a_two_world_hosts_keep_sleeps`): a world saved awake with a
+/// bound plaque is entered, a real `--no-lend` host is started over it (the client world sleeps), and a
+/// one-cell build, whose last stamp and plaque share a cell, is finished there by the game's own hosted
+/// ticks: it gets its lineage row and no binding, and the row stands after the real loopback has drained
+/// (the host's edits to its owning server, and the server's changes applied back to the client world) and
+/// after a reopen. The plaque bound before the session keeps its binding, no copy is taken, and the save
+/// writes the keep back byte for byte.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_two_world_hosts_keep_sleeps() {
+    use crate::hosted_server::{HostWorld, HostedServer, RemoteTransport};
+    isolate_saves();
+    let _flag = crate::hosted_server::NoLendForTest::on();
+    let name = unique("two-world-host");
+    let mut game = HeadlessGame::boot_into_world(&name);
+    let before_plan = design("Bound Before");
+    build_and_copy(&mut game, &before_plan, "before the session");
+    let at = game.state.players[0].player.pos.as_ivec3();
+    let bound = (at.x + 4 + 1, at.y + 3 + 1, at.z + 4);
+    assert!(game.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
+    let before = keep_field(&name);
+    game.reopen_world(&name);
+    assert_eq!(game.state.world.plan_keep.role(), KeepRole::Keeps);
+
+    let s = &mut game.state;
+    let host = HostedServer::start_host(1, s.world_name.clone(), s.biome_gen.seed, 0, RemoteTransport::WebSocket { port: 0 }, HostWorld::Owned)
+        .expect("a --no-lend host");
+    assert_eq!(host.server.world.plan_keep.role(), KeepRole::Asleep, "its owning server sleeps");
+    s.hosted_server = Some(host);
+    s.fix_keep_role();
+    assert_eq!(game.state.world.plan_keep.role(), KeepRole::Asleep, "the host's own world sleeps");
+    assert!(game.state.world.plan_keep.binding(bound).is_some(), "the plaque bound before the session keeps its binding");
+    assert_eq!(crate::plan_copy::body_for(&mut game.state.world, bound), Err(crate::plan_copy::CopyRefusal::Asleep));
+
+    // A one-cell build, finished by the game's own hosted ticks.
+    let mut one = design("One Cell");
+    one.cells.truncate(1);
+    (one.width, one.depth, one.height) = (1, 1, 1);
+    one.derivation_chain[0].plan_hash = crate::plan::content_hash(&one);
+    let at = game.state.players[0].player.pos.as_ivec3();
+    let anchor = (at.x - 6, at.y + 3, at.z - 6);
+    game.state.world.set_block(anchor.0, anchor.1, anchor.2, block::STONE);
+    game.state.world.construction_anchors.insert(
+        anchor,
+        ConstructionAnchorData {
+            plan: one.clone(),
+            rotations: 0,
+            anchor,
+            placed_index: 0,
+            locked_materials: Vec::new(),
+            is_creative_build: true,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    );
+    for _ in 0..100 {
+        if !game.state.world.construction_anchors.contains_key(&anchor) {
+            break;
+        }
+        game.logical_ticks(4);
+    }
+    assert!(!game.state.world.construction_anchors.contains_key(&anchor), "the one-cell build finished");
+    let cell = (anchor.0, anchor.1 + 1, anchor.2);
+    game.logical_ticks(40);
+    let w = &game.state.world;
+    assert_eq!(w.get_block(cell.0, cell.1, cell.2), block::ARCHITECT_PLAQUE, "its plaque");
+    assert_eq!(w.architect_plaques.get(&cell).map(|r| &r.chain), Some(&one.derivation_chain), "the row, after the loopback drained");
+    assert_eq!(w.plan_keep.binding(cell), None, "and no binding");
+    assert!(w.plan_keep.binding(bound).is_some(), "the earlier binding stands");
+
+    assert!(game.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
+    assert_eq!(keep_field(&name), before, "the keep is saved back byte for byte");
+    game.reopen_world(&name);
+    assert!(game.state.world.architect_plaques.contains_key(&cell), "the one-cell build's row after a reopen");
+}

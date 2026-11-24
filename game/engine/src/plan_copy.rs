@@ -50,8 +50,9 @@ pub fn body_for(world: &mut World, cell: (i32, i32, i32)) -> Result<PlanData, Co
     }
 }
 
-/// A stored blob as the Plan it must be, or `None`.
-fn checked(blob: &[u8], marker: [u8; 32]) -> Option<PlanData> {
+/// A stored blob as the Plan it must be, or `None`. The one check of a kept body: at use here, and at the
+/// export funnel (`plan_keep_save::rewrite_for_export`).
+pub(crate) fn checked(blob: &[u8], marker: [u8; 32]) -> Option<PlanData> {
     use bincode::Options;
     let max = crate::plan_wash::MAX_KEEPABLE_BYTES;
     let payload = crate::plan_keep::inflate_bounded(blob, max)?;

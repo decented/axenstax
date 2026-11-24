@@ -15,6 +15,12 @@
 //! **Migration** (decision 6): when a save whose field is `None` is restored awake, each plaque row that
 //! equals `ArchitectPlaqueData::from_plan(P)` of a shipped Plan `P` (chain, origin and no builder credit:
 //! the whole row) is bound to `award_shipped(P)`, with `generated` false.
+//!
+//! **The export pass** (decision 2, at the export funnel `world_archive::pack_world_for_export`, which also
+//! re-exports an archive's `WorldSave` without the world being opened): the author preflight reads each kept
+//! blob under the Plan store's own 16 MiB bound and without the marker check ([`export_reading`]); then every
+//! kept body is checked as at use and written again from its decoded form ([`rewrite_for_export`]), and one
+//! that fails goes with its bindings. `None` stays `None`.
 
 use crate::plan_keep::{KeepRole, PlanKeep, PlaquePlan};
 use crate::save::WorldSave;
@@ -209,4 +215,54 @@ fn migrate(world: &mut World) {
     if !found.is_empty() {
         log::info!("plan keep: bound {} plaque(s) from before the keep to their shipped Plans", found.len());
     }
+}
+
+// ── The export pass (decision 2) ────────────────────────────────────
+
+/// The export preflight's reading of one kept blob: inflated under the Plan store's own bound
+/// (`MAX_PRIVATE_BODY_BYTES`, 16 MiB), not the 1 MiB keepable bound, and decoded with the store's options
+/// (fixint, the same limit, no bytes left over) but **without** the marker check. So a body whose bytes were
+/// changed after it was kept (an author written into it changes its hash, and can take it past 1 MiB) is
+/// still read. `None`: the blob does not inflate within the bound or does not decode; it is not a Plan and
+/// names no one ([`rewrite_for_export`] removes it).
+pub(crate) fn export_reading(blob: &[u8]) -> Option<crate::plan::PlanData> {
+    use bincode::Options;
+    let max = crate::action_capacity::MAX_PRIVATE_BODY_BYTES as u64;
+    let payload = crate::plan_keep::inflate_bounded(blob, max)?;
+    bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .with_limit(max)
+        .reject_trailing_bytes()
+        .deserialize(&payload)
+        .ok()
+}
+
+/// The preflight over field 65: whether any kept body, read by [`export_reading`], is a Plan `names` says
+/// names an author. Read-only.
+pub(crate) fn keep_names_an_author(
+    keep: &Option<SavedPlanKeep>,
+    names: impl Fn(&crate::plan::PlanData) -> bool,
+) -> bool {
+    keep.as_ref()
+        .is_some_and(|k| k.bodies.iter().any(|b| export_reading(&b.body).is_some_and(|p| names(&p))))
+}
+
+/// The rewrite of field 65 for a world that leaves the machine, after the preflight: every kept body is
+/// checked as at use (`plan_copy::checked`: inflates within 1 MiB with nothing after its stream, decodes
+/// with nothing left over, hashes to its marker, is keepable) and written again from its decoded form, the
+/// engine's own encoding; one that fails is removed with every binding that names its marker. So no byte of
+/// a blob the checks did not read is repacked. `None` stays `None`.
+pub(crate) fn rewrite_for_export(keep: &mut Option<SavedPlanKeep>) {
+    let Some(k) = keep else { return };
+    let mut failed = BTreeSet::new();
+    for b in &mut k.bodies {
+        match crate::plan_copy::checked(&b.body, b.marker) {
+            Some(body) => b.body = crate::plan_keep::deflate(&crate::plan_keep::encode(&body)).into_vec(),
+            None => {
+                failed.insert(b.marker);
+            }
+        }
+    }
+    k.bodies.retain(|b| !failed.contains(&b.marker));
+    k.plaques.retain(|p| !failed.contains(&p.marker));
 }

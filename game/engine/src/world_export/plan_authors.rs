@@ -135,12 +135,13 @@ pub(super) fn save_holds_a_plan_author(save: &WorldSave) -> bool {
         block_authors: _, region_use: _, plan_builds: _, plot_succession: _, site_boards: _,
         // Field 64 holds the Place table (cells, counts, keys): no Plan, no item.
         places: _,
-        // Field 65 (the keep) holds deflated Plan bodies. BRIDGE: scanned for authors by S6a step F2b
-        // (decision 2's export preflight); until then nothing here reads it.
-        plan_keep: _,
+        // Field 65 (the keep) holds deflated Plan bodies, read first (decision 2): each blob under the
+        // store's 16 MiB bound and without the marker check (`plan_keep_save::export_reading`).
+        plan_keep,
     } = save;
 
-    inventory.iter().any(saved_slot_names_an_author)
+    crate::plan_keep_save::keep_names_an_author(plan_keep, plan_names_an_author)
+        || inventory.iter().any(saved_slot_names_an_author)
         || players.iter().any(player_names_an_author)
         || player_offhands.as_ref().is_some_and(|slots| slots.iter().any(saved_slot_names_an_author))
         || furnaces.iter().any(|f| {

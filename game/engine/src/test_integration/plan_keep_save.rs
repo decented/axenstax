@@ -25,7 +25,7 @@ type Cell = (i32, i32, i32);
 const Y: i32 = 64;
 
 /// A new world named `name` in the current worlds root, its machines running.
-fn fresh(name: &str) -> TestHost {
+pub(super) fn fresh(name: &str) -> TestHost {
     let mut s = GameServer::new(0, name.into(), 42);
     s.simulates_block_machines = true;
     TestHost::adopt(s)
@@ -33,7 +33,7 @@ fn fresh(name: &str) -> TestHost {
 
 /// The world `name` opened again by the real opener, in a world whose role is `role` (fixed before the
 /// load, as entry fixes it).
-fn open_as(name: &str, role: KeepRole) -> TestHost {
+pub(super) fn open_as(name: &str, role: KeepRole) -> TestHost {
     let mut s = GameServer::new(0, name.into(), 42);
     s.world.plan_keep.set_role(role);
     s.initial_load().expect("the world opens");
@@ -41,7 +41,7 @@ fn open_as(name: &str, role: KeepRole) -> TestHost {
     TestHost::adopt(s)
 }
 
-fn reopen(name: &str) -> TestHost {
+pub(super) fn reopen(name: &str) -> TestHost {
     open_as(name, KeepRole::Keeps)
 }
 
@@ -49,11 +49,11 @@ fn dat(name: &str) -> std::path::PathBuf {
     world_dir(name).join("world.dat")
 }
 
-fn saved(name: &str) -> WorldSave {
+pub(super) fn saved(name: &str) -> WorldSave {
     save::read_world_save(&std::fs::read(dat(name)).unwrap()).expect("world.dat reads")
 }
 
-fn write_saved(name: &str, s: &WorldSave) {
+pub(super) fn write_saved(name: &str, s: &WorldSave) {
     std::fs::write(dat(name), encode_world_save(s).unwrap()).unwrap();
 }
 
@@ -63,7 +63,7 @@ fn field_bytes(name: &str) -> Vec<u8> {
 }
 
 /// `name`'s `world.dat` as a build before field 65 wrote it: the first 64 fields, under footer 76.
-fn as_footer_76(name: &str) {
+pub(super) fn as_footer_76(name: &str) {
     let bytes = std::fs::read(dat(name)).unwrap();
     let (body, version) = split_save_footer(&bytes);
     assert_eq!(version, Some(SAVE_FORMAT_VERSION));
@@ -72,12 +72,12 @@ fn as_footer_76(name: &str) {
     std::fs::write(dat(name), body).unwrap();
 }
 
-fn hut() -> PlanData {
+pub(super) fn hut() -> PlanData {
     crate::satoshi::starter_hut_plan()
 }
 
 /// A plaque block at `cell` with `row` as its lineage row, as an older engine left it.
-fn old_row(w: &mut World, cell: Cell, row: ArchitectPlaqueData) {
+pub(super) fn old_row(w: &mut World, cell: Cell, row: ArchitectPlaqueData) {
     w.set_block(cell.0, cell.1 - 1, cell.2, block::STONE);
     w.set_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
     w.architect_plaques.insert(cell, row);
@@ -92,7 +92,7 @@ fn regenerate(w: &mut World, c: Cell, bg: &crate::biome::BiomeGenerator) {
 }
 
 /// A kept body's stored bytes, as the engine writes them.
-fn blob(award: &PlanData) -> Vec<u8> {
+pub(super) fn blob(award: &PlanData) -> Vec<u8> {
     plan_keep::deflate(&plan_keep::encode(award)).to_vec()
 }
 
@@ -532,8 +532,8 @@ fn a_kept_body_that_matches_its_marker_but_is_not_an_award_or_not_sound_is_refus
 }
 
 /// The copy path's inflation is a bounded read: with a small bound injected, a blob that would expand far
-/// past it is refused after at most bound + 1 bytes have been read from the inflater. (Export's preflight
-/// is step F2b's.)
+/// past it is refused after at most bound + 1 bytes have been read from the inflater, on the copy path and
+/// on export's preflight.
 #[test]
 fn inflating_reads_no_more_than_its_bound_and_one_byte() {
     const BOUND: u64 = 4096;
@@ -546,6 +546,17 @@ fn inflating_reads_no_more_than_its_bound_and_one_byte() {
     assert_eq!(plan_keep::InflateForTest::inflations(), 1);
     let read = plan_keep::InflateForTest::last_read();
     assert!(read > 0 && read <= BOUND + 1, "{read} bytes read from the inflater");
+
+    // Export's preflight (its own 16 MiB bound, here the injected one): the same blob names no one, and is
+    // refused after at most the bound and one byte.
+    let keep = Some(SavedPlanKeep {
+        bodies: vec![SavedKeptPlan { marker: m, body: plan_keep::deflate(&vec![0u8; 8 << 20]).into_vec() }],
+        plaques: vec![SavedPlaquePlan { x: cell.0, y: cell.1, z: cell.2, marker: m, generated: false }],
+    });
+    assert!(!crate::plan_keep_save::keep_names_an_author(&keep, |_| true), "not read as a Plan");
+    assert_eq!(plan_keep::InflateForTest::inflations(), 2);
+    let read = plan_keep::InflateForTest::last_read();
+    assert!(read > 0 && read <= BOUND + 1, "export: {read} bytes read from the inflater");
 }
 
 // ── Lifetime and the digest ─────────────────────────────────────────
@@ -945,14 +956,118 @@ fn a_save_cut_after_a_build_finishes_rebinds_when_the_build_finishes_again() {
     assert_eq!(body_for(&mut back.server.world, cell), Ok(washed(&a)), "and binds");
 }
 
+/// A design of three cells of oak planks (so a chunk written after it shows it), its own self link in its
+/// chain.
+fn planks(name: &str) -> PlanData {
+    let mut p = design(name, 3);
+    for c in &mut p.cells {
+        c.block_id = block::OAK_PLANKS;
+    }
+    p.derivation_chain[0].plan_hash = plan::content_hash(&p);
+    p
+}
+
+/// The recorded limit of decision 4 (decision 13), pinned in both forms of each cut so a later fix changes
+/// them on purpose. Nothing in a chunk says which installation its plaque block is.
+///
+/// The writer's cut (`save::SAVE_CUT_AFTER_CHUNKS`: the chunks are written, `world.dat` is not): (a) a
+/// Mason's Mark placed by hand over a broken plaque A since the last whole save, (b) build B finished over
+/// plaque A since then. Reopened, the chunk shows the newer blocks and `world.dat` still binds A: the plaque
+/// serves A's Plan until a build is finished there again.
+///
+/// The reverse cut (a dedicated save in which the plaque's chunk write fails while `world.dat` commits,
+/// `GameServer::commit_world_files`): the old chunk still holds plaque A's block, and (a) the newer
+/// `world.dat` describes a hand-placed Mark there, so plaque A has no binding and no row; or (b) it describes
+/// finished build B there, whose row and binding stand and are kept by the sweep.
+#[test]
+fn a_save_cut_after_a_plaque_was_replaced_serves_the_older_plan_until_rebuilt() {
+    let _g = WorldsRootGuard::new("keep-cut-replaced");
+    let at = (6, Y, 6);
+    let probe = (2, Y, 2);
+    for built_over in [false, true] {
+        let form = if built_over { "build B over A" } else { "a Mark over broken A" };
+        let name = if built_over { "cut-b" } else { "cut-mark" };
+        let (a, b) = (design("Older A", 3), planks(&format!("Newer B {name}")));
+        // The writer's cut.
+        let mut h = fresh(name);
+        let cell = build(&mut h, &a, at);
+        h.server.try_save().unwrap();
+        if built_over {
+            assert_eq!(build(&mut h, &b, at), cell, "{form}: B's plaque is at A's cell");
+            assert_eq!(body_for(&mut h.server.world, cell), Ok(washed(&b)), "{form}: B is installed in memory");
+        } else {
+            h.server.world.place_player_block(cell.0, cell.1, cell.2, block::AIR);
+            h.server.world.place_player_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
+            assert_eq!(body_for(&mut h.server.world, cell), Err(CopyRefusal::NotKept), "{form}: the Mark has no Plan");
+        }
+        h.server.world.set_block(probe.0, probe.1, probe.2, block::GLASS);
+        save::SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(1)));
+        let cut = h.server.try_save();
+        save::SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
+        assert!(cut.is_err(), "{form}: the save was cut");
+        drop(h);
+        let mut back = reopen(name);
+        assert_eq!(back.server.world.get_block(probe.0, probe.1, probe.2), block::GLASS, "{form}: the chunk was written");
+        if built_over {
+            assert_eq!(back.server.world.get_block(at.0, at.1 + 1, at.2), block::OAK_PLANKS, "{form}: the chunk shows B");
+        }
+        assert_eq!(back.server.world.get_block(cell.0, cell.1, cell.2), block::ARCHITECT_PLAQUE);
+        back.tick(8);
+        assert_eq!(body_for(&mut back.server.world, cell), Ok(washed(&a)), "{form}: the older Plan, after the sweep");
+        let rebuilt = planks(&format!("Rebuilt {name}"));
+        assert_eq!(build(&mut back, &rebuilt, at), cell);
+        assert_eq!(body_for(&mut back.server.world, cell), Ok(washed(&rebuilt)), "{form}: until a build finishes there");
+
+        // The reverse cut, on a dedicated server's save.
+        let name = if built_over { "rev-b" } else { "rev-mark" };
+        let mut h = fresh(name);
+        let cell = build(&mut h, &a, at);
+        h.server.world.set_block(40, Y, 5, block::STONE); // a second chunk, which saves
+        h.server.try_save().unwrap();
+        if built_over {
+            assert_eq!(build(&mut h, &b, at), cell);
+        } else {
+            h.server.world.place_player_block(cell.0, cell.1, cell.2, block::AIR);
+            h.server.world.place_player_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
+        }
+        h.server.world.set_block(40, Y + 1, 5, block::GLASS);
+        let (cx, cy, cz) = (cell.0.div_euclid(16), cell.1.div_euclid(16), cell.2.div_euclid(16));
+        let blocked = world_dir(name).join("chunks").join(format!("{cx}_{cy}_{cz}.chunk.tmp"));
+        std::fs::create_dir_all(&blocked).unwrap();
+        let err = h.server.try_save().expect_err("the plaque's chunk write fails");
+        assert!(err.contains("world.dat written"), "{form}: world.dat commits: {err}");
+        std::fs::remove_dir_all(&blocked).unwrap();
+        drop(h);
+        let mut back = reopen(name);
+        assert_eq!(back.server.world.get_block(40, Y + 1, 5), block::GLASS, "{form}: the other chunk saved");
+        if built_over {
+            assert_eq!(back.server.world.get_block(at.0, at.1 + 1, at.2), block::STONE, "{form}: the old chunk has A");
+        }
+        assert_eq!(back.server.world.get_block(cell.0, cell.1, cell.2), block::ARCHITECT_PLAQUE, "{form}: plaque A's block");
+        back.tick(8);
+        let w = &mut back.server.world;
+        if built_over {
+            assert_eq!(w.architect_plaques[&cell].chain, b.derivation_chain, "{form}: B's row stands");
+            assert_eq!(body_for(w, cell), Ok(washed(&b)), "{form}: B's binding stands, kept by the sweep");
+        } else {
+            assert_eq!(w.plan_keep.binding(cell), None, "{form}: plaque A has no binding");
+            assert!(!w.architect_plaques.contains_key(&cell), "{form}: and no row");
+            assert_eq!(body_for(w, cell), Err(CopyRefusal::NotKept), "{form}: and no copy");
+        }
+    }
+}
+
 // ── Two-world hosts (the keep asleep) ───────────────────────────────
 
 /// A world opened asleep, as a two-world host's owning server opens it (`HostedServer::start_inner` fixes
 /// the role before the load): a plaque bound before the session keeps its binding and its row through a
 /// visit to its pristine village column, through its own break, and through a save, byte for byte; a build
 /// finished there gets its row and no binding, and a one-cell build's lineage row survives a reopen;
-/// admission refuses nothing. (The loopback leg and the window's asleep line are a two-world host's and
-/// step F3's.)
+/// admission refuses nothing. Then the same on a real two-world host's owning server
+/// (`HostedServer::start`: a local seat and its own world, `HostWorld::Owned`, as `--no-lend` starts one)
+/// restoring a saved world: the joiner's break arrives through the wire and the host's own edits through
+/// the real loopback (the host's `ClientInput` on its local seat). The host client's own world is the GPU
+/// twin's (`game_harness_a_two_world_hosts_keep_sleeps`); the window's asleep line is step F3's.
 #[test]
 fn a_two_world_hosts_keep_sleeps() {
     let _g = WorldsRootGuard::new("keep-two-world");
@@ -989,6 +1104,82 @@ fn a_two_world_hosts_keep_sleeps() {
     assert!(again.server.world.architect_plaques.contains_key(&ocell), "the one-cell build's row after a reopen");
     assert!(again.server.world.architect_plaques.contains_key(&mcell), "the broken plaque's row too");
     let s = saved("w").plan_keep.unwrap();
+    assert!(s.plaques.iter().any(|p| (p.x, p.y, p.z) == vcell && p.marker == vbinding.marker), "the village binding");
+    assert!(s.plaques.iter().any(|p| (p.x, p.y, p.z) == mcell), "and the broken plaque's");
+    drop(again);
+    owning_server_leg();
+}
+
+/// `a_two_world_hosts_keep_sleeps` on a real owning server of a two-world host, over a world saved awake.
+fn owning_server_leg() {
+    use super::joiner_authority::{join_guest, send_edits, send_host_edits};
+    use crate::hosted_server::{HostedServer, RemoteTransport};
+    let mut h = fresh("host");
+    let (bg, village) = super::plan_keep::generate_village(&mut h.server.world);
+    let vcell = village[0];
+    let vbinding = h.server.world.plan_keep.binding(vcell).expect("bound before the session");
+    let mine = design("Before The Host", 3);
+    let mcell = build(&mut h, &mine, (6, Y, 6));
+    h.server.try_save().unwrap();
+    drop(h);
+    let before = field_bytes("host");
+
+    let mut hs = HostedServer::start(1, "host".into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).expect("starts");
+    assert!(hs.mirrors_host_plots(), "a two-world host's owning server");
+    let w = &hs.server.world;
+    assert_eq!(w.plan_keep.role(), KeepRole::Asleep, "fixed before its restore");
+    assert_eq!(w.get_block(mcell.0, mcell.1, mcell.2), block::ARCHITECT_PLAQUE, "the saved plaque is loaded");
+    assert_eq!(w.plan_keep.binding(mcell), None, "asleep: the maps stay empty, the field is carried");
+    assert_eq!(body_for(&mut hs.server.world, mcell), Err(CopyRefusal::Asleep), "no copy is taken");
+
+    // A joiner breaks the player's plaque, through the wire.
+    let (client, slot) = join_guest(&mut hs, "Visitor");
+    hs.server.players[slot].player.pos = glam::Vec3::new(mcell.0 as f32 + 2.5, mcell.1 as f32, mcell.2 as f32 + 0.5);
+    send_edits(&hs, &client, slot, 1, &[(mcell, block::AIR)]);
+    for _ in 0..4 {
+        hs.tick();
+    }
+    assert_eq!(hs.server.world.get_block(mcell.0, mcell.1, mcell.2), block::AIR, "the joiner's break landed");
+    assert!(hs.server.world.architect_plaques.contains_key(&mcell), "its row stays, as before S6a");
+
+    // The pristine village column is visited.
+    regenerate(&mut hs.server.world, vcell, &bg);
+    assert!(hs.server.world.architect_plaques.contains_key(&vcell), "the village row");
+    assert_eq!(hs.server.world.plan_keep.binding(vcell), None, "and no binding: the installer binds nothing asleep");
+
+    // A one-cell build finished there, then the host's own stamp and plaque over that cell through the
+    // real loopback.
+    let one = design("One Cell Host", 1);
+    let at = (30, Y, 6);
+    hs.server.world.set_block(at.0, at.1, at.2, block::STONE);
+    hs.server.world.construction_anchors.insert(at, anchor_data(one.clone(), at));
+    let ocell = plan::complete_build(&mut hs.server.world, at).and_then(|d| d.plaque).expect("a plaque");
+    assert_eq!(ocell, (at.0, at.1 + 1, at.2), "the stamp's cell");
+    assert_eq!(hs.server.world.plan_keep.binding(ocell), None, "a row and no binding");
+    send_host_edits(&hs, 2, &[(ocell, block::STONE), (ocell, block::ARCHITECT_PLAQUE)]);
+    for _ in 0..4 {
+        hs.tick();
+    }
+    let w = &hs.server.world;
+    assert_eq!(w.get_block(ocell.0, ocell.1, ocell.2), block::ARCHITECT_PLAQUE, "the loopback drained");
+    assert_eq!(w.architect_plaques.get(&ocell).map(|r| &r.chain), Some(&one.derivation_chain), "the lineage row stands");
+    assert_eq!(w.plan_keep.binding(ocell), None);
+    hs.server.try_save().unwrap();
+    assert_eq!(field_bytes("host"), before, "the keep is saved back byte for byte");
+
+    // Neither admission site refuses anything there.
+    let _share = ShareForTest::set(0);
+    let server = std::mem::replace(&mut hs.server, GameServer::new(0, "unused".into(), 42));
+    drop(hs);
+    let mut th = TestHost::adopt(server);
+    assert_eq!(try_auto(&mut th, &wall("Host Auto"), site(2)), Ok(site(2)), "auto-build");
+    assert!(try_confirm(&mut th, &wall("Host Confirm"), site(3)).is_ok(), "Confirm");
+    drop(th);
+
+    let back = open_as("host", KeepRole::Asleep);
+    let w = &back.server.world;
+    assert!(w.architect_plaques.contains_key(&ocell), "the one-cell build's row after a reopen");
+    let s = saved("host").plan_keep.unwrap();
     assert!(s.plaques.iter().any(|p| (p.x, p.y, p.z) == vcell && p.marker == vbinding.marker), "the village binding");
     assert!(s.plaques.iter().any(|p| (p.x, p.y, p.z) == mcell), "and the broken plaque's");
 }
