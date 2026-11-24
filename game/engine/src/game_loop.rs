@@ -21523,7 +21523,11 @@ impl super::GameState {
                         .and_then(|p| p.parent_match)
                         .and_then(|(slot_idx, _kind)| {
                             self.players[pidx].inventory.slot(slot_idx).and_then(|s| {
-                                if let crate::item::Item::Plan(pd) = &s.item {
+                                // Tier 3 S6a (decision 1): rechecked as the parent is resolved for
+                                // display: the slot can now hold a non-Master (a plaque copy).
+                                if let crate::item::Item::Plan(pd) = &s.item
+                                    && pd.is_master
+                                {
                                     Some(pd.name.clone())
                                 } else {
                                     None
@@ -21531,6 +21535,13 @@ impl super::GameState {
                             })
                         });
 
+                    // The matched slot no longer holds a Master: no "derived from" box from this redraw on.
+                    if parent_name.is_none()
+                        && let Some(p) = self.players[pidx].pending_capture.as_mut()
+                    {
+                        p.parent_match = None;
+                        p.mark_as_derivative = false;
+                    }
                     let pending_clone_for_outcome = {
                         let pending = self.players[pidx].pending_capture.as_mut().unwrap();
                         crate::plan_ui::show_capture_dialog(
@@ -23714,7 +23725,11 @@ impl super::GameState {
                 if p.mark_as_derivative {
                     p.parent_match.and_then(|(slot_idx, _)| {
                         self.players[pidx].inventory.slot(slot_idx).and_then(|s| {
-                            if let crate::item::Item::Plan(pd) = &s.item {
+                            // Tier 3 S6a (decision 1): a Save As parent is a Master, rechecked at
+                            // commit (the slot may have changed since the match).
+                            if let crate::item::Item::Plan(pd) = &s.item
+                                && pd.is_master
+                            {
                                 Some(pd.clone())
                             } else {
                                 None
