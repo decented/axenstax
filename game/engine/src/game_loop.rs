@@ -472,6 +472,13 @@ pub(crate) fn reach_bonus_for_item_ref(item: crate::protocol::ItemRef) -> f32 {
     }
 }
 
+/// The reach of a local seat holding `held` (the base [`REACH_DISTANCE`] plus the Reach Claw's bonus): the one
+/// rule behind [`GameState::effective_reach`] and the copy's reach check (Tier 3 S6a decision 7,
+/// `plan_copy::take_local`), so the ray that opens a plaque window and the one that takes the copy agree.
+pub(crate) fn seat_reach(held: Option<&crate::item::Item>) -> f32 {
+    REACH_DISTANCE + reach_bonus_for_held(held)
+}
+
 /// Pure reach-bonus decision: `+REACH_CLAW_BONUS` when `held` is a Reach
 /// Claw, `0.0` otherwise (including no item held). Split out of
 /// `GameState::effective_reach` so the decision is unit-testable without
@@ -2533,8 +2540,7 @@ impl super::GameState {
     /// plain unit test — it owns a wgpu device).
     pub(crate) fn effective_reach(&self, pidx: usize) -> f32 {
         let slot = &self.players[pidx];
-        let held = slot.inventory.hotbar_slot(slot.hotbar_slot).map(|s| &s.item);
-        REACH_DISTANCE + reach_bonus_for_held(held)
+        seat_reach(slot.inventory.hotbar_slot(slot.hotbar_slot).map(|s| &s.item))
     }
 
     /// Phase 3 (cosmetics) — synthesise the same `protocol::PlayerState` a

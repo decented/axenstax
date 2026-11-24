@@ -320,6 +320,11 @@ fn old_plaques_are_bound_once_on_load_and_only_where_the_whole_row_is_a_shipped_
     assert_eq!(w.plan_keep.binding(edited), Some(PlaquePlan { marker: marker(&award_shipped(&edited_plan)), generated: false }), "old village plaque, edited column");
     assert!(!w.procgen_plaque_sources.contains(&edited), "its sampled-by-village line is not claimed");
     assert_eq!(body_for(w, edited), Ok(award_shipped(&edited_plan)));
+    // A copy is taken from it, and (with the two huts above) from the migration's plaques: never a Master.
+    for c in [cm, cl, edited] {
+        let copy = super::plan_copy::copy_taken(w, c, "a copy from a plaque bound by the migration");
+        assert!(!copy.is_master && !crate::vendor::plan_listing_allowed(crate::vendor::VendorMode::SellPlanMaster, &copy));
+    }
     for &c in &pristine {
         assert_eq!(w.plan_keep.binding(c).map(|b| b.generated), Some(false), "pristine {c:?}: bound by the migration, flag clear");
         assert!(!w.procgen_plaque_sources.contains(&c));
@@ -525,7 +530,7 @@ fn a_kept_body_that_matches_its_marker_but_is_not_an_award_or_not_sound_is_refus
             h.server.world.plan_keep.bind_raw(c, PlaquePlan { marker: m, generated: false });
         }
         h.server.world.plan_keep.store_raw(m, blob(&body).into_boxed_slice());
-        assert_eq!(body_for(&mut h.server.world, cells[0]), Err(CopyRefusal::NotKept), "{what}");
+        super::plan_copy::takes_nothing(&mut h.server.world, cells[0], CopyRefusal::NotKept, what);
         assert!(h.server.world.plan_keep.binding(cells[1]).is_none(), "{what}: every binding to it is gone");
         assert!(h.server.world.plan_keep.stored(&m).is_none(), "{what}: and the body");
     }
@@ -713,6 +718,7 @@ fn a_legacy_anchor_with_no_cells_completes_with_its_row_and_count_and_no_plan() 
     let key = crate::plan_builds::build_key(&empty);
     assert_eq!(h.server.world.plan_builds.counts(&key).built, 1, "and its count");
     assert_eq!(body_for(&mut h.server.world, cell), Err(CopyRefusal::NotKept), "and no Plan");
+    super::plan_copy::takes_nothing(&mut h.server.world, cell, CopyRefusal::NotKept, "no paper taken");
     h.server.try_save().unwrap();
     let mut back = reopen("now");
     assert_eq!(body_for(&mut back.server.world, cell), Err(CopyRefusal::NotKept), "after a reopen");
@@ -724,6 +730,7 @@ fn a_legacy_anchor_with_no_cells_completes_with_its_row_and_count_and_no_plan() 
     as_footer_76("before");
     let mut old = reopen("before");
     assert_eq!(body_for(&mut old.server.world, cell), Ok(award_shipped(&hut())), "the recorded exception");
+    assert_eq!(super::plan_copy::copy_taken(&mut old.server.world, cell, "the exception copies"), award_shipped(&hut()));
 }
 
 /// That zero-cell anchor completed over a plaque that had a binding: "not kept", the old body gone (nothing
@@ -744,9 +751,10 @@ fn an_unkeepable_build_finished_over_a_bound_plaque_leaves_no_plan_there() {
     assert_eq!(w.plan_keep.binding(cell), None);
     assert!(w.plan_keep.stored(&marker(&washed(&first))).is_none(), "the old body is gone");
     assert_eq!(body_for(w, cell), Err(CopyRefusal::NotKept));
+    super::plan_copy::takes_nothing(w, cell, CopyRefusal::NotKept, "no paper taken");
     h.server.try_save().unwrap();
     let mut back = reopen("w");
-    assert_eq!(body_for(&mut back.server.world, cell), Err(CopyRefusal::NotKept), "after a reopen");
+    super::plan_copy::takes_nothing(&mut back.server.world, cell, CopyRefusal::NotKept, "after a reopen");
 }
 
 /// An ordinary keeping world: walk away (the column is evicted) and back (generated again), and reopen;
@@ -1130,7 +1138,7 @@ fn owning_server_leg() {
     assert_eq!(w.plan_keep.role(), KeepRole::Asleep, "fixed before its restore");
     assert_eq!(w.get_block(mcell.0, mcell.1, mcell.2), block::ARCHITECT_PLAQUE, "the saved plaque is loaded");
     assert_eq!(w.plan_keep.binding(mcell), None, "asleep: the maps stay empty, the field is carried");
-    assert_eq!(body_for(&mut hs.server.world, mcell), Err(CopyRefusal::Asleep), "no copy is taken");
+    super::plan_copy::takes_nothing(&mut hs.server.world, mcell, CopyRefusal::Asleep, "no copy is taken");
 
     // A joiner breaks the player's plaque, through the wire.
     let (client, slot) = join_guest(&mut hs, "Visitor");

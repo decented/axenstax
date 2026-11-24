@@ -96,6 +96,11 @@ fn root() -> std::path::PathBuf {
         crate::data_dir::data_root().join("plan_store")
     }
 }
+/// The Plan store's folder, for a test that injects a failed write (`fsync::tests::fail_directory_on_match`).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn root_for_test() -> std::path::PathBuf {
+    root()
+}
 #[cfg(not(target_arch = "wasm32"))]
 fn persist(marker: [u8; 32], bytes: &[u8]) -> Result<(), String> {
     let dir = root();
