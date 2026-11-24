@@ -1147,23 +1147,26 @@ fn owning_server_leg() {
     assert!(hs.server.world.architect_plaques.contains_key(&vcell), "the village row");
     assert_eq!(hs.server.world.plan_keep.binding(vcell), None, "and no binding: the installer binds nothing asleep");
 
-    // A one-cell build finished there, then the host's own stamp and plaque over that cell through the
-    // real loopback.
+    // A one-cell build finished there, beside the host's own seat, then the host's own stamp and plaque
+    // over that cell through the real loopback, one edit at a time.
+    use super::joiner_authority::cell_beside;
     let one = design("One Cell Host", 1);
-    let at = (30, Y, 6);
+    let at = cell_beside(&hs, 0, 2, -1, 0);
     hs.server.world.set_block(at.0, at.1, at.2, block::STONE);
     hs.server.world.construction_anchors.insert(at, anchor_data(one.clone(), at));
     let ocell = plan::complete_build(&mut hs.server.world, at).and_then(|d| d.plaque).expect("a plaque");
     assert_eq!(ocell, (at.0, at.1 + 1, at.2), "the stamp's cell");
     assert_eq!(hs.server.world.plan_keep.binding(ocell), None, "a row and no binding");
-    send_host_edits(&hs, 2, &[(ocell, block::STONE), (ocell, block::ARCHITECT_PLAQUE)]);
-    for _ in 0..4 {
-        hs.tick();
+    for (tick, b) in [(2, block::STONE), (3, block::ARCHITECT_PLAQUE)] {
+        send_host_edits(&hs, tick, &[(ocell, b)]);
+        for _ in 0..4 {
+            hs.tick();
+        }
+        let w = &hs.server.world;
+        assert_eq!(w.get_block(ocell.0, ocell.1, ocell.2), b, "the host's edit landed: {b}");
+        assert_eq!(w.architect_plaques.get(&ocell).map(|r| &r.chain), Some(&one.derivation_chain), "the lineage row stands: {b}");
+        assert_eq!(w.plan_keep.binding(ocell), None, "and no binding: {b}");
     }
-    let w = &hs.server.world;
-    assert_eq!(w.get_block(ocell.0, ocell.1, ocell.2), block::ARCHITECT_PLAQUE, "the loopback drained");
-    assert_eq!(w.architect_plaques.get(&ocell).map(|r| &r.chain), Some(&one.derivation_chain), "the lineage row stands");
-    assert_eq!(w.plan_keep.binding(ocell), None);
     hs.server.try_save().unwrap();
     assert_eq!(field_bytes("host"), before, "the keep is saved back byte for byte");
 

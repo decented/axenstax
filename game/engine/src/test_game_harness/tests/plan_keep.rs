@@ -241,9 +241,9 @@ fn keep_field(name: &str) -> Vec<u8> {
 /// legs are `test_integration::plan_keep_save::a_two_world_hosts_keep_sleeps`): a world saved awake with a
 /// bound plaque is entered, a real `--no-lend` host is started over it (the client world sleeps), and a
 /// one-cell build, whose last stamp and plaque share a cell, is finished there by the game's own hosted
-/// ticks: it gets its lineage row and no binding, and the row stands after the real loopback has drained
-/// (the host's edits to its owning server, and the server's changes applied back to the client world) and
-/// after a reopen. The plaque bound before the session keeps its binding, no copy is taken, and the save
+/// ticks (client tick, input send, owning server tick): it gets its lineage row and no binding, and the row
+/// stands after 40 more hosted ticks and after a reopen. (The build's stamps were not seen to reach the
+/// owning server over these ticks; the server's loopback leg is the non-GPU test's.) The plaque bound before the session keeps its binding, no copy is taken, and the save
 /// writes the keep back byte for byte.
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
@@ -308,6 +308,9 @@ fn game_harness_a_two_world_hosts_keep_sleeps() {
     assert_eq!(w.architect_plaques.get(&cell).map(|r| &r.chain), Some(&one.derivation_chain), "the row, after the loopback drained");
     assert_eq!(w.plan_keep.binding(cell), None, "and no binding");
     assert!(w.plan_keep.binding(bound).is_some(), "the earlier binding stands");
+    // Not asserted: that the owning server received the build. Checked at F2b: after these ticks its world
+    // still holds air at the cell, so the host's machine-made stamps do not reach it over this loopback; the
+    // owning server's loopback leg is driven directly in the non-GPU test.
 
     assert!(game.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
     assert_eq!(keep_field(&name), before, "the keep is saved back byte for byte");
