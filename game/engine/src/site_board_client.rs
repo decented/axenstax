@@ -5,9 +5,30 @@
 //! list); a joined client asks the authority and is shown the answer as a block
 //! view. The surge a tick lifts rides `World::note_feast`, drained by
 //! `feast_client::see_feasts` for the confetti and the bloom field.
+//!
+//! Tier 3 S5 — and which asks a board shows: [`board_rows`].
 
 use crate::GameState;
+use crate::places_client::RemotePlaces;
+use crate::places_wire::PlaceView;
 use crate::site_board::Op;
+use crate::world::World;
+
+/// The asks and closed-ask bits the Site Board at `cell` shows (T §4.7): those of the Place standing
+/// at the BOARD's column, as the Hearth window reads its Place, never the seat's. A joined client
+/// (`remote` is its Place views, packet 80) reads the live view there; a local seat reads its world's
+/// table, leaving out a Removed Place (it keeps its footprint for three lived days, and packet 80
+/// leaves it out too). Neither asks whether the turn is on: in Creative and in a pace-0 world a
+/// standing Place's stored asks and ticks still show, on the board as at the Hearth. Outside every
+/// Place, no rows.
+pub fn board_rows(world: &World, remote: Option<&RemotePlaces<PlaceView>>, cell: (i32, i32, i32)) -> ([u8; 3], u16) {
+    let (cx, cz) = (cell.0.div_euclid(16), cell.2.div_euclid(16));
+    match remote {
+        Some(places) => places.live_at_column(cx, cz).map(|(_, _, view)| (view.asks, view.closed_asks)),
+        None => world.places.place_at_column(cx, cz).filter(|p| !p.removed()).map(|p| (p.asks, p.closed_asks)),
+    }
+    .unwrap_or_default()
+}
 
 impl GameState {
     /// Player `pidx` asked for `op` on the Site Board at `cell`.

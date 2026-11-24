@@ -434,7 +434,8 @@ fn no_lend_rig(tag: &str) -> Rig {
 /// 2. a Stone Mill a joiner places has its record only in the server's copy, so a host-built Bloomery
 ///    beside it is unfed (no Plan stamp intervening) until a reopen makes the record;
 /// 3. a Place the host founded this session is in the host's Place table only: after the host's recount
-///    names a current ask, a Mirror joiner holding the board's column has been sent no Place view of it,
+///    names a current ask, which the host's own board draws as a row, a Mirror joiner holding the board's
+///    column has been sent no Place view of it (so its board has no rows),
 ///    because packet 80 reads the server's copy (a Place in that copy, the control, is sent).
 #[test]
 fn a_no_lend_mirror_joiners_fuel_and_ingots_follow_the_known_limit() {
@@ -529,6 +530,11 @@ fn a_no_lend_mirror_joiners_fuel_and_ingots_follow_the_known_limit() {
         }
     }
     let ask = named.expect("the host's recount names a current ask");
+    // The host's own board draws it: its rendered rows (the window the host's seat draws, reading the
+    // host's Place table through `site_board_client::board_rows`) name that ask, unticked.
+    let host_rows = super::super::site_board_rows::drawn_rows(&host.server.world, None, board);
+    let words = crate::hearth_ui::ask_words(ask).expect("a named ask");
+    assert!(host_rows.contains(&(words, false)), "the host's board shows \"{words}\": {host_rows:?}");
     assert_eq!(rig.world_ref().get_block(board.0, board.1, board.2), block::SITE_BOARD, "the server's copy holds the board");
     assert!(
         rig.world_ref().places.place_at_column(host_key.cx, host_key.cz).is_none(),

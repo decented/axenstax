@@ -140,6 +140,7 @@ mod bloomery; // Tier 3 S5 E1 — the Bloomery in the registry, its recipe from 
 mod bloomery_step; // Tier 3 S5 E2 — the Bloomery's machine step: fuel from the chest above, the feed, room, burn ticks.
 mod bloomery_village; // Tier 3 S5 E3 — working Bloomeries count towards Iron; a played Hamlet becomes a Village; free iron.
 mod place_asks; // Tier 3 S5 E3 — the closed asks on the authority (decision 8).
+mod site_board_rows; // Tier 3 S5 E3 — a Site Board's ask rows: the board's Place, joined and local.
 mod places_welcome; // Tier 3 S2 B5a — the Welcome: the one guest rule, the one decision, local seats and a lending host.
 mod standing_show; // Tier 3 S2 B5b — how standing shows on the authority's table: the sign across a real day mark, the greeting, the Hearth found.
 mod places_gave; // Tier 3 S2 B4b — the deeds Gave and Feasted and the standing_deeds policy.
