@@ -323,6 +323,8 @@ pub fn neutralise(save: &mut WorldSave, source_npub: &str) -> Result<(), Refusal
             "Something here belongs to a split-screen player, who has no proven identity to carry it.",
         ));
     }
+    // Tier 3 S6a field 65 (`plan_keep`, the keep): washed Plan bodies by marker and plaque bindings by
+    // cell. It names no player and no seat, so there is nothing to neutralise: it travels as it is.
     // The host's own map pins and guide progress are its local UI state:
     // they stay in its own world, never on the copy the recipient hosts.
     save.waypoints.clear();

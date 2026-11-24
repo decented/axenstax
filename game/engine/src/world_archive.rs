@@ -89,7 +89,10 @@ const MAX_EXHIBIT_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 /// preflight, then the scrub of every key and name table: owner, publish record,
 /// Plots, Vendors, Tip Jars, Auctions, Market Hubs, pets, steeds, builder credits,
 /// the author table, the Plot last-seen times and the Proof-of-Play `pop_secret`;
-/// Spec "Between Worlds" §1), then [`pack_world`]. The refusal is an `Err` holding
+/// Spec "Between Worlds" §1; and the keep, field 65: its bodies are read by the
+/// preflight and rewritten by the scrub, Tier 3 S6a decision 2), then [`pack_world`].
+/// A raw re-export ([`strip_secret_from_archive`]) repacks a `WorldSave` the world
+/// was never opened for, so the keep's `None` (not yet migrated) stays `None`. The refusal is an `Err` holding
 /// [`crate::world_export::PLAN_AUTHOR_REFUSAL`], and nothing is packed. Only the
 /// owner's own persistence (the web IndexedDB blob and the encrypted Stash blob)
 /// keeps the secret, the owner and the tables: that path calls [`pack_world`]

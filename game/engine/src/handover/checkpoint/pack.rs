@@ -265,6 +265,11 @@ fn pack_parts(
         ))
         .map_err(|_| Error::Io)
     })?;
+    // Tier 3 S6a (decision 2): the importer's own bounded decode of `world.dat` (`validate_member`), run on
+    // the bytes just written, so the packer refuses, with the importer's error, what the importer would
+    // refuse. The size cap alone is not that check: the decoder also charges twice the length of every
+    // byte blob (the keep's bodies, field 65) against 128 MiB less the file.
+    super::bounded_decode::world(&files::read(&dat, super::bounded_decode::WORLD_BYTES)?)?;
     inputs.insert(
         "world_meta.json".into(),
         Input::File(meta, MemberKind::WorldMeta, 1),

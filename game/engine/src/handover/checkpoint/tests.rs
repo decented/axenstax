@@ -1860,3 +1860,125 @@ pub(crate) fn a_handed_over_plan_is_presettled_by_the_successor() {
     let done = crate::plan::complete_build(&mut back, anchor).expect("completed");
     assert!(done.leftovers.is_empty(), "nothing is returned: {:?}", done.leftovers);
 }
+
+// ── Tier 3 S6a F2b: the keep (WorldSave field 65) through the packer and the importer ──
+
+/// A neutral save whose keep holds one byte blob of `len` bytes, bound at one cell.
+fn save_with_blob(len: usize) -> WorldSave {
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    let mut s = neutral_save(42);
+    s.plan_keep = Some(SavedPlanKeep {
+        bodies: vec![SavedKeptPlan { marker: [1; 32], body: vec![0; len] }],
+        plaques: vec![SavedPlaquePlan { x: 0, y: 65, z: 0, marker: [1; 32], generated: false }],
+    });
+    s
+}
+
+/// `save` as the packer writes `world.dat`: the encoding and the current footer.
+fn world_dat_bytes(save: &WorldSave) -> Vec<u8> {
+    let mut b = bincode::serialize(save).unwrap();
+    b.extend_from_slice(&crate::save_format::footer_bytes(crate::save_format::SAVE_FORMAT_VERSION));
+    b
+}
+
+/// The longest blob the importer's own bounded decode admits in a save, found by bisection with that
+/// decoder (it charges twice a blob's length against 128 MiB less the file, so the answer lies well under
+/// the 64 MiB file cap).
+fn importer_boundary() -> usize {
+    static BOUNDARY: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BOUNDARY.get_or_init(|| {
+        let (mut lo, mut hi) = (0usize, super::bounded_decode::WORLD_BYTES);
+        assert!(super::bounded_decode::world(&world_dat_bytes(&save_with_blob(lo))).is_ok());
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if super::bounded_decode::world(&world_dat_bytes(&save_with_blob(mid))).is_ok() {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    })
+}
+
+fn pack_save(f: &Fixture, t: &Temp, save: &WorldSave) -> Result<PackedCheckpoint> {
+    let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    pack(
+        CheckpointSource { meta: &meta, save, world: &World::new(), disk_chunks: None, exhibit_dir: None, participants: &[] },
+        f.binding(vec![]),
+        &t.0,
+    )
+}
+
+fn import_packed(f: &Fixture, t: &Temp, packed: &PackedCheckpoint) -> WorldSave {
+    let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+    feed(&mut import, packed.archive());
+    let receipt = import.complete(0, &mut import::NoFault).expect("the import completes");
+    crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads")
+}
+
+/// The share filled with full-size Plans (awards just under 1 MiB whose lineage hashes do not compress)
+/// travels through a handover: packed, then admitted by the importer's bounded decoder, which charges a
+/// sequence 128 bytes and more an element and a byte blob twice its length, so only the blob shape fits.
+#[test]
+fn a_handover_carries_a_full_keep() {
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    use sha2::{Digest, Sha256};
+    let mut keep = SavedPlanKeep::default();
+    let mut total = 0u64;
+    for i in 0u32.. {
+        let mut p = crate::plan::PlanData::debug_3x3_stone();
+        p.derivation_chain = (0..12_000u32)
+            .map(|k| crate::plan::DerivationLink {
+                author_npub: String::new(),
+                plan_name: String::new(),
+                license: Default::default(),
+                captured_at: 0,
+                plan_hash: Sha256::digest([i.to_le_bytes(), k.to_le_bytes()].concat()).into(),
+            })
+            .collect();
+        let award = crate::plan_wash::washed(&p);
+        assert!(crate::plan_wash::is_keepable(&award, crate::plan_wash::blocks()), "a full-size award");
+        let body = crate::plan_keep::deflate(&crate::plan_keep::encode(&award)).into_vec();
+        if total + body.len() as u64 > crate::plan_keep::SHARE_BYTES {
+            break;
+        }
+        total += body.len() as u64;
+        let marker = crate::plan::marker(&award);
+        keep.bodies.push(SavedKeptPlan { marker, body });
+        keep.plaques.push(SavedPlaquePlan { x: i as i32, y: 65, z: 0, marker, generated: false });
+    }
+    assert!(total > crate::plan_keep::SHARE_BYTES - 1024 * 1024, "the share is full: {total}");
+    keep.bodies.sort_by_key(|k| k.marker);
+    let mut save = neutral_save(42);
+    save.plan_keep = Some(keep);
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = pack_save(&f, &t, &save).expect("packs");
+    assert_eq!(import_packed(&f, &t, &packed).plan_keep, save.plan_keep, "the keep arrives whole");
+}
+
+/// A world whose `world.dat` passes the 64 MiB file cap but whose keep's blobs the importer's decoder will
+/// not admit is refused by the packer itself, with the importer's own error, and nothing is left behind.
+#[test]
+fn a_world_too_big_for_the_importer_is_refused_by_the_packer_with_the_importers_message() {
+    let save = save_with_blob(importer_boundary() + 1);
+    let bytes = world_dat_bytes(&save);
+    assert!(bytes.len() < super::bounded_decode::WORLD_BYTES, "the file cap alone would let it through");
+    let importer = super::bounded_decode::world(&bytes).err().expect("the importer refuses it");
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packer = pack_save(&f, &t, &save).err().expect("the packer refuses it");
+    assert_eq!(format!("{packer:?}"), format!("{importer:?}"), "with the importer's message");
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(), 0, "no archive or scratch is left");
+}
+
+/// The longest blob the importer admits packs, imports, and arrives whole.
+#[test]
+fn one_just_inside_the_importers_budget_packs_and_imports() {
+    let len = importer_boundary();
+    assert!(len > 32 * 1024 * 1024, "the budget, not the share, sets it: {len}");
+    let save = save_with_blob(len);
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = pack_save(&f, &t, &save).expect("packs");
+    let back = import_packed(&f, &t, &packed);
+    assert_eq!(back.plan_keep.as_ref().map(|k| k.bodies[0].body.len()), Some(len), "the blob arrives whole");
+}
