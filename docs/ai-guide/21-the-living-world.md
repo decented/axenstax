@@ -80,10 +80,11 @@ Behind **Settings → "Grown-up panel (F3)"**, **off by default**, press F3 to s
 
 In a world made with a **pace** (Sprint, Steady or Saga, chosen when the world is made and never changed), a **Hearth** (eight cobblestone round a campfire) founds a **place** over the 9 x 9 chunk columns round it, and each village the world made is a place too. Worlds from before this, Creative and flat worlds, the Workshop and Trial arenas have **no turn**: a Hearth there is an ordinary block.
 
-- A place's five materials, **Food, Wood, Stone, Iron, Air**, are each **Short**, **Turning** (shown as "just begun", "under way", "well on", "nearly there") or **Plentiful**. Food, Wood and Stone can turn. Food needs variety of crops, a pair or more of each farm animal kind, a kitchen and a feast; the Hearth window lists what a place is short of.
+- A place's five materials, **Food, Wood, Stone, Iron, Air**, are each **Short**, **Turning** (shown as "just begun", "under way", "well on", "nearly there") or **Plentiful**. Food, Wood, Stone and Iron can turn. Food needs variety of crops, a pair or more of each farm animal kind, a kitchen and a feast; the Hearth window lists what a place is short of.
 - A place has to be **alive**. A grey, stripped or walled-in place goes quiet and gives nothing, whatever colour a player sees. A place moves only while someone stands in it, and not at all in Creative.
 - **Food Plentiful makes a Camp, which gives freedom from hunger** to everyone standing in it, whoever they are: food fills half as much again, hunger comes half as often, health comes back twice as fast. It stays behind when you walk out.
 - **Wood and Stone.** Working Sawmills and Stone Mills count towards their rungs. In a living place with a material Plentiful, a matching block can be placed using a held block as a pattern. Its free provenance persists in the world and it gives no drop. A Plan asks only for the cells that cost materials. Joined browser guests on a dedicated server use inventory for placements.
+- **Iron and the Bloomery.** A **Bloomery** (6 cobblestone, 2 copper ingots and a furnace on a workbench) makes iron ingots: one every 20 seconds of powered, fuelled work. Fuel goes in an ordinary chest directly on top (never put in by hand, never a Commons Shelf); ingots come out into a chest or a Commons Shelf below. It needs power and a Stone Mill within 16 blocks. Each working Bloomery adds to the place's Iron and three count at most. When Food, Wood, Stone and Iron are all Plentiful the place becomes a **Village**, and iron blocks, iron bars and track are free to place there. A Site Board in a place also shows what the place is short of as rows above its jobs (the game ticks them, not people). A joined player in the stricter inventory mode can read a board but not change it.
 - **Standing.** Members and guests use the same Plentiful materials. Welcome lets a member welcome a present guest from the Hearth.
 - The **Hearth window** opens with Use on the Hearth: stage, five materials in words, what the place is short of, and the people of the place by name. No bar, no number. The founder or a member of three lived days can take a Hearth down in Survival while the place is Wild or Camp.
 - Rules to hold: the turn belongs to a **place**, never a person; there is no score, rank or contribution count; nothing it gives can be traded or turned into anything; never call a place "safe" or say it cannot be harmed.
@@ -98,7 +99,7 @@ In a world made with a **pace** (Sprint, Steady or Saga, chosen when the world i
 ## Deferred / not yet — do not present as available
 
 - **Effects of bloom colour on crops, animals or villagers.** Colour is presentation only. The place rules in section 11 govern hunger and free placement.
-- **Later place rules.** Iron and Air stay Short. Quiet nights, the death rule, crews and Great Works are future slices.
+- **Later place rules.** Air stays Short, and the Town stage is out of reach. Quiet nights, the death rule, crews and Great Works are future slices.
 - **Seasons, weathering and moss on old builds, ruins as generated places, forest regrowth.** Not in the game.
 - **Plans moving between worlds** (federation), and any change to Plan licences.
 - **More act-two trials** than the Grey Quarry (a feast trial, a blight trial and the like).

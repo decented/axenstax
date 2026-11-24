@@ -32,7 +32,7 @@ A place keeps a list of five **materials**: Food, Wood, Stone, Iron and Air. Eac
 - **Turning.** The place is on its way. You see how far in words, never a bar: **just begun**, **under way**, **well on**, **nearly there**.
 - **Plentiful.** The place has turned it. It stays Plentiful until it slips well back.
 
-Each material can only start turning once the one above it on the list is Plentiful, so Food comes first. Working [mills](sawmill-and-stone-mill.md) help Wood and Stone turn. Iron and Air still stay Short.
+Each material can only start turning once the one above it on the list is Plentiful, so Food comes first. Working [mills](sawmill-and-stone-mill.md) help Wood and Stone turn, and working Bloomeries help Iron turn (see below). Air stays Short in this build.
 
 ### What Food needs
 
@@ -50,6 +50,29 @@ How much a place must have depends on the pace and on the land. Plains and savan
 When Wood, Stone or Iron is Plentiful in a living place, placing a block of that class uses none of yours. Hold one to show the game what to place. The Hearth lists what is free to place here. Browser guests on a dedicated server use inventory for placements.
 
 A block placed for free drops nothing when broken. A free rubber log gives no rubber when tapped. A Plan asks for materials only for cells that cost something at their destination.
+
+## Iron and the Bloomery
+
+Iron turns when the place has working **Bloomeries**. A Bloomery is a block that makes iron ingots.
+
+**Make one.** On a workbench, put **cobblestone** in the whole top row and the whole bottom row (six in all). In the middle row put a **copper ingot**, a **furnace** and a second copper ingot. Stone will not do: it has to be cobblestone.
+
+**Set it up.**
+
+- **Fuel goes in a chest on top.** Put an ordinary chest directly above the Bloomery, any size (not a Commons Shelf), and put furnace fuel in it. You never put fuel into the Bloomery itself. It takes one item at a time from the chest.
+- **Ingots come out below.** Put a chest, or a Commons Shelf, directly below it. It puts one iron ingot in there when it is done.
+- **Power.** It needs power, as the mills do.
+- **A Stone Mill close by.** There must be a [Stone Mill](sawmill-and-stone-mill.md) within **16 blocks**, in every direction. The mill does not need to be running.
+
+Hover over it to see: "Fuel goes in the chest above. Ingots come out below. Needs a Stone Mill within 16 blocks." In a game you play alone or host, the first line also says "powered" or "unpowered".
+
+**How fast.** One iron ingot every **20 seconds** of powered, fuelled work, with room in the chest below. It only burns fuel while it is making an ingot. Fuel goes a long way: **20 leaves** make one ingot, **ten planks** make six, and **one coal** makes twelve. A Sawmill can fill the fuel chest with planks for you. If the chest runs dry, the power goes off or the chest below is full, it waits, keeping what it has, and carries on when that is put right.
+
+**What it gives the place.** A Bloomery counts as working for one world day after it last put out an ingot. Each working Bloomery adds three to the place's Iron, and **three count at most**, so nine. How many a place needs depends on its pace and on how long the world has been lived in. When Food, Wood, Stone and Iron are all Plentiful, the place becomes a **Village**. In our tests, a Hamlet at the Steady pace needed three Bloomeries to become a Village, and a Hamlet at the Sprint pace needed two. In a Saga world the need can stand above nine, so Iron cannot turn until the need has eased with time. The Hearth window tells you what a place is short of.
+
+**In a Village**, iron blocks, iron bars and track cost nothing to place inside the place, just as wood and stone do when those are Plentiful. Hold one to show the game what to place. Read the Hearth to see what is free there.
+
+**Hearth and Site Board.** What the place is short of also shows on every **[Site Board](site-board.md)** in it, as rows above the jobs: an ask that still stands has an empty box, and one that has just been met stays ticked until the next count. You cannot tick these yourself. The game does it.
 
 ## Life: a place has to be alive
 
@@ -75,7 +98,7 @@ A place whose Food is Plentiful is a **Camp**. While a place is a Camp and alive
 
 Starving, poison and the size of your bars do not change. The freedom is the place's. Walk out of it and it stays behind: you are back to normal hunger at once. Nothing can be carried out, traded or turned into anything.
 
-The stages, from the bottom: **Wild** (nothing plentiful), **Camp** (Food plentiful), then Hamlet, Village and Town, which this build cannot reach yet.
+The stages, from the bottom: **Wild** (nothing plentiful), **Camp** (Food plentiful), then **Hamlet** (Food, Wood and Stone plentiful) and **Village** (Iron plentiful as well). Town, which needs Air, this build cannot reach yet.
 
 ## What you see
 

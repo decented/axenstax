@@ -2584,6 +2584,21 @@ against the slice before allocating.
       count 64 + revision 11 = 75; `FOOTER_FIELD_COUNTS` gains `(75, [64])` and keeps `(74, [64])`. Step C1 places
       the two blocks inert, with a power device wherever any power consumer gets one and no machine record. See the
       Tier 3 spec §5.
+    - **Layout revision 12 and the Bloomery (format 76, Tier 3 S5, 2026-11-24).** Block id 384, `BLOOMERY`
+      (`genesis:bloomery`; solid, not transparent, existing atlas layers because the atlas is full at 512; not
+      flammable, not falling; hardness 2.0, mined with a pickaxe; drops itself; one block id and no lit look; crafted
+      from 6 cobblestone, 2 copper ingots and a furnace, shaped 3 x 3 with the furnace between the two copper ingots),
+      follows the Stone Mill at 383, so the revision moves to 12 (an older build would read the id as AIR and save a
+      hole). No `WorldSave` field was added: a Bloomery's record rides in field 64 (`SavedPlaces.machines`, `kind` 2, which
+      S1 reserved and `works::restore` already reads), and `PowerDeviceKind::Bloomery` is appended at the end (bincode
+      tag 17). Nothing new is saved: the burn time of the unit now burning is `fuel_ticks_remaining` in the power
+      device's existing `fuel: Option<FurnaceData>` (field 41, its item slots stay empty), and the 400-tick production
+      timer and the output stamp are the machine record's. `works::restore` clamps a Bloomery record's saved timer to
+      at most 399, so the rule that a timer stays below its period holds for any save; the Sawmill and Stone Mill timers
+      are restored as they are. The Place's `closed_asks` (Tier 3 spec §4.7) is runtime only and never saved. Footer
+      arithmetic: field count 64 + revision 12 = 76; `FOOTER_FIELD_COUNTS` gains `(76, [64])` and keeps `(75, [64])`. A
+      footer-75 save still loads, and a footer-77 save is refused as one from a newer build. See the Tier 3 spec §5.4,
+      §5.6 and §11.2.
     - **The off-hand slot and field 63 (format 71, 2026-11-13).** A local player's off-hand item
       (`PlayerSlot.offhand: Option<ItemStack>`, beside the armour, not slot 36 of the inventory) is saved as the
       appended field 63, `WorldSave.player_offhands: Option<Vec<SavedSlot>>`, element `i` = local player `i`'s
