@@ -296,9 +296,12 @@ fn a_commission_that_ends_before_the_builder_arrives_frees_its_share() {
 #[test]
 fn a_design_already_kept_or_already_under_way_costs_nothing_and_starts() {
     let (a, b, c) = (wall("Kept A"), wall("Pending B"), wall("Other C"));
-    // Room for exactly A and B.
-    let _share = ShareForTest::set(cost(&a) + cost(&b));
+    // A kept and B under way, admitted with room for exactly the two; then the keep is a byte past its share
+    // (as village awards or a build begun asleep can take it), so a restart is admitted only because it adds
+    // nothing, not because the sum still fits.
+    let _past = ShareForTest::set(cost(&a) + cost(&b) - 1);
     let fresh = || {
+        let _room = ShareForTest::set(cost(&a) + cost(&b));
         let mut h = host();
         let _ = try_auto(&mut h, &a, site(0)).expect("A");
         finish(&mut h, &a, site(0));
