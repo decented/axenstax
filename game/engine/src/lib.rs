@@ -1456,11 +1456,6 @@ pub(crate) struct GameState {
     /// Runtime cache of `WorldMeta.fire_spread_enabled` (2026-07-04). When
     /// false, fire never consumes flammable blocks (still ignites + burns out).
     pub(crate) fire_spread_enabled: bool,
-    /// Spec 24 Phase 5 — runtime cache of `WorldMeta.has_seen_license_onboarding`.
-    /// Set on world load; flipped to `true` the first time any player
-    /// in this world confirms a Plan capture, with the meta written
-    /// back to disk in the same step.
-    pub(crate) has_seen_license_onboarding: bool,
     /// Difficulty level from world metadata ("peaceful", "easy", "normal", "hard")
     pub(crate) difficulty: String,
     /// Gamepad input system — native uses gilrs, WASM uses the browser's
@@ -2355,7 +2350,6 @@ impl GameState {
             is_commands_enabled: true,
             explosives_enabled: true,
             fire_spread_enabled: true,
-            has_seen_license_onboarding: false,
             difficulty: "normal".to_string(),
             gamepad: crate::gamepad::GamepadSystem::new(),
             // Debug shortcut: AXENSTAX_AUTO_INVENTORY=1 boots straight into

@@ -9548,7 +9548,6 @@ impl super::GameState {
                                 self.is_commands_enabled = meta.commands_enabled;
                                 self.explosives_enabled = meta.explosives_enabled;
                                 self.fire_spread_enabled = meta.fire_spread_enabled;
-                                self.has_seen_license_onboarding = meta.has_seen_license_onboarding || self.graphics.has_seen_license_onboarding;
                                 self.difficulty = meta.difficulty.clone();
                                 // Spec 40 — mirror the Workshop flag onto the live World
                                 // (the native load_world path does this at the matching
@@ -9713,7 +9712,6 @@ impl super::GameState {
                         self.is_commands_enabled = meta.commands_enabled;
                         self.explosives_enabled = meta.explosives_enabled;
                                 self.fire_spread_enabled = meta.fire_spread_enabled;
-                        self.has_seen_license_onboarding = meta.has_seen_license_onboarding || self.graphics.has_seen_license_onboarding;
                         self.difficulty = meta.difficulty.clone();
                         // Spec 40 — the FIRST Workshop entry in the browser lands here
                         // (no prior blob → Ok(None) fresh-world branch). Without this the
@@ -10771,7 +10769,6 @@ impl super::GameState {
                 {
                     self.set_play_mode(crate::play_mode::PlayMode::from_meta_str(&meta.game_mode));
                     self.is_commands_enabled = meta.commands_enabled;
-                    self.has_seen_license_onboarding = meta.has_seen_license_onboarding || self.graphics.has_seen_license_onboarding;
                     self.difficulty = meta.difficulty.clone();
                     // Phase 1c — native wardrobe restore (per-identity). The wasm
                     // path loads at the async world-enter (inside the wasm block);
@@ -21516,36 +21513,9 @@ impl super::GameState {
                     self.players[pidx].pending_inspect = None;
                 }
             } else if self.players[pidx].pending_capture.is_some() {
-                // Spec 24 Phase 5 — Capture dialog (optionally
-                // preceded by the first-time licence onboarding modal).
-                if !self.has_seen_license_onboarding {
-                    let outcome = crate::plan_ui::show_license_onboarding_modal(
-                        &self.renderer.egui.ctx,
-                        &screen.viewport,
-                        pidx,
-                    );
-                    if outcome == crate::plan_ui::OnboardingOutcome::Dismissed {
-                        self.has_seen_license_onboarding = true;
-                        // Persist per-device + cross-platform (graphics-settings:
-                        // localStorage on web, settings.json native) so the modal
-                        // never re-shows. The old write was native-only world-meta,
-                        // so on web the flag was lost every reload and the modal
-                        // re-blocked the capture dialog forever ("i can't save any
-                        // blueprints", #blueprint-save).
-                        self.graphics.has_seen_license_onboarding = true;
-                        self.graphics.save();
-                        // Keep the legacy per-world meta flag in sync on native so
-                        // worlds opened by older builds still suppress the modal.
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if self.persists_locally() {
-                            let mut meta = crate::save::load_world_meta(&self.world_name);
-                            meta.has_seen_license_onboarding = true;
-                            if let Err(e) = crate::save::save_world_meta(&self.world_name, &meta) {
-                                log::warn!("Failed to persist license onboarding flag: {e}");
-                            }
-                        }
-                    }
-                } else {
+                // Spec 24 Phase 5 — Capture dialog. Tier 3 S6a (decision 11): no first-time licence
+                // screen precedes it; the naming dialog opens at once.
+                {
                     // Build parent_name for the dialog's checkbox label.
                     let parent_name: Option<String> = self.players[pidx]
                         .pending_capture
@@ -23757,7 +23727,6 @@ impl super::GameState {
             });
         // Take the pending so commit can consume it.
         let pending = self.players[pidx].pending_capture.take().unwrap();
-        let last_lic = pending.candidate.data.license;
         let consume_paper = !self.joined();
         let result = crate::plan::commit_capture_with_paper(
             &mut self.world,
@@ -23767,8 +23736,6 @@ impl super::GameState {
             consume_paper,
         );
         if result.plan_inserted { crate::plan_store::remember(&result.committed_plan); }
-        // Sticky licence pref for next capture.
-        self.players[pidx].last_chosen_license = Some(last_lic);
         // C3c-3a — joined: the server mirrors the mint on
         // its copy of our window (the Plan's marker
         // placeholder; the paper was spent when laid).

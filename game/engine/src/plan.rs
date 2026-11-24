@@ -2920,6 +2920,30 @@ mod tests {
         PendingCapture { candidate, parent_match: None, mark_as_derivative: false }
     }
 
+    /// Tier 3 S6a (decision 11) — a new capture carries `PlanLicense::default()` whatever the slot last chose:
+    /// the naming dialog has no picker any more (two frames of it are drawn here) and nothing reads the slot's
+    /// old choice.
+    #[test]
+    fn a_new_capture_carries_the_default_licence_whatever_the_slot_last_chose() {
+        let mut world = World::new();
+        let mut slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
+        slot.last_chosen_license = Some(PlanLicense::AllRightsReserved);
+        let mut pending = make_pending(&mut world);
+        assert_eq!(pending.candidate.data.license, PlanLicense::default());
+        let ctx = egui::Context::default();
+        let viewport = crate::screen::ViewportRect { x: 0, y: 0, width: 1280, height: 720 };
+        let registry = crate::block::BlockRegistry::new();
+        for _ in 0..2 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                crate::plan_ui::show_capture_dialog(ctx, &viewport, 0, &mut pending, None, &registry);
+            });
+        }
+        let result = commit_capture_with_paper(&mut world, &mut slot.inventory, &pending, None, true);
+        assert!(result.plan_inserted);
+        assert_eq!(result.committed_plan.license, PlanLicense::default());
+        assert!(result.committed_plan.derivation_chain.iter().all(|l| l.license == PlanLicense::default()));
+    }
+
     #[test]
     fn commit_capture_consumes_attachments_leaving_floor() {
         let mut world = World::new();

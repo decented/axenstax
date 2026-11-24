@@ -1,9 +1,11 @@
 //! Spec 24 — egui dialogs for the Build Schematics feature.
 //!
 //! Phase 5 (this file's starting scope): the **Capture dialog** — name
-//! input, licence picker, Save-As-derivative checkbox (when a parent
-//! match is detected), material summary, Confirm / Cancel. Plus the
-//! first-time licence-onboarding modal that explains CC-BY-SA.
+//! input, Save-As-derivative checkbox (when a parent match is detected),
+//! material summary, Confirm / Cancel. Tier 3 S6a (decision 11): no window
+//! shows or chooses a `PlanLicense` any more (the picker, the first-time
+//! licence screen and the licence labels are gone); a capture carries the
+//! default licence.
 //!
 //! Phases 7 + 10 + 12 (Inspect / Resume / Plaque dialogs) will land in
 //! this same module as they're built — they share most of the layout
@@ -15,7 +17,7 @@
 //! exhaustively unit-tested.
 
 use crate::block::{BlockId, BlockRegistry};
-use crate::plan::{PendingCapture, PlanLicense};
+use crate::plan::PendingCapture;
 
 // ─── Pure helpers ─────────────────────────────────────────────────────
 
@@ -41,28 +43,6 @@ pub fn material_summary(data: &crate::plan::PlanData) -> Vec<(BlockId, u32)> {
 /// apply to every UI surface consistently.
 pub fn display_block_name(registry: &BlockRegistry, id: BlockId) -> String {
     crate::item::Item::Block(id).name(registry)
-}
-
-/// Human label for a licence — used in pickers, plaques, plan
-/// inspect dialogs. Display-only.
-pub fn license_label(lic: PlanLicense) -> &'static str {
-    match lic {
-        PlanLicense::AllRightsReserved => "All Rights Reserved",
-        PlanLicense::CC0 => "CC-0 (Public Domain)",
-        PlanLicense::Ccbysa => "CC-BY-SA (Default)",
-        PlanLicense::Ccbynd => "CC-BY-ND",
-    }
-}
-
-/// One-line description of what a licence means, shown under the
-/// radio buttons in the capture dialog.
-pub fn license_explainer(lic: PlanLicense) -> &'static str {
-    match lic {
-        PlanLicense::AllRightsReserved => "Your design. Others can build a Licence copy but not derive.",
-        PlanLicense::CC0 => "Public domain. Anyone can use, modify, or sell.",
-        PlanLicense::Ccbysa => "Anyone can use or modify — must credit you and share-alike.",
-        PlanLicense::Ccbynd => "Anyone can build a copy — must credit you, no derivatives.",
-    }
 }
 
 /// Render an ASCII top-down preview of a plan's footprint. Each XZ
@@ -135,116 +115,8 @@ pub enum CaptureDialogOutcome {
     Cancelled,
 }
 
-/// Returned by `show_license_onboarding_modal`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OnboardingOutcome {
-    InProgress,
-    Dismissed,
-}
-
-/// Render the first-time CC-BY-SA onboarding modal. Only called when
-/// `WorldMeta.has_seen_license_onboarding == false`. Returns
-/// `Dismissed` once the player clicks OK; caller then flips the flag.
-pub fn show_license_onboarding_modal(
-    ctx: &egui::Context,
-    viewport: &crate::screen::ViewportRect,
-    player_index: usize,
-) -> OnboardingOutcome {
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
-    );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new(("plan_onboarding_overlay", player_index)),
-    ))
-    .rect_filled(
-        overlay_rect,
-        0.0,
-        egui::Color32::from_rgba_premultiplied(0, 0, 0, 200),
-    );
-
-    let panel_w = 520.0;
-    let panel_h = 320.0;
-    let origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - panel_w / 2.0,
-        viewport.y as f32 + viewport.height as f32 / 2.0 - panel_h / 2.0,
-    );
-    let mut outcome = OnboardingOutcome::InProgress;
-    egui::Area::new(egui::Id::new(("plan_onboarding", player_index)))
-        .fixed_pos(origin)
-        .interactable(true)
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-            let bg = egui::Rect::from_min_size(origin, egui::vec2(panel_w, panel_h));
-            ui.painter().rect_filled(
-                bg,
-                8.0,
-                egui::Color32::from_rgb(36, 32, 26),
-            );
-            ui.painter().rect_stroke(
-                bg,
-                8.0,
-                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(180, 150, 80)),
-                egui::StrokeKind::Inside,
-            );
-            ui.vertical_centered(|ui| {
-                ui.add_space(18.0);
-                ui.label(
-                    egui::RichText::new("\u{1F4DC} Your first Plan")
-                        .size(22.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(230, 200, 120)),
-                );
-                ui.add_space(12.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(
-                            "Plans are saved buildings you can rebuild anywhere — \
-                             and share with others. Pick a licence so other players \
-                             know what they can do with your design.",
-                        )
-                        .size(15.0)
-                        .color(egui::Color32::from_rgb(220, 220, 220)),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(10.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(
-                            "Default: CC-BY-SA. Anyone can build or modify your \
-                             plan — they just have to credit you and share their \
-                             changes under the same licence. You can change this \
-                             on every plan.",
-                        )
-                        .size(14.0)
-                        .italics()
-                        .color(egui::Color32::from_rgb(180, 180, 180)),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(22.0);
-                if ui
-                    .add_sized(
-                        [120.0, 32.0],
-                        egui::Button::new(
-                            egui::RichText::new("Got it").size(15.0).strong(),
-                        ),
-                    )
-                    .clicked()
-                {
-                    outcome = OnboardingOutcome::Dismissed;
-                }
-            });
-        });
-    outcome
-}
-
 /// Render the Capture dialog. Mutates `pending` in-place
-/// (name / licence / mark_as_derivative). Returns the player's
+/// (name / mark_as_derivative). Returns the player's
 /// action this frame.
 pub fn show_capture_dialog(
     ctx: &egui::Context,
@@ -335,35 +207,6 @@ pub fn show_capture_dialog(
                         .char_limit(64),
                 );
             });
-            ui.add_space(10.0);
-
-            ui.horizontal(|ui| {
-                ui.add_space(20.0);
-                ui.label(egui::RichText::new("Licence:").size(15.0).strong());
-            });
-            for lic in [
-                PlanLicense::Ccbysa,
-                PlanLicense::CC0,
-                PlanLicense::Ccbynd,
-                PlanLicense::AllRightsReserved,
-            ] {
-                ui.horizontal(|ui| {
-                    ui.add_space(36.0);
-                    let selected = pending.candidate.data.license == lic;
-                    if ui.radio(selected, license_label(lic)).clicked() {
-                        pending.candidate.data.license = lic;
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(62.0);
-                    ui.label(
-                        egui::RichText::new(license_explainer(lic))
-                            .size(12.0)
-                            .italics()
-                            .color(egui::Color32::from_rgb(160, 160, 180)),
-                    );
-                });
-            }
             ui.add_space(10.0);
 
             // Save-As checkbox — only renders when a parent was detected.
@@ -543,8 +386,7 @@ pub fn show_inspect_dialog(
                 ui.add_space(2.0);
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} \u{2022} Footprint {}\u{00D7}{}\u{00D7}{} \u{2022} {} blocks",
-                        license_label(plan.license),
+                        "Footprint {}\u{00D7}{}\u{00D7}{} \u{2022} {} blocks",
                         plan.width,
                         plan.depth,
                         plan.height,
@@ -902,10 +744,7 @@ pub fn show_plaque_dialog(
                         format!("{}…", crate::display_text::short_author(&link.author_npub, 12))
                     };
                     ui.label(
-                        egui::RichText::new(format!(
-                            "{author} \u{2022} {}",
-                            license_label(link.license)
-                        ))
+                        egui::RichText::new(author)
                         .size(12.0)
                         .italics()
                         .color(egui::Color32::from_rgb(160, 160, 180)),
@@ -968,7 +807,7 @@ mod tests {
         crate::plan::DerivationLink {
             author_npub: author.to_string(),
             plan_name: name.to_string(),
-            license: PlanLicense::default(),
+            license: crate::plan::PlanLicense::default(),
             captured_at: 0,
             plan_hash: [0; 32],
         }
@@ -1073,29 +912,6 @@ mod tests {
         let reg = BlockRegistry::new();
         // BLUEPRINT_PAPER → "Blueprint Paper" (HP-0 historical-naming override).
         assert_eq!(display_block_name(&reg, block::BLUEPRINT_PAPER), "Blueprint Paper");
-    }
-
-    #[test]
-    fn license_label_covers_all_variants() {
-        // Compiler enforces exhaustiveness via the inner match. The
-        // test just guards against future enum extensions silently
-        // mis-rendering one variant.
-        assert!(license_label(PlanLicense::AllRightsReserved).len() > 0);
-        assert!(license_label(PlanLicense::CC0).contains("Public"));
-        assert!(license_label(PlanLicense::Ccbysa).contains("Default"));
-        assert!(license_label(PlanLicense::Ccbynd).len() > 0);
-    }
-
-    #[test]
-    fn license_explainer_returns_non_empty_for_every_variant() {
-        for lic in [
-            PlanLicense::AllRightsReserved,
-            PlanLicense::CC0,
-            PlanLicense::Ccbysa,
-            PlanLicense::Ccbynd,
-        ] {
-            assert!(!license_explainer(lic).is_empty());
-        }
     }
 
     // ─── Spec 24 Phase 7 — Inspect dialog pure helpers ──────────────

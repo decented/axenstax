@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::plan::{PlanData, PlanLicense};
+use crate::plan::PlanData;
 use crate::villager::Profession;
 
 /// Spec 27 Phase 5 — wrapper for an engine-bundled `.plan.json` file.
@@ -117,15 +117,6 @@ pub fn infer_category(plan: &PlanData) -> PlanCategory {
     }
 }
 
-/// True iff the plan's licence permits procgen use. CC-0 and CC-BY-SA
-/// only — Spec 27 §8.6. The other current `PlanLicense` variants —
-/// `AllRightsReserved` (no shared use) and `Ccbynd` (no derivatives,
-/// and procgen sampling counts as derivation) — are filtered out at
-/// registry-load time so `sample_plan_for_slot` never returns them.
-pub fn license_eligible_for_procgen(lic: PlanLicense) -> bool {
-    matches!(lic, PlanLicense::CC0 | PlanLicense::Ccbysa)
-}
-
 /// A registered entry in the plan registry. Pairs a plan with its
 /// category (explicit OR inferred) so the sampler doesn't have to
 /// re-classify on every call.
@@ -147,24 +138,20 @@ impl PlanRegistry {
         Self::default()
     }
 
-    /// Construct from a pre-filtered list of (plan, explicit-category)
-    /// pairs. Filters out licence-ineligible entries silently with a
-    /// warning log line so callers can debug missing content. Inferred
-    /// category is used when `category` is None.
+    /// Construct from a list of (plan, explicit-category) pairs. Inferred
+    /// category is used when `category` is None. Tier 3 S6a (decision 11):
+    /// no rule reads a Plan's licence, so nothing is filtered by it (every
+    /// bundled Plan passed the old CC-0 / CC-BY-SA filter, so the sampled
+    /// list is the same; `every_bundled_plan_passes_the_old_licence_filter`).
     pub fn from_entries(entries: Vec<(PlanData, Option<PlanCategory>)>) -> Self {
-        let mut out = Vec::new();
-        for (plan, category) in entries {
-            if !license_eligible_for_procgen(plan.license) {
-                log::warn!(
-                    "PlanRegistry: dropping '{}' — licence {:?} not eligible for procgen",
-                    plan.name, plan.license,
-                );
-                continue;
-            }
-            let category = category.unwrap_or_else(|| infer_category(&plan));
-            out.push(RegistryEntry { plan, category });
-        }
-        Self { entries: out }
+        let entries = entries
+            .into_iter()
+            .map(|(plan, category)| {
+                let category = category.unwrap_or_else(|| infer_category(&plan));
+                RegistryEntry { plan, category }
+            })
+            .collect();
+        Self { entries }
     }
 
     /// Number of entries currently registered. Doc claims the village-gen
@@ -242,8 +229,7 @@ impl PlanRegistry {
     /// shipped under `game/engine/assets/registered_plans/`. JSON is
     /// `include_str!`'d at compile time so the binary stays self-
     /// contained (no runtime asset IO; works on WASM identically to
-    /// native). Licence-ineligible entries are filtered the same as
-    /// `from_entries`.
+    /// native).
     pub fn load_bundled() -> Self {
         let raw = bundled_plan_sources();
         let mut entries: Vec<(PlanData, Option<PlanCategory>)> = Vec::with_capacity(raw.len());
@@ -346,7 +332,7 @@ fn categories_match(entry: PlanCategory, requested: PlanCategory) -> bool {
 mod tests {
     use super::*;
     use crate::block;
-    use crate::plan::{CapturedCell, PlanData};
+    use crate::plan::{CapturedCell, PlanData, PlanLicense};
 
     fn plan(name: &str, license: PlanLicense, cells: Vec<CapturedCell>, w: u8, d: u8) -> PlanData {
         PlanData {
@@ -394,30 +380,27 @@ mod tests {
         assert!(r.sample_plan_for_slot(PlanCategory::SmallHouse, slot, 1).is_none());
     }
 
+    /// Tier 3 S6a (decision 11) — the licence is read by no rule: a CC-BY-ND or an All Rights Reserved
+    /// Plan is kept like any other (the filter that dropped them is gone).
     #[test]
-    fn license_filter_rejects_cc_by_nd_at_construction() {
-        let bad = plan("nd-plan", PlanLicense::Ccbynd, vec![], 3, 3);
-        let r = PlanRegistry::from_entries(vec![(bad, Some(PlanCategory::SmallHouse))]);
-        assert_eq!(r.len(), 0);
+    fn no_licence_is_filtered_at_construction() {
+        let nd = plan("nd-plan", PlanLicense::Ccbynd, vec![], 3, 3);
+        let locked = plan("locked", PlanLicense::AllRightsReserved, vec![], 3, 3);
+        let r = PlanRegistry::from_entries(vec![(nd, Some(PlanCategory::SmallHouse)), (locked, Some(PlanCategory::SmallHouse))]);
+        assert_eq!(r.len(), 2);
     }
 
+    /// Tier 3 S6a (decision 11) — every bundled Plan's licence is one the old procgen filter (CC-0 or CC-BY-SA,
+    /// Spec 27 §8.6) accepted, and every bundled source is in the registry, so removing the filter leaves the
+    /// sampled list, and so the generated villages, as they were.
     #[test]
-    fn license_filter_rejects_all_rights_reserved() {
-        // Post-merge review: AllRightsReserved is a PlanLicense
-        // variant; the filter must drop it like CC-BY-ND.
-        let bad = plan("locked", PlanLicense::AllRightsReserved, vec![], 3, 3);
-        let r = PlanRegistry::from_entries(vec![(bad, Some(PlanCategory::SmallHouse))]);
-        assert_eq!(r.len(), 0);
-    }
-
-    #[test]
-    fn license_eligible_helper_matches_only_cc0_and_cc_by_sa() {
-        // Direct check on the predicate — locks the four-variant
-        // behaviour even when the registry isn't involved.
-        assert!(license_eligible_for_procgen(PlanLicense::CC0));
-        assert!(license_eligible_for_procgen(PlanLicense::Ccbysa));
-        assert!(!license_eligible_for_procgen(PlanLicense::Ccbynd));
-        assert!(!license_eligible_for_procgen(PlanLicense::AllRightsReserved));
+    fn every_bundled_plan_passes_the_old_licence_filter() {
+        let bundled = PlanRegistry::bundled();
+        assert_eq!(bundled.len(), bundled_plan_sources().len(), "no bundled source is dropped");
+        assert_eq!(bundled.len(), 18);
+        for e in bundled.entries() {
+            assert!(matches!(e.plan.license, PlanLicense::CC0 | PlanLicense::Ccbysa), "{}: {:?}", e.plan.name, e.plan.license);
+        }
     }
 
     #[test]

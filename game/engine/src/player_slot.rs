@@ -214,10 +214,11 @@ pub struct PlayerSlot {
     /// the dialog renders + mutates this and clears it on
     /// Confirm/Cancel. None = no Capture dialog open for this player.
     pub pending_capture: Option<crate::plan::PendingCapture>,
-    /// Spec 24 Phase 5 — sticky per-player default for the licence
-    /// picker. Set whenever the player confirms a capture; defaults
-    /// to None (the dialog falls back to CC-BY-SA, the platform
-    /// default per vision doc §5.5). Transient — not persisted.
+    /// Spec 24 Phase 5 — once the sticky default for the licence picker.
+    /// Tier 3 S6a (decision 11): the picker is gone and a capture carries
+    /// the default licence, so nothing writes or reads this any more; it
+    /// stays in the slot data, unread. Transient — not persisted.
+    #[allow(dead_code)]
     pub last_chosen_license: Option<crate::plan::PlanLicense>,
     /// Spec 24 Phase 7 — hotbar slot of a plan currently being
     /// inspected. Set when the player right-clicks while holding a
