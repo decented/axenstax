@@ -252,7 +252,15 @@ fn plans_hash() -> u64 {
 /// `GOLDEN_PLANS`. Update ONLY together with a bump of `WORLDGEN_VERSION` (and
 /// a row in Spec 02 §5.2's version log) — or, when only the bundled plans
 /// changed, together with `GOLDEN_PLANS` (the fingerprint covers that).
-const GOLDEN: u64 = 0x0f88_b2cc_a767_ee72;
+///
+/// One exception, taken once (Tier 3 S6a): a change to a side table only, with
+/// every generated block the same, takes a new hash with no version bump,
+/// because the fingerprint guards the blocks a joiner generates and those did
+/// not change. Prove it first: with the change switched off, the old hash must
+/// come back. S6a's rule that a plaque's row goes when its block goes retires
+/// the row of a generated plaque that another house writes over (seed 2042,
+/// (299, 65, -234)); with that rule off this test returned 0x0f88_b2cc_a767_ee72.
+const GOLDEN: u64 = 0xf628_7fb7_14b4_eb10;
 const GOLDEN_VERSION: u32 = 2;
 const GOLDEN_PLANS: u64 = 0x0e0e_c249_b9fa_f9b8;
 

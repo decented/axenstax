@@ -921,6 +921,15 @@ no version bump"; if the output changed with the same plans it says "bump WORLDG
 B0 order test failed on version-1 code with 183 cells differing (hideout R placed when its columns
 generated before V's).
 
+**Tier 3 S6a moved the hash with no version bump, once.** S6a's rule that a plaque's row and
+generated flag go when its block goes (Tier 3 build plan, S6 decision 4) also runs on generation
+writes. In the structure set one house of village V writes oak planks over another house's plaque
+at (299, 65, -234), so that row no longer stays behind at a plank cell. Every generated block is
+the same: with the rule switched off the test returns the old hash. The fingerprint guards the
+blocks a joiner generates, so it does not change. The rule runs only in a world that keeps (not in
+a joined client's world), so in that rare overlap a joiner's Village Bell can still list the
+covered house, as both sides did before S6a.
+
 | Worldgen version | Date | Change |
 |---|---|---|
 | 1 | 2026-10-06 | Baseline: output as of protocol v65. |
