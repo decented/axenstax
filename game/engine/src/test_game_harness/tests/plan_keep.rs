@@ -145,3 +145,88 @@ fn game_harness_a_joined_clients_keep_is_off() {
     assert_eq!(hg.state.world.plan_keep.role(), KeepRole::Off);
     assert!(hg.state.world.plan_keep.is_empty());
 }
+
+// ── Tier 3 S6a step F1b ─────────────────────────────────────────────
+
+/// Step F1b — the admission is asked by the real `choose_auto_build` (the wiring the in-crate Budget tests,
+/// which call `plan::start_admitted_build`, cannot see): with the share injected below one award, a Survival
+/// seat's Auto start is refused with the keep's words, no anchor is made and the bag keeps its stone; with the
+/// share back, the same start goes ahead and locks the stone.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_build_that_would_pass_the_keeps_share_cannot_start_and_locks_no_material() {
+    isolate_saves();
+    let mut game = HeadlessGame::boot_into_world(&unique("auto-full"));
+    game.state.is_creative = false;
+    let plan = design("Auto Wall");
+    let at = game.state.players[0].player.pos.as_ivec3();
+    let anchor = [at.x + 5, at.y + 3, at.z + 5];
+    for x in 0..3 {
+        game.state.world.set_block(anchor[0] + x, anchor[1], anchor[2], block::STONE);
+        for y in 1..4 {
+            game.state.world.set_block(anchor[0] + x, anchor[1] + y, anchor[2], block::AIR);
+        }
+    }
+    let inv = &mut game.state.players[0].inventory;
+    *inv = crate::inventory::Inventory::new();
+    assert!(inv.add_item(crate::item::ItemStack::new_block(block::STONE, 3)).is_none());
+    let quote = crate::plan::quote_rows(&crate::places::paid_cells(
+        &game.state.world,
+        &plan,
+        (anchor[0], anchor[1], anchor[2]),
+        0,
+    ));
+    let stone = |g: &HeadlessGame| crate::plan::inventory_block_count(&g.state.players[0].inventory, block::STONE);
+
+    {
+        let _share = crate::plan_keep::ShareForTest::set(1);
+        game.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, quote.clone()));
+        game.state.choose_auto_build(0, &plan, anchor, 0);
+        assert!(game.state.world.construction_anchors.is_empty(), "no anchor");
+        assert_eq!(stone(&game), 3, "the bag keeps its stone");
+        let toast = game.state.toast.as_ref().map(|t| t.0.clone());
+        assert_eq!(toast.as_deref(), Some(crate::plan_keep::KeepRefusal::KeepFull.words()));
+    }
+    game.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, quote));
+    game.state.choose_auto_build(0, &plan, anchor, 0);
+    assert!(game.state.world.construction_anchors.contains_key(&(anchor[0], anchor[1], anchor[2])), "it starts");
+    assert_eq!(stone(&game), 0, "and locks its stone");
+}
+
+/// Step F1b (F1a left this branch untested) — `fix_keep_role`'s Asleep arm for the client world of a
+/// two-world `--no-lend` host: attached as both real attach sites do (`hosted_server = Some(..)`, then
+/// `fix_keep_role()`), the host's own world and its owning server's world both sleep. When hosting stops
+/// (the world-exit teardown drops the server) the client world stays asleep: the role is fixed when a world
+/// is entered, and only the next entry (here the lobby's real reopen) wakes it.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_no_lend_hosts_own_world_sleeps_until_it_is_entered_again() {
+    use crate::hosted_server::{HostWorld, HostedServer, RemoteTransport};
+    isolate_saves();
+    let _flag = crate::hosted_server::NoLendForTest::on();
+    let name = unique("no-lend-host");
+    let mut game = HeadlessGame::boot_into_world(&name);
+    assert_eq!(game.state.world.plan_keep.role(), KeepRole::Keeps, "a standalone session keeps");
+    let s = &mut game.state;
+    let host = HostedServer::start_host(
+        1,
+        s.world_name.clone(),
+        s.biome_gen.seed,
+        0,
+        RemoteTransport::WebSocket { port: 0 },
+        HostWorld::Owned,
+    )
+    .expect("a --no-lend host");
+    assert!(host.mirrors_host_plots(), "a two-world host");
+    assert_eq!(host.server.world.plan_keep.role(), KeepRole::Asleep, "its owning server sleeps");
+    s.hosted_server = Some(host);
+    s.fix_keep_role();
+    assert_eq!(game.state.world.plan_keep.role(), KeepRole::Asleep, "the host's own world sleeps");
+
+    game.state.hosted_server = None;
+    assert_eq!(game.state.world.plan_keep.role(), KeepRole::Asleep, "hosting stopped: still asleep");
+    assert!(game.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
+    game.reopen_world(&name);
+    assert!(game.state.hosted_server.is_none());
+    assert_eq!(game.state.world.plan_keep.role(), KeepRole::Keeps, "entered again: it keeps");
+}

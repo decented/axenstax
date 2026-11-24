@@ -1200,6 +1200,27 @@ pub fn start_quoted_build(
     start_build(world, registry, mode, plan, rotations, anchor, inventory, player_positions)
 }
 
+/// Tier 3 S6a (decision 5) — the Auto choice's start (`GameState::choose_auto_build`): the keep's admission
+/// (`plan_keep::would_fit`, which needs the ECS for the commissions under way) is asked first, before any
+/// price check, lock or anchor; a refusal takes nothing. Then [`start_quoted_build`]. `start_build` itself
+/// does not ask (it has no ECS).
+#[allow(clippy::too_many_arguments)]
+pub fn start_admitted_build(
+    world: &mut World,
+    ecs: &hecs::World,
+    registry: &crate::block::BlockRegistry,
+    mode: &str,
+    plan: PlanData,
+    rotations: u8,
+    anchor: (i32, i32, i32),
+    inventory: &mut crate::inventory::Inventory,
+    player_positions: &[(i32, i32, i32)],
+    quoted: &[(BlockId, u32)],
+) -> Result<(i32, i32, i32), BuildStartError> {
+    crate::plan_keep::would_fit(world, ecs, &plan)?;
+    start_quoted_build(world, registry, mode, plan, rotations, anchor, inventory, player_positions, quoted)
+}
+
 /// Where a guide's first layer stands: the stamp's own destination of the Plan's `(0, 0, 0)` cell, one above
 /// the anchor's foundation [D] (S3, review of C3c, 2026-11-19), so a guide opened by the ghost's confirmation
 /// checks every cell where the stamp would write it (`stamp_destination`) and not one block lower.
@@ -1413,6 +1434,31 @@ pub enum BuildStartError {
     /// The price the player was shown is not the price now [D] (S3, review of C3c, 2026-11-19): carries the
     /// current quote; nothing was taken (`start_quoted_build`).
     PriceChanged(Vec<(BlockId, u32)>),
+    /// Tier 3 S6a (decision 5) — the build would take the world's keep past its share; nothing was taken
+    /// (`start_admitted_build`).
+    KeepFull,
+    /// Tier 3 S6a (decision 5) — the design is not keepable by itself, whatever the room; nothing was taken.
+    DesignTooLong,
+}
+
+impl From<crate::plan_keep::KeepRefusal> for BuildStartError {
+    fn from(r: crate::plan_keep::KeepRefusal) -> Self {
+        match r {
+            crate::plan_keep::KeepRefusal::KeepFull => BuildStartError::KeepFull,
+            crate::plan_keep::KeepRefusal::DesignTooLong => BuildStartError::DesignTooLong,
+        }
+    }
+}
+
+impl BuildStartError {
+    /// The keep's words for an admission refusal (`plan_keep::KeepRefusal::words`); `None` for any other.
+    pub fn keep_words(&self) -> Option<&'static str> {
+        match self {
+            BuildStartError::KeepFull => Some(crate::plan_keep::KeepRefusal::KeepFull.words()),
+            BuildStartError::DesignTooLong => Some(crate::plan_keep::KeepRefusal::DesignTooLong.words()),
+            _ => None,
+        }
+    }
 }
 
 /// Aggregate the cells of a plan into a `(block_id, count)` shopping

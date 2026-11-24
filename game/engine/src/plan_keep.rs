@@ -161,6 +161,133 @@ pub fn inflate_bounded(blob: &[u8], max: u64) -> Option<Vec<u8>> {
     decoder.into_inner().is_empty().then_some(out)
 }
 
+// ── Admission (decision 5) ──────────────────────────────────────────
+
+/// Decision 5 — the keep's share: the deflated bytes of every kept body and every build under way may come to
+/// at most this when a new build starts. Not a promise about the whole `world.dat` (an existing limit, recorded
+/// in the known debt).
+pub const SHARE_BYTES: u64 = 12 * 1024 * 1024;
+
+/// Why admission refused a build ([`would_fit`]). Each start site maps it to its own error
+/// (`plan::BuildStartError`, `builder::CommissionRefusal`) and shows [`KeepRefusal::words`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepRefusal {
+    /// The build would take the keep past its share.
+    KeepFull,
+    /// The design is not keepable by itself, whatever the room (its history has passed 1 MiB).
+    DesignTooLong,
+}
+
+impl KeepRefusal {
+    /// The plan's words for the refusal.
+    pub fn words(self) -> &'static str {
+        match self {
+            KeepRefusal::KeepFull => {
+                "This world is keeping as many different designs as it can. Room comes back when a design has no plaque and no build left."
+            }
+            KeepRefusal::DesignTooLong => "This design's history is too long to keep, so it cannot be built.",
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's share ([`ShareForTest`]), for the calling thread only.
+    static SHARE_FOR_TEST: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// A test's share, in place of [`SHARE_BYTES`] on the calling thread until the guard drops.
+#[cfg(test)]
+pub(crate) struct ShareForTest(Option<u64>);
+
+#[cfg(test)]
+impl ShareForTest {
+    pub(crate) fn set(bytes: u64) -> Self {
+        ShareForTest(SHARE_FOR_TEST.with(|c| c.replace(Some(bytes))))
+    }
+}
+
+#[cfg(test)]
+impl Drop for ShareForTest {
+    fn drop(&mut self) {
+        SHARE_FOR_TEST.with(|c| c.set(self.0));
+    }
+}
+
+fn share() -> u64 {
+    #[cfg(test)]
+    if let Some(bytes) = SHARE_FOR_TEST.with(|c| c.get()) {
+        return bytes;
+    }
+    SHARE_BYTES
+}
+
+/// What a build of `plan` (the Plan an anchor or a commission holds, not yet washed) will bind: its washed
+/// body's marker and the length of the bytes that bind will write ([`bytes_for`]); `None` when the washed
+/// body is not keepable (the build will bind nothing). The length is cached by the washed marker for the
+/// session (a pure function of the body that marker names).
+fn cost_of(plan: &PlanData) -> Option<([u8; 32], u64)> {
+    static COSTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<[u8; 32], Option<u64>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let award = crate::plan_wash::washed(plan);
+    let marker = crate::plan::marker(&award);
+    let cached = COSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&marker).copied();
+    let len = cached.unwrap_or_else(|| {
+        let len = crate::plan_wash::is_keepable(&award, crate::plan_wash::blocks())
+            .then(|| bytes_for(&award, &marker).len() as u64);
+        COSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(marker, len);
+        len
+    });
+    len.map(|len| (marker, len))
+}
+
+/// Every build under way that will bind a body, by its washed marker, with the length its bind will write:
+/// every construction anchor in the world, loaded or not, that no Builder was commissioned for, and every
+/// commission between Confirm and the end of its build (walking to its site or building; not walking home,
+/// not ended). A commissioned anchor counts through its commission only: a Builder builds it, and after a
+/// reopen (which carries no Builder) nothing can finish it. A build that will bind nothing counts nothing.
+fn under_way(world: &World, ecs: &hecs::World) -> BTreeMap<[u8; 32], u64> {
+    let mut out = BTreeMap::new();
+    let anchors = world.construction_anchors.values().filter(|a| a.builder_credit.is_none()).map(|a| &a.plan);
+    for plan in anchors {
+        out.extend(cost_of(plan));
+    }
+    for (_, vc) in ecs.query::<&crate::villager::VillagerComponent>().iter() {
+        if let Some(c) = vc.commission.as_ref()
+            && matches!(c.status, crate::builder::CommissionStatus::PathingToSite | crate::builder::CommissionStatus::Building { .. })
+        {
+            out.extend(cost_of(&c.plan));
+        }
+    }
+    out
+}
+
+/// Decision 5 — may a new build of `plan` start? Asked by the two start sites that hold the world and the
+/// ECS, before anything is taken (`plan::start_admitted_build`, `builder::confirm_commission_site`). Not
+/// asked in a keep that is not [`KeepRole::Keeps`].
+///
+/// The washed body must be keepable ([`KeepRefusal::DesignTooLong`] otherwise). It then starts when it adds
+/// nothing (its marker is already under way, or already kept in bytes no shorter than the engine's own
+/// encoding of it), or when the one sum comes to at most the share: over each distinct marker kept or under
+/// way (this one included), a marker under way counts the greater of its stored length and the length its
+/// bind will write, and a marker only kept counts its stored length. All deflated bytes.
+pub fn would_fit(world: &World, ecs: &hecs::World, plan: &PlanData) -> Result<(), KeepRefusal> {
+    if !world.plan_keep.keeps() {
+        return Ok(());
+    }
+    let (marker, len) = cost_of(plan).ok_or(KeepRefusal::DesignTooLong)?;
+    let mut charged = under_way(world, ecs);
+    let stored = |m: &[u8; 32]| world.plan_keep.stored(m).map(|b| b.len() as u64);
+    if charged.contains_key(&marker) || stored(&marker).is_some_and(|s| s >= len) {
+        return Ok(());
+    }
+    charged.insert(marker, len);
+    let kept_only: u64 =
+        world.plan_keep.bodies().filter(|(m, _)| !charged.contains_key(m)).map(|(_, b)| b.len() as u64).sum();
+    let under: u64 = charged.iter().map(|(m, &l)| l.max(stored(m).unwrap_or(0))).sum();
+    if kept_only + under <= share() { Ok(()) } else { Err(KeepRefusal::KeepFull) }
+}
+
 /// Bind `cell` to `award` (decision 3): replaces whatever was bound there, and writes `award`'s bytes over
 /// whatever was stored under its marker. An `award` that is not keepable binds nothing and still clears the
 /// cell's old binding. Only in a keep whose role is [`KeepRole::Keeps`]; returns whether it bound.
@@ -173,9 +300,15 @@ pub fn bind(world: &mut World, cell: Cell, award: &PlanData, generated: bool) ->
         return false;
     }
     let marker = crate::plan::marker(award);
-    let bytes = crate::plan_wash::shipped_awards().get(&marker).cloned().unwrap_or_else(|| deflate(&encode(award)));
-    world.plan_keep.bind(cell, marker, bytes, generated);
+    world.plan_keep.bind(cell, marker, bytes_for(award, &marker), generated);
     true
+}
+
+/// The bytes a bind of `award` (whose marker is `marker`) writes: the engine's own deflated store encoding,
+/// taken from the shipped set when it is one of those. The one source of those bytes, for [`bind`] and for
+/// what admission charges ([`would_fit`]), so the two cannot disagree.
+fn bytes_for(award: &PlanData, marker: &[u8; 32]) -> Box<[u8]> {
+    crate::plan_wash::shipped_awards().get(marker).cloned().unwrap_or_else(|| deflate(&encode(award)))
 }
 
 /// Drop the binding at `cell`, and its body when nothing else binds it. Only in a keep whose role is

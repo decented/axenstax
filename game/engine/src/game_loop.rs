@@ -4618,8 +4618,10 @@ impl super::GameState {
         // with the new quote (nothing taken); the panel stays open and asks again.
         let quoted = self.players[pidx].pending_build_choice.as_ref().map(|c| c.3.clone()).unwrap_or_default();
         let inv = &mut self.players[pidx].inventory;
-        let res = crate::plan::start_quoted_build(
+        // Tier 3 S6a (decision 5) — the keep's admission is asked first, before the price, the lock or the anchor.
+        let res = crate::plan::start_admitted_build(
             &mut self.world,
+            &self.ecs,
             &self.registry,
             mode,
             plan.clone(),
@@ -4652,7 +4654,7 @@ impl super::GameState {
             self.toast = Some((
                 match res {
                     Ok(_) => format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)),
-                    Err(_) => "Couldn't build that here.".to_string(),
+                    Err(e) => e.keep_words().unwrap_or("Couldn't build that here.").to_string(),
                 },
                 Instant::now() + std::time::Duration::from_secs(3),
             ));
@@ -19742,78 +19744,51 @@ impl super::GameState {
                             let plan_data = plan.clone().unwrap();
                             // [D] (S3, review of C3c, 2026-11-19) — the site is claimed BEFORE any material is
                             // taken: a site where a build stands or another Builder is headed is refused here,
-                            // with the bag untouched.
-                            let lock_result = match draft_mut.site_anchor {
-                                Some(site) => crate::builder::confirm_commission_site(
-                                    &self.world,
-                                    &self.ecs,
-                                    &plan_data,
-                                    site,
-                                    &mut self.players[pidx].inventory,
-                                ),
-                                None => Err(crate::builder::CommissionRefusal::SiteTaken),
+                            // with the bag untouched. Tier 3 S6a (decision 5) — so is a commission the keep has
+                            // no room for, before the lock and the fee (`builder::confirm_commission`).
+                            let order = crate::builder::CommissionOrder {
+                                plan: plan_data,
+                                site: draft_mut.site_anchor,
+                                rotations: draft_mut.site_rotations,
+                                workstation: draft_mut.workstation,
+                                village_id,
+                                fee_sats,
+                                commissioner_npub: format!("local-player-{pidx}"),
+                                tick: self.tick_counter,
                             };
-                            match lock_result {
-                                Ok(locked) => {
-                                    // Settle the fee → village treasury.
-                                    let _ = crate::builder::settle_commission_to_treasury(
-                                        &mut self.world.village_treasuries,
-                                        village_id,
+                            let charter_allows_sats = self.players[pidx].charter_allows_sats;
+                            let result = crate::builder::confirm_commission(
+                                &mut self.world,
+                                &mut self.ecs,
+                                villager,
+                                order,
+                                &mut self.players[pidx].inventory,
+                                &self.sats_policy,
+                                charter_allows_sats,
+                            );
+                            let refusal = |words: &str| Some((words.to_string(), Instant::now() + Duration::from_secs(3)));
+                            self.toast = match result {
+                                Ok(()) => Some((
+                                    format!(
+                                        "Commission confirmed \u{2014} {} sats to the village treasury.",
                                         fee_sats,
-                                        &self.sats_policy,
-                                        self.players[pidx].charter_allows_sats,
-                                    );
-                                    let workstation = draft_mut.workstation;
-                                    let anchor = draft_mut.site_anchor.unwrap();
-                                    let rotations = draft_mut.site_rotations;
-                                    let commissioner = format!("local-player-{pidx}");
-                                    let commission = crate::builder::BuilderCommission {
-                                        plan: plan_data,
-                                        anchor,
-                                        rotations,
-                                        locked_materials: locked,
-                                        fee_sats,
-                                        commissioner_npub: commissioner,
-                                        village_id,
-                                        workstation,
-                                        status: crate::builder::CommissionStatus::PathingToSite,
-                                        created_tick: self.tick_counter,
-                                        status_entered_tick: self.tick_counter,
-                                    };
-                                    if let Ok(mut vc) = self
-                                        .ecs
-                                        .get::<&mut crate::villager::VillagerComponent>(villager)
-                                    {
-                                        vc.commission = Some(commission);
-                                    }
-                                    self.toast = Some((
-                                        format!(
-                                            "Commission confirmed \u{2014} {} sats to the village treasury.",
-                                            fee_sats,
-                                        ),
-                                        Instant::now() + Duration::from_secs(4),
-                                    ));
-                                }
-                                Err(crate::builder::CommissionRefusal::SiteTaken) => {
-                                    self.toast = Some((
-                                        crate::plan::placement_check_message(crate::plan::PlacementCheck::BuildUnderway)
-                                            .to_string(),
-                                        Instant::now() + Duration::from_secs(3),
-                                    ));
-                                }
+                                    ),
+                                    Instant::now() + Duration::from_secs(4),
+                                )),
+                                Err(crate::builder::CommissionRefusal::SiteTaken) => refusal(
+                                    crate::plan::placement_check_message(crate::plan::PlacementCheck::BuildUnderway),
+                                ),
                                 Err(crate::builder::CommissionRefusal::Short(id, need, have)) => {
-                                    let name = crate::plan_ui::display_block_name(
-                                        &self.registry, id,
-                                    );
-                                    self.toast = Some((
-                                        format!(
-                                            "Short on {} (need {}, have {}).",
-                                            name, need, have,
-                                        ),
-                                        Instant::now() + Duration::from_secs(3),
-                                    ));
+                                    let name = crate::plan_ui::display_block_name(&self.registry, id);
+                                    refusal(&format!("Short on {} (need {}, have {}).", name, need, have))
                                 }
-                            }
+                                Err(crate::builder::CommissionRefusal::KeepFull) => {
+                                    refusal(crate::plan_keep::KeepRefusal::KeepFull.words())
+                                }
+                                Err(crate::builder::CommissionRefusal::DesignTooLong) => {
+                                    refusal(crate::plan_keep::KeepRefusal::DesignTooLong.words())
+                                }
+                            };
                             self.players[pidx].open_commission_villager = None;
                             self.players[pidx].pending_commission = None;
                             if pidx == 0 { self.capture_cursor(); }

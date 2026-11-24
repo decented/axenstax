@@ -34,7 +34,8 @@ fn each_refused_plan_arm_checks_joined_before_its_first_change() {
         ("Plan Q-drop", "remote_mobs::JOINED_PLAN_DROP_TOAST", ".take_one_from_hotbar(slot_idx)"),
         ("lay a Plan flat", "remote_mobs::JOINED_PLAN_LAY_TOAST", "lay_blueprint_on_floor("),
         ("Blueprint peel", "remote_mobs::JOINED_BLUEPRINT_LIFT_TOAST", ".remove_face_attachment((pos[0], pos[1], pos[2]), fi)"),
-        ("Auto build", "remote_mobs::JOINED_AUTO_BUILD_TOAST", "crate::plan::start_quoted_build("),
+        // Tier 3 S6a: the Auto start goes through the keep's admission first (`start_admitted_build`).
+        ("Auto build", "remote_mobs::JOINED_AUTO_BUILD_TOAST", "crate::plan::start_admitted_build("),
         // C3c-3-fix (M1) — a Steam Generator's fuel goes into a private device.
         ("Steam Generator fuel", "remote_mobs::JOINED_MACHINE_TOAST", ".insert_power_device("),
     ];

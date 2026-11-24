@@ -20,7 +20,7 @@ use crate::world::World;
 type Cell = (i32, i32, i32);
 const Y: i32 = 64;
 
-fn host() -> TestHost {
+pub(super) fn host() -> TestHost {
     let mut h = TestHost::start_with(TestConfig::default());
     h.server.simulates_block_machines = true;
     h
@@ -31,7 +31,7 @@ fn link(name: &str, hash: [u8; 32]) -> DerivationLink {
 }
 
 /// A design of `n` stone cells in a row along x, its own self link in its chain (as a capture makes it).
-fn design(name: &str, n: u8) -> PlanData {
+pub(super) fn design(name: &str, n: u8) -> PlanData {
     let mut p = PlanData::debug_3x3_stone();
     p.name = name.into();
     p.cells = (0..n).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
@@ -40,7 +40,7 @@ fn design(name: &str, n: u8) -> PlanData {
     p
 }
 
-fn anchor_data(plan: PlanData, at: Cell) -> ConstructionAnchorData {
+pub(super) fn anchor_data(plan: PlanData, at: Cell) -> ConstructionAnchorData {
     ConstructionAnchorData {
         plan,
         rotations: 0,
@@ -56,7 +56,7 @@ fn anchor_data(plan: PlanData, at: Cell) -> ConstructionAnchorData {
 
 /// Where `complete_build` puts the plaque of a build of `plan` anchored at `at` (rotation 0): the first
 /// plaque block up from the floor's central cell.
-fn plaque_of(world: &World, plan: &PlanData, at: Cell) -> Option<Cell> {
+pub(super) fn plaque_of(world: &World, plan: &PlanData, at: Cell) -> Option<Cell> {
     let (x, z) = (at.0 + i32::from(plan.width / 2), at.2 + i32::from(plan.depth / 2));
     (at.1 + 1..at.1 + 9).map(|y| (x, y, z)).find(|c| world.get_block(c.0, c.1, c.2) == block::ARCHITECT_PLAQUE)
 }
@@ -81,14 +81,14 @@ fn build(h: &mut TestHost, plan: &PlanData, at: Cell) -> Cell {
 }
 
 /// The binding at `cell` names `award`, and a copy from it is `award`.
-fn assert_copies(world: &mut World, cell: Cell, award: &PlanData, what: &str) {
+pub(super) fn assert_copies(world: &mut World, cell: Cell, award: &PlanData, what: &str) {
     assert_eq!(world.plan_keep.binding(cell).map(|b| b.marker), Some(marker(award)), "{what}: the binding");
     assert_eq!(body_for(world, cell).as_ref(), Ok(award), "{what}: the copy");
 }
 
 /// The village nearest the origin on seed 42 (v2), generated whole into `world` (7 x 7 columns round its
 /// anchor). Returns the generator and the village's plaque cells, sorted.
-fn generate_village(world: &mut World) -> (BiomeGenerator, Vec<Cell>) {
+pub(super) fn generate_village(world: &mut World) -> (BiomeGenerator, Vec<Cell>) {
     let bg = BiomeGenerator::new(42, crate::biome::Generator::V2);
     let layout = (-10..10)
         .flat_map(|gx| (-10..10).map(move |gz| (gx, gz)))

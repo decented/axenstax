@@ -30,6 +30,9 @@ pub mod village;
 pub mod works;
 
 pub use hooks::{free_here, paid_cells};
+// Tier 3 S6a (decision 8) — the copy's price; its caller, `plan_copy::take_local`, is step F3's.
+#[cfg_attr(not(test), expect(unused_imports, reason = "the plaque copy's price, called by take_local (S6a step F3)"))]
+pub use hooks::copy_is_free;
 
 #[cfg(test)]
 mod tests;

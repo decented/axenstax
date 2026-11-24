@@ -354,6 +354,19 @@ pub enum CommissionRefusal {
     SiteTaken,
     /// The bag is short of a material: `(block, needed, held)`.
     Short(BlockId, u32, u32),
+    /// Tier 3 S6a (decision 5) — the commission would take the world's keep past its share.
+    KeepFull,
+    /// Tier 3 S6a (decision 5) — the design is not keepable by itself, whatever the room.
+    DesignTooLong,
+}
+
+impl From<crate::plan_keep::KeepRefusal> for CommissionRefusal {
+    fn from(r: crate::plan_keep::KeepRefusal) -> Self {
+        match r {
+            crate::plan_keep::KeepRefusal::KeepFull => CommissionRefusal::KeepFull,
+            crate::plan_keep::KeepRefusal::DesignTooLong => CommissionRefusal::DesignTooLong,
+        }
+    }
 }
 
 /// Does a build hold the site `anchor`, or is a Builder already headed to it [D] (S3, review of C3c,
@@ -375,6 +388,10 @@ pub fn site_is_taken(world: &crate::world::World, ecs: &hecs::World, anchor: [i3
 /// BEFORE any material is taken. A site that is taken is refused with the bag untouched; otherwise the Plan's
 /// materials are locked as [`lock_materials_for_commission`] does. The caller attaches the commission to the
 /// Builder in the same step, so the next confirmation at the site finds it claimed.
+///
+/// Tier 3 S6a (decision 5) — the keep's admission (`plan_keep::would_fit`) is asked here too, before the lock
+/// (and so before the fee, which [`confirm_commission`] settles after this): a refusal takes nothing. Not
+/// asked again when the Builder arrives.
 pub fn confirm_commission_site(
     world: &crate::world::World,
     ecs: &hecs::World,
@@ -385,7 +402,63 @@ pub fn confirm_commission_site(
     if site_is_taken(world, ecs, anchor) {
         return Err(CommissionRefusal::SiteTaken);
     }
+    crate::plan_keep::would_fit(world, ecs, plan)?;
     lock_materials_for_commission(plan, inventory).map_err(|(id, need, have)| CommissionRefusal::Short(id, need, have))
+}
+
+/// What a seat's Confirm in the commission window orders ([`confirm_commission`]).
+#[derive(Clone, Debug)]
+pub struct CommissionOrder {
+    pub plan: PlanData,
+    /// The picked site; `None` (no site picked) is refused as a taken site, as the window always did.
+    pub site: Option<[i32; 3]>,
+    pub rotations: u8,
+    pub workstation: [i32; 3],
+    pub village_id: Option<(i32, i32)>,
+    pub fee_sats: u32,
+    pub commissioner_npub: String,
+    pub tick: u64,
+}
+
+/// The commission window's Confirm action, whole: the site and the keep's admission
+/// ([`confirm_commission_site`]), the material lock, the fee settled to the village treasury, and the
+/// commission attached to the Builder `villager`, in that order; a refusal takes nothing and settles nothing.
+/// The window (`game_loop.rs`) calls this and shows the toast.
+pub fn confirm_commission(
+    world: &mut crate::world::World,
+    ecs: &mut hecs::World,
+    villager: hecs::Entity,
+    order: CommissionOrder,
+    inventory: &mut crate::inventory::Inventory,
+    policy: &crate::economy::ServerSatsPolicy,
+    charter_allows_sats: bool,
+) -> Result<(), CommissionRefusal> {
+    let site = order.site.ok_or(CommissionRefusal::SiteTaken)?;
+    let locked = confirm_commission_site(world, ecs, &order.plan, site, inventory)?;
+    let _ = settle_commission_to_treasury(
+        &mut world.village_treasuries,
+        order.village_id,
+        order.fee_sats,
+        policy,
+        charter_allows_sats,
+    );
+    let commission = BuilderCommission {
+        plan: order.plan,
+        anchor: site,
+        rotations: order.rotations,
+        locked_materials: locked,
+        fee_sats: order.fee_sats,
+        commissioner_npub: order.commissioner_npub,
+        village_id: order.village_id,
+        workstation: order.workstation,
+        status: CommissionStatus::PathingToSite,
+        created_tick: order.tick,
+        status_entered_tick: order.tick,
+    };
+    if let Ok(mut vc) = ecs.get::<&mut crate::villager::VillagerComponent>(villager) {
+        vc.commission = Some(commission);
+    }
+    Ok(())
 }
 
 /// Is the anchor at the commission's site this commission's own [D] (S3, review of C3c, 2026-11-19)? Its own is
