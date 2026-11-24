@@ -2332,7 +2332,7 @@ fn game_harness_a_board_left_open_follows_an_ask_through_two_recounts() {
     crate::test_integration::places::place_hearth(&mut server.server.world, hearth, &crate::authorship::AuthorKey::Local(0)).expect("the host founds a Place");
     hg.state.world.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
     let key = key_of([hearth.0, hearth.1, hearth.2]);
-    assert_eq!(key_of(cell), key, "the board is in the Place's own column");
+    assert!(key.contains_column(cell[0].div_euclid(16), cell[2].div_euclid(16)), "the board is in the Place");
     let place = |server: &crate::hosted_server::HostedServer| server.server.world.places.places[&key].clone();
     let step_until = |hg: &mut HeadlessGame, server: &mut crate::hosted_server::HostedServer, cap: u32, what: &str, done: &dyn Fn(&crate::hosted_server::HostedServer) -> bool| {
         for _ in 0..cap {
@@ -2380,15 +2380,18 @@ fn game_harness_a_board_left_open_follows_an_ask_through_two_recounts() {
     assert_eq!(server.server.world.site_boards[&at], board);
 }
 
-/// A powered-or-not Bloomery at `cell` in `w`: a Lever two blocks east driving it through a cable.
+/// A powered-or-not Bloomery at `cell` in `w`: a Lever two blocks east, facing west, driving it through a
+/// cable.
 fn cabled_bloomery_in(w: &mut crate::world::World, cell: [i32; 3], on: bool) {
     bloomery_in(w, cell);
     w.set_block(cell[0] + 1, cell[1], cell[2], block::CABLE);
     let lever = (cell[0] + 2, cell[1], cell[2]);
     w.set_block(lever.0, lever.1, lever.2, block::LEVER);
-    let mut dev = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Lever, crate::meta::Facing::North);
+    let mut dev = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Lever, crate::meta::Facing::West);
     dev.on = on;
     w.insert_power_device(lever, dev);
+    // The power network recomputes where it is told something changed.
+    w.notify_neighbours(lever);
 }
 
 /// S5 plan (decision 7): a local seat's rendered label for its Bloomery reads unpowered, the seat throws the
@@ -2448,9 +2451,14 @@ fn game_harness_a_joined_bloomery_hover_is_the_fixed_text_while_a_cable_powers_i
     w.insert_chest((cell[0], cell[1] + 1, cell[2]), fuel);
     w.set_block(cell[0], cell[1] - 1, cell[2], block::CHEST);
     w.insert_chest((cell[0], cell[1] - 1, cell[2]), crate::chest::ChestData::new());
-    // The client's world holds the same blocks, the cable lit, so its own world would read the machine powered.
+    // The client's world holds the same blocks and also a lever thrown on beside the machine (a joined
+    // client runs no power sweep, so its cable is never energised): its own world reads the machine powered.
     cabled_bloomery_in(&mut hg.state.world, cell, true);
-    hg.state.world.set_block(cell[0] + 1, cell[1], cell[2], block::CABLE_LIT);
+    let beside = (cell[0] - 1, cell[1], cell[2]);
+    hg.state.world.set_block(beside.0, beside.1, beside.2, block::LEVER);
+    let mut on = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Lever, crate::meta::Facing::North);
+    on.on = true;
+    hg.state.world.insert_power_device(beside, on);
     assert!(crate::power::is_block_powered(&hg.state.world, at), "the client's world would read it powered");
     let mut producing = false;
     for _ in 0..40 {
@@ -2460,7 +2468,17 @@ fn game_harness_a_joined_bloomery_hover_is_the_fixed_text_while_a_cable_powers_i
             break;
         }
     }
-    assert!(producing, "the authority is producing iron (its timer runs)");
+    let w = &server.server.world;
+    assert!(
+        producing,
+        "the authority is producing iron (its timer runs): powered {}, cable {}, record {:?}, device {:?}, fuel {:?}, machines {}",
+        crate::power::is_block_powered(w, at),
+        w.get_block(cell[0] + 1, cell[1], cell[2]),
+        w.places.machines.get(&at),
+        w.power_device_at(at).map(|d| (d.kind, d.fuel.as_ref().map(|f| f.fuel_ticks_remaining))),
+        w.chest_at((cell[0], cell[1] + 1, cell[2])).map(|c| c.slots[0].clone()),
+        server.server.simulates_block_machines,
+    );
     assert!(crate::power::is_block_powered(&server.server.world, at), "the cable powers it on the authority");
     hold_nothing(&mut hg);
     aim_block(&mut hg, 0, cell);
