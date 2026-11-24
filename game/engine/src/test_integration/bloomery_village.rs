@@ -9,12 +9,18 @@
 //! reads, and every stamp is a real output. Time runs in cycles: 950 Places steps (19,000 ticks), each the
 //! dedicated server's order for its twenty ticks (the real machine phase, `tick_block_machines`, every four
 //! ticks, then the very Places function every path calls, `places_phase::run`, the clock moved with them),
-//! then a burst of 1,000 real server ticks (mobs off). So every machine works through the whole rise, never
-//! only in the bursts (review of the S5 diff, M3). A keeper does, every minute of game time, what a player
-//! would have to: it restocks what the machines took (the crops, a tree for each Sawmill, its saplings, a
-//! lit Bloomery's coal) and empties every machine's output chest, as a player taking its output out. At
-//! every recount every machine that has put anything out is asserted still working (its last output within
-//! 24,000 ticks), and in the played rig the six lower-rung mills must all have put out by then.
+//! then a burst of 1,000 real server ticks (mobs off). So the machine phase runs every four ticks through the
+//! whole rise, never only in the bursts (review of the S5 diff, M3). A keeper does, every minute of game time,
+//! what a player would have to: it restocks what the machines took (the crops, the saplings of each grove, a
+//! lit Bloomery's coal) and empties every machine's output chest, as a player taking its output out. It also
+//! supplies the timber: whenever no log stands at a Sawmill's tree spot it writes two grown oak logs there,
+//! over a sapling too. So the rig shows the rise with grown timber supplied; it does not show that replanting
+//! alone sustains a Sawmill (a sapling that never grew would go unnoticed). The keeper never writes an
+//! ingot, a plank, a timer or a stamp. At every recount every machine that has put anything out is asserted
+//! still working (its last output within 24,000 ticks), and in the played rig the six lower-rung mills must
+//! all have put out by then. The stage is read at the end of each 20,000-tick cycle, so a stage tick the rig
+//! reports (a Hamlet at 220,000, a Village at 362,440) is the stage reached by that tick, not the tick it
+//! latched.
 
 use glam::Vec3;
 
@@ -134,7 +140,10 @@ const KEEPER_STEPS: u32 = 60;
 
 /// What the machines and the seasons take, put back through the world, and what the machines put out
 /// taken out of their chests, as a player would have to: a Stone Mill's chest above it, a Sawmill's below
-/// it, and a lit Bloomery's ingots below it with its coal above topped up.
+/// it, and a lit Bloomery's ingots below it with its coal above topped up. It also supplies each
+/// Sawmill's timber (two grown oak logs written at its tree spot whenever no log stands there, over a
+/// sapling too), so the rig does not show that replanting alone sustains a Sawmill (second review of the
+/// S5 diff, 5).
 fn keep(h: &mut TestHost) {
     for m in STONE_MILLS {
         empty_chest(h, up(m));
@@ -383,6 +392,10 @@ fn played_village() -> TestHost {
     h
 }
 
+/// The played rig (module note): the machine phase runs every four ticks through the rise, and the keeper
+/// supplies grown timber at each Sawmill's tree spot (it writes logs, over a sapling too), so this shows the
+/// rise with that timber supplied, not that replanting alone sustains a Sawmill. The stage is read at the end
+/// of each 20,000-tick cycle, so each stage tick printed is the stage reached by that tick.
 #[test]
 fn three_working_bloomeries_turn_a_played_hamlet_into_a_village() {
     let h = played_village();

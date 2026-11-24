@@ -891,4 +891,119 @@ fn a_thousand_powered_bloomeries_with_no_stone_mill_do_bounded_feed_work_and_a_m
     let (searches, _) = feed_work_of_one_step(&mut h);
     assert!(searches <= 20, "after that only the Bloomeries with a mill in reach are searched ({searches})");
     assert_eq!((timer(&h, middle), burn(&h, middle)), (8, 12));
+    the_feed_memo_has_no_pass_over_its_remembered_cells();
+}
+
+/// Fourth review of the S5 diff, 4: a per-beat prune of the memo would read the machine table for every
+/// remembered cell on every beat, which the counters above cannot see. So the memo's source is checked:
+/// `unfed` (private to `places/mill.rs`) is only ever touched one cell at a time (`contains`, `insert`,
+/// `remove`) or whole (`clear`, and the test-only `len`); any other use (a `retain`, an `iter`, a borrow of
+/// the set) fails here.
+fn the_feed_memo_has_no_pass_over_its_remembered_cells() {
+    let src = include_str!("../places/mill.rs");
+    let allowed = [".unfed.contains(&cell)", ".unfed.insert(cell)", ".unfed.remove(&cell)", ".unfed.clear()", ".unfed.len()"];
+    let mut uses = 0;
+    for owner in ["self", "memo"] {
+        for (i, _) in src.match_indices(&format!("{owner}.unfed")) {
+            let rest = &src[i + owner.len()..];
+            assert!(
+                allowed.iter().any(|a| rest.starts_with(a)),
+                "the feed memo's `unfed` set is used other than one cell at a time: {}",
+                rest.lines().next().unwrap_or("")
+            );
+            uses += 1;
+        }
+    }
+    assert_eq!(uses, 5, "the five uses of `unfed`: contains, insert, remove, clear, len");
+}
+
+/// Second review of the S5 diff, finding 2: decision 5 bounds the reach on every axis, so the feed search
+/// looks only at the Stone Mill records within the reach's height. Eighty Stone Mills stand in the first
+/// chunk column every search visits ((1, 1)), on x and z within reach of the Bloomeries, but 17 to 56 blocks
+/// above or below them; the usable mill stands in a later column ((2, 2)). 24 powered Bloomeries, each with a
+/// mill in reach (so each is searched every step): a step looks at one record per Bloomery, the usable mill,
+/// and none of the eighty, and finds the height window by a binary search, not a walk (third and fourth
+/// reviews: at most 16 height comparisons in any one search, where a walk past the forty below would make
+/// over 40). The
+/// stocked one of them is fed from it. Then (third review, 3) the column must be in height order, not cell
+/// order: a Bloomery at (40, 64, 40) with Stone Mills at (38, 90, 40), out of height, and (40, 48, 40),
+/// exactly 16 below; in cell order the high one comes first and the walk would stop before the low one.
+#[test]
+fn stone_mills_out_of_the_reachs_height_in_the_first_column_searched_are_never_looked_at() {
+    let mut h = rig(0);
+    let deep: Vec<Cell> = (0..40).map(|k| (30, Y - 17 - k, 30)).chain((0..40).map(|k| (30, Y + 17 + k, 30))).collect();
+    for &m in &deep {
+        fit(&mut h, m, block::STONE_MILL);
+    }
+    fit(&mut h, (44, Y, 40), block::STONE_MILL);
+    let bloomeries: Vec<Cell> = [33, 36, 39].into_iter().flat_map(|x| (0..8).map(move |i| (x, Y, 33 + 2 * i))).collect();
+    for &at in &bloomeries {
+        fit(&mut h, at, block::BLOOMERY);
+        power(&mut h, at);
+    }
+    let first = bloomeries[0];
+    chest(&mut h, up(first), block::CHEST, vec![leaves(20)]);
+    chest(&mut h, down(first), block::CHEST, vec![]);
+    h.tick(MACHINE_BEAT as u32);
+    // The most height comparisons any one search made (fourth review, 3: a cap per search, not an average).
+    crate::places::mill::FEED_MAX_HEIGHT_CHECKS.with(|c| c.set(0));
+    let (searches, visits) = feed_work_of_one_step(&mut h);
+    let most = crate::places::mill::FEED_MAX_HEIGHT_CHECKS.with(|c| c.get());
+    let n = bloomeries.len() as u64;
+    assert_eq!(searches, n, "each Bloomery has a mill in reach, so each is searched every step");
+    assert_eq!(visits, n, "one record looked at per Bloomery, the usable mill, never the {} out of height", deep.len());
+    assert!((1..=16).contains(&most), "a binary search for the height window, not a walk: one search made {most} height comparisons");
+    assert_eq!((timer(&h, first), burn(&h, first), count(&h, up(first), &leaf())), (8, 12, 19), "the stocked one is fed from the later column");
+
+    // The column in height order: the only mill in reach is the low one, after the high one in cell order.
+    let mut h = rig(0);
+    let at = (40, Y, 40);
+    fit(&mut h, (38, 90, 40), block::STONE_MILL);
+    fit(&mut h, (40, 48, 40), block::STONE_MILL);
+    fit(&mut h, at, block::BLOOMERY);
+    power(&mut h, at);
+    chest(&mut h, up(at), block::CHEST, vec![leaves(20)]);
+    chest(&mut h, down(at), block::CHEST, vec![]);
+    h.tick(MACHINE_BEAT as u32);
+    let (searches, visits) = feed_work_of_one_step(&mut h);
+    assert_eq!((searches, visits), (1, 1), "searched, and the mill 16 below looked at");
+    assert_eq!((timer(&h, at), burn(&h, at), count(&h, up(at), &leaf())), (8, 12, 19), "fed by the mill 16 below");
+}
+
+/// Second review of the S5 diff, finding 4: the memo forgets a Bloomery whose record has gone. In a world
+/// with no Stone Mill one Bloomery stands throughout while another is placed, powered, remembered as unfed
+/// and broken at fifty cells in turn: the memo is never larger than the live Bloomeries, and is back to the
+/// one that stands after each break.
+#[test]
+fn powering_and_removing_a_bloomery_at_many_cells_keeps_the_feed_memo_to_the_live_bloomeries() {
+    let mut h = rig(0);
+    let stays = (40, Y, 40);
+    fit(&mut h, stays, block::BLOOMERY);
+    power(&mut h, stays);
+    let live = |h: &TestHost| h.server.world.places.machines.values().filter(|m| m.kind == works::BLOOMERY_KIND).count();
+    let memo = |h: &TestHost| h.server.world.bloomery_feed.unfed_len();
+    for i in 0..50 {
+        let at = (48 + 2 * (i % 8), Y, 48 + 2 * (i / 8));
+        fit(&mut h, at, block::BLOOMERY);
+        power(&mut h, at);
+        h.tick(MACHINE_BEAT as u32);
+        assert_eq!((live(&h), memo(&h)), (2, 2), "{at:?}: both remembered as unfed");
+        h.break_power_block(at.0, at.1, at.2);
+        let l = lever(at);
+        h.break_power_block(l.0, l.1, l.2);
+        assert_eq!((live(&h), memo(&h)), (1, 1), "{at:?}: the broken one is forgotten at its removal, not on a beat");
+        h.tick(MACHINE_BEAT as u32);
+        assert_eq!((live(&h), memo(&h)), (1, 1), "{at:?}: and stays forgotten");
+    }
+    // Fourth review, 1: a remembered Bloomery's block cleared without telling the table, and a Sawmill
+    // placed there before the sweep: its record is overwritten, and forgotten all the same.
+    let at = (70, Y, 70);
+    fit(&mut h, at, block::BLOOMERY);
+    power(&mut h, at);
+    h.tick(MACHINE_BEAT as u32);
+    assert_eq!((live(&h), memo(&h)), (2, 2), "both remembered as unfed");
+    h.set_block(at.0, at.1, at.2, block::AIR);
+    fit(&mut h, at, block::SAWMILL);
+    assert_eq!(h.server.world.places.machines.get(&at).map(|m| m.kind), Some(works::SAWMILL_KIND), "the record overwritten");
+    assert_eq!((live(&h), memo(&h)), (1, 1), "the overwritten Bloomery is forgotten");
 }

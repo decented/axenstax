@@ -2728,27 +2728,29 @@ fn game_harness_a_joined_mirror_client_fuels_a_bloomery_through_its_own_chest_wi
     hg.state.test_hud_click = Some(TestHudClick::Chest(ContainerClick::Deposit { slot: 9, all: true }));
     harness_step(&mut server, &mut hg);
     assert!(hg.state.players[0].inventory.slot(9).is_none(), "the leaves left its own bag");
-    // Its own view follows the authority's chest as the machine draws, one leaf a step.
-    let mut seen = Vec::new();
-    for _ in 0..200 {
+    // Its own view follows the authority's chest as the machine draws, one leaf every twenty ticks: it
+    // shows every count from 20 down to 0, in order (second review of the S5 diff, 6). Sampled every tick.
+    let mut seen = vec![mirror_units(&hg, &leaf).expect("the window is open")];
+    let on_server = |server: &crate::hosted_server::HostedServer| {
+        server.server.world.chest_at((fuel[0], fuel[1], fuel[2])).map_or(0, |c| c.slots.iter().flatten().filter(|s| s.item == leaf).map(|s| u32::from(s.count)).sum::<u32>())
+    };
+    let mut agreed_at_15 = false;
+    for _ in 0..620 {
         harness_step(&mut server, &mut hg);
         let mine = mirror_units(&hg, &leaf).expect("the window stays open");
         if seen.last() != Some(&mine) {
             seen.push(mine);
-        }
-        if mine <= 15 {
-            break;
+            if mine == 15 {
+                assert_eq!(on_server(&server), 15, "its view agrees with the authority's chest");
+                agreed_at_15 = true;
+            }
         }
     }
-    assert!(seen.len() >= 3 && seen.windows(2).all(|w| w[1] < w[0]), "its view of the chest counts down as the machine draws: {seen:?}");
-    let on_server = server.server.world.chest_at((fuel[0], fuel[1], fuel[2])).map_or(0, |c| c.slots.iter().flatten().filter(|s| s.item == leaf).map(|s| u32::from(s.count)).sum::<u32>());
-    assert_eq!(mirror_units(&hg, &leaf), Some(on_server), "and agrees with the authority's chest");
+    assert_eq!(seen, (0..=20).rev().collect::<Vec<u32>>(), "its view of the chest counts down by one, every count seen, as the machine draws");
+    assert!(agreed_at_15, "the agreement was checked");
     assert!(server.server.players[slot].inventory.slot(9).is_none(), "the server's copy of the bag gave them");
-    // Run the burn out, then look in the chest below through the same window.
-    for _ in 0..420 {
-        harness_step(&mut server, &mut hg);
-    }
-    assert_eq!(mirror_units(&hg, &leaf), Some(0), "all twenty drawn, in its own view");
+    assert_eq!(on_server(&server), 0, "all twenty drawn on the authority");
+    // Look in the chest below through the same window.
     hg.state.players[0].open_chest = None;
     for _ in 0..3 {
         harness_step(&mut server, &mut hg);

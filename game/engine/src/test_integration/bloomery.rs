@@ -334,17 +334,90 @@ fn a_bloomery_saved_with_48000_burn_ticks_and_an_empty_fuel_chest_makes_at_most_
         let Ok(m) = MaterialId::try_from(n) else { break };
         assert!(crate::furnace::fuel_value(Some(m), None).is_none_or(|t| t <= 4_800), "{m:?} burns no longer than coal");
     }
-    let _root = WorldsRootGuard::new("bloomery-48000");
-    let name = "burn48000";
+    one_coal_at_most_after_a_48000_save("burn48000", |_, _| {}, Some(works::BLOOMERY_KIND));
+}
+
+/// Second review of the S5 diff, finding 1: the burn clamp reaches a Bloomery whose block and device
+/// survived the save but whose Works record did not (the row gone, or saved as another kind): the restore
+/// makes it a fresh record, and its device's burn time is clamped all the same.
+#[test]
+fn a_bloomery_saved_with_48000_burn_ticks_and_no_record_of_its_kind_makes_at_most_what_one_coal_could() {
+    one_coal_at_most_after_a_48000_save("burn48000-norow", |w, _| {
+        w.places.machines.remove(&AT);
+    }, None);
+    // Third and fourth reviews, 5 and 2: the Sawmill row carries progress (a timer and an output stamp 100
+    // ticks before the saving clock, so it counts as working); the repair must not keep it, or the
+    // Bloomery would count as working before its first ingot.
+    one_coal_at_most_after_a_48000_save("burn48000-wrongkind", |w, clock| {
+        let sawmill = Machine { kind: works::SAWMILL_KIND, last_output_tick: Some(clock - 100), timer: 300, grove: 0b101 };
+        assert!(works::is_working(&sawmill, clock), "the saved Sawmill row counts as working");
+        *w.places.machines.get_mut(&AT).expect("the record") = sawmill;
+    }, Some(works::SAWMILL_KIND));
+}
+
+/// A Bloomery power device saved in a column that is not in memory when the world reopens (no chunk, no
+/// block): the device check leaves it, and the restore still clamps its burn time (third review, 2).
+const ORPHAN: Cell = (4_000, 120, 4_000);
+
+fn burn_at(w: &World, cell: Cell) -> Option<u32> {
+    w.power_device_at(cell).map(|d| d.fuel.as_ref().map_or(0, |f| f.fuel_ticks_remaining))
+}
+
+/// A Steam Generator standing beside the Bloomery, saved with 48,000 burn ticks too: the clamp is the
+/// Bloomery's only, so it is restored unchanged (fourth review, 5).
+const STEAM: Cell = (AT.0, AT.1, AT.2 + 4);
+
+/// The world's clock when the fixture saves (fourth review, 2: a stamp before it is a real, recent one).
+const CLOCK: u64 = 30_000;
+
+/// A Bloomery at `AT` saved with 48,000 burn ticks left at tick [`CLOCK`], its record edited by `row` (given
+/// the clock) before the save (the saved row then has `saved_kind`, or none), an orphaned Bloomery device at
+/// [`ORPHAN`] and a Steam Generator at [`STEAM`] saved with 48,000 too, reopened: a fresh Bloomery record,
+/// one coal's burn on both Bloomery devices and the Steam Generator's unchanged (and a save written then
+/// holds the same), twelve ingots, then nothing.
+fn one_coal_at_most_after_a_48000_save(name: &str, row: impl FnOnce(&mut World, u64), saved_kind: Option<u8>) {
+    let _root = WorldsRootGuard::new(&format!("bloomery-{name}"));
     let mut s = new_world(name);
+    s.tick_counter = CLOCK;
+    let long_burn = || Some(crate::furnace::FurnaceData { fuel_ticks_remaining: 48_000, ..Default::default() });
     works_at(&mut s.world, AT, block::BLOOMERY, works::fresh(works::BLOOMERY_KIND));
-    s.world.power_device_at_mut(AT).unwrap().fuel = Some(crate::furnace::FurnaceData { fuel_ticks_remaining: 48_000, ..Default::default() });
+    s.world.power_device_at_mut(AT).unwrap().fuel = long_burn();
+    let mut orphan = PowerDeviceData::new(PowerDeviceKind::Bloomery, Facing::North);
+    orphan.fuel = long_burn();
+    // Straight into the table: no block, no chunk, no column marked edited.
+    s.world.block_entities.insert(ORPHAN, crate::world::BlockEntityData::PowerDevice(orphan));
+    s.world.set_block(STEAM.0, STEAM.1, STEAM.2, block::STEAM_GENERATOR);
+    let mut steam = PowerDeviceData::new(PowerDeviceKind::SteamGenerator, Facing::North);
+    steam.fuel = long_burn();
+    s.world.insert_power_device(STEAM, steam);
+    row(&mut s.world, CLOCK);
     s.try_save().expect("the world saves");
-    let rows = save::read_world_save(&world_dat(name)).expect("readable").power_devices;
-    assert_eq!(rows.iter().find(|d| (d.x, d.y, d.z) == AT).and_then(|d| d.data.fuel.as_ref()).map(|f| f.fuel_ticks_remaining), Some(48_000), "saved as it stood");
+    let saved = save::read_world_save(&world_dat(name)).expect("readable");
+    let rows = saved.power_devices;
+    let saved_burn = |cell: Cell| rows.iter().find(|d| (d.x, d.y, d.z) == cell).and_then(|d| d.data.fuel.as_ref()).map(|f| f.fuel_ticks_remaining);
+    assert_eq!((saved_burn(AT), saved_burn(ORPHAN), saved_burn(STEAM)), (Some(48_000), Some(48_000), Some(48_000)), "{name}: saved as they stood");
+    let machines = saved.places.map(|p| p.machines).unwrap_or_default();
+    assert_eq!(machines.iter().find(|r| r.cell == AT).map(|r| r.kind), saved_kind, "{name}: the saved record");
     let mut h = reopen(name);
-    let burn = |h: &TestHost| h.server.world.power_device_at(AT).and_then(|d| d.fuel.as_ref()).map_or(0, |f| f.fuel_ticks_remaining);
-    assert_eq!(burn(&h), 4_800, "restored at one coal's burn");
+    assert_eq!(record(&h, AT), works::fresh(works::BLOOMERY_KIND), "{name}: a fresh Bloomery record after the restore, no saved progress kept");
+    assert!(!h.server.world.is_column_present_at(ORPHAN.0, ORPHAN.2), "{name}: the orphan's column is not in memory");
+    let restored = |w: &World| (burn_at(w, AT), burn_at(w, ORPHAN), burn_at(w, STEAM));
+    assert_eq!(restored(&h.server.world), (Some(4_800), Some(4_800), Some(48_000)), "{name}: both Bloomeries at one coal's burn, the Steam Generator unchanged");
+    h.server.try_save().expect("the world saves again");
+    let again = save::read_world_save(&world_dat(name)).expect("readable").power_devices;
+    let saved_again = |cell: Cell| {
+        again.iter().find(|d| (d.x, d.y, d.z) == cell).map(|d| (d.data.kind, d.data.fuel.as_ref().map(|f| f.fuel_ticks_remaining)))
+    };
+    assert_eq!(
+        (saved_again(AT), saved_again(ORPHAN), saved_again(STEAM)),
+        (
+            Some((PowerDeviceKind::Bloomery, Some(4_800))),
+            Some((PowerDeviceKind::Bloomery, Some(4_800))),
+            Some((PowerDeviceKind::SteamGenerator, Some(48_000)))
+        ),
+        "{name}: the second save holds both Bloomeries at exactly one coal's burn and the Steam Generator unchanged"
+    );
+    let burn = |h: &TestHost| burn_at(&h.server.world, AT).unwrap_or(0);
     // Powered, fed by the Stone Mill four blocks off, an empty opened chest above and an unopened one below.
     powered(&mut h.server.world, AT);
     h.set_block(AT.0, AT.1 - 1, AT.2, block::CHEST);
@@ -356,9 +429,9 @@ fn a_bloomery_saved_with_48000_burn_ticks_and_an_empty_fuel_chest_makes_at_most_
         chest.map_or(0, |c| c.slots.iter().flatten().filter(|s| s.item == Item::Material(MaterialId::IronIngot)).map(|s| u32::from(s.count)).sum::<u32>())
     };
     h.tick(4_800 + 2 * MACHINE_BEAT as u32);
-    assert_eq!((iron(&h), burn(&h), record(&h, AT).timer), (12, 0, 0), "twelve ingots and the burn is spent");
+    assert_eq!((iron(&h), burn(&h), record(&h, AT).timer), (12, 0, 0), "{name}: twelve ingots and the burn is spent");
     h.tick(400);
-    assert_eq!(iron(&h), 12, "and nothing more from an empty chest");
+    assert_eq!(iron(&h), 12, "{name}: and nothing more from an empty chest");
 }
 
 // ── Restore: a restored run against the uninterrupted one ─────────────

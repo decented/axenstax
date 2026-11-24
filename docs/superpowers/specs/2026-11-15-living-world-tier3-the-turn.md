@@ -617,8 +617,8 @@ and ticks on its board, as at the Hearth. A board in a village Place that has no
 current, three closed, eight jobs) and the "Add a job" picker (twelve buttons) scroll inside a body bounded to the seat, with
 Done always reachable; this was measured down to the smallest supported seat, 320 x 180 points. The board is **read-only for
 a seat in the stricter inventory mode** (§15): its add, tick and remove controls are drawn disabled, no op leaves the
-window, and the lines "Anyone can tick one off" and "Take a job off to add another" are not shown there (it shows "Pick the
-jobs your crew is on." and "The board is full."). On every seat the empty-board line shows only when the board has no jobs,
+window, and the lines "Anyone can tick one off" and "Take a job off to add another" are not shown there (no help line is
+shown there at all; "The board is full." still shows). On every seat the empty-board line shows only when the board has no jobs,
 no asks and no closed asks.
 
 ## 5. Works: what gives a place capacity
@@ -3296,12 +3296,20 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   recount before the machine step in its tick, and a dedicated server runs the machine step first. So an output that lands
   on the very tick of a recount is counted by that recount on a dedicated server and only by the next one, 1,200 ticks
   later, on the standalone client: a Bloomery's first ingot gives Iron capacity 3 at once on the one and 0, then 3, on the
-  other, and if it is the third working Bloomery the board keeps ask 11 for that one more recount. It happens only when the
+  other, and if it is the third working Bloomery the board keeps ask 11 for that one more recount. Where that capacity is the step that takes a Place to its next stage,
+  the stage latches one recount earlier on a dedicated server; and if the machine is broken between the two recounts
+  (one that only stops, for want of fuel or power, still counts at the standalone client's next recount: its output
+  stamp is 1,200 ticks old, well inside the working window), the dedicated server's Place has latched the stage (a Village with free iron, say) and the standalone client's
+  has not, and each world saves what it reached. A block placed in that interval can likewise cost a bag item on the one
+  and be free on the other. Each world is whole and deterministic on its own path; the two paths are not the same
+  simulation at that tick. It happens only when the
   output tick is itself a recount tick, and the Sawmill and the Stone Mill share it. Changing the order would move S3's and
   S4's expectations, so it waits for a decision of its own.
 - A hand-edited save can give a chest a very long slot list (S5, inherited): the restore takes the saved slots as they
   are, and every machine that scans a chest walks all of them each beat, as a Stone Mill and a hopper already do. A
-  Bloomery's output chest and its fuel chest are scanned the same way.
+  Bloomery's output chest and its fuel chest are scanned the same way. Such a chest also holds more than its tier allows:
+  a wood chest saved with a 28th slot takes a Bloomery's ingot there. Checking the saved slot count against the tier
+  belongs at the shared restore boundary and waits for a decision on what happens to the excess items.
 - The power hover is placed from the seat's viewport in physical pixels read as egui points (S5 inherits it: the
   Bloomery's label is drawn by the hover every power device uses, and adds no path of its own). On a display at two pixels
   a point, a split-screen seat's hover can reach into the next seat.

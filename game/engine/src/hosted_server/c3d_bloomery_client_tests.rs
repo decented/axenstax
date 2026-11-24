@@ -157,6 +157,8 @@ impl Seat {
         self.rc.pending_block_changes.clear();
         for (_, item) in std::mem::take(&mut self.rc.chunk_queue) {
             if let crate::chunk_intake::StreamItem::ActionReceipt(receipt) = item {
+                // Every action this test sends is one the server must accept (second review of the S5 diff, 6).
+                assert_eq!(receipt.fate, crate::action_identity::ActionFate::Accepted, "the receipt for {:?}", receipt.action);
                 self.rc.apply_action_receipt(receipt);
             }
         }

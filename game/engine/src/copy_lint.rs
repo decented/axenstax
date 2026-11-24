@@ -787,7 +787,7 @@ fn the_places_copy_never_uses_the_words_the_spec_bans() {
     let mut items = Vec::new();
     for (name, text) in &files {
         let places_copy = name.starts_with("places/")
-            || ["satoshi.rs", "places_client.rs", "places_edge.rs", "places_fed.rs", "places_wire.rs", "hearth_game.rs", "hearth_wire.rs", "hearth_ui.rs", "tally_ui.rs", "site_board_ui.rs", "power_ui.rs"]
+            || ["satoshi.rs", "places_client.rs", "places_edge.rs", "places_fed.rs", "places_wire.rs", "hearth_game.rs", "hearth_wire.rs", "hearth_ui.rs", "tally_ui.rs", "site_board_ui.rs", "power_ui.rs", "crafting_catalogue.rs"]
                 .contains(&name.as_str());
         if places_copy {
             items.extend(rust_string_literals(name, text));

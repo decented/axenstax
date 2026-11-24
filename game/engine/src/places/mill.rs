@@ -43,6 +43,18 @@ thread_local! {
     pub(crate) static FEED_VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Test only: how many feed searches ran (a Bloomery the memo did not already know to be unfed).
     pub(crate) static FEED_SEARCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Test only: how many height comparisons the feed search made (the binary search for a column's
+    /// first record in height, and the walk up to its last). No behaviour depends on it.
+    pub(crate) static FEED_HEIGHT_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Test only: the most height comparisons any one feed search made since a test last set it to 0.
+    pub(crate) static FEED_MAX_HEIGHT_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// One height comparison of the feed search (counted in a test build only).
+#[inline]
+fn count_height_check() {
+    #[cfg(test)]
+    FEED_HEIGHT_CHECKS.with(|v| v.set(v.get() + 1));
 }
 
 /// The feed search's runtime memo (decision 5; review of the S5 diff, M2). Session only: never saved,
@@ -55,11 +67,15 @@ thread_local! {
 /// every remembered failure forgotten. `unfed` holds the Bloomeries with no Stone Mill RECORD of any
 /// state within reach, which only a change of that list can alter; a Bloomery with such a record in
 /// reach that does not feed it (its block gone in an evicted column, or its column not present) is
-/// never remembered, so it is asked again on the next beat, from the few records near it.
+/// never remembered, so it is asked again on the next beat, from the few records near it. Each column's
+/// records are kept in height order, so a search looks only at the ones within the reach's height
+/// (decision 5 bounds every axis), and a Bloomery's `unfed` entry is forgotten where its Works record
+/// is removed or changes kind ([`FeedMemo::forget`], called from every removal in `works`), so the set
+/// holds no dead cells and costs nothing on a beat (second and third reviews of the S5 diff).
 #[derive(Debug, Default)]
 pub struct FeedMemo {
     mills: Vec<Cell>,
-    /// The `mills` by chunk column (`x >> 4`, `z >> 4`).
+    /// The `mills` by chunk column (`x >> 4`, `z >> 4`), each column's in `(y, x, z)` order.
     by_column: std::collections::BTreeMap<(i32, i32), Vec<Cell>>,
     unfed: std::collections::BTreeSet<Cell>,
 }
@@ -68,6 +84,19 @@ impl FeedMemo {
     /// Forget everything (a new world, a restore).
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// The Works record at `cell` is removed or changes kind: forget it if it was remembered as unfed.
+    /// A dead entry would never change an answer (unfed depends only on the cell and the Stone Mill
+    /// records), but it would be kept for the rest of the session.
+    pub(crate) fn forget(&mut self, cell: Cell) {
+        self.unfed.remove(&cell);
+    }
+
+    /// Test only: how many Bloomeries the memo remembers as unfed.
+    #[cfg(test)]
+    pub(crate) fn unfed_len(&self) -> usize {
+        self.unfed.len()
     }
 
     /// Bring the memo up to the table: when the Stone Mill records differ from the ones it was built
@@ -86,6 +115,9 @@ impl FeedMemo {
         self.by_column.clear();
         for &mill in &self.mills {
             self.by_column.entry((mill.0 >> 4, mill.2 >> 4)).or_default().push(mill);
+        }
+        for column in self.by_column.values_mut() {
+            column.sort_unstable_by_key(|&(x, y, z)| (y, x, z));
         }
         self.unfed.clear();
     }
@@ -257,7 +289,8 @@ fn bloomery_step(world: &mut World, memo: &mut FeedMemo, cell: Cell, timer: u32,
 /// column, so the block alone would feed from one).
 ///
 /// Its cost depends on what is near, not on the table (review of the S5 diff, M2): only the Stone Mill
-/// records of the chunk columns within reach are looked at, through the [`FeedMemo`]'s column index,
+/// records of the chunk columns within reach, and of those only the ones within [`FEED_REACH`] of its
+/// height, are looked at, through the [`FeedMemo`]'s column index,
 /// and a Bloomery with no Stone Mill record at all within reach is remembered and not searched again
 /// until the Stone Mill records change. The memo is up to date with the table ([`FeedMemo::follow`]).
 fn is_fed(world: &World, memo: &mut FeedMemo, cell: Cell) -> bool {
@@ -266,11 +299,23 @@ fn is_fed(world: &World, memo: &mut FeedMemo, cell: Cell) -> bool {
     } else {
         #[cfg(test)]
         FEED_SEARCHES.with(|v| v.set(v.get() + 1));
+        #[cfg(test)]
+        let checks_before = FEED_HEIGHT_CHECKS.with(|v| v.get());
         let reach = FEED_REACH as i32;
+        let (low, high) = (cell.1.saturating_sub(reach), cell.1.saturating_add(reach));
         let (mut any_in_reach, mut fed) = (false, false);
         'columns: for cx in (cell.0.saturating_sub(reach) >> 4)..=(cell.0.saturating_add(reach) >> 4) {
             for cz in (cell.2.saturating_sub(reach) >> 4)..=(cell.2.saturating_add(reach) >> 4) {
-                for &mill in memo.by_column.get(&(cx, cz)).into_iter().flatten() {
+                let column = memo.by_column.get(&(cx, cz)).map(Vec::as_slice).unwrap_or_default();
+                // The column is in height order: only the records within the reach's height are looked at.
+                let from = column.partition_point(|m| {
+                    count_height_check();
+                    m.1 < low
+                });
+                for &mill in column[from..].iter().take_while(|m| {
+                    count_height_check();
+                    m.1 <= high
+                }) {
                     #[cfg(test)]
                     FEED_VISITS.with(|v| v.set(v.get() + 1));
                     if !within_feed_reach(cell, mill) {
@@ -284,6 +329,11 @@ fn is_fed(world: &World, memo: &mut FeedMemo, cell: Cell) -> bool {
                     }
                 }
             }
+        }
+        #[cfg(test)]
+        {
+            let checks = FEED_HEIGHT_CHECKS.with(|v| v.get()) - checks_before;
+            FEED_MAX_HEIGHT_CHECKS.with(|v| v.set(v.get().max(checks)));
         }
         if !any_in_reach {
             memo.unfed.insert(cell);
