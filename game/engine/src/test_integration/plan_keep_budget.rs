@@ -208,6 +208,43 @@ fn village(h: &mut TestHost) -> Vec<Cell> {
 
 // ── Refusals ────────────────────────────────────────────────────────
 
+/// Decision 5 as settled after F1b: a design that is not sound (a legacy Plan with no cells, carried in a bag)
+/// is not refused at all. At a keep already full it starts at both sites as it did before S6a, never with
+/// `DesignTooLong`; while under way it counts nothing (a keepable design that exactly fills the share still
+/// starts beside it); and finishing it binds nothing.
+#[test]
+fn an_unsound_legacy_plan_starts_as_before_and_binds_nothing() {
+    let mut legacy = design("Legacy", 3);
+    legacy.cells.clear();
+    assert!(!crate::plan_wash::is_sound(&washed(&legacy), crate::plan_wash::blocks()), "the fixture is unsound");
+    let b = wall("Valid B");
+    let _share = ShareForTest::set(cost(&b));
+    let mut h = host();
+    assert_eq!(try_auto(&mut h, &legacy, site(0)), Ok(site(0)), "auto-build starts the unsound design");
+    assert!(try_confirm(&mut h, &legacy, site(1)).is_ok(), "and Confirm admits it");
+    // Under way twice over, it counts nothing: B, which alone fills the share, still starts beside it.
+    assert_eq!(try_auto(&mut h, &b, site(2)), Ok(site(2)), "B fills the share beside it");
+    assert_eq!(try_auto(&mut h, &wall("Valid C"), site(3)), Err(BuildStartError::KeepFull), "the keep is now full");
+    // At the full keep the unsound design still starts at both sites, never refused DesignTooLong.
+    assert_eq!(try_auto(&mut h, &legacy, site(4)), Ok(site(4)), "auto-build at a full keep");
+    assert!(try_confirm(&mut h, &legacy, site(5)).is_ok(), "Confirm at a full keep");
+    let fresh = || {
+        let mut h = host();
+        assert_eq!(try_auto(&mut h, &legacy, site(0)), Ok(site(0)));
+        h
+    };
+    admitted_at_each(&fresh, &b, site(2), "B beside a pending unsound build");
+    // Finishing the unsound build binds nothing and leaves no body.
+    let mut h = host();
+    assert_eq!(try_auto(&mut h, &legacy, site(0)), Ok(site(0)));
+    for _ in 0..50 {
+        h.tick(4);
+    }
+    assert!(!h.server.world.construction_anchors.contains_key(&site(0)), "the unsound build completed");
+    assert!(h.server.world.plan_keep.is_empty(), "and bound nothing");
+}
+
+
 #[test]
 fn a_build_that_would_pass_the_keeps_share_cannot_start_and_locks_no_material() {
     let (a, b) = (wall("Wall A"), wall("Wall B"));

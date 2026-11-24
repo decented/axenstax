@@ -78,6 +78,7 @@ impl PlanKeep {
         self.plaques.clear();
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.bodies.is_empty() && self.plaques.is_empty()
     }
@@ -222,23 +223,39 @@ fn share() -> u64 {
     SHARE_BYTES
 }
 
-/// What a build of `plan` (the Plan an anchor or a commission holds, not yet washed) will bind: its washed
-/// body's marker and the length of the bytes that bind will write ([`bytes_for`]); `None` when the washed
-/// body is not keepable (the build will bind nothing). The length is cached by the washed marker for the
-/// session (a pure function of the body that marker names).
-fn cost_of(plan: &PlanData) -> Option<([u8; 32], u64)> {
-    static COSTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<[u8; 32], Option<u64>>>> =
+/// What a build of a Plan will bind ([`cost_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cost {
+    /// The washed body is not sound (in practice a legacy Plan with no cells): the build binds nothing,
+    /// counts nothing and is not refused (decision 5).
+    Unsound,
+    /// A sound award whose store encoding passes 1 MiB: refused [`KeepRefusal::DesignTooLong`]; an anchor
+    /// of one (from a save) binds nothing and counts nothing.
+    TooLong,
+    /// Keepable: its washed marker and the length of the bytes its bind will write ([`bytes_for`]).
+    Keeps([u8; 32], u64),
+}
+
+/// What a build of `plan` (the Plan an anchor or a commission holds, not yet washed) will bind. Cached by
+/// the washed marker for the session (a pure function of the body that marker names).
+fn cost_of(plan: &PlanData) -> Cost {
+    static COSTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<[u8; 32], Cost>>> =
         std::sync::LazyLock::new(Default::default);
     let award = crate::plan_wash::washed(plan);
     let marker = crate::plan::marker(&award);
     let cached = COSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&marker).copied();
-    let len = cached.unwrap_or_else(|| {
-        let len = crate::plan_wash::is_keepable(&award, crate::plan_wash::blocks())
-            .then(|| bytes_for(&award, &marker).len() as u64);
-        COSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(marker, len);
-        len
-    });
-    len.map(|len| (marker, len))
+    cached.unwrap_or_else(|| {
+        let blocks = crate::plan_wash::blocks();
+        let cost = if !crate::plan_wash::is_sound(&award, blocks) {
+            Cost::Unsound
+        } else if !crate::plan_wash::is_keepable(&award, blocks) {
+            Cost::TooLong
+        } else {
+            Cost::Keeps(marker, bytes_for(&award, &marker).len() as u64)
+        };
+        COSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(marker, cost);
+        cost
+    })
 }
 
 /// Every build under way that will bind a body, by its washed marker, with the length its bind will write:
@@ -249,14 +266,19 @@ fn cost_of(plan: &PlanData) -> Option<([u8; 32], u64)> {
 fn under_way(world: &World, ecs: &hecs::World) -> BTreeMap<[u8; 32], u64> {
     let mut out = BTreeMap::new();
     let anchors = world.construction_anchors.values().filter(|a| a.builder_credit.is_none()).map(|a| &a.plan);
+    let mut charge = |plan: &PlanData| {
+        if let Cost::Keeps(marker, len) = cost_of(plan) {
+            out.insert(marker, len);
+        }
+    };
     for plan in anchors {
-        out.extend(cost_of(plan));
+        charge(plan);
     }
     for (_, vc) in ecs.query::<&crate::villager::VillagerComponent>().iter() {
         if let Some(c) = vc.commission.as_ref()
             && matches!(c.status, crate::builder::CommissionStatus::PathingToSite | crate::builder::CommissionStatus::Building { .. })
         {
-            out.extend(cost_of(&c.plan));
+            charge(&c.plan);
         }
     }
     out
@@ -266,7 +288,9 @@ fn under_way(world: &World, ecs: &hecs::World) -> BTreeMap<[u8; 32], u64> {
 /// ECS, before anything is taken (`plan::start_admitted_build`, `builder::confirm_commission_site`). Not
 /// asked in a keep that is not [`KeepRole::Keeps`].
 ///
-/// The washed body must be keepable ([`KeepRefusal::DesignTooLong`] otherwise). It then starts when it adds
+/// A washed body that is not sound (in practice a legacy Plan with no cells) starts as it did before S6a: it
+/// counts nothing and its build binds nothing. A sound one whose store encoding passes 1 MiB is refused
+/// [`KeepRefusal::DesignTooLong`]. A keepable one starts when it adds
 /// nothing (its marker is already under way, or already kept in bytes no shorter than the engine's own
 /// encoding of it), or when the one sum comes to at most the share: over each distinct marker kept or under
 /// way (this one included), a marker under way counts the greater of its stored length and the length its
@@ -275,7 +299,11 @@ pub fn would_fit(world: &World, ecs: &hecs::World, plan: &PlanData) -> Result<()
     if !world.plan_keep.keeps() {
         return Ok(());
     }
-    let (marker, len) = cost_of(plan).ok_or(KeepRefusal::DesignTooLong)?;
+    let (marker, len) = match cost_of(plan) {
+        Cost::Unsound => return Ok(()),
+        Cost::TooLong => return Err(KeepRefusal::DesignTooLong),
+        Cost::Keeps(marker, len) => (marker, len),
+    };
     let mut charged = under_way(world, ecs);
     let stored = |m: &[u8; 32]| world.plan_keep.stored(m).map(|b| b.len() as u64);
     if charged.contains_key(&marker) || stored(&marker).is_some_and(|s| s >= len) {
