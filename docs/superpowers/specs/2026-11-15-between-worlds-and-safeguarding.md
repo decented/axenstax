@@ -242,38 +242,58 @@ stored anywhere is fetched or deleted by the game on the player's behalf without
 `nothing_is_stored_on_a_server_the_player_does_not_own` (a list of every outbound write, each classed as
 handshake, sign-in, direct to a host, or the player's own Keep).
 
-## 2. Plan bodies on the authority (slice S6)
+## 2. Open Plans: the world keeps the Plan behind every plaque (slices S6a and S6b)
 
-Today a host never holds a joiner's Plan: its shadow keeps a 32-byte marker, and the body stays on the joiner's
-machine. Open Plans (B2), crews for joiners, the Library and a joiner's own exports all need the host to hold bodies.
+**Revised 2026-11-24 (S6's plan, thirty-two rounds of independent review).** The first draft of this section had
+the authority keep bodies in a `plan_store/` folder beside the world, filled by joiners' uploads. Checked against
+the code, that could not be built as written: a built Architect Plaque holds no body and no marker, only a chain
+of content hashes; two different bodies can share its key; `complete_build` drops the body; and nothing in the
+engine takes an item and grants another as one safe step for a joined player. The slice is therefore two, and
+the full design is the S6 section of the build plan (`docs/superpowers/plans/2026-11-15-tier3-build-plan.md`),
+which this section summarises and which wins where they differ.
 
-- **Store**: the authority keeps `plan_store/<marker hex>` beside the world (the client's store format, decoded with
-  the same marker check). Cap 4,096 bodies or 256 MiB per world, least-recently-used dropped when no laid blueprint,
-  anchor, plaque or inventory marker refers to it.
-- **Upload**: when a joiner mints a Plan (`ItemAction::PlanMinted`) the client follows with the body in chunks:
-  `PacketType::PlanBody = 81` `{ marker, index: u16, total: u16, bytes (at most 16 KiB) }`. The authority assembles,
-  checks `plan::marker(body) == marker`, decodes with the existing bounded decoder, and stores. Limits: body at most
-  256 KiB; at most 8 uploads in flight and 64 a world day per joiner; a wrong marker closes the upload and counts
-  one strike (three strikes: no more uploads this session).
-- **Download**: `ItemAction::PlanCopy { source }` where `source` is a plaque cell, a laid blueprint cell or a
-  Library slot. The authority checks reach and admission, then sends the body by the same chunks, and grants the
-  marker item to the joiner's shadow. Costs the taker 1 Blueprint Paper. In a place where Wood is free the paper is
-  free too [D, E13 in T §0: this changes what a copy costs; delegated to this spec by the owner, 2026-11-16], as an explicit item-cost
-  exemption this slice writes for `PlanCopy`, where the paper is charged: it asks
-  `places::class_free_at(world, x, z, Wood)` at the source cell, the one shared predicate that `places::free_here`
-  and the `free` bits of `Boons` are built on (T §6), because `free` itself waives only the cost of placing a block.
-  S6 depends on nothing, so it may land before S3: built before S3, it always charges the paper; after S3, it uses
-  this exemption, and the slice that lands second adds it.
-- **Take a copy** (B2): every Architect Plaque and Work Plaque window gains the button for anyone who can open it.
-  The `PlanLicense` field is kept in the data for layout stability and is no longer read by any rule or shown.
-- With bodies on the authority, the refusal `JOINED_AUTO_BUILD_TOAST` is removed: a joiner's auto-build starts a
-  construction anchor on the authority like a local seat's.
+**S6a: local seats, no wire change.**
+- **What is kept is a washed copy** (`plan_wash::washed`): the same design with no typed text and no person in
+  it. Names become two words made from the design's hashes, authors are blank, `authored_in` is "creative" or
+  "survival", the licence is the default, `is_master` is false. A shipped Plan keeps its shipped name. Only a
+  sound design is kept (each side 1 to 32, every cell in bounds and a known block) and only if its stored form
+  is at most 1 MiB.
+- **Where it is kept**: in world state, `World::plan_keep`, saved as **`WorldSave` field 65 `plan_keep`**:
+  deflated bodies by washed marker, and one binding per plaque cell. Not a folder, and no least-recently-used
+  eviction: a body lives exactly as long as a plaque or a build under way refers to it. A joined client's keep
+  is off; both worlds of a two-world `--no-lend` host carry theirs asleep (byte for byte, nothing bound or
+  retired).
+- **Bound where the plaque is installed** (`plan::complete_build`, village generation), by the cell actually
+  written; the binding goes when the plaque block goes (`World::set_block`, and a sweep of loaded cells).
+- **A world's share of designs is 12 MiB** of deflated bodies, applied where a build begins (a local seat's
+  auto-build and a commission's Confirm, before any lock or fee). A build that would pass it is refused with
+  "This world is keeping as many different designs as it can. Room comes back when a design has no plaque and no
+  build left."
+- **Take a copy** (B2): an Architect Plaque's window gains the button for a **local seat** that is alive, not a
+  Spectator and in reach. The source is the plaque, and later the Library; a laid blueprint is not a source. It
+  costs 1 Blueprint Paper; it is free in Creative, and free where Wood is free at the plaque's cell [D, E13 in T
+  §0: delegated to this spec by the owner, 2026-11-16], asked through `places::copy_is_free`, built on
+  `places::class_free_at`. The Work Plaque's button belongs to S9.
+- **Plaques that stood before S6a** give a copy only where their row is exactly a shipped Plan's (village
+  buildings and shipped designs), bound once on load. A player's own older build has no body to give.
+- **The `PlanLicense` field** is kept in the data for layout stability and is no longer shown, chosen or read by
+  any rule.
+- **A joined seat cannot take a copy until S6b.** Its plaque window says "Copies are taken on the host's own
+  screen for now."
+
+**S6b: the wire (its own evidence pass and plan review before any code).** One exchange carrier that takes
+items and grants or starts something in return as a single step, alike in both inventory modes and safe across
+a disconnect, a death and a save; on it, a joined seat's copy (`ItemAction::PlanCopy`, the body on
+`PacketType::PlanBody = 81`, in chunks up to S6a's 1 MiB bound), a joiner's uploads with their limits and
+strikes, and a joiner's auto-build (`ItemAction::PlanBuild`), which removes the refusal
+`JOINED_AUTO_BUILD_TOAST`. The limits the first draft gave for uploads (chunk size, in-flight and daily counts,
+strikes) are S6b's to set afresh, per attempt and not only per completed body.
 
 ## 3. The maker's mark and where names live (B4, B5, B6, B10)
 
 ### 3.1 In the world: names
 - `World.plan_makers: BTreeMap<DesignHash, AuthorKey>`: the design hash (§3.2) of a Plan first captured in this
-  world, and who captured it. Written by the authority at capture (`plan_mint`). Saved as **`WorldSave` field 67,
+  world, and who captured it. Written by the authority at capture (`plan_mint`). (Field numbers in this spec are merge positions: S6a's `plan_keep` took 65, so the numbers here moved up by one on 2026-11-24; a slice that lands earlier than planned takes the next free number.) Saved as **`WorldSave` field 68,
   `plan_makers`**; names players, so **world export drops it**.
 - The plaque and the Plan's inspect window show "Drawn here by <roster name>" when the hash is in the table and
   the viewer is in this world. `PlanData.author_npub` and every `DerivationLink.author_npub` stay empty, always.
@@ -288,7 +308,7 @@ machine. Open Plans (B2), crews for joiners, the Library and a joiner's own expo
   `SHA-256("AxeNStax/plan-mark/v1" || design_hash)`. The secret half is written to
   `<data root>/profile/plan_marks.json` (0600), keyed by design hash, and never leaves the device.
 - The public mark is sent with the mint and kept in `World.plan_marks: BTreeMap<PlanHash, Mark>` (**`WorldSave`
-  field 68**, no identity in it, kept by export). A Plan captured before this slice, or on a build with no key
+  field 69**, no identity in it, kept by export). A Plan captured before this slice, or on a build with no key
   support, has no mark and travels unmarked.
 - A mark is shown as **two words** from fixed lists (the Feast-name scheme, indexed by the mark's first bytes), for
   example "Amber Heron": "Made by the hand of Amber Heron." Never as hex.
@@ -322,7 +342,7 @@ recorded in `plan_makers`). Attaching a persona name to a Plan file that travels
 ### 3.5 Text that crosses
 A Plan file has no name in it (§3.3). A Plan read from a file, or drawn from a folio, is shown by a **generated
 name** (two words from its design hash). The holder may name their own copy; that name lives in this world and is
-blanked again if the Plan is saved to a file. Inside one world a Plan keeps the name its maker gave it, as today.
+blanked again if the Plan is saved to a file. Inside one world a Plan keeps the name its maker gave it, as today, with one exception since S6a: a copy taken from a plaque is washed too (§2), so it carries the generated name and no author.
 So a Plan cannot carry a written message between worlds, and the comms ceiling is not bypassed by Plan names. (A design can still draw a
 symbol in blocks; that is what §3.6 is for.)
 
@@ -389,7 +409,7 @@ A player who goes from world A to world B is an ordinary joiner in B:
 ### 5.2 Naming the other end
 - The host, or whoever has operator rights (in a turned place, a member too), sets the arch's
   **destination**: one of the host's own contacts at Kin or Kith. The arch stores that contact's persona key in its
-  block entity (`World.gates`, **`WorldSave` field 69**, names a person, **dropped by world export**).
+  block entity (`World.gates`, **`WorldSave` field 70**, names a person, **dropped by world export**).
 - The arch shows the contact's pet name **only to a viewer who has that contact**; everyone else sees "A line to
   another world."
 - **Both ends**: the line is open only if the destination host has an arch whose destination is this host (§5.3,
@@ -727,8 +747,7 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 `a_host_cannot_ride_out_from_under_their_guests`, `the_way_home_loads_the_world_the_rider_left`,
 `a_bad_mark_is_dropped_not_refused`, `two_plans_by_one_maker_share_nothing_in_their_marks`,
 `a_plan_from_outside_shows_a_generated_name`, `a_refused_mark_blocks_its_descendants`,
-`a_wrong_marker_upload_is_closed_and_counted`, `anyone_admitted_can_take_a_copy_from_a_plaque`,
-`a_joiner_can_auto_build_once_the_host_holds_the_body`, `nothing_in_the_inventory_crosses_a_gate`,
+`a_wrong_marker_upload_is_closed_and_counted`, `anyone_admitted_can_take_a_copy_from_a_plaque`, `a_joiner_can_auto_build_once_the_host_holds_the_body` (these three belong to S6b; S6a's tests are named in the build plan's S6 section), `nothing_in_the_inventory_crosses_a_gate`,
 `the_lamp_is_red_for_a_rider_who_does_not_know_the_host`, `a_line_needs_an_arch_at_both_ends`, `a_world_holds_one_working_arch_without_a_station`,
 `a_station_lets_its_place_hold_more_arches`,
 `a_failed_crossing_lands_in_the_lobby_with_a_way_back`, `walking_through_the_arch_does_nothing`,

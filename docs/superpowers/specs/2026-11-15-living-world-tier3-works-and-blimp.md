@@ -109,7 +109,7 @@ Textures reuse existing layers (fence post, iron, wool). The blimp is a model, n
   waits; it floats again by itself when `air` returns.
 
 ### 2.6 State and wire
-- Save: `WorldSave` field 65, `blimps: Option<Vec<SavedBlimp>>` (`place: PlaceKey`, `masts: Vec<(i32,i32,i32)>`,
+- Save: `WorldSave` field 66, `blimps: Option<Vec<SavedBlimp>>` (`place: PlaceKey`, `masts: Vec<(i32,i32,i32)>`,
   `pos`, `target`, `state: Parked | Moving | Down | Adrift | Tangled`, `rigging: Vec<Rigging>`, hoist cargo).
   Clipped bodies are not saved; a loaded blimp has nobody on it.
 - `SimSystem::Blimps` (authority, every tick; `sim_lend` count, owner Server), after `Power`, before player seats
@@ -261,7 +261,7 @@ against the hard lines.
 - Villagers do not give keepsakes.
 
 ### 4.4 State
-`WorldSave` field 66, `works: Option<SavedWorks>`:
+`WorldSave` field 67, `works: Option<SavedWorks>`:
 
 ```
 SavedWork { id: u8, place: PlaceKey, stone: (i32,i32,i32), stage: u8, step: u8, started_day: u32, finished_day: Option<u32>,

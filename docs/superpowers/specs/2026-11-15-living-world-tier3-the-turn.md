@@ -2278,7 +2278,7 @@ SavedPlaces {
 }
 SavedShelfDay { cell: (i32, i32, i32), day: u32, start_fill: u8 }   // shelf::DayMark: day = tick_counter / 24,000
 SavedLighter { cell: (i32, i32, i32), key: AuthorKey }              // a keg whose fuse burns, and its lighter's key
-SavedMachine {                                 // a Works machine's record (§5.6); not W's Great Works (field 66)
+SavedMachine {                                 // a Works machine's record (§5.6); not W's Great Works (field 67)
   cell: (i32, i32, i32), kind: u8,             // 0 Sawmill, 1 Stone Mill, 2 Bloomery, 3 Gas Works
   last_output_tick: Option<u64>,               // None: it has never put out an item
   timer: u32,                                  // ticks towards the next cycle
