@@ -137,8 +137,11 @@ fn game_harness_a_commissioned_build_binds_its_plaque() {
 #[ignore = "needs a GPU adapter holding the block atlas"]
 fn game_harness_a_joined_clients_keep_is_off() {
     isolate_saves();
-    let (hg, _server, _slot) = joined_window_client_mode("plan-keep-joined", crate::action_identity::InventoryMode::Mirror);
+    let (mut hg, _server, _slot) = joined_window_client_mode("plan-keep-joined", crate::action_identity::InventoryMode::Mirror);
     assert!(hg.state.joined());
+    // The rig grafts a connection onto a booted world; enter the host's world through the real joined
+    // entry (`enter_joined_world` → `apply_world_rules` → `fix_keep_role`), from its own JoinAccept.
+    hg.state.handover_test_adopt_joined_world();
     assert_eq!(hg.state.world.plan_keep.role(), KeepRole::Off);
     assert!(hg.state.world.plan_keep.is_empty());
 }
