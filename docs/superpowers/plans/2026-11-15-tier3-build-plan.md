@@ -1456,7 +1456,9 @@ today (a local seat's build, an NPC commission, a village; part 3 R9), and build
      way, does) A design that is not keepable by itself, whatever
      the room (its history has passed 1 MiB), has its own refusal, `BuildStartError::DesignTooLong`: "This design's
      history is too long to keep, so it cannot be built." A design already kept or already under way costs nothing
-     and starts.
+     and starts. A design that is **not sound** (in practice a legacy Plan with no cells, carried in a bag; no
+     capture makes one) is not refused at all: it starts as it did before S6a, counts nothing towards the share and
+     binds nothing (decision 3). `DesignTooLong` is only for a sound award whose encoding passes 1 MiB.
    - **Binding never refuses.** Whatever was admitted, and whatever was already committed before admission
      existed (an anchor in a save from before S6a), is bound when its plaque is installed if it is keepable.
      Village awards always bind: 21 shipped Plans of a few kilobytes each. So the keep can pass its share by what
