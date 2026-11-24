@@ -48,6 +48,14 @@ thread_local! {
     pub(crate) static FEED_HEIGHT_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Test only: the most height comparisons any one feed search made since a test last set it to 0.
     pub(crate) static FEED_MAX_HEIGHT_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Test only: the lower-bound probes made by the binary search for a column's first record in height
+    /// (each call of its predicate), counted apart from the walk. No behaviour depends on it.
+    pub(crate) static FEED_PROBES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Test only: how many lower-bound searches of a non-empty column ran since a test last set it to 0.
+    pub(crate) static FEED_PROBED_COLUMNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Test only: the first lower-bound search since a test last cleared it whose probes fell outside
+    /// `1..=ceil(log2(len)) + 1`, as `(len, probes)` (fifth review of the S5 diff, 2: a walk makes no probe).
+    pub(crate) static FEED_PROBES_OUT_OF_BOUNDS: std::cell::Cell<Option<(usize, u64)>> = const { std::cell::Cell::new(None) };
 }
 
 /// One height comparison of the feed search (counted in a test build only).
@@ -308,10 +316,23 @@ fn is_fed(world: &World, memo: &mut FeedMemo, cell: Cell) -> bool {
             for cz in (cell.2.saturating_sub(reach) >> 4)..=(cell.2.saturating_add(reach) >> 4) {
                 let column = memo.by_column.get(&(cx, cz)).map(Vec::as_slice).unwrap_or_default();
                 // The column is in height order: only the records within the reach's height are looked at.
+                #[cfg(test)]
+                let probes_before = FEED_PROBES.with(|v| v.get());
                 let from = column.partition_point(|m| {
                     count_height_check();
+                    #[cfg(test)]
+                    FEED_PROBES.with(|v| v.set(v.get() + 1));
                     m.1 < low
                 });
+                #[cfg(test)]
+                if !column.is_empty() {
+                    let probes = FEED_PROBES.with(|v| v.get()) - probes_before;
+                    let bound = u64::from(usize::BITS - (column.len() - 1).leading_zeros()) + 1;
+                    FEED_PROBED_COLUMNS.with(|v| v.set(v.get() + 1));
+                    if !(1..=bound).contains(&probes) && FEED_PROBES_OUT_OF_BOUNDS.with(|v| v.get()).is_none() {
+                        FEED_PROBES_OUT_OF_BOUNDS.with(|v| v.set(Some((column.len(), probes))));
+                    }
+                }
                 for &mill in column[from..].iter().take_while(|m| {
                     count_height_check();
                     m.1 <= high

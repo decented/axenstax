@@ -22,6 +22,9 @@
 //! reports (a Hamlet at 220,000, a Village at 362,440) is the stage reached by that tick, not the tick it
 //! latched.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use glam::Vec3;
 
 use super::places::{host, lived_days, place_hearth, FOUNDER};
@@ -30,7 +33,7 @@ use crate::authorship::AuthorKey;
 use crate::block::{self, BlockId, WoodSpecies};
 use crate::chest::{ChestData, ChestTier};
 use crate::hands::Hand;
-use crate::item::{ItemStack, MaterialId};
+use crate::item::{Item, ItemStack, MaterialId};
 use crate::meta::Facing;
 use crate::places::state::{Cell, Place, PlaceKey, Rung, Stage};
 use crate::places::step::{need_effs, StepReads};
@@ -153,7 +156,7 @@ fn keep(h: &mut TestHost) {
     }
     for b in BLOOMERIES {
         if h.server.world.places.machines.contains_key(&b) {
-            empty_chest(h, down(b));
+            take_ingots(h, b);
             if let Some(c) = h.server.world.chest_at_mut(up(b)) {
                 let coal_left: u32 = c.slots.iter().flatten().map(|s| u32::from(s.count)).sum();
                 if coal_left < 32 {
@@ -196,6 +199,61 @@ fn keep(h: &mut TestHost) {
             }
         }
     }
+}
+
+/// What has been seen of one Bloomery of the played rig (fifth review of the S5 diff, 4): the iron
+/// ingots taken out of its output chest, the cycles it has completed, and its last stamp seen.
+#[derive(Debug, Default, Clone, Copy)]
+struct Tally {
+    ingots: u32,
+    cycles: u32,
+    stamp: Option<u64>,
+}
+
+thread_local! {
+    /// Test only, per test thread: the [`Tally`] of each of [`BLOOMERIES`]. Emptied by each rig's setup.
+    static TALLY: RefCell<BTreeMap<Cell, Tally>> = RefCell::default();
+}
+
+/// Each completed cycle stamps its Bloomery, and the record keeps only the last stamp, so the cycles are
+/// counted by looking at every step: a stamp that differs from the last one seen is one more completed
+/// cycle. A cycle takes 400 burn ticks and a look comes at least every 20 ticks, so none is missed. This
+/// is the count of completed cycles the stamps imply that the ingots are checked against.
+fn watch_bloomeries(h: &TestHost) {
+    TALLY.with_borrow_mut(|tally| {
+        for b in BLOOMERIES {
+            let Some(stamp) = h.server.world.places.machines.get(&b).and_then(|m| m.last_output_tick) else { continue };
+            let seen = tally.entry(b).or_default();
+            if seen.stamp != Some(stamp) {
+                seen.cycles += 1;
+                seen.stamp = Some(stamp);
+            }
+        }
+    });
+}
+
+fn tally(b: Cell) -> Tally {
+    TALLY.with_borrow(|t| t.get(&b).copied().unwrap_or_default())
+}
+
+/// The iron ingots in the chest at `cell`.
+fn ingots_in(h: &TestHost, cell: Cell) -> u32 {
+    let ingot = Item::Material(MaterialId::IronIngot);
+    h.server.world.chest_at(cell).map_or(0, |c| c.slots.iter().flatten().filter(|s| s.item == ingot).map(|s| u32::from(s.count)).sum())
+}
+
+/// The keeper takes a Bloomery's output: it counts the iron ingots in the chest below, empties it, and
+/// checks that every completed cycle seen so far has given its ingot (fifth review of the S5 diff, 4: a
+/// stamp is not an ingot).
+fn take_ingots(h: &mut TestHost, b: Cell) {
+    let taken = ingots_in(h, down(b));
+    empty_chest(h, down(b));
+    let seen = TALLY.with_borrow_mut(|t| {
+        let seen = t.entry(b).or_default();
+        seen.ingots += taken;
+        *seen
+    });
+    assert!(seen.ingots >= seen.cycles, "the Bloomery at {b:?} completed {} cycles but only {} iron ingots were taken from its chest", seen.cycles, seen.ingots);
 }
 
 /// Take everything out of the chest at `cell`, if there is one with storage.
@@ -250,6 +308,7 @@ fn quick_step(h: &mut TestHost) {
         h.server.tick_counter += 4;
         h.server.tick_block_machines();
     }
+    watch_bloomeries(h);
     h.server.pending_block_changes.clear();
     let _ = h.server.world.take_log_falls();
     let s = &mut h.server;
@@ -261,6 +320,7 @@ fn quick_step(h: &mut TestHost) {
 fn real_tick(h: &mut TestHost) {
     h.server.ecs.clear();
     h.server.tick();
+    watch_bloomeries(h);
     check_stamps(h);
 }
 
@@ -285,6 +345,7 @@ fn cycle(h: &mut TestHost) {
 
 /// Everything the lower rungs need, built; the clock is still at 0.
 fn the_ground(pace: u8) -> TestHost {
+    TALLY.with_borrow_mut(BTreeMap::clear);
     let mut h = host(pace);
     h.server.simulates_block_machines = true;
     for x in 16..64 {
@@ -334,7 +395,8 @@ fn played_hamlet(pace: u8) -> TestHost {
     h
 }
 
-/// Place the Bloomeries `cells` (coal above) and run real steps until each has put out an ingot.
+/// Place the Bloomeries `cells` (coal above) and run real steps until each has put out an ingot: stamped,
+/// and a real iron ingot made for every cycle seen, at least one (fifth review of the S5 diff, 4).
 fn light(h: &mut TestHost, cells: &[Cell]) {
     for &c in cells {
         bloomery(h, c, vec![coal(64)]);
@@ -344,6 +406,8 @@ fn light(h: &mut TestHost, cells: &[Cell]) {
     }
     for &c in cells {
         assert!(stamp(h, c).is_some(), "{c:?} has put out its first ingot");
+        let (seen, made) = (tally(c), tally(c).ingots + ingots_in(h, down(c)));
+        assert!(made >= 1 && made >= seen.cycles, "{c:?} is stamped, but made {made} iron ingots in {} cycles", seen.cycles);
     }
 }
 
@@ -385,6 +449,11 @@ fn played_village() -> TestHost {
     }
     let p = place(&h);
     eprintln!("steady village at tick {}, lived {}", h.server.tick_counter, h.server.world.places.lived_ticks);
+    for b in &BLOOMERIES[..3] {
+        let (seen, made) = (tally(*b), tally(*b).ingots + ingots_in(&h, down(*b)));
+        eprintln!("steady village: the Bloomery at {b:?}: {seen:?}, {made} ingots made");
+        assert!(seen.cycles > 1 && made >= seen.cycles, "the Bloomery at {b:?}: {made} ingots made in {} cycles", seen.cycles);
+    }
     assert!(p.rungs[IRON].is_plentiful(), "Iron reaches Plentiful");
     assert_eq!(p.stage(), Stage::Village);
     assert!(p.rungs[..3].iter().all(|r| r.is_plentiful()), "the lower rungs stayed Plentiful");
@@ -444,6 +513,7 @@ fn a_seeded_hamlet_at_need_9_needs_all_three_bloomeries() {
 
 /// A Steady Place with a body and a stone floor, no rung touched; machines run.
 fn plain() -> TestHost {
+    TALLY.with_borrow_mut(BTreeMap::clear);
     let mut h = host(2);
     h.server.simulates_block_machines = true;
     for x in 36..46 {

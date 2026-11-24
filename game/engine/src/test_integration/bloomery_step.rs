@@ -898,21 +898,25 @@ fn a_thousand_powered_bloomeries_with_no_stone_mill_do_bounded_feed_work_and_a_m
 /// remembered cell on every beat, which the counters above cannot see. So the memo's source is checked:
 /// `unfed` (private to `places/mill.rs`) is only ever touched one cell at a time (`contains`, `insert`,
 /// `remove`) or whole (`clear`, and the test-only `len`); any other use (a `retain`, an `iter`, a borrow of
-/// the set) fails here.
+/// the set) fails here. Fifth review, 1: the source is read with all its whitespace (line breaks too)
+/// removed, and every `.unfed` is counted whatever its receiver, so a use split over lines or reached
+/// through another name is seen too.
 fn the_feed_memo_has_no_pass_over_its_remembered_cells() {
-    let src = include_str!("../places/mill.rs");
+    let src: String = include_str!("../places/mill.rs").chars().filter(|c| !c.is_whitespace()).collect();
     let allowed = [".unfed.contains(&cell)", ".unfed.insert(cell)", ".unfed.remove(&cell)", ".unfed.clear()", ".unfed.len()"];
     let mut uses = 0;
-    for owner in ["self", "memo"] {
-        for (i, _) in src.match_indices(&format!("{owner}.unfed")) {
-            let rest = &src[i + owner.len()..];
-            assert!(
-                allowed.iter().any(|a| rest.starts_with(a)),
-                "the feed memo's `unfed` set is used other than one cell at a time: {}",
-                rest.lines().next().unwrap_or("")
-            );
-            uses += 1;
+    for (i, _) in src.match_indices(".unfed") {
+        let rest = &src[i..];
+        // `.unfed_len()` and the like are other names.
+        if rest[".unfed".len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+            continue;
         }
+        assert!(
+            allowed.iter().any(|a| rest.starts_with(a)),
+            "the feed memo's `unfed` set is used other than one cell at a time: {}",
+            rest.chars().take(48).collect::<String>()
+        );
+        uses += 1;
     }
     assert_eq!(uses, 5, "the five uses of `unfed`: contains, insert, remove, clear, len");
 }
@@ -947,12 +951,21 @@ fn stone_mills_out_of_the_reachs_height_in_the_first_column_searched_are_never_l
     h.tick(MACHINE_BEAT as u32);
     // The most height comparisons any one search made (fourth review, 3: a cap per search, not an average).
     crate::places::mill::FEED_MAX_HEIGHT_CHECKS.with(|c| c.set(0));
+    crate::places::mill::FEED_PROBED_COLUMNS.with(|c| c.set(0));
+    crate::places::mill::FEED_PROBES_OUT_OF_BOUNDS.with(|c| c.set(None));
     let (searches, visits) = feed_work_of_one_step(&mut h);
     let most = crate::places::mill::FEED_MAX_HEIGHT_CHECKS.with(|c| c.get());
+    let probed = crate::places::mill::FEED_PROBED_COLUMNS.with(|c| c.get());
+    let out_of_bounds = crate::places::mill::FEED_PROBES_OUT_OF_BOUNDS.with(|c| c.get());
     let n = bloomeries.len() as u64;
     assert_eq!(searches, n, "each Bloomery has a mill in reach, so each is searched every step");
     assert_eq!(visits, n, "one record looked at per Bloomery, the usable mill, never the {} out of height", deep.len());
     assert!((1..=16).contains(&most), "a binary search for the height window, not a walk: one search made {most} height comparisons");
+    // Fifth review, 2: the lower bound is found by probes of a binary search, counted apart from the walk
+    // after it. Every search of a non-empty column makes at least one and at most ceil(log2(len)) + 1; a
+    // linear scan for the first record in height makes none.
+    assert!(probed >= n, "each search looked up the eighty-mill column at least: {probed} lookups of a non-empty column");
+    assert_eq!(out_of_bounds, None, "a lower-bound search of a column of (len, probes) made probes outside 1..=ceil(log2(len)) + 1");
     assert_eq!((timer(&h, first), burn(&h, first), count(&h, up(first), &leaf())), (8, 12, 19), "the stocked one is fed from the later column");
 
     // The column in height order: the only mill in reach is the low one, after the high one in cell order.
@@ -1006,4 +1019,16 @@ fn powering_and_removing_a_bloomery_at_many_cells_keeps_the_feed_memo_to_the_liv
     fit(&mut h, at, block::SAWMILL);
     assert_eq!(h.server.world.places.machines.get(&at).map(|m| m.kind), Some(works::SAWMILL_KIND), "the record overwritten");
     assert_eq!((live(&h), memo(&h)), (1, 1), "the overwritten Bloomery is forgotten");
+    // Fifth review, 3: a remembered Bloomery's block cleared without telling the table and left as air:
+    // the next machine step's sweep drops its record, and the memo forgets it with the record.
+    let at = (74, Y, 74);
+    fit(&mut h, at, block::BLOOMERY);
+    power(&mut h, at);
+    h.tick(MACHINE_BEAT as u32);
+    assert_eq!((live(&h), memo(&h)), (2, 2), "both remembered as unfed");
+    h.set_block(at.0, at.1, at.2, block::AIR);
+    assert_eq!((live(&h), memo(&h)), (2, 2), "the table was not told: the record and the memo entry stay until the sweep");
+    h.tick(MACHINE_BEAT as u32);
+    assert!(!h.server.world.places.machines.contains_key(&at), "the sweep dropped the record");
+    assert_eq!((live(&h), memo(&h)), (1, 1), "the Bloomery cleared to air is forgotten at the sweep");
 }
