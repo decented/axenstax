@@ -321,6 +321,46 @@ fn a_bloomery_record_saved_at_timer_800_restores_at_399_and_puts_out_one_ingot()
     assert_eq!((iron(&h), record(&h, AT).timer), (1, 7), "and no second");
 }
 
+/// Review of the S5 diff, m6: the device keeps only the unit burning, so the restore clamps a Bloomery's
+/// burn time left to the longest single unit's, one coal's 4,800 (no fuel in the table burns longer). A save
+/// holding 48,000 with an empty fuel chest then makes at most what one coal could: twelve ingots, not 120.
+#[test]
+fn a_bloomery_saved_with_48000_burn_ticks_and_an_empty_fuel_chest_makes_at_most_what_one_coal_could() {
+    assert_eq!(works::longest_unit_burn_ticks(), 4_800, "one coal");
+    for id in 0..=block::BLOOMERY {
+        assert!(crate::furnace::fuel_value(None, Some(id)).is_none_or(|t| t <= 4_800), "block {id} burns no longer than coal");
+    }
+    for n in 0..=u16::MAX {
+        let Ok(m) = MaterialId::try_from(n) else { break };
+        assert!(crate::furnace::fuel_value(Some(m), None).is_none_or(|t| t <= 4_800), "{m:?} burns no longer than coal");
+    }
+    let _root = WorldsRootGuard::new("bloomery-48000");
+    let name = "burn48000";
+    let mut s = new_world(name);
+    works_at(&mut s.world, AT, block::BLOOMERY, works::fresh(works::BLOOMERY_KIND));
+    s.world.power_device_at_mut(AT).unwrap().fuel = Some(crate::furnace::FurnaceData { fuel_ticks_remaining: 48_000, ..Default::default() });
+    s.try_save().expect("the world saves");
+    let rows = save::read_world_save(&world_dat(name)).expect("readable").power_devices;
+    assert_eq!(rows.iter().find(|d| (d.x, d.y, d.z) == AT).and_then(|d| d.data.fuel.as_ref()).map(|f| f.fuel_ticks_remaining), Some(48_000), "saved as it stood");
+    let mut h = reopen(name);
+    let burn = |h: &TestHost| h.server.world.power_device_at(AT).and_then(|d| d.fuel.as_ref()).map_or(0, |f| f.fuel_ticks_remaining);
+    assert_eq!(burn(&h), 4_800, "restored at one coal's burn");
+    // Powered, fed by the Stone Mill four blocks off, an empty opened chest above and an unopened one below.
+    powered(&mut h.server.world, AT);
+    h.set_block(AT.0, AT.1 - 1, AT.2, block::CHEST);
+    h.set_block(AT.0, AT.1 + 1, AT.2, block::CHEST);
+    h.server.world.insert_chest((AT.0, AT.1 + 1, AT.2), crate::chest::ChestData::new());
+    works_at(&mut h.server.world, MILL, block::STONE_MILL, works::fresh(works::STONE_MILL_KIND));
+    let iron = |h: &TestHost| {
+        let chest = h.server.world.chest_at((AT.0, AT.1 - 1, AT.2));
+        chest.map_or(0, |c| c.slots.iter().flatten().filter(|s| s.item == Item::Material(MaterialId::IronIngot)).map(|s| u32::from(s.count)).sum::<u32>())
+    };
+    h.tick(4_800 + 2 * MACHINE_BEAT as u32);
+    assert_eq!((iron(&h), burn(&h), record(&h, AT).timer), (12, 0, 0), "twelve ingots and the burn is spent");
+    h.tick(400);
+    assert_eq!(iron(&h), 12, "and nothing more from an empty chest");
+}
+
 // ── Restore: a restored run against the uninterrupted one ─────────────
 
 /// What a restore must carry for the Bloomery at `AT`: the fuel chest's slots, the burn time left, the

@@ -838,3 +838,57 @@ fn a_dedicated_bloomery_cycle_puts_out_one_ingot_at_its_tick() {
     assert_eq!((ingots(&h, down(AT)), stamp(&h, AT), stages()), (1, Some(t0 + 400), 1), "the first ingot at tick 400");
     assert_eq!(count(&h, up(AT), &leaf()), 0, "the twenty leaves taken");
 }
+
+// ── The feed search's cost (review of the S5 diff, M2) ────────────────
+
+fn feed_counts() -> (u64, u64) {
+    use crate::places::mill::{FEED_SEARCHES, FEED_VISITS};
+    (FEED_SEARCHES.with(|c| c.get()), FEED_VISITS.with(|c| c.get()))
+}
+
+/// One machine step (four ticks); the feed searches it ran and the Works records they looked at.
+fn feed_work_of_one_step(h: &mut TestHost) -> (u64, u64) {
+    let (s0, v0) = feed_counts();
+    h.tick(MACHINE_BEAT as u32);
+    let (s1, v1) = feed_counts();
+    (s1 - s0, v1 - v0)
+}
+
+/// 1,000 powered Bloomeries along one north–south strip (one x, z four apart) with no Stone Mill: the feed
+/// search looks only at the Stone Mill records of the chunk columns in reach, and a Bloomery with none in
+/// reach is not searched again while the Stone Mill records stay as they are. So a step's work is bounded
+/// by what is near, not by the table: the first step searches each Bloomery once and looks at no record,
+/// and the next steps search nothing. A Stone Mill placed far off (out of every Bloomery's reach) changes
+/// the records, so each is searched once more and still none is fed; one placed in reach of the stocked
+/// Bloomery in the middle of the strip is found on the very next step, which draws its first leaf. In a
+/// test build every answer is also checked against the plain search over the whole table (`is_fed`).
+#[test]
+fn a_thousand_powered_bloomeries_with_no_stone_mill_do_bounded_feed_work_and_a_mill_placed_later_is_found_next_step() {
+    let mut h = rig(0);
+    let strip: Vec<Cell> = (0..1_000).map(|i| (40, Y, 40 + 4 * i)).collect();
+    for &at in &strip {
+        fit(&mut h, at, block::BLOOMERY);
+        power(&mut h, at);
+    }
+    let middle = strip[500];
+    chest(&mut h, up(middle), block::CHEST, vec![leaves(20)]);
+    chest(&mut h, down(middle), block::CHEST, vec![]);
+    h.tick(MACHINE_BEAT as u32);
+    let (searches, visits) = feed_work_of_one_step(&mut h);
+    assert_eq!((searches, visits), (0, 0), "a step with nothing changed searches nothing");
+    // A Stone Mill far off: the records changed, so every Bloomery is searched once more, finding nothing.
+    fit(&mut h, (400, Y, 40), block::STONE_MILL);
+    let (searches, visits) = feed_work_of_one_step(&mut h);
+    assert_eq!((searches, visits), (1_000, 0), "each searched once, no record near any");
+    assert_eq!(feed_work_of_one_step(&mut h), (0, 0), "and then nothing again");
+    assert_eq!((burn(&h, middle), count(&h, up(middle), &leaf())), (0, 20), "still unfed");
+    // A Stone Mill four blocks east of the middle one: found on the next step.
+    fit(&mut h, (middle.0 + 4, Y, middle.2), block::STONE_MILL);
+    let (searches, visits) = feed_work_of_one_step(&mut h);
+    assert_eq!(searches, 1_000, "the records changed: each Bloomery is searched once");
+    assert!(visits <= 20, "only the Bloomeries with the new mill's columns in reach look at it ({visits})");
+    assert_eq!((timer(&h, middle), burn(&h, middle), count(&h, up(middle), &leaf())), (4, 16, 19), "fed on the next step");
+    let (searches, _) = feed_work_of_one_step(&mut h);
+    assert!(searches <= 20, "after that only the Bloomeries with a mill in reach are searched ({searches})");
+    assert_eq!((timer(&h, middle), burn(&h, middle)), (8, 12));
+}

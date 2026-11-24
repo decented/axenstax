@@ -6,11 +6,15 @@
 //! crop kinds of 16 cells, a kitchen and a Feast Marker; Wood 9 from three powered Sawmills, each with a tree
 //! to fell and a grove of three species; Stone 9 from three powered Stone Mills on natural stone. Nothing
 //! sets a rung, a capacity or a stamp: the rungs rise by the real Places step from what the real recount
-//! reads, and every stamp is a real output. Time runs in cycles: 950 Places steps (19,000 ticks) through the
-//! very function every path calls (`places_phase::run`, the clock moved with it, as the S1 farm test drives
-//! it), then a burst of 1,000 real server ticks (mobs off) in which every machine puts out at least once, so
-//! no stamp is ever 24,000 ticks old. Before and after each burst a keeper restocks what the machines took
-//! through the world: the crops, a tree for each Sawmill, its saplings.
+//! reads, and every stamp is a real output. Time runs in cycles: 950 Places steps (19,000 ticks), each the
+//! dedicated server's order for its twenty ticks (the real machine phase, `tick_block_machines`, every four
+//! ticks, then the very Places function every path calls, `places_phase::run`, the clock moved with them),
+//! then a burst of 1,000 real server ticks (mobs off). So every machine works through the whole rise, never
+//! only in the bursts (review of the S5 diff, M3). A keeper does, every minute of game time, what a player
+//! would have to: it restocks what the machines took (the crops, a tree for each Sawmill, its saplings, a
+//! lit Bloomery's coal) and empties every machine's output chest, as a player taking its output out. At
+//! every recount every machine that has put anything out is asserted still working (its last output within
+//! 24,000 ticks), and in the played rig the six lower-rung mills must all have put out by then.
 
 use glam::Vec3;
 
@@ -99,11 +103,18 @@ fn real_step(h: &mut TestHost) {
     }
 }
 
+/// One Places step of real server ticks, mobs off, the stamps checked at a recount.
+fn checked_step(h: &mut TestHost) {
+    for _ in 0..20 {
+        real_tick(h);
+    }
+}
+
 /// Real steps until the Place is recounted; returns Iron's need at that recount.
 fn real_recount(h: &mut TestHost) -> u32 {
     let before = place(h).counted_tick;
     for _ in 0..70 {
-        real_step(h);
+        checked_step(h);
         if place(h).counted_tick != before {
             return need_now(h)[IRON];
         }
@@ -118,8 +129,30 @@ fn need_now(h: &TestHost) -> [u32; 5] {
 
 // ── The played rig ─────────────────────────────────────────────────────
 
-/// What the machines and the seasons take, put back through the world.
+/// The keeper's round, every minute of game time.
+const KEEPER_STEPS: u32 = 60;
+
+/// What the machines and the seasons take, put back through the world, and what the machines put out
+/// taken out of their chests, as a player would have to: a Stone Mill's chest above it, a Sawmill's below
+/// it, and a lit Bloomery's ingots below it with its coal above topped up.
 fn keep(h: &mut TestHost) {
+    for m in STONE_MILLS {
+        empty_chest(h, up(m));
+    }
+    for m in SAWMILLS {
+        empty_chest(h, down(m));
+    }
+    for b in BLOOMERIES {
+        if h.server.world.places.machines.contains_key(&b) {
+            empty_chest(h, down(b));
+            if let Some(c) = h.server.world.chest_at_mut(up(b)) {
+                let coal_left: u32 = c.slots.iter().flatten().map(|s| u32::from(s.count)).sum();
+                if coal_left < 32 {
+                    c.slots[0] = Some(coal(64));
+                }
+            }
+        }
+    }
     let w = &mut h.server.world;
     for (id, z) in CROPS {
         for x in 16..32 {
@@ -129,34 +162,113 @@ fn keep(h: &mut TestHost) {
         }
     }
     for mill in SAWMILLS {
+        // A grown tree for the Sawmill whenever none stands at its spot (a felled one leaves a sapling).
         let tree = (mill.0 + 3, Y, mill.2);
-        if w.get_block(tree.0, tree.1, tree.2) == block::AIR {
+        if block::species_for_log(w.get_block(tree.0, tree.1, tree.2)).is_none() {
             w.set_block(tree.0, Y - 1, tree.2, block::DIRT);
             for dy in 0..2 {
                 w.set_block(tree.0, Y + dy, tree.2, block::log_block_for(WoodSpecies::Oak));
             }
         }
+        // The grove kept as a player keeps one: a sapling in every row cell. A sapling left there grows,
+        // and four grown side by side make one tree and no sapling, which is no grove; so whatever grew in
+        // a row cell is cut down by hand (its column cleared) and the sapling planted again.
         for (species, dz) in GROVE {
             for dx in -3..=0 {
-                if w.get_block(mill.0 + dx, Y, mill.2 + dz) == block::AIR {
-                    w.set_block(mill.0 + dx, Y, mill.2 + dz, block::sapling_block_for(species));
+                let (x, z) = (mill.0 + dx, mill.2 + dz);
+                if w.get_block(x, Y, z) != block::sapling_block_for(species) {
+                    for y in Y + 1..Y + 24 {
+                        if w.get_block(x, y, z) != block::AIR {
+                            w.set_block(x, y, z, block::AIR);
+                        }
+                    }
+                    w.set_block(x, Y, z, block::sapling_block_for(species));
                 }
             }
         }
     }
 }
 
-/// One cycle: Places steps through the shared phase, then a burst of real ticks.
+/// Take everything out of the chest at `cell`, if there is one with storage.
+fn empty_chest(h: &mut TestHost, cell: Cell) {
+    if let Some(c) = h.server.world.chest_at_mut(cell) {
+        c.slots.iter_mut().for_each(|s| *s = None);
+    }
+}
+
+/// The lower-rung mills of the played rig (none on a plain Place, which has no Sawmill).
+fn lower_rung_mills(h: &TestHost) -> Vec<Cell> {
+    let played = h.server.world.places.machines.contains_key(&SAWMILLS[0]);
+    if played { STONE_MILLS.iter().chain(SAWMILLS.iter()).copied().collect() } else { Vec::new() }
+}
+
+/// On a recount tick of the Place (its `counted_tick` is this tick): every Works record in its footprint
+/// that has put anything out is still working (its last output within 24,000 ticks), and in the played rig,
+/// from the second minute on, every lower-rung mill has put out (review of the S5 diff, M3).
+fn check_stamps(h: &TestHost) {
+    let now = h.server.tick_counter;
+    if place(h).counted_tick != Some(now) {
+        return;
+    }
+    for (&c, m) in &h.server.world.places.machines {
+        let in_place = KEY.contains_column(PlaceKey::column_of(c.0), PlaceKey::column_of(c.2));
+        if in_place && let Some(t) = m.last_output_tick {
+            if !crate::places::works::is_working(m, now) {
+                let w = &h.server.world;
+                let sight = crate::places::grove::look(w, c);
+                let column: Vec<_> = (Y - 1..Y + 6).map(|y| w.get_block(c.0 + 3, y, c.2)).collect();
+                let out = w.chest_at(down(c)).map(|ch| ch.slots.iter().flatten().count());
+                panic!(
+                    "the machine at {c:?} last put out at {t}, {} ticks before the recount at {now} (record {m:?}, grove {:#b}, trees {:?}, tree spot column {column:?}, chest slots used {out:?})",
+                    now - t,
+                    sight.grove,
+                    sight.trees.iter().map(|t| (t.root, t.cells.len())).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+    if now >= 1_200 {
+        for c in lower_rung_mills(h) {
+            assert!(h.server.world.places.machines[&c].last_output_tick.is_some(), "the mill at {c:?} has put out by the recount at {now}");
+        }
+    }
+}
+
+/// One Places step's twenty ticks in the dedicated server's order: the real machine phase every four
+/// ticks, then the Places step (`places_phase::run`). Nothing else of the server tick runs.
+fn quick_step(h: &mut TestHost) {
+    for _ in 0..5 {
+        h.server.tick_counter += 4;
+        h.server.tick_block_machines();
+    }
+    h.server.pending_block_changes.clear();
+    let _ = h.server.world.take_log_falls();
+    let s = &mut h.server;
+    places_phase::run(&mut s.world, &s.ecs, &s.biome_gen, &s.registry, &[HOME], &[], s.tick_counter);
+    check_stamps(h);
+}
+
+/// One real server tick, mobs off, with the stamps checked if it was a recount.
+fn real_tick(h: &mut TestHost) {
+    h.server.ecs.clear();
+    h.server.tick();
+    check_stamps(h);
+}
+
+/// One cycle: Places steps with the machine phase, then a burst of real ticks; the keeper on its round.
 fn cycle(h: &mut TestHost) {
-    for _ in 0..QUICK_STEPS {
-        h.server.tick_counter += 20;
-        let s = &mut h.server;
-        places_phase::run(&mut s.world, &s.ecs, &s.biome_gen, &s.registry, &[HOME], &[], s.tick_counter);
+    for n in 0..QUICK_STEPS {
+        if n % KEEPER_STEPS == 0 {
+            keep(h);
+        }
+        quick_step(h);
     }
     keep(h);
-    for _ in 0..BURST {
-        h.server.ecs.clear();
-        h.server.tick();
+    for n in 0..BURST {
+        if n % (20 * KEEPER_STEPS) == 0 {
+            keep(h);
+        }
+        real_tick(h);
     }
     keep(h);
     assert!(h.server.players[0].is_present_and_alive(), "the body is still there");
@@ -219,7 +331,7 @@ fn light(h: &mut TestHost, cells: &[Cell]) {
         bloomery(h, c, vec![coal(64)]);
     }
     for _ in 0..25 {
-        real_step(h);
+        checked_step(h);
     }
     for &c in cells {
         assert!(stamp(h, c).is_some(), "{c:?} has put out its first ingot");
@@ -303,7 +415,7 @@ fn a_seeded_hamlet_at_need_9_needs_all_three_bloomeries() {
     assert!(place(&h).asks.contains(&11));
     let before = place(&h).rungs[IRON].progress;
     for _ in 0..10 {
-        real_step(&mut h);
+        checked_step(&mut h);
     }
     assert_eq!(place(&h).rungs[IRON].progress, before, "two (6) do not raise it");
     light(&mut h, &BLOOMERIES[2..3]);
@@ -311,7 +423,7 @@ fn a_seeded_hamlet_at_need_9_needs_all_three_bloomeries() {
     let p = place(&h);
     assert!(!p.asks.contains(&11) && p.closed_asks & (1 << 11) != 0, "the third closes ask 11");
     let before = p.rungs[IRON].progress;
-    real_step(&mut h);
+    checked_step(&mut h);
     assert!(place(&h).rungs[IRON].progress > before, "three (9) meet the need of 9 and it rises");
 }
 
@@ -445,6 +557,33 @@ fn drops_after_its_last_ingot(evicted: bool) {
     if evicted {
         assert!(!h.server.world.column_holds_blocks(4, 2), "and the column stayed evicted");
     }
+}
+
+/// Review of the S5 diff, M1 (pinned, T §15): the dedicated server runs the machine step before the Places
+/// step, so a first ingot that lands on a recount tick is counted by that very recount. The fixture of
+/// [`drops_after_its_last_ingot`]: returns Iron's capacity at the recount on the output tick and at the
+/// next one. The standalone client's order (the Places step first) is the other half of
+/// `test_game_harness::tests::places::game_harness_a_first_ingot_on_a_recount_tick_counts_at_once_on_dedicated_and_one_recount_later_standalone`.
+pub(crate) fn dedicated_first_ingot_on_a_recount_tick() -> (u16, u16) {
+    let mut h = plain();
+    let at = (72, Y, 40);
+    fit(&mut h, (76, Y, 40), block::STONE_MILL, false);
+    bloomery(&mut h, at, vec![]);
+    h.tick(820);
+    assert_eq!(place(&h).counted_tick, Some(20));
+    h.server.world.chest_at_mut(up(at)).unwrap().slots[0] = Some(leaves(20));
+    h.tick(400);
+    let s = stamp(&h, at).expect("the ingot");
+    assert_eq!((s, place(&h).counted_tick), (1_220, Some(1_220)), "the first ingot on a recount tick");
+    let at_once = place(&h).capacity[IRON];
+    h.tick(1_200);
+    assert_eq!(place(&h).counted_tick, Some(2_420), "the next recount");
+    (at_once, place(&h).capacity[IRON])
+}
+
+#[test]
+fn a_first_ingot_on_a_recount_tick_counts_at_once_on_a_dedicated_server() {
+    assert_eq!(dedicated_first_ingot_on_a_recount_tick(), (3, 3));
 }
 
 #[test]

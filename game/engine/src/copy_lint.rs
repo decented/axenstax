@@ -602,6 +602,8 @@ const OTHER_TEXT_FILES: &[&str] = &[
     "places_wire.rs",
     "hearth_game.rs",
     "hearth_wire.rs",
+    // Tier 3 S5 (review of the S5 diff, m12): the crafting catalogue's cards (the Bloomery's among them).
+    "crafting_catalogue.rs",
 ];
 
 /// Tier 3 S1: every non-test file of `src/places/` (the Hearth's toasts and the like), scanned as
@@ -785,7 +787,7 @@ fn the_places_copy_never_uses_the_words_the_spec_bans() {
     let mut items = Vec::new();
     for (name, text) in &files {
         let places_copy = name.starts_with("places/")
-            || ["satoshi.rs", "places_client.rs", "places_edge.rs", "places_fed.rs", "places_wire.rs", "hearth_game.rs", "hearth_wire.rs", "hearth_ui.rs", "tally_ui.rs"]
+            || ["satoshi.rs", "places_client.rs", "places_edge.rs", "places_fed.rs", "places_wire.rs", "hearth_game.rs", "hearth_wire.rs", "hearth_ui.rs", "tally_ui.rs", "site_board_ui.rs", "power_ui.rs"]
                 .contains(&name.as_str());
         if places_copy {
             items.extend(rust_string_literals(name, text));
@@ -798,7 +800,7 @@ fn the_places_copy_never_uses_the_words_the_spec_bans() {
 #[test]
 fn the_places_files_are_on_the_lint_list() {
     let names: Vec<String> = ui_source_files().into_iter().map(|(n, _)| n).collect();
-    for want in ["satoshi.rs", "places_client.rs", "places_edge.rs", "places_wire.rs", "hearth_game.rs", "hearth_wire.rs", "hearth_ui.rs", "tally_ui.rs", "places/hearth.rs", "places/standing.rs"] {
+    for want in ["satoshi.rs", "places_client.rs", "places_edge.rs", "places_wire.rs", "hearth_game.rs", "hearth_wire.rs", "hearth_ui.rs", "tally_ui.rs", "places/hearth.rs", "places/standing.rs", "crafting_catalogue.rs", "site_board_ui.rs", "power_ui.rs"] {
         assert!(names.iter().any(|n| n == want), "{want} is not scanned by the money-word lint");
     }
     assert!(names.iter().all(|n| !n.starts_with("places/tests")), "test fixtures are not copy");

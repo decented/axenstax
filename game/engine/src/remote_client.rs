@@ -807,7 +807,27 @@ pub fn build_join_request(
     }
 }
 
+/// Test only: a transport that is not connected to anything, held for the moment a test wraps a client's
+/// transport ([`RemoteClient::wrap_transport_for_test`]).
+#[cfg(test)]
+struct NoTransport;
+
+#[cfg(test)]
+impl ClientTransport for NoTransport {
+    fn send_to_server(&self, _data: &[u8]) {}
+    fn try_recv_from_server(&self) -> Option<crate::transport::Packet> {
+        None
+    }
+}
+
 impl RemoteClient {
+    /// Test only: put this client's transport inside `wrap` (a test counts what the client sends).
+    #[cfg(test)]
+    pub(crate) fn wrap_transport_for_test(&mut self, wrap: impl FnOnce(Box<dyn ClientTransport>) -> Box<dyn ClientTransport>) {
+        let inner = std::mem::replace(&mut self.transport, Box::new(NoTransport));
+        self.transport = wrap(inner);
+    }
+
     /// The join origin THIS client signs and verifies the server's identity
     /// proof over, built from its own transport (`signet::client_join_origin`):
     /// the QUIC exporter, else the WebSocket host it dialled, else `unbound`.

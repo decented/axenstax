@@ -953,6 +953,11 @@ pub struct World {
     /// saved, digested or sent, emptied by [`World::clear`], and it never decides
     /// what is scanned or found (a missing top is generated at once).
     pub places_memo: crate::bloom::natural::NaturalCache,
+    /// Tier 3 S5 (review of the S5 diff, M2) — the Bloomery feed search's memo
+    /// (`places::mill::FeedMemo`). Session only: never saved, digested or sent,
+    /// emptied by [`World::clear`] and by every Places restore, and it never
+    /// changes what a machine does.
+    pub(crate) bloomery_feed: crate::places::mill::FeedMemo,
     /// Tier 3 S3 (T §5.2) — the cells of logs a Sawmill felled since the leaf-decay pass last ran, each
     /// with the mill that felled it: a machine phase holds no `LeafDecaySystem`, so it leaves them here
     /// and the pass that owns decay (the host client's, or a dedicated server's) drains them into
@@ -1079,6 +1084,7 @@ impl World {
             places: crate::places::state::Places::default(),
             free_cells: std::collections::BTreeMap::new(),
             places_memo: crate::bloom::natural::NaturalCache::default(),
+            bloomery_feed: crate::places::mill::FeedMemo::default(),
             log_falls: Vec::new(),
         }
     }
@@ -2274,6 +2280,7 @@ impl World {
         self.places = crate::places::state::Places::default();
         self.free_cells.clear();
         self.places_memo.clear();
+        self.bloomery_feed.clear();
         self.log_falls.clear();
         // Plan registry deliberately preserved — engine-bundled
         // content is constant across world resets.

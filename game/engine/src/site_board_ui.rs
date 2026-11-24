@@ -30,9 +30,8 @@ pub enum SiteBoardUiOutcome {
     Op(Op),
 }
 
-/// The first half of the words under the title: every seat is shown it.
-pub const HELP_PICK: &str = "Pick the jobs your crew is on.";
-/// The words under the title on a board the seat may edit.
+/// The words under the title on a board the seat may edit. A read-only board (a Strict seat's, S5
+/// decision 9) shows none: it invites nothing the seat can do (review of the S5 diff, m9).
 pub const HELP_LINE: &str = "Pick the jobs your crew is on. Anyone can tick one off.";
 /// Shown instead of the picker on a read-only board that holds [`MAX_TASKS`].
 pub const FULL_HEAD: &str = "The board is full.";
@@ -198,10 +197,11 @@ pub fn draw_site_board_ui_measured(
 
 /// The scrolling body: the help line, the ask rows, the jobs and the picker.
 fn draw_body(ui: &mut egui::Ui, player_index: usize, board: &SiteBoard, (asks, closed): ([u8; 3], u16), read_only: bool, drawn: &mut DrawnBoard) {
-    let help = if read_only { HELP_PICK } else { HELP_LINE };
-    ui.label(egui::RichText::new(help).size(12.0).italics().weak());
-    drawn.lines.push(help);
-    ui.add_space(6.0);
+    if !read_only {
+        ui.label(egui::RichText::new(HELP_LINE).size(12.0).italics().weak());
+        drawn.lines.push(HELP_LINE);
+        ui.add_space(6.0);
+    }
 
     // The Place's asks: never a task, never enabled, never an op.
     let rows = ask_rows(asks, closed);
@@ -472,16 +472,17 @@ mod tests {
         assert_eq!(rig.click(last.center()), SiteBoardUiOutcome::Op(Op::add(Job::ALL[Job::ALL.len() - 1])));
     }
 
-    /// S5 decision 9: read-only draws every control disabled and nothing it draws asks for an op; the
-    /// help line keeps its first half, the full line its first sentence. With the flag off the same
-    /// clicks ask.
+    /// S5 decision 9: read-only draws every control disabled and nothing it draws asks for an op; it
+    /// shows no help line at all (review of the S5 diff, m9: "Pick the jobs your crew is on" invited an
+    /// action the seat cannot take), and the full line keeps its first sentence. With the flag off the
+    /// same clicks ask.
     #[test]
     fn a_read_only_board_sends_no_op_and_drops_the_two_lines() {
         for read_only in [true, false] {
             let board = board_of(7);
             let mut rig = Rig::new(SEAT, 1.0, false, board.clone(), [4, 0, 0], 0, read_only);
             let lines = rig.drawn().lines.clone();
-            assert_eq!(lines, vec![if read_only { HELP_PICK } else { HELP_LINE }], "read-only {read_only}");
+            assert_eq!(lines, if read_only { vec![] } else { vec![HELP_LINE] }, "read-only {read_only}");
             let expect = |op| if read_only { SiteBoardUiOutcome::InProgress } else { SiteBoardUiOutcome::Op(op) };
             let job = rig.drawn().jobs[1];
             assert_eq!(job.enabled, !read_only);

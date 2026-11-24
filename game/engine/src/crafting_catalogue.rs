@@ -2060,7 +2060,7 @@ mod tests {
 
     /// Tier 3 S5 (decision 1): the Bloomery is 6 cobblestone, 2 copper ingots and a furnace, shaped, through
     /// the shaped matcher; five cobblestone, six stone, raw copper, a missing furnace and the furnace
-    /// off-centre make nothing.
+    /// off-centre make nothing at all.
     #[test]
     fn six_cobblestone_two_copper_ingots_and_a_furnace_make_one_bloomery() {
         let card = card_named("Bloomery");
@@ -2071,24 +2071,25 @@ mod tests {
         assert_eq!(card.example_grid, full, "the card shows the recipe");
         assert_eq!(card.output, ItemStack::new_block(block::BLOOMERY, 1));
         assert_eq!(match_recipe(&full), Some(ItemStack::new_block(block::BLOOMERY, 1)));
-        let is_bloomery = |g: &[[CraftSlot; 3]; 3]| match_recipe(g).is_some_and(|o| o.item == Item::Block(block::BLOOMERY));
+        // "Make nothing" means nothing at all (review of the S5 diff, m11): not a Bloomery and not anything else.
+        let makes_anything = |g: &[[CraftSlot; 3]; 3]| match_recipe(g).is_some();
         // Five cobblestone (any one of the six left out).
         for (r, c) in [(0, 0), (0, 1), (0, 2), (2, 0), (2, 1), (2, 2)] {
             let mut five = full;
             five[r][c] = CraftSlot::Empty;
-            assert!(!is_bloomery(&five), "five cobblestone ({r}, {c} empty)");
+            assert!(!makes_anything(&five), "five cobblestone ({r}, {c} empty)");
         }
         // Six stone in place of the cobblestone.
         let stone = CraftSlot::Block(block::STONE);
-        assert!(!is_bloomery(&[[stone; 3], [copper, furnace, copper], [stone; 3]]), "six stone");
+        assert!(!makes_anything(&[[stone; 3], [copper, furnace, copper], [stone; 3]]), "six stone");
         // Raw copper in place of the ingots.
         let raw = CraftSlot::Material(MaterialId::Copper);
-        assert!(!is_bloomery(&[[cobble; 3], [raw, furnace, raw], [cobble; 3]]), "raw copper");
+        assert!(!makes_anything(&[[cobble; 3], [raw, furnace, raw], [cobble; 3]]), "raw copper");
         // No furnace.
-        assert!(!is_bloomery(&[[cobble; 3], [copper, CraftSlot::Empty, copper], [cobble; 3]]), "a missing furnace");
+        assert!(!makes_anything(&[[cobble; 3], [copper, CraftSlot::Empty, copper], [cobble; 3]]), "a missing furnace");
         // The furnace off-centre, either side.
-        assert!(!is_bloomery(&[[cobble; 3], [furnace, copper, copper], [cobble; 3]]), "furnace on the left");
-        assert!(!is_bloomery(&[[cobble; 3], [copper, copper, furnace], [cobble; 3]]), "furnace on the right");
+        assert!(!makes_anything(&[[cobble; 3], [furnace, copper, copper], [cobble; 3]]), "furnace on the left");
+        assert!(!makes_anything(&[[cobble; 3], [copper, copper, furnace], [cobble; 3]]), "furnace on the right");
         // The bag the card needs.
         let mut bag = Inventory::new();
         bag.set_slot(0, Some(ItemStack::new_block(block::COBBLESTONE, 6)));

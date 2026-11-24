@@ -50,7 +50,7 @@ Use a Survival world made at **Sprint** pace. Use the Hamlet fixture from the S1
 - Save and reload. The ticked rows should be gone, and the empty ones should still show.
 - A board in a village that has no Hearth yet should show the asks too.
 - In split-screen, with the board open in the smallest seat, Done should still be reachable, and the rows and the Add a job list should scroll.
-- On a joined game in the stricter inventory mode, expect the board to be **read-only**: the controls are greyed, the two help lines "Anyone can tick one off" and "Take a job off to add another" are not shown, and the session stays connected.
+- On a joined game in the stricter inventory mode, expect the board to be **read-only**: the controls are greyed, there is no help line under the title (not "Pick the jobs your crew is on", nor "Anyone can tick one off"), "Take a job off to add another" is not shown on a full board, and the session stays connected.
 
 ## Not checked yet
 

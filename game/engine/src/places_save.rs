@@ -51,6 +51,7 @@ pub fn capture(world: &World) -> Option<SavedPlaces> {
 /// fill a Shelf can have; any other row is dropped with a warning.
 pub fn restore(world: &mut World, save: &WorldSave) {
     world.places = Places::default();
+    world.bloomery_feed.clear();
     if let Some(saved) = save.places.clone() {
         let (mut places, _pace) = Places::from_saved(saved);
         for (cell, day) in std::mem::take(&mut places.shelf_days) {

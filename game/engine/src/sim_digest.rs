@@ -63,6 +63,7 @@
 //!   `pace` (Tier 3 T §2.2), except that it is digested anyway, inside the Places
 //!   record it is saved with (below).
 //! - `places_memo`: the Places scan's session-only memo of natural tops.
+//! - `bloomery_feed`: the Bloomery feed search's session-only memo.
 //! - `sim_tally`: a diagnostic count.
 //!
 //! **`Chunk`.** `mesh_dirty` and `persist` (runtime flags; `persist` shows

@@ -1708,6 +1708,67 @@ fn joined_and_connected(hg: &HeadlessGame) -> bool {
     hg.state.joined() && hg.state.remote_client.as_ref().is_some_and(|rc| rc.is_connected())
 }
 
+/// Every packet a joined client sends from now on, recorded on its own transport.
+type Sent = std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
+
+struct RecordingTransport {
+    inner: Box<dyn crate::transport::ClientTransport>,
+    sent: Sent,
+}
+
+impl crate::transport::ClientTransport for RecordingTransport {
+    fn send_to_server(&self, data: &[u8]) {
+        self.sent.lock().unwrap().push(data.to_vec());
+        self.inner.send_to_server(data);
+    }
+    fn try_recv_from_server(&self) -> Option<crate::transport::Packet> {
+        self.inner.try_recv_from_server()
+    }
+    fn channel_binding(&self) -> Option<[u8; 32]> {
+        self.inner.channel_binding()
+    }
+    fn ws_host(&self) -> Option<String> {
+        self.inner.ws_host()
+    }
+    fn is_closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+    fn close_text(&self) -> Option<String> {
+        self.inner.close_text()
+    }
+    fn host_closed_link(&self) -> bool {
+        self.inner.host_closed_link()
+    }
+}
+
+fn record_sent(hg: &mut HeadlessGame) -> Sent {
+    let sent: Sent = Default::default();
+    let rec = sent.clone();
+    hg.state.remote_client.as_mut().expect("joined").wrap_transport_for_test(|inner| Box::new(RecordingTransport { inner, sent: rec }));
+    sent
+}
+
+/// The inputs the client sent, and every packet that asked for anything: any packet that is not an input,
+/// and any input that carried an edit, a mined cell or a use.
+fn sent_since(sent: &Sent) -> (usize, Vec<String>) {
+    let mut inputs = 0;
+    let mut requests = Vec::new();
+    for pkt in sent.lock().unwrap().iter() {
+        match crate::protocol::deserialize_header(pkt) {
+            Some((crate::protocol::PacketType::ClientInput, payload)) => {
+                inputs += 1;
+                let input: crate::protocol::InputPacket = crate::protocol::safe_deserialize(payload).expect("an input");
+                if !input.block_changes.is_empty() || !input.mined.is_empty() || !input.use_tags.is_empty() {
+                    requests.push(format!("an input with edits {:?}, mined {:?}, uses {:?}", input.block_changes, input.mined, input.use_tags));
+                }
+            }
+            Some((kind, _)) => requests.push(format!("{kind:?}")),
+            None => requests.push("an unreadable packet".to_string()),
+        }
+    }
+    (inputs, requests)
+}
+
 /// Decision 2: nobody fuels a Bloomery by hand. A right-click with coal on it (the other hand empty) is what
 /// it is on any solid block: coal is not placeable, so nothing is placed, nothing leaves the bag, no request
 /// is sent and no fuel reaches the machine. A local seat on both routings, and a joined seat in Mirror and
@@ -1735,12 +1796,17 @@ fn game_harness_a_right_click_with_coal_on_a_bloomery_takes_and_sends_nothing() 
     for mode in [crate::action_identity::InventoryMode::Mirror, crate::action_identity::InventoryMode::Strict] {
         let (mut hg, mut server, slot, cell) = joined_bloomery("bloomery-coal", mode);
         hold_joined(&mut hg, &mut server, slot, coal(2));
+        let sent = record_sent(&mut hg);
         aim_block(&mut hg, 0, cell);
         use_press(&mut hg, 0);
         for _ in 0..4 {
             harness_step(&mut server, &mut hg);
         }
         let why = format!("{mode:?}");
+        // Review of the S5 diff, m11: what left the client, counted on its own transport, not read off queues.
+        let (inputs, requests) = sent_since(&sent);
+        assert!(inputs >= 4, "{why}: the client sent its inputs ({inputs}), so the count sees what it sends");
+        assert!(requests.is_empty(), "{why}: no request left the client, only bare inputs: {requests:?}");
         assert_eq!(hg.state.joiner_actions.len(), 0, "{why}: no request recorded");
         let rc = hg.state.remote_client.as_ref().expect("joined");
         assert_eq!(rc.action_journal.as_ref().map_or(0, |j| j.len()), 0, "{why}: no typed action reserved");
@@ -2288,6 +2354,7 @@ fn game_harness_a_strict_seats_board_is_read_only_and_its_session_stays() {
     for id in [7, 8, 9] {
         assert!(shown_at(&hg, ask(id)).is_none(), "the seat's Place's ask {id} is not");
     }
+    assert!(!painted_contains(&hg, "Pick the jobs your crew is on"), "no help line inviting a pick (review m9)");
     assert!(!painted_contains(&hg, "Anyone can tick one off"), "no \"Anyone can tick one off\"");
     assert!(!painted_contains(&hg, crate::site_board_ui::EMPTY_LINE), "asks and no jobs: not the empty line");
     click_words(&mut hg, crate::site_board_ui::ADD_JOB);
@@ -2304,6 +2371,7 @@ fn game_harness_a_strict_seats_board_is_read_only_and_its_session_stays() {
     until_told(&mut hg, &mut server, cell, &[a, b]);
     hg.frames(4);
     assert!(!painted_contains(&hg, "Take a job off to add another"), "a full board: no \"Take a job off to add another\"");
+    assert!(!painted_contains(&hg, "Pick the jobs your crew is on"), "a full board: no help line either");
     assert!(shown_at(&hg, crate::site_board_ui::FULL_HEAD).is_some() || painted_contains(&hg, crate::site_board_ui::FULL_HEAD), "it says the board is full");
     let first = crate::site_board::Job::ALL[0].label();
     click_words(&mut hg, first);
@@ -2536,4 +2604,157 @@ fn game_harness_an_off_hand_chest_goes_onto_a_bloomery_while_the_main_hand_holds
         assert_eq!(coal_held, (Some(coal(2)), Some(coal(2))), "{why}: the coal stays on both copies");
         assert!(joined_and_connected(&hg), "{why}: the session stays");
     }
+}
+
+// ── Review of the S5 diff, M1 — the order of the Places step and the machine step, pinned ─────────────
+
+/// Pinned, not changed (T §15, "the order of the Places step and the machine step"): the standalone client
+/// runs the Places step before the machine step in its tick, and a dedicated server runs the machine step
+/// first. So a first ingot that lands exactly on a recount tick is counted by that recount on a dedicated
+/// server (Iron capacity 3 at once), and on the standalone client only by the next recount, 1,200 ticks
+/// later (capacity 0, then 3). The fixture is the same on both: a Place with its body present, a powered
+/// Bloomery fed by a Stone Mill, its 20 leaves put in 400 ticks before a recount.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_first_ingot_on_a_recount_tick_counts_at_once_on_dedicated_and_one_recount_later_standalone() {
+    use crate::places::state::Rung;
+    let iron = Rung::Iron.index();
+    // The dedicated server's order: the machine step, then the Places step.
+    assert_eq!(crate::test_integration::bloomery_village::dedicated_first_ingot_on_a_recount_tick(), (3, 3), "dedicated: 3 at once");
+    // The standalone client's order: the Places step, then the machine step.
+    let (mut hg, feet) = boot("m1-order", LocalRouting::Standalone);
+    let b = [feet[0] - 3, feet[1], feet[2] + 2];
+    let at = (b[0], b[1], b[2]);
+    stocked_bloomery_in(&mut hg.state.world, b, leaves_stack(20));
+    hg.state.world.chest_at_mut((at.0, at.1 + 1, at.2)).expect("the fuel chest").slots[0] = None;
+    let hearth = [feet[0], feet[1], feet[2] - 3];
+    hold(&mut hg, 0, hearth_stack(1));
+    place_hearth_by_click(&mut hg, 0, hearth);
+    let key = key_of(hearth);
+    assert!(place_of(&hg, hearth).is_some(), "a Place was founded");
+    assert!(key.contains_column(b[0].div_euclid(16), b[2].div_euclid(16)), "the Bloomery is in the Place");
+    let counted = |hg: &HeadlessGame| hg.state.world.places.places[&key].counted_tick;
+    let mut first = None;
+    for _ in 0..200 {
+        hg.logical_ticks(1);
+        if let Some(t) = counted(&hg) {
+            first = Some(t);
+            break;
+        }
+    }
+    let r = first.expect("the Place's first recount");
+    let until = |hg: &mut HeadlessGame, tick: u64| {
+        while hg.state.tick_counter < tick {
+            hg.logical_ticks(1);
+        }
+        assert_eq!(hg.state.tick_counter, tick);
+    };
+    until(&mut hg, r + 800);
+    assert_eq!(counted(&hg), Some(r), "no recount since");
+    hg.state.world.chest_at_mut((at.0, at.1 + 1, at.2)).expect("the fuel chest").slots[0] = Some(leaves_stack(20));
+    until(&mut hg, r + 1_200);
+    let stamp = hg.state.world.places.machines[&at].last_output_tick;
+    assert_eq!((stamp, counted(&hg)), (Some(r + 1_200), Some(r + 1_200)), "standalone: the first ingot on a recount tick");
+    assert_eq!(hg.state.world.places.places[&key].capacity[iron], 0, "standalone: that recount ran before the ingot, so 0");
+    until(&mut hg, r + 2_400);
+    assert_eq!(counted(&hg), Some(r + 2_400), "the next recount");
+    assert_eq!(hg.state.world.places.places[&key].capacity[iron], 3, "standalone: 3 one recount later");
+}
+
+// ── Review of the S5 diff, M4 — a real joined client fuels a Bloomery through its own chest window ────
+
+/// Units of `item` in the joined seat's own view of the container it has open (its mirror).
+fn mirror_units(hg: &HeadlessGame, item: &crate::item::Item) -> Option<u32> {
+    let mirror = hg.state.players[0].shared_container.as_ref()?;
+    match &mirror.contents {
+        crate::container_window::ContainerData::Chest(c) => {
+            Some(c.slots.iter().flatten().filter(|s| &s.item == item).map(|s| u32::from(s.count)).sum())
+        }
+        crate::container_window::ContainerData::Furnace(_) => None,
+    }
+}
+
+/// The joined seat asks to open the chest at `cell` (with a right-click through its real use arm when
+/// `click`, else through the open request that arm makes, `request_shared_open`, for a chest the seat's
+/// ray cannot reach past the block above it), and steps until its own window is open on the server's
+/// answer.
+fn open_joined_chest(hg: &mut HeadlessGame, server: &mut crate::hosted_server::HostedServer, cell: [i32; 3], click: bool) {
+    if click {
+        aim_block(hg, 0, cell);
+        use_press(hg, 0);
+    } else {
+        hg.state.request_shared_open(0, cell);
+    }
+    for _ in 0..20 {
+        harness_step(server, hg);
+        if hg.state.players[0].open_chest == Some((cell[0], cell[1], cell[2])) && hg.state.players[0].shared_container.is_some() {
+            return;
+        }
+    }
+    panic!("the joined chest window never opened on {cell:?}");
+}
+
+/// Review of the S5 diff, M4: a real joined Mirror client (its own `GameState` and `RemoteClient` on a real
+/// dedicated server) opens the chest above a powered, fed Bloomery through its real use arm, puts twenty
+/// leaves in it through its own chest window (the window's click, as the local window test drives it), and
+/// then sees, in its own view of that chest, the count fall as the authority's machine draws, one leaf a
+/// step; with the window closed and the chest below opened the same way, its own view holds the ingot.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_joined_mirror_client_fuels_a_bloomery_through_its_own_chest_window_and_sees_it_draw() {
+    use crate::container_window::ContainerClick;
+    use crate::handover_game::TestHudClick;
+    let leaf = crate::item::Item::Block(block::OAK_LEAVES);
+    let iron = crate::item::Item::Material(MaterialId::IronIngot);
+    isolate_saves();
+    let (mut hg, mut server, slot) = joined_window_client_mode("bloomery-joined-fuel", crate::action_identity::InventoryMode::Mirror);
+    let feet = clear_pad(&mut hg, Some(&mut server));
+    let b = [feet[0], feet[1], feet[2] - 2];
+    let (fuel, out) = ([b[0], b[1] + 1, b[2]], [b[0], b[1] - 1, b[2]]);
+    stocked_bloomery_in(&mut server.server.world, b, leaves_stack(1));
+    server.server.world.chest_at_mut((fuel[0], fuel[1], fuel[2])).expect("the fuel chest").slots[0] = None;
+    for (c, id) in [(b, block::BLOOMERY), (fuel, block::CHEST), (out, block::CHEST)] {
+        hg.state.world.set_block(c[0], c[1], c[2], id);
+    }
+    // Twenty leaves in bag slot 9 on both copies of the window; the hand holds nothing.
+    let p = &mut hg.state.players[0];
+    p.hotbar_slot = 0;
+    p.inventory.set_slot(0, None);
+    p.inventory.set_slot(9, Some(leaves_stack(20)));
+    server.server.players[slot].inventory.set_slot(0, None);
+    server.server.players[slot].inventory.set_slot(9, Some(leaves_stack(20)));
+    open_joined_chest(&mut hg, &mut server, fuel, true);
+    assert_eq!(mirror_units(&hg, &leaf), Some(0), "its view of the fuel chest is empty");
+    hg.state.test_hud_click = Some(TestHudClick::Chest(ContainerClick::Deposit { slot: 9, all: true }));
+    harness_step(&mut server, &mut hg);
+    assert!(hg.state.players[0].inventory.slot(9).is_none(), "the leaves left its own bag");
+    // Its own view follows the authority's chest as the machine draws, one leaf a step.
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        harness_step(&mut server, &mut hg);
+        let mine = mirror_units(&hg, &leaf).expect("the window stays open");
+        if seen.last() != Some(&mine) {
+            seen.push(mine);
+        }
+        if mine <= 15 {
+            break;
+        }
+    }
+    assert!(seen.len() >= 3 && seen.windows(2).all(|w| w[1] < w[0]), "its view of the chest counts down as the machine draws: {seen:?}");
+    let on_server = server.server.world.chest_at((fuel[0], fuel[1], fuel[2])).map_or(0, |c| c.slots.iter().flatten().filter(|s| s.item == leaf).map(|s| u32::from(s.count)).sum::<u32>());
+    assert_eq!(mirror_units(&hg, &leaf), Some(on_server), "and agrees with the authority's chest");
+    assert!(server.server.players[slot].inventory.slot(9).is_none(), "the server's copy of the bag gave them");
+    // Run the burn out, then look in the chest below through the same window.
+    for _ in 0..420 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert_eq!(mirror_units(&hg, &leaf), Some(0), "all twenty drawn, in its own view");
+    hg.state.players[0].open_chest = None;
+    for _ in 0..3 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert!(hg.state.players[0].shared_container.is_none(), "the window closed");
+    open_joined_chest(&mut hg, &mut server, out, false);
+    assert_eq!(mirror_units(&hg, &iron), Some(1), "the ingot below, in its own view");
+    assert!(joined_and_connected(&hg), "the session stays");
 }

@@ -2594,8 +2594,9 @@ against the slice before allocating.
       tag 17). Nothing new is saved: the burn time of the unit now burning is `fuel_ticks_remaining` in the power
       device's existing `fuel: Option<FurnaceData>` (field 41, its item slots stay empty), and the 400-tick production
       timer and the output stamp are the machine record's. `works::restore` clamps a Bloomery record's saved timer to
-      at most 399, so the rule that a timer stays below its period holds for any save; the Sawmill and Stone Mill timers
-      are restored as they are. The Place's `closed_asks` (Tier 3 spec §4.7) is runtime only and never saved. Footer
+      at most 399, so the rule that a timer stays below its period holds for any save, and the Bloomery device's burn
+      time left to the longest single unit's, one coal's 4,800 (a hand-edited 48,000 would otherwise buy 120 ingots
+      from an empty chest); the Sawmill and Stone Mill timers are restored as they are. The Place's `closed_asks` (Tier 3 spec §4.7) is runtime only and never saved. Footer
       arithmetic: field count 64 + revision 12 = 76; `FOOTER_FIELD_COUNTS` gains `(76, [64])` and keeps `(75, [64])`. A
       footer-75 save still loads, and a footer-77 save is refused as one from a newer build. See the Tier 3 spec §5.4,
       §5.6 and §11.2.

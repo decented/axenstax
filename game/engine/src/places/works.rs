@@ -29,6 +29,12 @@ pub const BLOOMERY_PERIOD: u32 = 400;
 /// A Works block counts towards capacity for this many ticks after its last output (T §5.6).
 pub const WORKING_TICKS: u64 = 24_000;
 
+/// The longest burn one unit of fuel gives a Bloomery: one coal's, from the furnace's fuel table (T §5.4,
+/// decision 3). A restored Bloomery's burn time left is clamped to it ([`restore`]).
+pub fn longest_unit_burn_ticks() -> u32 {
+    crate::furnace::fuel_value(Some(crate::item::MaterialId::Coal), None).unwrap_or(0)
+}
+
 /// The record kind of a Works block, `None` for any other block.
 pub const fn kind_of_block(id: BlockId) -> Option<u8> {
     match id {
@@ -148,7 +154,7 @@ pub fn sweep(world: &mut World) -> usize {
 /// cell is dropped, a power block with no device gets a fresh one), power is seeded once from what is
 /// left, then the records: a record whose
 /// cell holds no Works block of its kind is dropped, a Bloomery record's timer is clamped to at most
-/// `BLOOMERY_PERIOD - 1` (Tier 3 S5), and a Works block with no record gets a fresh one. A cell whose column is not in memory has no chunk file and regenerates from worldgen, which
+/// `BLOOMERY_PERIOD - 1` and its device's burn time left to [`longest_unit_burn_ticks`] (Tier 3 S5), and a Works block with no record gets a fresh one. A cell whose column is not in memory has no chunk file and regenerates from worldgen, which
 /// places no Works block, so it counts as missing. Returns `(records dropped, records made)`.
 pub fn restore(world: &mut World) -> (usize, usize) {
     let (dropped, _made) = crate::power::reconcile_devices_with_blocks(world);
@@ -169,8 +175,22 @@ pub fn restore(world: &mut World) -> (usize, usize) {
     }
     // Tier 3 S5: a Bloomery's timer is at most `BLOOMERY_PERIOD - 1` in any save, so the step that reaches
     // the period puts out one ingot and never two. The mills' timers are restored as they were saved.
-    for m in world.places.machines.values_mut().filter(|m| m.kind == BLOOMERY_KIND) {
+    // Its burn time left is at most the longest single unit's (coal's): the device keeps only the unit
+    // burning, so a save can never hold more (review of the S5 diff, m6).
+    let mut bloomeries: Vec<Cell> = Vec::new();
+    for (&c, m) in world.places.machines.iter_mut().filter(|(_, m)| m.kind == BLOOMERY_KIND) {
         m.timer = m.timer.min(BLOOMERY_PERIOD - 1);
+        bloomeries.push(c);
+    }
+    let longest = longest_unit_burn_ticks();
+    for c in bloomeries {
+        if let Some(fuel) = world
+            .power_device_at_mut(c)
+            .filter(|d| d.kind == crate::power::PowerDeviceKind::Bloomery)
+            .and_then(|d| d.fuel.as_mut())
+        {
+            fuel.fuel_ticks_remaining = fuel.fuel_ticks_remaining.min(longest);
+        }
     }
     let mut missing: Vec<(Cell, u8)> = Vec::new();
     for (id, kind) in [(block::SAWMILL, SAWMILL_KIND), (block::STONE_MILL, STONE_MILL_KIND), (block::BLOOMERY, BLOOMERY_KIND)] {

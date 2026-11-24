@@ -38,6 +38,57 @@ thread_local! {
     /// Test only: how many times [`stage`] has run on this thread. Nothing reads it but tests (S5's
     /// Bloomery tests count the copies of an iron chest a step makes); no behaviour depends on it.
     pub(crate) static STAGE_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Test only: how many Works records the feed search ([`is_fed`]) has looked at on this thread.
+    /// No behaviour depends on it.
+    pub(crate) static FEED_VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Test only: how many feed searches ran (a Bloomery the memo did not already know to be unfed).
+    pub(crate) static FEED_SEARCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The feed search's runtime memo (decision 5; review of the S5 diff, M2). Session only: never saved,
+/// digested or sent, emptied by `World::clear` and on every Places restore, and it never changes what a
+/// machine does on any beat (a test build checks every answer against the plain search over the
+/// whole table).
+///
+/// It is keyed by the table itself: `mills` is the cell of every Stone Mill record, in cell order,
+/// as the last machine step found them. Whenever that list differs, the column index is rebuilt and
+/// every remembered failure forgotten. `unfed` holds the Bloomeries with no Stone Mill RECORD of any
+/// state within reach, which only a change of that list can alter; a Bloomery with such a record in
+/// reach that does not feed it (its block gone in an evicted column, or its column not present) is
+/// never remembered, so it is asked again on the next beat, from the few records near it.
+#[derive(Debug, Default)]
+pub struct FeedMemo {
+    mills: Vec<Cell>,
+    /// The `mills` by chunk column (`x >> 4`, `z >> 4`).
+    by_column: std::collections::BTreeMap<(i32, i32), Vec<Cell>>,
+    unfed: std::collections::BTreeSet<Cell>,
+}
+
+impl FeedMemo {
+    /// Forget everything (a new world, a restore).
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Bring the memo up to the table: when the Stone Mill records differ from the ones it was built
+    /// on, rebuild the column index and forget every failure.
+    fn follow(&mut self, world: &World) {
+        let mut same = true;
+        let mut n = 0usize;
+        for (&cell, _) in world.places.machines.iter().filter(|(_, m)| m.kind == STONE_MILL_KIND) {
+            same &= self.mills.get(n) == Some(&cell);
+            n += 1;
+        }
+        if same && n == self.mills.len() {
+            return;
+        }
+        self.mills = world.places.machines.iter().filter(|(_, m)| m.kind == STONE_MILL_KIND).map(|(&c, _)| c).collect();
+        self.by_column.clear();
+        for &mill in &self.mills {
+            self.by_column.entry((mill.0 >> 4, mill.2 >> 4)).or_default().push(mill);
+        }
+        self.unfed.clear();
+    }
 }
 
 /// Planks a log is worth (T §5.2).
@@ -108,6 +159,10 @@ fn commit(world: &mut World, staged: Staged) {
 pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>) {
     works::sweep(world);
     let cells: Vec<Cell> = world.places.machines.keys().copied().collect();
+    let mut memo = std::mem::take(&mut world.bloomery_feed);
+    if world.places.machines.values().any(|m| m.kind == BLOOMERY_KIND) {
+        memo.follow(world);
+    }
     for cell in cells {
         let Some(machine) = world.places.machines.get(&cell) else { continue };
         let (kind, timer) = (machine.kind, machine.timer);
@@ -116,7 +171,7 @@ pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>
             continue;
         }
         if kind == BLOOMERY_KIND {
-            bloomery_step(world, cell, timer, tick_counter);
+            bloomery_step(world, &mut memo, cell, timer, tick_counter);
             continue;
         }
         let timer = timer.saturating_add(MACHINE_BEAT as u32);
@@ -132,6 +187,7 @@ pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>
             _ => {}
         }
     }
+    world.bloomery_feed = memo;
 }
 
 /// The one item a Bloomery puts out.
@@ -152,8 +208,8 @@ fn iron_ingot() -> Item {
 /// `furnace::tick_burner` is not used). A chest that gave a unit is written back once, at the end of
 /// the step (`insert_chest`). On the step the timer reaches [`BLOOMERY_PERIOD`], and only then, one
 /// ingot is staged and committed, the record stamped, and the remainder (`timer - 400`) kept.
-fn bloomery_step(world: &mut World, cell: Cell, timer: u32, tick_counter: u64) {
-    if !is_fed(world, cell) || !has_room(world, cell) {
+fn bloomery_step(world: &mut World, memo: &mut FeedMemo, cell: Cell, timer: u32, tick_counter: u64) {
+    if !is_fed(world, memo, cell) || !has_room(world, cell) {
         return;
     }
     let mut burn = burn_time(world, cell);
@@ -198,12 +254,52 @@ fn bloomery_step(world: &mut World, cell: Cell, timer: u32, tick_counter: u64) {
 /// Decision 5: a Stone Mill record within [`FEED_REACH`] on every axis and within the sphere of that
 /// radius (squared distance at most 256), whose block still stands (`works::holds_its_kind`; it need
 /// not be powered or working) in a column that is present (`get_block` reads through to an evicted
-/// column, so the block alone would feed from one). Records are walked in cell order.
-fn is_fed(world: &World, cell: Cell) -> bool {
-    let reach = FEED_REACH as i32;
-    let low = (cell.0.saturating_sub(reach), i32::MIN, i32::MIN);
-    let high = (cell.0.saturating_add(reach), i32::MAX, i32::MAX);
-    world.places.machines.range(low..=high).any(|(&mill, m)| {
+/// column, so the block alone would feed from one).
+///
+/// Its cost depends on what is near, not on the table (review of the S5 diff, M2): only the Stone Mill
+/// records of the chunk columns within reach are looked at, through the [`FeedMemo`]'s column index,
+/// and a Bloomery with no Stone Mill record at all within reach is remembered and not searched again
+/// until the Stone Mill records change. The memo is up to date with the table ([`FeedMemo::follow`]).
+fn is_fed(world: &World, memo: &mut FeedMemo, cell: Cell) -> bool {
+    let fed = if memo.unfed.contains(&cell) {
+        false
+    } else {
+        #[cfg(test)]
+        FEED_SEARCHES.with(|v| v.set(v.get() + 1));
+        let reach = FEED_REACH as i32;
+        let (mut any_in_reach, mut fed) = (false, false);
+        'columns: for cx in (cell.0.saturating_sub(reach) >> 4)..=(cell.0.saturating_add(reach) >> 4) {
+            for cz in (cell.2.saturating_sub(reach) >> 4)..=(cell.2.saturating_add(reach) >> 4) {
+                for &mill in memo.by_column.get(&(cx, cz)).into_iter().flatten() {
+                    #[cfg(test)]
+                    FEED_VISITS.with(|v| v.set(v.get() + 1));
+                    if !within_feed_reach(cell, mill) {
+                        continue;
+                    }
+                    any_in_reach = true;
+                    let Some(m) = world.places.machines.get(&mill) else { continue };
+                    if works::holds_its_kind(world, mill, m) && world.is_column_present_at(mill.0, mill.2) {
+                        fed = true;
+                        break 'columns;
+                    }
+                }
+            }
+        }
+        if !any_in_reach {
+            memo.unfed.insert(cell);
+        }
+        fed
+    };
+    #[cfg(test)]
+    assert_eq!(fed, is_fed_over_the_whole_table(world, cell), "the feed memo answered {fed} for the Bloomery at {cell:?}");
+    fed
+}
+
+/// Test only: decision 5 asked of every Works record in the table, with no index and no memo. Every
+/// answer [`is_fed`] gives in a test build is checked against it.
+#[cfg(test)]
+fn is_fed_over_the_whole_table(world: &World, cell: Cell) -> bool {
+    world.places.machines.iter().any(|(&mill, m)| {
         m.kind == STONE_MILL_KIND
             && within_feed_reach(cell, mill)
             && works::holds_its_kind(world, mill, m)
