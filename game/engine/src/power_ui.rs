@@ -169,8 +169,38 @@ pub fn power_hover_text(
         }
         // Tier 3 S3 (step C1) — the Works blocks are inert for now: their names only.
         PowerDeviceKind::Sawmill => "Sawmill".to_string(),
+        PowerDeviceKind::Bloomery => bloomery_hover_text(Some(fed)),
         PowerDeviceKind::StoneMill => "Stone Mill".to_string(),
     }
+}
+
+/// Tier 3 S5 (decision 7) — the Bloomery's fixed line: where its fuel goes, where its ingots come
+/// out, what feeds it. No chest tier is named (the engine has a tier called Iron Chest).
+pub const BLOOMERY_LINE: &str = "Fuel goes in the chest above. Ingots come out below. Needs a Stone Mill within 16 blocks.";
+
+/// The Bloomery's hover text: its name, with `powered` read for a local seat (`Some`) and left out
+/// for a joined seat (`None`), then [`BLOOMERY_LINE`]. Whether a Stone Mill feeds it is never said.
+pub fn bloomery_hover_text(powered: Option<bool>) -> String {
+    let name = match powered {
+        Some(true) => "Bloomery — powered",
+        Some(false) => "Bloomery — unpowered",
+        None => "Bloomery",
+    };
+    format!("{name}\n{BLOOMERY_LINE}")
+}
+
+/// The hover text for the Bloomery at `cell` on this seat (decision 7). A local seat reads the power
+/// at the cell from its world, as every power device's label does. A joined seat runs no power sweep
+/// and has no Works records, so it cannot say reliably whether the machine is powered or fed, and says
+/// neither: the fixed text only.
+pub fn bloomery_hover(world: &crate::world::World, cell: (i32, i32, i32), joined: bool) -> String {
+    bloomery_hover_text((!joined).then(|| crate::power::is_block_powered(world, cell)))
+}
+
+/// Draw the Bloomery's hover label (`text` from [`bloomery_hover`]) for one player. It needs no power
+/// device on the client: a joined seat's world may hold none.
+pub fn draw_bloomery_hover_label(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, text: &str) {
+    draw_hover_lines(ctx, viewport, player_index, text);
 }
 
 /// Draw the power-device hover label for one player. Caller passes the
@@ -193,7 +223,11 @@ pub fn draw_power_hover_label(
 ) {
     let text = power_hover_text(device, block, fed, windmill);
     let _ = registry; // reserved for future item-name display (unused today)
+    draw_hover_lines(ctx, viewport, player_index, &text);
+}
 
+/// The label itself: the first line as a heading, the rest below it.
+fn draw_hover_lines(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, text: &str) {
     let panel_origin = egui::pos2(
         viewport.x as f32 + viewport.width as f32 / 2.0 - 150.0,
         viewport.y as f32 + viewport.height as f32 / 3.0,
@@ -436,6 +470,58 @@ mod tests {
             power_hover_text(&d, crate::block::MOTION_SENSOR, false, WindmillView::default()),
             "Motion Sensor — tripped"
         );
+    }
+
+    /// Decision 7: the fixed line on every seat; a local seat's name carries the power reading, a
+    /// joined seat's says nothing of power.
+    #[test]
+    fn the_bloomery_label_is_the_fixed_line_with_power_only_for_a_local_seat() {
+        let d = dev(PowerDeviceKind::Bloomery);
+        for fed in [true, false] {
+            let text = power_hover_text(&d, crate::block::BLOOMERY, fed, WindmillView::default());
+            assert_eq!(text, bloomery_hover_text(Some(fed)));
+            assert!(text.ends_with(BLOOMERY_LINE));
+        }
+        assert_eq!(bloomery_hover_text(None), format!("Bloomery\n{BLOOMERY_LINE}"));
+        assert!(!bloomery_hover_text(None).contains("powered"));
+    }
+
+    /// S5 plan: all four of powered or not, a Stone Mill in reach or not, read through the world as
+    /// the hover's call site reads it: only the powered part of a local seat's label changes, and a
+    /// joined seat's is the fixed text in all four.
+    #[test]
+    fn a_local_bloomery_hover_shows_power_and_never_the_mill() {
+        use crate::block::{BLOOMERY, LEVER, STONE_MILL};
+        let at = (4, 70, 4);
+        let mut texts = Vec::new();
+        for powered in [false, true] {
+            for mill in [false, true] {
+                let mut w = crate::world::World::new();
+                w.set_block(at.0, at.1, at.2, BLOOMERY);
+                w.insert_power_device(at, dev(PowerDeviceKind::Bloomery));
+                crate::places::works::follow_block(&mut w, at, crate::block::AIR, BLOOMERY);
+                let lever = (at.0 + 1, at.1, at.2);
+                w.set_block(lever.0, lever.1, lever.2, LEVER);
+                let mut l = dev(PowerDeviceKind::Lever);
+                l.on = powered;
+                w.insert_power_device(lever, l);
+                if mill {
+                    let m = (at.0 + 4, at.1, at.2);
+                    w.set_block(m.0, m.1, m.2, STONE_MILL);
+                    w.insert_power_device(m, dev(PowerDeviceKind::StoneMill));
+                    crate::places::works::follow_block(&mut w, m, crate::block::AIR, STONE_MILL);
+                }
+                assert_eq!(crate::power::is_block_powered(&w, at), powered, "powered {powered}, mill {mill}: the set-up");
+                let local = bloomery_hover(&w, at, false);
+                assert_eq!(local, bloomery_hover_text(Some(powered)), "powered {powered}, mill {mill}");
+                assert_eq!(bloomery_hover(&w, at, true), bloomery_hover_text(None), "joined: the fixed text, powered {powered}, mill {mill}");
+                texts.push((powered, local));
+            }
+        }
+        assert_eq!(texts[0].1, texts[1].1, "unpowered: the mill changes nothing");
+        assert_eq!(texts[2].1, texts[3].1, "powered: the mill changes nothing");
+        assert_ne!(texts[0].1, texts[2].1, "the powered part changes");
+        assert!(texts.iter().all(|(_, t)| !t.contains("Mill —") && !t.contains("fed")), "it never says whether it is fed");
     }
 
     #[test]

@@ -533,6 +533,8 @@ mod tests {
             turning: crate::places_wire::NO_TURNING,
             step: 0,
             you_are_member: member,
+            asks: [0; 3],
+            closed_asks: 0,
         };
         let mut places: RemotePlaces<PlaceView> = RemotePlaces::default();
         let mut m = SignMemory::default();

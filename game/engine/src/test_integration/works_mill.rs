@@ -1585,3 +1585,257 @@ fn a_lent_hosts_mill_cycle_runs_once_a_step_and_its_output_reaches_a_joiner() {
     assert!(heard.iter().any(|c| block::is_sapling_block(c.new_block)), "the joiner heard the replanted cell");
     assert!(heard.iter().any(|c| c.new_block == block::AIR), "and a felled log");
 }
+
+
+// ── Tier 3 S5: the Bloomery's record, on every route (T §5.6, §11.2) ──────────
+
+/// A Bloomery's device with `burn` ticks left of a unit partly burnt: `fuel_ticks_remaining`, the item
+/// slots empty (the machine keeps only the burning unit's burn time there, never a store).
+fn burning(h: &mut TestHost, cell: Cell, burn: u32) {
+    let d = h.server.world.power_device_at_mut(cell).expect("a Bloomery device");
+    assert_eq!(d.kind, crate::power::PowerDeviceKind::Bloomery);
+    d.fuel = Some(crate::furnace::FurnaceData { fuel_ticks_remaining: burn, ..Default::default() });
+}
+
+/// The burn time a device at `cell` holds, `None` with no device or no fuel state.
+fn burn_left(w: &World, cell: Cell) -> Option<u32> {
+    w.power_device_at(cell)?.fuel.as_ref().map(|f| f.fuel_ticks_remaining)
+}
+
+fn device_kind(w: &World, cell: Cell) -> Option<crate::power::PowerDeviceKind> {
+    w.power_device_at(cell).map(|d| d.kind)
+}
+
+/// A same-kind replace keeps the device (the burn time of the unit burning) and the record (timer and
+/// stamp) on every route that can write a Bloomery over a Bloomery: a seat's placement (the harness keys
+/// it as the real arms do), an operator write, the record's own rule, a Plan settling a cell it already
+/// stamped, and the restore. A kind change is the control: both come back fresh. Unpowered throughout.
+#[test]
+fn a_same_kind_replace_keeps_a_bloomerys_burn_time_and_progress() {
+    let mut h = rig(0);
+    fit(&mut h, MILL, block::BLOOMERY, None);
+    burning(&mut h, MILL, 150);
+    let saved = Machine { kind: works::BLOOMERY_KIND, last_output_tick: Some(77), timer: 200, grove: 0 };
+    h.server.world.places.machines.insert(MILL, saved.clone());
+    let kept = |h: &TestHost, how: &str| {
+        assert_eq!(h.get_block(MILL.0, MILL.1, MILL.2), block::BLOOMERY, "{how}");
+        assert_eq!(device_kind(&h.server.world, MILL), Some(crate::power::PowerDeviceKind::Bloomery), "{how}: its device");
+        assert_eq!(burn_left(&h.server.world, MILL), Some(150), "{how}: the burn time is kept");
+        assert_eq!(record(h, MILL), saved, "{how}: the timer and the stamp are kept");
+    };
+    h.place_power_block(MILL.0, MILL.1, MILL.2, block::BLOOMERY, Facing::North);
+    kept(&h, "a seat's same-kind placement");
+    let mut changed = Vec::new();
+    assert!(!crate::worldedit::write_cell(&mut h.server.world, [MILL.0, MILL.1, MILL.2], block::BLOOMERY, &mut changed));
+    kept(&h, "an operator write of the block that stands");
+    works::follow_block(&mut h.server.world, MILL, block::BLOOMERY, block::BLOOMERY);
+    kept(&h, "the record's rule");
+    works::ensure_device_and_record(&mut h.server.world, MILL);
+    kept(&h, "a Plan settling the cell");
+    works::restore(&mut h.server.world);
+    kept(&h, "the restore");
+    h.tick(8);
+    kept(&h, "two machine steps, unpowered");
+    // The control: a kind change makes a fresh device and a fresh record.
+    h.place_power_block(MILL.0, MILL.1, MILL.2, block::SAWMILL, Facing::North);
+    assert_eq!(device_kind(&h.server.world, MILL), Some(crate::power::PowerDeviceKind::Sawmill));
+    assert_eq!(burn_left(&h.server.world, MILL), None, "no burn time on a fresh device");
+    assert_eq!(record(&h, MILL), works::fresh(works::SAWMILL_KIND));
+}
+
+#[test]
+fn a_plan_built_bloomery_gets_its_device_and_record() {
+    let mut h = rig(0);
+    let (placed, skipped) = stamp(&mut h, block::BLOOMERY);
+    let cell = (60, 64, 60);
+    assert!(placed.contains(&cell) && skipped.is_empty(), "{placed:?} {skipped:?}");
+    assert_eq!(h.get_block(cell.0, cell.1, cell.2), block::BLOOMERY);
+    assert_eq!(device_kind(&h.server.world, cell), Some(crate::power::PowerDeviceKind::Bloomery), "its device");
+    assert_eq!(burn_left(&h.server.world, cell), None, "with no burn time");
+    assert_eq!(record(&h, cell), works::fresh(works::BLOOMERY_KIND), "and a fresh record");
+}
+
+/// An operator's write over a Bloomery (one cell, or a region fill) drops its record and its device,
+/// burning unit and all; a write of another Works kind makes that kind's own fresh device and record,
+/// and a write of a Bloomery over it makes a fresh Bloomery.
+#[test]
+fn an_operator_write_over_a_bloomery_drops_its_record_and_device() {
+    let mut h = rig(0);
+    let mut changed = Vec::new();
+    let at = [MILL.0, MILL.1, MILL.2];
+    fit(&mut h, MILL, block::BLOOMERY, None);
+    burning(&mut h, MILL, 90);
+    assert!(crate::worldedit::write_cell(&mut h.server.world, at, block::STONE, &mut changed));
+    assert!(h.server.world.places.machines.is_empty(), "the record went with the block");
+    assert!(h.server.world.power_device_at(MILL).is_none(), "and the device");
+    fit(&mut h, MILL, block::BLOOMERY, None);
+    burning(&mut h, MILL, 90);
+    crate::worldedit::region_set(&mut h.server.world, [39, Y, 39], [41, Y, 41], block::STONE, &mut changed);
+    assert!(h.server.world.places.machines.is_empty(), "a region fill: the record went");
+    assert!(h.server.world.power_device_at(MILL).is_none(), "and the device");
+    fit(&mut h, MILL, block::BLOOMERY, None);
+    burning(&mut h, MILL, 90);
+    assert!(crate::worldedit::write_cell(&mut h.server.world, at, block::STONE_MILL, &mut changed));
+    assert_eq!(record(&h, MILL), works::fresh(works::STONE_MILL_KIND), "another kind: its own fresh record");
+    assert_eq!(device_kind(&h.server.world, MILL), Some(crate::power::PowerDeviceKind::StoneMill));
+    assert_eq!(burn_left(&h.server.world, MILL), None, "and no burn time carried over");
+    assert!(crate::worldedit::write_cell(&mut h.server.world, at, block::BLOOMERY, &mut changed));
+    assert_eq!(record(&h, MILL), works::fresh(works::BLOOMERY_KIND), "a written Bloomery: a fresh record");
+    assert_eq!(device_kind(&h.server.world, MILL), Some(crate::power::PowerDeviceKind::Bloomery));
+    assert_eq!(burn_left(&h.server.world, MILL), None);
+}
+
+/// T §11.2: at every restore a Bloomery with no record gets a fresh one (and a device where it had none),
+/// a Bloomery record over a cell that holds no Bloomery is dropped, and a matching device keeps its burn
+/// time.
+#[test]
+fn the_restore_makes_a_fresh_record_for_a_bloomery_without_one_and_drops_one_without_its_block() {
+    use crate::power::{PowerDeviceData, PowerDeviceKind};
+    let mut w = World::new();
+    let (bare, stale, kept) = ((1, Y, 1), (3, Y, 1), (5, Y, 1));
+    // A Bloomery with neither a record nor a device.
+    w.set_block(bare.0, bare.1, bare.2, block::BLOOMERY);
+    // A Bloomery record over stone: no Bloomery stands there.
+    w.set_block(stale.0, stale.1, stale.2, block::STONE);
+    w.places.machines.insert(stale, Machine { kind: works::BLOOMERY_KIND, last_output_tick: Some(9), timer: 5, grove: 0 });
+    // A Bloomery with a device partly burnt and no record.
+    w.set_block(kept.0, kept.1, kept.2, block::BLOOMERY);
+    let mut dev = PowerDeviceData::new(PowerDeviceKind::Bloomery, Facing::East);
+    dev.fuel = Some(crate::furnace::FurnaceData { fuel_ticks_remaining: 37, ..Default::default() });
+    w.insert_power_device(kept, dev);
+    let (dropped, made) = works::restore(&mut w);
+    assert_eq!((dropped, made), (1, 2));
+    assert_eq!(w.places.machines.get(&bare), Some(&works::fresh(works::BLOOMERY_KIND)), "a fresh record");
+    assert_eq!(device_kind(&w, bare), Some(PowerDeviceKind::Bloomery), "and a device where it had none");
+    assert!(!w.places.machines.contains_key(&stale), "a record with no Bloomery under it is dropped");
+    assert_eq!(w.places.machines.get(&kept), Some(&works::fresh(works::BLOOMERY_KIND)));
+    assert_eq!(burn_left(&w, kept), Some(37), "a matching device keeps its burn time");
+}
+
+/// T §11.2, "Interrupted saves": the chunk holds a Bloomery placed after the last whole save, and
+/// `world.dat` still holds the Stone Mill's device and record that stood there. The restore keeps a
+/// Bloomery device and a fresh Bloomery record, nothing of the mill's, and a power update leaves it a
+/// Bloomery.
+#[test]
+fn an_interrupted_save_that_leaves_a_bloomery_over_a_mills_device_loads_a_bloomery() {
+    use super::places_interrupted::{Rig, SITES};
+    let _root = crate::save::WorldsRootGuard::new("bloomery-cut-mill");
+    for site in SITES {
+        let mut rig = Rig::new(site, "bloomery-cut-mill");
+        let cell = (402, 64, 400);
+        rig.world().pace = 0;
+        rig.world().set_block(cell.0, cell.1, cell.2, block::STONE_MILL);
+        rig.world().insert_power_device(cell, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::StoneMill, Facing::North));
+        rig.world().places.machines.insert(cell, Machine { kind: works::STONE_MILL_KIND, last_output_tick: Some(12), timer: 60, grove: 0 });
+        rig.save().expect("the first save is whole");
+        // The mill is broken and a Bloomery placed in its cell, as the arms do.
+        rig.world().block_entities.remove(&cell);
+        rig.world().set_block(cell.0, cell.1, cell.2, block::BLOOMERY);
+        rig.world().insert_power_device(cell, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Bloomery, Facing::North));
+        works::follow_block(rig.world(), cell, block::STONE_MILL, block::BLOOMERY);
+        // Killed after the chunk files, before world.dat: the new chunk under the old device and record.
+        rig.save_cut_after(1);
+        let mut w = rig.load();
+        assert_eq!(w.get_block(cell.0, cell.1, cell.2), block::BLOOMERY, "{site:?}: the new chunk came back");
+        assert_eq!(device_kind(&w, cell), Some(crate::power::PowerDeviceKind::Bloomery), "{site:?}: a Bloomery device, not the mill's");
+        assert_eq!(w.places.machines.get(&cell), Some(&works::fresh(works::BLOOMERY_KIND)), "{site:?}: and a fresh Bloomery record");
+        for now in 1..4 {
+            crate::power::power_tick(&mut w, now, &[], crate::wind::WindSample::CALM, &crate::block::BlockRegistry::new());
+        }
+        assert_eq!(w.get_block(cell.0, cell.1, cell.2), block::BLOOMERY, "{site:?}: still a Bloomery after a power tick");
+    }
+}
+
+/// A Bloomery is blast-proof and never moved by a piston (it is cell-keyed as every Works block is): an
+/// unpowered one with a unit partly burnt keeps its exact burn time, its timer and its device through a
+/// guest's keg going off beside it and a piston pushing at it.
+#[test]
+fn a_bloomery_survives_a_guests_keg_and_a_piston() {
+    use super::places_blasts::{at, built, strike, two_places};
+    let mut h = two_places();
+    let bloomery = (111, Y, 45);
+    // Unauthored on purpose, as the mills' test: only the blast resistance of the keyed predicate saves it.
+    h.server.world.set_block(bloomery.0, bloomery.1, bloomery.2, block::BLOOMERY);
+    h.server.world.insert_power_device(bloomery, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Bloomery, Facing::North));
+    works::follow_block(&mut h.server.world, bloomery, block::AIR, block::BLOOMERY);
+    burning(&mut h, bloomery, 123);
+    h.server.world.places.machines.get_mut(&bloomery).unwrap().timer = 33;
+    let device_before = format!("{:?}", h.server.world.power_device_at(bloomery));
+    let keg = (110, Y, 45);
+    built(&mut h, keg, block::BLASTING_KEG, &GUEST);
+    assert!(strike(&mut h, keg, &GUEST));
+    h.server.world.set_block(106, Y, 50, block::PISTON);
+    h.server.world.set_meta((106, Y, 50), 5);
+    for x in 107..111 {
+        built(&mut h, (x, Y, 50), block::STONE, &FOUNDER);
+    }
+    h.server.world.set_block(111, Y, 50, block::BLOOMERY);
+    assert!(crate::piston::extend(&mut h.server.world, (106, Y, 50), 5).is_empty(), "the Bloomery stops the piston");
+    h.tick(340);
+    assert_eq!(at(&h, keg), block::AIR, "the keg was used up");
+    assert_eq!(at(&h, bloomery), block::BLOOMERY, "the Bloomery stands");
+    assert_eq!(burn_left(&h.server.world, bloomery), Some(123), "its exact burn time");
+    assert_eq!(format!("{:?}", h.server.world.power_device_at(bloomery)), device_before, "its device unchanged");
+    assert_eq!(h.server.world.places.machines[&bloomery].timer, 33, "and its timer (it is unpowered, so it holds)");
+    assert_eq!(at(&h, (111, Y, 50)), block::BLOOMERY, "the pushed-at Bloomery stands too");
+}
+
+/// A Bloomery's device keeps only the burn time of the unit burning, never an item. A burning Bloomery,
+/// fuel chest above and iron chest below, is broken by a joiner's accepted edit (the authority's real
+/// route, Mirror, which is where a broken container's contents would spill): no item comes out of it but
+/// the block, the device, the record and the burning unit go, and both chests are exactly as they were,
+/// then and through the steps after.
+#[test]
+fn a_broken_bloomery_spills_nothing_and_leaves_both_chests_as_they_were() {
+    use super::places_joined::{cell_beside, edit, rig as joined_rig, wire};
+    use crate::power::{PowerDeviceData, PowerDeviceKind};
+    let (_g, mut hs, mut j, slot) = joined_rig("bloomery-spill", true);
+    hs.server.simulates_block_machines = true;
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    let (lever, feed) = ((cell.0 + 1, cell.1, cell.2), (cell.0, cell.1, cell.2 + 3));
+    let w = &mut hs.server.world;
+    for (c, id, kind) in [(cell, block::BLOOMERY, PowerDeviceKind::Bloomery), (lever, block::LEVER, PowerDeviceKind::Lever), (feed, block::STONE_MILL, PowerDeviceKind::StoneMill)] {
+        let old = w.get_block(c.0, c.1, c.2);
+        w.set_block(c.0, c.1, c.2, id);
+        let mut dev = PowerDeviceData::new(kind, Facing::North);
+        dev.on = kind == PowerDeviceKind::Lever;
+        w.insert_power_device(c, dev);
+        works::follow_block(w, c, old, id);
+    }
+    let mut fuel = ChestData::new();
+    fuel.slots[0] = Some(ItemStack::new_block(block::OAK_LEAVES, 20));
+    let mut out = ChestData::new();
+    out.slots[4] = Some(ItemStack::new_material(crate::item::MaterialId::IronIngot, 3));
+    for (c, data) in [(above(cell), fuel), (below(cell), out)] {
+        w.set_block(c.0, c.1, c.2, block::CHEST);
+        w.insert_chest(c, data);
+    }
+    let items = |hs: &crate::hosted_server::HostedServer| -> Vec<ItemStack> {
+        hs.server.ecs.query::<&crate::entity::ItemEntity>().iter().map(|(_, e)| e.stack.clone()).collect()
+    };
+    let before = items(&hs);
+    for _ in 0..12 {
+        j.ack();
+        hs.tick();
+        j.take_in();
+    }
+    let left = burn_left(&hs.server.world, cell).expect("a unit burning");
+    assert!(left > 0 && left < 20, "part-way through a leaf: {left}");
+    let (fuel, out) = (hs.server.world.chest_at(above(cell)).cloned(), hs.server.world.chest_at(below(cell)).cloned());
+    assert_eq!(fuel.as_ref().and_then(|c| c.slots[0].as_ref()).map(|s| s.count), Some(19), "one leaf drawn");
+    wire(&mut j, &mut hs, edit(cell, block::AIR));
+    let w = &hs.server.world;
+    assert_eq!(w.get_block(cell.0, cell.1, cell.2), block::AIR, "the break was accepted");
+    assert!(w.power_device_at(cell).is_none(), "the device went, and the burning unit with it");
+    assert!(!w.places.machines.contains_key(&cell), "and the record");
+    let spilled: Vec<ItemStack> = items(&hs).into_iter().filter(|s| !before.contains(s)).collect();
+    assert!(spilled.iter().all(|s| s.item == Item::Block(block::BLOOMERY)), "nothing but the block itself: {spilled:?}");
+    assert_eq!((w.chest_at(above(cell)).cloned(), w.chest_at(below(cell)).cloned()), (fuel.clone(), out.clone()), "both chests as they were");
+    for _ in 0..40 {
+        j.ack();
+        hs.tick();
+        j.take_in();
+    }
+    let w = &hs.server.world;
+    assert_eq!((w.chest_at(above(cell)).cloned(), w.chest_at(below(cell)).cloned()), (fuel, out), "and through the steps after");
+}

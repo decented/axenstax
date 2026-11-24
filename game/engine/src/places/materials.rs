@@ -240,6 +240,7 @@ mod tests {
         assert_eq!(left_out(block::HEARTH), Some("place"));
         assert_eq!(left_out(block::SAWMILL), Some("works"));
         assert_eq!(left_out(block::STONE_MILL), Some("works"));
+        assert_eq!(left_out(block::BLOOMERY), Some("works"));
         assert_eq!(left_out(block::DRYING_RACK), Some("entity"));
         assert_eq!(left_out(block::OAK_SIGN), Some("entity"), "an entity block is never classed, whatever a list says");
     }
@@ -335,11 +336,13 @@ mod tests {
             block::HEARTH,
             block::SAWMILL,
             block::STONE_MILL,
+            block::BLOOMERY,
         ] {
             assert!(class_of(id).is_none(), "block {id} is never in a class");
         }
         assert_eq!(left_out(block::SAWMILL), Some("works"));
         assert_eq!(left_out(block::STONE_MILL), Some("works"));
+        assert_eq!(left_out(block::BLOOMERY), Some("works"));
         assert_eq!(left_out(block::HOPPER), Some("conduit"));
         assert_eq!(left_out(block::CHEST), Some("entity"));
     }

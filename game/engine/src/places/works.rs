@@ -17,28 +17,41 @@ use crate::world::World;
 pub const SAWMILL_KIND: u8 = 0;
 /// `Machine::kind` of a Stone Mill.
 pub const STONE_MILL_KIND: u8 = 1;
+/// `Machine::kind` of a Bloomery (Tier 3 S5).
+pub const BLOOMERY_KIND: u8 = 2;
 /// A Sawmill's beat, in game ticks of powered time (T §5.2).
 pub const SAWMILL_PERIOD: u32 = 600;
 /// A Stone Mill's beat, in game ticks of powered time (T §5.3).
 pub const STONE_MILL_PERIOD: u32 = 100;
+/// A Bloomery's cycle, in burn ticks: one iron ingot per 400 (T §5.4). A restored record's timer is
+/// clamped below it ([`restore`]).
+pub const BLOOMERY_PERIOD: u32 = 400;
 /// A Works block counts towards capacity for this many ticks after its last output (T §5.6).
 pub const WORKING_TICKS: u64 = 24_000;
+
+/// The longest burn one unit of fuel gives a Bloomery: one coal's, from the furnace's fuel table (T §5.4,
+/// decision 3). A restored Bloomery's burn time left is clamped to it ([`restore`]).
+pub fn longest_unit_burn_ticks() -> u32 {
+    crate::furnace::fuel_value(Some(crate::item::MaterialId::Coal), None).unwrap_or(0)
+}
 
 /// The record kind of a Works block, `None` for any other block.
 pub const fn kind_of_block(id: BlockId) -> Option<u8> {
     match id {
         block::SAWMILL => Some(SAWMILL_KIND),
         block::STONE_MILL => Some(STONE_MILL_KIND),
+        block::BLOOMERY => Some(BLOOMERY_KIND),
         _ => None,
     }
 }
 
 /// The block a record of `kind` stands for, `None` for a kind this build has no block for yet (the
-/// Bloomery and the Gas Works): such a record never matches a block, so a sweep drops it.
+/// Gas Works): such a record never matches a block, so a sweep drops it.
 pub const fn block_of_kind(kind: u8) -> Option<BlockId> {
     match kind {
         SAWMILL_KIND => Some(block::SAWMILL),
         STONE_MILL_KIND => Some(block::STONE_MILL),
+        BLOOMERY_KIND => Some(block::BLOOMERY),
         _ => None,
     }
 }
@@ -53,6 +66,7 @@ pub const fn period_of(kind: u8) -> Option<u32> {
     match kind {
         SAWMILL_KIND => Some(SAWMILL_PERIOD),
         STONE_MILL_KIND => Some(STONE_MILL_PERIOD),
+        BLOOMERY_KIND => Some(BLOOMERY_PERIOD),
         _ => None,
     }
 }
@@ -98,6 +112,16 @@ fn mark_recount_due(world: &mut World, cell: Cell) {
     }
 }
 
+/// Remove the Works record at `cell`, and forget it in the Bloomery feed memo (third review of the S5
+/// diff, 1). Every removal of a record in this module goes through here (a change of kind is a removal
+/// then a fresh record; a record overwritten in [`follow_block`] is forgotten there the same way), so the
+/// memo never keeps a dead cell and needs no prune on a beat. The restore's and
+/// [`ensure_device_and_record`]'s inserts only fill an empty cell.
+fn remove_record(world: &mut World, cell: Cell) {
+    world.places.machines.remove(&cell);
+    world.bloomery_feed.forget(cell);
+}
+
 /// The record follows the block at `cell` turning from `old` into `new` (T §5.6, "A machine
 /// record's life"). Keyed on a change of Works kind, so a same-kind re-place keeps its record: the
 /// old kind's record goes, the new kind's fresh one is made. The caller makes or drops the power
@@ -108,10 +132,15 @@ pub fn follow_block(world: &mut World, cell: Cell, old: BlockId, new: BlockId) {
         return;
     }
     if was.is_some() {
-        world.places.machines.remove(&cell);
+        remove_record(world, cell);
     }
     if let Some(kind) = is {
-        world.places.machines.insert(cell, fresh(kind));
+        // A record still at the cell is overwritten (its block was cleared by a route that did not tell
+        // the table, and another Works block placed before the sweep): it goes through the forget like
+        // any removal (fourth review of the S5 diff, 1).
+        if world.places.machines.insert(cell, fresh(kind)).is_some() {
+            world.bloomery_feed.forget(cell);
+        }
     }
     mark_recount_due(world, cell);
 }
@@ -128,7 +157,7 @@ pub fn sweep(world: &mut World) -> usize {
         .map(|(&c, _)| c)
         .collect();
     for &c in &gone {
-        world.places.machines.remove(&c);
+        remove_record(world, c);
         mark_recount_due(world, c);
     }
     gone.len()
@@ -139,8 +168,10 @@ pub fn sweep(world: &mut World) -> usize {
 /// blocks (`power::reconcile_devices_with_blocks`: a device whose kind does not fit the block at its
 /// cell is dropped, a power block with no device gets a fresh one), power is seeded once from what is
 /// left, then the records: a record whose
-/// cell holds no Works block of its kind is dropped, and a Works block with no record gets a fresh
-/// one. A cell whose column is not in memory has no chunk file and regenerates from worldgen, which
+/// cell holds no Works block of its kind is dropped, a Works block with no record gets a fresh one, and
+/// then every Bloomery record's timer is clamped to at most `BLOOMERY_PERIOD - 1` (after the fresh
+/// records, so a Bloomery whose saved record was missing or of another kind is clamped too) and every
+/// Bloomery power device's burn time left, standing or not, to [`longest_unit_burn_ticks`] (Tier 3 S5). A cell whose column is not in memory has no chunk file and regenerates from worldgen, which
 /// places no Works block, so it counts as missing. Returns `(records dropped, records made)`.
 pub fn restore(world: &mut World) -> (usize, usize) {
     let (dropped, _made) = crate::power::reconcile_devices_with_blocks(world);
@@ -156,11 +187,11 @@ pub fn restore(world: &mut World) -> (usize, usize) {
         .map(|(&c, _)| c)
         .collect();
     for &c in &stale {
-        world.places.machines.remove(&c);
+        remove_record(world, c);
         log::warn!("places: dropped a machine record at {c:?}: no Works block of its kind stands there");
     }
     let mut missing: Vec<(Cell, u8)> = Vec::new();
-    for (id, kind) in [(block::SAWMILL, SAWMILL_KIND), (block::STONE_MILL, STONE_MILL_KIND)] {
+    for (id, kind) in [(block::SAWMILL, SAWMILL_KIND), (block::STONE_MILL, STONE_MILL_KIND), (block::BLOOMERY, BLOOMERY_KIND)] {
         for (chunk, c) in world.persistable_chunks() {
             let cs = crate::chunk::CHUNK_SIZE as i32;
             let origin = (chunk.0 * cs, chunk.1 * cs, chunk.2 * cs);
@@ -176,6 +207,27 @@ pub fn restore(world: &mut World) -> (usize, usize) {
     missing.dedup();
     for &(cell, kind) in &missing {
         world.places.machines.insert(cell, fresh(kind));
+    }
+    // Tier 3 S5: a Bloomery's timer is at most `BLOOMERY_PERIOD - 1` in any save, so the step that reaches
+    // the period puts out one ingot and never two. The mills' timers are restored as they were saved.
+    // Its burn time left is at most the longest single unit's (coal's): the device keeps only the unit
+    // burning, so a save can never hold more (review of the S5 diff, m6). The timer clamp runs after the
+    // missing records are made, so a Bloomery whose saved record was missing or of another kind is
+    // clamped too (second review, 1). The burn clamp is asked of every Bloomery power device in the table,
+    // not of the records: a device whose block stands, and one left in a column that is not in memory (the
+    // device check leaves it, and the next save would write it again), keep no longer burn either (third
+    // review, 2). The value lives in `world.dat`'s device rows, so no column is marked edited for it.
+    for m in world.places.machines.values_mut().filter(|m| m.kind == BLOOMERY_KIND) {
+        m.timer = m.timer.min(BLOOMERY_PERIOD - 1);
+    }
+    let longest = longest_unit_burn_ticks();
+    for entity in world.block_entities.values_mut() {
+        if let crate::world::BlockEntityData::PowerDevice(d) = entity
+            && d.kind == crate::power::PowerDeviceKind::Bloomery
+            && let Some(fuel) = d.fuel.as_mut()
+        {
+            fuel.fuel_ticks_remaining = fuel.fuel_ticks_remaining.min(longest);
+        }
     }
     (stale.len(), missing.len())
 }

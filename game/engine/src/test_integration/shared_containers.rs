@@ -66,6 +66,8 @@ struct Client {
     /// Every block change the server sent it, in order (Tier 2 S6: a Commons
     /// Shelf's fill and looted byte rides them).
     block_changes: Vec<protocol::BlockChange>,
+    /// The key of every Place view it was sent (`PlaceState`, packet 80), in order (Tier 3 S5).
+    place_views: Vec<(i32, i32)>,
 }
 
 impl Client {
@@ -86,6 +88,7 @@ impl Client {
             actions: 0,
             inputs: 0,
             block_changes: Vec::new(), offhand: None,
+            place_views: Vec::new(),
         }
     }
 
@@ -134,6 +137,10 @@ impl Client {
                     if let Ok(update) = protocol::safe_deserialize::<protocol::StateUpdatePacket>(payload) {
                         self.block_changes.extend(update.block_changes);
                     }
+                }
+                Some((protocol::PacketType::PlaceState, payload)) => {
+                    let state: crate::places_wire::PlaceStatePacket = protocol::safe_deserialize(payload).unwrap();
+                    self.place_views.extend(state.places.iter().map(|v| (v.cx, v.cz)));
                 }
                 _ => {}
             }
@@ -2026,3 +2033,4 @@ fn a_joiner_cannot_forge_a_shelfs_byte() {
 }
 
 mod shelf_deeds; // Tier 3 S2 B4b — the Shelf hook for a Mirror joiner.
+mod bloomery_fuel; // Tier 3 S5 E2 — the Bloomery's fuel chest for Mirror joiners, dedicated, lent and --no-lend.

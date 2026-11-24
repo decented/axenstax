@@ -57,6 +57,12 @@ pub struct PlaceView {
     /// `places::state::step_of` of that rung: 0 to 3, 0 when none is Turning.
     pub step: u8,
     pub you_are_member: bool,
+    /// The Place's current asks (`Place::asks`, ask ids, 0 an empty slot), as its last recount set them
+    /// (S5, protocol 105).
+    pub asks: [u8; 3],
+    /// Bit N set while ask N, shown at the previous recount, is closed until the next one
+    /// (`Place::closed_asks`, S5 decision 8).
+    pub closed_asks: u16,
 }
 
 /// A told key whose Place is gone from this joiner's view: removed, forgotten or out of interest.
@@ -107,6 +113,8 @@ pub fn view_of(place: &Place, member: bool) -> PlaceView {
         turning: turning.map_or(NO_TURNING, |r| r.index() as u8),
         step: turning.map_or(0, |r| step_of(&place.rungs[r.index()])),
         you_are_member: member,
+        asks: place.asks,
+        closed_asks: place.closed_asks,
     }
 }
 
@@ -257,14 +265,22 @@ mod tests {
         t
     }
 
-    /// `PlaceView` has exactly these fields and no name or key among them; it is 24 bincode bytes.
+    /// `PlaceView` has exactly these fields and no name or key among them; it is 29 bincode bytes
+    /// (24 before protocol 105 appended the asks and the closed asks), and it carries the table's asks.
     #[test]
-    fn a_place_view_destructures_exhaustively_and_is_24_bytes() {
-        let v = view_of(&place(1, 2, 7), true);
-        let PlaceView { cx, cz, incarnation, hearth_y, stage, village, alive, plentiful, free, safe, fed, turning, step, you_are_member } = v;
+    fn a_place_view_destructures_exhaustively_and_is_29_bytes() {
+        let mut p = place(1, 2, 7);
+        p.asks = [4, 6, 7];
+        p.closed_asks = (1 << 5) | (1 << 12);
+        let v = view_of(&p, true);
+        let PlaceView { cx, cz, incarnation, hearth_y, stage, village, alive, plentiful, free, safe, fed, turning, step, you_are_member, asks, closed_asks } = v;
+        assert_eq!((asks, closed_asks), ([4, 6, 7], (1 << 5) | (1 << 12)), "the table's own asks and ticks");
         assert_eq!((cx, cz, incarnation, hearth_y), (1, 2, 7, 70));
         assert_eq!((stage, village, alive, plentiful, free, safe, fed, turning, step, you_are_member), (0, false, false, 0, 0, false, false, NO_TURNING, 0, true));
-        assert_eq!(bincode::serialize(&v).expect("a view serialises").len(), 24);
+        let bytes = bincode::serialize(&v).expect("a view serialises");
+        assert_eq!(bytes.len(), 29);
+        assert_eq!(&bytes[24..], &[4, 6, 7, 0x20, 0x10], "appended last: the three asks, then the ticks as a little-endian u16");
+        assert_eq!(bincode::deserialize::<PlaceView>(&bytes).expect("and back"), v);
         let g = PlaceGone { cx: 1, cz: 2, incarnation: 7 };
         assert_eq!(bincode::serialize(&g).unwrap().len(), 12);
     }

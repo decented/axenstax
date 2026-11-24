@@ -609,6 +609,7 @@ fn the_works_blocks_place_and_break_through_the_power_block_paths() {
     for (x, b, kind) in [
         (0, block::SAWMILL, PowerDeviceKind::Sawmill),
         (4, block::STONE_MILL, PowerDeviceKind::StoneMill),
+        (8, block::BLOOMERY, PowerDeviceKind::Bloomery),
     ] {
         h.place_power_block(x, Y, 0, b, Facing::North);
         assert_eq!(h.get_block(x, Y, 0), b);

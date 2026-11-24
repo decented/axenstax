@@ -28,13 +28,14 @@ pub const fn is_place_block(id: BlockId) -> bool {
 }
 
 /// Is this a block whose state is keyed by its cell, so that it holds against every blast, is never
-/// moved by a piston and is never lit (T §5, §7.5)? The Hearth, and from S3 the Sawmill and the
-/// Stone Mill (the Bloomery and the Gas Works join it later). Blast resistance
+/// moved by a piston and is never lit (T §5, §7.5)? The Hearth and every Works block
+/// (`works::is_works_block`: from S3 the Sawmill and the Stone Mill, from S5 the Bloomery; the Gas
+/// Works joins by the same table). Blast resistance
 /// (`explosion::blast_resistance`), the piston's pushable check (`piston::is_pushable`) and fire
 /// (`hosted_server`'s FIRE-edit refusal and its Strict twin) read this and nothing else; the Works
 /// blocks are also not `block::flammable`, so spread never takes them.
 pub const fn is_cell_keyed(id: BlockId) -> bool {
-    id == block::HEARTH || id == block::SAWMILL || id == block::STONE_MILL
+    id == block::HEARTH || super::works::is_works_block(id)
 }
 
 /// The standing (not Removed) Place whose Hearth is this cell: a founded place's own Hearth, or

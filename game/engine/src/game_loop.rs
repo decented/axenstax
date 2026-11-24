@@ -20596,7 +20596,15 @@ impl super::GameState {
                     if pidx == 0 { self.capture_cursor(); }
                 } else {
                     let board = self.world.site_boards.get(&board_pos).cloned().unwrap_or_default();
-                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, pidx, &board) {
+                    // Tier 3 S5 — the asks of the Place at the board's column, and a joined Strict
+                    // seat's board is read-only (decision 9).
+                    let (asks, closed) = crate::site_board_client::board_rows(
+                        &self.world,
+                        self.remote_client.as_ref().map(|client| client.remote_places()),
+                        board_pos,
+                    );
+                    let read_only = self.strict_window_connection();
+                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, read_only) {
                         crate::site_board_ui::SiteBoardUiOutcome::InProgress => {}
                         crate::site_board_ui::SiteBoardUiOutcome::Closed => {
                             self.players[pidx].open_site_board = None;
@@ -22191,6 +22199,11 @@ impl super::GameState {
                             blk == block::CAMPFIRE,
                             &self.registry,
                         );
+                    } else if blk == block::BLOOMERY {
+                        // Tier 3 S5 (decision 7) — the Bloomery's fixed line; a local seat also gets
+                        // its powered reading, a joined seat (no power sweep, no Works records) not.
+                        let text = crate::power_ui::bloomery_hover(&self.world, (tx, ty, tz), self.joined());
+                        crate::power_ui::draw_bloomery_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
                     } else if block::is_power_block(blk) {
                         // Spec 48 polish — generalised crosshair hover label
                         // for every Electricity device (the deferred

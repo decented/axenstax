@@ -70,6 +70,10 @@ pub enum PowerDeviceKind {
     // S3 never holds either, and reads every older kind unchanged.
     Sawmill,
     StoneMill,
+    // Living World Tier 3 S5 — the Bloomery (block 384), a consumer like the mills, appended last
+    // (tag 17). Its `fuel` keeps only the burn time of the unit now burning (`fuel_ticks_remaining`;
+    // its item slots stay empty): fuel comes from the chest above it, never from a hand.
+    Bloomery,
 }
 
 /// Spec 49 (Explosives) — the Blasting Keg fuse length, in ticks (~4 s @ 20 TPS).
@@ -218,6 +222,7 @@ pub fn device_kind_for_block(block: crate::block::BlockId) -> Option<PowerDevice
         // Tier 3 S3 — the Works blocks are consumers.
         b::SAWMILL => K::Sawmill,
         b::STONE_MILL => K::StoneMill,
+        b::BLOOMERY => K::Bloomery,
         _ => return None,
     })
 }
@@ -247,7 +252,8 @@ pub fn is_active_source(d: &PowerDeviceData) -> bool {
         | PowerDeviceKind::Mirror
         | PowerDeviceKind::BlastingKeg
         | PowerDeviceKind::Sawmill
-        | PowerDeviceKind::StoneMill => false,
+        | PowerDeviceKind::StoneMill
+        | PowerDeviceKind::Bloomery => false,
     }
 }
 

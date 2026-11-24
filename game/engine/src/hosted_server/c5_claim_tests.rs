@@ -547,3 +547,128 @@ fn a_paid_mirror_hand_placement_still_debits_when_the_cell_fills_in_flight() {
     assert_eq!(m.built(), 1);
     assert_eq!(m.j.client_digest(), m.j.server_digest());
 }
+
+// ── Tier 3 S5: free iron in a Village ─────────────────────────────────
+
+/// A mined break at `cell` with hotbar `slot` in either mode, as the game loop routes it (`route_break`):
+/// Strict sends one typed action; Mirror sends the cell on the movement packet as `network_send_input`
+/// builds it (review of the S5 diff, m11): a living body's health, the selected slot and what the main hand
+/// holds, the edit's own slot and hand, and the mined tag with its tool.
+fn mine_iron(m: &mut Mirror, cell: [i32; 3], slot: usize) {
+    let hand = m.hand(slot);
+    let j = &mut m.j;
+    let tool = match j.inv.slot(slot).map(|s| &s.item) {
+        Some(Item::Tool(t)) => Some(*t),
+        _ => None,
+    };
+    let held = crate::protocol::HeldWire::of(j.inv.slot(slot).map(|s| &s.item));
+    let change = BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: AIR, meta: 0 };
+    let old = (j.world.get_block(cell[0], cell[1], cell[2]), j.world.meta_at(cell[0], cell[1], cell[2]));
+    let routed = crate::strict_edits::route_break(Some(&mut j.rc), &mut j.ui, &mut j.inv, &mut j.armour, &mut j.offhand, slot, change.clone(), old, &j.reg)
+        .expect("reserved and sent");
+    if matches!(routed, crate::strict_edits::Routed::Legacy) {
+        j.inv.use_tool_at(slot);
+        let mined = crate::protocol::MinedBlock {
+            x: cell[0],
+            y: cell[1],
+            z: cell[2],
+            tool: tool.map_or(crate::protocol::WireItem::None, |t| crate::inventory::item_to_wire_full(&Item::Tool(t))),
+        };
+        j.rc.send_input(&InputPacket {
+            health: 20.0,
+            hotbar_slot: Some(slot as u8),
+            held_kind: held.kind,
+            held_id: held.id,
+            held_tool: held.tool,
+            block_changes: vec![change],
+            edit_hands: vec![hand],
+            mined: vec![mined],
+            ..Default::default()
+        });
+    }
+    j.world.set_block(cell[0], cell[1], cell[2], AIR);
+}
+
+/// Pump until the break is served, then the inputs that acknowledge what the client applied (each stamped
+/// with its applied window events by `RemoteClient::send_input`), so the server's copy of the bag settles.
+fn settle_break(m: &mut Mirror) {
+    for _ in 0..10 {
+        m.j.pump();
+    }
+    for _ in 0..3 {
+        m.j.rc.send_input(&InputPacket { health: 20.0, ..Default::default() });
+        m.j.pump();
+    }
+}
+
+/// Iron blocks lying on the authority's ground.
+fn iron_on_the_ground(m: &Mirror) -> u32 {
+    let iron = Item::Block(block::IRON_BLOCK);
+    m.j.hs.server.ecs.query::<&crate::entity::ItemEntity>().iter().filter(|(_, e)| e.stack.item == iron).map(|(_, e)| u32::from(e.stack.count)).sum()
+}
+
+/// Tier 3 S5 (T §5.4): in a Village a joiner's iron is free in Mirror and in Strict. The cell holds the block
+/// with its free bit and neither copy's count moves; then the free block and a paid `IRON_BLOCK` outside the
+/// Place are broken with the same stone pickaxe, selected: both cells are air and only the paid break gives the
+/// block, which settles into the server's copy of the bag (review of the S5 diff, m11).
+/// The rungs are seeded, as this rig seeds them (the Village by play is `bloomery_village.rs`).
+#[test]
+fn a_joiner_places_free_iron_in_mirror_and_in_strict() {
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        free_iron(mode);
+    }
+}
+
+fn free_iron(mode: InventoryMode) {
+    use crate::crafting::{Tool, ToolMaterial, ToolType};
+    let iron = Item::Block(block::IRON_BLOCK);
+    let pick = ItemStack { item: Item::Tool(Tool::new(ToolType::Pickaxe, ToolMaterial::Stone)), count: 1 };
+    let mut m = rig(&format!("s5-iron-{mode:?}"), &[(0, ItemStack::new_block(block::IRON_BLOCK, 4)), (1, pick)], true, mode);
+    // The joiner stands at the Place's east edge: its last column is 6 (x 96 to 111), column 7 is outside.
+    let cs = crate::chunk::CHUNK_SIZE as i32;
+    for x in 100..=124 {
+        for z in 36..=44 {
+            m.j.hs.server.world.set_block(x, 79, z, block::STONE);
+            m.j.world.set_block(x, 79, z, block::STONE);
+        }
+    }
+    for col in [(6, 2), (7, 2)] {
+        m.j.hs.server.loaded_columns.insert(col);
+        m.j.hs.hold_column_for_test(m.j.i, col);
+    }
+    let paid = [113, 80, 40];
+    m.j.hs.server.world.set_block(paid[0], paid[1], paid[2], block::IRON_BLOCK);
+    m.j.world.set_block(paid[0], paid[1], paid[2], block::IRON_BLOCK);
+    {
+        let sp = &mut m.j.hs.server.players[m.j.i];
+        sp.player.pos = glam::Vec3::new(111.5, 80.0, 40.5);
+        sp.player.velocity = glam::Vec3::ZERO;
+        sp.player.on_ground = true;
+    }
+    assert_eq!(PlaceKey::column_of(paid[0]), 7, "the paid block is outside the Place ({})", paid[0] / cs);
+    // A Village: Iron Plentiful above the three rungs the rig made Plentiful.
+    m.j.hs.server.world.places.places.get_mut(&key()).unwrap().rungs[Rung::Iron.index()] = RungState { progress: FULL, plentiful: true };
+    m.hear();
+    let free = [109, 80, 40];
+    assert_eq!(m.units(&iron), (4, 4));
+    assert!(m.place(free, 0), "{mode:?}: iron is claimed free in a Village");
+    m.send(0);
+    for _ in 0..4 {
+        m.j.pump();
+    }
+    assert_eq!(m.server_block(free), block::IRON_BLOCK, "{mode:?}: the cell holds the block");
+    assert!(m.free_at(free), "{mode:?}: with its free bit");
+    assert_eq!(m.units(&iron), (4, 4), "{mode:?}: the count held is the same on both copies");
+    // Both broken with the same stone pickaxe, selected in the hand that breaks; each break acknowledged.
+    mine_iron(&mut m, free, 1);
+    settle_break(&mut m);
+    assert_eq!(m.server_block(free), AIR, "{mode:?}: the free block is broken");
+    assert_eq!(m.units(&iron), (4, 4), "{mode:?}: the free break gives nothing, in the client's bag or the server's copy");
+    assert_eq!(iron_on_the_ground(&m), 0, "{mode:?}: nor on the ground");
+    mine_iron(&mut m, paid, 1);
+    settle_break(&mut m);
+    assert_eq!(m.server_block(paid), AIR, "{mode:?}: the paid block is broken");
+    assert_eq!(m.units(&iron), (5, 5), "{mode:?}: the paid break gives the block, settled into the server's copy of the bag");
+    assert_eq!(iron_on_the_ground(&m), 0, "{mode:?}: and none is left on the ground");
+    assert_eq!(m.j.client_digest(), m.j.server_digest(), "{mode:?}: the two windows agree");
+}

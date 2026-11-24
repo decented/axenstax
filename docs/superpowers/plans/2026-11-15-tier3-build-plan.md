@@ -53,7 +53,7 @@ safe by default for every player.
     ids interchangeable: a Plan cell stays an exact species.
   - S3's tests broaden the paid and free drop fixtures and the 64-log-tree fixture across species. The electricity
     tests already use oak block items in place of `GreenLog`.
-  - The Bloomery's "any furnace fuel" inherits the new values: every species log burns 30 seconds and smoky, every
+  - The Bloomery's "any furnace fuel" inherits the new values: every species log burns 30 seconds, every
     species of planks 12 seconds, leaves 1 second.
   - Needing no change: the Sawmill output, the grove mask, per-cell free placement, exact-species Plan cells and the
     no-yield rule for a free rubber log.
@@ -148,7 +148,8 @@ safe by default for every player.
   build at a time) and says at merge that it did; done-when clauses list them apart from the gate.
 - **Joiners.** Every rule that changes what a body may do is decided by the authority and predicted by the client
   from what it was told. Mirror and Strict inventory modes must both agree, with one recorded exception: S2's hand
-  strike is Mirror and local only until Strict block uses land (T §7.5, §15). No new believed-items path.
+  strike is Mirror and local only until Strict block uses land (T §7.5, §15). S5 records a second: a Strict seat's
+  Site Board is read-only (its job requests are untyped). No new believed-items path.
 - **Append-only.** New blocks after the last id; `WorldSave` fields appended last, `#[serde(default)]`, with the
   field-count tripwire, footer row, digest, checkpoint, export and handover decisions; packet tags and enum
   variants appended; `PROTOCOL_VERSION` bumped with a note. Follow the built procedures (add a block, add a field,
@@ -193,7 +194,7 @@ safe by default for every player.
 | `WorldSave` fields | 64 `places` (S1, its whole layout: T §11.2); 65 `blimps` (S8); 66 `works` (S9); 67 `plan_makers`, 68 `plan_marks` (S11); 69 `gates` (S12) |
 | `WorldMeta` | `pace` (S1) |
 | Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it); 83 the Work Plaque view (S9), reserved |
-| Wire fields | `WorldRules.pace` (S1); `InputPacket.edit_free`, and an appended `free` on `ActionIntent::Edit` and on `ActionIntent::DoorPlace` (S3) |
+| Wire fields | `WorldRules.pace` (S1); `InputPacket.edit_free`, and an appended `free` on `ActionIntent::Edit` and on `ActionIntent::DoorPlace` (S3); `PlaceView.asks` and `PlaceView.closed_asks` appended (S5) |
 | `EntityKind` | 40 `Blimp` (S8) |
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
 | `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks`, `Winch` (S8) |
@@ -212,7 +213,7 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S2 | Standing: deeds, welcome, the roll, the guest rule | T §7 | S1 | `ItemAction::Hearth`; fills rows S1 reserved, no save number moves | **review** |
 | S3 | Sawmill, Stone Mill, freedom from hauling | T §5.2, §5.3, §6.2, §11.2 (chunk records), §11.3 (prediction) | S2 | blocks 382, 383; the chunk records' free section; `edit_free` and the Strict edit's `free`; `EditRefusal::NotFree` | **review** |
 | S4 | Freedom from fear | T §6.3 | S3 | none | **review** |
-| S5 | Bloomery and the Village stage | T §5.4 | S3 | block 384 | check |
+| S5 | Bloomery and the Village stage | T §5.4 | S3 | block 384, protocol 105 (`PlaceView` asks), layout revision 12 | **review** |
 | S6 | Plan bodies on the authority; take a copy; joiner auto-build | B §2 | none (built before S3 it always charges the paper; whichever of S3 and S6 lands second adds the free-Wood paper exemption) | packet 81, `ItemAction::PlanCopy` | **review** |
 | S7 | Crews | T §8 | S5, S6 | the `crews` list S1 reserved in field 64 | check |
 | S8 | Gas Works and the blimp | W §1, §2 | S5, S2 | blocks 385, 386, entity 40, field 65 | **review** |
@@ -854,9 +855,376 @@ and an on-device check of the Hearth window and Welcome, and the split-screen ch
 standing. Write the test sheet with concrete numbers from the code: sizes, counts, waits.
 
 ### S5. Bloomery and the Village stage
-- [ ] Block 384, fuel slot, the Stone Mill adjacency rule, `capacity::iron`, the Iron class becoming free.
+- [ ] Block 384, fuel from the chest on top, the Stone Mill within 16 blocks, `capacity::iron`, the Iron class becoming free.
 - [ ] The asks as Site Board rows the authority ticks itself, a hand tick on them refused (T §4.7); until this
       slice the asks show only in the Hearth window.
+
+**Detailed against the code on 2026-11-23** (baseline: S4 at `7722a8cc`; block ids to 383, save footer 75 at layout
+revision 11, protocol 104). Two independent plan reviews shaped this text. A draft of this slice was started before
+this detail existed; it is kept only where it agrees with what follows, and its hand-fuelling code is removed.
+
+**Decisions taken for S5** (the owner delegated the recipe; the others are the default this plan picks, each
+changeable before the build):
+
+1. **Recipe.** Six `COBBLESTONE` blocks (top and bottom rows), `CopperIngot`, `FURNACE`, `CopperIngot` in the
+   middle row, giving one `BLOOMERY`. No brick blocks are added. Cobblestone, not `STONE`: mining stone drops
+   cobblestone, the Stone Mill puts out cobblestone, and nothing in Survival turns it back into stone, so a
+   `STONE` recipe could not be crafted in a fresh world.
+2. **Fuel comes from the chest on top, never from a hand.** The Bloomery draws one fuel item at a time from the
+   chest directly above it. Nobody fuels it by clicking it, on any seat. This replaces "fuel in its slot" (T §5.4).
+   Reason: a hand-fuelled machine needs a new joined inventory request, and review showed that securing its payment
+   in Mirror, its replay rule, its Strict route and its client claim would be a large new surface for one block. A
+   chest is already shared, authority-held state: local seats and joiners in both inventory modes fill it through
+   the container window as built. S5 adds no item request and no new believed-items path. A Sawmill standing on
+   that chest fills it with planks (four to a felled log, 240 burn ticks each), so the two machines chain.
+   Three existing limits pass through and are written into T §15, not fixed here. (a) In Mirror a chest deposit
+   the server's copy cannot cover is believed within the existing allowance (64, then 4 a second; a Creative seat's
+   deposits skip the bucket), so a modified client can turn that much believed fuel into iron; Strict has no such
+   allowance. (b) A Strict seat that clicks a chest slot after the machine changed it and before that change
+   reached the seat is disconnected: the server finds the click's starting contents differ, commits nothing for
+   it (the action's fate is `ActionFate::NormalisedAcceptedNoop`) and closes the session (the reason is
+   `StrictTeardown::Unconfirmed`). Only the slots the click changes are compared, so a click on another slot of
+   the same chest still succeeds. This is S4's shared-container rule,
+   already pinned by a test, and already true of a Stone Mill's chest and of two players in one chest. A fuel
+   chest of leaves changes once a second, so it will be met in play. S5 inherits it and pins the outcome;
+   keeping the seat connected is shared-container recovery work for the multiplayer lane, raised with the owner
+   at the S5 merge. (c) In a `--no-lend` world (Mirror only; Strict is refused there) the
+   host's client runs the machines on its own copy while a joiner's chest clicks land in the server's copy, which
+   the next mirror pass overwrites: a joiner's fuel can leave its bag and never burn, and an ingot a joiner took
+   can reappear in the chest. That flag is a one-release escape hatch and S5 does not add conservation to it.
+3. **Fuel values.** A fuel is any item with `furnace::fuel_value(..).is_some()`. An ingot takes 400 burn ticks:
+   twenty leaves (20 ticks each) make one, ten planks (240 each) make six, two logs (600 each) make three, and one
+   coal (4,800) makes twelve. There is no charcoal item and S5 adds none; T §5.4 drops "charcoal counts" and
+   "smoky".
+4. **Nothing is spent that makes nothing.** A Bloomery draws fuel, burns and advances its timer only on a step when
+   it is powered, fed, and its destination has room for one iron ingot. Otherwise the chest, the burn time and the
+   timer all hold. This is an exception to the general cycle rule in T §5, written there.
+5. **The feed** is a Stone Mill block standing (`works::holds_its_kind`) in a column that is present
+   (`is_column_present_at` at the mill, since `get_block` reads through to evicted chunks), with every axis distance
+   at most 16 and the squared distance at most 256. It need not be powered or working. "Standing" means the block with its Works record, which is what
+   `holds_its_kind` reads; in a `--no-lend` world a Stone Mill placed by a joiner has its record only in the
+   server's copy, so a host-built Bloomery beside it is unfed while the host lacks that record (a reopen makes it, and so does a
+   host-side Plan stamp that settles on that exact mill, T §5.6) (another face of
+   that mode's existing split, pinned in the `--no-lend` test and written into T §15).
+6. **The fuel chest.** The cell directly above must hold a chest **block** of any tier except the Commons Shelf
+   (taking from a Shelf would read as looting), with its `ChestData` (an unopened chest has none and so holds no
+   fuel). The stored entity alone is not enough: a cut save can leave stocked `ChestData` under another block.
+   The first slot in index order that holds at least one unit of a fuel is used (a restored slot can hold a
+   stack of count 0, which is no fuel); other items are left alone. No hopper is read as a
+   fuel source; a hopper fills the chest by the existing hopper rule (it skips a chest that has no `ChestData`
+   yet). A unit is taken only when the Bloomery's own cell holds a `Bloomery` power device to keep its burn time
+   in. That device keeps only the burn time of the unit now burning, so it is never a store: a break or an operator write loses at most that one unit and spills nothing. A blast
+   does not touch it: the Bloomery is blast-proof like every Works block, and its burn time survives. The burn time lives in the power device
+   (field 41), an exception to T §11.2's rule that machine state lives in field 64, written there.
+7. **No lit block or other new visual in S5.** The Bloomery keeps one block id. Its hover line is fixed text
+   ("Fuel goes in the chest above. Ingots come out below. Needs a Stone Mill within 16 blocks."; no chest tier is named, since the engine has a tier called Iron Chest; the exact rule is decision 6). A local seat also gets the existing
+   powered reading. A joined seat gets the fixed text only: it runs no power sweep and has no Works records, so
+   it cannot say reliably whether the machine is powered or fed, and says neither.
+8. **A closed ask** is one shown at the previous recount whose own condition (`land::ask_holds`) is false on the new
+   recount. It stays ticked until the next recount, whenever that comes, is never saved (so T §11.1's promise that a
+   restored world gives the same later asks holds for the asks and for progression, and is qualified there for
+   these ticks, which are for the session only), and is empty for a new
+   Place, after a save is reopened, and when a Removed, Hearth-founded Place is revived (`Placement::Restore`). A village Place that stood
+   throughout keeps its ticks when a Hearth is attached to it again (`Placement::Village`). Falling out of the top three is not
+   closing.
+9. **Strict seats** read the ask rows (they ride packet 80). Editing a board's player jobs from a Strict seat is not
+   built at the baseline (the request is untyped, and an untyped request closes a Strict session), and S5 does not
+   build it. S5 makes the board read-only for a Strict seat: its add, tick and remove controls are drawn disabled
+   and no `Op` leaves the window; the lines "Anyone can tick one off" and, on a full board, "Take a job off to add
+   another" are not shown there; and on every seat the
+   empty-board line shows only when the board has no jobs, no asks and no closed asks. This is a second recorded
+   exception to the plan's joiner rule (Mirror and Strict agree), beside S2's hand strike.
+
+**Files:** `block.rs`, `power.rs`, `power_ui.rs`, `crafting.rs`, `crafting_catalogue.rs`,
+`commands/builtins/give_names.rs`, `protocol.rs` (the version and its notes only), `game_loop.rs` (the board draw
+call and the power hover call site, which must tell a joined seat from a local one), `places/{works,mill,step,land,state,hearth,protect}.rs`, `places_reads.rs`, `places_wire.rs`,
+`site_board_ui.rs`, `site_board_client.rs`, `save_format.rs`, the footer pins in `save.rs` and the tests that name 75, tests, and the docs
+listed at the end. Reverted from the draft: `block_use.rs`, `hands.rs`, `hosted_server.rs`, the Bloomery arm in
+`game_loop.rs` and the widened `power::try_load_generator_fuel`. Not touched: `places/saved.rs` (kind 2 already
+loads), `hearth_wire.rs`, `places_client.rs`, `site_board.rs`, `chunk_intake.rs`, `authority_checkpoint/`,
+`action_wire.rs`, `strict_requests.rs`, and the non-test code under `hosted_server/` (its test files are
+edited where they list the keyed machines, such as the Strict fire-refusal list in `c3d_places_tests.rs`).
+
+- [ ] **Registry and recipe.** Block 384 `BLOOMERY` (`genesis:bloomery`, hardness 2.0, pickaxe), a power block and
+      consumer, never an active source. `PowerDeviceKind::Bloomery` appended as bincode tag 17.
+      `device_kind_for_block`, `is_power_block`, the give name `bloomery`, the hover line. The shaped recipe in
+      `crafting::match_recipe_exact` and its catalogue card under Stations; the catalogue size pin moves 357 to 358.
+      Every explicit block list that names the Sawmill and Stone Mill gains the Bloomery (`piston.rs` keyed list,
+      `places/materials.rs` test lists, the Strict fire-refusal list in `hosted_server/c3d_places_tests.rs`); 384 is in no free class and `left_out(384)` is `"works"`. The Bloomery has
+      no hand-fuelling action and no use of its own on any seat or in either inventory mode: a right-click on it is
+      whatever that click is on any solid block, so an item that is not placeable (coal) does nothing and a
+      placeable block (a chest, planks) is placed against the face. That is how the fuel chest goes on top.
+- [ ] **Save version.** `SAVE_LAYOUT_REVISION` 11 to 12, so the footer is 76 with `WORLD_SAVE_FIELD_COUNT` still 64;
+      add the row `(76, &[64])` and its doc table line; move every pin that names 75 (`save_format.rs`, `save.rs`,
+      `test_integration/{feast,places_save,clock_save,power}.rs`, Spec 02, the repository `CLAUDE.md` numbers line).
+      A footer-75 save still loads; a footer-77 save is refused as newer. Nothing new is saved: the burn time left
+      is `fuel_ticks_remaining` in the device's existing `fuel: Option<FurnaceData>` (its item slots stay empty),
+      the production timer is `Machine.timer`, and `SavedMachine.kind` is 2. `closed_asks` is not saved.
+- [ ] **Works record.** `works::BLOOMERY_KIND = 2` in `kind_of_block`, `block_of_kind`, `period_of` (a named
+      constant `BLOOMERY_PERIOD = 400`) and the `restore` scan list; `protect::is_cell_keyed` reads
+      `works::is_works_block`. No per-site edit: every make, drop and reconcile route already goes through
+      `follow_block`, `ensure_device_and_record`, `sweep` and `restore` by kind. A same-kind replace keeps the
+      device (burn time) and the record (timer and stamp).
+- [ ] **The machine step** (`places/mill.rs::tick`, every `MACHINE_BEAT` = 4 ticks, on all three executions through
+      `sim_machines::step`). For a Bloomery, in order: its column present; `power::is_block_powered`; fed
+      (decision 5); destination has room for one `IronIngot` (the chest directly below, or the chest below one hopper directly
+      below; the cell is the one `mill::destination` names, which is S4's rule and refuses a chest block whose cell
+      holds some other entity; room is then read from the live chest with `hopper::dest_slot`, without copying
+      it, and a destination with no chest data yet has room). If any fails, nothing changes: no fuel is taken, the burn time of a unit
+      already burning does not fall, and the timer holds. Otherwise,
+      up to four times: if the burn time is 0, take one unit of the first fuel in the chest directly above and set
+      the burn time to its value, or stop if there is none (decision 6: a live chest block that is not a Shelf,
+      and a `Bloomery` device at the machine's own cell, both checked before the unit is taken); then burn one tick
+      and add one to the timer. The chest is read from the world on that step and never from a copy held across
+      steps. A chest that gave a unit is written back once (`insert_chest`), which is what open views of it
+      follow. On the step the timer reaches 400, and only then, `stage` and commit the ingot, stamp `last_output_tick`, and
+      keep the remainder (`timer - 400`, 0 to 3). `works::restore` clamps a Bloomery record's saved timer to at
+      most 399, so that bound holds for any save; the mills' timers are restored as they are. The remainder rule is the Bloomery's only: the Sawmill and Stone Mill keep S4's
+      reset to 0, because a saved mill timer may be off the 4-tick stride and must behave as it did.
+      `furnace::tick_burner` is not used. Every fuel value at the baseline is a multiple of 20, so in play the
+      remainder is always 0; the rule is there so that a restored off-stride state loses nothing.
+- [ ] **Counting.** `places_reads::count_reads` counts `bloomeries` (working, in the footprint, holding its kind);
+      `land::ASK_IN_BUILD[11]` true. `capacity::iron` is already `3 * min(n, 3)`.
+- [ ] **Asks on the Place view (protocol 105).** `Place.closed_asks: u16` (bit N = ask id N; decision 8), set in
+      `step_place` before `asks` is overwritten, and cleared on `Placement::Restore` in `places/hearth.rs` (not on `Placement::Village`).
+      `PlaceView` appends `asks: [u8; 3]` and `closed_asks: u16`: 29 bincode bytes, pinned. `PlaceSent::plan`
+      already sends on any view difference at the next beat, so an ask-only change needs no new rule.
+      `PROTOCOL_VERSION` 105 with its own doc entry; the stale "23 bincode bytes" comment is corrected. This is the
+      slice's only wire change; `ItemAction` is unchanged.
+- [ ] **Site Board rows.** `draw_site_board_ui(ctx, pidx, board, asks, closed)`: above the jobs, one disabled
+      unticked row per current ask and one disabled ticked row per closed bit, worded by `hearth_ui::ask_words`.
+      The caller reads the Place standing at the **board's** column, as the Hearth window reads its asks
+      (`places/standing.rs`): `RemotePlaces::live_at_column` when joined, and for a local seat
+      `world.places.place_at_column(..).filter(|p| !p.removed())`, since a Removed Place keeps its footprint for
+      three lived days and packet 80 already leaves it out. It does not go through `standing_view_at` or
+      `boons::live_place_at`, which answer `None` in Creative and at pace 0: a frozen Place still shows its stored
+      asks and ticks, on the board as at the Hearth. The rows are not in `board.tasks`: the eight job slots, the
+      op indices, `surge_if_due` and the board's saved data are untouched, and no op can name a row. The function takes a read-only flag, set for a joined Strict seat (decision 9). Three current asks, three closed
+      asks and eight jobs can show at once (three Life asks closing as three Food asks appear), fourteen rows, so the rows, the jobs and the "Add a job" picker (twelve buttons when open, at seven jobs or fewer) all sit in
+      a scrolling body bounded to the seat, with Done always reachable below it. The draw call is passed the
+      seat's viewport, as the Hearth window's is.
+- [ ] **Plan tables.** The slice table's S5 row reads "block 384, protocol 105" and "review"; the allocation table
+      keeps `Bloomery` under `PowerDeviceKind` and adds protocol 105 to S5.
+- [ ] **Docs, at the end, from verified behaviour.** T §5.4 (the paragraph stays "Proposed (S5)" until the gate is
+      green, then becomes "As built (S5)"), T §5's cycle paragraph (decision 4), §4.7, §5.6, §11.2 and §11.3, §15
+      (no lit visual; the burning unit is lost on a break; the Mirror believed-deposit and `--no-lend` limits of
+      decision 2, in those words; decision 2(b) as a player would meet it: in the stricter inventory mode, moving
+      items in a chest slot at the moment a machine changes that slot can disconnect the seat, the move does not
+      happen, and the machine keeps the one item it took; a Bloomery placed under another player's chest burns its fuel; a Strict seat's Site Board is read-only; in a `--no-lend` world a joiner sees no ask rows on a board in a Place
+      the host founded this session); §11.2 (the burn time in field 41; a same-kind replace after a cut save can inherit
+      burn time with the old timer and stamp);
+      Spec 02 (block 384, footer 76), Spec 04 (protocol 105, `PlaceView`), Spec 05 §16; §11.1 (the closed-ask ticks are session-only); every statement that Iron
+      stays Short or that asks 11 and 12 wait; the player guide; the tester sheet with numbers from the code
+      (6 cobblestone, 2 copper ingots, 1 furnace; fuel in an ordinary chest above, of any size, never a Commons Shelf; a chest or a Commons Shelf below collects
+      the ingots; a Stone Mill within 16 blocks; 400 ticks
+      = 20 seconds an ingot; 20 leaves for one, ten planks for six, one coal for twelve; 24,000 ticks; and what
+      the tests observed, each with its tide stated: a played Steady Hamlet at a need of 7 or 8 took three
+      Bloomeries, a played Sprint Hamlet at a need of 4 took two, and at Saga the need can stand above the
+      three-machine cap of 9, so Iron cannot rise there until the need eases).
+
+**Done when** these pass, all in `./check.sh` unless marked. Tests marked **local GPU** are `#[ignore]`d
+`HeadlessGame` tests: a real click or a real window goes through `GameState`, which only that harness drives (for
+a joined seat, `joined_window_client_mode` connects a `HeadlessGame` to a real server in Mirror or Strict). They live in `test_game_harness/tests/places.rs` and each name below gets the `game_harness_` prefix there, so
+the plan's GPU command (`cargo test --lib -- --ignored game_harness`) selects every one. They are run locally, one
+build at a time, and their results are reported at the merge; S5 is not done without them. Each new rule also gets one mutation that its named
+test kills, logged.
+- Registry and crafting: `the_bloomery_is_block_384_and_power_kind_17`,
+  `six_cobblestone_two_copper_ingots_and_a_furnace_make_one_bloomery` (the shaped matcher; five cobblestone, six
+  `STONE`, raw copper, a missing furnace and the furnace off-centre make nothing),
+  `a_survival_player_crafts_a_bloomery_from_what_a_stone_mill_and_a_pickaxe_give` (the six cobblestone come from
+  mining stone and from a Stone Mill's chest, never from a grant), `the_bloomery_card_fills_the_grid_and_crafts_exactly`
+  (catalogue autofill, then the crafting window takes exactly 6, 2 and 1 and gives 1),
+  `the_catalogue_has_358_cards`, `a_right_click_with_coal_on_a_bloomery_takes_and_sends_nothing` (the other hand empty; **local GPU**: a local seat, and a joined `HeadlessGame` in Mirror and in Strict;
+  nothing leaves, the session stays, the bag is unchanged),
+  `a_chest_and_planks_place_against_a_bloomery_as_on_any_block` (the same three seats, **local GPU**),
+  `an_off_hand_chest_goes_onto_a_bloomery_while_the_main_hand_holds_coal` (**local GPU**; aimed at the top face:
+  a local seat and a Mirror seat place the chest and keep the coal, so the Bloomery is not in
+  `hands::block_takes_held_item`; a Strict seat keeps both and the cell stays empty, by its main-hand rule),
+  `a_local_bloomery_hover_shows_power_and_never_the_mill` (all four of powered or not, mill or not: only the
+  powered part changes), `a_local_seats_bloomery_label_changes_when_its_power_is_switched` (**local GPU**: the
+  rendered label is read before and after the lever is thrown), `a_joined_bloomery_hover_is_the_fixed_text_while_a_cable_powers_it` (**local GPU**: a joined `HeadlessGame`
+  aims at the Bloomery and the rendered label is read;
+  the authority is producing iron; no powered or unpowered wording appears).
+- Save: `a_world_written_now_is_footer_76_and_a_footer_75_save_still_loads`,
+  `a_footer_77_save_is_refused_as_newer`, `a_bloomery_device_and_record_keep_their_saved_values` (kind tag 17,
+  record kind 2, burn time, timer, stamp),
+  `a_restored_mill_timer_off_the_stride_resets_as_it_did_in_s4` (a Sawmill saved at timer 7 crosses 600 and reads
+  0, not a remainder), `a_footer_75_sawmill_saved_at_599_reopens_at_599_and_resets_on_its_next_step` (the
+  Bloomery's clamp to 399 touches no other kind).
+- Works record (`test_integration/works_mill.rs`, Bloomery versions of the S3 cases, each through the real route):
+  `a_joiner_placed_bloomery_gets_its_device_and_record_and_a_broken_one_leaves_neither` (an accepted Mirror and
+  Strict edit), `a_player_placed_bloomery_gets_its_device_and_record_and_each_local_break_leaves_neither`
+  (**local GPU**: placed by player input, then checked at once, before any machine sweep, after a Survival break
+  and after a Creative break, which are separate branches), `a_same_kind_replace_keeps_a_bloomerys_burn_time_and_progress`,
+  `a_plan_built_bloomery_gets_its_device_and_record`,
+  `an_operator_write_over_a_bloomery_drops_its_record_and_device`,
+  `the_restore_makes_a_fresh_record_for_a_bloomery_without_one_and_drops_one_without_its_block`,
+  `an_interrupted_save_that_leaves_a_bloomery_over_a_mills_device_loads_a_bloomery`,
+  `a_broken_bloomery_spills_nothing_and_leaves_both_chests_as_they_were`,
+  `a_bloomery_survives_a_guests_keg_and_a_piston` (unpowered, with a partly burnt unit: its exact burn time, timer
+  and device are unchanged after the blast).
+- Machine step (`TestHost`, real ticks, the timer never seeded):
+  `twenty_leaves_make_exactly_one_ingot_at_tick_four_hundred` (the output tick asserted, and no second ingot;
+  `stage` is called zero times through tick 396 and exactly once at tick 400, by a test-only counter),
+  `a_bloomery_works_at_pace_zero_and_through_a_switch_to_creative` (the 20-leaf cycle in a pace-zero world, and
+  with the world switched to Creative mid-burn: the first ingot's tick and the fuel taken are as in Survival,
+  while the Place's state stays frozen),
+  `a_part_made_ingot_waits_through_a_gap_in_the_fuel` (one leaf, then nothing through tick 40 with power, feed
+  and room kept: the timer holds at 20; the other 19 leaves then bring the first ingot at tick 420),
+  `a_wooden_slab_buys_120_ticks_and_a_stick_40` (the fuel table is the furnace's, not a list of its own),
+  `one_coal_makes_twelve_ingots_and_ten_planks_six`,
+  `a_unit_already_burning_burns_out_after_the_fuel_chest_is_removed` (one coal; the chest above is broken after
+  the first draw; power, feed and room kept: the twelfth ingot comes at tick 4,800 and there is no thirteenth), `an_unpowered_bloomery_takes_no_fuel_and_holds_its_timer`,
+  `a_bloomery_with_no_mill_in_reach_takes_no_fuel_and_holds_its_timer`,
+  `a_mill_sixteen_blocks_straight_up_feeds_and_one_on_a_diagonal_outside_the_sphere_does_not` (also 17 on one axis),
+  `a_mill_at_offset_12_0_10_feeds` (squared distance 244, inside the sphere; a sum-of-axes rule would refuse it),
+  `a_mill_in_an_evicted_column_feeds_nothing_until_it_is_loaded_again` (a persisted neighbouring column is
+  evicted; the test first shows `get_block` still reads the mill there; burning stops, then resumes on reload),
+  `a_removed_mill_feeds_nothing`,
+  `a_bloomery_in_an_evicted_column_does_nothing_until_it_is_loaded_again` (the lever and the feed mill stay in a
+  neighbouring live column; the stocked Bloomery's column is evicted part-way through a burn: both chests, the
+  burn time, the timer and the stamp hold; on reload the ingot comes on the exact tick the remaining burn
+  allows),
+  `a_bloomery_with_a_full_or_missing_iron_chest_takes_no_fuel_and_stamps_nothing` (then room is made and the ingot comes after the remaining ticks),
+  `a_bloomery_tops_up_a_stack_of_63_ingots_in_a_chest_with_no_empty_slot` (every slot occupied; the stack reads 64
+  on the expected tick with one stamp, and then burn time and timer hold), `a_blocked_or_idle_bloomery_never_copies_its_iron_chest` (a full chest and a machine with no fuel: `stage` is not called on those steps; the room check itself must
+  borrow the live chest and never clone it, which a counter on `stage` cannot see, so that one line is assigned
+  to the independent review of the finished diff, and to a mutation that inserts `.cloned()` there if the
+  builder can make a test see it), `a_bloomery_outputs_into_an_unopened_chest_and_through_one_hopper`,
+  `a_bloomery_fills_an_unopened_commons_shelf_below_it` (a stocked ordinary chest above; one ingot and its stamp
+  at tick 400: the Shelf is refused as a fuel source only, never as a destination),
+  `a_bloomery_takes_the_first_fuel_slot_and_leaves_other_items` (a chest of stone, then leaves, then coal),
+  `a_restored_stack_of_zero_coal_buys_nothing` (zero coal in slot 0 and one leaf in slot 1 buy exactly 20 ticks),
+  `a_bloomery_draws_fuel_from_the_last_slot_of_every_chest_tier` (each of `ChestTier::ALL` but the Shelf, fuel
+  in its last slot only),
+  `a_bloomery_never_takes_fuel_from_a_commons_shelf_or_a_hopper`,
+  `a_sawmill_on_the_fuel_chest_feeds_planks_that_burn_240_ticks_each` (in two phases. First, with no Stone Mill near: the Sawmill stocks the chest above a powered Bloomery that has
+  room below, and the planks stay and the timer stays 0, so a Sawmill is fuel and never ore. Then an unpowered
+  Stone Mill is added in reach: the chest holds the species' planks and one plank advances the timer by exactly
+  240), `a_hopper_fills_an_opened_fuel_chest_and_skips_an_unopened_one`.
+- Restored states that whole fuel items cannot reach (the record and device are set directly, then real ticks):
+  `a_bloomery_at_timer_398_with_four_burn_ticks_puts_out_one_ingot_and_keeps_timer_2` (a reset would read 0; no
+  fuel is drawn), `a_bloomery_with_two_burn_ticks_and_an_empty_chest_adds_two_and_stops` (crediting the whole
+  stride would add 4), `a_bloomery_record_saved_at_timer_800_restores_at_399_and_puts_out_one_ingot`,
+  `a_bloomery_draws_its_next_unit_in_the_middle_of_a_step` (timer 398, two burn ticks left
+  and one leaf in the chest: after one step there is one ingot, timer 2, 18 burn ticks left and an empty fuel
+  slot; drawing only at the start of a step would leave timer 0 and the leaf).
+- A burning unit while blocked (a last leaf partly burnt, the fuel chest empty):
+  `a_part_burnt_unit_does_not_burn_down_while_the_bloomery_is_unpowered_unfed_or_has_no_room` (each of the three
+  in turn for several steps: burn time, timer and stamp unchanged; then unblocked, and the ingot comes on the exact tick the remaining burn allows),
+  `a_bloomery_with_fuel_burning_powers_nothing` (the outside source is switched off with a unit partly burnt: a
+  lamp that could only be lit through the Bloomery stays dark, and the burn time holds).
+- A cut save on the output side: `a_stale_sign_under_a_chest_block_below_a_bloomery_is_no_destination` (the block
+  below is a chest but its cell still holds an old sign; powered, fed, fuel above: the sign, the fuel stack, the
+  burn time, the timer and the stamp all hold; the unopened-chest test is the positive control).
+- Cut saves at the fuel draw, each with real fuel present:
+  `stocked_chest_data_under_a_block_that_is_not_a_chest_gives_no_fuel`,
+  `a_commons_shelf_block_over_stocked_wood_chest_data_gives_no_fuel` (the live block decides, not the saved tier:
+  with power, feed and room, the leaf stays and burn time and timer stay 0),
+  `a_bloomery_cell_holding_another_entity_takes_no_fuel_though_it_reads_powered`.
+- Three executions, each observed its own way: `a_bloomery_cycle_runs_through_the_client_in_both_routings` (`HeadlessGame` with `both_routings()`, standalone
+  and `--solo-hosted`: the first ingot's tick and the fuel taken are asserted on each; run locally, not in the
+  gate), `a_dedicated_bloomery_cycle_puts_out_one_ingot_at_its_tick`
+  (`TestHost`), `a_lent_hosts_bloomery_cycle_runs_once_a_step_and_two_joiners_each_watching_a_chest_see_it` (a seat has one
+  open container, so one joiner opens the fuel chest and a second the iron chest before the cycle; each receives
+  its slot update from the server's push, read from the client and not from the host world; the
+  `SimSystem::Machines` tally shows one owner and one phase a step; the first output tick is asserted, so a
+  doubled phase fails).
+- Restore (`places_save.rs` pattern, uninterrupted run against restored run):
+  `a_bloomery_restored_one_step_before_output_puts_out_one_ingot_as_the_uninterrupted_run_does` (an ordinary
+  reopen and an `authority_checkpoint` restore; fuel chest contents, burn time, timer, world tick, iron chest count
+  and `last_output_tick` compared through the next output; never two ingots, never none).
+- Joiners and the fuel chest (real `HostedServer` and `RemoteClient`, dedicated and lent):
+  `a_joiner_fills_the_fuel_chest_in_mirror_and_in_strict_and_the_bloomery_burns_it` (through the container window
+  as built; client bag, server copy and chest agree afterwards; a deposit the server's copy covers leaves the
+  believed bucket untouched), `a_refused_deposit_changes_neither_the_chest_nor_the_burn_time`,
+  `the_bloomery_draws_only_what_is_in_the_chest` (after every case, units committed to the chest equal units
+  burnt, plus units left, plus units players took back),
+  `a_mirror_click_made_before_the_machines_slot_update_arrives_settles_exactly` (a deposit onto the stack being
+  drawn from, and a take of it; the stale click is rerun against the live chest and the prediction corrected;
+  bag, chest and burn time asserted after settlement),
+  `a_strict_click_made_before_the_machines_slot_update_arrives_closes_the_session_and_commits_nothing` (the
+  inherited limit of decision 2(b), pinned as S4's in-flight deposit test pins it: the terminal row is
+  `ActionFate::NormalisedAcceptedNoop` and the reject reason is `StrictTeardown::Unconfirmed`, both asserted; the
+  joiner is a verified one with items in its bag; the server's copy of the bag is unchanged, the chest lost
+  exactly the one unit the machine drew, and the seat rejoins with that saved bag),
+  `a_strict_click_on_another_slot_of_the_fuel_chest_succeeds_while_the_update_is_in_flight`,
+  `a_local_seat_with_the_fuel_chest_open_loses_no_click_and_writes_back_no_stale_chest` (**local GPU**, as S4's
+  local Shelf test drives the window: the chest window stays open across a machine draw, the remaining fuel is
+  taken out through the window, and the bag, the live chest and the burning unit are asserted after the next
+  frame),
+  `a_no_lend_mirror_joiners_fuel_and_ingots_follow_the_known_limit` (pinned across the next mirror pass: host chest, joiner bag and iron chest, named as a known limit; a host-built Bloomery beside a joiner-placed Stone Mill is unfed until a reopen, with no Plan stamp
+  intervening; and, after the host has recounted and its own board shows a named current ask, a Mirror joiner
+  that holds the board's column has been sent no Place view for it, because packet 80 reads the server's copy of
+  the Place table).
+- Counting and the Village (`TestHost`, the real step and recount, no rung shortcut; an alive Place at the Steady
+  pace that became a Hamlet by play, so Food, Wood and Stone took at least 126,000 active ticks and Iron's
+  effective need has eased below 9; the test asserts the need it measures at the recount, which must be 7 or 8;
+  the lower rungs and every output stamp are kept supported through the rise):
+  `three_working_bloomeries_turn_a_played_hamlet_into_a_village` (two working Bloomeries give capacity 6, below
+  the need, and ask 11 shows; the third gives 9 and closes it; Iron reaches Plentiful and the stage is Village),
+  `a_played_sprint_hamlet_at_need_4_asks_for_a_bloomery_with_one_and_not_with_two` (the need measured at the
+  recount is asserted to be 4; one working Bloomery gives 3 and ask 11 shows, two give 6 and it is gone, and bit 11 of `closed_asks` stays
+  clear because fewer than three still work; in the Steady test the third Bloomery sets bit 11), `a_seeded_hamlet_at_need_9_needs_all_three_bloomeries` (the boundary, with the Place's lived
+  ticks set directly and said so), `a_fourth_bloomery_adds_no_capacity`,
+  `a_bloomery_fed_across_a_place_edge_counts_for_its_own_place_only` (a powered Bloomery just inside Place A, an unpowered Stone Mill that has never produced just inside Place B and within reach, with the natural stone
+  under it mined away before the first machine step, since the feed needs the mill standing and nothing of what
+  the mill itself needs to work: one ingot at tick 400; after
+  both Places recount, Iron capacity is 3 in A and 0 in B),
+  `a_bloomery_counts_at_age_23999_and_not_at_24000_and_never_before_its_first_ingot` (read through
+  `WorldReads::count_reads` at those two ticks, as S4's mill test does: a recount runs on a 20-tick step and a
+  stamp on a 4-tick step, so a real recount never sees age 23,999),
+  `a_places_recount_drops_a_bloomery_24000_ticks_after_its_last_ingot` (run twice, once with the Bloomery's column evicted after the output and a player keeping the Place active
+  from another column: an evicted machine's last ingot still counts for its 24,000 ticks; a real recount is
+  arranged on the output tick itself; the Place is kept active and production is stopped
+  without placing or breaking a Works block, which would force a recount; capacity is 3 at the recount before
+  expiry, and at expiry `counted_tick == last_output_tick + 24_000` with capacity 0),
+  `iron_is_free_inside_the_village_and_costs_one_outside` (`IRON_BLOCK`, `IRON_BARS` and track; the free block
+  drops nothing), `a_joiner_places_free_iron_in_mirror_and_in_strict` (the cell holds the block with its free bit;
+  the count held is the same before and after on both copies; then, with the same stone-tier pickaxe in each
+  mode, the free block and a paid `IRON_BLOCK` outside the Place are both broken: both cells are air and only the
+  paid break gives the block),
+  `a_village_that_goes_quiet_charges_for_iron_while_iron_is_still_plentiful` (continued from the played Village:
+  Life falls, the test asserts the Place is quiet and Iron still Plentiful, then an `IRON_BLOCK` placed there
+  costs one and its free bit is clear).
+- Asks: `an_ask_pushed_out_of_the_top_three_is_not_closed`, `a_closed_ask_is_ticked_until_the_next_recount`,
+  `closed_asks_are_empty_after_a_reopen_a_new_incarnation_and_a_hearth_put_back`,
+  `a_save_taken_between_recounts_restores_the_same_asks_without_the_ticks_and_matches_again_at_the_next_recount`
+  (an ordinary reopen and an `authority_checkpoint` restore; the S4 restore-equivalence harness compares every
+  `Place` field except `closed_asks`),
+  `a_place_view_destructures_exhaustively_and_is_29_bytes`,
+  `an_ask_only_change_reaches_a_joiner_on_the_next_beat_and_so_does_its_expiry`,
+  `a_first_snapshot_between_recounts_carries_the_closed_asks`,
+  `a_delayed_place_view_after_interest_loss_or_a_refounding_is_ignored`,
+  `a_board_in_a_hearthless_village_shows_its_places_asks_to_a_joiner`,
+  `two_boards_in_one_place_show_the_same_rows`,
+  `a_board_keeps_its_asks_and_ticks_when_the_world_is_switched_to_creative` (between recounts, with one current
+  ask and one closed tick showing; a local seat and a joined seat; the Hearth window shows the same asks),
+  `a_board_in_a_pace_zero_world_shows_a_standing_places_saved_ask`,
+  `a_board_shows_no_rows_while_its_place_is_removed` (local and joined, before the Hearth is put back),
+  `a_village_keeps_its_closed_tick_when_its_hearth_is_taken_and_replaced_between_recounts`,
+  `a_click_on_an_ask_row_makes_no_op_and_a_job_below_it_toggles_at_its_own_index` (a full board of eight jobs under three current and three closed ask rows, on a 320 by 180 point seat:
+  scroll to the eighth job, toggle it, close with Done; `HeadlessGame`, run locally),
+  `the_site_board_with_fourteen_rows_fits_the_smallest_seat` (a measured-layout test in the gate, as the Hearth's),
+  `the_open_job_picker_on_a_board_of_seven_jobs_fits_the_smallest_seat` (measured, in the gate) and
+  `a_job_added_from_the_open_picker_on_the_smallest_seat` (320 by 180 points, seven jobs and six ask rows: open
+  the picker, choose its last job, see the eighth job, close with Done; `HeadlessGame`, run locally),
+  `a_mirror_joiners_click_on_a_job_below_the_ask_rows_toggles_it_on_the_authority` (**local GPU**: the real board window of a `HeadlessGame` joined in Mirror, not a hand-built request: the authority toggles that job at its own index and the
+  updated block view comes back; so the read-only flag is Strict's alone),
+  `a_strict_seats_board_is_read_only_and_its_session_stays` (**local GPU**: the real board window of a `HeadlessGame` joined in Strict, standing across a Place edge
+  from the board: the rows are the board's Place's, every job control is disabled,
+  nothing is sent; with asks and no player jobs it shows the asks, not the empty-board line, and not "Anyone can
+  tick one off"; with eight jobs it does not show "Take a job off to add another"),
+  `a_board_left_open_follows_an_ask_through_two_recounts` (**local GPU**, joined: the same board window stays
+  open with its jobs unchanged, and one ask reads unticked, then ticked, then gone, without reopening),
+  `a_closing_ask_gives_no_board_surge`,
+  `ordinary_board_jobs_still_reach_a_joiner_as_the_block_view`.
+- Lints and the rest: `copy_lint`, `tick_determinism`, `protocol` (105: both assertion tests in `protocol.rs` and the four others that pin 104, in `pack_wire.rs`,
+  `quest_wire_tests.rs`, `test_integration/feast.rs` and `test_integration/handshake.rs`, each keeping its
+  packet-tag and payload assertions), `trials_lint`,
+  clippy `-D warnings`, the wasm32 library check.
+- An independent review of the finished diff (protocol and save are in it), fixed until clean.
+- `./check.sh` green on the local merge.
 
 ### S6. Plan bodies on the authority
 - [ ] Authority `plan_store` with caps and reference-aware eviction.

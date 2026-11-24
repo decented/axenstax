@@ -466,6 +466,8 @@ mod tests {
             turning,
             step,
             you_are_member: member,
+            asks: [0; 3],
+            closed_asks: 0,
         }
     }
 

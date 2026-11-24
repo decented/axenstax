@@ -128,14 +128,14 @@ pub const ASK_IN_BUILD: [bool; 13] = [
     true, true, true, true, // 4 to 7: Food
     true, true, // 8, 9: Sawmill and grove (S3)
     true, // 10: Stone Mill (S3)
-    false, // 11: Bloomery (S5)
+    true, // 11: Bloomery (S5)
     false, // 12: Gas Works (S8)
 ];
 
 /// The asks of each rung, in id order.
 const RUNG_ASKS: [&[u8]; 5] = [&[4, 5, 6, 7], &[8, 9], &[10], &[11], &[12]];
 
-fn ask_holds(id: u8, quiet: bool, gaps: &Gaps) -> bool {
+pub(super) fn ask_holds(id: u8, quiet: bool, gaps: &Gaps) -> bool {
     match id {
         1 => quiet && gaps.eco_mean_permille < 450,
         2 => quiet && !gaps.commons_stone,

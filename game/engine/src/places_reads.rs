@@ -314,7 +314,7 @@ impl StepReads for WorldReads<'_> {
         // Tier 3 S3 (T §5.6) — the machine records of the Works blocks inside the footprint: a record
         // counts only while its cell holds its own kind, and only while it is working (the one rule,
         // `works::is_working`). The Sawmills' groves are ORed together.
-        let (mut sawmills, mut grove_mask, mut stone_mills) = (0u8, 0u8, 0u8);
+        let (mut sawmills, mut grove_mask, mut stone_mills, mut bloomeries) = (0u8, 0u8, 0u8, 0u8);
         for (&cell, m) in &self.world.places.machines {
             if !key.contains_column(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2))
                 || !crate::places::works::holds_its_kind(self.world, cell, m)
@@ -328,6 +328,7 @@ impl StepReads for WorldReads<'_> {
                     grove_mask |= m.grove;
                 }
                 crate::places::works::STONE_MILL_KIND => stone_mills = stone_mills.saturating_add(1),
+                crate::places::works::BLOOMERY_KIND => bloomeries = bloomeries.saturating_add(1),
                 _ => {}
             }
         }
@@ -336,9 +337,10 @@ impl StepReads for WorldReads<'_> {
             sawmills,
             grove_mask,
             stone_mills,
+            bloomeries,
             commons_stone,
             shelf_filled,
-            // The Bloomery and the Gas Works have no block yet (S5, S8).
+            // The Gas Works arrives with S8.
             ..CountReads::default()
         }
     }

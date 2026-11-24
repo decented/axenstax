@@ -26,7 +26,9 @@ Any planks work, from any wood. In Creative mode the board is in the creative in
 
 **Anyone can add, tick or remove a job.** There is no owner. Everyone in the world sees the same board, and the board is saved with the world.
 
-If the board is empty it says "Nothing on the board yet." If it is full it says "The board is full. Take a job off to add another."
+**What the place is short of.** If the board stands in a place, the rows above the jobs show what that place is short of, the same as the Hearth window does. An ask that still stands has an empty box. One that has just been met is ticked until the place is next counted. You cannot tick or remove these rows: the game does it. They are not jobs, and do not count towards the eight.
+
+If the board is empty (no jobs and nothing the place is short of) it says "Nothing on the board yet." If it is full it says "The board is full. Take a job off to add another."
 
 ## The twelve jobs
 
@@ -47,6 +49,8 @@ You choose from a fixed list. There is no typing, so it is not a chat.
 ## Limits
 
 - Eight jobs on a board at a time.
+- On a joined game in the stricter inventory mode, you can read a board but not change its jobs.
+- The ticks on met asks are forgotten if you save and reload.
 - No free text, on purpose.
 - The cheer is once per board per game day. Ticking more jobs the same day still ticks them, with no extra cheer.
 - The cheer is forgotten if you save and reload, so the board can cheer again after a reload.

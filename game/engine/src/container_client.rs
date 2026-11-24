@@ -134,6 +134,13 @@ impl crate::GameState {
                 );
                 clicks = result.clicks;
                 closed = result.close_requested;
+                // A test drives the joined chest window as the local one is driven (`TestHudClick`).
+                #[cfg(test)]
+                match self.test_hud_click.take() {
+                    Some(crate::handover_game::TestHudClick::Chest(c)) => clicks.push(c),
+                    Some(crate::handover_game::TestHudClick::Chests(cs)) => clicks.extend(cs),
+                    other => self.test_hud_click = other,
+                }
             }
         }
         let ctx = self.container_ctx(pidx, true);

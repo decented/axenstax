@@ -313,8 +313,9 @@ pub fn block_hardness(block_id: BlockId) -> f32 {
         block::COBBLESTONE => 2.0,
         // Tier 3 S1 — a Hearth is eight cobblestone and a fire: it breaks like cobblestone.
         block::HEARTH => 2.0,
-        // Tier 3 S3 — the Sawmill is logs and planks; the Stone Mill is cobblestone and iron.
-        block::SAWMILL | block::STONE_MILL => 2.0,
+        // Tier 3 S3 — the Sawmill is logs and planks; the Stone Mill is cobblestone and iron. S5's
+        // Bloomery is cobblestone round a furnace.
+        block::SAWMILL | block::STONE_MILL | block::BLOOMERY => 2.0,
         // Every log (any species, the tapped rubber log too) takes oak's
         // owner-tuned 4.5 s by hand; one rule, not one entry per species.
         id if block::is_any_log_block(id) => 4.5,   // playtest-tuned: 4.5s
@@ -393,7 +394,7 @@ pub fn break_work(block_id: BlockId, harvestable: bool, was_player_placed: bool)
 /// Best tool type for a block.
 pub fn best_tool_for(block_id: BlockId) -> Option<ToolType> {
     match block_id {
-        block::STONE | block::COBBLESTONE | block::SANDSTONE | block::COMMONS_STONE | block::HEARTH | block::STONE_MILL
+        block::STONE | block::COBBLESTONE | block::SANDSTONE | block::COMMONS_STONE | block::HEARTH | block::STONE_MILL | block::BLOOMERY
         | block::COAL_ORE | block::IRON_ORE | block::DIAMOND_ORE
         | block::COAL_BLOCK | block::IRON_BLOCK | block::DIAMOND_BLOCK
         | block::DEEPSLATE_COAL_ORE
@@ -2234,6 +2235,24 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
                 && at(2, 0) == planks && at(2, 1) == stick && at(2, 2) == planks
             {
                 return Some(ItemStack::new_block(block::SAWMILL, 1));
+            }
+        }
+
+        // Tier 3 S5 — Bloomery (T §5.4): 6 cobblestone, 2 copper ingots and 1 furnace.
+        //   C C C
+        //   K F K
+        //   C C C
+        // Cobblestone, not stone: mining stone drops cobblestone, the Stone Mill puts out
+        // cobblestone, and nothing in Survival turns it back into stone. The pattern is its own mirror.
+        {
+            let cobble = CraftSlot::Block(block::COBBLESTONE);
+            let copper = CraftSlot::Material(MaterialId::CopperIngot);
+            let furnace = CraftSlot::Block(block::FURNACE);
+            let at = |r: usize, c: usize| grid[min_r + r][min_c + c];
+            if (0..3).all(|c| at(0, c) == cobble && at(2, c) == cobble)
+                && at(1, 0) == copper && at(1, 1) == furnace && at(1, 2) == copper
+            {
+                return Some(ItemStack::new_block(block::BLOOMERY, 1));
             }
         }
 

@@ -109,6 +109,8 @@ mod c3d_welcome_tests; // Tier 3 S2 B5a (T §7.3, §11.3): the Welcome, Mirror a
 #[cfg(test)]
 mod c5_claim_tests; // Tier 3 S3 C5a (T §11.3): the free claim on the wire, Mirror, on a real client.
 #[cfg(test)]
+mod c3d_bloomery_client_tests; // Tier 3 S5 (review M4): a Strict seat's own bag and chest view at the Bloomery's fuel chest, dedicated and lent.
+#[cfg(test)]
 mod strike_tests; // Tier 3 S2 B1 — a Strict seat sends no strike; a Mirror joiner's fence gate opens, nothing burns.
 #[cfg(test)]
 mod c3d_fed_tests;
