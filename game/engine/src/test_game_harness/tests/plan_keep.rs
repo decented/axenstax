@@ -130,3 +130,15 @@ fn game_harness_a_commissioned_build_binds_its_plaque() {
     let award = washed(&plan);
     assert_eq!(crate::plan_copy::body_for(&mut game.state.world, cell), Ok(award));
 }
+
+/// `GameState::fix_keep_role` on a real joined client: its world keeps nothing (the world-side half is
+/// `test_integration::plan_keep::a_joined_clients_world_keeps_nothing`).
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_joined_clients_keep_is_off() {
+    isolate_saves();
+    let (hg, _server, _slot) = joined_window_client_mode("plan-keep-joined", crate::action_identity::InventoryMode::Mirror);
+    assert!(hg.state.joined());
+    assert_eq!(hg.state.world.plan_keep.role(), KeepRole::Off);
+    assert!(hg.state.world.plan_keep.is_empty());
+}

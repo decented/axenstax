@@ -78,7 +78,6 @@ impl PlanKeep {
         self.plaques.clear();
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the keep's save (S6a step F2)"))]
     pub fn is_empty(&self) -> bool {
         self.bodies.is_empty() && self.plaques.is_empty()
     }
@@ -94,13 +93,11 @@ impl PlanKeep {
     }
 
     /// Every binding, by cell.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the keep's save (S6a step F2)"))]
     pub fn bindings(&self) -> impl Iterator<Item = (Cell, PlaquePlan)> + '_ {
         self.plaques.iter().map(|(&c, &p)| (c, p))
     }
 
     /// Every stored body, by marker.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the keep's save (S6a step F2)"))]
     pub fn bodies(&self) -> impl Iterator<Item = ([u8; 32], &[u8])> + '_ {
         self.bodies.iter().map(|(&m, b)| (m, &b[..]))
     }
