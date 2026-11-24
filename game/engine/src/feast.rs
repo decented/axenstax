@@ -255,9 +255,15 @@ pub fn name_at(x: i32, z: i32) -> String {
     h ^= h >> 29;
     h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h ^= h >> 32;
-    let first = FIRST[(h & 15) as usize];
-    let second = SECOND[((h >> 8) & 15) as usize];
-    format!("The Feast of {first} {second}")
+    format!("The Feast of {}", two_words(h as u8, (h >> 8) as u8))
+}
+
+/// Tier 3 S6a (decision 1) — two words from the Feast lists: the first from the low four bits of `a`, the
+/// second from the low four bits of `b` ("Long Hollow"). 256 names. A Feast is named from its column
+/// ([`name_at`]); a kept Plan, and each link of its lineage, from the first two bytes of a hash
+/// (`plan_wash`). The lists stay private to this module.
+pub fn two_words(a: u8, b: u8) -> String {
+    format!("{} {}", FIRST[usize::from(a & 15)], SECOND[usize::from(b & 15)])
 }
 
 /// "The Feast of Long Hollow, 5 guests." (the holder's toast, and a Feast
@@ -467,6 +473,40 @@ mod tests {
             .map(|i| Guest { kind: GuestKind::Player(i), pos: Vec3::new(1.0 + i as f32 * 0.1, 64.0, 0.0) })
             .collect();
         assert_eq!(hold(CELL, Some(&bread(64)), &many, false).unwrap().guests, 255);
+    }
+
+    /// Tier 3 S6a — `name_at` goes through `two_words` and names every Feast as it did before: a few
+    /// names pinned from the code as it stood before the split.
+    #[test]
+    fn the_feast_names_are_unchanged_by_the_two_word_split() {
+        for (x, z) in [(0, 0), (10, -4), (-37, 912), (1 << 20, -(1 << 19))] {
+            let mut h = (x as u32 as u64).wrapping_mul(0x9E37_79B1_85EB_CA87) ^ (z as u32 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+            h ^= h >> 29;
+            h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            h ^= h >> 32;
+            let old = format!("The Feast of {} {}", FIRST[(h & 15) as usize], SECOND[((h >> 8) & 15) as usize]);
+            assert_eq!(name_at(x, z), old, "({x}, {z})");
+        }
+        assert_eq!(two_words(0, 0), "Long Hollow");
+        assert_eq!(two_words(0x3F, 0x1F), "Sunny Steading", "the high bits are ignored");
+        assert_eq!(two_words(7, 11), "Amber Wood");
+    }
+
+    /// Tier 3 S6a — every one of the 256 two-word names is a word of each list, and none is a money word.
+    #[test]
+    fn two_words_are_from_the_feast_lists_and_hold_no_money_word() {
+        let banned: std::collections::HashSet<&str> = crate::copy_lint::BANNED_MONEY_WORDS.iter().copied().collect();
+        let mut names = std::collections::HashSet::new();
+        for a in 0..=255u8 {
+            for b in 0..=255u8 {
+                let name = two_words(a, b);
+                let (first, second) = name.split_once(' ').expect("two words");
+                assert!(FIRST.contains(&first) && SECOND.contains(&second), "{name}");
+                assert!(!banned.contains(first.to_lowercase().as_str()) && !banned.contains(second.to_lowercase().as_str()), "{name}");
+                names.insert(name);
+            }
+        }
+        assert_eq!(names.len(), 256);
     }
 
     #[test]

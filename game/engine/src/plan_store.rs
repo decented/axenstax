@@ -15,14 +15,17 @@ fn cache_key(marker: [u8; 32]) -> String {
         hex::encode(marker)
     }
 }
-fn builtin(marker: [u8; 32]) -> Option<PlanData> {
+/// The Plans every client resolves without a stored body (Tier 3 S6a: with the bundled registry, the
+/// shipped Plans whose awarded forms a world may keep, `plan_wash::shipped_plans`).
+pub(crate) fn builtin_plans() -> [PlanData; 3] {
     [
         crate::satoshi::starter_hut_plan(),
         PlanData::debug_3x3_stone(),
         PlanData::small_hut(),
     ]
-    .into_iter()
-    .find(|p| crate::plan::marker(p) == marker)
+}
+fn builtin(marker: [u8; 32]) -> Option<PlanData> {
+    builtin_plans().into_iter().find(|p| crate::plan::marker(p) == marker)
 }
 fn decode(bytes: &[u8], marker: [u8; 32]) -> Option<PlanData> {
     use bincode::Options;

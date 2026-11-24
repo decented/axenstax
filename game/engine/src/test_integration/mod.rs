@@ -27,6 +27,7 @@ mod region_people; // Living world Tier 2 S10 — a joiner is told b and u per r
 mod growth_after_reload; // Living world Tier 2 S4/S8 review: crops grow after a reload at any tick phase.
 mod use_record; // Living world Tier 2 S3 — the use record, nights slept and Worn Paths: save, joiner, lending host.
 mod plan_builds; // Living world Tier 2 S4 — Plan build counts: completion on every path, save, digest.
+mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque: binding, retiring, the sweep, the lookup.
 mod plot_succession; // Living world Tier 2 S5 — joiners' Plots, last seen and succession: claims, protection, pass-on, save.
 mod site_board; // Living world Tier 2 S7 — Site Boards: joiner ops, shown lists, reach, surge, break, save.
 pub mod market_hub;

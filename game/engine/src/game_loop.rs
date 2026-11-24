@@ -859,6 +859,7 @@ impl super::GameState {
         let link = host.invite_link(now).map_err(str::to_string)?;
         let warn = !crate::nat::candidates::reachable_beyond_lan(host.candidates());
         self.hosted_server = Some(server);
+        self.fix_keep_role();
         // `replace`, not assignment: a previous host would be dropped here, and
         // dropping one waits on its relay worker (see `retire`).
         crate::online_prep::retire(self.online_host.replace(host));
@@ -3453,6 +3454,7 @@ impl super::GameState {
     /// the host's `JoinAccept` (T2-9).
     fn apply_world_rules(&mut self, meta: &crate::save::WorldMeta) {
         self.world.apply_meta_rules(meta);
+        self.fix_keep_role();
         self.explosives_enabled = meta.explosives_enabled;
         self.fire_spread_enabled = meta.fire_spread_enabled;
     }
@@ -4558,6 +4560,22 @@ impl super::GameState {
     /// or on the web build, which run no lending server.
     pub(crate) fn sim_lent(&self) -> bool {
         self.hosted_server.as_ref().is_some_and(|hs| hs.lends_host_world())
+    }
+
+    /// Tier 3 S6a (decision 2) — fix this world's keep role from the session kind: a joined client's world
+    /// keeps nothing (`Off`); the client world of a two-world `--no-lend` host sleeps (`Asleep`), as its
+    /// owning server's does (`HostedServer::start_inner`); every other world keeps. Run at every world entry
+    /// (`apply_world_rules`, before any column is generated) and when a hosted server is attached. Not the
+    /// `--no-lend` flag itself: a standalone session in a process that carries it keeps as usual.
+    pub(crate) fn fix_keep_role(&mut self) {
+        let role = if self.joined() {
+            crate::plan_keep::KeepRole::Off
+        } else if self.hosted_server.as_ref().is_some_and(crate::hosted_server::HostedServer::mirrors_host_plots) {
+            crate::plan_keep::KeepRole::Asleep
+        } else {
+            crate::plan_keep::KeepRole::Keeps
+        };
+        self.world.plan_keep.set_role(role);
     }
 
     /// MP-D2a — has this client joined someone else's world? Then it runs no
@@ -10090,6 +10108,7 @@ impl super::GameState {
                                 .unwrap_or_default();
                             log::info!("Hosting over Fray (room code {code})");
                             self.hosted_server = Some(server);
+                            self.fix_keep_role();
                             // Queued, not set: the world reset below clears
                             // `toast`, and toasts draw only while Playing.
                             self.entry_toast.queue(

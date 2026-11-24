@@ -442,6 +442,10 @@ impl OwnedSimParts {
             events: Vec::new(),
         };
         hs.set_host_world_for_test(crate::hosted_server::HostWorld::Lent);
+        // Tier 3 S6a — the owning server with a local seat that loaded this world slept its keep; a lending
+        // host client's own world keeps (`GameState::fix_keep_role`).
+        let mut parts = parts;
+        parts.world.plan_keep.set_role(crate::plan_keep::KeepRole::Keeps);
         parts
     }
 

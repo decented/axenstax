@@ -784,6 +784,11 @@ pub struct World {
     /// flag — derived from village_anchors on load (a plaque inside
     /// any village's radius is presumed procgen).
     pub procgen_plaque_sources: ahash::AHashSet<(i32, i32, i32)>,
+    /// Tier 3 S6a (decisions 2 to 4) — the washed copy of the Plan behind every plaque this world
+    /// installed, deflated, and each plaque cell's binding (`plan_keep`). Its role is fixed when the world
+    /// is entered. Emptied by [`World::clear`] (the role stays); a generation twin starts with an empty one.
+    /// In memory only until S6a step F2 saves it.
+    pub plan_keep: crate::plan_keep::PlanKeep,
     /// Spec 40 §5 (2026-06-18) — world cells to skip when meshing (render-only:
     /// block DATA is untouched, so raycast / charging / collapse / save are all
     /// unaffected). Used to hide a block while it's blown up in the Workshop so
@@ -1051,6 +1056,7 @@ impl World {
             exhibits: Vec::new(),
             beacon_browse_cache: Vec::new(),
             procgen_plaque_sources: ahash::AHashSet::new(),
+            plan_keep: crate::plan_keep::PlanKeep::default(),
             render_hidden: ahash::AHashSet::new(),
             brigand_hideouts: AHashMap::new(),
             salt_licks: ahash::AHashSet::new(),
@@ -1448,6 +1454,15 @@ impl World {
     /// would see calls it; a raw write to a side table must call it too.
     pub fn mark_edited(&mut self, pos: (i32, i32, i32)) {
         note_edit(&mut self.edited_columns, self.worldgen_depth, pos);
+    }
+
+    /// Tier 3 S6a (tests) — run `f` as world generation runs: every write inside has `edit` false.
+    #[cfg(test)]
+    pub(crate) fn with_worldgen<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.worldgen_depth += 1;
+        let out = f(self);
+        self.worldgen_depth -= 1;
+        out
     }
 
     /// Phase B2b — run `f` with edit tracking paused: a save restore puts back
@@ -2255,6 +2270,8 @@ impl World {
         self.raid_scheduler = crate::raid::RaidScheduler::new();
         self.raid_kills.clear();
         self.procgen_plaque_sources.clear();
+        // Tier 3 S6a — the kept Plans and their bindings go with the plaque rows; the role is the session's.
+        self.plan_keep.clear();
         self.brigand_hideouts.clear();
         self.bounties.clear();
         self.bounty_next_id = 0;
@@ -2765,6 +2782,15 @@ impl World {
         // Place with it at once (T §3.1, §7.5). Outside `edit` on purpose; one id compare.
         if was == block::HEARTH && block != block::HEARTH {
             self.hearth_cleared((x, y, z));
+        }
+        // Tier 3 S6a (decision 4 a) — a binding never outlives its plaque block: a plaque block that leaves
+        // the cell, by any path (a break by any seat, a blast, a command, a received change, and world-gen
+        // too: a generated block written over a plaque), takes the cell's binding, lineage row and generated
+        // flag with it; and a plaque block that arrives starts with none (its installer writes the block
+        // first and the row and binding after; a hand-placed Mason's Mark has neither). Outside `edit` on
+        // purpose, in the Site Board's form. Only in a world that keeps (`plan_keep::KeepRole::Keeps`).
+        if (was == block::ARCHITECT_PLAQUE) != (block == block::ARCHITECT_PLAQUE) && self.plan_keep.keeps() {
+            crate::plan_keep::retire_cell(self, (x, y, z));
         }
         if edit {
             self.mark_edited((x, y, z));

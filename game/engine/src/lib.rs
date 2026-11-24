@@ -325,6 +325,9 @@ mod site_board_ui; // Living world Tier 2 S7 — the Site Board window.
 mod site_board_client; // Living world Tier 2 S7 — the client half: where a window's op goes.
 mod crew_mood; // Living world Tier 2 S7 — villagers' moods from a place's bloom (spec §7).
 mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been built here (spec §4).
+mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
+mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque, kept in world state (decisions 2 to 4).
+mod plan_wash; // Tier 3 S6a — the washed copy of a Plan, and the shipped Plans' awarded forms (decision 1).
 mod commons; // Living world S3 — Commons footprints and the Plot/Commons overlap rule (spec §4).
 mod growth;
 mod campfire;

@@ -182,6 +182,9 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "solo_hosted.rs"]
     mod solo_hosted;
+    // Tier 3 S6a — the keep through the real game: each execution, the --no-lend flag, a commission.
+    #[path = "plan_keep.rs"]
+    mod plan_keep;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "sim_death.rs"]
     mod sim_death;

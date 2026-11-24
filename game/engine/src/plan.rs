@@ -2235,6 +2235,9 @@ pub fn complete_build(
         (plaque_x, plaque_y, plaque_z),
         ArchitectPlaqueData::from_plan_with_credit(&data.plan, data.builder_credit.clone()),
     );
+    // Tier 3 S6a (decision 3) — the cell the plaque was actually written to is bound to the build's washed
+    // body (none when that is not keepable), replacing whatever was bound there; its generated flag goes.
+    crate::plan_keep::install_built(world, plaque_cell, &data.plan);
     Some(CompletedBuild {
         plaque: Some((plaque_x, plaque_y, plaque_z)),
         leftovers,
