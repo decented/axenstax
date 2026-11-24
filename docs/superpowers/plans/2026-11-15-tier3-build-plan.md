@@ -1284,7 +1284,10 @@ today (a local seat's build, an NPC commission, a village; part 3 R9), and build
    has its own marker (`plan::marker`); the original's layout and private marker are untouched (B10). `washed` is
    idempotent and `plan_wash::is_washed(b)` is `washed(b) == *b`. The design hash is B §3.2's
    (`SHA-256("AxeNStax/plan-design/v1" || version || width || depth || height || cells)`), built here and reused by
-   S11. The two words come from the Feast lists through a new `feast::two_words(a: u8, b: u8)` (the lists stay
+   S11. **As built (F1a):** `plan_wash::design_hash`; `version`, `width`, `depth` and `height` one byte each, then
+   each cell in stored order as five bytes, `rx`, `ry`, `rz` and the block id as a little-endian `u16`, with no
+   length prefix (every record is the same width, so two different shapes cannot give the same bytes); pinned by
+   `the_design_hash_of_a_fixed_plan_is_this_digest`, whose digest was computed outside the engine. The two words come from the Feast lists through a new `feast::two_words(a: u8, b: u8)` (the lists stay
    private).
    **Why washed, when S6a sends nothing:** the keep is saved, exported, forked and handed over, and S6b will send
    it; a Plan's title is free text, and a copy would carry it to another player outside the comms level. B §3.5
