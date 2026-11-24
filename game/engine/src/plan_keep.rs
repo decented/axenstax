@@ -56,6 +56,9 @@ pub struct PlanKeep {
     bodies: BTreeMap<[u8; 32], Box<[u8]>>,
     plaques: BTreeMap<Cell, PlaquePlan>,
     role: KeepRole,
+    /// What a save held when this world was restored asleep: carried, and saved back byte for byte
+    /// (`plan_keep_save::capture`), `None` included. `None` here when the world was not restored asleep.
+    carried: Option<Option<crate::plan_keep_save::SavedPlanKeep>>,
 }
 
 impl PlanKeep {
@@ -76,6 +79,17 @@ impl PlanKeep {
     pub fn clear(&mut self) {
         self.bodies.clear();
         self.plaques.clear();
+        self.carried = None;
+    }
+
+    /// A sleeping world's restore: carry the save's field as it is (decision 2).
+    pub(crate) fn carry(&mut self, saved: Option<crate::plan_keep_save::SavedPlanKeep>) {
+        self.carried = Some(saved);
+    }
+
+    /// The field a sleeping world was restored with, if it was.
+    pub(crate) fn carried(&self) -> Option<&Option<crate::plan_keep_save::SavedPlanKeep>> {
+        self.carried.as_ref()
     }
 
     #[cfg(test)]
@@ -104,14 +118,12 @@ impl PlanKeep {
     }
 
     /// Write `bytes` under `marker`, whatever was stored there, without binding anything. For the restore
-    /// (S6a F2) and for tests that spoil a stored body.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the keep's restore (S6a step F2)"))]
+    /// (`plan_keep_save`) and for tests that spoil a stored body.
     pub(crate) fn store_raw(&mut self, marker: [u8; 32], bytes: Box<[u8]>) {
         self.bodies.insert(marker, bytes);
     }
 
-    /// Point `cell` at `marker` without touching the bodies. For the restore (S6a F2) and for tests.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the keep's restore (S6a step F2)"))]
+    /// Point `cell` at `marker` without touching the bodies. For the restore (`plan_keep_save`) and for tests.
     pub(crate) fn bind_raw(&mut self, cell: Cell, binding: PlaquePlan) {
         self.plaques.insert(cell, binding);
     }
@@ -158,8 +170,73 @@ pub fn deflate(bytes: &[u8]) -> Box<[u8]> {
 /// expansion ever being held. `None` too when the deflate stream does not end cleanly or anything follows it.
 pub fn inflate_bounded(blob: &[u8], max: u64) -> Option<Vec<u8>> {
     let mut decoder = flate2::bufread::DeflateDecoder::new(blob);
-    let out = crate::save::read_bounded(&mut decoder, max).ok()?;
+    #[cfg(test)]
+    let out = {
+        let max = INFLATE_FOR_TEST.with(|c| c.get().0).map_or(max, |bound| bound.min(max));
+        let mut counted = Counted { inner: &mut decoder, read: 0 };
+        let out = crate::save::read_bounded(&mut counted, max);
+        let read = counted.read;
+        INFLATE_FOR_TEST.with(|c| {
+            let (bound, n, _) = c.get();
+            c.set((bound, n + 1, read));
+        });
+        out
+    };
+    #[cfg(not(test))]
+    let out = crate::save::read_bounded(&mut decoder, max);
+    let out = out.ok()?;
     decoder.into_inner().is_empty().then_some(out)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`InflateForTest`]: an injected bound, how many inflations ran, and the bytes the last one read from
+    /// the inflater, on the calling thread.
+    static INFLATE_FOR_TEST: std::cell::Cell<(Option<u64>, u64, u64)> = const { std::cell::Cell::new((None, 0, 0)) };
+}
+
+/// A reader that counts the bytes read through it.
+#[cfg(test)]
+struct Counted<R> {
+    inner: R,
+    read: u64,
+}
+
+#[cfg(test)]
+impl<R: std::io::Read> std::io::Read for Counted<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read += n as u64;
+        Ok(n)
+    }
+}
+
+/// A test's view of [`inflate_bounded`] on the calling thread until the guard drops: a smaller bound
+/// injected, a count of inflations from zero, and the bytes the last one read from the inflater.
+#[cfg(test)]
+pub(crate) struct InflateForTest((Option<u64>, u64, u64));
+
+#[cfg(test)]
+impl InflateForTest {
+    /// Inject `bound` (`u64::MAX` injects none) and count from zero.
+    pub(crate) fn set(bound: u64) -> Self {
+        InflateForTest(INFLATE_FOR_TEST.with(|c| c.replace((Some(bound), 0, 0))))
+    }
+
+    pub(crate) fn inflations() -> u64 {
+        INFLATE_FOR_TEST.with(|c| c.get().1)
+    }
+
+    pub(crate) fn last_read() -> u64 {
+        INFLATE_FOR_TEST.with(|c| c.get().2)
+    }
+}
+
+#[cfg(test)]
+impl Drop for InflateForTest {
+    fn drop(&mut self) {
+        INFLATE_FOR_TEST.with(|c| c.set(self.0));
+    }
 }
 
 // ── Admission (decision 5) ──────────────────────────────────────────

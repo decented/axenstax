@@ -129,6 +129,8 @@ fn scrub_save(save: &mut WorldSave) {
         dispensers: _, rig_clips: _, local_personal: _, quest_world: _, worldgen_version: _,
         authority_clock: _, region_use: _, plan_builds: _, site_boards: _, weather_clear_until: _,
         player_offhands: _,
+        // Tier 3 S6a field 65 (the keep): names no player. Its export pass (decision 2) is step F2b's.
+        plan_keep: _,
     } = save;
 
     for plot in plots {

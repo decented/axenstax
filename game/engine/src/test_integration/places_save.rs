@@ -76,12 +76,13 @@ fn a_world_saved_before_places_loads_with_no_turn() {
     s.world.place_player_block(5, 64, 5, block::STONE);
     s.try_save().unwrap();
 
-    // The world this build wrote, cut back to what footer 72 held: field 64 was one None byte.
+    // The world this build wrote, cut back to what footer 72 held: no field 65, and field 64 was one
+    // None byte.
     let path = world_dir("old").join("world.dat");
     let bytes = std::fs::read(&path).unwrap();
     let (body, version) = split_save_footer(&bytes);
-    assert_eq!(version, Some(76));
-    let mut body = body.to_vec();
+    assert_eq!(version, Some(crate::save_format::SAVE_FORMAT_VERSION));
+    let mut body = crate::save::body_before_plan_keep(body);
     assert_eq!(body.pop(), Some(0), "a pace-0 world with no machine writes field 64 as None");
     body.extend_from_slice(&footer_bytes(72));
     std::fs::write(&path, body).unwrap();
@@ -108,7 +109,7 @@ fn a_world_saved_before_places_loads_with_no_turn() {
     back.try_save().unwrap();
     let again = saved_world_save("old");
     assert!(again.places.is_none(), "still no carrier");
-    assert_eq!(split_save_footer(&std::fs::read(&path).unwrap()).1, Some(76));
+    assert_eq!(split_save_footer(&std::fs::read(&path).unwrap()).1, Some(crate::save_format::SAVE_FORMAT_VERSION));
 }
 
 // ── The carrier, and when it is there ───────────────────────────────────────

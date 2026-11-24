@@ -4122,6 +4122,7 @@ impl GameServer {
             weather_clear_until: self.saved_clock().clear_hold_for_save(),
             player_offhands: None,
             places: crate::places_save::capture(&self.world),
+            plan_keep: crate::plan_keep_save::capture(&self.world),
             exhibits: self.world.exhibits.clone(),
             composters: self
                 .world

@@ -135,6 +135,9 @@ pub(super) fn save_holds_a_plan_author(save: &WorldSave) -> bool {
         block_authors: _, region_use: _, plan_builds: _, plot_succession: _, site_boards: _,
         // Field 64 holds the Place table (cells, counts, keys): no Plan, no item.
         places: _,
+        // Field 65 (the keep) holds deflated Plan bodies. BRIDGE: scanned for authors by S6a step F2b
+        // (decision 2's export preflight); until then nothing here reads it.
+        plan_keep: _,
     } = save;
 
     inventory.iter().any(saved_slot_names_an_author)

@@ -214,6 +214,7 @@ fn neutral_save(seed: u32) -> WorldSave {
         weather_clear_until: None,
         player_offhands: None,
         places: None,
+        plan_keep: None,
     }
 }
 

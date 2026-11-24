@@ -121,6 +121,7 @@ const TICK_PATH_FILES: &[&str] = &[
     // Tier 3 S6a — the keep: what a plaque is bound to, what the sweep retires, what a copy is given.
     "plan_wash.rs",
     "plan_keep.rs",
+    "plan_keep_save.rs",
     "plan_copy.rs",
 ];
 

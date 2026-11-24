@@ -26,7 +26,7 @@ pub(super) fn host() -> TestHost {
     h
 }
 
-fn link(name: &str, hash: [u8; 32]) -> DerivationLink {
+pub(super) fn link(name: &str, hash: [u8; 32]) -> DerivationLink {
     DerivationLink { author_npub: String::new(), plan_name: name.into(), license: PlanLicense::default(), captured_at: 0, plan_hash: hash }
 }
 
@@ -63,7 +63,7 @@ pub(super) fn plaque_of(world: &World, plan: &PlanData, at: Cell) -> Option<Cell
 
 /// A floor under the footprint (so the columns are loaded), the anchor, and the real machine step until the
 /// build is done. Returns the plaque's cell.
-fn build(h: &mut TestHost, plan: &PlanData, at: Cell) -> Cell {
+pub(super) fn build(h: &mut TestHost, plan: &PlanData, at: Cell) -> Cell {
     for x in 0..i32::from(plan.width) {
         for z in 0..i32::from(plan.depth) {
             h.set_block(at.0 + x, at.1, at.2 + z, block::STONE);
@@ -414,10 +414,14 @@ fn a_body_shared_by_two_plaques_outlives_the_first() {
     assert!(h.server.world.plan_keep.is_empty(), "gone with the last");
 }
 
-/// In memory. Left for S6a step F2: "after a reopen both plaques give the copy".
+/// The stored blob under a marker is spoiled; before anyone presses Copy the same design is built again
+/// elsewhere; after a reopen both plaques give the copy.
 #[test]
 fn a_second_build_of_a_design_whose_stored_bytes_were_damaged_repairs_them() {
-    let mut h = host();
+    let _g = crate::save::WorldsRootGuard::new("plan-keep-repair");
+    let mut server = crate::server::GameServer::new(0, "repair".into(), 42);
+    server.simulates_block_machines = true;
+    let mut h = TestHost::adopt(server);
     let plan = design("Spoiled", 3);
     let award = washed(&plan);
     let a = build(&mut h, &plan, (6, Y, 6));
@@ -427,6 +431,11 @@ fn a_second_build_of_a_design_whose_stored_bytes_were_damaged_repairs_them() {
     assert_eq!(h.server.world.plan_keep.stored(&marker(&award)), Some(&want[..]), "the bind wrote its own bytes");
     assert_copies(&mut h.server.world, a, &award, "the first plaque");
     assert_copies(&mut h.server.world, b, &award, "the second plaque");
+    h.server.try_save().unwrap();
+    let mut back = crate::server::GameServer::new(0, "repair".into(), 42);
+    back.initial_load().unwrap();
+    assert_copies(&mut back.world, a, &award, "the first plaque after a reopen");
+    assert_copies(&mut back.world, b, &award, "the second plaque after a reopen");
 }
 
 #[test]

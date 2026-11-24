@@ -576,6 +576,7 @@ pub(crate) mod tests {
             weather_clear_until: None,
             player_offhands: None,
             places: None,
+            plan_keep: None,
         }
     }
 

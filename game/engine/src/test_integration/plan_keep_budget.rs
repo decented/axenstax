@@ -36,7 +36,7 @@ const FEE: u32 = 160;
 /// A wall 32 wide and 4 high of stone (128 cells), its own self link in its chain: an award that deflates to
 /// far less than its store encoding, so a share sized in deflated bytes is passed many times over by the raw
 /// ones.
-fn wall(name: &str) -> PlanData {
+pub(super) fn wall(name: &str) -> PlanData {
     let mut p = design(name, 32);
     p.cells = (0..4u8).flat_map(|ry| (0..32u8).map(move |rx| CapturedCell { rx, ry, rz: 0, block_id: block::STONE })).collect();
     p.height = 4;
@@ -46,7 +46,7 @@ fn wall(name: &str) -> PlanData {
 
 /// The length of the bytes a bind of `plan`'s build writes: the engine's own deflated store encoding of its
 /// washed body, measured here.
-fn cost(plan: &PlanData) -> u64 {
+pub(super) fn cost(plan: &PlanData) -> u64 {
     plan_keep::deflate(&plan_keep::encode(&washed(plan))).len() as u64
 }
 
@@ -55,7 +55,7 @@ fn kept_total(w: &World) -> u64 {
 }
 
 /// Site `i`: 40 blocks apart along x, clear of each other and of the commission workstations.
-fn site(i: i32) -> Cell {
+pub(super) fn site(i: i32) -> Cell {
     (40 * i, Y, 40)
 }
 
@@ -101,7 +101,7 @@ fn auto(h: &mut TestHost, plan: &PlanData, at: Cell, inv: &mut Inventory) -> Res
 }
 
 /// A seat's Auto start with a full bag for it; asserts nothing was taken when it is refused.
-fn try_auto(h: &mut TestHost, plan: &PlanData, at: Cell) -> Result<Cell, BuildStartError> {
+pub(super) fn try_auto(h: &mut TestHost, plan: &PlanData, at: Cell) -> Result<Cell, BuildStartError> {
     let n = plan.cells.len() as u32;
     let mut inv = bag(n);
     let r = auto(h, plan, at, &mut inv);
@@ -139,7 +139,7 @@ fn confirm_into(
 }
 
 /// A Confirm with a full bag for it; asserts the bag and the treasury are untouched when it is refused.
-fn try_confirm(h: &mut TestHost, plan: &PlanData, at: Cell) -> Result<hecs::Entity, CommissionRefusal> {
+pub(super) fn try_confirm(h: &mut TestHost, plan: &PlanData, at: Cell) -> Result<hecs::Entity, CommissionRefusal> {
     prepare(h, plan, at);
     let n = plan.cells.len() as u32;
     let mut inv = bag(n);
