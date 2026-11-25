@@ -719,8 +719,9 @@ fn a_copy_costs_one_at_a_plaque_whose_places_hearth_has_been_broken() {
     let mut s = seat_at(cell);
     s.inventory.set_slot(0, Some(paper(1)));
     assert_eq!(quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap().price_line(), FREE_HERE, "before");
-    // Broken as Creative: a Survival break is refused by the intended rule, a place past Camp keeps its Hearth
-    // (`places::standing::break_rule`, "This hearth belongs to the place now."); Creative bypasses it.
+    // Broken as Creative: a Survival break is refused by the intended Hearth break rule
+    // (`places::standing::break_rule`: only a Wild or Camp place, by its founder or a member of three lived
+    // days); Creative bypasses it.
     break_hearth(&mut h.server.world, (110, 64, 90), Some(&FOUNDER), true).expect("broken");
     let p = &h.server.world.places.places[&v];
     assert!(!p.removed() && p.hearth.is_none() && p.alive(), "the village stands without its Hearth");
