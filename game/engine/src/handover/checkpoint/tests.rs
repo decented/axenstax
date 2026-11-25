@@ -391,7 +391,7 @@ fn handover_checkpoint_real_world_roundtrip_preserves_members_and_source() {
         original_save
     );
     assert_eq!(receipt.manifest_hash(), packed.manifest().digest().unwrap());
-    assert_eq!(receipt.transform_version(), 1);
+    assert_eq!(receipt.transform_version(), 2);
     assert!(
         !receipt.directory().join("world.dat").exists(),
         "inactive wrapper is not an ordinary world"
@@ -2081,4 +2081,59 @@ fn a_handover_never_carries_a_kept_body_that_names_an_author() {
         assert_eq!(crate::plan_copy::body_for(&mut w, bad), Err(crate::plan_copy::CopyRefusal::NotKept), "and reads not kept");
         assert_eq!(crate::plan_copy::body_for(&mut w, good), Ok(award.clone()), "the shipped award still copies");
     }
+}
+
+/// Tier 3 S6a, review 2 (the receiver MAJOR) — a checkpoint from a sender that did not wash its keep (a
+/// round-one sender: its `world.dat` hand-packed here, signed with correct member hashes, not packed by this
+/// sender) carries an author's npub in a kept body's derivation link while the body's title is canonical. The
+/// receiver washes before it writes: the checkpoint still lands, its `received` and `working` `world.dat`
+/// hold no byte of the npub, the authored plaque is unbound and reads not kept, the award still copies, and
+/// the receipt (which binds the washed `world.dat`) verifies again on resume.
+#[test]
+fn an_older_senders_checkpoint_with_an_author_in_its_keep_lands_washed() {
+    use crate::plan_keep_save::fixtures::{author_in_a_link, has};
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    let npub = crate::world_export::tests::key_npub();
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let award = crate::plan_wash::award_shipped(&crate::satoshi::starter_hut_plan());
+    let (bad, good) = ((3, 65, 0), (5, 65, 0));
+    let mut save = neutral_save(42);
+    save.plan_keep = Some(SavedPlanKeep {
+        bodies: vec![
+            SavedKeptPlan { marker: am, body: ablob.clone() },
+            SavedKeptPlan { marker: crate::plan::marker(&award), body: crate::plan_keep::deflate(&crate::plan_keep::encode(&award)).into_vec() },
+        ],
+        plaques: vec![
+            SavedPlaquePlan { x: bad.0, y: bad.1, z: bad.2, marker: am, generated: false },
+            SavedPlaquePlan { x: good.0, y: good.1, z: good.2, marker: crate::plan::marker(&award), generated: false },
+        ],
+    });
+    let dat = world_dat_bytes(&save);
+    assert!(has(&dat, npub.as_bytes()), "the sender's world.dat holds the npub");
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        let bytes = fs::read(dir.join("world.dat")).unwrap();
+        assert!(!has(&bytes, npub.as_bytes()), "{dir:?}: no byte of the npub");
+        let back = crate::save::read_world_save(&bytes).expect("world.dat reads");
+        let keep = back.plan_keep.as_ref().expect("Some");
+        assert!(keep.bodies.iter().all(|b| b.marker != am), "{dir:?}: the authored body is gone");
+        let mut w = World::new();
+        crate::plan_keep_save::restore(&mut w, &back);
+        assert_eq!(w.plan_keep.binding(bad), None, "{dir:?}: its plaque is unbound");
+        assert_eq!(crate::plan_copy::body_for(&mut w, bad), Err(crate::plan_copy::CopyRefusal::NotKept), "{dir:?}: and reads not kept");
+        assert_eq!(crate::plan_copy::body_for(&mut w, good), Ok(award.clone()), "{dir:?}: the award still copies");
+    }
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the washed world.dat");
 }

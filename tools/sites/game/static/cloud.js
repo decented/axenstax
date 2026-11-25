@@ -102,7 +102,7 @@
   };
 
   // --- Skin EXPORT: download the painted/selected skin as a 64x64 PNG.
-  // Mirrors world_store.exportWorld's Blob + <a download> click. `name` already
+  // A Blob + temporary <a download> click, as world_store's profileDownload. `name` already
   // carries the .png extension (built engine-side by export_skin_filename).
   window.axenstax_skin_download = async (name, bytes) => {
     try {

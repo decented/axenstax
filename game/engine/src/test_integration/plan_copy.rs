@@ -869,13 +869,13 @@ fn an_existing_plans_marker_is_unchanged() {
     );
 }
 
-/// Review of S6a, finding 5 — two plaques share one kept body, spoiled in the save. Each is opened by its
+/// Review of S6a, finding 5 — two plaques share one kept body, spoiled in the running world. Each is opened by its
 /// window only (the quote the window draws, no press): each reads "not kept", and the first quote drops the
 /// body with both bindings, as a press would. After a save and a reopen neither is bound and the body is
 /// gone, so the keep's share no longer counts it.
 #[test]
 fn two_plaques_sharing_a_damaged_body_opened_by_window_only_are_both_unbound_after_a_reopen() {
-    use super::plan_keep_save::{fresh, reopen, saved, write_saved};
+    use super::plan_keep_save::{fresh, reopen, saved};
     let _root = WorldsRootGuard::new("f4-shared-damage");
     let shared = design("Shared Damage", 3);
     let m = marker(&washed(&shared));
@@ -883,13 +883,13 @@ fn two_plaques_sharing_a_damaged_body_opened_by_window_only_are_both_unbound_aft
     let cells = [build(&mut h, &shared, (6, 64, 6)), build(&mut h, &shared, (20, 64, 6))];
     h.server.try_save().unwrap();
     drop(h);
-    let mut s = saved("dmg");
-    s.plan_keep.as_mut().unwrap().bodies.iter_mut().find(|b| b.marker == m).expect("kept once").body = vec![1, 2, 3];
-    write_saved("dmg", &s);
+    // Spoiled in the running world (the open washes a body spoiled in the save, review 2 of S6a: the
+    // world-open test covers that).
     let mut back = reopen("dmg");
     for c in cells {
         assert_eq!(back.server.world.plan_keep.binding(c).map(|b| b.marker), Some(m), "{c:?}: bound as saved");
     }
+    back.server.world.plan_keep.store_raw(m, vec![1u8, 2, 3].into_boxed_slice());
     for c in cells {
         let mut seat = seat_facing(&back.server.world, c);
         let got = quote(&mut back.server.world, &Seat { slot: &mut seat, index: 0, mode: PlayMode::Survival, web: false }, c);

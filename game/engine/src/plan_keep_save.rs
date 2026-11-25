@@ -5,12 +5,21 @@
 //!
 //! **`None` and `Some`.** `plan_keep: None` in a save means "this world's old plaques have not been migrated
 //! yet". A world restored **awake** (role [`KeepRole::Keeps`]) always saves `Some`, empty or not. A world
-//! opened **asleep** (a two-world `--no-lend` host) saves back exactly what it loaded, `None` included, byte
-//! for byte, so its migration still waits. The meaning is carried by the value, never by the footer.
+//! opened **asleep** (a two-world `--no-lend` host) is washed at rest too: when the wash drops nothing it
+//! saves back exactly what it loaded, `None` included, byte for byte, so its migration still waits; when the
+//! wash dropped something it saves the washed field. The meaning is carried by the value, never by the footer.
 //!
-//! **Restore** validates structure only and decodes no body: a binding whose body is missing is removed,
-//! and a body no binding names is removed. A body is inflated (bounded, `plan_keep::inflate_bounded`) and
-//! checked only when it is used (`plan_copy::body_for`).
+//! **Washed at rest** (review 2 of S6a, the session's privacy decision): foreign bytes never sit in a world's
+//! keep unchecked, whatever route brought them. [`wash_at_rest`] reads each body as a copy reads it (bounded
+//! inflate and decode, `plan_copy::checked`) and drops one that fails with every binding that names it, after
+//! resolving a repeated marker (the later blob) and a repeated plaque cell (the later row) as restore does. It
+//! runs at every world open (here, for every role that holds anything), at every archive import
+//! (`world_archive::unpack_world_for_import`) and in the handover receiver before it writes a byte
+//! (`handover::checkpoint::import`). It only drops: a body that passes is kept byte for byte.
+//!
+//! **Restore** then validates structure: a binding whose body is missing is removed, and a body no binding
+//! names is removed. A body is inflated again (bounded, `plan_keep::inflate_bounded`) and checked when it is
+//! used (`plan_copy::body_for`).
 //!
 //! **Migration** (decision 6): when a save whose field is `None` is restored awake, each plaque row that
 //! equals `ArchitectPlaqueData::from_plan(P)` of a shipped Plan `P` (chain, origin and no builder credit:
@@ -129,20 +138,40 @@ pub fn capture(world: &World) -> Option<SavedPlanKeep> {
 /// Put a save's keep back on `world`, after its chunks and its plaque rows are in. The world's role was
 /// fixed when it was entered: a keeping world validates the structure (or runs the migration for `None`);
 /// a sleeping world carries the field as it is; a joined client's world takes nothing.
+///
+/// Every role that holds anything washes the field at rest first ([`wash_at_rest`]). A sleeping world
+/// carries the field byte for byte only when the wash dropped nothing, and the washed field otherwise.
 pub fn restore(world: &mut World, save: &WorldSave) {
     world.plan_keep.clear();
     match world.plan_keep.role() {
         KeepRole::Off => {}
-        KeepRole::Asleep => world.plan_keep.carry(save.plan_keep.clone()),
-        KeepRole::Keeps => match &save.plan_keep {
-            None => migrate(world),
-            Some(saved) => load(world, saved),
-        },
+        KeepRole::Asleep => {
+            let mut washed = save.plan_keep.clone();
+            let carried = if wash_at_rest(&mut washed) { washed } else { save.plan_keep.clone() };
+            world.plan_keep.carry(carried);
+        }
+        KeepRole::Keeps => {
+            let mut washed = save.plan_keep.clone();
+            wash_at_rest(&mut washed);
+            match &washed {
+                None => migrate(world),
+                Some(saved) => load(world, saved),
+            }
+        }
     }
 }
 
-/// Structure only, no body decoded: every body is stored as it is (a repeated marker keeps the later
-/// blob); a repeated cell keeps its later row, resolved before any body counts as named, so the earlier
+/// A repeated plaque cell resolved as restore resolves it: the later row wins. Sorted by cell. The one rule
+/// for [`load`] and the wash (so an export can never hand a cell back to an earlier row; review 2 of S6a).
+pub(crate) fn resolve_cells(plaques: &[SavedPlaquePlan]) -> Vec<SavedPlaquePlan> {
+    let rows: std::collections::BTreeMap<(i32, i32, i32), SavedPlaquePlan> =
+        plaques.iter().map(|p| ((p.x, p.y, p.z), *p)).collect();
+    rows.into_values().collect()
+}
+
+/// Structure, on a field [`restore`] has already washed ([`wash_at_rest`]): every body is stored as it is (a
+/// repeated marker keeps the later blob); a repeated cell keeps its later row ([`resolve_cells`]), resolved
+/// before any body counts as named, so the earlier
 /// row's body is named only if another winning row names it, and the generated flag is the winning row's
 /// (review of S6a, finding 7); a binding whose body is missing is removed; a body no binding names is
 /// removed; each generated binding sets its cell's `procgen_plaque_sources` flag.
@@ -150,14 +179,10 @@ fn load(world: &mut World, saved: &SavedPlanKeep) {
     for b in &saved.bodies {
         world.plan_keep.store_raw(b.marker, b.body.clone().into_boxed_slice());
     }
-    let rows: std::collections::BTreeMap<(i32, i32, i32), PlaquePlan> = saved
-        .plaques
-        .iter()
-        .map(|p| ((p.x, p.y, p.z), PlaquePlan { marker: p.marker, generated: p.generated }))
-        .collect();
     let mut missing = 0usize;
     let mut named = BTreeSet::new();
-    for (cell, p) in rows {
+    for row in resolve_cells(&saved.plaques) {
+        let (cell, p) = ((row.x, row.y, row.z), PlaquePlan { marker: row.marker, generated: row.generated });
         if world.plan_keep.stored(&p.marker).is_none() {
             missing += 1;
             continue;
@@ -253,16 +278,16 @@ pub(crate) fn keep_names_an_author(
         .is_some_and(|k| k.bodies.iter().any(|b| export_reading(&b.body).is_some_and(|p| names(&p))))
 }
 
-/// The rewrite of field 65 for a world that leaves the machine (the export funnel, and the handover packer,
-/// `handover::checkpoint::pack`), after any preflight: every kept body is checked as at use
-/// (`plan_copy::checked`: inflates within 1 MiB with nothing after its stream, decodes with nothing left
-/// over, hashes to its marker, is keepable) and written again from its decoded form, the engine's own
-/// encoding; one that fails is removed with every binding that names its marker. So no byte of a blob the
-/// checks did not read is repacked. A repeated marker is read as restore reads it ([`load`]): the later blob
-/// is the one checked, and the earlier goes without unbinding the marker (review of S6a, finding 3). The
-/// bodies keep their order. `None` stays `None`.
-pub(crate) fn rewrite_for_export(keep: &mut Option<SavedPlanKeep>) {
-    let Some(k) = keep else { return };
+/// The one wash of field 65 (review 2 of S6a). A repeated marker keeps its later blob (as [`load`] stores
+/// it) and the earlier goes without unbinding the marker; a repeated plaque cell keeps its later row
+/// ([`resolve_cells`]); then each remaining body is checked as at use (`plan_copy::checked`: inflates within
+/// 1 MiB with nothing after its stream, decodes with nothing left over, hashes to its marker, is keepable),
+/// and one that fails is removed with every binding that names its marker. So a cell whose winning row names
+/// a failing body is left unbound, never handed back to an earlier row. `passed` sees each body that passes,
+/// with its decoded form. The bodies keep their order; the rows come back sorted by cell. Whether anything
+/// was removed (a blob, a row or a body).
+fn wash(k: &mut SavedPlanKeep, mut passed: impl FnMut(&mut SavedKeptPlan, crate::plan::PlanData)) -> bool {
+    let before = (k.bodies.len(), k.plaques.len());
     let last: HashMap<[u8; 32], usize> = k.bodies.iter().enumerate().map(|(i, b)| (b.marker, i)).collect();
     let mut failed = BTreeSet::new();
     let bodies = std::mem::take(&mut k.bodies);
@@ -272,7 +297,7 @@ pub(crate) fn rewrite_for_export(keep: &mut Option<SavedPlanKeep>) {
         }
         match crate::plan_copy::checked(&b.body, b.marker) {
             Some(body) => {
-                b.body = crate::plan_keep::deflate(&crate::plan_keep::encode(&body)).into_vec();
+                passed(&mut b, body);
                 k.bodies.push(b);
             }
             None => {
@@ -280,14 +305,84 @@ pub(crate) fn rewrite_for_export(keep: &mut Option<SavedPlanKeep>) {
             }
         }
     }
+    k.plaques = resolve_cells(&k.plaques);
     k.plaques.retain(|p| !failed.contains(&p.marker));
+    (k.bodies.len(), k.plaques.len()) != before
 }
 
-/// Whether field 65 is as [`rewrite_for_export`] leaves it, in substance: no repeated marker, and every body
-/// passes the copy check (`plan_copy::checked`). The handover packer's guard (`handover::checkpoint::pack`).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "the handover packer is native only"))]
+/// Field 65 washed at rest: [`wash`], keeping every body that passes byte for byte. Run at every world open
+/// ([`restore`]), every archive import (`world_archive::unpack_world_for_import`) and by the handover
+/// receiver before it writes (`handover::checkpoint::import`). Whether anything was removed. `None` stays
+/// `None`.
+pub(crate) fn wash_at_rest(keep: &mut Option<SavedPlanKeep>) -> bool {
+    let Some(k) = keep else { return false };
+    let dropped = wash(k, |_, _| {});
+    if dropped {
+        log::warn!("plan keep: a kept body, a repeated marker or a repeated plaque row was dropped by the wash");
+    }
+    dropped
+}
+
+/// The rewrite of field 65 for a world that leaves the machine (the export funnel, and the handover packer,
+/// `handover::checkpoint::pack`), after any preflight: [`wash`], and every body that passes is written again
+/// from its decoded form, the engine's own encoding, so no byte of a blob the checks did not read is
+/// repacked. `None` stays `None`.
+pub(crate) fn rewrite_for_export(keep: &mut Option<SavedPlanKeep>) {
+    let Some(k) = keep else { return };
+    wash(k, |b, body| b.body = crate::plan_keep::deflate(&crate::plan_keep::encode(&body)).into_vec());
+}
+
+/// Whether field 65 is as [`wash`] leaves it: no repeated marker, no repeated plaque cell, and every body
+/// passes the copy check (`plan_copy::checked`). The handover packer's guard (`handover::checkpoint::pack`)
+/// and the receipt's (`handover::checkpoint::receipt`).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "the handover is native only"))]
 pub(crate) fn is_washed(keep: &Option<SavedPlanKeep>) -> bool {
-    let Some(k) = keep else { return true };
-    let mut seen = BTreeSet::new();
-    k.bodies.iter().all(|b| seen.insert(b.marker) && crate::plan_copy::checked(&b.body, b.marker).is_some())
+    let mut copy = keep.clone();
+    let Some(k) = &mut copy else { return true };
+    !wash(k, |_, _| {})
+}
+
+/// Fixtures shared by the wash's tests (the world open, the archive import and the handover receiver).
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use crate::plan::PlanData;
+    use std::io::Write;
+
+    /// Does `needle` occur in `hay`?
+    pub(crate) fn has(hay: &[u8], needle: &[u8]) -> bool {
+        hay.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// `bytes` as a deflate stream at `level`.
+    pub(crate) fn deflate_at(bytes: &[u8], level: flate2::Compression) -> Vec<u8> {
+        let mut e = flate2::write::DeflateEncoder::new(Vec::new(), level);
+        e.write_all(bytes).unwrap();
+        e.finish().unwrap()
+    }
+
+    /// A body whose one trace of a person is `npub` in its derivation link: its title is the canonical two
+    /// words of its design (so a check of the title alone passes it), and it is stored uncompressed under its
+    /// own true marker, so the npub's bytes sit in the blob. `(body, marker, blob)`.
+    pub(crate) fn author_in_a_link(npub: &str) -> (PlanData, [u8; 32], Vec<u8>) {
+        let mut body = crate::plan_wash::washed(&crate::satoshi::starter_hut_plan());
+        body.derivation_chain[0].author_npub = npub.into();
+        assert_eq!(body.name, crate::plan_wash::washed(&body).name, "the title is canonical");
+        assert!(body.author_npub.is_empty(), "no author on the body itself");
+        assert!(!crate::plan_wash::is_award(&body), "but the link names a person");
+        let m = crate::plan::marker(&body);
+        let blob = deflate_at(&crate::plan_keep::encode(&body), flate2::Compression::none());
+        assert!(has(&blob, npub.as_bytes()), "the npub's bytes are in the blob");
+        (body, m, blob)
+    }
+
+    /// A valid award stored uncompressed: it passes the copy check, and a re-encode would change its bytes
+    /// (so only a wash that keeps a passing body byte for byte leaves it as it is). `(award, marker, blob)`.
+    pub(crate) fn loose_award(plan: &PlanData) -> (PlanData, [u8; 32], Vec<u8>) {
+        let award = crate::plan_wash::washed(plan);
+        let m = crate::plan::marker(&award);
+        let blob = deflate_at(&crate::plan_keep::encode(&award), flate2::Compression::none());
+        assert!(crate::plan_copy::checked(&blob, m).is_some(), "the loose award passes the check");
+        assert_ne!(blob, crate::plan_keep::deflate(&crate::plan_keep::encode(&award)).into_vec(), "a re-encode changes it");
+        (award, m, blob)
+    }
 }

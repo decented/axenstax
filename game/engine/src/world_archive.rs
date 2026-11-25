@@ -110,7 +110,8 @@ pub fn pack_world_for_export(
 /// Unpack a world arriving from OUTSIDE (a `.axeworld` import, a web file
 /// import, a `.axeprofile` world): identical to [`unpack_world`] but any
 /// incoming `pop_secret` is discarded and a fresh random one generated, so an
-/// imported world never shares the exporter's secret (Spec 06 §2.2).
+/// imported world never shares the exporter's secret (Spec 06 §2.2). The keep
+/// (field 65) is washed at rest (`plan_keep_save::wash_at_rest`).
 pub fn unpack_world_for_import(
     compressed: &[u8],
     world: &mut World,
@@ -123,6 +124,9 @@ pub fn unpack_world_for_import(
     save.plot_succession = None;
     // Tier 3 §11.2 — likewise no founder, member or lighter key from a hand-made file.
     crate::places_save::scrub_for_export(&mut save.places);
+    // Tier 3 S6a (review 2) — the keep (field 65) is washed at rest before the import writes it anywhere:
+    // a body that fails the copy check, and every binding naming it, never reach this machine's world.
+    crate::plan_keep_save::wash_at_rest(&mut save.plan_keep);
     Ok((meta, save, images))
 }
 

@@ -67,8 +67,9 @@ extern "C" {
     #[wasm_bindgen(js_name = axenstax_delete_world, catch)]
     async fn js_delete_world(pubkey: String, name: String) -> Result<JsValue, JsValue>;
 
-    // `axenstax_export_world` (raw-blob download) is deliberately NOT bound:
-    // the raw blob carries the PoP secret. `export_world_wasm` re-packs.
+    // No raw-blob download exists (`world_store.js` removed its unused
+    // `axenstax_export_world`, Tier 3 S6a review 2): the raw blob carries the
+    // PoP secret and an unwashed keep. `export_world_wasm` re-packs.
 
     // "Take your worlds to native" — download a packed `.axeprofile` bundle.
     // `name` already carries the extension (built by `profile_filename`).

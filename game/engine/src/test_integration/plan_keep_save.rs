@@ -119,7 +119,7 @@ fn draws_village_line(w: &World, cell: Cell) -> bool {
     let mut texts = Vec::new();
     for _ in 0..4 {
         let out = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
-            crate::plan_ui::show_plaque_dialog(ctx, &viewport, 0, &view, &mut None);
+            crate::plan_ui::show_plaque_dialog(ctx, &viewport, 0, &view, &mut None, None);
         });
         texts = out.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::Text(t) => Some(t.galley.text().to_string()), _ => None }).collect();
     }
@@ -248,11 +248,13 @@ fn a_valid_body_that_no_binding_names_is_dropped_on_load() {
     assert!(try_confirm(&mut reopen("w"), &c, site(3)).is_ok(), "Confirm");
 }
 
-/// A blob that would inflate past 1 MiB and a body with a typed title under its own marker: both are loaded
-/// and saved back unread, and neither is ever given as a copy (decision 1's stated scope, pinned).
+/// Washed at rest (review 2 of S6a: the session's privacy decision, which replaces "the load decodes no kept
+/// body"): a blob that would inflate past 1 MiB and a body with a typed title under its own marker are both
+/// read at the open, under the copy check's bound, and dropped with their bindings; neither is ever given as
+/// a copy, and an immediate save holds neither.
 #[test]
-fn load_decodes_no_kept_body() {
-    let _g = WorldsRootGuard::new("keep-load-decodes-nothing");
+fn a_world_open_washes_every_kept_body() {
+    let _g = WorldsRootGuard::new("keep-load-washes");
     let mut h = fresh("w");
     let (cbig, ctyped) = ((6, Y + 1, 6), (9, Y + 1, 6));
     let big = plan_keep::deflate(&vec![0u8; 3 << 20]).to_vec();
@@ -266,15 +268,90 @@ fn load_decodes_no_kept_body() {
     h.server.world.plan_keep.store_raw(tm, blob(&typed).into_boxed_slice());
     h.server.world.plan_keep.bind_raw(ctyped, PlaquePlan { marker: tm, generated: false });
     h.server.try_save().unwrap();
-    let before = field_bytes("w");
-    let _count = plan_keep::InflateForTest::set(u64::MAX);
+    let before = saved("w").plan_keep.unwrap();
+    assert_eq!(before.bodies.len(), 2, "both were saved");
     let mut back = reopen("w");
-    assert_eq!(plan_keep::InflateForTest::inflations(), 0, "the load inflated nothing");
-    back.server.try_save().unwrap();
-    assert_eq!(field_bytes("w"), before, "saved back as it was");
-    assert_eq!(back.server.world.plan_keep.stored(&[7; 32]), Some(&big[..]));
+    let w = &back.server.world;
+    assert!(w.plan_keep.stored(&[7; 32]).is_none() && w.plan_keep.stored(&tm).is_none(), "the open dropped both bodies");
+    assert!(w.plan_keep.binding(cbig).is_none() && w.plan_keep.binding(ctyped).is_none(), "and their bindings");
     assert_eq!(body_for(&mut back.server.world, cbig), Err(CopyRefusal::NotKept), "the bomb is never a copy");
     assert_eq!(body_for(&mut back.server.world, ctyped), Err(CopyRefusal::NotKept), "nor the typed title");
+    back.server.try_save().unwrap();
+    assert_eq!(saved("w").plan_keep, Some(SavedPlanKeep::default()), "an immediate save holds neither");
+}
+
+/// Review 2 of S6a (washed at rest, the plain open): an author's npub sits in a kept body's derivation link
+/// while its title is the canonical two words, stored uncompressed beside a real award. Opening the world and
+/// saving it leaves no byte of the npub in `world.dat`; the authored body and its binding are gone, the award
+/// still copies.
+#[test]
+fn a_plain_open_and_save_leaves_no_author_in_the_keep() {
+    use crate::plan_keep_save::fixtures::{author_in_a_link, has};
+    let _g = WorldsRootGuard::new("keep-open-washes-author");
+    let npub = crate::world_export::tests::key_npub();
+    let good_plan = design("Open Good", 3);
+    let mut h = fresh("w");
+    let good = build(&mut h, &good_plan, (6, Y, 6));
+    h.server.try_save().unwrap();
+    drop(h);
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let ac = (20, Y + 1, 6);
+    let mut s = saved("w");
+    let keep = s.plan_keep.as_mut().unwrap();
+    keep.bodies.push(SavedKeptPlan { marker: am, body: ablob });
+    keep.plaques.push(SavedPlaquePlan { x: ac.0, y: ac.1, z: ac.2, marker: am, generated: false });
+    write_saved("w", &s);
+    assert!(has(&std::fs::read(dat("w")).unwrap(), npub.as_bytes()), "the save holds the npub");
+    let mut back = reopen("w");
+    assert!(back.server.world.plan_keep.binding(ac).is_none(), "the authored binding is gone at the open");
+    assert_eq!(body_for(&mut back.server.world, ac), Err(CopyRefusal::NotKept));
+    assert_eq!(body_for(&mut back.server.world, good), Ok(washed(&good_plan)), "the award still copies");
+    back.server.try_save().unwrap();
+    assert!(!has(&std::fs::read(dat("w")).unwrap(), npub.as_bytes()), "no byte of the npub after the save");
+    let keep = saved("w").plan_keep.unwrap();
+    assert!(keep.bodies.iter().all(|b| b.marker != am) && keep.plaques.iter().all(|p| p.marker != am), "nor its body or binding");
+}
+
+/// Review 2 of S6a (washed at rest, asleep): a sleeping world is washed too. Clean (a valid body stored
+/// uncompressed, which a re-encode would change, rows out of the engine's order): the asleep save writes the
+/// field back byte for byte. Dirty (an author's npub in a kept body's link): the asleep save writes the washed
+/// field, with no byte of the npub, the authored body and binding gone and the rest kept as it was.
+#[test]
+fn an_asleep_world_is_washed_and_carries_its_keep_byte_for_byte_only_when_nothing_was_dropped() {
+    use crate::plan_keep_save::fixtures::{author_in_a_link, has, loose_award};
+    let _g = WorldsRootGuard::new("keep-asleep-wash");
+    let npub = crate::world_export::tests::key_npub();
+    let mut h = fresh("w");
+    let good = build(&mut h, &design("Asleep Good", 3), (6, Y, 6));
+    h.server.try_save().unwrap();
+    drop(h);
+    let (_, lm, lblob) = loose_award(&design("Loose", 2));
+    let lc = (20, Y + 1, 6);
+    let mut s = saved("w");
+    let keep = s.plan_keep.as_mut().unwrap();
+    keep.bodies.push(SavedKeptPlan { marker: lm, body: lblob.clone() });
+    keep.plaques.push(SavedPlaquePlan { x: lc.0, y: lc.1, z: lc.2, marker: lm, generated: false });
+    keep.plaques.reverse();
+    write_saved("w", &s);
+    let clean = field_bytes("w");
+    open_as("w", KeepRole::Asleep).server.try_save().unwrap();
+    assert_eq!(field_bytes("w"), clean, "clean: carried byte for byte");
+
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let ac = (34, Y + 1, 6);
+    let mut s = saved("w");
+    let keep = s.plan_keep.as_mut().unwrap();
+    keep.bodies.push(SavedKeptPlan { marker: am, body: ablob });
+    keep.plaques.push(SavedPlaquePlan { x: ac.0, y: ac.1, z: ac.2, marker: am, generated: false });
+    write_saved("w", &s);
+    assert!(has(&std::fs::read(dat("w")).unwrap(), npub.as_bytes()), "the save holds the npub");
+    open_as("w", KeepRole::Asleep).server.try_save().unwrap();
+    assert!(!has(&std::fs::read(dat("w")).unwrap(), npub.as_bytes()), "dirty: no byte of the npub after the asleep save");
+    let keep = saved("w").plan_keep.unwrap();
+    assert!(keep.bodies.iter().all(|b| b.marker != am) && keep.plaques.iter().all(|p| p.marker != am), "the authored body and binding are gone");
+    assert!(keep.bodies.iter().any(|b| b.marker == lm && b.body == lblob), "the loose body is kept byte for byte");
+    assert!(keep.plaques.iter().any(|p| (p.x, p.y, p.z) == lc && p.marker == lm), "and its binding");
+    assert!(keep.plaques.iter().any(|p| (p.x, p.y, p.z) == good), "and the built plaque's");
 }
 
 // ── The migration (decision 6) ──────────────────────────────────────
@@ -487,10 +564,12 @@ fn a_never_migrated_world_opened_asleep_saves_none_and_is_migrated_when_next_ope
     assert_eq!(body_for(&mut awake.server.world, late), Err(CopyRefusal::NotKept), "nothing more is bound");
     assert_eq!(body_for(&mut awake.server.world, old), Ok(award_shipped(&hut)));
 
-    // Byte for byte, even out of the engine's order and with a body nothing binds.
+    // Byte for byte, even out of the engine's order and with a body nothing binds (a valid one: the asleep
+    // open washes too, and carries the field byte for byte only when the wash drops nothing; review 2).
     let mut s = saved("w");
     let keep = s.plan_keep.as_mut().unwrap();
-    keep.bodies.push(SavedKeptPlan { marker: [1; 32], body: vec![1, 2, 3] });
+    let (_, lm, lblob) = crate::plan_keep_save::fixtures::loose_award(&design("Unbound", 2));
+    keep.bodies.push(SavedKeptPlan { marker: lm, body: lblob });
     keep.plaques.reverse();
     keep.plaques.push(SavedPlaquePlan { x: 1, y: 2, z: 3, marker: [9; 32], generated: true });
     write_saved("w", &s);
@@ -682,7 +761,8 @@ fn anchors_from_an_older_save_that_together_pass_the_share_all_bind() {
 }
 
 /// Many highly compressible long-lineage bodies inside the share: no body is retained decoded at load (the
-/// keep holds the deflated bytes, exactly as saved, and the load inflates none), and one copy decodes one.
+/// keep holds the deflated bytes, exactly as saved; the open's wash inflates each once, review 2 of S6a, and
+/// keeps none of it), and one copy decodes one.
 #[test]
 fn the_keep_in_memory_is_its_deflated_bytes() {
     let _g = WorldsRootGuard::new("keep-deflated");
@@ -698,7 +778,7 @@ fn the_keep_in_memory_is_its_deflated_bytes() {
     let saved_keep = saved("w").plan_keep.unwrap();
     let _count = plan_keep::InflateForTest::set(u64::MAX);
     let mut back = reopen("w");
-    assert_eq!(plan_keep::InflateForTest::inflations(), 0, "the load inflates nothing");
+    assert_eq!(plan_keep::InflateForTest::inflations(), 6, "the open's wash reads each body once");
     let w = &mut back.server.world;
     let held: usize = w.plan_keep.bodies().map(|(_, b)| b.len()).sum();
     let saved_len: usize = saved_keep.bodies.iter().map(|k| k.body.len()).sum();
@@ -707,7 +787,7 @@ fn the_keep_in_memory_is_its_deflated_bytes() {
     assert!(raw > 4 * held, "decoded, they would be far larger ({raw} against {held})");
     let (cell, award) = &cells[0];
     assert_eq!(body_for(w, *cell).as_ref(), Ok(award));
-    assert_eq!(plan_keep::InflateForTest::inflations(), 1, "one copy decodes one");
+    assert_eq!(plan_keep::InflateForTest::inflations(), 7, "one copy decodes one");
 }
 
 // ── Reopen legs of the Keep group ───────────────────────────────────

@@ -1,17 +1,20 @@
-//! Durable receipt binds immutable received members and explicit transformv1.
+//! Durable receipt binds immutable received members and explicit transformv2: the receiver metadata, and
+//! `world.dat` with its keep (field 65) washed at rest (Tier 3 S6a, review 2). The receipt binds the hash of
+//! `world.dat` as written: the manifest's own when the wash dropped nothing.
 use super::super::{Error, Hash, Result, manifest::MemberKind};
 use super::import::{DurableCheckpoint, ImportBoundary, ImportObserver, observe, sync_existing};
 use super::{AdmittedManifest, files};
 use std::{fs, path::Path};
-pub(super) fn receipt_bytes(a: &AdmittedManifest, meta: Hash, admission: Hash) -> Result<Vec<u8>> {
-    let mut bytes = b"AxeNStax/handover/import-receipt/v1\0".to_vec();
-    bytes.extend_from_slice(&1u32.to_be_bytes());
+pub(super) fn receipt_bytes(a: &AdmittedManifest, meta: Hash, admission: Hash, world: Hash) -> Result<Vec<u8>> {
+    let mut bytes = b"AxeNStax/handover/import-receipt/v2\0".to_vec();
+    bytes.extend_from_slice(&2u32.to_be_bytes());
     bytes.extend_from_slice(&a.manifest().digest()?);
     bytes.extend_from_slice(&a.core().digest());
     bytes.extend_from_slice(&a.manifest().world);
     bytes.extend_from_slice(&a.manifest().transfer);
     bytes.extend_from_slice(&meta);
     bytes.extend_from_slice(&admission);
+    bytes.extend_from_slice(&world);
     bytes.extend_from_slice(&super::super::hash(&bytes));
     Ok(bytes)
 }
@@ -35,25 +38,44 @@ pub(super) fn verify_receipt(directory: &Path, a: &AdmittedManifest) -> Result<D
         return Err(Error::Invalid("retained personal manifest"));
     }
     // Immutable raw member evidence survives authorised metadata/player changes
-    // in the working copy. This milestone's transform only changes metadata.
+    // in the working copy. The transform changes the metadata, and `world.dat`
+    // only where the keep's wash dropped something: then both copies must be the
+    // same washed save, no longer than the member, and the receipt binds its hash.
+    let mut world = None;
     for m in &a.manifest().members {
         let raw = files::digest(
             files::open(&directory.join("received").join(&m.path))?,
             m.length,
         )?;
-        if raw != (m.length, m.digest) {
-            return Err(Error::Invalid("received evidence"));
+        let expected = if m.kind == MemberKind::WorldData && raw != (m.length, m.digest) {
+            let washed = super::bounded_decode::world(&files::read(
+                &directory.join("received").join(&m.path),
+                super::bounded_decode::WORLD_BYTES,
+            )?)?;
+            if !crate::plan_keep_save::is_washed(&washed.plan_keep) {
+                return Err(Error::Invalid("received evidence"));
+            }
+            raw
+        } else {
+            if raw != (m.length, m.digest) {
+                return Err(Error::Invalid("received evidence"));
+            }
+            raw
+        };
+        if m.kind == MemberKind::WorldData {
+            world = Some(expected.1);
         }
         if m.kind != MemberKind::WorldMeta {
             let working = files::digest(
                 files::open(&directory.join("working").join(&m.path))?,
                 m.length,
             )?;
-            if working != (m.length, m.digest) {
+            if working != expected {
                 return Err(Error::Invalid("working evidence"));
             }
         }
     }
+    let world = world.ok_or(Error::Invalid("received evidence"))?;
     let working = files::read(&directory.join("working/world_meta.json"), 2 * 1024 * 1024)?;
     let meta = super::bounded_decode::metadata(&working)?;
     if meta.pop_secret.is_none()
@@ -65,7 +87,7 @@ pub(super) fn verify_receipt(directory: &Path, a: &AdmittedManifest) -> Result<D
     }
     let hash = super::super::hash(&working);
     if files::read(&directory.join("receipt.dat"), 1024)?
-        != receipt_bytes(a, hash, super::super::hash(&evidence))?
+        != receipt_bytes(a, hash, super::super::hash(&evidence), world)?
     {
         return Err(Error::Invalid("import receipt checksum/binding"));
     }

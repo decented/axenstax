@@ -368,3 +368,82 @@ fn a_repeated_marker_keeps_its_later_body_on_open_and_on_both_exports() {
     }
     assert_eq!(body_for(&mut reopen("rep").server.world, cell), Ok(award), "open: the later body wins");
 }
+
+/// Review 2 of S6a (finding: raw export could resurrect the losing Plan at a repeated plaque cell). One cell
+/// holds two saved rows: first the valid award A, then a damaged body B; a second plaque binds A. Export
+/// resolves the repeated cell exactly as the open does (the later row wins) before it drops the damaged
+/// body, so the cell is unbound, never handed back to A's earlier row. The open, both exports and the
+/// reopen of each imported export agree: the cell sells nothing, and the other plaque still sells A, once.
+#[test]
+fn a_repeated_cell_whose_later_row_names_a_damaged_body_sells_nothing_on_open_export_and_reopen() {
+    let _g = WorldsRootGuard::new("keep-export-repeat-cell");
+    let (pa, pb) = (design("Cell A", 3), design("Cell B", 2));
+    let mut h = fresh("dup");
+    let cell = build(&mut h, &pa, (6, Y, 6));
+    let other = build(&mut h, &pa, (20, Y, 6));
+    h.server.try_save().unwrap();
+    drop(h);
+    let (a, mb) = (washed(&pa), marker(&washed(&pb)));
+    let ma = marker(&a);
+    let mut s = saved("dup");
+    let keep = s.plan_keep.as_mut().unwrap();
+    keep.bodies.push(SavedKeptPlan { marker: mb, body: plan_keep::deflate(b"damaged").into_vec() });
+    let at = keep.plaques.iter().position(|p| (p.x, p.y, p.z) == cell).expect("A's row at the cell");
+    assert_eq!(keep.plaques[at].marker, ma);
+    keep.plaques.insert(at + 1, SavedPlaquePlan { x: cell.0, y: cell.1, z: cell.2, marker: mb, generated: false });
+    write_saved("dup", &s);
+    let check = |name: &str, way: &str| {
+        let mut back = reopen(name);
+        let w = &mut back.server.world;
+        assert_eq!(w.plan_keep.binding(cell), None, "{way}: the cell is unbound");
+        assert_eq!(body_for(w, cell), Err(crate::plan_copy::CopyRefusal::NotKept), "{way}: the cell sells nothing");
+        assert_eq!(body_for(w, other), Ok(a.clone()), "{way}: the other plaque sells A");
+        assert_eq!(w.plan_keep.bindings().filter(|(_, p)| p.marker == ma).count(), 1, "{way}: A is bound once");
+    };
+    check("dup", "open");
+    for (way, result) in both_ways("dup") {
+        let archive = result.expect("exports");
+        let out = archived(&archive).plan_keep.expect("Some");
+        assert!(out.plaques.iter().all(|p| (p.x, p.y, p.z) != cell), "{way}: no row at the cell");
+        assert_eq!(out.plaques.iter().filter(|p| p.marker == ma).count(), 1, "{way}: A bound once");
+        assert_gone(&out, mb, way);
+        check(&import_world_native(&archive).expect("imports"), way);
+    }
+}
+
+/// Review 2 of S6a (washed at rest, the import routes): the owner's own blob of a world whose keep holds an
+/// author's npub in a body's derivation link (its title canonical), as the console's "Pull to edit" hands it
+/// over byte for byte, is imported as a `.axeworld` and as an `.axeprofile` world. Each lands with no byte of
+/// the npub in its `world.dat`, the authored body and binding gone, and the built award still copying.
+#[test]
+fn an_archive_import_washes_an_author_out_of_the_keep_before_it_writes() {
+    use crate::plan_keep_save::fixtures::{author_in_a_link, has};
+    let _g = WorldsRootGuard::new("keep-import-washes");
+    let npub = npub();
+    let plan = design("Imported Good", 3);
+    let mut h = fresh("src");
+    let good = build(&mut h, &plan, (6, Y, 6));
+    h.server.try_save().unwrap();
+    drop(h);
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let ac = (20, Y + 1, 6);
+    let mut s = saved("src");
+    let keep = s.plan_keep.as_mut().unwrap();
+    keep.bodies.push(SavedKeptPlan { marker: am, body: ablob });
+    keep.plaques.push(SavedPlaquePlan { x: ac.0, y: ac.1, z: ac.2, marker: am, generated: false });
+    write_saved("src", &s);
+    let archive = own_blob("src");
+    assert!(has(&world_dat_member(&archive), npub.as_bytes()), "the archive holds the npub");
+    let routes = [
+        (".axeworld", import_world_native(&archive).expect("imports")),
+        (".axeprofile world", crate::native_world_io::import_profile_world(&archive, "from-profile").expect("imports").0),
+    ];
+    for (way, name) in routes {
+        let dat = std::fs::read(crate::save::world_dir(&name).join("world.dat")).unwrap();
+        assert!(!has(&dat, npub.as_bytes()), "{way}: no byte of the npub");
+        let keep = saved(&name).plan_keep.expect("Some");
+        assert_gone(&keep, am, way);
+        assert!(keep.plaques.iter().any(|p| (p.x, p.y, p.z) == good), "{way}: the award stays bound");
+        assert_eq!(body_for(&mut reopen(&name).server.world, good), Ok(washed(&plan)), "{way}: and copies");
+    }
+}

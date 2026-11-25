@@ -78,8 +78,9 @@ impl DurableCheckpoint {
     pub fn working_metadata_hash(&self) -> Hash {
         self.working_meta
     }
+    /// 2: the receiver metadata, and the keep (field 65) washed at rest (Tier 3 S6a, review 2).
     pub fn transform_version(&self) -> u32 {
-        1
+        2
     }
 }
 pub struct Import {
@@ -336,6 +337,8 @@ fn extract(
         .entries()
         .map_err(|_| Error::Invalid("tar stream"))?
         .raw(true);
+    // `world.dat` as written: its length and hash (the manifest's, unless the keep's wash dropped something).
+    let mut world: Option<(u64, Hash)> = None;
     for expected in &a.manifest().members {
         let mut entry = entries
             .next()
@@ -354,9 +357,13 @@ fn extract(
         }
         let dest = raw.join(&expected.path);
         create_parent(&raw, &dest)?;
-        let hash = write_file(&dest, &mut entry, expected.length, o, Some(&mut syncs))?;
-        if hash != expected.digest {
-            return Err(Error::Invalid("member hash"));
+        if expected.kind == MemberKind::WorldData {
+            world = Some(receive_world_data(&mut entry, expected, &dest, o, &mut syncs)?);
+        } else {
+            let hash = write_file(&dest, &mut entry, expected.length, o, Some(&mut syncs))?;
+            if hash != expected.digest {
+                return Err(Error::Invalid("member hash"));
+            }
         }
         validate_member(&dest, expected, a.manifest())?;
     }
@@ -378,6 +385,7 @@ fn extract(
         }
     }
     validate_references(&raw, a)?;
+    let (world_length, world_hash) = world.ok_or(Error::Invalid("missing world member"))?;
     let mut compressed_tail = rest.inner.into_inner();
     let mut trailing = [0u8; 1];
     if compressed_tail.read(&mut trailing).map_err(|_| Error::Io)? != 0 {
@@ -408,7 +416,8 @@ fn extract(
             let json = encoded.inner;
             write_file(&to, json.as_slice(), json.len() as u64, o, Some(&mut syncs))?;
         } else {
-            write_file(&to, files::open(&from)?, member.length, o, Some(&mut syncs))?;
+            let length = if member.kind == MemberKind::WorldData { world_length } else { member.length };
+            write_file(&to, files::open(&from)?, length, o, Some(&mut syncs))?;
         }
     }
     let evidence = a.evidence();
@@ -445,7 +454,7 @@ fn extract(
         2 * 1024 * 1024,
     )?
     .1;
-    let receipt = receipt_bytes(a, meta, super::super::hash(a.evidence()))?;
+    let receipt = receipt_bytes(a, meta, super::super::hash(a.evidence()), world_hash)?;
     write_file(
         &directory.join("receipt.dat"),
         receipt.as_slice(),
@@ -454,6 +463,53 @@ fn extract(
         None,
     )?;
     Ok(())
+}
+/// Tier 3 S6a (review 2: the receiver washes at rest). `world.dat` is read into memory, never straight to
+/// disk: its length and hash are checked against the manifest, it is decoded under the importer's bound
+/// (`bounded_decode::world`), and its keep (field 65) is washed (`plan_keep_save::wash_at_rest`) before a
+/// byte is written. When the wash drops nothing the bytes are written exactly as they came (so a checkpoint
+/// from a sender that washes is received unchanged); otherwise the save is written again without what the
+/// wash dropped, so an older sender's author-bearing body never reaches `received` or `working`, and the
+/// checkpoint still lands. The written file is no longer than the member (the wash only removes). Its length
+/// and hash, which the receipt binds ([`super::receipt`]).
+fn receive_world_data(
+    entry: &mut impl Read,
+    expected: &Member,
+    dest: &Path,
+    o: &mut impl ImportObserver,
+    syncs: &mut SyncPool,
+) -> Result<(u64, Hash)> {
+    if expected.length > super::bounded_decode::WORLD_BYTES as u64 {
+        return Err(Error::Limit("world.dat bytes"));
+    }
+    let mut bytes = Vec::with_capacity(expected.length as usize);
+    (&mut *entry)
+        .take(expected.length)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Io)?;
+    if bytes.len() as u64 != expected.length {
+        return Err(Error::Invalid("short member"));
+    }
+    let mut tail = [0; 1];
+    if entry.read(&mut tail).map_err(|_| Error::Io)? != 0 {
+        return Err(Error::Invalid("long member"));
+    }
+    if super::super::hash(&bytes) != expected.digest {
+        return Err(Error::Invalid("member hash"));
+    }
+    if expected.schema != crate::save_format::SAVE_FORMAT_VERSION {
+        return Err(Error::Invalid("save schema"));
+    }
+    let mut save = super::bounded_decode::world(&bytes)?;
+    if crate::plan_keep_save::wash_at_rest(&mut save.plan_keep) {
+        bytes = crate::save_format::encode_world_save(&save).map_err(|_| Error::Invalid("save encode"))?;
+        if bytes.len() as u64 > expected.length {
+            return Err(Error::Invalid("washed world.dat longer than the member"));
+        }
+        super::bounded_decode::world(&bytes)?;
+    }
+    let hash = write_file(dest, bytes.as_slice(), bytes.len() as u64, o, Some(syncs))?;
+    Ok((bytes.len() as u64, hash))
 }
 // `pub(super)`: the handover tests call it directly with a wrong-length chunk member.
 pub(super) fn validate_member(path: &Path, member: &Member, manifest: &Manifest) -> Result<()> {
