@@ -127,10 +127,13 @@ fn game_harness_a_joined_seats_plaque_window_is_the_small_one_and_sends_nothing(
             let events = server.server.players[slot].window_events.last_number();
             let server_bag = server.server.players[slot].inventory.slots_iter().map(|s| s.cloned()).collect::<Vec<_>>();
             histogram(&sent);
+            let seq = |hg: &HeadlessGame| hg.state.remote_client.as_ref().expect("joined").next_input_seq();
+            let s0 = seq(&hg);
             for _ in 0..9 {
                 harness_step(&mut server, &mut hg);
             }
             let idle = histogram(&sent);
+            let s1 = seq(&hg);
             assert!(!idle.is_empty(), "{what}: the tap hears the client's idle traffic");
 
             // Where a button would stand: between the second line and Close, and the middle of the window.
@@ -154,9 +157,16 @@ fn game_harness_a_joined_seats_plaque_window_is_the_small_one_and_sends_nothing(
             hg.state.renderer.egui.headless_events = vec![egui::Event::PointerGone];
             harness_step(&mut server, &mut hg);
             let pressed = histogram(&sent);
-            // As many steps as the idle count (2 for A, 6 for the pointer, 1 to leave): every packet type
-            // the same number of times, so an extra packet of an idle type fails too (review 2 of S6a).
-            assert_eq!(pressed, idle, "{what}: no packet beyond the idle traffic");
+            // Full counts, not only the types (review 2 of S6a): an extra packet of an idle type fails too.
+            // The per-tick input's count follows the frame clock, so each window's is pinned to the ticks it
+            // ran (one input per tick, none extra); every other type is counted exactly against the idle
+            // window of the same nine steps.
+            let s2 = seq(&hg);
+            let input = "ClientInput".to_string();
+            assert_eq!(idle.get(&input).copied().unwrap_or(0) as u64, s1 - s0, "{what}: idle: one input per tick");
+            assert_eq!(pressed.get(&input).copied().unwrap_or(0) as u64, s2 - s1, "{what}: pressed: one input per tick, none extra");
+            let others = |h: &BTreeMap<String, usize>| h.iter().filter(|(k, _)| **k != input).map(|(k, v)| (k.clone(), *v)).collect::<BTreeMap<_, _>>();
+            assert_eq!(others(&pressed), others(&idle), "{what}: no packet beyond the idle traffic");
             assert_eq!(window_state(&hg), before, "{what}: A and the pointer changed nothing");
             for _ in 0..3 {
                 harness_step(&mut server, &mut hg);
