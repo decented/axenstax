@@ -8,9 +8,6 @@
 //! holds at least one, in the engine's order for a main-hand payment ([`paper_at`]); nothing in a Creative world
 //! and nothing where Wood is free at the plaque's own cell (`places::copy_is_free`). The body is stored in the
 //! Plan store before anything is taken, so a failed write takes nothing.
-// The plaque window that calls `quote` and `take_local` lands in S6a step F3b, which removes this.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::block::{self, BlockRegistry};
 use crate::item::{Item, ItemStack};
 use crate::plan::PlanData;
@@ -124,12 +121,16 @@ impl Quote {
 
 /// The quote for `seat` at the plaque at `cell`: `NotNow` for a seat that may not take a copy (no button),
 /// `Asleep` or `NotKept` where the keep has no binding to offer (the window's line in place of the button).
-/// The marker is the binding's; the body is checked when the copy is taken.
+/// The marker is the binding's, and its body gets the same check the press makes ([`checked`]): a body that
+/// will be refused shows the "not kept" line, never a live button. Nothing is dropped here (the press does that).
 pub fn quote(world: &World, seat: &Seat<'_>, cell: (i32, i32, i32)) -> Result<Quote, CopyRefusal> {
     if !seat.may_take() {
         return Err(CopyRefusal::NotNow);
     }
     let marker = bound_marker(world, cell)?;
+    if world.plan_keep.stored(&marker).and_then(|blob| checked(blob, marker)).is_none() {
+        return Err(CopyRefusal::NotKept);
+    }
     let free = crate::places::copy_is_free(world, cell.0, cell.2);
     let blocked = if seat.slot.inventory.free_slot_count() == 0 {
         Some(CopyRefusal::NoRoom)

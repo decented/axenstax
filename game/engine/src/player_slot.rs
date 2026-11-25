@@ -230,6 +230,11 @@ pub struct PlayerSlot {
     /// the plaque block; dialog reads from `world.architect_plaques`
     /// at this position. None = no Plaque dialog open.
     pub pending_plaque: Option<(i32, i32, i32)>,
+    /// Tier 3 S6a (decision 9) — what the plaque window showed when a pointer press began on its "Take a
+    /// copy" button, and at which plaque: egui reports the click on release, and a redraw can fall between
+    /// the two, so the copy is taken under what was shown at pointer-down. Keyed by the cell, so a window
+    /// closed and opened on another plaque never uses it. Transient — not persisted.
+    pub plaque_press: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
     /// Spec 27 Phase 9 — world-space position of a Village Bell the
     /// player is reading. Set when the player right-clicks the bell;
     /// dialog enumerates the village's houses + tip-all pool.
@@ -556,6 +561,7 @@ impl PlayerSlot {
             last_chosen_license: None,
             pending_inspect: None,
             pending_plaque: None,
+            plaque_press: None,
             pending_bell: None,
             ghost_state: None,
             pending_build_choice: None,

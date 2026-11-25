@@ -347,6 +347,25 @@ impl GamepadSystem {
     pub(crate) fn pad_for_test(&mut self, index: usize) -> &mut GamepadState {
         self.inner.state_for_test(index)
     }
+
+    /// Test only: A (South) on slot `index` goes down at the next frame's poll and stays held until
+    /// [`Self::release_a_for_test`]: one press edge, then held, as a real controller reports it.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn press_a_for_test(&mut self, index: usize) {
+        self.inner.button_for_test(index, gilrs::Button::South, true);
+    }
+
+    /// Test only: A on slot `index` is let go at the next frame's poll.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn release_a_for_test(&mut self, index: usize) {
+        self.inner.button_for_test(index, gilrs::Button::South, false);
+    }
+
+    /// Test only: B (East) on slot `index` is pressed at the next frame's poll.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn press_b_for_test(&mut self, index: usize) {
+        self.inner.button_for_test(index, gilrs::Button::East, true);
+    }
 }
 
 // ── Compatibility shim ────────────────────────────────────────────────────

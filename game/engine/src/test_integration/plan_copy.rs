@@ -317,6 +317,36 @@ fn a_full_bag_whose_only_paper_is_one_sheet_still_has_no_room() {
     assert!(crate::plan_store::resolve(marker(&award)).is_none(), "room is judged before anything is stored");
 }
 
+/// F3b (the session's ask) — `quote` makes the press's own body check: a kept body that the press would
+/// refuse (damaged bytes, or a body whose marker is not its own) shows the "not kept" line, never a live
+/// button. Drawing the quote drops nothing; the press then refuses `NotKept` and drops it.
+#[test]
+fn a_kept_body_the_press_would_refuse_is_quoted_not_kept() {
+    let _root = WorldsRootGuard::new("f3b-spoiled-quote");
+    let (mut h, cell, award) = paid_plaque("Spoiled quote");
+    let m = marker(&award);
+    let mut s = seat_at(cell);
+    s.inventory.set_slot(4, Some(paper(2)));
+    assert!(quote_of(&h, &mut s, PlayMode::Survival, cell).is_ok(), "a sound body: the button");
+    let sound = h.server.world.plan_keep.stored(&m).unwrap().to_vec();
+    // Damaged bytes, then a sound body of another design stored under this marker.
+    let other = plaque(&mut h, &design("Other", 5), (cell.0 + 24, cell.1, cell.2));
+    assert_ne!(marker(&other), m);
+    let other_bytes = h.server.world.plan_keep.stored(&marker(&other)).unwrap().to_vec();
+    for spoiled in [vec![1u8, 2, 3], other_bytes] {
+        h.server.world.plan_keep.store_raw(m, spoiled.clone().into_boxed_slice());
+        assert_eq!(quote_of(&h, &mut s, PlayMode::Survival, cell), Err(CopyRefusal::NotKept), "the not-kept line");
+        assert_eq!(h.server.world.plan_keep.stored(&m), Some(&spoiled[..]), "drawing the quote drops nothing");
+        let before = window(&s);
+        assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, Shown { marker: m, free: false }), Err(CopyRefusal::NotKept));
+        assert_eq!(window(&s), before);
+        assert!(h.server.world.plan_keep.stored(&m).is_none(), "the press drops the spoiled body");
+        h.server.world.plan_keep.store_raw(m, sound.clone().into_boxed_slice());
+        h.server.world.plan_keep.bind_raw(cell, crate::plan_keep::PlaquePlan { marker: m, generated: false });
+        assert!(quote_of(&h, &mut s, PlayMode::Survival, cell).is_ok());
+    }
+}
+
 #[test]
 fn a_copy_changes_nothing_unless_every_check_passes() {
     let _root = WorldsRootGuard::new("f3a-changes-nothing");
@@ -689,6 +719,8 @@ fn a_copy_costs_one_at_a_plaque_whose_places_hearth_has_been_broken() {
     let mut s = seat_at(cell);
     s.inventory.set_slot(0, Some(paper(1)));
     assert_eq!(quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap().price_line(), FREE_HERE, "before");
+    // Broken as Creative: a Survival break is refused by the intended rule, a place past Camp keeps its Hearth
+    // (`places::standing::break_rule`, "This hearth belongs to the place now."); Creative bypasses it.
     break_hearth(&mut h.server.world, (110, 64, 90), Some(&FOUNDER), true).expect("broken");
     let p = &h.server.world.places.places[&v];
     assert!(!p.removed() && p.hearth.is_none() && p.alive(), "the village stands without its Hearth");

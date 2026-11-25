@@ -11421,11 +11421,13 @@ impl super::GameState {
         // Gamepad UI navigation (2026-06-12): an A press aimed at a crafting
         // panel must not seat a new player — solo KB+M P1's UI listens to the
         // unowned gamepads[0], which is exactly the pad the join rule watches.
+        // Tier 3 S6a — an open plaque window claims its own seat's pad's A (and only that pad's).
         if self.players.iter().all(|p| !p.crafting_ui.open) {
             let p0_pos = self.players[0].player.pos;
+            let claimed: Vec<usize> = (0..4).filter(|&pad| self.plaque_claims_pad(pad)).collect();
             let gamepads = self.gamepad.gamepads();
             let press = |idx: usize| -> Option<(bool, bool)> {
-                gamepads.get(idx).map(|gp| (gp.connected, gp.a_pressed))
+                gamepads.get(idx).map(|gp| (gp.connected, gp.a_pressed && !claimed.contains(&idx)))
             };
             // D3 — network exposure, not authority presence: a solo-hosted
             // world grows its seats like single-player.
@@ -12002,6 +12004,9 @@ impl super::GameState {
                 // Tier 3 S1 — the Hearth window has no controller navigation: this seat's
                 // back/inventory press (B) closes it, before the workstation no-op below.
                 let closed_hearth = self.hearth_back_press(pidx);
+                // Tier 3 S6a — and the plaque window: the press is spent on it, closing it only
+                // when the press is the seat's own (`plaque_back_press`).
+                let closed_hearth = closed_hearth || self.plaque_back_press(pidx);
                 // Spec 29 — 'E' inside a dedicated workstation UI (furnace
                 // / vendor) is consumed by that UI to close it; do NOT
                 // also open the crafting/inventory panel on the same press.
@@ -21286,39 +21291,15 @@ impl super::GameState {
                     }
                 }
             } else if let Some(plaque_pos) = self.players[pidx].pending_plaque {
-                // Spec 24 Phase 12 — Plaque attribution dialog +
-                // Spec 25 Phase 7 — per-architect tipping.
+                // Spec 24 Phase 12 — the plaque window; Tier 3 S6a (decision 10) — its copy, its A
+                // and B, the joined seat's small window: `plaque_game`. A tip comes back here.
+                let outcome = self.draw_plaque_window(pidx, plaque_pos, &screen.viewport);
                 let plaque_data = self.world.architect_plaques.get(&plaque_pos).cloned();
                 if let Some(plaque) = plaque_data {
-                    let tip_eligible = self.players[pidx].charter_allows_sats
-                        && self.sats_policy.bitcoin_enabled
-                        && !crate::nostrich_vow::is_vow_active(
-                            self.players[pidx].nostrich_vow.as_ref(),
-                        );
-                    let procgen_source = self.world.procgen_plaque_sources.contains(&plaque_pos);
-                    // Living world Tier 2 S4 — the build counts live on the machine
-                    // that owns the world; a joined client has no table, so no line.
-                    let plan_counts = if self.joined() {
-                        None
-                    } else {
-                        plaque.chain.last().map(|own| self.world.plan_builds.counts(&own.plan_hash))
-                    };
-                    let outcome = crate::plan_ui::show_plaque_dialog(
-                        &self.renderer.egui.ctx,
-                        &screen.viewport,
-                        pidx,
-                        &plaque,
-                        tip_eligible,
-                        crate::economy::sats_ui_visible(self.sats_policy.bitcoin_enabled, self.players[pidx].charter_allows_sats),
-                        procgen_source,
-                        plan_counts,
-                    );
                     match outcome {
-                        crate::plan_ui::PlaqueDialogOutcome::InProgress => {}
-                        crate::plan_ui::PlaqueDialogOutcome::Closed => {
-                            self.players[pidx].pending_plaque = None;
-                            if pidx == 0 { self.capture_cursor(); }
-                        }
+                        crate::plan_ui::PlaqueDialogOutcome::InProgress
+                        | crate::plan_ui::PlaqueDialogOutcome::Closed
+                        | crate::plan_ui::PlaqueDialogOutcome::TakeCopy(_) => {}
                         crate::plan_ui::PlaqueDialogOutcome::TipLink(idx) => {
                             // Spec 25 Phase 7 — route a 1-sat tip
                             // through the unified helper. The recipient
@@ -21352,9 +21333,6 @@ impl super::GameState {
                             }
                         }
                     }
-                } else {
-                    // Plaque was removed (admin / save mismatch).
-                    self.players[pidx].pending_plaque = None;
                 }
             } else if let Some(bell_pos) = self.players[pidx].pending_bell {
                 // Spec 27 Phase 9 — Village Bell "Houses" tab dialog.

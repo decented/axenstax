@@ -185,6 +185,10 @@ mod tests {
     // Tier 3 S6a — the keep through the real game: each execution, the --no-lend flag, a commission.
     #[path = "plan_keep.rs"]
     mod plan_keep;
+    // Tier 3 S6a F3b — the plaque window: its copy by pointer and controller, the pads it claims.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window.rs"]
+    mod plaque_window;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "sim_death.rs"]
     mod sim_death;

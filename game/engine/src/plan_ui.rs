@@ -523,6 +523,40 @@ pub enum PlaqueDialogOutcome {
     /// `author_npub` and routes a sats trickle through
     /// `economy::apply_sats_payout` with `PayoutKind::PlaqueTip`.
     TipLink(usize),
+    /// Tier 3 S6a (decision 10) — "Take a copy" was pressed, under what the window showed when the press
+    /// began (pointer-down, or the frame of the A press). The caller takes it through `plan_copy::take_local`.
+    TakeCopy(crate::plan_copy::Shown),
+}
+
+/// The copy button's words (decision 10).
+pub const TAKE_A_COPY: &str = "Take a copy";
+/// Drawn under the copy button in a window the mouse does not reach (any seat but 0): its own controller's A.
+pub const PRESS_A: &str = "Press A";
+/// The joined seat's small plaque window (decision 10), its two lines.
+pub const JOINED_KEPT_ON_HOST: &str = "This plaque's history is kept on its host.";
+pub const JOINED_COPIES_ON_HOST: &str = "Copies are taken on the host's own screen for now.";
+/// The plaque window's title.
+pub const PLAQUE_TITLE: &str = "Architect's Plaque";
+
+/// What the plaque window offers below the lineage (decision 10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyOffer {
+    /// "Take a copy" and its price line; disabled, with its words, when the quote is blocked.
+    Button(crate::plan_copy::Quote),
+    /// A line in place of the button: not kept here, the keep asleep, or the browser's first player only.
+    Line(&'static str),
+    /// Nothing: a Spectator or a dead seat sees the lineage and no button.
+    Nothing,
+}
+
+/// Where the window laid its controls out this frame (points), for the layout and click tests.
+#[derive(Clone, Debug, Default)]
+pub struct PlaqueRects {
+    pub window: Option<egui::Rect>,
+    pub copy: Option<egui::Rect>,
+    pub price: Option<egui::Rect>,
+    pub close: Option<egui::Rect>,
+    pub tips: Vec<egui::Rect>,
 }
 
 /// The plaque's text, as lines, for [`show_plaque_dialog`]. Pure so the
@@ -585,202 +619,302 @@ pub fn tip_button_drawn(tips_visible: bool, link: &crate::plan::DerivationLink) 
     tips_visible && !link.author_npub.is_empty()
 }
 
-/// Render the Architect's Plaque attribution dialog. Shows the
-/// derivation chain + the root plan's authored-in badge. Spec 25
-/// Phase 7 adds the per-architect tip button.
+/// Everything the plaque window draws for one seat: the plaque's row (`None` for a plaque block with no
+/// row, such as a hand-placed Mason's Mark), the tip state, and what is offered below the lineage.
+pub struct PlaqueView<'a> {
+    pub plaque: Option<&'a crate::plan::ArchitectPlaqueData>,
+    /// The player has Charter sats enabled AND the server allows Bitcoin (and no Nostrich's Vow): the tip
+    /// buttons are live, dimmed otherwise.
+    pub tip_eligible: bool,
+    /// [`crate::economy::sats_ui_visible`]: hides the tip buttons entirely when sats are off (review W4 S4).
+    pub tips_visible: bool,
+    pub procgen_source: bool,
+    pub counts: Option<crate::plan_builds::PlanCounts>,
+    pub offer: CopyOffer,
+}
+
+/// The smallest the scrolling lineage may be (points).
+const PLAQUE_MIN_SCROLL_H: f32 = 16.0;
+/// The widest the plaque window's content is (points), when the seat is wide enough.
+const PLAQUE_CONTENT_W: f32 = 480.0;
+/// The window frame's width round its content (points).
+const PLAQUE_MARGIN_W: f32 = 24.0;
+/// How far inside its seat the plaque window is kept (points).
+const PLAQUE_EDGE: f32 = 4.0;
+
+/// Room the window's title bar, frame, copy button, its lines and Close take round the scrolling lineage
+/// (points), from the style `ctx` draws with: each control is as tall as its text and padding or
+/// `interact_size.y`, whichever is more (44 points on a phone), with an item gap between each.
+fn plaque_chrome_height(ctx: &egui::Context) -> f32 {
+    let style = ctx.global_style();
+    let spacing = &style.spacing;
+    let line = |size: f32| ctx.fonts_mut(|f| f.row_height(&egui::FontId::proportional(size)));
+    let frame = egui::Frame::window(&style);
+    let heading = line(style.text_styles.get(&egui::TextStyle::Heading).map_or(20.0, |f| f.size));
+    let title_bar = heading.max(spacing.interact_size.y) + frame.inner_margin.sum().y + frame.stroke.width;
+    let control = (line(15.0) + 2.0 * spacing.button_padding.y).max(spacing.interact_size.y);
+    // The copy button and Close; the price line and "Press A" under it; the spaces the code adds.
+    let lines = 2.0 * line(12.0);
+    let gaps = 6.0 * spacing.item_spacing.y + 6.0 + 10.0;
+    frame.total_margin().sum().y + title_bar + 2.0 * control + lines + gaps + 6.0
+}
+
+/// Render the Architect's Plaque window (Phase 12; Spec 25 Phase 7's tips; Tier 3 S6a decision 10's copy).
 ///
-/// `tip_eligible` is `true` when the player has Charter sats enabled
-/// AND the server allows Bitcoin (and no Nostrich's Vow) — dimmed
-/// otherwise. `tips_visible` ([`crate::economy::sats_ui_visible`]) hides
-/// the tip buttons entirely when sats are off (review W4 S4).
+/// Laid out as the Hearth window is (`hearth_ui::window_placement`): the seat's viewport, in physical
+/// pixels, is converted to points with `ctx.pixels_per_point()`, and the window is kept inside it. The
+/// lineage scrolls; the copy button, its line and Close sit below it, so a long lineage or a short seat
+/// never pushes them out.
+///
+/// **The mouse is seat 0's** (Spec 05): every other seat's window ignores the pointer, Close, the tip
+/// controls and the copy button alike; its button is drawn with "Press A" and its own controller acts
+/// (the caller's). `press` is the seat's pointer-down record ([`crate::player_slot::PlayerSlot::plaque_press`]
+/// for this plaque): the quote shown when the press began on the button, used when egui reports the
+/// click on release.
 pub fn show_plaque_dialog(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
-    plaque: &crate::plan::ArchitectPlaqueData,
-    tip_eligible: bool,
-    tips_visible: bool,
-    procgen_source: bool,
-    counts: Option<crate::plan_builds::PlanCounts>,
+    view: &PlaqueView<'_>,
+    press: &mut Option<crate::plan_copy::Shown>,
 ) -> PlaqueDialogOutcome {
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
-    );
+    show_plaque_dialog_measured(ctx, viewport, player_index, view, press).0
+}
+
+/// [`show_plaque_dialog`], and where its controls were laid out.
+pub fn show_plaque_dialog_measured(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    view: &PlaqueView<'_>,
+    press: &mut Option<crate::plan_copy::Shown>,
+) -> (PlaqueDialogOutcome, PlaqueRects) {
+    let pointer = player_index == 0;
+    let (centre, seat) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::new(("plaque_overlay", player_index)),
     ))
-    .rect_filled(
-        overlay_rect,
-        0.0,
-        egui::Color32::from_rgba_premultiplied(0, 0, 0, 180),
-    );
+    .rect_filled(seat, 0.0, egui::Color32::from_rgba_premultiplied(0, 0, 0, 180));
+    // A little inside the seat: the window's frame stroke is drawn just outside its laid-out size.
+    let bounds = seat.shrink(PLAQUE_EDGE);
 
-    let panel_w = 520.0;
-    let lines = plaque_lines(&plaque.chain, counts);
-    let panel_h = (160.0 + (lines.len() as f32 * 20.0) + (plaque.chain.len() as f32 * 44.0)).min(560.0);
-    let origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - panel_w / 2.0,
-        viewport.y as f32 + viewport.height as f32 / 2.0 - panel_h / 2.0,
-    );
-
+    let content_w = (bounds.width() - PLAQUE_MARGIN_W).clamp(1.0, PLAQUE_CONTENT_W);
+    let scroll_h = (bounds.height() - plaque_chrome_height(ctx)).max(PLAQUE_MIN_SCROLL_H);
+    let lines = view.plaque.map(|p| plaque_lines(&p.chain, view.counts)).unwrap_or_default();
+    // A control the pointer may not reach senses hover only: no press on it can ever act.
+    let sense = if pointer { egui::Sense::click() } else { egui::Sense::hover() };
     let mut outcome = PlaqueDialogOutcome::InProgress;
+    let mut rects = PlaqueRects::default();
 
-    egui::Area::new(egui::Id::new(("plaque_dialog", player_index)))
-        .fixed_pos(origin)
-        .interactable(true)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-            let bg = egui::Rect::from_min_size(origin, egui::vec2(panel_w, panel_h));
-            ui.painter().rect_filled(
-                bg,
-                6.0,
-                egui::Color32::from_rgb(28, 30, 40),
-            );
-            ui.painter().rect_stroke(
-                bg,
-                6.0,
-                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(180, 150, 80)),
-                egui::StrokeKind::Inside,
-            );
-            ui.vertical_centered(|ui| {
-                ui.add_space(14.0);
-                ui.label(
-                    egui::RichText::new("\u{1F3DB} Architect's Plaque")
-                        .size(22.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(230, 200, 120)),
-                );
-                ui.add_space(2.0);
-                let mode_label = match plaque.authored_in.as_str() {
-                    "creative" => "Original plan authored in Creative",
-                    _ => "Original plan authored in Survival",
-                };
-                ui.label(
-                    egui::RichText::new(mode_label)
-                        .size(12.0)
-                        .italics()
-                        .color(egui::Color32::from_rgb(170, 170, 200)),
-                );
-                if procgen_source {
-                    // Spec 27 Phase 8 — surface the procgen origin so
-                    // a villager-village build reads as procedurally
-                    // sampled rather than player-built.
-                    ui.label(
-                        egui::RichText::new("Sampled by village procgen")
-                            .size(12.0)
-                            .italics()
-                            .color(egui::Color32::from_rgb(170, 200, 170)),
-                    );
+    let shown = egui::Window::new(
+        egui::RichText::new(format!("\u{1F3DB} {PLAQUE_TITLE}")).color(egui::Color32::from_rgb(230, 200, 120)),
+    )
+    .id(egui::Id::new(("plaque_dialog", player_index)))
+    .resizable(false)
+    .collapsible(false)
+    .interactable(pointer)
+    .pivot(egui::Align2::CENTER_CENTER)
+    .fixed_pos(centre)
+    .constrain_to(bounds)
+    .max_width(content_w + PLAQUE_MARGIN_W)
+    .max_height(bounds.height())
+    .show(ctx, |ui| {
+        ui.set_min_width(content_w.min(300.0));
+        ui.set_max_width(content_w);
+        egui::ScrollArea::vertical()
+            .id_salt(("plaque_lineage", player_index))
+            .max_height(scroll_h)
+            .min_scrolled_height(PLAQUE_MIN_SCROLL_H.min(scroll_h))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                if let Some(plaque) = view.plaque {
+                    draw_lineage(ui, plaque, view, &lines, sense, &mut outcome, &mut rects);
                 }
-                if let Some(credit) = plaque.builder_credit.as_ref() {
-                    // Spec 26 — Builder NPC credit. Reads as
-                    // "Built by {villager} of {village} for {commissioner}".
-                    let village_clause = credit
-                        .village_name
-                        .as_deref()
-                        .map(|n| format!(" of {}", crate::display_text::sanitise_line(n)))
-                        .unwrap_or_default();
-                    let commissioner = if credit.commissioner_npub.is_empty() {
-                        "an unsigned commissioner".to_string()
-                    } else {
-                        // By characters, never by byte index: a hand-made save's
-                        // commissioner line can hold a multibyte character.
-                        format!("{}…", crate::display_text::short_author(&credit.commissioner_npub, 12))
-                    };
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Built by {}{village_clause} for {commissioner}",
-                            crate::display_text::sanitise_line(&credit.villager_name)
-                        ))
-                        .size(12.0)
-                        .italics()
-                        .color(egui::Color32::from_rgb(170, 200, 170)),
-                    );
-                }
-                // Living world Tier 2 S4 — the lineage and, on the machine that
-                // owns the world, how often it has been built. Never who built.
-                for line in &lines {
-                    ui.label(
-                        egui::RichText::new(line.as_str())
-                            .size(12.0)
-                            .color(egui::Color32::from_rgb(200, 200, 220)),
-                    );
-                }
-                ui.add_space(12.0);
             });
-            ui.horizontal(|ui| {
-                ui.add_space(20.0);
-                ui.label(
-                    egui::RichText::new("Derivation chain:")
-                        .size(13.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(200, 200, 220)),
-                );
-            });
-            for (i, link) in plaque.chain.iter().enumerate() {
-                let arrow = if i == plaque.chain.len() - 1 {
-                    "\u{25CF}" // bullet for current
-                } else {
-                    "\u{25CB}" // hollow circle for ancestor
-                };
-                ui.horizontal(|ui| {
-                    ui.add_space(36.0);
-                    ui.label(
-                        egui::RichText::new(format!("{arrow}  {}", crate::display_text::sanitise_line(&link.plan_name)))
-                            .size(14.0)
-                            .strong()
-                            .color(egui::Color32::from_rgb(220, 220, 220)),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(56.0);
-                    let author = if link.author_npub.is_empty() {
-                        "(unsigned)".to_string()
+        ui.add_space(6.0);
+        ui.vertical_centered(|ui| {
+            match view.offer {
+                CopyOffer::Button(quote) => {
+                    let enabled = quote.blocked.is_none();
+                    let button = egui::Button::new(egui::RichText::new(TAKE_A_COPY).size(15.0)).sense(sense);
+                    let resp = ui.add_enabled(enabled, button);
+                    rects.copy = Some(resp.rect);
+                    if pointer && enabled {
+                        if resp.clicked() {
+                            // The quote shown when the press began; a press begun elsewhere buys nothing.
+                            if let Some(at_down) = press.take() {
+                                outcome = PlaqueDialogOutcome::TakeCopy(at_down);
+                            }
+                        } else if resp.is_pointer_button_down_on() {
+                            press.get_or_insert(quote.shown());
+                        } else {
+                            *press = None;
+                        }
                     } else {
-                        format!("{}…", crate::display_text::short_author(&link.author_npub, 12))
+                        *press = None;
+                    }
+                    let line = match quote.blocked {
+                        Some(refusal) => refusal.words(),
+                        None => quote.price_line(),
                     };
-                    ui.label(
-                        egui::RichText::new(author)
-                        .size(12.0)
-                        .italics()
-                        .color(egui::Color32::from_rgb(160, 160, 180)),
-                    );
-                    // Spec 25 Phase 7 — per-architect tip button. Not drawn at
-                    // all for an unsigned link (no recipient address, so no
-                    // mark can ever reach it; B §1 item 5) or when tips are
-                    // hidden; dimmed when the player can't send sats
-                    // (Charter / server-policy off).
-                    if !tip_button_drawn(tips_visible, link) {
-                        return;
+                    rects.price = Some(ui.label(egui::RichText::new(line).size(12.0).color(egui::Color32::from_rgb(200, 200, 220))).rect);
+                    if !pointer {
+                        ui.label(egui::RichText::new(PRESS_A).size(12.0).italics().weak());
                     }
-                    let btn = egui::Button::new(egui::RichText::new("Tip 1 sat").size(11.0));
-                    let resp = ui.add_enabled(tip_eligible, btn);
-                    if resp.clicked() {
-                        outcome = PlaqueDialogOutcome::TipLink(i);
-                    }
-                    if !tip_eligible {
-                        resp.on_hover_text("Bitcoin disabled for this account / server.");
-                    }
-                });
+                }
+                CopyOffer::Line(words) => {
+                    *press = None;
+                    rects.price = Some(ui.label(egui::RichText::new(words).size(12.0).italics().color(egui::Color32::from_rgb(200, 200, 220))).rect);
+                }
+                CopyOffer::Nothing => *press = None,
             }
-            ui.add_space(18.0);
+            ui.add_space(10.0);
+            let close = ui.add_sized([120.0, 32.0], egui::Button::new(egui::RichText::new("Close").size(15.0)).sense(sense));
+            rects.close = Some(close.rect);
+            if pointer && close.clicked() {
+                outcome = PlaqueDialogOutcome::Closed;
+            }
+        });
+    });
+    rects.window = shown.map(|r| r.response.rect);
+    (outcome, rects)
+}
+
+/// The plaque's lineage, its tip controls (only reachable by the pointer seat) and its counts.
+fn draw_lineage(
+    ui: &mut egui::Ui,
+    plaque: &crate::plan::ArchitectPlaqueData,
+    view: &PlaqueView<'_>,
+    lines: &[String],
+    sense: egui::Sense,
+    outcome: &mut PlaqueDialogOutcome,
+    rects: &mut PlaqueRects,
+) {
+    ui.vertical_centered(|ui| {
+        let mode_label = match plaque.authored_in.as_str() {
+            "creative" => "Original plan authored in Creative",
+            _ => "Original plan authored in Survival",
+        };
+        ui.label(egui::RichText::new(mode_label).size(12.0).italics().color(egui::Color32::from_rgb(170, 170, 200)));
+        if view.procgen_source {
+            // Spec 27 Phase 8 — surface the procgen origin so a villager-village build reads as
+            // procedurally sampled rather than player-built.
+            ui.label(egui::RichText::new("Sampled by village procgen").size(12.0).italics().color(egui::Color32::from_rgb(170, 200, 170)));
+        }
+        if let Some(credit) = plaque.builder_credit.as_ref() {
+            // Spec 26 — Builder NPC credit. Reads as "Built by {villager} of {village} for {commissioner}".
+            let village_clause = credit
+                .village_name
+                .as_deref()
+                .map(|n| format!(" of {}", crate::display_text::sanitise_line(n)))
+                .unwrap_or_default();
+            let commissioner = if credit.commissioner_npub.is_empty() {
+                "an unsigned commissioner".to_string()
+            } else {
+                // By characters, never by byte index: a hand-made save's commissioner line can hold a
+                // multibyte character.
+                format!("{}…", crate::display_text::short_author(&credit.commissioner_npub, 12))
+            };
+            ui.label(
+                egui::RichText::new(format!(
+                    "Built by {}{village_clause} for {commissioner}",
+                    crate::display_text::sanitise_line(&credit.villager_name)
+                ))
+                .size(12.0)
+                .italics()
+                .color(egui::Color32::from_rgb(170, 200, 170)),
+            );
+        }
+        // Living world Tier 2 S4 — the lineage and, on the machine that owns the world, how often it has
+        // been built. Never who built.
+        for line in lines {
+            ui.label(egui::RichText::new(line.as_str()).size(12.0).color(egui::Color32::from_rgb(200, 200, 220)));
+        }
+        ui.add_space(8.0);
+    });
+    ui.label(egui::RichText::new("Derivation chain:").size(13.0).strong().color(egui::Color32::from_rgb(200, 200, 220)));
+    for (i, link) in plaque.chain.iter().enumerate() {
+        let arrow = if i == plaque.chain.len() - 1 {
+            "\u{25CF}" // bullet for current
+        } else {
+            "\u{25CB}" // hollow circle for ancestor
+        };
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.label(
+                egui::RichText::new(format!("{arrow}  {}", crate::display_text::sanitise_line(&link.plan_name)))
+                    .size(14.0)
+                    .strong()
+                    .color(egui::Color32::from_rgb(220, 220, 220)),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(36.0);
+            let author = if link.author_npub.is_empty() {
+                "(unsigned)".to_string()
+            } else {
+                format!("{}…", crate::display_text::short_author(&link.author_npub, 12))
+            };
+            ui.label(egui::RichText::new(author).size(12.0).italics().color(egui::Color32::from_rgb(160, 160, 180)));
+            // Spec 25 Phase 7 — per-architect tip button. Not drawn at all for an unsigned link (no
+            // recipient address, so no mark can ever reach it; B §1 item 5) or when tips are hidden;
+            // dimmed when the player can't send sats (Charter / server-policy off).
+            if !tip_button_drawn(view.tips_visible, link) {
+                return;
+            }
+            let btn = egui::Button::new(egui::RichText::new("Tip 1 sat").size(11.0)).sense(sense);
+            let resp = ui.add_enabled(view.tip_eligible, btn);
+            rects.tips.push(resp.rect);
+            if sense.senses_click() && resp.clicked() {
+                *outcome = PlaqueDialogOutcome::TipLink(i);
+            }
+            if !view.tip_eligible {
+                resp.on_hover_text("Bitcoin disabled for this account / server.");
+            }
+        });
+    }
+}
+
+/// The joined seat's small plaque window (decision 10): never the lineage dialog, since a joiner's own
+/// plaque rows are generated guesses the host does not correct. The title, two lines and Close; no
+/// button, and nothing in it reaches a copy. Laid out as the plaque window is; the pointer is seat 0's.
+pub fn show_joined_plaque_window(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+) -> (PlaqueDialogOutcome, PlaqueRects) {
+    let pointer = player_index == 0;
+    let (centre, seat) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
+    let bounds = seat.shrink(PLAQUE_EDGE);
+    let content_w = (bounds.width() - PLAQUE_MARGIN_W).clamp(1.0, 360.0);
+    let sense = if pointer { egui::Sense::click() } else { egui::Sense::hover() };
+    let mut outcome = PlaqueDialogOutcome::InProgress;
+    let mut rects = PlaqueRects::default();
+    let shown = egui::Window::new(format!("\u{1F3DB} {PLAQUE_TITLE}"))
+        .id(egui::Id::new(("plaque_joined", player_index)))
+        .resizable(false)
+        .collapsible(false)
+        .interactable(pointer)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(centre)
+        .constrain_to(bounds)
+        .max_width(content_w + PLAQUE_MARGIN_W)
+        .show(ctx, |ui| {
+            ui.set_max_width(content_w);
             ui.vertical_centered(|ui| {
-                if ui
-                    .add_sized(
-                        [120.0, 32.0],
-                        egui::Button::new(egui::RichText::new("Close").size(15.0)),
-                    )
-                    .clicked()
-                {
+                ui.label(JOINED_KEPT_ON_HOST);
+                ui.label(JOINED_COPIES_ON_HOST);
+                ui.add_space(8.0);
+                let close = ui.add(egui::Button::new("Close").sense(sense));
+                rects.close = Some(close.rect);
+                if pointer && close.clicked() {
                     outcome = PlaqueDialogOutcome::Closed;
                 }
             });
         });
-    outcome
+    rects.window = shown.map(|r| r.response.rect);
+    (outcome, rects)
 }
 
 #[cfg(test)]
@@ -986,5 +1120,200 @@ mod tests {
         let rows = [(block::STONE, 3u32), (block::DIRT, 1u32), (block::OAK_PLANKS, 0u32)];
         assert_eq!(ghost_price_line(&rows, &reg), "Locks at the start: 3\u{00D7} Stone, 1\u{00D7} Dirt.");
         assert!(block::STONE < block::DIRT, "the pinned order is block-id order");
+    }
+
+    // ─── Tier 3 S6a decision 10: the plaque window ──────────────────────
+
+    use crate::plan_copy::{CopyRefusal, Quote, Shown};
+
+    fn link(name: &str, npub: &str) -> crate::plan::DerivationLink {
+        crate::plan::DerivationLink {
+            author_npub: npub.to_string(),
+            plan_name: name.to_string(),
+            license: Default::default(),
+            captured_at: 0,
+            plan_hash: [7; 32],
+        }
+    }
+
+    fn plaque_of(links: usize) -> crate::plan::ArchitectPlaqueData {
+        crate::plan::ArchitectPlaqueData {
+            chain: (0..links).map(|i| link(&format!("Design {i}"), "npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq")).collect(),
+            authored_in: "survival".into(),
+            builder_credit: None,
+        }
+    }
+
+    fn quote(marker: u8, free: bool) -> Quote {
+        Quote { marker: [marker; 32], free, blocked: None }
+    }
+
+    /// One plaque window frame in a bare egui context of a 1280 x 720 pixel screen at `ppp` points per
+    /// pixel, with `events`; `press` is the seat's pointer-down record, carried between frames.
+    struct Rig {
+        ctx: egui::Context,
+        ppp: f32,
+        press: Option<Shown>,
+    }
+
+    impl Rig {
+        fn new(ppp: f32) -> Self {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(ppp);
+            Self { ctx, ppp, press: None }
+        }
+
+        fn frame(&mut self, viewport: &crate::screen::ViewportRect, seat: usize, view: &PlaqueView<'_>, events: Vec<egui::Event>) -> (PlaqueDialogOutcome, PlaqueRects) {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0 / self.ppp, 720.0 / self.ppp));
+            let mut out = (PlaqueDialogOutcome::InProgress, PlaqueRects::default());
+            let press = &mut self.press;
+            let _ = self.ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                out = show_plaque_dialog_measured(ctx, viewport, seat, view, press);
+            });
+            out
+        }
+
+        /// Settle the window's sizing frames, then press and release the primary button at the point
+        /// `at` picks from the drawn rects, with `between` changing the view between down and up.
+        fn click(
+            &mut self,
+            viewport: &crate::screen::ViewportRect,
+            seat: usize,
+            down: &PlaqueView<'_>,
+            up: &PlaqueView<'_>,
+            at: impl Fn(&PlaqueRects) -> egui::Rect,
+        ) -> PlaqueDialogOutcome {
+            let mut rects = PlaqueRects::default();
+            for _ in 0..4 {
+                rects = self.frame(viewport, seat, down, vec![]).1;
+            }
+            let p = at(&rects).center();
+            let button = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let mut outcomes = vec![self.frame(viewport, seat, down, vec![egui::Event::PointerMoved(p)]).0];
+            outcomes.push(self.frame(viewport, seat, down, vec![egui::Event::PointerMoved(p), button(true)]).0);
+            outcomes.push(self.frame(viewport, seat, up, vec![egui::Event::PointerMoved(p)]).0);
+            outcomes.push(self.frame(viewport, seat, up, vec![egui::Event::PointerMoved(p), button(false)]).0);
+            outcomes.into_iter().find(|o| *o != PlaqueDialogOutcome::InProgress).unwrap_or(PlaqueDialogOutcome::InProgress)
+        }
+    }
+
+    fn view<'a>(plaque: Option<&'a crate::plan::ArchitectPlaqueData>, offer: CopyOffer) -> PlaqueView<'a> {
+        PlaqueView { plaque, tip_eligible: true, tips_visible: true, procgen_source: false, counts: None, offer }
+    }
+
+    fn seats() -> Vec<crate::screen::ViewportRect> {
+        crate::screen::compute_screen_layout(2, 1280, 720).into_iter().map(|s| s.viewport).collect()
+    }
+
+    /// Decision 10 — the mouse is seat 0's: a press on seat 1's copy button, its Close and its tip control
+    /// changes nothing, and the same presses in seat 0's window act. The press is taken under the quote
+    /// shown at pointer-down.
+    #[test]
+    fn a_pointer_press_acts_only_in_seat_zeros_plaque_window() {
+        let plaque = plaque_of(2);
+        let v = view(Some(&plaque), CopyOffer::Button(quote(1, false)));
+        for (seat, viewport) in seats().iter().enumerate() {
+            let copy = Rig::new(1.0).click(viewport, seat, &v, &v, |r| r.copy.unwrap());
+            let close = Rig::new(1.0).click(viewport, seat, &v, &v, |r| r.close.unwrap());
+            let tip = Rig::new(1.0).click(viewport, seat, &v, &v, |r| r.tips[0]);
+            if seat == 0 {
+                assert_eq!(copy, PlaqueDialogOutcome::TakeCopy(quote(1, false).shown()));
+                assert_eq!(close, PlaqueDialogOutcome::Closed);
+                assert_eq!(tip, PlaqueDialogOutcome::TipLink(0));
+            } else {
+                assert_eq!((copy, close, tip), (PlaqueDialogOutcome::InProgress, PlaqueDialogOutcome::InProgress, PlaqueDialogOutcome::InProgress),
+                    "seat {seat}'s window ignores the pointer");
+            }
+        }
+    }
+
+    /// Decision 9 — a click begun on one quote and released on another is taken under the first: the rule
+    /// then answers `LookAgain` (its own test). Both kinds of change: the price, and the design.
+    #[test]
+    fn a_click_is_taken_under_the_quote_shown_at_pointer_down() {
+        let plaque = plaque_of(1);
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        for (down, up) in [(quote(1, true), quote(1, false)), (quote(1, false), quote(2, false)), (quote(1, false), quote(1, true))] {
+            let out = Rig::new(1.0).click(&full, 0, &view(Some(&plaque), CopyOffer::Button(down)), &view(Some(&plaque), CopyOffer::Button(up)), |r| r.copy.unwrap());
+            assert_eq!(out, PlaqueDialogOutcome::TakeCopy(down.shown()), "{down:?} then {up:?}");
+        }
+    }
+
+    /// Decision 10 — a disabled button (no paper, no room) pressed by the pointer does nothing, and shows
+    /// its reason in place of the price line; a line offer and nothing at all draw no button.
+    #[test]
+    fn a_disabled_or_absent_copy_button_takes_nothing() {
+        let plaque = plaque_of(1);
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        for blocked in [CopyRefusal::NoPaper, CopyRefusal::NoRoom] {
+            let q = Quote { blocked: Some(blocked), ..quote(1, false) };
+            let out = Rig::new(1.0).click(&full, 0, &view(Some(&plaque), CopyOffer::Button(q)), &view(Some(&plaque), CopyOffer::Button(q)), |r| r.copy.unwrap());
+            assert_eq!(out, PlaqueDialogOutcome::InProgress, "{blocked:?}");
+        }
+        for offer in [CopyOffer::Line(CopyRefusal::NotKept.words()), CopyOffer::Nothing] {
+            let mut rig = Rig::new(1.0);
+            for _ in 0..3 {
+                let (_, rects) = rig.frame(&full, 0, &view(Some(&plaque), offer), vec![]);
+                assert!(rects.copy.is_none(), "{offer:?}: no button");
+                assert!(rects.close.is_some());
+            }
+        }
+        // A plaque block with no row at all: the one line and Close.
+        let mut rig = Rig::new(1.0);
+        let (_, rects) = rig.frame(&full, 0, &view(None, CopyOffer::Line(CopyRefusal::NotKept.words())), vec![]);
+        assert!(rects.copy.is_none() && rects.price.is_some() && rects.close.is_some());
+    }
+
+    fn inside(bounds: egui::Rect, r: egui::Rect, what: &str) {
+        assert!(bounds.expand(0.5).contains_rect(r), "{what} {r:?} lies inside the seat {bounds:?}");
+    }
+
+    /// Decision 10 — the window is laid out as the Hearth window is: at 0.5 and 2.0 points per pixel the
+    /// button, its price line and Close lie inside the second seat's bounds (and so outside the first's),
+    /// under a 32-link lineage too.
+    #[test]
+    fn the_plaque_window_lies_inside_an_offset_seat_at_half_and_double_scale() {
+        for links in [1, 32] {
+            let plaque = plaque_of(links);
+            let v = view(Some(&plaque), CopyOffer::Button(quote(1, false)));
+            for ppp in [0.5_f32, 1.0, 2.0] {
+                let mut rig = Rig::new(ppp);
+                let viewport = seats()[1];
+                let (_, bounds) = crate::hearth_ui::window_placement(&viewport, ppp);
+                let mut rects = PlaqueRects::default();
+                for _ in 0..4 {
+                    rects = rig.frame(&viewport, 1, &v, vec![]).1;
+                }
+                for (r, what) in [(rects.copy, "the button"), (rects.price, "the price line"), (rects.close, "Close"), (rects.window, "the window")] {
+                    inside(bounds, r.unwrap_or_else(|| panic!("{what} drawn")), &format!("{links} links at {ppp}: {what}"));
+                }
+            }
+        }
+    }
+
+    /// Decision 10 — the joined seat's small window: its two lines and Close, no copy button; a pointer
+    /// press where the button would be acts on nothing, and Close closes it.
+    #[test]
+    fn a_joined_seats_plaque_window_has_no_button() {
+        let ctx = egui::Context::default();
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let mut rects = PlaqueRects::default();
+        let mut out = PlaqueDialogOutcome::InProgress;
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let o = ctx.run(egui::RawInput::default(), |ctx| (out, rects) = show_joined_plaque_window(ctx, &full, 0));
+            texts = o.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::Text(t) => Some(t.galley.text().to_string()), _ => None }).collect::<Vec<_>>();
+        }
+        assert_eq!(out, PlaqueDialogOutcome::InProgress);
+        assert!(texts.iter().any(|t| t == JOINED_KEPT_ON_HOST) && texts.iter().any(|t| t == JOINED_COPIES_ON_HOST), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == TAKE_A_COPY || t == PRESS_A), "no copy button: {texts:?}");
+        assert!(rects.copy.is_none());
+        let c = rects.close.unwrap().center();
+        let mut closed = false;
+        for pressed in [true, false] {
+            let ev = vec![egui::Event::PointerMoved(c), egui::Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }];
+            let _ = ctx.run(egui::RawInput { events: ev, ..Default::default() }, |ctx| closed |= show_joined_plaque_window(ctx, &full, 0).0 == PlaqueDialogOutcome::Closed);
+        }
+        assert!(closed, "Close closes it");
     }
 }
