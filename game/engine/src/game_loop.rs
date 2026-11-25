@@ -9546,27 +9546,16 @@ impl super::GameState {
                                 }
                                 self.set_play_mode(crate::play_mode::PlayMode::from_meta_str(&meta.game_mode));
                                 self.is_commands_enabled = meta.commands_enabled;
-                                self.explosives_enabled = meta.explosives_enabled;
-                                self.fire_spread_enabled = meta.fire_spread_enabled;
                                 self.difficulty = meta.difficulty.clone();
-                                // Spec 40 — mirror the Workshop flag onto the live World
-                                // (the native load_world path does this at the matching
-                                // point). `reset_for_world_change`/`World::clear` leave the
-                                // flag untouched, so it MUST be set from meta on every WASM
-                                // entry: false for normal worlds (else a prior Workshop
-                                // session would leak the void preset), true for the Workshop
-                                // (else any newly-streamed column generates normal terrain).
-                                self.world.is_workshop = meta.is_workshop;
                                 // Satoshi onboarding — host the guide only where the
                                 // meta says so (set at create for new normal worlds).
                                 self.world.satoshi.enabled = meta.satoshi_enabled;
-                                // B1 — mirror flat-world config onto the live World.
-                                self.world.world_type = meta.world_type.clone();
-                                self.world.ground = meta.ground.clone();
-                                self.world.water_depth = meta.water_depth;
-                                self.world.time_lock = meta.time_lock.clone();
-                                self.world.mobs_enabled = meta.mobs_enabled;
-                        self.world.keep_inventory = meta.keep_inventory;
+                                // The world's rules, as the native entry takes them (the
+                                // Workshop flag, flat-world config, mobs, keep-inventory,
+                                // the pace, the generator, the keep's role, explosives and
+                                // fire): one helper, so this open cannot drift from it
+                                // (Tier 3 S6a, review finding 2: the pace was missed here).
+                                self.apply_world_rules(&meta);
                                 // #8 — regenerate terrain from the world's seed
                                 // (default 42 for legacy blobs → unchanged).
                                 self.apply_world_seed(&world_name, &mut meta);
@@ -9710,25 +9699,15 @@ impl super::GameState {
                         log::info!("[axe-cloud] entered fresh world '{world_name}': cached cloud_save={}", meta.cloud_save);
                         self.set_play_mode(crate::play_mode::PlayMode::from_meta_str(&meta.game_mode));
                         self.is_commands_enabled = meta.commands_enabled;
-                        self.explosives_enabled = meta.explosives_enabled;
-                                self.fire_spread_enabled = meta.fire_spread_enabled;
                         self.difficulty = meta.difficulty.clone();
-                        // Spec 40 — the FIRST Workshop entry in the browser lands here
-                        // (no prior blob → Ok(None) fresh-world branch). Without this the
-                        // void preset never engages and the Workshop streams normal
-                        // terrain. `meta` came from `load_world_meta`, which reads the
-                        // Workshop-flagged WASM_META_CACHE entry written by EnterWorkshop.
-                        self.world.is_workshop = meta.is_workshop;
                         // Satoshi onboarding — host the guide only where the meta
                         // says so (set at create for new normal worlds).
                         self.world.satoshi.enabled = meta.satoshi_enabled;
-                        // B1 — mirror flat-world config onto the live World.
-                        self.world.world_type = meta.world_type.clone();
-                        self.world.ground = meta.ground.clone();
-                        self.world.water_depth = meta.water_depth;
-                        self.world.time_lock = meta.time_lock.clone();
-                        self.world.mobs_enabled = meta.mobs_enabled;
-                        self.world.keep_inventory = meta.keep_inventory;
+                        // The world's rules as the native entry takes them, the pace
+                        // and the Workshop void preset included (`meta` came from
+                        // `load_world_meta`, which reads the Workshop-flagged cache
+                        // entry EnterWorkshop wrote). Tier 3 S6a, review finding 2.
+                        self.apply_world_rules(&meta);
                         // #8 — a fresh world generates from the seed the Create
                         // dialog stored in the meta (random, or the player's).
                         self.apply_world_seed(&world_name, &mut meta);

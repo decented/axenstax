@@ -190,14 +190,19 @@ impl PackControl {
     }
 }
 
-/// Pack an owned snapshot (on the session's worker thread).
+/// Pack an owned snapshot (on the session's worker thread). First the keep (field 65) is washed here, off
+/// the frame: a load keeps every kept blob unread, so an imported world's keep may hold a body with an
+/// author written into it; each body is checked as a copy checks it and written again from its decoded form,
+/// and one that fails is dropped with its bindings in the packed copy, so none of its bytes leaves
+/// (`plan_keep_save::rewrite_for_export`; Tier 3 S6a, review finding 6). The world itself is not changed.
 pub fn pack_snapshot(
-    snapshot: &Snapshot,
+    mut snapshot: Snapshot,
     binding: PackBinding,
     scratch_parent: &Path,
     limits: super::Limits,
     control: &PackControl,
 ) -> Result<PackedCheckpoint> {
+    crate::plan_keep_save::rewrite_for_export(&mut snapshot.save.plan_keep);
     let rows: Vec<ParticipantMember<'_>> = snapshot
         .participants
         .iter()
@@ -243,6 +248,11 @@ fn pack_parts(
     control.check()?;
     validate_metadata(source.meta)?;
     validate_neutral(source.save)?;
+    // Tier 3 S6a (review finding 6): nothing packs a keep body the copy check would refuse, nor a repeated
+    // marker. The session's pack washes first (`pack_snapshot`); a save handed here unwashed is refused.
+    if !crate::plan_keep_save::is_washed(&source.save.plan_keep) {
+        return Err(Error::Invalid("unwashed plan keep"));
+    }
     if source.participants.len() > 8192 || source.save.exhibits.len() > 1024 {
         return Err(Error::Limit("supplied member count"));
     }

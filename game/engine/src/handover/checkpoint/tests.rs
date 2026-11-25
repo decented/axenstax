@@ -1664,7 +1664,7 @@ pub(crate) fn free_provenance_through_a_handover() {
                 Limits::default(),
             )
             .unwrap();
-            pack_snapshot(&snap, f.binding(vec![]), &t.0, Limits::default(), &PackControl::default()).unwrap()
+            pack_snapshot(snap, f.binding(vec![]), &t.0, Limits::default(), &PackControl::default()).unwrap()
         } else {
             pack(
                 CheckpointSource { meta: &meta, save: &save, world: &world, disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
@@ -1863,14 +1863,54 @@ pub(crate) fn a_handed_over_plan_is_presettled_by_the_successor() {
 
 // ── Tier 3 S6a F2b: the keep (WorldSave field 65) through the packer and the importer ──
 
-/// A neutral save whose keep holds one byte blob of `len` bytes, bound at one cell.
-fn save_with_blob(len: usize) -> WorldSave {
-    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+/// The `i`th full-size kept body: an award just under 1 MiB whose lineage hashes do not compress.
+fn full_size_body(i: u32) -> crate::plan_keep_save::SavedKeptPlan {
+    use sha2::{Digest, Sha256};
+    let mut p = crate::plan::PlanData::debug_3x3_stone();
+    p.derivation_chain = (0..12_000u32)
+        .map(|k| crate::plan::DerivationLink {
+            author_npub: String::new(),
+            plan_name: String::new(),
+            license: Default::default(),
+            captured_at: 0,
+            plan_hash: Sha256::digest([i.to_le_bytes(), k.to_le_bytes()].concat()).into(),
+        })
+        .collect();
+    let award = crate::plan_wash::washed(&p);
+    assert!(crate::plan_wash::is_keepable(&award, crate::plan_wash::blocks()), "a full-size award");
+    let body = crate::plan_keep::deflate(&crate::plan_keep::encode(&award)).into_vec();
+    crate::plan_keep_save::SavedKeptPlan { marker: crate::plan::marker(&award), body }
+}
+
+/// Full-size kept bodies, more of them than the importer's budget admits in one save (it charges twice a
+/// blob's length against 128 MiB less the file). Made once.
+fn bodies_past_the_budget() -> &'static [crate::plan_keep_save::SavedKeptPlan] {
+    static BODIES: std::sync::OnceLock<Vec<crate::plan_keep_save::SavedKeptPlan>> = std::sync::OnceLock::new();
+    BODIES.get_or_init(|| {
+        let (mut out, mut total) = (Vec::new(), 0usize);
+        for i in 0u32.. {
+            if total > 48 * 1024 * 1024 {
+                break;
+            }
+            let b = full_size_body(1000 + i);
+            total += b.body.len();
+            out.push(b);
+        }
+        out
+    })
+}
+
+/// A neutral save whose keep holds the first `n` of [`bodies_past_the_budget`], each bound at a cell.
+fn save_with_bodies(n: usize) -> WorldSave {
+    use crate::plan_keep_save::{SavedPlanKeep, SavedPlaquePlan};
+    let bodies = bodies_past_the_budget()[..n].to_vec();
+    let plaques = bodies
+        .iter()
+        .enumerate()
+        .map(|(i, b)| SavedPlaquePlan { x: i as i32, y: 65, z: 0, marker: b.marker, generated: false })
+        .collect();
     let mut s = neutral_save(42);
-    s.plan_keep = Some(SavedPlanKeep {
-        bodies: vec![SavedKeptPlan { marker: [1; 32], body: vec![0; len] }],
-        plaques: vec![SavedPlaquePlan { x: 0, y: 65, z: 0, marker: [1; 32], generated: false }],
-    });
+    s.plan_keep = Some(SavedPlanKeep { bodies, plaques });
     s
 }
 
@@ -1881,17 +1921,18 @@ fn world_dat_bytes(save: &WorldSave) -> Vec<u8> {
     b
 }
 
-/// The longest blob the importer's own bounded decode admits in a save, found by bisection with that
-/// decoder (it charges twice a blob's length against 128 MiB less the file, so the answer lies well under
-/// the 64 MiB file cap).
+/// The most full-size bodies the importer's own bounded decode admits in a save, found by bisection with
+/// that decoder. Since the pack washes the keep (review finding 6), only Plans a copy would accept reach
+/// the packer's own importer check, so the budget is met with real awards, not filler bytes.
 fn importer_boundary() -> usize {
     static BOUNDARY: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *BOUNDARY.get_or_init(|| {
-        let (mut lo, mut hi) = (0usize, super::bounded_decode::WORLD_BYTES);
-        assert!(super::bounded_decode::world(&world_dat_bytes(&save_with_blob(lo))).is_ok());
+        let (mut lo, mut hi) = (0usize, bodies_past_the_budget().len());
+        assert!(super::bounded_decode::world(&world_dat_bytes(&save_with_bodies(lo))).is_ok());
+        assert!(super::bounded_decode::world(&world_dat_bytes(&save_with_bodies(hi))).is_err(), "past the budget");
         while hi - lo > 1 {
             let mid = lo + (hi - lo) / 2;
-            if super::bounded_decode::world(&world_dat_bytes(&save_with_blob(mid))).is_ok() {
+            if super::bounded_decode::world(&world_dat_bytes(&save_with_bodies(mid))).is_ok() {
                 lo = mid;
             } else {
                 hi = mid;
@@ -1922,31 +1963,17 @@ fn import_packed(f: &Fixture, t: &Temp, packed: &PackedCheckpoint) -> WorldSave 
 /// sequence 128 bytes and more an element and a byte blob twice its length, so only the blob shape fits.
 #[test]
 fn a_handover_carries_a_full_keep() {
-    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
-    use sha2::{Digest, Sha256};
+    use crate::plan_keep_save::{SavedPlanKeep, SavedPlaquePlan};
     let mut keep = SavedPlanKeep::default();
     let mut total = 0u64;
     for i in 0u32.. {
-        let mut p = crate::plan::PlanData::debug_3x3_stone();
-        p.derivation_chain = (0..12_000u32)
-            .map(|k| crate::plan::DerivationLink {
-                author_npub: String::new(),
-                plan_name: String::new(),
-                license: Default::default(),
-                captured_at: 0,
-                plan_hash: Sha256::digest([i.to_le_bytes(), k.to_le_bytes()].concat()).into(),
-            })
-            .collect();
-        let award = crate::plan_wash::washed(&p);
-        assert!(crate::plan_wash::is_keepable(&award, crate::plan_wash::blocks()), "a full-size award");
-        let body = crate::plan_keep::deflate(&crate::plan_keep::encode(&award)).into_vec();
-        if total + body.len() as u64 > crate::plan_keep::SHARE_BYTES {
+        let body = full_size_body(i);
+        if total + body.body.len() as u64 > crate::plan_keep::SHARE_BYTES {
             break;
         }
-        total += body.len() as u64;
-        let marker = crate::plan::marker(&award);
-        keep.bodies.push(SavedKeptPlan { marker, body });
-        keep.plaques.push(SavedPlaquePlan { x: i as i32, y: 65, z: 0, marker, generated: false });
+        total += body.body.len() as u64;
+        keep.plaques.push(SavedPlaquePlan { x: i as i32, y: 65, z: 0, marker: body.marker, generated: false });
+        keep.bodies.push(body);
     }
     assert!(total > crate::plan_keep::SHARE_BYTES - 1024 * 1024, "the share is full: {total}");
     keep.bodies.sort_by_key(|k| k.marker);
@@ -1961,7 +1988,7 @@ fn a_handover_carries_a_full_keep() {
 /// not admit is refused by the packer itself, with the importer's own error, and nothing is left behind.
 #[test]
 fn a_world_too_big_for_the_importer_is_refused_by_the_packer_with_the_importers_message() {
-    let save = save_with_blob(importer_boundary() + 1);
+    let save = save_with_bodies(importer_boundary() + 1);
     let bytes = world_dat_bytes(&save);
     assert!(bytes.len() < super::bounded_decode::WORLD_BYTES, "the file cap alone would let it through");
     let importer = super::bounded_decode::world(&bytes).err().expect("the importer refuses it");
@@ -1974,11 +2001,84 @@ fn a_world_too_big_for_the_importer_is_refused_by_the_packer_with_the_importers_
 /// The longest blob the importer admits packs, imports, and arrives whole.
 #[test]
 fn one_just_inside_the_importers_budget_packs_and_imports() {
-    let len = importer_boundary();
+    let n = importer_boundary();
+    let save = save_with_bodies(n);
+    let len: usize = bodies_past_the_budget()[..n].iter().map(|b| b.body.len()).sum();
     assert!(len > 32 * 1024 * 1024, "the budget, not the share, sets it: {len}");
-    let save = save_with_blob(len);
     let (t, f) = (Temp::new(), Fixture::new());
     let packed = pack_save(&f, &t, &save).expect("packs");
     let back = import_packed(&f, &t, &packed);
-    assert_eq!(back.plan_keep.as_ref().map(|k| k.bodies[0].body.len()), Some(len), "the blob arrives whole");
+    assert_eq!(back.plan_keep, save.plan_keep, "the bodies arrive whole");
+}
+
+/// Tier 3 S6a, review finding 6 — a handover never carries an unwashed body. An imported world's keep (its
+/// blobs kept unread by the load) holds, under its own true marker, an award with an author npub written
+/// into it, stored without compression so the npub's own bytes are in the blob, bound at one plaque; beside
+/// it a shipped award bound at another. Handed over before either plaque is used, through the session's
+/// pack (a snapshot): the recipient's `world.dat` (received and working copies) holds no byte of that npub
+/// nor of its blob, the authored plaque's binding is gone (its plaque reads "not kept") and the other still
+/// copies. The packer itself refuses the unwashed save, and nothing is left behind.
+#[test]
+fn a_handover_never_carries_a_kept_body_that_names_an_author() {
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    use std::io::Write;
+    let npub = crate::world_export::tests::key_npub();
+    let award = crate::plan_wash::award_shipped(&crate::satoshi::starter_hut_plan());
+    let mut authored = crate::plan_wash::washed(&crate::satoshi::starter_hut_plan());
+    authored.name = "Named Elsewhere".into();
+    authored.author_npub = npub.clone();
+    let stored = {
+        let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::none());
+        e.write_all(&crate::plan_keep::encode(&authored)).unwrap();
+        e.finish().unwrap()
+    };
+    let has = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+    assert!(has(&stored, npub.as_bytes()), "the npub's bytes are in the stored blob");
+    let (bad, good) = ((3, 65, 0), (5, 65, 0));
+    let bad_marker = crate::plan::marker(&authored);
+    let mut save = neutral_save(42);
+    let mut bodies = vec![
+        SavedKeptPlan { marker: bad_marker, body: stored.clone() },
+        SavedKeptPlan { marker: crate::plan::marker(&award), body: crate::plan_keep::deflate(&crate::plan_keep::encode(&award)).into_vec() },
+    ];
+    bodies.sort_by_key(|b| b.marker);
+    save.plan_keep = Some(SavedPlanKeep {
+        bodies,
+        plaques: vec![
+            SavedPlaquePlan { x: bad.0, y: bad.1, z: bad.2, marker: bad_marker, generated: false },
+            SavedPlaquePlan { x: good.0, y: good.1, z: good.2, marker: crate::plan::marker(&award), generated: false },
+        ],
+    });
+    assert!(has(&world_dat_bytes(&save), npub.as_bytes()), "the source's own save holds the npub");
+
+    let (t, f) = (Temp::new(), Fixture::new());
+    let refused = pack_save(&f, &t, &save);
+    assert!(matches!(refused, Err(Error::Invalid(_))), "the packer refuses an unwashed keep");
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(), 0, "and leaves nothing behind");
+
+    let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    let world = World::new();
+    let snap = Snapshot::take(
+        save,
+        SnapshotSource { meta: &meta, world: &world, disk_chunks: None, exhibit_dir: None, participants: &[] },
+        Limits::default(),
+    )
+    .unwrap();
+    let packed = pack_snapshot(snap, f.binding(vec![]), &t.0, Limits::default(), &PackControl::default()).expect("packs");
+    let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+    feed(&mut import, packed.archive());
+    let receipt = import.complete(0, &mut import::NoFault).expect("the import completes");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        let dat = fs::read(dir.join("world.dat")).unwrap();
+        assert!(!has(&dat, npub.as_bytes()), "{dir:?}: no byte of the npub");
+        assert!(!has(&dat, &stored[..64]), "{dir:?}: nor of its blob");
+        let back = crate::save::read_world_save(&dat).expect("world.dat reads");
+        let keep = back.plan_keep.as_ref().expect("Some");
+        assert!(keep.bodies.iter().all(|b| b.marker != bad_marker), "the authored body is gone");
+        let mut w = World::new();
+        crate::plan_keep_save::restore(&mut w, &back);
+        assert_eq!(w.plan_keep.binding(bad), None, "its plaque is unbound");
+        assert_eq!(crate::plan_copy::body_for(&mut w, bad), Err(crate::plan_copy::CopyRefusal::NotKept), "and reads not kept");
+        assert_eq!(crate::plan_copy::body_for(&mut w, good), Ok(award.clone()), "the shipped award still copies");
+    }
 }

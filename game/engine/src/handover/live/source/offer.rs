@@ -247,7 +247,7 @@ impl SourceSession {
         let worker = std::thread::Builder::new()
             .name("handover-pack".into())
             .spawn(move || {
-                let r = checkpoint::pack_snapshot(&snapshot, binding, &scratch, limits, &control).map(PackProduct::Archive);
+                let r = checkpoint::pack_snapshot(snapshot, binding, &scratch, limits, &control).map(PackProduct::Archive);
                 // A dropped session's receiver is gone: the result (and its
                 // scratch) is dropped right here.
                 let _ = tx.send((generation, transfer, r));

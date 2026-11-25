@@ -519,8 +519,15 @@ fn a_kept_body_that_goes_bad_in_a_running_world_is_dropped_when_used() {
 #[test]
 fn a_kept_body_that_matches_its_marker_but_is_not_an_award_or_not_sound_is_refused_at_use() {
     let typed = design("Mine, Typed", 3);
-    let mut outside = washed(&design("Outside", 3));
-    outside.cells[0].rz = 5;
+    // Washed after the cell is moved, so its form is an award's (its two-word title is its own) and only its
+    // soundness is wrong (review of S6a, finding 11: a cell moved after washing also breaks the title, and
+    // an award-form check alone would refuse that).
+    let mut moved = design("Outside", 3);
+    moved.cells[0].rz = 5;
+    let outside = washed(&moved);
+    assert!(crate::plan_wash::is_award(&outside), "an award's form");
+    assert!(!crate::plan_wash::is_sound(&outside, crate::plan_wash::blocks()), "and unsound");
+    assert!(crate::plan_wash::is_sound(&typed, crate::plan_wash::blocks()) && !crate::plan_wash::is_award(&typed), "typed: sound, no award");
     for (what, body) in [("a typed title", typed), ("a cell outside its sizes", outside)] {
         let mut h = super::plan_keep::host();
         let m = marker(&body);
@@ -1293,9 +1300,18 @@ fn the_keeps_payloads_cannot_pass_the_share_in_a_keeping_session() {
         }
         h.tick(4);
     }
+    assert!(h.server.world.construction_anchors.is_empty(), "every admitted build finished");
     let keep = crate::plan_keep_save::capture(&h.server.world).unwrap();
+    // The four admitted builds each bound their wall (review of S6a, finding 11: four starts that bound
+    // nothing would also pass the payload bound below).
+    let bound = (0..8)
+        .map(|i| marker(&washed(&wall(&format!("Payload {i}")))))
+        .filter(|m| keep.plaques.iter().any(|p| p.marker == *m) && keep.bodies.iter().any(|b| b.marker == *m))
+        .count();
+    assert_eq!(bound, 4, "the four admitted walls are kept and bound");
     let payloads: u64 = keep.bodies.iter().map(|b| b.body.len() as u64).sum();
     assert!(payloads <= share, "{payloads} payload bytes within a share of {share}");
+    assert!(payloads >= walls.iter().map(cost).sum::<u64>(), "and the walls' own bytes are among them");
     let overhead = 1 + 8 + keep.bodies.len() as u64 * (32 + 8) + 8 + keep.plaques.len() as u64 * (3 * 4 + 32 + 1);
     let field = bincode::serialized_size(&Some(keep.clone())).unwrap();
     assert_eq!(field, payloads + overhead, "the field is its payloads and its stated overhead");
@@ -1318,4 +1334,58 @@ fn every_capture_builder_writes_the_keep() {
             );
         }
     }
+}
+
+/// Review of S6a, finding 7 — duplicate saved plaque cells, `(cell, A, generated)` then `(cell, B, player)`:
+/// the later row wins before any body counts as named, so only B is bound there, the generated flag follows
+/// B's row (none), and A's body, which nothing else names, is orphaned and dropped: an immediate save holds
+/// no byte of it.
+#[test]
+fn a_repeated_saved_plaque_cell_keeps_its_later_row_and_drops_the_losers_body() {
+    let _g = WorldsRootGuard::new("keep-dup-cell");
+    let (a, b) = (design("Loser A", 3), design("Winner B", 2));
+    let mut h = fresh("dup");
+    let cell = build(&mut h, &b, (6, Y, 6));
+    h.server.try_save().unwrap();
+    drop(h);
+    let (ma, mb) = (marker(&washed(&a)), marker(&washed(&b)));
+    let mut s = saved("dup");
+    let keep = s.plan_keep.as_mut().unwrap();
+    keep.bodies.push(SavedKeptPlan { marker: ma, body: blob(&washed(&a)) });
+    keep.bodies.sort_by_key(|k| k.marker);
+    let row = |marker, generated| SavedPlaquePlan { x: cell.0, y: cell.1, z: cell.2, marker, generated };
+    let at = keep.plaques.iter().position(|p| (p.x, p.y, p.z) == cell).expect("B's row");
+    keep.plaques.splice(at..=at, [row(ma, true), row(mb, false)]);
+    write_saved("dup", &s);
+    let mut back = reopen("dup");
+    let w = &mut back.server.world;
+    assert_eq!(w.plan_keep.binding(cell), Some(PlaquePlan { marker: mb, generated: false }), "the later row wins");
+    assert!(!w.procgen_plaque_sources.contains(&cell), "the generated flag follows the winning row");
+    assert!(w.plan_keep.stored(&ma).is_none(), "the loser's body is orphaned and dropped");
+    assert_eq!(body_for(w, cell), Ok(washed(&b)));
+    back.server.try_save().unwrap();
+    let out = saved("dup").plan_keep.unwrap();
+    assert!(out.bodies.iter().all(|k| k.marker != ma), "an immediate save holds none of A");
+    assert!(out.bodies.iter().any(|k| k.marker == mb));
+}
+
+/// Review of S6a, finding 2 — the browser's asynchronous open (wasm only: no native test can run it) takes
+/// the world's rules through the helper the native entry uses, so a pace-two world keeps pace two there
+/// (`World::apply_meta_rules` copies the pace). Each of its two branches, the saved world and the fresh
+/// world, calls `apply_world_rules(&meta)` before it applies the seed, and copies no rule field by hand.
+#[test]
+fn the_browser_open_takes_the_world_rules_the_native_entry_takes() {
+    let src = include_str!("../game_loop.rs");
+    for marker in ["Ok((mut meta, save_data, images)) => {", "// No prior save — fresh world."] {
+        assert_eq!(src.matches(marker).count(), 1, "{marker}: one branch");
+        let branch = &src[src.find(marker).unwrap()..];
+        let head = &branch[..branch.find("self.apply_world_seed(").expect("the branch applies the seed")];
+        assert!(head.contains("self.apply_world_rules(&meta);"), "{marker}: the shared helper");
+        for by_hand in ["self.world.pace", "self.world.is_workshop =", "self.world.keep_inventory =", "self.explosives_enabled ="] {
+            assert!(!head.contains(by_hand), "{marker}: {by_hand} copied by hand");
+        }
+    }
+    let mut w = World::new();
+    w.apply_meta_rules(&crate::save::WorldMeta { pace: 2, ..crate::save::WorldMeta::new("paced") });
+    assert_eq!(w.pace, 2, "the helper's world half keeps the pace");
 }

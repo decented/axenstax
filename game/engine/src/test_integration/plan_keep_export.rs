@@ -341,3 +341,30 @@ fn re_exporting_a_raw_archive_rewrites_every_kept_body_and_removes_what_is_not_k
         "the engine's own encoding, not the bytes that came in"
     );
 }
+
+/// Review of S6a, finding 3 — export reads a repeated marker as restore does: a damaged blob for M followed
+/// by the valid award for M. Opening the world copies the award; the folder export and the raw re-export
+/// both keep M bound, with one body under it, the valid one.
+#[test]
+fn a_repeated_marker_keeps_its_later_body_on_open_and_on_both_exports() {
+    let _g = WorldsRootGuard::new("keep-export-repeat");
+    let plan = design("Repeated", 3);
+    let mut h = fresh("rep");
+    let cell = build(&mut h, &plan, (6, Y, 6));
+    h.server.try_save().unwrap();
+    drop(h);
+    let award = washed(&plan);
+    let m = marker(&award);
+    let mut s = saved("rep");
+    let keep = s.plan_keep.as_mut().unwrap();
+    let at = keep.bodies.iter().position(|b| b.marker == m).expect("kept");
+    keep.bodies.insert(at, SavedKeptPlan { marker: m, body: plan_keep::deflate(b"damaged").into_vec() });
+    write_saved("rep", &s);
+    for (way, result) in both_ways("rep") {
+        let out = archived(&result.expect("exports")).plan_keep.expect("Some");
+        let under_m: Vec<&Vec<u8>> = out.bodies.iter().filter(|b| b.marker == m).map(|b| &b.body).collect();
+        assert_eq!(under_m, vec![&blob(&award)], "{way}: one body under M, the valid one");
+        assert!(out.plaques.iter().any(|p| (p.x, p.y, p.z) == cell && p.marker == m), "{way}: M stays bound");
+    }
+    assert_eq!(body_for(&mut reopen("rep").server.world, cell), Ok(award), "open: the later body wins");
+}

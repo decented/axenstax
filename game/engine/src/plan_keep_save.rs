@@ -142,22 +142,28 @@ pub fn restore(world: &mut World, save: &WorldSave) {
 }
 
 /// Structure only, no body decoded: every body is stored as it is (a repeated marker keeps the later
-/// blob); a binding whose body is missing is removed; a body no binding names is removed; each generated
-/// binding sets its cell's `procgen_plaque_sources` flag.
+/// blob); a repeated cell keeps its later row, resolved before any body counts as named, so the earlier
+/// row's body is named only if another winning row names it, and the generated flag is the winning row's
+/// (review of S6a, finding 7); a binding whose body is missing is removed; a body no binding names is
+/// removed; each generated binding sets its cell's `procgen_plaque_sources` flag.
 fn load(world: &mut World, saved: &SavedPlanKeep) {
     for b in &saved.bodies {
         world.plan_keep.store_raw(b.marker, b.body.clone().into_boxed_slice());
     }
+    let rows: std::collections::BTreeMap<(i32, i32, i32), PlaquePlan> = saved
+        .plaques
+        .iter()
+        .map(|p| ((p.x, p.y, p.z), PlaquePlan { marker: p.marker, generated: p.generated }))
+        .collect();
     let mut missing = 0usize;
     let mut named = BTreeSet::new();
-    for p in &saved.plaques {
+    for (cell, p) in rows {
         if world.plan_keep.stored(&p.marker).is_none() {
             missing += 1;
             continue;
         }
-        let cell = (p.x, p.y, p.z);
         named.insert(p.marker);
-        world.plan_keep.bind_raw(cell, PlaquePlan { marker: p.marker, generated: p.generated });
+        world.plan_keep.bind_raw(cell, p);
         if p.generated {
             world.procgen_plaque_sources.insert(cell);
         }
@@ -247,22 +253,40 @@ pub(crate) fn keep_names_an_author(
         .is_some_and(|k| k.bodies.iter().any(|b| export_reading(&b.body).is_some_and(|p| names(&p))))
 }
 
-/// The rewrite of field 65 for a world that leaves the machine, after the preflight: every kept body is
-/// checked as at use (`plan_copy::checked`: inflates within 1 MiB with nothing after its stream, decodes
-/// with nothing left over, hashes to its marker, is keepable) and written again from its decoded form, the
-/// engine's own encoding; one that fails is removed with every binding that names its marker. So no byte of
-/// a blob the checks did not read is repacked. `None` stays `None`.
+/// The rewrite of field 65 for a world that leaves the machine (the export funnel, and the handover packer,
+/// `handover::checkpoint::pack`), after any preflight: every kept body is checked as at use
+/// (`plan_copy::checked`: inflates within 1 MiB with nothing after its stream, decodes with nothing left
+/// over, hashes to its marker, is keepable) and written again from its decoded form, the engine's own
+/// encoding; one that fails is removed with every binding that names its marker. So no byte of a blob the
+/// checks did not read is repacked. A repeated marker is read as restore reads it ([`load`]): the later blob
+/// is the one checked, and the earlier goes without unbinding the marker (review of S6a, finding 3). The
+/// bodies keep their order. `None` stays `None`.
 pub(crate) fn rewrite_for_export(keep: &mut Option<SavedPlanKeep>) {
     let Some(k) = keep else { return };
+    let last: HashMap<[u8; 32], usize> = k.bodies.iter().enumerate().map(|(i, b)| (b.marker, i)).collect();
     let mut failed = BTreeSet::new();
-    for b in &mut k.bodies {
+    let bodies = std::mem::take(&mut k.bodies);
+    for (i, mut b) in bodies.into_iter().enumerate() {
+        if last[&b.marker] != i {
+            continue;
+        }
         match crate::plan_copy::checked(&b.body, b.marker) {
-            Some(body) => b.body = crate::plan_keep::deflate(&crate::plan_keep::encode(&body)).into_vec(),
+            Some(body) => {
+                b.body = crate::plan_keep::deflate(&crate::plan_keep::encode(&body)).into_vec();
+                k.bodies.push(b);
+            }
             None => {
                 failed.insert(b.marker);
             }
         }
     }
-    k.bodies.retain(|b| !failed.contains(&b.marker));
     k.plaques.retain(|p| !failed.contains(&p.marker));
+}
+
+/// Whether field 65 is as [`rewrite_for_export`] leaves it, in substance: no repeated marker, and every body
+/// passes the copy check (`plan_copy::checked`). The handover packer's guard (`handover::checkpoint::pack`).
+pub(crate) fn is_washed(keep: &Option<SavedPlanKeep>) -> bool {
+    let Some(k) = keep else { return true };
+    let mut seen = BTreeSet::new();
+    k.bodies.iter().all(|b| seen.insert(b.marker) && crate::plan_copy::checked(&b.body, b.marker).is_some())
 }
