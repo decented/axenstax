@@ -3356,12 +3356,15 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   and a plaque broken or replaced then keeps its old binding until its column is next loaded without the flag, so a plaque put
   in its place during such a session can give the older Plan. Since S6a, a build the host's own world finishes in such a
   session never reaches the owning server's copy, so the next receive sets the host's plaque cell back to air.
-- **Open Plans (S6a): a hand-edited save.** A save edited by hand can put any bytes in the keep, as in any field. Since the
-  review of the finished slice the keep is washed at rest: every open and every import of a world drops what is not an award
-  (a body that names an author, a typed title, an oversized or damaged blob) with the bindings that name it, and a handover
-  carries only washed bodies. An identity in the keep also stops an export.
+- **Open Plans (S6a): a hand-edited save.** A save edited by hand can put any bytes in the keep, as in any field. The engine
+  never offers, copies, exports or hands over a kept body it has not checked, and never writes an identity into the keep
+  itself (every insert goes through `plan_keep::bind`'s keepable check, `install_built`'s wash, or `restore` after the
+  wash): every open and every import of a world, and the personal-record write at open, drop what is not an award (a body
+  that names an author, a typed title, an oversized or damaged blob) with the bindings that name it, and a handover carries
+  only washed bodies. An identity in the keep also stops an export.
 - **Open Plans (S6a): lineage hashes, the console and the receiver.** A kept Plan's 32-byte lineage hashes survive the wash
-  (S11 rebuilds chain hashes when a Plan file or folio draw is admitted). The console moves the operator's own world files
-  byte for byte, and a world published and pulled back without ever being opened still carries whatever it arrived with (the
-  engine scrubs at every open and import). The handover receiver's `archive.tar.gz` holds the sender's raw checkpoint until
-  promotion, and an import in flight across the upgrade restarts (the import receipt is v2).
+  (S11 rebuilds chain hashes when a Plan file or folio draw is admitted). Bytes already at rest in a `world.dat` file are a
+  file-moving limit: they stay until the engine's next successful save of that world, and the console moves files byte for
+  byte. The keep is new in S6a, so no released build holds one. The handover receiver's `archive.tar.gz` holds the sender's
+  raw checkpoint until promotion, and is kept on purpose: the import receipt (v2) is checked by deriving the washed world
+  from its signed member. An import in flight across the upgrade restarts.

@@ -2641,19 +2641,29 @@ against the slice before allocating.
         so the keep can pass its share by those and by nothing a player starts. The share is not a promise about the file: a
         dedicated server and a host will not open a `world.dat` over 64 MiB (`handover::checkpoint::WORLD_DATA_BYTES`), and
         nothing stops a writer going past it today (CLAUDE.md, known debt).
-      - **Washed at rest.** One function (`plan_keep_save::wash`) runs at every world open, in
-        `world_archive::unpack_world_for_import` (`.axeworld`, `.axeprofile` and the web file import) and in the handover
-        receiver before it writes: it keeps the later blob of a repeated marker and the later row of a repeated cell,
-        inflates each body under 1 MiB with nothing after its stream, decodes it with no bytes left over, requires its hash to
-        be its marker and the body to be an award and sound, and drops a body that fails with every binding naming it. It only
-        drops. A bound body is inflated again each time it is used, never kept decoded.
+      - **Checked before it leaves, washed when it is read.** The engine never offers, copies, exports or hands over a
+        kept body it has not checked, and never writes an identity into field 65 itself: every insert goes through
+        `plan_keep::bind`'s keepable check, `install_built`'s wash, or `restore` after the wash. One function
+        (`plan_keep_save::wash`) runs at every world open (`restore`), in `world_archive::unpack_world_for_import`
+        (`.axeworld`, `.axeprofile` and the web file import), in the handover receiver before it writes, and in
+        `personal_adapter::write_world_snapshot` (the personal-record write at open, which writes the loaded snapshot back
+        with only `local_personal` changed): it keeps the later blob of a repeated marker and the later row of a repeated
+        cell, inflates each body under 1 MiB with nothing after its stream, decodes it with no bytes left over, requires its
+        hash to be its marker and the body to be an award and sound, and drops a body that fails with every binding naming
+        it. It only drops. A bound body is inflated again each time it is used, never kept decoded. Bytes already at rest in
+        a `world.dat` file are a file-moving limit: they stay until the engine's next successful save of that world, and the
+        console moves files byte for byte. A kept body's 32-byte lineage hashes are kept by the wash (S11 rebuilds chain
+        hashes on admission). Field 65 is new in S6a, so no released build holds one.
       - **The export pass.** `scrub_for_export` reads the keep first: each blob is inflated under the store's own bound
         (`MAX_PRIVATE_BODY_BYTES`, 16 MiB) and decoded without the marker check, and the Plan author scan covers the result, so a
         kept body that names an author refuses the export with the same message as any other Plan; a blob that does not inflate
         or decode names no one. Then every kept body is checked as at use and **written again from its decoded form**
         (`rewrite_for_export`; a repeated cell is resolved before a failing body is dropped), and one that fails goes with its
         bindings. `None` stays `None`. A handover's packer washes the snapshot's keep first and refuses one that is not washed
-        (`plan_keep_save::is_washed`), and runs the importer's own bounded decode on `world.dat`; the import receipt is v2.
+        (`plan_keep_save::is_washed`), and runs the importer's own bounded decode on `world.dat`; the import receipt is v2. When
+        the received `world.dat` is not the manifest's member, the receipt verifier derives the expected washed file again
+        from the signed member in the import's own `archive.tar.gz` (kept on purpose until promotion removes the import) and
+        compares hashes, so a substituted world fails however consistent its local receipt.
       - **A binding never outlives its plaque.** `World::set_block` removes a cell's binding, its `architect_plaques` row and
         its generated flag when a plaque block leaves a cell or arrives at one (including a generated block, `edit` false); a
         sweep in the machine step drops any binding or row at a loaded cell that holds no plaque; a body no binding names is

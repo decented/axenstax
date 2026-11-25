@@ -2088,7 +2088,15 @@ The global "web taster" line (Global constraints) already names S6b, not S6, and
   handover receiver before it writes (`import::receive_world_data`). It keeps the later blob of a repeated marker and the
   later row of a repeated plaque cell, checks each body as at use (`plan_copy::checked`), and drops a failing body with every
   binding naming it. It only drops: a clean world is written byte for byte, and an `Asleep` world saves back its field byte
-  for byte only when nothing was dropped. So a kept body that names an author, or is not an award, never survives an open.
+  for byte only when nothing was dropped. Since review round 3 it also runs in `personal_adapter::write_world_snapshot`, the
+  personal-record write at open (the loaded snapshot written back with only `local_personal` changed). **Session decision
+  D9 (review round 3):** the engine never offers, copies, exports or hands over a kept body it has not checked, and never
+  writes an identity into field 65 itself (every insert goes through `plan_keep::bind`'s keepable check, `install_built`'s
+  wash, or `restore` after the wash). Bytes already at rest in a `world.dat` file are a file-moving limit: they stay until
+  the engine's next successful save of that world, and the console moves files byte for byte. A kept body's 32-byte lineage
+  hashes are kept by the wash (S11 rebuilds chain hashes on admission). Field 65 is new in S6a, so no released build holds
+  one. Review round 3's findings 2 (an import already Activated before the upgrade is promoted without the receiver wash)
+  and 5 (a public key standing as a link's `plan_hash`) are not changed in code.
   Cost: each kept body is inflated (bounded at 1 MiB) and hashed once per open. The test that replaced
   `load_decodes_no_kept_body` is `a_world_open_washes_every_kept_body`.
 - **Export** is `plan_keep_save::rewrite_for_export` (the wash, then each passing body written again from its decoded
@@ -2098,8 +2106,12 @@ The global "web taster" line (Global constraints) already names S6b, not S6, and
 - **Handover.** The packer runs the importer's bounded decode on `world.dat` and refuses, with the importer's message,
   what the importer would refuse. `pack_snapshot` washes the snapshot's field 65 first and `pack_parts` refuses a keep that
   is not washed (`plan_keep_save::is_washed`), so a handover never carries a kept body that names an author. The import
-  receipt is **v2** (`import-receipt/v2`, transform version 2) and binds the hash of `world.dat` as written; `verify_receipt`
-  accepts a `world.dat` that is not the manifest's only if it decodes, is washed and the receipt binds it. The importer-budget
+  receipt is **v2** (`import-receipt/v2`, transform version 2) and binds the hash of `world.dat` as written. When the
+  received `world.dat` is not the manifest's member, `verify_receipt` derives the expected file again from the signed member
+  in the import's `archive.tar.gz` (`import::derived_world_dat`: the tar walked in manifest order under the extractor's
+  bound, the member's digest checked, then the receiver's own transform, `washed_world_dat`) and requires both copies to
+  hash to it (review round 3, finding 3: the derive branch, since `archive.tar.gz` is in the import folder at every point
+  the verifier runs, recovery included). The importer-budget
   tests fill the budget with real full-size awards, since a filler blob is now washed away.
 - **Taking a copy.** `plan_copy::take_local` checks in this order: may take (alive, not a Spectator, offered) -> reach ->
   block -> the plaque's lineage row -> `body_for` -> the body's marker against the one shown (`LookAgain`) -> room -> price
@@ -2146,13 +2158,17 @@ The global "web taster" line (Global constraints) already names S6b, not S6, and
 
 - A kept Plan's 32-byte lineage hashes survive the wash, as every Plan's do (S11 rebuilds chain hashes when a Plan file or a
   folio draw is admitted).
-- The console moves the operator's own world files byte for byte. A world published through it and pulled back without
-  ever being opened by a server keeps whatever field 65 it arrived with; the engine washes it at every open and every
-  import.
+- Bytes already at rest in a `world.dat` file are a file-moving limit (D9): they stay until the engine's next successful
+  save of that world, and the console moves the operator's own world files byte for byte. Field 65 is new in S6a, so no
+  released build holds one.
 - The handover receiver's `archive.tar.gz` holds the sender's raw checkpoint until promotion removes the import (or an
-  abandoned import is discarded). It is not a world's keep and was not changed.
+  abandoned import is discarded). It is not a world's keep, and it is now kept on purpose: the receipt verifier derives
+  the washed `world.dat` from it.
 - The import receipt is v2: an import in flight across the upgrade (a v1 receipt on disk) no longer verifies, and that
-  handover restarts.
+  handover restarts. A later change to the encoder or the wash also fails such an import closed (the derivation no longer
+  matches), and it restarts.
+- An import already Activated by an older receiver before the upgrade is promoted without the receiver wash (review
+  round 3, finding 2); its keep is washed at the world's first open and leaves the file at the next save.
 - A world whose `world.dat` passes 64 MiB is not reopened by a dedicated server or a host (decision 5): `CLAUDE.md`'s known
   debt, trigger "before a release that carries S6a to dedicated operators, or the first report".
 - `retained.rs` reads `working/world.dat` with the member length as its limit: safe, because the wash only shortens it.
