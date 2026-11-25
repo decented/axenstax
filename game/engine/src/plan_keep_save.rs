@@ -285,6 +285,7 @@ pub(crate) fn rewrite_for_export(keep: &mut Option<SavedPlanKeep>) {
 
 /// Whether field 65 is as [`rewrite_for_export`] leaves it, in substance: no repeated marker, and every body
 /// passes the copy check (`plan_copy::checked`). The handover packer's guard (`handover::checkpoint::pack`).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "the handover packer is native only"))]
 pub(crate) fn is_washed(keep: &Option<SavedPlanKeep>) -> bool {
     let Some(k) = keep else { return true };
     let mut seen = BTreeSet::new();
