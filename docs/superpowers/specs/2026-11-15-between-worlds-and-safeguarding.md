@@ -1,7 +1,7 @@
 # Between worlds, and safeguarding: open Plans, the maker's mark, the railway Gate, household controls
 
 Status: BUILD SPEC, 2026-11-15. Companion to `2026-11-15-living-world-tier3-the-turn.md` and
-`2026-11-15-living-world-tier3-works-and-blimp.md`. Not built. Tags: **[O]** owner-decided, **[D]** delegated,
+`2026-11-15-living-world-tier3-works-and-blimp.md`. **S6a (§2, local seats) is built (2026-11-25); the rest is not built.** Tags: **[O]** owner-decided, **[D]** delegated,
 **[P]** proposal and default. Revised later the same day: §7 and §8 now describe the **machine admin** and signed
 grants (the owner's single-install decisions); nothing here waits on the identity layer. Voice is parked (B19).
 
@@ -280,6 +280,25 @@ which this section summarises and which wins where they differ.
   any rule.
 - **A joined seat cannot take a copy until S6b.** Its plaque window says "Copies are taken on the host's own
   screen for now."
+
+**As built (S6a, 2026-11-25).** Everything above was built as written, with these differences. The full list is the plan's
+"As built (S6a)" (`docs/superpowers/plans/2026-11-15-tier3-build-plan.md`, S6).
+- **Save.** `WorldSave` field 65 `plan_keep`, save format 77, no protocol change (105). Spec 02 carries the layout.
+- **Washed at rest.** The keep is washed at every world open, at every archive import (`.axeworld`, `.axeprofile`, the web
+  file import) and in the handover receiver before it writes: a body that is not an award (a typed title, an author, an
+  oversized or damaged blob) is dropped with the bindings that name it. Export reads the keep first, refuses a body that names
+  an author, then writes every passing body again. A handover packs only washed bodies.
+- **What a copy is.** One Blueprint Paper, taken from the first stack of at least one in the order selected slot, rest of
+  the bag, off-hand, crafting grid, cursor; nothing in Creative or where Wood is free at the plaque's cell
+  (`places::copy_is_free`). The seat must still be looking at the plaque within its reach (5 blocks, 7 with a Reach Claw), and
+  needs a free slot. The refusals' words: "That's too far away.", "There's nothing to use there.", "This Plan was not kept
+  here.", "Make room for the Plan first", "This changed while you were looking. Look again.", "You need Blueprint
+  Paper", "The Plan could not be saved on this computer." and "Copies are not taken while hosting with --no-lend.".
+- **The licence is gone from every screen** (the capture picker, the first-time screen, the Inspect line, each chain row);
+  `PlanLicense` stays in the data.
+- **A build the world has no room for** is refused with "This world is keeping as many different designs as it can. Room comes back
+  when a design has no plaque and no build left.", and a design whose history passed 1 MiB with "This design's history is
+  too long to keep, so it cannot be built.".
 
 **S6b: the wire (its own evidence pass and plan review before any code).** One exchange carrier that takes
 items and grants or starts something in return as a single step, alike in both inventory modes and safe across
@@ -770,6 +789,48 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 
 ## 10. Known limits
 
+- **Open Plans (S6a): a joined seat.** A joined player cannot take a copy until S6b. Its plaque window is a small one with
+  two lines, "This plaque's history is kept on its host." and "Copies are taken on the host's own screen for now.", and Close.
+- **Open Plans (S6a): old builds.** A build finished before this update has no Plan to copy, except a village building
+  and a player's own build of an unchanged shipped Plan (not one a Builder was commissioned to make; and an old plaque
+  whose record is exactly a shipped Plan's is given that Plan even if what was built there was empty).
+- **Open Plans (S6a): names.** A copy of a player's design shows a two-word name, not its maker's title, and a second design
+  can draw the same two words (256 names), while a village building's copy keeps its shipped name.
+- **Open Plans (S6a): a copy is never a Master.** It cannot be the parent of a Save As (an owner call), and a vendor's direct
+  Master listing refuses it. A vendor switched from Licence mode to Master mode with any non-Master Plan in its slot still
+  lists it as a Master, as today (an existing vendor gap, not changed here).
+- **Open Plans (S6a): the share.** A world keeps about 12 MiB of different designs (a little more when builds begun before the
+  update, begun while hosting with `--no-lend`, or villages take it past, or when an exported world's kept Plans were written
+  by another compressor and are rewritten longer), and a build that would pass it cannot start until some design has no
+  plaque and no build left. A design whose own history has passed 1 MiB cannot be built at all. Build credit reaches 64
+  ancestors, as it does for the original.
+- **Open Plans (S6a): who can copy.** In the browser only the first player takes copies. A Spectator cannot take a copy. Only
+  A and B work on a controller. No test runs the web build's windows (the browser smoke checks the landing page only), so
+  the web rests on the wasm compile, the shared code's native tests and one tester-sheet step.
+- **Open Plans (S6a): the size of the file.** A dedicated server, and a player who is hosting, will not reopen a world file
+  that has grown past 64 MiB, which no writer prevents today and S6a does not change (known debt, in `CLAUDE.md`; the keep's
+  part of that file is its share, the exceptions just named, a marker and a length for each body, and its binding rows;
+  every copy a seat carries is saved whole in its bag as well, like any Plan). The browser's Plan cache keeps the body of
+  every Plan a player has held, copies as well as their own captures, uncompressed and loaded at each start, as it does
+  today (bounding it is separate work on `plan_store.js`).
+- **Open Plans (S6a): a crash in a save.** After a crash in the middle of a save, a plaque that was replaced at the same cell
+  since the last whole save can give the older Plan until it is rebuilt, or, when it is the chunk that was not written, can
+  have no Plan or the newer build's.
+- **Open Plans (S6a): `--no-lend`.** While hosting with `--no-lend` the keep sleeps (a bridge, gone with the flag): no copy
+  is taken; a build finished then has no Plan to copy afterwards either (except a player's own build of an unchanged shipped
+  Plan, not a commissioned one, finished while the world's keep had never been migrated, which the later migration binds);
+  and a plaque broken or replaced then keeps its old binding until its column is next loaded without the flag, so a plaque put
+  in its place during such a session can give the older Plan. Since S6a, a build the host's own world finishes in such a
+  session never reaches the owning server's copy, so the next receive sets the host's plaque cell back to air.
+- **Open Plans (S6a): a hand-edited save.** A save edited by hand can put any bytes in the keep, as in any field. Since the
+  review of the finished slice the keep is washed at rest: every open and every import of a world drops what is not an award
+  (a body that names an author, a typed title, an oversized or damaged blob) with the bindings that name it, and a handover
+  carries only washed bodies. An identity in the keep also stops an export.
+- **Open Plans (S6a): lineage hashes, the console and the receiver.** A kept Plan's 32-byte lineage hashes survive the wash
+  (S11 rebuilds chain hashes when a Plan file or folio draw is admitted). The console moves the operator's own world files
+  byte for byte, and a world published and pulled back without ever being opened still carries whatever it arrived with (the
+  engine scrubs at every open and import). The handover receiver's `archive.tar.gz` holds the sender's raw checkpoint until
+  promotion, and an import in flight across the upgrade restarts (the import receipt is v2).
 - A host and its community always know who drew a Plan in their world (§3.7).
 - A Plan drawn in single-player with no sign-in still gets a mark; its world records the local seat as maker.
 - Washing covers Plans. A world archive given to someone else still shows whatever the world's builds show; export

@@ -6,9 +6,8 @@ system lets you **capture** a building into a plan you carry in your bag,
 anywhere you like — as many times as you want.
 
 Every plan remembers exactly what you made: the same blocks, in the same
-shape, at the same size. It also remembers **who** made it, what
-**licence** it carries, and whether it was designed in Survival or
-Creative.
+shape, at the same size. It also remembers **who** made it and whether
+it was designed in Survival or Creative.
 
 Want the hands-on version? See
 [Capture your first schematic](https://learn.axenstax.com/docs/journey/learn-journey/capture-a-schematic.md).
@@ -43,8 +42,7 @@ To capture:
    trigger now, and it is **not** used up.)
 3. The capture floods across all the connected paper tiles at that level
    to work out the footprint, then captures everything built above them.
-4. A dialog opens so you can **name** the plan, **pick a licence**, and
-   save it.
+4. A dialog opens so you can **name** the plan and save it.
 
 ✅ On save, the captured plan goes into your inventory as an **item** —
 not a block. The **Blueprint Paper is used up** (there's no refund), so
@@ -197,8 +195,7 @@ at the centre of the build. It's engine-placed — you don't craft it.
 The plaque records the full **derivation and credit chain**:
 
 - each architect's Nostr name (npub),
-- the plan's name,
-- its licence, and
+- the plan's name, and
 - whether it was authored in Creative or Survival.
 
 Right-click the plaque to read the chain. Each architect has a
@@ -207,22 +204,15 @@ Right-click the plaque to read the chain. Each architect has a
 > **Coming soon:** tipping shows up on Bitcoin-enabled servers, for
 > architects who have a signed name.
 
-**Licences**
-
-The default is **CC-BY-SA**.
-
-| Licence | What it means |
-|---|---|
-| **All Rights Reserved** | The architect keeps all rights. |
-| **CC0** | Public domain — anyone can use it for anything. |
-| **CC-BY-SA** | Credit the architect; any derived plan stays CC-BY-SA. *Default.* |
-| **CC-BY-ND** | Credit the architect; no modified versions. |
-
 If you save a plan as a **derivative** of another, the parent's credit
 chain is prepended to yours. Parents are auto-detected automatically — a
 new capture that's a **50% or greater partial match** to an existing
 plan (not just an exact copy) is linked as a derivative, so the original
-architect always keeps their place in the chain.
+architect always keeps their place in the chain. A copy taken from a plaque is never used as a parent.
+
+**Take a copy.** The plaque's window also has a **Take a copy** button. The world keeps a copy of the Plan behind
+every plaque, and anyone playing on that computer can take one for 1 Blueprint Paper (free in Creative, and
+in a place where Wood is plentiful). See **[Taking a Copy of a Plan](plan-copies.md)**.
 
 ## Other building tools
 
@@ -251,3 +241,4 @@ hang a **Cyanotype Print** — framed wall décor. This uses up the plan.
 
 - [Capture your first schematic](https://learn.axenstax.com/docs/journey/learn-journey/capture-a-schematic.md) — the step-by-step tutorial.
 - [Crafting](crafting.md) — the **Blueprint Paper** recipe.
+- [Taking a Copy of a Plan](plan-copies.md) — take a copy of a finished build's Plan from its plaque.

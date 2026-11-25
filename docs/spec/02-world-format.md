@@ -2468,7 +2468,7 @@ against the slice before allocating.
       Market Hub, pet, kept steed, legacy pet in a player row and builder credit to local seat 0 (an Auction's standing
       bid is removed), beside the existing `pop_secret`, `block_authors` and `plot_succession` strips. Both walks
       destructure `WorldSave` with no `..`, so a field added later must say whether it names anyone. Free text and
-      pictures a player made travel as they are. `unpack_world_for_import` is unchanged. The importer's first
+      pictures a player made travel as they are. `unpack_world_for_import` is unchanged except that, since Tier 3 S6a, it washes field 65 (the keep, below). The importer's first
       signed-in save claims the unowned world (`WorldMeta::claim_owner`).
     - **Layout revision 7 and the Blighted Crop (format 66, living world Tier 2 S8, 2026-11-09).** Block id
       377, `BLIGHTED_CROP` (a crop taken by blight: a plant, non-solid and transparent, on the
@@ -2609,6 +2609,59 @@ against the slice before allocating.
       arithmetic: field count 64 + revision 12 = 76; `FOOTER_FIELD_COUNTS` gains `(76, [64])` and keeps `(75, [64])`. A
       footer-75 save still loads, and a footer-77 save is refused as one from a newer build. See the Tier 3 spec §5.4,
       §5.6 and §11.2.
+    - **Field 65 `plan_keep` and the Open Plans keep (format 77, Tier 3 S6a, 2026-11-25).** The world keeps a washed copy of the
+      Plan behind every Architect Plaque it installs, so a seat can take a copy later. `WorldSave.plan_keep:
+      Option<plan_keep_save::SavedPlanKeep>` is the appended field 65, `#[serde(default)]`:
+      `{ bodies: Vec<SavedKeptPlan { marker: [u8; 32], body: <one byte blob> }>, plaques: Vec<SavedPlaquePlan { x, y, z,
+      marker, generated }> }`, both lists sorted. A body is the Plan's store encoding (bincode, fixed-width integers, what
+      `plan_store` writes) deflated with raw deflate, stored under the marker of the washed Plan (`plan::marker`); the blob is
+      written with serde's byte path (`serialize_bytes`, read with `deserialize_byte_buf`), the same bytes as a `Vec<u8>` in
+      bincode but not a sequence, so handover's bounded decoder does not charge it per element. A plaque row is the plaque
+      cell, the marker of the body its build used and `generated`, which restores the cell's `procgen_plaque_sources` flag
+      (nothing else saves it). The keep names no player, so export, handover, a fork and a Keep checkpoint carry it; it is in
+      the checkpoint's `world.dat` and the live digest (`sim_digest`: each binding's cell, marker and flag, then each body's
+      marker and bytes). A body is **washed** (`plan_wash::washed`): the same design with no typed text and no person in it
+      (two words from the design hash for the title and for each link's name, authors empty, default licence, `captured_at`
+      0, `is_master` false, `authored_in` "creative" or "survival"), so `plan_builds::build_key` is the same as the original's;
+      a shipped Plan's award keeps its shipped name. It is **kept** only if it is sound (each side 1 to 32, at least one cell,
+      every cell inside the sizes, every block known and not Air) and its store encoding is at most 1 MiB.
+      - **`None` and `Some`.** `None` means "this world's old plaques have not been migrated yet". A world restored awake always
+        saves `Some`, empty or not; a world opened asleep (both worlds of a two-world `--no-lend` host) saves back what it
+        loaded, `None` included, byte for byte when nothing was dropped; a joined client keeps nothing (`None`).
+      - **Old saves (the migration).** A footer-76 save has no field 65 and loads with `None`. When a save whose field is `None`
+        is restored awake, each `architect_plaques` row whose bincode bytes equal `ArchitectPlaqueData::from_plan(P)` for one
+        shipped Plan `P` is bound to that Plan's award, `generated` false: an old village plaque, and an old player build of an
+        unchanged shipped Plan (a Master's or a vendor Licence copy's: the row cannot tell them apart); not an old commissioned
+        build and not any other old player build. A row with an empty chain, and a row two shipped Plans with different
+        awards would share, are never bound by it (no shipped Plan has either today). It runs once.
+      - **The share.** A build may start only if the deflated bytes of every kept body, plus those of every build under way
+        whose body is not yet kept (each distinct washed marker once), plus the new one, come to at most **12 MiB**
+        (`plan_keep::SHARE_BYTES`); a design that adds nothing always starts. A refused start takes nothing and says so (Spec
+        05 §16.13). Binding never refuses: what was committed before, village awards and a build started asleep still bind,
+        so the keep can pass its share by those and by nothing a player starts. The share is not a promise about the file: a
+        dedicated server and a host will not open a `world.dat` over 64 MiB (`handover::checkpoint::WORLD_DATA_BYTES`), and
+        nothing stops a writer going past it today (CLAUDE.md, known debt).
+      - **Washed at rest.** One function (`plan_keep_save::wash`) runs at every world open, in
+        `world_archive::unpack_world_for_import` (`.axeworld`, `.axeprofile` and the web file import) and in the handover
+        receiver before it writes: it keeps the later blob of a repeated marker and the later row of a repeated cell,
+        inflates each body under 1 MiB with nothing after its stream, decodes it with no bytes left over, requires its hash to
+        be its marker and the body to be an award and sound, and drops a body that fails with every binding naming it. It only
+        drops. A bound body is inflated again each time it is used, never kept decoded.
+      - **The export pass.** `scrub_for_export` reads the keep first: each blob is inflated under the store's own bound
+        (`MAX_PRIVATE_BODY_BYTES`, 16 MiB) and decoded without the marker check, and the Plan author scan covers the result, so a
+        kept body that names an author refuses the export with the same message as any other Plan; a blob that does not inflate
+        or decode names no one. Then every kept body is checked as at use and **written again from its decoded form**
+        (`rewrite_for_export`; a repeated cell is resolved before a failing body is dropped), and one that fails goes with its
+        bindings. `None` stays `None`. A handover's packer washes the snapshot's keep first and refuses one that is not washed
+        (`plan_keep_save::is_washed`), and runs the importer's own bounded decode on `world.dat`; the import receipt is v2.
+      - **A binding never outlives its plaque.** `World::set_block` removes a cell's binding, its `architect_plaques` row and
+        its generated flag when a plaque block leaves a cell or arrives at one (including a generated block, `edit` false); a
+        sweep in the machine step drops any binding or row at a loaded cell that holds no plaque; a body no binding names is
+        dropped. A save cut between the chunks and `world.dat` is repaired by the sweep, except where the plaque was also replaced
+        at the same cell since the last whole save (a recorded limit).
+      Footer arithmetic: field count 65 + revision 12 = 77; `FOOTER_FIELD_COUNTS` gains `(77, [65])`. A footer-76 save still
+      loads and a footer-78 save is refused as one from a newer build. No protocol change. See the Tier 3 build plan, S6
+      ("As built (S6a)"), and Spec 05 §16.13.
     - **The off-hand slot and field 63 (format 71, 2026-11-13).** A local player's off-hand item
       (`PlayerSlot.offhand: Option<ItemStack>`, beside the armour, not slot 36 of the inventory) is saved as the
       appended field 63, `WorldSave.player_offhands: Option<Vec<SavedSlot>>`, element `i` = local player `i`'s

@@ -127,6 +127,7 @@ SECTIONS = {
             {"path": "player-guide/commons-shelf.md", "title": "The Commons Shelf", "short": "A shared chest for a whole place, and what a looted one means"},
             {"path": "player-guide/site-board.md", "title": "The Site Board", "short": "A shared job list for a crew, picked from twelve plain jobs"},
             {"path": "player-guide/who-built-it.md", "title": "Who Built It (Credit That Travels)", "short": "Block credit, Plan credit lines on the plaque, and Worn Paths"},
+            {"path": "player-guide/plan-copies.md", "title": "Taking a Copy of a Plan", "short": "Take a copy of a finished build's Plan from its plaque: the cost, who can, and the limits"},
             {"path": "player-guide/grey-quarry.md", "title": "The Grey Quarry", "short": "A Trial: bring a stripped quarry back to life"},
             {"path": "player-guide/places.md", "title": "Places and the Turn", "short": "Pace, short and plentiful, and food that fills more in a place with plenty"},
             {"path": "player-guide/the-hearth.md", "title": "The Hearth", "short": "Found a place with a Hearth and read its window"},

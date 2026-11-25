@@ -72,6 +72,8 @@ A trial on its own **Bloom** shelf in the Trials list. It appears with the hint 
 
 A Plan's plaque names the Plan's author (shortened) and the Plans it came after, and, in the world that owns it, how many times it has been built. It never says who built it. Credit across separate worlds is **not built**.
 
+**Taking a copy (Tier 3 S6a).** The world keeps a copy of the Plan behind every finished plaque, and a player at the computer that holds the world (a local seat; in the browser only the first player) can press **Take a copy** in the plaque's window. It costs **1 Blueprint Paper**, and is free in Creative and in a place where Wood is plentiful ("Free here"). The player must be alive, looking at the plaque and within reach (5 blocks, 7 with a Reach Claw) and have a free bag slot. The copy is a **washed** Plan: a two-word name made from the design, no author, never a Master (so it cannot be a Save As parent or listed as a Master). Only builds finished after the update, and village buildings, give a copy. A **joined** player cannot take one yet, and a world keeps about 12 MiB of different designs. Plans carry no licence on any screen any more. Say all this plainly and never promise a joined copy, a library of Plans or Plans between worlds: they are not built. Player page: `player-guide/plan-copies.md`.
+
 ## 10. The grown-up panel (adults only)
 
 Behind **Settings → "Grown-up panel (F3)"**, **off by default**, press F3 to see the **Tally** (blocks mined and placed, items crafted, smelts taken, vendor trades, items in storage) and **world bloom** (life, ideas, people together, time), and, in a world with a turn, a **Places** block (the pace and how many places stand at each stage). These are totals for the **world**, never for a person, and a child is never shown them. On a dedicated server the same figures go to the console. Do not call the Tally a score.
@@ -101,7 +103,7 @@ In a world made with a **pace** (Sprint, Steady or Saga, chosen when the world i
 - **Effects of bloom colour on crops, animals or villagers.** Colour is presentation only. The place rules in section 11 govern hunger and free placement.
 - **Later place rules.** Air stays Short, and the Town stage is out of reach. Quiet nights, the death rule, crews and Great Works are future slices.
 - **Seasons, weathering and moss on old builds, ruins as generated places, forest regrowth.** Not in the game.
-- **Plans moving between worlds** (federation), and any change to Plan licences.
+- **Plans moving between worlds** (federation), and a joined player's copy of a Plan from a plaque.
 - **More act-two trials** than the Grey Quarry (a feast trial, a blight trial and the like).
 - **Site Boards telling villagers what to do.** A board is a list people read; no villager acts on it.
 - **Any score, ranking or leaderboard for places or people.** Ruled out.

@@ -732,8 +732,9 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
       `break_drops::break_yield` takes the free bit as an input and every caller reads it before the cell is written
       (the local arms, the joiner yield in Mirror and Strict, blasts, fire), one test per authority where a `TestHost`
       seam exists (local, Mirror, Strict, blast). A mill filling a Shelf is nobody's Gave deed (`a_mill_filling_a_shelf_records_no_gave_deed`).
-- [ ] S6a pending. The free-Wood Blueprint Paper exemption for a copy (S6a decision 8, `places::copy_is_free`, through
-      `class_free_at`) and its test.
+- [x] The free-Wood Blueprint Paper exemption for a copy (S6a decision 8, `places::copy_is_free`, through
+      `class_free_at`) and its test. Built in S6a: `places/hooks.rs`, one test per term in
+      `test_integration/plan_copy_price.rs` and the plan-named price tests in `test_integration/plan_copy.rs`.
 
 **Done when** these pass, all in `./check.sh` unless marked:
 - Recipes (pure and window): the Sawmill recipe for each plank species and for mixed planks, asserting the same output
@@ -1237,7 +1238,11 @@ test kills, logged.
 The evidence files and review files this section names (`s6-evidence.md`, `s6-evidence-2.md`, `s6-evidence-3.md`,
 `reviews/…`) are the build's working notes and are not in the repository.
 
-**Status: detailed against the code on 2026-11-23, revision 33, REVIEWED, not built.** Thirty-two rounds of
+**Status (2026-11-25): S6a is BUILT on branch `tier3-s6`; S6b is not built.** What S6a did, and where the code differs
+from the text below, is in "As built (S6a)" after the S6a tests. The text below is the plan as reviewed
+(2026-11-23, revision 33, REVIEWED); where the two differ, "As built (S6a)" wins.
+
+**Plan status (as reviewed): detailed against the code on 2026-11-23, revision 33, REVIEWED.** Thirty-two rounds of
 independent review (`reviews/s6-plan-review-1.md` to `-32.md`). No blocker since round 11; from round 23 no major
 finding that was not an existing limitation of the engine, each of which is recorded in decision 13. Rounds 24 to
 32 each added one to four test fixtures and nothing else; round 32's two are in this revision. The loop was
@@ -1880,9 +1885,9 @@ locally and reported at merge)
   `a_binding_to_a_missing_body_is_dropped_on_load`,
   `a_valid_body_that_no_binding_names_is_dropped_on_load` (one referenced award and one unreferenced: only the
   first survives an immediate save and counts at both admission sites),
-  `load_decodes_no_kept_body` (a save holding a blob that would inflate past 1 MiB and one with a typed title:
-  both are loaded and saved back unread; neither is ever given as a copy; this is the stated scope of decision 1,
-  pinned),
+  `a_world_open_washes_every_kept_body` (replaced `load_decodes_no_kept_body` in F5, see "As built (S6a)": a save holding
+  a blob that would inflate past 1 MiB and one with a typed title is washed at the open, so neither is ever given as a copy
+  and neither is saved back),
   `an_old_save_exported_before_its_first_new_save_is_still_migrated_by_its_importer` (native export and web raw
   re-export of a save whose `plan_keep` is `None`: the archive still says `None` under the current footer and the
   imported Starter Hut plaque copies) and `a_world_whose_keep_is_some_and_empty_is_not_migrated_again` (it holds a
@@ -2042,6 +2047,119 @@ locally and reported at merge)
   were**, and only then take a **second** copy from that same plaque (a Plan in the bag is saved whole, so only a
   fresh copy shows the keep was saved) and build from it. A second controller's player in the browser, given paper, bag room and the same plaque in reach, sees no copy
   button, and pressing A on their own controller leaves their paper and their Plans exactly as they were.
+
+#### As built (S6a), 2026-11-25
+
+Built on `tier3-s6` in the steps F1a, F1b, F2a, F2b, F3a, F3b, F3c, then two rounds of independent diff review (F4, F4b,
+F5). No wire change: `PROTOCOL_VERSION` stays 105 and no packet, `ItemAction` or `ItemNote` was added. The save is
+`WORLD_SAVE_FIELD_COUNT` 65 and format 77 (`FOOTER_FIELD_COUNTS` gains `(77, [65])`; layout revision stays 12 because no
+block was added). A footer-76 save still loads (its field 65 is absent, so it counts as "not migrated yet", decision 6) and
+a footer-78 save is refused as newer. The decisions above were built as written except where this note says otherwise.
+The global "web taster" line (Global constraints) already names S6b, not S6, and stays so: S6a compiles for the web.
+
+**Where the code differs from the text above**
+
+- **Names and places.** The design hash is `plan_wash::design_hash`, not `plan::design_hash` (B §3.2 writes the
+  latter): `SHA-256("AxeNStax/plan-design/v1" || version || width || depth || height ||` each cell as `rx, ry, rz, block id`
+  (little-endian `u16`) in stored order), no length prefix. S11 reuses it. `feast::two_words(a, b)` takes the low four bits
+  of each byte (16 x 16 = 256 names); a washed Plan's title is `two_words(design_hash[0], design_hash[1])` and each link's
+  name `two_words(plan_hash[0], plan_hash[1])`. Deflate is raw deflate (`plan_keep::deflate`, `inflate_bounded`).
+- **Roles.** `KeepRole { Keeps, Off, Asleep }` is fixed by `GameState::fix_keep_role` when a world is entered and right
+  after a host attaches its server; `HostedServer::start_inner` sets `Asleep` for an owning server with local seats. A
+  `--no-lend` host started while a world is already open puts it to sleep mid-session, and hosting stopping does not wake it:
+  it stays asleep until the world is entered again (pinned by `game_harness_a_no_lend_hosts_own_world_sleeps_until_it_is_entered_again`).
+- **The `set_block` rule and the sweep** are as written (`World::set_block`, outside the `edit` guard; `plan_keep::sweep` in
+  `places::mill::tick` after `works::sweep`).
+- **Admission.** `plan::start_admitted_build` asks `would_fit` and then starts; `choose_auto_build` calls it. The commission's
+  Confirm moved out of `game_loop.rs` into `builder::confirm_commission` (site, admission, lock, fee, attach, in that
+  order). A design that is not sound is admitted and counts nothing and binds nothing (the zero-cell legacy Plan);
+  `DesignTooLong` is only for a sound award whose encoding passes 1 MiB (settled after F1b; the text of decision 5 already
+  says so).
+- **Migration** is conservative: `shipped_rows()` leaves out a row with an empty chain and a row two shipped Plans with
+  different awards would share. No shipped Plan has either today (all 21 have a chain), so nothing changes in practice.
+- **Field 65** is `SavedPlanKeep { bodies: Vec<SavedKeptPlan { marker, body }>, plaques: Vec<SavedPlaquePlan { x, y, z,
+  marker, generated }> }`, `body` read through serde's byte-buffer path (`plan_keep_save::blob`). On save, a world that
+  `Keeps` writes `Some` always; a world restored `Asleep` writes back what it loaded; `Off` (a joined client) writes
+  `None`. In memory `PlanKeep` holds the deflated bytes only; `PlanKeep::carried` holds the asleep field.
+- **Washed at rest (changed in review round 2; decision 2's "On load, structure only, with no body decoded" no longer
+  holds).** One function, `plan_keep_save::wash`, runs at every world open (`restore`, which every open reaches through
+  `save::apply_world_save_state`: native `load_world`, the autosave open, the web open), in
+  `world_archive::unpack_world_for_import` (one funnel for `.axeworld`, `.axeprofile` and the web file import) and in the
+  handover receiver before it writes (`import::receive_world_data`). It keeps the later blob of a repeated marker and the
+  later row of a repeated plaque cell, checks each body as at use (`plan_copy::checked`), and drops a failing body with every
+  binding naming it. It only drops: a clean world is written byte for byte, and an `Asleep` world saves back its field byte
+  for byte only when nothing was dropped. So a kept body that names an author, or is not an award, never survives an open.
+  Cost: each kept body is inflated (bounded at 1 MiB) and hashed once per open. The test that replaced
+  `load_decodes_no_kept_body` is `a_world_open_washes_every_kept_body`.
+- **Export** is `plan_keep_save::rewrite_for_export` (the wash, then each passing body written again from its decoded
+  form) after the author preflight `keep_names_an_author` (each blob inflated under `MAX_PRIVATE_BODY_BYTES`, 16 MiB, decoded
+  without the marker check); a repeated cell is resolved before a failing body is dropped, so a cell is unbound and never
+  handed back to an earlier row. The raw browser download `exportWorld` in `world_store.js` had no caller and was removed.
+- **Handover.** The packer runs the importer's bounded decode on `world.dat` and refuses, with the importer's message,
+  what the importer would refuse. `pack_snapshot` washes the snapshot's field 65 first and `pack_parts` refuses a keep that
+  is not washed (`plan_keep_save::is_washed`), so a handover never carries a kept body that names an author. The import
+  receipt is **v2** (`import-receipt/v2`, transform version 2) and binds the hash of `world.dat` as written; `verify_receipt`
+  accepts a `world.dat` that is not the manifest's only if it decodes, is washed and the receipt binds it. The importer-budget
+  tests fill the budget with real full-size awards, since a filler blob is now washed away.
+- **Taking a copy.** `plan_copy::take_local` checks in this order: may take (alive, not a Spectator, offered) -> reach ->
+  block -> the plaque's lineage row -> `body_for` -> the body's marker against the one shown (`LookAgain`) -> room -> price
+  (shown free but now paid is `LookAgain`; a price that fell is taken free) -> a stack of at least one paper -> the store
+  write (`NotSaved`) -> debit -> the Plan into the bag. A plaque that became air since the window opened is `NotThatBlock`,
+  not `OutOfReach` (the reach ray stops at the target cell, `raycast::reaches`). A plaque with no lineage row is `NotKept`
+  and sells nothing. `quote` makes the press's own body check and drops a failing body with every binding sharing it, and caches
+  a pass per marker (`PlanKeep::verified`); the admission's size cache is per session (`PlanKeep::costs`).
+- **The window.** The window buys only what it painted: `PlayerSlot::plaque_drawn` is the live button drawn in the last
+  frame, and the A press and a one-frame click submit that, never the current frame's offer; a pointer press is recorded only on its
+  down edge. The window never closes by itself when its plaque is gone, the seat dies or walks off: it shows "This Plan
+  was not kept here." (or the refusal) and Close. Close, B, Escape and `close_hud_dialogs_for_freeze` all go through
+  `PlayerSlot::close_plaque`. New driver code is in `plaque_game.rs`, and `plan_copy.rs` lost its `allow(dead_code)` once the window called it.
+- **The licence.** The capture picker, the first-time licence screen, the Inspect line's licence fragment, each chain row's
+  licence fragment and the procgen filter are gone, as decision 11 says. `WorldMeta` and the graphics file still
+  carry `has_seen_license_onboarding` (it is serialised), and `last_chosen_license` stays in the slot, unread, with an
+  `#[allow(dead_code)]`.
+- **Save As recheck (decision 1).** Built in `game_loop.rs` at display and at commit: the parent is resolved only if the
+  slot's Plan `is_master`.
+- **Browser open.** Both wasm open branches now call `apply_world_rules(&meta)` instead of copying rule fields by hand,
+  which had left out the pace (found in review round 1; checked by a source lint and the wasm compile, since the native
+  harness cannot reach those branches).
+- **The worldgen golden moved once with no version bump** (Spec 02, "Tier 3 S6a moved the hash with no version bump, once").
+- **Tests.** Renames: `load_decodes_no_kept_body` became `a_world_open_washes_every_kept_body`; S5's
+  `a_world_written_now_is_footer_76_and_a_footer_75_save_still_loads` became `a_footer_75_save_written_back_since_footer_76_still_loads`
+  and `a_footer_77_save_is_refused_as_newer` became `a_footer_one_past_this_builds_is_refused_as_newer` (it now pins 78).
+  Added beyond the list above: the source lints `every_capture_builder_writes_the_keep` and
+  `the_browser_open_takes_the_world_rules_the_native_entry_takes`, and the review-round tests named in the step notes.
+  The plan's `no_window_draws_a_licence` is `game_harness_no_window_draws_a_licence`.
+- **Not done, or done in part:** `a_copy_is_not_a_master`'s vendor leg calls `vendor::plan_listing_allowed` and not the
+  game's `OwnerSlotDeposit` path (GPU only); the guest test installs the plaque as a finished build leaves it and does
+  not build by real ticks; the pointer legs of the design-swap and free-Wood GPU tests assert the `LookAgain` toast (its
+  wall-clock life), and only the controller leg asserts the bag and the redrawn offer; the joined test's Escape is the
+  arm's own calls, not the key. A press whose button vanishes for a frame and returns under a held pointer is re-recorded
+  under the new quote by egui's `is_pointer_button_down_on` and the release buys that one (existing behaviour, not changed).
+- **`game_harness_a_two_world_hosts_keep_sleeps` stays `#[ignore]`.** On a `--no-lend` host, a build that the host's own
+  world finishes never reaches the owning server's copy, so the next receive sets the host's plaque cell back to air (its
+  binding and lineage row go with it). Diagnosed by diff, not by a run on the base: S6a changes neither construction
+  completion's block writes nor the loopback; the air comes from the owning server's second copy, which never saw the
+  build: the documented `--no-lend` split. The in-crate owning-server leg, `a_two_world_hosts_keep_sleeps`, is green. It is
+  recorded in `CLAUDE.md`'s `--no-lend` debt entry.
+
+**Known limits added by the build** (beside decision 13, which stands; B §10 and the Tier 3 spec §15 carry both):
+
+- A kept Plan's 32-byte lineage hashes survive the wash, as every Plan's do (S11 rebuilds chain hashes when a Plan file or a
+  folio draw is admitted).
+- The console moves the operator's own world files byte for byte. A world published through it and pulled back without
+  ever being opened by a server keeps whatever field 65 it arrived with; the engine washes it at every open and every
+  import.
+- The handover receiver's `archive.tar.gz` holds the sender's raw checkpoint until promotion removes the import (or an
+  abandoned import is discarded). It is not a world's keep and was not changed.
+- The import receipt is v2: an import in flight across the upgrade (a v1 receipt on disk) no longer verifies, and that
+  handover restarts.
+- A world whose `world.dat` passes 64 MiB is not reopened by a dedicated server or a host (decision 5): `CLAUDE.md`'s known
+  debt, trigger "before a release that carries S6a to dedicated operators, or the first report".
+- `retained.rs` reads `working/world.dat` with the member length as its limit: safe, because the wash only shortens it.
+
+**Checks the steps ran** (filters, clippy `-D warnings`, the wasm `cargo check --lib`, local GPU tests by name, and one
+mutation per new rule, each killed): in the step notes, which are working notes and not in the repository. The merge's
+`./check.sh` and the owner's session are separate from them.
 
 #### S6b sketch: the exchange carrier, a joined seat's copy, uploads, a joiner's auto-build (needs its own evidence pass and review)
 

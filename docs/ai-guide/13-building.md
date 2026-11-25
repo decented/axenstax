@@ -68,7 +68,7 @@ You can **capture a structure you've built into a paper blueprint (a "Plan")**, 
 1. **Blueprint Paper** is laid **flat on the floor** around the base of your build. It lays as a thin sheet on the **top face** of a floor block — it places **nothing in the air above** and never blocks you (it's a decal, not a cube).
 2. **Craft a Drafting Stamp** (an Iron Ingot on top of Blueprint Paper). It's a wooden-tier tool with **32 uses**.
 3. **Stamp any block of your build** with the Drafting Stamp. It scans straight down to find the paper sheet beneath, then **floods through your connected, solid build** to capture it.
-4. A **Capture dialog** appears (name, licence — default Creative-Commons share-alike). **Confirm** turns the paper into an **Item: Plan** in your inventory.
+4. A **Capture dialog** appears (a name). **Confirm** turns the paper into an **Item: Plan** in your inventory.
 
 Notes the assistant should get right:
 - The capture grabs **connected, solid blocks** sitting above the papered footprint, up to the roof/apex. Loose, disconnected bits aren't pulled in.
