@@ -1264,7 +1264,8 @@ mod tests {
         assert_eq!(rig.press, None, "and leaves no press behind");
 
         // A press begun on quote 3, whose button then goes for a frame (a line, then a blocked button), and
-        // is released on quote 4: its record was dropped, and the release buys nothing.
+        // is released on the next frame, drawn under quote 4: its record was dropped, and the release buys
+        // nothing.
         let later = quote(4, false);
         let blocked = Quote { blocked: Some(CopyRefusal::NoPaper), ..later };
         for gone in [CopyOffer::Line(CopyRefusal::NotKept.words()), CopyOffer::Button(blocked)] {
@@ -1277,7 +1278,6 @@ mod tests {
             assert_eq!(rig.press, Some(q.shown()), "{gone:?}: the press is recorded");
             rig.frame(&full, 0, &view(Some(&plaque), gone), vec![egui::Event::PointerMoved(p)]);
             let back = view(Some(&plaque), CopyOffer::Button(later));
-            rig.frame(&full, 0, &back, vec![egui::Event::PointerMoved(p)]);
             let (out, _) = rig.frame(&full, 0, &back, vec![egui::Event::PointerMoved(p), button(false)]);
             assert_eq!(out, PlaqueDialogOutcome::InProgress, "{gone:?}: a dropped press buys nothing on release");
         }
