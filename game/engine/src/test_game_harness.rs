@@ -189,6 +189,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window.rs"]
     mod plaque_window;
+    // Tier 3 S6a F3c — the plaque-window tests F3b left: the joined small window, the commit recheck, licences.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window_more.rs"]
+    mod plaque_window_more;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "sim_death.rs"]
     mod sim_death;

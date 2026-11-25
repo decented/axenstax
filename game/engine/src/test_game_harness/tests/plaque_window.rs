@@ -14,12 +14,12 @@ use crate::plan_ui::{PRESS_A, TAKE_A_COPY};
 use crate::play_mode::PlayMode;
 use glam::Vec3;
 
-fn unique(tag: &str) -> String {
+pub(super) fn unique(tag: &str) -> String {
     format!("plaque-window-{tag}-{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "-")
 }
 
 /// A Survival world with no pace (every copy costs one paper), peaceful, no mobs, seat 0 on a cleared pad.
-fn boot(tag: &str, routing: LocalRouting) -> HeadlessGame {
+pub(super) fn boot(tag: &str, routing: LocalRouting) -> HeadlessGame {
     isolate_saves();
     let name = unique(tag);
     let _ = std::fs::remove_dir_all(crate::save::world_dir(&name));
@@ -34,7 +34,7 @@ fn boot(tag: &str, routing: LocalRouting) -> HeadlessGame {
 }
 
 /// A design of `n` stone cells in a row, its own self link in its chain.
-fn design(name: &str, n: u8) -> PlanData {
+pub(super) fn design(name: &str, n: u8) -> PlanData {
     let mut p = PlanData::debug_3x3_stone();
     p.name = name.into();
     p.cells = (0..n).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
@@ -51,7 +51,7 @@ fn design(name: &str, n: u8) -> PlanData {
 
 /// A plaque bound to `plan`, two blocks north of `seat`'s feet at eye height, and the seat looking at it.
 /// Returns the cell and the award.
-fn plaque_ahead(hg: &mut HeadlessGame, seat: usize, plan: &PlanData) -> ((i32, i32, i32), PlanData) {
+pub(super) fn plaque_ahead(hg: &mut HeadlessGame, seat: usize, plan: &PlanData) -> ((i32, i32, i32), PlanData) {
     let eye = hg.state.players[seat].player.eye_pos();
     let cell = (eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32 - 2);
     let w = &mut hg.state.world;
@@ -62,7 +62,7 @@ fn plaque_ahead(hg: &mut HeadlessGame, seat: usize, plan: &PlanData) -> ((i32, i
     (cell, crate::plan_wash::washed(plan))
 }
 
-fn look_at(hg: &mut HeadlessGame, seat: usize, cell: (i32, i32, i32)) {
+pub(super) fn look_at(hg: &mut HeadlessGame, seat: usize, cell: (i32, i32, i32)) {
     let at = Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32 + 0.5, cell.2 as f32 + 0.5);
     let d = (at - hg.state.players[seat].player.eye_pos()).normalize();
     let cam = &mut hg.state.players[seat].camera;
@@ -70,38 +70,38 @@ fn look_at(hg: &mut HeadlessGame, seat: usize, cell: (i32, i32, i32)) {
     cam.pitch = d.y.asin();
 }
 
-fn paper(n: u8) -> ItemStack {
+pub(super) fn paper(n: u8) -> ItemStack {
     ItemStack::new_block(block::BLUEPRINT_PAPER, n)
 }
 
 /// Blueprint Paper anywhere in `seat`'s bag.
-fn paper_count(hg: &HeadlessGame, seat: usize) -> u32 {
+pub(super) fn paper_count(hg: &HeadlessGame, seat: usize) -> u32 {
     let inv = &hg.state.players[seat].inventory;
     (0..36).filter_map(|i| inv.slot(i)).filter(|s| s.item == Item::Block(block::BLUEPRINT_PAPER)).map(|s| s.count as u32).sum()
 }
 
 /// The Plans in `seat`'s bag.
-fn copies(hg: &HeadlessGame, seat: usize) -> Vec<PlanData> {
+pub(super) fn copies(hg: &HeadlessGame, seat: usize) -> Vec<PlanData> {
     let inv = &hg.state.players[seat].inventory;
     (0..36).filter_map(|i| inv.slot(i)).filter_map(|s| match &s.item { Item::Plan(p) => Some(p.clone()), _ => None }).collect()
 }
 
 /// Seat 0 opens the plaque it looks at with a real right-click, and the window settles.
-fn open_seat_0(hg: &mut HeadlessGame, cell: (i32, i32, i32)) {
+pub(super) fn open_seat_0(hg: &mut HeadlessGame, cell: (i32, i32, i32)) {
     right_click(hg);
     assert_eq!(hg.state.players[0].pending_plaque, Some(cell), "the right-click opened the plaque window");
     hg.frames(4);
 }
 
 /// A second seat two blocks east of seat 0, as a controller's A press seats one.
-fn second_seat(hg: &mut HeadlessGame) {
+pub(super) fn second_seat(hg: &mut HeadlessGame) {
     let p0 = hg.state.players[0].player.pos;
     assert_eq!(hg.state.add_local_seat(p0 + Vec3::new(2.0, 0.0, 0.0)), 1);
     hg.state.players[1].hotbar_slot = 0;
 }
 
 /// Every painted text, its screen rect and its clip.
-fn painted(hg: &HeadlessGame) -> Vec<(String, egui::Rect, egui::Rect)> {
+pub(super) fn painted(hg: &HeadlessGame) -> Vec<(String, egui::Rect, egui::Rect)> {
     fn walk(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect, egui::Rect)>) {
         match shape {
             egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()), clip)),
@@ -115,17 +115,17 @@ fn painted(hg: &HeadlessGame) -> Vec<(String, egui::Rect, egui::Rect)> {
 }
 
 /// Every place `words` was painted wholly inside its clip, left to right.
-fn shown_all(hg: &HeadlessGame, words: &str) -> Vec<egui::Rect> {
+pub(super) fn shown_all(hg: &HeadlessGame, words: &str) -> Vec<egui::Rect> {
     let mut v: Vec<egui::Rect> = painted(hg).into_iter().filter(|(t, r, clip)| t == words && clip.contains_rect(*r)).map(|(_, r, _)| r).collect();
     v.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
     v
 }
 
-fn shown_at(hg: &HeadlessGame, words: &str) -> Option<egui::Rect> {
+pub(super) fn shown_at(hg: &HeadlessGame, words: &str) -> Option<egui::Rect> {
     shown_all(hg, words).into_iter().next()
 }
 
-fn pointer(hg: &mut HeadlessGame, at: egui::Pos2, pressed: Option<bool>) {
+pub(super) fn pointer(hg: &mut HeadlessGame, at: egui::Pos2, pressed: Option<bool>) {
     let mut ev = vec![egui::Event::PointerMoved(at)];
     if let Some(pressed) = pressed {
         ev.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
@@ -135,7 +135,7 @@ fn pointer(hg: &mut HeadlessGame, at: egui::Pos2, pressed: Option<bool>) {
 }
 
 /// A press and release of the primary button at `at`, through the frame's real egui input.
-fn click_point(hg: &mut HeadlessGame, at: egui::Pos2) {
+pub(super) fn click_point(hg: &mut HeadlessGame, at: egui::Pos2) {
     pointer(hg, at, None);
     pointer(hg, at, Some(true));
     pointer(hg, at, Some(false));
@@ -143,20 +143,20 @@ fn click_point(hg: &mut HeadlessGame, at: egui::Pos2) {
     hg.frames(2);
 }
 
-fn click_words(hg: &mut HeadlessGame, words: &str, nth: usize) {
+pub(super) fn click_words(hg: &mut HeadlessGame, words: &str, nth: usize) {
     let r = *shown_all(hg, words).get(nth).unwrap_or_else(|| panic!("\"{words}\" #{nth} shown: {:?}", painted(hg).iter().map(|p| &p.0).collect::<Vec<_>>()));
     click_point(hg, r.center());
 }
 
 /// One A press on pad `pad`, released two frames later.
-fn tap_a(hg: &mut HeadlessGame, pad: usize) {
+pub(super) fn tap_a(hg: &mut HeadlessGame, pad: usize) {
     hg.state.gamepad.press_a_for_test(pad);
     hg.frames(1);
     hg.state.gamepad.release_a_for_test(pad);
     hg.frames(2);
 }
 
-fn tap_b(hg: &mut HeadlessGame, pad: usize) {
+pub(super) fn tap_b(hg: &mut HeadlessGame, pad: usize) {
     hg.state.gamepad.press_b_for_test(pad);
     hg.frames(3);
 }

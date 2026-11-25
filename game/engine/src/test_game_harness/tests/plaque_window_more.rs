@@ -1,0 +1,382 @@
+//! Tier 3 S6a step F3c — the plaque-window tests F3b left (local GPU): a real joined client's small
+//! window, the Save As parent recheck at commit, no window drawing a licence, the hosting legs of the
+//! routing test and the Spectator's window. Rigs from `plaque_window` (F3b).
+use super::plaque_window::{
+    boot, click_point, click_words, copies, design, look_at, open_seat_0, painted, paper, paper_count, plaque_ahead,
+    shown_all, shown_at, unique,
+};
+use super::*;
+use crate::action_identity::InventoryMode;
+use crate::block;
+use crate::item::{Item, ItemStack};
+use crate::local_routing::LocalRouting;
+use crate::plan::{ArchitectPlaqueData, DerivationLink, PlanData};
+use crate::plan_ui::{JOINED_COPIES_ON_HOST, JOINED_KEPT_ON_HOST, PRESS_A, TAKE_A_COPY};
+use crate::play_mode::PlayMode;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+/// A client transport that forwards everything and records the type of each packet the client sends.
+struct Tap {
+    inner: crate::transport::ChannelClientTransport,
+    sent: Arc<Mutex<Vec<String>>>,
+}
+
+impl crate::transport::ClientTransport for Tap {
+    fn send_to_server(&self, data: &[u8]) {
+        let kind = crate::protocol::deserialize_header(data).map(|(k, _)| format!("{k:?}")).unwrap_or_else(|| "?".into());
+        self.sent.lock().unwrap().push(kind);
+        self.inner.send_to_server(data)
+    }
+    fn try_recv_from_server(&self) -> Option<crate::transport::Packet> {
+        self.inner.try_recv_from_server()
+    }
+}
+
+/// `joined_window_client_mode` with the client's transport tapped, entered through the real joined-world
+/// entry (`handover_test_adopt_joined_world`), on a cleared pad in both worlds.
+fn joined_tapped(tag: &str, mode: InventoryMode) -> (HeadlessGame, crate::hosted_server::HostedServer, usize, Arc<Mutex<Vec<String>>>) {
+    isolate_saves();
+    let mut hg = HeadlessGame::boot_into_world(&unique(tag));
+    hg.state.set_play_mode(PlayMode::Survival);
+    let mut server = crate::hosted_server::HostedServer::start(
+        0,
+        format!("{}-server-{}", unique(tag), std::process::id()),
+        42,
+        0,
+        crate::hosted_server::RemoteTransport::WebSocket { port: 0 },
+    )
+    .expect("dedicated server starts");
+    server.select_inventory_mode(mode).expect("the session mode, before joining");
+    server.server.difficulty = crate::survival::Difficulty::Peaceful;
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let tap = Tap { inner: server.attach_test_remote(), sent: Arc::clone(&sent) };
+    hg.state.remote_client = Some(crate::remote_client::RemoteClient::from_transport(
+        Box::new(tap),
+        crate::remote_client::build_join_request_guest("Looker", 0),
+        None,
+    ));
+    for _ in 0..5 {
+        harness_step(&mut server, &mut hg);
+    }
+    hg.state.handover_test_adopt_joined_world();
+    assert!(hg.state.joined());
+    let slot = server.server.players.len() - 1;
+    hg.state.ecs.clear();
+    clear_pad(&mut hg, Some(&mut server));
+    for _ in 0..3 {
+        harness_step(&mut server, &mut hg);
+    }
+    (hg, server, slot, sent)
+}
+
+fn histogram(sent: &Arc<Mutex<Vec<String>>>) -> BTreeMap<String, usize> {
+    let mut h = BTreeMap::new();
+    for k in sent.lock().unwrap().drain(..) {
+        *h.entry(k).or_insert(0) += 1;
+    }
+    h
+}
+
+/// What a press in the window could change on the client: the bag, the window, the seats.
+fn window_state(hg: &HeadlessGame) -> (Vec<Option<ItemStack>>, Option<(i32, i32, i32)>, bool, usize) {
+    let p = &hg.state.players[0];
+    (p.inventory.slots_iter().map(|s| s.cloned()).collect(), p.pending_plaque, p.plaque_press.is_some(), hg.state.players.len())
+}
+
+fn connected(hg: &HeadlessGame) -> bool {
+    matches!(hg.state.remote_client.as_ref().map(|r| &r.state), Some(crate::remote_client::ConnectionState::Connected { .. }))
+}
+
+/// Decision 10 — a joined seat's plaque window is the small one, on a player-built plaque and on a
+/// village plaque the joiner generated itself, in Mirror and in Strict: both lines, no button, no lineage.
+/// Controller A and pointer presses where the button would stand change nothing on the client (the whole
+/// window compared) and send no packet the idle window does not (the client's packets are tapped); the
+/// server's copy of the joiner is untouched and the session stays. Close recaptures the cursor; so does
+/// Escape (its `ClosePanel` arm, `close_topmost_ui_panel` then the recapture, as `lib.rs` runs it: the
+/// key handler itself is not reachable from the harness).
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_joined_seats_plaque_window_is_the_small_one_and_sends_nothing() {
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        for village in [false, true] {
+            let what = format!("{mode:?} village={village}");
+            let (mut hg, mut server, slot, sent) = joined_tapped(&format!("joined-{mode:?}-{village}"), mode);
+            assert_eq!(hg.state.world.plan_keep.role(), crate::plan_keep::KeepRole::Off, "{what}: a joined world keeps nothing");
+            hg.state.gamepad.pad_for_test(0);
+            let plan = design("Host Hall", 3);
+            let (cell, _) = plaque_ahead(&mut hg, 0, &plan);
+            for w in [&mut hg.state.world, &mut server.server.world] {
+                w.set_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
+                w.architect_plaques.insert(cell, ArchitectPlaqueData::from_plan(&plan));
+                if village {
+                    w.procgen_plaque_sources.insert(cell);
+                }
+            }
+            hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+            server.server.players[slot].inventory.set_slot(5, Some(paper(2)));
+            open_seat_0(&mut hg, cell);
+            for _ in 0..3 {
+                harness_step(&mut server, &mut hg);
+            }
+            assert!(shown_at(&hg, JOINED_KEPT_ON_HOST).is_some() && shown_at(&hg, JOINED_COPIES_ON_HOST).is_some(), "{what}: both lines");
+            assert!(shown_at(&hg, TAKE_A_COPY).is_none() && shown_at(&hg, PRESS_A).is_none(), "{what}: no button");
+            assert!(!painted(&hg).iter().any(|(t, _, _)| t == "Derivation chain:"), "{what}: never the lineage window");
+
+            let before = window_state(&hg);
+            let events = server.server.players[slot].window_events.last_number();
+            let server_bag = server.server.players[slot].inventory.slots_iter().map(|s| s.cloned()).collect::<Vec<_>>();
+            histogram(&sent);
+            for _ in 0..9 {
+                harness_step(&mut server, &mut hg);
+            }
+            let idle = histogram(&sent);
+            assert!(!idle.is_empty(), "{what}: the tap hears the client's idle traffic");
+
+            // Where a button would stand: between the second line and Close, and the middle of the window.
+            let line = shown_at(&hg, JOINED_COPIES_ON_HOST).unwrap();
+            let close = shown_at(&hg, "Close").expect("Close");
+            let gap = egui::pos2(line.center().x, (line.max.y + close.min.y) / 2.0);
+            hg.state.gamepad.press_a_for_test(0);
+            harness_step(&mut server, &mut hg);
+            hg.state.gamepad.release_a_for_test(0);
+            harness_step(&mut server, &mut hg);
+            for at in [gap, line.center()] {
+                for pressed in [None, Some(true), Some(false)] {
+                    let mut ev = vec![egui::Event::PointerMoved(at)];
+                    if let Some(pressed) = pressed {
+                        ev.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+                    }
+                    hg.state.renderer.egui.headless_events = ev;
+                    harness_step(&mut server, &mut hg);
+                }
+            }
+            hg.state.renderer.egui.headless_events = vec![egui::Event::PointerGone];
+            harness_step(&mut server, &mut hg);
+            let pressed = histogram(&sent);
+            assert!(pressed.keys().all(|k| idle.contains_key(k)), "{what}: no packet beyond the idle traffic: idle {idle:?}, pressed {pressed:?}");
+            assert_eq!(window_state(&hg), before, "{what}: A and the pointer changed nothing");
+            for _ in 0..3 {
+                harness_step(&mut server, &mut hg);
+            }
+            let sp = &server.server.players[slot];
+            assert_eq!(sp.window_events.last_number(), events, "{what}: the server's window saw nothing");
+            assert_eq!(sp.inventory.slots_iter().map(|s| s.cloned()).collect::<Vec<_>>(), server_bag, "{what}: nor its bag");
+            assert!(connected(&hg), "{what}: the session stays");
+
+            click_words(&mut hg, "Close", 0);
+            assert_eq!(hg.state.players[0].pending_plaque, None, "{what}: Close closes");
+            assert!(hg.state.input.cursor_captured, "{what}: Close recaptures the cursor");
+            hg.state.players[0].hotbar_slot = 7;
+            open_seat_0(&mut hg, cell);
+            assert!(!hg.state.input.cursor_captured);
+            assert!(hg.state.close_topmost_ui_panel(), "{what}: Escape closes the window");
+            if !hg.state.p0_ui_modal_open() {
+                hg.state.capture_cursor();
+            }
+            assert_eq!(hg.state.players[0].pending_plaque, None, "{what}: Escape closed it");
+            assert!(hg.state.input.cursor_captured, "{what}: Escape recaptures the cursor");
+            assert!(connected(&hg), "{what}: the session stays to the end");
+        }
+    }
+}
+
+/// A capture candidate over one fresh blank-paper tile two blocks east of seat 0, named `name`.
+fn paper_capture(hg: &mut HeadlessGame, name: &str) -> crate::plan::PendingCapture {
+    let feet = hg.state.players[0].player.pos.as_ivec3();
+    let (x, y, z) = (feet.x + 2, feet.y - 1, feet.z + 2);
+    hg.state.world.set_block(x, y, z, block::DIRT);
+    hg.state.world.set_face_attachment((x, y, z), crate::mesh::Face::Top.index(), crate::world::FaceAttachment::BlueprintBlank);
+    hg.state.world.set_block(x, y + 1, z, block::STONE);
+    let mut candidate = crate::plan::capture(&hg.state.world, (x, y, z), "survival").expect("a capture");
+    candidate.data.name = name.into();
+    crate::plan::PendingCapture { candidate, parent_match: Some((3, crate::plan::ParentMatchKind::ContentHash)), mark_as_derivative: true }
+}
+
+fn committed(hg: &HeadlessGame, name: &str) -> PlanData {
+    copies(hg, 0).into_iter().find(|p| p.name == name).unwrap_or_else(|| panic!("the capture «{name}» is in the bag"))
+}
+
+/// Decision 1 (commit 70a94767, its commit-time half) — the matched slot is rechecked at Confirm: with the
+/// Save As box ticked against a Master in slot 3, a capture confirmed while the Master is still there
+/// inherits its chain (the control); a plaque copy swapped into slot 3 in the commit frame itself (no
+/// redraw between, so the display recheck has not run) gives a capture with its own link only.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_plaque_copy_swapped_into_the_parents_slot_at_confirm_gives_no_parent() {
+    let mut hg = boot("save-as-commit", LocalRouting::Standalone);
+    let master = PlanData { name: "The Master".into(), is_master: true, ..design("The Master", 2) };
+    let copy = crate::plan_wash::washed(&master);
+    assert!(!copy.is_master && !copy.derivation_chain.is_empty(), "a plaque copy: no Master, with a lineage");
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(master.clone()), count: 1 }));
+
+    hg.state.players[0].pending_capture = Some(paper_capture(&mut hg, "Leg Master"));
+    hg.state.confirm_capture(0);
+    let a = committed(&hg, "Leg Master");
+    assert_eq!(a.derivation_chain.len(), master.derivation_chain.len() + 1, "a Master parent: its chain, then the capture's own link");
+    assert_eq!(a.derivation_chain[0].plan_name, "The Master");
+
+    hg.state.players[0].pending_capture = Some(paper_capture(&mut hg, "Leg Copy"));
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(copy.clone()), count: 1 }));
+    hg.state.confirm_capture(0);
+    let b = committed(&hg, "Leg Copy");
+    assert_eq!(b.derivation_chain.len(), 1, "a copy in the slot at Confirm: no parent, the capture's own link only");
+    let inherited = |l: &DerivationLink| copy.derivation_chain.iter().any(|c| c.plan_hash == l.plan_hash) || l.plan_name == "The Master";
+    assert!(!b.derivation_chain.iter().any(inherited), "nothing of the copy's lineage");
+}
+
+/// Decision 11's removals, as drawn: no licence label, picker or first-time licence screen.
+const LICENCE_WORDS: [&str; 6] = ["CC-", "Rights Reserved", "Public Domain", "Licence:", "Pick a licence", "Your first Plan"];
+
+fn no_licence(hg: &HeadlessGame, what: &str) {
+    for (t, _, _) in painted(hg) {
+        assert!(!LICENCE_WORDS.iter().any(|w| t.contains(w)), "{what}: a licence was drawn: {t:?}");
+    }
+}
+
+/// Decision 11 — no window draws a licence. Inspect shows the Plan's three sizes and its block count and
+/// no licence; a real two-link chain row shows the ancestor's own author (a distinct npub) beside that
+/// row's tip control and no licence; with both the world's and the device's
+/// `has_seen_license_onboarding` false, a first capture entered by a real Drafting Stamp right-click opens
+/// the naming dialog at once (nothing to dismiss first), and it draws no licence either.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_no_window_draws_a_licence() {
+    let mut hg = boot("licence", LocalRouting::Standalone);
+    // Inspect.
+    let mut sized = design("Sized", 5);
+    (sized.width, sized.depth, sized.height) = (3, 2, 4);
+    hg.state.players[0].inventory.set_slot(2, Some(ItemStack { item: Item::Plan(sized), count: 1 }));
+    hg.state.players[0].pending_inspect = Some(2);
+    hg.frames(3);
+    assert!(shown_at(&hg, "Footprint 3\u{00D7}2\u{00D7}4 \u{2022} 5 blocks").is_some(), "Inspect shows the sizes and the block count");
+    no_licence(&hg, "Inspect");
+    hg.state.players[0].pending_inspect = None;
+    hg.frames(2);
+
+    // A real chain row, tips on.
+    hg.state.sats_policy.bitcoin_enabled = true;
+    hg.state.players[0].charter_allows_sats = true;
+    let (ancestor, owner) = ("npub1ancestorqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", "npub1ownerzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz");
+    let plan = design("Hall", 3);
+    let (cell, _) = plaque_ahead(&mut hg, 0, &plan);
+    let link = |author: &str, name: &str| DerivationLink { author_npub: author.into(), plan_name: name.into(), ..plan.derivation_chain[0].clone() };
+    hg.state.world.architect_plaques.insert(
+        cell,
+        ArchitectPlaqueData { chain: vec![link(ancestor, "Old Hall"), link(owner, "Hall")], ..ArchitectPlaqueData::from_plan(&plan) },
+    );
+    open_seat_0(&mut hg, cell);
+    let shown_author = format!("{}\u{2026}", crate::display_text::short_author(ancestor, 12));
+    assert_ne!(shown_author, format!("{}\u{2026}", crate::display_text::short_author(owner, 12)), "two distinct authors");
+    let row = shown_at(&hg, &shown_author).expect("the ancestor's own author on its row");
+    let tips = shown_all(&hg, "Tip 1 sat");
+    assert!(tips.iter().any(|t| (t.center().y - row.center().y).abs() < row.height()), "beside that row's tip control: {tips:?} vs {row:?}");
+    no_licence(&hg, "the chain row");
+    click_words(&mut hg, "Close", 0);
+
+    // The capture dialog, entered through the game driver, both onboarding flags false.
+    hg.state.graphics.has_seen_license_onboarding = false;
+    let mut meta = crate::save::load_world_meta(&hg.state.world_name);
+    meta.has_seen_license_onboarding = false;
+    crate::save::save_world_meta(&hg.state.world_name, &meta).expect("the world meta");
+    let feet = hg.state.players[0].player.pos.as_ivec3();
+    let (x, y, z) = (feet.x + 1, feet.y - 1, feet.z - 2);
+    hg.state.world.set_face_attachment((x, y, z), crate::mesh::Face::Top.index(), crate::world::FaceAttachment::BlueprintBlank);
+    hg.state.world.set_block(x, y + 1, z, block::STONE);
+    let stamp = crate::crafting::Tool::new(crate::crafting::ToolType::DraftingStamp, crate::crafting::ToolMaterial::Iron);
+    hg.state.players[0].inventory.set_slot(0, Some(ItemStack::new_tool(stamp)));
+    hg.state.players[0].hotbar_slot = 0;
+    look_at(&mut hg, 0, (x, y + 1, z));
+    right_click(&mut hg);
+    assert!(hg.state.players[0].pending_capture.is_some(), "the Stamp opened a capture");
+    hg.frames(1);
+    assert!(shown_at(&hg, "Name:").is_some(), "the naming dialog, at once: {:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>());
+    no_licence(&hg, "the capture dialog");
+}
+
+/// Decision 10 — `the_plaque_window_takes_a_copy_on_each_routing`'s two hosting legs. The owner's own seat
+/// on a host lending to a real joiner gets the lineage window with its button (never the joined seat's
+/// small one) and a click buys; a two-world (`--no-lend`) host's seat gets the lineage and the asleep line,
+/// and no button.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_the_plaque_window_takes_a_copy_on_each_routing_on_a_hosting_machine() {
+    use crate::hosted_server::{HostWorld, HostedServer, RemoteTransport};
+    use crate::transport::ClientTransport as _;
+    for lend in [true, false] {
+        let what = if lend { "lending host" } else { "two-world host" };
+        let mut hg = boot(&format!("hosting-{lend}"), LocalRouting::Standalone);
+        let _flag = (!lend).then(crate::hosted_server::NoLendForTest::on);
+        let s = &mut hg.state;
+        let host = HostedServer::start_host(
+            1,
+            s.world_name.clone(),
+            s.biome_gen.seed,
+            0,
+            RemoteTransport::WebSocket { port: 0 },
+            if lend { HostWorld::Lent } else { HostWorld::Owned },
+        )
+        .expect("a host");
+        s.hosted_server = Some(host);
+        s.fix_keep_role();
+        let guest = hg.state.hosted_server.as_mut().unwrap().attach_test_remote();
+        let req = crate::remote_client::build_join_request_guest("Visitor", 0);
+        guest.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::JoinRequest, &req));
+        let _ = hg.logical_ticks(8);
+        assert!(hg.state.hosted_server.as_ref().unwrap().server.players.iter().any(|p| p.server_simulated), "{what}: a real joiner");
+        assert!(!hg.state.joined());
+        let plan = design(&format!("Hosted {lend}"), 3);
+        let (cell, award) = plaque_ahead(&mut hg, 0, &plan);
+        hg.state.world.set_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
+        if lend {
+            assert_eq!(hg.state.world.plan_keep.role(), crate::plan_keep::KeepRole::Keeps, "{what}: its world keeps");
+            crate::plan_keep::install_built(&mut hg.state.world, cell, &plan);
+        } else {
+            assert_eq!(hg.state.world.plan_keep.role(), crate::plan_keep::KeepRole::Asleep, "{what}: its world sleeps");
+        }
+        hg.state.world.architect_plaques.insert(cell, ArchitectPlaqueData::from_plan(&plan));
+        hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+        open_seat_0(&mut hg, cell);
+        assert!(painted(&hg).iter().any(|(t, _, _)| t == "Derivation chain:"), "{what}: the lineage window");
+        assert!(shown_at(&hg, JOINED_KEPT_ON_HOST).is_none(), "{what}: not the joined seat's small window");
+        if lend {
+            click_words(&mut hg, TAKE_A_COPY, 0);
+            assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "{what}: one paper for one Plan");
+        } else {
+            assert!(shown_at(&hg, crate::plan_copy::CopyRefusal::Asleep.words()).is_some(), "{what}: the asleep line");
+            assert!(shown_at(&hg, TAKE_A_COPY).is_none(), "{what}: no button");
+        }
+        click_words(&mut hg, "Close", 0);
+        assert!(hg.state.input.cursor_captured, "{what}: Close recaptures the cursor");
+    }
+}
+
+/// `a_spectator_sees_the_lineage_and_cannot_take_a_copy_and_an_adventure_seat_can`, the drawn window: a
+/// Spectator seat with paper sees the lineage and no button, and A buys nothing; an Adventure seat at the
+/// same plaque gets the button and its click buys one for one paper. (The direct `take_local` with paper in
+/// a free place is the in-crate half.)
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_spectators_plaque_window_has_no_button_and_an_adventure_seats_has() {
+    let mut hg = boot("spectator", LocalRouting::Standalone);
+    hg.state.gamepad.pad_for_test(0);
+    let plan = design("Watched", 3);
+    let (cell, award) = plaque_ahead(&mut hg, 0, &plan);
+    hg.state.world.architect_plaques.insert(cell, ArchitectPlaqueData::from_plan(&plan));
+    hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+    hg.state.set_play_mode(PlayMode::Spectator);
+    hg.state.players[0].pending_plaque = Some(cell);
+    hg.frames(4);
+    assert!(painted(&hg).iter().any(|(t, _, _)| t == "Derivation chain:"), "the Spectator sees the lineage");
+    assert!(shown_at(&hg, TAKE_A_COPY).is_none(), "and no button");
+    let bag = hg.state.players[0].inventory.slots_iter().map(|s| s.cloned()).collect::<Vec<_>>();
+    super::plaque_window::tap_a(&mut hg, 0);
+    assert_eq!(hg.state.players[0].inventory.slots_iter().map(|s| s.cloned()).collect::<Vec<_>>(), bag, "A buys nothing");
+    hg.state.set_play_mode(PlayMode::Adventure);
+    hg.state.players[0].pending_plaque = Some(cell);
+    hg.frames(3);
+    let at = shown_at(&hg, TAKE_A_COPY).expect("an Adventure seat gets the button").center();
+    click_point(&mut hg, at);
+    assert_eq!(copies(&hg, 0), vec![award], "and its click buys one");
+    assert_eq!(paper_count(&hg, 0), 1, "for one paper");
+}
