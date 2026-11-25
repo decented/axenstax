@@ -153,7 +153,8 @@ fn game_harness_a_seat_shown_free_here_is_not_charged_when_wood_stops_being_free
     pointer(&mut hg, at, Some(false));
     hg.frames(2);
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "pointer: shown free, Wood ended: nothing taken");
-    assert_eq!(hg.state.toast.as_ref().map(|t| t.0.as_str()), Some(crate::plan_copy::CopyRefusal::LookAgain.words()), "look again");
+    // Read off the bag and the redrawn offer, never the toast, whose life is wall-clock (review 3 of S6a).
+    assert_eq!(hg.state.players[0].plaque_drawn.map(|(_, s)| s.free), Some(false), "pointer: the paid offer is drawn now");
     assert!(shown_at(&hg, COSTS_ONE_PAPER).is_some(), "pointer: the line redraws");
     super::plaque_window::click_point(&mut hg, at);
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "pointer: the next press pays one");
@@ -275,4 +276,64 @@ fn game_harness_an_a_press_in_a_window_reopened_after_escape_buys_nothing_before
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "A on the reopened window's first frame buys nothing");
     tap_a(&mut hg, 0);
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "once drawn, A buys one");
+}
+
+/// Review 3 of S6a (finding 4) — a seat's first-ever plaque window on a fresh game: its first frame is egui's
+/// invisible sizing pass, which paints no offer and records none. An A press on the next frame (the first
+/// painted one) buys nothing; nor does a pointer click in the sizing frame or a one-frame click on the first
+/// painted frame (the button's place learnt from an identical game's second frame). Once the offer has been painted, A and a
+/// click each buy one.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_seats_first_ever_plaque_window_sells_nothing_before_it_is_painted() {
+    let plan = design("First Open", 3);
+    let fresh = |tag: &str| {
+        let mut hg = boot(tag, LocalRouting::Standalone);
+        let (cell, award) = plaque_ahead(&mut hg, 0, &plan);
+        hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+        (hg, cell, award)
+    };
+    let open = |hg: &mut HeadlessGame, cell| {
+        hg.state.players[0].pending_plaque = Some(cell);
+        hg.state.release_cursor();
+    };
+
+    // The controller.
+    let (mut hg, cell, award) = fresh("first-open-a");
+    hg.state.gamepad.pad_for_test(0);
+    open(&mut hg, cell);
+    hg.frames(1);
+    assert!(shown_at(&hg, TAKE_A_COPY).is_none(), "the first frame paints no button");
+    assert_eq!(hg.state.players[0].plaque_drawn, None, "and records no offer");
+    hg.state.gamepad.press_a_for_test(0);
+    hg.frames(1);
+    hg.state.gamepad.release_a_for_test(0);
+    hg.frames(2);
+    assert!(shown_at(&hg, TAKE_A_COPY).is_some(), "the window is painted now");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "A on the first painted frame buys nothing");
+    tap_a(&mut hg, 0);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "once painted, A buys one");
+
+    // The pointer: where an identical game's new window paints its button on its second frame.
+    let at = {
+        let (mut hg, cell, _) = fresh("first-open-measure");
+        open(&mut hg, cell);
+        hg.frames(2);
+        shown_at(&hg, TAKE_A_COPY).expect("the button").center()
+    };
+    let (mut hg, cell, award) = fresh("first-open-click");
+    open(&mut hg, cell);
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    hg.state.renderer.egui.headless_events = vec![egui::Event::PointerMoved(at), button(true), button(false)];
+    hg.frames(1);
+    assert!(shown_at(&hg, TAKE_A_COPY).is_none(), "the sizing frame paints no button");
+    hg.state.renderer.egui.headless_events = vec![egui::Event::PointerMoved(at), button(true), button(false)];
+    hg.frames(1);
+    assert_eq!(shown_at(&hg, TAKE_A_COPY).map(|r| r.center()), Some(at), "the first painted frame draws the button there");
+    hg.state.renderer.egui.headless_events = vec![egui::Event::PointerGone];
+    hg.frames(2);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "clicks before and on the first painted frame buy nothing");
+    let at = shown_at(&hg, TAKE_A_COPY).expect("the button").center();
+    click_point(&mut hg, at);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "once painted, a click buys one");
 }

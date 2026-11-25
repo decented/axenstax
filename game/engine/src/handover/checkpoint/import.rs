@@ -479,6 +479,13 @@ fn receive_world_data(
     o: &mut impl ImportObserver,
     syncs: &mut SyncPool,
 ) -> Result<(u64, Hash)> {
+    let bytes = washed_world_dat(read_world_member(entry, expected)?, expected)?;
+    let hash = write_file(dest, bytes.as_slice(), bytes.len() as u64, o, Some(syncs))?;
+    Ok((bytes.len() as u64, hash))
+}
+/// The signed `world.dat` member read into memory from its archive entry: within the importer's bound, exactly
+/// the member's length with nothing after it, hashing to the manifest's digest, under this build's schema.
+fn read_world_member(entry: &mut impl Read, expected: &Member) -> Result<Vec<u8>> {
     if expected.length > super::bounded_decode::WORLD_BYTES as u64 {
         return Err(Error::Limit("world.dat bytes"));
     }
@@ -500,16 +507,62 @@ fn receive_world_data(
     if expected.schema != crate::save_format::SAVE_FORMAT_VERSION {
         return Err(Error::Invalid("save schema"));
     }
+    Ok(bytes)
+}
+/// The one transform of a received `world.dat` (the receiver's, and the receipt verifier's derivation): the
+/// signed member decoded under the importer's bound, its keep washed (`plan_keep_save::wash_at_rest`); the bytes
+/// as they came when the wash dropped nothing, otherwise the save written again, no longer than the member and
+/// decoding again under the same bound.
+fn washed_world_dat(bytes: Vec<u8>, expected: &Member) -> Result<Vec<u8>> {
     let mut save = super::bounded_decode::world(&bytes)?;
-    if crate::plan_keep_save::wash_at_rest(&mut save.plan_keep) {
-        bytes = crate::save_format::encode_world_save(&save).map_err(|_| Error::Invalid("save encode"))?;
-        if bytes.len() as u64 > expected.length {
-            return Err(Error::Invalid("washed world.dat longer than the member"));
-        }
-        super::bounded_decode::world(&bytes)?;
+    if !crate::plan_keep_save::wash_at_rest(&mut save.plan_keep) {
+        return Ok(bytes);
     }
-    let hash = write_file(dest, bytes.as_slice(), bytes.len() as u64, o, Some(syncs))?;
-    Ok((bytes.len() as u64, hash))
+    let washed = crate::save_format::encode_world_save(&save).map_err(|_| Error::Invalid("save encode"))?;
+    if washed.len() as u64 > expected.length {
+        return Err(Error::Invalid("washed world.dat longer than the member"));
+    }
+    super::bounded_decode::world(&washed)?;
+    Ok(washed)
+}
+/// Review 3 of S6a (finding 3): the `world.dat` the receiver wrote, derived again from the signed archive this
+/// import keeps (`archive.tar.gz`, in the import folder from the receive until promotion removes the whole
+/// folder): the tar stream is walked in manifest order under the extractor's physical bound (the manifest's
+/// logical sum plus tar overhead), each entry's path checked, and the `world.dat` member read
+/// ([`read_world_member`]: its digest is the signed manifest's) and transformed as the receiver transformed it
+/// ([`washed_world_dat`]). `verify_receipt` compares the received and working copies with this, so a world that
+/// is not the signed member's transform fails however consistent its local receipt.
+pub(super) fn derived_world_dat(directory: &Path, a: &AdmittedManifest) -> Result<Vec<u8>> {
+    let members = &a.manifest().members;
+    let logical = members
+        .iter()
+        .try_fold(0u64, |sum, m| sum.checked_add(m.length))
+        .ok_or(Error::Limit("admitted checkpoint limits"))?;
+    let gz = flate2::bufread::GzDecoder::new(std::io::BufReader::with_capacity(
+        files::BUFFER,
+        files::open(&directory.join("archive.tar.gz"))?,
+    ));
+    let mut archive = tar::Archive::new(Limited {
+        inner: gz,
+        left: logical + (members.len() as u64) * 1024 + 1024,
+    });
+    let mut entries = archive
+        .entries()
+        .map_err(|_| Error::Invalid("tar stream"))?
+        .raw(true);
+    for expected in members {
+        let mut entry = entries
+            .next()
+            .ok_or(Error::Invalid("missing archive member"))?
+            .map_err(|_| Error::Invalid("tar member"))?;
+        if entry.path_bytes().as_ref() != expected.path.as_bytes() {
+            return Err(Error::Invalid("member path/type/length/order"));
+        }
+        if expected.kind == MemberKind::WorldData {
+            return washed_world_dat(read_world_member(&mut entry, expected)?, expected);
+        }
+    }
+    Err(Error::Invalid("missing world member"))
 }
 // `pub(super)`: the handover tests call it directly with a wrong-length chunk member.
 pub(super) fn validate_member(path: &Path, member: &Member, manifest: &Manifest) -> Result<()> {

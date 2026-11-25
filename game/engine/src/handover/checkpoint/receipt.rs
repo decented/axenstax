@@ -1,6 +1,7 @@
 //! Durable receipt binds immutable received members and explicit transformv2: the receiver metadata, and
-//! `world.dat` with its keep (field 65) washed at rest (Tier 3 S6a, review 2). The receipt binds the hash of
-//! `world.dat` as written: the manifest's own when the wash dropped nothing.
+//! `world.dat` with its keep (field 65) washed (Tier 3 S6a, review 2). The receipt binds the hash of
+//! `world.dat` as written: the manifest's own when the wash dropped nothing, otherwise the transform of the
+//! signed archive member, which the verifier derives again from `archive.tar.gz` (review 3, finding 3).
 use super::super::{Error, Hash, Result, manifest::MemberKind};
 use super::import::{DurableCheckpoint, ImportBoundary, ImportObserver, observe, sync_existing};
 use super::{AdmittedManifest, files};
@@ -39,8 +40,9 @@ pub(super) fn verify_receipt(directory: &Path, a: &AdmittedManifest) -> Result<D
     }
     // Immutable raw member evidence survives authorised metadata/player changes
     // in the working copy. The transform changes the metadata, and `world.dat`
-    // only where the keep's wash dropped something: then both copies must be the
-    // same washed save, no longer than the member, and the receipt binds its hash.
+    // only where the keep's wash dropped something: then both copies must be
+    // exactly the transform of the signed archive member, derived again here
+    // (review 3 of S6a, finding 3), and the receipt binds its hash.
     let mut world = None;
     for m in &a.manifest().members {
         let raw = files::digest(
@@ -48,11 +50,8 @@ pub(super) fn verify_receipt(directory: &Path, a: &AdmittedManifest) -> Result<D
             m.length,
         )?;
         let expected = if m.kind == MemberKind::WorldData && raw != (m.length, m.digest) {
-            let washed = super::bounded_decode::world(&files::read(
-                &directory.join("received").join(&m.path),
-                super::bounded_decode::WORLD_BYTES,
-            )?)?;
-            if !crate::plan_keep_save::is_washed(&washed.plan_keep) {
+            let derived = super::import::derived_world_dat(directory, a)?;
+            if raw != (derived.len() as u64, super::super::hash(&derived)) {
                 return Err(Error::Invalid("received evidence"));
             }
             raw

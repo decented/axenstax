@@ -302,7 +302,7 @@ pub(crate) fn prepare(
             return Err(Error::Invalid("retained world snapshot defaulted"));
         }
         save.local_personal = Some(selected);
-        super::personal_adapter::write_world_snapshot(&working, &working, &save)
+        super::personal_adapter::write_world_snapshot(&working, &working, &mut save)
             .map_err(|_| Error::UncertainDurability)?;
         let store = MarkerStore::new(super::authority::dir(&working))?;
         let mut inert = Vec::new();

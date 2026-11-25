@@ -557,6 +557,10 @@ pub struct PlaqueRects {
     pub price: Option<egui::Rect>,
     pub close: Option<egui::Rect>,
     pub tips: Vec<egui::Rect>,
+    /// Whether this frame actually painted the window's offer: not egui's invisible sizing pass (a window's
+    /// first-ever frame) and not a pass egui will discard (review 3 of S6a, finding 4). Only then may the
+    /// caller record the offer as drawn ([`painted`]), and only then does a pointer press count.
+    pub painted: bool,
 }
 
 /// The plaque's text, as lines, for [`show_plaque_dialog`]. Pure so the
@@ -659,6 +663,15 @@ fn plaque_chrome_height(ctx: &egui::Context) -> f32 {
     frame.total_margin().sum().y + title_bar + 2.0 * control + lines + gaps + 6.0
 }
 
+/// What a frame drawn with `offer` paints for the seat to buy: the live button's quote, or nothing (a line,
+/// nothing at all, or a disabled button). The caller keeps it for the next frame's `painted`.
+pub fn painted(offer: &CopyOffer) -> Option<crate::plan_copy::Shown> {
+    match offer {
+        CopyOffer::Button(quote) if quote.blocked.is_none() => Some(quote.shown()),
+        _ => None,
+    }
+}
+
 /// Render the Architect's Plaque window (Phase 12; Spec 25 Phase 7's tips; Tier 3 S6a decision 10's copy).
 ///
 /// Laid out as the Hearth window is (`hearth_ui::window_placement`): the seat's viewport, in physical
@@ -675,28 +688,10 @@ fn plaque_chrome_height(ctx: &egui::Context) -> f32 {
 /// pressed. A press is recorded only on its down edge, as `painted`; a click whose down and up come in one
 /// frame takes `painted`; with nothing painted, neither buys (review 2 of S6a: never this frame's fresh
 /// quote, and never a button that came back under a held pointer).
+///
+/// Returns the outcome and where its controls were laid out ([`PlaqueRects`], with whether the frame painted
+/// the offer).
 pub fn show_plaque_dialog(
-    ctx: &egui::Context,
-    viewport: &crate::screen::ViewportRect,
-    player_index: usize,
-    view: &PlaqueView<'_>,
-    press: &mut Option<crate::plan_copy::Shown>,
-    painted: Option<crate::plan_copy::Shown>,
-) -> PlaqueDialogOutcome {
-    show_plaque_dialog_measured(ctx, viewport, player_index, view, press, painted).0
-}
-
-/// What a frame drawn with `offer` paints for the seat to buy: the live button's quote, or nothing (a line,
-/// nothing at all, or a disabled button). The caller keeps it for the next frame's `painted`.
-pub fn painted(offer: &CopyOffer) -> Option<crate::plan_copy::Shown> {
-    match offer {
-        CopyOffer::Button(quote) if quote.blocked.is_none() => Some(quote.shown()),
-        _ => None,
-    }
-}
-
-/// [`show_plaque_dialog`], and where its controls were laid out.
-pub fn show_plaque_dialog_measured(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
@@ -726,6 +721,8 @@ pub fn show_plaque_dialog_measured(
         egui::RichText::new(format!("\u{1F3DB} {PLAQUE_TITLE}")).color(egui::Color32::from_rgb(230, 200, 120)),
     )
     .id(egui::Id::new(("plaque_dialog", player_index)))
+    // The first painted frame is the offer at full strength, never a fade from nothing (review 3 of S6a).
+    .fade_in(false)
     .resizable(false)
     .collapsible(false)
     .interactable(pointer)
@@ -749,13 +746,15 @@ pub fn show_plaque_dialog_measured(
             });
         ui.add_space(6.0);
         ui.vertical_centered(|ui| {
+            // Painted this frame, not sized: egui lays a window's first-ever frame out in an invisible sizing pass.
+            rects.painted = !ui.is_sizing_pass() && ui.is_visible();
             match view.offer {
                 CopyOffer::Button(quote) => {
                     let enabled = quote.blocked.is_none();
                     let button = egui::Button::new(egui::RichText::new(TAKE_A_COPY).size(15.0)).sense(sense);
                     let resp = ui.add_enabled(enabled, button);
                     rects.copy = Some(resp.rect);
-                    if pointer && enabled {
+                    if pointer && enabled && rects.painted {
                         // What the seat saw when it pressed: the live button painted in the previous frame,
                         // never this frame's quote (review 2 of S6a). A click whose down and up came in one
                         // frame has no recorded press and takes that (review of S6a, finding 8). A press is
@@ -1193,9 +1192,10 @@ mod tests {
             let mut out = (PlaqueDialogOutcome::InProgress, PlaqueRects::default());
             let (press, painted_before) = (&mut self.press, self.painted);
             let _ = self.ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
-                out = show_plaque_dialog_measured(ctx, viewport, seat, view, press, painted_before);
+                out = show_plaque_dialog(ctx, viewport, seat, view, press, painted_before);
             });
-            self.painted = painted(&view.offer);
+            // As the driver records it (`plaque_game`): only an offer this frame painted.
+            self.painted = painted(&view.offer).filter(|_| out.1.painted);
             out
         }
 
@@ -1340,6 +1340,41 @@ mod tests {
             }
             assert_eq!(rig.press, None, "and no press is left behind");
         }
+    }
+
+    /// Review 3 of S6a (finding 4) — a window's first-ever frame is egui's invisible sizing pass: it paints
+    /// nothing, so nothing is recorded as drawn, and a one-frame click on the first painted frame (where the
+    /// button stands in an identical window already open) buys nothing; once that frame has painted the
+    /// offer, the next click buys it.
+    #[test]
+    fn a_new_windows_sizing_pass_records_no_offer_and_its_first_painted_frame_sells_nothing() {
+        let plaque = plaque_of(1);
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let free = quote(5, true);
+        let shown = || view(Some(&plaque), CopyOffer::Button(free));
+        // Where an identical new window paints its button on its second frame (the layout is deterministic).
+        let mut twin = Rig::new(1.0);
+        twin.frame(&full, 0, &shown(), vec![]);
+        let p = twin.frame(&full, 0, &shown(), vec![]).1.copy.expect("the button").center();
+        let click = |p: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            vec![egui::Event::PointerMoved(p), button(true), button(false)]
+        };
+        let mut rig = Rig::new(1.0);
+        let (out, first) = rig.frame(&full, 0, &shown(), click(p));
+        assert!(!first.painted, "the first frame is the sizing pass");
+        assert_eq!((out, rig.painted), (PlaqueDialogOutcome::InProgress, None), "it buys nothing and records nothing");
+        let (out, second) = rig.frame(&full, 0, &shown(), click(p));
+        assert!(second.painted, "the second frame paints");
+        assert_eq!(second.copy.map(|r| r.center()), Some(p), "the click lands on the painted button");
+        assert_eq!(out, PlaqueDialogOutcome::InProgress, "a click on the first painted frame buys nothing");
+        assert_eq!(rig.painted, Some(free.shown()), "that frame recorded the offer");
+        let mut rects = PlaqueRects::default();
+        for _ in 0..3 {
+            rects = rig.frame(&full, 0, &shown(), vec![]).1;
+        }
+        let (out, _) = rig.frame(&full, 0, &shown(), click(rects.copy.expect("the button").center()));
+        assert_eq!(out, PlaqueDialogOutcome::TakeCopy(free.shown()), "once painted, a click buys it");
     }
 
     /// Decision 10 — a disabled button (no paper, no room) pressed by the pointer does nothing, and shows

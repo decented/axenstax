@@ -312,6 +312,40 @@ fn a_plain_open_and_save_leaves_no_author_in_the_keep() {
     assert!(keep.bodies.iter().all(|b| b.marker != am) && keep.plaques.iter().all(|p| p.marker != am), "nor its body or binding");
 }
 
+/// Review 3 of S6a (finding 1, the engine's own write path): when native open selects a returning player's
+/// personal record it writes the world's loaded snapshot back (`chunk_stream`, through
+/// `personal_adapter::write_world_snapshot`). A `world.dat` holding an author's npub in a kept body, opened by
+/// the real opener and written back through that funnel, holds no byte of the npub on disk after the write;
+/// the authored body and binding are gone and the built award's binding stays.
+#[test]
+fn the_personal_record_write_at_open_carries_the_washed_keep() {
+    use crate::plan_keep_save::fixtures::{author_in_a_link, has};
+    let _g = WorldsRootGuard::new("keep-personal-write-washes");
+    let npub = crate::world_export::tests::key_npub();
+    let mut h = fresh("w");
+    let good = build(&mut h, &design("Personal Good", 3), (6, Y, 6));
+    h.server.try_save().unwrap();
+    drop(h);
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let ac = (20, Y + 1, 6);
+    let mut s = saved("w");
+    let keep = s.plan_keep.as_mut().unwrap();
+    keep.bodies.push(SavedKeptPlan { marker: am, body: ablob });
+    keep.plaques.push(SavedPlaquePlan { x: ac.0, y: ac.1, z: ac.2, marker: am, generated: false });
+    write_saved("w", &s);
+    assert!(has(&std::fs::read(dat("w")).unwrap(), npub.as_bytes()), "the save holds the npub");
+    let mut w = World::new();
+    let opened = crate::world_open::open_world("w", &mut w, crate::world_open::AutosavePolicy::Prefer).expect("the world opens");
+    let crate::world_open::OpenedWorld::Loaded { save: snapshot, .. } = opened else { panic!("a saved world loads") };
+    let mut snapshot = *snapshot;
+    let dir = world_dir("w");
+    crate::handover::live::personal_adapter::write_world_snapshot(&dir, &dir, &mut snapshot).expect("the snapshot write");
+    assert!(!has(&std::fs::read(dat("w")).unwrap(), npub.as_bytes()), "no byte of the npub after the write");
+    let keep = saved("w").plan_keep.unwrap();
+    assert!(keep.bodies.iter().all(|b| b.marker != am) && keep.plaques.iter().all(|p| p.marker != am), "nor its body or binding");
+    assert!(keep.plaques.iter().any(|p| (p.x, p.y, p.z) == good), "the award's binding stays");
+}
+
 /// Review 2 of S6a (washed at rest, asleep): a sleeping world is washed too. Clean (a valid body stored
 /// uncompressed, which a re-encode would change, rows out of the engine's order): the asleep save writes the
 /// field back byte for byte. Dirty (an author's npub in a kept body's link): the asleep save writes the washed

@@ -80,7 +80,8 @@ fn game_harness_a_seat_shown_one_design_is_not_sold_another_built_over_the_plaqu
     pointer(&mut hg, at, Some(false));
     hg.frames(2);
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "pointer: shown A, built B: nothing taken");
-    assert_eq!(hg.state.toast.as_ref().map(|t| t.0.as_str()), Some(crate::plan_copy::CopyRefusal::LookAgain.words()), "pointer: look again");
+    // Read off the bag and the redrawn offer, never the toast, whose life is wall-clock (review 3 of S6a).
+    assert_eq!(hg.state.players[0].plaque_drawn.map(|(_, s)| s), Some(crate::plan_copy::Shown { marker: crate::plan::marker(&wb), free: false }), "pointer: B is drawn now");
     assert_eq!(shown_at(&hg, TAKE_A_COPY).map(|r| r.center()), Some(at), "the button where it was");
     assert_eq!(drawn_words(&hg), words_a, "B's lineage reads as A's did");
     click_point(&mut hg, at);

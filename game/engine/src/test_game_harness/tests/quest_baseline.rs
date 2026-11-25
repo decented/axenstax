@@ -308,7 +308,7 @@ fn game_harness_d2c3_world_local_remote_cut_returns_through_actual_native_load()
         .kill_counter
         .insert(crate::mob::MobType::Pig, 37);
     game.state.prepare_local_gameplay().unwrap();
-    let original_snapshot = crate::save::read_world_save(
+    let mut original_snapshot = crate::save::read_world_save(
         &std::fs::read(crate::save::world_dir(name).join("world.dat")).unwrap(),
     ).unwrap();
     let scope = game
@@ -492,7 +492,7 @@ fn game_harness_d2c3_world_local_remote_cut_returns_through_actual_native_load()
     );
     // An older selected snapshot is an explicit discard authority, even
     // while a newer remote canonical body still exists beside it.
-    crate::handover::live::personal_adapter::write_world_snapshot(&directory, &directory, &original_snapshot).unwrap();
+    crate::handover::live::personal_adapter::write_world_snapshot(&directory, &directory, &mut original_snapshot).unwrap();
     game.state.mode = crate::GameMode::Loading(crate::loading_screen::LoadingState::new(name.into()));
     assert!(game.state.begin_load());
     assert_eq!(game.state.players[0].inventory.slot(7).unwrap().count, 5, "newer canonical body overrode the selected older holder");

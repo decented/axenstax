@@ -78,6 +78,17 @@ fn histogram(sent: &Arc<Mutex<Vec<String>>>) -> BTreeMap<String, usize> {
     h
 }
 
+/// One logical step of the joined client and its server with the client's frame clock held: the last tick
+/// is set ahead of now (an `Instant` difference saturates at zero) and the accumulator emptied, so the
+/// frame runs no tick of its own and the step sends exactly the one input `harness_step` sends. `steps`
+/// counts the steps driven.
+fn still_step(server: &mut crate::hosted_server::HostedServer, hg: &mut HeadlessGame, steps: &mut u64) {
+    hg.state.last_tick = web_time::Instant::now() + std::time::Duration::from_secs(3600);
+    hg.state.tick_accumulator = std::time::Duration::ZERO;
+    harness_step(server, hg);
+    *steps += 1;
+}
+
 /// What a press in the window could change on the client: the bag, the window, the seats.
 fn window_state(hg: &HeadlessGame) -> (Vec<Option<ItemStack>>, Option<(i32, i32, i32)>, bool, usize) {
     let p = &hg.state.players[0];
@@ -127,13 +138,15 @@ fn game_harness_a_joined_seats_plaque_window_is_the_small_one_and_sends_nothing(
             let events = server.server.players[slot].window_events.last_number();
             let server_bag = server.server.players[slot].inventory.slots_iter().map(|s| s.cloned()).collect::<Vec<_>>();
             histogram(&sent);
-            let seq = |hg: &HeadlessGame| hg.state.remote_client.as_ref().expect("joined").next_input_seq();
-            let s0 = seq(&hg);
+            // Each measured step runs with the frame clock held (`still_step`): the frame runs no tick of its
+            // own, so the step sends exactly its one input, and each window's expected input count is the
+            // number of steps the test drives in it, counted here (review 3 of S6a, finding 7).
+            let mut steps = 0u64;
             for _ in 0..9 {
-                harness_step(&mut server, &mut hg);
+                still_step(&mut server, &mut hg, &mut steps);
             }
             let idle = histogram(&sent);
-            let s1 = seq(&hg);
+            let idle_steps = std::mem::take(&mut steps);
             assert!(!idle.is_empty(), "{what}: the tap hears the client's idle traffic");
 
             // Where a button would stand: between the second line and Close, and the middle of the window.
@@ -141,9 +154,9 @@ fn game_harness_a_joined_seats_plaque_window_is_the_small_one_and_sends_nothing(
             let close = shown_at(&hg, "Close").expect("Close");
             let gap = egui::pos2(line.center().x, (line.max.y + close.min.y) / 2.0);
             hg.state.gamepad.press_a_for_test(0);
-            harness_step(&mut server, &mut hg);
+            still_step(&mut server, &mut hg, &mut steps);
             hg.state.gamepad.release_a_for_test(0);
-            harness_step(&mut server, &mut hg);
+            still_step(&mut server, &mut hg, &mut steps);
             for at in [gap, line.center()] {
                 for pressed in [None, Some(true), Some(false)] {
                     let mut ev = vec![egui::Event::PointerMoved(at)];
@@ -151,20 +164,20 @@ fn game_harness_a_joined_seats_plaque_window_is_the_small_one_and_sends_nothing(
                         ev.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
                     }
                     hg.state.renderer.egui.headless_events = ev;
-                    harness_step(&mut server, &mut hg);
+                    still_step(&mut server, &mut hg, &mut steps);
                 }
             }
             hg.state.renderer.egui.headless_events = vec![egui::Event::PointerGone];
-            harness_step(&mut server, &mut hg);
+            still_step(&mut server, &mut hg, &mut steps);
             let pressed = histogram(&sent);
             // Full counts, not only the types (review 2 of S6a): an extra packet of an idle type fails too.
-            // The per-tick input's count follows the frame clock, so each window's is pinned to the ticks it
-            // ran (one input per tick, none extra); every other type is counted exactly against the idle
-            // window of the same nine steps.
-            let s2 = seq(&hg);
+            // One input per driven step, none extra (`still_step`; review 3: never the client's own input
+            // counter, which an extra send would also move); every other type is counted exactly against the
+            // idle window of the same nine steps.
+            assert_eq!((idle_steps, steps), (9, 9), "{what}: nine steps in each window");
             let input = "ClientInput".to_string();
-            assert_eq!(idle.get(&input).copied().unwrap_or(0) as u64, s1 - s0, "{what}: idle: one input per tick");
-            assert_eq!(pressed.get(&input).copied().unwrap_or(0) as u64, s2 - s1, "{what}: pressed: one input per tick, none extra");
+            assert_eq!(idle.get(&input).copied().unwrap_or(0) as u64, idle_steps, "{what}: idle: one input per step");
+            assert_eq!(pressed.get(&input).copied().unwrap_or(0) as u64, steps, "{what}: pressed: one input per step, none extra");
             let others = |h: &BTreeMap<String, usize>| h.iter().filter(|(k, _)| **k != input).map(|(k, v)| (k.clone(), *v)).collect::<BTreeMap<_, _>>();
             assert_eq!(others(&pressed), others(&idle), "{what}: no packet beyond the idle traffic");
             assert_eq!(window_state(&hg), before, "{what}: A and the pointer changed nothing");

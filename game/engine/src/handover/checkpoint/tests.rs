@@ -1435,7 +1435,7 @@ fn handover_checkpoint_an_empty_off_hand_seed_is_the_v2_layout_byte_for_byte() {
     // The bytes the code wrote before the off-hand seed existed (taken from
     // that build, 2026-11-13).
     assert_eq!(
-        (seed.len(), hex::encode(crate::handover::hash(&seed)).as_str()),
+        (seed.len(), hex::encode(super::super::hash(&seed)).as_str()),
         (442, "6541d10fea7df1d9094d5ab26991603613041b35032a68e8399ef3275bea6e64"),
     );
     super::bounded_decode::sidecar(&seed).unwrap();
@@ -2145,4 +2145,62 @@ fn an_older_senders_checkpoint_with_an_author_in_its_keep_lands_washed() {
     };
     let recovered = RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline).expect("offline recovery verifies the washed world.dat");
     assert_eq!(recovered.manifest_hash(), receipt.manifest_hash());
+}
+
+/// Tier 3 S6a, review 3 (finding 3) — the receipt verifier derives the washed `world.dat` from the signed
+/// archive member and does not take a washed world on trust. After an older sender's author-bearing
+/// checkpoint lands washed, both copies of `world.dat` are replaced by a washed, neutral world with another
+/// seed (no longer than the member), and `receipt.dat` is rewritten to bind it with the receipt's own
+/// encoding: a local receipt as consistent as can be made. Resume and offline recovery both refuse it; the
+/// genuine washed import verified before the swap.
+#[test]
+fn a_substituted_washed_world_with_a_consistent_local_receipt_is_refused() {
+    use crate::plan_keep_save::fixtures::author_in_a_link;
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    let npub = crate::world_export::tests::key_npub();
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let mut save = neutral_save(42);
+    save.plan_keep = Some(SavedPlanKeep {
+        bodies: vec![SavedKeptPlan { marker: am, body: ablob }],
+        plaques: vec![SavedPlaquePlan { x: 3, y: 65, z: 0, marker: am, generated: false }],
+    });
+    let dat = world_dat_bytes(&save);
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    drop(import);
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the genuine washed import verifies");
+    let offline = || OfflineRecovery {
+        expected_context: f.root.digest(),
+        recipient_runtime: f.core.successor_runtime,
+        recipient_persona: f.core.successor_persona,
+        source_authority: None,
+    };
+    assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_ok(), "and recovers offline");
+
+    let other = world_dat_bytes(&neutral_save(43));
+    let member = manifest.members.iter().find(|m| m.kind == MemberKind::WorldData).unwrap();
+    assert!((other.len() as u64) < member.length, "the substitute is no longer than the member");
+    assert!(crate::plan_keep_save::is_washed(&crate::save::read_world_save(&other).unwrap().plan_keep), "and is washed");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        fs::write(dir.join("world.dat"), &other).unwrap();
+    }
+    let directory = receipt.directory().to_path_buf();
+    let a = f.admitted(&manifest);
+    let meta = super::super::hash(&fs::read(directory.join("working/world_meta.json")).unwrap());
+    let admission = super::super::hash(&fs::read(directory.join("admission.dat")).unwrap());
+    let rewritten = super::receipt::receipt_bytes(&a, meta, admission, super::super::hash(&other)).unwrap();
+    fs::write(directory.join("receipt.dat"), rewritten).unwrap();
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_err(), "resume refuses the substituted world");
+    assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
 }

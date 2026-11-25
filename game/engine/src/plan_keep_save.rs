@@ -9,13 +9,17 @@
 //! saves back exactly what it loaded, `None` included, byte for byte, so its migration still waits; when the
 //! wash dropped something it saves the washed field. The meaning is carried by the value, never by the footer.
 //!
-//! **Washed at rest** (review 2 of S6a, the session's privacy decision): foreign bytes never sit in a world's
-//! keep unchecked, whatever route brought them. [`wash_at_rest`] reads each body as a copy reads it (bounded
+//! **Washed when read** (review 2 of S6a; session decision D9, review 3): the engine never offers, copies, exports
+//! or hands over a kept body it has not checked, and never writes an identity into field 65 itself (every insert
+//! goes through `plan_keep::bind`'s keepable check, `install_built`'s wash, or [`restore`] after the wash). Bytes
+//! already at rest in a `world.dat` file stay until the engine's next successful save of that world (a file-moving
+//! limit: the console moves files byte for byte). [`wash_at_rest`] reads each body as a copy reads it (bounded
 //! inflate and decode, `plan_copy::checked`) and drops one that fails with every binding that names it, after
 //! resolving a repeated marker (the later blob) and a repeated plaque cell (the later row) as restore does. It
 //! runs at every world open (here, for every role that holds anything), at every archive import
-//! (`world_archive::unpack_world_for_import`) and in the handover receiver before it writes a byte
-//! (`handover::checkpoint::import`). It only drops: a body that passes is kept byte for byte.
+//! (`world_archive::unpack_world_for_import`), in the handover receiver before it writes a byte
+//! (`handover::checkpoint::import`) and in the personal-record write at open
+//! (`handover::live::personal_adapter::write_world_snapshot`). It only drops: a body that passes is kept byte for byte.
 //!
 //! **Restore** then validates structure: a binding whose body is missing is removed, and a body no binding
 //! names is removed. A body is inflated again (bounded, `plan_keep::inflate_bounded`) and checked when it is

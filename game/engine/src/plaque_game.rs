@@ -115,9 +115,12 @@ impl crate::GameState {
         // plaque, or a price that rose, since that frame is the rule's `LookAgain`, and nothing is taken.
         let drawn = self.players[pidx].plaque_drawn.filter(|(at, _)| *at == cell).map(|(_, shown)| shown);
         let mut press = self.players[pidx].plaque_press.filter(|(at, _)| *at == cell).map(|(_, shown)| shown);
-        let mut outcome = crate::plan_ui::show_plaque_dialog(&ctx, viewport, pidx, &view, &mut press, drawn);
+        let (mut outcome, rects) = crate::plan_ui::show_plaque_dialog(&ctx, viewport, pidx, &view, &mut press, drawn);
         self.players[pidx].plaque_press = press.map(|shown| (cell, shown));
-        self.players[pidx].plaque_drawn = crate::plan_ui::painted(&offer).map(|shown| (cell, shown));
+        // Recorded as drawn only when the frame painted it: a window's first-ever frame is egui's invisible
+        // sizing pass, and an offer never seen is never bought (review 3 of S6a, finding 4).
+        self.players[pidx].plaque_drawn =
+            crate::plan_ui::painted(&offer).filter(|_| rects.painted).map(|shown| (cell, shown));
         if outcome == PlaqueDialogOutcome::InProgress
             && let Some(shown) = drawn
             && self.plaque_a_pressed(pidx)

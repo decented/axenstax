@@ -448,12 +448,21 @@ pub(crate) fn write_observed(
 
 /// Role/baseline changes keep the exact selected world snapshot intact and
 /// make its new personal selection durable before exposing gameplay.
+///
+/// Tier 3 S6a (review 3, finding 1): the snapshot's own keep (field 65) is washed first
+/// (`plan_keep_save::wash_at_rest`), and replaced by the washed field only when the wash dropped
+/// something, as an asleep world carries it. So a returning player's selection, which writes back the
+/// world's loaded snapshot with only `local_personal` changed, never writes an unchecked kept body.
 pub(crate) fn write_world_snapshot(
     world: &Path,
     selected: &Path,
-    snapshot: &crate::save::WorldSave,
+    snapshot: &mut crate::save::WorldSave,
 ) -> Result<(), String> {
     super::authority::open_guard(world).map_err(|r| r.0.to_string())?;
+    let mut keep = snapshot.plan_keep.clone();
+    if crate::plan_keep_save::wash_at_rest(&mut keep) {
+        snapshot.plan_keep = keep;
+    }
     let bytes = crate::save_format::encode_world_save(snapshot)?;
     crate::save::write_atomic(&selected.join("world.dat"), &bytes)?;
     crate::fsync::sync_dir(selected).map_err(|e| e.to_string())?;
