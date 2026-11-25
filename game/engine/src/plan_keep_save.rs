@@ -120,7 +120,8 @@ pub fn saved_form(keep: &PlanKeep) -> SavedPlanKeep {
 }
 
 /// Field 65 of a save of `world`. A keeping world always writes `Some`, empty or not (its old plaques have
-/// been migrated). A sleeping world writes back exactly what it was restored with (`None` included); one
+/// been migrated). A sleeping world writes back what it carries (`None` included): exactly what it was
+/// restored with when the open's wash dropped nothing, the washed field otherwise ([`restore`]); one
 /// that went to sleep after it was opened awake writes its maps. A joined client's world keeps nothing and
 /// writes `None`.
 pub fn capture(world: &World) -> Option<SavedPlanKeep> {

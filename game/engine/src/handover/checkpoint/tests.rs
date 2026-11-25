@@ -2136,4 +2136,13 @@ fn an_older_senders_checkpoint_with_an_author_in_its_keep_lands_washed() {
         assert_eq!(crate::plan_copy::body_for(&mut w, good), Ok(award.clone()), "{dir:?}: the award still copies");
     }
     assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the washed world.dat");
+    drop(import);
+    let offline = OfflineRecovery {
+        expected_context: f.root.digest(),
+        recipient_runtime: f.core.successor_runtime,
+        recipient_persona: f.core.successor_persona,
+        source_authority: None,
+    };
+    let recovered = RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline).expect("offline recovery verifies the washed world.dat");
+    assert_eq!(recovered.manifest_hash(), receipt.manifest_hash());
 }

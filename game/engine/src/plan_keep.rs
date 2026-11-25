@@ -56,8 +56,9 @@ pub struct PlanKeep {
     bodies: BTreeMap<[u8; 32], Box<[u8]>>,
     plaques: BTreeMap<Cell, PlaquePlan>,
     role: KeepRole,
-    /// What a save held when this world was restored asleep: carried, and saved back byte for byte
-    /// (`plan_keep_save::capture`), `None` included. `None` here when the world was not restored asleep.
+    /// What a save held when this world was restored asleep, after the wash at rest: carried, and saved back
+    /// (`plan_keep_save::capture`), `None` included: byte for byte when the wash dropped nothing, the washed
+    /// field otherwise (`plan_keep_save::restore`). `None` here when the world was not restored asleep.
     carried: Option<Option<crate::plan_keep_save::SavedPlanKeep>>,
     /// The markers whose stored bytes, as they are now, passed the copy check (`plan_copy::checked`), so the
     /// plaque window's quote does not inflate the same body on every frame (review of S6a, finding 5). A
@@ -131,7 +132,8 @@ impl PlanKeep {
         }
     }
 
-    /// A sleeping world's restore: carry the save's field as it is (decision 2).
+    /// A sleeping world's restore: carry the field `plan_keep_save::restore` hands it (the save's own, or its
+    /// wash when the wash dropped something; decision 2, review 2 of S6a).
     pub(crate) fn carry(&mut self, saved: Option<crate::plan_keep_save::SavedPlanKeep>) {
         self.carried = Some(saved);
     }
