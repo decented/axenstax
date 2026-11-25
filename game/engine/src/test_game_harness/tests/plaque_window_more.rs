@@ -249,8 +249,8 @@ fn game_harness_no_window_draws_a_licence() {
     hg.state.players[0].inventory.set_slot(2, Some(ItemStack { item: Item::Plan(sized), count: 1 }));
     hg.state.players[0].pending_inspect = Some(2);
     hg.frames(3);
-    assert!(shown_at(&hg, "Footprint 3\u{00D7}2\u{00D7}4 \u{2022} 5 blocks").is_some(), "Inspect shows the sizes and the block count");
     no_licence(&hg, "Inspect");
+    assert!(shown_at(&hg, "Footprint 3\u{00D7}2\u{00D7}4 \u{2022} 5 blocks").is_some(), "Inspect shows the sizes and the block count");
     hg.state.players[0].pending_inspect = None;
     hg.frames(2);
 

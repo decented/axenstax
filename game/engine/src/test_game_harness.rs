@@ -194,6 +194,9 @@ mod tests {
     #[path = "plaque_window_more.rs"]
     mod plaque_window_more;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window_reach.rs"]
+    mod plaque_window_reach;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "sim_death.rs"]
     mod sim_death;
     #[cfg(not(target_arch = "wasm32"))]
