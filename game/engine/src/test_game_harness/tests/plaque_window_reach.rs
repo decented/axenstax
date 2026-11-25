@@ -91,6 +91,7 @@ fn game_harness_a_seat_holding_a_reach_claw_copies_from_the_plaque_it_could_open
     }
     w.set_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
     let plan = design("Clawed", 3);
+    w.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(&plan));
     crate::plan_keep::install_built(w, cell, &plan);
     let award = crate::plan_wash::washed(&plan);
     hg.state.players[0].player.pos = Vec3::new(cell.0 as f32 + 0.5, p.y, cell.2 as f32 + 0.5 + 7.25);

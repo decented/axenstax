@@ -411,6 +411,13 @@ fn worldgen_output_matches_golden_for_this_version() {
 /// Tier 3 S6a (decision 11) — removing the procgen licence filter changes no generated village: the bundled
 /// registry's hash and the whole golden set (its village and hideout structures among them) are the existing
 /// digests.
+///
+/// What this proves, and its limit (review of S6a, finding 10): it pins today's output to the same
+/// composite `GOLDEN` the test above pins, which S6a replaced once (see `GOLDEN`'s note). So it fails on any
+/// change to generated villages made after that hash was taken, but it does not by itself prove that S6a
+/// changed no village block: a block changed by S6a itself would have been folded into the new hash. That
+/// claim rests on the one-off observation recorded beside `GOLDEN` (with S6a's row-retirement rule off, the
+/// old hash 0x0f88_b2cc_a767_ee72 came back), not on this test.
 #[test]
 fn generated_villages_are_unchanged() {
     assert_eq!(plans_hash(), GOLDEN_PLANS, "the bundled registry");

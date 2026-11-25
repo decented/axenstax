@@ -742,8 +742,12 @@ pub fn show_plaque_dialog_measured(
                     rects.copy = Some(resp.rect);
                     if pointer && enabled {
                         if resp.clicked() {
-                            // The quote shown when the press began; a press begun elsewhere buys nothing.
-                            if let Some(at_down) = press.take() {
+                            // The quote shown when the press began. A click whose down and up came in one
+                            // frame has no recorded press: it was begun on this frame's quote (review of
+                            // S6a, finding 8). Only then: a press whose record was dropped on a frame
+                            // with no live button buys nothing when it is released.
+                            let down_now = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+                            if let Some(at_down) = press.take().or_else(|| down_now.then(|| quote.shown())) {
                                 outcome = PlaqueDialogOutcome::TakeCopy(at_down);
                             }
                         } else if resp.is_pointer_button_down_on() {
@@ -1236,6 +1240,46 @@ mod tests {
         for (down, up) in [(quote(1, true), quote(1, false)), (quote(1, false), quote(2, false)), (quote(1, false), quote(1, true))] {
             let out = Rig::new(1.0).click(&full, 0, &view(Some(&plaque), CopyOffer::Button(down)), &view(Some(&plaque), CopyOffer::Button(up)), |r| r.copy.unwrap());
             assert_eq!(out, PlaqueDialogOutcome::TakeCopy(down.shown()), "{down:?} then {up:?}");
+        }
+    }
+
+    /// Review of S6a, finding 8 — a quick click whose down and up reach egui in one frame (no frame recorded a
+    /// press) is not lost: it buys under the quote drawn in that frame.
+    #[test]
+    fn a_click_whose_down_and_up_come_in_one_frame_takes_that_frames_quote() {
+        let plaque = plaque_of(1);
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let q = quote(3, false);
+        let v = view(Some(&plaque), CopyOffer::Button(q));
+        let mut rig = Rig::new(1.0);
+        let mut rects = PlaqueRects::default();
+        for _ in 0..4 {
+            rects = rig.frame(&full, 0, &v, vec![]).1;
+        }
+        let p = rects.copy.expect("the button").center();
+        rig.frame(&full, 0, &v, vec![egui::Event::PointerMoved(p)]);
+        let button = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let (out, _) = rig.frame(&full, 0, &v, vec![button(true), button(false)]);
+        assert_eq!(out, PlaqueDialogOutcome::TakeCopy(q.shown()), "one frame's click buys under that frame's quote");
+        assert_eq!(rig.press, None, "and leaves no press behind");
+
+        // A press begun on quote 3, whose button then goes for a frame (a line, then a blocked button), and
+        // is released on quote 4: its record was dropped, and the release buys nothing.
+        let later = quote(4, false);
+        let blocked = Quote { blocked: Some(CopyRefusal::NoPaper), ..later };
+        for gone in [CopyOffer::Line(CopyRefusal::NotKept.words()), CopyOffer::Button(blocked)] {
+            let mut rig = Rig::new(1.0);
+            for _ in 0..4 {
+                rig.frame(&full, 0, &v, vec![]);
+            }
+            rig.frame(&full, 0, &v, vec![egui::Event::PointerMoved(p)]);
+            rig.frame(&full, 0, &v, vec![egui::Event::PointerMoved(p), button(true)]);
+            assert_eq!(rig.press, Some(q.shown()), "{gone:?}: the press is recorded");
+            rig.frame(&full, 0, &view(Some(&plaque), gone), vec![egui::Event::PointerMoved(p)]);
+            let back = view(Some(&plaque), CopyOffer::Button(later));
+            rig.frame(&full, 0, &back, vec![egui::Event::PointerMoved(p)]);
+            let (out, _) = rig.frame(&full, 0, &back, vec![egui::Event::PointerMoved(p), button(false)]);
+            assert_eq!(out, PlaqueDialogOutcome::InProgress, "{gone:?}: a dropped press buys nothing on release");
         }
     }
 

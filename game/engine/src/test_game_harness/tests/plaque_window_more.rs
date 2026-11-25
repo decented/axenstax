@@ -287,11 +287,15 @@ fn game_harness_no_window_draws_a_licence() {
     hg.state.players[0].inventory.set_slot(0, Some(ItemStack::new_tool(stamp)));
     hg.state.players[0].hotbar_slot = 0;
     look_at(&mut hg, 0, (x, y + 1, z));
+    // The slot's old choice is not applied by the game's own capture driver (review of S6a, finding 11).
+    hg.state.players[0].last_chosen_license = Some(crate::plan::PlanLicense::AllRightsReserved);
     right_click(&mut hg);
-    assert!(hg.state.players[0].pending_capture.is_some(), "the Stamp opened a capture");
+    let licence = hg.state.players[0].pending_capture.as_ref().map(|p| p.candidate.data.license);
+    assert_eq!(licence, Some(crate::plan::PlanLicense::default()), "the Stamp opened a capture under the default licence");
     hg.frames(1);
     assert!(shown_at(&hg, "Name:").is_some(), "the naming dialog, at once: {:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>());
     no_licence(&hg, "the capture dialog");
+    assert_eq!(hg.state.players[0].pending_capture.as_ref().map(|p| p.candidate.data.license), Some(crate::plan::PlanLicense::default()), "still the default once drawn");
 }
 
 /// Decision 10 — `the_plaque_window_takes_a_copy_on_each_routing`'s two hosting legs. The owner's own seat

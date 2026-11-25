@@ -234,6 +234,9 @@ pub struct PlayerSlot {
     /// copy" button, and at which plaque: egui reports the click on release, and a redraw can fall between
     /// the two, so the copy is taken under what was shown at pointer-down. Keyed by the cell, so a window
     /// closed and opened on another plaque never uses it. Transient — not persisted.
+    /// Tier 3 S6a (review finding 1) — the live copy button seat's plaque window drew in the last frame it
+    /// was drawn: what a controller A press buys (never a fresh offer made at the press).
+    pub plaque_drawn: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
     pub plaque_press: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
     /// Spec 27 Phase 9 — world-space position of a Village Bell the
     /// player is reading. Set when the player right-clicks the bell;
@@ -562,6 +565,7 @@ impl PlayerSlot {
             pending_inspect: None,
             pending_plaque: None,
             plaque_press: None,
+            plaque_drawn: None,
             pending_bell: None,
             ghost_state: None,
             pending_build_choice: None,

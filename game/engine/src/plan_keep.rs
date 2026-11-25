@@ -59,6 +59,35 @@ pub struct PlanKeep {
     /// What a save held when this world was restored asleep: carried, and saved back byte for byte
     /// (`plan_keep_save::capture`), `None` included. `None` here when the world was not restored asleep.
     carried: Option<Option<crate::plan_keep_save::SavedPlanKeep>>,
+    /// The markers whose stored bytes, as they are now, passed the copy check (`plan_copy::checked`), so the
+    /// plaque window's quote does not inflate the same body on every frame (review of S6a, finding 5). A
+    /// marker leaves it whenever its stored entry is written or removed.
+    verified: std::collections::BTreeSet<[u8; 32]>,
+    /// Admission's cost of each design examined in this session, by its washed marker ([`cost_of`]); emptied
+    /// with the keep when the world is left (decision 5's session cache; review of S6a, finding 9).
+    costs: CostCache,
+}
+
+/// [`PlanKeep::costs`]: interior, because admission reads the world.
+#[derive(Default)]
+struct CostCache(std::sync::Mutex<std::collections::HashMap<[u8; 32], Cost>>);
+
+impl CostCache {
+    fn map(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<[u8; 32], Cost>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Clone for CostCache {
+    fn clone(&self) -> Self {
+        CostCache(std::sync::Mutex::new(self.map().clone()))
+    }
+}
+
+impl std::fmt::Debug for CostCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CostCache({} designs)", self.map().len())
+    }
 }
 
 impl PlanKeep {
@@ -80,6 +109,26 @@ impl PlanKeep {
         self.bodies.clear();
         self.plaques.clear();
         self.carried = None;
+        self.verified.clear();
+        self.costs.map().clear();
+    }
+
+    /// How many designs admission has costed in this session (tests).
+    #[cfg(test)]
+    pub(crate) fn cached_costs(&self) -> usize {
+        self.costs.map().len()
+    }
+
+    /// Have the bytes stored under `marker`, as they are now, passed the copy check?
+    pub(crate) fn is_verified(&self, marker: &[u8; 32]) -> bool {
+        self.verified.contains(marker)
+    }
+
+    /// The bytes stored under `marker` passed the copy check.
+    pub(crate) fn set_verified(&mut self, marker: [u8; 32]) {
+        if self.bodies.contains_key(&marker) {
+            self.verified.insert(marker);
+        }
     }
 
     /// A sleeping world's restore: carry the save's field as it is (decision 2).
@@ -120,6 +169,7 @@ impl PlanKeep {
     /// Write `bytes` under `marker`, whatever was stored there, without binding anything. For the restore
     /// (`plan_keep_save`) and for tests that spoil a stored body.
     pub(crate) fn store_raw(&mut self, marker: [u8; 32], bytes: Box<[u8]>) {
+        self.verified.remove(&marker);
         self.bodies.insert(marker, bytes);
     }
 
@@ -134,12 +184,14 @@ impl PlanKeep {
             && !self.plaques.values().any(|p| p.marker == old.marker)
         {
             self.bodies.remove(&old.marker);
+            self.verified.remove(&old.marker);
         }
     }
 
     /// Bind `cell` to `marker`, storing `bytes` under it (always written: the stored bytes may be damaged).
     fn bind(&mut self, cell: Cell, marker: [u8; 32], bytes: Box<[u8]>, generated: bool) {
         self.unbind(cell);
+        self.verified.remove(&marker);
         self.bodies.insert(marker, bytes);
         self.plaques.insert(cell, PlaquePlan { marker, generated });
     }
@@ -148,6 +200,7 @@ impl PlanKeep {
     /// when used, decision 2).
     pub(crate) fn drop_body(&mut self, marker: &[u8; 32]) {
         self.bodies.remove(marker);
+        self.verified.remove(marker);
         self.plaques.retain(|_, p| p.marker != *marker);
     }
 }
@@ -314,13 +367,12 @@ enum Cost {
 }
 
 /// What a build of `plan` (the Plan an anchor or a commission holds, not yet washed) will bind. Cached by
-/// the washed marker for the session (a pure function of the body that marker names).
-fn cost_of(plan: &PlanData) -> Cost {
-    static COSTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<[u8; 32], Cost>>> =
-        std::sync::LazyLock::new(Default::default);
+/// the washed marker in `keep`'s session cache (a pure function of the body that marker names), which is
+/// emptied when the world is left.
+fn cost_of(keep: &PlanKeep, plan: &PlanData) -> Cost {
     let award = crate::plan_wash::washed(plan);
     let marker = crate::plan::marker(&award);
-    let cached = COSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&marker).copied();
+    let cached = keep.costs.map().get(&marker).copied();
     cached.unwrap_or_else(|| {
         let blocks = crate::plan_wash::blocks();
         let cost = if !crate::plan_wash::is_sound(&award, blocks) {
@@ -330,7 +382,7 @@ fn cost_of(plan: &PlanData) -> Cost {
         } else {
             Cost::Keeps(marker, bytes_for(&award, &marker).len() as u64)
         };
-        COSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(marker, cost);
+        keep.costs.map().insert(marker, cost);
         cost
     })
 }
@@ -344,7 +396,7 @@ fn under_way(world: &World, ecs: &hecs::World) -> BTreeMap<[u8; 32], u64> {
     let mut out = BTreeMap::new();
     let anchors = world.construction_anchors.values().filter(|a| a.builder_credit.is_none()).map(|a| &a.plan);
     let mut charge = |plan: &PlanData| {
-        if let Cost::Keeps(marker, len) = cost_of(plan) {
+        if let Cost::Keeps(marker, len) = cost_of(&world.plan_keep, plan) {
             out.insert(marker, len);
         }
     };
@@ -376,7 +428,7 @@ pub fn would_fit(world: &World, ecs: &hecs::World, plan: &PlanData) -> Result<()
     if !world.plan_keep.keeps() {
         return Ok(());
     }
-    let (marker, len) = match cost_of(plan) {
+    let (marker, len) = match cost_of(&world.plan_keep, plan) {
         Cost::Unsound => return Ok(()),
         Cost::TooLong => return Err(KeepRefusal::DesignTooLong),
         Cost::Keeps(marker, len) => (marker, len),

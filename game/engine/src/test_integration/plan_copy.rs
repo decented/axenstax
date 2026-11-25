@@ -37,11 +37,12 @@ pub(super) fn clear(h: &mut TestHost, from: Cell, to: Cell) {
     }
 }
 
-/// A plaque at `cell` bound to `plan`'s award by the keep's own install (what `complete_build` calls), with
-/// air round it. Returns the award.
+/// A plaque at `cell` with its lineage row, bound to `plan`'s award by the keep's own install (what
+/// `complete_build` calls after the row), with air round it. Returns the award.
 pub(super) fn plaque(h: &mut TestHost, plan: &PlanData, cell: Cell) -> PlanData {
     clear(h, (cell.0 - 4, cell.1 - 2, cell.2 - 4), (cell.0 + 4, cell.1 + 2, cell.2 + 4));
     h.set_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
+    h.server.world.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(plan));
     crate::plan_keep::install_built(&mut h.server.world, cell, plan);
     let award = washed(plan);
     assert_eq!(h.server.world.plan_keep.binding(cell).map(|b| b.marker), Some(marker(&award)), "bound");
@@ -119,8 +120,8 @@ pub(super) fn paper_held(s: &PlayerSlot) -> u32 {
 }
 
 /// The quote seat `s` (index 0, `mode`, native) is drawn at `cell`.
-pub(super) fn quote_of(h: &TestHost, s: &mut PlayerSlot, mode: PlayMode, cell: Cell) -> Result<Quote, CopyRefusal> {
-    quote(&h.server.world, &Seat { slot: s, index: 0, mode, web: false }, cell)
+pub(super) fn quote_of(h: &mut TestHost, s: &mut PlayerSlot, mode: PlayMode, cell: Cell) -> Result<Quote, CopyRefusal> {
+    quote(&mut h.server.world, &Seat { slot: s, index: 0, mode, web: false }, cell)
 }
 
 /// Seat `s` presses under `shown`.
@@ -309,7 +310,7 @@ fn a_full_bag_whose_only_paper_is_one_sheet_still_has_no_room() {
         s.inventory.set_slot(i, Some(ItemStack::new_block(block::STONE, 64)));
     }
     let before = window(&s);
-    let q = quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap();
+    let q = quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap();
     assert_eq!(q.blocked, Some(CopyRefusal::NoRoom), "the quote reads 'Make room for the Plan first'");
     assert_eq!(CopyRefusal::NoRoom.words(), "Make room for the Plan first");
     assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, q.shown()), Err(CopyRefusal::NoRoom));
@@ -317,17 +318,25 @@ fn a_full_bag_whose_only_paper_is_one_sheet_still_has_no_room() {
     assert!(crate::plan_store::resolve(marker(&award)).is_none(), "room is judged before anything is stored");
 }
 
-/// F3b (the session's ask) — `quote` makes the press's own body check: a kept body that the press would
-/// refuse (damaged bytes, or a body whose marker is not its own) shows the "not kept" line, never a live
-/// button. Drawing the quote drops nothing; the press then refuses `NotKept` and drops it.
+/// F3b (the session's ask), as review finding 5 left it — `quote` makes the press's own body check: a kept
+/// body that the press would refuse (damaged bytes, or a body whose marker is not its own) shows the "not
+/// kept" line, never a live button, and the quote drops it as the press would (`drop_body`). A sound body is
+/// inflated by the first quote only, while its stored entry is unchanged.
 #[test]
 fn a_kept_body_the_press_would_refuse_is_quoted_not_kept() {
+    use crate::plan_keep::InflateForTest;
     let _root = WorldsRootGuard::new("f3b-spoiled-quote");
     let (mut h, cell, award) = paid_plaque("Spoiled quote");
     let m = marker(&award);
     let mut s = seat_at(cell);
     s.inventory.set_slot(4, Some(paper(2)));
-    assert!(quote_of(&h, &mut s, PlayMode::Survival, cell).is_ok(), "a sound body: the button");
+    let count = InflateForTest::set(u64::MAX);
+    assert!(quote_of(&mut h, &mut s, PlayMode::Survival, cell).is_ok(), "a sound body: the button");
+    for _ in 0..5 {
+        assert!(quote_of(&mut h, &mut s, PlayMode::Survival, cell).is_ok());
+    }
+    assert_eq!(InflateForTest::inflations(), 1, "six quotes of an unchanged entry inflate it once");
+    drop(count);
     let sound = h.server.world.plan_keep.stored(&m).unwrap().to_vec();
     // Damaged bytes, then a sound body of another design stored under this marker.
     let other = plaque(&mut h, &design("Other", 5), (cell.0 + 24, cell.1, cell.2));
@@ -335,16 +344,32 @@ fn a_kept_body_the_press_would_refuse_is_quoted_not_kept() {
     let other_bytes = h.server.world.plan_keep.stored(&marker(&other)).unwrap().to_vec();
     for spoiled in [vec![1u8, 2, 3], other_bytes] {
         h.server.world.plan_keep.store_raw(m, spoiled.clone().into_boxed_slice());
-        assert_eq!(quote_of(&h, &mut s, PlayMode::Survival, cell), Err(CopyRefusal::NotKept), "the not-kept line");
-        assert_eq!(h.server.world.plan_keep.stored(&m), Some(&spoiled[..]), "drawing the quote drops nothing");
         let before = window(&s);
-        assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, Shown { marker: m, free: false }), Err(CopyRefusal::NotKept));
-        assert_eq!(window(&s), before);
-        assert!(h.server.world.plan_keep.stored(&m).is_none(), "the press drops the spoiled body");
+        assert_eq!(quote_of(&mut h, &mut s, PlayMode::Survival, cell), Err(CopyRefusal::NotKept), "the not-kept line");
+        assert!(h.server.world.plan_keep.stored(&m).is_none(), "the quote drops the spoiled body");
+        assert_eq!(h.server.world.plan_keep.binding(cell), None, "and its binding");
+        assert_eq!(window(&s), before, "and takes nothing");
         h.server.world.plan_keep.store_raw(m, sound.clone().into_boxed_slice());
         h.server.world.plan_keep.bind_raw(cell, crate::plan_keep::PlaquePlan { marker: m, generated: false });
-        assert!(quote_of(&h, &mut s, PlayMode::Survival, cell).is_ok());
+        assert!(quote_of(&mut h, &mut s, PlayMode::Survival, cell).is_ok());
     }
+}
+
+/// Review of S6a, finding 4 — no lineage row, no sale: a standing plaque whose binding survives but whose
+/// `architect_plaques` row is gone (a finished build, its row lost) is quoted "not kept", and a press there
+/// takes nothing, under the shown marker and with paper to pay.
+#[test]
+fn a_finished_plaque_with_no_lineage_row_offers_no_copy() {
+    let _root = WorldsRootGuard::new("f4-no-row");
+    let (mut h, cell, award) = paid_plaque("No row");
+    let mut s = seat_at(cell);
+    s.inventory.set_slot(4, Some(paper(2)));
+    h.server.world.architect_plaques.remove(&cell);
+    assert_eq!(h.server.world.plan_keep.binding(cell).map(|b| b.marker), Some(marker(&award)), "the binding survives");
+    assert_eq!(quote_of(&mut h, &mut s, PlayMode::Survival, cell), Err(CopyRefusal::NotKept), "the not-kept line");
+    let before = window(&s);
+    assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, Shown { marker: marker(&award), free: false }), Err(CopyRefusal::NotKept));
+    assert_eq!(window(&s), before, "nothing taken");
 }
 
 #[test]
@@ -381,11 +406,11 @@ fn a_copy_changes_nothing_unless_every_check_passes() {
     for i in (0..36).filter(|&i| i != 4) {
         s.inventory.set_slot(i, Some(ItemStack::new_block(block::STONE, 64)));
     }
-    assert_eq!(quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap().blocked, Some(CopyRefusal::NoRoom));
+    assert_eq!(quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap().blocked, Some(CopyRefusal::NoRoom));
     refused(&mut h, &mut s, PlayMode::Survival, shown, CopyRefusal::NoRoom);
     // No paper, after the quote was drawn.
     let mut s = seat_at(cell);
-    assert_eq!(quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap().blocked, Some(CopyRefusal::NoPaper));
+    assert_eq!(quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap().blocked, Some(CopyRefusal::NoPaper));
     refused(&mut h, &mut s, PlayMode::Survival, shown, CopyRefusal::NoPaper);
     // Asleep.
     h.server.world.plan_keep.set_role(crate::plan_keep::KeepRole::Asleep);
@@ -427,7 +452,7 @@ fn a_copy_whose_store_write_fails_takes_nothing_and_the_retry_takes_one_paper_fo
 fn a_seat_that_died_or_stepped_out_of_reach_or_lost_the_plaque_since_it_opened_the_window_takes_nothing() {
     let _root = WorldsRootGuard::new("f3a-since-it-opened");
     let (mut h, cell, award) = paid_plaque("Since it opened");
-    let fresh = |h: &TestHost| {
+    let fresh = |h: &mut TestHost| {
         let mut s = seat_at(cell);
         s.inventory.set_slot(0, Some(paper(1)));
         let q = quote_of(h, &mut s, PlayMode::Survival, cell).unwrap();
@@ -439,25 +464,25 @@ fn a_seat_that_died_or_stepped_out_of_reach_or_lost_the_plaque_since_it_opened_t
         assert_eq!(press(h, s, PlayMode::Survival, cell, shown), Err(want), "{what}");
         assert_eq!(window(s), before, "{what}: nothing taken");
     };
-    let (mut s, shown) = fresh(&h);
+    let (mut s, shown) = fresh(&mut h);
     s.combat.dead = true;
     check(&mut h, &mut s, shown, CopyRefusal::NotNow, "died");
-    let (mut s, shown) = fresh(&h);
+    let (mut s, shown) = fresh(&mut h);
     stand(&mut s, centre(cell) + Vec3::new(0.0, 0.0, 6.0), cell);
     check(&mut h, &mut s, shown, CopyRefusal::OutOfReach, "stepped back to 6 blocks");
     // Turned away (the ray is cast along the seat's own view, not at the stored cell).
-    let (mut s, shown) = fresh(&h);
+    let (mut s, shown) = fresh(&mut h);
     s.camera.yaw += std::f32::consts::FRAC_PI_2;
     check(&mut h, &mut s, shown, CopyRefusal::OutOfReach, "turned away");
     // A wall put between the seat and the plaque.
-    let (mut s, shown) = fresh(&h);
+    let (mut s, shown) = fresh(&mut h);
     h.set_block(cell.0, cell.1, cell.2 + 1, block::STONE);
     check(&mut h, &mut s, shown, CopyRefusal::OutOfReach, "a wall in the way");
     h.set_block(cell.0, cell.1, cell.2 + 1, block::AIR);
     assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, shown), Ok(()), "the wall removed: the same press buys");
     assert_one_copy(&s, &award, "after the wall");
     // The plaque broken: the ray reaches the cell, and it is not a plaque.
-    let (mut s, shown) = fresh(&h);
+    let (mut s, shown) = fresh(&mut h);
     h.set_block(cell.0, cell.1, cell.2, block::AIR);
     check(&mut h, &mut s, shown, CopyRefusal::NotThatBlock, "the plaque gone");
 }
@@ -474,7 +499,7 @@ fn the_reach_is_the_seats_targeting_ray_with_what_it_holds() {
     stand(&mut s, centre(cell) + Vec3::new(0.0, 0.0, 7.25), cell);
     s.inventory.set_slot(0, Some(ItemStack::new_material(MaterialId::ReachClaw, 1)));
     s.inventory.set_slot(1, Some(paper(2)));
-    let shown = quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap().shown();
+    let shown = quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap().shown();
     assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, shown), Ok(()), "the claw reaches the face");
     assert_eq!(plans(&s), vec![award.clone()]);
     s.hotbar_slot = 2;
@@ -492,7 +517,7 @@ fn a_press_under_another_design_or_a_risen_price_takes_nothing_and_the_next_pres
     let (mut h, cell, _a) = paid_plaque("Design A");
     let mut s = seat_at(cell);
     s.inventory.set_slot(0, Some(paper(3)));
-    let shown_a = quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap().shown();
+    let shown_a = quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap().shown();
     // Design B is installed over the plaque at the same price while the window shows A.
     let b = washed(&design("Design B", 2));
     crate::plan_keep::install_built(&mut h.server.world, cell, &design("Design B", 2));
@@ -506,7 +531,7 @@ fn a_press_under_another_design_or_a_risen_price_takes_nothing_and_the_next_pres
     assert_eq!(plans(&s), vec![b]);
     // Shown "Free here", and the price is one paper at the press.
     h.server.world.places.creative = true;
-    let free = quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap();
+    let free = quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap();
     assert_eq!(free.price_line(), FREE_HERE);
     h.server.world.places.creative = false;
     let before = window(&s);
@@ -523,7 +548,7 @@ fn a_seat_shown_one_paper_takes_the_copy_free_at_the_first_press_when_the_price_
     let (mut h, cell, award) = paid_plaque("Price fell");
     let mut s = seat_at(cell);
     s.inventory.set_slot(0, Some(paper(1)));
-    let shown = quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap().shown();
+    let shown = quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap().shown();
     assert!(!shown.free);
     h.server.world.places.creative = true;
     assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, shown), Ok(()), "no refusal");
@@ -551,7 +576,7 @@ fn a_second_seat_in_the_web_build_is_not_offered_a_copy() {
     s.inventory.set_slot(0, Some(paper(2)));
     let shown = Shown { marker: marker(&award), free: false };
     let before = window(&s);
-    assert_eq!(quote(&h.server.world, &web(&mut s, 1), cell), Err(CopyRefusal::NotNow), "no button");
+    assert_eq!(quote(&mut h.server.world, &web(&mut s, 1), cell), Err(CopyRefusal::NotNow), "no button");
     let got = take_local(&mut h.server.world, &registry, web(&mut s, 1), cell, shown);
     assert_eq!(got, Err(CopyRefusal::NotNow), "the refusal is in the action");
     assert_eq!(window(&s), before, "with paper, room and a bound plaque in reach, nothing taken");
@@ -568,12 +593,12 @@ fn a_spectator_sees_the_lineage_and_cannot_take_a_copy_and_an_adventure_seat_can
     let mut s = seat_at(cell);
     s.inventory.set_slot(0, Some(paper(2)));
     let before = window(&s);
-    assert_eq!(quote_of(&h, &mut s, PlayMode::Spectator, cell), Err(CopyRefusal::NotNow), "no button");
+    assert_eq!(quote_of(&mut h, &mut s, PlayMode::Spectator, cell), Err(CopyRefusal::NotNow), "no button");
     let shown = Shown { marker: marker(&award), free: true };
     assert_eq!(press(&mut h, &mut s, PlayMode::Spectator, cell, shown), Err(CopyRefusal::NotNow));
     assert_eq!(window(&s), before, "the Spectator's inventory as it was");
     h.server.world.places.creative = false;
-    let q = quote_of(&h, &mut s, PlayMode::Adventure, cell).unwrap();
+    let q = quote_of(&mut h, &mut s, PlayMode::Adventure, cell).unwrap();
     assert_eq!(press(&mut h, &mut s, PlayMode::Adventure, cell, q.shown()), Ok(()), "Adventure takes one");
     assert_eq!((plans(&s), s.inventory.slot(0).cloned()), (vec![award], Some(paper(1))));
 }
@@ -718,7 +743,7 @@ fn a_copy_costs_one_at_a_plaque_whose_places_hearth_has_been_broken() {
     plaque(&mut h, &design("Village", 2), cell);
     let mut s = seat_at(cell);
     s.inventory.set_slot(0, Some(paper(1)));
-    assert_eq!(quote_of(&h, &mut s, PlayMode::Survival, cell).unwrap().price_line(), FREE_HERE, "before");
+    assert_eq!(quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap().price_line(), FREE_HERE, "before");
     // Broken as Creative: a Survival break is refused by the intended Hearth break rule
     // (`places::standing::break_rule`: only a Wild or Camp place, by its founder or a member of three lived
     // days); Creative bypasses it.
@@ -798,4 +823,41 @@ fn an_existing_plans_marker_is_unchanged() {
          f6a4d7518b85bd4b6d38a62c8cf1840e5fc065c07aa2ef42349dba920deedcd7 d893288095e8e7e276e2ef5c62eea9779a7c040fde892ee4c9187d9d5df503d4 \
          3fa42ca572a65b214d800db438b1d3c7ce7be8e16fc9c62652ddaf4189c567e5"
     );
+}
+
+/// Review of S6a, finding 5 — two plaques share one kept body, spoiled in the save. Each is opened by its
+/// window only (the quote the window draws, no press): each reads "not kept", and the first quote drops the
+/// body with both bindings, as a press would. After a save and a reopen neither is bound and the body is
+/// gone, so the keep's share no longer counts it.
+#[test]
+fn two_plaques_sharing_a_damaged_body_opened_by_window_only_are_both_unbound_after_a_reopen() {
+    use super::plan_keep_save::{fresh, reopen, saved, write_saved};
+    let _root = WorldsRootGuard::new("f4-shared-damage");
+    let shared = design("Shared Damage", 3);
+    let m = marker(&washed(&shared));
+    let mut h = fresh("dmg");
+    let cells = [build(&mut h, &shared, (6, 64, 6)), build(&mut h, &shared, (20, 64, 6))];
+    h.server.try_save().unwrap();
+    drop(h);
+    let mut s = saved("dmg");
+    s.plan_keep.as_mut().unwrap().bodies.iter_mut().find(|b| b.marker == m).expect("kept once").body = vec![1, 2, 3];
+    write_saved("dmg", &s);
+    let mut back = reopen("dmg");
+    for c in cells {
+        assert_eq!(back.server.world.plan_keep.binding(c).map(|b| b.marker), Some(m), "{c:?}: bound as saved");
+    }
+    for c in cells {
+        let mut seat = seat_facing(&back.server.world, c);
+        let got = quote(&mut back.server.world, &Seat { slot: &mut seat, index: 0, mode: PlayMode::Survival, web: false }, c);
+        assert_eq!(got, Err(CopyRefusal::NotKept), "{c:?}: the window's not-kept line");
+    }
+    back.server.try_save().unwrap();
+    drop(back);
+    let mut again = reopen("dmg");
+    for c in cells {
+        assert_eq!(again.server.world.plan_keep.binding(c), None, "{c:?}: unbound after a reopen");
+        assert_eq!(crate::plan_copy::body_for(&mut again.server.world, c), Err(CopyRefusal::NotKept));
+    }
+    assert!(again.server.world.plan_keep.stored(&m).is_none(), "the body is gone: the share is freed");
+    assert!(saved("dmg").plan_keep.unwrap().bodies.iter().all(|b| b.marker != m), "and the save holds none of it");
 }

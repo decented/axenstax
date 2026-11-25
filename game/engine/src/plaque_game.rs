@@ -32,6 +32,7 @@ impl crate::GameState {
     pub(crate) fn close_plaque_window(&mut self, pidx: usize) {
         self.players[pidx].pending_plaque = None;
         self.players[pidx].plaque_press = None;
+        self.players[pidx].plaque_drawn = None;
         if pidx == 0 {
             self.capture_cursor();
         }
@@ -55,7 +56,7 @@ impl crate::GameState {
         let mode = self.play_mode;
         let seat = Seat::local(&mut self.players[pidx], pidx, mode);
         let web = seat.web;
-        match plan_copy::quote(&self.world, &seat, cell) {
+        match plan_copy::quote(&mut self.world, &seat, cell) {
             Ok(quote) => CopyOffer::Button(quote),
             Err(CopyRefusal::NotNow) if !plan_copy::offered(pidx, web) => CopyOffer::Line(plan_copy::FIRST_PLAYER_ONLY),
             Err(CopyRefusal::NotNow) => CopyOffer::Nothing,
@@ -113,13 +114,20 @@ impl crate::GameState {
         let mut press = self.players[pidx].plaque_press.filter(|(at, _)| *at == cell).map(|(_, shown)| shown);
         let mut outcome = crate::plan_ui::show_plaque_dialog(&ctx, viewport, pidx, &view, &mut press);
         self.players[pidx].plaque_press = press.map(|shown| (cell, shown));
-        // A on the seat's own controller, on the press: what this frame shows is what it buys.
+        // A on the seat's own controller, on the press, buys what the seat was shown: the live button its
+        // window drew in the last frame it was drawn, never the offer made now (review of S6a, finding 1).
+        // A design finished over the plaque, or a price that rose, since that frame is the rule's
+        // `LookAgain`, and nothing is taken.
+        let drawn = self.players[pidx].plaque_drawn.filter(|(at, _)| *at == cell).map(|(_, shown)| shown);
+        self.players[pidx].plaque_drawn = match offer {
+            CopyOffer::Button(quote) if quote.blocked.is_none() => Some((cell, quote.shown())),
+            _ => None,
+        };
         if outcome == PlaqueDialogOutcome::InProgress
-            && let CopyOffer::Button(quote) = offer
-            && quote.blocked.is_none()
+            && let Some(shown) = drawn
             && self.plaque_a_pressed(pidx)
         {
-            outcome = PlaqueDialogOutcome::TakeCopy(quote.shown());
+            outcome = PlaqueDialogOutcome::TakeCopy(shown);
         }
         match outcome {
             PlaqueDialogOutcome::Closed => self.close_plaque_window(pidx),

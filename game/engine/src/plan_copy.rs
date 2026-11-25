@@ -120,16 +120,26 @@ impl Quote {
 }
 
 /// The quote for `seat` at the plaque at `cell`: `NotNow` for a seat that may not take a copy (no button),
-/// `Asleep` or `NotKept` where the keep has no binding to offer (the window's line in place of the button).
-/// The marker is the binding's, and its body gets the same check the press makes ([`checked`]): a body that
-/// will be refused shows the "not kept" line, never a live button. Nothing is dropped here (the press does that).
-pub fn quote(world: &World, seat: &Seat<'_>, cell: (i32, i32, i32)) -> Result<Quote, CopyRefusal> {
+/// `Asleep` or `NotKept` where the keep has no binding to offer, or the plaque has no lineage row (decision
+/// 10: the "not kept" line and Close; review of S6a, finding 4). The marker is the binding's, and its body
+/// gets the same check the press makes ([`checked`]): a body that fails is dropped as the press drops it,
+/// with every binding that shares it (review finding 5), and shows the "not kept" line, never a live
+/// button. A body that passed is not inflated again while its stored entry is unchanged
+/// (`PlanKeep::is_verified`).
+pub fn quote(world: &mut World, seat: &Seat<'_>, cell: (i32, i32, i32)) -> Result<Quote, CopyRefusal> {
     if !seat.may_take() {
         return Err(CopyRefusal::NotNow);
     }
     let marker = bound_marker(world, cell)?;
-    if world.plan_keep.stored(&marker).and_then(|blob| checked(blob, marker)).is_none() {
+    if !world.architect_plaques.contains_key(&cell) {
         return Err(CopyRefusal::NotKept);
+    }
+    if !world.plan_keep.is_verified(&marker) {
+        if world.plan_keep.stored(&marker).and_then(|blob| checked(blob, marker)).is_none() {
+            world.plan_keep.drop_body(&marker);
+            return Err(CopyRefusal::NotKept);
+        }
+        world.plan_keep.set_verified(marker);
     }
     let free = crate::places::copy_is_free(world, cell.0, cell.2);
     let blocked = if seat.slot.inventory.free_slot_count() == 0 {
@@ -218,8 +228,8 @@ fn debit(slot: &mut PlayerSlot, at: PaperAt) {
 
 /// Decision 9 — `seat` takes a copy of the Plan bound to the plaque at `cell`, under what it was `shown` when
 /// its press began. In order: the seat may take one (`NotNow`); its own targeting ray, cast again along its view
-/// with what it holds, reaches the cell first (`OutOfReach`); the cell is still a plaque (`NotThatBlock`); the
-/// kept body ([`body_for`]); it is the one shown (`LookAgain`); room for one more Plan (`NoRoom`); the price, where
+/// with what it holds, reaches the cell first (`OutOfReach`); the cell is still a plaque (`NotThatBlock`) with
+/// its lineage row (`NotKept`); the kept body ([`body_for`]); it is the one shown (`LookAgain`); room for one more Plan (`NoRoom`); the price, where
 /// "Free here" shown and one paper now is `LookAgain` and a price that fell is taken free; the paper
 /// (`NoPaper`). Then the body is stored in the Plan store (`NotSaved` on failure), and only then is the paper
 /// taken and the Plan put in the bag. Nothing changes unless every step passes.
@@ -242,6 +252,10 @@ pub fn take_local(
     }
     if world.get_block(cell.0, cell.1, cell.2) != block::ARCHITECT_PLAQUE {
         return Err(CopyRefusal::NotThatBlock);
+    }
+    // No lineage row, no sale (decision 10; review of S6a, finding 4).
+    if !world.architect_plaques.contains_key(&cell) {
+        return Err(CopyRefusal::NotKept);
     }
     let body = body_for(world, cell)?;
     if crate::plan::marker(&body) != shown.marker {

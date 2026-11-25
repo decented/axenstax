@@ -49,14 +49,15 @@ pub(super) fn design(name: &str, n: u8) -> PlanData {
     p
 }
 
-/// A plaque bound to `plan`, two blocks north of `seat`'s feet at eye height, and the seat looking at it.
-/// Returns the cell and the award.
+/// A plaque with its lineage row (as a finished build leaves it), bound to `plan`, two blocks north of
+/// `seat`'s feet at eye height, and the seat looking at it. Returns the cell and the award.
 pub(super) fn plaque_ahead(hg: &mut HeadlessGame, seat: usize, plan: &PlanData) -> ((i32, i32, i32), PlanData) {
     let eye = hg.state.players[seat].player.eye_pos();
     let cell = (eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32 - 2);
     let w = &mut hg.state.world;
     w.set_block(cell.0, cell.1, cell.2 + 1, block::AIR);
     w.set_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
+    w.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(plan));
     crate::plan_keep::install_built(w, cell, plan);
     look_at(hg, seat, cell);
     (cell, crate::plan_wash::washed(plan))
@@ -163,8 +164,9 @@ pub(super) fn tap_b(hg: &mut HeadlessGame, pad: usize) {
 
 /// Decision 10 — the window takes a copy on each local routing (standalone, `--solo-hosted`), by an egui
 /// press and release on the drawn button: one paper, one Plan, the award. A disabled button (no paper)
-/// pressed the same way does nothing. A hand-placed Mason's Mark (a plaque block with no row) and a plaque
-/// with no binding open a window that stays open with the "not kept" line and no button, and Close
+/// pressed the same way does nothing. A finished plaque whose row is gone while its binding survives (review
+/// of S6a, finding 4), a plaque with no binding, and a hand-placed Mason's Mark (a plaque block with no row
+/// and no binding) open a window that stays open with the "not kept" line and no button, and Close
 /// recaptures the cursor. (The lending host's own seat and the two-world host's asleep line are left.)
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
@@ -192,10 +194,17 @@ fn game_harness_the_plaque_window_takes_a_copy_on_each_routing() {
         // A plaque with no binding, then a Mason's Mark with no row. The copy went to the first free slot,
         // the selected one: an empty hand opens the plaque again (a held Plan's right-click is its own).
         hg.state.players[0].hotbar_slot = 7;
-        crate::plan_keep::unbind(&mut hg.state.world, cell);
-        for what in ["unbound", "no row"] {
-            if what == "no row" {
-                hg.state.world.architect_plaques.remove(&cell);
+        let row = hg.state.world.architect_plaques.remove(&cell).expect("the plaque's row");
+        for what in ["bound, no row", "unbound", "no row"] {
+            match what {
+                "bound, no row" => assert!(hg.state.world.plan_keep.binding(cell).is_some(), "{routing:?}: still bound"),
+                "unbound" => {
+                    hg.state.world.architect_plaques.insert(cell, row.clone());
+                    crate::plan_keep::unbind(&mut hg.state.world, cell);
+                }
+                _ => {
+                    hg.state.world.architect_plaques.remove(&cell);
+                }
             }
             open_seat_0(&mut hg, cell);
             hg.frames(3);

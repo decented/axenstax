@@ -196,6 +196,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window_reach.rs"]
     mod plaque_window_reach;
+    // Tier 3 S6a F4 — the presses after the review: A buys what was drawn, a one-frame click.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window_f4.rs"]
+    mod plaque_window_f4;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "sim_death.rs"]
     mod sim_death;

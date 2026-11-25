@@ -754,3 +754,20 @@ fn a_resumed_build_holds_its_share_before_it_finishes() {
     };
     admitted_at_each(&cancelled, &b, site(1), "A cancelled after the reopen");
 }
+
+/// Review of S6a, finding 9 — admission's cache is the session's (decision 5): every design examined in a
+/// world, a refused one included, is cached in that world's keep; a second world starts with an empty cache,
+/// and leaving the world (`World::clear`, where the keep is cleared) empties it.
+#[test]
+fn the_admission_cache_belongs_to_the_session() {
+    let mut w = World::new();
+    let ecs = hecs::World::new();
+    let _share = ShareForTest::set(1);
+    assert_eq!(plan_keep::would_fit(&w, &ecs, &wall("Cached Wall")), Err(KeepRefusal::KeepFull), "refused");
+    let _ = plan_keep::would_fit(&w, &ecs, &design("Cached Design", 3));
+    assert_eq!(w.plan_keep.cached_costs(), 2, "both examined designs are cached, the refused one too");
+    let second = World::new();
+    assert_eq!(second.plan_keep.cached_costs(), 0, "a second world starts with an empty cache");
+    w.clear();
+    assert_eq!(w.plan_keep.cached_costs(), 0, "leaving the world empties it");
+}
