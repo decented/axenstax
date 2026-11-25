@@ -444,8 +444,26 @@ fn a_copy_whose_store_write_fails_takes_nothing_and_the_retry_takes_one_paper_fo
     assert_eq!(s.inventory.slot(0).cloned(), Some(paper(1)), "one paper");
     assert_one_copy(&s, &award, "the retry");
     assert_eq!(crate::plan_store::resolve(marker(&award)).as_ref(), Some(&award), "stored");
-    // A host's personal save with a bound record goes through: every Plan the seat holds is stored.
+    // A host's personal save with a bound personal record goes through (review of S6a, finding 11 row 3): the
+    // seat bound as `prepare_local_gameplay` binds a hosting seat, its Plans remembered by the save's own
+    // preflight, the record staged into a real `world.dat` encoding, read back, selected and installed as a
+    // reload does: the copy comes back whole, through the record's marker and the Plan store.
+    let (scope, key) = ([41; 16], [43; 32]);
+    s.personal_binding = Some(crate::progression::GameplayBinding::WorldLocal { scope, player: crate::progression::WorldPlayer::Npub(key) });
     crate::handover::live::capture::remember_local0_plans(&s).expect("the host's save preflight");
+    let staged = crate::save::build_world_save(&crate::world::World::new(), std::slice::from_ref(&s), 42, &[], &[], None, None)
+        .expect("the host's save stages its bound record");
+    let bytes = crate::save_format::encode_world_save(&staged).expect("encodes");
+    let back = crate::save::read_world_save(&bytes).expect("reads back");
+    let record = back.local_personal.as_ref().expect("the bound seat's record");
+    let selected = crate::gameplay_attachment::selected_world_local(record, Some(scope), Some(key), Some(0)).expect("selected");
+    let held = selected.window().expect("its window").inv;
+    let in_record: Vec<_> = (0..36).filter_map(|i| held.slot(i)).filter_map(|st| match &st.item { Item::Plan(p) => Some(p.clone()), _ => None }).collect();
+    assert!(in_record.len() == 1 && in_record[0].marker == Some(marker(&award)), "the record holds the copy as its marker: {in_record:?}");
+    let mut reopened = PlayerSlot::new(0, Vec3::ZERO, 1.0);
+    crate::handover::live::personal_adapter::install(&selected, &mut reopened).expect("the record reopens");
+    assert_one_copy(&reopened, &award, "the reopened record");
+    assert_eq!(reopened.inventory.slot(0).cloned(), Some(paper(1)), "and the paper left");
 }
 
 #[test]
@@ -645,8 +663,34 @@ fn a_copy_is_not_a_master() {
         assert!(crate::plan::detect_parent(copy, [(0, copy)]).is_none(), "copy {i}: no Save As parent");
         let at = (60 + 12 * i as i32, Y, 40);
         clear(&mut h, (at.0 - 2, at.1, at.2 - 2), (at.0 + 12, at.1 + 12, at.2 + 12));
-        build(&mut h, copy, at);
+        started_and_built(&mut h, copy, at, &format!("copy {i}"));
     }
+}
+
+/// A build of `plan` at `at` started the way a seat's Auto start is (`plan::start_admitted_build`, what
+/// `GameState::choose_auto_build` calls: the keep's admission, then the placement check and the quote), in
+/// Creative, and finished by the real machine step: a normal start, not an anchor put in by hand (review of
+/// S6a, finding 11 row 6). Asserts the start is admitted and the build leaves its plaque.
+fn started_and_built(h: &mut TestHost, plan: &PlanData, at: Cell, what: &str) {
+    for x in 0..i32::from(plan.width) {
+        for z in 0..i32::from(plan.depth) {
+            h.set_block(at.0 + x, at.1, at.2 + z, block::STONE);
+        }
+    }
+    let quoted = crate::plan::quote_rows(&crate::places::paid_cells(&h.server.world, plan, at, 0));
+    let registry = block::BlockRegistry::new();
+    let mut bag = crate::inventory::Inventory::new();
+    let (world, ecs) = (&mut h.server.world, &h.server.ecs);
+    let started = crate::plan::start_admitted_build(world, ecs, &registry, "creative", plan.clone(), 0, at, &mut bag, &[(1000, 1000, 1000)], &quoted);
+    assert_eq!(started, Ok(at), "{what}: a normal start admits it");
+    for _ in 0..5000 {
+        if !h.server.world.construction_anchors.contains_key(&at) {
+            break;
+        }
+        h.tick(4);
+    }
+    assert!(!h.server.world.construction_anchors.contains_key(&at), "{what}: the build finished");
+    assert!(super::plan_keep::plaque_of(&h.server.world, plan, at).is_some(), "{what}: and left its plaque");
 }
 
 // ── Price ────────────────────────────────────────────────────────────

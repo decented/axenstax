@@ -396,11 +396,48 @@ fn two_builders_on_their_way_both_hold_their_share() {
 
 // ── Stored lengths that differ from the engine's ────────────────────
 
-/// The engine's bytes for `plan`'s award, cut short by `by` bytes: a body "another compressor" stored in fewer
-/// bytes. Admission reads only its length.
-fn shorter(plan: &PlanData, by: usize) -> Box<[u8]> {
-    let bytes = plan_keep::deflate(&plan_keep::encode(&washed(plan)));
-    bytes[..bytes.len() - by].into()
+/// `plan`'s award in the shortest valid deflate stream any of the compressor's levels writes, when that is
+/// shorter than the engine's own bytes: a body "another compressor" stored in fewer bytes, which inflates to the
+/// award's exact store encoding (a sound, copyable body, not a damaged one; review of S6a, finding 11 row 1).
+fn tighter(plan: &PlanData) -> Option<Box<[u8]>> {
+    use std::io::Write;
+    let raw = plan_keep::encode(&washed(plan));
+    let engine = plan_keep::deflate(&raw).len();
+    (0..=9u32)
+        .map(|level| {
+            let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(level));
+            enc.write_all(&raw).unwrap();
+            enc.finish().unwrap()
+        })
+        .filter(|b| b.len() < engine)
+        .min_by_key(Vec::len)
+        .map(Vec::into_boxed_slice)
+}
+
+/// A wall (`wall`) under a lineage of named ancestors: the first lineage length at which some level of the
+/// compressor writes the award in fewer bytes than the engine does, and those bytes, checked to inflate to the
+/// award and to pass the purchase's own check of a kept body.
+fn tight_wall(name: &str) -> (PlanData, Box<[u8]>) {
+    for k in 0..400u32 {
+        let mut p = wall(name);
+        let own = p.derivation_chain.pop().expect("its own link");
+        let ancestor = |i: u32| {
+            let mut hash = [0u8; 32];
+            for (j, b) in hash.iter_mut().enumerate() {
+                *b = (i.wrapping_mul(2_654_435_761).rotate_left(j as u32) & 0x3f) as u8;
+            }
+            super::plan_keep::link(&format!("Ancestor Number {}", i % 5), hash)
+        };
+        p.derivation_chain = (0..k).map(ancestor).chain([own]).collect();
+        if let Some(short) = tighter(&p) {
+            let award = washed(&p);
+            let raw = plan_keep::encode(&award);
+            assert_eq!(plan_keep::inflate_bounded(&short, raw.len() as u64).as_deref(), Some(&raw[..]), "a valid stream of the award");
+            assert_eq!(crate::plan_copy::checked(&short, plan::marker(&award)), Some(award), "a body the purchase accepts");
+            return (p, short);
+        }
+    }
+    panic!("no lineage length under 400 compresses tighter at another level");
 }
 
 /// The award of `plan` stored, raw deflate with no compression: a valid stream longer than the engine's.
@@ -424,8 +461,7 @@ const OLD_PLAQUE: Cell = (-40, Y + 1, -40);
 
 #[test]
 fn a_rebuild_of_a_design_stored_in_shorter_bytes_is_charged_the_difference() {
-    let a = wall("Shorter A");
-    let short = shorter(&a, 20);
+    let (a, short) = tight_wall("Shorter A");
     let old = short.len() as u64;
     assert!(old < cost(&a), "stored in fewer bytes than the engine writes");
     let fresh = || {
@@ -433,6 +469,7 @@ fn a_rebuild_of_a_design_stored_in_shorter_bytes_is_charged_the_difference() {
         keep_as(&mut h, &a, OLD_PLAQUE, short.clone());
         h
     };
+    assert_eq!(crate::plan_copy::body_for(&mut fresh().server.world, OLD_PLAQUE), Ok(washed(&a)), "the stored body copies");
     {
         let _share = ShareForTest::set(old);
         refused_at_both(&mut fresh(), &a, site(0), "only the old length fits");
@@ -448,8 +485,7 @@ fn a_rebuild_of_a_design_stored_in_shorter_bytes_is_charged_the_difference() {
 
 #[test]
 fn a_rebuild_under_way_holds_its_growth_against_another_start() {
-    let (a, b) = (wall("Growing A"), wall("Growing B"));
-    let short = shorter(&a, 20);
+    let ((a, short), b) = (tight_wall("Growing A"), wall("Growing B"));
     let share = short.len() as u64 + cost(&b);
     let _share = ShareForTest::set(share);
     let fresh = || {

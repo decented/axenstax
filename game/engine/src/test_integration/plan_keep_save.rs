@@ -98,6 +98,35 @@ pub(super) fn blob(award: &PlanData) -> Vec<u8> {
 
 // ── The field ───────────────────────────────────────────────────────
 
+/// Does the plaque window drawn for `cell` (its view built as `GameState::draw_plaque_window` builds it: the
+/// cell's row, and the origin flag read from `procgen_plaque_sources`) paint the "Sampled by village procgen"
+/// line? Drawn by the real `plan_ui::show_plaque_dialog` in a bare egui context (review of S6a, finding 11
+/// row 5: the rendered line, not only the flag under it).
+fn draws_village_line(w: &World, cell: Cell) -> bool {
+    const LINE: &str = "Sampled by village procgen";
+    let view = crate::plan_ui::PlaqueView {
+        plaque: w.architect_plaques.get(&cell),
+        tip_eligible: false,
+        tips_visible: false,
+        procgen_source: w.procgen_plaque_sources.contains(&cell),
+        counts: None,
+        offer: crate::plan_ui::CopyOffer::Nothing,
+    };
+    assert!(view.plaque.is_some(), "{cell:?} has its row");
+    let ctx = egui::Context::default();
+    let viewport = crate::screen::ViewportRect::full(1280, 720);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+    let mut texts = Vec::new();
+    for _ in 0..4 {
+        let out = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
+            crate::plan_ui::show_plaque_dialog(ctx, &viewport, 0, &view, &mut None);
+        });
+        texts = out.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::Text(t) => Some(t.galley.text().to_string()), _ => None }).collect();
+    }
+    assert!(texts.iter().any(|t| t.starts_with("Original plan authored in")), "the window was drawn: {texts:?}");
+    texts.iter().any(|t| t == LINE)
+}
+
 #[test]
 fn a_world_written_now_has_65_fields_and_an_older_footer_still_loads() {
     assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_FORMAT_VERSION), (65, 77));
@@ -319,6 +348,7 @@ fn old_plaques_are_bound_once_on_load_and_only_where_the_whole_row_is_a_shipped_
     let edited_plan = shipped(w, edited);
     assert_eq!(w.plan_keep.binding(edited), Some(PlaquePlan { marker: marker(&award_shipped(&edited_plan)), generated: false }), "old village plaque, edited column");
     assert!(!w.procgen_plaque_sources.contains(&edited), "its sampled-by-village line is not claimed");
+    assert!(!draws_village_line(w, edited), "and the edited column's window does not draw it");
     assert_eq!(body_for(w, edited), Ok(award_shipped(&edited_plan)));
     // A copy is taken from it, and (with the two huts above) from the migration's plaques: never a Master.
     for c in [cm, cl, edited] {
@@ -328,6 +358,7 @@ fn old_plaques_are_bound_once_on_load_and_only_where_the_whole_row_is_a_shipped_
     for &c in &pristine {
         assert_eq!(w.plan_keep.binding(c).map(|b| b.generated), Some(false), "pristine {c:?}: bound by the migration, flag clear");
         assert!(!w.procgen_plaque_sources.contains(&c));
+        assert!(!draws_village_line(w, c), "pristine {c:?}: no line straight after the migration");
     }
     for (cell, what) in [(commissioned, "commissioned"), (longer, "a longer lineage"), (origin, "the other origin"), (other, "another build")] {
         assert_eq!(w.plan_keep.binding(cell), None, "{what} is not bound");
@@ -350,6 +381,7 @@ fn old_plaques_are_bound_once_on_load_and_only_where_the_whole_row_is_a_shipped_
         let p = shipped(w, c);
         assert_eq!(w.plan_keep.binding(c), Some(PlaquePlan { marker: marker(&award_shipped(&p)), generated: true }), "pristine {c:?} after generation");
         assert!(w.procgen_plaque_sources.contains(&c), "and its flag");
+        assert!(draws_village_line(w, c), "pristine {c:?}: the window draws the line once the village is generated again");
         assert_eq!(body_for(w, c), Ok(award_shipped(&p)));
     }
 }
@@ -869,6 +901,13 @@ fn a_long_lineage_body_just_inside_one_mib_is_built_saved_reopened_cold_and_copi
     let mut back = reopen("w");
     assert_eq!(body_for(&mut back.server.world, cell), Ok(washed(&p)), "copied after a cold reopen");
     assert_eq!(body_for(&mut back.server.world, cell), Ok(washed(&p)), "and again");
+    // Through the purchase and the Plan store, as a seat takes it (review of S6a, finding 11 row 5): the
+    // whole long lineage reaches the seat's bag and the store, twice.
+    for what in ["a copy taken after the cold reopen", "and a second"] {
+        let copy = super::plan_copy::copy_taken(&mut back.server.world, cell, what);
+        assert_eq!(copy, washed(&p), "{what}: the whole lineage");
+        assert_eq!(crate::plan_store::resolve(marker(&washed(&p))).as_ref(), Some(&washed(&p)), "{what}: stored");
+    }
 }
 
 /// The save leg of the flagged dedicated server (its bind leg is
