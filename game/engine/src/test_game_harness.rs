@@ -200,6 +200,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window_f4.rs"]
     mod plaque_window_f4;
+    // Tier 3 S6a F4b — the plaque window in a free-Wood Place.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window_f4b.rs"]
+    mod plaque_window_f4b;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "sim_death.rs"]
     mod sim_death;

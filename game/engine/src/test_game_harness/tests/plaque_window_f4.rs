@@ -1,8 +1,9 @@
 //! Tier 3 S6a step F4 — the plaque window's presses after the review (local GPU): controller A buys what the
 //! seat was shown in the last drawn frame (finding 1), and a click whose down and up come in one frame is not
 //! lost (finding 8). F3b's rigs (`plaque_window.rs`) throughout.
-use super::plaque_window::{boot, copies, design, open_seat_0, paper, paper_count, plaque_ahead, second_seat, shown_at, tap_a};
+use super::plaque_window::{boot, click_point, copies, design, open_seat_0, paper, paper_count, plaque_ahead, pointer, second_seat, shown_at, tap_a};
 use super::*;
+use crate::block;
 use crate::local_routing::LocalRouting;
 use crate::plan_ui::TAKE_A_COPY;
 
@@ -21,11 +22,71 @@ fn seat_one_window(tag: &str, plan: &crate::plan::PlanData) -> (HeadlessGame, (i
 /// Decision 9, the controller leg (review finding 1) — seat 1's window shows design A; another design with
 /// the same two-word name is finished over the same plaque before the A press. The press submits what was
 /// drawn (A), so the rule answers `LookAgain`: nothing is debited and no Plan is taken. The next press buys B.
+/// Two designs with distinct markers chosen to draw the same two-word name: the same typed name in their
+/// lineage rows, and the same washed two-word name (`plan_wash::name_of` of the design hash) that a copy of
+/// either is called by. The first such pair among rows of three cells of stone, dirt, cobblestone and gravel:
+/// one size, so the two windows lay out alike and the button stays under the pointer.
+pub(super) fn twin_designs() -> (crate::plan::PlanData, crate::plan::PlanData) {
+    let kinds = [block::STONE, block::DIRT, block::COBBLESTONE, block::GRAVEL];
+    let candidates: Vec<_> = (0..64usize)
+        .map(|k| {
+            let mut p = design("Twin Tower", 3);
+            for (i, c) in p.cells.iter_mut().enumerate() {
+                c.block_id = kinds[(k >> (2 * i)) & 3];
+            }
+            p.derivation_chain[0].plan_hash = crate::plan::content_hash(&p);
+            p
+        })
+        .collect();
+    for (i, a) in candidates.iter().enumerate() {
+        for b in &candidates[i + 1..] {
+            let (wa, wb) = (crate::plan_wash::washed(a), crate::plan_wash::washed(b));
+            if wa.name == wb.name && crate::plan::marker(&wa) != crate::plan::marker(&wb) {
+                return (a.clone(), b.clone());
+            }
+        }
+    }
+    panic!("no two rows of stone draw the same two-word name");
+}
+
+/// The texts painted in the plaque window: what the seat reads (its lineage, the button and its line).
+fn drawn_words(hg: &HeadlessGame) -> Vec<String> {
+    let mut v: Vec<String> = super::plaque_window::painted(hg).into_iter().map(|(t, _, _)| t).filter(|t| t.contains("Twin Tower")).collect();
+    assert!(!v.is_empty(), "the lineage is drawn");
+    v.sort();
+    v
+}
+
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
 fn game_harness_a_seat_shown_one_design_is_not_sold_another_built_over_the_plaque_before_the_press() {
-    let (a, b) = (design("Twin Tower", 3), design("Twin Tower", 4));
-    assert_ne!(crate::plan::marker(&crate::plan_wash::washed(&a)), crate::plan::marker(&crate::plan_wash::washed(&b)), "two designs");
+    let (a, b) = twin_designs();
+    let (wa, wb) = (crate::plan_wash::washed(&a), crate::plan_wash::washed(&b));
+    assert_ne!(crate::plan::marker(&wa), crate::plan::marker(&wb), "two designs");
+    assert_eq!((&wa.name, &a.name), (&wb.name, &b.name), "that draw the same two-word name");
+
+    // The pointer leg (seat 0): the window drawn for A, B finished over the plaque before the click.
+    let mut hg = boot("click-swap", LocalRouting::Standalone);
+    let (cell, _) = plaque_ahead(&mut hg, 0, &a);
+    hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+    open_seat_0(&mut hg, cell);
+    let words_a = drawn_words(&hg);
+    let at = shown_at(&hg, TAKE_A_COPY).expect("the button").center();
+    pointer(&mut hg, at, None);
+    pointer(&mut hg, at, Some(true));
+    hg.state.world.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(&b));
+    crate::plan_keep::install_built(&mut hg.state.world, cell, &b);
+    pointer(&mut hg, at, None);
+    pointer(&mut hg, at, Some(false));
+    hg.frames(2);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "pointer: shown A, built B: nothing taken");
+    assert_eq!(hg.state.toast.as_ref().map(|t| t.0.as_str()), Some(crate::plan_copy::CopyRefusal::LookAgain.words()), "pointer: look again");
+    assert_eq!(shown_at(&hg, TAKE_A_COPY).map(|r| r.center()), Some(at), "the button where it was");
+    assert_eq!(drawn_words(&hg), words_a, "B's lineage reads as A's did");
+    click_point(&mut hg, at);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![wb.clone()]), "pointer: the next click buys B");
+
+    // The controller leg (seat 1, its own pad).
     let (mut hg, cell, _) = seat_one_window("a-swap", &a);
     hg.state.world.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(&b));
     crate::plan_keep::install_built(&mut hg.state.world, cell, &b);

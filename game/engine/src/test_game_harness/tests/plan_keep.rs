@@ -241,12 +241,12 @@ fn keep_field(name: &str) -> Vec<u8> {
 /// legs are `test_integration::plan_keep_save::a_two_world_hosts_keep_sleeps`): a world saved awake with a
 /// bound plaque is entered, a real `--no-lend` host is started over it (the client world sleeps), and a
 /// one-cell build, whose last stamp and plaque share a cell, is finished there by the game's own hosted
-/// ticks (client tick, input send, owning server tick): it gets its lineage row and no binding, and the row
-/// stands after 40 more hosted ticks and after a reopen. (The build's stamps were not seen to reach the
-/// owning server over these ticks; the server's loopback leg is the non-GPU test's.) The plaque bound before the session keeps its binding, no copy is taken, and the save
+/// frames (`network_receive` included, the owning server ticked as the main loop ticks it): it gets its lineage
+/// row and no binding on the host's world, the build reaches the owning server's world and nothing is bound
+/// there, and the row stands after a reopen. The plaque bound before the session keeps its binding, no copy is taken, and the save
 /// writes the keep back byte for byte.
 #[test]
-#[ignore = "needs a GPU adapter holding the block atlas"]
+#[ignore = "bug: on a --no-lend host a build the host's world finishes never reaches the owning server, and through the normal frame (network_receive) the host's own plaque cell is put back to air; needs a GPU adapter"]
 fn game_harness_a_two_world_hosts_keep_sleeps() {
     use crate::hosted_server::{HostWorld, HostedServer, RemoteTransport};
     isolate_saves();
@@ -294,26 +294,46 @@ fn game_harness_a_two_world_hosts_keep_sleeps() {
             builder_credit: None,
         },
     );
-    for _ in 0..100 {
-        if !game.state.world.construction_anchors.contains_key(&anchor) {
-            break;
-        }
-        game.logical_ticks(4);
+    // The game's normal frame (`update_and_render`: `network_receive`, the client's ticks, the input send and
+    // the owning server's tick, at the wall clock's rate), never a hand-made tick sequence (review of S6a,
+    // the GPU twin's two gaps).
+    let server_bindings = |g: &HeadlessGame| {
+        let w = &g.state.hosted_server.as_ref().expect("still hosting").server.world;
+        let mut v = w.plan_keep.bindings().collect::<Vec<_>>();
+        v.sort_by_key(|(c, _)| *c);
+        v
+    };
+    let bound_on_server = server_bindings(&game);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    while game.state.world.construction_anchors.contains_key(&anchor) {
+        assert!(std::time::Instant::now() < deadline, "the one-cell build never finished");
+        game.frames(1);
     }
-    assert!(!game.state.world.construction_anchors.contains_key(&anchor), "the one-cell build finished");
     let cell = (anchor.0, anchor.1 + 1, anchor.2);
-    game.logical_ticks(40);
+    let on_server = |g: &HeadlessGame| g.state.hosted_server.as_ref().expect("still hosting").server.world.get_block(cell.0, cell.1, cell.2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while on_server(&game) != block::ARCHITECT_PLAQUE && std::time::Instant::now() < deadline {
+        game.frames(1);
+    }
+    let settle = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < settle {
+        game.frames(1);
+    }
+    // The owning server's world: the build reached it, and nothing was bound there.
     let w = &game.state.world;
+    let sw = &game.state.hosted_server.as_ref().expect("still hosting").server.world;
+    // Asserted last (below), so every other leg is checked first: see the bug on the attribute.
+    let reached = sw.get_block(cell.0, cell.1, cell.2);
+    assert_eq!(sw.plan_keep.binding(cell), None, "the owning server bound nothing at the new plaque");
+    assert_eq!(server_bindings(&game), bound_on_server, "nor anywhere else");
     assert_eq!(w.get_block(cell.0, cell.1, cell.2), block::ARCHITECT_PLAQUE, "its plaque");
     assert_eq!(w.architect_plaques.get(&cell).map(|r| &r.chain), Some(&one.derivation_chain), "the row, after the loopback drained");
     assert_eq!(w.plan_keep.binding(cell), None, "and no binding");
     assert!(w.plan_keep.binding(bound).is_some(), "the earlier binding stands");
-    // Not asserted: that the owning server received the build. Checked at F2b: after these ticks its world
-    // still holds air at the cell, so the host's machine-made stamps do not reach it over this loopback; the
-    // owning server's loopback leg is driven directly in the non-GPU test.
 
     assert!(game.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
     assert_eq!(keep_field(&name), before, "the keep is saved back byte for byte");
     game.reopen_world(&name);
     assert!(game.state.world.architect_plaques.contains_key(&cell), "the one-cell build's row after a reopen");
+    assert_eq!(reached, block::ARCHITECT_PLAQUE, "the build reached the owning server");
 }
