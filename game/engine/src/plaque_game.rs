@@ -28,11 +28,9 @@ impl crate::GameState {
         (0..self.players.len()).any(|pidx| self.players[pidx].pending_plaque.is_some() && self.plaque_pad(pidx) == Some(pad))
     }
 
-    /// Seat `pidx`'s plaque window closes; seat 0's close recaptures the pointer.
+    /// Seat `pidx`'s plaque window closes (`PlayerSlot::close_plaque`); seat 0's close recaptures the pointer.
     pub(crate) fn close_plaque_window(&mut self, pidx: usize) {
-        self.players[pidx].pending_plaque = None;
-        self.players[pidx].plaque_press = None;
-        self.players[pidx].plaque_drawn = None;
+        self.players[pidx].close_plaque();
         if pidx == 0 {
             self.capture_cursor();
         }
@@ -111,18 +109,15 @@ impl crate::GameState {
             counts,
             offer,
         };
-        let mut press = self.players[pidx].plaque_press.filter(|(at, _)| *at == cell).map(|(_, shown)| shown);
-        let mut outcome = crate::plan_ui::show_plaque_dialog(&ctx, viewport, pidx, &view, &mut press);
-        self.players[pidx].plaque_press = press.map(|shown| (cell, shown));
-        // A on the seat's own controller, on the press, buys what the seat was shown: the live button its
-        // window drew in the last frame it was drawn, never the offer made now (review of S6a, finding 1).
-        // A design finished over the plaque, or a price that rose, since that frame is the rule's
-        // `LookAgain`, and nothing is taken.
+        // What the seat was shown: the live button its window drew in the last frame it was drawn, never the
+        // offer made now. The pointer's press (recorded on its down edge, or a one-frame click) and A on the
+        // seat's own controller both buy that (review of S6a, finding 1; review 2). A design finished over the
+        // plaque, or a price that rose, since that frame is the rule's `LookAgain`, and nothing is taken.
         let drawn = self.players[pidx].plaque_drawn.filter(|(at, _)| *at == cell).map(|(_, shown)| shown);
-        self.players[pidx].plaque_drawn = match offer {
-            CopyOffer::Button(quote) if quote.blocked.is_none() => Some((cell, quote.shown())),
-            _ => None,
-        };
+        let mut press = self.players[pidx].plaque_press.filter(|(at, _)| *at == cell).map(|(_, shown)| shown);
+        let mut outcome = crate::plan_ui::show_plaque_dialog(&ctx, viewport, pidx, &view, &mut press, drawn);
+        self.players[pidx].plaque_press = press.map(|shown| (cell, shown));
+        self.players[pidx].plaque_drawn = crate::plan_ui::painted(&offer).map(|shown| (cell, shown));
         if outcome == PlaqueDialogOutcome::InProgress
             && let Some(shown) = drawn
             && self.plaque_a_pressed(pidx)

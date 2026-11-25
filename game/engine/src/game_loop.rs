@@ -8602,7 +8602,7 @@ impl super::GameState {
             return true;
         }
         if p.pending_plaque.is_some() {
-            p.pending_plaque = None;
+            p.close_plaque();
             return true;
         }
         if p.open_furnace.is_some() {

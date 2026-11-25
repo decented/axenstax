@@ -91,8 +91,10 @@ fn game_harness_a_seat_shown_one_design_is_not_sold_another_built_over_the_plaqu
     hg.state.world.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(&b));
     crate::plan_keep::install_built(&mut hg.state.world, cell, &b);
     tap_a(&mut hg, 0);
+    // The purchase's outcome is read off the bag (nothing debited, nothing taken), not off the toast, whose
+    // life is wall-clock (review 2 of S6a).
     assert_eq!((paper_count(&hg, 1), copies(&hg, 1).len()), (2, 0), "shown A, built B: nothing taken");
-    assert_eq!(hg.state.toast.as_ref().map(|t| t.0.as_str()), Some(crate::plan_copy::CopyRefusal::LookAgain.words()), "look again");
+    assert_eq!(hg.state.players[1].plaque_drawn.map(|(_, s)| s), Some(crate::plan_copy::Shown { marker: crate::plan::marker(&wb), free: false }), "B is drawn now");
     tap_a(&mut hg, 0);
     assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_wash::washed(&b)]), "the next press buys B");
 }

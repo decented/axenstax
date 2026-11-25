@@ -4,7 +4,7 @@
 //! seat founds one (`places_edit::judge`, the block, `places_edit::apply`) and its rungs are set by hand, as
 //! the in-crate `free_provenance::free_world` rig sets them (the step that turns them is S1's); every frame
 //! after that is the game's own, and each test asserts the price the frame drew before it relies on it.
-use super::plaque_window::{boot, copies, design, open_seat_0, paper, paper_count, plaque_ahead, pointer, second_seat, shown_at, tap_a};
+use super::plaque_window::{boot, click_point, copies, design, open_seat_0, paper, paper_count, plaque_ahead, pointer, second_seat, shown_at, tap_a};
 use super::*;
 use crate::block;
 use crate::local_routing::LocalRouting;
@@ -227,4 +227,52 @@ fn game_harness_the_plaque_window_lies_inside_an_offset_seat_at_half_and_double_
             assert!(bounds.contains_rect(r), "{ppp}: \"{words}\" {r:?} inside seat 1's bounds {bounds:?}");
         }
     }
+}
+
+/// Review 2 of S6a — a quick click (down and up in one frame) on a window last painted "Free here", in the
+/// very frame Wood stops being free: the click is taken under what was painted, never the fresh quote that
+/// frame makes, so the rule answers `LookAgain` and nothing is debited; the next click pays one.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_one_frame_click_shown_free_here_is_not_charged_when_wood_ends_in_that_frame() {
+    let (mut hg, cell, award) = free_world("wood-ends-quick", "Wood Ends Quick");
+    hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+    open_seat_0(&mut hg, cell);
+    let at = shown_at(&hg, TAKE_A_COPY).expect("the button").center();
+    pointer(&mut hg, at, None);
+    assert!(shown_at(&hg, FREE_HERE).is_some(), "the last painted frame reads free");
+    wood(&mut hg, false);
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    hg.state.renderer.egui.headless_events = vec![egui::Event::PointerMoved(at), button(true), button(false)];
+    hg.frames(1);
+    hg.frames(1);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "shown free, Wood ended in the click's frame: nothing taken");
+    assert!(shown_at(&hg, COSTS_ONE_PAPER).is_some(), "the line redraws");
+    click_point(&mut hg, at);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "the next click pays one");
+}
+
+/// Review 2 of S6a — every way the window closes clears what it last drew: Escape (`close_topmost_ui_panel`,
+/// as the key runs it) closes the window, the same plaque is opened again, and an A press in the reopened
+/// window's first frame (before it has drawn any offer) buys nothing; a press once it has drawn buys one.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_an_a_press_in_a_window_reopened_after_escape_buys_nothing_before_it_is_drawn() {
+    let mut hg = boot("escape-reopen", LocalRouting::Standalone);
+    hg.state.gamepad.pad_for_test(0);
+    let (cell, award) = plaque_ahead(&mut hg, 0, &design("Escape Reopen", 3));
+    hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+    open_seat_0(&mut hg, cell);
+    assert!(hg.state.players[0].plaque_drawn.is_some(), "the window drew its offer");
+    assert!(hg.state.close_topmost_ui_panel(), "Escape closes the window");
+    assert_eq!(hg.state.players[0].pending_plaque, None);
+    assert_eq!((hg.state.players[0].plaque_drawn, hg.state.players[0].plaque_press), (None, None), "and clears what it drew");
+    hg.state.players[0].pending_plaque = Some(cell);
+    hg.state.gamepad.press_a_for_test(0);
+    hg.frames(1);
+    hg.state.gamepad.release_a_for_test(0);
+    hg.frames(2);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "A on the reopened window's first frame buys nothing");
+    tap_a(&mut hg, 0);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "once drawn, A buys one");
 }

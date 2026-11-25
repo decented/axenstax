@@ -246,7 +246,7 @@ fn keep_field(name: &str) -> Vec<u8> {
 /// there, and the row stands after a reopen. The plaque bound before the session keeps its binding, no copy is taken, and the save
 /// writes the keep back byte for byte.
 #[test]
-#[ignore = "bug: on a --no-lend host a build the host's world finishes never reaches the owning server, and through the normal frame (network_receive) the host's own plaque cell is put back to air; needs a GPU adapter"]
+#[ignore = "the documented --no-lend split (CLAUDE.md BRIDGE, predates S6a): a build the host's own world finishes never reaches the owning server's second copy, and the next receive puts the host's plaque cell back to air; the in-crate owning-server leg covers S6a's rule; needs a GPU adapter"]
 fn game_harness_a_two_world_hosts_keep_sleeps() {
     use crate::hosted_server::{HostWorld, HostedServer, RemoteTransport};
     isolate_saves();

@@ -669,16 +669,30 @@ fn plaque_chrome_height(ctx: &egui::Context) -> f32 {
 /// **The mouse is seat 0's** (Spec 05): every other seat's window ignores the pointer, Close, the tip
 /// controls and the copy button alike; its button is drawn with "Press A" and its own controller acts
 /// (the caller's). `press` is the seat's pointer-down record ([`crate::player_slot::PlayerSlot::plaque_press`]
-/// for this plaque): the quote shown when the press began on the button, used when egui reports the
-/// click on release.
+/// for this plaque): the offer the seat was shown when the press began on the button, used when egui
+/// reports the click on release. `painted` is the live button this window painted in its previous frame
+/// ([`painted`], the caller's [`crate::player_slot::PlayerSlot::plaque_drawn`]): what the seat saw when it
+/// pressed. A press is recorded only on its down edge, as `painted`; a click whose down and up come in one
+/// frame takes `painted`; with nothing painted, neither buys (review 2 of S6a: never this frame's fresh
+/// quote, and never a button that came back under a held pointer).
 pub fn show_plaque_dialog(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
     view: &PlaqueView<'_>,
     press: &mut Option<crate::plan_copy::Shown>,
+    painted: Option<crate::plan_copy::Shown>,
 ) -> PlaqueDialogOutcome {
-    show_plaque_dialog_measured(ctx, viewport, player_index, view, press).0
+    show_plaque_dialog_measured(ctx, viewport, player_index, view, press, painted).0
+}
+
+/// What a frame drawn with `offer` paints for the seat to buy: the live button's quote, or nothing (a line,
+/// nothing at all, or a disabled button). The caller keeps it for the next frame's `painted`.
+pub fn painted(offer: &CopyOffer) -> Option<crate::plan_copy::Shown> {
+    match offer {
+        CopyOffer::Button(quote) if quote.blocked.is_none() => Some(quote.shown()),
+        _ => None,
+    }
 }
 
 /// [`show_plaque_dialog`], and where its controls were laid out.
@@ -688,6 +702,7 @@ pub fn show_plaque_dialog_measured(
     player_index: usize,
     view: &PlaqueView<'_>,
     press: &mut Option<crate::plan_copy::Shown>,
+    painted: Option<crate::plan_copy::Shown>,
 ) -> (PlaqueDialogOutcome, PlaqueRects) {
     let pointer = player_index == 0;
     let (centre, seat) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
@@ -741,17 +756,21 @@ pub fn show_plaque_dialog_measured(
                     let resp = ui.add_enabled(enabled, button);
                     rects.copy = Some(resp.rect);
                     if pointer && enabled {
+                        // What the seat saw when it pressed: the live button painted in the previous frame,
+                        // never this frame's quote (review 2 of S6a). A click whose down and up came in one
+                        // frame has no recorded press and takes that (review of S6a, finding 8). A press is
+                        // recorded only on its down edge: one whose record was dropped on a frame with no
+                        // live button stays dropped when the button comes back under the held pointer, and
+                        // its release buys nothing.
+                        let down_now = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
                         if resp.clicked() {
-                            // The quote shown when the press began. A click whose down and up came in one
-                            // frame has no recorded press: it was begun on this frame's quote (review of
-                            // S6a, finding 8). Only then: a press whose record was dropped on a frame
-                            // with no live button buys nothing when it is released.
-                            let down_now = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
-                            if let Some(at_down) = press.take().or_else(|| down_now.then(|| quote.shown())) {
+                            if let Some(at_down) = press.take().or(if down_now { painted } else { None }) {
                                 outcome = PlaqueDialogOutcome::TakeCopy(at_down);
                             }
                         } else if resp.is_pointer_button_down_on() {
-                            press.get_or_insert(quote.shown());
+                            if down_now {
+                                *press = painted;
+                            }
                         } else {
                             *press = None;
                         }
@@ -1158,22 +1177,25 @@ mod tests {
         ctx: egui::Context,
         ppp: f32,
         press: Option<Shown>,
+        /// The live button the last frame painted ([`painted`]), as the game keeps it.
+        painted: Option<Shown>,
     }
 
     impl Rig {
         fn new(ppp: f32) -> Self {
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(ppp);
-            Self { ctx, ppp, press: None }
+            Self { ctx, ppp, press: None, painted: None }
         }
 
         fn frame(&mut self, viewport: &crate::screen::ViewportRect, seat: usize, view: &PlaqueView<'_>, events: Vec<egui::Event>) -> (PlaqueDialogOutcome, PlaqueRects) {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0 / self.ppp, 720.0 / self.ppp));
             let mut out = (PlaqueDialogOutcome::InProgress, PlaqueRects::default());
-            let press = &mut self.press;
+            let (press, painted_before) = (&mut self.press, self.painted);
             let _ = self.ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
-                out = show_plaque_dialog_measured(ctx, viewport, seat, view, press);
+                out = show_plaque_dialog_measured(ctx, viewport, seat, view, press, painted_before);
             });
+            self.painted = painted(&view.offer);
             out
         }
 
@@ -1264,8 +1286,9 @@ mod tests {
         assert_eq!(rig.press, None, "and leaves no press behind");
 
         // A press begun on quote 3, whose button then goes for a frame (a line, then a blocked button), and
-        // is released on the next frame, drawn under quote 4: its record was dropped, and the release buys
-        // nothing.
+        // comes back under quote 4 while the pointer is still held: no down edge, so no press is recorded,
+        // neither on the frame it comes back nor on one more held frame, and the release buys nothing
+        // (review 2 of S6a).
         let later = quote(4, false);
         let blocked = Quote { blocked: Some(CopyRefusal::NoPaper), ..later };
         for gone in [CopyOffer::Line(CopyRefusal::NotKept.words()), CopyOffer::Button(blocked)] {
@@ -1278,8 +1301,44 @@ mod tests {
             assert_eq!(rig.press, Some(q.shown()), "{gone:?}: the press is recorded");
             rig.frame(&full, 0, &view(Some(&plaque), gone), vec![egui::Event::PointerMoved(p)]);
             let back = view(Some(&plaque), CopyOffer::Button(later));
+            for held in 0..2 {
+                let (out, _) = rig.frame(&full, 0, &back, vec![egui::Event::PointerMoved(p)]);
+                assert_eq!(out, PlaqueDialogOutcome::InProgress, "{gone:?}: held frame {held}");
+                assert_eq!(rig.press, None, "{gone:?}: held frame {held}: no press recorded without a down edge");
+            }
             let (out, _) = rig.frame(&full, 0, &back, vec![egui::Event::PointerMoved(p), button(false)]);
             assert_eq!(out, PlaqueDialogOutcome::InProgress, "{gone:?}: a dropped press buys nothing on release");
+        }
+    }
+
+    /// Review 2 of S6a — a click whose down and up reach egui in one frame buys what the window painted in
+    /// its previous frame (what the seat saw), never this frame's fresh quote: last painted free, now paid,
+    /// it is taken under free (the rule then answers `LookAgain`). With nothing painted it buys nothing.
+    #[test]
+    fn a_one_frame_click_takes_the_offer_painted_in_the_previous_frame() {
+        let plaque = plaque_of(1);
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let (free, paid) = (quote(5, true), quote(5, false));
+        for painted_before in [true, false] {
+            let mut rig = Rig::new(1.0);
+            let mut rects = PlaqueRects::default();
+            for _ in 0..4 {
+                rects = rig.frame(&full, 0, &view(Some(&plaque), CopyOffer::Button(free)), vec![]).1;
+            }
+            let p = rects.copy.expect("the button").center();
+            rig.frame(&full, 0, &view(Some(&plaque), CopyOffer::Button(free)), vec![egui::Event::PointerMoved(p)]);
+            assert_eq!(rig.painted, Some(free.shown()), "free was painted");
+            if !painted_before {
+                rig.painted = None;
+            }
+            let button = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let (out, _) = rig.frame(&full, 0, &view(Some(&plaque), CopyOffer::Button(paid)), vec![button(true), button(false)]);
+            if painted_before {
+                assert_eq!(out, PlaqueDialogOutcome::TakeCopy(free.shown()), "taken under what was painted, not the fresh quote");
+            } else {
+                assert_eq!(out, PlaqueDialogOutcome::InProgress, "nothing painted: nothing bought");
+            }
+            assert_eq!(rig.press, None, "and no press is left behind");
         }
     }
 

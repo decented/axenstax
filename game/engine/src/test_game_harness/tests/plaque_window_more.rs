@@ -154,7 +154,9 @@ fn game_harness_a_joined_seats_plaque_window_is_the_small_one_and_sends_nothing(
             hg.state.renderer.egui.headless_events = vec![egui::Event::PointerGone];
             harness_step(&mut server, &mut hg);
             let pressed = histogram(&sent);
-            assert!(pressed.keys().all(|k| idle.contains_key(k)), "{what}: no packet beyond the idle traffic: idle {idle:?}, pressed {pressed:?}");
+            // As many steps as the idle count (2 for A, 6 for the pointer, 1 to leave): every packet type
+            // the same number of times, so an extra packet of an idle type fails too (review 2 of S6a).
+            assert_eq!(pressed, idle, "{what}: no packet beyond the idle traffic");
             assert_eq!(window_state(&hg), before, "{what}: A and the pointer changed nothing");
             for _ in 0..3 {
                 harness_step(&mut server, &mut hg);

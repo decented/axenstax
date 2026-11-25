@@ -462,6 +462,15 @@ impl PlayerSlot {
             || self.explorer_state.is_some()
     }
 
+    /// The plaque window closes: the open cell, the pointer's press record and the offer last drawn all go
+    /// together, so a reopened window never buys under the last window's offer (review 2 of S6a). The one
+    /// close used by Close and back (`GameState::close_plaque_window`), Escape and the handover freeze.
+    pub fn close_plaque(&mut self) {
+        self.pending_plaque = None;
+        self.plaque_press = None;
+        self.plaque_drawn = None;
+    }
+
     /// World handover (M-A): close every HUD dialog that holds only a
     /// pointer at the world, as a source freezes (before its capture). The
     /// crafting screen stays open but gated (its grid and cursor items are
@@ -485,7 +494,7 @@ impl PlayerSlot {
         self.open_market_hub = None;
         self.open_auction = None;
         self.open_bazaar = None;
-        self.pending_plaque = None;
+        self.close_plaque();
         self.pending_bell = None;
         self.pending_inspect = None;
         self.pending_capture = None;
