@@ -847,6 +847,11 @@ pub struct HostedServer {
     /// install files; a host client's reads the persona signed in on it.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) book_source: crate::persona_store::BookSource,
+    /// Tier 3 S10a (decision 16): "Host Game"'s doors. Set on the Fray path only: each verified
+    /// join is seated only through a door that admits it (the code and invite doors: the host's
+    /// book; the LAN door: `LanPlay`), read from the household at that join.
+    #[cfg(not(target_arch = "wasm32"))]
+    doors: Option<crate::join_rules::HostDoors>,
 
     /// World chat (Phase 3) — the operator's chat-tightening policy for this
     /// world. Charter sets the ceiling; the operator may only tighten
@@ -1373,6 +1378,8 @@ impl HostedServer {
             #[cfg(not(target_arch = "wasm32"))]
             book_source: crate::persona_store::BookSource::for_local_seats(num_local_players),
             #[cfg(not(target_arch = "wasm32"))]
+            doors: None,
+            #[cfg(not(target_arch = "wasm32"))]
             operator_comms,
             #[cfg(not(target_arch = "wasm32"))]
             session_log: crate::console_telemetry::SessionLog::default(),
@@ -1547,6 +1554,7 @@ impl HostedServer {
             max_remote_players,
             host_world,
             blocked,
+            crate::join_rules::HostDoors::for_this_machine(),
             |room| decented_net::host(&cfg, &id, room),
         )
     }
@@ -1554,6 +1562,7 @@ impl HostedServer {
     /// [`Self::start_fray_host`] with the room started by `open_room` (tests
     /// start it on a private beacon port, or over an in-process relay).
     #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)] // the room's inputs, and its doors (Tier 3 S10a)
     pub(crate) fn start_fray_host_with(
         num_local_players: usize,
         server_name: String,
@@ -1561,6 +1570,7 @@ impl HostedServer {
         max_remote_players: usize,
         host_world: HostWorld,
         blocked: Vec<[u8; 32]>,
+        doors: crate::join_rules::HostDoors,
         open_room: impl FnOnce(decented_net::RoomInfo) -> decented_net::HostHandle,
     ) -> Result<Self, String> {
         if max_remote_players == 0 {
@@ -1575,11 +1585,14 @@ impl HostedServer {
             None,
             host_world,
         )?;
-        // Sign-in stays required (decision 3) and there is no allowlist (the room
-        // code is what lets people in); the player's Signet blocks are refused,
-        // as the online host refuses them. Set before the room exists, so no join
-        // can be seated without it.
+        // Sign-in stays required (decision 3) and the player's Signet blocks are
+        // refused, as the online host refuses them. There is no allowlist: the
+        // doors decide who else is seated (Tier 3 S10a decision 16: the code and
+        // invite doors seat only the host's book, the LAN door only where
+        // `LanPlay` is allowed). Both are set before the room exists, so no join
+        // can be seated without them.
         server.set_access_policy(true, crate::access_policy::Allow::Open, blocked);
+        server.doors = Some(doors);
         // Fray counts the host's own seat in the room's size, and refuses a
         // joiner past it, as the QUIC accept thread did.
         // Not the world's folder name: Fray hands the room's name to anyone
@@ -5315,6 +5328,16 @@ impl HostedServer {
                                     || crate::contacts::load_book(&book_stores),
                                 ),
                             };
+                            // Tier 3 S10a (decision 16): a Fray host seats a
+                            // verified join only through a door that admits it
+                            // (after block and sign-in, which refused first).
+                            let verdict = verdict.and_then(|id| match self.doors.as_ref() {
+                                Some(doors) => doors
+                                    .admits(self.transports[i].door(), id.pubkey.as_ref(), crate::keeps::unix_now())
+                                    .map(|()| id)
+                                    .map_err(str::to_string),
+                                None => Ok(id),
+                            });
                             match verdict {
                                 Ok(id) => {
                                     // `--keep-world` — the Keep decides who

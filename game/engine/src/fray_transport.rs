@@ -132,7 +132,12 @@ struct PeerSlot {
 }
 
 /// A new peer's transport and the pump's side of it.
-fn peer_pair(peer: PeerId, handle: Weak<HostHandle>, binding: Option<[u8; 32]>) -> (PeerSlot, FrayServerTransport) {
+fn peer_pair(
+    peer: PeerId,
+    handle: Weak<HostHandle>,
+    binding: Option<[u8; 32]>,
+    door: crate::join_rules::Door,
+) -> (PeerSlot, FrayServerTransport) {
     let (tx, rx) = mpsc::channel();
     let closed = Arc::new(AtomicBool::new(false));
     let charged = Arc::new(AtomicUsize::new(0));
@@ -147,6 +152,7 @@ fn peer_pair(peer: PeerId, handle: Weak<HostHandle>, binding: Option<[u8; 32]>) 
         closed: closed.clone(),
         charged: charged.clone(),
         binding: cell,
+        door,
     };
     (PeerSlot { tx, closed, charged, over: false }, transport)
 }
@@ -198,6 +204,9 @@ pub struct FrayServerTransport {
     closed: Arc<AtomicBool>,
     charged: Arc<AtomicUsize>,
     binding: OnceLock<[u8; 32]>,
+    /// The door Fray says this peer came in by (Tier 3 S10a: the host's doors decide who is
+    /// seated through each).
+    door: crate::join_rules::Door,
 }
 
 impl FrayServerTransport {
@@ -257,6 +266,10 @@ impl ServerTransport for FrayServerTransport {
         let binding = self.handle.upgrade()?.app_binding(self.peer)?;
         let _ = self.binding.set(binding);
         Some(binding)
+    }
+
+    fn door(&self) -> Option<crate::join_rules::Door> {
+        Some(self.door)
     }
 
     fn is_closed(&self) -> bool {
@@ -398,7 +411,7 @@ fn pump(
                         *failure = Some(reason);
                     }
                 }
-                HostEvent::PeerJoined { peer, .. } => {
+                HostEvent::PeerJoined { peer, admitted_by, .. } => {
                     let binding = handle.app_binding(peer);
                     if !may_seat(binding.as_ref()) {
                         // Without the connection's exporter the server would
@@ -409,7 +422,7 @@ fn pump(
                         handle.disconnect(peer);
                         continue;
                     }
-                    let (slot, transport) = peer_pair(peer, Arc::downgrade(&handle), binding);
+                    let (slot, transport) = peer_pair(peer, Arc::downgrade(&handle), binding, crate::join_rules::Door::of(admitted_by));
                     // If the server is gone the transport is dropped here,
                     // which closes the link.
                     if remote_tx.send(Box::new(transport)).is_ok() {
@@ -971,7 +984,7 @@ mod tests {
 
     /// A peer's slot and transport with no network behind them.
     fn bare_pair() -> (PeerSlot, FrayServerTransport) {
-        peer_pair(PeerId(1), Weak::new(), None)
+        peer_pair(PeerId(1), Weak::new(), None, crate::join_rules::Door::Code)
     }
 
     fn drain(transport: &FrayServerTransport) -> Vec<Packet> {

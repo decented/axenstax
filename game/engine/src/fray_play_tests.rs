@@ -16,6 +16,12 @@ use super::*;
 use crate::hosted_server::{FrayStart, HostWorld, HostedServer};
 use crate::remote_client::{build_join_request_guest, ConnectionState, RemoteClient, SignDriverFn, SignedJoin};
 use crate::transport::ClientTransport;
+use crate::admin::test_rig::Rig;
+use crate::admin::Body;
+use crate::capability::{Capability, GrantScope};
+use crate::comms::Tier;
+use crate::contacts::Contact;
+use crate::join_rules::{HostDoors, DOOR_SHUT};
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -37,26 +43,63 @@ fn world(tag: &str) -> String {
     format!("fray-b2-{tag}-{}-{:08x}", std::process::id(), u32::from_le_bytes(r))
 }
 
-fn start_host(open_room: impl FnOnce(decented_net::RoomInfo) -> decented_net::HostHandle) -> HostedServer {
-    start_host_blocking(Vec::new(), open_room)
+/// The host's household files and book (Tier 3 S10a: the room's doors read both at each join).
+/// No admin, an empty book, until a test adds to them.
+struct HostHouse {
+    rig: Rig,
+    host: Keys,
+    book: Arc<Mutex<Vec<Contact>>>,
+}
+
+impl HostHouse {
+    fn new() -> HostHouse {
+        let mut r = [0u8; 4];
+        getrandom::fill(&mut r).expect("OS RNG");
+        HostHouse {
+            rig: Rig::new(&format!("fray-house-{:08x}", u32::from_le_bytes(r))),
+            host: Keys::generate(),
+            book: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn doors(&self) -> HostDoors {
+        HostDoors::at(self.rig.paths.clone(), Some(self.host.public_key().to_bytes()), self.book.clone())
+    }
+
+    /// `keys` becomes a friend in the host's book (Kith, the host's own row).
+    fn befriend(&self, keys: &Keys) {
+        let row = crate::join_rules::tests::friend(keys.public_key().to_bytes(), Tier::Kith);
+        self.book.lock().unwrap().push(row);
+    }
+}
+
+fn start_host(
+    house: &HostHouse,
+    open_room: impl FnOnce(decented_net::RoomInfo) -> decented_net::HostHandle,
+) -> HostedServer {
+    start_host_blocking(house, Vec::new(), open_room)
 }
 
 /// A host whose player has blocked `blocked` in Signet, listening.
 fn start_host_blocking(
+    house: &HostHouse,
     blocked: Vec<[u8; 32]>,
     open_room: impl FnOnce(decented_net::RoomInfo) -> decented_net::HostHandle,
 ) -> HostedServer {
-    let mut server = start_unsettled(blocked, open_room);
+    let mut server = start_unsettled(house, blocked, open_room);
     wait_ready(&mut server);
     server
 }
 
 /// The room as `start_fray_host_with` returns it: possibly still opening.
 fn start_unsettled(
+    house: &HostHouse,
     blocked: Vec<[u8; 32]>,
     open_room: impl FnOnce(decented_net::RoomInfo) -> decented_net::HostHandle,
 ) -> HostedServer {
-    let Ok(server) = HostedServer::start_fray_host_with(1, world("host"), 7, 4, HostWorld::Owned, blocked, open_room) else {
+    let Ok(server) =
+        HostedServer::start_fray_host_with(1, world("host"), 7, 4, HostWorld::Owned, blocked, house.doors(), open_room)
+    else {
         panic!("the Fray room starts");
     };
     server
@@ -139,10 +182,9 @@ fn driver(keys: Keys, seen: Arc<Mutex<Option<String>>>, sign_over: Option<String
 
 /// Join over `transport` with a signed challenge and check the host seated
 /// the signer, having verified it over this connection's binding.
-fn signed_join_is_seated(server: &mut HostedServer, transport: FrayClientTransport) {
+fn signed_join_is_seated(server: &mut HostedServer, transport: FrayClientTransport, keys: Keys) {
     let binding = transport.channel_binding();
     assert!(binding.is_some(), "Fray gives the joiner the app's channel binding");
-    let keys = Keys::generate();
     let seen = Arc::new(Mutex::new(None));
     let mut client = RemoteClient::connect_authed_on_transport(
         Box::new(transport),
@@ -198,7 +240,7 @@ fn only_server_addresses_skip_the_code_join() {
 #[test]
 fn a_room_from_the_lan_list_joins_through_the_signet_challenge() {
     let cfg = test_cfg();
-    let mut server = start_host(|room| host(&cfg, &Identity::ephemeral(), room));
+    let mut server = start_host(&HostHouse::new(), |room| host(&cfg, &Identity::ephemeral(), room));
     let code = server.fray_room().expect("a Fray room").handle().code().to_string();
     let mut browser = lan_browse(&cfg);
     let deadline = Instant::now() + WAIT;
@@ -213,19 +255,24 @@ fn a_room_from_the_lan_list_joins_through_the_signet_challenge() {
     assert_eq!(room.name, ROOM_NAME, "the beacon names no world");
     let join = PendingJoin::over(join_lan(&cfg, &Identity::ephemeral(), &room), room.name.clone());
     let transport = reach_host(&mut server, join);
-    signed_join_is_seated(&mut server, transport);
+    signed_join_is_seated(&mut server, transport, Keys::generate());
 }
 
 #[test]
+/// Tier 3 S10a changed this test: the code door seats only a friend of the host, so the joiner
+/// is put in the host's book first.
 fn a_room_code_joins_through_the_signet_challenge() {
     let hub = FakeRelayHub::new();
     let cfg = test_cfg();
-    let mut server = start_host(|room| host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client()))));
+    let house = HostHouse::new();
+    let mut server = start_host(&house, |room| host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client()))));
     let code = server.fray_room().expect("a Fray room").handle().code().to_string();
     let typed = decented_net::room::display_code(&code).to_lowercase();
     let join = PendingJoin::over(join_with_relay(&cfg, &Identity::ephemeral(), &typed, Box::new(hub.client())), typed);
     let transport = reach_host(&mut server, join);
-    signed_join_is_seated(&mut server, transport);
+    let friend = Keys::generate();
+    house.befriend(&friend);
+    signed_join_is_seated(&mut server, transport, friend);
 }
 
 /// A code holder learns nothing that names the world before the Signet
@@ -237,7 +284,7 @@ fn a_code_holder_is_told_no_world_name_before_the_challenge() {
     let cfg = test_cfg();
     let announced = Arc::new(Mutex::new(None));
     let seen = announced.clone();
-    let server = start_host(|room| {
+    let server = start_host(&HostHouse::new(), |room| {
         *seen.lock().unwrap() = Some(room.name.clone());
         host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client())))
     });
@@ -287,7 +334,7 @@ fn a_wrong_code_fails_in_the_lobby_with_fray_s_reason() {
 #[test]
 fn a_guest_is_refused_by_a_fray_room() {
     let cfg = test_cfg();
-    let mut server = start_host(|room| host(&cfg, &Identity::ephemeral(), room));
+    let mut server = start_host(&HostHouse::new(), |room| host(&cfg, &Identity::ephemeral(), room));
     let addr = server.fray_room().unwrap().handle().local_addr().expect("listening");
     let token = server.fray_room().unwrap().handle().lan_token();
     let dial = std::net::SocketAddr::new(std::net::Ipv4Addr::LOCALHOST.into(), addr.port());
@@ -306,7 +353,7 @@ fn a_guest_is_refused_by_a_fray_room() {
 #[test]
 fn a_join_signed_over_another_origin_is_refused() {
     let cfg = test_cfg();
-    let mut server = start_host(|room| host(&cfg, &Identity::ephemeral(), room));
+    let mut server = start_host(&HostHouse::new(), |room| host(&cfg, &Identity::ephemeral(), room));
     let addr = server.fray_room().unwrap().handle().local_addr().expect("listening");
     let token = server.fray_room().unwrap().handle().lan_token();
     let dial = std::net::SocketAddr::new(std::net::Ipv4Addr::LOCALHOST.into(), addr.port());
@@ -333,10 +380,10 @@ fn a_join_signed_over_another_origin_is_refused() {
 #[test]
 fn a_join_signed_over_another_connections_binding_is_refused() {
     let cfg = test_cfg();
-    let mut server = start_host(|room| host(&cfg, &Identity::ephemeral(), room));
+    let mut server = start_host(&HostHouse::new(), |room| host(&cfg, &Identity::ephemeral(), room));
     let first = dial_lan(&mut server, &cfg);
     let first_binding = first.channel_binding();
-    signed_join_is_seated(&mut server, first);
+    signed_join_is_seated(&mut server, first, Keys::generate());
 
     let second = dial_lan(&mut server, &cfg);
     let second_binding = second.channel_binding();
@@ -359,7 +406,7 @@ fn a_join_signed_over_another_connections_binding_is_refused() {
 
     // The same link still admits a join signed over its own binding.
     let third = dial_lan(&mut server, &cfg);
-    signed_join_is_seated(&mut server, third);
+    signed_join_is_seated(&mut server, third, Keys::generate());
 }
 
 /// M1: the player's Signet blocklist applies to Host Game as it does to the
@@ -371,7 +418,8 @@ fn a_blocked_key_is_refused_by_a_fray_room_and_an_unblocked_one_is_seated() {
     let blocked = Keys::generate();
     let hub = FakeRelayHub::new();
     let cfg = test_cfg();
-    let mut server = start_host_blocking(vec![blocked.public_key().to_bytes()], |room| {
+    let house = HostHouse::new();
+    let mut server = start_host_blocking(&house, vec![blocked.public_key().to_bytes()], |room| {
         host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client())))
     });
     let code = server.fray_room().expect("a Fray room").handle().code().to_string();
@@ -408,10 +456,13 @@ fn a_blocked_key_is_refused_by_a_fray_room_and_an_unblocked_one_is_seated() {
         "the blocked key was never seated"
     );
 
-    // Anyone else who signs in is still seated, by code.
+    // A friend of the host is still seated, by code (Tier 3 S10a: the code door seats only the
+    // host's book; a block wins over the book, see the start of this test).
     let join = PendingJoin::over(join_with_relay(&cfg, &Identity::ephemeral(), &typed, Box::new(hub.client())), typed);
     let transport = reach_host(&mut server, join);
-    signed_join_is_seated(&mut server, transport);
+    let friend = Keys::generate();
+    house.befriend(&friend);
+    signed_join_is_seated(&mut server, transport, friend);
 }
 
 /// A block made while "Host Game" is running reaches the room through the
@@ -420,7 +471,7 @@ fn a_blocked_key_is_refused_by_a_fray_room_and_an_unblocked_one_is_seated() {
 #[test]
 fn a_block_during_host_game_removes_the_seated_player_and_stops_the_rejoin() {
     let cfg = test_cfg();
-    let mut server = start_host(|room| host(&cfg, &Identity::ephemeral(), room));
+    let mut server = start_host(&HostHouse::new(), |room| host(&cfg, &Identity::ephemeral(), room));
     let keys = Keys::generate();
     let pubkey = keys.public_key().to_bytes();
     let transport = dial_lan(&mut server, &cfg);
@@ -461,7 +512,7 @@ fn a_block_during_host_game_removes_the_seated_player_and_stops_the_rejoin() {
 #[test]
 fn an_unreadable_signet_keeps_the_block_during_host_game() {
     let cfg = test_cfg();
-    let mut server = start_host(|room| host(&cfg, &Identity::ephemeral(), room));
+    let mut server = start_host(&HostHouse::new(), |room| host(&cfg, &Identity::ephemeral(), room));
     let keys = Keys::generate();
     let pubkey = keys.public_key().to_bytes();
     let blocks = crate::contacts::SignetBlocks::Known(vec![pubkey]);
@@ -494,7 +545,7 @@ fn the_room_start_returns_at_once_and_settles_on_a_later_poll() {
     // Time only what follows the room being opened: building the world is
     // slow in a debug build and is not the start's wait.
     let opened = Arc::new(Mutex::new(None));
-    let mut server = start_unsettled(Vec::new(), {
+    let mut server = start_unsettled(&HostHouse::new(), Vec::new(), {
         let (cfg, opened) = (cfg.clone(), opened.clone());
         move |room| {
             let handle = host(&cfg, &Identity::ephemeral(), room);
@@ -518,7 +569,7 @@ fn a_room_that_cannot_start_fails_on_a_later_poll() {
     // A liveness pair Fray refuses.
     cfg.idle_timeout = Duration::from_secs(2);
     cfg.keep_alive = Duration::from_secs(3);
-    let mut server = start_unsettled(Vec::new(), |room| host(&cfg, &Identity::ephemeral(), room));
+    let mut server = start_unsettled(&HostHouse::new(), Vec::new(), |room| host(&cfg, &Identity::ephemeral(), room));
     let deadline = Instant::now() + WAIT;
     let why = loop {
         match server.poll_fray_start() {
@@ -544,7 +595,8 @@ fn a_room_that_cannot_start_fails_on_a_later_poll() {
 fn an_invite_and_a_code_join_both_hand_the_client_the_hosts_proven_key_and_name() {
     let hub = FakeRelayHub::new();
     let cfg = test_cfg();
-    let mut server = start_host(|room| host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client()))));
+    let house = HostHouse::new();
+    let mut server = start_host(&house, |room| host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client()))));
     let secret = [0x5a; 32];
     let (host_key, code) = {
         let handle = server.fray_room().expect("a Fray room").handle();
@@ -561,7 +613,9 @@ fn an_invite_and_a_code_join_both_hand_the_client_the_hosts_proven_key_and_name(
     let proven = transport.proven_host().expect("the invite join proved the host");
     assert_eq!(proven.key, host_key, "the key the invite named");
     assert_eq!(proven.name, ROOM_NAME, "the name Fray's welcome carries");
+    // Tier 3 S10a: the invite door seats only a friend of the host.
     let keys = Keys::generate();
+    house.befriend(&keys);
     let mut client = RemoteClient::connect_authed_on_transport(
         Box::new(transport),
         "Joiner",
@@ -614,4 +668,146 @@ fn a_join_let_go_with_words_shows_the_hosts_sentence() {
         crate::lan_host::join_failure_notice("KMT RWX", said)
     );
     assert_ne!(invite.disconnected(DisconnectReason::KickedWith(said.into())), crate::keeps::UNREACHABLE);
+}
+
+// ─── Tier 3 S10a (G3a): the room's doors ────────────────────────────────────
+
+/// Join over `transport` signed by `keys`, and check the room turned it away with `words` and
+/// never seated it.
+fn refused_with(server: &mut HostedServer, transport: FrayClientTransport, keys: &Keys, words: &str) {
+    let mut client = RemoteClient::connect_authed_on_transport(
+        Box::new(transport),
+        "Joiner",
+        driver(keys.clone(), Arc::new(Mutex::new(None)), None),
+        None,
+    );
+    settle(server, &mut client);
+    let ConnectionState::Failed(why) = &client.state else {
+        panic!("the join must be refused: {}", state_name(&client.state));
+    };
+    assert!(why.contains(words), "{why}");
+    let pk = keys.public_key().to_bytes();
+    assert!(
+        server.server.players.iter().all(|p| !(p.connected && p.verified_pubkey == Some(pk))),
+        "the refused key was never seated"
+    );
+}
+
+/// "Games on this network" on the household at `house`, asked by `me`.
+fn lan_list_verdict(house: &mut HostHouse, me: Option<nostr::PublicKey>) -> Result<(), &'static str> {
+    let here = crate::join_rules::Here::of(house.rig.store.household().clone(), me, Vec::new(), crate::admin::test_rig::now());
+    crate::join_rules::verdict(crate::join_rules::Arm::LanRoom, &here)
+}
+
+/// Decision 16: the code door and a Fray invite door seat only a persona in the host's book (for
+/// a host who is not an admin on a machine with one, approved), read at each join; a signed-in
+/// stranger with the right code or the link gets nothing.
+#[test]
+fn a_room_code_or_link_admits_nobody_the_host_has_not_chosen() {
+    let hub = FakeRelayHub::new();
+    let cfg = test_cfg();
+    let mut house = HostHouse::new();
+    let mut server = start_host(&house, |room| host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client()))));
+    let secret = [0x3c; 32];
+    let (host_key, code) = {
+        let handle = server.fray_room().expect("a Fray room").handle();
+        handle.add_invite(secret).expect("the room takes an invite");
+        (handle.runtime_key().to_bytes(), handle.code().to_string())
+    };
+    let typed = decented_net::room::display_code(&code);
+    let by_code = |server: &mut HostedServer| {
+        let join = join_with_relay(&cfg, &Identity::ephemeral(), &typed, Box::new(hub.client()));
+        reach_host(server, PendingJoin::over(join, typed.clone()))
+    };
+    let by_link = |server: &mut HostedServer| {
+        let join = join_invite_with_relay(&cfg, &Identity::ephemeral(), &secret, host_key, Box::new(hub.client()));
+        let mut join = PendingJoin::over(join, "link".into());
+        join.invite = true;
+        reach_host(server, join)
+    };
+
+    for transport in [by_code(&mut server), by_link(&mut server)] {
+        refused_with(&mut server, transport, &Keys::generate(), DOOR_SHUT);
+    }
+    for transport in [by_code(&mut server), by_link(&mut server)] {
+        let friend = Keys::generate();
+        house.befriend(&friend);
+        signed_join_is_seated(&mut server, transport, friend);
+    }
+
+    // The host is now a child on an administered machine: a friend counts once an admin has said
+    // yes to them for this host, and the room reads that at the next join, not at its start.
+    let admin = Keys::generate();
+    house.rig.claim(&admin).unwrap();
+    house.rig.add(&admin, Body::Approve { subject: house.host.public_key(), contact: None }).unwrap();
+    let friend = Keys::generate();
+    house.befriend(&friend);
+    let transport = by_code(&mut server);
+    refused_with(&mut server, transport, &friend, DOOR_SHUT);
+    let contact = Some(friend.public_key());
+    house.rig.add(&admin, Body::Approve { subject: house.host.public_key(), contact }).unwrap();
+    let transport = by_code(&mut server);
+    signed_join_is_seated(&mut server, transport, friend);
+}
+
+/// Decision 16, both doors: on a machine with an admin and no `LanPlay` line the room's LAN door
+/// seats nobody (a friend of the host included) and "Games on this network" is refused; once the
+/// admin turns the line on, both open at the next join.
+#[test]
+fn lan_play_is_off_on_an_administered_machine_until_its_line_is_on() {
+    let cfg = test_cfg();
+    let mut house = HostHouse::new();
+    let admin = Keys::generate();
+    house.rig.claim(&admin).unwrap();
+    let mut server = start_host(&house, |room| host(&cfg, &Identity::ephemeral(), room));
+    assert_eq!(lan_list_verdict(&mut house, Some(admin.public_key())), Err(crate::join_rules::NEEDS_TURN_ON));
+    assert_eq!(lan_list_verdict(&mut house, None), Err(crate::join_rules::NEEDS_TURN_ON));
+    let friend = Keys::generate();
+    house.befriend(&friend);
+    let transport = dial_lan(&mut server, &cfg);
+    refused_with(&mut server, transport, &friend, DOOR_SHUT);
+
+    house.rig.grant(&admin, None, Capability::LanPlay, GrantScope::Standing).unwrap();
+    assert_eq!(lan_list_verdict(&mut house, Some(admin.public_key())), Ok(()));
+    assert_eq!(lan_list_verdict(&mut house, None), Ok(()), "a line for the whole machine");
+    let transport = dial_lan(&mut server, &cfg);
+    signed_join_is_seated(&mut server, transport, friend);
+}
+
+/// Decision 16: with no admin the LAN door and "Games on this network" are as before S10: any
+/// signed-in player, contact or not.
+#[test]
+fn a_machine_with_no_admin_plays_on_the_local_network_as_before() {
+    let cfg = test_cfg();
+    let mut house = HostHouse::new();
+    let mut server = start_host(&house, |room| host(&cfg, &Identity::ephemeral(), room));
+    assert_eq!(lan_list_verdict(&mut house, Some(Keys::generate().public_key())), Ok(()));
+    assert_eq!(lan_list_verdict(&mut house, None), Ok(()));
+    let transport = dial_lan(&mut server, &cfg);
+    signed_join_is_seated(&mut server, transport, Keys::generate());
+}
+
+/// Decision 5 and 16: where `LanPlay` is on, two children who are not each other's contacts
+/// play on the local network (sign-in, not a contact), while the same joiner by room code is
+/// still refused: the LAN is the one door that does not ask the book.
+#[test]
+fn two_signed_in_non_contacts_play_on_an_allowed_lan() {
+    let hub = FakeRelayHub::new();
+    let cfg = test_cfg();
+    let mut house = HostHouse::new();
+    let admin = Keys::generate();
+    house.rig.claim(&admin).unwrap();
+    house.rig.add(&admin, Body::Approve { subject: house.host.public_key(), contact: None }).unwrap();
+    let joiner = Keys::generate();
+    house.rig.add(&admin, Body::Approve { subject: joiner.public_key(), contact: None }).unwrap();
+    house.rig.grant(&admin, None, Capability::LanPlay, GrantScope::Standing).unwrap();
+    let mut server = start_host(&house, |room| host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client()))));
+
+    assert_eq!(lan_list_verdict(&mut house, Some(joiner.public_key())), Ok(()), "the joiner's side, an empty book");
+    let typed = decented_net::room::display_code(server.fray_room().expect("a Fray room").handle().code());
+    let join = PendingJoin::over(join_with_relay(&cfg, &Identity::ephemeral(), &typed, Box::new(hub.client())), typed);
+    let transport = reach_host(&mut server, join);
+    refused_with(&mut server, transport, &joiner, DOOR_SHUT);
+    let transport = dial_lan(&mut server, &cfg);
+    signed_join_is_seated(&mut server, transport, joiner);
 }
