@@ -3525,9 +3525,15 @@ pub fn run() {
     // First resolve the per-user data dir (and copy any legacy CWD state into
     // it) — BEFORE anything reads native state (audit 2026-09-27).
     data_dir::init();
-    native_boot_services();
+    native_world_services();
 
     let args: Vec<String> = std::env::args().collect();
+    // Tier 3 S10a G2b-fix item 11: a dedicated server, the operator's commands and
+    // the headless tools dispatch below with no player identity: no startup gate,
+    // no phone prompt, no cleanup of the player's sign-in.
+    if persona_gate::starts_player_identity(&args) {
+        native_identity_services();
+    }
 
     // D3 — `--solo-hosted`: single-player runs through a local, network-silent
     // server (opt-in; the default stays standalone). Refused with `--no-lend`
@@ -3656,10 +3662,18 @@ pub fn run() {
 }
 
 /// Boot steps every native CLIENT entry point shares, run once the data root is
-/// fixed ([`run`] via `data_dir::init`, [`android_main`] via
-/// `data_dir::init_at`). One function so desktop and Android cannot drift.
-#[cfg(not(target_arch = "wasm32"))]
+/// fixed ([`android_main`] via `data_dir::init_at`; [`run`] calls the two halves
+/// itself, the identity half only for an interactive start). Android has no
+/// argument dispatch, so it always runs both.
+#[cfg(target_os = "android")]
 fn native_boot_services() {
+    native_world_services();
+    native_identity_services();
+}
+
+/// The boot steps that are about worlds, not the player: run for every native start.
+#[cfg(not(target_arch = "wasm32"))]
+fn native_world_services() {
     // P3: the bounded startup sweep of inert handover imports (no handover
     // session exists yet in this process).
     #[cfg(not(target_arch = "wasm32"))]
@@ -3679,16 +3693,23 @@ fn native_boot_services() {
     // interrupted) moves into the worlds folder now (main thread).
     #[cfg(not(target_arch = "wasm32"))]
     handover_game::promote_activated_imports();
+
+    // Retired in-game feedback: delete the files it left in the profile
+    // directory (the same `profile/` the Signet identity uses).
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::retired_files::remove_retired_mailbox_files(&crate::data_dir::profile_dir());
+}
+
+/// The player's identity services: the startup gate on the cached sign-in, the
+/// persona's stores and the contacts sync. Never run for a non-interactive mode
+/// (`persona_gate::starts_player_identity`).
+#[cfg(not(target_arch = "wasm32"))]
+fn native_identity_services() {
     let identity = signet::native_signer::init_identity();
     match identity.npub() {
         Some(npub) => log::info!("Signed in as {npub} (cached identity, offline)"),
         None => log::info!("Playing as guest — sign-in is optional"),
     }
-
-    // Retired in-game feedback: delete the files it left in the profile
-    // directory (the same `profile/` the Signet identity above uses).
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::retired_files::remove_retired_mailbox_files(&crate::data_dir::profile_dir());
 
     // Tier 3 S10a: carry the old Signet blocks and copy the old contacts, Keeps
     // and servers into the signed-in persona's folder, before anything reads one.

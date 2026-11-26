@@ -245,32 +245,177 @@ pub fn restore_signer_from(
     }
 }
 
-/// Default-path convenience over [`restore_signer_from`], for the player signed in now. While
-/// no persona is published as owner (signed out, or a restore the signer has not yet confirmed:
-/// Tier 3 S10 decision 3) there is nobody to sign as, whatever files are on disk.
-pub fn restore_signer() -> Result<Option<BunkerSession>, String> {
-    if crate::save::current_owner_pubkey().is_none() {
-        return Ok(None);
-    }
-    restore_signer_from(&session_path(), SessionOptions::default(), play_scope())
+// ─── The owner and the session bound to it (Tier 3 S10a G2b-fix, D-G2b-6) ─────
+// Process-global so the save path (any thread) can stamp the owning persona. Set by
+// `persona_gate` at startup and by a sign-in's commit; cleared on sign-out. The owner is never
+// published alone: it carries the session it was confirmed with and how this process got it.
+
+/// A play session's fingerprint: SHA-256 of its whole record (app key, bunker URI, scope). Two
+/// pairings never share one, so a session another copy of the game wrote is told apart from the
+/// one this copy confirmed.
+pub type SessionId = [u8; 32];
+
+/// [`SessionId`] of `p`.
+pub fn session_id(p: &PersistedSession) -> SessionId {
+    use sha2::{Digest, Sha256};
+    let bytes = serde_json::to_vec(p).unwrap_or_default();
+    Sha256::digest(bytes).into()
 }
 
-// ─── Current-owner pubkey (Seam B input, cross-thread) ───────────────────────
-// Process-global so the save path (any thread) can stamp the owning persona.
-// Set once at startup by `init_identity`; updated on sign-in / sign-out.
+/// How this process got its owner (S10a G2b-fix item 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provenance {
+    /// A QR pairing made in this process (the signer was asked for `perms`), with no admin here.
+    LiveQr,
+    /// The signer answered the local challenge for this key (a sign-in or a restore).
+    Challenged,
+    /// The cached identity published at startup, offline, on a machine with no admin.
+    OfflineCache,
+    /// A pasted pairing on a machine with no admin.
+    Open,
+}
 
-static NATIVE_OWNER_PUBKEY: RwLock<Option<String>> = RwLock::new(None);
+impl Provenance {
+    /// Whether the signer proved the key in this process: a live QR pairing or a challenge.
+    pub fn proven(self) -> bool {
+        matches!(self, Provenance::LiveQr | Provenance::Challenged)
+    }
+}
+
+/// The published owner, the session it was confirmed with (`None`: none was on disk), and how.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub owner: String,
+    pub session: Option<SessionId>,
+    pub provenance: Provenance,
+}
+
+impl Binding {
+    /// The owner's key bytes (`None` for a cached hex that is not a key: nothing is signed then).
+    pub fn owner_bytes(&self) -> Option<[u8; 32]> {
+        PublicKey::from_hex(&self.owner).ok().map(|pk| pk.to_bytes())
+    }
+}
+
+static NATIVE_OWNER: RwLock<Option<Binding>> = RwLock::new(None);
 
 /// The signed-in persona pubkey (hex), or `None` for a guest. Pure read.
 pub fn current_owner_pubkey() -> Option<String> {
-    NATIVE_OWNER_PUBKEY.read().ok().and_then(|g| g.clone())
+    binding().map(|b| b.owner)
 }
 
-/// Set/clear the current owner (called on identity changes).
-pub fn set_owner_pubkey(pubkey: Option<String>) {
-    if let Ok(mut g) = NATIVE_OWNER_PUBKEY.write() {
-        *g = pubkey;
+/// The published owner with its session and provenance.
+pub fn binding() -> Option<Binding> {
+    NATIVE_OWNER.read().ok().and_then(|g| g.clone())
+}
+
+/// Publish `b` as the owner (a sign-in's commit, or startup's publication).
+pub fn publish_owner(b: Binding) {
+    if let Ok(mut g) = NATIVE_OWNER.write() {
+        *g = Some(b);
     }
+}
+
+/// Clear the owner (signed out in this process; the files are not touched here).
+pub fn clear_owner() {
+    if let Ok(mut g) = NATIVE_OWNER.write() {
+        *g = None;
+    }
+}
+
+/// Publish `owner` bound to whatever session is at [`session_path`] now (GPU harness tests that
+/// write their own sign-in files).
+#[cfg(test)]
+pub fn bind_owner_for_test(owner: &str) {
+    let session = load_session_from(&session_path()).ok().flatten().map(|p| session_id(&p));
+    publish_owner(Binding { owner: owner.to_string(), session, provenance: Provenance::Challenged });
+}
+
+/// A signer for the published owner: the confirmed session, restored, and the key it must sign as.
+pub struct OwnerSigner {
+    pub session: BunkerSession,
+    pub owner: [u8; 32],
+}
+
+/// What [`restore_bound_from`] found.
+pub enum Bound {
+    /// Nobody is published, or no session is on disk: nobody to sign as.
+    Nobody,
+    /// The session on disk is not the one the owner was confirmed with (another copy of the game
+    /// paired someone, or re-paired): it is never used by this copy.
+    Mismatch,
+    Signer(OwnerSigner),
+}
+
+/// Restore the session at `path` only if it is the one `bound` was confirmed with (one read: the
+/// record judged is the record restored).
+pub fn restore_bound_from(path: &Path, bound: Option<&Binding>, scope: SignScope) -> Result<Bound, String> {
+    let Some(b) = bound else { return Ok(Bound::Nobody) };
+    let Some(owner) = b.owner_bytes() else { return Ok(Bound::Nobody) };
+    let Some(persisted) = load_session_from(path)? else { return Ok(Bound::Nobody) };
+    if b.session != Some(session_id(&persisted)) {
+        return Ok(Bound::Mismatch);
+    }
+    BunkerSession::restore(persisted, SessionOptions::default(), scope)
+        .map(|session| Bound::Signer(OwnerSigner { session, owner }))
+        .map_err(|e| e.to_string())
+}
+
+/// The signer for the player signed in now. While no persona is published as owner (signed out,
+/// or a restore the signer has not yet confirmed: Tier 3 S10 decision 3) there is nobody to sign
+/// as, whatever files are on disk; a session on disk other than the one the owner was confirmed
+/// with signs this copy out (in memory: the files are the other pairing's) and is not used.
+pub fn restore_signer() -> Result<Option<OwnerSigner>, String> {
+    match restore_bound_from(&session_path(), binding().as_ref(), play_scope())? {
+        Bound::Nobody => Ok(None),
+        Bound::Mismatch => {
+            log::warn!("[signin] the play session on disk is not the one this game confirmed; signed out here");
+            crate::native_signin::sign_out_here();
+            Ok(None)
+        }
+        Bound::Signer(s) => Ok(Some(s)),
+    }
+}
+
+/// Whether the sign-in files at `identity` and `session` are exactly what `b` was confirmed with:
+/// the cached identity names the owner and the session on disk is the bound one.
+pub fn files_hold(b: &Binding, identity: &Path, session: &Path) -> bool {
+    load_identity_from(identity).pubkey_hex() == Some(b.owner.as_str())
+        && matches!(load_session_from(session), Ok(Some(p)) if b.session == Some(session_id(&p)))
+}
+
+/// Check a signed join before it leaves: signed by `owner`, and `owner` still the one published
+/// (`owner_now`). Anything else is refused, so a game never joins as another persona.
+pub fn check_join_signer(wire: &SignetAuthEventWire, owner: &[u8; 32], owner_now: Option<[u8; 32]>) -> Result<(), String> {
+    if wire.pubkey != *owner || owner_now != Some(*owner) {
+        return Err("This join was not signed by the persona signed in here.".to_string());
+    }
+    Ok(())
+}
+
+/// The join signer: `signer` signs the server's challenge on a worker thread (its own
+/// current-thread runtime), and the result goes out only if [`check_join_signer`] passes against
+/// `owner` and what `owner_now` says then.
+pub fn join_sign_driver<S, F>(signer: S, owner: [u8; 32], owner_now: F) -> crate::remote_client::SignDriverFn
+where
+    S: NostrSigner + Send + 'static,
+    F: Fn() -> Option<[u8; 32]> + Send + 'static,
+{
+    Box::new(move |nonce_hex: String, origin: String| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = (|| -> Result<crate::remote_client::SignedJoin, String> {
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+                rt.block_on(async move {
+                    let wire = build_join_auth_event(&signer, &nonce_hex, &origin).await.map_err(|e| e.to_string())?;
+                    check_join_signer(&wire, &owner, owner_now())?;
+                    Ok(crate::remote_client::SignedJoin { auth_event: wire, credential: None })
+                })
+            })();
+            let _ = tx.send(res);
+        });
+        rx
+    })
 }
 
 /// The persona published as owner now (signed in and, on a machine with an admin, confirmed).
@@ -306,7 +451,8 @@ pub fn pair(uri: &str) -> Result<BunkerSession, JoinAuthError> {
 }
 
 /// Finish a sign-in: persist the session for silent reconnection, cache the
-/// persona identity for offline launches, and publish the owner for Seam B.
+/// persona identity for offline launches, and publish the owner for Seam B, bound to
+/// that session with `provenance`.
 ///
 /// The two **online** steps the caller runs first are `session.persist().await`
 /// (→ `PersistedSession`) and `session.user_public_key().await` (→ `pubkey_hex`);
@@ -315,20 +461,12 @@ pub fn pair(uri: &str) -> Result<BunkerSession, JoinAuthError> {
 pub fn complete_sign_in(
     persisted: &PersistedSession,
     pubkey_hex: &str,
+    provenance: Provenance,
 ) -> Result<NativeIdentity, String> {
     save_session_to(&session_path(), persisted)?;
     cache_identity_to(&identity_path(), pubkey_hex)?;
-    set_owner_pubkey(Some(pubkey_hex.to_string()));
+    publish_owner(Binding { owner: pubkey_hex.to_string(), session: Some(session_id(persisted)), provenance });
     Ok(NativeIdentity::SignedIn { pubkey_hex: pubkey_hex.to_string() })
-}
-
-/// Sign out: clear the persisted session + cached identity + owner. Best-effort
-/// (a failure to delete one file still clears the rest and the in-memory owner).
-pub fn sign_out() -> Result<(), String> {
-    set_owner_pubkey(None);
-    let a = clear_session_at(&session_path());
-    let b = clear_identity_at(&identity_path());
-    a.and(b)
 }
 
 // ─── Join auth-event builder (Spec 1 client side) ────────────────────────────
@@ -614,9 +752,9 @@ mod tests {
 
     #[test]
     fn owner_pubkey_set_and_clear() {
-        set_owner_pubkey(Some("c".repeat(64)));
+        publish_owner(Binding { owner: "c".repeat(64), session: None, provenance: Provenance::OfflineCache });
         assert_eq!(current_owner_pubkey(), Some("c".repeat(64)));
-        set_owner_pubkey(None);
+        clear_owner();
         assert_eq!(current_owner_pubkey(), None);
     }
 

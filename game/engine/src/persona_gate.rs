@@ -35,7 +35,8 @@ use nostr::{EventBuilder, Kind, NostrSigner, PublicKey, Tag, Timestamp, Unsigned
 
 use crate::admin::{AdminPaths, Body, Household, HouseholdStore, Request};
 use crate::online_admission::Approvals;
-use crate::signet::native_signer::{self, JoinAuthError, NativeIdentity};
+use crate::signet::native_signer::{self, Binding, JoinAuthError, NativeIdentity, Provenance, SessionId};
+use signet_nip46_client::PersistedSession;
 use crate::signet::{AUDIENCE_TAG, AUTH_EVENT_KIND, LOCAL_SIGNIN_AUDIENCE};
 
 /// What a refused persona is told (S10 decision 3).
@@ -50,6 +51,13 @@ pub const PROOF_FAILED: &str = "That signer could not show it holds this key.";
 pub const ASK_EACH_TIME: &str = "Sign in on your phone each time you play here.";
 /// A play sign-in the signer was never asked to scope, ended when this computer got an admin.
 pub const SESSION_ENDED: &str = "This computer now has an admin, so please sign in again with the QR code.";
+/// A household file cannot be read: signed out, the sign-in kept for when it is fixed.
+pub const HOUSEHOLD_UNREADABLE: &str =
+    "This computer's admin settings can't be read just now, so you're signed out until they are fixed.";
+/// The sign-in on disk is no longer the one this game confirmed (gone, or another pairing).
+pub const SIGNED_OUT_HERE: &str = "The sign-in on this computer changed, so you're signed out here.";
+/// An owner this game never confirmed with the signer, once the household needs proof.
+pub const CONFIRM_AGAIN: &str = "This computer now has an admin: approve your sign-in in Signet on your phone.";
 
 /// How often [`HouseholdWatch`] looks at the household files (a stat of each).
 const WATCH_EVERY: Duration = Duration::from_millis(500);
@@ -79,6 +87,34 @@ pub enum SessionFile {
     Missing,
 }
 
+/// One read of the session file.
+pub enum SessionRead {
+    Absent,
+    /// There, but it cannot be read or parsed (temporary as far as the files go: never deleted
+    /// for it).
+    Unreadable,
+    Present(Loaded),
+}
+
+/// A session as read once: the record, its fingerprint and whether the signer was asked for
+/// `perms`. What a restore judges is what it restores and what it binds (S10a G2b-fix item 9).
+#[derive(Clone)]
+pub struct Loaded {
+    pub persisted: PersistedSession,
+    pub id: SessionId,
+    pub scoped: bool,
+}
+
+impl SessionRead {
+    /// The fingerprint of the session read (`None`: there was none).
+    fn id(&self) -> Option<SessionId> {
+        match self {
+            SessionRead::Present(l) => Some(l.id),
+            SessionRead::Absent | SessionRead::Unreadable => None,
+        }
+    }
+}
+
 impl SignInPaths {
     pub fn for_this_machine() -> SignInPaths {
         SignInPaths { session: native_signer::session_path(), identity: native_signer::identity_path() }
@@ -90,18 +126,46 @@ impl SignInPaths {
         SignInPaths { session: profile.join("signet_session.json"), identity: profile.join("signet_identity.json") }
     }
 
-    /// Sign out on disk: the session and the cached identity go.
-    pub fn clear(&self) {
-        let _ = native_signer::clear_session_at(&self.session);
-        let _ = native_signer::clear_identity_at(&self.identity);
+    /// Read the session file once.
+    pub fn read_session(&self) -> SessionRead {
+        match native_signer::load_session_from(&self.session) {
+            Ok(Some(p)) => {
+                let (id, scoped) = (native_signer::session_id(&p), p.scope.is_some());
+                SessionRead::Present(Loaded { persisted: p, id, scoped })
+            }
+            Ok(None) => SessionRead::Absent,
+            Err(_) => SessionRead::Unreadable,
+        }
     }
 
     pub fn session_file(&self) -> SessionFile {
-        match native_signer::load_session_from(&self.session) {
-            Ok(Some(p)) if p.scope.is_some() => SessionFile::Scoped,
-            Ok(Some(_)) => SessionFile::Unscoped,
-            Ok(None) | Err(_) => SessionFile::Missing,
+        match self.read_session() {
+            SessionRead::Present(l) if l.scoped => SessionFile::Scoped,
+            SessionRead::Present(_) => SessionFile::Unscoped,
+            SessionRead::Absent | SessionRead::Unreadable => SessionFile::Missing,
         }
+    }
+
+    /// Sign out on disk after a definitive refusal (S10a G2b-fix item 10): the session and the
+    /// cached identity go, but only if they are still the ones judged, `session` (`None`: none was
+    /// there) for `owner`. A newer pairing another copy of the game wrote since survives, and so
+    /// does a session that cannot be read. Run under the household writers' lock, where every
+    /// sign-in's write runs too. Returns whether the files went.
+    pub fn clear_if_still(&self, session: Option<SessionId>, owner: &str) -> bool {
+        let now = self.read_session();
+        let same_session = match (&now, session) {
+            (SessionRead::Present(l), Some(id)) => l.id == id,
+            (SessionRead::Absent, None) => true,
+            _ => false,
+        };
+        let identity = native_signer::load_identity_from(&self.identity);
+        let same_owner = identity.pubkey_hex().is_none_or(|hex| hex == owner);
+        if !same_session || !same_owner {
+            return false;
+        }
+        let _ = native_signer::clear_session_at(&self.session);
+        let _ = native_signer::clear_identity_at(&self.identity);
+        true
     }
 }
 
@@ -137,9 +201,18 @@ fn current_owner() -> Option<PublicKey> {
     crate::save::current_owner_pubkey().and_then(|hex| PublicKey::from_hex(&hex).ok())
 }
 
-/// Whether this machine has an admin now.
-pub fn administered_now() -> bool {
-    HouseholdStore::open(AdminPaths::for_this_machine()).household().has_admin()
+/// Why a pasted pairing is refused on this machine now, if it is: a restricted household, or an
+/// admin (QR only).
+pub fn paste_refusal_now() -> Option<&'static str> {
+    let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
+    let h = store.household();
+    if h.restricted() {
+        Some(HOUSEHOLD_UNREADABLE)
+    } else if h.has_admin() {
+        Some(QR_ONLY)
+    } else {
+        None
+    }
 }
 
 // ─── The gate (decision 3) ──────────────────────────────────────────────────
@@ -147,6 +220,9 @@ pub fn administered_now() -> bool {
 /// What the household says about `persona` signing in here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
+    /// A household file cannot be read: nobody signs in, nothing is published, and the sign-in
+    /// files are kept for when it is fixed (D-G2b-3, D-G2b-4). Checked before anything else.
+    Restricted,
     /// No admin: sign-in as before S10 (no challenge).
     Open,
     /// An admin, or approved to play here: the signer must prove the key.
@@ -155,9 +231,13 @@ pub enum Verdict {
     NeedsYes,
 }
 
-/// The gate: an admin needs no approval; anybody else needs "may play here". A household whose
-/// records cannot be read has an admin and approves nobody (fail closed).
+/// The gate: a restricted household lets nobody in (first, before the no-admin and admin
+/// branches: an unreadable `grants.json` with no membership has no admin); an admin needs no
+/// approval; anybody else needs "may play here".
 pub fn verdict(h: &Household, persona: &PublicKey) -> Verdict {
+    if h.restricted() {
+        return Verdict::Restricted;
+    }
     if !h.has_admin() {
         return Verdict::Open;
     }
@@ -226,13 +306,14 @@ pub async fn prove_possession<S: NostrSigner>(signer: &S, claimed: &PublicKey, n
 
 // ─── A sign-in or a restore ─────────────────────────────────────────────────
 
-/// Which way in.
+/// Which way in. `signer_scoped`: the signer was asked for `perms` (a fresh QR pairing, or a
+/// restored session recorded as one).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
-    /// A pairing that just returned the key. `signer_scoped`: the signer was asked for `perms`.
+    /// A pairing that just returned the key.
     Fresh { signer_scoped: bool },
-    /// A cached identity confirmed at startup.
-    Restore,
+    /// A cached identity confirmed at startup, with the session read for it.
+    Restore { signer_scoped: bool },
 }
 
 /// How a sign-in or restore ended.
@@ -244,33 +325,58 @@ pub enum Outcome {
     Stale,
     /// Not approved here: nothing kept, and the "Ask".
     NeedsYes(Request),
-    /// Not allowed this way ([`QR_ONLY`], [`ASK_EACH_TIME`]): nothing kept.
+    /// Not allowed this way ([`QR_ONLY`], [`ASK_EACH_TIME`], [`SESSION_ENDED`]): nothing kept.
     Refused(&'static str),
+    /// Not now ([`HOUSEHOLD_UNREADABLE`]): nothing kept, the files left as they are.
+    Unavailable(&'static str),
     /// The signer's answer was not the challenge signed by the claimed key: nothing kept.
     NoProof,
     /// No answer from the signer, or the write failed.
     Failed(JoinAuthError),
 }
 
-/// The gate's say for one way in, before or after the proof.
+impl Outcome {
+    /// A definitive refusal of a restore: its files go (S10a G2b-fix item 10). An unanswered
+    /// challenge, an unreadable household or a stale attempt keeps them.
+    pub fn clears_a_restore(&self) -> bool {
+        matches!(self, Outcome::NoProof | Outcome::NeedsYes(_) | Outcome::Refused(_))
+    }
+}
+
+/// The gate's say for one way in: `true` when the signer must prove the key.
 fn gate(store: &mut HouseholdStore, claimed: &PublicKey, way: Way, now: u64) -> Result<bool, Outcome> {
     let v = verdict(store.household(), claimed);
     match v {
+        Verdict::Restricted => Err(Outcome::Unavailable(HOUSEHOLD_UNREADABLE)),
         // `false`: no proof needed (no admin here).
         Verdict::Open => Ok(false),
         Verdict::NeedsYes => Err(Outcome::NeedsYes(ask_request(store, claimed, now))),
         Verdict::Prove { ask_each_time } => match way {
-            Way::Restore if ask_each_time => Err(Outcome::Refused(ASK_EACH_TIME)),
+            Way::Restore { .. } if ask_each_time => Err(Outcome::Refused(ASK_EACH_TIME)),
+            Way::Restore { signer_scoped: false } => Err(Outcome::Refused(SESSION_ENDED)),
             Way::Fresh { signer_scoped: false } => Err(Outcome::Refused(QR_ONLY)),
             _ => Ok(true),
         },
     }
 }
 
-/// Finish a sign-in (or a restore) for `claimed`: the gate, then the proof, then the gate again
-/// (the household may have moved while the signer answered), and only then `commit` (the write
-/// that makes it real: `None` when the attempt went stale). On a machine with no admin it is
-/// `commit` alone, as before S10.
+/// How the owner a commit publishes was established.
+fn provenance(way: Way, proved: bool) -> Provenance {
+    match (proved, way) {
+        (true, _) => Provenance::Challenged,
+        (false, Way::Fresh { signer_scoped: true }) => Provenance::LiveQr,
+        (false, Way::Fresh { signer_scoped: false }) => Provenance::Open,
+        (false, Way::Restore { .. }) => Provenance::OfflineCache,
+    }
+}
+
+/// Finish a sign-in (or a restore) for `claimed`: the gate, then the proof when it needs one,
+/// then, under the household writers' lock, the gate again on the files as they are now and
+/// `commit` (the write that makes it real, told how the owner was established; `None` when the
+/// attempt went stale). A claim or revoke by another copy of the game therefore lands before the
+/// final read or after the commit, never between (S10a G2b-fix item 7). If the read under the lock
+/// newly needs a proof, the lock is let go, the proof obtained, and it is tried once more. On a
+/// machine with no admin there is no proof, as before S10.
 pub async fn finish<S, C>(
     signer: &S,
     claimed: &PublicKey,
@@ -281,27 +387,68 @@ pub async fn finish<S, C>(
 ) -> Outcome
 where
     S: NostrSigner,
-    C: FnOnce() -> Option<Result<(), String>>,
+    C: FnOnce(Provenance) -> Option<Result<(), String>>,
 {
-    match gate(store, claimed, way, now) {
-        Err(refused) => return refused,
-        Ok(false) => {}
-        Ok(true) => {
-            match prove_possession(signer, claimed, now).await {
-                Ok(()) => {}
-                Err(ProofError::Mismatch) => return Outcome::NoProof,
-                Err(ProofError::Signer(e)) => return Outcome::Failed(e),
+    let mut commit = Some(commit);
+    let mut proved = false;
+    for _ in 0..2 {
+        match gate(store, claimed, way, now) {
+            Err(refused) => return refused,
+            Ok(true) if !proved => {
+                match prove_possession(signer, claimed, now).await {
+                    Ok(()) => {}
+                    Err(ProofError::Mismatch) => return Outcome::NoProof,
+                    Err(ProofError::Signer(e)) => return Outcome::Failed(e),
+                }
+                proved = true;
             }
-            if let Err(refused) = gate(store, claimed, way, now) {
-                return refused;
-            }
+            Ok(_) => {}
+        }
+        let decided = store.under_writers_lock(|store| match gate(store, claimed, way, now) {
+            Err(refused) => Some(refused),
+            Ok(true) if !proved => None,
+            Ok(_) => Some(match commit.take().and_then(|c| c(provenance(way, proved))) {
+                None => Outcome::Stale,
+                Some(Ok(())) => Outcome::Committed,
+                Some(Err(e)) => Outcome::Failed(JoinAuthError::Other(e)),
+            }),
+        });
+        match decided {
+            Err(e) => return Outcome::Failed(JoinAuthError::Other(format!("{e:?}"))),
+            Ok(Some(out)) => return out,
+            Ok(None) => {}
         }
     }
-    match commit() {
-        None => Outcome::Stale,
-        Some(Ok(())) => Outcome::Committed,
-        Some(Err(e)) => Outcome::Failed(JoinAuthError::Other(e)),
+    Outcome::Failed(JoinAuthError::Other("the household changed during the sign-in; please try again".to_string()))
+}
+
+/// Confirm the session `loaded` (read once, by the restore) for `claimed`: the gate judges its own
+/// scope, the challenge goes to its signer, and the owner `publish`ed is bound to exactly it. A
+/// definitive refusal clears the files under the writers' lock, only if they are still that
+/// session and that identity (a newer pairing written since by another copy survives).
+pub async fn confirm_restore<S, P>(
+    signer: &S,
+    loaded: &Loaded,
+    claimed: &PublicKey,
+    store: &mut HouseholdStore,
+    paths: &SignInPaths,
+    now: u64,
+    publish: P,
+) -> Outcome
+where
+    S: NostrSigner,
+    P: FnOnce(Binding) -> Option<Result<(), String>>,
+{
+    let owner = claimed.to_hex();
+    let way = Way::Restore { signer_scoped: loaded.scoped };
+    let out = finish(signer, claimed, way, store, now, |provenance| {
+        publish(Binding { owner: owner.clone(), session: Some(loaded.id), provenance })
+    })
+    .await;
+    if out.clears_a_restore() {
+        let _ = store.under_writers_lock(|_| paths.clear_if_still(Some(loaded.id), &owner));
     }
+    out
 }
 
 // ─── Startup ────────────────────────────────────────────────────────────────
@@ -311,73 +458,109 @@ where
 pub enum Startup {
     /// No cached identity.
     Guest,
-    /// No admin here: publish it now, offline, as before S10.
+    /// No admin here: published now, offline, as before S10.
     Publish(String),
     /// An admin here: stay signed out until the signer answers the challenge for this key.
     Confirm(String),
     /// Not approved here: signed out (the files are cleared), with the "Ask".
     NeedsYes(Request),
-    /// Never restored (an "ask each time" admin, or a session the signer never scoped): signed out,
-    /// the files cleared.
+    /// Never restored: an "ask each time" admin or a session the signer never scoped (signed out,
+    /// the files cleared), or no session to confirm with or an unusable cached key (signed out,
+    /// the files kept).
     NotRestored,
+    /// A household file cannot be read: signed out, nothing published, the files kept.
+    Unavailable,
 }
 
 /// Decide the cached identity at startup, before anything publishes it as owner or opens its
-/// stores. Offline: file reads only.
-pub fn startup(store: &mut HouseholdStore, paths: &SignInPaths, now: u64) -> Startup {
+/// stores. Offline: file reads only. Runs under the household writers' lock, and `publish` (the
+/// owner, bound to the session read here) is called inside it, so a claim by another copy is
+/// either seen here or made after the publication (and then met by the live check).
+pub fn startup<P: FnOnce(Binding)>(store: &mut HouseholdStore, paths: &SignInPaths, now: u64, publish: P) -> Startup {
+    store.under_writers_lock(|store| startup_locked(store, paths, now, publish)).unwrap_or(Startup::Unavailable)
+}
+
+fn startup_locked<P: FnOnce(Binding)>(store: &mut HouseholdStore, paths: &SignInPaths, now: u64, publish: P) -> Startup {
     let identity = native_signer::load_identity_from(&paths.identity);
     let Some(hex) = identity.pubkey_hex().map(str::to_string) else {
         return Startup::Guest;
     };
-    if !store.household().has_admin() {
-        return Startup::Publish(hex);
-    }
     let Ok(claimed) = PublicKey::from_hex(&hex) else {
-        paths.clear();
         return Startup::NotRestored;
     };
-    if paths.session_file() != SessionFile::Scoped {
-        // Nothing to confirm with, or a pairing ended at the first claim.
-        paths.clear();
-        return Startup::NotRestored;
-    }
-    match gate(store, &claimed, Way::Restore, now) {
-        Ok(_) => Startup::Confirm(hex),
-        Err(Outcome::NeedsYes(ask)) => {
-            paths.clear();
+    let session = paths.read_session();
+    match verdict(store.household(), &claimed) {
+        Verdict::Restricted => Startup::Unavailable,
+        Verdict::Open => {
+            publish(Binding { owner: hex.clone(), session: session.id(), provenance: Provenance::OfflineCache });
+            Startup::Publish(hex)
+        }
+        Verdict::NeedsYes => {
+            let ask = ask_request(store, &claimed, now);
+            paths.clear_if_still(session.id(), &hex);
             Startup::NeedsYes(ask)
         }
-        Err(_) => {
-            paths.clear();
-            Startup::NotRestored
-        }
+        Verdict::Prove { ask_each_time } => match &session {
+            SessionRead::Absent | SessionRead::Unreadable => Startup::NotRestored,
+            SessionRead::Present(l) if !l.scoped || ask_each_time => {
+                // A pairing ended at the first claim, or an admin who asked to be asked each time.
+                paths.clear_if_still(Some(l.id), &hex);
+                Startup::NotRestored
+            }
+            SessionRead::Present(_) => Startup::Confirm(hex),
+        },
     }
 }
 
 /// `native_signer::init_identity` on this machine: decide, publish only what may be published now,
-/// and start the confirmation for a restore. Returns who is signed in now.
+/// and start the confirmation for a restore. Returns who is signed in now. Also what the live
+/// check runs to confirm again an owner it signed out ([`Live::Confirm`]).
 pub fn boot_identity() -> NativeIdentity {
     let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
-    match startup(&mut store, &SignInPaths::for_this_machine(), unix_now()) {
-        Startup::Publish(hex) => {
-            native_signer::set_owner_pubkey(Some(hex.clone()));
-            NativeIdentity::SignedIn { pubkey_hex: hex }
-        }
+    match startup(&mut store, &SignInPaths::for_this_machine(), unix_now(), native_signer::publish_owner) {
+        Startup::Publish(hex) => NativeIdentity::SignedIn { pubkey_hex: hex },
         Startup::Confirm(hex) => {
-            native_signer::set_owner_pubkey(None);
+            native_signer::clear_owner();
             crate::native_signin::start_restore(hex);
             NativeIdentity::Guest
         }
         Startup::NeedsYes(ask) => {
-            native_signer::set_owner_pubkey(None);
+            native_signer::clear_owner();
             crate::native_signin::show_needs_approval(ask);
             NativeIdentity::Guest
         }
-        Startup::Guest | Startup::NotRestored => {
-            native_signer::set_owner_pubkey(None);
+        Startup::Guest | Startup::NotRestored | Startup::Unavailable => {
+            native_signer::clear_owner();
             NativeIdentity::Guest
         }
     }
+}
+
+/// The modes that start no player identity (S10a G2b-fix item 11): a dedicated server, the
+/// operator's provisioning and admin commands, and the headless screenshot and texture tools. They
+/// dispatch before the startup gate, so they never prompt a phone or clear a sign-in.
+pub const NON_INTERACTIVE_MODES: &[&str] = &[
+    "--keep-world",
+    "--pair-server",
+    "--refresh-delegation",
+    "--show-connect",
+    "--admin",
+    "--admin-publish",
+    "--admin-sign",
+    "--server",
+    "--screenshot",
+    "--shot-lobby",
+    "--shot-signin",
+    "--shot-painter",
+    "--shot-workshop",
+    "--shot-3p",
+    "--dump-textures",
+];
+
+/// Whether a start with `args` runs the player's identity services (the startup gate, the
+/// persona's stores, the contacts sync). The only thing `run` asks.
+pub fn starts_player_identity(args: &[String]) -> bool {
+    !args.iter().any(|a| NON_INTERACTIVE_MODES.contains(&a.as_str()))
 }
 
 // ─── While signed in ────────────────────────────────────────────────────────
@@ -386,24 +569,46 @@ pub fn boot_identity() -> NativeIdentity {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Live {
     Keep,
-    /// A play session the signer was never asked to scope, on a machine that now has an admin.
+    /// A play session the signer was never asked to scope, on a machine that now has an admin:
+    /// signed out and its files cleared.
     End,
-    /// No longer approved here (an admin appeared, or the approval was withdrawn): signed out.
+    /// No longer approved here (an admin appeared, or the approval was withdrawn): signed out and
+    /// the files cleared.
     SignOut(Request),
+    /// The household now needs proof and this owner never gave one in this process (published
+    /// from the offline cache, or a pasted pairing): signed out here, the files kept, and the
+    /// startup confirmation run.
+    Confirm,
+    /// Signed out here, the files kept: a household file cannot be read, or the session on disk
+    /// is gone or is not the one this owner was confirmed with.
+    Hold(&'static str),
 }
 
-/// Ask the household about `owner`, signed in now.
-pub fn live_check(store: &mut HouseholdStore, owner: &PublicKey, paths: &SignInPaths, now: u64) -> Live {
-    if !store.household().has_admin() {
-        return Live::Keep;
+/// Ask the household about `bound`, the owner signed in now. Restricted first; with no admin
+/// nothing changes; with an admin the session on disk must be the bound one and scoped (`Missing`
+/// and unscoped never pass), the owner approved, and established by a live QR pairing or a
+/// challenge (D-G2b-1: the claimer's own QR pairing, live at the claim, is kept).
+pub fn live_check(store: &mut HouseholdStore, bound: &Binding, paths: &SignInPaths, now: u64) -> Live {
+    let Ok(owner) = PublicKey::from_hex(&bound.owner) else {
+        return Live::Hold(SIGNED_OUT_HERE);
+    };
+    match verdict(store.household(), &owner) {
+        Verdict::Restricted => return Live::Hold(HOUSEHOLD_UNREADABLE),
+        Verdict::Open => return Live::Keep,
+        Verdict::NeedsYes | Verdict::Prove { .. } => {}
     }
-    if paths.session_file() == SessionFile::Unscoped {
-        return Live::End;
+    match paths.read_session() {
+        SessionRead::Present(l) if Some(l.id) == bound.session => {
+            if !l.scoped {
+                return Live::End;
+            }
+        }
+        _ => return Live::Hold(SIGNED_OUT_HERE),
     }
-    let v = verdict(store.household(), owner);
-    match v {
-        Verdict::NeedsYes => Live::SignOut(ask_request(store, owner, now)),
-        Verdict::Open | Verdict::Prove { .. } => Live::Keep,
+    match verdict(store.household(), &owner) {
+        Verdict::NeedsYes => Live::SignOut(ask_request(store, &owner, now)),
+        Verdict::Prove { .. } if !bound.provenance.proven() => Live::Confirm,
+        _ => Live::Keep,
     }
 }
 
@@ -435,8 +640,8 @@ impl HouseholdWatch {
         self.next = Some(t + WATCH_EVERY);
         let store = self.store.get_or_insert_with(|| HouseholdStore::open(AdminPaths::for_this_machine()));
         let mut out = WatchTick::default();
-        if let Some(owner) = current_owner() {
-            match live_check(store, &owner, &SignInPaths::for_this_machine(), now) {
+        if let Some(bound) = native_signer::binding() {
+            match live_check(store, &bound, &SignInPaths::for_this_machine(), now) {
                 Live::Keep => {}
                 Live::End => {
                     crate::native_signin::sign_out();
@@ -446,6 +651,15 @@ impl HouseholdWatch {
                     crate::native_signin::sign_out();
                     crate::native_signin::show_needs_approval(ask);
                     out.signed_out = Some(NEEDS_YES);
+                }
+                Live::Confirm => {
+                    crate::native_signin::sign_out_here();
+                    boot_identity();
+                    out.signed_out = Some(CONFIRM_AGAIN);
+                }
+                Live::Hold(why) => {
+                    crate::native_signin::sign_out_here();
+                    out.signed_out = Some(why);
                 }
             }
         }

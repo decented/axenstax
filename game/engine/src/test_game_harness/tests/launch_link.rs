@@ -18,7 +18,6 @@ struct SignedIn;
 impl SignedIn {
     fn new() -> Self {
         cache_identity_to(&identity_path(), &"1".repeat(64)).unwrap();
-        crate::signet::native_signer::set_owner_pubkey(Some("1".repeat(64)));
         let _ = std::fs::create_dir_all(keeps_file().parent().unwrap());
         let stored = signet_nip46_client::PersistedSession {
             app_secret_key: "a".repeat(64),
@@ -26,13 +25,14 @@ impl SignedIn {
             scope: None,
         };
         save_session_to(&session_path(), &stored).unwrap();
+        crate::signet::native_signer::bind_owner_for_test(&"1".repeat(64));
         SignedIn
     }
 }
 
 impl Drop for SignedIn {
     fn drop(&mut self) {
-        crate::signet::native_signer::set_owner_pubkey(None);
+        crate::signet::native_signer::clear_owner();
         let _ = clear_identity_at(&identity_path());
         let _ = clear_session_at(&session_path());
         let _ = std::fs::remove_file(keeps_file());

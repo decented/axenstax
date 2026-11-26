@@ -42,8 +42,8 @@ fn keeper<'a>(
     session: &'a PersistedSession,
     hex: &'a str,
     wrote: &'a Cell<bool>,
-) -> impl FnOnce() -> Option<Result<(), String>> + 'a {
-    move || {
+) -> impl FnOnce(Provenance) -> Option<Result<(), String>> + 'a {
+    move |_| {
         wrote.set(true);
         Some(save_session_to(&paths.session, session).and_then(|()| cache_identity_to(&paths.identity, hex)))
     }
@@ -104,6 +104,7 @@ impl NostrSigner for Liar {
 }
 
 const FRESH: Way = Way::Fresh { signer_scoped: true };
+const RESTORE: Way = Way::Restore { signer_scoped: true };
 
 #[tokio::test]
 async fn a_new_persona_cannot_sign_in_until_an_admin_approves() {
@@ -135,7 +136,7 @@ async fn a_new_persona_cannot_sign_in_until_an_admin_approves() {
     assert_eq!(out, Outcome::Committed);
     let sibling = Keys::generate();
     let wrote = Cell::new(false);
-    let out = finish(&sibling, &sibling.public_key(), FRESH, &mut rig.store, now(), || {
+    let out = finish(&sibling, &sibling.public_key(), FRESH, &mut rig.store, now(), |_| {
         wrote.set(true);
         Some(Ok(()))
     })
@@ -146,7 +147,7 @@ async fn a_new_persona_cannot_sign_in_until_an_admin_approves() {
     let mut open = Rig::new("g2b-new-persona-open");
     let cannot_sign = Liar { reports: pk, keys: Keys::generate(), forge: true };
     let wrote = Cell::new(false);
-    let out = finish(&cannot_sign, &pk, Way::Fresh { signer_scoped: false }, &mut open.store, now(), || {
+    let out = finish(&cannot_sign, &pk, Way::Fresh { signer_scoped: false }, &mut open.store, now(), |_| {
         wrote.set(true);
         Some(Ok(()))
     })
@@ -198,13 +199,13 @@ async fn a_substituted_identity_cache_opens_nothing() {
     signed_in_before(&paths, &a.public_key(), true);
 
     // Startup publishes nothing: it only asks for the confirmation.
-    assert_eq!(startup(&mut rig.store, &paths, now()), Startup::Confirm(a.public_key().to_hex()));
+    assert_eq!(startup(&mut rig.store, &paths, now(), |_| {}), Startup::Confirm(a.public_key().to_hex()));
 
     // B's signer answers as B (and a forged answer naming A fails too).
     for forge in [false, true] {
         let behind = Liar { reports: b.public_key(), keys: b.clone(), forge };
         let published = Cell::new(false);
-        let out = finish(&behind, &a.public_key(), Way::Restore, &mut rig.store, now(), || {
+        let out = finish(&behind, &a.public_key(), RESTORE, &mut rig.store, now(), |_| {
             published.set(true);
             Some(Ok(()))
         })
@@ -216,7 +217,7 @@ async fn a_substituted_identity_cache_opens_nothing() {
 
     // Control: A's own signer confirms A.
     let published = Cell::new(false);
-    let out = finish(&a, &a.public_key(), Way::Restore, &mut rig.store, now(), || {
+    let out = finish(&a, &a.public_key(), RESTORE, &mut rig.store, now(), |_| {
         published.set(true);
         Some(Ok(()))
     })
@@ -240,12 +241,12 @@ async fn ask_each_time_is_not_restored_on_restart() {
 
     // The game closes and opens again: not restored, and the files go.
     rig.restart();
-    assert_eq!(startup(&mut rig.store, &paths, now()), Startup::NotRestored);
+    assert_eq!(startup(&mut rig.store, &paths, now(), |_| {}), Startup::NotRestored);
     assert!(nothing_on_disk(&paths));
     // A restore asked for anyway is refused before the signer is asked.
     let asked = Liar { reports: apk, keys: Keys::generate(), forge: true };
     let published = Cell::new(false);
-    let out = finish(&asked, &apk, Way::Restore, &mut rig.store, now(), || {
+    let out = finish(&asked, &apk, RESTORE, &mut rig.store, now(), |_| {
         published.set(true);
         Some(Ok(()))
     })
@@ -258,7 +259,7 @@ async fn ask_each_time_is_not_restored_on_restart() {
     let p = paths_of(&other);
     other.claim(&admin).unwrap();
     signed_in_before(&p, &apk, true);
-    assert_eq!(startup(&mut other.store, &p, now()), Startup::Confirm(ahex));
+    assert_eq!(startup(&mut other.store, &p, now(), |_| {}), Startup::Confirm(ahex));
 }
 
 #[test]
@@ -269,17 +270,19 @@ fn a_restored_unapproved_identity_is_not_published_after_an_admin_appears() {
     signed_in_before(&paths, &p, true);
 
     // No admin: published at once, offline, as before S10.
-    assert_eq!(startup(&mut rig.store, &paths, now()), Startup::Publish(p.to_hex()));
-    assert_eq!(live_check(&mut rig.store, &p, &paths, now()), Live::Keep);
+    let mut published = None;
+    assert_eq!(startup(&mut rig.store, &paths, now(), |b| published = Some(b)), Startup::Publish(p.to_hex()));
+    let bound = published.expect("published under the lock");
+    assert_eq!(live_check(&mut rig.store, &bound, &paths, now()), Live::Keep);
 
     // Someone else becomes the admin. While P plays, the watch's check signs P out.
     let admin = Keys::generate();
     rig.claim(&admin).unwrap();
-    assert!(matches!(live_check(&mut rig.store, &p, &paths, now()), Live::SignOut(_)));
+    assert!(matches!(live_check(&mut rig.store, &bound, &paths, now()), Live::SignOut(_)));
 
     // At the next start P is not published, and is told why.
     rig.restart();
-    let s = startup(&mut rig.store, &paths, now());
+    let s = startup(&mut rig.store, &paths, now(), |_| {});
     let Startup::NeedsYes(ask) = s else { panic!("{s:?}") };
     assert_eq!(ask.body, Body::Approve { subject: p, contact: None });
     assert!(nothing_on_disk(&paths), "signed out");
@@ -294,16 +297,21 @@ fn a_pasted_session_is_ended_when_an_admin_claims() {
     assert_eq!(paths.session_file(), SessionFile::Unscoped);
 
     // No admin: it plays as before.
-    assert_eq!(startup(&mut rig.store, &paths, now()), Startup::Publish(p.public_key().to_hex()));
-    assert_eq!(live_check(&mut rig.store, &p.public_key(), &paths, now()), Live::Keep);
+    let mut published = None;
+    assert_eq!(
+        startup(&mut rig.store, &paths, now(), |b| published = Some(b)),
+        Startup::Publish(p.public_key().to_hex())
+    );
+    let bound = published.unwrap();
+    assert_eq!(live_check(&mut rig.store, &bound, &paths, now()), Live::Keep);
 
     // The first admin claims (here the same persona): the pasted session ends all the same.
     rig.claim(&p).unwrap();
-    assert_eq!(live_check(&mut rig.store, &p.public_key(), &paths, now()), Live::End);
+    assert_eq!(live_check(&mut rig.store, &bound, &paths, now()), Live::End);
 
     // And it is never restored.
     rig.restart();
-    assert_eq!(startup(&mut rig.store, &paths, now()), Startup::NotRestored);
+    assert_eq!(startup(&mut rig.store, &paths, now(), |_| {}), Startup::NotRestored);
     assert!(nothing_on_disk(&paths));
 }
 
@@ -313,7 +321,7 @@ async fn a_pasted_pairing_is_refused_on_an_administered_machine() {
     let p = Keys::generate();
     rig.claim(&p).unwrap();
     let wrote = Cell::new(false);
-    let out = finish(&p, &p.public_key(), Way::Fresh { signer_scoped: false }, &mut rig.store, now(), || {
+    let out = finish(&p, &p.public_key(), Way::Fresh { signer_scoped: false }, &mut rig.store, now(), |_| {
         wrote.set(true);
         Some(Ok(()))
     })
@@ -446,4 +454,448 @@ fn an_unapproved_contact_is_not_admitted() {
     assert_eq!(approvals_for(rig.store.household(), Some(&admin.public_key())), Approvals::NotNeeded);
     let mut open = Rig::new("g2b-unapproved-open");
     assert_eq!(approvals_for(open.store.household(), Some(&c)), Approvals::NotNeeded);
+}
+
+// ─── G2b-fix: the review's items 1 to 3 and 7 to 11 ─────────────────────────
+
+use std::path::Path;
+use std::time::Duration;
+
+use crate::signet::native_signer::{restore_bound_from, Bound};
+
+/// `grants.json` damaged: the restricted policy (an unreadable household file).
+fn damage_grants(rig: &Rig) {
+    std::fs::create_dir_all(rig.paths.grants.parent().unwrap()).unwrap();
+    std::fs::write(&rig.paths.grants, b"{").unwrap();
+}
+
+/// The owner `pk` bound to the session on disk at `paths` now.
+fn bound(paths: &SignInPaths, pk: &PublicKey, provenance: Provenance) -> Binding {
+    Binding { owner: pk.to_hex(), session: paths.read_session().id(), provenance }
+}
+
+/// The session on disk, read once.
+fn read_now(paths: &SignInPaths) -> Loaded {
+    match paths.read_session() {
+        SessionRead::Present(l) => l,
+        _ => panic!("a session on disk"),
+    }
+}
+
+/// Whether another open of the writers' lock file is kept out (the lock is held).
+fn lock_held(path: &Path) -> bool {
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).unwrap();
+    match f.try_lock() {
+        Ok(()) => {
+            let _ = f.unlock();
+            false
+        }
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
+/// A signer for the restore tests: `silent` never answers (offline); otherwise it answers
+/// honestly as `keys`. `repair`: while it is asked, another copy of the game writes this pairing.
+#[derive(Debug)]
+struct Odd {
+    keys: Keys,
+    silent: bool,
+    repair: Option<(SignInPaths, PersistedSession, String)>,
+}
+
+impl NostrSigner for Odd {
+    fn backend(&self) -> SignerBackend<'_> {
+        SignerBackend::Keys
+    }
+    fn get_public_key(&self) -> BoxedFuture<'_, Result<PublicKey, SignerError>> {
+        let pk = self.keys.public_key();
+        Box::pin(async move { Ok(pk) })
+    }
+    fn sign_event(&self, unsigned: UnsignedEvent) -> BoxedFuture<'_, Result<Event, SignerError>> {
+        if let Some((paths, session, owner)) = &self.repair {
+            save_session_to(&paths.session, session).unwrap();
+            cache_identity_to(&paths.identity, owner).unwrap();
+        }
+        if self.silent {
+            return Box::pin(async { Err(SignerError::backend(std::io::Error::other("timed out"))) });
+        }
+        let mut u = unsigned;
+        u.pubkey = self.keys.public_key();
+        u.id = None;
+        self.keys.sign_event(u)
+    }
+    fn nip04_encrypt<'a>(&'a self, pk: &'a PublicKey, c: &'a str) -> BoxedFuture<'a, Result<String, SignerError>> {
+        self.keys.nip04_encrypt(pk, c)
+    }
+    fn nip04_decrypt<'a>(&'a self, pk: &'a PublicKey, c: &'a str) -> BoxedFuture<'a, Result<String, SignerError>> {
+        self.keys.nip04_decrypt(pk, c)
+    }
+    fn nip44_encrypt<'a>(&'a self, pk: &'a PublicKey, c: &'a str) -> BoxedFuture<'a, Result<String, SignerError>> {
+        self.keys.nip44_encrypt(pk, c)
+    }
+    fn nip44_decrypt<'a>(&'a self, pk: &'a PublicKey, c: &'a str) -> BoxedFuture<'a, Result<String, SignerError>> {
+        self.keys.nip44_decrypt(pk, c)
+    }
+}
+
+/// Item 1 (D-G2b-3, D-G2b-4): an unreadable household is checked before the no-admin and admin
+/// branches at startup, at sign-in (QR and paste) and in the live check: nobody is published,
+/// nothing is written, and the sign-in files are kept.
+#[tokio::test]
+async fn a_restricted_household_lets_nobody_in_and_keeps_the_sign_in() {
+    // No membership at all, and grants.json unreadable: there is no admin.
+    let mut rig = Rig::new("g2bfix-restricted-open");
+    let paths = paths_of(&rig);
+    let p = Keys::generate();
+    signed_in_before(&paths, &p.public_key(), true);
+    damage_grants(&rig);
+    assert!(rig.store.household().restricted() && !rig.store.household().has_admin());
+    let published = Cell::new(false);
+    assert_eq!(startup(&mut rig.store, &paths, now(), |_| published.set(true)), Startup::Unavailable);
+    assert!(!published.get(), "nothing published");
+    assert!(paths.session.exists() && paths.identity.exists(), "the files kept");
+    for way in [FRESH, Way::Fresh { signer_scoped: false }] {
+        let wrote = Cell::new(false);
+        let out = finish(&p, &p.public_key(), way, &mut rig.store, now(), |_| {
+            wrote.set(true);
+            Some(Ok(()))
+        })
+        .await;
+        assert_eq!(out, Outcome::Unavailable(HOUSEHOLD_UNREADABLE), "{way:?}");
+        assert!(!wrote.get(), "nothing written ({way:?})");
+    }
+    let b = bound(&paths, &p.public_key(), Provenance::LiveQr);
+    assert_eq!(live_check(&mut rig.store, &b, &paths, now()), Live::Hold(HOUSEHOLD_UNREADABLE));
+
+    // An admin, and grants.json unreadable: the admin is not let in either.
+    let mut adm = Rig::new("g2bfix-restricted-admin");
+    let ap = paths_of(&adm);
+    let admin = Keys::generate();
+    adm.claim(&admin).unwrap();
+    signed_in_before(&ap, &admin.public_key(), true);
+    damage_grants(&adm);
+    assert_eq!(startup(&mut adm.store, &ap, now(), |_| {}), Startup::Unavailable);
+    assert!(ap.session.exists() && ap.identity.exists());
+    let out = finish(&admin, &admin.public_key(), FRESH, &mut adm.store, now(), |_| Some(Ok(()))).await;
+    assert_eq!(out, Outcome::Unavailable(HOUSEHOLD_UNREADABLE));
+    let b = bound(&ap, &admin.public_key(), Provenance::Challenged);
+    assert_eq!(live_check(&mut adm.store, &b, &ap, now()), Live::Hold(HOUSEHOLD_UNREADABLE));
+
+    // Control: fixed, the same cached sign-in is published again, offline.
+    std::fs::remove_file(&rig.paths.grants).unwrap();
+    assert_eq!(startup(&mut rig.store, &paths, now(), |_| {}), Startup::Publish(p.public_key().to_hex()));
+}
+
+/// Item 2: an owner published from the offline cache never proved the key in this game, so at
+/// the first claim it is signed out and confirmed again; `Missing` never passes; a QR pairing
+/// made live before the claim is kept (D-G2b-1).
+#[tokio::test]
+async fn an_owner_from_the_offline_cache_is_confirmed_again_at_the_first_claim() {
+    let mut rig = Rig::new("g2bfix-provenance");
+    let paths = paths_of(&rig);
+    let p = Keys::generate();
+    signed_in_before(&paths, &p.public_key(), true);
+    let mut published = None;
+    assert_eq!(startup(&mut rig.store, &paths, now(), |b| published = Some(b)), Startup::Publish(p.public_key().to_hex()));
+    let cached = published.unwrap();
+    assert_eq!(cached.provenance, Provenance::OfflineCache);
+
+    // P claims (so P is an admin): the cached owner is not kept as it is.
+    rig.claim(&p).unwrap();
+    assert_eq!(live_check(&mut rig.store, &cached, &paths, now()), Live::Confirm);
+    // The confirmation it goes through asks the signer.
+    assert_eq!(startup(&mut rig.store, &paths, now(), |_| {}), Startup::Confirm(p.public_key().to_hex()));
+
+    // Confirmed, it is kept; with its session gone (`Missing`) it is not.
+    let proven = Binding { provenance: Provenance::Challenged, ..cached.clone() };
+    assert_eq!(live_check(&mut rig.store, &proven, &paths, now()), Live::Keep);
+    let kept = std::fs::read(&paths.session).unwrap();
+    std::fs::remove_file(&paths.session).unwrap();
+    assert_eq!(live_check(&mut rig.store, &proven, &paths, now()), Live::Hold(SIGNED_OUT_HERE));
+    std::fs::write(&paths.session, kept).unwrap();
+
+    // Control (D-G2b-1): the claimer's QR pairing, made live in this game before the claim, stays.
+    let mut open = Rig::new("g2bfix-provenance-qr");
+    let op = paths_of(&open);
+    let q = Keys::generate();
+    let (qhex, qsession) = (q.public_key().to_hex(), a_session(true));
+    let got = Cell::new(None);
+    let out = finish(&q, &q.public_key(), FRESH, &mut open.store, now(), |provenance| {
+        got.set(Some(provenance));
+        Some(save_session_to(&op.session, &qsession).and_then(|()| cache_identity_to(&op.identity, &qhex)))
+    })
+    .await;
+    assert_eq!(out, Outcome::Committed);
+    assert_eq!(got.get(), Some(Provenance::LiveQr));
+    open.claim(&q).unwrap();
+    let live = bound(&op, &q.public_key(), Provenance::LiveQr);
+    assert_eq!(live_check(&mut open.store, &live, &op, now()), Live::Keep);
+}
+
+/// Item 3 (D-G2b-6), two copies of the game on one profile: copy A confirmed A; copy B then pairs
+/// B. A never uses B's session (not for a join, not for a Keep), and a join goes out only signed
+/// by the owner A published.
+#[test]
+fn a_game_signs_only_as_the_owner_it_confirmed() {
+    let rig = Rig::new("g2bfix-binding");
+    let paths = paths_of(&rig);
+    let (a, b) = (Keys::generate(), Keys::generate());
+    signed_in_before(&paths, &a.public_key(), true);
+    let copy_a = bound(&paths, &a.public_key(), Provenance::Challenged);
+    assert!(matches!(restore_bound_from(&paths.session, Some(&copy_a), play_scope()), Ok(Bound::Signer(_))));
+    assert!(crate::keeps::signed_in_as(&copy_a, &paths.identity, &paths.session));
+
+    signed_in_before(&paths, &b.public_key(), true);
+    assert!(
+        matches!(restore_bound_from(&paths.session, Some(&copy_a), play_scope()), Ok(Bound::Mismatch)),
+        "B's session is never used by A"
+    );
+    assert!(!crate::keeps::signed_in_as(&copy_a, &paths.identity, &paths.session));
+    let copy_b = bound(&paths, &b.public_key(), Provenance::Challenged);
+    assert!(crate::keeps::signed_in_as(&copy_b, &paths.identity, &paths.session));
+
+    let join = |signer: Keys, owner: [u8; 32], owner_now: Option<[u8; 32]>| {
+        let drive = crate::signet::native_signer::join_sign_driver(signer, owner, move || owner_now);
+        drive("ab".repeat(32), "axenstax-join:test".to_string()).recv_timeout(Duration::from_secs(20)).unwrap()
+    };
+    let (ab, bb) = (a.public_key().to_bytes(), b.public_key().to_bytes());
+    assert!(join(b.clone(), ab, Some(ab)).is_err(), "a join signed by another persona never goes out");
+    assert!(join(a.clone(), ab, None).is_err(), "signed out while it was signing");
+    assert!(join(a.clone(), ab, Some(bb)).is_err(), "another owner published while it was signing");
+    let signed = join(a.clone(), ab, Some(ab)).unwrap();
+    assert_eq!(signed.auth_event.pubkey, ab);
+}
+
+/// Item 7: the final policy read and the commit run under the household writers' lock (the open
+/// path, the admin path after the proof, and startup's cached publication).
+#[tokio::test]
+async fn the_final_check_and_the_commit_hold_the_household_lock() {
+    let mut open = Rig::new("g2bfix-lock-open");
+    let lock = open.store.lock_path();
+    let p = Keys::generate();
+    let held = Cell::new(false);
+    let out = finish(&p, &p.public_key(), FRESH, &mut open.store, now(), |_| {
+        held.set(lock_held(&lock));
+        Some(Ok(()))
+    })
+    .await;
+    assert_eq!(out, Outcome::Committed);
+    assert!(held.get(), "the open path commits under the lock");
+    assert!(!lock_held(&lock), "and lets it go");
+
+    let mut adm = Rig::new("g2bfix-lock-admin");
+    let alock = adm.store.lock_path();
+    let admin = Keys::generate();
+    adm.claim(&admin).unwrap();
+    let held = Cell::new(false);
+    let out = finish(&admin, &admin.public_key(), FRESH, &mut adm.store, now(), |_| {
+        held.set(lock_held(&alock));
+        Some(Ok(()))
+    })
+    .await;
+    assert_eq!(out, Outcome::Committed);
+    assert!(held.get(), "the admin path commits under the lock");
+
+    let paths = paths_of(&open);
+    signed_in_before(&paths, &p.public_key(), true);
+    let held = Cell::new(false);
+    assert_eq!(
+        startup(&mut open.store, &paths, now(), |_| held.set(lock_held(&lock))),
+        Startup::Publish(p.public_key().to_hex())
+    );
+    assert!(held.get(), "startup publishes under the lock");
+}
+
+/// Item 7, two copies on one profile: copy B's claim holds the writers' lock as copy A, which saw
+/// no admin, comes to commit. A meets the claim before it commits: the claimer is asked for the
+/// proof first (and is then challenge-confirmed); anybody else is refused, nothing kept.
+#[tokio::test]
+async fn a_claim_by_another_copy_during_a_sign_in_is_met_before_the_commit() {
+    for claimer_signs_in in [true, false] {
+        let mut rig = Rig::new(if claimer_signs_in { "g2bfix-race-claimer" } else { "g2bfix-race-other" });
+        let admin = Keys::generate();
+        let who = if claimer_signs_in { admin.clone() } else { Keys::generate() };
+        let mut copy_b = HouseholdStore::open(rig.paths.clone());
+        let ev = sign_with(&admin, &Request::new(&copy_b.install_id(), now(), Body::AdminClaim { ask_each_time: false }));
+        let (tx, rx) = std::sync::mpsc::channel();
+        copy_b.pause_before_commit = Some(Box::new(move || {
+            let _ = tx.send(());
+            std::thread::sleep(Duration::from_millis(400));
+        }));
+        let b = std::thread::spawn(move || copy_b.add_record(ev));
+        rx.recv().unwrap();
+        assert!(!rig.store.household().has_admin(), "copy A starts with no admin");
+        let got = Cell::new(None);
+        let out = finish(&who, &who.public_key(), FRESH, &mut rig.store, now(), |provenance| {
+            got.set(Some(provenance));
+            Some(Ok(()))
+        })
+        .await;
+        b.join().unwrap().unwrap();
+        if claimer_signs_in {
+            assert_eq!(out, Outcome::Committed);
+            assert_eq!(got.get(), Some(Provenance::Challenged), "proved once the claim was seen");
+        } else {
+            assert!(matches!(out, Outcome::NeedsYes(_)), "{out:?}");
+            assert_eq!(got.get(), None, "nothing kept");
+        }
+    }
+}
+
+/// Item 8: the watch's fingerprint sees a household file edited in place with its length, time
+/// and inode unchanged (the change time moves), and one made unreadable by a chmod (the open
+/// probe): the restricted policy at once.
+#[test]
+fn a_household_file_changed_without_its_length_time_or_inode_moving_is_seen() {
+    let admin = Keys::generate();
+    let (child, x) = (Keys::generate().public_key(), Keys::generate().public_key());
+    let approved = |rig: &mut Rig| {
+        matches!(approvals_for(rig.store.household(), Some(&child)),
+            Approvals::Needed { ref approved, .. } if approved.contains(&x.to_bytes()))
+    };
+    let mut rig = Rig::new("g2bfix-fingerprint");
+    rig.claim(&admin).unwrap();
+    rig.add(&admin, Body::Approve { subject: child, contact: Some(x) }).unwrap();
+    let grants = rig.paths.grants.clone();
+    // A whole second, so a filesystem that keeps only seconds (ecryptfs) puts it back exactly.
+    let secs = std::fs::metadata(&grants).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let mtime = std::time::UNIX_EPOCH + Duration::from_secs(secs.as_secs());
+    std::fs::OpenOptions::new().write(true).open(&grants).unwrap().set_modified(mtime).unwrap();
+    assert!(approved(&mut rig), "read with that time");
+    let len = std::fs::metadata(&grants).unwrap().len();
+    // Past a second, for a filesystem whose change time keeps only seconds.
+    std::thread::sleep(Duration::from_millis(1100));
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().write(true).open(&grants).unwrap();
+        f.write_all(&vec![b' '; len as usize]).unwrap();
+        f.set_modified(mtime).unwrap();
+    }
+    let m = std::fs::metadata(&grants).unwrap();
+    assert_eq!((m.len(), m.modified().unwrap()), (len, mtime), "length and time as they were");
+    assert_eq!(approvals_for(rig.store.household(), Some(&child)), Approvals::nobody(), "seen: restricted");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut r = Rig::new("g2bfix-fingerprint-chmod");
+        r.claim(&admin).unwrap();
+        r.add(&admin, Body::Approve { subject: child, contact: Some(x) }).unwrap();
+        assert!(approved(&mut r));
+        std::fs::set_permissions(&r.paths.grants, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&r.paths.grants).is_err() {
+            // (Run as root a chmod does not stop the read.)
+            assert_eq!(approvals_for(r.store.household(), Some(&child)), Approvals::nobody(), "unreadable: restricted");
+        }
+        std::fs::set_permissions(&r.paths.grants, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(approved(&mut r), "readable again: the approval is back");
+    }
+}
+
+/// Item 9: a restore judges the scope of the session it read (not a second read of the file),
+/// and the owner it publishes is bound to that session; a session that replaced it on disk is not
+/// used, and is not cleared by the refusal.
+#[tokio::test]
+async fn a_restore_judges_and_binds_the_session_it_read() {
+    let mut rig = Rig::new("g2bfix-restore-scope");
+    let paths = paths_of(&rig);
+    let admin = Keys::generate();
+    rig.claim(&admin).unwrap();
+    let apk = admin.public_key();
+
+    signed_in_before(&paths, &apk, false);
+    let read = read_now(&paths);
+    save_session_to(&paths.session, &a_session(true)).unwrap();
+    assert_eq!(paths.session_file(), SessionFile::Scoped, "the file now says scoped");
+    let published = Cell::new(false);
+    let out = confirm_restore(&admin, &read, &apk, &mut rig.store, &paths, now(), |_| {
+        published.set(true);
+        Some(Ok(()))
+    })
+    .await;
+    assert_eq!(out, Outcome::Refused(SESSION_ENDED), "judged on the session it read");
+    assert!(!published.get());
+    assert!(paths.session.exists() && paths.identity.exists(), "the newer session is not the one refused");
+
+    let read = read_now(&paths);
+    save_session_to(&paths.session, &a_session(true)).unwrap();
+    let mut got = None;
+    let out = confirm_restore(&admin, &read, &apk, &mut rig.store, &paths, now(), |b| {
+        got = Some(b);
+        Some(Ok(()))
+    })
+    .await;
+    assert_eq!(out, Outcome::Committed);
+    let b = got.unwrap();
+    assert_eq!((b.session, b.provenance), (Some(read.id), Provenance::Challenged));
+    assert!(matches!(restore_bound_from(&paths.session, Some(&b), play_scope()), Ok(Bound::Mismatch)));
+}
+
+/// A restore of `loaded` for `claimed` on `rig`'s household.
+async fn restore_with(signer: Odd, loaded: Loaded, rig: &mut Rig, paths: &SignInPaths, claimed: PublicKey) -> Outcome {
+    confirm_restore(&signer, &loaded, &claimed, &mut rig.store, paths, now(), |_| Some(Ok(()))).await
+}
+
+/// Item 10: only a definitive refusal deletes the sign-in files, and only if they are still the
+/// session judged. No answer and an unreadable household keep them; a wrong answer clears them;
+/// a newer pairing written by another copy while the challenge ran survives.
+#[tokio::test]
+async fn only_a_definitive_refusal_clears_the_sign_in_and_only_the_one_judged() {
+    let mut rig = Rig::new("g2bfix-cleanup");
+    let paths = paths_of(&rig);
+    let admin = Keys::generate();
+    rig.claim(&admin).unwrap();
+    let apk = admin.public_key();
+
+    signed_in_before(&paths, &apk, true);
+    let silent = Odd { keys: admin.clone(), silent: true, repair: None };
+    let out = restore_with(silent, read_now(&paths), &mut rig, &paths, apk).await;
+    assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
+    assert!(paths.session.exists() && paths.identity.exists(), "no answer: kept");
+
+    let wrong = Odd { keys: Keys::generate(), silent: false, repair: None };
+    let out = restore_with(wrong, read_now(&paths), &mut rig, &paths, apk).await;
+    assert_eq!(out, Outcome::NoProof);
+    assert!(nothing_on_disk(&paths), "a wrong answer: cleared");
+
+    signed_in_before(&paths, &apk, true);
+    let judged = read_now(&paths);
+    let newer = a_session(true);
+    let racing = Odd { keys: Keys::generate(), silent: false, repair: Some((paths.clone(), newer.clone(), apk.to_hex())) };
+    let out = restore_with(racing, judged.clone(), &mut rig, &paths, apk).await;
+    assert_eq!(out, Outcome::NoProof);
+    assert_eq!(paths.read_session().id(), Some(native_signer::session_id(&newer)), "the newer pairing survives");
+    assert!(!paths.clear_if_still(Some(judged.id), &apk.to_hex()));
+    assert!(paths.session.exists());
+
+    damage_grants(&rig);
+    let wrong = Odd { keys: Keys::generate(), silent: false, repair: None };
+    let out = restore_with(wrong, read_now(&paths), &mut rig, &paths, apk).await;
+    assert_eq!(out, Outcome::Unavailable(HOUSEHOLD_UNREADABLE));
+    assert!(paths.session.exists() && paths.identity.exists(), "an unreadable household: kept");
+}
+
+/// Item 11: a dedicated server, the operator's commands and the headless tools start no player
+/// identity (no startup gate, no phone prompt, no cleanup); a player's start does.
+#[test]
+fn non_interactive_modes_start_no_player_identity() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    for mode in [
+        "--server",
+        "--show-connect",
+        "--pair-server",
+        "--refresh-delegation",
+        "--admin",
+        "--admin-publish",
+        "--admin-sign",
+        "--keep-world",
+        "--screenshot",
+        "--shot-lobby",
+        "--dump-textures",
+    ] {
+        assert!(!starts_player_identity(&args(&["axenstax-engine", mode, "x"])), "{mode}");
+    }
+    assert!(starts_player_identity(&args(&["axenstax-engine"])));
+    assert!(starts_player_identity(&args(&["axenstax-engine", "--solo-hosted"])));
 }

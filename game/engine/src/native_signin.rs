@@ -74,12 +74,16 @@ struct Manager {
     /// A worker captures the value it was started under and may only persist a
     /// sign-in while it is still current (see [`commit_if_current`]).
     generation: u64,
+    /// The current attempt is the startup confirmation of a cached identity (a
+    /// restore), not a pairing: closing the dialog leaves it waiting.
+    restoring: bool,
 }
 
 static MANAGER: Mutex<Manager> = Mutex::new(Manager {
     status: SignInStatus::Idle,
     rx: None,
     generation: 0,
+    restoring: false,
 });
 
 /// How often a worker blocked in the handshake re-checks whether it has been
@@ -99,7 +103,31 @@ pub fn reset() {
         m.generation = m.generation.wrapping_add(1);
         m.status = SignInStatus::Idle;
         m.rx = None;
+        m.restoring = false;
     }
+}
+
+/// The sign-in dialog opened (the "Guest" chip): it shows the state as it is.
+/// Nothing is cancelled: a "needs a yes" with its Ask, or a confirmation waiting
+/// for the phone, stays (Tier 3 S10a G2b-fix item 12). Only an explicit cancel
+/// ("Try again", sign-out) or a new attempt moves the generation.
+pub fn open_dialog() {
+    poll();
+}
+
+/// The sign-in dialog closed. A QR still listening, a failure or a success is
+/// dropped as before ([`reset`]); a "needs a yes" and a waiting startup
+/// confirmation are kept, so the dialog shows them again when it opens.
+pub fn close_dialog() {
+    let keep = MANAGER.lock().map(|m| waits_through_close(&m)).unwrap_or(false);
+    if !keep {
+        reset();
+    }
+}
+
+fn waits_through_close(m: &Manager) -> bool {
+    matches!(m.status, SignInStatus::NeedsApproval { .. })
+        || (m.restoring && matches!(m.status, SignInStatus::AwaitingApproval))
 }
 
 /// True while `generation` is still the live attempt. A poisoned lock counts as
@@ -163,7 +191,9 @@ fn report(generation: u64, tx: &Sender<SignInEvent>, pubkey_hex: String, outcome
         Outcome::Stale => return,
         Outcome::Committed => SignInEvent::Done { generation, result: Ok(pubkey_hex) },
         Outcome::NeedsYes(request) => SignInEvent::NeedsApproval { generation, request },
-        Outcome::Refused(why) => SignInEvent::Done { generation, result: Err(JoinAuthError::Other(why.to_string())) },
+        Outcome::Refused(why) | Outcome::Unavailable(why) => {
+            SignInEvent::Done { generation, result: Err(JoinAuthError::Other(why.to_string())) }
+        }
         Outcome::NoProof => {
             SignInEvent::Done { generation, result: Err(JoinAuthError::Other(PROOF_FAILED.to_string())) }
         }
@@ -216,8 +246,9 @@ pub fn start_paste(bunker_uri: &str) {
     let uri = bunker_uri.trim();
     // Tier 3 S10 decision 1: a pasted `bunker://` cannot carry our `perms`, so
     // on a machine with an admin player sign-in is QR only.
-    if crate::persona_gate::administered_now() {
-        set_failed(JoinAuthError::Other(crate::persona_gate::QR_ONLY.to_string()));
+    // An unreadable household refuses it too (S10a G2b-fix item 1).
+    if let Some(why) = crate::persona_gate::paste_refusal_now() {
+        set_failed(JoinAuthError::Other(why.to_string()));
         return;
     }
     if uri.is_empty() {
@@ -285,6 +316,7 @@ pub fn show_signed_in(pubkey_hex: String) {
         m.generation = m.generation.wrapping_add(1);
         m.status = SignInStatus::Success { npub };
         m.rx = None;
+        m.restoring = false;
     }
 }
 
@@ -296,6 +328,7 @@ pub fn preview_awaiting_scan(uri: String) {
         m.generation = m.generation.wrapping_add(1);
         m.status = SignInStatus::AwaitingScan { uri };
         m.rx = None;
+        m.restoring = false;
     }
 }
 
@@ -307,6 +340,7 @@ pub fn show_needs_approval(request: crate::admin::Request) {
         m.generation = m.generation.wrapping_add(1);
         m.status = SignInStatus::NeedsApproval { request };
         m.rx = None;
+        m.restoring = false;
     }
 }
 
@@ -315,17 +349,24 @@ fn set_failed(e: JoinAuthError) {
         m.generation = m.generation.wrapping_add(1);
         m.status = SignInStatus::Failed { message: e.to_string() };
         m.rx = None;
+        m.restoring = false;
     }
 }
 
 /// Start a new attempt: bump the generation (orphaning any older worker),
 /// show `initial`, and hand back the generation + the worker's sender.
 fn begin_attempt(initial: SignInStatus) -> Option<(u64, Sender<SignInEvent>)> {
+    begin(initial, false)
+}
+
+/// [`begin_attempt`], marking whether it is a restore (see [`Manager::restoring`]).
+fn begin(initial: SignInStatus, restoring: bool) -> Option<(u64, Sender<SignInEvent>)> {
     let (tx, rx): (Sender<SignInEvent>, Receiver<SignInEvent>) = channel();
     let mut m = MANAGER.lock().ok()?;
     m.generation = m.generation.wrapping_add(1);
     m.status = initial;
     m.rx = Some(rx);
+    m.restoring = restoring;
     Some((m.generation, tx))
 }
 
@@ -406,8 +447,10 @@ fn spawn_worker(session: BunkerSession, initial: SignInStatus) {
             let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
             let way = crate::persona_gate::Way::Fresh { signer_scoped: session.signer_scoped() };
             let outcome = tokio::select! {
-                o = crate::persona_gate::finish(&session, &pubkey, way, &mut store, unix_now(), || {
-                    commit_if_current(generation, || native_signer::complete_sign_in(&persisted, &hex).map(|_| ()))
+                o = crate::persona_gate::finish(&session, &pubkey, way, &mut store, unix_now(), |provenance| {
+                    commit_if_current(generation, || {
+                        native_signer::complete_sign_in(&persisted, &hex, provenance).map(|_| ())
+                    })
                 }) => Some(o),
                 () = superseded(generation) => None,
             };
@@ -420,23 +463,22 @@ fn spawn_worker(session: BunkerSession, initial: SignInStatus) {
 }
 
 /// Confirm a cached identity at startup on a machine with an admin (Tier 3 S10
-/// decision 3): restore its session and ask the signer to sign the local
-/// challenge for `claimed_hex`. The owner is published only once it answers as
-/// that key, and the household still says yes; until then the player is signed
-/// out. A wrong answer clears the files; no answer (offline) leaves them for the
-/// next start. Tied to the sign-in generation, so a fresh sign-in or a sign-out
-/// supersedes it.
+/// decision 3): read its session once, and ask that session's signer to sign the
+/// local challenge for `claimed_hex` (`persona_gate::confirm_restore`). The owner
+/// is published only once it answers as that key and the household still says
+/// yes, bound to that very session; until then the player is signed out. A wrong
+/// answer or a refusal clears the files (if they are still that session); no
+/// answer (offline) leaves them for the next start. Tied to the sign-in
+/// generation, so a fresh sign-in or a sign-out supersedes it.
 pub fn start_restore(claimed_hex: String) {
-    let session = match native_signer::restore_signer_from(
-        &native_signer::session_path(),
-        SessionOptions::default(),
-        native_signer::play_scope(),
-    ) {
-        Ok(Some(s)) => s,
-        Ok(None) | Err(_) => return,
+    let paths = crate::persona_gate::SignInPaths::for_this_machine();
+    let crate::persona_gate::SessionRead::Present(loaded) = paths.read_session() else { return };
+    let session = match BunkerSession::restore(loaded.persisted.clone(), SessionOptions::default(), native_signer::play_scope()) {
+        Ok(s) => s,
+        Err(_) => return,
     };
     let Ok(claimed) = nostr::PublicKey::from_hex(&claimed_hex) else { return };
-    let Some((generation, tx)) = begin_attempt(SignInStatus::AwaitingApproval) else { return };
+    let Some((generation, tx)) = begin(SignInStatus::AwaitingApproval, true) else { return };
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(rt) => rt,
@@ -449,14 +491,15 @@ pub fn start_restore(claimed_hex: String) {
         rt.block_on(async move {
             let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
             let outcome = tokio::select! {
-                o = crate::persona_gate::finish(
+                o = crate::persona_gate::confirm_restore(
                     &session,
+                    &loaded,
                     &claimed,
-                    crate::persona_gate::Way::Restore,
                     &mut store,
+                    &paths,
                     unix_now(),
-                    || commit_if_current(generation, || {
-                        native_signer::set_owner_pubkey(Some(claimed_hex.clone()));
+                    |binding| commit_if_current(generation, || {
+                        native_signer::publish_owner(binding);
                         Ok(())
                     }),
                 ) => Some(o),
@@ -464,29 +507,46 @@ pub fn start_restore(claimed_hex: String) {
             };
             session.shutdown().await;
             let Some(outcome) = outcome else { return };
-            if matches!(
-                outcome,
-                crate::persona_gate::Outcome::NoProof
-                    | crate::persona_gate::Outcome::NeedsYes(_)
-                    | crate::persona_gate::Outcome::Refused(_)
-            ) {
-                // Refused or disproved: sign out on disk, unless a newer attempt
-                // has since written its own files.
-                let _ = commit_if_current(generation, || {
-                    crate::persona_gate::SignInPaths::for_this_machine().clear();
-                    Ok(())
-                });
-            }
             report(generation, &tx, claimed_hex, outcome);
         });
     });
 }
 
-/// Sign out: clear the stored session + cached identity + owner, and reset the
-/// dialog state.
+/// Sign out (the player's own "Sign out", or a definitive refusal while playing:
+/// a revoke, a pasted session ended at the first claim). Under the household
+/// writers' lock: the generation moves on, the owner goes, and the session and
+/// cached identity are deleted only if they are still the ones this owner was
+/// confirmed with (a newer pairing from another copy of the game survives).
 pub fn sign_out() {
-    let _ = native_signer::sign_out();
-    reset();
+    let bound = native_signer::binding();
+    let paths = crate::persona_gate::SignInPaths::for_this_machine();
+    let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
+    let done = store.under_writers_lock(|_| {
+        reset();
+        native_signer::clear_owner();
+        if let Some(b) = &bound {
+            paths.clear_if_still(b.session, &b.owner);
+        }
+    });
+    if done.is_err() {
+        // No lock: signed out in memory all the same, the files left alone.
+        reset();
+        native_signer::clear_owner();
+    }
+}
+
+/// Sign out in this game only (a temporary state, or a session on disk that is
+/// not this owner's): the generation moves on and the owner goes, under the
+/// household writers' lock; the files are kept.
+pub fn sign_out_here() {
+    let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
+    let clear = || {
+        reset();
+        native_signer::clear_owner();
+    };
+    if store.under_writers_lock(|_| clear()).is_err() {
+        clear();
+    }
 }
 
 #[cfg(test)]
@@ -634,6 +694,36 @@ mod tests {
         show_signed_in(PK_HEX.to_string());
         assert!(!is_current(generation));
         assert!(matches!(status(), SignInStatus::Success { ref npub } if npub.starts_with("npub1")), "{:?}", status());
+        reset();
+    }
+
+    /// Tier 3 S10a G2b-fix item 12: opening the dialog (the "Guest" chip) and
+    /// closing it leave a "needs a yes" and a waiting startup confirmation as they
+    /// are; a QR still listening is cancelled by closing, as before.
+    #[test]
+    fn opening_and_closing_the_dialog_keeps_what_is_waiting() {
+        let _g = manager_lock();
+        let subject = nostr::Keys::generate().public_key();
+        let request = crate::admin::Request::new("install", 1, crate::admin::Body::Approve { subject, contact: None });
+        show_needs_approval(request.clone());
+        let g = MANAGER.lock().unwrap().generation;
+        open_dialog();
+        close_dialog();
+        open_dialog();
+        assert_eq!(status(), SignInStatus::NeedsApproval { request });
+        assert!(is_current(g), "the Ask is still the one shown");
+
+        let (g, _tx) = begin(SignInStatus::AwaitingApproval, true).unwrap();
+        open_dialog();
+        close_dialog();
+        open_dialog();
+        assert!(is_current(g) && status() == SignInStatus::AwaitingApproval, "the confirmation still waits");
+
+        let (g, _tx) = begin_attempt(SignInStatus::AwaitingScan { uri: "nostrconnect://x".into() }).unwrap();
+        open_dialog();
+        assert!(is_current(g));
+        close_dialog();
+        assert!(!is_current(g) && status() == SignInStatus::Idle, "a QR is cancelled by closing");
         reset();
     }
 

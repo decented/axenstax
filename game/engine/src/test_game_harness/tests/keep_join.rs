@@ -19,7 +19,7 @@ struct SignetFiles;
 impl SignetFiles {
     fn cache_identity(&self) {
         cache_identity_to(&identity_path(), &"1".repeat(64)).unwrap();
-        crate::signet::native_signer::set_owner_pubkey(Some("1".repeat(64)));
+        crate::signet::native_signer::bind_owner_for_test(&"1".repeat(64));
         let _ = std::fs::create_dir_all(keeps_file().parent().unwrap());
     }
 
@@ -30,10 +30,14 @@ impl SignetFiles {
             scope: None,
         };
         save_session_to(&session_path(), &stored).unwrap();
+        // The owner is bound to the session it was confirmed with (S10a G2b-fix).
+        if let Some(owner) = crate::signet::native_signer::current_owner_pubkey() {
+            crate::signet::native_signer::bind_owner_for_test(&owner);
+        }
     }
 
     fn sign_out(&self) {
-        crate::signet::native_signer::set_owner_pubkey(None);
+        crate::signet::native_signer::clear_owner();
         clear_identity_at(&identity_path()).unwrap();
         clear_session_at(&session_path()).unwrap();
     }

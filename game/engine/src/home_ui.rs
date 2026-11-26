@@ -160,7 +160,8 @@ fn profile_chip(ui: &mut egui::Ui, state: &mut MenuState, m: &Metrics) {
                 .on_hover_text("Sign in to play with friends.")
                 .clicked()
             {
-                crate::native_signin::reset();
+                // Shows the state as it is (a "needs a yes", a waiting confirmation).
+                crate::native_signin::open_dialog();
                 state.dialog = MenuDialog::SignIn { paste_uri: String::new(), show_paste: false };
             }
         }

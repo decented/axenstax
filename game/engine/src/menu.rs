@@ -2482,7 +2482,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                 let mut show = show_paste;
                 match draw_signin_dialog(ctx, &mut paste, &mut show, &state.relays, &mut state.show_relays) {
                     SignInDialogResult::Close => {
-                        crate::native_signin::reset();
+                        crate::native_signin::close_dialog();
                         state.dialog = MenuDialog::None;
                     }
                     SignInDialogResult::Stay => {

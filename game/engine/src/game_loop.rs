@@ -146,30 +146,14 @@ fn hint_should_fire(shown: &mut std::collections::HashSet<Hint>, h: Hint) -> boo
 /// than hanging. Building the credential (kind-31000 handle) is deferred: native
 /// joins sign the auth event only, so the server applies the `Player <short>`
 /// fallback handle until a relay-read credential path lands.
+///
+/// Tier 3 S10a G2b-fix (D-G2b-6): the signer is the session the published owner was confirmed
+/// with, and the signed event goes out only if it is that owner's and the owner is still the one
+/// published (`native_signer::join_sign_driver`).
 #[cfg(not(target_arch = "wasm32"))]
-fn native_join_sign_driver(
-    session: signet_nip46_client::BunkerSession,
-) -> crate::remote_client::SignDriverFn {
-    Box::new(move |nonce_hex: String, origin: String| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let res = (|| -> Result<crate::remote_client::SignedJoin, String> {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|e| e.to_string())?;
-                rt.block_on(async move {
-                    let wire = crate::signet::native_signer::build_join_auth_event(
-                        &session, &nonce_hex, &origin,
-                    )
-                    .await
-                    .map_err(|e| e.to_string())?;
-                    Ok(crate::remote_client::SignedJoin { auth_event: wire, credential: None })
-                })
-            })();
-            let _ = tx.send(res);
-        });
-        rx
+fn native_join_sign_driver(signer: crate::signet::native_signer::OwnerSigner) -> crate::remote_client::SignDriverFn {
+    crate::signet::native_signer::join_sign_driver(signer.session, signer.owner, || {
+        crate::signet::native_signer::binding().and_then(|b| b.owner_bytes())
     })
 }
 
@@ -711,6 +695,7 @@ impl super::GameState {
                 .inspect_err(|e| log::warn!("[online] restore_signer: {e}"))
                 .ok()
                 .flatten()
+                .map(|s| s.session)
         };
 
         let mint_with = match readiness(owner.is_some(), attested, session.is_some()) {

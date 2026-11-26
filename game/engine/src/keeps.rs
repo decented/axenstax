@@ -105,12 +105,18 @@ pub fn signed_in_with(identity: &Path, session: &Path) -> bool {
     load_identity_from(identity).npub().is_some() && matches!(load_session_from(session), Ok(Some(_)))
 }
 
-/// [`signed_in_with`] over the player's own files, for the persona published as owner. On a
-/// machine with an admin the files can be on disk before the persona is confirmed (or after it was
-/// refused): that is signed out (Tier 3 S10 decision 3).
+/// Signed in for a Keep: the persona published as owner, with the player's own files still exactly
+/// the ones it was confirmed with (Tier 3 S10a G2b-fix, D-G2b-6: the same binding a join checks).
+/// Files on disk before the persona is confirmed, after it was refused, or written by another copy
+/// of the game for someone else are signed out.
 pub fn signed_in() -> bool {
-    use crate::signet::native_signer::{identity_path, session_path};
-    crate::save::current_owner_pubkey().is_some() && signed_in_with(&identity_path(), &session_path())
+    use crate::signet::native_signer::{binding, identity_path, session_path};
+    binding().is_some_and(|b| signed_in_as(&b, &identity_path(), &session_path()))
+}
+
+/// [`signed_in`] for `b` over the files at `identity` and `session`.
+pub fn signed_in_as(b: &crate::signet::native_signer::Binding, identity: &Path, session: &Path) -> bool {
+    signed_in_with(identity, session) && crate::signet::native_signer::files_hold(b, identity, session)
 }
 
 /// Seconds since the Unix epoch.
