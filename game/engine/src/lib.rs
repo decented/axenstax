@@ -194,6 +194,10 @@ mod access_policy;
 mod server_policy;
 mod comms;
 mod charter;
+// Tier 3 S10a: the machine admin's signed household records, and capabilities, grants and limits
+// resolved from them. Native only (the file-level cfg gates each).
+mod admin;
+mod capability;
 mod contacts;
 mod guardian_copy;
 // Online play by contact (2026-09-06) — the invite link/QR format. Native only:

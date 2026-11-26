@@ -29,6 +29,15 @@ This is a **pinned, build-time mirror** of the canonical Forgesworn crate:
 > `tokio` (`sync`, `time`, `rt`) and `subtle`. Upstream to
 > the canonical crate (and ideally to rust-nostr's `nostr-connect`), then re-sync.
 
+> **Third divergence (2026-11-26) — per-session allow lists (`SignScope`).** Every
+> `pair`, `pair_nostrconnect` and `restore` takes a required `SignScope` (the event kinds
+> the session may sign). `NostrSigner::sign_event` refuses any other kind before the
+> request reaches the signer (`Error::Scope`). A `nostrconnect://` QR advertises the list
+> as the NIP-46 `perms` parameter (`sign_event:<kind>,...`). `PersistedSession` gains
+> `scope: Option<SignScope>` (`#[serde(default)]`): what the signer was asked for; `None`
+> for an older file or a pasted `bunker://`, which cannot carry `perms`. `restore` refuses
+> a file recorded for a different scope. Generic NIP-46; upstream with the others.
+
 ## Why vendored (not a path / git dependency)
 
 The engine's WASM bundle is rebuilt by `trunk build --release` on **every push to

@@ -51,7 +51,7 @@ pub use event::{
 #[allow(unused_imports)]
 pub use verify::{
     extract_display_name, schnorr_verify_bip340, verify_auth_event, verify_credential,
-    VerifyResult, AUTH_EVENT_SKEW_SECS,
+    VerifyResult, AUDIENCE_TAG, AUTH_EVENT_SKEW_SECS, LOCAL_SIGNIN_AUDIENCE,
 };
 pub use wire::{SignetAuthEventWire, SignetCredentialWire};
 #[cfg(not(target_arch = "wasm32"))]

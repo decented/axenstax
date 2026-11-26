@@ -164,7 +164,12 @@ pub(crate) fn signin_relays(player_relays: &[String]) -> Vec<String> {
 fn build_nostrconnect(
     player_relays: &[String],
 ) -> Result<(String, BunkerSession), signet_nip46_client::Error> {
-    BunkerSession::pair_nostrconnect(signin_relays(player_relays), APP_NAME, SessionOptions::default())
+    BunkerSession::pair_nostrconnect(
+        signin_relays(player_relays),
+        APP_NAME,
+        SessionOptions::default(),
+        native_signer::play_scope(),
+    )
 }
 
 /// Begin the **QR** (client-initiated) flow, advertising the player's own
@@ -367,6 +372,29 @@ mod tests {
 
     fn manager_lock() -> std::sync::MutexGuard<'static, ()> {
         MANAGER_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Tier 3 S10a, decision 1: the player's QR pairing asks the signer for the play kinds only,
+    /// by name (`perms`), and the session enforces the same list; the paste path has the same
+    /// allow list (the signer cannot be told it).
+    #[test]
+    fn the_play_pairing_asks_only_for_play_kinds() {
+        let (uri, session) = build_nostrconnect(&["wss://relay.example.org".to_string()]).unwrap();
+        let perms: Vec<String> = nostr::Url::parse(&uri)
+            .unwrap()
+            .query_pairs()
+            .filter(|(k, _)| k == "perms")
+            .map(|(_, v)| v.into_owned())
+            .collect();
+        assert_eq!(perms, vec!["sign_event:21236,sign_event:30420".to_string()]);
+        assert_eq!(session.allow_list().as_slice(), &[21236, 30420]);
+        assert!(session.signer_scoped());
+        let pasted = native_signer::pair(
+            "bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.example.org",
+        )
+        .unwrap();
+        assert_eq!(pasted.allow_list(), session.allow_list());
+        assert!(!pasted.signer_scoped());
     }
 
     /// x-only secp256k1 generator — a valid pubkey for the npub render.

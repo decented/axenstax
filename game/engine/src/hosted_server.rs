@@ -8675,6 +8675,9 @@ fn verify_join_signet_auth(
         signet::VerifyResult::NpFallbackRejected => {
             return Err("natural-person key not accepted on this server")
         }
+        signet::VerifyResult::LocalSignInAudience => {
+            return Err("a local sign-in proof is not a join")
+        }
         signet::VerifyResult::ExpiredCredential
         | signet::VerifyResult::CredentialPubkeyMismatch => {
             // Not produced by verify_auth_event — guarded for completeness.
@@ -8708,7 +8711,8 @@ fn verify_join_signet_auth(
             signet::VerifyResult::WrongChallenge
             | signet::VerifyResult::WrongOrigin
             | signet::VerifyResult::CreatedAtOutsideSkew
-            | signet::VerifyResult::NpFallbackRejected => {
+            | signet::VerifyResult::NpFallbackRejected
+            | signet::VerifyResult::LocalSignInAudience => {
                 return Err("handle_credential verify produced an unexpected variant")
             }
         }

@@ -232,7 +232,7 @@ pub fn save_snapshot(path: &Path, snapshot: &Snapshot) -> Result<(), String> {
 
 /// Write to a 0600 temp sibling, then rename over the target, so a crash
 /// mid-write leaves the old file (or none), never a torn one.
-fn write_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);

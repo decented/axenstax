@@ -1,0 +1,394 @@
+//! Tier 3 S10a (G1): capabilities, grants and limits (spec §7.5; build plan S10 decisions 6, 7).
+//!
+//! `can = granted(by an admin of this machine) && !limited(by an admin) && allowed(by the operator)`,
+//! default deny for every step-up line. Each line is its own [`Capability`]; a grant opens exactly
+//! one; there is no bulk grant. A [`Grant`] is made only inside this module, from a record
+//! [`crate::admin::verify_record`] accepted ([`Grant::from_verified`] is private). `can` is evaluated
+//! from the household's records at every call: nothing derived from them outlives a record change,
+//! so a revoke takes effect at the next question.
+//!
+//! - `LanPlay` is the one line allowed with no grant, and only on a machine with no admin. It is a
+//!   line for the whole machine (its grant names no persona).
+//! - `Sats` is a reserved slot only: no grant for it verifies, even from an admin, and `can` never
+//!   allows it. `PlayerSlot.charter_allows_sats` is a separate, untouched flag.
+//! - With no admin, nothing is offered as a step up ([`offers_step_up`]).
+//! - Limits can only turn things off: a limit line is `off` or absent, and no limit makes `can`
+//!   true where it was false.
+//!
+//! Native only.
+#![cfg(not(target_arch = "wasm32"))]
+// The callers are S10a G2b (approvals), G3 (limits and chat at the entry points) and G4 (the admin
+// page); G1 builds and tests the resolver.
+#![allow(dead_code)]
+
+use std::collections::{BTreeSet, HashSet};
+
+use nostr::{EventId, PublicKey};
+
+use crate::admin::{Body, Household, VerifiedRecord};
+
+/// A step-up line (§7.5). Append-only; `Sats` is a reserved slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Capability {
+    NameTravels,
+    TravelBeyondContacts,
+    Sats,
+    ChatAnyone,
+    LanPlay,
+}
+
+impl Capability {
+    pub const ALL: [Capability; 5] = [
+        Capability::NameTravels,
+        Capability::TravelBeyondContacts,
+        Capability::Sats,
+        Capability::ChatAnyone,
+        Capability::LanPlay,
+    ];
+
+    /// The tag value in a grant record.
+    pub fn name(self) -> &'static str {
+        match self {
+            Capability::NameTravels => "name-travels",
+            Capability::TravelBeyondContacts => "travel-beyond-contacts",
+            Capability::Sats => "reserved-1",
+            Capability::ChatAnyone => "chat-anyone",
+            Capability::LanPlay => "lan-play",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Capability> {
+        Capability::ALL.into_iter().find(|c| c.name() == s)
+    }
+
+    /// The reserved slot: never granted, never offered, never allowed.
+    pub fn is_reserved(self) -> bool {
+        matches!(self, Capability::Sats)
+    }
+
+    /// A line for the whole machine rather than one persona (`LanPlay`, B29).
+    pub fn is_machine_wide(self) -> bool {
+        matches!(self, Capability::LanPlay)
+    }
+
+    /// The words on the request ("Let <who> <line>, ...").
+    pub fn line(self) -> &'static str {
+        match self {
+            Capability::NameTravels => "put a name on Plans that leave a world",
+            Capability::TravelBeyondContacts => "travel and send letters beyond contacts",
+            Capability::Sats => "use a reserved line",
+            Capability::ChatAnyone => "chat with people who are not contacts",
+            Capability::LanPlay => "play with other machines on the local network",
+        }
+    }
+
+    /// The limit that turns this line off as well (§7.5's switches). `LanPlay` has none here: the
+    /// two play limits hold at the doors and join arms (S10a G3a).
+    pub fn limited_by(self) -> Option<Limit> {
+        match self {
+            Capability::ChatAnyone => Some(Limit::TypedChat),
+            Capability::TravelBeyondContacts => Some(Limit::Railway),
+            Capability::NameTravels => Some(Limit::PlansOut),
+            Capability::Sats | Capability::LanPlay => None,
+        }
+    }
+}
+
+/// How long a grant lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GrantScope {
+    /// Until the game closes (held in memory only).
+    Once,
+    /// Until it is withdrawn (or its expiry).
+    Standing,
+}
+
+impl GrantScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GrantScope::Once => "once",
+            GrantScope::Standing => "standing",
+        }
+    }
+    pub fn parse(s: &str) -> Option<GrantScope> {
+        match s {
+            "once" => Some(GrantScope::Once),
+            "standing" => Some(GrantScope::Standing),
+            _ => None,
+        }
+    }
+}
+
+/// The limit switches (§7.5). Each defaults to allowed; a `limits` record can only turn one off.
+/// Guests are their own setting ([`GuestLevel`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Limit {
+    PlayOthersWorlds,
+    HostForOthers,
+    Railway,
+    PlansIn,
+    PlansOut,
+    TypedChat,
+    GrownUpPanel,
+}
+
+impl Limit {
+    pub const ALL: [Limit; 7] = [
+        Limit::PlayOthersWorlds,
+        Limit::HostForOthers,
+        Limit::Railway,
+        Limit::PlansIn,
+        Limit::PlansOut,
+        Limit::TypedChat,
+        Limit::GrownUpPanel,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Limit::PlayOthersWorlds => "play-in-other-worlds",
+            Limit::HostForOthers => "host-for-others",
+            Limit::Railway => "railway",
+            Limit::PlansIn => "plans-in",
+            Limit::PlansOut => "plans-out",
+            Limit::TypedChat => "typed-chat",
+            Limit::GrownUpPanel => "grown-up-panel",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Limit> {
+        Limit::ALL.into_iter().find(|l| l.name() == s)
+    }
+
+    pub fn line(self) -> &'static str {
+        match self {
+            Limit::PlayOthersWorlds => "play in other people's worlds",
+            Limit::HostForOthers => "host for others",
+            Limit::Railway => "railway travel",
+            Limit::PlansIn => "bring Plans in from files",
+            Limit::PlansOut => "send Plans out to files",
+            Limit::TypedChat => "typed chat",
+            Limit::GrownUpPanel => "the Grown-up panel",
+        }
+    }
+}
+
+/// Whether guests may sign in on this machine (§7.6; read by S15). Default: local game only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GuestLevel {
+    Off,
+    #[default]
+    LocalOnly,
+    LocalAndGrants,
+}
+
+impl GuestLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GuestLevel::Off => "off",
+            GuestLevel::LocalOnly => "local",
+            GuestLevel::LocalAndGrants => "local-and-grants",
+        }
+    }
+    pub fn parse(s: &str) -> Option<GuestLevel> {
+        [GuestLevel::Off, GuestLevel::LocalOnly, GuestLevel::LocalAndGrants]
+            .into_iter()
+            .find(|g| g.as_str() == s)
+    }
+    pub fn line(self) -> &'static str {
+        match self {
+            GuestLevel::Off => "off",
+            GuestLevel::LocalOnly => "local game only",
+            GuestLevel::LocalAndGrants => "local game and what their own grants allow",
+        }
+    }
+}
+
+/// Who is asking: a persona, or a seat with no persona (nothing to attach a grant to).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerRef {
+    Persona(PublicKey),
+    NoPersona,
+}
+
+impl PlayerRef {
+    fn subject(&self) -> Option<PublicKey> {
+        match self {
+            PlayerRef::Persona(pk) => Some(*pk),
+            PlayerRef::NoPersona => None,
+        }
+    }
+}
+
+/// What `can` is asked against: the household, the time, and the world operator's rule.
+#[derive(Clone, Copy, Debug)]
+pub struct PolicyCtx<'a> {
+    pub household: &'a Household,
+    /// Unix seconds, for grant expiry.
+    pub now: u64,
+    /// Whether this world's operator allows the line (an operator can only tighten).
+    pub operator_allows: bool,
+}
+
+/// One accepted grant. Made only by [`Grant::from_verified`] (private), from a verified record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    id: EventId,
+    signer: PublicKey,
+    subject: Option<PublicKey>,
+    capability: Capability,
+    scope: GrantScope,
+    expires: Option<u64>,
+}
+
+impl Grant {
+    /// The only constructor: a grant record the verifier accepted.
+    fn from_verified(rec: &VerifiedRecord) -> Option<Grant> {
+        match rec.body() {
+            Body::Grant { subject, capability, scope, expires } if !capability.is_reserved() => Some(Grant {
+                id: rec.id(),
+                signer: rec.signer(),
+                subject: *subject,
+                capability: *capability,
+                scope: *scope,
+                expires: *expires,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn id(&self) -> EventId {
+        self.id
+    }
+    pub fn signer(&self) -> PublicKey {
+        self.signer
+    }
+    pub fn subject(&self) -> Option<PublicKey> {
+        self.subject
+    }
+    pub fn capability(&self) -> Capability {
+        self.capability
+    }
+    pub fn scope(&self) -> GrantScope {
+        self.scope
+    }
+    fn live(&self, now: u64) -> bool {
+        self.expires.is_none_or(|e| now < e)
+    }
+}
+
+/// The records signed by a current admin and not withdrawn, in order.
+fn active(h: &Household) -> impl Iterator<Item = &VerifiedRecord> {
+    let revoked: HashSet<EventId> = h
+        .records()
+        .iter()
+        .filter(|r| h.is_admin(&r.signer()))
+        .filter_map(|r| match r.body() {
+            Body::Revoke { record } => Some(*record),
+            _ => None,
+        })
+        .collect();
+    h.records()
+        .iter()
+        .filter(move |r| h.is_admin(&r.signer()) && !revoked.contains(&r.id()))
+}
+
+/// The grants in force now (signed by a current admin, not withdrawn).
+pub fn grants(h: &Household) -> Vec<Grant> {
+    active(h).filter_map(Grant::from_verified).collect()
+}
+
+/// Whether `player` may use `cap` now. Evaluated from the records at each call.
+pub fn can(player: &PlayerRef, cap: Capability, ctx: &PolicyCtx<'_>) -> bool {
+    if cap.is_reserved() || !ctx.operator_allows {
+        return false;
+    }
+    let h = ctx.household;
+    if cap == Capability::LanPlay && !h.has_admin() {
+        return true;
+    }
+    let subject = if cap.is_machine_wide() {
+        None
+    } else {
+        match player.subject() {
+            Some(pk) => Some(pk),
+            // A seat with no persona can be given nothing.
+            None => return false,
+        }
+    };
+    let granted = grants(h)
+        .iter()
+        .any(|g| g.capability == cap && g.subject == subject && g.live(ctx.now));
+    granted && cap.limited_by().is_none_or(|l| allowed(h, player, l))
+}
+
+/// Whether a step up is offered anywhere ("Ask" beside a locked thing). Never with no admin.
+pub fn offers_step_up(h: &Household, cap: Capability) -> bool {
+    h.has_admin() && !cap.is_reserved()
+}
+
+/// The limits in force for `player`: the machine-wide ones, and their own (the tighter wins:
+/// both apply). A seat with no persona takes the machine-wide ones.
+pub fn limits_for(h: &Household, player: &PlayerRef) -> BTreeSet<Limit> {
+    let mut machine: Option<&BTreeSet<Limit>> = None;
+    let mut own: Option<&BTreeSet<Limit>> = None;
+    let me = player.subject();
+    for r in active(h) {
+        if let Body::Limits { subject, off, .. } = r.body() {
+            match subject {
+                None => machine = Some(off),
+                Some(s) if Some(*s) == me => own = Some(off),
+                Some(_) => {}
+            }
+        }
+    }
+    machine.into_iter().chain(own).flatten().copied().collect()
+}
+
+/// Whether `limit` leaves `player` allowed (the default) or an admin turned it off.
+pub fn allowed(h: &Household, player: &PlayerRef, limit: Limit) -> bool {
+    !limits_for(h, player).contains(&limit)
+}
+
+/// The guests setting (latest machine-wide record; default local game only).
+pub fn guest_level(h: &Household) -> GuestLevel {
+    active(h)
+        .filter_map(|r| match r.body() {
+            Body::Limits { subject: None, guests: Some(g), .. } => Some(*g),
+            _ => None,
+        })
+        .last()
+        .unwrap_or_default()
+}
+
+/// "New contacts need my yes": on unless the latest signed switch by an admin turned it off.
+pub fn approval_switch_on(h: &Household) -> bool {
+    active(h)
+        .filter_map(|r| match r.body() {
+            Body::ApprovalSwitch { on } => Some(*on),
+            _ => None,
+        })
+        .last()
+        .unwrap_or(true)
+}
+
+/// Whether an admin approved `subject` to play here (`contact == None`) or to count `contact`.
+pub fn approved(h: &Household, subject: &PublicKey, contact: Option<&PublicKey>) -> bool {
+    active(h).any(|r| {
+        matches!(r.body(), Body::Approve { subject: s, contact: c } if s == subject && c.as_ref() == contact)
+    })
+}
+
+/// The admin's "admins I know" (latest signed list; read by S15).
+pub fn admins_i_know(h: &Household) -> BTreeSet<PublicKey> {
+    active(h)
+        .filter_map(|r| match r.body() {
+            Body::AdminsIKnow { keys } => Some(keys.clone()),
+            _ => None,
+        })
+        .last()
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+#[path = "capability_tests.rs"]
+mod tests;

@@ -15,6 +15,16 @@ use super::event::{
 /// website's `AUTH_EVENT_CREATED_AT_SKEW` — phone clocks drift.
 pub const AUTH_EVENT_SKEW_SECS: u32 = 300;
 
+/// Tier 3 S10a (decision 3): the audience of the **local sign-in challenge**. On an
+/// administered machine a sign-in or a restore ends with the signer signing a kind-21236
+/// event carrying `["audience", LOCAL_SIGNIN_AUDIENCE]` over a fresh local nonce, to prove
+/// it holds the key it reported. [`verify_auth_event`] refuses any event that carries this
+/// value in any tag, so such a proof can never be replayed as a join.
+pub const LOCAL_SIGNIN_AUDIENCE: &str = "axenstax-local-signin";
+/// The tag name the local sign-in challenge puts [`LOCAL_SIGNIN_AUDIENCE`] under.
+#[allow(dead_code)] // the local sign-in challenge builder is S10a G2b's
+pub const AUDIENCE_TAG: &str = "audience";
+
 /// Outcome of a verify call. `Ok` is the only accept; every other variant is
 /// a distinct reason-for-rejection, logged by the server for ops.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +39,8 @@ pub enum VerifyResult {
     ExpiredCredential,
     NpFallbackRejected,
     CredentialPubkeyMismatch,
+    /// The event is a local sign-in proof ([`LOCAL_SIGNIN_AUDIENCE`]), never a join.
+    LocalSignInAudience,
 }
 
 /// BIP-340 Schnorr verify (x-only pubkey, 32-byte message, 64-byte sig).
@@ -64,6 +76,13 @@ pub fn verify_auth_event(
     }
     if !event.content.is_empty() {
         return VerifyResult::WrongKind;
+    }
+    if event
+        .tags
+        .iter()
+        .any(|tag| tag.iter().skip(1).any(|v| v == LOCAL_SIGNIN_AUDIENCE))
+    {
+        return VerifyResult::LocalSignInAudience;
     }
     if event.from_np {
         return VerifyResult::NpFallbackRejected;
@@ -347,6 +366,43 @@ mod tests {
         assert_eq!(
             verify_auth_event(&ev, "challenge-hex", "https://example.com", 500),
             VerifyResult::Ok
+        );
+    }
+
+    /// Tier 3 S10a: a local sign-in proof (otherwise a perfectly valid join event: the
+    /// right challenge, origin, time and signature) does not pass the join verifier.
+    #[test]
+    fn the_local_signin_audience_does_not_pass_the_join_verifier() {
+        use secp256k1::{Keypair, Secp256k1};
+        let secp = Secp256k1::new();
+        let keypair = Keypair::from_seckey_slice(&secp, &[0x42u8; 32]).unwrap();
+        let mut pubkey = [0u8; 32];
+        pubkey.copy_from_slice(&keypair.x_only_public_key().0.serialize());
+        let sign = |extra: Option<Vec<String>>| {
+            let mut ev = make_unsigned(pubkey, "challenge-hex", "https://example.com", 500);
+            if let Some(t) = extra {
+                ev.tags.push(t);
+            }
+            ev.id = canonical_id(&ev.pubkey, ev.created_at, ev.kind, &ev.tags, &ev.content);
+            let msg = secp256k1::Message::from_digest_slice(&ev.id).unwrap();
+            ev.sig.copy_from_slice(secp.sign_schnorr_no_aux_rand(&msg, &keypair).as_ref());
+            ev
+        };
+        // Control: the same event without the audience passes.
+        assert_eq!(
+            verify_auth_event(&sign(None), "challenge-hex", "https://example.com", 500),
+            VerifyResult::Ok
+        );
+        let local = sign(Some(vec![AUDIENCE_TAG.to_string(), LOCAL_SIGNIN_AUDIENCE.to_string()]));
+        assert_eq!(
+            verify_auth_event(&local, "challenge-hex", "https://example.com", 500),
+            VerifyResult::LocalSignInAudience
+        );
+        // Under any tag name.
+        let other = sign(Some(vec!["aud".to_string(), LOCAL_SIGNIN_AUDIENCE.to_string()]));
+        assert_eq!(
+            verify_auth_event(&other, "challenge-hex", "https://example.com", 500),
+            VerifyResult::LocalSignInAudience
         );
     }
 

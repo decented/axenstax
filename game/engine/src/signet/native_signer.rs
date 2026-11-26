@@ -41,7 +41,7 @@ use std::sync::RwLock;
 
 use nostr::prelude::*;
 use serde::{Deserialize, Serialize};
-use signet_nip46_client::{BunkerSession, PersistedSession, SessionOptions};
+use signet_nip46_client::{BunkerSession, PersistedSession, SessionOptions, SignScope};
 
 use super::wire::SignetAuthEventWire;
 use super::{SignetCredentialWire, AUTH_EVENT_KIND};
@@ -114,6 +114,19 @@ struct CachedIdentity {
 /// surfacing a broken persona.
 fn is_valid_pubkey_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// ─── The play pairing's allow list (Tier 3 S10a, decision 1) ────────────────
+
+/// The kinds the player's **play pairing** may sign, and the only ones its QR asks the
+/// signer for (`perms`): the join auth event (21236) and the player attestation over
+/// the runtime key (30420). It can never sign a household record
+/// (`admin::ADMIN_RECORD_KIND`) or any other kind, whatever the signer allows.
+pub fn play_scope() -> SignScope {
+    SignScope::kinds([
+        AUTH_EVENT_KIND as u16,
+        crate::server_identity::attestation::ATTESTATION_KIND,
+    ])
 }
 
 // ─── Offline identity load / cache (NO network) ──────────────────────────────
@@ -217,12 +230,17 @@ fn restrict_perms(_path: &Path) -> std::io::Result<()> {
 /// relay handshake is lazy (first signature). Returns `Ok(None)` when there is
 /// no saved session (= guest). A later signature may still fail if the bunker is
 /// unreachable — that is expected and is never on the local-play path.
+///
+/// `scope` is the restored session's allow list (required: no restore is unscoped
+/// here). A file from before scopes existed restores limited to `scope`, with
+/// `signer_scoped() == false`.
 pub fn restore_signer_from(
     path: &Path,
     opts: SessionOptions,
+    scope: SignScope,
 ) -> Result<Option<BunkerSession>, String> {
     match load_session_from(path)? {
-        Some(persisted) => BunkerSession::restore(persisted, opts)
+        Some(persisted) => BunkerSession::restore(persisted, opts, scope)
             .map(Some)
             .map_err(|e| e.to_string()),
         None => Ok(None),
@@ -231,7 +249,7 @@ pub fn restore_signer_from(
 
 /// Default-path convenience over [`restore_signer_from`].
 pub fn restore_signer() -> Result<Option<BunkerSession>, String> {
-    restore_signer_from(&session_path(), SessionOptions::default())
+    restore_signer_from(&session_path(), SessionOptions::default(), play_scope())
 }
 
 // ─── Current-owner pubkey (Seam B input, cross-thread) ───────────────────────
@@ -267,7 +285,8 @@ pub fn init_identity() -> NativeIdentity {
 /// (offline). The first signing/`user_public_key` call performs the live relay
 /// handshake + the phone approval — the owner/device boundary.
 pub fn pair(uri: &str) -> Result<BunkerSession, JoinAuthError> {
-    BunkerSession::pair(uri, SessionOptions::default()).map_err(|e| JoinAuthError::Other(e.to_string()))
+    BunkerSession::pair(uri, SessionOptions::default(), play_scope())
+        .map_err(|e| JoinAuthError::Other(e.to_string()))
 }
 
 /// Finish a sign-in: persist the session for silent reconnection, cache the
@@ -332,7 +351,7 @@ impl std::fmt::Display for JoinAuthError {
 pub fn map_signer_error(e: &signet_nip46_client::Error) -> JoinAuthError {
     use signet_nip46_client::Error;
     match e {
-        Error::Uri(m) | Error::Key(m) => JoinAuthError::Other(m.clone()),
+        Error::Uri(m) | Error::Key(m) | Error::Scope(m) => JoinAuthError::Other(m.clone()),
         Error::Connect(m) | Error::Signer(m) => classify_signer_error(m),
     }
 }
@@ -516,6 +535,7 @@ mod tests {
         let persisted = PersistedSession {
             app_secret_key: "a".repeat(64),
             bunker_uri: "bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.trotters.cc".to_string(),
+            scope: None,
         };
         save_session_to(&p, &persisted).unwrap();
         let back = load_session_from(&p).unwrap().unwrap();
@@ -535,6 +555,7 @@ mod tests {
             &PersistedSession {
                 app_secret_key: "b".repeat(64),
                 bunker_uri: "bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.trotters.cc".to_string(),
+                scope: None,
             },
         )
         .unwrap();
@@ -549,7 +570,7 @@ mod tests {
         let dir = temp_path("restore_none");
         let p = dir.join("signet_session.json");
         let _ = std::fs::remove_file(&p);
-        assert!(restore_signer_from(&p, SessionOptions::default()).unwrap().is_none());
+        assert!(restore_signer_from(&p, SessionOptions::default(), play_scope()).unwrap().is_none());
     }
 
     #[test]
@@ -564,10 +585,11 @@ mod tests {
             &PersistedSession {
                 app_secret_key: app.secret_key().to_secret_hex(),
                 bunker_uri: "bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.trotters.cc".to_string(),
+                scope: None,
             },
         )
         .unwrap();
-        let signer = restore_signer_from(&p, SessionOptions::default()).unwrap();
+        let signer = restore_signer_from(&p, SessionOptions::default(), play_scope()).unwrap();
         assert!(signer.is_some(), "a persisted session must restore offline");
         let _ = std::fs::remove_dir_all(&dir);
     }
