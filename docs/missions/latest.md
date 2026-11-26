@@ -29,7 +29,7 @@ Do it all in one go if you like, or stop whenever you want and carry on another 
 Each material starts only once the one before it is Plentiful. So start the next step as soon as you can, and do other missions in the place while it turns. The whole turn is about an hour of waiting. **Mission 10 needs about 20 minutes in one sitting** with the second player there, because the game judges people once every 20 minutes and forgets uncounted deeds when the world is closed.
 
 **Stopping and coming back:**
-- Save and quit as normal (Esc, then save and quit). Places, and how far each has turned, are saved with the world.
+- Save and quit as normal: press **Esc**, then **Save and Quit**. Places, and how far each has turned, are saved with the world.
 - Next time, **load the same Sprint world**. A new world starts from Wild again.
 - A place turns only while someone is in it. While you are away it simply waits; nothing slips back.
 - **Carry on in this same chat.** Tell the co-host "carrying on" and it picks up where you left off.
