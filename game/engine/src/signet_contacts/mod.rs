@@ -358,7 +358,7 @@ pub fn init() {
                         // A leftover is ignored anyway (grant_id mismatch).
                         Ok(()) => {
                             store::discard_snapshot(&target.paths.snapshot);
-                            let household =
+                            let mut household =
                                 crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
                             crate::persona_store::note_signet_repaired(
                                 &crate::data_dir::data_root(),

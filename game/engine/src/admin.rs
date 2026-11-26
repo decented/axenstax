@@ -23,6 +23,17 @@
 //!   `profile/admin.json` is ignored. S10a has the reader only; nothing writes the system record.
 //!   Grants, approvals, limits and the approval switch live in `profile/grants.json` (0600, atomic).
 //!   `Once` grants are held in memory only and end when the game closes.
+//! - **Order.** Every kept row carries a sequence number shared by both files, and the records are
+//!   folded in that order: each is judged by the membership in force when it was accepted. Removing
+//!   an admin ends their grants, approvals, "admins I know" and switch-off for good; their revokes,
+//!   limits and switch-on keep counting until a remaining admin signs otherwise (D-G1-1).
+//! - **Fail closed.** A file that cannot be read, or holds a damaged row, is never read as empty:
+//!   an unreadable membership locks the household (administered, nobody is an admin, no claim), an
+//!   unreadable `grants.json` is the restricted policy (every limit on, no grant), and neither file
+//!   is written over until it is fixed.
+//! - **Writers** hold one advisory lock (`profile/household.lock`) from the re-read through the
+//!   durable write; **readers** re-read whenever either file changed ([`HouseholdStore::household`]).
+//! - **The install id never leaves this machine.** Records carry [`install_commitment`] instead.
 //!
 //! Native only: none of this reaches the web build.
 #![cfg(not(target_arch = "wasm32"))]
@@ -30,7 +41,7 @@
 // G3 (limits at the entry points, chat) and G4 (the admin page and permissions pairing UI).
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use nostr::{Event, EventBuilder, EventId, Kind, NostrSigner, PublicKey, Tag, Timestamp, ToBech32};
@@ -60,8 +71,23 @@ pub const PERMISSIONS_APP_NAME: &str = "Axe'n'Stax permissions";
 pub const RECOVERY_TEXT: &str =
     "If you lose your signer, whoever administers this computer can reset the game's admin.";
 
-/// Version of `admin.json` / `grants.json`.
-const FILE_VERSION: u32 = 1;
+/// Version of `admin.json` / `grants.json` (2: rows carry their sequence number). Any other
+/// version reads as damaged (fail closed).
+const FILE_VERSION: u32 = 2;
+
+/// The domain of [`install_commitment`].
+const INSTALL_DOMAIN: &str = "axenstax-household-v1";
+
+/// What a record carries in place of the install id: HMAC-SHA256 keyed by the install id over
+/// `"axenstax-household-v1"`, hex. The signer receives the record's readable sentence, its check
+/// words, its role and fields (persona keys, a capability, a time) and this commitment; never the
+/// install id, which stays in this machine's profile.
+pub fn install_commitment(install_id: &str) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let mut mac = Hmac::<Sha256>::new_from_slice(install_id.as_bytes()).expect("HMAC accepts any key length");
+    mac.update(INSTALL_DOMAIN.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
 
 /// The allow list of the permissions pairing: the household record kind and nothing else.
 pub fn permissions_scope() -> SignScope {
@@ -202,6 +228,7 @@ impl Body {
 /// A request the game shows and asks the admin's signer to sign.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
+    /// This install's id. Local only: the record carries [`install_commitment`] of it.
     pub install_id: String,
     pub created_at: u64,
     pub body: Body,
@@ -230,11 +257,11 @@ impl Request {
         self.body.role()
     }
 
-    /// The record's tags, in canonical order (role, install, then the body's fields).
+    /// The record's tags, in canonical order (role, the install commitment, then the body's fields).
     pub fn tag_rows(&self) -> Vec<Vec<String>> {
         let mut rows = vec![
             vec![T_ROLE.to_string(), self.role().as_str().to_string()],
-            vec![T_INSTALL.to_string(), self.install_id.clone()],
+            vec![T_INSTALL.to_string(), install_commitment(&self.install_id)],
         ];
         let yes_no = |b: bool| if b { "yes" } else { "no" }.to_string();
         match &self.body {
@@ -368,12 +395,37 @@ impl Request {
     }
 }
 
-/// Ask `signer` (the permissions pairing in production; a local `Keys` in tests) to sign `req`.
-/// A play pairing refuses: its allow list does not hold [`ADMIN_RECORD_KIND`].
-pub async fn sign_request<S: NostrSigner>(signer: &S, req: &Request) -> Result<Event, String> {
+/// Ask the permissions pairing to sign `req`: the production entry point. Only a QR permissions
+/// pairing (scoped by the signer, allow list exactly [`permissions_scope`]) is asked; anything
+/// else is refused before the first call to the signer (`get_public_key` included).
+pub async fn sign_request(session: &BunkerSession, req: &Request) -> Result<Event, String> {
+    if !session.signer_scoped() || session.allow_list() != &permissions_scope() {
+        return Err("only the permissions pairing (paired by QR) signs household records".to_string());
+    }
+    sign_request_with(session, req).await
+}
+
+/// Ask `signer` to sign `req` (a local `Keys` in tests), and accept only the record asked for: the
+/// returned event must be exactly the expected one (kind, tags, content, time and the signer's key,
+/// so the same id) with a valid signature.
+pub(crate) async fn sign_request_with<S: NostrSigner>(signer: &S, req: &Request) -> Result<Event, String> {
     let pk = signer.get_public_key().await.map_err(|e| e.to_string())?;
-    let unsigned = req.unsigned(pk)?;
-    signer.sign_event(unsigned).await.map_err(|e| e.to_string())
+    let mut expected = req.unsigned(pk)?;
+    let expected_id = expected.id();
+    let ev = signer.sign_event(expected.clone()).await.map_err(|e| e.to_string())?;
+    if ev.verify().is_err() {
+        return Err("the signer's answer does not verify".to_string());
+    }
+    let same = ev.id == expected_id
+        && ev.pubkey == expected.pubkey
+        && ev.kind == expected.kind
+        && ev.created_at == expected.created_at
+        && ev.content == expected.content
+        && ev.tags == expected.tags;
+    if !same {
+        return Err("the signer returned a different record from the one shown".to_string());
+    }
+    Ok(ev)
 }
 
 /// "npub1abcdef…wxyz": the short key every surface shows beside a name.
@@ -419,6 +471,28 @@ pub enum RecordError {
     LockedForTheComputer,
     /// The store could not be written.
     Io(String),
+    /// A household file could not be read, or holds a damaged row: nothing is written over it until
+    /// it is fixed (fail closed).
+    Unreadable,
+    /// A record with this id is already in the history: ignored.
+    Duplicate,
+}
+
+impl RecordError {
+    /// Whether a row that fails with this error is damage (the file is not what the game wrote)
+    /// rather than a whole record that simply does not count here.
+    fn is_damage(&self) -> bool {
+        matches!(
+            self,
+            RecordError::WrongKind
+                | RecordError::BadSignature
+                | RecordError::UnknownRole
+                | RecordError::Malformed(_)
+                | RecordError::MoreThanOneLine
+                | RecordError::UnknownCapability
+                | RecordError::ReservedCapability
+        )
+    }
 }
 
 /// A record whose signature, kind, role, install and readable content all checked, and whose
@@ -449,9 +523,9 @@ fn parse_pk(v: &str) -> Result<PublicKey, RecordError> {
     PublicKey::from_hex(v).map_err(|_| RecordError::Malformed(format!("bad key {v}")))
 }
 
-/// Parse an event's tags back into a [`Request`], strictly: every tag must belong to the role,
-/// single-valued fields appear once, and nothing else is carried.
-fn parse_request(ev: &Event) -> Result<Request, RecordError> {
+/// Parse an event's tags back into a [`Request`] for `install_id`, strictly: every tag must belong
+/// to the role, single-valued fields appear once, and nothing else is carried.
+fn parse_request(ev: &Event, install_id: &str) -> Result<Request, RecordError> {
     let rows: Vec<Vec<String>> = ev.tags.iter().map(|t| t.as_slice().to_vec()).collect();
     let mut fields: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for row in &rows {
@@ -555,7 +629,10 @@ fn parse_request(ev: &Event) -> Result<Request, RecordError> {
     if let Some(k) = fields.keys().next() {
         return Err(RecordError::Malformed(format!("tag {k} does not belong to {}", role.as_str())));
     }
-    let req = Request { install_id: install, created_at: ev.created_at.as_secs(), body };
+    if install != install_commitment(install_id) {
+        return Err(RecordError::OtherInstall);
+    }
+    let req = Request { install_id: install_id.to_string(), created_at: ev.created_at.as_secs(), body };
     // The tags must be exactly the canonical ones (no reordering or duplicates hidden by parsing).
     if req.tag_rows() != rows {
         return Err(RecordError::Malformed("tags are not canonical".into()));
@@ -577,10 +654,7 @@ pub fn verify_record(
         return Err(RecordError::WrongKind);
     }
     ev.verify().map_err(|_| RecordError::BadSignature)?;
-    let request = parse_request(ev)?;
-    if request.install_id != install_id {
-        return Err(RecordError::OtherInstall);
-    }
+    let request = parse_request(ev, install_id)?;
     if ev.content != request.readable() {
         return Err(RecordError::CheckPhraseMismatch);
     }
@@ -658,10 +732,15 @@ impl Membership {
 /// Fold membership records in the order they were accepted (the file's order), each verified
 /// against the membership trusted before it. Anything that is not a membership record, or does
 /// not verify, is skipped.
+/// An id already folded is ignored (F6).
 pub fn fold_membership(events: &[Event], install_id: &str) -> (Membership, Vec<VerifiedRecord>) {
     let mut m = Membership::default();
     let mut accepted = Vec::new();
+    let mut seen = HashSet::new();
     for ev in events {
+        if !seen.insert(ev.id) {
+            continue;
+        }
         match verify_record(ev, install_id, &m) {
             Ok(rec) if rec.request.role().is_membership() => {
                 m.apply(&rec);
@@ -698,10 +777,19 @@ impl AdminPaths {
     pub fn in_profile(profile: &Path, system: Option<PathBuf>) -> AdminPaths {
         AdminPaths { system, user: profile.join("admin.json"), grants: profile.join("grants.json") }
     }
+
+    /// The writers' advisory lock, `profile/household.lock` (beside `admin.json`).
+    pub fn lock_file(&self) -> PathBuf {
+        self.user.with_file_name("household.lock")
+    }
 }
 
 /// The whole-computer record's place: Linux `/etc/axenstax/admin.json`, Windows
 /// `%ProgramData%\axenstax\admin.json`. None elsewhere (Android, macOS: §7.10).
+///
+/// Known limit (Windows, not built now): the build has no known-folder binding, so ProgramData is
+/// taken from the environment the game was started with. Resolve it through the OS
+/// (`SHGetKnownFolderPath(FOLDERID_ProgramData)`) before Windows ships.
 pub fn system_record_path() -> Option<PathBuf> {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     {
@@ -718,41 +806,112 @@ pub fn system_record_path() -> Option<PathBuf> {
     }
 }
 
-/// `admin.json` (and the system record). Rows are kept as JSON and parsed one by one, so one
-/// damaged row costs only itself.
+/// One kept record and its place in the household's history. The sequence number is shared by
+/// `admin.json` and `grants.json` (and this game's `Once` grants), so the two files fold in the
+/// order their records were accepted.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Row {
+    /// 0 for a row of a whole-computer record written without one (folded first).
+    #[serde(default)]
+    seq: u64,
+    event: Event,
+}
+
+/// `admin.json` (and the system record).
 #[derive(Serialize, Deserialize, Default)]
 struct AdminFile {
     version: u32,
     install_id: String,
-    records: Vec<serde_json::Value>,
+    records: Vec<Row>,
 }
 
 /// `grants.json`.
 #[derive(Serialize, Deserialize, Default)]
 struct GrantsFile {
     version: u32,
-    records: Vec<serde_json::Value>,
+    records: Vec<Row>,
 }
 
-fn events_of(rows: Vec<serde_json::Value>) -> Vec<Event> {
-    rows.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()
+/// How one file read.
+enum FileRead<T> {
+    /// Confirmed not there (`NotFound`).
+    Absent,
+    Value(T),
+    /// Any other read error, or contents that are not a file the game wrote.
+    Damaged(String),
 }
 
-fn rows_of(events: &[Event]) -> Vec<serde_json::Value> {
-    events.iter().filter_map(|e| serde_json::to_value(e).ok()).collect()
-}
-
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, String> {
+fn read_file<T: for<'de> Deserialize<'de>>(path: &Path, valid: impl Fn(&T) -> bool) -> FileRead<T> {
     match std::fs::read(path) {
-        Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", path.display())),
+        Ok(b) => match serde_json::from_slice::<T>(&b) {
+            Ok(v) if valid(&v) => FileRead::Value(v),
+            Ok(_) => FileRead::Damaged(format!("{}: unknown version or no install id", path.display())),
+            Err(e) => FileRead::Damaged(format!("{}: {e}", path.display())),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileRead::Absent,
+        Err(e) => FileRead::Damaged(format!("{}: {e}", path.display())),
     }
 }
 
-fn write_json<T: Serialize>(path: &Path, v: &T) -> Result<(), RecordError> {
+/// Write `v` durably: a private (0600) temporary file beside `path`, synced, renamed over it, then
+/// the directory synced. A crash leaves the old file or the new one, never a torn one.
+fn write_durable<T: Serialize>(path: &Path, v: &T) -> Result<(), RecordError> {
+    use std::io::Write;
     let bytes = serde_json::to_vec_pretty(v).map_err(|e| RecordError::Io(e.to_string()))?;
-    crate::signet_contacts::store::write_atomic_0600(path, &bytes).map_err(RecordError::Io)
+    let dir = path.parent().ok_or_else(|| RecordError::Io(format!("{}: no folder", path.display())))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.{}.tmp", random_install_id()));
+    fn commit(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(tmp, path)?;
+        #[cfg(unix)]
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    }
+    let result = commit(dir, &tmp, path, &bytes);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result.map_err(|e| RecordError::Io(format!("{}: {e}", path.display())))
+}
+
+/// What a file looked like when it was last read: a writer's rename gives a new inode, and any
+/// change moves the length or the time. Compared before every policy read (F5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Stamp {
+    Absent,
+    Present { len: u64, modified: Option<std::time::SystemTime>, inode: u64 },
+    Error(std::io::ErrorKind),
+}
+
+fn stamp(path: Option<&Path>) -> Stamp {
+    let Some(path) = path else { return Stamp::Absent };
+    match std::fs::metadata(path) {
+        Ok(m) => {
+            #[cfg(unix)]
+            let inode = std::os::unix::fs::MetadataExt::ino(&m);
+            #[cfg(not(unix))]
+            let inode = 0;
+            Stamp::Present { len: m.len(), modified: m.modified().ok(), inode }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stamp::Absent,
+        Err(e) => Stamp::Error(e.kind()),
+    }
+}
+
+fn stamps(paths: &AdminPaths) -> [Stamp; 3] {
+    [stamp(paths.system.as_deref()), stamp(Some(&paths.user)), stamp(Some(&paths.grants))]
 }
 
 /// Where the membership was read from.
@@ -764,9 +923,12 @@ pub enum Source {
     User,
     /// The whole-computer record (the per-user one is ignored).
     System,
-    /// A whole-computer record is present but cannot be read. Fails closed: the machine counts as
-    /// administered, nobody is an admin, and the per-user record is still ignored.
+    /// A whole-computer record is there but cannot be read, or holds a damaged row. Fails closed:
+    /// the machine counts as administered, nobody is an admin, the per-user record is still ignored.
     SystemUnreadable,
+    /// No whole-computer record, and `profile/admin.json` cannot be read or holds a damaged row.
+    /// Fails closed the same way (never "no admin": no claim, no default LAN play).
+    UserUnreadable,
 }
 
 fn random_install_id() -> String {
@@ -777,21 +939,32 @@ fn random_install_id() -> String {
     hex::encode(b)
 }
 
-/// The household as resolved from the records: membership, and every other verified record.
-/// Capability, limit and approval questions are answered from it at each call
-/// (`capability::can` and friends); nothing derived from it is cached.
+/// The household as resolved from the records: membership, and every other verified record that
+/// still counts. Capability, limit and approval questions are answered from it at each call
+/// (`capability::can` and friends).
 #[derive(Clone, Debug)]
 pub struct Household {
     source: Source,
     install_id: Option<String>,
     membership: Membership,
     records: Vec<VerifiedRecord>,
+    /// `grants.json` read cleanly (absent counts as clean).
+    policy_readable: bool,
 }
 
 impl Household {
-    /// Whether this machine has an admin (a system record, even an unreadable one, counts).
+    /// Whether this machine has an admin (a locked household, whose record cannot be read, counts).
     pub fn has_admin(&self) -> bool {
-        matches!(self.source, Source::System | Source::SystemUnreadable) || !self.membership.is_empty()
+        self.locked() || matches!(self.source, Source::System) || !self.membership.is_empty()
+    }
+    /// The membership could not be read: administered, nobody is an admin, nothing is written.
+    pub fn locked(&self) -> bool {
+        matches!(self.source, Source::SystemUnreadable | Source::UserUnreadable)
+    }
+    /// The restricted policy is in force (the membership is locked, or `grants.json` could not be
+    /// read): every limit on, no grant, no approval.
+    pub fn restricted(&self) -> bool {
+        self.locked() || !self.policy_readable
     }
     pub fn source(&self) -> Source {
         self.source
@@ -805,172 +978,313 @@ impl Household {
     pub fn install_id(&self) -> Option<&str> {
         self.install_id.as_deref()
     }
-    /// The non-membership records (grants, revokes, approvals, limits, switches, admins I know).
+    /// The non-membership records that count (grants, revokes, approvals, limits, switches,
+    /// admins I know), in acceptance order. Empty under the restricted policy.
     pub(crate) fn records(&self) -> &[VerifiedRecord] {
         &self.records
     }
 }
 
+/// Records that a removal ends for good (D-G1-1): what a removed admin let happen. Their revokes,
+/// limits and switch-on (tightening) keep counting.
+fn ends_with_removal(r: &VerifiedRecord) -> bool {
+    matches!(
+        r.body(),
+        Body::Grant { .. } | Body::Approve { .. } | Body::AdminsIKnow { .. } | Body::ApprovalSwitch { on: false }
+    )
+}
+
+/// The outcome of folding every row in acceptance order.
+struct Fold {
+    membership: Membership,
+    records: Vec<VerifiedRecord>,
+    membership_damaged: bool,
+    policy_damaged: bool,
+}
+
+/// Which list a row came from (also the tie-break order for equal sequence numbers).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Origin {
+    Membership,
+    Grants,
+    Once,
+}
+
+/// Fold the membership rows, `grants.json`'s rows and this game's `Once` grants together, in
+/// sequence order: each record is verified against the membership in force when it was accepted.
+/// A repeated id is ignored; a damaged row marks its file damaged; a whole record that does not
+/// count here (another install, a non-admin, a second claim) is skipped.
+fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install: &str) -> Fold {
+    let mut all: Vec<(u64, Origin, usize, &Event)> = Vec::new();
+    for (origin, rows) in [(Origin::Membership, membership_rows), (Origin::Grants, grant_rows), (Origin::Once, once_rows)] {
+        all.extend(rows.iter().enumerate().map(|(i, r)| (r.seq, origin, i, &r.event)));
+    }
+    all.sort_by_key(|&(seq, origin, i, _)| (seq, origin, i));
+    let mut out = Fold {
+        membership: Membership::default(),
+        records: Vec::new(),
+        membership_damaged: false,
+        policy_damaged: false,
+    };
+    let mut seen = HashSet::new();
+    for (_, origin, _, ev) in all {
+        if !seen.insert(ev.id) {
+            log::warn!("[admin] record {} repeated; ignored", ev.id);
+            continue;
+        }
+        match verify_record(ev, install, &out.membership) {
+            Ok(rec) => {
+                let is_membership = rec.request.role().is_membership();
+                if is_membership != (origin == Origin::Membership) {
+                    log::warn!("[admin] record {} is in the wrong file; ignored", ev.id);
+                } else if is_membership {
+                    if let Body::AdminRemove { subject } = rec.body() {
+                        let gone = *subject;
+                        out.records.retain(|r| !(r.signer() == gone && ends_with_removal(r)));
+                    }
+                    out.membership.apply(&rec);
+                } else if origin == Origin::Grants && is_once(&rec) {
+                    // A Once grant read from disk ended when the game that got it closed.
+                } else {
+                    out.records.push(rec);
+                }
+            }
+            Err(e) if e.is_damage() => {
+                log::warn!("[admin] record {} is damaged ({e:?}); failing closed", ev.id);
+                match origin {
+                    Origin::Membership => out.membership_damaged = true,
+                    Origin::Grants | Origin::Once => out.policy_damaged = true,
+                }
+            }
+            Err(e) => log::warn!("[admin] record {} ignored: {e:?}", ev.id),
+        }
+    }
+    out
+}
+
 /// The household's records on disk and in memory. Every change goes through [`add_record`], which
-/// verifies the record against the household as it stands and re-resolves it at once.
+/// verifies the record against the household as it stands and re-resolves it at once; every read
+/// goes through [`household`], which re-reads the files first if either changed.
 ///
 /// [`add_record`]: HouseholdStore::add_record
+/// [`household`]: HouseholdStore::household
 pub struct HouseholdStore {
     paths: AdminPaths,
     source: Source,
     install_id: Option<String>,
-    membership_events: Vec<Event>,
-    grant_events: Vec<Event>,
+    membership_rows: Vec<Row>,
+    grant_rows: Vec<Row>,
+    grants_readable: bool,
     /// `Once` grants: in memory only, gone when the game closes.
-    once_events: Vec<Event>,
+    once_rows: Vec<Row>,
+    stamps: [Stamp; 3],
     resolved: Household,
+    /// Test only: called between the re-read and the write, with the lock held.
+    #[cfg(test)]
+    pub(crate) pause_before_commit: Option<Box<dyn Fn() + Send>>,
+}
+
+/// What the files hold right now.
+struct Disk {
+    source: Source,
+    install_id: Option<String>,
+    membership_rows: Vec<Row>,
+    grant_rows: Vec<Row>,
+    grants_readable: bool,
+    stamps: [Stamp; 3],
+}
+
+/// Read the files. The system path is read directly; only a confirmed `NotFound` falls back to the
+/// per-user record. Any other error, or an invalid file, locks the membership; an unreadable or
+/// invalid `grants.json` is the restricted policy. Nothing here writes.
+fn read_disk(paths: &AdminPaths) -> Disk {
+    // Stamped before reading: a write that lands after this is seen as a change next time.
+    let stamps = stamps(paths);
+    let valid_admin = |f: &AdminFile| f.version == FILE_VERSION && !f.install_id.is_empty();
+    let user = |paths: &AdminPaths| match read_file(&paths.user, valid_admin) {
+        FileRead::Value(f) => (Source::User, Some(f)),
+        FileRead::Absent => (Source::None, None),
+        FileRead::Damaged(e) => {
+            log::warn!("[admin] {e}; the household is locked until it is fixed");
+            (Source::UserUnreadable, None)
+        }
+    };
+    let (source, admin_file) = match paths.system.as_deref().map(|p| read_file(p, valid_admin)) {
+        Some(FileRead::Value(f)) => (Source::System, Some(f)),
+        Some(FileRead::Damaged(e)) => {
+            log::warn!("[admin] {e}; the household is locked until it is fixed");
+            (Source::SystemUnreadable, None)
+        }
+        Some(FileRead::Absent) | None => user(paths),
+    };
+    let (install_id, membership_rows) = match admin_file {
+        Some(f) => (Some(f.install_id), f.records),
+        None => (None, Vec::new()),
+    };
+    let (grant_rows, grants_readable) =
+        match read_file(&paths.grants, |f: &GrantsFile| f.version == FILE_VERSION) {
+            FileRead::Value(f) => (f.records, true),
+            FileRead::Absent => (Vec::new(), true),
+            FileRead::Damaged(e) => {
+                log::warn!("[admin] {e}; the restricted policy holds until it is fixed");
+                (Vec::new(), false)
+            }
+        };
+    Disk { source, install_id, membership_rows, grant_rows, grants_readable, stamps }
 }
 
 impl HouseholdStore {
     /// Read the records: the system record first (when present the per-user one is ignored), then
-    /// `grants.json`. Records that do not verify are dropped; a `Once` grant found on disk is
-    /// dropped (it ended when the game that got it closed).
+    /// `grants.json`. A `Once` grant found on disk is dropped (it ended when the game that got it
+    /// closed).
     pub fn open(paths: AdminPaths) -> HouseholdStore {
         let disk = read_disk(&paths);
         let mut store = HouseholdStore {
             paths,
             source: disk.source,
             install_id: disk.install_id,
-            membership_events: disk.membership_events,
-            grant_events: disk.grant_events,
-            once_events: Vec::new(),
+            membership_rows: disk.membership_rows,
+            grant_rows: disk.grant_rows,
+            grants_readable: disk.grants_readable,
+            once_rows: Vec::new(),
+            stamps: disk.stamps,
             resolved: Household {
                 source: Source::None,
                 install_id: None,
                 membership: Membership::default(),
                 records: Vec::new(),
+                policy_readable: true,
             },
+            #[cfg(test)]
+            pause_before_commit: None,
         };
         store.resolve();
         store
     }
 
     /// Re-read both files (keeping this game's `Once` grants and an install id not yet written),
-    /// so a record is checked against what is on disk now, not a snapshot another store (another
-    /// screen, or another copy of the game) has since moved past.
+    /// so the household is what is on disk now, not a snapshot another store (another screen, or
+    /// another copy of the game) has since moved past.
     fn reload(&mut self) {
         let disk = read_disk(&self.paths);
         self.source = disk.source;
         if disk.install_id.is_some() {
             self.install_id = disk.install_id;
         }
-        self.membership_events = disk.membership_events;
-        self.grant_events = disk.grant_events;
+        self.membership_rows = disk.membership_rows;
+        self.grant_rows = disk.grant_rows;
+        self.grants_readable = disk.grants_readable;
+        self.stamps = disk.stamps;
         self.resolve();
     }
-}
 
-/// What the two files hold right now.
-struct Disk {
-    source: Source,
-    install_id: Option<String>,
-    membership_events: Vec<Event>,
-    grant_events: Vec<Event>,
-}
-
-fn read_disk(paths: &AdminPaths) -> Disk {
-    {
-        let (source, admin_file) = match paths.system.as_deref().filter(|p| p.exists()) {
-            Some(sys) => match read_json::<AdminFile>(sys) {
-                Ok(Some(f)) => (Source::System, Some(f)),
-                Ok(None) | Err(_) => (Source::SystemUnreadable, None),
-            },
-            None => match read_json::<AdminFile>(&paths.user) {
-                Ok(Some(f)) => (Source::User, Some(f)),
-                Ok(None) => (Source::None, None),
-                Err(e) => {
-                    log::warn!("[admin] {e}; reading as no admin");
-                    (Source::None, None)
-                }
-            },
-        };
-        let (install_id, membership_events) = match admin_file {
-            Some(f) if !f.install_id.is_empty() => (Some(f.install_id), events_of(f.records)),
-            _ => (None, Vec::new()),
-        };
-        let grant_events = read_json::<GrantsFile>(&paths.grants)
-            .unwrap_or_else(|e| {
-                log::warn!("[admin] {e}; no grants read");
-                None
-            })
-            .map(|f| events_of(f.records))
-            .unwrap_or_default();
-        Disk { source, install_id, membership_events, grant_events }
-    }
-}
-
-impl HouseholdStore {
-
-    /// The household as it stands now.
-    pub fn household(&self) -> &Household {
+    /// The household as it stands now: re-read first if either file changed since the last read
+    /// (F5), so a revoke made through another store or another copy of the game holds at the next
+    /// question.
+    pub fn household(&mut self) -> &Household {
+        if stamps(&self.paths) != self.stamps {
+            self.reload();
+        }
         &self.resolved
     }
 
     /// This install's id, made (in memory, written with the first claim) when there is none yet.
-    /// Every request carries it.
+    /// Every request is made for it (a record carries only its [`install_commitment`]).
     pub fn install_id(&mut self) -> String {
         self.install_id.get_or_insert_with(random_install_id).clone()
     }
 
     fn resolve(&mut self) {
-        let source = if self.source == Source::User && self.membership_events.is_empty() {
+        let mut source = if self.source == Source::User && self.membership_rows.is_empty() {
             Source::None
         } else {
             self.source
         };
-        let (membership, records) = match &self.install_id {
-            Some(install) => {
-                let (membership, _) = fold_membership(&self.membership_events, install);
-                let mut records: Vec<VerifiedRecord> = Vec::new();
-                for ev in self.grant_events.iter().chain(self.once_events.iter()) {
-                    match verify_record(ev, install, &membership) {
-                        Ok(r) if r.request.role().is_membership() => {}
-                        // A Once grant read from disk ended when the game that got it closed.
-                        Ok(r) if !self.once_events.contains(ev) && is_once(&r) => {}
-                        Ok(r) => records.push(r),
-                        Err(e) => log::warn!("[admin] record {} ignored: {e:?}", ev.id),
-                    }
-                }
-                (membership, records)
+        let mut policy_readable = self.grants_readable;
+        let (mut membership, mut records) = (Membership::default(), Vec::new());
+        if let Some(install) = &self.install_id {
+            let f = fold(&self.membership_rows, &self.grant_rows, &self.once_rows, install);
+            if f.membership_damaged {
+                source = if source == Source::System { Source::SystemUnreadable } else { Source::UserUnreadable };
             }
-            None => (Membership::default(), Vec::new()),
-        };
-        self.resolved = Household { source, install_id: self.install_id.clone(), membership, records };
+            policy_readable &= !f.policy_damaged;
+            membership = f.membership;
+            records = f.records;
+        }
+        if matches!(source, Source::SystemUnreadable | Source::UserUnreadable) {
+            membership = Membership::default();
+        }
+        if matches!(source, Source::SystemUnreadable | Source::UserUnreadable) || !policy_readable {
+            records.clear();
+        }
+        self.resolved =
+            Household { source, install_id: self.install_id.clone(), membership, records, policy_readable };
     }
 
-    /// Re-read the files, verify `ev` against the household as it stands on disk and keep it: membership records in
-    /// `admin.json`, a `Once` grant in memory only, everything else in `grants.json`. The household
-    /// is re-resolved at once, so a revoke stops its grant at the next question.
-    pub fn add_record(&mut self, ev: Event) -> Result<(), RecordError> {
-        self.reload();
-        let install = self.install_id.clone().ok_or(RecordError::OtherInstall)?;
-        let rec = verify_record(&ev, &install, &self.resolved.membership)?;
-        if rec.request.role().is_membership() {
-            if matches!(self.source, Source::System | Source::SystemUnreadable) {
-                return Err(RecordError::LockedForTheComputer);
-            }
-            let mut events = self.membership_events.clone();
-            events.push(ev);
-            write_json(
-                &self.paths.user,
-                &AdminFile { version: FILE_VERSION, install_id: install, records: rows_of(&events) },
-            )?;
-            self.membership_events = events;
-            self.source = Source::User;
-        } else if is_once(&rec) {
-            self.once_events.push(ev);
-        } else {
-            let mut events = self.grant_events.clone();
-            events.push(ev);
-            write_json(&self.paths.grants, &GrantsFile { version: FILE_VERSION, records: rows_of(&events) })?;
-            self.grant_events = events;
+    /// The writers' lock: one advisory lock file in the profile, held until the returned file is
+    /// dropped.
+    fn lock(&self) -> Result<std::fs::File, RecordError> {
+        let path = self.paths.lock_file();
+        let io = |e: std::io::Error| RecordError::Io(format!("{}: {e}", path.display()));
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(io)?;
         }
-        self.resolve();
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(io)?;
+        f.lock().map_err(io)?;
+        Ok(f)
+    }
+
+    fn holds(&self, id: EventId) -> bool {
+        self.membership_rows.iter().chain(&self.grant_rows).chain(&self.once_rows).any(|r| r.event.id == id)
+    }
+
+    fn next_seq(&self) -> u64 {
+        self.membership_rows.iter().chain(&self.grant_rows).chain(&self.once_rows).map(|r| r.seq).max().unwrap_or(0)
+            + 1
+    }
+
+    /// Keep `ev`: under the writers' lock, re-read the files, verify it against the household as it
+    /// stands on disk, and write it durably: membership records in `admin.json`, a `Once` grant in
+    /// memory only, everything else in `grants.json`. The household is re-resolved at once, so a
+    /// revoke stops its grant at the next question. A locked household, or a policy record while
+    /// `grants.json` cannot be read, is refused and nothing is written. An id already in the
+    /// history is ignored ([`RecordError::Duplicate`]).
+    pub fn add_record(&mut self, ev: Event) -> Result<(), RecordError> {
+        let _lock = self.lock()?;
+        self.reload();
+        if self.resolved.locked() {
+            return Err(RecordError::Unreadable);
+        }
+        let install = self.install_id.clone().ok_or(RecordError::OtherInstall)?;
+        if self.holds(ev.id) {
+            return Err(RecordError::Duplicate);
+        }
+        let rec = verify_record(&ev, &install, &self.resolved.membership)?;
+        let is_membership = rec.request.role().is_membership();
+        if is_membership && self.source == Source::System {
+            return Err(RecordError::LockedForTheComputer);
+        }
+        if !is_membership && self.resolved.restricted() {
+            return Err(RecordError::Unreadable);
+        }
+        #[cfg(test)]
+        if let Some(pause) = &self.pause_before_commit {
+            pause();
+        }
+        let row = Row { seq: self.next_seq(), event: ev };
+        if is_membership {
+            let mut rows = self.membership_rows.clone();
+            rows.push(row);
+            write_durable(&self.paths.user, &AdminFile { version: FILE_VERSION, install_id: install, records: rows })?;
+        } else if is_once(&rec) {
+            self.once_rows.push(row);
+        } else {
+            let mut rows = self.grant_rows.clone();
+            rows.push(row);
+            write_durable(&self.paths.grants, &GrantsFile { version: FILE_VERSION, records: rows })?;
+        }
+        // Still under the lock: read back what was written.
+        self.reload();
         Ok(())
     }
 }
@@ -986,3 +1300,7 @@ pub(crate) mod test_rig;
 #[cfg(test)]
 #[path = "admin_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "admin_store_tests.rs"]
+mod store_tests;

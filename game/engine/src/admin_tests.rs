@@ -159,7 +159,7 @@ fn a_second_self_signed_claim_fails() {
     // Appended to admin.json by hand, it is still refused on the next read.
     let forged = rig.signed(&second, Body::AdminClaim { ask_each_time: false });
     let mut f: AdminFile = serde_json::from_slice(&std::fs::read(&rig.paths.user).unwrap()).unwrap();
-    f.records.push(serde_json::to_value(&forged).unwrap());
+    f.records.push(Row { seq: 999, event: forged });
     std::fs::write(&rig.paths.user, serde_json::to_vec(&f).unwrap()).unwrap();
     rig.restart();
     assert!(rig.store.household().is_admin(&first.public_key()));
@@ -205,7 +205,8 @@ fn the_record_shown_and_the_record_accepted_agree() {
     assert_eq!(phrase.split(' ').count(), 4, "four words: {phrase}");
     assert!(shown.readable().contains(&phrase));
     let ok = sign_with(&admin, &shown);
-    let rec = verify_record(&ok, rig.store.household().install_id().unwrap(), rig.store.household().membership()).unwrap();
+    let h = rig.store.household().clone();
+    let rec = verify_record(&ok, h.install_id().unwrap(), h.membership()).unwrap();
     assert_eq!(rec.request(), &shown, "the record accepted is the request shown");
     rig.store.add_record(ok).unwrap();
 
@@ -259,7 +260,7 @@ fn the_system_record_wins_over_a_per_user_one() {
     let claim = sign_with(&parent, &Request::new(install, now(), Body::AdminClaim { ask_each_time: false }));
     write_system_record(&sys, install, &[claim]);
     rig.restart();
-    let h = rig.store.household();
+    let h = &rig.store.household().clone();
     assert_eq!(h.source(), Source::System);
     assert!(h.is_admin(&parent.public_key()));
     assert!(!h.is_admin(&child.public_key()), "the per-user record is ignored");
@@ -282,11 +283,12 @@ fn the_system_record_wins_over_a_per_user_one() {
     // An unreadable system record: still administered, nobody is an admin.
     std::fs::write(&sys, b"not json").unwrap();
     rig.restart();
-    let h = rig.store.household();
+    let h = &rig.store.household().clone();
     assert_eq!(h.source(), Source::SystemUnreadable);
     assert!(h.has_admin());
     assert!(!h.is_admin(&child.public_key()) && !h.is_admin(&parent.public_key()));
     assert!(!rig.can(PlayerRef::NoPersona, Capability::LanPlay));
+    assert!(!crate::capability::allowed(h, &PlayerRef::NoPersona, crate::capability::Limit::TypedChat), "every limit on");
 }
 
 /// The scope travels with the session file: a file written before scopes existed reads as

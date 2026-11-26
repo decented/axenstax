@@ -13,6 +13,9 @@ pub(crate) struct Rig {
     pub dir: PathBuf,
     pub paths: AdminPaths,
     pub store: HouseholdStore,
+    /// The last `created_at` handed out: strictly increasing, so two identical bodies signed by
+    /// one key are two records (an id already in the history is ignored).
+    clock: u64,
 }
 
 pub(crate) fn now() -> u64 {
@@ -38,7 +41,7 @@ impl Rig {
         let dir = fresh_dir(name);
         let paths = AdminPaths::in_profile(&dir.join("profile"), system);
         let store = HouseholdStore::open(paths.clone());
-        Rig { dir, paths, store }
+        Rig { dir, paths, store, clock: 0 }
     }
 
     /// The game closes and opens again: a new store over the same files.
@@ -48,7 +51,8 @@ impl Rig {
 
     pub(crate) fn request(&mut self, body: Body) -> Request {
         let install = self.store.install_id();
-        Request::new(&install, now(), body)
+        self.clock = now().max(self.clock + 1);
+        Request::new(&install, self.clock, body)
     }
 
     /// `body` signed by `by`, showing exactly the request built from it.
@@ -78,7 +82,7 @@ impl Rig {
         self.add(by, Body::Grant { subject: to, capability: cap, scope, expires: None })
     }
 
-    pub(crate) fn can(&self, who: PlayerRef, cap: Capability) -> bool {
+    pub(crate) fn can(&mut self, who: PlayerRef, cap: Capability) -> bool {
         let ctx = PolicyCtx { household: self.store.household(), now: now(), operator_allows: true };
         capability::can(&who, cap, &ctx)
     }
@@ -95,7 +99,8 @@ pub(crate) fn sign_with(by: &Keys, req: &Request) -> Event {
 
 /// Write `events` as a whole-computer record at `path`, for `install_id`.
 pub(crate) fn write_system_record(path: &Path, install_id: &str, events: &[Event]) {
-    let f = super::AdminFile { version: 1, install_id: install_id.to_string(), records: super::rows_of(events) };
+    let records = events.iter().map(|e| super::Row { seq: 0, event: e.clone() }).collect();
+    let f = super::AdminFile { version: super::FILE_VERSION, install_id: install_id.to_string(), records };
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, serde_json::to_vec(&f).unwrap()).unwrap();
 }

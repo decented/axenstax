@@ -14,6 +14,10 @@
 //! - With no admin, nothing is offered as a step up ([`offers_step_up`]).
 //! - Limits can only turn things off: a limit line is `off` or absent, and no limit makes `can`
 //!   true where it was false.
+//! - A removed admin's grants, approvals and "admins I know" no longer count; their revokes and
+//!   limits still do (the household folds that, `admin::fold`).
+//! - Under the restricted policy ([`Household::restricted`]: a household file that cannot be read)
+//!   every limit is on, nothing is granted or approved, and guests are off.
 //!
 //! Native only.
 #![cfg(not(target_arch = "wasm32"))]
@@ -83,13 +87,14 @@ impl Capability {
     }
 
     /// The limit that turns this line off as well (§7.5's switches). `LanPlay` has none here: the
-    /// two play limits hold at the doors and join arms (S10a G3a).
+    /// two play limits hold at the doors and join arms (S10a G3a). `NameTravels` has none either:
+    /// `PlansOut` limits file export only and is checked at the export (`allowed(.., PlansOut)`),
+    /// so an in-world claim of past marks checks the grant on its own.
     pub fn limited_by(self) -> Option<Limit> {
         match self {
             Capability::ChatAnyone => Some(Limit::TypedChat),
             Capability::TravelBeyondContacts => Some(Limit::Railway),
-            Capability::NameTravels => Some(Limit::PlansOut),
-            Capability::Sats | Capability::LanPlay => None,
+            Capability::NameTravels | Capability::Sats | Capability::LanPlay => None,
         }
     }
 }
@@ -276,33 +281,37 @@ impl Grant {
     }
 }
 
-/// The records signed by a current admin and not withdrawn, in order.
+/// The records that count and are not withdrawn, in acceptance order. Every one was signed by an
+/// admin when it was accepted; a removal has already ended that admin's grants, approvals and
+/// "admins I know", while their revokes and limits stay (D-G1-1).
 fn active(h: &Household) -> impl Iterator<Item = &VerifiedRecord> {
     let revoked: HashSet<EventId> = h
         .records()
         .iter()
-        .filter(|r| h.is_admin(&r.signer()))
         .filter_map(|r| match r.body() {
             Body::Revoke { record } => Some(*record),
             _ => None,
         })
         .collect();
-    h.records()
-        .iter()
-        .filter(move |r| h.is_admin(&r.signer()) && !revoked.contains(&r.id()))
+    h.records().iter().filter(move |r| !revoked.contains(&r.id()))
 }
 
-/// The grants in force now (signed by a current admin, not withdrawn).
+/// The grants in force now (not withdrawn, signed by a current admin). None under the restricted
+/// policy.
 pub fn grants(h: &Household) -> Vec<Grant> {
-    active(h).filter_map(Grant::from_verified).collect()
+    if h.restricted() {
+        return Vec::new();
+    }
+    // A current admin, as well as the fold's removal rule: belt and braces.
+    active(h).filter(|r| h.is_admin(&r.signer())).filter_map(Grant::from_verified).collect()
 }
 
 /// Whether `player` may use `cap` now. Evaluated from the records at each call.
 pub fn can(player: &PlayerRef, cap: Capability, ctx: &PolicyCtx<'_>) -> bool {
-    if cap.is_reserved() || !ctx.operator_allows {
+    let h = ctx.household;
+    if cap.is_reserved() || !ctx.operator_allows || h.restricted() {
         return false;
     }
-    let h = ctx.household;
     if cap == Capability::LanPlay && !h.has_admin() {
         return true;
     }
@@ -325,12 +334,15 @@ pub fn can(player: &PlayerRef, cap: Capability, ctx: &PolicyCtx<'_>) -> bool {
 /// for the reserved slot, and not for `ChatAnyone` until grants travel on the wire (decision 8:
 /// the server caps every remote seat at `Approved`, so the line could not work yet).
 pub fn offers_step_up(h: &Household, cap: Capability) -> bool {
-    h.has_admin() && !cap.is_reserved() && cap != Capability::ChatAnyone
+    h.has_admin() && !h.locked() && !cap.is_reserved() && cap != Capability::ChatAnyone
 }
 
 /// The limits in force for `player`: the machine-wide ones, and their own (the tighter wins:
 /// both apply). A seat with no persona takes the machine-wide ones.
 pub fn limits_for(h: &Household, player: &PlayerRef) -> BTreeSet<Limit> {
+    if h.restricted() {
+        return Limit::ALL.into_iter().collect();
+    }
     let mut machine: Option<&BTreeSet<Limit>> = None;
     let mut own: Option<&BTreeSet<Limit>> = None;
     let me = player.subject();
@@ -353,6 +365,9 @@ pub fn allowed(h: &Household, player: &PlayerRef, limit: Limit) -> bool {
 
 /// The guests setting (latest machine-wide record; default local game only).
 pub fn guest_level(h: &Household) -> GuestLevel {
+    if h.restricted() {
+        return GuestLevel::Off;
+    }
     active(h)
         .filter_map(|r| match r.body() {
             Body::Limits { subject: None, guests: Some(g), .. } => Some(*g),
@@ -364,6 +379,9 @@ pub fn guest_level(h: &Household) -> GuestLevel {
 
 /// "New contacts need my yes": on unless the latest signed switch by an admin turned it off.
 pub fn approval_switch_on(h: &Household) -> bool {
+    if h.restricted() {
+        return true;
+    }
     active(h)
         .filter_map(|r| match r.body() {
             Body::ApprovalSwitch { on } => Some(*on),
@@ -375,14 +393,21 @@ pub fn approval_switch_on(h: &Household) -> bool {
 
 /// Whether an admin approved `subject` to play here (`contact == None`) or to count `contact`.
 pub fn approved(h: &Household, subject: &PublicKey, contact: Option<&PublicKey>) -> bool {
-    active(h).any(|r| {
+    if h.restricted() {
+        return false;
+    }
+    active(h).filter(|r| h.is_admin(&r.signer())).any(|r| {
         matches!(r.body(), Body::Approve { subject: s, contact: c } if s == subject && c.as_ref() == contact)
     })
 }
 
 /// The admin's "admins I know" (latest signed list; read by S15).
 pub fn admins_i_know(h: &Household) -> BTreeSet<PublicKey> {
+    if h.restricted() {
+        return BTreeSet::new();
+    }
     active(h)
+        .filter(|r| h.is_admin(&r.signer()))
         .filter_map(|r| match r.body() {
             Body::AdminsIKnow { keys } => Some(keys.clone()),
             _ => None,

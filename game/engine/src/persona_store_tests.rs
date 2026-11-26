@@ -161,7 +161,7 @@ fn only_an_admin_or_a_persona_that_re_paired_clears_the_carried_blocks() {
     let root = root("clear");
     write_signet(&Stores::install_at(root.clone()).signet().unwrap(), &[([3; 32], true)], LATER);
     boot(&root, NOW);
-    let no_admin = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::in_profile(&root.join("admin"), None));
+    let mut no_admin = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::in_profile(&root.join("admin"), None));
     assert!(!no_admin.household().has_admin());
     assert_eq!(clear_carried_blocks(&root, &ADA, no_admin.household()), Err(ClearRefused::NoAdmin));
     assert_eq!(carried_blocks(&root), Carried::Known(vec![[3; 32]]));
@@ -187,6 +187,24 @@ fn only_an_admin_or_a_persona_that_re_paired_clears_the_carried_blocks() {
     clear_carried_blocks(&root2, &admin.public_key().to_bytes(), rig.store.household()).unwrap();
     assert_eq!(carried_blocks(&root2), Carried::Known(Vec::new()));
     let _ = std::fs::remove_dir_all(&root2);
+}
+
+/// G1-fix (F2/F3): a household whose admin record cannot be read is locked, not "no admin", so a
+/// re-pair of the Signet sync there clears nothing.
+#[test]
+fn a_re_pair_on_a_locked_household_leaves_the_carried_blocks() {
+    let root = root("clear-locked");
+    write_signet(&Stores::install_at(root.clone()).signet().unwrap(), &[([3; 32], true)], LATER);
+    boot(&root, NOW);
+    let profile = root.join("admin");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::write(profile.join("admin.json"), b"{ not json").unwrap();
+    let mut locked = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::in_profile(&profile, None));
+    assert!(locked.household().locked() && locked.household().has_admin());
+    note_signet_repaired(&root, &BEN, locked.household());
+    assert_eq!(carried_blocks(&root), Carried::Known(vec![[3; 32]]), "the carried blocks stay");
+    assert_eq!(clear_carried_blocks(&root, &BEN, locked.household()), Err(ClearRefused::NotAnAdmin));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

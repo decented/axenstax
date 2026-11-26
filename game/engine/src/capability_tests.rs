@@ -149,9 +149,10 @@ fn a_grant_signed_by_a_non_admin_is_ignored() {
         &child_keys,
         Body::Grant { subject: Some(child_pk), capability: Capability::ChatAnyone, scope: GrantScope::Standing, expires: None },
     );
-    let file = serde_json::json!({"version": 1, "records": [forged]});
+    let file = serde_json::json!({"version": 2, "records": [{"seq": 50, "event": forged}]});
     std::fs::write(&rig.paths.grants, serde_json::to_vec(&file).unwrap()).unwrap();
     rig.restart();
+    assert!(!rig.store.household().restricted(), "a whole record that does not count is skipped, not damage");
     assert!(!rig.can(child, Capability::ChatAnyone));
 
     // A second admin grants, then is removed: the grant stops with their membership.
@@ -238,7 +239,7 @@ fn a_limit_can_only_turn_things_off() {
         }
         rig
     };
-    let base = setup("limits-base");
+    let mut base = setup("limits-base");
     let before: Vec<bool> = every_capability().into_iter().map(|c| base.can(child, c)).collect();
     for l in Limit::ALL {
         assert!(allowed(base.store.household(), &child, l), "{l:?} is allowed by default");
@@ -261,7 +262,7 @@ fn a_limit_can_only_turn_things_off() {
     let mut rig = setup("limits-both");
     rig.add(&admin, Body::Limits { subject: None, off: [Limit::Railway].into(), guests: None }).unwrap();
     rig.add(&admin, Body::Limits { subject: Some(child_pk), off: [Limit::TypedChat].into(), guests: None }).unwrap();
-    let h = rig.store.household();
+    let h = &rig.store.household().clone();
     assert!(!allowed(h, &child, Limit::Railway) && !allowed(h, &child, Limit::TypedChat));
     assert!(!allowed(h, &PlayerRef::NoPersona, Limit::Railway));
     assert!(allowed(h, &PlayerRef::NoPersona, Limit::TypedChat));
@@ -325,7 +326,7 @@ fn an_install_with_no_admin_offers_no_step_up() {
     let mut rig = Rig::new("no-admin");
     let (k, child) = persona();
     let PlayerRef::Persona(child_pk) = child else { unreachable!() };
-    let h = rig.store.household();
+    let h = &rig.store.household().clone();
     assert!(!h.has_admin());
     for cap in every_capability() {
         assert!(!offers_step_up(h, cap), "{cap:?} offered with no admin");
@@ -340,7 +341,7 @@ fn an_install_with_no_admin_offers_no_step_up() {
     // grants travel on the wire) and `LanPlay` closes.
     let admin = Keys::generate();
     rig.claim(&admin).unwrap();
-    let h = rig.store.household();
+    let h = &rig.store.household().clone();
     for cap in every_capability() {
         let expected = !matches!(cap, Capability::Sats | Capability::ChatAnyone);
         assert_eq!(offers_step_up(h, cap), expected, "{cap:?}");
@@ -371,4 +372,20 @@ fn a_revoke_withdraws_the_grant_at_the_next_question() {
     )
     .unwrap();
     assert!(!rig.can(child, Capability::NameTravels));
+}
+
+/// G1-fix (F12): `PlansOut` limits file export only (checked at the export); an in-world claim of
+/// past marks checks the `NameTravels` grant on its own.
+#[test]
+fn plans_out_limits_file_export_only() {
+    let mut rig = Rig::new("plans-out");
+    let admin = Keys::generate();
+    rig.claim(&admin).unwrap();
+    let (_k, child) = persona();
+    let PlayerRef::Persona(child_pk) = child else { unreachable!() };
+    rig.grant(&admin, Some(child_pk), Capability::NameTravels, GrantScope::Standing).unwrap();
+    rig.add(&admin, Body::Limits { subject: Some(child_pk), off: [Limit::PlansOut].into(), guests: None }).unwrap();
+    assert!(rig.can(child, Capability::NameTravels), "the in-world claim still works");
+    assert!(!allowed(rig.store.household(), &child, Limit::PlansOut), "the export checks the limit");
+    assert_eq!(Capability::NameTravels.limited_by(), None);
 }
