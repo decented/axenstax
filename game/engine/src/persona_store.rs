@@ -232,10 +232,6 @@ struct CarriedFile {
     /// its blocks exist and are not known (every book reads as unreadable).
     #[serde(default)]
     unreadable: bool,
-    /// Personas that re-paired the Signet sync since (hex). With no admin, one
-    /// of them may clear the list.
-    #[serde(default)]
-    repaired_by: Vec<String>,
     /// Who cleared it (hex). A cleared list stays on disk, so the carry never
     /// runs again.
     #[serde(default)]
@@ -316,15 +312,23 @@ pub fn carry_signet_blocks_once(root: &Path, now: u64) -> Result<(), String> {
 }
 
 /// A persona finished pairing the Signet sync in its own folder. With no admin
-/// on this computer, it may then clear the carried list.
-pub fn note_signet_repaired(root: &Path, persona: &[u8; 32]) {
+/// on this computer, that re-pair clears the carried list (the persona signed in
+/// when the sync is next paired). With an admin, it changes nothing: only an
+/// admin clears the list, and a re-pair made then never counts later (removing
+/// an admin never loosens).
+pub fn note_signet_repaired(root: &Path, persona: &[u8; 32], household: &crate::admin::Household) {
+    if household.has_admin() {
+        return;
+    }
     let Ok(Some(mut file)) = load_carried(root) else { return };
-    let hex_pk = hex::encode(persona);
-    if !file.repaired_by.contains(&hex_pk) {
-        file.repaired_by.push(hex_pk);
-        if let Err(e) = save_carried(root, &file) {
-            log::warn!("[contacts] could not note the Signet re-pair: {e}");
-        }
+    if file.cleared_by.is_some() {
+        return;
+    }
+    file.blocked.clear();
+    file.unreadable = false;
+    file.cleared_by = Some(hex::encode(persona));
+    if let Err(e) = save_carried(root, &file) {
+        log::warn!("[contacts] could not clear the carried Signet blocks after the re-pair: {e}");
     }
 }
 
@@ -333,28 +337,27 @@ pub fn note_signet_repaired(root: &Path, persona: &[u8; 32]) {
 pub enum ClearRefused {
     /// This computer has an admin, and `by` is not one.
     NotAnAdmin,
-    /// No admin here, and `by` has not re-paired the Signet sync.
-    NotARepairer,
+    /// No admin here: nobody clears the list by hand; the next re-pair of the
+    /// Signet sync clears it ([`note_signet_repaired`]).
+    NoAdmin,
     Io(String),
 }
 
-/// Clear the carried blocks. On a computer with an admin only an admin may;
-/// with no admin, only a persona that re-paired the Signet sync.
+/// Clear the carried blocks by hand: only an admin, on a computer that has one.
+/// With no admin the list is cleared by the next re-pair of the Signet sync.
 #[allow(dead_code)] // the admin page's "Clear the old Signet blocks" (S10a G4)
 pub fn clear_carried_blocks(root: &Path, by: &[u8; 32], household: &crate::admin::Household) -> Result<(), ClearRefused> {
-    let hex_pk = hex::encode(by);
-    let mut file = load_carried(root).map_err(ClearRefused::Io)?.unwrap_or(CarriedFile { v: 1, ..Default::default() });
-    if household.has_admin() {
-        let Ok(pk) = nostr::PublicKey::from_slice(by) else { return Err(ClearRefused::NotAnAdmin) };
-        if !household.is_admin(&pk) {
-            return Err(ClearRefused::NotAnAdmin);
-        }
-    } else if !file.repaired_by.contains(&hex_pk) {
-        return Err(ClearRefused::NotARepairer);
+    if !household.has_admin() {
+        return Err(ClearRefused::NoAdmin);
     }
+    let Ok(pk) = nostr::PublicKey::from_slice(by) else { return Err(ClearRefused::NotAnAdmin) };
+    if !household.is_admin(&pk) {
+        return Err(ClearRefused::NotAnAdmin);
+    }
+    let mut file = load_carried(root).map_err(ClearRefused::Io)?.unwrap_or(CarriedFile { v: 1, ..Default::default() });
     file.blocked.clear();
     file.unreadable = false;
-    file.cleared_by = Some(hex_pk);
+    file.cleared_by = Some(hex::encode(by));
     save_carried(root, &file).map_err(ClearRefused::Io)
 }
 

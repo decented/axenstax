@@ -157,29 +157,36 @@ fn a_carried_signet_block_still_refuses_a_mirrored_contact() {
 
 #[test]
 fn only_an_admin_or_a_persona_that_re_paired_clears_the_carried_blocks() {
+    // No admin: nobody clears it by hand; the next re-pair of the sync clears it.
     let root = root("clear");
     write_signet(&Stores::install_at(root.clone()).signet().unwrap(), &[([3; 32], true)], LATER);
     boot(&root, NOW);
     let no_admin = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::in_profile(&root.join("admin"), None));
     assert!(!no_admin.household().has_admin());
-
-    // No admin: only a persona that re-paired the sync.
-    assert_eq!(clear_carried_blocks(&root, &ADA, no_admin.household()), Err(ClearRefused::NotARepairer));
-    note_signet_repaired(&root, &ADA);
-    assert_eq!(clear_carried_blocks(&root, &BEN, no_admin.household()), Err(ClearRefused::NotARepairer));
-
-    // With an admin: the re-pairer no longer can; the admin can.
-    let mut rig = crate::admin::test_rig::Rig::new("persona-store-clear");
-    let admin = nostr::Keys::generate();
-    rig.claim(&admin).unwrap();
-    assert_eq!(clear_carried_blocks(&root, &ADA, rig.store.household()), Err(ClearRefused::NotAnAdmin));
+    assert_eq!(clear_carried_blocks(&root, &ADA, no_admin.household()), Err(ClearRefused::NoAdmin));
     assert_eq!(carried_blocks(&root), Carried::Known(vec![[3; 32]]));
-    clear_carried_blocks(&root, &admin.public_key().to_bytes(), rig.store.household()).unwrap();
+    note_signet_repaired(&root, &BEN, no_admin.household());
     assert_eq!(carried_blocks(&root), Carried::Known(Vec::new()));
     // Cleared stays cleared: the next boot does not carry it again.
     boot(&root, NOW);
     assert_eq!(carried_blocks(&root), Carried::Known(Vec::new()));
     let _ = std::fs::remove_dir_all(&root);
+
+    // With an admin: a re-pair does not clear it, nor may the re-pairer; the admin can.
+    // A re-pair made while an admin is here never counts later either.
+    let root2 = self::root("clear-admin");
+    write_signet(&Stores::install_at(root2.clone()).signet().unwrap(), &[([3; 32], true)], LATER);
+    boot(&root2, NOW);
+    let mut rig = crate::admin::test_rig::Rig::new("persona-store-clear");
+    let admin = nostr::Keys::generate();
+    rig.claim(&admin).unwrap();
+    note_signet_repaired(&root2, &ADA, rig.store.household());
+    assert_eq!(carried_blocks(&root2), Carried::Known(vec![[3; 32]]));
+    assert_eq!(clear_carried_blocks(&root2, &ADA, rig.store.household()), Err(ClearRefused::NotAnAdmin));
+    assert_eq!(carried_blocks(&root2), Carried::Known(vec![[3; 32]]));
+    clear_carried_blocks(&root2, &admin.public_key().to_bytes(), rig.store.household()).unwrap();
+    assert_eq!(carried_blocks(&root2), Carried::Known(Vec::new()));
+    let _ = std::fs::remove_dir_all(&root2);
 }
 
 #[test]
