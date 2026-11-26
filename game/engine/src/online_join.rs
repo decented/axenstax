@@ -380,7 +380,7 @@ impl OnlineJoin {
             pubkey: verified.persona,
             display_name: Some(self.display_name.clone()),
             tier: crate::comms::Tier::Stranger,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: Some(verified.runtime),
             added_via: AddedVia::Import,
             added_at: now,

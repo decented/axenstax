@@ -602,7 +602,7 @@ mod tests {
             pubkey: [3u8; 32],
             display_name: name.map(str::to_string),
             tier,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: None,
             added_via: AddedVia::Kenspeckle,
             added_at: 0,

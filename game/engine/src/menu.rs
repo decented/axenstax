@@ -676,7 +676,7 @@ impl MenuState {
             #[cfg(not(target_arch = "wasm32"))]
             my_servers: crate::my_servers::MyServers::load(),
             #[cfg(not(target_arch = "wasm32"))]
-            keeps: crate::keeps::load_list(&crate::keeps::path()),
+            keeps: crate::keeps::current_path().map(|p| crate::keeps::load_list(&p)).unwrap_or_default(),
             #[cfg(not(target_arch = "wasm32"))]
             keep_forget_armed: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1582,7 +1582,7 @@ pub(crate) fn draw_my_keeps_column_inner(
     state: &mut MenuState,
     m: &crate::ui_safe_area::Metrics,
 ) -> MenuAction {
-    draw_my_keeps(ui, &mut state.keeps, &mut state.keep_forget_armed, &crate::keeps::path(), KeepsLayout::Whole, Some(m))
+    draw_my_keeps(ui, &mut state.keeps, &mut state.keep_forget_armed, crate::keeps::current_path().as_deref(), KeepsLayout::Whole, Some(m))
 }
 
 /// How the My Keeps rows are laid out.
@@ -1622,7 +1622,7 @@ fn draw_my_keeps(
     ui: &mut egui::Ui,
     keeps: &mut Vec<crate::keeps::Keep>,
     forget_armed: &mut Option<String>,
-    file: &std::path::Path,
+    file: Option<&std::path::Path>,
     layout: KeepsLayout<'_>,
     m: Option<&crate::ui_safe_area::Metrics>,
 ) -> MenuAction {
@@ -1713,8 +1713,11 @@ fn draw_my_keeps(
     if let Some(host_hex) = forget
         && let Some(host_key) = fray_keep::parse_hex32(&host_hex)
     {
-        crate::keeps::forget(file, &host_key);
-        *keeps = crate::keeps::load_list(file);
+        // Signed out there is no file (and no Keeps to forget).
+        if let Some(file) = file {
+            crate::keeps::forget(file, &host_key);
+            *keeps = crate::keeps::load_list(file);
+        }
     }
     action
 }
@@ -2354,7 +2357,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
             #[cfg(not(target_arch = "wasm32"))]
             let mut keep_join = MenuAction::None;
             #[cfg(not(target_arch = "wasm32"))]
-            let keeps_file = crate::keeps::path();
+            let keeps_file = crate::keeps::current_path();
             let result = draw_join_dialog(
                 ctx,
                 &address,
@@ -2367,7 +2370,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     keeps: &mut state.keeps,
                     forget_armed: &mut state.keep_forget_armed,
                     expanded: &mut state.keeps_expanded,
-                    file: &keeps_file,
+                    file: keeps_file.as_deref(),
                     join: &mut keep_join,
                 },
             );
@@ -3730,8 +3733,9 @@ struct JoinKeepsPane<'a> {
     forget_armed: &'a mut Option<String>,
     /// A compact card shows only the newest Keeps until this is set (More Keeps / Fewer Keeps).
     expanded: &'a mut bool,
-    /// The saved-Keeps file a completed Forget removes the Keep from.
-    file: &'a std::path::Path,
+    /// The saved-Keeps file a completed Forget removes the Keep from (`None`
+    /// signed out).
+    file: Option<&'a std::path::Path>,
     /// Set to `JoinKeep` when a row's Join was tapped; the caller closes the dialog and dials.
     join: &'a mut MenuAction,
 }

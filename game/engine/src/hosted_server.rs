@@ -842,6 +842,11 @@ pub struct HostedServer {
     /// of the allowlist (block wins, Spec B §5). Runtime-mutable by admin commands.
     #[cfg(not(target_arch = "wasm32"))]
     blocklist: Vec<[u8; 32]>,
+    /// Tier 3 S10 decision 4: whose contacts book this world reads. A server
+    /// with no local seat (the dedicated server, a Keep's world) reads the
+    /// install files; a host client's reads the persona signed in on it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) book_source: crate::persona_store::BookSource,
 
     /// World chat (Phase 3) — the operator's chat-tightening policy for this
     /// world. Charter sets the ceiling; the operator may only tighten
@@ -1197,7 +1202,9 @@ impl HostedServer {
                 // safe by construction (`ServerPlayer::tier_of` falls back to
                 // `Stranger`), so the tier rule has real data to read when it
                 // exists and simply talks to nobody when it doesn't.
-                sp.contacts = crate::contacts::load_local_book()
+                sp.contacts = crate::contacts::load_book(
+                    &crate::persona_store::BookSource::for_local_seats(num_local_players).stores(),
+                )
                     .into_iter()
                     .map(|c| (c.pubkey, c.tier))
                     .collect();
@@ -1363,6 +1370,8 @@ impl HostedServer {
             allow: crate::access_policy::Allow::Open,
             #[cfg(not(target_arch = "wasm32"))]
             blocklist: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            book_source: crate::persona_store::BookSource::for_local_seats(num_local_players),
             #[cfg(not(target_arch = "wasm32"))]
             operator_comms,
             #[cfg(not(target_arch = "wasm32"))]
@@ -5288,6 +5297,7 @@ impl HostedServer {
                             // spent): it goes on with that identity.
                             let admitted = self.take_keep_admission(i);
                             let gate_said_yes = admitted.is_some();
+                            let book_stores = self.book_source.stores();
                             let verdict = match admitted {
                                 Some(identity) => Ok(identity),
                                 None => resolve_join_identity(
@@ -5302,7 +5312,7 @@ impl HostedServer {
                                     // T2-8: the host's own contacts book names a known
                                     // joiner. Read per verified join (rare), never
                                     // cached — a Signet sync can change it mid-session.
-                                    crate::contacts::load_local_book,
+                                    || crate::contacts::load_book(&book_stores),
                                 ),
                             };
                             match verdict {
@@ -9902,7 +9912,7 @@ pub(crate) mod tests {
             pubkey,
             display_name: name.map(str::to_string),
             tier: crate::comms::Tier::Kin,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: None,
             added_via: crate::contacts::AddedVia::Paste,
             added_at: 0,

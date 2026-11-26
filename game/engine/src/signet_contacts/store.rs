@@ -27,8 +27,9 @@ use crate::signet::contacts_wire::{Ack, Capability, Projection};
 pub const GRANT_VERSION: u32 = 1;
 pub const SNAPSHOT_VERSION: u32 = 1;
 
-/// Where the two files live.
-#[derive(Clone, Debug)]
+/// Where the two files live: one persona's folder on a client, the profile
+/// itself for a process with no interactive sign-in (`persona_store::Stores`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StorePaths {
     pub grant: PathBuf,
     pub snapshot: PathBuf,
@@ -40,11 +41,6 @@ impl StorePaths {
             grant: dir.join("signet-contacts-grant.json"),
             snapshot: dir.join("signet-contacts.json"),
         }
-    }
-
-    /// The real profile directory.
-    pub fn default_paths() -> Self {
-        Self::in_profile(&crate::data_dir::profile_dir())
     }
 }
 

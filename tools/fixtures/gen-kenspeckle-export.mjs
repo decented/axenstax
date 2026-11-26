@@ -32,11 +32,12 @@
 //
 // WHAT THE ROSTER DELIBERATELY CONTAINS
 //
-//   One of each tier; a kin/child entry, because `relationship == "child"` on a
-//   kin entry is the ONLY place `is_child` can be derived from (Kenspeckle has
-//   no child flag of its own); a ken with no displayName, so the null case is
-//   covered; and a secret in every field a consumer must strip — sharedSecret,
-//   annotations including a private note, ownerPubkey, and a bondAssertion. The
+//   One of each tier (the kin entries carry a `relationship`, which the
+//   importer drops); a ken with no displayName, so the null case is covered;
+//   an `ownerPubkey` on every entry, which the importer keeps as the row's
+//   scope (Tier 3 S10: a row shows only in its owner's book); and a secret
+//   in every field a consumer must strip — sharedSecret, annotations
+//   including a private note, and a bondAssertion. The
 //   Rust stripping test greps the persisted form for exactly those, so they
 //   have to be present here or that test proves nothing.
 //
@@ -144,7 +145,7 @@ writeFileSync(
       pubkey: e.pubkey,
       display_name: e.displayName ?? null,
       tier: e.tier,
-      is_child: e.tier === "kin" && e.relationship === "child",
+      owner: e.ownerPubkey,
     })),
     null,
     2,

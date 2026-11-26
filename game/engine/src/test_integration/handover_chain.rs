@@ -60,7 +60,7 @@ impl Actor {
             pubkey: self.pubkey(),
             display_name: None,
             tier: crate::comms::Tier::Kith,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: Some(self.keys().public_key().to_bytes()),
             added_via: crate::contacts::AddedVia::Paste,
             added_at: now(),

@@ -24,7 +24,9 @@ use crate::protocol::{self, KeepPass};
 /// Where a Keep's invite link starts.
 pub const LINK_PREFIX: &str = "axenstax://keep/";
 
-/// The saved Keeps' file, in the data root beside `my_servers.json`.
+/// The saved Keeps' file name, as the tests write it. Its place (each
+/// persona's own folder) is `persona_store`'s.
+#[cfg(test)]
 pub const FILE: &str = "keeps.json";
 
 /// Most passes one connection to a Keep may have accepted, for the life of the
@@ -75,9 +77,11 @@ pub fn label(host_key: &[u8; 32]) -> String {
     fray_keep::display_name(None, host_key)
 }
 
-/// The saved-Keeps file.
-pub fn path() -> PathBuf {
-    crate::data_dir::data_root().join(FILE)
+/// The signed-in persona's saved-Keeps file,
+/// `profile/personas/<npub hex>/keeps.json` (Tier 3 S10 decision 4), or `None`
+/// signed out: a Keep refuses guests, and a guest's Keeps are kept nowhere.
+pub fn current_path() -> Option<PathBuf> {
+    crate::persona_store::Stores::current().keeps()
 }
 
 /// The saved Keeps, newest first. A file that cannot be read gives an empty list (and

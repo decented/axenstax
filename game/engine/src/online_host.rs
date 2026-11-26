@@ -920,7 +920,7 @@ pub(crate) mod tests {
             pubkey: pk,
             display_name: Some("Friend".to_string()),
             tier,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: None,
             added_via: AddedVia::Kenspeckle,
             added_at: 0,
@@ -1692,7 +1692,11 @@ pub(crate) mod tests {
 
             assert!(crate::contacts::find(host.book(), &guest_pk).is_none(), "no row in the book");
             assert!(
-                crate::contacts::find(&crate::contacts::load_mirror(&crate::contacts::mirror_path()), &guest_pk).is_none(),
+                crate::contacts::find(
+                    &crate::contacts::load_mirror(&crate::persona_store::Stores::install().contacts_mirror().unwrap()),
+                    &guest_pk
+                )
+                .is_none(),
                 "no row in the mirror"
             );
             assert!(host.access_policy().0.admits(&guest_pk), "but they are let in");

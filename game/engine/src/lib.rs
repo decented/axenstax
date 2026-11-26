@@ -199,6 +199,8 @@ mod charter;
 mod admin;
 mod capability;
 mod contacts;
+// Tier 3 S10a: each persona's own contacts, Keeps, servers and Signet files.
+mod persona_store;
 mod guardian_copy;
 // Online play by contact (2026-09-06) — the invite link/QR format. Native only:
 // the web build is the anonymous local sandbox and carries no online surface.
@@ -1666,6 +1668,9 @@ pub(crate) struct GameState {
     /// the book instead of showing a stale Friends column.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) contacts_dirty: bool,
+    /// Tier 3 S10a: notices a sign-in or sign-out (polled in `poll_online`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) persona_watch: crate::persona_store::PersonaWatch,
     /// Text to put on the clipboard at the next egui pass. Copying needs the
     /// egui context, which the dispatch sites do not have.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2463,6 +2468,8 @@ impl GameState {
             pending_online_world: None,
             #[cfg(not(target_arch = "wasm32"))]
             contacts_dirty: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            persona_watch: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pending_clipboard: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -3674,6 +3681,11 @@ fn native_boot_services() {
     #[cfg(not(target_arch = "wasm32"))]
     crate::retired_files::remove_retired_mailbox_files(&crate::data_dir::profile_dir());
 
+    // Tier 3 S10a: carry the old Signet blocks and copy the old contacts, Keeps
+    // and servers into the signed-in persona's folder, before anything reads one.
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::persona_store::boot(&crate::data_dir::data_root(), crate::keeps::unix_now());
+
     // Signet contacts sync: boot fetch + the 15-minute loop, on its own
     // worker thread (never the frame thread).
     #[cfg(not(target_arch = "wasm32"))]
@@ -3942,7 +3954,7 @@ fn fixture_together(menu: &mut crate::menu::MenuState) {
         pubkey: nostr::Keys::generate().public_key().to_bytes(),
         display_name: name.map(str::to_string),
         tier,
-        is_child: false,
+        scope: crate::contacts::Scope::Own,
         runtime_pubkey: None,
         added_via: AddedVia::Paste,
         added_at: 1_700_000_000,

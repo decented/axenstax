@@ -965,6 +965,13 @@ impl super::GameState {
     pub(crate) fn poll_online(&mut self) {
         use crate::online_prep::OnlineIntent;
 
+        // Tier 3 S10a: a sign-in or sign-out (or a different persona) changes
+        // whose book, Keeps and servers these are: the column re-reads, the
+        // Signet worker is re-pointed (which raises `take_book_changed` below,
+        // so a hosted world takes the new book too), and a new persona's folder
+        // gets the first-run copy.
+        self.persona_watch.tick(&crate::data_dir::data_root(), &mut self.contacts_dirty, wardrobe_now());
+
         // 0 — Signet contacts sync changed the book (a newer snapshot, a
         // revocation, a disconnect): the column re-reads it, and a world being
         // hosted, online or by Host Game, takes the change (a Signet block takes
@@ -1087,7 +1094,13 @@ impl super::GameState {
                     // assembled book (Signet rows must stay out of it — signet
                     // contacts sync D7); the in-memory book is re-read afterwards.
                     let book = crate::contacts::load_local_book();
-                    match crate::contacts::record_visit(&crate::contacts::mirror_path(), &book, c) {
+                    // Signed out there is no mirror to write: a guest's visits
+                    // are kept nowhere (S10 decision 4).
+                    let visit = match crate::contacts::current_mirror_path() {
+                        Some(path) => crate::contacts::record_visit(&path, &book, c),
+                        None => Ok(false),
+                    };
+                    match visit {
                         Ok(false) => {}
                         Ok(true) => {
                             let (book, blocked) = crate::contacts::load_local_book_with_blocks();
@@ -1276,7 +1289,11 @@ impl super::GameState {
             }
             return;
         };
-        crate::keeps::settle(client, &mut self.pending_keep, &crate::keeps::path(), crate::keeps::unix_now());
+        match crate::keeps::current_path() {
+            Some(path) => crate::keeps::settle(client, &mut self.pending_keep, &path, crate::keeps::unix_now()),
+            // Signed out: a Keep refuses guests, and nothing is kept for one.
+            None => self.pending_keep = None,
+        }
     }
 
     /// Stop hosting/joining online: give the router its port back, close the
@@ -10014,6 +10031,14 @@ impl super::GameState {
                 self.contacts_dirty = false;
                 menu_state.contacts = crate::contacts::load_local_book();
             }
+            // The persona changed: its own Keeps and servers, never the last
+            // one's (a stale list saved now would land in the new folder).
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.persona_watch.take_menu_reload() {
+                menu_state.keeps =
+                    crate::keeps::current_path().map(|p| crate::keeps::load_list(&p)).unwrap_or_default();
+                menu_state.my_servers = crate::my_servers::MyServers::load();
+            }
             // A host that has just started, or a call that has just landed,
             // stages the world it wants entered — `poll_online` runs outside
             // this borrow and cannot drive the transition itself.
@@ -10169,7 +10194,7 @@ impl super::GameState {
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::menu::MenuAction::JoinGame(text) if crate::keeps::is_keep_text(&text) => {
                     let signed_in = crate::keeps::signed_in();
-                    let saved = crate::keeps::load_list(&crate::keeps::path());
+                    let saved = crate::keeps::current_path().map(|p| crate::keeps::load_list(&p)).unwrap_or_default();
                     let is_saved = |key: &[u8; 32]| fray_keep::keeps::contains(&saved, &fray_keep::hex_encode(key));
                     match crate::keeps::route_join(&text, signed_in, is_saved) {
                         crate::keeps::JoinRoute::NotKeep => {}
@@ -10651,21 +10676,26 @@ impl super::GameState {
                     match nostr::PublicKey::parse(&npub) {
                         Ok(pk) => {
                             // One row into the player's own mirror, never the
-                            // assembled book (Signet sync D7).
-                            if let Err(e) = crate::contacts::record_in_mirror(
-                                &crate::contacts::mirror_path(),
+                            // assembled book (Signet sync D7). Signed out there
+                            // is no mirror (S10 decision 4).
+                            let written = match crate::contacts::current_mirror_path() {
+                                Some(path) => crate::contacts::record_in_mirror(
+                                &path,
                                 crate::contacts::Contact {
                                     pubkey: pk.to_bytes(),
                                     display_name: None,
                                     tier: crate::comms::Tier::Kith,
-                                    is_child: false,
+                                    scope: crate::contacts::Scope::Own,
                                     // Learned only from a verified rendezvous.
                                     runtime_pubkey: None,
                                     added_via: crate::contacts::AddedVia::Paste,
                                     added_at: now,
                                     last_joined: None,
                                 },
-                            ) {
+                            ),
+                                None => Err("sign in first: a guest's contacts are kept nowhere".to_string()),
+                            };
+                            if let Err(e) = written {
                                 log::warn!("[online] could not write the mirror: {e}");
                             }
                             let (book, blocked) = crate::contacts::load_local_book_with_blocks();

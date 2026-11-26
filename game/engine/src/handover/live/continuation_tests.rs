@@ -286,7 +286,7 @@ fn handover_returned_runtime_refuses_stale_invitation_epoch_before_kith() {
             pubkey: caller.persona.public_key().to_bytes(),
             display_name: None,
             tier: crate::comms::Tier::Kith,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: None,
             added_via: crate::contacts::AddedVia::Kenspeckle,
             added_at: 0,

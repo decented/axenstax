@@ -34,7 +34,7 @@ pub fn is_stale(snapshot: &Snapshot, now: u64) -> bool {
 ///   contact says, and even when the snapshot is stale (D8, D10).
 /// - otherwise each `identities[].pubkey` of a contact with tier kin/kith/ken
 ///   → one `Contact` (same tier and name for all of them), `AddedVia::Import`,
-///   `is_child: false` (D2), `added_at` = first time seen — unless the
+///   `Scope::Own` (the snapshot is already one persona's), `added_at` = first time seen — unless the
 ///   snapshot is stale, when nobody is added (fail closed, D10).
 pub fn book_part(snapshot: &Snapshot, now: u64) -> Option<SignetPart> {
     let p = &snapshot.projection;
@@ -66,7 +66,7 @@ pub fn book_part(snapshot: &Snapshot, now: u64) -> Option<SignetPart> {
                 pubkey: pk,
                 display_name: name.clone(),
                 tier,
-                is_child: false,
+                scope: crate::contacts::Scope::Own,
                 runtime_pubkey: None,
                 added_via: AddedVia::Import,
                 added_at: snapshot.first_seen.get(hex_pk).copied().unwrap_or(snapshot.fetched_at),
@@ -138,7 +138,7 @@ mod tests {
             pubkey: pk(n),
             display_name: Some("mine".into()),
             tier,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: None,
             added_via: AddedVia::Paste,
             added_at: 10,
@@ -179,7 +179,7 @@ mod tests {
             assert_eq!(c.tier, Tier::Kith);
             assert_eq!(c.display_name.as_deref(), Some("Ada"));
             assert_eq!(c.added_via, AddedVia::Import);
-            assert!(!c.is_child, "D2: Signet contacts are never marked as children");
+            assert_eq!(c.scope, crate::contacts::Scope::Own, "a Signet row belongs to the book it was synced into");
             assert_eq!(c.added_at, 50);
         }
         assert_eq!(people_count(&s, 100), 1);

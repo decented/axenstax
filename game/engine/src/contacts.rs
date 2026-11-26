@@ -43,9 +43,10 @@ pub struct Contact {
     /// case the frozen fixture exists to cover).
     pub display_name: Option<String>,
     pub tier: Tier,
-    /// Advisory only — drives UI copy, never a permission. See the doc
-    /// comment on `convert_entry` for how (and why only how) this is derived.
-    pub is_child: bool,
+    /// Whose book the row belongs in (Tier 3 S10 decision 4). Never stored: a
+    /// mirror or Signet row is [`Scope::Own`] because its file is already one
+    /// persona's, and a Kenspeckle row says whose it is on every read.
+    pub scope: Scope,
     /// The contact's per-install signalling key, learned from a verified
     /// rendezvous (online play by contact §2). `None` until they have called
     /// or answered once. Kenspeckle never carries it.
@@ -63,9 +64,50 @@ pub struct Contact {
     pub last_joined: Option<u64>,
 }
 
+/// Whose book a contact row belongs in (Tier 3 S10 decision 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// It belongs in the book it is in: a row from one persona's own store (the
+    /// mirror, the Signet snapshot), or a Kenspeckle row scoped to that persona.
+    Own,
+    /// A Kenspeckle row whose `ownerPubkey` names this persona, before
+    /// [`scope_kenspeckle`] has placed it. Never reaches a book.
+    Owner([u8; 32]),
+    /// A Kenspeckle row that names no owner (or an unreadable one). It shows in
+    /// the book, and it needs an admin's approval whatever the approval switch
+    /// says (G2b applies that; [`Contact::needs_approval_whatever_the_switch`]).
+    Unscoped,
+}
+
+impl Contact {
+    /// A row nobody has said is this persona's: it needs approval even with the
+    /// approval switch off (S10 decision 4).
+    #[allow(dead_code)] // read by the approval rule (S10a G2b)
+    pub fn needs_approval_whatever_the_switch(&self) -> bool {
+        self.scope == Scope::Unscoped
+    }
+}
+
+/// The Kenspeckle rows that belong in `persona`'s book: the rows whose
+/// `ownerPubkey` is `persona` (now [`Scope::Own`]) and the rows that name no
+/// owner ([`Scope::Unscoped`]). A row owned by anybody else is dropped, so a
+/// sibling's rows never show (S10 decision 4).
+pub fn scope_kenspeckle(rows: Vec<Contact>, persona: &[u8; 32]) -> Vec<Contact> {
+    rows.into_iter()
+        .filter_map(|mut c| match c.scope {
+            Scope::Owner(owner) if &owner == persona => {
+                c.scope = Scope::Own;
+                Some(c)
+            }
+            Scope::Owner(_) => None,
+            Scope::Own | Scope::Unscoped => Some(c),
+        })
+        .collect()
+}
+
 /// The wire shape of one Kenspeckle `KindredEntry`, restricted to the fields
 /// this importer keeps. Every other field Kenspeckle puts on an entry
-/// (`sharedSecret`, `annotations`, `ownerPubkey`, `bondAssertion`,
+/// (`sharedSecret`, `annotations`, `bondAssertion`,
 /// `provenance`, `corroborations`, `nip05`, `rotation`, `previousPubkeys`,
 /// `revoked`, `addedAt`, `verifiedAt`, …) is simply absent from this struct.
 /// serde silently ignores unknown JSON fields by default, which is exactly
@@ -78,10 +120,10 @@ struct KindredEntry {
     #[serde(default, rename = "displayName")]
     display_name: Option<String>,
     tier: String,
-    /// Only present on `kin` entries, and only sometimes. The single place
-    /// `is_child` can be derived from — see `convert_entry`.
-    #[serde(default)]
-    relationship: Option<String>,
+    /// Whose book the entry belongs in. Kept only as a [`Scope`]: a missing or
+    /// malformed owner reads as [`Scope::Unscoped`], never as an error.
+    #[serde(default, rename = "ownerPubkey")]
+    owner_pubkey: Option<String>,
 }
 
 /// Every way parsing a Kenspeckle export can fail. Not a security boundary in
@@ -143,14 +185,8 @@ fn parse_tier(s: &str) -> Option<Tier> {
     }
 }
 
-/// `is_child` is **derived**, never carried on the wire — Kenspeckle has no
-/// child flag of its own. The only place the fact can come from is a `kin`
-/// entry whose `relationship` is `"child"`; every other entry (including a
-/// `kith` or `ken` entry, which has no `relationship` field at all) yields
-/// `false`. This is a labelling convenience for UI copy, which is why
-/// deriving it is acceptable here where deriving a *permission* would not be
-/// — nothing downstream reads `is_child` to decide who may hear or speak to
-/// whom (`comms::speak_ok`/`hear_ok` take a `Tier`, never a `bool`).
+/// One entry into a [`Contact`]. The owner becomes the row's [`Scope`]: a
+/// 64-hex `ownerPubkey` is [`Scope::Owner`], anything else [`Scope::Unscoped`].
 fn convert_entry(e: KindredEntry) -> Result<Contact, ContactsParseError> {
     let pubkey_bytes =
         hex::decode(&e.pubkey).map_err(|_| ContactsParseError::BadPubkey(e.pubkey.clone()))?;
@@ -158,12 +194,17 @@ fn convert_entry(e: KindredEntry) -> Result<Contact, ContactsParseError> {
         .try_into()
         .map_err(|_| ContactsParseError::BadPubkey(e.pubkey.clone()))?;
     let tier = parse_tier(&e.tier).ok_or_else(|| ContactsParseError::BadTier(e.tier.clone()))?;
-    let is_child = tier == Tier::Kin && e.relationship.as_deref() == Some("child");
+    let scope = e
+        .owner_pubkey
+        .as_deref()
+        .and_then(|h| hex::decode(h).ok())
+        .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
+        .map_or(Scope::Unscoped, Scope::Owner);
     Ok(Contact {
         pubkey,
         display_name: e.display_name,
         tier,
-        is_child,
+        scope,
         // Kenspeckle carries neither of these: a runtime key can only come from
         // a verified rendezvous, and an export has no per-entry timestamp we
         // keep (§ the stripping boundary above).
@@ -197,7 +238,11 @@ fn to_persisted_json(contacts: &[Contact]) -> String {
                     Tier::Ken => "ken",
                     Tier::Stranger => "stranger",
                 },
-                "is_child": c.is_child,
+                "scope": match c.scope {
+                    Scope::Own => "own".to_string(),
+                    Scope::Owner(pk) => hex::encode(pk),
+                    Scope::Unscoped => "unscoped".to_string(),
+                },
                 "runtime_pubkey": c.runtime_pubkey.map(hex::encode),
                 "added_via": match c.added_via {
                     AddedVia::Invite => "invite",
@@ -247,6 +292,9 @@ fn config_paths() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
 /// Kenspeckle and Signet rows into the player's own mirror, where a Signet
 /// block, re-tier or disconnect could no longer reach them. Write one contact
 /// with [`record_in_mirror`] instead.
+///
+/// Tier 3 S10 decision 4: this is the book of the persona signed in on this
+/// client ([`crate::persona_store::Stores::current`]); signed out it is empty.
 pub fn load_local_book() -> Vec<Contact> {
     load_local_book_with_blocks().0
 }
@@ -256,7 +304,83 @@ pub fn load_local_book() -> Vec<Contact> {
 /// needs both: the book to admit from and the blocks to refuse — and to drop
 /// anybody already in (D8: a block beats every source).
 pub fn load_local_book_with_blocks() -> (Vec<Contact>, SignetBlocks) {
-    book_with_blocks(load_kenspeckle(), load_mirror(&mirror_path()), crate::signet_contacts::read_book_part_now())
+    load_book_with_blocks(&crate::persona_store::Stores::current())
+}
+
+/// The book `stores` names (one persona's, the install's, or nobody's).
+pub fn load_book(stores: &crate::persona_store::Stores) -> Vec<Contact> {
+    load_book_with_blocks(stores).0
+}
+
+/// [`load_local_book_with_blocks`] for the book `stores` names.
+pub fn load_book_with_blocks(stores: &crate::persona_store::Stores) -> (Vec<Contact>, SignetBlocks) {
+    book_for(stores, load_kenspeckle(), unix_now())
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// The book and blocks of `stores`, given the Kenspeckle export as read
+/// (S10 decision 4):
+/// - **a persona**: the Kenspeckle rows that are theirs or name no owner
+///   ([`scope_kenspeckle`]), their own mirror and their own Signet snapshot,
+///   and then the machine-wide carried Signet blocks
+///   ([`crate::persona_store::carried_blocks`]), which beat every source;
+/// - **signed out**: nobody, with the carried blocks still in force;
+/// - **the install** (a process with no interactive sign-in): the install
+///   mirror and Signet files, as before S10.
+pub fn book_for(
+    stores: &crate::persona_store::Stores,
+    kenspeckle: Vec<Contact>,
+    now: u64,
+) -> (Vec<Contact>, SignetBlocks) {
+    use crate::persona_store::{Carried, Owner};
+    let signet = |stores: &crate::persona_store::Stores| match stores.signet() {
+        Some(paths) => {
+            let read = crate::signet_contacts::read_book_part_at(&paths, now);
+            crate::signet_contacts::note_read_problem(&read);
+            read
+        }
+        None => crate::signet_contacts::SignetRead::Absent,
+    };
+    let mirror = stores.contacts_mirror().map(|p| load_mirror(&p)).unwrap_or_default();
+    let (mut book, blocks) = match stores.owner {
+        Owner::Install => {
+            let rows = kenspeckle
+                .into_iter()
+                .map(|mut c| {
+                    if let Scope::Owner(_) = c.scope {
+                        c.scope = Scope::Own;
+                    }
+                    c
+                })
+                .collect();
+            return book_with_blocks(rows, mirror, signet(stores));
+        }
+        Owner::SignedOut => (Vec::new(), SignetBlocks::Known(Vec::new())),
+        Owner::Persona(pk) => book_with_blocks(scope_kenspeckle(kenspeckle, &pk), mirror, signet(stores)),
+    };
+    let blocks = match (blocks, crate::persona_store::carried_blocks(&stores.root)) {
+        (SignetBlocks::Known(mut own), Carried::Known(carried)) => {
+            book.retain(|c| !carried.contains(&c.pubkey));
+            for pk in carried {
+                if !own.contains(&pk) {
+                    own.push(pk);
+                }
+            }
+            SignetBlocks::Known(own)
+        }
+        (SignetBlocks::Unreadable, Carried::Known(carried)) => {
+            book.retain(|c| !carried.contains(&c.pubkey));
+            SignetBlocks::Unreadable
+        }
+        (_, Carried::Unreadable) => SignetBlocks::Unreadable,
+    };
+    (book, blocks)
 }
 
 /// Who Signet blocks, as far as a read could tell.
@@ -393,10 +517,11 @@ pub fn record_visit(path: &std::path::Path, book: &[Contact], mut visit: Contact
 #[allow(dead_code)]
 pub const MIRROR_VERSION: u32 = 1;
 
-/// `profile/contacts.json` — the same `profile/` tree as the runtime key and
-/// the Signet session.
-pub fn mirror_path() -> std::path::PathBuf {
-    crate::data_dir::profile_dir().join("contacts.json")
+/// The signed-in persona's own mirror,
+/// `profile/personas/<npub hex>/contacts.json` (Tier 3 S10 decision 4), or
+/// `None` signed out: a guest's contacts are written nowhere.
+pub fn current_mirror_path() -> Option<std::path::PathBuf> {
+    crate::persona_store::Stores::current().contacts_mirror()
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -414,8 +539,6 @@ struct StoredContact {
     #[serde(default)]
     display_name: Option<String>,
     tier: Tier,
-    #[serde(default)]
-    is_child: bool,
     #[serde(default)]
     runtime_pubkey: Option<String>,
     added_via: AddedVia,
@@ -460,7 +583,7 @@ pub fn load_mirror(path: &std::path::Path) -> Vec<Contact> {
                 pubkey,
                 display_name: s.display_name,
                 tier: s.tier,
-                is_child: s.is_child,
+                scope: Scope::Own,
                 runtime_pubkey,
                 added_via: s.added_via,
                 added_at: s.added_at,
@@ -480,7 +603,6 @@ pub fn save_mirror(path: &std::path::Path, contacts: &[Contact]) -> Result<(), S
                 pubkey: hex::encode(c.pubkey),
                 display_name: c.display_name.clone(),
                 tier: c.tier,
-                is_child: c.is_child,
                 runtime_pubkey: c.runtime_pubkey.map(hex::encode),
                 added_via: c.added_via,
                 added_at: c.added_at,
@@ -540,7 +662,11 @@ pub fn upsert(book: &mut Vec<Contact>, incoming: Contact) {
         if incoming.display_name.is_some() {
             existing.display_name = incoming.display_name;
         }
-        existing.is_child |= incoming.is_child;
+        // A row nobody has said is this persona's keeps needing approval
+        // whichever way round the two arrive (tightening only).
+        if incoming.scope == Scope::Unscoped {
+            existing.scope = Scope::Unscoped;
+        }
         existing.added_at = existing.added_at.min(incoming.added_at);
         if provenance(incoming.added_via) > provenance(existing.added_via) {
             existing.added_via = incoming.added_via;
@@ -749,14 +875,15 @@ mod tests {
             );
             let want_tier = want["tier"].as_str().unwrap();
             assert_eq!(parse_tier(want_tier), Some(c.tier));
-            assert_eq!(c.is_child, want["is_child"].as_bool().unwrap());
+            let want_owner: [u8; 32] =
+                hex::decode(want["owner"].as_str().unwrap()).unwrap().try_into().unwrap();
+            assert_eq!(c.scope, Scope::Owner(want_owner), "the importer keeps ownerPubkey");
         }
 
         // The specific shape the fixture was built to cover (see the
-        // generator script's comments): one of each tier, a kin/child entry,
-        // and a ken with a null display name.
-        assert!(contacts.iter().any(|c| c.tier == Tier::Kin && !c.is_child));
-        assert!(contacts.iter().any(|c| c.tier == Tier::Kin && c.is_child));
+        // generator script's comments): one of each tier, and a ken with a
+        // null display name.
+        assert!(contacts.iter().any(|c| c.tier == Tier::Kin));
         assert!(contacts.iter().any(|c| c.tier == Tier::Kith));
         assert!(
             contacts
@@ -803,19 +930,17 @@ mod tests {
     }
 
     #[test]
-    fn is_child_never_true_off_a_kith_or_ken_entry() {
-        // Even if a caller could somehow smuggle relationship="child" onto a
-        // kith/ken entry, the tier gate means it still can't set is_child —
-        // pinned down as its own test since this is the one property the
-        // whole "derived, not carried" design exists to guarantee.
-        let e = KindredEntry {
+    fn a_missing_or_malformed_owner_reads_as_unscoped() {
+        let entry = |owner: Option<&str>| KindredEntry {
             pubkey: "a".repeat(64),
             display_name: None,
             tier: "kith".to_string(),
-            relationship: Some("child".to_string()),
+            owner_pubkey: owner.map(str::to_string),
         };
-        let c = convert_entry(e).unwrap();
-        assert!(!c.is_child);
+        assert_eq!(convert_entry(entry(None)).unwrap().scope, Scope::Unscoped);
+        assert_eq!(convert_entry(entry(Some("not hex"))).unwrap().scope, Scope::Unscoped);
+        assert_eq!(convert_entry(entry(Some(&"b".repeat(62)))).unwrap().scope, Scope::Unscoped);
+        assert_eq!(convert_entry(entry(Some(&"b".repeat(64)))).unwrap().scope, Scope::Owner([0xbb; 32]));
     }
 
     // ─── QR chunk transport ───
@@ -920,7 +1045,7 @@ mod tests {
             pubkey: [pk; 32],
             display_name: Some(format!("P{pk}")),
             tier,
-            is_child: false,
+            scope: Scope::Own,
             runtime_pubkey: None,
             added_via: via,
             added_at: at,
@@ -1001,7 +1126,8 @@ mod tests {
     #[test]
     fn a_mirror_written_before_last_joined_existed_still_loads() {
         // The file format is append-only: an older build's file must degrade,
-        // never refuse (the `MIRROR_VERSION` contract).
+        // never refuse (the `MIRROR_VERSION` contract). This one also carries
+        // the retired `is_child` field, which loads and is dropped (Tier 3 S10).
         let dir = std::env::temp_dir().join(format!("axe_mirror_old_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1107,7 +1233,7 @@ mod tests {
             pubkey: [n; 32],
             display_name: None,
             tier,
-            is_child: false,
+            scope: Scope::Own,
             runtime_pubkey: None,
             added_via: via,
             added_at: 5,
