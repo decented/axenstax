@@ -336,12 +336,14 @@ fn an_install_with_no_admin_offers_no_step_up() {
         rig.grant(&k, Some(child_pk), Capability::ChatAnyone, GrantScope::Standing).unwrap_err(),
         RecordError::NotAnAdmin
     );
-    // Once an admin exists, the lines are offered (never `Sats`) and `LanPlay` closes.
+    // Once an admin exists, the lines are offered (never `Sats`, and not `ChatAnyone` until
+    // grants travel on the wire) and `LanPlay` closes.
     let admin = Keys::generate();
     rig.claim(&admin).unwrap();
     let h = rig.store.household();
     for cap in every_capability() {
-        assert_eq!(offers_step_up(h, cap), !cap.is_reserved(), "{cap:?}");
+        let expected = !matches!(cap, Capability::Sats | Capability::ChatAnyone);
+        assert_eq!(offers_step_up(h, cap), expected, "{cap:?}");
     }
     assert!(!rig.can(PlayerRef::NoPersona, Capability::LanPlay));
 }

@@ -831,6 +831,50 @@ impl HouseholdStore {
     /// `grants.json`. Records that do not verify are dropped; a `Once` grant found on disk is
     /// dropped (it ended when the game that got it closed).
     pub fn open(paths: AdminPaths) -> HouseholdStore {
+        let disk = read_disk(&paths);
+        let mut store = HouseholdStore {
+            paths,
+            source: disk.source,
+            install_id: disk.install_id,
+            membership_events: disk.membership_events,
+            grant_events: disk.grant_events,
+            once_events: Vec::new(),
+            resolved: Household {
+                source: Source::None,
+                install_id: None,
+                membership: Membership::default(),
+                records: Vec::new(),
+            },
+        };
+        store.resolve();
+        store
+    }
+
+    /// Re-read both files (keeping this game's `Once` grants and an install id not yet written),
+    /// so a record is checked against what is on disk now, not a snapshot another store (another
+    /// screen, or another copy of the game) has since moved past.
+    fn reload(&mut self) {
+        let disk = read_disk(&self.paths);
+        self.source = disk.source;
+        if disk.install_id.is_some() {
+            self.install_id = disk.install_id;
+        }
+        self.membership_events = disk.membership_events;
+        self.grant_events = disk.grant_events;
+        self.resolve();
+    }
+}
+
+/// What the two files hold right now.
+struct Disk {
+    source: Source,
+    install_id: Option<String>,
+    membership_events: Vec<Event>,
+    grant_events: Vec<Event>,
+}
+
+fn read_disk(paths: &AdminPaths) -> Disk {
+    {
         let (source, admin_file) = match paths.system.as_deref().filter(|p| p.exists()) {
             Some(sys) => match read_json::<AdminFile>(sys) {
                 Ok(Some(f)) => (Source::System, Some(f)),
@@ -856,23 +900,11 @@ impl HouseholdStore {
             })
             .map(|f| events_of(f.records))
             .unwrap_or_default();
-        let mut store = HouseholdStore {
-            paths,
-            source,
-            install_id,
-            membership_events,
-            grant_events,
-            once_events: Vec::new(),
-            resolved: Household {
-                source: Source::None,
-                install_id: None,
-                membership: Membership::default(),
-                records: Vec::new(),
-            },
-        };
-        store.resolve();
-        store
+        Disk { source, install_id, membership_events, grant_events }
     }
+}
+
+impl HouseholdStore {
 
     /// The household as it stands now.
     pub fn household(&self) -> &Household {
@@ -911,10 +943,11 @@ impl HouseholdStore {
         self.resolved = Household { source, install_id: self.install_id.clone(), membership, records };
     }
 
-    /// Verify `ev` against the household as it stands and keep it: membership records in
+    /// Re-read the files, verify `ev` against the household as it stands on disk and keep it: membership records in
     /// `admin.json`, a `Once` grant in memory only, everything else in `grants.json`. The household
     /// is re-resolved at once, so a revoke stops its grant at the next question.
     pub fn add_record(&mut self, ev: Event) -> Result<(), RecordError> {
+        self.reload();
         let install = self.install_id.clone().ok_or(RecordError::OtherInstall)?;
         let rec = verify_record(&ev, &install, &self.resolved.membership)?;
         if rec.request.role().is_membership() {

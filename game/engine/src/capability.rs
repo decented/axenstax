@@ -321,9 +321,11 @@ pub fn can(player: &PlayerRef, cap: Capability, ctx: &PolicyCtx<'_>) -> bool {
     granted && cap.limited_by().is_none_or(|l| allowed(h, player, l))
 }
 
-/// Whether a step up is offered anywhere ("Ask" beside a locked thing). Never with no admin.
+/// Whether a step up is offered anywhere ("Ask" beside a locked thing). Never with no admin, never
+/// for the reserved slot, and not for `ChatAnyone` until grants travel on the wire (decision 8:
+/// the server caps every remote seat at `Approved`, so the line could not work yet).
 pub fn offers_step_up(h: &Household, cap: Capability) -> bool {
-    h.has_admin() && !cap.is_reserved()
+    h.has_admin() && !cap.is_reserved() && cap != Capability::ChatAnyone
 }
 
 /// The limits in force for `player`: the machine-wide ones, and their own (the tighter wins:

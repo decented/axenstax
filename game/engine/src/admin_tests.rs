@@ -131,6 +131,31 @@ fn a_second_self_signed_claim_fails() {
     assert!(rig.store.household().is_admin(&first.public_key()));
     assert!(!rig.store.household().is_admin(&second.public_key()));
 
+    // Two stores on one profile (two screens, or two copies of the game), both opened before any
+    // claim: the second claim is checked against the file, not its stale snapshot, and fails.
+    let mut a = Rig::new("second-claim-two-stores");
+    let mut b_store = HouseholdStore::open(a.paths.clone());
+    let b_install = b_store.install_id();
+    a.claim(&first).unwrap();
+    let late = sign_with(&second, &Request::new(&b_install, now(), Body::AdminClaim { ask_each_time: false }));
+    assert!(b_store.add_record(late).is_err(), "a second claim through a stale store");
+    let late2 = sign_with(&second, &Request::new(&a.store.install_id(), now(), Body::AdminClaim { ask_each_time: false }));
+    assert_eq!(b_store.add_record(late2).unwrap_err(), RecordError::NotFromZeroAdmins);
+    a.restart();
+    assert!(a.store.household().is_admin(&first.public_key()));
+    assert!(!a.store.household().is_admin(&second.public_key()));
+    // And a revoke through one store is not lost by a limit written through another.
+    let child = Keys::generate().public_key();
+    a.grant(&first, Some(child), Capability::NameTravels, GrantScope::Standing).unwrap();
+    let id = crate::capability::grants(a.store.household())[0].id();
+    let mut c_store = HouseholdStore::open(a.paths.clone());
+    a.add(&first, Body::Revoke { record: id }).unwrap();
+    let install = c_store.install_id();
+    let limits = sign_with(&first, &Request::new(&install, now(), Body::Limits { subject: None, off: Default::default(), guests: None }));
+    c_store.add_record(limits).unwrap();
+    a.restart();
+    assert!(!a.can(PlayerRef::Persona(child), Capability::NameTravels), "the revoke survived the other store's write");
+
     // Appended to admin.json by hand, it is still refused on the next read.
     let forged = rig.signed(&second, Body::AdminClaim { ask_each_time: false });
     let mut f: AdminFile = serde_json::from_slice(&std::fs::read(&rig.paths.user).unwrap()).unwrap();
