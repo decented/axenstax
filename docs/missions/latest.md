@@ -370,6 +370,8 @@ It is in the recipe book under Stations. (`/give copper_ingot 6`, `/give furnace
 5. Hover over the Bloomery.
 6. Put **20 oak leaves** (`/give leaves 20`) in the top chest. Wait **20 seconds**.
 
+*Co-host:* right-clicking the Bloomery itself opens nothing, and right-clicking it with coal does nothing. Fuel only ever goes into the chest on top: open that chest and put the fuel in it. Holding a chest and right-clicking the Bloomery puts the chest beside it, not on top; to put it on top, stand so you can see the Bloomery's top face and right-click that.
+
 **Look for:**
 - The hover text: **"Bloomery — powered"** (or **"Bloomery — unpowered"**), then **"Fuel goes in the chest above. Ingots come out below. Needs a Stone Mill within 16 blocks."**
 - After about **20 seconds** (400 ticks): **one iron ingot** in the bottom chest, and the 20 leaves gone.
