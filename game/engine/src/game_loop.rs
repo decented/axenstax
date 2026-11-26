@@ -603,7 +603,8 @@ pub(crate) fn push_book_to_hosted_world(
         server.set_blocklist(blocked);
         return;
     };
-    host.set_book(book.to_vec(), blocked);
+    // The household's say (S10 decision 5) is read with the book, every push.
+    host.set_book(book.to_vec(), blocked, crate::persona_gate::approvals_now());
     let (list, blocklist) = host.access_policy();
     server.set_access_policy(true, list, blocklist);
 }
@@ -746,6 +747,7 @@ impl super::GameState {
             .ok_or_else(|| crate::online_prep::NOT_SIGNED_IN.to_string())?;
         let (book, blocked) = crate::contacts::load_local_book_with_blocks();
         let blocked = blocked.for_new_host()?;
+        let approvals = crate::persona_gate::approvals_now();
         self.start_online_host_with(
             folder,
             prep,
@@ -755,6 +757,7 @@ impl super::GameState {
                 relays: settings.online_relays,
                 book,
                 blocked,
+                approvals,
             },
             |relays| Box::new(crate::rendezvous::relay_client::MultiRelay::start(relays)),
         )
@@ -794,6 +797,7 @@ impl super::GameState {
             relays,
             book,
             blocked,
+            approvals,
         } = inputs;
         // Not merely "is there an attestation" — is it THIS persona's. After a
         // persona switch the old one still verifies, and every offer signed
@@ -829,7 +833,13 @@ impl super::GameState {
         )?;
         server.set_access_policy(
             true,
-            crate::access_policy::Allow::only(crate::online_host::access_allowlist(&persona, &book, &[], &blocked)),
+            crate::access_policy::Allow::only(crate::online_host::access_allowlist(
+                &persona,
+                &book,
+                &[],
+                &blocked,
+                &approvals,
+            )),
             blocked.clone(),
         );
         let host_relays = prep
@@ -846,6 +856,7 @@ impl super::GameState {
             folder.clone(),
             host_relays,
             book.clone(),
+            approvals.clone(),
             now,
         )
         // A failed start still has a live relay worker attached. Dropping it
@@ -857,7 +868,7 @@ impl super::GameState {
         })?;
         // Seed the Signet blocks before the first poll, so a blocked persona
         // holding the bearer is refused from the very first offer (D8).
-        host.set_book(book, blocked);
+        host.set_book(book, blocked, approvals);
         if let Some(resolved) = prep.continuation.take() {
             host.install_continuation(resolved, now)?;
         }
@@ -971,6 +982,19 @@ impl super::GameState {
         // so a hosted world takes the new book too), and a new persona's folder
         // gets the first-run copy.
         self.persona_watch.tick(&crate::data_dir::data_root(), &mut self.contacts_dirty, wardrobe_now());
+        // Tier 3 S10a (decisions 1, 3, 5): a claim, an approval, a revoke or the
+        // switch, made on the admin page or by another copy of the game. A
+        // session the gate no longer allows is ended; a change in the book's
+        // approvals reaches the column and a hosted world.
+        let household = self.household_watch.tick(wardrobe_now());
+        if let Some(why) = household.signed_out {
+            self.toast = Some((why.to_string(), Instant::now() + std::time::Duration::from_secs(8)));
+        }
+        if household.book_changed {
+            self.contacts_dirty = true;
+            let (book, blocked) = crate::contacts::load_local_book_with_blocks();
+            push_book_to_hosted_world(self.online_host.as_mut(), self.hosted_server.as_mut(), &book, &blocked);
+        }
 
         // 0 — Signet contacts sync changed the book (a newer snapshot, a
         // revocation, a disconnect): the column re-reads it, and a world being
@@ -10030,6 +10054,7 @@ impl super::GameState {
             if self.contacts_dirty {
                 self.contacts_dirty = false;
                 menu_state.contacts = crate::contacts::load_local_book();
+                menu_state.approvals = crate::persona_gate::approvals_now();
             }
             // The persona changed: its own Keeps and servers, never the last
             // one's (a stale list saved now would land in the new folder).
@@ -10596,32 +10621,44 @@ impl super::GameState {
                     // ([[feedback_npub_only_display]]).
                     log::info!("online: calling {display_name} ({persona_hex})");
                     let book = crate::contacts::load_local_book();
-                    let known = hex::decode(&persona_hex)
+                    // Only a contact the book's rule counts (Kin or Kith, and
+                    // household approval: S10 decision 5), as the Join button.
+                    let approvals = crate::persona_gate::approvals_now();
+                    let found = hex::decode(&persona_hex)
                         .ok()
                         .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
                         .and_then(|pk| crate::contacts::find(&book, &pk).cloned());
-                    match known.and_then(|c| c.runtime_pubkey) {
-                        Some(host_runtime) => {
-                            self.start_online_prep(crate::online_prep::OnlineIntent::Join {
-                                host_runtime,
-                                // A contact needs no bearer: the host admits
-                                // them because of who they are.
-                                bearer: None,
-                                invite: None,
-                                display_name,
-                                // No invite, so no relay list came with it —
-                                // this machine's configured set stands.
-                                relays: Vec::new(),
-                            });
-                        }
-                        None => {
-                            self.toast = Some((
-                                format!(
-                                    "{display_name} hasn't played online with you yet — ask \
-                                     them for an invite link."
-                                ),
-                                Instant::now() + std::time::Duration::from_secs(8),
-                            ));
+                    let refused = found.as_ref().is_some_and(|c| !crate::online_admission::counts(c, &approvals));
+                    let known = found.filter(|c| crate::online_admission::counts(c, &approvals));
+                    if refused {
+                        self.toast = Some((
+                            crate::persona_gate::CONTACT_NEEDS_YES.to_string(),
+                            Instant::now() + std::time::Duration::from_secs(8),
+                        ));
+                    } else {
+                        match known.and_then(|c| c.runtime_pubkey) {
+                            Some(host_runtime) => {
+                                self.start_online_prep(crate::online_prep::OnlineIntent::Join {
+                                    host_runtime,
+                                    // A contact needs no bearer: the host admits
+                                    // them because of who they are.
+                                    bearer: None,
+                                    invite: None,
+                                    display_name,
+                                    // No invite, so no relay list came with it —
+                                    // this machine's configured set stands.
+                                    relays: Vec::new(),
+                                });
+                            }
+                            None => {
+                                self.toast = Some((
+                                    format!(
+                                        "{display_name} hasn't played online with you yet — ask \
+                                         them for an invite link."
+                                    ),
+                                    Instant::now() + std::time::Duration::from_secs(8),
+                                ));
+                            }
                         }
                     }
                 }
@@ -10708,6 +10745,7 @@ impl super::GameState {
                                 &blocked,
                             );
                             menu_state.contacts = book;
+                            menu_state.approvals = crate::persona_gate::approvals_now();
                             self.toast = Some((
                                 "Friend added.".to_string(),
                                 Instant::now() + std::time::Duration::from_secs(4),

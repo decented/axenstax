@@ -173,6 +173,8 @@ pub(crate) struct HostInputs {
     pub relays: Vec<String>,
     pub book: Vec<crate::contacts::Contact>,
     pub blocked: Vec<[u8; 32]>,
+    /// What household approval adds to the book's rule (Tier 3 S10 decision 5).
+    pub approvals: crate::online_admission::Approvals,
 }
 
 // A freshly minted attestation is NOT carried here: `mint_and_store` writes it

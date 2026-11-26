@@ -201,6 +201,8 @@ mod capability;
 mod contacts;
 // Tier 3 S10a: each persona's own contacts, Keeps, servers and Signet files.
 mod persona_store;
+// Tier 3 S10a: the persona gate (approval, the local challenge, QR only) and approval in the book.
+mod persona_gate;
 mod guardian_copy;
 // Online play by contact (2026-09-06) — the invite link/QR format. Native only:
 // the web build is the anonymous local sandbox and carries no online surface.
@@ -1671,6 +1673,9 @@ pub(crate) struct GameState {
     /// Tier 3 S10a: notices a sign-in or sign-out (polled in `poll_online`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) persona_watch: crate::persona_store::PersonaWatch,
+    /// Tier 3 S10a: follows the household (a claim, an approval, a revoke) while the game runs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) household_watch: crate::persona_gate::HouseholdWatch,
     /// Text to put on the clipboard at the next egui pass. Copying needs the
     /// egui context, which the dispatch sites do not have.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2470,6 +2475,8 @@ impl GameState {
             contacts_dirty: false,
             #[cfg(not(target_arch = "wasm32"))]
             persona_watch: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            household_watch: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pending_clipboard: None,
             #[cfg(not(target_arch = "wasm32"))]

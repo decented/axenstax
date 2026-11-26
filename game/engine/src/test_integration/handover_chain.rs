@@ -158,6 +158,7 @@ fn host(
                 relays,
                 book: vec![peer.contact()],
                 blocked: Vec::new(),
+                approvals: crate::online_admission::Approvals::NotNeeded,
             },
             |_| Box::new(hub.client()),
         )

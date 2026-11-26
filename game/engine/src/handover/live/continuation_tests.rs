@@ -306,6 +306,7 @@ fn handover_returned_runtime_refuses_stale_invitation_epoch_before_kith() {
             "Returned".into(),
             f.root.relays().to_vec(),
             book,
+            crate::online_admission::Approvals::NotNeeded,
             100,
         )
         .map_err(|(error, _)| error)

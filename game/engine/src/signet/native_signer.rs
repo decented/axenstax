@@ -167,10 +167,8 @@ pub fn clear_identity_at(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Load the cached identity from the default profile path (offline).
-pub fn load_identity() -> NativeIdentity {
-    load_identity_from(&identity_path())
-}
+// The cached identity is read only through `persona_gate::startup` (Tier 3 S10a): every "who is
+// signed in" surface reads the published owner ([`current_identity`]), never this file.
 
 // ─── Persisted session store (sensitive — restrictive perms) ─────────────────
 
@@ -247,8 +245,13 @@ pub fn restore_signer_from(
     }
 }
 
-/// Default-path convenience over [`restore_signer_from`].
+/// Default-path convenience over [`restore_signer_from`], for the player signed in now. While
+/// no persona is published as owner (signed out, or a restore the signer has not yet confirmed:
+/// Tier 3 S10 decision 3) there is nobody to sign as, whatever files are on disk.
 pub fn restore_signer() -> Result<Option<BunkerSession>, String> {
+    if crate::save::current_owner_pubkey().is_none() {
+        return Ok(None);
+    }
     restore_signer_from(&session_path(), SessionOptions::default(), play_scope())
 }
 
@@ -270,13 +273,26 @@ pub fn set_owner_pubkey(pubkey: Option<String>) {
     }
 }
 
+/// The persona published as owner now (signed in and, on a machine with an admin, confirmed).
+/// What every "am I signed in?" surface reads, rather than the cached file.
+pub fn current_identity() -> NativeIdentity {
+    match crate::save::current_owner_pubkey() {
+        Some(pubkey_hex) => NativeIdentity::SignedIn { pubkey_hex },
+        None => NativeIdentity::Guest,
+    }
+}
+
 /// One-time startup hook: load the cached identity (offline) and publish the
 /// owner pubkey for Seam B. Returns the identity for the menu to display.
 /// **Non-blocking, offline-tolerant** — pure file reads, no network.
+///
+/// Tier 3 S10a (decision 3): on a machine with an admin the cached identity is
+/// not published until the household approves it and its signer has answered
+/// the local challenge ([`crate::persona_gate::startup`]); an "ask each time"
+/// admin and a session the signer never scoped are not restored at all. With no
+/// admin, as before.
 pub fn init_identity() -> NativeIdentity {
-    let identity = load_identity();
-    set_owner_pubkey(identity.pubkey_hex().map(str::to_string));
-    identity
+    crate::persona_gate::boot_identity()
 }
 
 // ─── Sign-in (online — pairing handshake is the owner/device boundary) ───────
@@ -358,7 +374,7 @@ pub fn map_signer_error(e: &signet_nip46_client::Error) -> JoinAuthError {
 
 /// Classify a signer error string into a typed state. Heuristic — NIP-46 errors
 /// arrive as messages, so this matches on common substrings.
-fn classify_signer_error(msg: &str) -> JoinAuthError {
+pub(crate) fn classify_signer_error(msg: &str) -> JoinAuthError {
     let m = msg.to_ascii_lowercase();
     if m.contains("timeout") || m.contains("timed out") || m.contains("deadline") {
         JoinAuthError::Timeout

@@ -138,10 +138,11 @@ pub fn parse_add_friend(text: &str, now: u64) -> Result<AddFriendInput, String> 
 }
 
 /// Whether this contact is close enough to offer a Join button. Exactly the
-/// host's rule (`online_admission::admits_play`), so the button is never
-/// offered for a join that would be refused.
-pub fn can_join(c: &Contact) -> bool {
-    crate::online_admission::admits_play(c.tier)
+/// book's rule (`online_admission::counts`: Kin or Kith, and household approval
+/// for a player who is not an admin, Tier 3 S10 decision 5), so the button is
+/// never offered for a join that would be refused.
+pub fn can_join(c: &Contact, approvals: &crate::online_admission::Approvals) -> bool {
+    crate::online_admission::counts(c, approvals)
 }
 
 /// The row label: their name if the book has one, otherwise a short npub.
@@ -426,7 +427,7 @@ pub fn draw_friends_section(ui: &mut egui::Ui, state: &mut crate::menu::MenuStat
         .contacts
         .iter()
         .filter(|c| shows_in_friends(c))
-        .map(|c| (hex::encode(c.pubkey), contact_row_label(c), can_join(c)))
+        .map(|c| (hex::encode(c.pubkey), contact_row_label(c), can_join(c, &state.approvals)))
         .collect();
     for (persona_hex, label, joinable) in rows {
         ui.allocate_ui_with_layout(
@@ -614,10 +615,10 @@ mod tests {
     fn only_kin_and_kith_get_a_join_button() {
         // The column SHOWS ken (they are somebody you recognise) but does not
         // offer to take you into their world — the same rule the host applies.
-        assert!(can_join(&contact(Tier::Kin, Some("Mum"))));
-        assert!(can_join(&contact(Tier::Kith, Some("Rowan"))));
-        assert!(!can_join(&contact(Tier::Ken, Some("Someone"))));
-        assert!(!can_join(&contact(Tier::Stranger, None)));
+        assert!(can_join(&contact(Tier::Kin, Some("Mum")), &crate::online_admission::Approvals::NotNeeded));
+        assert!(can_join(&contact(Tier::Kith, Some("Rowan")), &crate::online_admission::Approvals::NotNeeded));
+        assert!(!can_join(&contact(Tier::Ken, Some("Someone")), &crate::online_admission::Approvals::NotNeeded));
+        assert!(!can_join(&contact(Tier::Stranger, None), &crate::online_admission::Approvals::NotNeeded));
     }
 
     #[test]

@@ -401,6 +401,20 @@ pub fn approved(h: &Household, subject: &PublicKey, contact: Option<&PublicKey>)
     })
 }
 
+/// The contacts an admin approved `subject` to count (each `approve` record naming a contact).
+pub fn approved_contacts(h: &Household, subject: &PublicKey) -> BTreeSet<PublicKey> {
+    if h.restricted() {
+        return BTreeSet::new();
+    }
+    active(h)
+        .filter(|r| h.is_admin(&r.signer()))
+        .filter_map(|r| match r.body() {
+            Body::Approve { subject: s, contact: Some(c) } if s == subject => Some(*c),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The admin's "admins I know" (latest signed list; read by S15).
 pub fn admins_i_know(h: &Household) -> BTreeSet<PublicKey> {
     if h.restricted() {

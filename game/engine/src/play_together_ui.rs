@@ -169,7 +169,7 @@ fn friends(ui: &mut egui::Ui, state: &mut MenuState, m: &Metrics, action: &mut M
 /// Your address: the QR and Copy when signed in, the sign-in prompt when signed out.
 fn your_address(ui: &mut egui::Ui, m: &Metrics) {
     section(ui, m, Some((words::YOUR_ADDRESS, None)), |ui| {
-        let identity = crate::signet::native_signer::load_identity();
+        let identity = crate::signet::native_signer::current_identity();
         crate::friends_ui::draw_your_address(ui, identity.npub().as_deref(), Some(m));
     });
 }

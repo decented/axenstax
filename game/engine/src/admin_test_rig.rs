@@ -90,6 +90,20 @@ impl Rig {
     pub(crate) fn profile(&self) -> &Path {
         self.paths.user.parent().unwrap()
     }
+
+    /// Append `ev` to `grants.json` unchecked, as a hand edit of the file would (S10a G2b: an
+    /// unsigned or non-admin change). Its sequence number comes after everything kept so far.
+    pub(crate) fn append_unchecked(&mut self, ev: Event) {
+        let path = self.paths.grants.clone();
+        let mut f: super::GrantsFile = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
+            Err(_) => super::GrantsFile { version: super::FILE_VERSION, records: Vec::new() },
+        };
+        let seq = self.store.next_seq() + 1_000;
+        f.records.push(super::Row { seq, event: ev });
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&f).unwrap()).unwrap();
+    }
 }
 
 /// Sign `req` with a local key (what the permissions pairing does on the admin's phone).

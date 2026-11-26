@@ -523,6 +523,10 @@ pub struct MenuState {
     /// book into a running `OnlineHost`) whenever the mirror changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub contacts: Vec<crate::contacts::Contact>,
+    /// What household approval adds to the book's rule for the signed-in
+    /// persona (Tier 3 S10 decision 5), read with `contacts`. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub approvals: crate::online_admission::Approvals,
     /// A copy of the player's "Your relays" list (`GraphicsSettings.online_relays`),
     /// refreshed by the caller every frame before drawing — the sign-in QR and
     /// Signet contacts pairing read it from here. Native only.
@@ -688,6 +692,8 @@ impl MenuState {
             trial_info: None,
             #[cfg(not(target_arch = "wasm32"))]
             contacts: crate::contacts::load_local_book(),
+            #[cfg(not(target_arch = "wasm32"))]
+            approvals: crate::persona_gate::approvals_now(),
             #[cfg(not(target_arch = "wasm32"))]
             relays: crate::graphics_settings::default_online_relays(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2055,7 +2061,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
     // greyed button is worse than two small file reads a frame.
     #[cfg(not(target_arch = "wasm32"))]
     let (host_online_enabled, host_online_note) = {
-        let signed_in = crate::signet::native_signer::load_identity().npub().is_some();
+        let signed_in = crate::signet::native_signer::current_identity().npub().is_some();
         let attested = crate::runtime_identity::load_attestation(
             &crate::runtime_identity::attestation_path(),
         )
@@ -6348,6 +6354,34 @@ fn draw_signin_dialog(
                 SignInStatus::Idle => {
                     ui.label("Starting…");
                     ctx.request_repaint();
+                }
+                SignInStatus::NeedsApproval { request } => {
+                    // Tier 3 S10 decision 3: signed out, nothing written for this
+                    // persona; "Ask" leaves the request for the admin page.
+                    ui.colored_label(
+                        egui::Color32::from_rgb(230, 200, 150),
+                        crate::persona_gate::NEEDS_YES,
+                    );
+                    ui.add_space(10.0);
+                    let asked = crate::persona_gate::pending_ask().as_ref() == Some(request);
+                    ui.horizontal(|ui| {
+                        if !asked && ui.button("Ask").clicked() {
+                            crate::persona_gate::ask(request.clone());
+                        }
+                        if ui.button("Try again").clicked() {
+                            native_signin::reset();
+                        }
+                        if ui.button("Close").clicked() {
+                            result = SignInDialogResult::Close;
+                        }
+                    });
+                    if asked {
+                        ui.label(
+                            egui::RichText::new("Asked. An admin can say yes on this computer's admin page.")
+                                .size(11.0)
+                                .color(SUBTITLE_COLOR),
+                        );
+                    }
                 }
             }
 

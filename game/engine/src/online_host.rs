@@ -32,8 +32,8 @@ use crate::contacts::Contact;
 use crate::invite::{DEFAULT_INVITE_TTL_SECS, Invite, mint_bearer};
 use crate::nat::candidates::parse_addrs;
 use crate::online_admission::{
-    ActiveBearer, Admission, AdmitReason, BearerClaim, Refusal, admit, bearer_eq, is_reply_worthy,
-    refusal_wire,
+    ActiveBearer, Admission, AdmitReason, Approvals, BearerClaim, Refusal, admit, bearer_eq,
+    is_reply_worthy, refusal_wire,
 };
 use crate::rendezvous::payload::{
     Answer, Candidate, KIND_JOIN_ANSWER, KIND_JOIN_OFFER, PAYLOAD_VERSION, npub_of, seal_answer,
@@ -71,12 +71,13 @@ pub fn access_allowlist(
     book: &[Contact],
     admitted: &[[u8; 32]],
     blocked: &[[u8; 32]],
+    approvals: &Approvals,
 ) -> Vec<[u8; 32]> {
     let mut out: Vec<[u8; 32]> = Vec::with_capacity(book.len() + admitted.len() + 1);
     out.push(*host_persona);
     for pk in book
         .iter()
-        .filter(|c| crate::online_admission::admits_play(c.tier))
+        .filter(|c| crate::online_admission::counts(c, approvals))
         .map(|c| c.pubkey)
         .chain(admitted.iter().copied())
     {
@@ -214,6 +215,9 @@ pub struct OnlineHost {
     world_name: String,
     relays: Vec<String>,
     book: Vec<Contact>,
+    /// What household approval adds to the book's rule for the hosting persona
+    /// (S10 decision 5). Replaced with the book on every push.
+    approvals: Approvals,
     allowlist: Vec<[u8; 32]>,
     /// Who holds which bearer. See [`BearerClaim`]: emptied when a bearer may
     /// have left this machine ([`OnlineHost::rotate_bearer`]).
@@ -251,6 +255,7 @@ impl OnlineHost {
         world_name: String,
         relays: Vec<String>,
         book: Vec<Contact>,
+        approvals: Approvals,
         now: u64,
     ) -> Result<OnlineHost, StartFailed> {
         let runtime_pk = identity.runtime_pubkey();
@@ -284,6 +289,7 @@ impl OnlineHost {
             world_name,
             relays,
             book,
+            approvals,
             allowlist: Vec::new(),
             claims: Vec::new(),
             guests: Vec::new(),
@@ -455,15 +461,16 @@ impl OnlineHost {
     /// this session's admissions and (through [`OnlineHost::access_policy`]) the
     /// server's whitelist. A block keeps their claim: it must not free their
     /// bearer for somebody else.
-    pub fn set_book(&mut self, book: Vec<Contact>, blocked: Vec<[u8; 32]>) {
+    pub fn set_book(&mut self, book: Vec<Contact>, blocked: Vec<[u8; 32]>, approvals: Approvals) {
         self.book = book;
         self.book.retain(|c| !blocked.contains(&c.pubkey));
+        self.approvals = approvals;
         let new_book = &self.book;
+        let approvals = &self.approvals;
         let guests = &self.guests;
         self.allowlist.retain(|pk| {
             !blocked.contains(pk)
-                && (guests.contains(pk)
-                    || crate::online_admission::admits_play(crate::contacts::tier_of(new_book, pk)))
+                && (guests.contains(pk) || crate::online_admission::counts_in(new_book, pk, approvals))
         });
         self.blocked = blocked;
     }
@@ -473,7 +480,13 @@ impl OnlineHost {
     /// block — and the blocks themselves. Every push goes through here.
     pub fn access_policy(&self) -> (Allow, Vec<[u8; 32]>) {
         (
-            Allow::only(access_allowlist(&self.persona, &self.book, &self.allowlist, &self.blocked)),
+            Allow::only(access_allowlist(
+                &self.persona,
+                &self.book,
+                &self.allowlist,
+                &self.blocked,
+                &self.approvals,
+            )),
             self.blocked.clone(),
         )
     }
@@ -528,6 +541,7 @@ impl OnlineHost {
             persona,
             offered,
             &self.book,
+            &self.approvals,
             (!self.continuation_revoked).then_some(&self.active_bearer),
             &self.claims,
             now,
@@ -662,6 +676,7 @@ impl OnlineHost {
                 &verified.persona,
                 bearer,
                 &self.book,
+                &self.approvals,
                 Some(&self.active_bearer),
                 &self.claims,
                 now,
@@ -908,6 +923,7 @@ pub(crate) mod tests {
             "Ivy's Hollow".to_string(),
             vec!["wss://nos.lol".to_string()],
             book,
+            Approvals::NotNeeded,
             NOW,
         )
         .map_err(|(e, _relay)| e)
@@ -939,7 +955,7 @@ pub(crate) mod tests {
             a_contact([3; 32], crate::comms::Tier::Ken),
         ];
         const ME: [u8; 32] = [42; 32];
-        let list = access_allowlist(&ME, &book, &[[9; 32], [1; 32]], &[]);
+        let list = access_allowlist(&ME, &book, &[[9; 32], [1; 32]], &[], &Approvals::NotNeeded);
         assert!(list.contains(&[1; 32]) && list.contains(&[2; 32]));
         assert!(
             !list.contains(&[3; 32]),
@@ -993,7 +1009,7 @@ pub(crate) mod tests {
     fn a_host_that_is_already_a_contact_appears_once() {
         const ME: [u8; 32] = [1; 32];
         let book = vec![a_contact(ME, crate::comms::Tier::Kin)];
-        let list = access_allowlist(&ME, &book, &[ME], &[]);
+        let list = access_allowlist(&ME, &book, &[ME], &[], &Approvals::NotNeeded);
         assert_eq!(list, vec![ME], "one row, however many ways it got there");
     }
 
@@ -1025,6 +1041,7 @@ pub(crate) mod tests {
         host.set_book(
             vec![a_contact([1; 32], crate::comms::Tier::Kin)],
             Vec::new(),
+            Approvals::NotNeeded,
         );
         assert!(
             crate::contacts::find(host.book(), &[1; 32]).is_some(),
@@ -1145,7 +1162,7 @@ pub(crate) mod tests {
         host.allowlist.extend([[1; 32], [2; 32], [3; 32]]);
 
         // [1] is gone from the book, [2] is downgraded, [3] is unchanged.
-        host.set_book(vec![a_contact([2; 32], Tier::Ken), a_contact([3; 32], Tier::Kith)], vec![]);
+        host.set_book(vec![a_contact([2; 32], Tier::Ken), a_contact([3; 32], Tier::Kith)], vec![], Approvals::NotNeeded);
 
         assert_eq!(host.allowlist(), &[[3; 32]], "only a contact still close enough stays");
         let (whitelist, _) = host.access_policy();
@@ -1167,7 +1184,7 @@ pub(crate) mod tests {
             a_contact([1; 32], crate::comms::Tier::Kin),
             a_contact([9; 32], crate::comms::Tier::Kin),
         ];
-        host.set_book(fresh, vec![[7; 32], [9; 32]]);
+        host.set_book(fresh, vec![[7; 32], [9; 32]], Approvals::NotNeeded);
 
         assert!(
             crate::contacts::find(host.book(), &[9; 32]).is_none(),
@@ -1187,7 +1204,7 @@ pub(crate) mod tests {
         assert_eq!(blocklist, vec![[7; 32], [9; 32]]);
 
         // The pure list also drops a block that only arrives as an admission.
-        let list = access_allowlist(&[42; 32], &[], &[[9; 32], [5; 32]], &[[9; 32]]);
+        let list = access_allowlist(&[42; 32], &[], &[[9; 32], [5; 32]], &[[9; 32]], &Approvals::NotNeeded);
         assert_eq!(list, vec![[42; 32], [5; 32]]);
     }
 
@@ -1197,7 +1214,7 @@ pub(crate) mod tests {
             let hub = FakeRelayHub::new();
             let caller = Caller::new();
             let (mut host, host_runtime) = a_host(&hub, vec![]);
-            host.set_book(Vec::new(), vec![caller.persona.public_key().to_bytes()]);
+            host.set_book(Vec::new(), vec![caller.persona.public_key().to_bytes()], Approvals::NotNeeded);
             let bearer = hex::encode(host.invite().bearer);
             let joiner_relay = hub.client();
             let offer = caller
@@ -1747,12 +1764,12 @@ pub(crate) mod tests {
                 present(&mut host, &hub, &guest, &host_runtime, Some(bearer), NOW).await;
             assert!(admitted_by_invite(&events), "{events:?}");
 
-            host.set_book(vec![], vec![]);
+            host.set_book(vec![], vec![], Approvals::NotNeeded);
             assert!(host.allowlist().contains(&guest_pk), "a book without them does not remove them");
             assert!(host.access_policy().0.admits(&guest_pk));
             assert!(crate::contacts::find(host.book(), &guest_pk).is_none());
 
-            host.set_book(vec![], vec![guest_pk]);
+            host.set_book(vec![], vec![guest_pk], Approvals::NotNeeded);
             assert!(!host.allowlist().contains(&guest_pk), "a block does");
             assert!(!host.access_policy().0.admits(&guest_pk));
 

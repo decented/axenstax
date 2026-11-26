@@ -105,6 +105,7 @@ fn host_for(hub: &FakeRelayHub, host: &Player, book: Vec<Contact>) -> OnlineHost
         "Ivy's Hollow".to_string(),
         vec!["wss://nos.lol".to_string()],
         book,
+        crate::online_admission::Approvals::NotNeeded,
         NOW,
     )
     .map_err(|(e, _relay)| e)
