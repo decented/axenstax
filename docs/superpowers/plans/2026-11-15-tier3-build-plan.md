@@ -2255,26 +2255,181 @@ calls": whether a copied Plan may be a Save As parent (default no); the washed t
 - [ ] An `docs/authoring/works.md` guide in the shape of the trials guide.
 
 ### S10. Machine admin, grants, limits, approved contacts
-- [ ] **Read first:** `native_signin.rs` (what the pairing can be asked to sign, and whether a second, grant-only
-      pairing with the admin's signer can be held beside the player's), `contacts.rs`, `online_admission.rs`,
-      `comms.rs` and the tightening policy file, the Grown-up panel setting. Contacts are stored per install today,
-      not per persona: decide what that means for siblings on one machine before building the approved list.
-- [ ] `admin.rs`: the record, the claim, add and remove, the "ask on my phone each time" option, the optional
-      system record (Linux and Windows writers behind one trait; read order system then user), recovery text.
-- [ ] `capability.rs`: the enum, `can`, the signed grant (private constructor, signature verifier), `Once` and
-      `Standing`, revoke, the request and "don't ask again"; move the comms BRIDGE reader behind it with
-      unchanged behaviour; the `LanPlay` line (owner, 2026-11-16; B29, B §7.5): play on the local network, hosting
-      or joining there, off by default on a machine that has an admin, allowed with no grant on a machine with none;
-      every capability is its own line (the `Sats` slot is reserved only: build no page line,
-      request or test for it, and leave the existing flag as it is); no bulk grant exists; remove the
-      unused `is_child` field from the contact row.
-- [ ] The contacts-or-Keep join rule (B24) on every join path, with the server's operator proof checked.
-- [ ] Limits: the eight switches, each wired at its entry points, per player and machine-wide.
-- [ ] New-persona approval, the look-alike warning, the interim approved-contacts list and its switch.
-- [ ] The admin page in Settings (beside sign-in), the hosting panel page and operator doc (B §7.7), the "For
-      grown-ups" guide page (B §7.8). Update `CLAUDE.md`, Spec 08 and the world-chat foundation doc (B §7.9).
-- [ ] Tests: the B §9 list from `every_capability_is_denied_without_a_grant` to
-      `an_unapproved_contact_is_not_admitted`. Test PINs, where any signer under test needs one, are 123456.
+
+**Split (2026-11-24).** S10 builds as **S10a** (this section). The part of B24 that needs a **proof of the live
+host** left the Tier 3 sprint as its own project, **"join proof"** (a per-host-start key bound to the channel,
+locality judged on-link, `wss://` pins, Keep owner proof, invites bound to one persona): two plan attempts were
+reviewed and both showed it needs changes in Fray and the Keep as well as the engine. Its evidence and drafts are
+kept outside the repository. S10a builds every part of B24 that needs no new proof (decision 16): the host's
+doors, and a book check wherever the engine already verifies the host's persona. What S10a cannot check it
+refuses for a non-admin on an administered machine, and leaves as today elsewhere. Nothing S10a ships claims that
+a join proves who is hosting.
+
+Spec: B §7.3 to §7.5, §7.7 to §7.9, §9's S10 tests. Native only, except decision 11 (web). No `WorldSave` change:
+every record is a local profile file. Branch `tier3-s10a`. Safety work is not cut to "light".
+
+#### Decisions
+1. **Two pairings with disjoint permissions** (§7.3). The vendored NIP-46 client gains `perms` on the QR URI.
+   The player's pairing asks for `sign_event:21236` and `sign_event:30420` only. The **permissions pairing** asks
+   for one new kind only, `ADMIN_RECORD_KIND`, picked from the unused range and never published. The verifier
+   accepts an admin record only of that kind, only signed by a key in the admin record, and only with a known role
+   (`admin-claim`, `admin-add`, `admin-remove`, `grant`, `revoke`, `approve`, `limits`, `approval-switch`,
+   `admins-i-know`). A pasted `bunker://` URI cannot carry our `perms`, so the permissions pairing is **QR only**.
+   No existing 30420 verifier can accept the new kind.
+   **Enforced in the game as well as the signer:** the vendored client's `sign_event` refuses any kind outside its
+   session's allow list (play: 21236, 30420; permissions: the admin kind). The dedicated server's **operator
+   pairing keeps its own scope** (attestation renewal and kind 27422): the allow lists apply to the play and
+   permissions sessions only. On an administered machine player sign-in is **QR only**, and a play session paired
+   before S10 or without `perms` (pasted or restored) is ended when the first admin claims, so every player
+   re-pairs once.
+   **The first claim** is an atomic transition from zero admins (no system and no user record): a self-signed
+   `admin-claim` is accepted only then; every later `admin-add` / `admin-remove` verifies against the membership
+   trusted before it. A second self-signed claim fails.
+   **What the admin sees:** before any record is signed the game shows who, what, once or always, and a four-word
+   check phrase; the same phrase is the record's readable content; a record whose phrase does not match the
+   request shown is refused.
+2. **The permissions pairing** has its own `BunkerSession`, session file `profile/admin_session.json` and state
+   (never the global sign-in `MANAGER`), app name "Axe'n'Stax permissions", and never calls `complete_sign_in`.
+3. **New personas need an admin's yes, at every way in** (§7.4). Checked after the signer returns the key and
+   before anything is persisted, and at startup before a cached identity is published as owner or its stores are
+   opened (`init_identity`). **Proof of possession:** on an administered machine a fresh sign-in and a restore both
+   end with the signer signing a local challenge (kind 21236, audience tag `axenstax-local-signin`, a fresh nonce),
+   verified under the claimed key, before seat 0 is published or any store opens; until then the player is signed
+   out (offline means signed out there). A signer that reports a key it cannot sign with gets nothing.
+   `verify_auth_event` refuses the `axenstax-local-signin` audience, so the challenge cannot be replayed as a join.
+   An admin who chose "Ask on my phone each time I play here" is never restored. A refused persona is signed out
+   with "An admin of this computer needs to say yes first" and an "Ask" (an `approve` request over the permissions
+   pairing). Nothing is written for it.
+4. **Per-persona stores** (D6). The contacts mirror, `keeps.json`, `my_servers.json` and the Signet grant and
+   snapshot live in `profile/personas/<npub hex>/`; the Signet worker is re-pointed on every persona change.
+   **Migration copies**: on first run the mirror, `keeps.json` and `my_servers.json` are copied into the folder of
+   the persona signed in then (or the first to sign in); the install-level files stay, and the client stops
+   reading them. **The Signet contacts grant is never migrated** (it names no owner): its files stay in place for
+   the dedicated server, the client never reads them again, and that persona re-pairs the sync. **Its blocks are
+   carried** as a machine-wide block list, tightening only, applied to every persona until an admin clears it (or,
+   with no admin, the persona that re-paired). **Kenspeckle rows are scoped**: the importer keeps `ownerPubkey`; a
+   row shows only in the book of the persona it belongs to, and an unscoped row needs approval whatever the
+   approval switch says. Signed out = an empty book. Processes with no interactive sign-in (the dedicated server)
+   keep the install-level files. `contacts_dirty` is set on every sign-in and sign-out.
+5. **Approvals and the book** (§7.4). `approve` records (subject persona, contact npub, or no contact = "may play
+   here"). An admin needs none. **The book is the existing play rule** (`Kin` or `Kith`; a `Stranger` visit row
+   and a hear-only `Ken` row never count) **and** household approval for a non-admin. Existing contacts of other
+   personas count only once approved. "New contacts need my yes" is itself a signed `approval-switch` record: an
+   unsigned or non-admin change leaves approval on. "Games on this network" keeps today's rule where LAN play is
+   allowed: a signed-in player joins without being a contact.
+6. **Capabilities** (§7.5): `can()` as the spec; default deny; every capability its own line; no bulk grant; no code
+   outside the verifier can make a grant (private constructor). `LanPlay` is allowed with no grant only on a
+   machine with no admin; how it is enforced is decision 16. **`Sats` is reserved only**: no page line, request
+   or grant path names it, the verifier rejects a `Sats` grant, and the existing `charter_allows_sats` flag is
+   untouched. With no admin, no step-up is offered anywhere.
+7. **Revocation takes effect at once**: `can()` is evaluated at each use, never cached at join; a `revoke` record
+   re-resolves the host seat's chat level immediately. Disconnecting the permissions pairing stops new records
+   only; "Revoke" on the admin page withdraws one.
+8. **Chat only tightens.** Delivery checks both parties and every remote seat's ceiling is at most `Approved`, so
+   `ChatAnyone` cannot work without the joiner presenting its grant to the server (a wire change). S10a builds the
+   `ChatAnyone` capability, verifier and resolver but **no admin line and no request for it**. S10a builds: the
+   typed chat limit (`Blocked`), the receive filter (a client drops a line from a non-contact), decision 9, and
+   `guardian-policy.json` folded in (the tighter wins; it can never raise). The world room is untouched.
+9. **A shared screen takes its tightest seat, per line.** A seat with no persona has no chat, so while one is
+   present no chat line is shown on that screen, and the visible history is hidden when seats change.
+10. **Limits** (§7.5's eight; signed `limits` records, per player or machine-wide; seats with no persona take the
+    machine-wide ones), wired where an entry point exists: every join arm, both host actions and the invite
+    re-mint, typed chat, the Grown-up panel (draw site and checkbox; settings stay per device). Railway, Plan
+    files and guests: stored and shown; S11, S12 and S15 read them.
+11. **The web build has no network join.** A keyless network join is allowed only on the local network (§7.5), and
+    a browser cannot tell a local server from a stranger's same-origin one: the wasm "Join Game" arm and the kiosk
+    auto-join leave the web build. No admin code reaches wasm (forbidden symbols: `admin.json`, `grants.json`,
+    `admin_session.json`, `/etc/axenstax`).
+12. **Look-alike warning** on every surface that shows a persona's name: friends column, join toast, approval
+    prompt, admin page, the in-world player inspector, delivered chat, the operator roster and command completion.
+13. **Whole-computer lock: the reader only** (system record first; Linux `/etc/axenstax/admin.json`, Windows
+    `%ProgramData%\axenstax\admin.json`); no writer and no offer on the admin page yet. Recovery text exactly as
+    the spec; no steps on any player-facing page.
+14. **The hosting panel** (§7.7): sign-in, allow and block lists, chat level and `standing_deeds` on one page.
+15. Remove `is_child` everywhere (fixtures included).
+16. **Joins and doors without host proof** (B24, B25, B29; the rest is join proof's).
+    - **Host side, every machine.** The engine reads the door Fray reports for each peer (`HostEvent::PeerJoined`'s
+      `admitted_by`, ignored today) and carries it to admission. "Host Game"'s **code door** (and any Fray invite
+      door) admits only a persona in the host's book (decision 5; the joiner's persona is already verified by its
+      join auth event); a signed-in stranger with the right code is refused. The **LAN door** keeps today's rule
+      (sign-in) where `LanPlay` is allowed and admits nobody where it is not. Fray has no beacon-off mode, so with
+      `LanPlay` off the room is still announced on the network but its LAN door admits nobody.
+    - **Joiner side, every machine, where the host's persona is already verified:** the online contact and invite
+      joins (`JoinStep::Ready{host_persona}`) and a pinned dedicated join (the operator proof) go ahead only when
+      that persona is in the joiner's book (for a non-admin, approved). A stranger's genuine invite is refused.
+    - **Joiner side, where no host persona is proven** (a room code, an unpinned address, a Keep): refused for a
+      non-admin on an administered machine with "An admin of this computer needs to turn this on" (no line opens
+      it until join proof); unchanged elsewhere until join proof.
+    - "Games on this network": refused where `LanPlay` is off; otherwise today's rule (sign-in, not a contact).
+    - The limits "play in other people's worlds" and "host for others" hold at every join arm and host action.
+
+#### Spec amendments (the branch's first commit, with this section)
+§7.3: the permissions pairing is QR only, and on an administered machine so is player sign-in; the record kind is
+the new admin kind, never 30420. §7.5: a disconnect in the signer stops new grants only ("Revoke" withdraws one);
+`ChatAnyone` has no admin line until grants travel on the wire; the web build has no network join; `LanPlay` is
+enforced by door until join proof can judge a peer's address; B24's host proof is the "join proof" project, and
+until it lands a join with no proven host is refused for a non-admin on an administered machine and unchanged
+elsewhere. The whole-computer lock has a reader and no writer.
+
+#### Build steps (one agent each, through the wrapper)
+- **G1** records and capabilities: the kind, the `perms` patch, per-session allow lists with the scope persisted
+  on the session (old files read as unscoped; the operator scope explicit), the verifier and roles, the
+  first-claim transition, the check phrase, `Sats` rejection, `capability.rs`, the system-record reader, the
+  `axenstax-local-signin` audience refusal.
+- **G2a** per-persona stores: folders, copy migration, the Signet grant left in place, carried blocks, Kenspeckle
+  scoping, the dedicated server's install book, `is_child`.
+- **G2b** the persona gate: approvals and the switch, the book rule, the new-persona gate at both ways in, the local
+  challenge, restore after confirmation, "ask each time", the unscoped session ended at the first claim.
+- **G3a** joins and doors (decision 16) and the two play limits at every join arm and host action.
+- **G3b** the other limits, chat (8, 9), revocation at use, the look-alike line.
+- **G4** the admin page and permissions pairing UI, the hosting panel, the web join rule, the forbidden symbols,
+  copy lint, docs (CLAUDE.md, Spec 08, the world-chat foundation doc, the operators guide, "For grown-ups").
+Then an independent diff review (3 rounds at most), GPU batches and `./check.sh`.
+
+#### Tests (B §9's S10 names where they exist)
+G1: `every_capability_is_denied_without_a_grant` (a `Sats` grant is rejected even from an admin),
+`no_code_outside_the_verifier_can_make_a_grant`, `a_grant_signed_by_a_non_admin_is_ignored`,
+`there_is_no_grant_that_opens_more_than_one_line`, `a_limit_can_only_turn_things_off`, `once_ends_when_the_game_closes`,
+`the_system_record_wins_over_a_per_user_one`, `an_install_with_no_admin_offers_no_step_up`,
+`a_play_pairing_cannot_sign_a_claim_or_a_grant`, `the_play_pairing_asks_only_for_play_kinds`,
+`the_permissions_pairing_is_qr_only_and_asks_only_for_the_admin_kind`,
+`no_30420_verifier_accepts_an_admin_record_and_the_admin_verifier_accepts_no_30420`, `a_second_self_signed_claim_fails`,
+`a_restored_operator_session_still_signs_admin_commands`, `the_record_shown_and_the_record_accepted_agree`,
+`the_local_signin_audience_does_not_pass_the_join_verifier`, `an_old_session_file_reads_as_unscoped`.
+G2a: `contacts_are_per_persona_and_a_sibling_sees_none_of_them`, `the_signet_grant_is_never_migrated`,
+`a_carried_signet_block_still_refuses_a_mirrored_contact`, `the_dedicated_server_still_reads_the_install_book`,
+`the_dedicated_server_reads_its_book_after_a_client_migration_on_the_same_root`,
+`two_siblings_with_approval_off_see_only_their_own_kenspeckle_rows`.
+G2b: `a_new_persona_cannot_sign_in_until_an_admin_approves` (and nothing is written for it),
+`a_signer_reporting_an_admin_key_it_cannot_sign_with_is_refused`, `a_substituted_identity_cache_opens_nothing`,
+`ask_each_time_is_not_restored_on_restart`, `a_restored_unapproved_identity_is_not_published_after_an_admin_appears`,
+`a_pasted_session_is_ended_when_an_admin_claims`, `an_unsigned_approval_switch_change_leaves_approval_on`,
+`a_former_contact_left_only_as_a_visit_row_cannot_join_or_be_admitted`, `an_unapproved_contact_is_not_admitted`.
+G3a: `a_room_code_or_link_admits_nobody_the_host_has_not_chosen` (the room-code and Fray-invite doors; a bound
+online invite is join proof's), `a_server_whose_operator_is_not_a_contact_cannot_be_joined` (pinned),
+`a_strangers_genuine_invite_is_refused`, `a_server_that_cannot_prove_its_operator_is_refused` (for a non-admin on
+an administered machine; everywhere is join proof's), `an_unproven_host_is_refused_for_a_child_and_unchanged_elsewhere`
+(room code, unpinned address, Keep), `lan_play_is_off_on_an_administered_machine_until_its_line_is_on` (both
+doors), `a_machine_with_no_admin_plays_on_the_local_network_as_before`, `two_signed_in_non_contacts_play_on_an_allowed_lan`,
+a test per play limit at each arm.
+G3b: `a_revoked_grant_stops_at_once`, `chat_with_strangers_is_off_until_its_own_line_is_on`,
+`an_operator_can_still_tighten_chat`, `no_chat_anyone_line_or_request_exists_yet`, `a_shared_screen_takes_the_tightest_seat`,
+`an_unidentified_seat_hides_all_chat_and_history`, `a_look_alike_name_is_called_out` (each listed surface), a
+test per other wired limit.
+G4: `the_web_client_cannot_join_an_arbitrary_url`, `the_hosting_panel_reaches_every_built_operator_control`, the
+forbidden-symbol entries, copy lint.
+Not S10: the guest and travelled-grant names (§7.6, S15) and `the_web_build_contains_no_plan_file_or_gate_code`
+(S11, S12).
+
+#### Known limits
+No join proves who is hosting (join proof): a verified host persona is the one the existing join already verifies,
+and a sibling's still-valid runtime attestation on a shared machine can stand for another (join proof's first
+item); on a machine with no admin a room code, an unpinned address and a Keep join as today; a Fray LAN token can be
+passed on beyond the house by someone in it; with `LanPlay` off the room is still announced on the network;
+`ChatAnyone` has no admin line until grants travel on the wire; a signer that ignores `perms` can still be asked
+for an admin record by a modified game (an unmodified game never asks the play session); a disconnect in the
+signer stops new grants but does not revoke old ones (Revoke does); the whole-computer lock has a reader and no
+writer; a forwarded online invite or Keep guest pass admits its first holder (join proof, and the Keep lane).
 
 ### S11. Maker's mark and Plan files
 - [ ] `plan_mark.rs`: key generation, sign, verify, two-word names, the local secrets file.

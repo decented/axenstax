@@ -573,6 +573,12 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   you are the only person who uses it." An adult alone may choose always; that is the low-friction path.
   **Verify at slice start** whether the identity app's existing never-auto-signed permission-statement kind fits
   a grant; if it does, use it, and every grant is then a real prompt whatever the signer is set to.
+  **Amended (S10a, 2026-11-26).** The record kind is a new **admin record kind**, picked from the unused range and
+  never published; it is never 30420, no 30420 verifier accepts it and the admin verifier accepts no 30420. Each
+  pairing asks for its kinds by name on the QR code (`perms`), and the game itself refuses to ask a session for a
+  kind outside its list. A pasted `bunker://` address cannot carry that list, so **the permissions pairing is QR
+  only**, and **on an administered machine so is player sign-in**: a play session paired without the list (pasted,
+  or from before S10) is ended when the first admin claims, and that player pairs again by QR.
 - **What the admin is shown.** Because a signer may show only a kind number, the game shows the full request on
   its own screen first (who, what, once or always) with a four-word check phrase, and the same phrase is the
   grant's readable content. An admin who cannot see the game's screen should answer no.
@@ -581,6 +587,8 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   through the system's privilege prompt; Windows: a machine-wide folder with administrator-only write). Every
   build (package, portable or otherwise) reads the system record first and, when it exists, ignores a per-user
   one. Not offered where the system has no such place (Android: see §7.10).
+  **Amended (S10a, 2026-11-26).** S10a builds the **reader only** (system record first, then the per-user one);
+  there is no writer yet and the admin page does not offer the lock.
 - **Recovery.** A lost phone or key: the computer's administrator removes the system record; without the lock,
   removing the per-user record does the same. Both return the install to "no admin" and the ordinary default. The
   admin page, like every other player-facing page, says only "If you lose your signer, whoever administers this
@@ -626,7 +634,7 @@ is the `LanPlay` line below, off until the admin turns it on (owner, B29).
 | `NameTravels` | attach a name to a Plan that leaves a world; claim past marks (§3.4) | an admin |
 | `TravelBeyondContacts` | letters and one-hop visas (§5.6) | an admin |
 | `Sats` | a reserved slot only: no admin line, no grant path, no request (owner, B23) | nobody; nothing is built |
-| `ChatAnyone` | typed chat with people in the same world who are not contacts | an admin, as its own line, off by default (owner, B22). The world's operator must also allow it; an operator can only tighten. |
+| `ChatAnyone` | typed chat with people in the same world who are not contacts | an admin, as its own line, off by default (owner, B22). The world's operator must also allow it; an operator can only tighten. **Amended (S10a, 2026-11-26):** there is no admin line and no request for it until grants travel on the wire; the server checks both parties and caps every remote seat at `Approved`, so the line could not work before the joiner can present its grant. The capability and its verifier exist. |
 | `LanPlay` | playing with other machines on the local network (hosting or joining there) | an admin, as its own line, off by default (owner, 2026-11-16, B29) |
 
 **A server is reached through a contact or a Keep, never by a bare address (owner, B24).** A player may join a
@@ -646,10 +654,24 @@ seats and, where `LanPlay` is allowed, on the local network, and a guest-open se
 local network, or by a signed-in player whose contact operates it; there is no case of joining a stranger's server
 with no key.
 
+**Amended (S10a, 2026-11-26): what S10a enforces, and what waits for "join proof".** The proof that the live host
+is the persona it claims (a per-host-start key bound to the channel, locality judged on-link, `wss://` pins, Keep
+owner proof, invites bound to one persona) is its own project, **join proof**, outside the Tier 3 sprint. Until it
+lands: a host's room-code or invite door admits only a persona in the host's book; a join goes ahead where the
+engine already verifies the host's persona (an online contact or invite join, a pinned dedicated server) only when
+that persona is in the joiner's book; and a join with **no proven host** (a room code, an unpinned address, a Keep)
+is **refused for a non-admin on an administered machine** and unchanged elsewhere. **`LanPlay` is enforced by
+door** until join proof can judge a peer's address: where it is off the LAN door admits nobody and "Games on this
+network" is refused (the room is still announced on the network). **The web build has no network join**: a
+keyless join is allowed only on the local network, and a browser cannot tell a local server from a stranger's
+same-origin one, so the web "Join Game" and the kiosk auto-join are removed from it.
+
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
 scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
 shows something readable. `Once` lasts until the game closes. Grants are kept in `<data root>/profile/grants.json`
-(0600). The admin can revoke any grant from the admin page (one signature) or by disconnecting in their signer.
+(0600). The admin can revoke any grant from the admin page (one signature). **Amended (S10a, 2026-11-26):** disconnecting
+the permissions pairing in the signer **stops new grants only**; grants already signed stay until "Revoke" on the
+admin page withdraws one.
 The event kind is picked from the unused range at build; it is never published to a relay by the game.
 
 **Limits (tightening, per player or for the whole machine).** The admin page carries the switches the withdrawn
