@@ -2812,6 +2812,17 @@ pub(crate) fn route_dialog_result(
 fn export_dialog_request(
     name: &str,
 ) -> Result<crate::native_file_dialog::FileDialogRequest, String> {
+    export_dialog_request_if(name, crate::join_rules::plans_out_now())
+}
+
+/// [`export_dialog_request`] once the household has answered the limit "send Plans out to files"
+/// (Tier 3 S10a: a world file carries the world's Plans). Refused before anything is packed.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_dialog_request_if(
+    name: &str,
+    plans_out: Result<(), &'static str>,
+) -> Result<crate::native_file_dialog::FileDialogRequest, String> {
+    plans_out.map_err(str::to_string)?;
     let bytes = crate::native_world_io::export_world_native(name)?;
     Ok(crate::native_file_dialog::FileDialogRequest::SaveWorld {
         default_name: format!("{name}.axeworld"),
@@ -2862,6 +2873,16 @@ fn import_picked_profile(bytes: &[u8]) -> (String, bool) {
 /// for display in the lobby's transfer-status line.
 #[cfg(not(target_arch = "wasm32"))]
 fn native_export_world(name: &str) -> String {
+    native_export_world_if(name, crate::join_rules::plans_out_now())
+}
+
+/// [`native_export_world`] once the household has answered the limit "send Plans out to files"
+/// (Tier 3 S10a). Refused before anything is packed or written.
+#[cfg(not(target_arch = "wasm32"))]
+fn native_export_world_if(name: &str, plans_out: Result<(), &'static str>) -> String {
+    if let Err(why) = plans_out {
+        return why.to_string();
+    }
     match crate::native_world_io::export_world_native(name) {
         Err(e) => format!("Export failed: {e}"),
         Ok(bytes) => {
@@ -6008,6 +6029,45 @@ mod tests {
     fn export_dialog_request_fails_for_nonexistent_world() {
         let result = super::export_dialog_request("__menu_export_req_nonexistent_world_p2");
         assert!(result.is_err(), "must return Err for a world that does not exist");
+    }
+
+    /// Tier 3 S10a (G1-fix hand-off): the limit "send Plans out to files" stops both world-file
+    /// exports (the Save As dialog and the world-transfer folder) before anything is packed or
+    /// written; for a player it does not name, and by default, they go ahead.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_plans_out_limit_stops_both_world_file_exports() {
+        use crate::admin::test_rig::Rig;
+        use crate::admin::Body;
+        use crate::capability::Limit;
+        use crate::join_rules::{plans_out, NO_PLANS_OUT};
+        use crate::save::{world_dir, write_world_folder, WorldMeta};
+
+        let world_name = "__menu_export_plans_out_g3a_51c2";
+        let meta = WorldMeta::new(world_name);
+        let save = crate::save::minimal_world_save_for_tests(7);
+        write_world_folder(world_name, &meta, &save, &crate::world::World::new()).expect("a world to export");
+        let _guard = Cleanup(world_dir(world_name));
+
+        let mut rig = Rig::new("g3a-plans-out");
+        let admin = nostr::Keys::generate();
+        rig.claim(&admin).unwrap();
+        let child = nostr::Keys::generate().public_key();
+        assert_eq!(plans_out(rig.store.household(), Some(child)), Ok(()), "allowed by default");
+        let off = [Limit::PlansOut].into_iter().collect();
+        rig.add(&admin, Body::Limits { subject: Some(child), off, guests: None }).unwrap();
+
+        let refused = plans_out(rig.store.household(), Some(child));
+        assert_eq!(refused, Err(NO_PLANS_OUT));
+        assert_eq!(super::export_dialog_request_if(world_name, refused).err().as_deref(), Some(NO_PLANS_OUT));
+        let transfer = std::path::Path::new("world-transfer").join(format!("{world_name}.axeworld"));
+        assert_eq!(super::native_export_world_if(world_name, refused), NO_PLANS_OUT);
+        assert!(!transfer.exists(), "nothing was written");
+
+        // The limit names the child only: the admin's export goes ahead.
+        let theirs = plans_out(rig.store.household(), Some(admin.public_key()));
+        assert_eq!(theirs, Ok(()));
+        assert!(super::export_dialog_request_if(world_name, theirs).is_ok());
     }
 
     // ── import_picked_world tests (Phase 3) ──────────────────────────────────
