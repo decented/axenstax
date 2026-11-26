@@ -30,7 +30,7 @@ It shows:
 - the five **materials**, each **Short**, a step in words (just begun, under way, well on, nearly there) or **Plentiful**;
 - "This place has gone quiet." when it has, and otherwise, under "This place is short of", what the place could use next: somewhere green, open ground, a filled shelf, more kinds of crop, a kitchen, animals or a feast;
 - **People of this place**: the names of those who belong to it, in alphabetical order, with no numbers. That is the one who founded it and everyone who has become of it since (a name the world has never seen reads "a traveller"). Guests are not on this list.
-- **Guests here now**: the people standing in the place who are not of it. If you are of the place, each has a **Welcome** button, which makes it one deed easier for them to become of the place. See **[Guests and People of a Place](guests-and-people-of-a-place.md)**.
+- **Guests here**: the people standing in the place who are not of it. If you are of the place, each has a **Welcome** button, which makes it one deed easier for them to become of the place. See **[Guests and People of a Place](guests-and-people-of-a-place.md)**.
 
 There is no bar and no number anywhere in it. In split-screen each player has a window of their own.
 
