@@ -555,7 +555,7 @@ Every install has zero or more **admins**. An admin is a persona; the word match
 
 - **Claiming.** The first persona to sign in on an install with no admin is asked "Who looks after this copy of
   the game?" with two answers: "I do" and "Not now". "I do" asks that persona's signer to sign an admin claim
-  (readable text: "I look after AxeNStax on <device name>"). If that persona's signer is on another device, the
+  (readable text: "I look after Axe'n'Stax on this computer"; no device name, which could identify a household). If that persona's signer is on another device, the
   request lands there like any other. Until an admin exists, every player has the ordinary default (§7.5)
   and no step up is available to anyone.
 - **Least friction for an adult alone, but never a blanket yes (owner, B20).** Sign in and answer "I do". Each
@@ -565,6 +565,9 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   removing an admin needs an existing admin's signature. Either admin's signature is enough for a grant.
 - **Where the record lives.** `<data root>/profile/admin.json` (0600): admin identity keys, an install id (random,
   never sent anywhere), the signed claims, and the admin's signed list of **admins I know** (§7.6).
+  **What the signer receives (S10a, 2026-11-26):** each record's plain sentence and check words, its role and
+  fields (persona keys, a capability, a time), and in place of the install id a commitment to it,
+  HMAC-SHA256(install id, "axenstax-household-v1"), which the game checks against its own copy.
 - **Two pairings, kept apart (so "always" cannot quietly open things).** A player's ordinary sign-in pairing asks
   the signer for the play kinds only, by name, so it can never be used to sign an admin claim or a grant, whatever
   the signer is set to. Claims and grants go over a separate **permissions pairing** with the admin's signer,
@@ -754,6 +757,13 @@ them up", never "safe for children out of the box", and never ahead of the relea
   that data can reset the admin. A phone has no such lock; there
   the device's own controls are what keep the game's data in place.
 - An admin whose signer is set to always allow the permissions pairing has, in effect, switched the asking off.
+- **Restoring an older file (S10a, 2026-11-26).** Someone who can write the game's profile folder can put back
+  an older `grants.json`, from before a revoke, and the revoked grant counts again. The game does not defend
+  against files being replaced by an account that owns them. The protection is the whole-computer record in the
+  system folder, which a child's own account cannot write. This is the same kind of limit as the comms policy file.
+- **An edited session file (S10a, 2026-11-26).** The permissions pairing's session file records which kinds the
+  signer was asked for, and an edited file can claim that scope. This is the same kind of limit: whoever can write
+  the profile folder can edit it. The signer still refuses any kind it was not actually granted when it paired.
 - A modified build ignores all of it. Control of what is installed belongs to whoever looks after the machine.
 
 ## 8. Possible later improvements
