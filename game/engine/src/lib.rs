@@ -203,6 +203,8 @@ mod contacts;
 mod persona_store;
 // Tier 3 S10a: the persona gate (approval, the local challenge, QR only) and approval in the book.
 mod persona_gate;
+// Tier 3 S10a: joins and doors without host proof, and the play limits at every arm.
+mod join_rules;
 mod guardian_copy;
 // Online play by contact (2026-09-06) — the invite link/QR format. Native only:
 // the web build is the anonymous local sandbox and carries no online surface.

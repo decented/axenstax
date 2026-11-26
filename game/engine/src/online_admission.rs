@@ -140,6 +140,14 @@ pub fn counts_in(book: &[Contact], pubkey: &[u8; 32], approvals: &Approvals) -> 
     crate::contacts::find(book, pubkey).is_some_and(|c| counts(c, approvals))
 }
 
+/// Whether household approval lets an invite admit `persona` (Tier 3 S10a; see [`admit`]).
+pub fn invite_may_admit(persona: &[u8; 32], approvals: &Approvals) -> bool {
+    match approvals {
+        Approvals::NotNeeded => true,
+        Approvals::Needed { approved, .. } => approved.contains(persona),
+    }
+}
+
 /// Constant-time 16-byte comparison. A bearer is a shared secret, and the
 /// number of relay round-trips an attacker can drive is not something this
 /// process controls, so the comparison does not short-circuit on the first
@@ -164,6 +172,13 @@ pub fn admit(
 ) -> Admission {
     if counts_in(book, persona, approvals) {
         return Admission::Accept(AdmitReason::AlreadyContact);
+    }
+    // Tier 3 S10a: an invite lets in only somebody the household lets this host's world take.
+    // For a player who is not an admin on a machine with one, that is a persona an admin has
+    // approved for them, whatever the switch says (an invitee is nobody's contact row, so
+    // nothing has vouched for them). Refused as somebody with no invite is: in silence.
+    if !invite_may_admit(persona, approvals) {
+        return Admission::Refuse(Refusal::NotAContact);
     }
     // A claimed bearer opens for its owner until it expires and for nobody else.
     // `BearerInvalid` is never sent, so a second persona hears what somebody

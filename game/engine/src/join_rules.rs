@@ -1,0 +1,283 @@
+//! Tier 3 S10a (G3a): joins and doors without host proof.
+//!
+//! Build plan S10, decisions 5, 10 and 16; safeguarding spec §7.5 ("what S10a enforces, and what
+//! waits for join proof"). Nothing here proves who is hosting: a host persona counts as known only
+//! where the engine already verifies it (an online contact or invite join at `Ready`, a server whose
+//! operator the joiner pinned).
+//!
+//! - **The host's doors** ([`HostDoors`], read by `HostedServer` for every Fray join, after the
+//!   join's persona has verified and its block and sign-in rules have passed). "Host Game"'s code
+//!   door, and any Fray invite door, seat only a persona in the host's book (the play rule and
+//!   household approval: `online_admission::counts_in`). The LAN door keeps today's rule (a
+//!   signed-in player) where `LanPlay` is allowed and seats nobody where it is not.
+//! - **The joiner's arms** ([`verdict`], one [`Arm`] per way into somebody else's world, and the two
+//!   host actions and the invite re-mint). Every arm first asks the limits "play in other people's
+//!   worlds" / "host for others". A join to a host whose persona is verified goes ahead only when
+//!   that persona is in the joiner's book, on every machine. A join with no proven host (a room
+//!   code, an unpinned address, a Keep) is refused for a player who is not an admin on a machine
+//!   that has one, and unchanged elsewhere. "Games on this network" is refused where `LanPlay` is
+//!   off.
+//!
+//! Every answer is read from the household files at the question ([`Here::now`], and
+//! [`HostDoors::admits`] opens the store per join): nothing is cached at a join or a start.
+#![cfg(not(target_arch = "wasm32"))]
+
+use nostr::PublicKey;
+
+use crate::admin::{AdminPaths, Household, HouseholdStore};
+use crate::capability::{self, Capability, Limit, PlayerRef, PolicyCtx};
+use crate::contacts::Contact;
+use crate::online_admission::{admits_play, counts_in, Approvals};
+
+/// A join with no proven host, for a player who is not an admin on a machine that has one; and
+/// "Games on this network" where `LanPlay` is off (S10 decision 16).
+pub const NEEDS_TURN_ON: &str = "An admin of this computer needs to turn this on";
+/// A verified host persona that is not in the joiner's book.
+pub const HOST_NOT_A_FRIEND: &str = "You can join this world once its host is one of your friends.";
+/// The limit "play in other people's worlds".
+pub const NO_PLAY_ELSEWHERE: &str = "An admin of this computer has turned off playing in other people's worlds.";
+/// The limit "host for others".
+pub const NO_HOSTING: &str = "An admin of this computer has turned off hosting for others.";
+/// The limit "send Plans out to files".
+pub const NO_PLANS_OUT: &str = "An admin of this computer has turned off sending Plans out to files.";
+/// What a joiner a door turned away is told. One sentence for every door, so it says nothing
+/// about the host's household or book.
+pub const DOOR_SHUT: &str = "The host hasn't let you into this world.";
+
+// ─── The host's doors ───────────────────────────────────────────────────────
+
+/// The Fray door a joiner came in by (`HostEvent::PeerJoined`'s `admitted_by`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Door {
+    /// The room code.
+    Code,
+    /// The LAN beacon's token, on a joiner's own LAN join.
+    Lan,
+    /// A Fray invite.
+    Invite,
+    /// The LAN token proved over a path that is not a person's own LAN join (a Bluetooth link, a
+    /// session-bound reconnect). The engine uses neither today; it takes the book rule.
+    Other,
+}
+
+impl Door {
+    pub fn of(admission: decented_net::Admission) -> Door {
+        match admission {
+            decented_net::Admission::Code => Door::Code,
+            decented_net::Admission::Lan => Door::Lan,
+            decented_net::Admission::Invite(_) => Door::Invite,
+            decented_net::Admission::Other => Door::Other,
+        }
+    }
+}
+
+/// Whether `persona`, verified, may be seated through `door`: the code and invite doors (and
+/// `Other`) seat only a persona in the host's `book` (with the host's household `approvals`); the
+/// LAN door seats a signed-in player where `lan_play` is allowed and nobody where it is not.
+pub fn door_admits(door: Door, persona: &[u8; 32], book: &[Contact], approvals: &Approvals, lan_play: bool) -> bool {
+    match door {
+        Door::Code | Door::Invite | Door::Other => counts_in(book, persona, approvals),
+        Door::Lan => lan_play,
+    }
+}
+
+type HostFn = Box<dyn Fn() -> Option<[u8; 32]> + Send>;
+type BookFn = Box<dyn Fn() -> Vec<Contact> + Send>;
+
+/// What a Fray host reads at each join: the household, who is hosting (the persona whose book it
+/// is) and that persona's book.
+pub struct HostDoors {
+    admin: AdminPaths,
+    host: HostFn,
+    book: BookFn,
+}
+
+impl HostDoors {
+    /// This machine: the household files, the persona signed in now and their book.
+    pub fn for_this_machine() -> HostDoors {
+        HostDoors {
+            admin: AdminPaths::for_this_machine(),
+            host: Box::new(|| crate::save::current_owner_pubkey().and_then(|hex| hex_key(&hex))),
+            book: Box::new(crate::contacts::load_local_book),
+        }
+    }
+
+    /// A household at `admin`, hosted by whoever `host` says, with `book` (tests).
+    #[cfg(test)]
+    pub fn at(
+        admin: AdminPaths,
+        host: Option<[u8; 32]>,
+        book: std::sync::Arc<std::sync::Mutex<Vec<Contact>>>,
+    ) -> HostDoors {
+        HostDoors { admin, host: Box::new(move || host), book: Box::new(move || book.lock().unwrap().clone()) }
+    }
+
+    /// Whether a join that verified as `persona` (`None`: a guest) through `door` (`None`: a
+    /// connection with no door, which a Fray host never seats) may be seated. Read from the files
+    /// now.
+    pub fn admits(&self, door: Option<Door>, persona: Option<&[u8; 32]>, now: u64) -> Result<(), &'static str> {
+        let (Some(door), Some(persona)) = (door, persona) else {
+            return Err(DOOR_SHUT);
+        };
+        let mut store = HouseholdStore::open(self.admin.clone());
+        let h = store.household();
+        let host = (self.host)().and_then(|b| PublicKey::from_slice(&b).ok());
+        let approvals = crate::persona_gate::approvals_for(h, host.as_ref());
+        let host_ref = host.map_or(PlayerRef::NoPersona, PlayerRef::Persona);
+        let lan_play = capability::can(
+            &host_ref,
+            Capability::LanPlay,
+            &PolicyCtx { household: h, now, operator_allows: true },
+        );
+        let book = if door == Door::Lan { Vec::new() } else { (self.book)() };
+        if door_admits(door, persona, &book, &approvals, lan_play) {
+            Ok(())
+        } else {
+            Err(DOOR_SHUT)
+        }
+    }
+}
+
+fn hex_key(hex: &str) -> Option<[u8; 32]> {
+    hex::decode(hex).ok().and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
+}
+
+// ─── The joiner's arms ──────────────────────────────────────────────────────
+
+/// One way into somebody else's world, or a way of letting others into this one. Exhaustive: an
+/// arm added later has no verdict until it is named here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arm {
+    /// "Host Game" (Fray): a room code and the LAN beacon.
+    HostGame,
+    /// Hosting online by contact.
+    HostOnline,
+    /// A fresh invite link for an online world already hosted.
+    Reinvite,
+    /// A room code typed into Join Game.
+    RoomCode,
+    /// A room picked from "Games on this network".
+    LanRoom,
+    /// A Keep link or a row of My Keeps.
+    Keep,
+    /// A dedicated server by address, with no operator pinned.
+    UnpinnedAddress,
+    /// A dedicated server whose operator the joiner pinned (`#op=`, `axenstax://<npub>`): the
+    /// server's identity proof must chain to this persona, or the join is refused.
+    PinnedServer { operator: [u8; 32] },
+    /// An online contact or invite join: at its start the persona the contact row or invite
+    /// names, at `Ready` the persona the join verified.
+    OnlineHost { host: [u8; 32] },
+}
+
+impl Arm {
+    /// A server join pinned to `operator_npub`. A pin that is not an npub pins nobody (its proof
+    /// cannot chain to it either), so it is asked as an unpinned address.
+    pub fn pinned(operator_npub: &str) -> Arm {
+        match PublicKey::parse(operator_npub) {
+            Ok(pk) => Arm::PinnedServer { operator: pk.to_bytes() },
+            Err(_) => Arm::UnpinnedAddress,
+        }
+    }
+}
+
+/// What an arm is asked against: the household, who is asking, and their book.
+#[derive(Clone, Debug)]
+pub struct Here {
+    household: Household,
+    me: PlayerRef,
+    book: Vec<Contact>,
+    approvals: Approvals,
+    now: u64,
+}
+
+impl Here {
+    /// This machine now: the household files, the persona signed in and their book.
+    pub fn now() -> Here {
+        let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
+        let household = store.household().clone();
+        let me = crate::save::current_owner_pubkey().and_then(|hex| PublicKey::from_hex(&hex).ok());
+        Here::of(household, me, crate::contacts::load_local_book(), crate::keeps::unix_now())
+    }
+
+    /// `household`, asked by `me` (`None`: signed out) whose book is `book`.
+    pub fn of(household: Household, me: Option<PublicKey>, book: Vec<Contact>, now: u64) -> Here {
+        let approvals = crate::persona_gate::approvals_for(&household, me.as_ref());
+        let me = me.map_or(PlayerRef::NoPersona, PlayerRef::Persona);
+        Here { household, me, book, approvals, now }
+    }
+
+    fn is_admin(&self) -> bool {
+        match self.me {
+            PlayerRef::Persona(pk) => self.household.is_admin(&pk),
+            PlayerRef::NoPersona => false,
+        }
+    }
+}
+
+/// The answer for `arm`: `Ok` goes ahead; `Err` is the sentence the player is shown.
+pub fn verdict(arm: Arm, here: &Here) -> Result<(), &'static str> {
+    let h = &here.household;
+    let hosting = matches!(arm, Arm::HostGame | Arm::HostOnline | Arm::Reinvite);
+    let (limit, limited) =
+        if hosting { (Limit::HostForOthers, NO_HOSTING) } else { (Limit::PlayOthersWorlds, NO_PLAY_ELSEWHERE) };
+    if !capability::allowed(h, &here.me, limit) {
+        return Err(limited);
+    }
+    match arm {
+        Arm::HostGame | Arm::HostOnline | Arm::Reinvite => Ok(()),
+        Arm::LanRoom => {
+            let ctx = PolicyCtx { household: h, now: here.now, operator_allows: true };
+            if capability::can(&here.me, Capability::LanPlay, &ctx) {
+                Ok(())
+            } else {
+                Err(NEEDS_TURN_ON)
+            }
+        }
+        Arm::RoomCode | Arm::Keep | Arm::UnpinnedAddress => {
+            if h.has_admin() && !here.is_admin() {
+                Err(NEEDS_TURN_ON)
+            } else {
+                Ok(())
+            }
+        }
+        Arm::PinnedServer { operator: host } | Arm::OnlineHost { host } => in_my_book(here, &host),
+    }
+}
+
+/// A verified host persona must be in the joiner's book (for a player who is not an admin,
+/// approved).
+fn in_my_book(here: &Here, host: &[u8; 32]) -> Result<(), &'static str> {
+    if counts_in(&here.book, host, &here.approvals) {
+        return Ok(());
+    }
+    let a_friend = crate::contacts::find(&here.book, host).is_some_and(|c| admits_play(c.tier));
+    Err(if a_friend { crate::persona_gate::CONTACT_NEEDS_YES } else { HOST_NOT_A_FRIEND })
+}
+
+/// [`verdict`] on this machine now. What every arm in the game loop calls.
+pub fn gate(arm: Arm) -> Result<(), &'static str> {
+    verdict(arm, &Here::now())
+}
+
+/// The limit "send Plans out to files", for whoever is signed in on `household`: a world file
+/// carries the world's Plans, so its export is a Plans-out path.
+pub fn plans_out(household: &Household, me: Option<PublicKey>) -> Result<(), &'static str> {
+    let me = me.map_or(PlayerRef::NoPersona, PlayerRef::Persona);
+    if capability::allowed(household, &me, Limit::PlansOut) {
+        Ok(())
+    } else {
+        Err(NO_PLANS_OUT)
+    }
+}
+
+/// [`plans_out`] on this machine now.
+pub fn plans_out_now() -> Result<(), &'static str> {
+    let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
+    let me = crate::save::current_owner_pubkey().and_then(|hex| PublicKey::from_hex(&hex).ok());
+    plans_out(store.household(), me)
+}
+
+#[cfg(test)]
+#[path = "join_rules_tests.rs"]
+pub(crate) mod tests;
