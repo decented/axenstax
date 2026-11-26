@@ -649,6 +649,19 @@ impl super::GameState {
             (&intent, self.online_host.as_ref()),
             (OnlineIntent::Host { folder }, Some(_)) if *folder == self.world_name
         );
+        // Tier 3 S10a: the limit "host for others", at the first host and at every re-mint.
+        let hosting = match (&intent, already_hosting_this) {
+            (OnlineIntent::Host { .. }, true) => Some(crate::join_rules::Arm::Reinvite),
+            (OnlineIntent::Host { .. }, false) => Some(crate::join_rules::Arm::HostOnline),
+            (OnlineIntent::Join { .. }, _) => None,
+        };
+        if let Some(Err(why)) = hosting.map(crate::join_rules::gate) {
+            self.online_toast(why, 8);
+            if let GameMode::Menu(ref mut menu_state) = self.mode {
+                menu_state.notice = Some(why.to_string());
+            }
+            return;
+        }
         if already_hosting_this {
             let now = wardrobe_now();
             let host = self.online_host.as_mut().expect("checked hosted world");
@@ -1099,6 +1112,18 @@ impl super::GameState {
             crate::online_join::JoinStep::Waiting
             | crate::online_join::JoinStep::Connecting { .. } => {}
             crate::online_join::JoinStep::Ready { world_name, host_persona } => {
+                // Tier 3 S10a (decision 16): the host this join verified must be in this
+                // player's book (for a non-admin, approved), and the limit "play in other
+                // people's worlds" still hold. Refused before the visit is recorded or the
+                // handshake starts.
+                if let Err(why) = crate::join_rules::gate(crate::join_rules::Arm::OnlineHost { host: host_persona }) {
+                    crate::online_prep::retire(self.online_join.take());
+                    if let Some(lease) = self.upnp_lease.take() {
+                        lease.release();
+                    }
+                    self.online_toast(why, 10);
+                    return;
+                }
                 let host_name = join.display_name().to_string();
                 let contact = join.host_contact();
                 let host_runtime = join.host_runtime();
@@ -10161,8 +10186,13 @@ impl super::GameState {
                     // when hosting online; sign-in stays required. Passed in so
                     // the policy is on before the room can seat anybody. With
                     // Signet unreadable there's no room: its blocks are unknown.
+                    // Tier 3 S10a: the limit "host for others" stops the room (the
+                    // world still opens, solo, as any failure here leaves it).
                     let (_, blocked) = crate::contacts::load_local_book_with_blocks();
-                    let started = blocked.for_new_host().and_then(|blocked| {
+                    let started = crate::join_rules::gate(crate::join_rules::Arm::HostGame)
+                        .map_err(str::to_string)
+                        .and_then(|()| blocked.for_new_host())
+                        .and_then(|blocked| {
                         crate::hosted_server::HostedServer::start_fray_host(
                             1,  // 1 local player
                             folder_name.clone(),
@@ -10219,10 +10249,13 @@ impl super::GameState {
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::menu::MenuAction::JoinGame(text) if crate::keeps::is_keep_text(&text) => {
                     let signed_in = crate::keeps::signed_in();
+                    // Tier 3 S10a: a Keep proves no host persona (join proof's).
+                    let gate = crate::join_rules::gate(crate::join_rules::Arm::Keep);
                     let saved = crate::keeps::current_path().map(|p| crate::keeps::load_list(&p)).unwrap_or_default();
                     let is_saved = |key: &[u8; 32]| fray_keep::keeps::contains(&saved, &fray_keep::hex_encode(key));
                     match crate::keeps::route_join(&text, signed_in, is_saved) {
                         crate::keeps::JoinRoute::NotKeep => {}
+                        _ if gate.is_err() => menu_state.notice = gate.err().map(str::to_string),
                         crate::keeps::JoinRoute::BadLink => menu_state.notice = Some(crate::keeps::NOT_A_KEEP_LINK.to_string()),
                         crate::keeps::JoinRoute::SignInFirst => menu_state.notice = Some(crate::keeps::SIGN_IN_FIRST.to_string()),
                         crate::keeps::JoinRoute::Confirm(invite) => {
@@ -10244,6 +10277,8 @@ impl super::GameState {
                 crate::menu::MenuAction::JoinKeep(invite) => {
                     if !crate::keeps::signed_in() {
                         menu_state.notice = Some(crate::keeps::SIGN_IN_FIRST.to_string());
+                    } else if let Err(why) = crate::join_rules::gate(crate::join_rules::Arm::Keep) {
+                        menu_state.notice = Some(why.to_string());
                     } else {
                         let join = crate::fray_play::PendingJoin::invite(&invite, &self.graphics.online_relays);
                         log::info!("Joining {} by invite over Fray", join.label());
@@ -10262,7 +10297,10 @@ impl super::GameState {
                 crate::menu::MenuAction::JoinGame(text)
                     if !crate::fray_play::is_server_address(&text) =>
                 {
+                    // Tier 3 S10a: a room code proves no host persona.
+                    let gate = crate::join_rules::gate(crate::join_rules::Arm::RoomCode);
                     match decented_net::room::normalize_code(&text) {
+                        Some(_) if gate.is_err() => menu_state.notice = gate.err().map(str::to_string),
                         Some(code) => {
                             log::info!("Joining room {code} over Fray");
                             let join = crate::fray_play::PendingJoin::code(&code, &self.graphics.online_relays);
@@ -10276,11 +10314,16 @@ impl super::GameState {
                 // B4 — a room picked from "Games on this network".
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::menu::MenuAction::JoinLanRoom(room) => {
-                    log::info!("Joining LAN room {} over Fray", room.code);
-                    let join = crate::fray_play::PendingJoin::lan(&room, &self.graphics.online_relays);
-                    menu_state.notice = Some(crate::lan_ui::joining_notice(join.label()));
-                    self.fray_join = Some(join);
-                    self.pending_keep = None;
+                    // Tier 3 S10a: refused where `LanPlay` is off; otherwise today's rule.
+                    if let Err(why) = crate::join_rules::gate(crate::join_rules::Arm::LanRoom) {
+                        menu_state.notice = Some(why.to_string());
+                    } else {
+                        log::info!("Joining LAN room {} over Fray", room.code);
+                        let join = crate::fray_play::PendingJoin::lan(&room, &self.graphics.online_relays);
+                        menu_state.notice = Some(crate::lan_ui::joining_notice(join.label()));
+                        self.fray_join = Some(join);
+                        self.pending_keep = None;
+                    }
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::menu::MenuAction::JoinGame(address) => {
@@ -10298,7 +10341,18 @@ impl super::GameState {
                     // ws/wss/axenstax forms normalise (and strip the fragment)
                     // through parse_connect_string. A pinned client refuses
                     // a server whose identity proof doesn't chain to that operator.
-                    let connect_result = match crate::server_identity::connect::parse_connect_string(trimmed) {
+                    let parsed = crate::server_identity::connect::parse_connect_string(trimmed);
+                    // Tier 3 S10a: a pinned operator must be in this player's book (the
+                    // server's identity proof is then checked against that pin); with no
+                    // pin there is no proven host.
+                    let gate = crate::join_rules::gate(match &parsed {
+                        Ok(crate::server_identity::connect::ConnectInfo::Direct { operator_npub: Some(op), .. })
+                        | Ok(crate::server_identity::connect::ConnectInfo::Resolve { operator_npub: op }) => {
+                            crate::join_rules::Arm::pinned(op)
+                        }
+                        _ => crate::join_rules::Arm::UnpinnedAddress,
+                    });
+                    let connect_result = match gate.map_err(str::to_string).and(parsed) {
                         Ok(crate::server_identity::connect::ConnectInfo::Direct {
                             url,
                             operator_npub,
@@ -10630,7 +10684,14 @@ impl super::GameState {
                         .and_then(|pk| crate::contacts::find(&book, &pk).cloned());
                     let refused = found.as_ref().is_some_and(|c| !crate::online_admission::counts(c, &approvals));
                     let known = found.filter(|c| crate::online_admission::counts(c, &approvals));
-                    if refused {
+                    // Tier 3 S10a: the limit "play in other people's worlds" (the book
+                    // is asked again at `Ready`, of the persona the join verified).
+                    let limited = known
+                        .as_ref()
+                        .and_then(|c| crate::join_rules::gate(crate::join_rules::Arm::OnlineHost { host: c.pubkey }).err());
+                    if let Some(why) = limited {
+                        self.online_toast(why, 8);
+                    } else if refused {
                         self.toast = Some((
                             crate::persona_gate::CONTACT_NEEDS_YES.to_string(),
                             Instant::now() + std::time::Duration::from_secs(8),
@@ -10673,6 +10734,14 @@ impl super::GameState {
                             let host_persona = nostr::PublicKey::parse(&inv.host_persona)
                                 .ok()
                                 .map(|pk| pk.to_bytes());
+                            // Tier 3 S10a: an invite's host must be in this player's book
+                            // (asked here of the persona the invite names, and again at
+                            // `Ready` of the persona the join verified), and the limit
+                            // "play in other people's worlds" holds.
+                            let gate = match host_persona {
+                                Some(host) => crate::join_rules::gate(crate::join_rules::Arm::OnlineHost { host }),
+                                None => Err(crate::join_rules::HOST_NOT_A_FRIEND),
+                            };
                             // What every message about this call is written
                             // around: what the player already calls them, else
                             // the world's name (the only human word an invite
@@ -10688,16 +10757,20 @@ impl super::GameState {
                                 .unwrap_or_else(|| {
                                     crate::friends_ui::short_npub(&inv.host_persona)
                                 });
-                            self.start_online_prep(crate::online_prep::OnlineIntent::Join {
-                                host_runtime: inv.host_runtime,
-                                bearer: Some(inv.bearer),
-                                invite: Some(Box::new(inv.clone())),
-                                display_name,
-                                // Where the host is actually subscribed. Our own
-                                // relay settings would lose the handshake
-                                // whenever the two players' differ.
-                                relays: inv.relays.clone(),
-                            });
+                            if let Err(why) = gate {
+                                self.online_toast(why, 8);
+                            } else {
+                                self.start_online_prep(crate::online_prep::OnlineIntent::Join {
+                                    host_runtime: inv.host_runtime,
+                                    bearer: Some(inv.bearer),
+                                    invite: Some(Box::new(inv.clone())),
+                                    display_name,
+                                    // Where the host is actually subscribed. Our own
+                                    // relay settings would lose the handshake
+                                    // whenever the two players' differ.
+                                    relays: inv.relays.clone(),
+                                });
+                            }
                         }
                         Err(e) => {
                             self.toast = Some((
