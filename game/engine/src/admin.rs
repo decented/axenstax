@@ -887,11 +887,14 @@ fn write_durable<T: Serialize>(path: &Path, v: &T) -> Result<(), RecordError> {
 }
 
 /// What a file looked like when it was last read: a writer's rename gives a new inode, and any
-/// change moves the length or the time. Compared before every policy read (F5).
+/// change moves the length or the time. Compared before every policy read (F5). The change time
+/// (`ctime`) moves on a chmod or an in-place write whose modification time was put back, and an
+/// open-for-read probe sees a file that became unreadable (S10a G2b-fix: a read failure is the
+/// restricted policy, so it must be noticed).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Stamp {
     Absent,
-    Present { len: u64, modified: Option<std::time::SystemTime>, inode: u64 },
+    Present { len: u64, modified: Option<std::time::SystemTime>, inode: u64, changed: (i64, i64), readable: bool },
     Error(std::io::ErrorKind),
 }
 
@@ -900,10 +903,14 @@ fn stamp(path: Option<&Path>) -> Stamp {
     match std::fs::metadata(path) {
         Ok(m) => {
             #[cfg(unix)]
-            let inode = std::os::unix::fs::MetadataExt::ino(&m);
+            let (inode, changed) = {
+                use std::os::unix::fs::MetadataExt;
+                (m.ino(), (m.ctime(), m.ctime_nsec()))
+            };
             #[cfg(not(unix))]
-            let inode = 0;
-            Stamp::Present { len: m.len(), modified: m.modified().ok(), inode }
+            let (inode, changed) = (0, (0, 0));
+            let readable = std::fs::File::open(path).is_ok();
+            Stamp::Present { len: m.len(), modified: m.modified().ok(), inode, changed, readable }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stamp::Absent,
         Err(e) => Stamp::Error(e.kind()),
@@ -1232,6 +1239,25 @@ impl HouseholdStore {
         let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(io)?;
         f.lock().map_err(io)?;
         Ok(f)
+    }
+
+    /// Run `f` under the writers' lock, on the household as it is on disk now (re-read
+    /// unconditionally once the lock is held). S10a G2b-fix: the sign-in's final policy read and
+    /// its commit, the cached publication at startup, and every deletion of the sign-in files run
+    /// here, so a claim or revoke by another copy of the game is ordered before or after them,
+    /// never between. `f` must not await, and must not call [`add_record`](Self::add_record)
+    /// (a second hold of the lock from this process would wait for ever).
+    pub(crate) fn under_writers_lock<R>(&mut self, f: impl FnOnce(&mut HouseholdStore) -> R) -> Result<R, RecordError> {
+        let _lock = self.lock()?;
+        self.reload();
+        Ok(f(self))
+    }
+
+    /// The writers' lock file (tests: a second open of it must not get the lock while a commit
+    /// runs).
+    #[cfg(test)]
+    pub(crate) fn lock_path(&self) -> PathBuf {
+        self.paths.lock_file()
     }
 
     fn holds(&self, id: EventId) -> bool {
