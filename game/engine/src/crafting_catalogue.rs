@@ -1108,6 +1108,12 @@ fn push_more_literal_cards(out: &mut Vec<RecipeCard>) {
         vec![mat(M::IronIngot, 2), blk(block::TORCH, 1)],
         grid(&[(0, 0, iron), (1, 0, CraftSlot::Block(block::TORCH)), (2, 0, iron)]), RecipeCategory::Decoration)
         .with_usage("Hold it for light in your hand (either hand), put it on the ground to stand, or click the underside of a block to hang it."));
+    // pt1124 (0.2.43) — the Spyglass: glass on top of two copper ingots, at the workbench.
+    out.push(tool_card("Spyglass", Tool::new(ToolType::Spyglass, ToolMaterial::Wood),
+        vec![blk(block::GLASS, 1), mat(M::CopperIngot, 2)],
+        grid(&[(0, 0, CraftSlot::Block(block::GLASS)), (1, 0, CraftSlot::Material(M::CopperIngot)), (2, 0, CraftSlot::Material(M::CopperIngot))]),
+        RecipeCategory::Tools)
+        .with_usage("Hold right-click (or the use button) to look through it and see far. C does it too. You walk slowly while looking."));
     out.push(card("Market Bell", ItemStack::new_material(M::MarketBellItem, 1),
         vec![mat(M::IronIngot, 2), blk(block::OAK_PLANKS, 1)],
         grid(&[(0, 0, iron), (1, 0, iron), (2, 0, p)]), RecipeCategory::Stations));
@@ -1760,7 +1766,7 @@ mod tests {
     }
 
     #[test]
-    fn the_catalogue_has_358_cards() {
+    fn the_catalogue_has_359_cards() {
         // Exact count locks the catalogue size (295 as of 2026-09-07: 294 prior
         // + 1, the Windmill card, Wind/Copper/Electricity wave §2.2. The 294
         // was 293 + the Water Wheel card, Spec 48 Phase 4; the 293 was 292 +
@@ -1780,7 +1786,8 @@ mod tests {
         // 355 as of Tier 3 S1: + the Hearth.
         // 357 as of Tier 3 S3: + the Sawmill and the Stone Mill.
         // 358 as of Tier 3 S5: + the Bloomery.
-        assert_eq!(all_cards().len(), 358, "catalogue size changed to {}", all_cards().len());
+        // 359 after main 0.2.43 merged in: + the Spyglass.
+        assert_eq!(all_cards().len(), 359, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't

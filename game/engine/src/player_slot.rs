@@ -371,6 +371,11 @@ pub struct PlayerSlot {
     /// Wearing blocks since the game loop last played the clack: it drains this
     /// ([`Self::take_shield_clacks`]). Runtime only.
     pub shield_clacks: u8,
+    /// pt1124 (0.2.43) — looking through a spyglass this frame
+    /// (`spyglass::look_frame`, set by the frame path): the view zooms behind the
+    /// lens, the first-person hand hides, the avatar raises it and the tick walks
+    /// the body at sneak speed. Runtime only.
+    pub sighting: bool,
     /// Spec 26 — Builder villager entity whose Commission dialog is
     /// currently open for this player. `Some` while the dialog is
     /// visible (including during the Pick-build-site sub-flow, in which
@@ -603,6 +608,7 @@ impl PlayerSlot {
             offhand: None,
             shield_ticks: 0,
             shield_clacks: 0,
+            sighting: false,
             open_commission_villager: None,
             pending_commission: None,
             riding: None,
@@ -857,6 +863,24 @@ impl PlayerSlot {
         let landed = self.take_damage_with_armour_from(raw, cause);
         self.player.velocity += knock;
         landed
+    }
+
+    /// pt1124 (0.2.43) — the view zooms while this seat looks through its spyglass,
+    /// in first person only (third person draws the avatar raising it, at the normal
+    /// field of view).
+    pub fn apply_spyglass_zoom(&mut self) {
+        self.camera.set_zoom(self.sighting && self.camera.mode.shows_viewmodel());
+    }
+
+    /// F5 — the next perspective (`CameraMode::next`). Review 4 item 10: while
+    /// looking, the zoom follows the new perspective in the same frame.
+    pub fn cycle_camera(&mut self) -> crate::camera::CameraMode {
+        self.camera.mode = self.camera.mode.next();
+        // A zoom that is not a look's (the skin painter's key) is left alone.
+        if self.sighting {
+            self.apply_spyglass_zoom();
+        }
+        self.camera.mode
     }
 
     /// The main-hand item and the off-hand item, as [`crate::hands::use_hand`] reads them.
@@ -1353,6 +1377,29 @@ mod tests {
 #[cfg(test)]
 mod worn_armour_tests {
     use super::*;
+
+    /// pt1124 review 4 item 10 — F5 while looking: the zoom agrees with the new
+    /// perspective in the same frame (off in third person, back on in first), and a
+    /// zoom that is not a look's (the skin painter's key) is left alone.
+    #[test]
+    fn f5_while_looking_moves_the_zoom_with_the_perspective_at_once() {
+        use crate::camera::CameraMode;
+        let mut slot = PlayerSlot::new(0, Vec3::new(0.0, 64.0, 0.0), 1.0);
+        slot.camera.mode = CameraMode::FirstPerson;
+        slot.sighting = true;
+        slot.apply_spyglass_zoom();
+        assert!(slot.camera.zooming, "a first-person look zooms");
+        assert_eq!(slot.cycle_camera(), CameraMode::OverShoulder);
+        assert!(!slot.camera.zooming, "third person: no zoom, this frame");
+        slot.cycle_camera();
+        assert!(!slot.camera.zooming);
+        assert_eq!(slot.cycle_camera(), CameraMode::FirstPerson);
+        assert!(slot.camera.zooming, "back in first person: zoomed, this frame");
+        slot.sighting = false;
+        slot.camera.set_zoom(true);
+        slot.cycle_camera();
+        assert!(slot.camera.zooming, "a zoom that is not a look's is left alone");
+    }
 
     #[test]
     fn worn_armour_lists_each_slots_material_and_skips_broken_pieces() {

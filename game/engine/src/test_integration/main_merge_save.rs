@@ -102,3 +102,46 @@ fn a_tier3_dev_footer_73_save_with_64_fields_loads_too() {
     s.initial_load().expect("the dev world opens");
     assert_eq!(s.world.get_block(2, 70, 2), block::COBBLED_DEEPSLATE);
 }
+
+/// Main 0.2.43 merged into Tier 3 (0.3.1): 0.2.43 still wrote footer 73 (63 fields + revision 10),
+/// and its Spyglass is `ToolType`'s appended variant 13 inside the nested item save. A 0.2.43 world
+/// holding one must open on this build, with the Spyglass still a Spyglass.
+#[test]
+fn a_main_0_2_43_save_holding_a_spyglass_loads_on_the_merged_build() {
+    use crate::crafting::{ToolMaterial, ToolType, SPYGLASS_DURABILITY};
+    assert_eq!(SAVE_FORMAT_VERSION, 78, "0.2.43 changed no save layout");
+    let _g = WorldsRootGuard::new("main-0243-save");
+    let name = "main0243";
+    let mut s = GameServer::new(0, name.into(), 42);
+    s.world.set_block(1, 70, 1, block::STONE);
+    s.try_save().expect("the world saves");
+
+    let bytes = std::fs::read(dat(name)).unwrap();
+    let (body, _) = split_save_footer(&bytes);
+    let mut save: WorldSave = bincode::deserialize(body).unwrap();
+    let spyglass = save::SavedSlot::Tool { tool_type: ToolType::Spyglass, material: ToolMaterial::Wood, durability: SPYGLASS_DURABILITY };
+    save.inventory = vec![spyglass.clone()];
+    let full = bincode::serialize(&save).unwrap();
+    // The slot as 0.2.43's writer laid it out, byte by byte: `SavedSlot::Tool` (variant 2), tool
+    // type 13 (the Spyglass, appended after the Shield's 12), material 0 (Wood), then durability.
+    let mut main_slot = Vec::new();
+    main_slot.extend_from_slice(&1u64.to_le_bytes());
+    main_slot.extend_from_slice(&2u32.to_le_bytes());
+    main_slot.extend_from_slice(&13u32.to_le_bytes());
+    main_slot.extend_from_slice(&0u32.to_le_bytes());
+    main_slot.extend_from_slice(&SPYGLASS_DURABILITY.to_le_bytes());
+    assert!(full.windows(main_slot.len()).any(|w| w == main_slot), "the Spyglass encodes as 0.2.43 wrote it");
+    let mut main_body = first_63_fields(&full);
+    main_body.extend_from_slice(&footer_bytes(73));
+    std::fs::write(dat(name), &main_body).unwrap();
+
+    let (back, damaged) = save::read_world_save_reporting(&std::fs::read(dat(name)).unwrap()).expect("0.2.43's footer-73 save decodes");
+    assert!(!damaged);
+    assert_eq!(back.inventory, vec![spyglass], "the Spyglass is still a Spyglass");
+    assert!(save::world_open_refusal(name).is_none(), "the merged build opens 0.2.43's world");
+    let mut s = GameServer::new(0, name.into(), 42);
+    s.initial_load().expect("0.2.43's world opens");
+    assert_eq!(s.world.get_block(1, 70, 1), block::STONE);
+    s.try_save().expect("saves again");
+    assert_eq!(split_save_footer(&std::fs::read(dat(name)).unwrap()).1, Some(78), "written back at footer 78");
+}
