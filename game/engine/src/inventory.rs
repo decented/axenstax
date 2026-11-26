@@ -11,7 +11,9 @@ use crate::item::ItemStack;
 /// broadcast and the client→server `InputPacket` held-item field. Tools
 /// collapse to their material tier (0 wood, 1 stone, 2 iron, 3 diamond,
 /// 4 satori); materials carry their bincode discriminant index as the id.
-/// Plans/Armour have no avatar-held wire form yet, so they resolve to `Empty`.
+/// A Plan or an armour piece resolves to `Empty` HERE (this pair is also the
+/// possession claim, which has never named them); the avatar's own wire carries
+/// them as `item_kind::PLAN` / `item_kind::ARMOUR` through `HeldWire::of`.
 ///
 /// Shared by the client (`game_loop.rs`, populating its own InputPacket) and
 /// the server (`server.rs`, resolving local players' held item) so both ends
@@ -33,7 +35,8 @@ pub fn item_to_ref(item: &crate::item::Item) -> crate::protocol::ItemRef {
             ItemRef::Tool(tier)
         }
         Item::Material(id) => ItemRef::Material(*id as u16),
-        // No held-avatar wire form for these yet — render as empty-handed.
+        // Not in this pair (it is the claim as well): the avatar wire says them
+        // through `HeldWire::of`.
         Item::Plan(_) | Item::Armour(_) => ItemRef::Empty,
     }
 }
@@ -44,7 +47,8 @@ pub fn item_to_ref(item: &crate::item::Item) -> crate::protocol::ItemRef {
 ///
 /// Returns `None` for anything that can't be reconstructed faithfully:
 /// unknown/hostile ids from the network (the registry's silent AIR fallback
-/// must never mint an item), `TOOL` refs (the wire collapses tools to a bare
+/// must never mint an item),
+/// `TOOL` refs (the wire collapses tools to a bare
 /// material tier — kind and durability are lost), and `EMPTY`/unknown
 /// discriminators. The server's pickup pass applies the same eligibility rule
 /// on the encode side, so a `None` here means a tampered or newer-version peer.
@@ -106,6 +110,20 @@ pub fn held_tool_to_wire(item: &crate::item::Item) -> u8 {
     }
 }
 
+/// The avatar wire's pair for a held armour piece (`item_kind::ARMOUR`): its
+/// slot as the id and its material as the tool byte (the same append-only tables
+/// as the full-fidelity item wire).
+pub fn held_armour_to_wire(piece: &crate::armour::ArmourItem) -> (u16, u8) {
+    (u16::from(armour_slot_to_wire(piece.slot)), armour_material_to_wire(piece.material))
+}
+
+/// Inverse of [`held_armour_to_wire`]: `None` for a slot or material this build
+/// doesn't know (a newer peer): the hand then draws nothing, never a guess.
+pub fn held_armour_from_wire(id: u16, material: u8) -> Option<(crate::armour::ArmourSlot, crate::armour::ArmourMaterial)> {
+    let slot = armour_slot_from_wire(u8::try_from(id).ok()?)?;
+    Some((slot, armour_material_from_wire(material)?))
+}
+
 /// v101 — the inverse of [`held_tool_to_wire`]: `None` for `NO_TOOL` or a
 /// byte this build doesn't know.
 pub fn tool_type_from_held_wire(b: u8) -> Option<crate::crafting::ToolType> {
@@ -162,7 +180,7 @@ fn tool_material_from_wire(b: u8) -> Option<crate::crafting::ToolMaterial> {
 }
 
 /// Wire byte for an [`ArmourSlot`](crate::armour::ArmourSlot). Append-only.
-fn armour_slot_to_wire(s: crate::armour::ArmourSlot) -> u8 {
+pub(crate) fn armour_slot_to_wire(s: crate::armour::ArmourSlot) -> u8 {
     use crate::armour::ArmourSlot as S;
     match s {
         S::Helmet => 0,
@@ -173,7 +191,7 @@ fn armour_slot_to_wire(s: crate::armour::ArmourSlot) -> u8 {
 }
 
 /// Inverse of [`armour_slot_to_wire`].
-fn armour_slot_from_wire(b: u8) -> Option<crate::armour::ArmourSlot> {
+pub(crate) fn armour_slot_from_wire(b: u8) -> Option<crate::armour::ArmourSlot> {
     use crate::armour::ArmourSlot as S;
     Some(match b {
         0 => S::Helmet,
@@ -186,7 +204,7 @@ fn armour_slot_from_wire(b: u8) -> Option<crate::armour::ArmourSlot> {
 
 /// Wire byte for an [`ArmourMaterial`](crate::armour::ArmourMaterial).
 /// Append-only.
-fn armour_material_to_wire(m: crate::armour::ArmourMaterial) -> u8 {
+pub(crate) fn armour_material_to_wire(m: crate::armour::ArmourMaterial) -> u8 {
     use crate::armour::ArmourMaterial as M;
     match m {
         M::Leather => 0,
@@ -199,7 +217,7 @@ fn armour_material_to_wire(m: crate::armour::ArmourMaterial) -> u8 {
 }
 
 /// Inverse of [`armour_material_to_wire`].
-fn armour_material_from_wire(b: u8) -> Option<crate::armour::ArmourMaterial> {
+pub(crate) fn armour_material_from_wire(b: u8) -> Option<crate::armour::ArmourMaterial> {
     use crate::armour::ArmourMaterial as M;
     Some(match b {
         0 => M::Leather,
@@ -599,6 +617,15 @@ impl Inventory {
     /// `chest_ui::withdraw_chest_slot`. Most callers `let _ =` the result
     /// (best-effort add, drop on full); the chest/craft paths that recover
     /// items MUST re-insert only this remainder, never the original stack.
+    /// Would [`Self::add_item`] place at least one unit of `item`? (A stack it can join with
+    /// room, or an empty slot.)
+    pub fn has_room_for_one(&self, item: &crate::item::Item) -> bool {
+        self.slots.iter().any(|slot| match slot {
+            None => true,
+            Some(existing) => existing.item.can_stack_with(item) && existing.count < existing.item.max_stack(),
+        })
+    }
+
     pub fn add_item(&mut self, stack: ItemStack) -> Option<ItemStack> {
         if self.remember_plans { crate::plan_store::remember_item(&stack.item); }
         let mut remaining = stack.count;
@@ -1048,6 +1075,26 @@ mod tests {
         assert_eq!(item_from_ref(crate::protocol::item_kind::EMPTY, 0, &reg), None);
         // Unknown discriminator byte.
         assert_eq!(item_from_ref(99, 0, &reg), None);
+    }
+
+    /// pt1124 review 5 held 381..=384 back as stand-ins that never decoded; since main
+    /// 0.2.42 merged into Tier 3 they are Tier 3's real blocks (Hearth, Sawmill, Stone Mill,
+    /// Bloomery) and decode like any block, as Cobbled Deepslate (385) does.
+    #[test]
+    fn tier3_blocks_and_cobbled_deepslate_decode_as_items() {
+        let reg = crate::block::BlockRegistry::new();
+        for id in [crate::block::HEARTH, crate::block::SAWMILL, crate::block::STONE_MILL, crate::block::BLOOMERY] {
+            assert_eq!(item_from_ref(crate::protocol::item_kind::BLOCK, id, &reg), Some(Item::Block(id)), "{id}");
+            let wire = stack_to_wire(&ItemStack { item: Item::Block(id), count: 5 });
+            for plan in [PlanDecode::Refuse, PlanDecode::Placeholder, PlanDecode::Marker] {
+                assert_eq!(stack_from_wire(&wire, &reg, plan).map(|s| s.item), Some(Item::Block(id)), "{id} as a stack");
+            }
+        }
+        let cobbled = stack_to_wire(&ItemStack { item: Item::Block(crate::block::COBBLED_DEEPSLATE), count: 5 });
+        assert_eq!(
+            stack_from_wire(&cobbled, &reg, PlanDecode::Marker).map(|s| s.item),
+            Some(Item::Block(crate::block::COBBLED_DEEPSLATE))
+        );
     }
 
     #[test]

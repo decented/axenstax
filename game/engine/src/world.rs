@@ -493,6 +493,12 @@ pub struct BrowseEntry {
 /// past it the oldest is dropped.
 pub const MAX_TABLES_GONE_LOGGED: usize = 256;
 
+/// pt1124 — most cells [`World`]'s support log holds between two support
+/// passes (a pass drains it at 5 Hz). Past it a change marks its 16-cube
+/// section for a later rescan instead (`support_sections`), so a bulk edit
+/// loses no support check.
+pub const MAX_SUPPORT_LOG: usize = 8192;
+
 /// C3c-3b — most face-attachment changes a world's log holds between a
 /// server's takes (it takes them every tick; an honest tick logs a few, a
 /// keg blast or a falling column a few dozen); past it the oldest is dropped.
@@ -581,6 +587,26 @@ pub struct World {
     /// `window_ops::TablesGone`), so single-player and a joiner keep nothing.
     /// Runtime-only.
     tables_gone: Option<Vec<(i32, i32, i32)>>,
+    /// pt1124 — cells whose block changed outside world-gen since the last
+    /// [`World::take_support_cells`] (at most [`MAX_SUPPORT_LOG`], in cell
+    /// order): the queue `support::tick_support` checks for attached blocks
+    /// (torches, lanterns) that lost what held them. Every change passes
+    /// `set_block`, so a break, a blast, a piston, a fall, a fire and a joiner's
+    /// edit all land here alike. A joined client discards it (its server drops
+    /// the blocks); `insert_chunk` never fills it, but a save restore queues
+    /// each loaded player-placed torch and lantern for a check
+    /// (`note_loaded_for_support`, `support_rechecks`), so a collapse a save cut
+    /// resumes after the load. Runtime-only.
+    support_log: std::collections::BTreeSet<(i32, i32, i32)>,
+    /// pt1124 review 9 — the sections (chunk coordinates) whose changes did not
+    /// fit in `support_log`: a later support pass rescans each whole section
+    /// (and the cells round it) once the cell log has room. Runtime-only.
+    support_sections: std::collections::BTreeSet<(i32, i32, i32)>,
+    /// pt1124 review 3 items 6 and 7 — the player-placed torches and lanterns
+    /// in sections a load brought in from a save (or back from the evicted
+    /// store), each to be checked once by a support pass
+    /// ([`World::note_loaded_for_support`]). Runtime-only.
+    support_rechecks: std::collections::BTreeSet<(i32, i32, i32)>,
     /// C3c-3b — the faces whose attachment changed (set, removed, or a laid
     /// Blueprint developed) since the last [`World::take_attachment_changes`],
     /// oldest first, at most [`MAX_ATTACHMENT_CHANGES_LOGGED`]; a face can
@@ -1022,6 +1048,9 @@ impl World {
             worldgen_top: WORLD_HEIGHT - 1,
             edited_columns: None,
             tables_gone: None,
+            support_log: std::collections::BTreeSet::new(),
+            support_sections: std::collections::BTreeSet::new(),
+            support_rechecks: std::collections::BTreeSet::new(),
             attachment_log: None,
             disk_chunks: std::sync::Mutex::new(ahash::AHashSet::new()),
             block_entities: AHashMap::new(),
@@ -1420,6 +1449,96 @@ impl World {
         self.tables_gone.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
+    /// pt1124 — up to `max` logged changed cells, in cell order, taken off the
+    /// support log (`support::tick_support`); the rest wait for the next pass.
+    pub fn take_support_cells(&mut self, max: usize) -> Vec<(i32, i32, i32)> {
+        let mut out = Vec::with_capacity(max.min(self.support_log.len()));
+        while out.len() < max {
+            let Some(cell) = self.support_log.pop_first() else { break };
+            out.push(cell);
+        }
+        out
+    }
+
+    /// pt1124 review 9 — up to `max` sections whose changes overflowed the
+    /// cell log, in order, taken off for a rescan (`support::tick_support`).
+    pub fn take_support_sections(&mut self, max: usize) -> Vec<(i32, i32, i32)> {
+        let mut out = Vec::with_capacity(max.min(self.support_sections.len()));
+        while out.len() < max {
+            let Some(section) = self.support_sections.pop_first() else { break };
+            out.push(section);
+        }
+        out
+    }
+
+    /// pt1124 — drop the support log unread: a joined client's world, whose
+    /// server runs the support pass and sends what it drops.
+    pub fn discard_support_log(&mut self) {
+        self.support_log.clear();
+        self.support_sections.clear();
+        self.support_rechecks.clear();
+    }
+
+    /// pt1124 — how many changed cells wait for the support pass.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn support_log_len(&self) -> usize {
+        self.support_log.len()
+    }
+
+    /// pt1124 review 9 — how many overflowed sections wait for a rescan.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn support_sections_len(&self) -> usize {
+        self.support_sections.len()
+    }
+
+    /// pt1124 review 3 items 6 and 7 — every player-placed torch and lantern in
+    /// a section brought in from a save (or back from the evicted store) is
+    /// queued for one support check ([`World::take_support_rechecks`]). The
+    /// support log is runtime-only and a save does not settle it, so a collapse
+    /// cut by a save resumes after the load: each link still hanging falls then,
+    /// as one item. Only placed blocks (the placed bit a save keeps): world-gen
+    /// torches are never checked here, as some bundled village plans hang one
+    /// in mid-air (a town hall's four, a cabin's), and a never-saved section is
+    /// never loaded.
+    pub fn note_loaded_for_support(&mut self, key: (i32, i32, i32)) {
+        let Some(chunk) = self.chunks.get(&key).filter(|c| c.holds_any(block::may_attach)) else { return };
+        let cs = CHUNK_SIZE as i32;
+        let (bx, by, bz) = (key.0 * cs, key.1 * cs, key.2 * cs);
+        for ly in 0..CHUNK_SIZE {
+            for lz in 0..CHUNK_SIZE {
+                for lx in 0..CHUNK_SIZE {
+                    if block::may_attach(chunk.get(lx, ly, lz)) && chunk.is_placed(lx, ly, lz) {
+                        self.support_rechecks.insert((bx + lx as i32, by + ly as i32, bz + lz as i32));
+                    }
+                }
+            }
+        }
+    }
+
+    /// pt1124 review 3 items 6 and 7 — up to `max` queued load rechecks, in
+    /// cell order (`support::tick_support` checks each cell itself).
+    pub fn take_support_rechecks(&mut self, max: usize) -> Vec<(i32, i32, i32)> {
+        let mut out = Vec::with_capacity(max.min(self.support_rechecks.len()));
+        while out.len() < max {
+            let Some(cell) = self.support_rechecks.pop_first() else { break };
+            out.push(cell);
+        }
+        out
+    }
+
+    /// How many loaded torches and lanterns wait for their support check.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn support_rechecks_len(&self) -> usize {
+        self.support_rechecks.len()
+    }
+
+    /// pt1124 review 10 — whether any support work is waiting (cells or
+    /// overflowed sections).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn support_pending(&self) -> bool {
+        !self.support_log.is_empty() || !self.support_sections.is_empty() || !self.support_rechecks.is_empty()
+    }
+
     /// C3c-3b — start logging face-attachment changes (see the
     /// `attachment_log` field). Idempotent; a server calls it on the world it
     /// runs on.
@@ -1527,6 +1646,9 @@ impl World {
             if let Some(mut chunk) = self.evicted.remove(&(cx, cy, cz)) {
                 chunk.mesh_dirty = true;
                 self.chunks.insert((cx, cy, cz), chunk);
+                // A support check its neighbours could not finish while it was
+                // out (a Keep load returns some columns straight to the store).
+                self.note_loaded_for_support((cx, cy, cz));
                 any = true;
             }
         }
@@ -2825,6 +2947,13 @@ impl World {
             // break it was never told of, cannot come back to life).
             if (was == block::SITE_BOARD) != (block == block::SITE_BOARD) {
                 self.site_boards.remove(&(x, y, z));
+            }
+            // pt1124 — a changed cell may have held a torch or a lantern (or
+            // be one put where nothing holds it): the support pass checks it.
+            if self.support_log.len() < MAX_SUPPORT_LOG {
+                self.support_log.insert((x, y, z));
+            } else {
+                self.support_sections.insert((cx, cy, cz));
             }
             // C3b-fix-d (A-L5) — a table gone, for a server's table grace.
             if was == block::CRAFTING_TABLE

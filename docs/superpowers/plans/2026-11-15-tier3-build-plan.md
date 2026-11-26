@@ -195,7 +195,7 @@ safe by default for every player.
 
 | Thing | Allocation |
 |---|---|
-| Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Gas Works, 386 Mast (S8); 387 Foundation Stone, 388 Keystone, 389 Work Plaque, 390 Ribbon (S9); 391 Gate Arch, 392 Signal Lamp (S12); the Library block (S18) takes the next free id after 392 at merge time |
+| Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Cobbled Deepslate (main 0.2.42, not Tier 3's); 386 Gas Works, 387 Mast (S8); 388 Foundation Stone, 389 Keystone, 390 Work Plaque, 391 Ribbon (S9); 392 Gate Arch, 393 Signal Lamp (S12); the Library block (S18) takes the next free id after 393 at merge time. Each planned id moved up by one when main 0.2.42 merged in (2026-11-26) |
 | `WorldSave` fields | 64 `places` (S1, its whole layout: T §11.2); 65 `plan_keep` (S6a); 66 `blimps` (S8); 67 `works` (S9); 68 `plan_makers`, 69 `plan_marks` (S11); 70 `gates` (S12). **A field's number is its merge position:** a slice that lands before S6a takes 65 and S6a the next, and every later slice in this row moves with it |
 | `WorldMeta` | `pace` (S1) |
 | Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6b); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it); 83 the Work Plaque view (S9), reserved |
@@ -222,11 +222,11 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S6a | Open Plans, local seats: the world keeps a washed copy of the Plan behind every plaque; a local seat may take a copy; the licence is no longer shown | B §2 | S3 (the copy is free where Wood is free) | field 65 `plan_keep`, save footer at merge, no wire change | **review** |
 | S6b | Open Plans on the wire: the exchange carrier, a joined seat's copy, uploads, a joiner's auto-build | B §2 | S6a; its own evidence pass and plan review before any code | packet 81, `ItemAction::PlanCopy` and `PlanBuild`, protocol at merge | **review** |
 | S7 | Crews | T §8 | S5, S6b | the `crews` list S1 reserved in field 64 | check |
-| S8 | Gas Works and the blimp | W §1, §2 | S5, S2 | blocks 385, 386, entity 40, field 66 | **review** |
-| S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 387 to 390, field 67 | **review** |
+| S8 | Gas Works and the blimp | W §1, §2 | S5, S2 | blocks 386, 387, entity 40, field 66 | **review** |
+| S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 388 to 391, field 67 | **review** |
 | S10 | Machine admin, grants, limits, approved contacts | B §7.3 to §7.5, §7.7, §7.8 | none | none (profile files, an optional system record) | **review** |
 | S11 | Maker's mark, world names, Plan files, folio, refused marks | B §3 | S6a, S10; S6b for the one operation B §3.3 gives a joined player (opening a Plan file uploads its body for the host to decide), which S11 waits for or leaves out of its first merge by its own decision | fields 68, 69 | **review** |
-| S12 | The railway Gate (one arch per world), then the Station Work (a junction) | B §4, §5.1 to §5.5; W §3.7 | S10, S11 for the arch; S9 for the Station (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 391, 392, field 70, join field | **review** |
+| S12 | The railway Gate (one arch per world), then the Station Work (a junction) | B §4, §5.1 to §5.5; W §3.7 | S10, S11 for the arch; S9 for the Station (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 392, 393, field 70, join field | **review** |
 | S13 | Letters and visas | B §5.6 | S10, S12 | two local files, offer field | **review** |
 | S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
 | S15 | Guests on a shared machine | B §7.6 | S10; carried profiles and grants need **the Keep finished** (local-game guests do not) | none | **review** |
@@ -2233,7 +2233,7 @@ calls": whether a copied Plan may be a Save As parent (default no); the washed t
 ### S8. Gas Works and the blimp
 - [ ] **Verify first:** whether a body in a riding seat may place and break blocks. If not, add a seat kind that
       allows edits before anything else in this slice.
-- [ ] Block 385 and the Air rung. Block 386 Mast and the three winches.
+- [ ] Block 386 and the Air rung (385 is main's Cobbled Deepslate). Block 387 Mast and the three winches.
 - [ ] `EntityKind::Blimp`, rigs, reach (convex hull), target and parking, `SimSystem::Blimps`, field 66.
 - [ ] The seat: clip on, line length and swing, line stops at solid cells, no fall damage while clipped; the
       authority pins the body; the joiner speed check is satisfied because the body is a seat.
@@ -2243,7 +2243,7 @@ calls": whether a copied Plan may be a Save As parent (default no); the washed t
 
 ### S9. Great Works and the Lighthouse
 - [ ] `works/` engine: JSON definitions, `works_lint`, the four step kinds, `SimSystem::Works`, field 67.
-- [ ] Blocks 387 to 390; the Site Board row; the Foundation Stone window with the two-sizes statement.
+- [ ] Blocks 388 to 391; the Site Board row; the Foundation Stone window with the two-sizes statement.
 - [ ] The two-size engine rule (W §3.5): the villager-hand allowance for `Keystones` and `Raise` (one hand a world day
       the place stays alive, never more than half of a step for a full Work), the lesser and full outcomes, and
       "Raise it again together".
@@ -2294,7 +2294,7 @@ calls": whether a copied Plan may be a Save As parent (default no); the washed t
 - [ ] The Station Work definition (id 2) and its gift (4 more arches for its place, 2 for a lesser Work); needs S9.
 - [ ] `ItemAction::Gate`: set or clear an arch's destination, host only, contacts only (B §5.5).
 - [ ] The host-with-guests refusal, the home line file and the way home (B §5.3).
-- [ ] Blocks 391 and 392, `World.gates` (field 70), destination picked from the host's contacts, per-viewer naming.
+- [ ] Blocks 392 and 393, `World.gates` (field 70), destination picked from the host's contacts, per-viewer naming.
 - [ ] `arriving_from` in the offer, `NoLine` in the answer, the join field; arrival seating in a cart.
 - [ ] Client `Transit`: background preparation on the run-up, per-viewer lamp, `begin_transit`, the failure path
       back to the lobby with a return button.

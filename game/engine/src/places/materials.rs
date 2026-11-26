@@ -107,6 +107,9 @@ pub fn left_out(id: BlockId) -> Option<&'static str> {
         SANDSTONE | LIMESTONE | MARBLE | GRANITE | SLATE | OBSIDIAN | BONE_BLOCK | AMETHYST_BLOCK | ROCK_SALT
         | SALT_BLOCK | SALT_LICK | PURE_DEEPSLATE | PURE_DEEPSLATE_THIN | PURE_DEEPSLATE_HEALTHY
         | PURE_DEEPSLATE_FAT => "rock",
+        // Main 0.2.42's Cobbled Deepslate (385): deepslate's rock, never a free Stone placement (the
+        // Stone Mill makes cobblestone only), though crafting reads it as cobblestone.
+        COBBLED_DEEPSLATE => "rock",
         // Ores and mineral storage blocks.
         COAL_ORE | IRON_ORE | DIAMOND_ORE | COPPER_ORE | MAGNESIUM_ORE | BRIMSTONE | NITRE_ORE
         | DEEPSLATE_COAL_ORE | DEEPSLATE_IRON_ORE | DEEPSLATE_DIAMOND_ORE | COAL_BLOCK | DIAMOND_BLOCK

@@ -20,8 +20,10 @@
 //!   material with no background to cut away ([`FULL_TILE_BLOCKS`]): a sprite
 //!   of them would be a square card, so they keep the small cube.
 //!
-//! Plans and armour keep their cube looks, and so does a dropped or framed
-//! material; a material in the hand is a flat cut-out sprite of its icon when the
+//! A Plan keeps its parchment cube. Armour is its own small model
+//! ([`crate::armour_model`]: held, and dropped on the ground), so a piece looks the
+//! same in the hand, on the floor and worn. A dropped or framed material keeps its
+//! cube; a material in the hand is a flat cut-out sprite of its icon when the
 //! icon has a transparent background. A tool is a thin slab when
 //! its type is unknown, and its own box model otherwise (`held_tool_model`, in
 //! the hand only; a dropped tool is still its tier's cube).
@@ -36,10 +38,11 @@ use std::sync::OnceLock;
 
 use glam::Vec3;
 
+use crate::armour::{ArmourMaterial, ArmourSlot};
 use crate::block::{BlockId, BlockRegistry};
 use crate::crafting::{ToolMaterial, ToolType};
 use crate::entity_model::{
-    material_texture, push_textured_quad, tool_texture, TEX_ITEM_IRON_INGOT, TEX_ITEM_STICK,
+    material_texture, push_textured_quad, tool_texture, TEX_ITEM_STICK,
 };
 use crate::item::{Item, MaterialId};
 use crate::mesh::{RenderClass, Vertex, CUTOUT_FLAG};
@@ -55,11 +58,21 @@ use crate::viewmodel::HandSide;
 pub struct HeldItem {
     pub item: ItemRef,
     pub tool: Option<ToolType>,
+    /// The armour piece held, if any: it has no `ItemRef` (that pair is also the
+    /// possession claim, which has never named armour), so the hand says it here and
+    /// the avatar wire says it as `item_kind::ARMOUR` (`HeldWire::armour`).
+    pub armour: Option<(ArmourSlot, ArmourMaterial)>,
+    /// A Plan is held (`item_kind::PLAN`): drawn as its parchment cube.
+    pub plan: bool,
+    /// A Fishing Rod with its line cast out: drawn bare, the cast draws the
+    /// line, float and hook (`fishing_view`). A local drawing choice, never on
+    /// the wire; false for every other item.
+    pub line_out: bool,
 }
 
 impl HeldItem {
     /// An empty hand.
-    pub const EMPTY: HeldItem = HeldItem { item: ItemRef::Empty, tool: None };
+    pub const EMPTY: HeldItem = HeldItem { item: ItemRef::Empty, tool: None, armour: None, plan: false, line_out: false };
 
     /// A hand that holds `item`: the local player's, which knows the real type.
     pub fn of(item: &Item) -> Self {
@@ -69,24 +82,35 @@ impl HeldItem {
                 Item::Tool(t) => Some(t.tool_type),
                 _ => None,
             },
+            armour: match item {
+                Item::Armour(a) => Some((a.slot, a.material)),
+                _ => None,
+            },
+            plan: matches!(item, Item::Plan(_)),
+            line_out: false,
         }
+    }
+
+    /// This hand with its rod's line cast out (or not): see [`HeldItem::line_out`].
+    pub fn with_line_out(self, line_out: bool) -> Self {
+        HeldItem { line_out, ..self }
     }
 
     /// A hand as a peer's avatar wire says it. `tool` is `None` for anything
     /// but a tool, and for a tool byte this build doesn't know (a newer peer).
     pub fn from_wire(w: HeldWire) -> Self {
-        HeldItem { item: ItemRef::from_wire(w.kind, w.id), tool: w.tool_type() }
+        HeldItem { item: ItemRef::from_wire(w.kind, w.id), tool: w.tool_type(), armour: w.armour(), plan: w.is_plan(), line_out: false }
     }
 
     pub fn is_empty(self) -> bool {
-        matches!(self.item, ItemRef::Empty)
+        matches!(self.item, ItemRef::Empty) && self.armour.is_none() && !self.plan
     }
 }
 
 /// A bare `ItemRef` is a hand without a known tool type.
 impl From<ItemRef> for HeldItem {
     fn from(item: ItemRef) -> Self {
-        HeldItem { item, tool: None }
+        HeldItem { item, tool: None, armour: None, plan: false, line_out: false }
     }
 }
 
@@ -101,7 +125,19 @@ pub enum ItemLook {
     /// The hand lantern's small model (`lantern::held_mesh`, and `drop_mesh` on
     /// the ground): the same shell the placed block is drawn with.
     Lantern,
+    /// An armour piece's small model ([`crate::armour_model::drop_mesh`] on the
+    /// ground, `held_mesh` in the hand): boxes in flat colours of the material.
+    Armour { slot: ArmourSlot, material: ArmourMaterial },
 }
+
+/// A Plan as an item: a small parchment scroll cube, the Blueprint Paper top for
+/// the parchment faces and the plaque side for the wood-rolled edges. On the
+/// ground and in the hand.
+const PLAN_LOOK: ItemLook = ItemLook::Cube {
+    top: crate::block::TEX_BLUEPRINT_PAPER_TOP,
+    side: crate::block::TEX_ARCHITECT_PLAQUE_SIDE,
+    bottom: crate::block::TEX_BLUEPRINT_PAPER_TOP,
+};
 
 impl ItemLook {
     /// One texture on every face of the cube.
@@ -118,16 +154,6 @@ pub const HELD_SPRITE_WIDTH: f32 = 0.6;
 /// Width of a material held in the hand as a sprite (a bread icon fills its whole
 /// tile, so at the torch's 0.6 it would be a plate in front of the screen).
 pub const HELD_MATERIAL_WIDTH: f32 = 0.45;
-/// Where a held sprite's centre sits from the hand (the hand end of the arm;
-/// +X is outward from the body, +Y up the arm): beside the fist on the
-/// outside and a little up, so a torch's art clears the arm (0.25 wide plus
-/// its sleeve) instead of hiding its flame inside it. A held cube stays
-/// centred on the hand.
-pub const HELD_SPRITE_OFFSET: Vec3 = Vec3::new(0.25, 0.1, 0.0);
-/// [`HELD_SPRITE_OFFSET`] for the hand `side`: on the outside of that hand.
-pub fn sprite_offset(side: HandSide) -> Vec3 {
-    Vec3::new(HELD_SPRITE_OFFSET.x * side.sign(), HELD_SPRITE_OFFSET.y, HELD_SPRITE_OFFSET.z)
-}
 /// Width of a dropped sprite (a dropped block is a 0.2 cube).
 pub const DROP_SPRITE_WIDTH: f32 = 0.4;
 /// Width of a framed sprite: the half-cell square a framed block fills.
@@ -159,7 +185,11 @@ pub fn block_look(id: BlockId, registry: &BlockRegistry) -> ItemLook {
     if id == crate::block::LANTERN && registry.is_known(id) {
         return ItemLook::Lantern;
     }
-    let cube = ItemLook::Cube { top: def.tex_top, side: def.tex_side, bottom: def.tex_bottom };
+    // pt1124 — a block whose faces carry a shader flag (Cobbled Deepslate's
+    // darkening) carries it on the item cube too, so held and dropped it looks
+    // as it does placed.
+    let f = crate::mesh::layer_flags(id);
+    let cube = ItemLook::Cube { top: def.tex_top | f, side: def.tex_side | f, bottom: def.tex_bottom | f };
     if !registry.is_known(id) || FULL_TILE_BLOCKS.contains(&id) {
         return cube;
     }
@@ -179,15 +209,10 @@ pub fn item_look(item: &Item, registry: &BlockRegistry) -> ItemLook {
         // Spec 24 — a ground-dropped Plan: a small parchment scroll cube, the
         // Blueprint Paper top for the parchment faces and the plaque side for
         // the wood-rolled edges.
-        Item::Plan(_) => ItemLook::Cube {
-            top: crate::block::TEX_BLUEPRINT_PAPER_TOP,
-            side: crate::block::TEX_ARCHITECT_PLAQUE_SIDE,
-            bottom: crate::block::TEX_BLUEPRINT_PAPER_TOP,
-        },
-        // Spec 28e — ground-dropped armour. BRIDGE: reuse the iron-ingot
-        // texture for all tiers; per-slot icons land with the live armour HUD
-        // work.
-        Item::Armour(_) => ItemLook::cube(TEX_ITEM_IRON_INGOT),
+        Item::Plan(_) => PLAN_LOOK,
+        // Spec 28e — ground-dropped armour: its own small model (`armour_model`),
+        // the one the hand holds and the avatar wears.
+        Item::Armour(a) => ItemLook::Armour { slot: a.slot, material: a.material },
     }
 }
 
@@ -230,24 +255,31 @@ fn tier_material(tier: u16) -> ToolMaterial {
 /// in the hand `side`, a triangle list. The caller moves it to the hand anchor
 /// or the first-person viewmodel slot. A cuboid is centred on the hand, 6 faces
 /// x 2 triangles x 3 vertices = **36 vertices**; a block sprite is
-/// [`sprite_triangles`] moved to [`HELD_SPRITE_OFFSET`], on the outside of the
-/// hand (+X for the right, -X for the left); a tool of a known type is its own
+/// [`sprite_triangles`] centred on the origin (the pose puts it in the fist:
+/// `hold_pose::HoldPose::Sprite`); a tool of a known type is its own
 /// shape ([`crate::held_tool_model::tool_model`]), a tool of an unknown type
 /// the plain slab of its tier.
 pub fn held_item_mesh(held: HeldItem, registry: &BlockRegistry, side: HandSide) -> Vec<Vertex> {
+    // Armour and a Plan have no `ItemRef`: the hand names them itself.
+    if let Some((slot, material)) = held.armour {
+        return crate::armour_model::held_mesh(slot, material);
+    }
+    if held.plan {
+        let ItemLook::Cube { top, side: wall, bottom } = PLAN_LOOK else { return Vec::new() };
+        let mut verts = Vec::with_capacity(36);
+        push_cuboid(&mut verts, Vec3::ZERO, Vec3::splat(0.4), top, wall, bottom);
+        return verts;
+    }
     match held.item {
         ItemRef::Empty => Vec::new(),
         ItemRef::Block(id) => match block_look(id, registry) {
             // The hand lantern is drawn as its own small model, not a sprite.
             ItemLook::Lantern => crate::lantern::held_mesh(registry),
-            ItemLook::Sprite { layer } => {
-                let mut verts = sprite_triangles(layer, HELD_SPRITE_WIDTH);
-                let offset = sprite_offset(side);
-                for v in &mut verts {
-                    v.position = (Vec3::from(v.position) + offset).to_array();
-                }
-                verts
-            }
+            // `block_look` never says armour (a block is never a piece); drawn anyway.
+            ItemLook::Armour { slot, material } => crate::armour_model::held_mesh(slot, material),
+            // Centred on the origin: how it sits in the hand is `hold_pose`'s
+            // (`HoldPose::Sprite` in third person, `viewmodel` in first).
+            ItemLook::Sprite { layer } => sprite_triangles(layer, HELD_SPRITE_WIDTH),
             ItemLook::Cube { top, side: wall, bottom } => {
                 let mut verts = Vec::with_capacity(36);
                 push_cuboid(&mut verts, Vec3::ZERO, Vec3::splat(0.4), top, wall, bottom);
@@ -260,7 +292,7 @@ pub fn held_item_mesh(held: HeldItem, registry: &BlockRegistry, side: HandSide) 
             // dropped-item icon (e.g. Satori has its own texture, not diamond).
             let mat = tier_material(tier);
             if let Some(tool) = held.tool {
-                return crate::held_tool_model::tool_model(tool, mat, side);
+                return crate::held_tool_model::tool_model_with(tool, mat, side, held.line_out);
             }
             let tex = tool_texture(mat);
             // Thin slab oriented along Y so it reads as a tool shaft when the
@@ -281,12 +313,7 @@ pub fn held_item_mesh(held: HeldItem, registry: &BlockRegistry, side: HandSide) 
             // the transparent texels as black). An icon with no background to
             // cut away keeps the small cube.
             if icon_has_clear_background(tex) {
-                let mut verts = sprite_triangles(tex, HELD_MATERIAL_WIDTH);
-                let offset = sprite_offset(side);
-                for v in &mut verts {
-                    v.position = (Vec3::from(v.position) + offset).to_array();
-                }
-                return verts;
+                return sprite_triangles(tex, HELD_MATERIAL_WIDTH);
             }
             let mut verts = Vec::with_capacity(36);
             push_cuboid(&mut verts, Vec3::ZERO, Vec3::splat(0.3), tex, tex, tex);
@@ -370,11 +397,41 @@ fn mask_of(rgba: &[u8]) -> Mask {
     m
 }
 
-/// The opaque texels of every stock texture layer (`texture_gen`, the set the
-/// GPU array starts from), worked out once.
+/// Every stock texture layer's pixels (`texture_gen`, the set the GPU array
+/// starts from), generated once and shared by the masks and the crumb colours.
+fn stock_textures() -> &'static [Vec<u8>] {
+    static TEXTURES: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+    TEXTURES.get_or_init(crate::texture_gen::generate_textures)
+}
+
+/// The opaque texels of every stock texture layer, worked out once.
 fn stock_masks() -> &'static [Mask] {
     static MASKS: OnceLock<Vec<Mask>> = OnceLock::new();
-    MASKS.get_or_init(|| crate::texture_gen::generate_textures().iter().map(|t| mask_of(t.as_slice())).collect())
+    MASKS.get_or_init(|| stock_textures().iter().map(|t| mask_of(t.as_slice())).collect())
+}
+
+/// The RGBA of texel (`x`, `y`) of stock layer `layer` (magenta for a layer or texel
+/// that is not there): the flat colour a tool icon paints a box in.
+pub(crate) fn layer_texel(layer: u32, x: u32, y: u32) -> [u8; 4] {
+    let i = (y as usize * ICON + x as usize) * 4;
+    stock_textures()
+        .get(layer as usize)
+        .and_then(|t| t.get(i..i + 4))
+        .map(|p| [p[0], p[1], p[2], p[3]])
+        .unwrap_or([255, 0, 255, 255])
+}
+
+/// The colour of texel (`x`, `y`) of stock layer `layer` as linear-free sRGB
+/// floats, or `None` for a texel that is transparent, off the tile, or a layer
+/// that is not a stock 16 x 16 icon (a pack's redraw keeps the stock colours
+/// here: crumbs are presentation only).
+pub(crate) fn texel_colour(layer: u32, x: usize, y: usize) -> Option<[f32; 3]> {
+    let rgba = stock_textures().get(layer as usize)?;
+    if rgba.len() != ICON * ICON * 4 || x >= ICON || y >= ICON {
+        return None;
+    }
+    let i = (y * ICON + x) * 4;
+    (rgba[i + 3] >= 128).then(|| [rgba[i] as f32 / 255.0, rgba[i + 1] as f32 / 255.0, rgba[i + 2] as f32 / 255.0])
 }
 
 /// The opaque texels of layer `layer`. A layer past the stock set (one a
@@ -444,11 +501,19 @@ fn quad(corners: [Vec3; 4], uvs: [[f32; 2]; 4], normal: Vec3) -> SpriteQuad {
 /// the thickness. The back shows each texel behind its front twin, so seen
 /// from behind the picture is mirrored, like a cut-out.
 pub fn sprite_quads(layer: u32, width: f32) -> Vec<SpriteQuad> {
-    let mask = layer_mask(layer);
+    sprite_quads_of(layer_mask(layer), width, SPRITE_DEPTH, true)
+}
+
+/// [`sprite_quads`] for an arbitrary `mask` of the icon's texels (a bitten
+/// food) and a thickness of `depth` times the width. With `whole_faces` the
+/// front and back are the whole icon (the cutout drops its clear texels, the
+/// stock sprite); without it they are one quad per run of masked texels, so
+/// texels the mask removed are not drawn at all.
+pub(crate) fn sprite_quads_of(mask: Mask, width: f32, depth: f32, whole_faces: bool) -> Vec<SpriteQuad> {
     let n = ICON as f32;
     let t = width / n; // one texel
     let h = width * 0.5;
-    let d = width * SPRITE_DEPTH * 0.5;
+    let d = width * depth * 0.5;
     // The left edge of column x and the top edge of row y, in sprite space.
     let xe = |x: usize| -h + x as f32 * t;
     let ye = |y: usize| h - y as f32 * t;
@@ -456,18 +521,38 @@ pub fn sprite_quads(layer: u32, width: f32) -> Vec<SpriteQuad> {
     let span = |lo: usize, hi: usize| ((lo as f32 + EDGE_INSET) / n, (hi as f32 - EDGE_INSET) / n);
     let v3 = Vec3::new;
 
-    let mut quads = vec![
-        quad(
+    let mut quads = Vec::new();
+    if whole_faces {
+        quads.push(quad(
             [v3(-h, -h, d), v3(h, -h, d), v3(h, h, d), v3(-h, h, d)],
             [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
             Vec3::Z,
-        ),
-        quad(
+        ));
+        quads.push(quad(
             [v3(h, -h, -d), v3(-h, -h, -d), v3(-h, h, -d), v3(h, h, -d)],
             [[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],
             Vec3::NEG_Z,
-        ),
-    ];
+        ));
+    } else {
+        // One front and one back quad per row-run of masked texels.
+        for y in 0..ICON {
+            for (x0, x1) in runs(|x| opaque(&mask, x as i32, y as i32)) {
+                let (xl, xr, yt, yb) = (xe(x0), xe(x1), ye(y), ye(y + 1));
+                let (ul, ur) = (x0 as f32 / n, x1 as f32 / n);
+                let (vt, vb) = (y as f32 / n, (y + 1) as f32 / n);
+                quads.push(quad(
+                    [v3(xl, yb, d), v3(xr, yb, d), v3(xr, yt, d), v3(xl, yt, d)],
+                    [[ul, vb], [ur, vb], [ur, vt], [ul, vt]],
+                    Vec3::Z,
+                ));
+                quads.push(quad(
+                    [v3(xr, yb, -d), v3(xl, yb, -d), v3(xl, yt, -d), v3(xr, yt, -d)],
+                    [[ur, vb], [ul, vb], [ul, vt], [ur, vt]],
+                    Vec3::NEG_Z,
+                ));
+            }
+        }
+    }
     for x in 0..ICON {
         let xi = x as i32;
         let (u0, u1) = span(x, x + 1);
@@ -508,9 +593,14 @@ pub fn sprite_quads(layer: u32, width: f32) -> Vec<SpriteQuad> {
 /// dropped items): every vertex on layer `layer` with [`CUTOUT_FLAG`] set and
 /// the placeholder light the caller stamps.
 pub fn sprite_triangles(layer: u32, width: f32) -> Vec<Vertex> {
-    let quads = sprite_quads(layer, width);
+    triangles_of(layer, &sprite_quads(layer, width))
+}
+
+/// A quad list as the entity passes' triangle list, on layer `layer` with
+/// [`CUTOUT_FLAG`] set.
+pub(crate) fn triangles_of(layer: u32, quads: &[SpriteQuad]) -> Vec<Vertex> {
     let mut verts = Vec::with_capacity(quads.len() * 6);
-    for q in &quads {
+    for q in quads {
         for i in [0, 1, 2, 0, 2, 3] {
             verts.push(Vertex {
                 position: q.corners[i].to_array(),
@@ -597,13 +687,13 @@ mod tests {
     }
 
     #[test]
-    fn bread_in_the_hand_is_a_flat_sprite_beside_the_fist() {
+    fn bread_in_the_hand_is_a_flat_sprite_centred_on_the_hand() {
         let reg = test_registry();
         let bread = MaterialId::Bread as u16;
         assert!(held_is_sprite(ItemRef::Material(bread), &reg));
         let mesh = held_item_mesh(ItemRef::Material(bread).into(), &reg, HandSide::Right);
         let (min_x, max_x) = mesh.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.position[0]), a.1.max(v.position[0])));
-        assert!(min_x > 0.25 - HELD_MATERIAL_WIDTH / 2.0 - 0.01 && max_x <= 0.25 + HELD_MATERIAL_WIDTH / 2.0 + 0.01, "sprite sits beside the fist: {min_x}..{max_x}");
+        assert!(min_x >= -HELD_MATERIAL_WIDTH / 2.0 - 0.01 && max_x <= HELD_MATERIAL_WIDTH / 2.0 + 0.01, "the mesh is centred on the hand: {min_x}..{max_x}");
         let thick = mesh.iter().map(|v| v.position[2].abs()).fold(0.0f32, f32::max);
         assert!(thick < 0.03, "a sprite is thin ({thick})");
     }
@@ -695,22 +785,6 @@ mod tests {
                     assert_eq!(texel(tex, x, y)[3], 255, "edge {:?} samples transparent texel ({x}, {y})", q.normal);
                 }
             }
-        }
-    }
-
-    #[test]
-    fn a_held_torch_clears_the_arm() {
-        // The avatar's right arm is 0.25 wide round the hand anchor, with its
-        // sleeve overlay a hair outside that. The torch's art (its edge quads
-        // trace the outline) lies wholly outside the arm, on the outer side, so
-        // its flame isn't hidden inside the forearm.
-        let arm = &crate::entity_model::player_model_for(crate::skin_uv::ArmModel::Classic)[3];
-        let clear = arm.size.x * 0.5 + 0.04;
-        let verts = held_item_mesh(ItemRef::Block(block::TORCH).into(), &test_registry(), HandSide::Right);
-        // Six vertices a quad; the first two quads are the front and back squares.
-        assert!(verts.len() > 12);
-        for v in &verts[12..] {
-            assert!(v.position[0] > clear, "torch art at {:?} is inside the arm (half width {clear})", v.position);
         }
     }
 
@@ -946,22 +1020,137 @@ mod tests {
     }
 
     #[test]
+    fn a_rod_with_its_line_out_loses_its_rig_and_nothing_else_does() {
+        let reg = BlockRegistry::new();
+        let rod = HeldItem::of(&Item::Tool(crate::crafting::Tool::new(ToolType::FishingRod, ToolMaterial::Wood)));
+        assert!(!rod.line_out, "a held item is rigged until told otherwise");
+        let (rigged, bare) = (held_item_mesh(rod, &reg, HandSide::Right), held_item_mesh(rod.with_line_out(true), &reg, HandSide::Right));
+        assert_eq!(rigged.len() - bare.len(), 3 * 36);
+        let sword = HeldItem::of(&Item::Tool(crate::crafting::Tool::new(ToolType::Sword, ToolMaterial::Iron)));
+        assert_eq!(pos_set(&held_item_mesh(sword, &reg, HandSide::Right)), pos_set(&held_item_mesh(sword.with_line_out(true), &reg, HandSide::Right)));
+        let torch = HeldItem::from(ItemRef::Block(crate::block::TORCH));
+        assert_eq!(pos_set(&held_item_mesh(torch, &reg, HandSide::Left)), pos_set(&held_item_mesh(torch.with_line_out(true), &reg, HandSide::Left)));
+    }
+
+    #[test]
     fn the_local_players_tool_knows_its_type() {
         let sword = Item::Tool(crate::crafting::Tool::new(ToolType::Sword, ToolMaterial::Iron));
         let held = HeldItem::of(&sword);
-        assert_eq!(held, HeldItem { item: ItemRef::Tool(2), tool: Some(ToolType::Sword) });
+        assert_eq!(held, HeldItem { item: ItemRef::Tool(2), tool: Some(ToolType::Sword), armour: None, plan: false, line_out: false });
         let wire = HeldWire::of(Some(&sword));
         assert_eq!(HeldItem::from_wire(wire), held, "the local item and its wire form draw the same");
     }
 
     #[test]
-    fn the_held_sprite_sits_on_the_outside_of_each_hand() {
+    fn the_held_sprite_mesh_is_centred_on_the_hand_for_both_hands() {
+        // No sideways offset: the pose (`hold_pose`) puts it in the fist.
         let reg = test_registry();
-        let centre_x = |side| {
+        for side in [HandSide::Right, HandSide::Left] {
             let v = held_item_mesh(ItemRef::Block(block::TORCH).into(), &reg, side);
-            v.iter().map(|v| v.position[0]).sum::<f32>() / v.len() as f32
-        };
-        assert!(centre_x(HandSide::Right) > 0.2, "right-hand sprite is outside, +X");
-        assert!(centre_x(HandSide::Left) < -0.2, "left-hand sprite is outside, -X");
+            let n = v.len() as f32;
+            let (cx, cy) = (v.iter().map(|v| v.position[0]).sum::<f32>() / n, v.iter().map(|v| v.position[1]).sum::<f32>() / n);
+            assert!(cx.abs() < 0.1 && cy.abs() < 0.2, "{side:?}: centre ({cx}, {cy})");
+            let (lo, hi) = (v.iter().map(|v| v.position[0]).fold(f32::MAX, f32::min), v.iter().map(|v| v.position[0]).fold(f32::MIN, f32::max));
+            assert!(lo < -0.01 && hi > 0.01 && hi <= HELD_SPRITE_WIDTH / 2.0 + 0.01, "{side:?}: x {lo}..{hi}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod armour_held_tests {
+    use super::*;
+    use crate::armour::{all_armour_combos, ArmourItem};
+    use crate::protocol::PlayerState;
+
+    fn armour(slot: ArmourSlot, material: ArmourMaterial) -> Item {
+        Item::Armour(ArmourItem::new(slot, material))
+    }
+
+    fn avatar_holding(wire: HeldWire) -> PlayerState {
+        PlayerState {
+            player_index: 1, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, health: 20.0,
+            held_kind: wire.kind, held_id: wire.id, anim_state: 0, flags: 0, skin_key: 0,
+            held_tool: wire.tool, off_kind: 0, off_id: 0, off_tool: HeldWire::NO_TOOL,
+        }
+    }
+
+    #[test]
+    fn every_armour_piece_in_a_hand_builds_a_model() {
+        let reg = BlockRegistry::new();
+        for (slot, material) in all_armour_combos() {
+            let item = armour(slot, material);
+            let local = HeldItem::of(&item);
+            assert!(!local.is_empty(), "{slot:?} {material:?} is not an empty hand");
+            for side in [HandSide::Right, HandSide::Left] {
+                assert!(!held_item_mesh(local, &reg, side).is_empty(), "{slot:?} {material:?} {side:?}");
+            }
+            // The local item and its wire form draw the same.
+            let wire = HeldWire::of(Some(&item));
+            assert_eq!(HeldItem::from_wire(wire), local, "{slot:?} {material:?}");
+            assert_eq!(
+                held_item_mesh(HeldItem::from_wire(wire), &reg, HandSide::Right).len(),
+                held_item_mesh(local, &reg, HandSide::Right).len()
+            );
+        }
+    }
+
+    #[test]
+    fn an_armour_piece_is_seen_in_first_person_and_on_the_third_person_hand() {
+        let reg = BlockRegistry::new();
+        let item = armour(ArmourSlot::Chestplate, ArmourMaterial::Diamond);
+        let held = HeldItem::of(&item);
+        let (_, first_person) = crate::viewmodel::build_viewmodel_vertices(
+            HandSide::Right, held, 0.0, 0.0, 0, &reg, crate::skin_uv::ArmModel::Classic, 16.0 / 9.0,
+        );
+        assert!(!first_person.is_empty(), "a chestplate held in first person is drawn");
+        let ps = avatar_holding(HeldWire::of(Some(&item)));
+        let (_, third_person) = crate::entity_model::build_player_avatar_vertices(
+            &ps, 0.0, 0, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic,
+        );
+        assert_eq!(
+            third_person.len(),
+            crate::armour_model::held_mesh(ArmourSlot::Chestplate, ArmourMaterial::Diamond).len(),
+            "the avatar's hand carries the piece's model"
+        );
+        let bare = avatar_holding(HeldWire::EMPTY);
+        let (_, nothing) = crate::entity_model::build_player_avatar_vertices(
+            &bare, 0.0, 0, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic,
+        );
+        assert!(nothing.is_empty());
+    }
+
+    #[test]
+    fn dropped_armour_is_its_own_model_not_an_iron_ingot_cube() {
+        let reg = BlockRegistry::new();
+        for (slot, material) in all_armour_combos() {
+            assert_eq!(item_look(&armour(slot, material), &reg), ItemLook::Armour { slot, material });
+        }
+        // Not the legacy pair either: that is the possession claim, which names no armour.
+        assert_eq!(crate::inventory::item_to_ref(&armour(ArmourSlot::Boots, ArmourMaterial::Iron)), ItemRef::Empty);
+    }
+
+    #[test]
+    fn a_held_plan_is_its_parchment_cube() {
+        let reg = BlockRegistry::new();
+        let plan = Item::Plan(crate::plan::PlanData::placeholder());
+        let held = HeldItem::of(&plan);
+        assert!(!held.is_empty());
+        assert_eq!(held_item_mesh(held, &reg, HandSide::Right).len(), 36);
+        assert_eq!(HeldItem::from_wire(HeldWire::of(Some(&plan))), held);
+        assert_eq!(item_look(&plan, &reg), PLAN_LOOK);
+    }
+
+    #[test]
+    fn a_newer_peers_unknown_armour_draws_an_empty_hand() {
+        let reg = BlockRegistry::new();
+        for wire in [
+            HeldWire { kind: crate::protocol::item_kind::ARMOUR, id: 99, tool: 0 },
+            HeldWire { kind: crate::protocol::item_kind::ARMOUR, id: 0, tool: 200 },
+            HeldWire { kind: crate::protocol::item_kind::ARMOUR, id: 300, tool: 0 },
+        ] {
+            let held = HeldItem::from_wire(wire);
+            assert!(held.is_empty(), "{wire:?}");
+            assert!(held_item_mesh(held, &reg, HandSide::Right).is_empty());
+        }
     }
 }

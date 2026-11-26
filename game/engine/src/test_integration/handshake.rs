@@ -270,11 +270,13 @@ fn protocol_version_is_the_pinned_value() {
     // v100 (living world Tier 2 S6): block id 378 (Commons Shelf), no packet change.
     // v100 (living world Tier 2 S7): block id 379; ItemAction::SiteBoard; BlockView::SiteBoard.
     // v101 (off-hand plan slice 2): the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
-    // v102 — Tier 3 S1 (the Places slice): `WorldRules.pace`.
-    // v103 — Tier 3 S2 (the Welcome): `ItemAction::Hearth`, `HearthOp::Welcome`, `ItemNote::NoSuchGuest`.
-    // v104 — Tier 3 S3 (the free claim): `InputPacket.edit_free`, appended.
-    // v105 — Tier 3 S5 (the Bloomery and the Village stage): `PlaceView.asks` and `closed_asks`, appended.
-    assert_eq!(protocol::PROTOCOL_VERSION, 105);
+    // v102 (0.2.42): furnace click source is any inventory slot or TAKE_BACK; block 385, 381..=384 reserved; held item kind ARMOUR = 5.
+    // Tier 3 dev v102 — Tier 3 S1 (the Places slice): `WorldRules.pace`.
+    // Tier 3 dev v103 — Tier 3 S2 (the Welcome): `ItemAction::Hearth`, `HearthOp::Welcome`, `ItemNote::NoSuchGuest`.
+    // Tier 3 dev v104 — Tier 3 S3 (the free claim): `InputPacket.edit_free`, appended.
+    // Tier 3 dev v105 — Tier 3 S5 (the Bloomery and the Village stage): `PlaceView.asks` and `closed_asks`, appended.
+    // v106 — main 0.2.42 merged into Tier 3: both sides' additions, above both numbers.
+    assert_eq!(protocol::PROTOCOL_VERSION, 106);
 }
 
 #[test]

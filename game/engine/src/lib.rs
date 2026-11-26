@@ -166,6 +166,7 @@ mod menu;
 mod friends_ui;
 mod hud_ui;
 mod hud_icons;
+mod item_icon;
 mod minimap;
 mod map_ui;
 mod waypoint;
@@ -276,7 +277,10 @@ mod retired_files;
 #[cfg(not(target_arch = "wasm32"))]
 mod signet_contacts;
 mod held_tool_model;
+mod armour_model; // Armour as boxes: worn on the avatar, held in a hand, dropped on the ground.
 mod item_model;
+mod eating_play; // GameState half of eating you can see: start, age, crumbs, munch.
+mod eating; // The bite you can see: the food comes up, loses bites, throws crumbs (Spec 05 §6.4.2).
 mod brand;
 mod splash_ui;
 mod loading_screen;
@@ -292,6 +296,7 @@ mod tick_catchup;
 mod prediction; // Spec 04 §5.3 — a joiner's prediction + reconciliation of its own body.
 mod block_interact;
 mod falling_blocks;
+mod support; // pt1124 — torches and lanterns drop when their support goes.
 mod feast_client; // Living world S3 — the client half: local arms, confetti, bloom feed.
 mod feast; // Living world S3 — the Feast rule (spec §3).
 mod tally; // Living world S5 — the Tally: session counters and the container stock (spec §5).
@@ -431,6 +436,7 @@ mod breeding;
 mod genetics;
 mod companion;
 mod fishing;
+mod fishing_view;
 mod hopper;
 mod piston;
 mod builder;
@@ -1502,6 +1508,9 @@ pub(crate) struct GameState {
     /// same countdown as `local_swing`, armed only by a right-click that routes
     /// to the off-hand (`hands::use_hand` is `Hand::Off`, `hands::swing_hands`).
     pub(crate) local_off_swing: std::collections::HashMap<usize, u32>,
+    /// Eating presentation, per LOCAL player index (`eating.rs`): the bite in
+    /// progress, drawn in the hand and at the mouth. Presentation only.
+    pub(crate) eating: std::collections::HashMap<usize, crate::eating::Eating>,
     /// Local player indices whose held right-click currently routes to the
     /// off-hand, written by the frame path's hand decision each frame it runs
     /// and read by the tick's swing arming. First-person feedback only.
@@ -2386,6 +2395,7 @@ impl GameState {
             standing_show: crate::standing_show_game::Show::default(),
             local_swing: std::collections::HashMap::new(),
             local_off_swing: std::collections::HashMap::new(),
+            eating: std::collections::HashMap::new(),
             local_off_use: std::collections::HashSet::new(),
             local_guard: std::collections::HashSet::new(),
             shield_press: std::collections::HashMap::new(),
@@ -4503,7 +4513,7 @@ fn run_shot_3p(args: &[String]) {
         let fwd = camera.forward();
         ps.yaw = crate::entity_model::yaw_facing(fwd.x, fwd.z);
 
-        let (skin_v, _held) = crate::entity_model::self_avatar_vertices(mode, &ps, 0.0, 0, 0, 1.0, &registry, crate::skin_uv::ArmModel::Classic);
+        let (skin_v, _held) = crate::entity_model::self_avatar_vertices(mode, &ps, 0.0, 0, 0, 1.0, &registry, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
         renderer.upload_avatar_vertices(0, &skin_v); // empty (first-person) clears the buffer
 
         renderer.update_camera(0, &CameraUniform::from_camera(&camera));
@@ -4539,7 +4549,7 @@ fn run_shot_3p(args: &[String]) {
 
         let night_brightness = 0.05_f32;
         let (mut skin_v, _held) =
-            crate::entity_model::self_avatar_vertices(camera.mode, &ps, 0.0, 0, 0, 1.0, &registry, crate::skin_uv::ArmModel::Classic);
+            crate::entity_model::self_avatar_vertices(camera.mode, &ps, 0.0, 0, 0, 1.0, &registry, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
         let ch = world.light_channels_at(foot.x, foot.y, foot.z);
         crate::entity_model::set_avatar_light(&mut skin_v, ch, night_brightness);
         renderer.upload_avatar_vertices(0, &skin_v);
@@ -4606,7 +4616,7 @@ fn run_shot_3p(args: &[String]) {
         ps.yaw = crate::entity_model::yaw_facing(fwd.x, fwd.z);
         // Opaque body (fade 1.0) — proves the camera clamped in front of the wall.
         let (skin_v, _held) =
-            crate::entity_model::self_avatar_vertices(camera.mode, &ps, 0.0, 0, 0, 1.0, &registry, crate::skin_uv::ArmModel::Classic);
+            crate::entity_model::self_avatar_vertices(camera.mode, &ps, 0.0, 0, 0, 1.0, &registry, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
         renderer.upload_avatar_vertices(0, &skin_v);
         renderer.update_camera(0, &CameraUniform::from_camera(&camera));
         renderer.render_to_png(&walled_path);
@@ -4631,7 +4641,7 @@ fn run_shot_3p(args: &[String]) {
         let fade_path = sib("play-3p-fade.png");
         let fade = crate::camera::avatar_fade_alpha(frac);
         let (skin_fv, _h) =
-            crate::entity_model::self_avatar_vertices(camera.mode, &ps, 0.0, 0, 0, fade, &registry, crate::skin_uv::ArmModel::Classic);
+            crate::entity_model::self_avatar_vertices(camera.mode, &ps, 0.0, 0, 0, fade, &registry, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
         renderer.upload_avatar_vertices(0, &skin_fv);
         renderer.update_camera(0, &CameraUniform::from_camera(&camera));
         renderer.render_to_png(&fade_path);

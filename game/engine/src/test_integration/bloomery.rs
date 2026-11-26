@@ -40,7 +40,9 @@ const MILL: Cell = (12, 120, 8);
 fn the_bloomery_is_block_384_and_power_kind_17() {
     let reg = BlockRegistry::new();
     assert_eq!(block::BLOOMERY, 384);
-    assert_eq!(reg.len(), 385, "the Bloomery is the last registered id");
+    // Main 0.2.42's Cobbled Deepslate (385) follows it since the merge.
+    assert_eq!(reg.len(), 386, "the Bloomery is followed only by Cobbled Deepslate");
+    assert_eq!(reg.get(block::BLOOMERY + 1).name, "genesis:cobbled_deepslate");
     let def = reg.get(block::BLOOMERY);
     assert_eq!(def.name, "genesis:bloomery");
     assert!(def.solid && !def.transparent && !def.gravity);
@@ -180,14 +182,16 @@ fn record(h: &TestHost, cell: Cell) -> Machine {
     h.server.world.places.machines.get(&cell).cloned().expect("a machine record")
 }
 
-/// Layout revision 12 (block 384) made footer 76 with 64 fields (S6a's keep, field 65, has since made it 77),
+/// Layout revision 12 (block 384) made footer 76 with 64 fields (S6a's keep, field 65, has since made it 77, and
+/// main 0.2.42's merge, layout revision 13, 78),
 /// and a world an S3 or S4 build wrote (footer 75: the Sawmill and the Stone Mill, their records in field 64)
 /// opens with its blocks, devices and records as they were saved, and is written back at this build's footer.
 #[test]
 fn a_footer_75_save_written_back_since_footer_76_still_loads() {
-    // S6a's keep (field 65) has since taken the build to footer 77: this pins footer 76's row and that a
-    // footer-75 world written back is written at this build's footer.
-    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (65, 12, 77));
+    // S6a's keep (field 65) has since taken the build to footer 77, and main 0.2.42's merge (layout revision
+    // 13) to 78: this pins footer 76's row and that a footer-75 world written back is written at this build's
+    // footer.
+    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (65, 13, 78));
     assert_eq!(allowed_field_counts(76), &[64]);
     assert_eq!(allowed_field_counts(75), &[64], "footer 75 is still in the table");
     let _root = WorldsRootGuard::new("bloomery-footer-75");
@@ -215,16 +219,16 @@ fn a_footer_75_save_written_back_since_footer_76_still_loads() {
 /// A footer one past this build's is a newer build's world: refused before anything is read into a world.
 #[test]
 fn a_footer_one_past_this_builds_is_refused_as_newer() {
-    // Written when this build was footer 76; S6a's keep made 77 this build's own footer, so the newer
-    // footer is now 78.
-    assert_eq!(check_version(Some(78)), Err(WorldSaveError::NewerVersion { found: 78, supported: 77 }));
-    assert!(check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
+    // Written when this build was footer 76; S6a's keep made 77 this build's own footer and main 0.2.42's
+    // merge made 78, so the newer footer is now 79.
+    assert_eq!(check_version(Some(79)), Err(WorldSaveError::NewerVersion { found: 79, supported: 78 }));
+    assert!(check_version(Some(78)).is_ok() && check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
     let _root = WorldsRootGuard::new("bloomery-footer-77");
     let name = "footer77";
     let mut s = new_world(name);
     works_at(&mut s.world, AT, block::BLOOMERY, works::fresh(works::BLOOMERY_KIND));
     s.try_save().expect("the world saves");
-    rewrite_footer(name, 78);
+    rewrite_footer(name, 79);
     assert!(save::read_world_save(&world_dat(name)).err().expect("a newer footer is refused").is_newer_version());
     assert!(save::world_open_refusal(name).is_some(), "the open is refused");
     assert!(GameServer::new(0, name.into(), 42).initial_load().is_err(), "and the authority does not open it");

@@ -3302,6 +3302,7 @@ impl super::GameState {
         self.remote_players.clear();
         self.local_swing.clear();
         self.local_off_swing.clear();
+        self.eating.clear();
         self.local_off_use.clear();
         self.local_guard.clear();
         self.shield_press.clear();
@@ -4757,22 +4758,9 @@ impl super::GameState {
     /// challenge board, the controls card, the Rig Studio, the Trials completion card
     /// and the Director. The tick's per-seat `menu_open` gate (before player 0's egui
     /// focus fold) and the frame path's use press (`use_press_ends`) ask this one.
-    fn seat_modal_open(&self, i: usize) -> bool {
-        self.players[i].crafting_ui.open
+    pub(crate) fn seat_modal_open(&self, i: usize) -> bool {
+        self.players[i].own_panel_open()
             || (i == 0 && self.joined_quest_open())
-            || self.players[i].dialogue_villager.is_some()
-            || self.players[i].dialogue_satoshi.is_some()
-            || self.players[i].pending_build_choice.is_some()
-            || self.players[i].pending_capture.is_some()
-            || self.players[i].pending_inspect.is_some()
-            || self.players[i].pending_plaque.is_some()
-            || self.players[i].open_furnace.is_some()
-            || self.players[i].open_vendor.is_some()
-            || self.players[i].open_chest.is_some()
-            || self.players[i].open_sign.is_some()
-            || self.players[i].open_site_board.is_some()
-            || self.players[i].open_hearth.is_some()
-            || self.players[i].explorer_state.is_some()
             // Spec 40 — the Workshop painter (player 0) is a modal editor.
             || (i == 0 && self.workshop_painter.open)
             // Workshop Phase 5 Task 6 — Wardrobe panel (player 0).
@@ -4843,6 +4831,18 @@ impl super::GameState {
         self.shield_press.clear();
         self.local_guard.clear();
         self.local_off_use.clear();
+    }
+
+    /// pt1124 review 3 items 2 and 3 — whether this joined client can ask its
+    /// server to break bedrock (`block::can_ask_bedrock_break`): native and not
+    /// a Strict seat.
+    // BRIDGE: typed Creative break action — replace when Strict seats get one
+    pub(crate) fn can_ask_bedrock_break(&self) -> bool {
+        let strict = self
+            .remote_client
+            .as_ref()
+            .is_some_and(|c| c.inventory_mode == crate::action_identity::InventoryMode::Strict);
+        block::can_ask_bedrock_break(cfg!(target_arch = "wasm32"), strict)
     }
 
     /// Does this client's block edit (and its `mined` tag) reach the server it
@@ -7610,6 +7610,20 @@ impl super::GameState {
                 for bc in &falling_changes {
                     dirty_chunks.insert(World::block_to_chunk(bc.x, bc.y, bc.z));
                 }
+                // pt1124 — torches and lanterns whose support went drop as
+                // items (`support.rs`). A joined client never runs it: its
+                // server drops them and sends the change and the item.
+                if !self.joined() {
+                    let dropped = crate::support::tick_support(&mut self.world, &self.registry);
+                    crate::support::spawn_drops(&mut self.ecs, &dropped);
+                    for d in &dropped {
+                        self.rebuild_chunks_for_lighting(d.cell.0, d.cell.1, d.cell.2);
+                    }
+                }
+            }
+            // A joined client's log is its server's business (see above).
+            if self.joined() {
+                self.world.discard_support_log();
             }
 
             if self.sim_runs(SimSystem::Fluids) {
@@ -7726,12 +7740,39 @@ impl super::GameState {
         // P6 — fishing bite check: a cast line that's reached its wait time
         // hooks; the player then right-clicks to reel it in.
         for i in 0..self.players.len() {
+            // A line does not survive its player's death: after the respawn it
+            // would be drawn from the new spawn to the last life's fishing spot.
+            if self.players[i].is_dead() {
+                self.players[i].fishing = None;
+                continue;
+            }
             if let Some(line) = self.players[i].fishing
                 && !line.hooked && self.tick_counter >= line.catch_at_tick {
                     self.players[i].fishing = Some(crate::fishing::FishingLine {
                         hooked: true,
                         ..line
                     });
+                    // The bobber is pulled under: a splash where it floats, for
+                    // every local seat (presentation only), and only for the cast
+                    // whose rod is still where it was cast from (the same test
+                    // that draws the line).
+                    let rod_here = {
+                        let p = &self.players[i];
+                        let is_rod = |s: &crate::item::ItemStack| {
+                            matches!(&s.item, crate::item::Item::Tool(t) if t.tool_type == crate::crafting::ToolType::FishingRod)
+                        };
+                        line.rod_in_place(
+                            p.hotbar_slot,
+                            p.inventory.hotbar_slot(p.hotbar_slot).is_some_and(is_rod),
+                            p.offhand.as_ref().is_some_and(is_rod),
+                        )
+                    };
+                    if let Some(at) = line.target
+                        && rod_here
+                        && self.particles.is_enabled()
+                    {
+                        self.particles.burst_splash(at, 10, self.tick_counter ^ ((i as u64) << 9));
+                    }
                     if i == 0 {
                         self.audio.play_place();
                         self.toast = Some((
@@ -8126,6 +8167,9 @@ impl super::GameState {
                         if let Some([gx, gy, gz]) = safe {
                             self.world.set_block(gx, gy, gz, crate::block::GRAVE);
                             self.pending_block_changes.push(broadcast_change(&self.world, gx, gy, gz, crate::block::GRAVE));
+                            // `World::set_block` meshes nothing: without this the grave exists,
+                            // collides and is outlined but is never drawn.
+                            self.rebuild_chunk_at(gx, gy, gz);
                             let grave = crate::grave::GraveData::from_snapshot(snapshot, self.world_time);
                             self.world.insert_grave((gx, gy, gz), grave);
                             self.players[i].last_grave = Some([gx, gy, gz]);
@@ -10786,6 +10830,12 @@ impl super::GameState {
         // target again, whatever the button did behind the menu.
         if matches!(self.mode, GameMode::Paused { .. }) {
             self.end_all_use_presses();
+            // Nothing ages behind the menu: a bite shown before it would go on from
+            // where it stopped after Resume (or, with a seat leaving, to another
+            // seat). The first frame back measures its step from here, not from
+            // before the pause.
+            self.eating.clear();
+            self.last_particle_frame = Instant::now();
         }
 
         // Pause mode: render world + pause overlay. After a failed save, or in
@@ -12941,7 +12991,20 @@ impl super::GameState {
                             && !guest_break_blocked
                             && !hearth_break_blocked
                             && !plot_marker_break_blocked
-                            && blk != block::BEDROCK
+                            // pt1124 — bedrock the world made holds; placed
+                            // bedrock breaks in Creative (`block::unbreakable`).
+                            // A Creative joiner asks and its server decides
+                            // (review 7: the placed bit never reaches it), but
+                            // only where it has a request the server answers
+                            // (review 3 items 2 and 3: the web build and a
+                            // Strict seat refuse here, before the prediction).
+                            && !block::break_gated_locally(
+                                blk,
+                                self.is_creative,
+                                self.world.is_placed(pos[0], pos[1], pos[2]),
+                                self.joined(),
+                                self.can_ask_bedrock_break(),
+                            )
                             && self.play_mode.can_edit_world()
                         {
                             // Release the plot if this break removes an owned
@@ -14603,17 +14666,22 @@ impl super::GameState {
                             let eye = self.players[pidx].player.eye_pos();
                             let dir = self.players[pidx].camera.forward();
                             let world = &self.world;
-                            let found_water = crate::fishing::finds_water(eye, dir, |x, y, z| world.is_water(x, y, z));
-                            if found_water {
+                            let target = crate::fishing::cast_target_levelled(
+                                eye,
+                                dir,
+                                |x, y, z| world.is_water(x, y, z),
+                                |x, y, z| crate::water::level_at(world, x, y, z),
+                            );
+                            if let Some(target) = target {
                                 let seed = self
                                     .tick_counter
                                     .wrapping_mul(0x9E37)
                                     .wrapping_add(pidx as u64 * 0x85EB);
                                 let wait = crate::fishing::wait_ticks(seed);
-                                self.players[pidx].fishing = Some(crate::fishing::FishingLine {
-                                    catch_at_tick: self.tick_counter + wait,
-                                    hooked: false,
-                                });
+                                self.players[pidx].fishing = Some(
+                                    crate::fishing::FishingLine::cast(self.tick_counter, self.tick_counter + wait, Some(target))
+                                        .with_rod(hand, hot),
+                                );
                                 self.audio.play_place();
                                 self.players[pidx].place_cooldown = 10;
                                 fished = true;
@@ -15059,11 +15127,24 @@ impl super::GameState {
                     // is eaten, fed or healed here; an accepted outcome takes
                     // the food (`apply_item_action_outcome`) and the server's
                     // heal and hunger arrive with its state.
-                    self.send_eat_request(pidx, hand);
+                    let queued = self.send_eat_request(pidx, hand);
                     self.players[pidx].start_eat_cooldown();
+                    // The bite is shown at once, on the request (presentation
+                    // only: the food goes when the server says so) — but only for a
+                    // request that was queued: no request, no meal. A refusal ends
+                    // it (`apply_item_action_outcome`).
+                    if let Some(seq) = queued {
+                        let held = self.players[pidx].held_for_use(hand).map(|s| crate::item_model::HeldItem::of(&s.item));
+                        self.begin_eating(pidx, hand, held);
+                        if let Some(eat) = self.eating.get_mut(&pidx) {
+                            *eat = eat.asked_as(seq);
+                        }
+                    }
                     ate = true;
                 } else if can_eat
+                    && let Some(food) = self.players[pidx].held_for_use(hand).map(|s| crate::item_model::HeldItem::of(&s.item))
                     && let Some((value, poison)) = self.players[pidx].try_eat_for(hand) {
+                        self.begin_eating(pidx, hand, Some(food));
                         // T §6.1 — in a fed place the food fills more.
                         let fed = self.seat_fed(pidx);
                         crate::item_actions::eat(&mut self.players[pidx].combat, value, poison, fed);
@@ -15932,6 +16013,8 @@ impl super::GameState {
                             self.world.remove_block_entity(pos_key);
                             self.world.set_block(pos[0], pos[1], pos[2], block::AIR);
                             self.pending_block_changes.push(broadcast_change(&self.world, pos[0], pos[1], pos[2], block::AIR));
+                            // The emptied grave must disappear from the mesh too.
+                            self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
                             self.toast = Some((
                                 "Recovered your things".to_string(),
                                 Instant::now() + Duration::from_secs(3),
@@ -17474,7 +17557,19 @@ impl super::GameState {
                                     // power device's axis facing) is ONE pure rule, hoisted so a Strict
                                     // client's typed `Edit` carries it before anything is predicted
                                     // (`placement_meta`). The chunk re-mesh below picks up the meta.
-                                    if let Some(m) = crate::placement_meta::placement_meta(block_to_place, face, self.players[pidx].camera.forward()) {
+                                    // pt1124 review 11 — a torch put against a block that holds
+                                    // nothing (a flower, another torch) records no face: the
+                                    // any-neighbour rule keeps it, as before.
+                                    // The same call a Strict client's typed `Edit` makes (`placement_meta_in`).
+                                    let stamp = crate::placement_meta::placement_meta_in(
+                                        &self.world,
+                                        &self.registry,
+                                        block_to_place,
+                                        [place_x, place_y, place_z],
+                                        face,
+                                        self.players[pidx].camera.forward(),
+                                    );
+                                    if let Some(m) = stamp {
                                         self.world.set_meta((place_x, place_y, place_z), m);
                                     }
                                     // Dispenser/Dropper (2026-07-04) — an EAGER block-entity so the
@@ -17915,8 +18010,13 @@ impl super::GameState {
         {
             self.particles.set_cap(self.effective_quality().particles);
             let now = Instant::now();
-            let dt = (now - self.last_particle_frame).as_secs_f32().min(0.1);
+            // The particle step is clamped (a hitch must not teleport particles);
+            // an eat ages by the real time since the last frame, so a slow frame
+            // does not stretch its 0.8 s past the cooldown (`eating::frame_steps`).
+            let (dt, eat_dt) = crate::eating::frame_steps((now - self.last_particle_frame).as_secs_f32());
             self.last_particle_frame = now;
+            // Eating you can see: age each local player's bite, throw its crumbs.
+            self.tick_eating_presentation(eat_dt);
             // Lightning flash decays fast (~0.3 s to dark).
             self.lightning_flash = (self.lightning_flash - dt * 3.5).max(0.0);
             // Living world: the shader clock and birdsong / insects by local level.
@@ -18336,6 +18436,26 @@ impl super::GameState {
             // once so the third-person body, the Workshop mannequin and the
             // first-person hand below all build the same avatar.
             let worn_arm = self.worn_arm_model();
+            // This viewport's own seat's arms (seat 0: the wardrobe's; the others
+            // have none), for its third-person body and its first-person hand.
+            let seat_arm = crate::local_seats::seat_arm_model(pidx, worn_arm);
+
+            // Fishing — a line cast out (presentation only, `fishing_view`): the rod
+            // in hand is drawn bare and the line and bobber are added below, from
+            // the rod's tip (third person: the avatar builder's; first person: the
+            // viewmodel's, carried to the world pass).
+            let cast_view = {
+                let slot = &self.players[pidx];
+                let tool_of = |s: &crate::item::ItemStack| match &s.item {
+                    crate::item::Item::Tool(t) => Some(t.tool_type),
+                    _ => None,
+                };
+                let main_tool = slot.inventory.hotbar_slot(slot.hotbar_slot).and_then(tool_of);
+                let off_tool = slot.offhand.as_ref().and_then(tool_of);
+                let frac = self.tick_accumulator.as_secs_f32() / TICK_DURATION.as_secs_f32();
+                crate::fishing_view::cast_view(slot.fishing, slot.hotbar_slot, main_tool, off_tool, self.tick_counter, frac)
+            };
+            let mut rod_tip: Option<glam::Vec3> = None;
 
             // ── Self-avatar (third-person) — cross-platform ──────────────────
             // When this viewport's camera is pulled back, draw THIS player's own
@@ -18369,7 +18489,7 @@ impl super::GameState {
                     } else {
                         1.0
                     };
-                    let (mut skin_v, mut held_v) = crate::entity_model::self_avatar_vertices(
+                    let (mut skin_v, mut held_v, tip) = crate::entity_model::self_avatar_with_rod(
                         mode,
                         &ps_self,
                         swing_progress,
@@ -18377,8 +18497,13 @@ impl super::GameState {
                         crate::pure_helpers::skin_layer_of(pidx),
                         fade,
                         &self.registry,
-                        worn_arm,
+                        seat_arm,
+                        // Your own armour on your own body (Spec 03 §7.5a).
+                        self.players[pidx].worn_armour(),
+                        self.eating.get(&pidx).map(crate::eating::Eating::avatar),
+                        cast_view.map(|c| c.side),
                     );
+                    rod_tip = tip;
                     // Campaign N — your own body dims with the world's light.
                     let ch = light_at(glam::Vec3::new(ps_self.x, ps_self.y, ps_self.z));
                     crate::entity_model::set_avatar_light(&mut skin_v, ch, sky_brightness);
@@ -18426,6 +18551,9 @@ impl super::GameState {
                         // The session's model, not the worn one: the Arms row
                         // reshapes the mannequin live and only Pin commits it.
                         arm_model: s.arm_model,
+                        worn: crate::armour_model::NO_ARMOUR,
+                        eating: None,
+                        rod_cast: None,
                     },
                     None => crate::entity_model::SkinRenderOpts {
                         edit_inflate: true,
@@ -18464,6 +18592,11 @@ impl super::GameState {
                     pidx as u32
                 };
                 let eye = self.players[pidx].player.eye_pos();
+                // BRIDGE: a peer's cast line (bobber and line from its rod) is not
+                // drawn: its water point and a "line out" flag are not on the wire
+                // (`player_flags` 0x20 is free, the target needs a trailing field and a
+                // protocol bump) — build the peer's bobber with `fishing_view::build_vertices`
+                // here and bare its rod with `HeldItem::line_out` when that ships.
                 for rp in &self.remote_players {
                     if rp.player_index == local_idx { continue; } // skip self
                     // Skip any remote player with a non-finite coordinate before
@@ -18492,6 +18625,9 @@ impl super::GameState {
                     // Remote peers: Classic. The arm model is not on the wire
                     // (only `skin_key` is), the same reason remote players don't
                     // show custom skins yet — see `cosmetics::CosmeticDescriptor`.
+                    // BRIDGE: a remote peer's worn armour is not on the avatar wire,
+                    // so a peer draws bare (`SkinRenderOpts::worn`); replace when
+                    // `PlayerState` carries it (a protocol bump, Spec 04).
                     let (mut skin_v, mut held_v) = crate::entity_model::build_player_avatar_vertices(
                         rp,
                         swing_progress,
@@ -18545,16 +18681,20 @@ impl super::GameState {
                         0.0
                     };
                     let ps_j = self.local_player_state(j);
-                    let (mut skin_v, mut held_v) = crate::entity_model::build_player_avatar_vertices(
+                    let (mut skin_v, mut held_v) = crate::entity_model::build_player_avatar_vertices_worn(
                         &ps_j,
                         swing_progress,
                         self.falling_tick_counter,
                         crate::pure_helpers::skin_layer_of(j),
                         1.0, // other split-screen players never self-fade in my viewport
                         // Split-screen player j wears whatever their own slot's
-                        // look is; only slot 0 has a wardrobe today, so Classic.
+                        // look is; only slot 0 has a wardrobe today, so the others
+                        // are Classic (`seat_arm_model`: the same answer as in j's
+                        // own viewport).
                         &self.registry,
-                        crate::skin_uv::ArmModel::Classic,
+                        crate::local_seats::seat_arm_model(j, worn_arm),
+                        // A local body's armour is known here, whoever's viewport.
+                        self.players[j].worn_armour(),
                     );
                     // Campaign N — split-screen bodies dim with the world's light.
                     let ch = light_at(pos);
@@ -18565,7 +18705,6 @@ impl super::GameState {
                 }
             }
 
-            self.renderer.upload_entity_vertices(pidx, &entity_verts);
             // Empty avatar_verts (no remote players / WASM) clears the buffer.
             self.renderer.upload_avatar_vertices(pidx, &avatar_verts);
 
@@ -18584,6 +18723,12 @@ impl super::GameState {
                     None => crate::item_model::HeldItem::EMPTY,
                 };
                 let off_held = slot.offhand.as_ref().map(|s| crate::item_model::HeldItem::of(&s.item));
+                // A rod with a line cast out is drawn bare (the line is the cast's own).
+                let (held, off_held) = match cast_view.map(|c| c.side) {
+                    Some(crate::viewmodel::HandSide::Right) => (held.with_line_out(true), off_held),
+                    Some(crate::viewmodel::HandSide::Left) => (held, off_held.map(|h| h.with_line_out(true))),
+                    None => (held, off_held),
+                };
                 // Bob: horizontal speed drives a walk-phase sine. velocity is
                 // per-tick displacement; scale by ~10 so a normal walk gives a
                 // visible-but-gentle sway. Phase advances with the tick counter.
@@ -18633,10 +18778,11 @@ impl super::GameState {
                 };
                 let (mut arm_verts, mut held_verts) = crate::viewmodel::build_viewmodel_hands(
                     held, off_held, bob, swing, swing_off, guard,
+                    self.eating.get(&pidx).map(crate::eating::Eating::avatar),
                     crate::pure_helpers::skin_layer_of(pidx),
                     &self.registry,
-                    // Your own hand follows YOUR skin's Arms setting.
-                    self.worn_arm_model(),
+                    // Your own hand follows YOUR seat's Arms setting.
+                    seat_arm,
                     aspect,
                 );
                 // Campaign N — your own hand + held tool dim in caves / at
@@ -18666,6 +18812,47 @@ impl super::GameState {
                     &mut held_verts,
                     (ch.0, ch.1 * sky_brightness),
                 );
+                // The cast line leaves the rod's tip: its place in the viewmodel's view
+                // space, carried to the same screen spot in the world pass.
+                if let Some(c) = cast_view
+                    && director_cam.is_some()
+                {
+                    // The render camera is detached (the Director flies elsewhere): the
+                    // viewmodel's tip is a point in front of THAT camera, and the line
+                    // would be dragged along with it. Start it at the rod's tip on the
+                    // avatar's own body, in the world, where the player stands.
+                    let mut ps_self = self.local_player_state(pidx);
+                    let fwd = self.players[pidx].camera.forward();
+                    ps_self.yaw = crate::entity_model::yaw_facing(fwd.x, fwd.z);
+                    let (_, _, tip) = crate::entity_model::self_avatar_with_rod(
+                        crate::camera::CameraMode::OrbitBehind,
+                        &ps_self,
+                        0.0,
+                        self.falling_tick_counter,
+                        crate::pure_helpers::skin_layer_of(pidx),
+                        1.0,
+                        &self.registry,
+                        seat_arm,
+                        crate::armour_model::NO_ARMOUR,
+                        None,
+                        Some(c.side),
+                    );
+                    rod_tip = tip;
+                } else if let Some(c) = cast_view {
+                    let (rod, rod_swing) = match c.side {
+                        crate::viewmodel::HandSide::Right => (held, swing),
+                        crate::viewmodel::HandSide::Left => (off_held.unwrap_or(held), swing_off),
+                    };
+                    let view_tip =
+                        crate::viewmodel::rod_tip_view(rod, &self.registry, c.side, bob, rod_swing, aspect);
+                    rod_tip = Some(crate::fishing_view::unproject_tip(
+                        view_tip,
+                        crate::viewmodel::viewmodel_projection(aspect),
+                        glam::Mat4::from_cols_array_2d(&camera_uniform.view_proj).inverse(),
+                        glam::Vec3::new(camera_uniform.camera_pos[0], camera_uniform.camera_pos[1], camera_uniform.camera_pos[2]),
+                        crate::fishing_view::FIRST_PERSON_LINE_START,
+                    ));
+                }
                 self.renderer.update_viewmodel_camera(pidx, aspect);
                 self.renderer.upload_viewmodel_skin_vertices(pidx, &arm_verts);
                 self.renderer.upload_viewmodel_vertices(pidx, &held_verts);
@@ -18675,6 +18862,16 @@ impl super::GameState {
                 self.renderer.upload_viewmodel_skin_vertices(pidx, &[]);
                 self.renderer.upload_viewmodel_vertices(pidx, &[]);
             }
+
+            // The cast line and its bobber, from the rod's tip, lit where the bobber
+            // floats; then everything for this viewport's entity pass goes up.
+            if let (Some(c), Some(tip)) = (cast_view, rod_tip) {
+                let mut line_v = crate::fishing_view::build_vertices(tip, &c);
+                let ch = light_at(crate::fishing_view::bobber_centre(tip, &c));
+                crate::entity_model::apply_light_channels(&mut line_v, ch);
+                entity_verts.extend(line_v);
+            }
+            self.renderer.upload_entity_vertices(pidx, &entity_verts);
         }
 
         // ── Part E: Per-viewport HUD ─────────────────────────────────────────
@@ -20339,20 +20536,14 @@ impl super::GameState {
                         &self.renderer.egui,
                         self.input.bindings(),
                         pidx == 0 && self.input.inventory_toggle,
+                        &self.players[pidx].inventory,
                     );
                     match outcome {
                         crate::furnace_ui::FurnaceUiOutcome::Closed => {
                             self.players[pidx].open_furnace = None;
                             if pidx == 0 { self.capture_cursor(); }
                         }
-                        crate::furnace_ui::FurnaceUiOutcome::SlotClick { kind, mode } => {
-                            // Trials coverage — taking a finished smelt from the
-                            // output slot is "you smelted something".
-                            if matches!(kind, crate::furnace::SlotKind::Output)
-                                && data.output.is_some()
-                            {
-                                self.fire_challenge(crate::scenario::ChallengeEvent::SmeltItem);
-                            }
+                        crate::furnace_ui::FurnaceUiOutcome::SlotClick { kind, mode, from } => {
                             // Apply the click straight against the world's
                             // furnace data and the player's window —
                             // `world` and `players` are disjoint fields on
@@ -20360,19 +20551,25 @@ impl super::GameState {
                             // be mutated together without cloning the whole
                             // furnace through a local. C3b-1 — through the
                             // one container rule (`apply_container`).
-                            let hotbar = self.players[pidx].hotbar_slot;
-                            let click = crate::container_window::ContainerClick::Furnace { kind, mode, hotbar };
+                            let click = crate::container_window::ContainerClick::Furnace { kind, mode, from };
                             let ctx = self.container_ctx(pidx, false);
                             let world = &mut self.world;
                             let p = &mut self.players[pidx];
-                            if let Some(f) = world.furnace_at_mut(furnace_pos) {
-                                let _ = p.crafting_ui.apply_container_click(
+                            let moved = match world.furnace_at_mut(furnace_pos) {
+                                Some(f) => p.crafting_ui.apply_container_click(
                                     &mut p.inventory,
                                     &mut p.armour_slots, &mut p.offhand,
                                     crate::container_window::ContainerMut::Furnace(f),
                                     &click,
                                     &ctx,
-                                );
+                                ).result == crate::window::ClickResult::Done,
+                                None => false,
+                            };
+                            // Trials coverage — taking a finished smelt from the
+                            // output slot is "you smelted something", once
+                            // something really moved (a full bag takes nothing).
+                            if moved && matches!(kind, crate::furnace::SlotKind::Output) {
+                                self.fire_challenge(crate::scenario::ChallengeEvent::SmeltItem);
                             }
                             self.players[pidx].place_cooldown = crate::player_slot::PLACE_COOLDOWN_TICKS;
                         }
@@ -23553,13 +23750,18 @@ impl super::GameState {
     /// can't be eaten twice on a slow link, `JoinerActions::can_afford`);
     /// taken only on an accepted `ItemActionOutcome`. Nothing is sent while
     /// every one in hand is already claimed.
-    pub(crate) fn send_eat_request(&mut self, pidx: usize, hand: crate::hands::Hand) {
-        if self.pack_window_frozen(pidx) { return; }
+    ///
+    /// Returns the request's sequence number when it was queued, `None` when
+    /// nothing was asked (the last food is already claimed by a request in flight,
+    /// the pack is frozen, the connection is gone): the bite is shown only for a
+    /// request that was.
+    pub(crate) fn send_eat_request(&mut self, pidx: usize, hand: crate::hands::Hand) -> Option<u32> {
+        if self.pack_window_frozen(pidx) { return None; }
         let (hot, held, held_kind, held_id, held_full) = self.held_for_request(pidx, hand);
         let asked = crate::joiner_actions::Asked::Eat;
         let p = &self.players[pidx];
         if !self.joiner_actions.can_afford(&p.inventory, &p.crafting_ui, &p.offhand, asked, held.as_ref()) {
-            return;
+            return None;
         }
         let pending = crate::joiner_actions::Pending { kind: asked, mob: None, hotbar_slot: hot, held, hand };
         let action = crate::protocol::ItemAction::Eat { hotbar_slot: hot as u8, held_kind, held_id, held_full };
@@ -23570,9 +23772,13 @@ impl super::GameState {
             let p = &self.players[pidx];
             crate::strict_requests::NoPrediction::begin(self.remote_client.as_ref(), &p.crafting_ui, &p.inventory, &p.armour_slots, &p.offhand, "eat")
         };
+        let before = self.joiner_actions.last_seq();
         self.route_item_request(pidx, pending, action);
         let p = &self.players[pidx];
         crate::strict_requests::NoPrediction::check(no_prediction, &p.crafting_ui, &p.inventory, &p.armour_slots, &p.offhand);
+        // Queued: a new request is waiting for its answer (one released unsent, or
+        // refused a reservation, is not).
+        self.joiner_actions.last_pending_seq().filter(|seq| *seq != before)
     }
 
     /// C3d run 24 — record and send player `pidx`'s (a joiner's) eat or
@@ -24193,10 +24399,27 @@ impl super::GameState {
             (crate::joiner_actions::Asked::Cast, crate::protocol::ItemAction::Cast { hotbar_slot: slot, held_kind, held_id, held_full })
         };
         self.players[pidx].place_cooldown = 10;
+        // Where the bobber floats: the same cast the server runs, over this
+        // client's own world (drawing only; none when it shows no water).
+        let target = {
+            let (eye, dir) = (self.players[pidx].player.eye_pos(), self.players[pidx].camera.forward());
+            crate::fishing::cast_target_levelled(
+                eye,
+                dir,
+                |x, y, z| self.world.is_water(x, y, z),
+                |x, y, z| crate::water::level_at(&self.world, x, y, z),
+            )
+        };
         if self.send_use_request(pidx, asked, held, hot, hand, action) {
-            // A cast's line waits for the server's bite; a reel's comes in.
-            self.players[pidx].fishing =
-                (!reel).then_some(crate::fishing::FishingLine { catch_at_tick: u64::MAX, hooked: false });
+            // A cast's line waits for the server's bite, and for the answer to THIS
+            // request (a late reply to an earlier cast must not touch it); a reel's
+            // comes in.
+            let seq = self.joiner_actions.last_pending_seq();
+            self.players[pidx].fishing = (!reel).then_some(
+                crate::fishing::FishingLine::cast(self.tick_counter, u64::MAX, target)
+                    .with_rod(hand, hot)
+                    .awaiting(seq),
+            );
         }
     }
 
@@ -24269,9 +24492,16 @@ impl super::GameState {
 
     /// C3c-2 — the server accepted our cast: the line waits `bite_after`
     /// ticks for its bite from now (unless it was reeled in meanwhile).
-    fn line_cast(&mut self, bite_after: u16) {
+    ///
+    /// Only the cast this outcome answers (`seq`): a reply to an earlier cast, a
+    /// line reeled in and cast again meanwhile, leaves the newer line alone.
+    fn line_cast(&mut self, seq: u32, bite_after: u16) {
         let now = self.tick_counter;
         let Some(line) = self.players.first_mut().and_then(|p| p.fishing.as_mut()) else { return };
+        if !line.answers(seq) {
+            return;
+        }
+        line.request = None;
         line.catch_at_tick = now + u64::from(bite_after);
         self.audio.play_place();
         self.toast = Some(("Line cast. Wait for a bite…".to_string(), Instant::now() + Duration::from_secs(2)));
@@ -24299,6 +24529,11 @@ impl super::GameState {
             self.handle_tool_use(wear);
         }
         let note = crate::item_actions::ItemNote::from_wire(out.note);
+        // A refused eat (not hungry, the food is gone, out of order) is no meal: its
+        // remaining bites, crumbs and munches stop with the request that asked.
+        if request.kind == crate::joiner_actions::Asked::Eat && !out.accepted {
+            crate::eating::cancel_refused(&mut self.eating, 0, out.seq);
+        }
         if request.kind == crate::joiner_actions::Asked::CreativeGive && !out.accepted && note == crate::item_actions::ItemNote::InventoryFull {
             self.toast = Some(("Inventory full — make room first".into(), Instant::now() + Duration::from_secs(3)));
         }
@@ -24325,7 +24560,7 @@ impl super::GameState {
                 }
                 crate::joiner_actions::Asked::UseBlock { .. } => self.block_use_feedback(&request, out),
                 crate::joiner_actions::Asked::Light { lighter, .. } => self.light_feedback(lighter, note),
-                crate::joiner_actions::Asked::Cast => self.line_cast(out.bite_after),
+                crate::joiner_actions::Asked::Cast => self.line_cast(out.seq, out.bite_after),
                 crate::joiner_actions::Asked::Reel => {
                     // The catch itself arrives as an `InventoryGrant`.
                     self.fire_challenge(crate::scenario::ChallengeEvent::CatchFish);
@@ -24343,7 +24578,11 @@ impl super::GameState {
             return;
         }
         // C3c-2 — a refused cast puts no line out.
-        if request.kind == crate::joiner_actions::Asked::Cast {
+        // ... only if it is THIS cast's refusal: a late one for an earlier cast
+        // would otherwise erase the newer line the server accepted.
+        if request.kind == crate::joiner_actions::Asked::Cast
+            && self.players[0].fishing.as_ref().is_some_and(|l| l.answers(out.seq))
+        {
             self.players[0].fishing = None;
         }
         // Living world S3 — a refused feast has no marker coming.

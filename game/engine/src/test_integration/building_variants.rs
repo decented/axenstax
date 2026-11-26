@@ -80,8 +80,8 @@ fn every_variant_is_registered_with_its_shape_and_its_materials_textures() {
     // (The living-world blocks follow the variants: 373..=375 in Tier 1, the Worn Path 376 in Tier 2 S3,
     // the Blighted Crop 377 in Tier 2 S8, the Commons Shelf 378 in Tier 2 S6, the Site Board 379 in Tier 2 S7,
     // the hand Lantern 380 in the off-hand release, slice 4, the Hearth 381 in Tier 3 S1, the Sawmill 382 and
-    // the Stone Mill 383 in Tier 3 S3, then the Bloomery 384 in S5.)
-    assert_eq!(reg.len(), bv::END_NEW_ID as usize + 12);
+    // the Stone Mill 383 in Tier 3 S3, the Bloomery 384 in S5, then main 0.2.42's Cobbled Deepslate 385.)
+    assert_eq!(reg.len(), bv::END_NEW_ID as usize + 13);
     assert_eq!(reg.get(block::WINDMILL_TURNING).name, "electricity:windmill_turning");
     assert_eq!(reg.get(block::STONE_SLAB).name, "genesis:stone_slab");
     assert_eq!(reg.get(block::OAK_DOOR).name, "genesis:oak_door");

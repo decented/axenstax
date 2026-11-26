@@ -406,7 +406,7 @@ A player who goes from world A to world B is an ordinary joiner in B:
 ## 5. The railway Gate (B7, B8, B11)
 
 ### 5.1 Parts
-- **`GATE_ARCH`** (block 391; reuses stone-brick layers): a frame 3 wide and 4 tall over one `TRACK` cell.
+- **`GATE_ARCH`** (block 392; reuses stone-brick layers): a frame 3 wide and 4 tall over one `TRACK` cell.
 - **One line early, a junction later (owner, B28).** The arch is an ordinary crafted block (stone bricks and
   track; the recipe is set at build) that anyone can make from the first day, in any world, whether or not it
   has Places or the turn. **A world may hold one working arch on that footing: one line to one friend's world.**
@@ -424,7 +424,7 @@ A player who goes from world A to world B is an ordinary joiner in B:
   world is running on a Keep, so moving a world onto a Keep changes its arches with no rebuilding. **Verify at
   slice start** how a world learns it is running on a Keep (`--keep-world`), and how a crossing joins a Keep
   world (its own way in, with the owner's chosen contacts, B25).
-- **`SIGNAL_LAMP`** (block 392; reuses the lamp layers): stands beside the track at the start of the run-up.
+- **`SIGNAL_LAMP`** (block 393; reuses the lamp layers): stands beside the track at the start of the run-up.
 - **The run-up**: at least 16 straight, level `TRACK` cells leading to the arch. At powered-rail speed that is about
   5 seconds, which is the time the client uses to reach the other world.
 - **The buffer**: the cell under the arch. A cart that is not crossing parks there, as at any terminus.

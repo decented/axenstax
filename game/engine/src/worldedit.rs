@@ -84,6 +84,10 @@ pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut 
     let [x, y, z] = pos;
     // Tier 3 S3 (review of C2) — a cell outside the world's height is no cell: `World::set_block` drops
     // the voxel write there, so nothing else (a device, a record, a notification) may follow it.
+    // pt1124 review 3 item 5 — a cell outside the column's height is no cell:
+    // `set_block` drops the write, and the meta, provenance and changed-cell
+    // list must not see it either (a placed bit at Y 384 conjured section 24, a
+    // phantom the save omits and the checkpoint refuses).
     if !(0..crate::world::WORLD_HEIGHT).contains(&y) {
         return false;
     }
@@ -110,6 +114,14 @@ pub fn write_cell(world: &mut World, pos: [i32; 3], new: BlockId, changed: &mut 
     // Tier 3 S3 (T §6.2) — an operator's write clears the free bit on every cell it writes, whatever the
     // block (a free block overwritten by another is not a free placement of the new one).
     world.clear_free_cell(x, y, z);
+    // pt1124 review 8 — a `/we` write is a player's: bedrock it puts down is
+    // placed (so Creative can break it again, `block::unbreakable`), and a
+    // cell it empties keeps no placed bit. Other blocks keep the bit as before.
+    if new == crate::block::BEDROCK {
+        world.set_placed(x, y, z, true);
+    } else if new == crate::block::AIR {
+        world.set_placed(x, y, z, false);
+    }
     if let Some(kind) = crate::power::device_kind_for_block(new) {
         world.insert_power_device(
             key,
@@ -423,6 +435,38 @@ mod tests {
         assert_eq!(n, 2);
         assert!(w.power_device_at((10, 4, 0)).is_some(), "pasted lever has a device");
         assert!(w.power_device_at((11, 4, 0)).is_some(), "pasted lamp has a device");
+    }
+
+    /// pt1124 review 8 — bedrock a `/we set` or a paste puts down is player-placed, so the
+    /// same Creative player can mine it again; a cell written to AIR keeps no placed bit.
+    #[test]
+    fn worldedit_bedrock_is_placed_and_air_clears_the_bit() {
+        let mut w = World::new();
+        region_set(&mut w, [0, 4, 0], [1, 4, 0], block::BEDROCK, &mut Vec::new());
+        assert!(w.is_placed(0, 4, 0) && w.is_placed(1, 4, 0));
+        assert!(!block::unbreakable(block::BEDROCK, true, w.is_placed(0, 4, 0)), "Creative can mine it");
+        let clip = Clipboard { dims: [1, 1, 1], blocks: vec![block::BEDROCK] };
+        clipboard_paste(&mut w, &clip, [5, 4, 0], &mut Vec::new());
+        assert!(w.is_placed(5, 4, 0), "pasted bedrock is placed too");
+        region_set(&mut w, [0, 4, 0], [1, 4, 0], block::AIR, &mut Vec::new());
+        assert!(!w.is_placed(0, 4, 0) && !w.is_placed(1, 4, 0), "an emptied cell keeps no placed bit");
+    }
+
+    /// pt1124 review 3 item 5 — a `/we` write above (or below) the column touches
+    /// nothing: no block, no placed bit, no section conjured, no changed cell.
+    #[test]
+    fn an_out_of_height_worldedit_cell_writes_nothing() {
+        let mut w = World::new();
+        let mut changed = Vec::new();
+        for y in [crate::world::WORLD_HEIGHT, 384, -1] {
+            assert!(!write_cell(&mut w, [0, y, 0], block::BEDROCK, &mut changed), "Y {y}");
+            assert!(!w.is_placed(0, y, 0), "Y {y}: no placed bit");
+            assert!(!w.has_chunk(0, y.div_euclid(16), 0), "Y {y}: no section conjured");
+        }
+        let clip = Clipboard { dims: [1, 1, 1], blocks: vec![block::BEDROCK] };
+        assert_eq!(clipboard_paste(&mut w, &clip, [0, 384, 0], &mut changed), 0);
+        assert!(!w.has_chunk(0, 24, 0), "a paste at Y 384 conjures no section 24");
+        assert!(changed.is_empty());
     }
 
     #[test]

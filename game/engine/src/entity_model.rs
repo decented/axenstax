@@ -32,6 +32,20 @@ pub struct SkinRenderOpts {
     /// MUST match what `skin_hit::ray_hit_avatar` and `skin_grid` are given, or
     /// the crosshair lands beside the arm on a slim avatar.
     pub arm_model: crate::skin_uv::ArmModel,
+    /// The armour this avatar wears (`armour_model`): boxes over its parts, drawn
+    /// with the held-item mesh (the block-texture entity pipeline). Only a body
+    /// whose armour the caller knows has any: the local player's own, in third
+    /// person and in split-screen.
+    pub worn: crate::armour_model::WornArmour,
+    /// The avatar is eating (the local player's own body only, `eating.rs`):
+    /// the eating hand rises to the mouth holding the food as it was when the
+    /// bite was taken, minus the bites so far.
+    pub eating: Option<crate::eating::AvatarEating>,
+    /// The hand whose Fishing Rod has its line cast out (the local player's, from
+    /// `fishing_view`): that rod is drawn without its baked line, float and hook,
+    /// and the builder reports where its tip is. A local drawing choice, never on
+    /// the wire.
+    pub rod_cast: Option<crate::viewmodel::HandSide>,
 }
 
 impl Default for SkinRenderOpts {
@@ -41,6 +55,9 @@ impl Default for SkinRenderOpts {
             edit_inflate: false,
             draw_overlay: true,
             arm_model: crate::skin_uv::ArmModel::Classic,
+            worn: crate::armour_model::NO_ARMOUR,
+            eating: None,
+            rod_cast: None,
         }
     }
 }
@@ -1455,6 +1472,24 @@ pub fn avatar_hand_anchor(side: crate::viewmodel::HandSide, arm_model: crate::sk
     Vec3::new(arm.origin.x, arm.origin.y - arm.size.y * 0.5, arm.origin.z)
 }
 
+/// Where a hand's item is in the avatar's model space, at rest: the hand anchor
+/// carried about the arm's pivot by the item's hold-pose lift
+/// (`HoldPose::arm_raise`), the same rotation the builder gives the arm and the
+/// drawn item when no walk, swing or bite is on it; a hanging item's body is a
+/// handle's height below that fist, as the builder hangs it. Carried lights sit here.
+pub fn avatar_held_point(
+    side: crate::viewmodel::HandSide,
+    arm_model: crate::skin_uv::ArmModel,
+    pose: crate::hold_pose::HoldPose,
+) -> Vec3 {
+    let arm = &player_model_for(arm_model)[side.arm_index()];
+    let fist = rot_x_about(avatar_hand_anchor(side, arm_model), arm.pivot, pose.arm_raise());
+    match pose {
+        crate::hold_pose::HoldPose::Hanging { handle } => fist - Vec3::new(0.0, handle, 0.0),
+        _ => fist,
+    }
+}
+
 /// Vertices for the LOCAL player's OWN avatar, gated by camera mode. In
 /// first-person the player sees the viewmodel hand instead, so this returns
 /// `(empty, empty)`; in any third-person mode it returns the same body + held
@@ -1469,24 +1504,53 @@ pub fn self_avatar_vertices(
     swing_progress: f32,
     time_ticks: u32,
     skin_layer: u32,
+    fade: f32,
+    registry: &crate::block::BlockRegistry,
+    arm_model: crate::skin_uv::ArmModel,
+    // The local player's own armour (`PlayerSlot::worn_armour`), drawn on the body.
+    worn: crate::armour_model::WornArmour,
+    // The local player eating (`eating.rs`): the food at the mouth, bitten.
+    eating: Option<crate::eating::AvatarEating>,
+) -> (Vec<Vertex>, Vec<Vertex>) {
+    let (skin, held, _) =
+        self_avatar_with_rod(mode, ps, swing_progress, time_ticks, skin_layer, fade, registry, arm_model, worn, eating, None);
+    (skin, held)
+}
+
+/// [`self_avatar_vertices`] with a Fishing Rod's line cast out of the hand
+/// `rod_cast`: that rod is drawn bare and the third result is its tip in world
+/// space (see [`build_player_avatar_vertices_framed`]).
+#[allow(clippy::too_many_arguments)]
+pub fn self_avatar_with_rod(
+    mode: crate::camera::CameraMode,
+    ps: &crate::protocol::PlayerState,
+    swing_progress: f32,
+    time_ticks: u32,
+    skin_layer: u32,
     // Phase 3 — self-avatar fade alpha [0,1] baked into the skin verts' light
     // channel for the `fs_avatar` screen-door dither. 1.0 = fully opaque.
     fade: f32,
     registry: &crate::block::BlockRegistry,
     arm_model: crate::skin_uv::ArmModel,
-) -> (Vec<Vertex>, Vec<Vertex>) {
+    // The local player's own armour (`PlayerSlot::worn_armour`), drawn on the body.
+    worn: crate::armour_model::WornArmour,
+    // The local player eating (`eating.rs`): the food at the mouth, bitten.
+    eating: Option<crate::eating::AvatarEating>,
+    rod_cast: Option<crate::viewmodel::HandSide>,
+) -> (Vec<Vertex>, Vec<Vertex>, Option<Vec3>) {
     if mode.is_third_person() {
-        build_player_avatar_vertices(
+        build_player_avatar_vertices_framed(
             ps,
             swing_progress,
             time_ticks,
             skin_layer,
             fade,
             registry,
-            arm_model,
+            SkinRenderOpts { arm_model, worn, eating, rod_cast, ..Default::default() },
+            observed_travel(ps, time_ticks),
         )
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), None)
     }
 }
 
@@ -1500,6 +1564,19 @@ fn rot_x_about(p: Vec3, pivot: Vec3, a: f32) -> Vec3 {
     let (s, c) = a.sin_cos();
     let (dy, dz) = (p.y - pivot.y, p.z - pivot.z);
     Vec3::new(p.x, pivot.y + dy * c - dz * s, pivot.z + dy * s + dz * c)
+}
+
+/// `p` turned about the vertical axis through `pivot` by `a` radians: the rotation
+/// that swings an arm held forward in toward the middle: a point in front of the
+/// pivot (toward -Z) goes toward -X for a positive angle (`eating::avatar_arm_yaw`
+/// is positive for the right arm, which lies on +X).
+pub(crate) fn rot_y_about(p: Vec3, pivot: Vec3, a: f32) -> Vec3 {
+    if a.abs() <= 0.001 {
+        return p;
+    }
+    let (s, c) = a.sin_cos();
+    let (dx, dz) = (p.x - pivot.x, p.z - pivot.z);
+    Vec3::new(pivot.x + dx * c + dz * s, p.y, pivot.z - dx * s + dz * c)
 }
 
 /// The most an airborne leg trails or leads (radians).
@@ -1628,7 +1705,28 @@ pub fn build_player_avatar_vertices_travelling(
     opts: SkinRenderOpts,
     travel: [f32; 2],
 ) -> (Vec<Vertex>, Vec<Vertex>) {
+    let (skin, held, _) =
+        build_player_avatar_vertices_framed(ps, swing_progress, time_ticks, skin_layer, fade, registry, opts, travel);
+    (skin, held)
+}
+
+/// [`build_player_avatar_vertices_travelling`] that also says where the tip of the
+/// Fishing Rod in the hand `opts.rod_cast` is, in world space (`None` when no such
+/// rod is held in the ordinary hand pose). One call makes the meshes and the tip,
+/// so the line leaves the very rod that was drawn.
+#[allow(clippy::too_many_arguments)]
+pub fn build_player_avatar_vertices_framed(
+    ps: &crate::protocol::PlayerState,
+    swing_progress: f32,
+    time_ticks: u32,
+    skin_layer: u32,
+    fade: f32,
+    registry: &crate::block::BlockRegistry,
+    opts: SkinRenderOpts,
+    travel: [f32; 2],
+) -> (Vec<Vertex>, Vec<Vertex>, Option<Vec3>) {
     use crate::protocol::player_flags;
+    let mut rod_tip = None;
     let mut skin_verts = Vec::new();
     let mut held_verts = Vec::new();
     let anim_time = time_ticks as f32 / 20.0; // seconds
@@ -1673,6 +1771,13 @@ pub fn build_player_avatar_vertices_travelling(
     // Each part's effective X rotation, as the part builder will apply it (the
     // override wins over the walk cycle). A held item rides its arm's entry.
     let mut part_angle = [0.0_f32; 6];
+    // The turn about the vertical axis through each part's pivot (only an eating
+    // arm has one), which the item in its hand and the armour on it follow.
+    let mut part_yaw = [0.0_f32; 6];
+    // The whole angle each part's skin is built with (the same value, plus the
+    // head's look pitch) and where it stands, for the armour over it.
+    let mut part_xrot = [0.0_f32; 6];
+    let mut part_origin = [Vec3::ZERO; 6];
     for (i, part) in parts.iter().enumerate() {
         let walk_swing = if ps.anim_state == 1 && part.animated {
             // Walk: alternating sinusoidal swing per part phase.
@@ -1704,14 +1809,34 @@ pub fn build_player_avatar_vertices_travelling(
         // item still rides the arm's own angle in every pose (`part_angle` below).
         if i == LEFT_ARM_INDEX || i == RIGHT_ARM_INDEX {
             let wire = if i == RIGHT_ARM_INDEX { main_wire } else { off_wire };
-            let lift = crate::hold_pose::hold_pose(crate::item_model::HeldItem::from_wire(wire)).arm_raise();
+            // The eating hand is posed for the food it is drawn with (the snapshot
+            // taken at the bite), not its slot, which may be empty by now.
+            let held = match opts.eating.filter(|e| e.side.arm_index() == i) {
+                Some(e) => e.held,
+                None => crate::item_model::HeldItem::from_wire(wire),
+            };
+            let lift = crate::hold_pose::hold_pose(held, registry).arm_raise();
             if lift != 0.0 {
                 arm_override = Some(arm_override.unwrap_or(walk_swing) + lift);
             }
         }
-        let pose = PartPose { walk_swing, head_pitch: ps.pitch, arm_override, ..Default::default() };
+        // Eating: the eating hand comes up to the mouth and chews, over whatever
+        // the arm was doing.
+        let mut arm_yaw = 0.0;
+        if let Some(e) = opts.eating.filter(|e| e.side.arm_index() == i) {
+            arm_override = Some(crate::eating::avatar_arm_angle(e.look, arm_override.unwrap_or(walk_swing)));
+            // ... and swings in across the body so the food comes to the mouth.
+            arm_yaw = crate::eating::avatar_arm_yaw(e.look, e.side);
+        }
+        let pose = PartPose { walk_swing, head_pitch: ps.pitch, arm_override, arm_yaw, ..Default::default() };
         if let Some(slot) = part_angle.get_mut(i) {
             *slot = arm_override.unwrap_or(walk_swing);
+        }
+        if let Some(slot) = part_yaw.get_mut(i) {
+            *slot = arm_yaw;
+        }
+        if let Some(slot) = part_xrot.get_mut(i) {
+            *slot = arm_override.unwrap_or(walk_swing) + if part.pitch_tracks_look { ps.pitch } else { 0.0 };
         }
         // Limbs-apart displaces the part in MODEL space. The part builder applies
         // R_y(yaw) then translates by entity_pos, so the offset must be rotated
@@ -1727,6 +1852,9 @@ pub fn build_player_avatar_vertices_travelling(
                 off[1],
                 off[0] * sin_y + off[2] * cos_y,
             );
+        if let Some(slot) = part_origin.get_mut(i) {
+            *slot = part_pos;
+        }
         // Base body layer (solid).
         build_skin_part_vertices(&mut skin_verts, part, &base_uv[i], 0.0, part_pos, yaw, pose, skin_layer, fade);
         // Overlay layer (hat/jacket/sleeve/leg2), inflated just outside the base.
@@ -1754,16 +1882,40 @@ pub fn build_player_avatar_vertices_travelling(
     // the part-builder transform order so the item rides the hand in every pose.
     let (sin_y, cos_y) = yaw.sin_cos();
     for (side, held) in [(crate::viewmodel::HandSide::Right, main_wire), (crate::viewmodel::HandSide::Left, off_wire)] {
-        let held = crate::item_model::HeldItem::from_wire(held);
+        let mut held = crate::item_model::HeldItem::from_wire(held);
+        // The eating hand shows the food as it was when the bite was taken (its
+        // slot may be empty or show the next item by now), minus its bites.
+        let eating = opts.eating.filter(|e| e.side == side);
+        if let Some(e) = eating {
+            held = e.held;
+        }
         if held.is_empty() {
             continue;
         }
+        let rod_out = opts.rod_cast == Some(side) && held.tool == Some(crate::crafting::ToolType::FishingRod);
+        let held = held.with_line_out(rod_out);
         let arm = &parts[side.arm_index()];
         let hand_anchor = avatar_hand_anchor(side, opts.arm_model);
         let arm_pivot = arm.pivot;
         let x_rot = part_angle[side.arm_index()];
-        let mut item_verts = crate::item_model::held_item_mesh(held, registry, side);
-        let pose = crate::hold_pose::hold_pose(held);
+        // The sprite grip is measured on the whole item, so a bitten food stays
+        // where it was in the fist as its bites come off (the bitten mesh and the
+        // grip are cached per food and bite stage: not rebuilt every frame).
+        let (mut item_verts, whole_y) = match eating {
+            Some(e) if e.look.bites > 0 => (
+                crate::eating::eaten_item_mesh(held, registry, side, e.look.bites),
+                crate::eating::grip_bounds(held, registry, side),
+            ),
+            _ => {
+                let whole = crate::item_model::held_item_mesh(held, registry, side);
+                let y = whole
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.position[1]), a.1.max(v.position[1])));
+                (whole, y)
+            }
+        };
+        let x_yaw = part_yaw[side.arm_index()];
+        let pose = crate::hold_pose::hold_pose(held, registry);
         // Off-hand release (slice 5) — a shield is placed by its own pose (worn on
         // the outside of the forearm, or lifted in front of the raised arm), not
         // hung from the hand anchor.
@@ -1799,19 +1951,54 @@ pub fn build_player_avatar_vertices_travelling(
             held_verts.extend(item_verts);
             continue;
         }
+        // A held sprite (a torch, bread): gripped by its foot in the fist, standing upright
+        // above it. The hand carries it through the arm's own angle (the forearm is lifted
+        // by `SPRITE_ARM_RAISE` above, so the item stands out in front of it), but the card
+        // itself stays upright, like the lantern, with a fifth of its height under the fist.
+        if pose == crate::hold_pose::HoldPose::Sprite {
+            let fist = rot_y_about(rot_x_about(hand_anchor, arm_pivot, x_rot), arm_pivot, x_yaw);
+            let (lo, hi) = whole_y;
+            let grip = Vec3::new(0.0, crate::hold_pose::sprite_grip_shift(lo, hi), 0.0);
+            for v in &mut item_verts {
+                let p = rotate_model_yaw(Vec3::from(v.position) + fist + grip, (sin_y, cos_y));
+                v.position = [p.x + foot_pos.x, p.y + foot_pos.y, p.z + foot_pos.z];
+            }
+            held_verts.extend(item_verts);
+            continue;
+        }
         for v in &mut item_verts {
             // Translate local-space item to the hand anchor, then swing it with the arm.
-            let p = rot_x_about(Vec3::from(v.position) + hand_anchor, arm_pivot, x_rot);
+            let p = rot_y_about(rot_x_about(Vec3::from(v.position) + hand_anchor, arm_pivot, x_rot), arm_pivot, x_yaw);
             // Yaw about Y, then translate to foot position.
             let p = rotate_model_yaw(p, (sin_y, cos_y));
             v.position = [p.x + foot_pos.x, p.y + foot_pos.y, p.z + foot_pos.z];
         }
+        if rod_out {
+            // The same transform as the mesh's, applied to the rod's tip.
+            let p = rot_y_about(rot_x_about(crate::held_tool_model::rod_tip_local(side) + hand_anchor, arm_pivot, x_rot), arm_pivot, x_yaw);
+            let p = rotate_model_yaw(p, (sin_y, cos_y));
+            rod_tip = Some(p + foot_pos);
+        }
         held_verts.extend(item_verts);
     }
 
-    // ARMOUR HOOK: overlay armour-layer meshes here when armour rendering lands (design §3 non-goal).
+    // Worn armour: boxes over each part, through the same angle and yaw the part's
+    // skin was built with, into the entity (block-texture) mesh with the held items.
+    // They never fade, so a body that is dithering out (the camera pulled in close)
+    // takes its armour off rather than leave plates floating across the view.
+    //
+    // BRIDGE: only a body whose caller knows its armour wears any (`opts.worn`: the
+    // local player's own, third person and split-screen). A remote peer's armour is
+    // not on the avatar wire (`PlayerState` has no field for it and a field means a
+    // protocol bump), so peers draw bare; replace with their worn set when the wire
+    // carries it.
+    if fade >= WORN_ARMOUR_MIN_FADE && opts.worn.iter().any(Option::is_some) {
+        for (i, part) in parts.iter().enumerate().take(part_xrot.len()) {
+            crate::armour_model::push_worn_part(&mut held_verts, i, part, &opts.worn, part_xrot[i], part_yaw[i], yaw, part_origin[i]);
+        }
+    }
 
-    (skin_verts, held_verts)
+    (skin_verts, held_verts, rod_tip)
 }
 
 /// The WORN avatar — parts at rest, Minecraft-exact overlay inflate, clothes on.
@@ -1827,6 +2014,30 @@ pub fn build_player_avatar_vertices(
     registry: &crate::block::BlockRegistry,
     arm_model: crate::skin_uv::ArmModel,
 ) -> (Vec<Vertex>, Vec<Vertex>) {
+    build_player_avatar_vertices_worn(
+        ps,
+        swing_progress,
+        time_ticks,
+        skin_layer,
+        fade,
+        registry,
+        arm_model,
+        crate::armour_model::NO_ARMOUR,
+    )
+}
+
+/// [`build_player_avatar_vertices`] wearing `worn` (see [`SkinRenderOpts::worn`]).
+#[allow(clippy::too_many_arguments)]
+pub fn build_player_avatar_vertices_worn(
+    ps: &crate::protocol::PlayerState,
+    swing_progress: f32,
+    time_ticks: u32,
+    skin_layer: u32,
+    fade: f32,
+    registry: &crate::block::BlockRegistry,
+    arm_model: crate::skin_uv::ArmModel,
+    worn: crate::armour_model::WornArmour,
+) -> (Vec<Vertex>, Vec<Vertex>) {
     build_player_avatar_vertices_travelling(
         ps,
         swing_progress,
@@ -1834,10 +2045,15 @@ pub fn build_player_avatar_vertices(
         skin_layer,
         fade,
         registry,
-        SkinRenderOpts { arm_model, ..Default::default() },
+        SkinRenderOpts { arm_model, worn, ..Default::default() },
         observed_travel(ps, time_ticks),
     )
 }
+
+/// Below this fade alpha (the self-avatar dithers out as the camera pulls in) the
+/// worn armour is left off: it is drawn unfaded, so it would float where the body
+/// is nearly gone.
+const WORN_ARMOUR_MIN_FADE: f32 = 0.5;
 
 /// Build vertices for every dropped-item entity. Each item is drawn by the one
 /// item model (`item_model::item_look`): a small floating cube, or a flat
@@ -1885,7 +2101,42 @@ fn push_item_drop(
             push_item_drop_sprite(verts, layer, pos, anim_time, light)
         }
         crate::item_model::ItemLook::Lantern => push_item_drop_lantern(verts, registry, pos, anim_time, light),
+        crate::item_model::ItemLook::Armour { slot, material } => {
+            push_item_drop_armour(verts, slot, material, pos, anim_time, light)
+        }
     }
+}
+
+/// Emit one dropped armour piece: its small model (`armour_model::drop_mesh`, foot
+/// at the origin) bobbing and spinning like the drop cube, its foot as high above
+/// the ground as the cube's.
+fn push_item_drop_armour(
+    verts: &mut Vec<Vertex>,
+    slot: crate::armour::ArmourSlot,
+    material: crate::armour::ArmourMaterial,
+    pos: Vec3,
+    anim_time: f32,
+    light: (f32, f32),
+) {
+    let verts_start = verts.len();
+    let bob = (anim_time * 2.0).sin() * 0.06;
+    let yaw = anim_time * 0.9;
+    // The drop cube's foot is 0.08 up (centre 0.18, half size 0.1).
+    let foot = pos + Vec3::new(0.0, 0.08 + bob, 0.0);
+    let (sin_y, cos_y) = yaw.sin_cos();
+    let spin = |p: Vec3| Vec3::new(p.x * cos_y - p.z * sin_y, p.y, p.x * sin_y + p.z * cos_y);
+    // The model is built once per slot and material; its vertices go straight into
+    // the viewport's buffer, turned and lifted on the way.
+    crate::armour_model::with_drop_mesh(slot, material, |mesh| {
+        verts.reserve(mesh.len());
+        verts.extend(mesh.iter().map(|v| {
+            let mut v = *v;
+            v.position = (spin(Vec3::from(v.position)) + foot).to_array();
+            v.normal = spin(Vec3::from(v.normal)).to_array();
+            v
+        }));
+    });
+    apply_light_channels(&mut verts[verts_start..], light);
 }
 
 /// Emit one dropped hand lantern: its small model (`lantern::drop_mesh`) bobbing and
@@ -2542,11 +2793,16 @@ pub struct PartPose {
     /// `[1,1,1]` (the default) is a no-op and is skipped entirely, so every
     /// existing avatar/mob/cart emit stays byte-identical to pre-Phase-C output.
     pub scale: [f32; 3],
+    /// A turn about the VERTICAL axis through the part's pivot, applied after the X
+    /// rotation (radians; positive swings a forward-pointing part toward +x): the
+    /// eating arm's swing in to the mouth. Zero (the default) is skipped, so every
+    /// other emit is unchanged.
+    pub arm_yaw: f32,
 }
 
 impl Default for PartPose {
     fn default() -> Self {
-        Self { walk_swing: 0.0, head_pitch: 0.0, arm_override: None, scale: [1.0; 3] }
+        Self { walk_swing: 0.0, head_pitch: 0.0, arm_override: None, scale: [1.0; 3], arm_yaw: 0.0 }
     }
 }
 
@@ -3030,6 +3286,14 @@ fn build_skin_part_vertices(
             let dz = c.z - pivot.z;
             c.y = pivot.y + dy * cos_a - dz * sin_a;
             c.z = pivot.z + dy * sin_a + dz * cos_a;
+        }
+    }
+
+    // The arm's swing about the vertical axis through its pivot (eating).
+    if pose.arm_yaw.abs() > 0.001 {
+        let pivot = part.pivot;
+        for c in &mut corners {
+            *c = rot_y_about(*c, pivot, pose.arm_yaw);
         }
     }
 
@@ -3641,7 +3905,8 @@ mod tests {
             glam::Vec3::new(-10.0, 65.0, 0.0),
             |_| (1.0, 0.0),
         );
-        assert_eq!(verts.len(), 2 * 36, "tool + armour each render one drop cube");
+        let boots = crate::armour_model::drop_mesh(crate::armour::ArmourSlot::Boots, crate::armour::ArmourMaterial::Diamond);
+        assert_eq!(verts.len(), 36 + boots.len(), "a tool is one drop cube and armour its own small model");
     }
 
     #[test]
@@ -4306,13 +4571,13 @@ mod tests {
         let ps = avatar_state(item_kind::EMPTY, 0, 0);
 
         // First-person: no self-avatar body (the first-person hand draws instead).
-        let (skin_fp, held_fp) = self_avatar_vertices(CameraMode::FirstPerson, &ps, 0.0, 10, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic);
+        let (skin_fp, held_fp) = self_avatar_vertices(CameraMode::FirstPerson, &ps, 0.0, 10, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
         assert!(skin_fp.is_empty(), "first-person draws no self-avatar body");
         assert!(held_fp.is_empty(), "first-person self-avatar carries no held mesh");
 
         // Third-person: the full body mesh (same 432 verts a remote peer draws).
         for mode in [CameraMode::OverShoulder, CameraMode::OrbitBehind] {
-            let (skin, _held) = self_avatar_vertices(mode, &ps, 0.0, 10, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic);
+            let (skin, _held) = self_avatar_vertices(mode, &ps, 0.0, 10, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
             assert_eq!(skin.len(), 432, "third-person draws the player's own body ({mode:?})");
         }
     }
@@ -4324,7 +4589,7 @@ mod tests {
         let reg = crate::block::BlockRegistry::new();
         // Holding a tool → the held sub-mesh appears in third-person (.1), like a remote.
         let ps = avatar_state(item_kind::TOOL, 2, 0);
-        let (_skin, held) = self_avatar_vertices(CameraMode::OverShoulder, &ps, 0.0, 10, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic);
+        let (_skin, held) = self_avatar_vertices(CameraMode::OverShoulder, &ps, 0.0, 10, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
         assert_eq!(held.len(), 36, "third-person self-avatar shows the held tool");
     }
 
@@ -4359,12 +4624,12 @@ mod tests {
         assert!(!only_main.is_empty() && !only_off.is_empty());
         assert_eq!(both.len(), only_main.len() + only_off.len(), "one item per hand, nothing else");
         // Model space (yaw 0): the body centre is x = 0, the right arm's hand
-        // anchor x = +0.375 and the left's -0.375; a held sprite sits outside.
+        // anchor x = +0.375 and the left's -0.375; a held sprite is gripped in the fist.
         let (right, left): (Vec<_>, Vec<_>) = both.iter().copied().partition(|v| v.position[0] > 0.0);
         assert_eq!(right.len(), only_main.len(), "the main item is all on the right of the body centre");
         assert_eq!(left.len(), only_off.len(), "the off-hand item is all on the left");
         assert!(centre_x(&right) > 0.3, "the right item's centre is at the right hand: {}", centre_x(&right));
-        assert!(centre_x(&left) < -0.5, "the off-hand sprite is outside the left hand: {}", centre_x(&left));
+        assert!(centre_x(&left) < -0.3, "the off-hand sprite is in the left fist: {}", centre_x(&left));
         // The off-hand item sits where the same item sits in the right hand,
         // mirrored about the body centre (a sprite's own art is not symmetric, so
         // a few hundredths of slack).
@@ -4398,14 +4663,14 @@ mod tests {
         let reg = crate::block::BlockRegistry::new();
         let ps = avatar_state(item_kind::EMPTY, 0, 0);
         // Opaque (fade 1.0): every skin vert is full-bright.
-        let (opaque, _) = self_avatar_vertices(CameraMode::OrbitBehind, &ps, 0.0, 0, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic);
+        let (opaque, _) = self_avatar_vertices(CameraMode::OrbitBehind, &ps, 0.0, 0, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
         assert!(!opaque.is_empty(), "third-person builds self-avatar geometry");
         assert!(
             opaque.iter().all(|v| (v.light - 1.0).abs() < 1e-6),
             "fade 1.0 → full-bright (light==1.0) on every skin vert"
         );
         // Faded (0.5): every skin vert carries the fade alpha in its light channel.
-        let (faded, _) = self_avatar_vertices(CameraMode::OrbitBehind, &ps, 0.0, 0, 0, 0.5, &reg, crate::skin_uv::ArmModel::Classic);
+        let (faded, _) = self_avatar_vertices(CameraMode::OrbitBehind, &ps, 0.0, 0, 0, 0.5, &reg, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
         assert!(!faded.is_empty());
         assert!(
             faded.iter().all(|v| (v.light - 0.5).abs() < 1e-6),
@@ -4419,7 +4684,7 @@ mod tests {
         use crate::protocol::item_kind;
         let reg = crate::block::BlockRegistry::new();
         let ps = avatar_state(item_kind::EMPTY, 0, 0);
-        let (v, _) = self_avatar_vertices(CameraMode::FirstPerson, &ps, 0.0, 0, 0, 0.3, &reg, crate::skin_uv::ArmModel::Classic);
+        let (v, _) = self_avatar_vertices(CameraMode::FirstPerson, &ps, 0.0, 0, 0, 0.3, &reg, crate::skin_uv::ArmModel::Classic, crate::armour_model::NO_ARMOUR, None);
         assert!(v.is_empty(), "first-person draws no self-avatar, faded or not");
     }
 
@@ -4524,6 +4789,45 @@ mod tests {
         ps
     }
 
+    #[test]
+    fn a_cast_rod_is_drawn_bare_and_reports_the_tip_its_line_hangs_from() {
+        use crate::crafting::{Tool, ToolMaterial, ToolType};
+        use crate::protocol::HeldWire;
+        use crate::viewmodel::HandSide;
+        let reg = crate::block::BlockRegistry::new();
+        let rod = HeldWire::of(Some(&crate::item::Item::Tool(Tool::new(ToolType::FishingRod, ToolMaterial::Wood))));
+        let string = crate::held_tool_model::centre_paint(TEX_ITEM_STRING);
+        let on_line = |v: &[Vertex]| -> Vec<Vec3> {
+            v.iter().filter(|q| q.tex_layer == string.layer && q.uv == string.uv()).map(|q| Vec3::from(q.position)).collect()
+        };
+        for (side, main, off) in [(HandSide::Right, rod, HeldWire::EMPTY), (HandSide::Left, HeldWire::EMPTY, rod)] {
+            // Idle, mid-walk, and a swing, the pose the arm is in.
+            for (anim, ticks, swing) in [(0u8, 0u32, 0.0f32), (1, 13, 0.0), (1, 5, 0.0), (0, 0, 0.5)] {
+                let ps = posed(anim, false, main, off);
+                let rigged = build_player_avatar_vertices_framed(&ps, swing, ticks, 0, 1.0, &reg, SkinRenderOpts::default(), [0.0, 0.0]);
+                assert!(rigged.2.is_none(), "no cast, no tip");
+                let cast = SkinRenderOpts { rod_cast: Some(side), ..Default::default() };
+                let (_, bare, tip) = build_player_avatar_vertices_framed(&ps, swing, ticks, 0, 1.0, &reg, cast, [0.0, 0.0]);
+                let tip = tip.expect("the cast hand holds a rod");
+                assert_eq!(rigged.1.len() - bare.len(), 3 * 36, "{side:?} {anim} {ticks}: the cast rod is bare");
+                let line = on_line(&rigged.1);
+                let near = line.iter().map(|p| p.distance(tip)).fold(f32::MAX, f32::min);
+                assert!(near < 0.02, "{side:?} anim {anim} ticks {ticks} swing {swing}: the tip is {near} from where the baked line hung");
+                // The other hand's rod, or none, reports nothing.
+                let other = SkinRenderOpts { rod_cast: Some(side.opposite()), ..Default::default() };
+                let (_, same, none) = build_player_avatar_vertices_framed(&ps, swing, ticks, 0, 1.0, &reg, other, [0.0, 0.0]);
+                assert!(none.is_none() && same.len() == rigged.1.len(), "only the cast hand's rod changes");
+            }
+        }
+        // The self avatar hands the tip back in third person only.
+        let ps = posed(0, false, rod, HeldWire::EMPTY);
+        let arm = crate::skin_uv::ArmModel::Classic;
+        let third = self_avatar_with_rod(crate::camera::CameraMode::OrbitBehind, &ps, 0.0, 0, 0, 1.0, &reg, arm, crate::armour_model::NO_ARMOUR, None, Some(HandSide::Right));
+        assert!(third.2.is_some());
+        let first = self_avatar_with_rod(crate::camera::CameraMode::FirstPerson, &ps, 0.0, 0, 0, 1.0, &reg, arm, crate::armour_model::NO_ARMOUR, None, Some(HandSide::Right));
+        assert!(first.0.is_empty() && first.1.is_empty() && first.2.is_none());
+    }
+
     /// The torch's centroid in the `side` hand, in model space, for a pose. With
     /// `guard_other` the OTHER hand holds a raised shield (its arm lifted).
     fn torch_centroid(side: crate::viewmodel::HandSide, anim_state: u8, ticks: u32, swing: f32, guard_other: bool) -> Vec3 {
@@ -4570,8 +4874,11 @@ mod tests {
         for side in [HandSide::Right, HandSide::Left] {
             let arm = &arms[side.arm_index()];
             let hand = avatar_hand_anchor(side, crate::skin_uv::ArmModel::Classic);
-            // Where the torch sits from the hand at rest.
-            let rest = torch_centroid(side, 0, 0, 0.0, false) - hand;
+            // A held torch (`HoldPose::Sprite`) is gripped by its foot in the fist: the forearm
+            // lifts `SPRITE_ARM_RAISE` on top of the pose, the card stays upright. Where the torch
+            // sits from the lifted fist, at rest.
+            let raise = crate::hold_pose::SPRITE_ARM_RAISE;
+            let rest = torch_centroid(side, 0, 0, 0.0, false) - rot_x(hand, arm.pivot, raise);
             for (label, anim, ticks, swing, guard_other) in poses {
                 // The swing is the main hand's (right arm) only.
                 let swing = if side == HandSide::Right { swing } else { 0.0 };
@@ -4583,7 +4890,7 @@ mod tests {
                     _ => 0.0,
                 };
                 let got = torch_centroid(side, anim, ticks, swing, guard_other);
-                let want = rot_x(hand + rest, arm.pivot, angle);
+                let want = rot_x(hand, arm.pivot, angle + raise) + rest;
                 assert!(
                     (got - want).length() < 0.03,
                     "{side:?} hand, {label} (arm angle {angle:.2}): the torch is {got:?}, the hand carries it to {want:?}"
@@ -5284,5 +5591,149 @@ mod drop_look_tests {
         // Its foot is as high above the ground as the drop cube's foot (0.08 up at rest).
         let foot = lantern.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min) - 10.4;
         assert!((foot - 0.08).abs() < 0.03, "it sits where the cube sits, foot {foot}");
+    }
+}
+
+#[cfg(test)]
+mod worn_armour_tests {
+    use super::*;
+    use crate::armour::ArmourMaterial;
+    use crate::armour_model::{WornArmour, NO_ARMOUR};
+    use crate::skin_uv::ArmModel;
+
+    /// A player at the origin facing so the builder emits MODEL space (the
+    /// workshop mannequin's trick): `yaw` -pi/2.
+    fn ps(anim_state: u8, pitch: f32) -> crate::protocol::PlayerState {
+        crate::protocol::PlayerState {
+            player_index: 0, x: 0.0, y: 0.0, z: 0.0, yaw: -std::f32::consts::FRAC_PI_2, pitch, health: 20.0,
+            held_kind: 0, held_id: 0, anim_state, flags: 0, skin_key: 0,
+            held_tool: crate::protocol::HeldWire::NO_TOOL, off_kind: 0, off_id: 0, off_tool: crate::protocol::HeldWire::NO_TOOL,
+        }
+    }
+
+    fn build(ps: &crate::protocol::PlayerState, ticks: u32, fade: f32, arm: ArmModel, worn: WornArmour) -> (Vec<Vertex>, Vec<Vertex>) {
+        let registry = crate::block::BlockRegistry::new();
+        build_player_avatar_vertices_with(ps, 0.0, ticks, 0, fade, &registry, SkinRenderOpts { arm_model: arm, worn, ..Default::default() })
+    }
+
+    fn bounds(v: &[Vertex]) -> (Vec3, Vec3) {
+        v.iter().fold((Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)), |(lo, hi), v| {
+            (lo.min(Vec3::from(v.position)), hi.max(Vec3::from(v.position)))
+        })
+    }
+
+    #[test]
+    fn a_full_set_is_drawn_outside_the_clothes_overlay() {
+        let state = ps(0, 0.0);
+        for arm in [ArmModel::Classic, ArmModel::Slim] {
+            let (skin, bare) = build(&state, 0, 1.0, arm, NO_ARMOUR);
+            assert!(bare.is_empty(), "no armour, no held item: nothing in the entity mesh");
+            let (_, plated) = build(&state, 0, 1.0, arm, [Some(ArmourMaterial::Diamond); 4]);
+            assert!(!plated.is_empty(), "{arm:?}: a worn set is drawn");
+            let (skin_lo, skin_hi) = bounds(&skin);
+            let (lo, hi) = bounds(&plated);
+            assert!(hi.y > skin_hi.y + 0.01, "{arm:?}: the helmet is over the hat");
+            assert!(hi.x > skin_hi.x + 0.01 && lo.x < skin_lo.x - 0.01, "{arm:?}: the shoulder caps are outside the sleeves");
+            assert!(hi.z > skin_hi.z + 0.01 && lo.z < skin_lo.z - 0.01, "{arm:?}: the plates stand off front and back");
+        }
+    }
+
+    #[test]
+    fn worn_armour_follows_the_limb_it_covers() {
+        // Walking: the legs turn about their hips by the same angle their skin does,
+        // so boots turn with them; the head does not, so a helmet stays put.
+        let boots: WornArmour = [None, None, None, Some(ArmourMaterial::Iron)];
+        let helmet: WornArmour = [Some(ArmourMaterial::Iron), None, None, None];
+        let (idle, walk, ticks) = (ps(0, 0.0), ps(1, 0.0), 13);
+        let (_, rest) = build(&idle, ticks, 1.0, ArmModel::Classic, boots);
+        let (_, stride) = build(&walk, ticks, 1.0, ArmModel::Classic, boots);
+        assert_eq!(rest.len(), stride.len());
+        let parts = player_model_for(ArmModel::Classic);
+        let t = ticks as f32 / 20.0;
+        let angle = |i: usize| (t * 2.5 + parts[i].phase * std::f32::consts::TAU).sin() * 0.4;
+        let half = rest.len() / 2;
+        for (n, (a, b)) in rest.iter().zip(&stride).enumerate() {
+            let leg = if n < half { 4 } else { 5 };
+            let want = rot_x_about(Vec3::from(a.position), parts[leg].pivot, angle(leg));
+            assert!((want - Vec3::from(b.position)).length() < 1e-4, "vertex {n} of leg {leg}");
+        }
+        assert!(angle(4).abs() > 0.2 && angle(5).abs() > 0.2, "the test walks far enough to see it");
+        let (_, head_rest) = build(&idle, ticks, 1.0, ArmModel::Classic, helmet);
+        let (_, head_walk) = build(&walk, ticks, 1.0, ArmModel::Classic, helmet);
+        assert!(head_rest.iter().zip(&head_walk).all(|(a, b)| a.position == b.position), "a helmet does not swing");
+    }
+
+    #[test]
+    fn a_helmet_nods_with_the_head() {
+        let helmet: WornArmour = [Some(ArmourMaterial::Iron), None, None, None];
+        let (_, level) = build(&ps(0, 0.0), 0, 1.0, ArmModel::Classic, helmet);
+        let (_, nodding) = build(&ps(0, 0.5), 0, 1.0, ArmModel::Classic, helmet);
+        let pivot = player_model_for(ArmModel::Classic)[0].pivot;
+        for (a, b) in level.iter().zip(&nodding) {
+            let want = rot_x_about(Vec3::from(a.position), pivot, 0.5);
+            assert!((want - Vec3::from(b.position)).length() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn a_body_that_is_fading_out_takes_its_armour_off() {
+        let set = [Some(ArmourMaterial::Iron); 4];
+        assert!(build(&ps(0, 0.0), 0, 0.3, ArmModel::Classic, set).1.is_empty());
+        assert!(!build(&ps(0, 0.0), 0, 1.0, ArmModel::Classic, set).1.is_empty());
+    }
+
+    #[test]
+    fn the_third_person_self_avatar_wears_its_own_set_and_first_person_shows_none() {
+        let registry = crate::block::BlockRegistry::new();
+        let set = [Some(ArmourMaterial::Chainmail); 4];
+        let state = ps(0, 0.0);
+        let third = self_avatar_vertices(crate::camera::CameraMode::OrbitBehind, &state, 0.0, 0, 0, 1.0, &registry, ArmModel::Classic, set, None);
+        assert!(!third.1.is_empty());
+        let first = self_avatar_vertices(crate::camera::CameraMode::FirstPerson, &state, 0.0, 0, 0, 1.0, &registry, ArmModel::Classic, set, None);
+        assert!(first.0.is_empty() && first.1.is_empty());
+        let bare = self_avatar_vertices(crate::camera::CameraMode::OrbitBehind, &state, 0.0, 0, 0, 1.0, &registry, ArmModel::Classic, NO_ARMOUR, None);
+        assert!(bare.1.is_empty(), "a bare body wears nothing");
+    }
+    /// The centre of the food the eating hand holds, in the body's model space
+    /// (the mannequin's trick: yaw -pi/2 emits model space), at `progress` of the eat.
+    fn food_centre(hand: crate::hands::Hand, progress: f32, arm: ArmModel) -> Vec3 {
+        let registry = crate::block::BlockRegistry::new();
+        let food = crate::item_model::HeldItem::of(&crate::item::Item::Material(crate::item::MaterialId::CookedBeef));
+        let eating = crate::eating::Eating::at_progress(food, hand, 0, progress).avatar();
+        let (_, held) = build_player_avatar_vertices_with(
+            &ps(0, 0.0),
+            0.0,
+            0,
+            0,
+            1.0,
+            &registry,
+            SkinRenderOpts { arm_model: arm, eating: Some(eating), ..Default::default() },
+        );
+        assert!(!held.is_empty(), "the food is drawn");
+        let sum = held.iter().fold(Vec3::ZERO, |a, v| a + Vec3::from(v.position));
+        sum / held.len() as f32
+    }
+
+    #[test]
+    fn the_eating_hand_holds_the_food_in_front_of_the_mouth_on_its_own_side_of_the_body() {
+        // Both hands, both arm widths: the food ends up in front of the face, on the
+        // centreline (not 0.4 out beside the shoulder), at the height of the head and
+        // where the crumbs start, and it is drawn in the raised hand, not the other.
+        let bite = Vec3::new(0.0, crate::eating::AVATAR_BITE_HEIGHT, -crate::eating::AVATAR_BITE_FORWARD);
+        for arm in [ArmModel::Classic, ArmModel::Slim] {
+            for hand in [crate::hands::Hand::Main, crate::hands::Hand::Off] {
+                let c = food_centre(hand, 0.5, arm);
+                assert!(c.distance(bite) < 0.22, "{hand:?} {arm:?}: the food is at {c:?}, the bite at {bite:?}");
+                assert!(c.x.abs() < 0.12, "{hand:?}: on the centreline, not at the shoulder's side: {c:?}");
+            }
+        }
+        // At rest the hand hangs at its own side (the right arm on +x, the left on -x).
+        let rest_r = food_centre(crate::hands::Hand::Main, 0.0, ArmModel::Classic);
+        let rest_l = food_centre(crate::hands::Hand::Off, 0.0, ArmModel::Classic);
+        assert!(rest_r.x > 0.25 && rest_l.x < -0.25, "{rest_r:?} {rest_l:?}");
+        // The raised hand comes in from its own side: the right hand's food is never
+        // on the left of the left hand's.
+        let (r, l) = (food_centre(crate::hands::Hand::Main, 0.4, ArmModel::Classic), food_centre(crate::hands::Hand::Off, 0.4, ArmModel::Classic));
+        assert!(r.x >= l.x - 1e-4, "{r:?} {l:?}");
     }
 }

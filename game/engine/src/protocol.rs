@@ -1030,6 +1030,16 @@ impl HeldWire {
     /// The wire form of what a hand holds (`None`: empty).
     pub fn of(item: Option<&crate::item::Item>) -> Self {
         let Some(item) = item else { return Self::EMPTY };
+        // An armour piece and a Plan are not in the `ItemRef` pair (it is the
+        // possession claim too): the avatar says them with its own kinds.
+        match item {
+            crate::item::Item::Armour(piece) => {
+                let (id, material) = crate::inventory::held_armour_to_wire(piece);
+                return HeldWire { kind: item_kind::ARMOUR, id, tool: material };
+            }
+            crate::item::Item::Plan(_) => return HeldWire { kind: item_kind::PLAN, id: 0, tool: HeldWire::NO_TOOL },
+            _ => {}
+        }
         let (kind, id) = crate::inventory::item_to_ref(item).to_wire();
         HeldWire { kind, id, tool: crate::inventory::held_tool_to_wire(item) }
     }
@@ -1044,6 +1054,21 @@ impl HeldWire {
             return None;
         }
         crate::inventory::tool_type_from_held_wire(self.tool)
+    }
+
+    /// The armour piece this hand holds (`item_kind::ARMOUR`: the id is its slot,
+    /// the tool byte its material); `None` for any other hand, and for a slot or
+    /// material this build doesn't know (a newer peer: draw nothing).
+    pub fn armour(self) -> Option<(crate::armour::ArmourSlot, crate::armour::ArmourMaterial)> {
+        if self.kind != item_kind::ARMOUR {
+            return None;
+        }
+        crate::inventory::held_armour_from_wire(self.id, self.tool)
+    }
+
+    /// Whether this hand holds a Plan (`item_kind::PLAN`, id 0).
+    pub fn is_plan(self) -> bool {
+        self.kind == item_kind::PLAN
     }
 }
 
@@ -1063,6 +1088,15 @@ pub mod item_kind {
     /// placeholder where a joiner's own window names it
     /// (`inventory::PlanDecode::Marker`).
     pub const PLAN: u8 = 4;
+    /// 2026-11-25 — an armour piece in a hand of the avatar wire
+    /// (`PlayerState.held_kind` / `off_kind`, `InputPacket`): `id` is the slot
+    /// (`inventory::armour_slot_to_wire`), the tool byte the material
+    /// (`armour_material_to_wire`). No layout change: a peer that doesn't know
+    /// the kind decodes it to `ItemRef::Empty` and draws an empty hand
+    /// (`ItemRef::from_wire`'s `_` arm). It is presentation only: the server
+    /// reads a relayed kind 4 or 5 as an empty hand for possession
+    /// (`joiner_inventory::Hand::from_wire`), as armour and a Plan always were.
+    pub const ARMOUR: u8 = 5;
 }
 
 /// A reference to an item held by a player, encoded on the wire as a
@@ -3137,8 +3171,20 @@ pub struct ServerAnnouncePacket {
 ///   off-hand: `InputPacket` and `PlayerState` append `held_tool`, `off_kind`,
 ///   `off_id`, `off_tool` ([`HeldWire`]). Every shape above changed, so a v100
 ///   peer cannot decode them; the bump refuses it at join.
+/// - v102 (2026-11-25, 0.2.42): **meaning changes with no shape change.** A
+///   furnace click's source (`WindowClick` on a furnace slot) is any inventory
+///   slot (0..36, hotbar and bag) or `furnace::TAKE_BACK` (255, take Input or
+///   Fuel back; Output ignores the source); v101 read only the hotbar and took
+///   Input or Fuel back with an empty selected slot, so the two would predict
+///   different moves and the server's correction would rebuild the wrong one.
+///   New block id 385 (Cobbled Deepslate), with 381..=384 reserved in the
+///   registry (never placed, granted or claimed as an item). `item_kind::ARMOUR`
+///   (= 5) on the avatar wire's held item: presentation only, and a v101 server
+///   would read it as `Hand::Other` in the possession fallback. A v101 peer
+///   decodes every packet but disagrees on these meanings, so the bump refuses
+///   it at join (`protocol_mismatch_reason`).
 ///
-/// - v102 (2026-11-16, Tier 3 S1, the Places slice): S1 (Tier 3 places):
+/// - Tier 3 dev v102 (2026-11-16, Tier 3 S1, the Places slice; journey-spec only, see v106): S1 (Tier 3 places):
 ///   `WorldRules.pace` (a `u8`, appended last: 0 no turn, 1 Sprint, 2 Steady, 3
 ///   Saga); packets 80 PlaceState and 82 HearthView and block 381 follow in the
 ///   same version. The wire shape of `WorldRules` changed, so a v101 peer cannot
@@ -3163,25 +3209,33 @@ pub struct ServerAnnouncePacket {
 ///   `HearthReply { hearth, incarnation, view: Option<HearthViewBody> }`, `None` meaning closed.
 ///   A full body is about 3 KiB: at most 64 names and 16 guests, each name 32 bytes.
 ///
-/// - v103 (2026-11-18, Tier 3 S2, the Welcome): `ItemAction::Hearth { cell, op }` (= 16,
+/// - Tier 3 dev v103 (2026-11-18, Tier 3 S2, the Welcome): `ItemAction::Hearth { cell, op }` (= 16,
 ///   appended) with `HearthOp::Welcome { token: GuestToken }` (appended after `Close`), the
 ///   member's Welcome of a present guest (T §7.3, §11.3); `ItemNote::NoSuchGuest` (33), the one
 ///   refusal ("That traveller isn't here now."). This is **S2's one bump**. A v102 peer cannot
 ///   decode the new variants, so the bump refuses it at join.
-/// - v104 (2026-11-19, Tier 3 S3, C5, the free claim): `InputPacket.edit_free: Vec<bool>`, appended
+/// - Tier 3 dev v104 (2026-11-19, Tier 3 S3, C5, the free claim): `InputPacket.edit_free: Vec<bool>`, appended
 ///   after `shield_raised` and index-aligned to `block_changes` (T §11.3). A placement's claim that
 ///   it was predicted free; read by the server only for a placement. A length different from
 ///   `block_changes` makes the input's edits malformed (all refused). A v103 peer cannot decode the
 ///   longer input, so the bump refuses it at join. S3's other wire item is the Strict action's
 ///   `free` (`ActionIntent::Edit` and `DoorPlace`, appended), in this same version.
-/// - v105 (2026-11-23, Tier 3 S5, the Bloomery and the Village stage): `PlaceView` (packet 80)
+/// - Tier 3 dev v105 (2026-11-23, Tier 3 S5, the Bloomery and the Village stage): `PlaceView` (packet 80)
 ///   appends `asks: [u8; 3]` (the Place's current asks, 0 an empty slot) and `closed_asks: u16`
 ///   (bit N set while ask N, shown at the previous recount, is closed until the next one; never
 ///   saved). A view is 29 bincode bytes. `PlaceSent::plan` sends any view difference on the next
 ///   beat, so an ask-only change needs no new rule. This is S5's only wire change (block 384 rides
 ///   it; `ItemAction` is unchanged). A v104 peer cannot decode the longer view, so the bump refuses
 ///   it at join.
-pub const PROTOCOL_VERSION: u32 = 105;
+/// - v106 (2026-11-26, main 0.2.42 merged into Tier 3): Tier 3's dev versions 102 to 105 above
+///   were numbered on the journey-spec branch while main released its own v102 (0.2.42) with a
+///   different meaning. No released build holds the Tier 3 numbers, so the merged wire takes the
+///   next number above both: main's v102 meanings (furnace click source, block 385, held
+///   `item_kind::ARMOUR`) plus every Tier 3 wire addition (packets 80 and 82, `WorldRules.pace`,
+///   `ItemAction::Hearth`, `ItemNote::NoSuchGuest` = 33, `InputPacket.edit_free`, the 29-byte
+///   `PlaceView`), and blocks 381 to 384 are Tier 3's real blocks, not reserved stand-ins. Either
+///   side's v102..v105 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 106;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3393,10 +3447,12 @@ mod tests {
         // v100 — living world Tier 2 S6: block id 378 (Commons Shelf), `ChestTier::Shelf`, no packet change.
         // v100 — living world Tier 2 S7: Site Board (379), ItemAction::SiteBoard, BlockView::SiteBoard.
         // v101 — off-hand plan slice 2: the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
-        // v102 — Tier 3 S1: `WorldRules.pace` (packets 80 and 82 and block 381 follow in the same version).
-        // v103 — Tier 3 S2: `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
-        // v104 — Tier 3 S3: `InputPacket.edit_free`, appended.
-        assert_eq!(super::PROTOCOL_VERSION, 105);
+        // v102 — 0.2.42: furnace click source is any inventory slot or TAKE_BACK; block 385 (Cobbled Deepslate), 381..=384 reserved; held item kind ARMOUR = 5.
+        // Tier 3 dev v102 — Tier 3 S1: `WorldRules.pace` (packets 80 and 82 and block 381 follow in the same version).
+        // Tier 3 dev v103 — Tier 3 S2: `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
+        // Tier 3 dev v104 — Tier 3 S3: `InputPacket.edit_free`, appended.
+        // v106 — main 0.2.42 merged into Tier 3: both sides' additions, above both numbers.
+        assert_eq!(super::PROTOCOL_VERSION, 106);
     }
 
     #[test]
@@ -4180,10 +4236,12 @@ mod tests {
         // v100 (living world Tier 2 S7): block id 379 (Site Board); ItemAction::SiteBoard (= 15); BlockView::SiteBoard (= 5).
         // v101 (off-hand review 4, appended before any build): `EntityUpdate.flags2` (`entity_flags2::BREED_BLOCKED`, `OWN_PET`).
         // v101 (off-hand plan slice 2): the hand on every use packet, WindowClick::Offhand (= 11) and SwapHands (= 12), WireWindowSlot::Offhand (= 5), the tool type and the off-hand on the avatar wire.
-        // v102 (Tier 3 S1, the Places slice): `WorldRules.pace`, appended last.
-        // v103 (Tier 3 S2, the Welcome): `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
-        // v104 (Tier 3 S3, the free claim): `InputPacket.edit_free`, appended.
-        assert_eq!(PROTOCOL_VERSION, 105);
+        // v102 (0.2.42): furnace click source is any inventory slot or TAKE_BACK; block 385, 381..=384 reserved; held item kind ARMOUR = 5.
+        // Tier 3 dev v102 (Tier 3 S1, the Places slice): `WorldRules.pace`, appended last.
+        // Tier 3 dev v103 (Tier 3 S2, the Welcome): `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
+        // Tier 3 dev v104 (Tier 3 S3, the free claim): `InputPacket.edit_free`, appended.
+        // v106 — main 0.2.42 merged into Tier 3: both sides' additions, above both numbers.
+        assert_eq!(PROTOCOL_VERSION, 106);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -4999,7 +5057,7 @@ mod tests {
             ContainerClick::DumpMatching,
             ContainerClick::Restock,
             ContainerClick::TakeAll,
-            ContainerClick::Furnace { kind: SlotKind::Fuel, mode: ClickMode::Stack, hotbar: 8 },
+            ContainerClick::Furnace { kind: SlotKind::Fuel, mode: ClickMode::Stack, from: 8 },
         ];
         for (index, click) in clicks.into_iter().enumerate() {
             let pkt = WindowOpPacket {
@@ -5034,7 +5092,7 @@ mod tests {
         // ClickMode Single/Stack = 0/1 (after the click's variant u32).
         let furnace = WindowOpPacket {
             op_seq: 1,
-            op: WireWindowOp::Container(ContainerClick::Furnace { kind: SlotKind::Output, mode: ClickMode::Single, hotbar: 0 }),
+            op: WireWindowOp::Container(ContainerClick::Furnace { kind: SlotKind::Output, mode: ClickMode::Single, from: 0 }),
             digest: 0,
             events_applied: 0,
             touched: Vec::new(),
@@ -5747,5 +5805,71 @@ mod oc_wire_tests {
         let worn = tag(&PlayerEventType::ShieldWorn { slot: 0, hand: crate::hands::Hand::Main, durability: 1, amount: 1 });
         assert_eq!(worn, grave + 1);
         assert_eq!(tag(&PlayerEventType::ArmourWorn { hits: 1 }), 5, "the armour report keeps its place");
+    }
+}
+
+#[cfg(test)]
+mod armour_wire_tests {
+    use super::*;
+    use crate::armour::{all_armour_combos, ArmourItem};
+
+    fn state(held: HeldWire, off: HeldWire) -> PlayerState {
+        PlayerState {
+            player_index: 1, x: 1.0, y: 2.0, z: 3.0, yaw: 0.5, pitch: 0.1, health: 20.0,
+            held_kind: held.kind, held_id: held.id, anim_state: 0, flags: 0, skin_key: 0,
+            held_tool: held.tool, off_kind: off.kind, off_id: off.id, off_tool: off.tool,
+        }
+    }
+
+    #[test]
+    fn an_armour_hand_survives_the_avatar_wire_in_either_hand() {
+        for (slot, material) in all_armour_combos() {
+            let item = crate::item::Item::Armour(ArmourItem::new(slot, material));
+            let wire = HeldWire::of(Some(&item));
+            assert_eq!(wire.kind, item_kind::ARMOUR);
+            assert_eq!(wire.armour(), Some((slot, material)));
+            assert_eq!(wire.tool_type(), None, "an armour byte is not a tool byte");
+            assert!(!wire.is_plan());
+            let sent = state(wire, wire);
+            let back: PlayerState = safe_deserialize(&bincode::serialize(&sent).unwrap()).unwrap();
+            assert_eq!(HeldWire { kind: back.held_kind, id: back.held_id, tool: back.held_tool }.armour(), Some((slot, material)));
+            assert_eq!(HeldWire { kind: back.off_kind, id: back.off_id, tool: back.off_tool }.armour(), Some((slot, material)));
+        }
+    }
+
+    #[test]
+    fn the_armour_kind_changes_no_layout_and_an_older_peer_draws_an_empty_hand() {
+        // No new field: a state holding armour is exactly as long as an empty one.
+        let armoured = HeldWire::of(Some(&crate::item::Item::Armour(ArmourItem::new(
+            crate::armour::ArmourSlot::Helmet,
+            crate::armour::ArmourMaterial::Iron,
+        ))));
+        assert_eq!(
+            bincode::serialize(&state(armoured, HeldWire::EMPTY)).unwrap().len(),
+            bincode::serialize(&state(HeldWire::EMPTY, HeldWire::EMPTY)).unwrap().len(),
+        );
+        // What an older peer does with the byte (`ItemRef::from_wire`'s unknown arm).
+        assert_eq!(ItemRef::from_wire(item_kind::ARMOUR, armoured.id), ItemRef::Empty);
+        assert_eq!(item_kind::ARMOUR, 5, "append-only: never renumbered");
+    }
+
+    #[test]
+    fn armour_and_a_plan_keep_the_possession_pair_empty() {
+        let piece = crate::item::Item::Armour(ArmourItem::new(crate::armour::ArmourSlot::Boots, crate::armour::ArmourMaterial::Rubber));
+        assert_eq!(crate::inventory::item_to_ref(&piece).to_wire(), (item_kind::EMPTY, 0));
+        let plan = crate::item::Item::Plan(crate::plan::PlanData::placeholder());
+        assert_eq!(crate::inventory::item_to_ref(&plan).to_wire(), (item_kind::EMPTY, 0));
+        let wire = HeldWire::of(Some(&plan));
+        assert_eq!((wire.kind, wire.id), (item_kind::PLAN, 0));
+        assert!(wire.is_plan());
+        assert_eq!(wire.armour(), None);
+    }
+
+    #[test]
+    fn a_slot_or_material_this_build_does_not_know_names_no_armour() {
+        assert_eq!(HeldWire { kind: item_kind::ARMOUR, id: 4, tool: 0 }.armour(), None);
+        assert_eq!(HeldWire { kind: item_kind::ARMOUR, id: 0, tool: 6 }.armour(), None);
+        assert_eq!(HeldWire { kind: item_kind::ARMOUR, id: 256, tool: 0 }.armour(), None);
+        assert_eq!(HeldWire { kind: item_kind::TOOL, id: 0, tool: 0 }.armour(), None, "only the armour kind says armour");
     }
 }

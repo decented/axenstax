@@ -64,7 +64,7 @@ At runtime, each namespaced ID is assigned a **numeric block ID** for compact st
 - IDs 1..1023 are reserved for built-in `genesis:*` blocks.
 - IDs 1024..65535 are available for plugins, assigned at world load time.
 
-**As-built id ranges (2026-10-24).** The shipped engine mints its built-in ids by
+**As-built id ranges (2026-10-24; 373 to 385 added since).** The shipped engine mints its built-in ids by
 appending to one registry (`BlockRegistry::new`, `game/engine/src/block.rs`); a minted id
 is never renumbered or reused, because a saved chunk stores the bare `u16`. Today:
 
@@ -74,6 +74,9 @@ is never renumbered or reused, because a saved chunk stores the bare `u16`. Toda
 | `1..=282` | Terrain, wood families, workstations, economy blocks, electricity (`electricity:*`), signals and sensors |
 | `283..=319` | F1 shaped blocks (`STONE_SLAB` 283, `STONE_STAIRS` 284, `OAK_FENCE_GATE` 285, `OAK_TRAPDOOR` 286, `GLASS_PANE` 287, `IRON_BARS` 288, `OAK_DOOR` 289, `COBBLESTONE_WALL` 290, sign, frame), Spec 49 explosives, pistons, saplings, snow layer, pet bed, water wheel, windmill (`WINDMILL_TURNING` 319) |
 | `320..=372` | **Building variants** (53 ids): the slab, stairs, door, trapdoor, fence gate and wall of every wood and stone that did not have one. Generated from one table (`game/engine/src/building_variants.rs`); see Spec 05 §1.4 |
+| `373..=380` | Living world blocks (Feast Table 373 to Site Board 379) and the hand Lantern 380 |
+| `381..=384` | **Held for the Tier 3 branch** (Hearth 381, Sawmill 382, Stone Mill 383, Bloomery 384), registered as plain stone-looking stand-ins (`genesis:reserved_381` to `_384`) so 385 can follow; `block::is_reserved` keeps them out of the creative list, the pick, the recipes and a joiner's edits (refused as malformed). Replaced by the real blocks when the branches merge |
+| `385` | `COBBLED_DEEPSLATE` (pt1124): what mining pure deepslate drops. Drawn with the cobblestone layer darkened by the shader (`mesh::DARK_FLAG`, Spec 03), because the 512-layer atlas is full |
 
 The variants table is **append-only**: a variant's id is its position, so a new material
 is a new row at the END of the table (new ids after 372), and a new shape for a family is
@@ -148,6 +151,50 @@ bitflags! {
 
 Block properties are **immutable** after registration. They are loaded once at startup
 from block definition files (TOML or plugin API) and indexed by numeric ID for O(1) lookup.
+
+**Support (pt1124, 2026-11-25).** A few blocks are *attached*: they need a neighbour to hold them and
+drop as their item when it goes. The table is `BlockRegistry::attachment(id, meta)`, one row per block:
+
+| Block | Needs |
+|---|---|
+| Torch (23), placed against a face | the solid block it was placed against (meta: state 0b11, aux 0b101, facing = the direction of that block; `support::torch_meta`, stamped by `placement_meta`) |
+| Torch (23), no face recorded (meta not that mark: every torch placed before pt1124 review 11, a structure's, a `/we` write's, one put against a non-solid block) | any solid neighbour, on any of the six sides |
+| Lantern (380), standing | the cell below solid |
+| Lantern (380), hanging (state bit 0) | the cell above solid, or a lantern (a lantern hangs under a lantern) |
+
+Everything else stands on its own (paper lanterns are solid cubes; signs, ladders, rails, levers, buttons,
+crops and flowers are not in the table yet). *Solid* is `BlockDef.solid`, so glass, leaves, slabs, fences,
+walls and fence posts all hold. The rule runs in one place, `support::tick_support`: every block change
+outside world-gen passes `World::set_block`, which logs the cell (at most `MAX_SUPPORT_LOG` 8192 between
+passes, runtime only; past that the change marks its 16-cube section instead, and a pass that has drained the
+cell log below `MAX_CELLS_PER_PASS` rescans up to `MAX_SECTIONS_PER_PASS` (4) such sections, each with a one-cell
+ring round it, so no change is lost, review 9); the pass checks each logged cell and its six neighbours, decides every drop against
+the world as it stood at the start of the pass, then sets each to AIR (meta 0, not player-placed), takes its
+light out and returns the block's mining drop. A cleared cell is logged in turn, so a chain falls one link per
+pass. A neighbour in a column the world holds nothing of counts as holding (unknown is never a reason to drop).
+The pass runs beside the falling blocks (every 4th tick) on the side that owns the world: a standalone client,
+a lending host's server, a dedicated server; the server sends each AIR change and spawns the item in its ECS,
+and a joined client discards its own log. A lantern placed on a block's side
+face is stamped standing: with nothing below it, it drops on the first pass. **Saving and loading** (0.2.42, review 3
+items 6 and 7; replaces review 10's settle-at-save): the log is runtime-only and **no save settles it or keeps it**
+(no save-layout change). A save between two passes writes the links still hanging. **A load queues each
+player-placed torch and lantern in a section it brings in from a save for one support check** (`World::note_loaded_for_support`
+into `support_rechecks`, checked by `support::tick_support` in the room the cell log leaves, each cell itself; called by
+every chunk load into the authority's world: `save::load_chunk_dir` for a folder load, autosave recovery, a Keep restore
+and a dedicated server's load, `world_archive` for an archive/cloud/web load; and `World::restore_column` for a section
+back from the evicted store, where a Keep load can put a column straight back). So a Save and Quit mid-collapse keeps
+its hanging links, and after the reload they fall, one link a pass, each as one item (an item on the ground is not
+saved, so the one that fell before the save is lost with the session as any dropped item is). **Placed only:** the
+placed bit (which every player placement sets and the save keeps) picks them; world-gen torches carry none and are
+never queued, because some bundled village plans hang a torch in mid-air with nothing beside it (the town hall's four,
+a multi-room cabin's one; the legacy village house's wall torch, workshop floor torch and the brigand hideout's four
+palisade-corner torches do stand on blocks world-gen put beside them; world-gen places no lanterns). A first cut
+(rescanning whole loaded sections) would have dropped those plan torches at the first load of any saved village
+column. A pushed chunk is a joined client's, which runs no support pass. So a player's torch already floating in an
+old saved world falls at its next load; a world-gen one stays until something beside it changes. **Light on other machines** (review 12): a joined client relights a received change
+when the old or new block gives light (`lighting::relight_received_change`) and redraws the sections round it; a
+lending host does the same for a joiner's edit and queues the sections round a dropped torch for redraw. Before,
+any torch another player broke (not only a support drop) left its light on a joined client.
 
 ### 1.4 Block States
 
@@ -1488,13 +1535,22 @@ PROCEDURE propagate_light_decrease(
             IF neighbor_level != 0 AND neighbor_level < old_level:
                 set_light(neighbor, 0)
                 decrease_queue.push_back((neighbor, neighbor_level))
+                IF emission(block_at(neighbor)) > 0:
+                    surviving_emitters.push(neighbor)
             ELSE IF neighbor_level >= old_level:
                 increase_queue.push_back((neighbor, neighbor_level))
+    FOR EACH e in surviving_emitters:
+        set_light(e, emission(block_at(e)))
+        increase_queue.push_back((e, emission(block_at(e))))
     propagate_light_increase(increase_queue)
 ```
 
 The decrease pass zeroes out all light values that were dependent on the removed source,
-then the increase pass re-fills from surviving adjacent sources.
+then the increase pass re-fills from surviving adjacent sources. **A surviving emitter the
+decrease pass darkens is reseeded at its own emission before the refill** (as built in
+`lighting::remove_block_light_at`, the one removal routine every caller shares; fixed 0.2.42,
+review 3 item 8: a level-14 torch beside a removed level-15 lantern was darkened with the
+rest and, being dimmer, never refilled, so it stood unlit until a full relight).
 
 #### 6.2.3 Sky Light Special Case
 
@@ -2368,7 +2424,7 @@ against the slice before allocating.
       2026-11-24: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
       `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65) +
-      `SAVE_LAYOUT_REVISION` (12 today, Tier 3 S5's Bloomery, block 384; see the block-ids bullets below) = 77. The current `SAVE_FORMAT_VERSION` is `77` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `SAVE_LAYOUT_REVISION` (13 today, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 78. The current `SAVE_FORMAT_VERSION` is `78` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
@@ -2670,8 +2726,28 @@ against the slice before allocating.
         dropped. A save cut between the chunks and `world.dat` is repaired by the sweep, except where the plaque was also replaced
         at the same cell since the last whole save (a recorded limit).
       Footer arithmetic: field count 65 + revision 12 = 77; `FOOTER_FIELD_COUNTS` gains `(77, [65])`. A footer-76 save still
-      loads and a footer-78 save is refused as one from a newer build. No protocol change. See the Tier 3 build plan, S6
+      loads and, at the time, a footer-78 save was refused as one from a newer build (78 is now this build's own, revision 13 below). No protocol change. See the Tier 3 build plan, S6
       ("As built (S6a)"), and Spec 05 §16.13.
+    - **Main's layout revision 10 and Cobbled Deepslate (main's format 73, 0.2.42, pt1124, 2026-11-25).** Block id 385,
+      `COBBLED_DEEPSLATE`, and the four stand-ins held for Tier 3 (381..=384) follow the Lantern, so the revision
+      moves to 10 for the same reason as 4 to 9. No `WorldSave` field was added. Footer arithmetic: field count
+      63 + revision 10 = 73; `FOOTER_FIELD_COUNTS` gains `(73, [63])`, and worlds at footer 70, 71 or 72 still open
+      (`footer_72_71_and_70_saves_from_before_cobbled_deepslate_still_load`). No protocol bump: as with the
+      Lantern, a block id rides the existing `u16` in a `BlockChange` and a chunk. When the Tier 3 branch merges,
+      its blocks at 381..=384 land in this same revision 10, not an eleventh. (As merged, Tier 3 had already
+      spent revisions 10 to 12 on its dev builds, so the merge took revision 13; see the next bullet.)
+    - **Layout revision 13: main 0.2.42 merged into Tier 3 (format 78, 2026-11-26).** Tier 3's dev footers 73 to 77 and
+      main's released footer 73 were numbered apart: main's 73 is 63 fields + revision 10 (Cobbled Deepslate, block 385, with
+      381..=384 as never-placed stand-ins), Tier 3 S1's dev 73 is 64 fields + revision 9 (the Places table before the Hearth).
+      `FOOTER_FIELD_COUNTS` lists both, `(73, [63, 64])`, and the strict check accepts a body iff the fields it carries are one
+      of its footer's counts, so both shapes open. The merged registry holds Tier 3's real blocks at 381..=384 (Hearth, Sawmill,
+      Stone Mill, Bloomery) and Cobbled Deepslate at 385; main never wrote 381..=384 into a world (`block::is_reserved` kept
+      them out of every placement, grant and pick), so a main save holds none of them, and `is_reserved` is gone. The revision
+      moves to 13 for the same reason as 4 to 12, above every footer either branch wrote. No `WorldSave` field was added.
+      Footer arithmetic: field count 65 + revision 13 = 78; `FOOTER_FIELD_COUNTS` gains `(78, [65])` and keeps 74 to 77 as Tier
+      3 wrote them. A main 0.2.42 save (footer 73, 63 fields) loads with its Cobbled Deepslate intact
+      (`a_main_0_2_42_save_with_cobbled_deepslate_loads_on_the_merged_build`), a Tier 3 dev 73 save (64 fields) loads, and a
+      footer-79 save is refused as one from a newer build. Protocol 106 (Spec 04).
     - **The off-hand slot and field 63 (format 71, 2026-11-13).** A local player's off-hand item
       (`PlayerSlot.offhand: Option<ItemStack>`, beside the armour, not slot 36 of the inventory) is saved as the
       appended field 63, `WorldSave.player_offhands: Option<Vec<SavedSlot>>`, element `i` = local player `i`'s

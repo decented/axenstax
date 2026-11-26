@@ -350,10 +350,11 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // Tier 1 took the layout to 5 (these ids); Tier 2 S3's Worn Path (376) took it to 6.
     // S8's Blighted Crop (377) took it to 7; S6's Commons Shelf (378) took it to 8, and S7's Site Board (379) joined it.
     // The off-hand release's Lantern (380) took it to 9; Tier 3 S1's Hearth (381) to 10; S3's Works blocks (382, 383) to 11;
-    // S5's Bloomery (384) to 12. S6a's `plan_keep` field (65) took the format to 77 with no block id.
-    assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 12);
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 77, "65 fields + layout revision 12");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 105);
+    // S5's Bloomery (384) to 12. S6a's `plan_keep` field (65) took the format to 77 with no block id. Main 0.2.42's Cobbled
+    // Deepslate (385, its own revision 10) merged in as revision 13: format 78.
+    assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 13);
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 78, "65 fields + layout revision 13");
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 106);
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

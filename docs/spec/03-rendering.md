@@ -797,8 +797,12 @@ lit brighter keeps its colour (a max, never a sum), and the emissive sentinel (>
 It is the same one rule: warm colour, the fixed per-face shade, no time input. `world_light::carried_block`
 is the CPU twin and the drift guard checks the WGSL constants (`CARRIED_MAX` 8, `CARRIED_LEVELS` 15)
 and that every call site goes through it. **Sources** (`carried_light.rs`): each hand that holds a
-light is one light at that hand: the avatar's own hand anchor (`entity_model::avatar_hand_anchor`, the
-classic arm: 0.375 out to its side, 0.70 up from the feet) placed by the avatar's own transform
+light is one light where that hand holds the item: the avatar's own hand anchor (`entity_model::avatar_hand_anchor`, the
+classic arm: 0.375 out to its side, 0.70 up from the feet) carried about the shoulder by the item's
+hold-pose lift, as the drawn item is (`entity_model::avatar_held_point`: a held torch's sprite arm
+stands forward by `SPRITE_ARM_RAISE`, a hanging lantern's body is a handle's height below its fist;
+the resting pose, so the light does not bob with the walk cycle; fixed 0.2.42, when the torch grip
+moved forward and the light had stayed at the bare anchor 0.75 behind the drawn torch) placed by the avatar's own transform
 (`entity_model::avatar_world_point`: the state's yaw plus the builder's quarter turn, then the feet; one
 copy of that convention, which the held-item vertices use too), lowered with a crouching body, for every local slot and every peer's `PlayerState` (`held_*`, `off_*`: nothing new on the
 wire); a block gives its `light_emission`, a Sparkler 12 and a Flare 15. **Cost and limits.** Per
@@ -1424,6 +1428,10 @@ first-person viewmodel (§7.5), and it reuses the authoritative
 `tool_texture` / `material_texture` mappings rather than re-deriving UVs.
 
 **Deferred / known gaps:**
+- **A peer's fishing line and bobber are not drawn.** The water point of a cast and a
+  "line out" flag are not on the wire (pt1124 draws only the local player's cast); a
+  peer's rod keeps its baked line. Needs a protocol bump (Spec 05 "a cast line is
+  drawn").
 - **Name tags above avatars are not yet implemented.** A `SHOW_PLAYER_NAMETAGS`
   kill-switch + guarded TODO exist, but there is no in-world text/billboard
   facility (only the egui HUD), and the remote player's handle is not on the
@@ -1459,8 +1467,8 @@ first-person viewmodel (§7.5), and it reuses the authoritative
     edges. A held tool, sprite (torch, sapling) or block stands **upright above
     the fist, leaning `ITEM_LEAN_DEG` (12°) in toward the centre**: a first-person
     adjustment made in `viewmodel::held_item_placement` (the item is turned back
-    by the arm's rotation, lifted 0.15 to 0.2 above the fist, and a sprite's
-    third-person `HELD_SPRITE_OFFSET` is taken out), so `item_model` and the
+    by the arm's rotation, lifted 0.15 to 0.2 above the fist; a sprite is centred
+    on the hand, there is no sideways offset to take out), so `item_model` and the
     third-person hand are unchanged.
   - **The aspect rule.** The slot is a pure function of the viewport's aspect
     (`viewmodel::slot_depth`, `arm_slot`). The fist is placed from NDC, so it
@@ -1585,7 +1593,20 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
     (`shield_pose::GUARD_ARM_ANGLE`, over a swing) and the board stands in front of the hand,
     boss forward, at chest height, a little toward the body's centre line. The flag with no shield
     in either hand lifts nothing.
-  - *The inventory icon* is painted, not a tier tile and a letter: `hud_ui::paint_shield_icon`
+  - *Inventory icons (pt1124): one painter.* `item_icon::paint_item_icon` is the only function a slot calls (the
+    inventory grid, chests, the crafting grid and book, the hotbar, the off-hand box, the cursor stack and the equipment
+    column); the four copies of the flat-square-and-letter fallback are gone. A **tool** is the held model's own shape
+    flattened (`held_tool_model::icon_quads`: each box's front face, flat colour from its paint texel, so the head or
+    blade is the material's colour and the handle the stick's), turned 45 degrees and fitted to the slot; the 32 tool
+    combinations are therefore 12 distinct shapes by 5 materials. **Armour** is a procedural silhouette per slot
+    (`item_icon::armour_pieces`: a helmet with a visor, a chestplate with sleeves, leggings, a pair of boots) in the
+    material's colour with a darker accent. A **Plan** is a rolled blueprint in its develop stage's colour. A **material**
+    draws its own texture layer (`entity_model::material_texture`, many are shared stand-ins; a material that borrows
+    another's layer, the first in id order that maps to it, is multiplied by its own `Item::color`:
+    `item_icon::borrowed_layer_tint`, so the water and lava buckets and the copper, tin and bronze ingots stay
+    apart); only an un-uploaded layer (a headless pass) falls back to the flat colour. No texture layer was added (the array is full). The shield keeps
+    its board:
+    `hud_ui::paint_shield_icon`
     lays the oak planks layer in a board a little taller than wide with an iron-grey rim and a
     round boss; the hotbar, the off-hand box and the inventory screen's slots share it (the two
     places that draw a tool as its tier colour and a letter: the "Sd" letter arm is only the
@@ -1593,8 +1614,8 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
 - **Held materials and the polished sword and rod (2026-11-13).** A material in
   the hand (bread, a stick, an ingot, ...) is the flat cut-out sprite of its icon,
   the path a held torch takes (`item_model::held_item_mesh`, `HELD_MATERIAL_WIDTH` 0.45
-  against the torch's 0.6, the sprite offset; the first-person view takes the offset out and stands it
-  upright, `item_model::held_is_sprite`), when its icon has a transparent
+  against the torch's 0.6; `item_model::held_is_sprite` picks `HoldPose::Sprite`, below, in third person
+  and stands it upright in first), when its icon has a transparent
   background to cut away (`icon_has_clear_background`); an icon with none keeps
   the small cube. Before, a held material was always a cube, and a bread icon's
   transparent texels drew black. A test walks every material and pins that either
@@ -1605,7 +1626,13 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   wider than the blade and a short grip; the whole sword still fits the hand
   envelope (y -0.34 .. 0.35), which caps how long the blade can be. The fishing rod
   has a line hanging from its tip with a small red float and a hook below it, from
-  the string, red-dye and iron tiles.
+  the string, red-dye and iron tiles; with a line cast out (pt1124) the rod in hand
+  is drawn bare (`tool_model_with(.., line_out)`, `HeldItem::line_out`, local only)
+  and the line, a red-over-white bobber on the water and the fly-out are the cast's
+  own, built by `fishing_view` into the viewport's entity vertices from the rod's
+  tip (`held_tool_model::rod_tip_local`, carried through the avatar's hand transform
+  in third person and the viewmodel placement in first); Spec 05 "a cast line is
+  drawn".
 - **The hand lantern's look (off-hand plan slice 4).** Block 380 is a micro-model (§7.5a's
   baked shells, `micro_model.rs`), painted from existing layers only: wallpaper-black for the
   frame, wallpaper-grey for the cap, wallpaper-yellow for the core, all flat paint layers. The
@@ -1628,8 +1655,18 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   every other block its `tex_top` layer as before. The hotbar, the inventory window and its carried-item painter all go
   through `hud_icons::paint_block_icon`. An audit of every block's `tex_top` found no other block whose icon layer is
   one plain colour.
+- **Shaped blocks' slot icons (pt1124).** A slab, stair, door, trapdoor, fence gate, wall or fence post used to show its
+  base material's full tile, identical to the planks or stone it is made of. `hud_icons::block_icon` now returns
+  `BlockIcon::Shaped { layer, shape }` for every block `block_shape::shape_of` reports as one of those six families
+  (all 59 wood and stone variants of `building_variants`) and for the species fence posts (`block::is_fence_post`). The
+  icon is the base layer's own pixels clipped to the shape (`hud_icons::icon_pieces`, unit-square rectangles; the
+  texture is clipped, not squeezed): a slab the lower half, stairs the lower half plus an upper back step, a door a tall
+  narrow panel with a handle, a trapdoor a thin lid with hinges, a gate two posts and two rails, a wall a tall post
+  between low arms, a post a narrow post with rail stubs. A species fence post shows its **own species' planks** (the
+  world builds every post from the oak layer and tints it; the icon does not need the tint). No texture layer, egui
+  painting only. Panes, buttons, levers, plates, signs and snow layers still draw their face as a full tile.
 - **How a held item is carried (`hold_pose.rs`, pt1115).** One hook, `hold_pose(HeldItem) -> HoldPose`
-  (`Default`, `Shield`, `Hanging { handle }`), is asked by the third-person avatar (`entity_model`) and the first-person
+  (`Default`, `Shield`, `Hanging { handle }`, `Sprite`; it takes the block registry, which says what is a sprite), is asked by the third-person avatar (`entity_model`) and the first-person
   hands (`viewmodel`); it is keyed off the held item already on the avatar wire, so no packet, state field or save
   changes. The shield keeps its own poses (§5.10 "The shield"). The hand lantern is `Hanging` (handle height
   `lantern::HANDLE_HEIGHT`, 0.21): third person, its forearm lifts `HANGING_ARM_RAISE` (0.5 rad) on top of whatever
@@ -1637,6 +1674,37 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   stays upright with its top bar at the fist and the body hanging below. First person, the item hangs from the fist
   (no lean) and the whole hand is raised `HANGING_FIST_RAISE_NDC` (0.30 of the half-view height) so the body is in view
   instead of off the bottom edge. A later hanging item (a pail, a bell) joins by returning `Hanging` with its own handle.
+  **A sprite (a torch, a sapling, bread: `item_model::held_is_sprite`) is `Sprite`** (pt1124; the earlier fix put it
+  0.25 to the outside of the fist, where in third person it floated beside the hand, in either hand): third person, the
+  forearm lifts `SPRITE_ARM_RAISE` (0.95 rad: enough that even with the arm swung back in a walk the flame stands clear of the forearm) on top of whatever the arm does, the card stays upright (it does not tilt with
+  the arm), centred on the fist's own column, with `SPRITE_GRIP_FRACTION` (a fifth) of its height under the fist
+  (`hold_pose::sprite_grip_shift`) so the foot of a torch's stick pokes out under the hand and the flame stands
+  clear in front of the forearm. The mesh is centred on the hand (`HELD_SPRITE_OFFSET` is gone); first person is
+  unchanged (it never used the offset: it stands the centred card above the fist, the hand not raised).
+- **Armour (as built, 2026-11-25; `armour_model.rs`).** One table of boxes per slot gives three looks that
+  always agree. Colour is flat and needs no new texture layer (the array is full): each box face carries one texel of
+  an existing item layer (the `held_tool_model` trick: the same uv on all four corners), and a material's three
+  paints (plate, a darker trim, a lighter trim) are the opaque texels of a few item layers nearest its inventory
+  swatch (`Item::color`; a test pins that they agree). **Worn:** boxes over the player's own parts, a fraction of the
+  part's box on each axis pushed out by 0.03 to 0.06 (the clothes overlay is 0.03125 out on the head and 0.015625
+  elsewhere, and a test pins that no plate face is within 0.01 of an overlay face, so nothing z-fights; fractions of the
+  part, so the slim arm fits the same table). The helmet is a cap, back plate, cheek plates, brow and nose guard (the
+  face stays open); the chestplate covers the torso and the upper arms with a shoulder cap each; the leggings both legs
+  from the knee up and a belt round the hips; the boots the feet and ankles. Each box rides the part's own angle
+  (`part_xrot`: the walk swing, the airborne lift, the attack swing, the guard, and the head's look pitch), then yaw,
+  then the part's position, the transform the skin part is built with, so armour never lags a limb. It is emitted at
+  the end of `build_player_avatar_vertices_travelling` into the held-item (entity pipeline) mesh, which is never
+  faded: a body whose fade alpha is under 0.5 (the third-person camera pulled in) takes its armour off rather than
+  leave plates floating across the view. The worn set (`SkinRenderOpts::worn`) comes from `PlayerSlot::worn_armour`
+  (broken pieces are not drawn) for the local self-avatar (F5) and every local split-screen body. **Held:** a
+  hand-sized model of the piece (`armour_model::held_mesh`, about 0.4 across, its open side toward the viewer) in
+  first person, on the third-person hand of the own body and of every peer, through the ordinary hand placement
+  (`HeldItem.armour`; a Plan is drawn as its parchment cube the same way, `HeldItem.plan`). **Dropped:** the same model
+  at 0.7 scale (`ItemLook::Armour`, `armour_model::drop_mesh`, built once per slot and material and kept:
+  `armour_model::with_drop_mesh`, whose vertices are appended turned and lifted straight into the viewport's
+  buffer), bobbing and spinning like the drop cube; the old
+  iron-ingot cube is gone. **Split-screen:** a seat's body is fitted to the same arm width in every viewport (`local_seats::seat_arm_model`: seat 0 wears its wardrobe's arms, the others are Classic), so a Slim player's plates are Slim in its own F5 view and in the other seat's. **Known gap (BRIDGE):** a REMOTE peer's worn armour is not drawn: it is not on the avatar
+  wire (a field would be a protocol bump), so peers draw bare until `PlayerState` carries the worn set (Spec 04 §4.2a).
 - **The avatar's two hands.** `entity_model::build_player_avatar_vertices_with`
   holds the main-hand item (`held_*`) at the right arm's hand anchor and the
   off-hand item (`off_*`) at the left arm's (index 2), each through the same
@@ -1651,11 +1719,25 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   picture. The opaque texels come from the stock textures (`texture_gen`,
   alpha >= 128, worked out once). A layer past the stock set is a plain card.
   The torch is 12 quads. Widths: held 0.6, dropped 0.4 (standing up, spinning
-  and bobbing like the cube, its foot as high), framed 0.5. A held sprite sits
-  beside the fist on the outside and a little up (`HELD_SPRITE_OFFSET`, 0.25
-  out and 0.1 up from the hand; "out" is -X on the left hand, `item_model::sprite_offset`), so a torch's art clears the 0.25-wide arm
-  instead of hiding its flame in the forearm; a held cube stays centred on the
-  hand.
+  and bobbing like the cube, its foot as high), framed 0.5. A held sprite's mesh is centred on
+  the hand; the pose (`HoldPose::Sprite`, §5.10) grips it by the foot in the fist so a torch's art clears the
+  forearm instead of hiding its flame in it; a held cube stays centred on the hand.
+- **Eating (as built, pt1124; Spec 05 §6.4.2).** A food being eaten is drawn from its icon's texels minus the bitten
+  ones, so a bite is a real notch, not a scale: `eating::bitten_mask` takes three bites off the icon's opaque-texel
+  mask (28%, 27% and 25% of the ORIGINAL texels, each the texels nearest the opaque texel nearest an aim point on
+  the icon's top edge, which leaves a half-disc notch), and `item_model::sprite_quads_of` rebuilds the sprite with the
+  front and back as one quad per row-run of masked texels (the whole-icon quads of the stock sprite cannot be
+  masked). An icon with a clear background keeps its held sprite frame (0.45 wide, centred on the hand like the held sprite); an icon that
+  fills its tile, which the held item draws as a 0.3 cube, is drawn as a 0.3 square-by-0.3-deep block of texel
+  columns centred on the hand, so a bite can cut into it (its sides sample 1-texel strips of the icon rather than
+  the whole tile). Crumbs are `ParticleSystem::burst_crumbs`, the colours read from the removed texels of the stock
+  texture (`item_model::texel_colour`). First person the arm and item are moved together in view space
+  (`eating::view_offset`); third person the avatar's eating arm angle is `eating::avatar_arm_angle` and its swing in
+  across the body `eating::avatar_arm_yaw` (`SkinRenderOpts.eating`; Spec 05 §6.4.2), and the bitten mesh and the
+  whole-item grip bounds are built once per food layer and bite stage and kept (`eating::eaten_item_mesh`,
+  `eating::grip_bounds`: only the hand's transform changes between frames). A sprite food keeps `HoldPose::Sprite`'s grip measured on the whole
+  (unbitten) item, so it does not shift in the fist as bites come off. Worn armour and eating ride the same
+  avatar (`SkinRenderOpts` carries both). With no eat in progress every mesh is exactly what it was.
 - **The cutout bit.** `mesh::CUTOUT_FLAG` is bit 17 of `Vertex.tex_layer` (bit
   16 is the fast-leaf fill, §2.2; bits 20..23 an avatar's block light, §4.2;
   texture layers are < 512). Every sprite vertex sets it and nothing else does.
@@ -1717,6 +1799,18 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   is greyed after the light, so a torch can't tint it warm). The atlas is full,
   so it keeps half-grown wheat's texture and its stunted size (0.5 wide, 0.45
   high). Healthy crops and micro-model billboards never set the bit.
+- **Cobbled Deepslate's shade (pt1124).** Block 385 has no layer of its own
+  (the 512-layer atlas is full): it borrows `TEX_COBBLESTONE`, and every face
+  the greedy mesher emits for it, and its item cube (held, dropped, framed),
+  carries `mesh::DARK_FLAG`, bit 19 of `tex_layer` (`mesh::layer_flags`, the one
+  rule both read). `shade_block` (so `fs_main` and `fs_main_cutout` alike) masks
+  the layer and multiplies the texel by `DEEPSLATE_SHADE` (0.42, 0.42, 0.47)
+  before the light, so it reads as darker, cooler cobble by day and by
+  torchlight. The flag keeps it from merging with cobblestone in a greedy run
+  (the mask is keyed by block id anyway). Its slot icon is the cobblestone layer
+  drawn with the matching egui tint (`hud_icons::BlockIcon::Tinted`,
+  `DEEPSLATE_ICON_TINT`). The far-LOD billboard and the Workshop painter still
+  show plain cobblestone.
 - **Tests.** `item_model` (every block id's look against what the mesher
   really emits, sprite depth, the cutout bit only on sprites, edge strips only
   on opaque texels, winding, every sprite icon at least an eighth transparent
@@ -1733,7 +1827,7 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   transparent). In first person (from 2026-11-13) the held item stands upright
   above the fist in the lower-right quadrant (§7.5, `viewmodel::held_item_placement`);
   before that the hand end of the arm sat below the screen edge and a held item
-  was out of view. The third-person avatar shows it beside the fist.
+  was out of view. The third-person avatar grips it in the fist (`HoldPose::Sprite`, §5.10).
 
 ### 7.6 Particle System
 
@@ -1971,6 +2065,7 @@ egui-winit's `on_touch` emits), per context, with no global flag.
 - **Settings on a phone** is a window 8 points from every screen edge (at most 760 wide) with a header
   row (title, and the pinned Back on the right) and one scroll area taking the rest of the height,
   in text 1.2 times larger and sliders 180 points wide (on a screen at least 560 wide; a portrait phone keeps stock text).
+- **A desktop window scrolls too (2026-11-25).** Scrolling no longer depends on the compact gate. On a window 620 points or taller the Settings panel keeps its desktop layout (title, the dials, Back under them), but the dials sit in a scroll area no taller than the window less the panel's own chrome (`menu::settings_scroll_height`: 112 points of frame, title bar, gaps and Back, and 8 points from each edge, never under 120), so the whole panel is always inside the window and Back is always reachable; when the dials fit, the area shrinks to them and nothing scrolls. The pause menu's tall layout is the same: its body scrolls in what is left under the title (`menu::dialog_scroll_cap`, an 8-point margin), so a window just over 620 points tall no longer cuts off Resume or Switch to Creative. The Relays window (`relays_ui::draw_window`) scrolls on every platform, not only Android. The Controls section, 73 rows when opened, is inside the Settings scroll area. Tests: `settings_scrolls_and_keeps_back_reachable_on_a_desktop_window_of_every_size` (1280x640 up to 1920x1080), `a_desktop_window_just_over_the_compact_height_scrolls_the_pause_menu`.
 - **The pause menu on a short, wide phone (under 540 points tall, at least 614 wide)** is two columns:
   the buttons that leave (Resume, Save, Save and Quit, Quit Without Saving, or a Trial's buttons) on
   the left, never scrolled, and the rest (difficulty, Stash, Controls, Settings, Your look,

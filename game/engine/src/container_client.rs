@@ -111,14 +111,11 @@ impl crate::GameState {
                     &self.renderer.egui,
                     self.input.bindings(),
                     pidx == 0 && self.input.inventory_toggle,
+                    &self.players[pidx].inventory,
                 ) {
                     crate::furnace_ui::FurnaceUiOutcome::Closed => closed = true,
-                    crate::furnace_ui::FurnaceUiOutcome::SlotClick { kind, mode } => {
-                        if matches!(kind, crate::furnace::SlotKind::Output) && data.output.is_some() {
-                            self.fire_challenge(crate::scenario::ChallengeEvent::SmeltItem);
-                        }
-                        let hotbar = self.players[pidx].hotbar_slot;
-                        clicks.push(ContainerClick::Furnace { kind, mode, hotbar });
+                    crate::furnace_ui::FurnaceUiOutcome::SlotClick { kind, mode, from } => {
+                        clicks.push(ContainerClick::Furnace { kind, mode, from });
                         self.players[pidx].place_cooldown = crate::player_slot::PLACE_COOLDOWN_TICKS;
                     }
                     crate::furnace_ui::FurnaceUiOutcome::InProgress => {}
@@ -147,6 +144,13 @@ impl crate::GameState {
         for click in &clicks {
             // C3d — the reserving entry point (a Strict action).
             let applied = self.apply_shared_container_click(pidx, &mut mirror, click, &ctx);
+            // Taking a finished smelt is "you smelted something" only once the
+            // take really moved something (a full bag takes nothing).
+            if applied.result == crate::window::ClickResult::Done
+                && matches!(click, ContainerClick::Furnace { kind: crate::furnace::SlotKind::Output, .. })
+            {
+                self.fire_challenge(crate::scenario::ChallengeEvent::SmeltItem);
+            }
             if applied.result == crate::window::ClickResult::PlanStays {
                 let text = match click {
                     ContainerClick::Deposit { .. } => "Plans can't go in shared containers yet",

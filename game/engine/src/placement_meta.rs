@@ -24,6 +24,12 @@ pub fn placement_meta(placed: BlockId, face: [i32; 3], fwd: glam::Vec3) -> Optio
     if placed == block::LANTERN {
         stamped = Some(crate::lantern::placement_meta(face));
     }
+    // pt1124 review 11 — a torch records the face it was placed against, so it
+    // drops when that block goes (`support::torch_meta`); a face that is not one
+    // of the six stamps 0 (the any-neighbour rule), never a stale byte.
+    if placed == block::TORCH {
+        stamped = Some(crate::support::torch_meta(face).unwrap_or(0));
+    }
     // F1 — shaped-block orientation (slab half / stair facing) from the
     // clicked face + camera, so it renders + collides correctly.
     if crate::block_shape::is_shaped(placed) {
@@ -129,6 +135,25 @@ pub fn placement_meta(placed: BlockId, face: [i32; 3], fwd: glam::Vec3) -> Optio
     stamped
 }
 
+/// [`placement_meta`] for a placement into `cell` of `world`, the one call both
+/// the place arm and a Strict client's typed `Edit` make, so the byte stamped
+/// and the byte sent agree. pt1124 review 11 — a torch put against a block that
+/// holds nothing (a flower, another torch: the block at `cell - face`) records
+/// no face and keeps the any-neighbour rule (meta 0).
+pub fn placement_meta_in(
+    world: &crate::world::World,
+    registry: &block::BlockRegistry,
+    placed: BlockId,
+    cell: [i32; 3],
+    face: [i32; 3],
+    fwd: glam::Vec3,
+) -> Option<u8> {
+    if placed == block::TORCH && !registry.is_solid(world.get_block(cell[0] - face[0], cell[1] - face[1], cell[2] - face[2])) {
+        return Some(0);
+    }
+    placement_meta(placed, face, fwd)
+}
+
 /// A directional power device's facing: the dominant horizontal axis of `fwd`.
 pub fn device_facing(fwd: glam::Vec3) -> crate::meta::Facing {
     if fwd.x.abs() > fwd.z.abs() {
@@ -167,5 +192,20 @@ mod tests {
         // It stamps over whatever the cell held: a cell that was a hanging lantern's
         // is not still hanging for a lantern placed on top of a block.
         assert_eq!(placement_meta(block::LANTERN, [0, 1, 0], north), Some(0));
+        // Review 11 — a torch records the face it was placed against: on a floor
+        // (clicked the top face) it hangs on the cell below, on a wall on that wall.
+        let on_floor = placement_meta(block::TORCH, [0, 1, 0], north).expect("a torch always stamps");
+        assert_eq!(crate::support::torch_support_dir(on_floor), Some((0, -1, 0)));
+        let on_wall = placement_meta(block::TORCH, [1, 0, 0], north).expect("stamps");
+        assert_eq!(crate::support::torch_support_dir(on_wall), Some((-1, 0, 0)));
+        assert_eq!(crate::support::torch_support_dir(0), None, "a torch from before records nothing");
+        // Against a block that holds nothing, no face is recorded.
+        let reg = block::BlockRegistry::new();
+        let mut w = crate::world::World::new();
+        w.set_block(0, 64, 0, block::STONE);
+        let solid = placement_meta_in(&w, &reg, block::TORCH, [0, 65, 0], [0, 1, 0], north).unwrap();
+        assert_eq!(crate::support::torch_support_dir(solid), Some((0, -1, 0)));
+        w.set_block(0, 64, 0, block::TORCH);
+        assert_eq!(placement_meta_in(&w, &reg, block::TORCH, [0, 65, 0], [0, 1, 0], north), Some(0));
     }
 }

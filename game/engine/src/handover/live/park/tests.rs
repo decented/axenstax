@@ -90,14 +90,18 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // claim): the same script (sha256 over the layouts in `park.rs`), which reproduced all
     // three 103 values exactly, gives the 104 fence and both messages. Protocol 105 (Tier 3 S5,
     // `PlaceView.asks` and `closed_asks`): the same script, which reproduced all three 104 values
-    // exactly, gives the 105 fence and both messages below.
+    // exactly, gives the 105 fence and both messages.
+    // Protocol 102 on main (0.2.42) was recomputed by the same script and gave
+    // 0fc9ceba.., 410b4826.. and 7ce3a5ed... Protocol 106 (main 0.2.42 merged into
+    // Tier 3): the same script, which reproduced both the Tier 3 105 values and
+    // main's 102 values exactly, gives the 106 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "7b2f18050c268311650ab6dace0dfc029705834eed6fe3a013f70e91c97dd652"
+        "964fe961a10bd29e790b47d3998ab70a10c9778ba84a3ecd6e0a102dd307bca6"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -105,7 +109,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "94f7505b68d4a99ec557fc75ac2ac44c4aae97d7441821b89e5a3618e76c3c6c"
+        "27c641085227a3e4f5325e050176a286f657cc4068ad3b26e3c92c669cb9ad06"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -122,7 +126,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "674e0bc3822aa678d8f9d6842e67b2387ad0ccd2b34209ebf489bf2aa30f8ca4"
+        "c33c312ae6598df31a0f945c1646b7a40ec18c65a4d243896bcec995e0142265"
     );
 }
 

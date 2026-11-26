@@ -32,7 +32,7 @@ stages, standing, `Boons`, the calls J1 to J23). Not built. Tags as there: **[O]
 
 ## 1. The Gas Works (rung 4, Air)
 
-- **Block 385, `GAS_WORKS`.** Recipe: 4 iron blocks, 1 Bloomery, 2 copper ingots, 2 glass. A `PowerDevice` consumer.
+- **Block 386, `GAS_WORKS`** (385 is main 0.2.42's Cobbled Deepslate, so every planned id here moved up by one at the merge, 2026-11-26). Recipe: 4 iron blocks, 1 Bloomery, 2 copper ingots, 2 glass. A `PowerDevice` consumer.
   When powered and fuelled (any furnace fuel) it holds gas. Capacity for the Air rung: `+3` per working Gas Works,
   cap 2 (`need = 6`).
 - It makes no item. Its output is the place's Air rung and the lift of the place's blimps. For the one "working"
@@ -45,7 +45,7 @@ stages, standing, `Boons`, the calls J1 to J23). Not built. Tags as there: **[O]
 ### 2.1 Parts
 | Part | Id | What it is |
 |---|---|---|
-| `MAST` | block 386 | A post at least 6 blocks tall (the block must have 5 of itself or fence posts beneath it). Recipe: 3 logs, 2 iron ingots. Holds one winch. |
+| `MAST` | block 387 | A post at least 6 blocks tall (the block must have 5 of itself or fence posts beneath it). Recipe: 3 logs, 2 iron ingots. Holds one winch. |
 | `WINCH` | `PowerDeviceKind::Winch`, on the Mast block | Three kinds, set by what is crafted onto the Mast: Hand (a Hand Crank), Powered (cable-fed), Storm (Powered plus a Weather Vane: 1 copper ingot, 1 iron ingot). |
 | Blimp | `EntityKind::Blimp = 40` | One per rig. Crafted item "Blimp Envelope" (12 wool or cloth, 4 leads, 1 iron ingot), used on a Mast to float it. |
 | Line | no entity | Drawn client-side from each Mast top to the blimp, and from the blimp to each hanging player. |
@@ -150,7 +150,7 @@ named exists). Shape:
 stacked by the stage's offset.
 
 ### 3.3 Starting one
-- A member of a Town-stage place uses a **Foundation Stone** (block 387: 4 stone bricks, 1 Blueprint Paper) on the
+- A member of a Town-stage place uses a **Foundation Stone** (block 388: 4 stone bricks, 1 Blueprint Paper) on the
   ground. The window lists the Works; picking one checks the `site` rule against the spot and shows why if it fails
   ("It needs high ground." / "It needs clear ground round it.").
 - The Work also appears as a row on every Site Board in the place ("Raise the Lighthouse", job id appended to
@@ -162,7 +162,7 @@ stacked by the stage's offset.
 | Step | What it asks | How the authority knows |
 |---|---|---|
 | `Build` | the stage's Plan stands, cell for cell | the construction anchor completing (crews raise it at §8 pace of the first spec; hand placement also counts: the stage is done when every cell matches) |
-| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 388) is crafted by hand at a crafting table: 4 stone bricks, 1 of any dye, 1 gem or copper ingot |
+| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 389) is crafted by hand at a crafting table: 4 stone bricks, 1 of any dye, 1 gem or copper ingot |
 | `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
 | `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
 
@@ -233,7 +233,7 @@ happens, deduplicated.
 No deed carries a number. A player appears once per line. The order within a line is the order the deeds happened.
 
 ### 4.2 The plaque
-A finished Work places a **Work Plaque** (block 389; reuses the Architect Plaque layer). Its window shows the
+A finished Work places a **Work Plaque** (block 390; reuses the Architect Plaque layer). Its window shows the
 Work's name, the day it was finished, and the deed list as lines of names, like the credits of a film. It is sent
 only to a player who opens it, as a private, request-scoped view on the pattern of the Hearth view (T §11.3), never
 as one of the block views streamed to everyone holding a chunk; S9 takes packet tag 83. Names are by current
@@ -251,7 +251,7 @@ against the hard lines.
   at the plaque. So nobody has to be there on the day.
 - A thanks **waits** at the plaque. When its receiver is within 8 blocks of the plaque, only they see a small light
   on it; using the plaque shows "Someone left you thanks" and the list: giver's name, the part, the day.
-- **The keepsake**: for each thanks received, the receiver may place one **Ribbon** (block 390; reuses a banner
+- **The keepsake**: for each thanks received, the receiver may place one **Ribbon** (block 391; reuses a banner
   layer) anywhere they may build. The Ribbon's block entity holds the thanks (`work id`, `part`, `from` name as it
   was that day, `day`); its window shows "Thanks from <name>, for the <part> of <work>." A Ribbon drops nothing
   when broken and can be re-placed from the plaque. It is a thing of this world and is never an item, so it cannot
