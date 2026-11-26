@@ -337,3 +337,33 @@ fn game_harness_a_seats_first_ever_plaque_window_sells_nothing_before_it_is_pain
     click_point(&mut hg, at);
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "once painted, a click buys one");
 }
+
+/// Review of F6 (finding 2) — the GPU form of `a_window_whose_price_is_clipped_records_no_offer_and_sells_nothing`:
+/// at 8 points per pixel the game's 1280 x 720 screen is a seat 90 points high, too short for the window, so
+/// its price line is not painted whole. (The frame lays its seats out from the screen every frame, so the
+/// scale is what makes the seat short.) The frame records no offer, and A on the next frame leaves the bag as
+/// it was. Back at one point per pixel, the window paints and records the offer, and A buys one.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_plaque_window_clipped_by_a_short_viewport_sells_nothing_to_a() {
+    let mut hg = boot("clipped-viewport", LocalRouting::Standalone);
+    hg.state.gamepad.pad_for_test(0);
+    let (cell, award) = plaque_ahead(&mut hg, 0, &design("Clipped Offer", 3));
+    hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+    hg.state.renderer.egui.ctx.set_pixels_per_point(8.0);
+    hg.state.players[0].pending_plaque = Some(cell);
+    hg.state.release_cursor();
+    hg.frames(4);
+    assert_eq!(hg.state.renderer.egui.ctx.pixels_per_point(), 8.0, "the frame kept the scale");
+    assert!(shown_at(&hg, COSTS_ONE_PAPER).is_none(), "the short seat clips the price line");
+    assert_eq!(hg.state.players[0].plaque_drawn, None, "so the frame records no offer");
+    tap_a(&mut hg, 0);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "A next frame buys nothing");
+    assert_eq!(hg.state.players[0].pending_plaque, Some(cell), "and the window is still open");
+    hg.state.renderer.egui.ctx.set_pixels_per_point(1.0);
+    hg.frames(3);
+    assert!(shown_at(&hg, COSTS_ONE_PAPER).is_some(), "the full seat paints the price");
+    assert!(hg.state.players[0].plaque_drawn.is_some(), "and records the offer");
+    tap_a(&mut hg, 0);
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "now A buys one");
+}

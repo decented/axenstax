@@ -2204,3 +2204,59 @@ fn a_substituted_washed_world_with_a_consistent_local_receipt_is_refused() {
     assert!(Import::resume(f.admitted(&manifest), &t.0).is_err(), "resume refuses the substituted world");
     assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
 }
+
+/// Tier 3 S6a, review of F6 (finding 1) — the verifier accepts a local `world.dat` only when it is the washed
+/// transform of the signed member, never the signed member's own bytes when the two differ. An older sender's
+/// checkpoint carries an author's npub in its keep; after it lands washed, both copies of `world.dat` are put
+/// back to the signed, unwashed member and `receipt.dat` is rewritten to bind it: a local receipt as consistent
+/// as can be made. Resume and offline recovery both refuse it.
+#[test]
+fn the_unwashed_signed_world_with_a_consistent_local_receipt_is_refused() {
+    use crate::plan_keep_save::fixtures::{author_in_a_link, has};
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    let npub = crate::world_export::tests::key_npub();
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let mut save = neutral_save(42);
+    save.plan_keep = Some(SavedPlanKeep {
+        bodies: vec![SavedKeptPlan { marker: am, body: ablob }],
+        plaques: vec![SavedPlaquePlan { x: 3, y: 65, z: 0, marker: am, generated: false }],
+    });
+    let dat = world_dat_bytes(&save);
+    assert!(has(&dat, npub.as_bytes()), "the signed member holds the npub");
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    drop(import);
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the genuine washed import verifies");
+    let offline = || OfflineRecovery {
+        expected_context: f.root.digest(),
+        recipient_runtime: f.core.successor_runtime,
+        recipient_persona: f.core.successor_persona,
+        source_authority: None,
+    };
+    assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_ok(), "and recovers offline");
+
+    let member = manifest.members.iter().find(|m| m.kind == MemberKind::WorldData).unwrap();
+    assert_eq!((dat.len() as u64, super::super::hash(&dat)), (member.length, member.digest), "the stale copy is the signed member itself");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        fs::write(dir.join("world.dat"), &dat).unwrap();
+    }
+    let directory = receipt.directory().to_path_buf();
+    let a = f.admitted(&manifest);
+    let meta = super::super::hash(&fs::read(directory.join("working/world_meta.json")).unwrap());
+    let admission = super::super::hash(&fs::read(directory.join("admission.dat")).unwrap());
+    let rewritten = super::receipt::receipt_bytes(&a, meta, admission, super::super::hash(&dat)).unwrap();
+    fs::write(directory.join("receipt.dat"), rewritten).unwrap();
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_err(), "resume refuses the unwashed signed world");
+    assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
+}

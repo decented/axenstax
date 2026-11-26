@@ -558,8 +558,10 @@ pub struct PlaqueRects {
     pub close: Option<egui::Rect>,
     pub tips: Vec<egui::Rect>,
     /// Whether this frame actually painted the window's offer: not egui's invisible sizing pass (a window's
-    /// first-ever frame) and not a pass egui will discard (review 3 of S6a, finding 4). Only then may the
-    /// caller record the offer as drawn ([`painted`]), and only then does a pointer press count.
+    /// first-ever frame) and not a pass egui will discard (review 3 of S6a, finding 4), with the button and
+    /// its price line laid out whole inside the window's clip (review of F6, finding 2: a viewport too short
+    /// for the window clips them). Only then may the caller record the offer as drawn ([`painted`]), and only
+    /// then does a pointer press count.
     pub painted: bool,
 }
 
@@ -747,13 +749,23 @@ pub fn show_plaque_dialog(
         ui.add_space(6.0);
         ui.vertical_centered(|ui| {
             // Painted this frame, not sized: egui lays a window's first-ever frame out in an invisible sizing pass.
-            rects.painted = !ui.is_sizing_pass() && ui.is_visible();
+            let shown_now = !ui.is_sizing_pass() && ui.is_visible();
+            // And whole: a rect the window's clip cuts (a viewport too short for the window) was not seen in
+            // full, so the offer is not painted (review of F6, finding 2). Checked once the rects are laid out.
+            let whole = |ui: &egui::Ui, r: &[egui::Rect]| shown_now && r.iter().all(|r| ui.clip_rect().contains_rect(*r));
             match view.offer {
                 CopyOffer::Button(quote) => {
                     let enabled = quote.blocked.is_none();
                     let button = egui::Button::new(egui::RichText::new(TAKE_A_COPY).size(15.0)).sense(sense);
                     let resp = ui.add_enabled(enabled, button);
-                    rects.copy = Some(resp.rect);
+                    let line = match quote.blocked {
+                        Some(refusal) => refusal.words(),
+                        None => quote.price_line(),
+                    };
+                    let price = ui.label(egui::RichText::new(line).size(12.0).color(egui::Color32::from_rgb(200, 200, 220))).rect;
+                    (rects.copy, rects.price) = (Some(resp.rect), Some(price));
+                    // Only now, with the button and its price laid out: both painted, and both whole.
+                    rects.painted = whole(ui, &[resp.rect, price]);
                     if pointer && enabled && rects.painted {
                         // What the seat saw when it pressed: the live button painted in the previous frame,
                         // never this frame's quote (review 2 of S6a). A click whose down and up came in one
@@ -776,20 +788,20 @@ pub fn show_plaque_dialog(
                     } else {
                         *press = None;
                     }
-                    let line = match quote.blocked {
-                        Some(refusal) => refusal.words(),
-                        None => quote.price_line(),
-                    };
-                    rects.price = Some(ui.label(egui::RichText::new(line).size(12.0).color(egui::Color32::from_rgb(200, 200, 220))).rect);
                     if !pointer {
                         ui.label(egui::RichText::new(PRESS_A).size(12.0).italics().weak());
                     }
                 }
                 CopyOffer::Line(words) => {
                     *press = None;
-                    rects.price = Some(ui.label(egui::RichText::new(words).size(12.0).italics().color(egui::Color32::from_rgb(200, 200, 220))).rect);
+                    let price = ui.label(egui::RichText::new(words).size(12.0).italics().color(egui::Color32::from_rgb(200, 200, 220))).rect;
+                    rects.price = Some(price);
+                    rects.painted = whole(ui, &[price]);
                 }
-                CopyOffer::Nothing => *press = None,
+                CopyOffer::Nothing => {
+                    *press = None;
+                    rects.painted = shown_now;
+                }
             }
             ui.add_space(10.0);
             let close = ui.add_sized([120.0, 32.0], egui::Button::new(egui::RichText::new("Close").size(15.0)).sense(sense));
@@ -1377,6 +1389,56 @@ mod tests {
         assert_eq!(out, PlaqueDialogOutcome::TakeCopy(free.shown()), "once painted, a click buys it");
     }
 
+    /// Review of F6 (finding 2) — a viewport too short for the window cuts its controls: the window is centred
+    /// in the seat, so as the seat shortens its top and bottom go first. Two seats: one where the price line is
+    /// clipped, and one where the button's edge is clipped while its centre is still in the seat (a pointer
+    /// can reach it). Neither frame paints the offer, so neither records it (and A on the next frame has
+    /// nothing to buy, as `plaque_game` keeps it), and clicks on the reachable button buy nothing. The same
+    /// window in a full viewport paints and records the offer.
+    #[test]
+    fn a_window_whose_price_is_clipped_records_no_offer_and_sells_nothing() {
+        let plaque = plaque_of(1);
+        let free = quote(6, true);
+        let shown = || view(Some(&plaque), CopyOffer::Button(free));
+        let settle = |viewport: &crate::screen::ViewportRect| {
+            let mut rig = Rig::new(1.0);
+            let mut rects = PlaqueRects::default();
+            for _ in 0..4 {
+                rects = rig.frame(viewport, 0, &shown(), vec![]).1;
+            }
+            (rig, rects)
+        };
+        let short = |cut: &dyn Fn(egui::Rect, egui::Rect, egui::Rect) -> bool| {
+            (40..=400u32).rev().map(|h| crate::screen::ViewportRect { x: 0, y: 0, width: 1280, height: h }).find(|v| {
+                let bounds = crate::hearth_ui::window_placement(v, 1.0).1.shrink(PLAQUE_EDGE);
+                let (_, rects) = settle(v);
+                cut(bounds, rects.copy.expect("the button"), rects.price.expect("the price"))
+            })
+        };
+        let price_cut = short(&|bounds, _, price| !bounds.contains_rect(price)).expect("a seat short enough to clip the price");
+        let (rig, rects) = settle(&price_cut);
+        assert!(!rects.painted, "{price_cut:?}: an offer whose price is clipped is not painted");
+        assert_eq!((rig.painted, rig.press), (None, None), "and is not recorded, so A next frame has nothing to buy");
+
+        let button_cut = short(&|bounds, copy, _| bounds.contains(copy.center()) && !bounds.contains_rect(copy))
+            .expect("a seat short enough to clip the button's edge under a reachable centre");
+        let (mut rig, rects) = settle(&button_cut);
+        assert!(!rects.painted, "{button_cut:?}: a clipped button is not painted");
+        assert_eq!((rig.painted, rig.press), (None, None), "and is not recorded");
+        let p = rects.copy.expect("the button").center();
+        let button = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let mut outs = vec![rig.frame(&button_cut, 0, &shown(), vec![egui::Event::PointerMoved(p)]).0];
+        outs.push(rig.frame(&button_cut, 0, &shown(), vec![egui::Event::PointerMoved(p), button(true)]).0);
+        outs.push(rig.frame(&button_cut, 0, &shown(), vec![egui::Event::PointerMoved(p), button(false)]).0);
+        outs.push(rig.frame(&button_cut, 0, &shown(), vec![egui::Event::PointerMoved(p), button(true), button(false)]).0);
+        assert!(outs.iter().all(|o| *o == PlaqueDialogOutcome::InProgress), "no click on the clipped window buys: {outs:?}");
+        assert_eq!(rig.painted, None, "and nothing was recorded on the way");
+
+        let (rig, rects) = settle(&crate::screen::ViewportRect::full(1280, 720));
+        assert!(rects.painted, "the full window paints");
+        assert_eq!(rig.painted, Some(free.shown()), "and records the offer");
+    }
+
     /// Decision 10 — a disabled button (no paper, no room) pressed by the pointer does nothing, and shows
     /// its reason in place of the price line; a line offer and nothing at all draw no button.
     #[test]
@@ -1424,6 +1486,18 @@ mod tests {
                 }
                 for (r, what) in [(rects.copy, "the button"), (rects.price, "the price line"), (rects.close, "Close"), (rects.window, "the window")] {
                     inside(bounds, r.unwrap_or_else(|| panic!("{what} drawn")), &format!("{links} links at {ppp}: {what}"));
+                }
+                // A long lineage grows the window over a few more frames, and while it grows the window's clip
+                // (sized from the last frame's content) still cuts the controls, so no offer is painted until it
+                // settles (review of F6, finding 2). It does settle, with its controls in the seat.
+                let mut frames = 4;
+                while !rects.painted && frames < 30 {
+                    rects = rig.frame(&viewport, 1, &v, vec![]).1;
+                    frames += 1;
+                }
+                assert!(rects.painted, "{links} links at {ppp}: the settled window paints its offer");
+                for (r, what) in [(rects.copy, "the button"), (rects.price, "the price line"), (rects.close, "Close")] {
+                    inside(bounds, r.unwrap_or_else(|| panic!("{what} drawn")), &format!("{links} links at {ppp}, painted after {frames} frames: {what}"));
                 }
             }
         }

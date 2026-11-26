@@ -346,6 +346,40 @@ fn the_personal_record_write_at_open_carries_the_washed_keep() {
     assert!(keep.plaques.iter().any(|p| (p.x, p.y, p.z) == good), "the award's binding stays");
 }
 
+/// Review of F6 (finding 4) — the personal-record write keeps a clean keep byte for byte. A clean field 65 (a
+/// valid body stored uncompressed, which a re-encode would change, and the plaque rows reversed, out of the
+/// order the wash sorts them into) is opened by the real opener and written back through
+/// `personal_adapter::write_world_snapshot`: the field on disk is byte-identical to the one given, so the
+/// writer kept the original field rather than the wash's sorted clone.
+#[test]
+fn the_personal_record_write_carries_a_clean_keep_byte_for_byte() {
+    use crate::plan_keep_save::fixtures::loose_award;
+    let _g = WorldsRootGuard::new("keep-personal-write-clean");
+    let mut h = fresh("w");
+    build(&mut h, &design("Personal Clean", 3), (6, Y, 6));
+    h.server.try_save().unwrap();
+    drop(h);
+    let (_, lm, lblob) = loose_award(&design("Loose Clean", 2));
+    let mut s = saved("w");
+    let keep = s.plan_keep.as_mut().unwrap();
+    keep.bodies.push(SavedKeptPlan { marker: lm, body: lblob });
+    keep.plaques.push(SavedPlaquePlan { x: 20, y: Y + 1, z: 6, marker: lm, generated: false });
+    keep.plaques.reverse();
+    write_saved("w", &s);
+    let clean = field_bytes("w");
+    let mut sorted = s.plan_keep.clone();
+    assert!(!crate::plan_keep_save::wash_at_rest(&mut sorted), "the keep is clean: the wash drops nothing");
+    assert_ne!(bincode::serialize(&sorted).unwrap(), clean, "but its rows are not in the order the wash would write them");
+    let mut w = World::new();
+    let opened = crate::world_open::open_world("w", &mut w, crate::world_open::AutosavePolicy::Prefer).expect("the world opens");
+    let crate::world_open::OpenedWorld::Loaded { save: snapshot, .. } = opened else { panic!("a saved world loads") };
+    let mut snapshot = *snapshot;
+    assert_eq!(bincode::serialize(&snapshot.plan_keep).unwrap(), clean, "the snapshot carries the field as written");
+    let dir = world_dir("w");
+    crate::handover::live::personal_adapter::write_world_snapshot(&dir, &dir, &mut snapshot).expect("the snapshot write");
+    assert_eq!(field_bytes("w"), clean, "the written field 65 is the given one, byte for byte");
+}
+
 /// Review 2 of S6a (washed at rest, asleep): a sleeping world is washed too. Clean (a valid body stored
 /// uncompressed, which a re-encode would change, rows out of the engine's order): the asleep save writes the
 /// field back byte for byte. Dirty (an author's npub in a kept body's link): the asleep save writes the washed

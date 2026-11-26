@@ -1,7 +1,8 @@
 //! Durable receipt binds immutable received members and explicit transformv2: the receiver metadata, and
 //! `world.dat` with its keep (field 65) washed (Tier 3 S6a, review 2). The receipt binds the hash of
-//! `world.dat` as written: the manifest's own when the wash dropped nothing, otherwise the transform of the
-//! signed archive member, which the verifier derives again from `archive.tar.gz` (review 3, finding 3).
+//! `world.dat` as written: the transform of the signed archive member (the member's own bytes when the wash
+//! dropped nothing), which the verifier always derives again from `archive.tar.gz` (review 3, finding 3;
+//! F6 review, finding 1).
 use super::super::{Error, Hash, Result, manifest::MemberKind};
 use super::import::{DurableCheckpoint, ImportBoundary, ImportObserver, observe, sync_existing};
 use super::{AdmittedManifest, files};
@@ -40,27 +41,28 @@ pub(super) fn verify_receipt(directory: &Path, a: &AdmittedManifest) -> Result<D
     }
     // Immutable raw member evidence survives authorised metadata/player changes
     // in the working copy. The transform changes the metadata, and `world.dat`
-    // only where the keep's wash dropped something: then both copies must be
-    // exactly the transform of the signed archive member, derived again here
-    // (review 3 of S6a, finding 3), and the receipt binds its hash.
+    // where the keep's wash drops something: both copies must be exactly the
+    // transform of the signed archive member, derived again here on every
+    // verify (review 3 of S6a, finding 3; F6 review, finding 1), and the
+    // receipt binds its hash.
     let mut world = None;
     for m in &a.manifest().members {
         let raw = files::digest(
             files::open(&directory.join("received").join(&m.path))?,
             m.length,
         )?;
-        let expected = if m.kind == MemberKind::WorldData && raw != (m.length, m.digest) {
+        // `world.dat` is always the derived transform, never the signed member's own bytes when they differ
+        // from it (review of F6, finding 1): an older sender's author-bearing member, left in both copies with
+        // a consistent local receipt, is refused. When the wash drops nothing the two are the same bytes.
+        let expected = if m.kind == MemberKind::WorldData {
             let derived = super::import::derived_world_dat(directory, a)?;
-            if raw != (derived.len() as u64, super::super::hash(&derived)) {
-                return Err(Error::Invalid("received evidence"));
-            }
-            raw
+            (derived.len() as u64, super::super::hash(&derived))
         } else {
-            if raw != (m.length, m.digest) {
-                return Err(Error::Invalid("received evidence"));
-            }
-            raw
+            (m.length, m.digest)
         };
+        if raw != expected {
+            return Err(Error::Invalid("received evidence"));
+        }
         if m.kind == MemberKind::WorldData {
             world = Some(expected.1);
         }
