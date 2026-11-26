@@ -9,26 +9,34 @@ Everything new in this file was checked against the game's code for this build. 
 - **Build:** 0.3.0 (desktop app, Linux). There is no phone build of 0.3.0: the phone app stays where it was, so phone testing waits for a later build.
 - **Playing with a friend:** this build changes the network protocol again. A 0.2.42 (or older) player cannot join a 0.3.0 world, and a 0.3.0 player cannot join an older one: the join is refused. Both players must be on 0.3.0.
 - **Your old worlds:** a world made before this build has **no turn**. In it a Hearth is an ordinary block and nothing about places happens. Every mission below that needs places uses a **new world made at the Sprint pace** (see "Before every mission"). Do not take a world you saved in 0.3.0 back to 0.2.42.
-- **First session:** first the "Ask first" questions, then **Mission 0** (the short 0.2.42 re-checks), then start **Mission 1** and **Mission 2** early, because places change slowly and you do other missions while you wait. The whole turn (Camp, Hamlet, Village) is roughly **an hour of play or more at Sprint** (each step takes minutes, one after the other), with the Hearth read from time to time. It can be spread over several days: see "Playing over several days" below.
+- **First session:** first the "Ask first" questions, then **Mission 0** (the short 0.2.42 re-checks), then start **Mission 1** and **Mission 2** early, because places change slowly and you do other missions while you wait. The whole turn (Camp, Hamlet, Village) is roughly **an hour of play or more at Sprint** (each step takes minutes, one after the other), with the Hearth read from time to time. You can stop and carry on another day: see "Taking your time, or stopping and coming back" below.
 - **Coming next:** a joiner taking copies of Plans, and the later steps of the turn
 
 ---
 
-## Playing over several days
+## Taking your time, or stopping and coming back
 
-**Co-host:** tell the tester this at the start of the first session, and again at the start of each later one.
+**Co-host:** tell the tester this at the start.
 
-The whole guide is about **1.5 to 2.5 hours of play**, and it does not have to be done in one go. Short sessions of 30 to 45 minutes work well.
+Do it all in one go if you like, or stop whenever you want and carry on another day. There is no set number of sessions.
 
-- **Use the same test world every day.** Load the Sprint world you made in the first session, not a new one. A new world starts from Wild again.
-- **Nothing is lost when you stop.** Places, and how far each one has turned, are saved with the world. A place turns only while someone is standing in it, so when you stop, it waits for you. It does not slip back while you are away.
-- **Spend your play time inside the place.** The turn only counts while you are in it. A session spent mostly somewhere else moves it hardly at all.
-- **Mission 10 in one sitting.** A guest's deeds that the game has not yet counted are forgotten when the world is closed, so do Mission 10 (about 20 minutes) all at once, with the second player there.
+**What takes waiting time.** Most of the guide moves as fast as you play. Only the turn needs real minutes spent standing in the place. At Sprint, with just enough mills and food, each step takes about:
+- **Food:** 6 to 12 minutes, to Camp (Mission 2).
+- **Wood:** 12 minutes (Mission 3).
+- **Stone:** 18 minutes, to Hamlet (Mission 3).
+- **Iron:** 24 minutes, to Village (Mission 6). About half that with more bloomeries.
 
-**A plan that fits about 30 to 45 minutes a day:**
+Each material starts only once the one before it is Plentiful. So start the next step as soon as you can, and do other missions in the place while it turns. The whole turn is about an hour of waiting. **Mission 10 needs about 20 minutes in one sitting** with the second player there, because the game judges people once every 20 minutes and forgets uncounted deeds when the world is closed.
 
-| Session | Missions | Where the place should be at the end |
-|---|---|---|
+**Stopping and coming back:**
+- Save and quit as normal (Esc, then save and quit). Places, and how far each has turned, are saved with the world.
+- Next time, **load the same Sprint world**. A new world starts from Wild again.
+- A place turns only while someone is in it. While you are away it simply waits; nothing slips back.
+- **Carry on in this same chat.** Tell the co-host "carrying on" and it picks up where you left off.
+
+**Co-host, when the tester stops:** write down which mission they reached, and what the Hearth said: the title, and each row's word. When they come back in the same chat, read it back, remind them to load the same world, and carry on from there.
+
+---|---|---|
 | 1 | Ask first, Mission 0, Mission 1, Mission 2 | **Camp**: freedom from hunger |
 | 2 | Mission 3, Mission 4 | **Hamlet**: Wood and Stone free to place |
 | 3 | Mission 5, Mission 6 | **Village**: quiet nights, and iron from the Bloomery |
