@@ -1200,6 +1200,27 @@ pub fn start_quoted_build(
     start_build(world, registry, mode, plan, rotations, anchor, inventory, player_positions)
 }
 
+/// Tier 3 S6a (decision 5) — the Auto choice's start (`GameState::choose_auto_build`): the keep's admission
+/// (`plan_keep::would_fit`, which needs the ECS for the commissions under way) is asked first, before any
+/// price check, lock or anchor; a refusal takes nothing. Then [`start_quoted_build`]. `start_build` itself
+/// does not ask (it has no ECS).
+#[allow(clippy::too_many_arguments)]
+pub fn start_admitted_build(
+    world: &mut World,
+    ecs: &hecs::World,
+    registry: &crate::block::BlockRegistry,
+    mode: &str,
+    plan: PlanData,
+    rotations: u8,
+    anchor: (i32, i32, i32),
+    inventory: &mut crate::inventory::Inventory,
+    player_positions: &[(i32, i32, i32)],
+    quoted: &[(BlockId, u32)],
+) -> Result<(i32, i32, i32), BuildStartError> {
+    crate::plan_keep::would_fit(world, ecs, &plan)?;
+    start_quoted_build(world, registry, mode, plan, rotations, anchor, inventory, player_positions, quoted)
+}
+
 /// Where a guide's first layer stands: the stamp's own destination of the Plan's `(0, 0, 0)` cell, one above
 /// the anchor's foundation [D] (S3, review of C3c, 2026-11-19), so a guide opened by the ghost's confirmation
 /// checks every cell where the stamp would write it (`stamp_destination`) and not one block lower.
@@ -1413,6 +1434,31 @@ pub enum BuildStartError {
     /// The price the player was shown is not the price now [D] (S3, review of C3c, 2026-11-19): carries the
     /// current quote; nothing was taken (`start_quoted_build`).
     PriceChanged(Vec<(BlockId, u32)>),
+    /// Tier 3 S6a (decision 5) — the build would take the world's keep past its share; nothing was taken
+    /// (`start_admitted_build`).
+    KeepFull,
+    /// Tier 3 S6a (decision 5) — the design is not keepable by itself, whatever the room; nothing was taken.
+    DesignTooLong,
+}
+
+impl From<crate::plan_keep::KeepRefusal> for BuildStartError {
+    fn from(r: crate::plan_keep::KeepRefusal) -> Self {
+        match r {
+            crate::plan_keep::KeepRefusal::KeepFull => BuildStartError::KeepFull,
+            crate::plan_keep::KeepRefusal::DesignTooLong => BuildStartError::DesignTooLong,
+        }
+    }
+}
+
+impl BuildStartError {
+    /// The keep's words for an admission refusal (`plan_keep::KeepRefusal::words`); `None` for any other.
+    pub fn keep_words(&self) -> Option<&'static str> {
+        match self {
+            BuildStartError::KeepFull => Some(crate::plan_keep::KeepRefusal::KeepFull.words()),
+            BuildStartError::DesignTooLong => Some(crate::plan_keep::KeepRefusal::DesignTooLong.words()),
+            _ => None,
+        }
+    }
 }
 
 /// Aggregate the cells of a plan into a `(block_id, count)` shopping
@@ -2235,6 +2281,9 @@ pub fn complete_build(
         (plaque_x, plaque_y, plaque_z),
         ArchitectPlaqueData::from_plan_with_credit(&data.plan, data.builder_credit.clone()),
     );
+    // Tier 3 S6a (decision 3) — the cell the plaque was actually written to is bound to the build's washed
+    // body (none when that is not keepable), replacing whatever was bound there; its generated flag goes.
+    crate::plan_keep::install_built(world, plaque_cell, &data.plan);
     Some(CompletedBuild {
         plaque: Some((plaque_x, plaque_y, plaque_z)),
         leftovers,
@@ -2869,6 +2918,30 @@ mod tests {
         world.set_block(1, 71, 0, block::STONE);
         let candidate = capture(world, (0, 70, 0), "survival").expect("capture");
         PendingCapture { candidate, parent_match: None, mark_as_derivative: false }
+    }
+
+    /// Tier 3 S6a (decision 11) — a new capture carries `PlanLicense::default()` whatever the slot last chose:
+    /// the naming dialog has no picker any more (two frames of it are drawn here) and nothing reads the slot's
+    /// old choice.
+    #[test]
+    fn a_new_capture_carries_the_default_licence_whatever_the_slot_last_chose() {
+        let mut world = World::new();
+        let mut slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
+        slot.last_chosen_license = Some(PlanLicense::AllRightsReserved);
+        let mut pending = make_pending(&mut world);
+        assert_eq!(pending.candidate.data.license, PlanLicense::default());
+        let ctx = egui::Context::default();
+        let viewport = crate::screen::ViewportRect { x: 0, y: 0, width: 1280, height: 720 };
+        let registry = crate::block::BlockRegistry::new();
+        for _ in 0..2 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                crate::plan_ui::show_capture_dialog(ctx, &viewport, 0, &mut pending, None, &registry);
+            });
+        }
+        let result = commit_capture_with_paper(&mut world, &mut slot.inventory, &pending, None, true);
+        assert!(result.plan_inserted);
+        assert_eq!(result.committed_plan.license, PlanLicense::default());
+        assert!(result.committed_plan.derivation_chain.iter().all(|l| l.license == PlanLicense::default()));
     }
 
     #[test]

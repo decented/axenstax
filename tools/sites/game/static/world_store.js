@@ -4,12 +4,11 @@
 // side) keyed by "<pubkey>:<world_name>". Per-pubkey scoping is the only
 // isolation — no encryption at rest for alpha.
 //
-// Exposes six async functions on `window`:
+// Exposes these async functions on `window`:
 //   axenstax_save_world(pubkey, name, u8array, meta_json)  → Promise<void>
 //   axenstax_load_world(pubkey, name)                      → Promise<Uint8Array | null>
 //   axenstax_list_worlds(pubkey)                           → Promise<Array<meta>>
 //   axenstax_delete_world(pubkey, name)                    → Promise<void>
-//   axenstax_export_world(pubkey, name)                    → Promise<void>  (triggers a <name>.axeworld download)
 //   axenstax_profile_download(name, u8array)               → Promise<void>  (triggers a <name> .axeprofile download)
 //   axenstax_pick_world_file()                             → Promise<{name, bytes} | null>
 //   axenstax_pick_skin_file()                              → Promise<{name, bytes} | null>  (a 64×64 PNG skin)
@@ -152,45 +151,16 @@
         }
     }
 
-    // Export a world's packed blob as a `<name>.axeworld` file download. Reads
-    // the IDB record at key(pubkey, name), wraps its blob in a Blob, and drives
-    // a temporary <a download> click. Rejects if the record is missing.
-    async function exportWorld(pubkey, name) {
-        if (!validPubkey(pubkey)) throw new Error('bad pubkey');
-        if (!name) throw new Error('bad name');
-        const db = await openDb();
-        let rec;
-        try {
-            rec = await new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE, 'readonly');
-                const req = tx.objectStore(STORE).get(key(pubkey, name));
-                req.onsuccess = () => resolve(req.result);
-                req.onerror = () => reject(req.error || new Error('get failed'));
-            });
-        } finally {
-            db.close();
-        }
-        if (!rec) throw new Error('world not found: ' + name);
-        const blob = new Blob([rec.blob], { type: 'application/octet-stream' });
-        const url = URL.createObjectURL(blob);
-        try {
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = name + '.axeworld';
-            a.style.display = 'none';
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-        } finally {
-            // Revoke after a tick so the download has a chance to start.
-            setTimeout(() => URL.revokeObjectURL(url), 0);
-        }
-    }
+    // No raw-blob download: the stored blob is the owner's own persistence (it
+    // carries the PoP secret and an unwashed Plan keep), so a world leaves only
+    // through the engine's export (`export_world_wasm`: the Rust scrub). The old
+    // `axenstax_export_world` helper had no caller and was removed (Tier 3 S6a,
+    // review 2).
 
     // "Take your worlds to native" — download a whole-profile bundle the
     // desktop app can import. `bytes` is the packed `.axeprofile` container
     // built engine-side (profile_bundle::pack); this only wraps it in a Blob
-    // and drives the same temporary <a download> click as exportWorld. Purely
+    // and drives a temporary <a download> click. Purely
     // local: nothing is uploaded, nothing leaves the machine.
     async function profileDownload(name, bytes) {
         const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -343,7 +313,6 @@
     window.axenstax_load_exhibit_art = loadExhibitArt;
     window.axenstax_list_worlds = list;
     window.axenstax_delete_world = del;
-    window.axenstax_export_world = exportWorld;
     window.axenstax_profile_download = profileDownload;
     window.axenstax_pick_world_file = pickWorldFile;
     // Campaign G — pick an .axeghost file (a shared race ghost). Same

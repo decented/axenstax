@@ -124,15 +124,20 @@ safe by default for every player.
 15. **Still awaiting the owner:** that a Creative or flat world never turns (T J22), the approval of a new persona
     (B §7.4), the host's exception to open Plans (B2), and staging every save's chunk files against `world.dat`, an
     engine change outside this tier (T §15).
+16. **Open Plans (S6a), defaults taken on 2026-11-24, awaiting the owner:** a Plan copied from a plaque may not be a
+    Save As parent (default no); a kept Plan carries a two-word name made from its design and not the name its
+    maker typed (default yes); a world keeps at most 12 MiB of different designs, after which a new design cannot
+    be started until one has no plaque and no build left; only things built after S6a, and village buildings,
+    give a copy.
 
 ## Global constraints (every task implicitly includes these)
 
 - **Red lines** (`CLAUDE.md`): no directory; no AxeNStax-operated server or relay in any path; no central data; never
   positioned as a social product; no bypass path for a safeguard. Each spec has its own red-line section; a slice
   that touches networking, identity, discovery, data or public copy re-checks it before merge.
-- **The web taster stays anonymous and offline.** Nothing from S6, S10 to S15 and S17 may appear in the wasm
+- **The web taster stays anonymous and offline.** Nothing from S6b, S10 to S15 and S17 may appear in the wasm
   bundle; add each new native-only symbol to `tools/smoke/forbidden-symbol.mjs`. Places, Works and freedoms (S1 to
-  S5, S7 to S9) are gameplay and do compile for web single-player.
+  S5, S7 to S9) are gameplay and do compile for web single-player, and so does S6a (world state and a local window).
 - **One simulation, four paths.** Every authority rule must run standalone (client `GameState`), on a lending
   host and `--solo-hosted` (inside the authority window), on a dedicated server, and as a Keep's world
   (`--keep-world`, which has no clock or randomness of its own: rules count ticks and nothing else, and their
@@ -149,7 +154,7 @@ safe by default for every player.
 - **Joiners.** Every rule that changes what a body may do is decided by the authority and predicted by the client
   from what it was told. Mirror and Strict inventory modes must both agree, with one recorded exception: S2's hand
   strike is Mirror and local only until Strict block uses land (T §7.5, §15). S5 records a second: a Strict seat's
-  Site Board is read-only (its job requests are untyped). No new believed-items path.
+  Site Board is read-only (its job requests are untyped). S6a records a third: a joined seat, in either mode, cannot take a copy of a Plan until S6b (it is shown a line saying so). No new believed-items path.
 - **Append-only.** New blocks after the last id; `WorldSave` fields appended last, `#[serde(default)]`, with the
   field-count tripwire, footer row, digest, checkpoint, export and handover decisions; packet tags and enum
   variants appended; `PROTOCOL_VERSION` bumped with a note. Follow the built procedures (add a block, add a field,
@@ -191,14 +196,14 @@ safe by default for every player.
 | Thing | Allocation |
 |---|---|
 | Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Gas Works, 386 Mast (S8); 387 Foundation Stone, 388 Keystone, 389 Work Plaque, 390 Ribbon (S9); 391 Gate Arch, 392 Signal Lamp (S12); the Library block (S18) takes the next free id after 392 at merge time |
-| `WorldSave` fields | 64 `places` (S1, its whole layout: T §11.2); 65 `blimps` (S8); 66 `works` (S9); 67 `plan_makers`, 68 `plan_marks` (S11); 69 `gates` (S12) |
+| `WorldSave` fields | 64 `places` (S1, its whole layout: T §11.2); 65 `plan_keep` (S6a); 66 `blimps` (S8); 67 `works` (S9); 68 `plan_makers`, 69 `plan_marks` (S11); 70 `gates` (S12). **A field's number is its merge position:** a slice that lands before S6a takes 65 and S6a the next, and every later slice in this row moves with it |
 | `WorldMeta` | `pace` (S1) |
-| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it); 83 the Work Plaque view (S9), reserved |
+| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6b); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it); 83 the Work Plaque view (S9), reserved |
 | Wire fields | `WorldRules.pace` (S1); `InputPacket.edit_free`, and an appended `free` on `ActionIntent::Edit` and on `ActionIntent::DoorPlace` (S3); `PlaceView.asks` and `PlaceView.closed_asks` appended (S5) |
 | `EntityKind` | 40 `Blimp` (S8) |
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
 | `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks`, `Winch` (S8) |
-| `ItemAction` | `Hearth` (S2), `PlanCopy` (S6), `Blimp` (S8), `Work` (S9), `Gate` (S12; set or clear an arch's destination, B §5.5) |
+| `ItemAction` | `Hearth` (S2), `PlanCopy` and `PlanBuild` (S6b), `Blimp` (S8), `Work` (S9), `Gate` (S12; set or clear an arch's destination, B §5.5) |
 | `EditRefusal` | `NotOfThisPlace` (S1); `NotFree`, `NeedsNaturalStone` (S3, appended) |
 | `PROTOCOL_VERSION`, save layout revision | one bump each per slice that adds a block, field or wire item; S3 takes protocol 103 to 104, layout revision 10 to 11 and save format 74 to 75; later slices take the next number at merge time |
 
@@ -214,18 +219,19 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S3 | Sawmill, Stone Mill, freedom from hauling | T §5.2, §5.3, §6.2, §11.2 (chunk records), §11.3 (prediction) | S2 | blocks 382, 383; the chunk records' free section; `edit_free` and the Strict edit's `free`; `EditRefusal::NotFree` | **review** |
 | S4 | Freedom from fear | T §6.3 | S3 | none | **review** |
 | S5 | Bloomery and the Village stage | T §5.4 | S3 | block 384, protocol 105 (`PlaceView` asks), layout revision 12 | **review** |
-| S6 | Plan bodies on the authority; take a copy; joiner auto-build | B §2 | none (built before S3 it always charges the paper; whichever of S3 and S6 lands second adds the free-Wood paper exemption) | packet 81, `ItemAction::PlanCopy` | **review** |
-| S7 | Crews | T §8 | S5, S6 | the `crews` list S1 reserved in field 64 | check |
-| S8 | Gas Works and the blimp | W §1, §2 | S5, S2 | blocks 385, 386, entity 40, field 65 | **review** |
-| S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 387 to 390, field 66 | **review** |
+| S6a | Open Plans, local seats: the world keeps a washed copy of the Plan behind every plaque; a local seat may take a copy; the licence is no longer shown | B §2 | S3 (the copy is free where Wood is free) | field 65 `plan_keep`, save footer at merge, no wire change | **review** |
+| S6b | Open Plans on the wire: the exchange carrier, a joined seat's copy, uploads, a joiner's auto-build | B §2 | S6a; its own evidence pass and plan review before any code | packet 81, `ItemAction::PlanCopy` and `PlanBuild`, protocol at merge | **review** |
+| S7 | Crews | T §8 | S5, S6b | the `crews` list S1 reserved in field 64 | check |
+| S8 | Gas Works and the blimp | W §1, §2 | S5, S2 | blocks 385, 386, entity 40, field 66 | **review** |
+| S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 387 to 390, field 67 | **review** |
 | S10 | Machine admin, grants, limits, approved contacts | B §7.3 to §7.5, §7.7, §7.8 | none | none (profile files, an optional system record) | **review** |
-| S11 | Maker's mark, world names, Plan files, folio, refused marks | B §3 | S6, S10 | fields 67, 68 | **review** |
-| S12 | The railway Gate (one arch per world), then the Station Work (a junction) | B §4, §5.1 to §5.5; W §3.7 | S10, S11 for the arch; S9 for the Station (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 391, 392, field 69, join field | **review** |
+| S11 | Maker's mark, world names, Plan files, folio, refused marks | B §3 | S6a, S10; S6b for the one operation B §3.3 gives a joined player (opening a Plan file uploads its body for the host to decide), which S11 waits for or leaves out of its first merge by its own decision | fields 68, 69 | **review** |
+| S12 | The railway Gate (one arch per world), then the Station Work (a junction) | B §4, §5.1 to §5.5; W §3.7 | S10, S11 for the arch; S9 for the Station (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 391, 392, field 70, join field | **review** |
 | S13 | Letters and visas | B §5.6 | S10, S12 | two local files, offer field | **review** |
 | S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
 | S15 | Guests on a shared machine | B §7.6 | S10; carried profiles and grants need **the Keep finished** (local-game guests do not) | none | **review** |
 | S17 | No storage on servers the player does not own | B §1a | none to remove public storage; backup to a Keep needs **the Keep finished** | none | **review** |
-| S18 | The Library | W §3.7; B §2 | **the Keep finished**, S6, S9 | one block id; Work id 3 in field 66 | **review** |
+| S18 | The Library | W §3.7; B §2 | **the Keep finished**, S6b, S9 | one block id; Work id 3 in field 67 | **review** |
 | S16 | Voice | V | **PARKED** (owner): after the rest of this plan and the Keep | — | — |
 
 **Order (owner, 2026-11-15).** (1) The first tester build: S0, S1, S2, S3, S4, none of which needs a Keep.
@@ -233,7 +239,7 @@ If slices land in a different order, keep each slice's ids as allocated here.
 can then use the Keep where they need it (the Library, S18; carried guest profiles, backups, the Keep
 arch). (4) Voice, specified afresh and built last.
 
-S0, S6 and S10 depend on nothing, and neither does S17's removal half, so each can be built at any time. The
+S0 and S10 depend on nothing, S6a needs only S3, and neither does S17's removal half, so each can be built at any time. The
 playable order is S0, S1, S2, S3, S4 (S1 needs S0's shared sanitiser): after S4 a tester can found a place, turn
 Food, Wood and Stone, feel all three freedoms a guest gets, and watch a place slip. That is the first build to put in
 front of a player.
@@ -726,8 +732,9 @@ machine reconciliation in `apply_world_save_state`), `server.rs` (`commit_world_
       `break_drops::break_yield` takes the free bit as an input and every caller reads it before the cell is written
       (the local arms, the joiner yield in Mirror and Strict, blasts, fire), one test per authority where a `TestHost`
       seam exists (local, Mirror, Strict, blast). A mill filling a Shelf is nobody's Gave deed (`a_mill_filling_a_shelf_records_no_gave_deed`).
-- [ ] S6 pending. The free-Wood Blueprint Paper exemption for `PlanCopy` (B §2, through
-      `class_free_at`) and its test.
+- [x] The free-Wood Blueprint Paper exemption for a copy (S6a decision 8, `places::copy_is_free`, through
+      `class_free_at`) and its test. Built in S6a: `places/hooks.rs`, one test per term in
+      `test_integration/plan_copy_price.rs` and the plan-named price tests in `test_integration/plan_copy.rs`.
 
 **Done when** these pass, all in `./check.sh` unless marked:
 - Recipes (pure and window): the Sawmill recipe for each plank species and for mixed planks, asserting the same output
@@ -1226,16 +1233,997 @@ test kills, logged.
 - An independent review of the finished diff (protocol and save are in it), fixed until clean.
 - `./check.sh` green on the local merge.
 
-### S6. Plan bodies on the authority
-- [ ] Authority `plan_store` with caps and reference-aware eviction.
-- [ ] Packet 81 upload after `PlanMinted` (chunking, marker check, limits, strikes); download for `PlanCopy`.
-- [ ] "Take a copy" on Architect Plaques for anyone admitted; stop reading and showing `PlanLicense`. The copy costs
-      1 Blueprint Paper; built before S3 it always does, and the free-Wood exemption (B §2, through
-      `places::class_free_at`) is added by whichever of
-      S3 and S6 lands second, with a test that the paper is free in a free-Wood place and charged outside it.
-- [ ] Remove `JOINED_AUTO_BUILD_TOAST`: a joiner's auto-build starts an authority construction anchor.
-- [ ] Tests: `a_wrong_marker_upload_is_closed_and_counted`, `anyone_admitted_can_take_a_copy_from_a_plaque`,
-      `a_joiner_can_auto_build_once_the_host_holds_the_body`.
+### S6. Open Plans: the world keeps a built thing's Plan and a local seat may take a copy (S6a); then everything on the wire (S6b)
+
+The evidence files and review files this section names (`s6-evidence.md`, `s6-evidence-2.md`, `s6-evidence-3.md`,
+`reviews/…`) are the build's working notes and are not in the repository.
+
+**Status (2026-11-25): S6a is BUILT on branch `tier3-s6`; S6b is not built.** What S6a did, and where the code differs
+from the text below, is in "As built (S6a)" after the S6a tests. The text below is the plan as reviewed
+(2026-11-23, revision 33, REVIEWED); where the two differ, "As built (S6a)" wins.
+
+**Plan status (as reviewed): detailed against the code on 2026-11-23, revision 33, REVIEWED.** Thirty-two rounds of
+independent review (`reviews/s6-plan-review-1.md` to `-32.md`). No blocker since round 11; from round 23 no major
+finding that was not an existing limitation of the engine, each of which is recorded in decision 13. Rounds 24 to
+32 each added one to four test fixtures and nothing else; round 32's two are in this revision. The loop was
+stopped there by decision (2026-11-24), as the S5 build was started at the same point of its own review. The
+independent review of the finished diff, which the slice requires, is where anything left will show.
+Code baseline: journey-spec at `7722a8cc` (S4). S5 is being built beside it and takes protocol 105, layout
+revision 12 and save footer 76; S6a takes the next save numbers at merge time (65 fields, footer 77, if nothing
+else lands first) and **no protocol number: S6a changes nothing on the wire**. Evidence with `file:line`:
+`s6-evidence.md` (0, A to K), `s6-evidence-2.md` (Q1 to Q12), `s6-evidence-3.md` (R1 to R10). This text replaces
+the S6 outline in the build plan and corrects B §2; the corrections are listed at the end.
+
+**Why the outline could not be built as written:** a built Architect Plaque holds no body and no marker, only a
+chain of content hashes, and two different bodies can share its key (a master and its licence copy);
+`complete_build` drops the body; a joiner is told nothing of a player-built plaque; the server can grant a Plan
+only by the Creative give's private marker grant; nothing starts a joiner's build.
+
+**Where the split falls, and why it moved (review rounds 1 to 6).** Six rounds showed that a *joined* copy needs
+one thing the engine does not have: an exchange that takes an item and grants another as a single step, applied
+alike by the client and the authority in both inventory modes, and safe across a disconnect, a death and a save
+taken between its two halves. A joiner's auto-build needs the same thing for many materials. Building it twice,
+or building a weaker one first, is the wrong order. So:
+- **S6a (this plan, full detail):** the world keeps a washed copy of the Plan behind every plaque it installs, in
+  world state, and a **local seat** (standalone, a host's own seats, split-screen, the web build) may take a copy.
+  The licence is no longer shown. No wire change.
+- **S6b (sketch at the end; its own evidence pass and review before any code):** the exchange carrier, a joined
+  seat's copy, joiner uploads, a joiner's auto-build. The joined-copy design reached in revisions 1 to 6 and its
+  six reviews are kept (`reviews/s6-plan-v6.md`, `reviews/s6-plan-review-1.md` to `-6.md`) as S6b's starting point.
+Each merges on its own and the game is whole after each. A plaque is made only on the authority's own machine
+today (a local seat's build, an NPC commission, a village; part 3 R9), and building never consumes the Plan item.
+
+---
+
+#### S6a decisions
+
+1. **What is kept is a washed copy.** `plan_wash::washed(&PlanData) -> PlanData` returns the same design with no
+   text a player typed: `name` becomes two words drawn from the design hash; every chain link keeps its `plan_hash`
+   and gets `plan_name` = two words drawn from that hash, `author_npub` empty, `license` default, `captured_at` 0;
+   an empty chain gets one self link whose `plan_hash` is the original's `content_hash`; no link is added, removed
+   or reordered otherwise, so every ancestor's hash survives; `author_npub` empty; `authored_in` stays `"creative"`
+   when it is exactly that and is `"survival"` otherwise (the two strings the engine writes; the windows print an
+   origin from it); `license` default; `is_master` false; `develop_state` Developed; `version`, the sizes, `kind`
+   and `cells` (in stored order) unchanged; `marker` `None`. So `plan_builds::build_key(washed) ==
+   build_key(original)` and a build from a copy counts for the same design and for each ancestor. The washed body
+   has its own marker (`plan::marker`); the original's layout and private marker are untouched (B10). `washed` is
+   idempotent and `plan_wash::is_washed(b)` is `washed(b) == *b`. The design hash is B §3.2's
+   (`SHA-256("AxeNStax/plan-design/v1" || version || width || depth || height || cells)`), built here and reused by
+   S11. **As built (F1a):** `plan_wash::design_hash`; `version`, `width`, `depth` and `height` one byte each, then
+   each cell in stored order as five bytes, `rx`, `ry`, `rz` and the block id as a little-endian `u16`, with no
+   length prefix (every record is the same width, so two different shapes cannot give the same bytes); pinned by
+   `the_design_hash_of_a_fixed_plan_is_this_digest`, whose digest was computed outside the engine. The two words come from the Feast lists through a new `feast::two_words(a: u8, b: u8)` (the lists stay
+   private).
+   **Why washed, when S6a sends nothing:** the keep is saved, exported, forked and handed over, and S6b will send
+   it; a Plan's title is free text, and a copy would carry it to another player outside the comms level. B §3.5
+   gives the same reason for Plan files.
+   **A copy is never a Master**: it can be built from as often as its holder likes, and it cannot be listed for
+   sale as a Master (`vendor.rs:435`) nor be the parent of a Save As (`plan.rs:1254`), exactly as a vendor's Licence
+   copy cannot. The Save As rule is rechecked where the parent is used, not only where it is found: today the
+   capture dialog remembers the inventory slot of the Master it matched, and a seat can change what is in that
+   slot before Confirm (`plan.rs:1254` and the capture driver), so a Licence copy, or now a plaque copy, put there
+   would be taken as the parent; S6a rechecks `is_master` when the parent is resolved for display and at commit, and draws the "derived from"
+   checkbox only while the parent still resolves (today it is drawn from the cached match with a fallback label).
+   **What S6a does not take on:** the vendor has a gap of its own for every non-Master Plan, old as its two
+   modes: a Plan put in a vendor in Licence mode stays listed when the owner switches the vendor to Master mode,
+   and is then sold under "Buy (Master)" with `is_master` still false (`vendor.rs`, `change_mode`,
+   `try_buy_plan`). A plaque copy is one more non-Master Plan that can sit in that slot, as a vendor's Licence
+   copy can today. Vendors are the optional trading layer, which the owner has put at the lowest priority; S6a
+   does not change vendor code and records the gap (decision 13) for whoever next works on vendors. Spec 06 keeps Master and Licence scarcity an owner call, so S6a changes neither; whether a copied
+   Plan should be a Save As parent is put to the owner.
+   **A shipped Plan** (bundled or built-in) has one more awarded form, `plan_wash::award_shipped(P)`: `P` with
+   `is_master` false and nothing else changed, so it keeps the name we gave it and is no Master; the shipped
+   assets and what villages generate from them are untouched. It is used where the engine itself installs a
+   shipped Plan's plaque (a village) and by the migration of decision 6, never for a player's build: a player who
+   builds the gifted Starter Hut gets `washed`, two-word name and all, like any other build. An **award** is a
+   washed body or one of the awarded shipped forms (a fixed set of markers, built once); `plan_wash::is_award`
+   says which. **The keep takes in awards only and gives out awards only**: what is bound is an award by
+   construction (decision 3), and what a copy hands a player is checked to be one when it is taken (decision 2).
+   That is the whole promise. A saved world is its owner's file: a save edited by hand can hold anything in any
+   field, and a typed Plan title already travels inside a world today, in every chest that holds a Plan and in
+   every build under way (B §1 item 2: text a player typed is theirs and travels with the world). S6a makes no new
+   promise about bytes at rest, in a fork, an import or a handover, and so needs no check at each of those doors;
+   one exists at export, where an identity must not leave (below).
+   **Sound and keepable.** `plan_wash::is_sound(b, registry)`: width, depth and height 1 to 32, at least one
+   cell, every cell inside the sizes, every block id known to the registry and none of them Air, `marker` `None`;
+   repeated positions are allowed (two shipped Plans have them and stamp in order). A body is **keepable** when it
+   is sound, is an award, and its store encoding is at most 1 MiB (the largest capture is about 175 KB, part 3 R8;
+   each generation of Save As adds 72 bytes). One bound, used at admission, at binding, on load and at export.
+2. **The world keeps the bodies, in world state, deflated.** `World::plan_keep: PlanKeep { bodies:
+   BTreeMap<[u8; 32], Box<[u8]>>, plaques: BTreeMap<(i32, i32, i32), PlaquePlan { marker: [u8; 32], generated:
+   bool }> }`: each kept body by its own marker as the **deflated store encoding** (`flate2`, already a dependency
+   on every target), one per distinct marker, and for each plaque cell the marker of the body its build used.
+   Bodies stay deflated in memory and are inflated (under the 1 MiB bound, with the whole stream consumed) and
+   decoded only when one is used, so what a world holds in memory for its keep is what it saves, at most the
+   budget of decision 5; nothing decodes every body at once. Saved as **`WorldSave` field 65, `plan_keep`**
+   (`Option<SavedPlanKeep>`, `#[serde(default)]`, appended last; its whole layout is this slice's):
+   `SavedPlanKeep { bodies: Vec<SavedKeptPlan { marker, body: <one byte blob> }>, plaques: Vec<SavedPlaquePlan {
+   x, y, z, marker, generated }> }`, both sorted, the blob read through serde's byte-buffer path, not as a
+   sequence (handover's bounded decoder charges 128 bytes and more for every sequence element,
+   `handover/checkpoint/bounded_decode.rs:310`). It names no player, so export, Stash, handover, fork and the
+   checkpoint carry it, and it is committed with `world.dat` in one write. The later slices' reserved field
+   numbers each move up by one (blimps 66, works 67, `plan_makers` 68, `plan_marks` 69, gates 70): bincode is
+   positional, so a field's number is its merge position. `generated` restores the cell's `procgen_plaque_sources`
+   flag on load, which nothing saves today.
+   **`None` and `Some`.** `plan_keep: None` in a save means "this world's old plaques have not been migrated yet"
+   (decision 6); a world that S6a has restored **awake** always saves `Some`, empty or not; a world opened asleep (below) saves
+   back exactly what it loaded, `None` included, so its migration still waits. The meaning is carried by
+   the value, not by the footer or by whether the field's bytes are present, because export and raw re-export
+   repack a `WorldSave` they did not restore under the current footer (`native_world_io.rs:53`,
+   `world_archive.rs:152, 230`): an old save exported before its first S6a save still says `None` and is migrated
+   by whoever opens it.
+   **Whose world keeps.** `PlanKeep` has a role, fixed when a world is entered, from the session kind
+   (`local_routing.rs`). `Keeps`, the default: standalone, `--solo-hosted`, a lending host, a dedicated server
+   (with or without `--no-lend`: it has one world). `Off`: a joined client's world; `bind` does nothing and both
+   maps stay empty (a seed-matched joiner generates village columns itself, `chunk_stream.rs:575`). `Asleep`: both
+   worlds of a **two-world host**, the `--no-lend` host and its owning server (`mirrors_host_plots()`,
+   `hosted_server.rs:1725`); a standalone session in a process that merely carries the flag keeps as usual.
+   Asleep means the keep is carried and nothing else: what the save held is restored and saved back byte for
+   byte; nothing is bound, nothing is retired (decision 4's rule and sweep do not run, so plaque rows also behave
+   exactly as they do today), admission is not asked, and no copy is taken (the window says so). A two-world
+   host's worlds exchange bare block ids (`hosted_server.rs:7489`, `game_loop.rs:23011`), which cannot carry an
+   installation, and the host replays its own edits over its own finished work; every rule tried on top of that,
+   over five review rounds, bound the wrong Plan or erased the right one or its lineage. The flag is a
+   one-release escape hatch (BRIDGE), so S6a stands the keep down there rather than build a second mechanism for
+   it, and records what that costs (decision 13).
+   **Validation.** On load, structure only, with no body decoded: a binding whose body is missing is removed and a
+   body no binding names is removed. **Every inflation is a bounded read**: the inflater is read
+   through `save::read_bounded` (`save.rs:3290`), which takes at most the limit and one byte more, so a blob that
+   would expand past its bound is refused without the expansion ever being held; a reader that inflates
+   everything and measures afterwards is wrong even though it answers the same. **When a body is used** (a
+   copy), it must inflate within 1 MiB with nothing
+   after its stream, decode **with no bytes left over inside the inflated payload either** (the Plan store's own
+   decoder rejects trailing bytes, `plan_store.rs:27`), hash to its marker and be keepable (sound, an award); one that fails is dropped with
+   its bindings and the copy answers "not kept". So a body spoiled by hand never reaches a player as a Plan.
+   **At the export funnel** (`world_archive::pack_world_for_export`, which also re-exports an archive's `WorldSave`
+   without the world being opened, `world_archive.rs:152`): export's author refusal reads the keep first and keeps its message: each
+   blob is inflated under the store's own 16 MiB bound (`MAX_PRIVATE_BODY_BYTES`), not the 1 MiB keepable bound,
+   and decoded **without** the marker check, and `plan_authors.rs` scans the result (not `_`); so an award just
+   inside 1 MiB that had an author written into it, which takes it past 1 MiB and changes its hash, is still read
+   and still refuses the export. A blob that does not inflate within 16 MiB or does not decode is not a Plan and
+   names no one; it is removed by the next step and the export goes on. That is the whole of B's refusal here:
+   a decodable kept body that names an author; then every
+   kept body is checked as at use and **written again from its decoded form**, and one that fails is removed with
+   its bindings. `None` stays `None`. So an identity cannot leave in field 65, and no byte of a blob that the
+   checks did not read is repacked.
+3. **A body is bound where its plaque is installed.** In `plan::complete_build`, at the one place that inserts the
+   plaque's data (`plan.rs:2234`), the cell's binding is **set to the new build's**: `washed(&data.plan)` when that
+   body is keepable, and **no binding** when it is not. Either way whatever was bound at that cell before is gone
+   (a plaque written over a plaque fires no `set_block` transition, so the installer must do it). **A bind
+   always writes the bytes it has just made** under that marker, over whatever was stored there: load leaves
+   blobs undecoded, so the stored bytes at a marker may be damaged, and "already present, keep it" would bind a
+   good new build to them and throw the good bytes away. It does not depend on whether the build was counted
+   (`stands`). The binding is keyed by **the cell the plaque is actually written to**: completion searches up to
+   eight cells for it, a chest at the usual cell moves it up one, and a chest at the build's ceiling leaves it
+   nowhere to go (`plan.rs:2181-2229`); no plaque, no binding, and no body left unreferenced. The row, the binding and the cell's `procgen_plaque_sources` flag change together there (the flag
+   is cleared: the plaque is now a player's). A body that is not keepable is not bound, and its plaque answers
+   "not kept" on every path, before and after a reopen: in practice the legacy anchor whose Plan has no cells,
+   which T §6.2 lets complete with its row and its count (`plan.rs:2164`). Village generation does the mirror image
+   where it installs its own plaque (`village_gen.rs:478`): its row, the generated flag, and a binding to
+   `award_shipped` of that bundled Plan, replacing whatever was bound. Both callers of `complete_build` get this
+   unchanged, on every execution, with nothing to drain. In an `Off` keep there is nothing to set; in an `Asleep` keep the installer does not touch the keep at all.
+4. **A binding never outlives its plaque block, on either side of a save cut.** Two rules. (a) In
+   `World::set_block`, written in the Site Board's form (`world.rs:2792`) but placed where the Hearth's cleanup is
+   (`world.rs:2759`), **outside** the `if edit` guard that the Site Board's sits inside: world generation writes
+   with `edit` false, and a generated block that replaces a plaque must retire it too:
+   `(was == ARCHITECT_PLAQUE) != (block == ARCHITECT_PLAQUE)` removes the cell's binding, its `architect_plaques`
+   row and its generated flag. So a plaque that goes takes them with it (rows are never removed today, part 3 R2),
+   and a plaque block that arrives at a cell starts with none: `complete_build` and village generation write the
+   block first and the row and binding after, and a hand-placed Mason's Mark has neither. Both rules run only in a keep whose role is `Keeps`. There every block write passes `set_block`, a joiner's
+   edits included (the authority applies them to the one world), so there is no replay to guard against. (b) A sweep,
+   `plan_keep::sweep(world)`, in `works::sweep`'s place and manner (each machine step, loaded cells only): a
+   binding or row whose **loaded** cell does not hold `ARCHITECT_PLAQUE` is dropped; an unloaded cell is left
+   alone. It walks the lineage rows (`architect_plaques`) as well as the bindings: a row can stand with no
+   binding (a custom plaque broken before S6a leaves one, and the Village Bell lists houses from the rows,
+   `village_bell_ui.rs:231`). The sweep repairs a cut save: an existing world writes changed chunks before it replaces `world.dat`
+   (`save.rs:2283`), so after a cut the chunks can show a broken plaque while `world.dat` still holds its row and
+   binding. A body with no binding left is dropped. A same-cell replacement (plaque to plaque) fires neither rule
+   and is handled by decision 3's explicit replace. **What this does not repair** (decision 13): a cut save in
+   which the plaque was also replaced at the same cell since the last whole save; nothing in a chunk says which
+   installation its block is. T §11.2 records the same limit for machines and kegs, and it is the limit every
+   cell-keyed table in `world.dat` shares across a cut. The outcomes are pinned by a test so a later fix changes
+   them on purpose.
+5. **The keep has a budget, applied where a build begins.** `world.dat` has a ceiling already: a dedicated server
+   reads it whole under 64 MiB before it will open the world (`gameplay_attachment.rs:389`,
+   `gameplay_preparation.rs:22`, `WORLD_DATA_BYTES`), and handover packs under the same figure. B2 has no "unless
+   the world is full", so the limit is never applied where a plaque is installed. Instead:
+   - **Admission.** A new build may start only if `plan_keep::would_fit(world, ecs, &plan)`: the washed body is
+     keepable, and **either it adds nothing** (its marker is already under way, or is already kept in bytes no shorter than
+     the engine's own encoding of it) **or** the
+     deflated bytes of every kept body, plus those of every build under way whose body is not yet kept (every
+     construction anchor in the world, **whether or not its columns are loaded** (the machine step leaves an
+     anchor alone until its columns are present, `sim_machines.rs:348`; admission must not use that filter), and
+     every commission between Confirm and the Builder's arrival, which lives
+     on the villager in the ECS, `builder.rs:362`; each distinct marker once), plus this one, come to at most
+     **12 MiB**. It is computed when asked, from the anchors and commissions themselves, **each counted by the
+     marker of its washed body** (an anchor and a commission hold the original Plan, and a Master and its vendor
+     Licence have different private markers but wash to one award: they are one design and one charge), with each
+     award's deflated size cached by that marker for the session; there is no reservation table to leak. **The one sum, used on every ask:** over each distinct marker that is kept or under way (the candidate
+     included), a marker under way counts the greater of its stored length and the length of **the engine's own
+     encoding** of its award, which is what its bind will write (decision 3); a marker that is only kept counts
+     its stored length. A build under way whose washed body is **not keepable** will bind nothing (decision 3:
+     the legacy zero-cell anchor) and counts nothing. Nor does a commissioned anchor that nothing can finish: an
+     anchor with a builder credit is built only by its Builder (`sim_machines.rs:317` skips it), and a save does
+     not carry Builders or their commissions, so after a reopen such an anchor stands for ever (an existing gap
+     in commission recovery, which S6a does not change); it counts as under way only while a live commission
+     holds it. A commission counts from Confirm until its build completes, and not while its Builder walks home
+     afterwards (the villager still holds the Plan then, `Returning`, but nothing more will be bound). So a rebuild of a design stored in shorter bytes (another compressor wrote them) holds
+     the difference from the moment it starts, against every later start as well as its own, and finishing
+     builds cannot take the keep past what was admitted. It is asked by the two callers
+     that hold both the world and the ECS, before anything is taken: `choose_auto_build` before
+     `start_quoted_build` (`game_loop.rs:4603`), and the commission's Confirm (`confirm_commission_site`, before the
+     material lock at `builder.rs:378` and the fee, `game_loop.rs:19737`; not at `builder.rs:730`, where the Builder
+     arrives after both). `plan::start_build` itself does not ask (it has no ECS); S6b's joiner build must ask
+     through the same function. A refusal for want of
+     room is `BuildStartError::KeepFull` (and the commission's equivalent refusal at Confirm): "This world is keeping as many different designs as it can. Room comes back when a design has no plaque and
+     no build left." (a build under way holds its design's room and its plaque goes on holding it, so finishing a
+     build frees nothing; cancelling the only build of a design, or breaking its last plaque when none is under
+     way, does) A design that is not keepable by itself, whatever
+     the room (its history has passed 1 MiB), has its own refusal, `BuildStartError::DesignTooLong`: "This design's
+     history is too long to keep, so it cannot be built." A design already kept or already under way costs nothing
+     and starts. A design that is **not sound** (in practice a legacy Plan with no cells, carried in a bag; no
+     capture makes one) is not refused at all: it starts as it did before S6a, counts nothing towards the share and
+     binds nothing (decision 3). `DesignTooLong` is only for a sound award whose encoding passes 1 MiB.
+   - **Binding never refuses.** Whatever was admitted, and whatever was already committed before admission
+     existed (an anchor in a save from before S6a), is bound when its plaque is installed if it is keepable.
+     Village awards always bind: 21 shipped Plans of a few kilobytes each. So the keep can pass its share by what
+     was committed before S6a, by village awards, and by a build that was started while the keep was asleep
+     (decision 2: admission is not asked there) and is resumed awake; and by nothing a player starts in a keeping
+     session. A resumed build counts against the share from the moment it is loaded, as any build under way does.
+   - **The whole file: an existing limit, recorded, not changed here.** The 12 MiB is the keep's share, not a
+     promise about the file. A dedicated server, and a session hosting other machines, will not open a
+     `world.dat` over 64 MiB, and nothing stops any writer producing one today: any table can grow past it. S6a's
+     keep adds at most its share and its binding rows to that file. Copies themselves add more, the way any Plan
+     a seat carries does: a Plan in a local seat's bag is saved whole and uncompressed (and seat 0's bag is
+     written twice, in the legacy inventory and in `players[0]`), so a bag filled with copies of one very large
+     design can by itself take the file past the bound while the keep holds one body. That is the existing cost
+     of carried Plans, made easier to reach by a copy button; it is named in the known-debt entry as one of its
+     triggers. S6a adds no new way to cross the line unnoticed that the other 64 fields do not already have. Revisions 6 to 11 tried to add a guard at the writers; review
+     showed that a correct one must know the encoded size **before** a save deletes or writes a single chunk or
+     stages a sidecar (`save.rs:2594, 2295`, `server.rs:4166`), on five writers (the dedicated one, the native
+     folder writer, the selected-player snapshot, the periodic autosave `save.rs:5192`, the first save
+     `save.rs:2081`). That is a rework of the save pipeline's order, for every table, and belongs in its own
+     hardening change with its own review, not inside a gameplay slice. It is written into `CLAUDE.md`'s known
+     debt by this slice's docs step ("a host or dedicated server can write a `world.dat` its own opener refuses;
+     trigger: before a release that carries S6a to dedicated operators, or the first report"). No save is refused and nothing is recovered: a world file that passes the bound is
+     written as it is today, and is not reopened by a dedicated or hosting opener until it is made smaller.
+6. **Where a plaque's body is looked up: its binding, and nothing else.** `plan_copy::body_for(world, cell)` reads
+   the binding at the cell, inflates and checks the body (decision 2), and otherwise answers
+   `CopyRefusal::NotKept`: "This Plan was not kept here." There is no fallback at copy time: a row holds no cells
+   and no marker, so it cannot identify a body (a zero-cell anchor with a shipped Plan's lineage would look like
+   that shipped Plan). **Plaques from before S6a are bound once, on load, by a migration:** when a save whose
+   `plan_keep` is `None` is restored, each plaque row that equals `ArchitectPlaqueData::from_plan(P)` for a shipped
+   Plan `P` (chain, origin and no builder credit: whole-row equality) is bound to `award_shipped(P)`, with
+   `generated` false: an old row cannot say whether a village or a player installed it, so the window's "sampled
+   by village procgen" line is not claimed for it (that flag is already lost on every reload today). What that reaches, said in B §10 and the player guide: an old village plaque, and
+   an old player build of an unchanged shipped Plan (from the Master or from a vendor's Licence copy: the row
+   cannot tell them apart and the award is the same either way); not an old commissioned build (its row carries a
+   builder credit) and not any other old player build; a legacy anchor with no cells and a shipped Plan's lineage and origin that **finished before** S6a (the old
+   engine counted it and wrote that Plan's row; the migration binds the shipped award to it, whereas the same
+   anchor finishing under S6a is seen to be empty and stays unbound); and, because rows were never removed before
+   S6a, a Mason's
+   Mark hand-placed before S6a where such a plaque once stood (harmless, and decision 4 retires it the first time
+   the Mark is broken or its column loads without a plaque there). The migration runs once: a world restored awake by
+   S6a saves `Some`, even when it is empty. One more case rides on the same indistinguishable row: in a world
+   that was opened **asleep before it had ever been migrated**, a player's build of an unchanged shipped Plan
+   finished during that session is bound by the migration when the world is next opened awake, although
+   decision 13 says a build finished asleep has no Plan; it is a shipped Plan, the limit is recorded, and it
+   cannot happen once the world has been opened awake once.
+7. **Who may take a copy, and from what.** A local seat that is alive, **not a Spectator**, and within reach of a standing
+   `ARCHITECT_PLAQUE` block: **the reach that let the seat open the window**, the local targeting ray itself, cast
+   again at the press **along the seat's own view** (`camera.forward()`, as at opening; not a ray aimed at the
+   stored cell), so the seat must still be looking at the plaque and it must be the first pickable block on the
+   ray (a wall put between the seat and the
+   plaque since the window opened stops the copy), with what
+   the seat holds (`game_loop.rs:12059`; a Reach Claw adds to it, `lib.rs:745`), not the server's container reach,
+   which ignores the held item and would refuse a seat standing still at a plaque it has just opened. (S6b's
+   joined copy is judged by the authority's own reach, as every joiner request is.) No Place standing, guest rule or plot ownership test, and Adventure may take a copy as Survival and Creative
+   may: B2 opens a built thing's Plan to anyone who can see it, and a copy changes nothing in the world. A
+   Spectator has no inventory access (Spec 05 §game modes; `pick_block.rs:252` leaves its inventory alone), so a
+   Spectator's plaque window shows the lineage and no button, and `take_local` refuses it `NotNow`; S6a makes no
+   exception to Spec 05. A laid blueprint is not a source: no
+   seat has a window on one, a Latent one changes marker every sun tick, and B2 says "a built thing". B §2 is
+   corrected.
+8. **What it costs.** One Blueprint Paper from the taker's window, **from a stack that holds at least one** (a save can restore a
+   block stack with a count of zero as an occupied slot, `save.rs:3751`, and the engine's helper would "take" one
+   from it with a saturating subtraction, `joiner_actions.rs:721, 760`; the quote and the debit both skip such a
+   stack), in the engine's own order for a main-hand
+   payment (`joiner_actions.rs:773`): the selected slot, the rest of the bag, the off-hand, the crafting grid in
+   row-major order, then the cursor; a debit from the grid recomputes the crafting result, as the existing window
+   helper does (`joiner_actions.rs:891`). S6b's joined copy pays in the same order. Nothing in a Creative world (a price decision recorded in B §2: Creative
+   charges for nothing) and nothing where Wood is free **at the plaque's cell** (not the taker's). One predicate,
+   `places::copy_is_free(world, x, z)` in `places/hooks.rs`: `world.places.creative || (!is_no_lend() &&
+   world.pace != 0 && boons::class_free_at(&world.places, world.pace, x, z, Material::Wood))`. Free Wood is asked
+   through that one shared function and nothing narrower: it already requires a live Place that has not been
+   removed, as well as the Wood latch. Creative is free
+   whatever the pace and whether or not the process is `--no-lend`. The taker needs room for one more Plan before
+   anything is taken: a free slot (`free_slot_count() > 0`; a Plan never stacks). The existing
+   `block_use::has_room` is not used for this: it tries the insertion on a clone, and inserting a Plan into a
+   client inventory writes it to the Plan store before it is known to fit (`block_use.rs:477`, `inventory.rs:602`),
+   so merely drawing the quote would store a Plan the seat never took.
+9. **Taking it.** `plan_copy::take_local(world, registry, seat, cell, shown) -> Result<(), CopyRefusal>`,
+   where the seat view gives life, eye position and the whole window, and `shown` is what the seat was looking at **when the press began**: the bound body's marker and the price
+   line as drawn at pointer-down (egui reports a click on release, and a redraw can fall between the two; for a
+   controller, the frame of the A press). If the binding at the cell now names another body
+   (a build finished over the plaque while the window was open), or the seat was shown "Free here" and the price
+   is now one paper, nothing is taken: `LookAgain` ("This changed while you were looking. Look again."), the
+   window redraws, and the next press, made under what is now shown, goes ahead; the auto-build panel keeps the
+   price a player saw in the same way (`plan.rs:1177`). A price that fell is taken free. It rechecks life, reach and the block at the moment of the
+   press (a seat can die, walk off or lose the plaque with the window open), then `body_for`, room, price and
+   the paper's presence, in that order, then **stores the body** with `plan_store::remember_checked`, and only
+   when that has succeeded takes the paper and puts the body in the bag as a full Plan (an `Item::Plan` with the
+   body, as a local seat's Plans are saved). Adding a Plan to a bag only logs a failed store write
+   (`inventory.rs:602`, `plan_store.rs:42`), and a host with a bound personal record cannot save until that body
+   is stored (`handover/live/capture.rs:75`); so a failed write refuses the copy, `NotSaved` ("The Plan could not
+   be saved on this computer."), with nothing taken, and a retry can succeed. **That is the native promise.** In
+   the browser the store call returns when the write has been queued, and a later IndexedDB failure is only
+   logged, as for every Plan today (`plan_store.rs:153`, `plan_store.js:26`); S6a does not change that, and it
+   need not: the web build never hosts and has no personal record, and a local seat's Plan is saved whole in the
+   world save, so the copy survives a reload whatever the cache did. Nothing changes unless every step
+   passes. Refusals and their words: `NotNow` (dead; silent), `OutOfReach` ("That's too far away."),
+   `NotThatBlock` ("There's nothing to use there."), `NotKept`, `NoRoom` ("Make room for the Plan first"),
+   `LookAgain`, `NoPaper` ("You need Blueprint Paper"), `NotSaved`; and `Asleep` ("Copies are not taken while hosting with --no-lend."). It runs on every execution that has local seats: standalone, a lending
+   host and `--solo-hosted` (the lent world is the host's own), native split-screen, and **seat 0 of the web build**; not on a two-world `--no-lend` host, whose keep is asleep.
+   The browser can seat more than one player (its controller backend and the press-A-to-join path are live,
+   `gamepad/web.rs:123`, `game_loop.rs:11425`), but its opener restores only seat 0's inventory from a save
+   (`game_loop.rs:9592`; `CLAUDE.md` records that as the standing position): everything a second browser seat
+   carries is lost on reload today. S6a does not fix that and does not add to it: in the web build a seat other
+   than 0 is not offered a copy (`plan_copy::offered(seat, is_web)`; its window shows the lineage and "The first
+   player takes copies in the browser."), so no paper can be spent on a Plan that will not come back. The rule
+   sits in `take_local` itself, the one purchase action the button, the pointer and controller A all reach (it
+   refuses `NotNow` when `offered` is false), not only where the button is drawn.
+10. **The plaque window.** `show_plaque_dialog` gains "Take a copy", `PlaqueDialogOutcome::TakeCopy`, and one
+    line under it: "Costs 1 Blueprint Paper" or "Free here"; the button is disabled with "You need Blueprint
+    Paper" or "Make room for the Plan first" when the seat's own window says so, and a press still goes through
+    `take_local`'s own checks. A plaque with no binding shows "This Plan was not kept here." in place of the
+    button, and so does a plaque block with **no row at all** (a hand-placed Mason's Mark): today the local driver
+    closes at once on a missing row and leaves the cursor released (`game_loop.rs:21350`); S6a opens a window with
+    that one line and Close, and recaptures the cursor. The button and its line sit below the lineage, outside it, and the lineage scrolls: today the panel's
+    height is capped and the chain is not scrolled (`plan_ui.rs:780`), so a long lineage or a split viewport would
+    push a new row off the panel. The dialog is also laid out as the Hearth window is: today it takes the seat's
+    physical viewport as egui points and a fixed 520-point width (`plan_ui.rs:764`), which puts it in the wrong
+    place and the wrong seat on a scaled display; S6a converts the viewport with `ctx.pixels_per_point()` and
+    constrains the window to the seat's bounds (`hearth_ui.rs:228`). **The mouse is seat 0's** (Spec 05): the whole
+    plaque window of any other seat ignores the pointer, its Close and any tip control as well as the copy
+    button, which is drawn there with "Press A"; no pointer press can take that seat's copy or shut its window
+    (its own B does). **A on the seat's own controller takes a copy** while its plaque window is open
+    (on the press, `a_pressed`, never while held, `gamepad.rs:39`; through `local_join::ui_pad_index`, the death screen's precedent at `game_loop.rs:18973`). The
+    open plaque window has first claim on that press: for a solo keyboard-and-mouse seat the unowned first pad is
+    its UI pad, and the press-A-to-join rule earlier in the frame (`game_loop.rs:11397`, whose one exception today
+    is crafting) would otherwise make a second seat of it. Only **that pad's** press is claimed: crafting's
+    exception switches the whole join check off while any crafting panel is open, and copying that would stop a
+    second player joining on another pad while someone's plaque is open. **B on that controller closes it**: today B reaches
+    `toggle_inventory`, whose handler closes the Hearth window and not a plaque (`game_loop.rs:11977`), so it would
+    open crafting over it; S6a handles and consumes B for the seat that owns the plaque window. A press counts for a seat only if no lower seat's `ui_pad_index` names the same pad: after a pad disconnects and
+    its seat is removed, the engine can hand one pad to two seats (`gamepad/native.rs:162`, `local_seats.rs:26`,
+    `local_join.rs:33`), and one press must not buy from, or close, another seat's plaque. (That double assignment
+    is an existing defect that crafting shares; S6a guards its own window and notes it for a separate fix.) No
+    other plaque control is reachable from a controller, which T §15 already says of in-world windows.
+    **A joined seat** always gets a separate small window, never the lineage dialog: its own plaque rows are
+    generated guesses that chunk intake does not correct when the host replaces a village's plaque
+    (`chunk_intake.rs:820`), and today the dialog closes at once for a player-built plaque without recapturing the
+    cursor (`game_loop.rs:21349`). The small window: title, "This plaque's history is kept on its host.", "Copies
+    are taken on the host's own screen for now.", Close; every close path recaptures the cursor; A does nothing in
+    it, and `take_local` is never reachable from a joined seat. New driver code
+    lives in `plaque_game.rs`, not `game_loop.rs`.
+11. **`PlanLicense` is no longer shown, chosen or read by any rule.** Removed: the licence fragment of the Inspect line (`plan_ui.rs:547`; the same label carries the Plan's width by
+    depth by height and its block count, which stay),
+    the licence fragment of each chain row's label (`plan_ui.rs:899-907`; the same label carries that ancestor's
+    author, shortened, or "(unsigned)", beside its tip control on a legacy plaque, which stays), the capture dialog's picker, the first-time licence screen and
+    its setting read, and `plan_registry::license_eligible_for_procgen` with its filter. Generated villages do not
+    change: all 18 bundled Plans pass the old filter, and a test pins that every bundled Plan's licence is one the
+    old filter accepted, so the sampled list is the same. A new capture always carries `PlanLicense::default()`;
+    `last_chosen_license` stays in the slot data, unread; existing bodies keep their licence bytes and markers. The
+    vendor's "Licence Plan" sale mode is a different thing (it clears `is_master`) and is untouched.
+12. **Web and the wire.** All of S6a is world state, gameplay and local UI: it compiles for web and for native
+    alike, and no forbidden-symbol entry is added. It adds no packet, no `ItemAction`, no `ItemNote` and no
+    protocol number; tag 81 stays reserved and unknown. A joined client's own `plan_keep` is empty and unused.
+    The plan's global "web taster" line is corrected to name S6b, not S6.
+13. **Known limits, recorded in B §10 and the player guide in those words:** a joined player cannot take a copy
+    until S6b; a build finished before this update has
+    no Plan to copy, except a village building and a player's own build of an unchanged shipped Plan (not one a
+    Builder was commissioned to make; and an old plaque whose record is exactly a shipped Plan's is given that
+    Plan even if what was built there was empty); a copy of a player's
+    design shows a two-word name, not its maker's title, and a second design can draw the same two words (256
+    names), while a village building's copy keeps its shipped name; a copy is never a Master, so it cannot be the
+    parent of a Save As (an owner call), and a vendor's direct Master listing refuses it; a vendor switched from
+    Licence mode to Master mode with any non-Master Plan in its slot still lists it as a Master, as today (an
+    existing vendor gap, not changed here); a world keeps about 12 MiB of different designs (a little more when builds begun before the update, begun
+    while hosting with `--no-lend`, or villages take it past, or when an exported world's kept Plans were written
+    by another compressor and are rewritten longer), and a build that would pass it cannot start until
+    some design has no plaque and no build left; in the browser only the first player takes copies; a Spectator cannot take a copy; a design whose own history has passed 1 MiB cannot be
+    built at all; build credit reaches 64 ancestors, as it does for the original (`plan_builds.rs:71`); a dedicated server, and a player who is hosting, will not reopen a world file that has grown past 64 MiB,
+    which no writer prevents today and S6a does not change (known debt; the keep's part of that file is its share,
+    the exceptions just named, a marker and a length for each body, and its binding rows; every copy a seat
+    carries is saved whole in its bag as well, like any Plan); the browser's Plan cache keeps the body of every Plan a player has held, copies as well as
+    their own captures, uncompressed and loaded at each start, as it does today (bounding it is separate work on
+    `plan_store.js`); after a crash in the middle of a save, a plaque that was replaced at the same
+    cell since the last whole save can give the older Plan until it is rebuilt, or, when it is the chunk that was
+    not written, can have no Plan or the newer build's; while hosting with `--no-lend` the keep sleeps (BRIDGE, gone with the flag): no copy is taken, a build
+    finished then has no Plan to copy afterwards either (except a player's own build of an unchanged shipped Plan, not a commissioned one, finished while the world's
+    keep had never been migrated, which the later migration binds), and a plaque broken or replaced then keeps its old
+    binding until its column is next loaded without the flag, so a plaque put in its place during such a session
+    can give the older Plan; a save edited by hand can put any bytes in the keep, as in any field: a body that is
+    not an award is never handed to a player as a Plan, and an identity in it stops an export, but S6a does not
+    clean it out of a fork, an import or a handover; only
+    A and B work on a controller; no test runs the web build's windows (the browser smoke checks the landing page
+    only), so web rests on the wasm compile, the shared code's native tests and one tester-sheet step.
+
+#### S6a files
+
+New: `plan_wash.rs` (`washed`, `is_washed`, `award_shipped`, `is_award`, `is_sound`, `is_keepable`,
+`design_hash`), `plan_keep.rs` (the table and its role, `bind`, `unbind`, `sweep`, `would_fit`), `plan_keep_save.rs` (capture,
+restore, migration, the saved types, the export pass; `places_save.rs` is the pattern), `plan_copy.rs` (`body_for`,
+the payment order, `take_local`, `CopyRefusal`), `plaque_game.rs`, tests `test_integration/plan_keep.rs`,
+`test_integration/plan_keep_save.rs`, `test_integration/plan_copy.rs`.
+Changed for the rule: `plan.rs` (`complete_build` sets the binding; `BuildStartError::KeepFull` and `DesignTooLong`), `choose_auto_build` in `game_loop.rs`
+(admits),
+`builder.rs` and the Confirm path in `game_loop.rs` (a commission admits), `village_gen.rs` (binds),
+`places/mill.rs` (calls the sweep where it calls `works::sweep`), `world.rs` (`plan_keep`, the `set_block` rule,
+`World::clear`), `feast.rs` (`two_words`), `plan_registry.rs` (the shipped set; the licence filter removed),
+`places/hooks.rs`, `places/mod.rs` (`copy_is_free`),  `plan_ui.rs`,
+`player_slot.rs` (window state), the B and A handling in `game_loop.rs` (three small sites: the join gate, the
+back press, the plaque driver's call into `plaque_game.rs`), `lib.rs`, `test_integration/mod.rs`,
+`tick_determinism_lint.rs` (the files that decide the rule), `copy_lint`'s list if a string lands outside
+`plan_ui.rs`.
+Changed for the appended field, every site in part 3 R1's table: `save.rs` (the field; `sort_unordered_rows`; the
+`LegacyWorldSave` literal; the three capture builders; the tolerant tail reader; `absent_tail_encoded_len`'s new
+arm; restore; the fixtures that hard-code 64 and the `appended_none` tuple), `server.rs` (`encode_world_dat`),
+`save_format.rs` (`WORLD_SAVE_FIELD_COUNT` 65, the footer row and doc table, the version-literal test), the Spec 02
+sentence, `joiner_save.rs`'s codec tuple, `test_integration/save_load.rs`, `test_integration/feast.rs`, every
+literal `WorldSave` (the sixteen `player_offhands: None` sites), `test_integration/authority_checkpoint_mutation.rs`
+(a `save_fields!` row), `sim_digest.rs`, `world_export.rs` (`scrub_save` calls the keep's export pass of decision 2) and
+`world_export/plan_authors.rs` (the kept bodies are scanned, not `_`), `world_archive.rs`,
+`handover/live/eligibility.rs` and `handover/checkpoint/mod.rs` (nothing to neutralise; say so beside the field),
+`handover/checkpoint/pack.rs` (the packer runs the importer's bounded decode on `world.dat` and refuses, with the
+importer's message, what the importer would refuse: today it checks only the 64 MiB file size while the importer
+charges twice the length of every byte blob against 128 MiB less the file, `bounded_decode.rs:265, 399`); and
+**every fixture that manufactures an older save** by relabelling the current body with an older footer or by
+cutting a fixed number of trailing bytes, which would otherwise claim an old footer with a 65-field shape: both
+fixtures in `test_integration/power.rs` (lines 62 and 246), `places_save.rs:83`, `plan_builds.rs:335`, and the
+authorship, use-record, succession, Site Board and clock fixtures (found at build by grepping for footer literals
+and tail trimming; the footer reader itself is not loosened).
+
+#### S6a build steps (each: tests green, commit, then mutations; one agent at a time)
+
+- **F1. Wash and keep, in memory.** `plan_wash.rs`, `feast::two_words`, `plan_keep.rs`, the bind in
+  `complete_build` and in village generation, the `set_block` rule and the sweep, `would_fit` with the two
+  admission sites, `plan_copy::body_for`, `places::copy_is_free`.
+- **F2. The saved field.** Field 65 at every site of R1's table, restore and migration, the export pass, handover's
+  packer, checkpoint, digest.
+- **F3. Taking a copy.** `take_local`, the plaque window, the controller presses, the joined small window; the
+  licence removal. Then docs, the tester sheet, the independent diff review, the local GPU tests, `./check.sh`,
+  the local merge.
+
+#### S6a done when (all in `./check.sh` unless marked **local GPU**, which are `#[ignore]`d `HeadlessGame` tests run
+locally and reported at merge)
+
+- Wash (unit): `a_washed_plan_holds_no_typed_text` (a body whose `name`, each link's `plan_name`, `author_npub`,
+  `authored_in` and one inherited parent link each hold a distinct marker string, one field at a time and all at
+  once: the washed body's **encoded bytes** contain none of them), `washing_is_idempotent`,
+  `washing_keeps_the_design_the_sizes_the_cell_order_and_every_links_hash` (a three-generation Plan, a licence
+  copy, a Latent Plan: the washed chain has the same length and the same hashes in the same order),
+  `each_link_is_named_from_its_own_hash` (three generations whose hashes are chosen to give three different word
+  pairs: the title and each link's name are asserted exactly, each from its own hash),
+  `washing_sets_every_links_timestamp_to_zero_and_licence_to_the_default` (an inherited link given a non-zero
+  `captured_at` and a non-default licence: both are asserted on the washed copy, link by link; the body's own
+  top-level licence, given a non-default value, is the default on the washed copy, and the original body and its
+  marker are unchanged),
+  `a_latent_wall_capture_washes_to_a_developed_art_plan` (a real wall capture, Latent and `PlanKind::Art`: the
+  washed copy is `Developed` and still `Art`; a commission can be given one, `commission_ui.rs:438`),
+  `an_empty_chain_plan_washes_to_one_self_link_holding_its_original_content_hash`,
+  `a_build_from_a_washed_three_generation_copy_counts_for_itself_and_each_ancestor_after_a_reopen` (through
+  `plan_builds`), `a_copy_with_sixty_five_ancestors_keeps_all_sixty_five_links_and_credits_the_same_sixty_four_as_the_original`, `a_master_and_its_licence_copy_that_share_a_frozen_key_wash_to_one_body` and
+  `an_empty_chain_master_and_its_licence_copy_wash_to_two_bodies_with_their_own_keys`,
+  `a_creative_plan_washes_to_a_creative_origin_and_anything_else_to_survival`,
+  `the_design_hash_ignores_everything_a_person_typed`, `the_design_hash_of_a_fixed_plan_is_this_digest` (one digest
+  computed outside the engine from B §3.2's formula) and `it_changes_with_each_size_and_with_the_order_of_two_repeated_cells`, `two_words_are_from_the_feast_lists_and_hold_no_money_word`,
+  `every_bundled_and_builtin_plan_is_sound_and_its_awarded_form_is_keepable`,
+  `a_zero_size_an_empty_an_out_of_bounds_an_unknown_block_or_an_air_cell_body_is_unsound` (each from **encoded
+  bytes**, since `marker` is skipped by serde), `a_size_of_32_is_sound_and_33_is_not_on_each_axis` (width, depth
+  and height apart, with one valid cell at the origin each time), `a_body_one_byte_over_one_mib_is_not_keepable_and_one_at_it_is`
+  (a long chain), `an_awarded_shipped_plan_keeps_its_name_and_is_no_master_and_the_asset_is_unchanged` (every
+  bundled and built-in Plan; the generated-village digests still pass),
+  `every_bundled_plan_passes_the_old_licence_filter` (decision 11), and the two registry tests that today require
+  `Ccbynd` and `AllRightsReserved` entries to be left out (`plan_registry.rs:397`) are reversed: each such entry,
+  as the only one of its size in its category, is built into the registry and is sampled.
+- Keep (`TestHost`, real ticks, real anchors): `a_finished_builds_plaque_is_bound_to_its_washed_body`,
+  `a_master_and_its_licence_copy_built_side_by_side_each_copy_their_own_plaque` (both plaques in one world, in both
+  build orders, and again after a reopen), `two_designs_that_share_a_build_key_do_not_share_a_body`,
+  `a_build_that_was_not_counted_still_binds_its_plaque`,
+  `a_plaque_moved_up_by_a_chest_gives_the_copy_and_one_with_nowhere_to_go_leaves_nothing` (the existing two-case
+  completion test extended: the raised plaque's cell is bound and gives the award, the chest's cell has no
+  binding; with a chest at the build's ceiling there is no plaque, no binding and no unreferenced body), `a_commissioned_build_binds_its_plaque` (through
+  `builder::process_builder_commissions` and its client caller),
+  `a_newly_built_starter_hut_copies_under_a_two_word_name_and_a_village_house_under_its_shipped_name`,
+  `a_plaque_built_over_a_plaque_replaces_the_row_the_binding_and_the_generated_flag` (a player build over a
+  village's plaque cell, and a village column generated live over a cell a player's plaque holds: whichever is
+  installed last is what a copy gives), `a_broken_plaque_retires_its_binding_its_row_and_an_unshared_body` (broken
+  by a local seat, by a joiner, by a blast and by a command, each through its real path),
+  `a_hand_placed_masons_mark_has_no_plan_even_where_one_was_bound`,
+  `a_generated_block_written_over_a_bound_plaque_retires_it_at_once` (a world-generation write, `edit` false,
+  puts an ordinary block where a bound plaque stood: the row, the generated flag, the binding and the last body
+  are gone immediately, before any installer or sweep runs), `a_body_shared_by_two_plaques_outlives_the_first`,
+  `a_second_build_of_a_design_whose_stored_bytes_were_damaged_repairs_them` (the stored blob under a marker is
+  spoiled; before anyone presses Copy the same design is built again elsewhere; after a reopen both plaques give
+  the copy),
+  `a_thousand_and_twenty_five_distinct_builds_all_copy` (small designs, far inside the budget),
+  `evicting_and_reloading_a_column_keeps_its_bindings`, `a_generation_twin_starts_with_an_empty_keep_and_leaves_the_worlds_alone`,
+  `the_sweep_leaves_an_unloaded_cell_alone_and_drops_a_loaded_one_that_is_not_a_plaque` (a binding with its row,
+  and a lineage row with no binding left by a custom plaque broken before S6a: each survives while its column is
+  unloaded and, once its air cell loads, is gone from the row map and from the Village Bell's list),
+  `a_legacy_anchor_with_no_cells_completes_with_its_row_and_count_and_no_plan` (given the lineage and origin of a
+  shipped Plan, so its row equals that Plan's: it still answers "not kept", takes no paper, before and after a
+  reopen; and the other ordering, pinned as the recorded exception: the same anchor already finished in an older
+  save is bound to the shipped award by the migration), `an_unkeepable_build_finished_over_a_bound_plaque_leaves_no_plan_there` (that zero-cell anchor completed
+  over a plaque that had a binding: "not kept", no paper taken, the old body gone if nothing else binds it, before
+  and after a reopen),
+  `a_joined_clients_world_keeps_nothing` (a seed-matched joiner generates a real village column: both maps of its
+  keep are empty), `a_plaque_is_bound_on_each_execution` (standalone and `--solo-hosted` as **local GPU**; a lending host
+  and a dedicated server on real `HostedServer`s),
+  `a_two_world_hosts_keep_sleeps` (on a `--no-lend` host and on its owning server: a build and a village column
+  finished there get rows and no binding; a one-cell build, whose last stamp and plaque share a cell, still has
+  its lineage row after the real loopback has drained and after a reopen; a plaque bound before the session keeps
+  its binding and its row through a visit to its pristine village column, through its own break by a joiner and
+  through a save, byte for byte; the window shows the asleep line and no copy is taken; neither admission site
+  refuses anything),
+  `after_a_two_world_session_the_next_ordinary_session_retires_what_went` (a plaque broken under the flag: on the
+  next load without it the sweep drops the binding when the column loads; the recorded case of a Mark put in its
+  place under the flag is pinned as giving the older Plan),
+  `a_pristine_village_first_generated_asleep_is_bound_when_it_is_generated_again_awake`,
+  `a_never_migrated_world_opened_asleep_saves_none_and_is_migrated_when_next_opened_awake` (edited columns: an old
+  Starter Hut plaque and one finished during the asleep session; after the awake reopen both are bound, the
+  recorded exception, and a second asleep-then-awake cycle binds nothing more),
+  `a_build_started_asleep_at_a_full_keep_and_resumed_awake_counts_binds_and_keeps_others_out` (it completes with
+  its copy and a further distinct design is refused), and
+  `a_resumed_build_holds_its_share_before_it_finishes` (room is freed for candidate B alone while resumed anchor A
+  is still under way: auto-build and Confirm each refuse B; A is then cancelled and, from the same starting
+  state, each accepts B),
+  `a_standalone_session_in_a_process_with_the_flag_keeps_as_usual` and
+  `a_dedicated_server_started_with_the_flag_binds_and_saves_an_award`,
+  `a_saved_village_plaque_keeps_its_plan_when_its_pristine_column_is_generated_again` (an ordinary keeping world:
+  walk away and back, and reopen; the binding is retired as the block arrives and set again by the installer,
+  and the copy is the same award),
+  `oak_manors_repeated_cell_ends_as_the_later_block_and_its_copy_keeps_both_entries_in_order` (the cell
+  `(0, 3, 0)` records block 9 and later block 7: the finished building holds 7 there, and the copied body lists 9
+  then 7; Townhouse likewise against its own asset).
+- Budget: `a_build_that_would_pass_the_keeps_share_cannot_start_and_locks_no_material` (the share injected small; a local seat's auto-build; the refusal's words, which name builds under way as well as plaques),
+  `a_design_whose_history_alone_passes_one_mib_is_refused_with_its_own_words_in_an_empty_keep` (through auto-build
+  and through Confirm: the bag and the treasury unchanged, and never "Break an old plaque"), `a_commission_that_would_pass_it_is_refused_at_confirm_with_the_bag_and_the_treasury_unchanged`
+  (through the real Confirm action, with a real village, from two identical starting states: admitted, the
+  village's treasury rises by the fee; refused `KeepFull`, its balance and the bag are as they were), `a_commission_that_ends_before_the_builder_arrives_frees_its_share`,
+  `a_design_already_kept_or_already_under_way_costs_nothing_and_starts`,
+  `an_anchor_whose_column_has_streamed_out_still_holds_its_share` (room for exactly two distinct awards: A started
+  by auto-build, a Builder on its way to B: C is refused at both sites; A's column is then streamed out and C is
+  refused at both again, with the bag and the treasury unchanged),
+  `two_self_builds_under_way_both_hold_their_share` (room for exactly A and B, both started by auto-build at
+  different sites and neither finished: C is refused at auto-build and at Confirm, with no material taken and no
+  treasury credit),
+  `two_builders_on_their_way_both_hold_their_share` (room for two distinct awards; two different Builders
+  confirmed at two sites, both still walking, no anchor and no plaque yet: a third design is refused at
+  auto-build and at Confirm with the bag and the treasury as they were),
+  `a_rebuild_of_a_design_stored_in_shorter_bytes_is_charged_the_difference` (a kept award stored by another
+  compressor in fewer bytes than the engine writes, the share injected so that only the old length fits: both
+  start sites refuse; with room for the difference both accept, and after completion the stored byte total is
+  within the share), and `a_rebuild_under_way_holds_its_growth_against_another_start` (A kept in 80 bytes where
+  the engine writes 100, a share of 180: A's rebuild is admitted; while A is an anchor, and again while it is a
+  walking commission, a distinct 100-byte B is refused at both start sites, with the sites swapped too),
+  `two_captures_of_the_same_cells_under_different_titles_are_two_awards` (one design hash, two titles, so two
+  frozen self hashes and two washed bodies; room for either award alone: while one is under way the other is
+  refused `KeepFull` at auto-build and at Confirm, before anything is taken; "already under way" is by the washed
+  marker, never by the design hash),
+  `a_rebuild_that_will_shrink_holds_its_larger_stored_length_until_it_finishes` (A stored in 100 bytes and 80
+  once rebuilt, a share of 180: while A's rebuild is pending a distinct 100-byte B is refused at both start
+  sites; once A has finished and the 20 bytes are really free, B starts),
+  `a_master_and_its_licence_under_way_together_are_charged_once` (room for exactly one award: the Master's
+  commission is confirmed, then the vendor Licence's auto-build starts at another site before the Builder
+  arrives; both start, a distinct design is still refused; and again with the two start sites swapped), `breaking_a_plaque_makes_room_for_the_refused_build`,
+  `a_commission_on_its_way_holds_its_share_against_a_self_build` (commission A takes the last of the share at
+  Confirm; a seat's auto-build of another design at another site, before A's Builder arrives, is refused with its
+  bag untouched, and starts once A ends),
+  `a_start_that_adds_nothing_is_allowed_when_village_awards_have_taken_the_keep_past_its_share`,
+  `every_plaque_installed_at_a_full_keep_has_its_plan` (fill to the share with builds under way, finish them all),
+  `anchors_from_an_older_save_that_together_pass_the_share_all_bind` (an older-footer fixture with active anchors
+  over the share: each completes bound),
+  `a_builder_walking_home_holds_no_room` (room for one award: A's commission completes, its only plaque is broken
+  while its Builder is still returning: a distinct B starts at each admission site),
+  `a_commissioned_anchor_holds_room_only_while_its_builder_lives` (room for one design; the world is saved after
+  Builder A has made its anchor; a distinct B is refused at both start sites while A's commission is live, and
+  admitted at both after a real reopen has left A's anchor with no Builder),
+  `an_old_anchor_that_will_bind_nothing_holds_no_room` (the zero-cell anchor is still pending, in a loaded and in
+  an unloaded column, with room for exactly one valid design B: B starts at both sites, and finishing the old
+  anchor adds no body),
+   `a_first_village_award_binds_while_builds_under_way_fill_the_share`,
+  `the_keep_in_memory_is_its_deflated_bytes` (many highly compressible long-lineage bodies inside the share: no
+  body is retained decoded at load, and one copy decodes one).
+- Saved field: `a_world_written_now_has_65_fields_and_an_older_footer_still_loads` (the newest older footer loads
+  with an empty keep after migration; every older-save fixture named under Files still builds the shape its footer
+  claims), `the_keep_survives_a_save_and_reopen_and_an_autosave`,
+  `a_long_lineage_body_just_inside_one_mib_is_built_saved_reopened_cold_and_copied_again`,
+  `old_plaques_are_bound_once_on_load_and_only_where_the_whole_row_is_a_shipped_plans` (an old village plaque and
+  an old player build of the Starter Hut, Master-built and Licence-built, are bound to the award with `generated`
+  clear; in an **edited, saved** column the window does not draw the "sampled by village procgen" line; in a
+  **pristine** column, which no save holds, the flag is clear straight after the migration and, once the column
+  has streamed in and the village has really been generated again, the installer's own binding and flag stand and
+  the line is drawn; a copy is taken from both windows; an old
+  commissioned build, an old build whose last hash matches a shipped Plan but whose lineage differs, an old row
+  with the exact shipped chain and no builder credit whose **origin** alone is the other one, and every
+  other old build are not; saving and loading again changes nothing),
+  `an_old_stale_row_under_a_hand_placed_mark_is_bound_by_the_migration_and_retired_when_the_mark_is_broken` (the
+  recorded pre-S6a case),
+  `a_save_cut_after_the_chunks_and_before_world_dat_leaves_no_binding_under_a_broken_plaque` (the writer's own cut
+  seam, `save.rs:2283`: break a saved plaque, cut the save after its chunk is written; reopen; in one run the sweep drops the
+  row and binding once the column loads and a Mason's Mark placed afterwards has no Plan; in another the Mark is
+  placed **before any sweep has run**, and at once it has no row and no binding, the unshared body is gone and it
+  offers no copy: the arrival of a plaque block clears the cell, not only its leaving),
+  `a_save_cut_after_a_build_finishes_rebinds_when_the_build_finishes_again` (the mirror cut: the plaque block is in
+  the chunk, `world.dat` still has the anchor),
+  `a_save_cut_after_a_plaque_was_replaced_serves_the_older_plan_until_rebuilt` (the recorded limit of decision 4,
+  pinned in both forms: a Mason's Mark over a broken plaque, and build B finished over plaque A since the last
+  whole save; and the reverse cut, a dedicated save in which a chunk write fails while `world.dat` commits, in its
+  two forms: the newer `world.dat` describes a hand-placed Mark over the old chunk's plaque A, which has no
+  binding, or it describes finished build B there, whose row and binding stand and are kept by the sweep),
+  `a_bound_village_plaque_keeps_its_generated_flag_and_its_award_after_an_edited_column_is_reloaded` (the binding,
+  the flag and the window's origin line are each asserted, not only the copied bytes),
+  `a_kept_body_that_goes_bad_in_a_running_world_is_dropped_when_used` (two plaques are bound to one award by real
+  builds and a third to another award; after one refused press **both** bindings to the bad body are gone at
+  once, before any other copy or reload, and the third is untouched;
+  the stored blob is then replaced, in the live keep, by an unsound one, by one that is not an award, by one over
+  the bound, by one that does not hash to its marker, by the valid award's own stream followed by a
+  sentinel, and by a valid stream whose inflated payload is the award's encoding followed by a sentinel (stored
+  under the award's true marker), each in turn, just before the press: the copy answers
+  "not kept", the window is unchanged, and every binding to that body is gone; the save-byte forms of the same
+  cases are the load tests above), and
+  `a_kept_body_that_matches_its_marker_but_is_not_an_award_or_not_sound_is_refused_at_use` (two bodies each
+  stored under its **own true marker**, as an imported save could hold them: a sound Plan with a typed title, and
+  a washed Plan with a cell outside its sizes; the plaque's binding names that marker before the quote is drawn;
+  the press answers "not kept", the inventory is as it was, and every binding to that body is gone; so the
+  marker check alone cannot be what refuses them),
+  `inflating_reads_no_more_than_its_bound_and_one_byte` (a counting reader and a small injected bound, on the copy
+  path and on export's preflight: a blob that would expand far past the bound is refused after at most bound + 1
+  bytes have been read from the inflater),
+  `a_binding_to_a_missing_body_is_dropped_on_load`,
+  `a_valid_body_that_no_binding_names_is_dropped_on_load` (one referenced award and one unreferenced: only the
+  first survives an immediate save and counts at both admission sites),
+  `a_world_open_washes_every_kept_body` (replaced `load_decodes_no_kept_body` in F5, see "As built (S6a)": a save holding
+  a blob that would inflate past 1 MiB and one with a typed title is washed at the open, so neither is ever given as a copy
+  and neither is saved back),
+  `an_old_save_exported_before_its_first_new_save_is_still_migrated_by_its_importer` (native export and web raw
+  re-export of a save whose `plan_keep` is `None`: the archive still says `None` under the current footer and the
+  imported Starter Hut plaque copies) and `a_world_whose_keep_is_some_and_empty_is_not_migrated_again` (it holds a
+  row that equals a shipped Plan's, the zero-cell case: it stays unbound), `an_exported_world_keeps_its_plans_and_a_copy_works_after_import`
+  (the archive's `world.dat` is decoded and a copy is taken in the imported world),
+  `export_refuses_a_keep_that_holds_an_author` (hand-built: an author in a kept body, and separately in an
+  inherited link of one, each stored **under the marker the body had before the author was written into it**, so
+  a preflight that decodes through the marker check and sees nothing fails the test; and an award just inside
+  1 MiB whose added author takes it past 1 MiB: still refused, through folder export and raw re-export; and a
+  blob that does not decode at all: removed, export succeeds; and the upper bound itself: a decodable,
+  author-bearing body of exactly 16 MiB refuses the export, and one a byte longer is omitted with its bindings
+  and the export succeeds; through the real `export_world_native` from a folder, and through the packer: each
+  refuses with the existing message and writes no archive),
+  `re_exporting_a_raw_archive_rewrites_every_kept_body_and_removes_what_is_not_keepable` (an authorless body with a
+  typed title, an unsound one, an undecodable blob, and an award whose deflated stream is followed by a sentinel,
+  in an archive re-exported without the world being opened: all four and their bindings are gone; an award whose inflated payload carries a sentinel after its encoding, under its true marker: gone too;
+  several valid awards stored by a tighter compressor that fit the injected share on the way in and pass it once
+  rewritten: all survive, the imported plaques copy, and admission counts the rewritten lengths (the recorded
+  exception); and a
+  valid award deflated another way, at another level, than the engine writes: it survives, and the repacked blob
+  is the engine's own encoding of it, not the bytes that came in),
+  `a_forked_world_copies_from_its_own_keep`, `a_handover_carries_a_full_keep` (the share filled with full-size
+  Plans, through the bounded decoder: the byte-blob shape),
+  `a_world_too_big_for_the_importer_is_refused_by_the_packer_with_the_importers_message` and
+  `one_just_inside_the_importers_budget_packs_and_imports`,
+
+  `the_live_digest_covers_the_keep` (as field 64's test does: blocks and plaque rows held fixed, the digest changes
+  when only a binding changes and when only a stored body changes),
+  `a_checkpoint_binds_the_keep` (the `save_fields!` row; restore succeeds with the checkpoint's own records and
+  `world.dat`, and on the server it returns a player-built plaque resolves through `body_for` to the award taken
+  before the checkpoint, and is refused without changing anything when `world.dat` is a newer one with another keep),
+  `leaving_a_world_empties_the_keep` (enter another world at the same coordinates).
+- The whole file: no test and no code (decision 5); the docs step adds the known-debt entry.
+  `the_keeps_payloads_cannot_pass_the_share_in_a_keeping_session` sums the deflated payloads, the quantity
+  admission counts, against 12 MiB at a full keep, and states the encoded field's overhead apart from it (32
+  bytes and a length for each body, the two collection lengths, and the plaque rows).
+- Price: `a_copy_is_priced_at_the_plaques_cell_not_the_takers` (the taker reaches the plaque across a Place edge,
+  in both directions; the drawn quote and the debit agree), `a_copy_is_free_where_wood_is_free_and_costs_one_outside`,
+  `a_copy_costs_one_where_stone_is_free_and_wood_is_not` (a live Survival Place whose Wood has slipped while its
+  Stone is still Plentiful: the quote is one paper and one paper is taken),
+  `a_copy_costs_one_at_a_plaque_whose_places_hearth_has_been_broken` (a founded Place that qualified for free Wood;
+  its Hearth is broken while the plaque stands; before the removed record expires the window quotes one paper
+  and one is taken; and the opposite case in the same fixture: a qualifying **village**, whose Hearth is broken
+  while Life, the Wood rung and the plaque are held as they were: a village stands without its Hearth, so the
+  window still reads "Free here" and a copy is awarded with the paper stack untouched),
+  `a_copy_costs_one_in_a_place_that_has_gone_quiet_with_wood_still_plentiful` (the rung, the pace and the plaque
+  held fixed, Life dropped below 450: free Wood needs a live Place as well as the latch, so the window quotes one
+  paper and one is taken),
+  `a_copy_in_a_survival_world_costs_one_at_pace_zero_and_under_no_lend`,
+  `a_copy_is_free_in_a_creative_world_at_any_pace_and_under_no_lend`,
+  `a_seat_with_no_paper_anywhere_takes_a_free_copy` (**local GPU**: bag, off-hand, grid and cursor all empty of
+  paper, in Creative and in a Survival Place where Wood is free: the button is enabled and one Plan is awarded;
+  the same Survival seat at a plaque outside the free area gets `NoPaper`),
+  `a_seat_shown_one_paper_takes_the_copy_free_at_the_first_press_when_the_price_has_fallen` (no debit, no refusal).
+- Taking a copy: `a_local_seat_takes_a_copy_and_pays_one_paper` (paper only in the grid, only on the cursor, only
+  in the off-hand, each; with two paper stacks the selected slot's goes first; with paper in the grid and on the
+  cursor the grid's goes and the crafting result is recomputed; with paper in two grid cells the earlier in
+  row-major order goes, and the grid and its result are asserted exactly; with paper in an unselected bag slot,
+  in the off-hand and in a live recipe on the grid, two purchases take the bag's and then the off-hand's, and
+  the grid and its result are untouched through both; with a restored zero-count paper stack in the selected
+  slot and nothing else the quote says "You need Blueprint Paper" and the press is `NoPaper`, and with one real
+  sheet in the off-hand as well that sheet is the one taken; with a zero-count stack in the **off-hand** and one
+  real sheet on the grid, the grid's sheet is taken, its crafting result recomputed and the off-hand left as it
+  was; and with the selected slot 0 empty of paper and two sheets each in slots 2 and 10, one copy leaves one
+  sheet in slot 2 and both in slot 10: the bag is searched in ascending slot order),
+  `a_seat_shown_free_here_is_not_charged_when_wood_stops_being_free_before_the_press` (through the real window,
+  pointer and controller: `LookAgain`, nothing taken, the line redraws, the next press pays one),
+  `a_click_begun_on_one_quote_and_released_on_another_buys_nothing` (**local GPU**, two cases run apart, each a
+  pointer down, a redraw and a release over the same button: the price rises from free to one paper with the
+  design unchanged; and design B replaces design A at an unchanged price; each gives `LookAgain` with the paper
+  and the inventory untouched, and a fresh click buys what is then shown; a price that fell between down and up
+  is still taken free),
+  `a_seat_shown_one_design_is_not_sold_another_built_over_the_plaque_before_the_press` (design B finishes at the
+  cell at the same price while the window shows A; A and B have distinct markers and are chosen to draw the same
+  two-word name; pointer and controller: the first press takes nothing and redraws B's lineage, the next buys B),
+  `a_full_bag_whose_only_paper_is_one_sheet_still_has_no_room` (a paid plaque; the bag is full and the selected
+  stack is a single sheet, so paying would empty a slot: the quote reads "Make room for the Plan first", a
+  direct purchase is `NoRoom`, the sheet stays, and the award is still absent from the Plan store: room is
+  judged before payment, on the bag as it is),
+  `a_copy_changes_nothing_unless_every_check_passes` (each refusal in turn: the whole window is compared; the
+  plaque is of a design the seat has never held, and after the window has drawn its quote and the copy has been
+  refused for no room and for no paper, the award's marker still does not resolve in the seat's Plan store),
+  `a_copy_whose_store_write_fails_takes_nothing_and_the_retry_takes_one_paper_for_one_plan` (native; then the
+  host's save with a bound personal record goes through),
+  `a_seat_that_died_or_stepped_out_of_reach_or_lost_the_plaque_since_it_opened_the_window_takes_nothing`,
+  `a_seat_that_has_turned_away_takes_nothing_until_it_looks_back` (**local GPU**: a controller seat, standing
+  still with a clear line; it turns the camera away with the window open and presses A: paper and inventory
+  unchanged; it turns back and one press buys one copy),
+  `a_wall_placed_between_the_seat_and_the_plaque_stops_the_copy_until_it_is_removed` (**local GPU**: another seat
+  places stone on the line while the window is open; the plaque, the price and the held item are unchanged),
+  `a_seat_holding_a_reach_claw_copies_from_the_plaque_it_could_open_and_not_after_putting_the_claw_away` (**local
+  GPU**: a plaque face 6.75 blocks off, its centre 7.25, the seat standing still: the ray that opens the window
+  reaches the face, and a check on the distance to the centre would not),
+  `a_second_seat_in_the_web_build_is_not_offered_a_copy` (`plan_copy::offered` for each seat and target; on native
+  every seat is; and `take_local` called for a seat that is not offered, with paper, room and a bound plaque in
+  reach, takes nothing: the refusal is in the action, so controller A cannot go round a button that is not
+  drawn), `a_guest_who_may_not_edit_there_still_takes_a_copy` (**local GPU**, split-screen: seat one builds in its own
+  Plot inside its own Place; seat two is an ordinary Survival guest whom the engine's edit check refuses at that
+  cell, shown first; seat two then buys through its own plaque window: its paper is debited and it holds the
+  award), `a_spectator_sees_the_lineage_and_cannot_take_a_copy_and_an_adventure_seat_can` (the Spectator's window has no
+  button and a direct `take_local` leaves its inventory as it was, with paper carried and in a free place),
+  `a_copy_is_not_a_master` (taken from a Master-built and a Licence-built player plaque, from a village plaque
+  generated after the keep, and from an old village plaque bound by the migration: a vendor in Master mode refuses a direct
+  deposit of any of the four and none is offered as a Save As parent; all build; and with a capture dialog open
+  on a matching Master, the seat swaps a plaque copy into that Master's slot before Confirm: on the next redraw
+  the "derived from" checkbox is gone, and the new capture does not inherit the copy's lineage; the vendor's
+  mode-switch gap is not exercised: it is recorded, not changed),
+  `the_plaque_window_takes_a_copy_on_each_routing` (**local GPU**: standalone, `--solo-hosted`, and the owner's
+  own seat on a host that is lending to a real joiner, which must get the lineage window with its button and not
+  the joined seat's small one; a two-world host's seat gets the lineage and the asleep line; an egui pointer press and release on the drawn button through the pointer harness, `test_game_harness.rs:4719`, not a
+  substituted outcome; a disabled button pressed the same way does nothing; a finished build that was not keepable, and a
+  **hand-placed Mason's Mark** with no row, each open a window that stays open, shows the "not kept" line and no
+  button, and recaptures the cursor on Close),
+  `the_copy_button_is_reachable_under_a_thirty_two_link_lineage_on_a_split_viewport` (**local GPU**),
+  `seat_two_takes_a_copy_with_its_own_controller_while_seat_one_plays` (**local GPU**: two seats that each own a
+  controller, `pad_for_test` for both; with seat two's plaque window open, seat one's A neither buys nor closes
+  it and seat one's B does not close it; seat two's A debits seat two alone; seat two's B closes the window,
+  crafting does not open, and seat one never lost its input),
+  `one_pad_shared_by_two_seats_after_a_seat_is_removed_acts_for_the_lower_seat_only` (**local GPU**: three
+  controller seats, pad 0 disconnected, seat one removed from the pause menu, so the engine names pad 1 for both
+  remaining seats; with both plaque windows open one A buys one copy for the lower seat and one B closes only
+  its window; and with **only the higher seat's** plaque open, A and B on the shared pad leave that window open
+  and its inventory untouched while the lower seat plays on),
+  `a_pointer_press_takes_a_copy_only_in_seat_zeros_window` (**local GPU**: both seats' plaques open, the cursor
+  released: a press on seat two's button changes nothing and a press on seat two's Close leaves its window open; on a
+  legacy plaque with a named author and tips enabled, a press on seat two's visible tip control fires no tip
+  outcome, and the same control in seat zero's window does; a press
+  on seat zero's button buys for seat zero; seat two then buys with its own pad and closes with its own B; after seat two's window has closed the cursor
+  is **still released**, and seat zero buys through its own still-open window with the mouse: only seat 0's
+  close recaptures the pointer),
+  `the_plaque_window_lies_inside_an_offset_seat_at_half_and_double_scale` (**local GPU**: at
+  `pixels_per_point` 0.5 and 2.0, the button, its price line and Close are inside the second seat's bounds),
+  `a_held_across_frames_buys_one_copy` (**local GPU**: room and paper for two; A held for several drawn frames
+  buys exactly one; released and pressed again, a second),
+  `a_on_the_first_pad_takes_a_copy_for_a_solo_keyboard_seat_and_makes_no_second_seat` (**local GPU**:
+  `p1_gamepad` unset, standalone and `--solo-hosted`: the seat count stays one and one copy is taken),
+  `a_on_another_pad_still_joins_a_second_player_while_a_plaque_is_open` (**local GPU**: seat one owns pad 0 and
+  has its plaque open; A on pad 1 seats player two, the plaque stays open and no copy is bought),
+  `the_plaque_button_reads_free_here_in_a_free_wood_place_and_in_creative` (**local GPU**),
+  `a_joined_seats_plaque_window_is_the_small_one_and_sends_nothing` (**local GPU**, Mirror and Strict, on a
+  player-built plaque and on a village plaque the joiner generated itself: both lines, no button; controller A
+  and a pointer press where the button would be change nothing: the whole window is compared, no packet leaves,
+  the session stays; the cursor is recaptured on Close and on Escape).
+- Licence: `no_window_draws_a_licence` (**local GPU**: Inspect, a real chain row and the capture dialog are drawn
+  and their shapes hold no licence label, while Inspect still shows the Plan's three sizes and its block count
+  and a legacy chain row still shows its own ancestor's author, a distinct npub, beside that row's tip control; with **both** the world's and the device's `has_seen_license_onboarding` false, a first capture
+  entered through the game driver opens the naming dialog at once, with nothing to dismiss first), `a_new_capture_carries_the_default_licence_whatever_the_slot_last_chose`,
+  `an_existing_plans_marker_is_unchanged`, `generated_villages_are_unchanged` (the existing village digests).
+- The wire is untouched: `protocol` passes with no pin moved, and tag 81 is still unknown.
+- Lints and the rest: `copy_lint`, `tick_determinism`, `joiner_refusals`, clippy `-D warnings`, the wasm32 library
+  check, the forbidden-symbol scan (no new entry), an independent review of the finished diff, `./check.sh` green
+  on the local merge.
+- The tester sheet has one web step, since no test runs the web build's windows: in the browser, build, take a
+  copy from the plaque of a design the tester **captured themselves** (not a shipped Plan, which the migration
+  could serve from the registry alone), **wait for the world to be saved** (closing or reloading a tab does not save; use the game's own save and see
+  it complete), reload the page, open the world, **check that the first copy and the paper left are as they
+  were**, and only then take a **second** copy from that same plaque (a Plan in the bag is saved whole, so only a
+  fresh copy shows the keep was saved) and build from it. A second controller's player in the browser, given paper, bag room and the same plaque in reach, sees no copy
+  button, and pressing A on their own controller leaves their paper and their Plans exactly as they were.
+
+#### As built (S6a), 2026-11-25
+
+Built on `tier3-s6` in the steps F1a, F1b, F2a, F2b, F3a, F3b, F3c, then two rounds of independent diff review (F4, F4b,
+F5). No wire change: `PROTOCOL_VERSION` stays 105 and no packet, `ItemAction` or `ItemNote` was added. The save is
+`WORLD_SAVE_FIELD_COUNT` 65 and format 77 (`FOOTER_FIELD_COUNTS` gains `(77, [65])`; layout revision stays 12 because no
+block was added). A footer-76 save still loads (its field 65 is absent, so it counts as "not migrated yet", decision 6) and
+a footer-78 save is refused as newer. The decisions above were built as written except where this note says otherwise.
+The global "web taster" line (Global constraints) already names S6b, not S6, and stays so: S6a compiles for the web.
+
+**Where the code differs from the text above**
+
+- **Names and places.** The design hash is `plan_wash::design_hash`, not `plan::design_hash` (B §3.2 writes the
+  latter): `SHA-256("AxeNStax/plan-design/v1" || version || width || depth || height ||` each cell as `rx, ry, rz, block id`
+  (little-endian `u16`) in stored order), no length prefix. S11 reuses it. `feast::two_words(a, b)` takes the low four bits
+  of each byte (16 x 16 = 256 names); a washed Plan's title is `two_words(design_hash[0], design_hash[1])` and each link's
+  name `two_words(plan_hash[0], plan_hash[1])`. Deflate is raw deflate (`plan_keep::deflate`, `inflate_bounded`).
+- **Roles.** `KeepRole { Keeps, Off, Asleep }` is fixed by `GameState::fix_keep_role` when a world is entered and right
+  after a host attaches its server; `HostedServer::start_inner` sets `Asleep` for an owning server with local seats. A
+  `--no-lend` host started while a world is already open puts it to sleep mid-session, and hosting stopping does not wake it:
+  it stays asleep until the world is entered again (pinned by `game_harness_a_no_lend_hosts_own_world_sleeps_until_it_is_entered_again`).
+- **The `set_block` rule and the sweep** are as written (`World::set_block`, outside the `edit` guard; `plan_keep::sweep` in
+  `places::mill::tick` after `works::sweep`).
+- **Admission.** `plan::start_admitted_build` asks `would_fit` and then starts; `choose_auto_build` calls it. The commission's
+  Confirm moved out of `game_loop.rs` into `builder::confirm_commission` (site, admission, lock, fee, attach, in that
+  order). A design that is not sound is admitted and counts nothing and binds nothing (the zero-cell legacy Plan);
+  `DesignTooLong` is only for a sound award whose encoding passes 1 MiB (settled after F1b; the text of decision 5 already
+  says so).
+- **Migration** is conservative: `shipped_rows()` leaves out a row with an empty chain and a row two shipped Plans with
+  different awards would share. No shipped Plan has either today (all 21 have a chain), so nothing changes in practice.
+- **Field 65** is `SavedPlanKeep { bodies: Vec<SavedKeptPlan { marker, body }>, plaques: Vec<SavedPlaquePlan { x, y, z,
+  marker, generated }> }`, `body` read through serde's byte-buffer path (`plan_keep_save::blob`). On save, a world that
+  `Keeps` writes `Some` always; a world restored `Asleep` writes back what it loaded; `Off` (a joined client) writes
+  `None`. In memory `PlanKeep` holds the deflated bytes only; `PlanKeep::carried` holds the asleep field.
+- **Washed at rest (changed in review round 2; decision 2's "On load, structure only, with no body decoded" no longer
+  holds).** One function, `plan_keep_save::wash`, runs at every world open (`restore`, which every open reaches through
+  `save::apply_world_save_state`: native `load_world`, the autosave open, the web open), in
+  `world_archive::unpack_world_for_import` (one funnel for `.axeworld`, `.axeprofile` and the web file import) and in the
+  handover receiver before it writes (`import::receive_world_data`). It keeps the later blob of a repeated marker and the
+  later row of a repeated plaque cell, checks each body as at use (`plan_copy::checked`), and drops a failing body with every
+  binding naming it. It only drops: a clean world is written byte for byte, and an `Asleep` world saves back its field byte
+  for byte only when nothing was dropped. Since review round 3 it also runs in `personal_adapter::write_world_snapshot`, the
+  personal-record write at open (the loaded snapshot written back with only `local_personal` changed). **Session decision
+  D9 (review round 3):** the engine never offers, copies, exports or hands over a kept body it has not checked, and never
+  writes an identity into field 65 itself (every insert goes through `plan_keep::bind`'s keepable check, `install_built`'s
+  wash, or `restore` after the wash). Bytes already at rest in a `world.dat` file are a file-moving limit: they stay until
+  the engine's next successful save of that world, and the console moves files byte for byte. A kept body's 32-byte lineage
+  hashes are kept by the wash (S11 rebuilds chain hashes on admission). Field 65 is new in S6a, so no released build holds
+  one. Review round 3's findings 2 (an import already Activated before the upgrade is promoted without the receiver wash)
+  and 5 (a public key standing as a link's `plan_hash`) are not changed in code.
+  Cost: each kept body is inflated (bounded at 1 MiB) and hashed once per open. The test that replaced
+  `load_decodes_no_kept_body` is `a_world_open_washes_every_kept_body`.
+- **Export** is `plan_keep_save::rewrite_for_export` (the wash, then each passing body written again from its decoded
+  form) after the author preflight `keep_names_an_author` (each blob inflated under `MAX_PRIVATE_BODY_BYTES`, 16 MiB, decoded
+  without the marker check); a repeated cell is resolved before a failing body is dropped, so a cell is unbound and never
+  handed back to an earlier row. The raw browser download `exportWorld` in `world_store.js` had no caller and was removed.
+- **Handover.** The packer runs the importer's bounded decode on `world.dat` and refuses, with the importer's message,
+  what the importer would refuse. `pack_snapshot` washes the snapshot's field 65 first and `pack_parts` refuses a keep that
+  is not washed (`plan_keep_save::is_washed`), so a handover never carries a kept body that names an author. The import
+  receipt is **v2** (`import-receipt/v2`, transform version 2) and binds the hash of `world.dat` as written. On every
+  verify, `verify_receipt` derives the expected file again from the signed member
+  in the import's `archive.tar.gz` (`import::derived_world_dat`: the tar walked in manifest order under the extractor's
+  bound, the member's digest checked, then the receiver's own transform, `washed_world_dat`) and requires both copies to
+  hash to it (review round 3, finding 3: the derive branch, since `archive.tar.gz` is in the import folder at every point
+  the verifier runs, recovery included). It never accepts the signed member's own bytes when they differ from that
+  transform (F6 review, finding 1: an older sender's unwashed member left in both copies with a consistent local receipt
+  is refused); when the wash drops nothing the two are the same bytes. The importer-budget
+  tests fill the budget with real full-size awards, since a filler blob is now washed away.
+- **Taking a copy.** `plan_copy::take_local` checks in this order: may take (alive, not a Spectator, offered) -> reach ->
+  block -> the plaque's lineage row -> `body_for` -> the body's marker against the one shown (`LookAgain`) -> room -> price
+  (shown free but now paid is `LookAgain`; a price that fell is taken free) -> a stack of at least one paper -> the store
+  write (`NotSaved`) -> debit -> the Plan into the bag. A plaque that became air since the window opened is `NotThatBlock`,
+  not `OutOfReach` (the reach ray stops at the target cell, `raycast::reaches`). A plaque with no lineage row is `NotKept`
+  and sells nothing. `quote` makes the press's own body check and drops a failing body with every binding sharing it, and caches
+  a pass per marker (`PlanKeep::verified`); the admission's size cache is per session (`PlanKeep::costs`).
+- **The window.** The window buys only what it painted: `PlayerSlot::plaque_drawn` is the live button drawn in the last
+  frame, and the A press and a one-frame click submit that, never the current frame's offer; a pointer press is recorded only on its
+  down edge. The window never closes by itself when its plaque is gone, the seat dies or walks off: it shows "This Plan
+  was not kept here." (or the refusal) and Close. Close, B, Escape and `close_hud_dialogs_for_freeze` all go through
+  `PlayerSlot::close_plaque`. New driver code is in `plaque_game.rs`, and `plan_copy.rs` lost its `allow(dead_code)` once the window called it.
+- **The licence.** The capture picker, the first-time licence screen, the Inspect line's licence fragment, each chain row's
+  licence fragment and the procgen filter are gone, as decision 11 says. `WorldMeta` and the graphics file still
+  carry `has_seen_license_onboarding` (it is serialised), and `last_chosen_license` stays in the slot, unread, with an
+  `#[allow(dead_code)]`.
+- **Save As recheck (decision 1).** Built in `game_loop.rs` at display and at commit: the parent is resolved only if the
+  slot's Plan `is_master`.
+- **Browser open.** Both wasm open branches now call `apply_world_rules(&meta)` instead of copying rule fields by hand,
+  which had left out the pace (found in review round 1; checked by a source lint and the wasm compile, since the native
+  harness cannot reach those branches).
+- **The worldgen golden moved once with no version bump** (Spec 02, "Tier 3 S6a moved the hash with no version bump, once").
+- **Tests.** Renames: `load_decodes_no_kept_body` became `a_world_open_washes_every_kept_body`; S5's
+  `a_world_written_now_is_footer_76_and_a_footer_75_save_still_loads` became `a_footer_75_save_written_back_since_footer_76_still_loads`
+  and `a_footer_77_save_is_refused_as_newer` became `a_footer_one_past_this_builds_is_refused_as_newer` (it now pins 78).
+  Added beyond the list above: the source lints `every_capture_builder_writes_the_keep` and
+  `the_browser_open_takes_the_world_rules_the_native_entry_takes`, and the review-round tests named in the step notes.
+  The plan's `no_window_draws_a_licence` is `game_harness_no_window_draws_a_licence`.
+- **Not done, or done in part:** `a_copy_is_not_a_master`'s vendor leg calls `vendor::plan_listing_allowed` and not the
+  game's `OwnerSlotDeposit` path (GPU only); the guest test installs the plaque as a finished build leaves it and does
+  not build by real ticks; the pointer legs of the design-swap and free-Wood GPU tests assert the `LookAgain` toast (its
+  wall-clock life), and only the controller leg asserts the bag and the redrawn offer; the joined test's Escape is the
+  arm's own calls, not the key. A press whose button vanishes for a frame and returns under a held pointer is re-recorded
+  under the new quote by egui's `is_pointer_button_down_on` and the release buys that one (existing behaviour, not changed).
+- **`game_harness_a_two_world_hosts_keep_sleeps` stays `#[ignore]`.** On a `--no-lend` host, a build that the host's own
+  world finishes never reaches the owning server's copy, so the next receive sets the host's plaque cell back to air (its
+  binding and lineage row go with it). Diagnosed by diff, not by a run on the base: S6a changes neither construction
+  completion's block writes nor the loopback; the air comes from the owning server's second copy, which never saw the
+  build: the documented `--no-lend` split. The in-crate owning-server leg, `a_two_world_hosts_keep_sleeps`, is green. It is
+  recorded in `CLAUDE.md`'s `--no-lend` debt entry.
+
+**Known limits added by the build** (beside decision 13, which stands; B §10 and the Tier 3 spec §15 carry both):
+
+- A kept Plan's 32-byte lineage hashes survive the wash, as every Plan's do (S11 rebuilds chain hashes when a Plan file or a
+  folio draw is admitted).
+- Bytes already at rest in a `world.dat` file are a file-moving limit (D9): they stay until the engine's next successful
+  save of that world, and the console moves the operator's own world files byte for byte. Field 65 is new in S6a, so no
+  released build holds one.
+- The handover receiver's `archive.tar.gz` holds the sender's raw checkpoint until promotion removes the import (or an
+  abandoned import is discarded). It is not a world's keep, and it is now kept on purpose: the receipt verifier derives
+  the washed `world.dat` from it.
+- The import receipt is v2: an import in flight across the upgrade (a v1 receipt on disk) no longer verifies, and that
+  handover restarts. A later change to the encoder or the wash also fails such an import closed (the derivation no longer
+  matches), and it restarts.
+- An import already Activated by an older receiver before the upgrade is promoted without the receiver wash (review
+  round 3, finding 2); its keep is washed at the world's first open and leaves the file at the next save.
+- A world whose `world.dat` passes 64 MiB is not reopened by a dedicated server or a host (decision 5): `CLAUDE.md`'s known
+  debt, trigger "before a release that carries S6a to dedicated operators, or the first report".
+- `retained.rs` reads `working/world.dat` with the member length as its limit: safe, because the wash only shortens it.
+- The plaque window's offer is recorded as drawn when egui paints it, not when the GPU presents it. If surface
+  acquisition fails on the first painted frame, an A press on the next frame buys the offer that frame would have shown,
+  and `LookAgain` still refuses an offer that has changed since.
+- The joined-seat packet test holds the frame clock still by moving `last_tick` an hour ahead, so a process paused for
+  longer than that (a debugger, say) can see one extra input.
+
+**Checks the steps ran** (filters, clippy `-D warnings`, the wasm `cargo check --lib`, local GPU tests by name, and one
+mutation per new rule, each killed): in the step notes, which are working notes and not in the repository. The merge's
+`./check.sh` and the owner's session are separate from them.
+
+#### S6b sketch: the exchange carrier, a joined seat's copy, uploads, a joiner's auto-build (needs its own evidence pass and review)
+
+- **The carrier first.** One numbered exchange that takes items and grants or starts something in return, applied
+  alike by the client and the authority, with no believed path, in Mirror and in Strict; admitted to the result
+  outbox, replayed and superseded like any typed result; provisional until the client acknowledges it, so that a
+  save, a departure, a death or a shutdown taken between its halves shows it as not having happened, slot for
+  slot. The quest result (`hosted_server/quests.rs`) is the pattern to study. Rounds 2 to 6 of the S6 review
+  (`reviews/s6-plan-review-2.md` to `-6.md`) are the list of what it must survive.
+- **A joined seat's copy** on that carrier: `ItemAction::PlanCopy { source: PlanSource::Plaque { .. }, free,
+  hotbar_slot }`, the body on `PacketType::PlanBody = 81` bound to the request and to its grant (in chunks up to
+  S6a's 1 MiB bound on a kept body, not the 256 KiB B §2 first gave), the price the
+  client saw carried in the request, the client's open-copy record and staged body, as worked out in
+  `reviews/s6-plan-v6.md` decisions 10 to 13. S6a's small window then gains the button.
+- **Uploads and a joiner's auto-build.** `ItemAction::PlanBuild`; the client uploads the washed body (work and
+  storage limits set per attempt, not only per completed body); the authority admits it through S6a's
+  `would_fit`, validates placement, checks the quote and takes the materials on the carrier; `JOINED_AUTO_BUILD_TOAST`
+  and its three test sites are rewritten; `a_joiner_can_auto_build_once_the_host_holds_the_body`,
+  `anyone_admitted_can_take_a_copy_from_a_plaque` and `a_wrong_marker_upload_is_closed_and_counted` (B §9).
+- S6a leaves S6b a keep keyed by washed marker, a wash function, an admission function, a payment order and a
+  price predicate; nothing in S6a has to change for it.
+
+#### Corrections to B §2 and the plan's tables (made with this revision, 2026-11-24)
+
+B §2: bodies are kept in world state (field 65), washed and deflated, bound to plaque cells, with decision 5's
+12 MiB share applied where a build begins, not in `plan_store/` with an LRU; the source is the plaque (later the
+Library), not a laid blueprint; the price rules of decision 8 (Creative is free); `PlanLicense` is read by
+nothing; **S6a is local seats only**, and the joined copy, tag 81, `ItemAction::PlanCopy`, uploads with their
+limits and strikes, and joiner auto-build are S6b; the Work Plaque's button belongs to S9; the limits of decision
+13. B §3.5 gains: a copy taken inside a world is washed too. B §9's three S6 tests move to S6b.
+Plan tables: S6 becomes S6a ("field 65 `plan_keep`, save footer at merge, no wire change") and S6b ("packet 81,
+`ItemAction::PlanCopy` and `PlanBuild`, protocol at merge"); the reserved `WorldSave` fields of S8, S9, S11 and
+S12 each move up by one, **in the plan's table and in the specs that repeat them** (W §11's blimp and Works
+fields, T §11.2's Works reference, B §3's `plan_makers` and `plan_marks`, B §5's gates), and the allocation table
+says that a `WorldSave` field's number is its merge position: a slice that lands before S6a takes 65 and S6a the
+next; S7 depends on S5 and S6b; S11 depends on S6a for its marks and files and on S6b for the one operation B §3.3
+gives a joined player (opening a Plan file uploads its body for the host to decide), which S11 either waits for
+or leaves out of its first merge by its own decision; S18 depends on S6b; the global "web taster" line names S6b.
+The joiner rule gains: a joined seat cannot take a copy until S6b. Owner calls to list in the plan's "Owner
+calls": whether a copied Plan may be a Save As parent (default no); the washed two-word name (default yes); the
+12 MiB share.
 
 ### S7. Crews
 - [ ] The crew flag as a row in field 64's `crews` list (reserved in S1; `ConstructionAnchorData` must not grow);
@@ -1246,7 +2234,7 @@ test kills, logged.
 - [ ] **Verify first:** whether a body in a riding seat may place and break blocks. If not, add a seat kind that
       allows edits before anything else in this slice.
 - [ ] Block 385 and the Air rung. Block 386 Mast and the three winches.
-- [ ] `EntityKind::Blimp`, rigs, reach (convex hull), target and parking, `SimSystem::Blimps`, field 65.
+- [ ] `EntityKind::Blimp`, rigs, reach (convex hull), target and parking, `SimSystem::Blimps`, field 66.
 - [ ] The seat: clip on, line length and swing, line stops at solid cells, no fall damage while clipped; the
       authority pins the body; the joiner speed check is satisfied because the body is a seat.
 - [ ] Rigging (Platform, Hoist, Lantern). Storm behaviour for each winch; adrift, tangled, re-float.
@@ -1254,7 +2242,7 @@ test kills, logged.
 - [ ] Client: lines, hull map, entity mirror.
 
 ### S9. Great Works and the Lighthouse
-- [ ] `works/` engine: JSON definitions, `works_lint`, the four step kinds, `SimSystem::Works`, field 66.
+- [ ] `works/` engine: JSON definitions, `works_lint`, the four step kinds, `SimSystem::Works`, field 67.
 - [ ] Blocks 387 to 390; the Site Board row; the Foundation Stone window with the two-sizes statement.
 - [ ] The two-size engine rule (W §3.5): the villager-hand allowance for `Keystones` and `Raise` (one hand a world day
       the place stays alive, never more than half of a step for a full Work), the lesser and full outcomes, and
@@ -1290,7 +2278,7 @@ test kills, logged.
 
 ### S11. Maker's mark and Plan files
 - [ ] `plan_mark.rs`: key generation, sign, verify, two-word names, the local secrets file.
-- [ ] Fields 67 and 68; "Drawn here by" on plaques; generated names for Plans from outside.
+- [ ] Fields 68 and 69; "Drawn here by" on plaques; generated names for Plans from outside.
 - [ ] `.axeplan` read and write, the folio, "Draw from your folio"; the admin's file limits honoured.
 - [ ] `refused-marks.txt`, `plans_from_outside`, descendants refused.
 - [ ] "Show this is mine" inside one world.
@@ -1306,7 +2294,7 @@ test kills, logged.
 - [ ] The Station Work definition (id 2) and its gift (4 more arches for its place, 2 for a lesser Work); needs S9.
 - [ ] `ItemAction::Gate`: set or clear an arch's destination, host only, contacts only (B §5.5).
 - [ ] The host-with-guests refusal, the home line file and the way home (B §5.3).
-- [ ] Blocks 391 and 392, `World.gates` (field 69), destination picked from the host's contacts, per-viewer naming.
+- [ ] Blocks 391 and 392, `World.gates` (field 70), destination picked from the host's contacts, per-viewer naming.
 - [ ] `arriving_from` in the offer, `NoLine` in the answer, the join field; arrival seating in a cart.
 - [ ] Client `Transit`: background preparation on the run-up, per-viewer lamp, `begin_transit`, the failure path
       back to the lobby with a return button.
@@ -1338,10 +2326,10 @@ test kills, logged.
 - [ ] Remove or disable public storage paths; keep handshake and sign-in; the backup switch points at a Keep or is
       absent. The outbound-writes test, `nothing_is_stored_on_a_server_the_player_does_not_own` (B §9).
 
-### S18. The Library (needs the Keep finished, S6 and S9)
+### S18. The Library (needs the Keep finished, S6b and S9)
 - [ ] Work id 3 definition and its gift (W §3.7): a Library block where every Plan first drawn in the place is
       kept; anyone admitted may take a copy through `ItemAction::PlanCopy` with a Library slot as the source
-      (B §2). It uses the authority's `plan_store` from S6.
+      (B §2). It uses the world's Plan keep from S6a and the joined copy from S6b.
 - [ ] Offered only in a world that lives on a Keep (B25). In any other world the Site Board shows it greyed with
       "A Library needs a Keep to stand on."
 - [ ] The Library's list holds Plans, never names: a Plan's maker shows only as the two-word mark (B §3).

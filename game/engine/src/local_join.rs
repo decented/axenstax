@@ -55,6 +55,17 @@ pub fn ui_pad_index(
     expected_controller_index(player_index, p1_gamepad)
 }
 
+/// The pad whose presses count for seat `player_index`'s own windows (Tier 3 S6a decision 10): its UI pad
+/// ([`ui_pad_index`]), unless a lower seat's UI pad is the same one. After a pad disconnects and a seat is
+/// removed, two seats can name one pad; one press must then act for the lower seat only, never buy from or
+/// close another seat's window. (That double naming is an existing defect crafting shares; this guards only
+/// the windows that ask here.)
+pub fn owning_pad(player_index: usize, p1_gamepad: Option<usize>, num_players: usize) -> Option<usize> {
+    let pad = ui_pad_index(player_index, p1_gamepad, num_players)?;
+    let shared = (0..player_index).any(|lower| ui_pad_index(lower, p1_gamepad, num_players) == Some(pad));
+    (!shared).then_some(pad)
+}
+
 /// Decide whether a new player should join this frame.
 ///
 /// Returns `Some(JoinDecision)` iff:
@@ -435,5 +446,22 @@ mod tests {
             assert_eq!(d.spawn.y, 70.0);
             assert_eq!(d.spawn.z, 50.0);
         }
+    }
+
+    /// Tier 3 S6a — the pad a seat's own window listens to: each seat's own; a solo keyboard seat's
+    /// unowned first pad; and where two seats name one pad (P1 left with pad 0 gone, so pad 1 is both
+    /// P1's and the next seat's), only the lower seat's.
+    #[test]
+    fn a_seats_owning_pad_is_its_own_and_a_shared_pad_counts_for_the_lower_seat_only() {
+        assert_eq!(owning_pad(0, None, 1), Some(0), "solo keyboard seat: the unowned first pad");
+        assert_eq!(owning_pad(0, None, 2), None, "keyboard seat with a second seat: no pad");
+        assert_eq!(owning_pad(1, None, 2), Some(0));
+        assert_eq!(owning_pad(0, Some(0), 2), Some(0));
+        assert_eq!(owning_pad(1, Some(0), 2), Some(1));
+        // Three controller seats, pad 0 gone, P1 removed: P1 is now pad 1, and so is the next seat.
+        assert_eq!(ui_pad_index(0, Some(1), 2), Some(1));
+        assert_eq!(ui_pad_index(1, Some(1), 2), Some(1), "the engine names one pad for both seats");
+        assert_eq!(owning_pad(0, Some(1), 2), Some(1), "the lower seat keeps it");
+        assert_eq!(owning_pad(1, Some(1), 2), None, "the higher seat's windows hear no press");
     }
 }

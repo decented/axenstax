@@ -89,7 +89,10 @@ const MAX_EXHIBIT_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 /// preflight, then the scrub of every key and name table: owner, publish record,
 /// Plots, Vendors, Tip Jars, Auctions, Market Hubs, pets, steeds, builder credits,
 /// the author table, the Plot last-seen times and the Proof-of-Play `pop_secret`;
-/// Spec "Between Worlds" §1), then [`pack_world`]. The refusal is an `Err` holding
+/// Spec "Between Worlds" §1; and the keep, field 65: its bodies are read by the
+/// preflight and rewritten by the scrub, Tier 3 S6a decision 2), then [`pack_world`].
+/// A raw re-export ([`strip_secret_from_archive`]) repacks a `WorldSave` the world
+/// was never opened for, so the keep's `None` (not yet migrated) stays `None`. The refusal is an `Err` holding
 /// [`crate::world_export::PLAN_AUTHOR_REFUSAL`], and nothing is packed. Only the
 /// owner's own persistence (the web IndexedDB blob and the encrypted Stash blob)
 /// keeps the secret, the owner and the tables: that path calls [`pack_world`]
@@ -107,7 +110,8 @@ pub fn pack_world_for_export(
 /// Unpack a world arriving from OUTSIDE (a `.axeworld` import, a web file
 /// import, a `.axeprofile` world): identical to [`unpack_world`] but any
 /// incoming `pop_secret` is discarded and a fresh random one generated, so an
-/// imported world never shares the exporter's secret (Spec 06 §2.2).
+/// imported world never shares the exporter's secret (Spec 06 §2.2). The keep
+/// (field 65) is washed at rest (`plan_keep_save::wash_at_rest`).
 pub fn unpack_world_for_import(
     compressed: &[u8],
     world: &mut World,
@@ -120,6 +124,9 @@ pub fn unpack_world_for_import(
     save.plot_succession = None;
     // Tier 3 §11.2 — likewise no founder, member or lighter key from a hand-made file.
     crate::places_save::scrub_for_export(&mut save.places);
+    // Tier 3 S6a (review 2) — the keep (field 65) is washed at rest before the import writes it anywhere:
+    // a body that fails the copy check, and every binding naming it, never reach this machine's world.
+    crate::plan_keep_save::wash_at_rest(&mut save.plan_keep);
     Ok((meta, save, images))
 }
 
@@ -576,6 +583,7 @@ pub(crate) mod tests {
             weather_clear_until: None,
             player_offhands: None,
             places: None,
+            plan_keep: None,
         }
     }
 

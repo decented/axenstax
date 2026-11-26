@@ -78,8 +78,9 @@ impl DurableCheckpoint {
     pub fn working_metadata_hash(&self) -> Hash {
         self.working_meta
     }
+    /// 2: the receiver metadata, and the keep (field 65) washed at rest (Tier 3 S6a, review 2).
     pub fn transform_version(&self) -> u32 {
-        1
+        2
     }
 }
 pub struct Import {
@@ -336,6 +337,8 @@ fn extract(
         .entries()
         .map_err(|_| Error::Invalid("tar stream"))?
         .raw(true);
+    // `world.dat` as written: its length and hash (the manifest's, unless the keep's wash dropped something).
+    let mut world: Option<(u64, Hash)> = None;
     for expected in &a.manifest().members {
         let mut entry = entries
             .next()
@@ -354,9 +357,13 @@ fn extract(
         }
         let dest = raw.join(&expected.path);
         create_parent(&raw, &dest)?;
-        let hash = write_file(&dest, &mut entry, expected.length, o, Some(&mut syncs))?;
-        if hash != expected.digest {
-            return Err(Error::Invalid("member hash"));
+        if expected.kind == MemberKind::WorldData {
+            world = Some(receive_world_data(&mut entry, expected, &dest, o, &mut syncs)?);
+        } else {
+            let hash = write_file(&dest, &mut entry, expected.length, o, Some(&mut syncs))?;
+            if hash != expected.digest {
+                return Err(Error::Invalid("member hash"));
+            }
         }
         validate_member(&dest, expected, a.manifest())?;
     }
@@ -378,6 +385,7 @@ fn extract(
         }
     }
     validate_references(&raw, a)?;
+    let (world_length, world_hash) = world.ok_or(Error::Invalid("missing world member"))?;
     let mut compressed_tail = rest.inner.into_inner();
     let mut trailing = [0u8; 1];
     if compressed_tail.read(&mut trailing).map_err(|_| Error::Io)? != 0 {
@@ -408,7 +416,8 @@ fn extract(
             let json = encoded.inner;
             write_file(&to, json.as_slice(), json.len() as u64, o, Some(&mut syncs))?;
         } else {
-            write_file(&to, files::open(&from)?, member.length, o, Some(&mut syncs))?;
+            let length = if member.kind == MemberKind::WorldData { world_length } else { member.length };
+            write_file(&to, files::open(&from)?, length, o, Some(&mut syncs))?;
         }
     }
     let evidence = a.evidence();
@@ -445,7 +454,7 @@ fn extract(
         2 * 1024 * 1024,
     )?
     .1;
-    let receipt = receipt_bytes(a, meta, super::super::hash(a.evidence()))?;
+    let receipt = receipt_bytes(a, meta, super::super::hash(a.evidence()), world_hash)?;
     write_file(
         &directory.join("receipt.dat"),
         receipt.as_slice(),
@@ -454,6 +463,106 @@ fn extract(
         None,
     )?;
     Ok(())
+}
+/// Tier 3 S6a (review 2: the receiver washes at rest). `world.dat` is read into memory, never straight to
+/// disk: its length and hash are checked against the manifest, it is decoded under the importer's bound
+/// (`bounded_decode::world`), and its keep (field 65) is washed (`plan_keep_save::wash_at_rest`) before a
+/// byte is written. When the wash drops nothing the bytes are written exactly as they came (so a checkpoint
+/// from a sender that washes is received unchanged); otherwise the save is written again without what the
+/// wash dropped, so an older sender's author-bearing body never reaches `received` or `working`, and the
+/// checkpoint still lands. The written file is no longer than the member (the wash only removes). Its length
+/// and hash, which the receipt binds ([`super::receipt`]).
+fn receive_world_data(
+    entry: &mut impl Read,
+    expected: &Member,
+    dest: &Path,
+    o: &mut impl ImportObserver,
+    syncs: &mut SyncPool,
+) -> Result<(u64, Hash)> {
+    let bytes = washed_world_dat(read_world_member(entry, expected)?, expected)?;
+    let hash = write_file(dest, bytes.as_slice(), bytes.len() as u64, o, Some(syncs))?;
+    Ok((bytes.len() as u64, hash))
+}
+/// The signed `world.dat` member read into memory from its archive entry: within the importer's bound, exactly
+/// the member's length with nothing after it, hashing to the manifest's digest, under this build's schema.
+fn read_world_member(entry: &mut impl Read, expected: &Member) -> Result<Vec<u8>> {
+    if expected.length > super::bounded_decode::WORLD_BYTES as u64 {
+        return Err(Error::Limit("world.dat bytes"));
+    }
+    let mut bytes = Vec::with_capacity(expected.length as usize);
+    (&mut *entry)
+        .take(expected.length)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Io)?;
+    if bytes.len() as u64 != expected.length {
+        return Err(Error::Invalid("short member"));
+    }
+    let mut tail = [0; 1];
+    if entry.read(&mut tail).map_err(|_| Error::Io)? != 0 {
+        return Err(Error::Invalid("long member"));
+    }
+    if super::super::hash(&bytes) != expected.digest {
+        return Err(Error::Invalid("member hash"));
+    }
+    if expected.schema != crate::save_format::SAVE_FORMAT_VERSION {
+        return Err(Error::Invalid("save schema"));
+    }
+    Ok(bytes)
+}
+/// The one transform of a received `world.dat` (the receiver's, and the receipt verifier's derivation): the
+/// signed member decoded under the importer's bound, its keep washed (`plan_keep_save::wash_at_rest`); the bytes
+/// as they came when the wash dropped nothing, otherwise the save written again, no longer than the member and
+/// decoding again under the same bound.
+fn washed_world_dat(bytes: Vec<u8>, expected: &Member) -> Result<Vec<u8>> {
+    let mut save = super::bounded_decode::world(&bytes)?;
+    if !crate::plan_keep_save::wash_at_rest(&mut save.plan_keep) {
+        return Ok(bytes);
+    }
+    let washed = crate::save_format::encode_world_save(&save).map_err(|_| Error::Invalid("save encode"))?;
+    if washed.len() as u64 > expected.length {
+        return Err(Error::Invalid("washed world.dat longer than the member"));
+    }
+    super::bounded_decode::world(&washed)?;
+    Ok(washed)
+}
+/// Review 3 of S6a (finding 3): the `world.dat` the receiver wrote, derived again from the signed archive this
+/// import keeps (`archive.tar.gz`, in the import folder from the receive until promotion removes the whole
+/// folder): the tar stream is walked in manifest order under the extractor's physical bound (the manifest's
+/// logical sum plus tar overhead), each entry's path checked, and the `world.dat` member read
+/// ([`read_world_member`]: its digest is the signed manifest's) and transformed as the receiver transformed it
+/// ([`washed_world_dat`]). `verify_receipt` compares the received and working copies with this, so a world that
+/// is not the signed member's transform fails however consistent its local receipt.
+pub(super) fn derived_world_dat(directory: &Path, a: &AdmittedManifest) -> Result<Vec<u8>> {
+    let members = &a.manifest().members;
+    let logical = members
+        .iter()
+        .try_fold(0u64, |sum, m| sum.checked_add(m.length))
+        .ok_or(Error::Limit("admitted checkpoint limits"))?;
+    let gz = flate2::bufread::GzDecoder::new(std::io::BufReader::with_capacity(
+        files::BUFFER,
+        files::open(&directory.join("archive.tar.gz"))?,
+    ));
+    let mut archive = tar::Archive::new(Limited {
+        inner: gz,
+        left: logical + (members.len() as u64) * 1024 + 1024,
+    });
+    let mut entries = archive
+        .entries()
+        .map_err(|_| Error::Invalid("tar stream"))?
+        .raw(true);
+    for expected in members {
+        let mut entry = entries
+            .next()
+            .ok_or(Error::Invalid("missing archive member"))?
+            .map_err(|_| Error::Invalid("tar member"))?;
+        if entry.path_bytes().as_ref() != expected.path.as_bytes() {
+            return Err(Error::Invalid("member path/type/length/order"));
+        }
+        if expected.kind == MemberKind::WorldData {
+            return washed_world_dat(read_world_member(&mut entry, expected)?, expected);
+        }
+    }
+    Err(Error::Invalid("missing world member"))
 }
 // `pub(super)`: the handover tests call it directly with a wrong-length chunk member.
 pub(super) fn validate_member(path: &Path, member: &Member, manifest: &Manifest) -> Result<()> {

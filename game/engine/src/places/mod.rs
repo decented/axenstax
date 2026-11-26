@@ -30,6 +30,8 @@ pub mod village;
 pub mod works;
 
 pub use hooks::{free_here, paid_cells};
+// Tier 3 S6a (decision 8) — the copy's price, asked by `plan_copy::quote` and `take_local`.
+pub use hooks::copy_is_free;
 
 #[cfg(test)]
 mod tests;

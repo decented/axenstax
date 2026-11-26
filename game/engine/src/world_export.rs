@@ -5,8 +5,8 @@
 //! share path (native Save-As, the transfer folder, replay snapshots, the web's
 //! backup and profile downloads) goes through it, and it calls
 //! [`scrub_for_export`] before it packs. The order is fixed: the Plan author
-//! preflight first (a refusal writes nothing), then the scrub, then
-//! `pack_world`.
+//! preflight first (a refusal writes nothing; it reads the keep, field 65, first),
+//! then the scrub (which ends with the keep's rewrite), then `pack_world`.
 //!
 //! The scrub is row by row, from B §1's table. Where a type already has an
 //! encoding for "the local seat" every owner becomes local seat 0, so the copy
@@ -129,6 +129,9 @@ fn scrub_save(save: &mut WorldSave) {
         dispensers: _, rig_clips: _, local_personal: _, quest_world: _, worldgen_version: _,
         authority_clock: _, region_use: _, plan_builds: _, site_boards: _, weather_clear_until: _,
         player_offhands: _,
+        // Tier 3 S6a field 65 (the keep): names no player once the preflight has passed; every kept body
+        // is checked as at use and written again, and one that fails goes with its bindings (decision 2).
+        plan_keep,
     } = save;
 
     for plot in plots {
@@ -182,4 +185,5 @@ fn scrub_save(save: &mut WorldSave) {
     *block_authors = None;
     *plot_succession = None;
     crate::places_save::scrub_for_export(places);
+    crate::plan_keep_save::rewrite_for_export(plan_keep);
 }

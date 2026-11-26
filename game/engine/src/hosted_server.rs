@@ -1122,6 +1122,11 @@ impl HostedServer {
         // or is lent.
         server.animal_life_simulated = true;
         assign_column_loading(&mut server, num_local_players, host_world);
+        // Tier 3 S6a (decision 2) — an owning server with local seats (a `--no-lend` host) is one of a
+        // two-world host's two worlds: its keep sleeps. Set before the load generates any column.
+        if host_world == HostWorld::Owned && num_local_players > 0 {
+            server.world.plan_keep.set_role(crate::plan_keep::KeepRole::Asleep);
+        }
         match host_world {
             // A world on disk that fails to load is refused here — before the
             // accept thread starts or anything is saved — never replaced by a

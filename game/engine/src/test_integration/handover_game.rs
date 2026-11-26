@@ -2008,7 +2008,7 @@ fn game_harness_handover_retained_source_native_save_discard_and_complete_direct
         crate::handover::live::personal_adapter::write_world_snapshot(
             &portable_dir,
             &portable_dir,
-            &selected,
+            &mut selected,
         )
         .unwrap();
         let corrupt = snapshot(&portable_dir);

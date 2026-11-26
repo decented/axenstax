@@ -472,6 +472,13 @@ pub(crate) fn reach_bonus_for_item_ref(item: crate::protocol::ItemRef) -> f32 {
     }
 }
 
+/// The reach of a local seat holding `held` (the base [`REACH_DISTANCE`] plus the Reach Claw's bonus): the one
+/// rule behind [`GameState::effective_reach`] and the copy's reach check (Tier 3 S6a decision 7,
+/// `plan_copy::take_local`), so the ray that opens a plaque window and the one that takes the copy agree.
+pub(crate) fn seat_reach(held: Option<&crate::item::Item>) -> f32 {
+    REACH_DISTANCE + reach_bonus_for_held(held)
+}
+
 /// Pure reach-bonus decision: `+REACH_CLAW_BONUS` when `held` is a Reach
 /// Claw, `0.0` otherwise (including no item held). Split out of
 /// `GameState::effective_reach` so the decision is unit-testable without
@@ -859,6 +866,7 @@ impl super::GameState {
         let link = host.invite_link(now).map_err(str::to_string)?;
         let warn = !crate::nat::candidates::reachable_beyond_lan(host.candidates());
         self.hosted_server = Some(server);
+        self.fix_keep_role();
         // `replace`, not assignment: a previous host would be dropped here, and
         // dropping one waits on its relay worker (see `retire`).
         crate::online_prep::retire(self.online_host.replace(host));
@@ -2532,8 +2540,7 @@ impl super::GameState {
     /// plain unit test — it owns a wgpu device).
     pub(crate) fn effective_reach(&self, pidx: usize) -> f32 {
         let slot = &self.players[pidx];
-        let held = slot.inventory.hotbar_slot(slot.hotbar_slot).map(|s| &s.item);
-        REACH_DISTANCE + reach_bonus_for_held(held)
+        seat_reach(slot.inventory.hotbar_slot(slot.hotbar_slot).map(|s| &s.item))
     }
 
     /// Phase 3 (cosmetics) — synthesise the same `protocol::PlayerState` a
@@ -3453,6 +3460,7 @@ impl super::GameState {
     /// the host's `JoinAccept` (T2-9).
     fn apply_world_rules(&mut self, meta: &crate::save::WorldMeta) {
         self.world.apply_meta_rules(meta);
+        self.fix_keep_role();
         self.explosives_enabled = meta.explosives_enabled;
         self.fire_spread_enabled = meta.fire_spread_enabled;
     }
@@ -4560,6 +4568,22 @@ impl super::GameState {
         self.hosted_server.as_ref().is_some_and(|hs| hs.lends_host_world())
     }
 
+    /// Tier 3 S6a (decision 2) — fix this world's keep role from the session kind: a joined client's world
+    /// keeps nothing (`Off`); the client world of a two-world `--no-lend` host sleeps (`Asleep`), as its
+    /// owning server's does (`HostedServer::start_inner`); every other world keeps. Run at every world entry
+    /// (`apply_world_rules`, before any column is generated) and when a hosted server is attached. Not the
+    /// `--no-lend` flag itself: a standalone session in a process that carries it keeps as usual.
+    pub(crate) fn fix_keep_role(&mut self) {
+        let role = if self.joined() {
+            crate::plan_keep::KeepRole::Off
+        } else if self.hosted_server.as_ref().is_some_and(crate::hosted_server::HostedServer::mirrors_host_plots) {
+            crate::plan_keep::KeepRole::Asleep
+        } else {
+            crate::plan_keep::KeepRole::Keeps
+        };
+        self.world.plan_keep.set_role(role);
+    }
+
     /// MP-D2a — has this client joined someone else's world? Then it runs no
     /// mobs of its own: the server's are mirrored into `remote_mobs`, its
     /// spawners are off, and the hits the world lands on its body (mob,
@@ -4600,8 +4624,10 @@ impl super::GameState {
         // with the new quote (nothing taken); the panel stays open and asks again.
         let quoted = self.players[pidx].pending_build_choice.as_ref().map(|c| c.3.clone()).unwrap_or_default();
         let inv = &mut self.players[pidx].inventory;
-        let res = crate::plan::start_quoted_build(
+        // Tier 3 S6a (decision 5) — the keep's admission is asked first, before the price, the lock or the anchor.
+        let res = crate::plan::start_admitted_build(
             &mut self.world,
+            &self.ecs,
             &self.registry,
             mode,
             plan.clone(),
@@ -4634,7 +4660,7 @@ impl super::GameState {
             self.toast = Some((
                 match res {
                     Ok(_) => format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)),
-                    Err(_) => "Couldn't build that here.".to_string(),
+                    Err(e) => e.keep_words().unwrap_or("Couldn't build that here.").to_string(),
                 },
                 Instant::now() + std::time::Duration::from_secs(3),
             ));
@@ -8576,7 +8602,7 @@ impl super::GameState {
             return true;
         }
         if p.pending_plaque.is_some() {
-            p.pending_plaque = None;
+            p.close_plaque();
             return true;
         }
         if p.open_furnace.is_some() {
@@ -9520,28 +9546,16 @@ impl super::GameState {
                                 }
                                 self.set_play_mode(crate::play_mode::PlayMode::from_meta_str(&meta.game_mode));
                                 self.is_commands_enabled = meta.commands_enabled;
-                                self.explosives_enabled = meta.explosives_enabled;
-                                self.fire_spread_enabled = meta.fire_spread_enabled;
-                                self.has_seen_license_onboarding = meta.has_seen_license_onboarding || self.graphics.has_seen_license_onboarding;
                                 self.difficulty = meta.difficulty.clone();
-                                // Spec 40 — mirror the Workshop flag onto the live World
-                                // (the native load_world path does this at the matching
-                                // point). `reset_for_world_change`/`World::clear` leave the
-                                // flag untouched, so it MUST be set from meta on every WASM
-                                // entry: false for normal worlds (else a prior Workshop
-                                // session would leak the void preset), true for the Workshop
-                                // (else any newly-streamed column generates normal terrain).
-                                self.world.is_workshop = meta.is_workshop;
                                 // Satoshi onboarding — host the guide only where the
                                 // meta says so (set at create for new normal worlds).
                                 self.world.satoshi.enabled = meta.satoshi_enabled;
-                                // B1 — mirror flat-world config onto the live World.
-                                self.world.world_type = meta.world_type.clone();
-                                self.world.ground = meta.ground.clone();
-                                self.world.water_depth = meta.water_depth;
-                                self.world.time_lock = meta.time_lock.clone();
-                                self.world.mobs_enabled = meta.mobs_enabled;
-                        self.world.keep_inventory = meta.keep_inventory;
+                                // The world's rules, as the native entry takes them (the
+                                // Workshop flag, flat-world config, mobs, keep-inventory,
+                                // the pace, the generator, the keep's role, explosives and
+                                // fire): one helper, so this open cannot drift from it
+                                // (Tier 3 S6a, review finding 2: the pace was missed here).
+                                self.apply_world_rules(&meta);
                                 // #8 — regenerate terrain from the world's seed
                                 // (default 42 for legacy blobs → unchanged).
                                 self.apply_world_seed(&world_name, &mut meta);
@@ -9685,26 +9699,15 @@ impl super::GameState {
                         log::info!("[axe-cloud] entered fresh world '{world_name}': cached cloud_save={}", meta.cloud_save);
                         self.set_play_mode(crate::play_mode::PlayMode::from_meta_str(&meta.game_mode));
                         self.is_commands_enabled = meta.commands_enabled;
-                        self.explosives_enabled = meta.explosives_enabled;
-                                self.fire_spread_enabled = meta.fire_spread_enabled;
-                        self.has_seen_license_onboarding = meta.has_seen_license_onboarding || self.graphics.has_seen_license_onboarding;
                         self.difficulty = meta.difficulty.clone();
-                        // Spec 40 — the FIRST Workshop entry in the browser lands here
-                        // (no prior blob → Ok(None) fresh-world branch). Without this the
-                        // void preset never engages and the Workshop streams normal
-                        // terrain. `meta` came from `load_world_meta`, which reads the
-                        // Workshop-flagged WASM_META_CACHE entry written by EnterWorkshop.
-                        self.world.is_workshop = meta.is_workshop;
                         // Satoshi onboarding — host the guide only where the meta
                         // says so (set at create for new normal worlds).
                         self.world.satoshi.enabled = meta.satoshi_enabled;
-                        // B1 — mirror flat-world config onto the live World.
-                        self.world.world_type = meta.world_type.clone();
-                        self.world.ground = meta.ground.clone();
-                        self.world.water_depth = meta.water_depth;
-                        self.world.time_lock = meta.time_lock.clone();
-                        self.world.mobs_enabled = meta.mobs_enabled;
-                        self.world.keep_inventory = meta.keep_inventory;
+                        // The world's rules as the native entry takes them, the pace
+                        // and the Workshop void preset included (`meta` came from
+                        // `load_world_meta`, which reads the Workshop-flagged cache
+                        // entry EnterWorkshop wrote). Tier 3 S6a, review finding 2.
+                        self.apply_world_rules(&meta);
                         // #8 — a fresh world generates from the seed the Create
                         // dialog stored in the meta (random, or the player's).
                         self.apply_world_seed(&world_name, &mut meta);
@@ -10090,6 +10093,7 @@ impl super::GameState {
                                 .unwrap_or_default();
                             log::info!("Hosting over Fray (room code {code})");
                             self.hosted_server = Some(server);
+                            self.fix_keep_role();
                             // Queued, not set: the world reset below clears
                             // `toast`, and toasts draw only while Playing.
                             self.entry_toast.queue(
@@ -10744,7 +10748,6 @@ impl super::GameState {
                 {
                     self.set_play_mode(crate::play_mode::PlayMode::from_meta_str(&meta.game_mode));
                     self.is_commands_enabled = meta.commands_enabled;
-                    self.has_seen_license_onboarding = meta.has_seen_license_onboarding || self.graphics.has_seen_license_onboarding;
                     self.difficulty = meta.difficulty.clone();
                     // Phase 1c — native wardrobe restore (per-identity). The wasm
                     // path loads at the async world-enter (inside the wasm block);
@@ -11397,11 +11400,13 @@ impl super::GameState {
         // Gamepad UI navigation (2026-06-12): an A press aimed at a crafting
         // panel must not seat a new player — solo KB+M P1's UI listens to the
         // unowned gamepads[0], which is exactly the pad the join rule watches.
+        // Tier 3 S6a — an open plaque window claims its own seat's pad's A (and only that pad's).
         if self.players.iter().all(|p| !p.crafting_ui.open) {
             let p0_pos = self.players[0].player.pos;
+            let claimed: Vec<usize> = (0..4).filter(|&pad| self.plaque_claims_pad(pad)).collect();
             let gamepads = self.gamepad.gamepads();
             let press = |idx: usize| -> Option<(bool, bool)> {
-                gamepads.get(idx).map(|gp| (gp.connected, gp.a_pressed))
+                gamepads.get(idx).map(|gp| (gp.connected, gp.a_pressed && !claimed.contains(&idx)))
             };
             // D3 — network exposure, not authority presence: a solo-hosted
             // world grows its seats like single-player.
@@ -11978,6 +11983,9 @@ impl super::GameState {
                 // Tier 3 S1 — the Hearth window has no controller navigation: this seat's
                 // back/inventory press (B) closes it, before the workstation no-op below.
                 let closed_hearth = self.hearth_back_press(pidx);
+                // Tier 3 S6a — and the plaque window: the press is spent on it, closing it only
+                // when the press is the seat's own (`plaque_back_press`).
+                let closed_hearth = closed_hearth || self.plaque_back_press(pidx);
                 // Spec 29 — 'E' inside a dedicated workstation UI (furnace
                 // / vendor) is consumed by that UI to close it; do NOT
                 // also open the crafting/inventory panel on the same press.
@@ -19723,78 +19731,51 @@ impl super::GameState {
                             let plan_data = plan.clone().unwrap();
                             // [D] (S3, review of C3c, 2026-11-19) — the site is claimed BEFORE any material is
                             // taken: a site where a build stands or another Builder is headed is refused here,
-                            // with the bag untouched.
-                            let lock_result = match draft_mut.site_anchor {
-                                Some(site) => crate::builder::confirm_commission_site(
-                                    &self.world,
-                                    &self.ecs,
-                                    &plan_data,
-                                    site,
-                                    &mut self.players[pidx].inventory,
-                                ),
-                                None => Err(crate::builder::CommissionRefusal::SiteTaken),
+                            // with the bag untouched. Tier 3 S6a (decision 5) — so is a commission the keep has
+                            // no room for, before the lock and the fee (`builder::confirm_commission`).
+                            let order = crate::builder::CommissionOrder {
+                                plan: plan_data,
+                                site: draft_mut.site_anchor,
+                                rotations: draft_mut.site_rotations,
+                                workstation: draft_mut.workstation,
+                                village_id,
+                                fee_sats,
+                                commissioner_npub: format!("local-player-{pidx}"),
+                                tick: self.tick_counter,
                             };
-                            match lock_result {
-                                Ok(locked) => {
-                                    // Settle the fee → village treasury.
-                                    let _ = crate::builder::settle_commission_to_treasury(
-                                        &mut self.world.village_treasuries,
-                                        village_id,
+                            let charter_allows_sats = self.players[pidx].charter_allows_sats;
+                            let result = crate::builder::confirm_commission(
+                                &mut self.world,
+                                &mut self.ecs,
+                                villager,
+                                order,
+                                &mut self.players[pidx].inventory,
+                                &self.sats_policy,
+                                charter_allows_sats,
+                            );
+                            let refusal = |words: &str| Some((words.to_string(), Instant::now() + Duration::from_secs(3)));
+                            self.toast = match result {
+                                Ok(()) => Some((
+                                    format!(
+                                        "Commission confirmed \u{2014} {} sats to the village treasury.",
                                         fee_sats,
-                                        &self.sats_policy,
-                                        self.players[pidx].charter_allows_sats,
-                                    );
-                                    let workstation = draft_mut.workstation;
-                                    let anchor = draft_mut.site_anchor.unwrap();
-                                    let rotations = draft_mut.site_rotations;
-                                    let commissioner = format!("local-player-{pidx}");
-                                    let commission = crate::builder::BuilderCommission {
-                                        plan: plan_data,
-                                        anchor,
-                                        rotations,
-                                        locked_materials: locked,
-                                        fee_sats,
-                                        commissioner_npub: commissioner,
-                                        village_id,
-                                        workstation,
-                                        status: crate::builder::CommissionStatus::PathingToSite,
-                                        created_tick: self.tick_counter,
-                                        status_entered_tick: self.tick_counter,
-                                    };
-                                    if let Ok(mut vc) = self
-                                        .ecs
-                                        .get::<&mut crate::villager::VillagerComponent>(villager)
-                                    {
-                                        vc.commission = Some(commission);
-                                    }
-                                    self.toast = Some((
-                                        format!(
-                                            "Commission confirmed \u{2014} {} sats to the village treasury.",
-                                            fee_sats,
-                                        ),
-                                        Instant::now() + Duration::from_secs(4),
-                                    ));
-                                }
-                                Err(crate::builder::CommissionRefusal::SiteTaken) => {
-                                    self.toast = Some((
-                                        crate::plan::placement_check_message(crate::plan::PlacementCheck::BuildUnderway)
-                                            .to_string(),
-                                        Instant::now() + Duration::from_secs(3),
-                                    ));
-                                }
+                                    ),
+                                    Instant::now() + Duration::from_secs(4),
+                                )),
+                                Err(crate::builder::CommissionRefusal::SiteTaken) => refusal(
+                                    crate::plan::placement_check_message(crate::plan::PlacementCheck::BuildUnderway),
+                                ),
                                 Err(crate::builder::CommissionRefusal::Short(id, need, have)) => {
-                                    let name = crate::plan_ui::display_block_name(
-                                        &self.registry, id,
-                                    );
-                                    self.toast = Some((
-                                        format!(
-                                            "Short on {} (need {}, have {}).",
-                                            name, need, have,
-                                        ),
-                                        Instant::now() + Duration::from_secs(3),
-                                    ));
+                                    let name = crate::plan_ui::display_block_name(&self.registry, id);
+                                    refusal(&format!("Short on {} (need {}, have {}).", name, need, have))
                                 }
-                            }
+                                Err(crate::builder::CommissionRefusal::KeepFull) => {
+                                    refusal(crate::plan_keep::KeepRefusal::KeepFull.words())
+                                }
+                                Err(crate::builder::CommissionRefusal::DesignTooLong) => {
+                                    refusal(crate::plan_keep::KeepRefusal::DesignTooLong.words())
+                                }
+                            };
                             self.players[pidx].open_commission_villager = None;
                             self.players[pidx].pending_commission = None;
                             if pidx == 0 { self.capture_cursor(); }
@@ -21289,39 +21270,15 @@ impl super::GameState {
                     }
                 }
             } else if let Some(plaque_pos) = self.players[pidx].pending_plaque {
-                // Spec 24 Phase 12 — Plaque attribution dialog +
-                // Spec 25 Phase 7 — per-architect tipping.
+                // Spec 24 Phase 12 — the plaque window; Tier 3 S6a (decision 10) — its copy, its A
+                // and B, the joined seat's small window: `plaque_game`. A tip comes back here.
+                let outcome = self.draw_plaque_window(pidx, plaque_pos, &screen.viewport);
                 let plaque_data = self.world.architect_plaques.get(&plaque_pos).cloned();
                 if let Some(plaque) = plaque_data {
-                    let tip_eligible = self.players[pidx].charter_allows_sats
-                        && self.sats_policy.bitcoin_enabled
-                        && !crate::nostrich_vow::is_vow_active(
-                            self.players[pidx].nostrich_vow.as_ref(),
-                        );
-                    let procgen_source = self.world.procgen_plaque_sources.contains(&plaque_pos);
-                    // Living world Tier 2 S4 — the build counts live on the machine
-                    // that owns the world; a joined client has no table, so no line.
-                    let plan_counts = if self.joined() {
-                        None
-                    } else {
-                        plaque.chain.last().map(|own| self.world.plan_builds.counts(&own.plan_hash))
-                    };
-                    let outcome = crate::plan_ui::show_plaque_dialog(
-                        &self.renderer.egui.ctx,
-                        &screen.viewport,
-                        pidx,
-                        &plaque,
-                        tip_eligible,
-                        crate::economy::sats_ui_visible(self.sats_policy.bitcoin_enabled, self.players[pidx].charter_allows_sats),
-                        procgen_source,
-                        plan_counts,
-                    );
                     match outcome {
-                        crate::plan_ui::PlaqueDialogOutcome::InProgress => {}
-                        crate::plan_ui::PlaqueDialogOutcome::Closed => {
-                            self.players[pidx].pending_plaque = None;
-                            if pidx == 0 { self.capture_cursor(); }
-                        }
+                        crate::plan_ui::PlaqueDialogOutcome::InProgress
+                        | crate::plan_ui::PlaqueDialogOutcome::Closed
+                        | crate::plan_ui::PlaqueDialogOutcome::TakeCopy(_) => {}
                         crate::plan_ui::PlaqueDialogOutcome::TipLink(idx) => {
                             // Spec 25 Phase 7 — route a 1-sat tip
                             // through the unified helper. The recipient
@@ -21355,9 +21312,6 @@ impl super::GameState {
                             }
                         }
                     }
-                } else {
-                    // Plaque was removed (admin / save mismatch).
-                    self.players[pidx].pending_plaque = None;
                 }
             } else if let Some(bell_pos) = self.players[pidx].pending_bell {
                 // Spec 27 Phase 9 — Village Bell "Houses" tab dialog.
@@ -21516,36 +21470,9 @@ impl super::GameState {
                     self.players[pidx].pending_inspect = None;
                 }
             } else if self.players[pidx].pending_capture.is_some() {
-                // Spec 24 Phase 5 — Capture dialog (optionally
-                // preceded by the first-time licence onboarding modal).
-                if !self.has_seen_license_onboarding {
-                    let outcome = crate::plan_ui::show_license_onboarding_modal(
-                        &self.renderer.egui.ctx,
-                        &screen.viewport,
-                        pidx,
-                    );
-                    if outcome == crate::plan_ui::OnboardingOutcome::Dismissed {
-                        self.has_seen_license_onboarding = true;
-                        // Persist per-device + cross-platform (graphics-settings:
-                        // localStorage on web, settings.json native) so the modal
-                        // never re-shows. The old write was native-only world-meta,
-                        // so on web the flag was lost every reload and the modal
-                        // re-blocked the capture dialog forever ("i can't save any
-                        // blueprints", #blueprint-save).
-                        self.graphics.has_seen_license_onboarding = true;
-                        self.graphics.save();
-                        // Keep the legacy per-world meta flag in sync on native so
-                        // worlds opened by older builds still suppress the modal.
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if self.persists_locally() {
-                            let mut meta = crate::save::load_world_meta(&self.world_name);
-                            meta.has_seen_license_onboarding = true;
-                            if let Err(e) = crate::save::save_world_meta(&self.world_name, &meta) {
-                                log::warn!("Failed to persist license onboarding flag: {e}");
-                            }
-                        }
-                    }
-                } else {
+                // Spec 24 Phase 5 — Capture dialog. Tier 3 S6a (decision 11): no first-time licence
+                // screen precedes it; the naming dialog opens at once.
+                {
                     // Build parent_name for the dialog's checkbox label.
                     let parent_name: Option<String> = self.players[pidx]
                         .pending_capture
@@ -21553,7 +21480,11 @@ impl super::GameState {
                         .and_then(|p| p.parent_match)
                         .and_then(|(slot_idx, _kind)| {
                             self.players[pidx].inventory.slot(slot_idx).and_then(|s| {
-                                if let crate::item::Item::Plan(pd) = &s.item {
+                                // Tier 3 S6a (decision 1): rechecked as the parent is resolved for
+                                // display: the slot can now hold a non-Master (a plaque copy).
+                                if let crate::item::Item::Plan(pd) = &s.item
+                                    && pd.is_master
+                                {
                                     Some(pd.name.clone())
                                 } else {
                                     None
@@ -21561,6 +21492,13 @@ impl super::GameState {
                             })
                         });
 
+                    // The matched slot no longer holds a Master: no "derived from" box from this redraw on.
+                    if parent_name.is_none()
+                        && let Some(p) = self.players[pidx].pending_capture.as_mut()
+                    {
+                        p.parent_match = None;
+                        p.mark_as_derivative = false;
+                    }
                     let pending_clone_for_outcome = {
                         let pending = self.players[pidx].pending_capture.as_mut().unwrap();
                         crate::plan_ui::show_capture_dialog(
@@ -23744,7 +23682,11 @@ impl super::GameState {
                 if p.mark_as_derivative {
                     p.parent_match.and_then(|(slot_idx, _)| {
                         self.players[pidx].inventory.slot(slot_idx).and_then(|s| {
-                            if let crate::item::Item::Plan(pd) = &s.item {
+                            // Tier 3 S6a (decision 1): a Save As parent is a Master, rechecked at
+                            // commit (the slot may have changed since the match).
+                            if let crate::item::Item::Plan(pd) = &s.item
+                                && pd.is_master
+                            {
                                 Some(pd.clone())
                             } else {
                                 None
@@ -23757,7 +23699,6 @@ impl super::GameState {
             });
         // Take the pending so commit can consume it.
         let pending = self.players[pidx].pending_capture.take().unwrap();
-        let last_lic = pending.candidate.data.license;
         let consume_paper = !self.joined();
         let result = crate::plan::commit_capture_with_paper(
             &mut self.world,
@@ -23767,8 +23708,6 @@ impl super::GameState {
             consume_paper,
         );
         if result.plan_inserted { crate::plan_store::remember(&result.committed_plan); }
-        // Sticky licence pref for next capture.
-        self.players[pidx].last_chosen_license = Some(last_lic);
         // C3c-3a — joined: the server mirrors the mint on
         // its copy of our window (the Plan's marker
         // placeholder; the paper was spent when laid).

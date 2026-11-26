@@ -26,6 +26,10 @@ pub struct NativeBackend {
     /// the backend (not on `GamepadState`) so the shared state stays
     /// target-agnostic.
     ids: Vec<GamepadId>,
+    /// Test only: button presses (`true`) and releases queued for the next [`Self::update`], applied
+    /// after the per-frame flags are reset, as a real device's events are.
+    #[cfg(test)]
+    test_buttons: Vec<(usize, Button, bool)>,
 }
 
 impl NativeBackend {
@@ -58,7 +62,13 @@ impl NativeBackend {
             }
         }
 
-        Self { gilrs, states, ids }
+        Self {
+            gilrs,
+            states,
+            ids,
+            #[cfg(test)]
+            test_buttons: Vec::new(),
+        }
     }
 
     /// Find or create a slot for `id`, returning its index.
@@ -141,6 +151,14 @@ impl NativeBackend {
         for gp in &mut self.states {
             gp.reset_frame_flags();
         }
+        #[cfg(test)]
+        for (idx, btn, pressed) in std::mem::take(&mut self.test_buttons) {
+            if pressed {
+                self.handle_button_press(idx, btn);
+            } else {
+                self.handle_button_release(idx, btn);
+            }
+        }
 
         // `and_then` on the Option makes a gamepad-less platform a no-op loop:
         // frame flags above are still reset, and nothing else runs. We go back
@@ -206,5 +224,14 @@ impl NativeBackend {
             self.states.push(GamepadState::new_connected());
         }
         &mut self.states[index]
+    }
+
+    /// Test only: press (`true`) or release `btn` on slot `index` at the next frame's poll, through the
+    /// handlers a device event reaches: a press sets the frame's edge (`a_pressed`) and, for A, the
+    /// held state, which stays set until the release.
+    #[cfg(test)]
+    pub(crate) fn button_for_test(&mut self, index: usize, btn: Button, pressed: bool) {
+        self.state_for_test(index);
+        self.test_buttons.push((index, btn, pressed));
     }
 }

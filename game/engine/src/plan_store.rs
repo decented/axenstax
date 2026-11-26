@@ -15,14 +15,17 @@ fn cache_key(marker: [u8; 32]) -> String {
         hex::encode(marker)
     }
 }
-fn builtin(marker: [u8; 32]) -> Option<PlanData> {
+/// The Plans every client resolves without a stored body (Tier 3 S6a: with the bundled registry, the
+/// shipped Plans whose awarded forms a world may keep, `plan_wash::shipped_plans`).
+pub(crate) fn builtin_plans() -> [PlanData; 3] {
     [
         crate::satoshi::starter_hut_plan(),
         PlanData::debug_3x3_stone(),
         PlanData::small_hut(),
     ]
-    .into_iter()
-    .find(|p| crate::plan::marker(p) == marker)
+}
+fn builtin(marker: [u8; 32]) -> Option<PlanData> {
+    builtin_plans().into_iter().find(|p| crate::plan::marker(p) == marker)
 }
 fn decode(bytes: &[u8], marker: [u8; 32]) -> Option<PlanData> {
     use bincode::Options;
@@ -92,6 +95,11 @@ fn root() -> std::path::PathBuf {
     {
         crate::data_dir::data_root().join("plan_store")
     }
+}
+/// The Plan store's folder, for a test that injects a failed write (`fsync::tests::fail_directory_on_match`).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn root_for_test() -> std::path::PathBuf {
+    root()
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn persist(marker: [u8; 32], bytes: &[u8]) -> Result<(), String> {

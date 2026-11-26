@@ -27,6 +27,12 @@ mod region_people; // Living world Tier 2 S10 — a joiner is told b and u per r
 mod growth_after_reload; // Living world Tier 2 S4/S8 review: crops grow after a reload at any tick phase.
 mod use_record; // Living world Tier 2 S3 — the use record, nights slept and Worn Paths: save, joiner, lending host.
 mod plan_builds; // Living world Tier 2 S4 — Plan build counts: completion on every path, save, digest.
+mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque: binding, retiring, the sweep, the lookup.
+mod plan_keep_budget; // Tier 3 S6a — the keep's share, applied where a build begins (decision 5).
+mod plan_keep_save; // Tier 3 S6a — the keep in a save (WorldSave field 65): capture, restore, migration, asleep, at use.
+mod plan_keep_export; // Tier 3 S6a — the keep at the export funnel: the author preflight, the rewrite, export and import.
+mod plan_copy; // Tier 3 S6a step F3a — taking a copy by the rule: `plan_copy::quote` and `take_local` (decisions 7 to 9).
+mod plan_copy_price; // Tier 3 S6a — what a copy costs at a plaque: `places::copy_is_free` (decision 8).
 mod plot_succession; // Living world Tier 2 S5 — joiners' Plots, last seen and succession: claims, protection, pass-on, save.
 mod site_board; // Living world Tier 2 S7 — Site Boards: joiner ops, shown lists, reach, surge, break, save.
 pub mod market_hub;

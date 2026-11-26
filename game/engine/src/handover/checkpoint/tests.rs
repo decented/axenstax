@@ -214,6 +214,7 @@ fn neutral_save(seed: u32) -> WorldSave {
         weather_clear_until: None,
         player_offhands: None,
         places: None,
+        plan_keep: None,
     }
 }
 
@@ -390,7 +391,7 @@ fn handover_checkpoint_real_world_roundtrip_preserves_members_and_source() {
         original_save
     );
     assert_eq!(receipt.manifest_hash(), packed.manifest().digest().unwrap());
-    assert_eq!(receipt.transform_version(), 1);
+    assert_eq!(receipt.transform_version(), 2);
     assert!(
         !receipt.directory().join("world.dat").exists(),
         "inactive wrapper is not an ordinary world"
@@ -1434,7 +1435,7 @@ fn handover_checkpoint_an_empty_off_hand_seed_is_the_v2_layout_byte_for_byte() {
     // The bytes the code wrote before the off-hand seed existed (taken from
     // that build, 2026-11-13).
     assert_eq!(
-        (seed.len(), hex::encode(crate::handover::hash(&seed)).as_str()),
+        (seed.len(), hex::encode(super::super::hash(&seed)).as_str()),
         (442, "6541d10fea7df1d9094d5ab26991603613041b35032a68e8399ef3275bea6e64"),
     );
     super::bounded_decode::sidecar(&seed).unwrap();
@@ -1663,7 +1664,7 @@ pub(crate) fn free_provenance_through_a_handover() {
                 Limits::default(),
             )
             .unwrap();
-            pack_snapshot(&snap, f.binding(vec![]), &t.0, Limits::default(), &PackControl::default()).unwrap()
+            pack_snapshot(snap, f.binding(vec![]), &t.0, Limits::default(), &PackControl::default()).unwrap()
         } else {
             pack(
                 CheckpointSource { meta: &meta, save: &save, world: &world, disk_chunks: Some(&disk), exhibit_dir: None, participants: &[] },
@@ -1858,4 +1859,404 @@ pub(crate) fn a_handed_over_plan_is_presettled_by_the_successor() {
     assert_eq!(paid, 3, "three paid planks from three units");
     let done = crate::plan::complete_build(&mut back, anchor).expect("completed");
     assert!(done.leftovers.is_empty(), "nothing is returned: {:?}", done.leftovers);
+}
+
+// ── Tier 3 S6a F2b: the keep (WorldSave field 65) through the packer and the importer ──
+
+/// The `i`th full-size kept body: an award just under 1 MiB whose lineage hashes do not compress.
+fn full_size_body(i: u32) -> crate::plan_keep_save::SavedKeptPlan {
+    use sha2::{Digest, Sha256};
+    let mut p = crate::plan::PlanData::debug_3x3_stone();
+    p.derivation_chain = (0..12_000u32)
+        .map(|k| crate::plan::DerivationLink {
+            author_npub: String::new(),
+            plan_name: String::new(),
+            license: Default::default(),
+            captured_at: 0,
+            plan_hash: Sha256::digest([i.to_le_bytes(), k.to_le_bytes()].concat()).into(),
+        })
+        .collect();
+    let award = crate::plan_wash::washed(&p);
+    assert!(crate::plan_wash::is_keepable(&award, crate::plan_wash::blocks()), "a full-size award");
+    let body = crate::plan_keep::deflate(&crate::plan_keep::encode(&award)).into_vec();
+    crate::plan_keep_save::SavedKeptPlan { marker: crate::plan::marker(&award), body }
+}
+
+/// Full-size kept bodies, more of them than the importer's budget admits in one save (it charges twice a
+/// blob's length against 128 MiB less the file). Made once.
+fn bodies_past_the_budget() -> &'static [crate::plan_keep_save::SavedKeptPlan] {
+    static BODIES: std::sync::OnceLock<Vec<crate::plan_keep_save::SavedKeptPlan>> = std::sync::OnceLock::new();
+    BODIES.get_or_init(|| {
+        let (mut out, mut total) = (Vec::new(), 0usize);
+        for i in 0u32.. {
+            if total > 48 * 1024 * 1024 {
+                break;
+            }
+            let b = full_size_body(1000 + i);
+            total += b.body.len();
+            out.push(b);
+        }
+        out
+    })
+}
+
+/// A neutral save whose keep holds the first `n` of [`bodies_past_the_budget`], each bound at a cell.
+fn save_with_bodies(n: usize) -> WorldSave {
+    use crate::plan_keep_save::{SavedPlanKeep, SavedPlaquePlan};
+    let bodies = bodies_past_the_budget()[..n].to_vec();
+    let plaques = bodies
+        .iter()
+        .enumerate()
+        .map(|(i, b)| SavedPlaquePlan { x: i as i32, y: 65, z: 0, marker: b.marker, generated: false })
+        .collect();
+    let mut s = neutral_save(42);
+    s.plan_keep = Some(SavedPlanKeep { bodies, plaques });
+    s
+}
+
+/// `save` as the packer writes `world.dat`: the encoding and the current footer.
+fn world_dat_bytes(save: &WorldSave) -> Vec<u8> {
+    let mut b = bincode::serialize(save).unwrap();
+    b.extend_from_slice(&crate::save_format::footer_bytes(crate::save_format::SAVE_FORMAT_VERSION));
+    b
+}
+
+/// The most full-size bodies the importer's own bounded decode admits in a save, found by bisection with
+/// that decoder. Since the pack washes the keep (review finding 6), only Plans a copy would accept reach
+/// the packer's own importer check, so the budget is met with real awards, not filler bytes.
+fn importer_boundary() -> usize {
+    static BOUNDARY: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BOUNDARY.get_or_init(|| {
+        let (mut lo, mut hi) = (0usize, bodies_past_the_budget().len());
+        assert!(super::bounded_decode::world(&world_dat_bytes(&save_with_bodies(lo))).is_ok());
+        assert!(super::bounded_decode::world(&world_dat_bytes(&save_with_bodies(hi))).is_err(), "past the budget");
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if super::bounded_decode::world(&world_dat_bytes(&save_with_bodies(mid))).is_ok() {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    })
+}
+
+fn pack_save(f: &Fixture, t: &Temp, save: &WorldSave) -> Result<PackedCheckpoint> {
+    let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    pack(
+        CheckpointSource { meta: &meta, save, world: &World::new(), disk_chunks: None, exhibit_dir: None, participants: &[] },
+        f.binding(vec![]),
+        &t.0,
+    )
+}
+
+fn import_packed(f: &Fixture, t: &Temp, packed: &PackedCheckpoint) -> WorldSave {
+    let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+    feed(&mut import, packed.archive());
+    let receipt = import.complete(0, &mut import::NoFault).expect("the import completes");
+    crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads")
+}
+
+/// The share filled with full-size Plans (awards just under 1 MiB whose lineage hashes do not compress)
+/// travels through a handover: packed, then admitted by the importer's bounded decoder, which charges a
+/// sequence 128 bytes and more an element and a byte blob twice its length, so only the blob shape fits.
+#[test]
+fn a_handover_carries_a_full_keep() {
+    use crate::plan_keep_save::{SavedPlanKeep, SavedPlaquePlan};
+    let mut keep = SavedPlanKeep::default();
+    let mut total = 0u64;
+    for i in 0u32.. {
+        let body = full_size_body(i);
+        if total + body.body.len() as u64 > crate::plan_keep::SHARE_BYTES {
+            break;
+        }
+        total += body.body.len() as u64;
+        keep.plaques.push(SavedPlaquePlan { x: i as i32, y: 65, z: 0, marker: body.marker, generated: false });
+        keep.bodies.push(body);
+    }
+    assert!(total > crate::plan_keep::SHARE_BYTES - 1024 * 1024, "the share is full: {total}");
+    keep.bodies.sort_by_key(|k| k.marker);
+    let mut save = neutral_save(42);
+    save.plan_keep = Some(keep);
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = pack_save(&f, &t, &save).expect("packs");
+    assert_eq!(import_packed(&f, &t, &packed).plan_keep, save.plan_keep, "the keep arrives whole");
+}
+
+/// A world whose `world.dat` passes the 64 MiB file cap but whose keep's blobs the importer's decoder will
+/// not admit is refused by the packer itself, with the importer's own error, and nothing is left behind.
+#[test]
+fn a_world_too_big_for_the_importer_is_refused_by_the_packer_with_the_importers_message() {
+    let save = save_with_bodies(importer_boundary() + 1);
+    let bytes = world_dat_bytes(&save);
+    assert!(bytes.len() < super::bounded_decode::WORLD_BYTES, "the file cap alone would let it through");
+    let importer = super::bounded_decode::world(&bytes).err().expect("the importer refuses it");
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packer = pack_save(&f, &t, &save).err().expect("the packer refuses it");
+    assert_eq!(format!("{packer:?}"), format!("{importer:?}"), "with the importer's message");
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(), 0, "no archive or scratch is left");
+}
+
+/// The longest blob the importer admits packs, imports, and arrives whole.
+#[test]
+fn one_just_inside_the_importers_budget_packs_and_imports() {
+    let n = importer_boundary();
+    let save = save_with_bodies(n);
+    let len: usize = bodies_past_the_budget()[..n].iter().map(|b| b.body.len()).sum();
+    assert!(len > 32 * 1024 * 1024, "the budget, not the share, sets it: {len}");
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = pack_save(&f, &t, &save).expect("packs");
+    let back = import_packed(&f, &t, &packed);
+    assert_eq!(back.plan_keep, save.plan_keep, "the bodies arrive whole");
+}
+
+/// Tier 3 S6a, review finding 6 — a handover never carries an unwashed body. An imported world's keep (its
+/// blobs kept unread by the load) holds, under its own true marker, an award with an author npub written
+/// into it, stored without compression so the npub's own bytes are in the blob, bound at one plaque; beside
+/// it a shipped award bound at another. Handed over before either plaque is used, through the session's
+/// pack (a snapshot): the recipient's `world.dat` (received and working copies) holds no byte of that npub
+/// nor of its blob, the authored plaque's binding is gone (its plaque reads "not kept") and the other still
+/// copies. The packer itself refuses the unwashed save, and nothing is left behind.
+#[test]
+fn a_handover_never_carries_a_kept_body_that_names_an_author() {
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    use std::io::Write;
+    let npub = crate::world_export::tests::key_npub();
+    let award = crate::plan_wash::award_shipped(&crate::satoshi::starter_hut_plan());
+    let mut authored = crate::plan_wash::washed(&crate::satoshi::starter_hut_plan());
+    authored.name = "Named Elsewhere".into();
+    authored.author_npub = npub.clone();
+    let stored = {
+        let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::none());
+        e.write_all(&crate::plan_keep::encode(&authored)).unwrap();
+        e.finish().unwrap()
+    };
+    let has = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+    assert!(has(&stored, npub.as_bytes()), "the npub's bytes are in the stored blob");
+    let (bad, good) = ((3, 65, 0), (5, 65, 0));
+    let bad_marker = crate::plan::marker(&authored);
+    let mut save = neutral_save(42);
+    let mut bodies = vec![
+        SavedKeptPlan { marker: bad_marker, body: stored.clone() },
+        SavedKeptPlan { marker: crate::plan::marker(&award), body: crate::plan_keep::deflate(&crate::plan_keep::encode(&award)).into_vec() },
+    ];
+    bodies.sort_by_key(|b| b.marker);
+    save.plan_keep = Some(SavedPlanKeep {
+        bodies,
+        plaques: vec![
+            SavedPlaquePlan { x: bad.0, y: bad.1, z: bad.2, marker: bad_marker, generated: false },
+            SavedPlaquePlan { x: good.0, y: good.1, z: good.2, marker: crate::plan::marker(&award), generated: false },
+        ],
+    });
+    assert!(has(&world_dat_bytes(&save), npub.as_bytes()), "the source's own save holds the npub");
+
+    let (t, f) = (Temp::new(), Fixture::new());
+    let refused = pack_save(&f, &t, &save);
+    assert!(matches!(refused, Err(Error::Invalid(_))), "the packer refuses an unwashed keep");
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(), 0, "and leaves nothing behind");
+
+    let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    let world = World::new();
+    let snap = Snapshot::take(
+        save,
+        SnapshotSource { meta: &meta, world: &world, disk_chunks: None, exhibit_dir: None, participants: &[] },
+        Limits::default(),
+    )
+    .unwrap();
+    let packed = pack_snapshot(snap, f.binding(vec![]), &t.0, Limits::default(), &PackControl::default()).expect("packs");
+    let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+    feed(&mut import, packed.archive());
+    let receipt = import.complete(0, &mut import::NoFault).expect("the import completes");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        let dat = fs::read(dir.join("world.dat")).unwrap();
+        assert!(!has(&dat, npub.as_bytes()), "{dir:?}: no byte of the npub");
+        assert!(!has(&dat, &stored[..64]), "{dir:?}: nor of its blob");
+        let back = crate::save::read_world_save(&dat).expect("world.dat reads");
+        let keep = back.plan_keep.as_ref().expect("Some");
+        assert!(keep.bodies.iter().all(|b| b.marker != bad_marker), "the authored body is gone");
+        let mut w = World::new();
+        crate::plan_keep_save::restore(&mut w, &back);
+        assert_eq!(w.plan_keep.binding(bad), None, "its plaque is unbound");
+        assert_eq!(crate::plan_copy::body_for(&mut w, bad), Err(crate::plan_copy::CopyRefusal::NotKept), "and reads not kept");
+        assert_eq!(crate::plan_copy::body_for(&mut w, good), Ok(award.clone()), "the shipped award still copies");
+    }
+}
+
+/// Tier 3 S6a, review 2 (the receiver MAJOR) — a checkpoint from a sender that did not wash its keep (a
+/// round-one sender: its `world.dat` hand-packed here, signed with correct member hashes, not packed by this
+/// sender) carries an author's npub in a kept body's derivation link while the body's title is canonical. The
+/// receiver washes before it writes: the checkpoint still lands, its `received` and `working` `world.dat`
+/// hold no byte of the npub, the authored plaque is unbound and reads not kept, the award still copies, and
+/// the receipt (which binds the washed `world.dat`) verifies again on resume.
+#[test]
+fn an_older_senders_checkpoint_with_an_author_in_its_keep_lands_washed() {
+    use crate::plan_keep_save::fixtures::{author_in_a_link, has};
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    let npub = crate::world_export::tests::key_npub();
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let award = crate::plan_wash::award_shipped(&crate::satoshi::starter_hut_plan());
+    let (bad, good) = ((3, 65, 0), (5, 65, 0));
+    let mut save = neutral_save(42);
+    save.plan_keep = Some(SavedPlanKeep {
+        bodies: vec![
+            SavedKeptPlan { marker: am, body: ablob.clone() },
+            SavedKeptPlan { marker: crate::plan::marker(&award), body: crate::plan_keep::deflate(&crate::plan_keep::encode(&award)).into_vec() },
+        ],
+        plaques: vec![
+            SavedPlaquePlan { x: bad.0, y: bad.1, z: bad.2, marker: am, generated: false },
+            SavedPlaquePlan { x: good.0, y: good.1, z: good.2, marker: crate::plan::marker(&award), generated: false },
+        ],
+    });
+    let dat = world_dat_bytes(&save);
+    assert!(has(&dat, npub.as_bytes()), "the sender's world.dat holds the npub");
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        let bytes = fs::read(dir.join("world.dat")).unwrap();
+        assert!(!has(&bytes, npub.as_bytes()), "{dir:?}: no byte of the npub");
+        let back = crate::save::read_world_save(&bytes).expect("world.dat reads");
+        let keep = back.plan_keep.as_ref().expect("Some");
+        assert!(keep.bodies.iter().all(|b| b.marker != am), "{dir:?}: the authored body is gone");
+        let mut w = World::new();
+        crate::plan_keep_save::restore(&mut w, &back);
+        assert_eq!(w.plan_keep.binding(bad), None, "{dir:?}: its plaque is unbound");
+        assert_eq!(crate::plan_copy::body_for(&mut w, bad), Err(crate::plan_copy::CopyRefusal::NotKept), "{dir:?}: and reads not kept");
+        assert_eq!(crate::plan_copy::body_for(&mut w, good), Ok(award.clone()), "{dir:?}: the award still copies");
+    }
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the washed world.dat");
+    drop(import);
+    let offline = OfflineRecovery {
+        expected_context: f.root.digest(),
+        recipient_runtime: f.core.successor_runtime,
+        recipient_persona: f.core.successor_persona,
+        source_authority: None,
+    };
+    let recovered = RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline).expect("offline recovery verifies the washed world.dat");
+    assert_eq!(recovered.manifest_hash(), receipt.manifest_hash());
+}
+
+/// Tier 3 S6a, review 3 (finding 3) — the receipt verifier derives the washed `world.dat` from the signed
+/// archive member and does not take a washed world on trust. After an older sender's author-bearing
+/// checkpoint lands washed, both copies of `world.dat` are replaced by a washed, neutral world with another
+/// seed (no longer than the member), and `receipt.dat` is rewritten to bind it with the receipt's own
+/// encoding: a local receipt as consistent as can be made. Resume and offline recovery both refuse it; the
+/// genuine washed import verified before the swap.
+#[test]
+fn a_substituted_washed_world_with_a_consistent_local_receipt_is_refused() {
+    use crate::plan_keep_save::fixtures::author_in_a_link;
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    let npub = crate::world_export::tests::key_npub();
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let mut save = neutral_save(42);
+    save.plan_keep = Some(SavedPlanKeep {
+        bodies: vec![SavedKeptPlan { marker: am, body: ablob }],
+        plaques: vec![SavedPlaquePlan { x: 3, y: 65, z: 0, marker: am, generated: false }],
+    });
+    let dat = world_dat_bytes(&save);
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    drop(import);
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the genuine washed import verifies");
+    let offline = || OfflineRecovery {
+        expected_context: f.root.digest(),
+        recipient_runtime: f.core.successor_runtime,
+        recipient_persona: f.core.successor_persona,
+        source_authority: None,
+    };
+    assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_ok(), "and recovers offline");
+
+    let other = world_dat_bytes(&neutral_save(43));
+    let member = manifest.members.iter().find(|m| m.kind == MemberKind::WorldData).unwrap();
+    assert!((other.len() as u64) < member.length, "the substitute is no longer than the member");
+    assert!(crate::plan_keep_save::is_washed(&crate::save::read_world_save(&other).unwrap().plan_keep), "and is washed");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        fs::write(dir.join("world.dat"), &other).unwrap();
+    }
+    let directory = receipt.directory().to_path_buf();
+    let a = f.admitted(&manifest);
+    let meta = super::super::hash(&fs::read(directory.join("working/world_meta.json")).unwrap());
+    let admission = super::super::hash(&fs::read(directory.join("admission.dat")).unwrap());
+    let rewritten = super::receipt::receipt_bytes(&a, meta, admission, super::super::hash(&other)).unwrap();
+    fs::write(directory.join("receipt.dat"), rewritten).unwrap();
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_err(), "resume refuses the substituted world");
+    assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
+}
+
+/// Tier 3 S6a, review of F6 (finding 1) — the verifier accepts a local `world.dat` only when it is the washed
+/// transform of the signed member, never the signed member's own bytes when the two differ. An older sender's
+/// checkpoint carries an author's npub in its keep; after it lands washed, both copies of `world.dat` are put
+/// back to the signed, unwashed member and `receipt.dat` is rewritten to bind it: a local receipt as consistent
+/// as can be made. Resume and offline recovery both refuse it.
+#[test]
+fn the_unwashed_signed_world_with_a_consistent_local_receipt_is_refused() {
+    use crate::plan_keep_save::fixtures::{author_in_a_link, has};
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep, SavedPlaquePlan};
+    let npub = crate::world_export::tests::key_npub();
+    let (_, am, ablob) = author_in_a_link(&npub);
+    let mut save = neutral_save(42);
+    save.plan_keep = Some(SavedPlanKeep {
+        bodies: vec![SavedKeptPlan { marker: am, body: ablob }],
+        plaques: vec![SavedPlaquePlan { x: 3, y: 65, z: 0, marker: am, generated: false }],
+    });
+    let dat = world_dat_bytes(&save);
+    assert!(has(&dat, npub.as_bytes()), "the signed member holds the npub");
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    drop(import);
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the genuine washed import verifies");
+    let offline = || OfflineRecovery {
+        expected_context: f.root.digest(),
+        recipient_runtime: f.core.successor_runtime,
+        recipient_persona: f.core.successor_persona,
+        source_authority: None,
+    };
+    assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_ok(), "and recovers offline");
+
+    let member = manifest.members.iter().find(|m| m.kind == MemberKind::WorldData).unwrap();
+    assert_eq!((dat.len() as u64, super::super::hash(&dat)), (member.length, member.digest), "the stale copy is the signed member itself");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        fs::write(dir.join("world.dat"), &dat).unwrap();
+    }
+    let directory = receipt.directory().to_path_buf();
+    let a = f.admitted(&manifest);
+    let meta = super::super::hash(&fs::read(directory.join("working/world_meta.json")).unwrap());
+    let admission = super::super::hash(&fs::read(directory.join("admission.dat")).unwrap());
+    let rewritten = super::receipt::receipt_bytes(&a, meta, admission, super::super::hash(&dat)).unwrap();
+    fs::write(directory.join("receipt.dat"), rewritten).unwrap();
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_err(), "resume refuses the unwashed signed world");
+    assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
 }

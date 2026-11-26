@@ -113,6 +113,10 @@ save_fields! {
         weather_clear_until: |s| s.weather_clear_until = Some(4_000),
         player_offhands: |s| s.player_offhands = Some(vec![crate::save::SavedSlot::Block { block_id: crate::block::TORCH, count: 3 }]),
         places: |s| s.places = Some(crate::places::saved::SavedPlaces { pace: 2, lived_ticks: 7, next_incarnation: 3, scan_after: None, places: Vec::new(), machines: Vec::new(), crews: vec![(1, 64, 2)], shelf_days: Vec::new(), lighters: Vec::new() }),
+        plan_keep: |s| s.plan_keep = Some(crate::plan_keep_save::SavedPlanKeep {
+            bodies: vec![crate::plan_keep_save::SavedKeptPlan { marker: [6; 32], body: vec![9, 9] }],
+            plaques: vec![crate::plan_keep_save::SavedPlaquePlan { x: 4, y: 64, z: 4, marker: [6; 32], generated: false }],
+        }),
     ],
 }
 
@@ -421,8 +425,10 @@ fn a_record_from_an_older_build_is_no_mismatch() {
     save.plan_builds = None;
     save.plot_succession = None;
     save.site_boards = None;
+    save.plan_keep = None;
     let mut body = bincode::serialize(&save).unwrap();
-    body.pop(); // The Places field's `None`: a format 59 writer had none,
+    body.pop(); // The keep's `None`: a format 59 writer had none,
+    body.pop(); // nor the Places field's,
     body.pop(); // nor the off-hand column's,
     body.pop(); // nor the weather hold's,
     body.pop(); // nor the site boards',

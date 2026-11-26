@@ -35,6 +35,8 @@ The plaque reads like this:
 - **"A local Plan"** means the Plan has no named author.
 - **"Built 3 times in this world."** and **"2 more were built from it."** show how often the design has been used here. Plans that someone built on top of count towards the "built from it" line.
 
+A Plan **copied from a plaque** (see **[Taking a Copy of a Plan](plan-copies.md)**) carries no author and a two-word name, so its plaque reads "A local Plan" and its chain rows read "(unsigned)"; building from it still counts for the same design and for each Plan it came after.
+
 The counts are for the **whole world**. They never say who built it. A Plan with no builds yet shows no counts line at all.
 
 **Ideas copy, and credit goes with them.** Building from a Plan does not use the Plan up, and the credit line stays attached, so the person who had the idea is not forgotten. Blocks and ideas are different things. A block you hand over is no longer yours, and an idea can be shared and still be yours.
@@ -66,3 +68,4 @@ The world also notes which places people come back to and sleep in, as a count o
 - **[Commons](commons.md)**
 - **[How Places Come Alive](bloom.md)**
 - **[Build Schematics](build-schematics.md)**
+- **[Taking a Copy of a Plan](plan-copies.md)**

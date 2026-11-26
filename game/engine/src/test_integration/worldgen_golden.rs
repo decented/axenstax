@@ -252,7 +252,15 @@ fn plans_hash() -> u64 {
 /// `GOLDEN_PLANS`. Update ONLY together with a bump of `WORLDGEN_VERSION` (and
 /// a row in Spec 02 §5.2's version log) — or, when only the bundled plans
 /// changed, together with `GOLDEN_PLANS` (the fingerprint covers that).
-const GOLDEN: u64 = 0x0f88_b2cc_a767_ee72;
+///
+/// One exception, taken once (Tier 3 S6a): a change to a side table only, with
+/// every generated block the same, takes a new hash with no version bump,
+/// because the fingerprint guards the blocks a joiner generates and those did
+/// not change. Prove it first: with the change switched off, the old hash must
+/// come back. S6a's rule that a plaque's row goes when its block goes retires
+/// the row of a generated plaque that another house writes over (seed 2042,
+/// (299, 65, -234)); with that rule off this test returned 0x0f88_b2cc_a767_ee72.
+const GOLDEN: u64 = 0xf628_7fb7_14b4_eb10;
 const GOLDEN_VERSION: u32 = 2;
 const GOLDEN_PLANS: u64 = 0x0e0e_c249_b9fa_f9b8;
 
@@ -398,6 +406,28 @@ fn worldgen_output_matches_golden_for_this_version() {
         "worldgen output changed with the same bundled plans: bump WORLDGEN_VERSION, add a \
          Spec 02 §5.2 version-log row, and update this hash (new hash {got:#018x})"
     );
+}
+
+/// Tier 3 S6a (decision 11) — removing the procgen licence filter changes no generated village: the bundled
+/// registry's hash and the whole golden set (its village and hideout structures among them) are the existing
+/// digests.
+///
+/// What this proves, and its limits (review of S6a, finding 10; review 2): it pins today's output to the
+/// same composite `GOLDEN` the test above pins, which S6a replaced once (see `GOLDEN`'s note). The golden
+/// samples one village: V of seed 2042 (`STRUCTURE_SEED`), every block of the columns `structure_columns`
+/// lists round its anchor (chunk (18, -14), radius 3), with R's and H's hideout patches; and of the side
+/// tables only the positions (`hash_structure_positions`: which block entities, plaque cells, hideouts and
+/// village anchors exist where), never a plaque row's contents. So it fails on a later change to any block,
+/// or to where a plaque or block entity stands, in those columns. It misses a change confined to a village
+/// it does not sample (any other seed, or any village outside those columns), and a change to a plaque
+/// row's contents (its chain or credit) that leaves the row at the same position. It also does not by itself
+/// prove that S6a changed no village block: a block changed by S6a itself would have been folded into the
+/// new hash. That claim rests on the one-off observation recorded beside `GOLDEN` (with S6a's row-retirement
+/// rule off, the old hash 0x0f88_b2cc_a767_ee72 came back), not on this test.
+#[test]
+fn generated_villages_are_unchanged() {
+    assert_eq!(plans_hash(), GOLDEN_PLANS, "the bundled registry");
+    assert_eq!(golden_hash(), GOLDEN, "the generated worlds, villages included");
 }
 
 /// One-off seed search (B0) that found `STRUCTURE_SEED`: a village V in cells

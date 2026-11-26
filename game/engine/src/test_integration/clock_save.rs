@@ -201,8 +201,8 @@ fn an_old_format_save_fixture_loads_with_todays_defaults() {
     let _g = WorldsRootGuard::new("clock-save-footer59");
     let bytes = WORLD_FOOTER_59;
     assert_eq!(crate::save_format::split_save_footer(bytes).1, Some(59));
-    // 76 since Tier 3 S5's Bloomery (75 was S3's Works blocks; 74 S1's Hearth; 73 its `places` field; 72 the hand lantern, block 380, layout revision 9): 59 is an older format still.
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 76, "59 is an older format than this one");
+    // 77 since Tier 3 S6a's `plan_keep` field (76 was S5's Bloomery; 75 was S3's Works blocks; 74 S1's Hearth; 73 its `places` field; 72 the hand lantern, block 380, layout revision 9): 59 is an older format still.
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 77, "59 is an older format than this one");
     let (save, damaged) = crate::save::read_world_save_reporting(bytes).expect("the old save is read");
     assert!(!damaged);
     assert_eq!(save.seed, 42);
@@ -396,7 +396,8 @@ fn a_clear_hold_round_trips_and_an_old_save_loads_with_none() {
     let mut file = crate::save::minimal_world_save_for_tests(3);
     file.authority_clock = Some(none.clone());
     let mut body = bincode::serialize(&file).unwrap();
-    assert_eq!(body.pop(), Some(0), "the newest field (Places) is one `None` byte");
+    assert_eq!(body.pop(), Some(0), "the newest field (the keep) is one `None` byte");
+    assert_eq!(body.pop(), Some(0), "and Places before it");
     assert_eq!(body.pop(), Some(0), "and the off-hand column before it");
     assert_eq!(body.pop(), Some(0), "and the weather hold before that");
     body.extend_from_slice(&crate::save_format::footer_bytes(69));

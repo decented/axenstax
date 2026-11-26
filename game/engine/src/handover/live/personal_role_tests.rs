@@ -58,7 +58,7 @@ fn handover_personal_dedicated_load_selects_matching_snapshot_and_parks_future_a
             slot.kill_counter.insert(crate::mob::MobType::Pig, 31);
             primary.local_personal = crate::joiner_save::capture_local(&slot).unwrap();
             primary.chests[0].data.slots[0] = Some(ItemStack::new_block(crate::block::DIRT, 3));
-            write_world_snapshot(&f.world, &selected, &primary).unwrap();
+            write_world_snapshot(&f.world, &selected, &mut primary).unwrap();
             let file = fs::OpenOptions::new()
                 .write(true)
                 .open(selected.join("world.dat"))

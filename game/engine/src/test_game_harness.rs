@@ -182,6 +182,28 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "solo_hosted.rs"]
     mod solo_hosted;
+    // Tier 3 S6a — the keep through the real game: each execution, the --no-lend flag, a commission.
+    #[path = "plan_keep.rs"]
+    mod plan_keep;
+    // Tier 3 S6a F3b — the plaque window: its copy by pointer and controller, the pads it claims.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window.rs"]
+    mod plaque_window;
+    // Tier 3 S6a F3c — the plaque-window tests F3b left: the joined small window, the commit recheck, licences.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window_more.rs"]
+    mod plaque_window_more;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window_reach.rs"]
+    mod plaque_window_reach;
+    // Tier 3 S6a F4 — the presses after the review: A buys what was drawn, a one-frame click.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window_f4.rs"]
+    mod plaque_window_f4;
+    // Tier 3 S6a F4b — the plaque window in a free-Wood Place.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plaque_window_f4b.rs"]
+    mod plaque_window_f4b;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "sim_death.rs"]
     mod sim_death;

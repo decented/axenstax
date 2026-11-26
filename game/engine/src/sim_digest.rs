@@ -361,6 +361,25 @@ impl GameServer {
         // Shelf baselines are then runtime only and not digested), and the pace itself.
         e.u8(w.pace);
         e.bytes(&bincode::serialize(&crate::places_save::capture(w)).expect("places encode"));
+        // Tier 3 S6a — the keep (field 65) as a save would write it: whether it is present (`None` is a
+        // migration still pending), each binding (cell, marker, generated flag) and each stored body (marker
+        // and its deflated bytes), both sorted. The role is the session's, not world state: left out.
+        let keep = crate::plan_keep_save::capture(w);
+        e.u8(u8::from(keep.is_some()));
+        let keep = keep.unwrap_or_default();
+        e.u64(keep.plaques.len() as u64);
+        for p in &keep.plaques {
+            e.i32(p.x);
+            e.i32(p.y);
+            e.i32(p.z);
+            e.bytes(&p.marker);
+            e.u8(u8::from(p.generated));
+        }
+        e.u64(keep.bodies.len() as u64);
+        for b in &keep.bodies {
+            e.bytes(&b.marker);
+            e.bytes(&b.body);
+        }
         // Free provenance (S3 fills it): a sorted map of 4,096-bit masks.
         e.u64(w.free_cells.len() as u64);
         for (cell, mask) in &w.free_cells {

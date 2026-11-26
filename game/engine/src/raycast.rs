@@ -258,6 +258,22 @@ pub fn cast_ray(
     cast_ray_with(origin, direction, max_dist, world, registry, |_, b, r| is_pickable(b, r))
 }
 
+/// Tier 3 S6a (decision 7) — whether the targeting ray ([`cast_ray`]: from `origin` along `direction`, within
+/// `max_dist`) reaches `target` with nothing pickable before it. The ray also stops at `target` whatever stands
+/// there, so a cell whose block has gone is still reached (the caller then refuses it for the block, not the
+/// reach); where `target` holds a pickable block this is exactly [`cast_ray`]'s answer.
+pub fn reaches(
+    origin: Vec3,
+    direction: Vec3,
+    max_dist: f32,
+    world: &World,
+    registry: &BlockRegistry,
+    target: [i32; 3],
+) -> bool {
+    cast_ray_with(origin, direction, max_dist, world, registry, |pos, b, r| pos == target || is_pickable(b, r))
+        .is_some_and(|hit| hit.block_pos == target)
+}
+
 /// The ray an EMPTY bucket aims with (FU4b, FU3 verify M3): [`cast_ray`]'s
 /// rule, except that a WATER or LAVA **source** cell is a hit. The aim ray
 /// passes through water (so you can see and mine what lies under it), which

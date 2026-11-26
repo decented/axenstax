@@ -325,6 +325,11 @@ mod site_board_ui; // Living world Tier 2 S7 — the Site Board window.
 mod site_board_client; // Living world Tier 2 S7 — the client half: where a window's op goes.
 mod crew_mood; // Living world Tier 2 S7 — villagers' moods from a place's bloom (spec §7).
 mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been built here (spec §4).
+mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
+mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
+mod plan_keep_save; // Tier 3 S6a — WorldSave field 65: the keep's saved types, capture, restore and the migration of older plaques (decisions 2 and 6).
+mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque, kept in world state (decisions 2 to 4).
+mod plan_wash; // Tier 3 S6a — the washed copy of a Plan, and the shipped Plans' awarded forms (decision 1).
 mod commons; // Living world S3 — Commons footprints and the Plot/Commons overlap rule (spec §4).
 mod growth;
 mod campfire;
@@ -1452,11 +1457,6 @@ pub(crate) struct GameState {
     /// Runtime cache of `WorldMeta.fire_spread_enabled` (2026-07-04). When
     /// false, fire never consumes flammable blocks (still ignites + burns out).
     pub(crate) fire_spread_enabled: bool,
-    /// Spec 24 Phase 5 — runtime cache of `WorldMeta.has_seen_license_onboarding`.
-    /// Set on world load; flipped to `true` the first time any player
-    /// in this world confirms a Plan capture, with the meta written
-    /// back to disk in the same step.
-    pub(crate) has_seen_license_onboarding: bool,
     /// Difficulty level from world metadata ("peaceful", "easy", "normal", "hard")
     pub(crate) difficulty: String,
     /// Gamepad input system — native uses gilrs, WASM uses the browser's
@@ -2351,7 +2351,6 @@ impl GameState {
             is_commands_enabled: true,
             explosives_enabled: true,
             fire_spread_enabled: true,
-            has_seen_license_onboarding: false,
             difficulty: "normal".to_string(),
             gamepad: crate::gamepad::GamepadSystem::new(),
             // Debug shortcut: AXENSTAX_AUTO_INVENTORY=1 boots straight into

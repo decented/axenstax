@@ -604,6 +604,9 @@ const OTHER_TEXT_FILES: &[&str] = &[
     "hearth_wire.rs",
     // Tier 3 S5 (review of the S5 diff, m12): the crafting catalogue's cards (the Bloomery's among them).
     "crafting_catalogue.rs",
+    // Tier 3 S6a: the keep's admission refusals and the copy's refusals.
+    "plan_keep.rs",
+    "plan_copy.rs",
 ];
 
 /// Tier 3 S1: every non-test file of `src/places/` (the Hearth's toasts and the like), scanned as

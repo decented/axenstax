@@ -53,13 +53,13 @@ fn power_device_and_meta_survive_save_reload() {
     let p1 = PlayerSlot::new(0, Vec3::new(0.0, 80.0, 0.0), 1.0);
     save::save_world(name, &world, &[p1], 7, &[], &[], None, None).expect("save_world");
     // The same file as a build at format 74 (before the Works blocks, layout revision 10) wrote it: the
-    // body is the same 64 fields, under footer 74.
+    // body cut back to its first 64 fields (no keep, field 65), under footer 74.
     let dat = save::world_dir(name).join("world.dat");
     let bytes = std::fs::read(&dat).expect("world.dat");
     let (body, footer) = crate::save_format::split_save_footer(&bytes);
     assert_eq!(footer, Some(crate::save_format::SAVE_FORMAT_VERSION), "this build writes its own footer");
     assert!(crate::save_format::allowed_field_counts(74).contains(&64), "the table keeps footer 74's row");
-    let mut as_74 = body.to_vec();
+    let mut as_74 = crate::save::body_before_plan_keep(body);
     as_74.extend_from_slice(&crate::save_format::footer_bytes(74));
     std::fs::write(&dat, as_74).expect("rewritten at footer 74");
     assert_eq!(crate::save_format::file_footer_version(&dat), Ok(Some(74)));
@@ -238,12 +238,13 @@ fn an_old_save_with_power_devices_loads_with_the_new_kinds() {
     save::save_world(name, &world, &[p1], 7, &[], &[], None, None).expect("save_world");
 
     // The same file as a build at format 74 (before the Works blocks, layout revision 10) wrote it: the
-    // body is the same 64 fields, under footer 74, so the first load reads an old save.
+    // body cut back to its first 64 fields (no keep, field 65), under footer 74, so the first load reads an
+    // old save.
     let dat = save::world_dir(name).join("world.dat");
     let bytes = std::fs::read(&dat).expect("world.dat");
     let (body, footer) = crate::save_format::split_save_footer(&bytes);
     assert_eq!(footer, Some(crate::save_format::SAVE_FORMAT_VERSION), "this build writes its own footer");
-    let mut as_74 = body.to_vec();
+    let mut as_74 = crate::save::body_before_plan_keep(body);
     as_74.extend_from_slice(&crate::save_format::footer_bytes(74));
     std::fs::write(&dat, as_74).expect("rewritten at footer 74");
     assert_eq!(crate::save_format::file_footer_version(&dat), Ok(Some(74)));

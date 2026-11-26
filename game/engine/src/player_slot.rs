@@ -214,10 +214,11 @@ pub struct PlayerSlot {
     /// the dialog renders + mutates this and clears it on
     /// Confirm/Cancel. None = no Capture dialog open for this player.
     pub pending_capture: Option<crate::plan::PendingCapture>,
-    /// Spec 24 Phase 5 — sticky per-player default for the licence
-    /// picker. Set whenever the player confirms a capture; defaults
-    /// to None (the dialog falls back to CC-BY-SA, the platform
-    /// default per vision doc §5.5). Transient — not persisted.
+    /// Spec 24 Phase 5 — once the sticky default for the licence picker.
+    /// Tier 3 S6a (decision 11): the picker is gone and a capture carries
+    /// the default licence, so nothing writes or reads this any more; it
+    /// stays in the slot data, unread. Transient — not persisted.
+    #[allow(dead_code)]
     pub last_chosen_license: Option<crate::plan::PlanLicense>,
     /// Spec 24 Phase 7 — hotbar slot of a plan currently being
     /// inspected. Set when the player right-clicks while holding a
@@ -229,6 +230,14 @@ pub struct PlayerSlot {
     /// the plaque block; dialog reads from `world.architect_plaques`
     /// at this position. None = no Plaque dialog open.
     pub pending_plaque: Option<(i32, i32, i32)>,
+    /// Tier 3 S6a (decision 9) — what the plaque window showed when a pointer press began on its "Take a
+    /// copy" button, and at which plaque: egui reports the click on release, and a redraw can fall between
+    /// the two, so the copy is taken under what was shown at pointer-down. Keyed by the cell, so a window
+    /// closed and opened on another plaque never uses it. Transient — not persisted.
+    /// Tier 3 S6a (review finding 1) — the live copy button seat's plaque window drew in the last frame it
+    /// was drawn: what a controller A press buys (never a fresh offer made at the press).
+    pub plaque_drawn: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
+    pub plaque_press: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
     /// Spec 27 Phase 9 — world-space position of a Village Bell the
     /// player is reading. Set when the player right-clicks the bell;
     /// dialog enumerates the village's houses + tip-all pool.
@@ -453,6 +462,15 @@ impl PlayerSlot {
             || self.explorer_state.is_some()
     }
 
+    /// The plaque window closes: the open cell, the pointer's press record and the offer last drawn all go
+    /// together, so a reopened window never buys under the last window's offer (review 2 of S6a). The one
+    /// close used by Close and back (`GameState::close_plaque_window`), Escape and the handover freeze.
+    pub fn close_plaque(&mut self) {
+        self.pending_plaque = None;
+        self.plaque_press = None;
+        self.plaque_drawn = None;
+    }
+
     /// World handover (M-A): close every HUD dialog that holds only a
     /// pointer at the world, as a source freezes (before its capture). The
     /// crafting screen stays open but gated (its grid and cursor items are
@@ -476,7 +494,7 @@ impl PlayerSlot {
         self.open_market_hub = None;
         self.open_auction = None;
         self.open_bazaar = None;
-        self.pending_plaque = None;
+        self.close_plaque();
         self.pending_bell = None;
         self.pending_inspect = None;
         self.pending_capture = None;
@@ -555,6 +573,8 @@ impl PlayerSlot {
             last_chosen_license: None,
             pending_inspect: None,
             pending_plaque: None,
+            plaque_press: None,
+            plaque_drawn: None,
             pending_bell: None,
             ghost_state: None,
             pending_build_choice: None,

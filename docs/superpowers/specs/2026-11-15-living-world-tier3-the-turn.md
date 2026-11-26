@@ -9,6 +9,9 @@ durable standing, the protection table and safe death are written into the secti
 second review: a saved scan order, Place incarnations and per-connection delivery numbers, provenance kept through
 transformations, one fire guard, and machines that work in every world. Updated on 2026-11-16 with the owner's
 decisions of that day (§0): hand-lit kegs and fire by people of a place (§7.5), and the calls delegated to this spec.
+Open Plans (the companion spec B §2) is built for local seats as S6a (2026-11-25): the world keeps a washed copy of the Plan
+behind every plaque, and a local seat may take a copy for one Blueprint Paper, free in Creative and where Wood is free. Its
+limits are the "Open Plans (S6a)" entries of §15.
 
 Sources: the as-built Living World (Tier 1 `2026-11-08-living-world-tier1.md`, Tier 2
 `2026-11-09-living-world-tier2.md`, Spec 05 §14 to §16); a code survey of the engine at `4eeaaee0` (bloom, survival,
@@ -130,7 +133,8 @@ Each of these changes something that is built today. The owner decided E1, E2, E
 - **E12 [D].** Crews place 4 cells a beat (built: 2) for members in a Village-stage place (§8). Delegated to this
   spec by the owner, 2026-11-16.
 - **E13 [D].** Blueprint Paper is free to a player taking a copy of a Plan in a place where Wood is free (B §2).
-  Delegated to this spec by the owner, 2026-11-16.
+  Delegated to this spec by the owner, 2026-11-16. Built in S6a (2026-11-25) as `places::copy_is_free`: free in a Creative
+  world, and where Wood is free at the plaque's own cell; Stone or Iron being free does not make a copy free.
 - **E14 [P].** Flint and steel and the Magnesium Firestarter light a Blasting Keg and set a flammable block alight
   by hand, as Spec 05 and the player guide already say. The arms that do it are unreachable as built (§7.5), and E2
   and E3 need them. The flame is set on the struck block itself, not on the cell in front of it, and a joiner's
@@ -1035,7 +1039,8 @@ S9 halos will reach the same callers. [D] (S4 spec check, 2026-11-18) The `free`
 bool` (true where the class's rung is Plentiful and the place alive, false in every case the first sentence lists),
 which `places::free_here` (§6.2) is built on. `free` itself waives only the cost of placing a block of a free
 class: an item cost a later slice wants to waive (Blueprint Paper, B §2) is its own explicit rule, written where that
-cost is charged, and asks `class_free_at` for the class it names.
+cost is charged, and asks `class_free_at` for the class it names. S6a built the first such rule, `places::copy_is_free` (a Plan copy's one
+Blueprint Paper; Open Plans, B §2).
 
 ### 6.1 From hunger (`fed`: Food Plentiful)
 For a body standing in the place:
@@ -2278,7 +2283,7 @@ SavedPlaces {
 }
 SavedShelfDay { cell: (i32, i32, i32), day: u32, start_fill: u8 }   // shelf::DayMark: day = tick_counter / 24,000
 SavedLighter { cell: (i32, i32, i32), key: AuthorKey }              // a keg whose fuse burns, and its lighter's key
-SavedMachine {                                 // a Works machine's record (§5.6); not W's Great Works (field 66)
+SavedMachine {                                 // a Works machine's record (§5.6); not W's Great Works (field 67)
   cell: (i32, i32, i32), kind: u8,             // 0 Sawmill, 1 Stone Mill, 2 Bloomery, 3 Gas Works
   last_output_tick: Option<u64>,               // None: it has never put out an item
   timer: u32,                                  // ticks towards the next cycle
@@ -3318,3 +3323,48 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 - The older-save fixtures for footer 75 are written by the current writer with the footer relabelled (S5, the
   repository's convention for older-save fixtures), so they would not catch a change to an existing record's encoding that
   the current reader also understood. S5 changed no existing record's encoding.
+- **Open Plans (S6a): a joined seat.** A joined player cannot take a copy until S6b. Its plaque window is a small one with
+  two lines, "This plaque's history is kept on its host." and "Copies are taken on the host's own screen for now.", and Close.
+- **Open Plans (S6a): old builds.** A build finished before this update has no Plan to copy, except a village building
+  and a player's own build of an unchanged shipped Plan (not one a Builder was commissioned to make; and an old plaque
+  whose record is exactly a shipped Plan's is given that Plan even if what was built there was empty).
+- **Open Plans (S6a): names.** A copy of a player's design shows a two-word name, not its maker's title, and a second design
+  can draw the same two words (256 names), while a village building's copy keeps its shipped name.
+- **Open Plans (S6a): a copy is never a Master.** It cannot be the parent of a Save As (an owner call), and a vendor's direct
+  Master listing refuses it. A vendor switched from Licence mode to Master mode with any non-Master Plan in its slot still
+  lists it as a Master, as today (an existing vendor gap, not changed here).
+- **Open Plans (S6a): the share.** A world keeps about 12 MiB of different designs (a little more when builds begun before the
+  update, begun while hosting with `--no-lend`, or villages take it past, or when an exported world's kept Plans were written
+  by another compressor and are rewritten longer), and a build that would pass it cannot start until some design has no
+  plaque and no build left. A design whose own history has passed 1 MiB cannot be built at all. Build credit reaches 64
+  ancestors, as it does for the original.
+- **Open Plans (S6a): who can copy.** In the browser only the first player takes copies. A Spectator cannot take a copy. Only
+  A and B work on a controller. No test runs the web build's windows (the browser smoke checks the landing page only), so
+  the web rests on the wasm compile, the shared code's native tests and one tester-sheet step.
+- **Open Plans (S6a): the size of the file.** A dedicated server, and a player who is hosting, will not reopen a world file
+  that has grown past 64 MiB, which no writer prevents today and S6a does not change (known debt, in `CLAUDE.md`; the keep's
+  part of that file is its share, the exceptions just named, a marker and a length for each body, and its binding rows;
+  every copy a seat carries is saved whole in its bag as well, like any Plan). The browser's Plan cache keeps the body of
+  every Plan a player has held, copies as well as their own captures, uncompressed and loaded at each start, as it does
+  today (bounding it is separate work on `plan_store.js`).
+- **Open Plans (S6a): a crash in a save.** After a crash in the middle of a save, a plaque that was replaced at the same cell
+  since the last whole save can give the older Plan until it is rebuilt, or, when it is the chunk that was not written, can
+  have no Plan or the newer build's.
+- **Open Plans (S6a): `--no-lend`.** While hosting with `--no-lend` the keep sleeps (a bridge, gone with the flag): no copy
+  is taken; a build finished then has no Plan to copy afterwards either (except a player's own build of an unchanged shipped
+  Plan, not a commissioned one, finished while the world's keep had never been migrated, which the later migration binds);
+  and a plaque broken or replaced then keeps its old binding until its column is next loaded without the flag, so a plaque put
+  in its place during such a session can give the older Plan. Since S6a, a build the host's own world finishes in such a
+  session never reaches the owning server's copy, so the next receive sets the host's plaque cell back to air.
+- **Open Plans (S6a): a hand-edited save.** A save edited by hand can put any bytes in the keep, as in any field. The engine
+  never offers, copies, exports or hands over a kept body it has not checked, and never writes an identity into the keep
+  itself (every insert goes through `plan_keep::bind`'s keepable check, `install_built`'s wash, or `restore` after the
+  wash): every open and every import of a world, and the personal-record write at open, drop what is not an award (a body
+  that names an author, a typed title, an oversized or damaged blob) with the bindings that name it, and a handover carries
+  only washed bodies. An `author_npub` in a kept Plan, or in any link of its lineage, also stops an export.
+- **Open Plans (S6a): lineage hashes, the console and the receiver.** A kept Plan's 32-byte lineage hashes survive the wash
+  (S11 rebuilds chain hashes when a Plan file or folio draw is admitted). Bytes already at rest in a `world.dat` file are a
+  file-moving limit: they stay until the engine's next successful save of that world, and the console moves files byte for
+  byte. The keep is new in S6a, so no released build holds one. The handover receiver's `archive.tar.gz` holds the sender's
+  raw checkpoint until promotion, and is kept on purpose: the import receipt (v2) is checked by deriving the washed world
+  from its signed member. An import in flight across the upgrade restarts.

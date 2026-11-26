@@ -481,6 +481,9 @@ fn place_plan_via_procgen(
         crate::plan::ArchitectPlaqueData::from_plan(plan),
     );
     world.procgen_plaque_sources.insert((plaque_x, plaque_y, plaque_z));
+    // Tier 3 S6a (decision 3) — the plaque is bound to the shipped Plan's awarded form, replacing whatever
+    // was bound at the cell.
+    crate::plan_keep::install_village(world, (plaque_x, plaque_y, plaque_z), plan);
 }
 
 /// Legacy hardcoded house shape — the fallback when the registry has no

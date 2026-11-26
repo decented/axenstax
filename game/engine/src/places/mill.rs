@@ -198,6 +198,8 @@ fn commit(world: &mut World, staged: Staged) {
 /// One machine step's work for the Works blocks.
 pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>) {
     works::sweep(world);
+    // Tier 3 S6a (decision 4 b) — the plaque bindings' and rows' sweep, in the same place and manner.
+    crate::plan_keep::sweep(world);
     let cells: Vec<Cell> = world.places.machines.keys().copied().collect();
     let mut memo = std::mem::take(&mut world.bloomery_feed);
     if world.places.machines.values().any(|m| m.kind == BLOOMERY_KIND) {

@@ -36,6 +36,19 @@ pub fn free_here(world: &World, cell: Cell, block: BlockId) -> bool {
         .is_some_and(|class| super::boons::class_free_at(&world.places, world.pace, cell.0, cell.2, class))
 }
 
+/// Tier 3 S6a (decision 8) — is a plaque copy taken at the plaque in column `(x, z)` free? In a Creative world
+/// always (Creative charges for nothing, whatever the pace and whether or not the process is `--no-lend`);
+/// otherwise where Wood is free at the plaque's own cell (not the taker's), asked through the one shared
+/// `boons::class_free_at`, which already wants a live Place that has not been removed as well as the Wood
+/// latch; never with pace 0 and never in a `--no-lend` process (BRIDGE: that half goes with the flag, as
+/// [`free_here`]'s does). Stone or Iron being free does not make a copy free.
+pub fn copy_is_free(world: &World, x: i32, z: i32) -> bool {
+    world.places.creative
+        || (!crate::hosted_server::is_no_lend()
+            && world.pace != 0
+            && super::boons::class_free_at(&world.places, world.pace, x, z, super::boons::Material::Wood))
+}
+
 /// Tier 3 S3 (T §6.2, C3b) — what a Plan build at `anchor` (turned `rotations` quarter turns) costs, cell by
 /// cell: the `(block, count)` shopping list of only the cells whose destination is NOT free right now
 /// (`free_here` false at that cell for that block). The destination is the one the stamp computes
