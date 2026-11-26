@@ -831,7 +831,7 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
   itself (every insert goes through `plan_keep::bind`'s keepable check, `install_built`'s wash, or `restore` after the
   wash): every open and every import of a world, and the personal-record write at open, drop what is not an award (a body
   that names an author, a typed title, an oversized or damaged blob) with the bindings that name it, and a handover carries
-  only washed bodies. An identity in the keep also stops an export.
+  only washed bodies. An `author_npub` in a kept Plan, or in any link of its lineage, also stops an export.
 - **Open Plans (S6a): lineage hashes, the console and the receiver.** A kept Plan's 32-byte lineage hashes survive the wash
   (S11 rebuilds chain hashes when a Plan file or folio draw is admitted). Bytes already at rest in a `world.dat` file are a
   file-moving limit: they stay until the engine's next successful save of that world, and the console moves files byte for

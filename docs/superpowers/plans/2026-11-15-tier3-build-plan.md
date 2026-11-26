@@ -2106,12 +2106,14 @@ The global "web taster" line (Global constraints) already names S6b, not S6, and
 - **Handover.** The packer runs the importer's bounded decode on `world.dat` and refuses, with the importer's message,
   what the importer would refuse. `pack_snapshot` washes the snapshot's field 65 first and `pack_parts` refuses a keep that
   is not washed (`plan_keep_save::is_washed`), so a handover never carries a kept body that names an author. The import
-  receipt is **v2** (`import-receipt/v2`, transform version 2) and binds the hash of `world.dat` as written. When the
-  received `world.dat` is not the manifest's member, `verify_receipt` derives the expected file again from the signed member
+  receipt is **v2** (`import-receipt/v2`, transform version 2) and binds the hash of `world.dat` as written. On every
+  verify, `verify_receipt` derives the expected file again from the signed member
   in the import's `archive.tar.gz` (`import::derived_world_dat`: the tar walked in manifest order under the extractor's
   bound, the member's digest checked, then the receiver's own transform, `washed_world_dat`) and requires both copies to
   hash to it (review round 3, finding 3: the derive branch, since `archive.tar.gz` is in the import folder at every point
-  the verifier runs, recovery included). The importer-budget
+  the verifier runs, recovery included). It never accepts the signed member's own bytes when they differ from that
+  transform (F6 review, finding 1: an older sender's unwashed member left in both copies with a consistent local receipt
+  is refused); when the wash drops nothing the two are the same bytes. The importer-budget
   tests fill the budget with real full-size awards, since a filler blob is now washed away.
 - **Taking a copy.** `plan_copy::take_local` checks in this order: may take (alive, not a Spectator, offered) -> reach ->
   block -> the plaque's lineage row -> `body_for` -> the body's marker against the one shown (`LookAgain`) -> room -> price
@@ -2172,6 +2174,11 @@ The global "web taster" line (Global constraints) already names S6b, not S6, and
 - A world whose `world.dat` passes 64 MiB is not reopened by a dedicated server or a host (decision 5): `CLAUDE.md`'s known
   debt, trigger "before a release that carries S6a to dedicated operators, or the first report".
 - `retained.rs` reads `working/world.dat` with the member length as its limit: safe, because the wash only shortens it.
+- The plaque window's offer is recorded as drawn when egui paints it, not when the GPU presents it. If surface
+  acquisition fails on the first painted frame, an A press on the next frame buys the offer that frame would have shown,
+  and `LookAgain` still refuses an offer that has changed since.
+- The joined-seat packet test holds the frame clock still by moving `last_tick` an hour ahead, so a process paused for
+  longer than that (a debugger, say) can see one extra input.
 
 **Checks the steps ran** (filters, clippy `-D warnings`, the wasm `cargo check --lib`, local GPU tests by name, and one
 mutation per new rule, each killed): in the step notes, which are working notes and not in the repository. The merge's
