@@ -498,3 +498,47 @@ fn a_revoke_ends_a_once_grant() {
     assert!(!can_in(&mut rig.store, &child, Capability::NameTravels), "the store that kept it");
     assert!(!can_in(&mut HouseholdStore::open(rig.paths.clone()), &child, Capability::NameTravels), "a new one");
 }
+
+/// D-G4a-4: a revoke of one grant ends every grant for that line (the same persona and capability),
+/// whichever scope it was given with and whichever one the revoke names; another persona's grant,
+/// another capability's, and a grant signed after the revoke are not touched.
+#[test]
+fn a_revoke_ends_every_grant_for_that_line_whichever_scope() {
+    for revoke_the_once_one in [false, true] {
+        let mut rig = Rig::new(if revoke_the_once_one { "line-revoke-once" } else { "line-revoke-always" });
+        let a = Keys::generate();
+        rig.claim(&a).unwrap();
+        let (other_pk, other) = child();
+        let (child_pk, child) = child();
+        rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Standing).unwrap();
+        rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Once).unwrap();
+        rig.grant(&a, Some(child_pk), Capability::TravelBeyondContacts, GrantScope::Standing).unwrap();
+        rig.grant(&a, Some(other_pk), Capability::NameTravels, GrantScope::Once).unwrap();
+        let mut reader = HouseholdStore::open(rig.paths.clone());
+        assert!(can_in(&mut reader, &child, Capability::NameTravels), "control: on");
+
+        let wanted = if revoke_the_once_one { GrantScope::Once } else { GrantScope::Standing };
+        let id = grants(rig.store.household())
+            .into_iter()
+            .find(|g| g.subject() == Some(child_pk) && g.capability() == Capability::NameTravels && g.scope() == wanted)
+            .unwrap()
+            .id();
+        let ev = rig.signed(&a, Body::Revoke { record: id });
+        rig.store.add_record(ev).unwrap();
+
+        for (who, store) in [("the revoking store", &mut rig.store), ("a reader already open", &mut reader)] {
+            assert!(!can_in(store, &child, Capability::NameTravels), "{who}: neither scope is left (revoked once: {revoke_the_once_one})");
+            assert!(
+                grants(store.household()).iter().all(|g| !(g.subject() == Some(child_pk) && g.capability() == Capability::NameTravels)),
+                "{who}: no grant for the line is listed"
+            );
+            assert!(can_in(store, &other, Capability::NameTravels), "{who}: another persona's grant stands");
+        }
+        let mut fresh = HouseholdStore::open(rig.paths.clone());
+        assert!(!can_in(&mut fresh, &child, Capability::NameTravels), "a new store");
+
+        // Granted afresh after the revoke, the line is on again.
+        rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Once).unwrap();
+        assert!(can_in(&mut rig.store, &child, Capability::NameTravels), "a later grant counts");
+    }
+}
