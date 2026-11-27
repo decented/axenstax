@@ -312,6 +312,34 @@ fn a_look_alike_name_is_called_out() {
     assert!(says(&text, &want), "command completion: {text:?}");
 }
 
+/// Added after R1: a revoke of a persona's grant (`Body::RevokeGrant`) names that persona, so its
+/// prompt carries the look-alike line as any other named persona's does; a machine-wide one names
+/// nobody.
+#[test]
+fn revoking_a_look_alikes_grant_is_called_out() {
+    let p = people();
+    let want = p.warning();
+    let pk = nostr::PublicKey::from_slice(&p.other).unwrap();
+    let mut names = p.known();
+    names.add(p.other, LOOK_ALIKE);
+    let record = nostr::EventId::all_zeros();
+    let capability = crate::capability::Capability::LanPlay;
+    let revoke = crate::admin::Request::new(
+        "install",
+        0,
+        crate::admin::Body::RevokeGrant { record, subject: Some(pk), capability },
+    );
+    let lines = crate::persona_gate::prompt_lines(&revoke, &names);
+    assert_eq!(lines[0], revoke.sentence(), "what is shown to sign is untouched");
+    assert!(lines.iter().any(|l| l.contains(&want)), "revoke prompt: {lines:?}");
+    let machine = crate::admin::Request::new(
+        "install",
+        0,
+        crate::admin::Body::RevokeGrant { record, subject: None, capability },
+    );
+    assert_eq!(crate::persona_gate::prompt_lines(&machine, &names), vec![machine.sentence()]);
+}
+
 #[test]
 fn no_surface_warns_about_a_name_that_is_not_a_look_alike() {
     let p = people();

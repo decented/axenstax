@@ -281,7 +281,9 @@ pub fn prompt_lines(request: &Request, known: &crate::look_alike::Known) -> Vec<
             vec![*subject]
         }
         Body::Approve { subject, contact: Some(c) } => vec![*subject, *c],
-        Body::Grant { subject: Some(s), .. } | Body::Limits { subject: Some(s), .. } => vec![*s],
+        Body::Grant { subject: Some(s), .. }
+        | Body::RevokeGrant { subject: Some(s), .. }
+        | Body::Limits { subject: Some(s), .. } => vec![*s],
         Body::AdminsIKnow { keys } => keys.iter().copied().collect(),
         _ => Vec::new(),
     };
