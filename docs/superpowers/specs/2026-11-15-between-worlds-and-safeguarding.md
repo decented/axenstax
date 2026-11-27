@@ -672,6 +672,39 @@ network" is refused (the room is still announced on the network). **The web buil
 keyless join is allowed only on the local network, and a browser cannot tell a local server from a stranger's
 same-origin one, so the web "Join Game" and the kiosk auto-join are removed from it.
 
+**Amended (S10a review fixes, 2026-11-27): live revocation, as built.** A grown-up's change bites when it is made,
+not at the next use. Every join and every world keeps the **arm** it was let in by, and at each household change
+(a record kept, a persona signed out) the game asks each of them again:
+- **Pending joins.** A join still connecting (a Fray join by room code or local room, or an online contact or invite
+  preparation) is cancelled if its arm is now refused, and each join is checked again just before it attaches
+  (a Fray join before its client is installed, an online join at its `Ready`), so one that was refused while it
+  connected never installs a client. A signed
+  join's signer is asked once more at the transport send, so a join signed before another persona signed in never
+  goes out.
+- **A host still preparing.** An online host that is still preparing is cancelled when "host for others" is refused
+  or its persona is no longer the one signed in, and checked again when the preparation commits: a refusal gives
+  the router's port back and ends as an error.
+- **Signing the owner out ends the visit**, and every pending join, whatever the computer would let a signed-out
+  seat do. A visit that kept no arm ends too (it fails closed).
+- **Seated visitors (R2b).** A Host Game or online host asks every seated visitor again, by the door they came in by
+  (the code, the local network door, an invite) and the key they proved, and releases anyone it no longer admits
+  with the doors' one sentence. This runs at a household change, and also when the host's contact book changes
+  (including a Signet contacts sync that removes a friend), so a code visitor whose door was that entry goes too.
+- **The RevokeGrant line.** Withdrawing a grant is a signed `RevokeGrant` record that names the grant's record, its
+  subject and its capability. The line it withdraws is read from the revoke, never from its target, so "always"
+  stays withdrawn after a restart, a revoke also ends an earlier `Once` for the same line, and a revoke still holds
+  when its grant's own admin has since been removed. A plain `Revoke` withdraws exactly the one record it names
+  (an approval); one aimed at a grant in force is refused.
+- **The limits base.** A limits record carries the sequence number of the limit set it replaces. A record whose base
+  is missing or no longer current is refused, and the page says "Another grown-up changed these settings. Check
+  them again.", so two grown-ups cannot silently undo each other.
+- **Clearing the old Signet blocks** is a signed record (`clear-carried`) from an admin, kept in `grants.json` and
+  never replayed; the list is cleared only by the store, verifying the record and clearing under one lock.
+- **A shared screen** (above) also sends no chat from a screen with no verified owner, and forgets what the last
+  player typed (recall, cursor, draft) when the seats change. A Save As of a world file asks the Plans-out limit
+  again when the destination is chosen, for the persona who opened it and for whoever is signed in then; a refusal
+  writes nothing.
+
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, household commitment or
 "home", scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
 shows something readable. The **household commitment** is HMAC-SHA256(install id, "axenstax-household-v1"), never the
