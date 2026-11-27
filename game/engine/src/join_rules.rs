@@ -12,11 +12,13 @@
 //!   signed-in player) where `LanPlay` is allowed and seats nobody where it is not.
 //! - **The joiner's arms** ([`verdict`], one [`Arm`] per way into somebody else's world, and the two
 //!   host actions and the invite re-mint). Every arm first asks the limits "play in other people's
-//!   worlds" / "host for others". A join to a host whose persona is verified goes ahead only when
-//!   that persona is in the joiner's book, on every machine. A join with no proven host (a room
-//!   code, an unpinned address, a Keep) is refused for a player who is not an admin on a machine
-//!   that has one, and unchanged elsewhere. "Games on this network" is refused where `LanPlay` is
-//!   off.
+//!   worlds" / "host for others". An online contact or invite join goes ahead only when the host
+//!   persona it verified is in the joiner's book, on every machine, and (at `Ready`, [`at_ready`])
+//!   is the persona the player chose to call. A pinned dedicated server, and a join continued to a
+//!   new host after a world handover, are book-checked only for a player who is not an admin on a
+//!   machine that has one, and keep today's rule elsewhere (decisions D-G3a-3 and D-G3a-4). A join
+//!   with no proven host (a room code, an unpinned address, a Keep) is refused for that same
+//!   player, and unchanged elsewhere. "Games on this network" is refused where `LanPlay` is off.
 //!
 //! Every answer is read from the household files at the question ([`Here::now`], and
 //! [`HostDoors::admits`] opens the store per join): nothing is cached at a join or a start.
@@ -40,6 +42,9 @@ pub const NO_PLAY_ELSEWHERE: &str = "An admin of this computer has turned off pl
 pub const NO_HOSTING: &str = "An admin of this computer has turned off hosting for others.";
 /// The limit "send Plans out to files".
 pub const NO_PLANS_OUT: &str = "An admin of this computer has turned off sending Plans out to files.";
+/// A contact join answered by a persona that is not the contact the player called (a sibling
+/// signed in on the friend's shared computer).
+pub const NOT_WHO_YOU_CALLED: &str = "Someone else answered on your friend's computer, so you didn't join.";
 /// What a joiner a door turned away is told. One sentence for every door, so it says nothing
 /// about the host's household or book.
 pub const DOOR_SHUT: &str = "The host hasn't let you into this world.";
@@ -163,11 +168,16 @@ pub enum Arm {
     /// A dedicated server by address, with no operator pinned.
     UnpinnedAddress,
     /// A dedicated server whose operator the joiner pinned (`#op=`, `axenstax://<npub>`): the
-    /// server's identity proof must chain to this persona, or the join is refused.
+    /// server's identity proof must chain to this persona, or the join is refused. Book-checked
+    /// only for a player who is not an admin on a machine that has one (D-G3a-3).
     PinnedServer { operator: [u8; 32] },
     /// An online contact or invite join: at its start the persona the contact row or invite
     /// names, at `Ready` the persona the join verified.
     OnlineHost { host: [u8; 32] },
+    /// An invite join continued to the world's new host after a world handover, at `Ready`: the
+    /// joiner did not pick this host, so it is book-checked only for a player who is not an admin
+    /// on a machine that has one (D-G3a-4).
+    ContinuedHost { host: [u8; 32] },
 }
 
 impl Arm {
@@ -213,6 +223,12 @@ impl Here {
             PlayerRef::NoPersona => false,
         }
     }
+
+    /// A player who is not an admin, on a machine that has one (signed out counts as not an
+    /// admin; an unreadable membership has an admin and nobody who is one).
+    fn household_applies(&self) -> bool {
+        self.household.has_admin() && !self.is_admin()
+    }
 }
 
 /// The answer for `arm`: `Ok` goes ahead; `Err` is the sentence the player is shown.
@@ -235,14 +251,43 @@ pub fn verdict(arm: Arm, here: &Here) -> Result<(), &'static str> {
             }
         }
         Arm::RoomCode | Arm::Keep | Arm::UnpinnedAddress => {
-            if h.has_admin() && !here.is_admin() {
+            if here.household_applies() {
                 Err(NEEDS_TURN_ON)
             } else {
                 Ok(())
             }
         }
-        Arm::PinnedServer { operator: host } | Arm::OnlineHost { host } => in_my_book(here, &host),
+        Arm::OnlineHost { host } => in_my_book(here, &host),
+        Arm::PinnedServer { operator } => in_the_households_book(here, &operator),
+        Arm::ContinuedHost { host } => in_the_households_book(here, &host),
     }
+}
+
+/// [`in_my_book`] for a player who is not an admin on a machine that has one; today's rule
+/// (go ahead) elsewhere.
+fn in_the_households_book(here: &Here, host: &[u8; 32]) -> Result<(), &'static str> {
+    if here.household_applies() {
+        in_my_book(here, host)
+    } else {
+        Ok(())
+    }
+}
+
+/// The answer at an online join's `Ready`, read again from the files then (a revoke while the
+/// join was connecting counts): `chosen` is the persona the player called (the contact row's, or
+/// the invite's host), `verified` the persona the host's answer proved, `continued` whether the
+/// join followed the invite to a new host after a world handover (`OnlineJoin::continuation`).
+/// A verified host that is not the chosen one is refused (a sibling answering on a shared
+/// computer), unless a handover moved the world to it.
+pub fn at_ready(chosen: Option<[u8; 32]>, verified: [u8; 32], continued: bool, here: &Here) -> Result<(), &'static str> {
+    let arm = if chosen == Some(verified) {
+        Arm::OnlineHost { host: verified }
+    } else if continued {
+        Arm::ContinuedHost { host: verified }
+    } else {
+        return Err(NOT_WHO_YOU_CALLED);
+    };
+    verdict(arm, here)
 }
 
 /// A verified host persona must be in the joiner's book (for a player who is not an admin,
@@ -258,6 +303,11 @@ fn in_my_book(here: &Here, host: &[u8; 32]) -> Result<(), &'static str> {
 /// [`verdict`] on this machine now. What every arm in the game loop calls.
 pub fn gate(arm: Arm) -> Result<(), &'static str> {
     verdict(arm, &Here::now())
+}
+
+/// [`at_ready`] on this machine now. What the game loop's `JoinStep::Ready` calls.
+pub fn ready_gate(chosen: Option<[u8; 32]>, verified: [u8; 32], continued: bool) -> Result<(), &'static str> {
+    at_ready(chosen, verified, continued, &Here::now())
 }
 
 /// The limit "send Plans out to files", for whoever is signed in on `household`: a world file

@@ -127,6 +127,9 @@ pub struct OnlineJoin {
     transport: Option<Box<dyn ClientTransport>>,
     phase: Phase,
     continuation: Option<crate::handover::live::continuation::Resolved>,
+    /// The persona the player chose to call (the contact row's, or the invite's host), set by
+    /// the game loop after `start`; compared with the verified host at `Ready` (Tier 3 S10a).
+    chosen_host: Option<[u8; 32]>,
 }
 
 impl OnlineJoin {
@@ -235,6 +238,7 @@ impl OnlineJoin {
             transport: None,
             phase: Phase::Waiting,
             continuation,
+            chosen_host: None,
         })
     }
 
@@ -267,6 +271,24 @@ impl OnlineJoin {
 
     pub(crate) fn continuation(&self) -> Option<&crate::handover::live::continuation::Resolved> {
         self.continuation.as_ref()
+    }
+
+    /// Record the persona the player chose to call (Tier 3 S10a; see `join_rules::at_ready`).
+    pub(crate) fn choose_host(&mut self, persona: [u8; 32]) {
+        self.chosen_host = Some(persona);
+    }
+
+    /// The persona the player chose to call, if the caller recorded one.
+    pub(crate) fn chosen_host(&self) -> Option<[u8; 32]> {
+        self.chosen_host
+    }
+
+    /// Whether this join followed its invite to a new host after a world handover: the
+    /// continuation's current authority is not the invite's own host.
+    pub(crate) fn handed_over(&self) -> bool {
+        self.continuation
+            .as_ref()
+            .is_some_and(|r| r.authority().is_ok_and(|a| a.persona() != r.root.persona()))
     }
 
     /// What an accepted answer verified about the host, for

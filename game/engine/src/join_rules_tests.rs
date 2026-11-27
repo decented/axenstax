@@ -101,25 +101,115 @@ fn a_server_that_cannot_prove_its_operator_is_refused() {
     assert!(matches!(outcome, crate::server_identity::proof::ServerAuthOutcome::Refused(_)));
 }
 
+/// D-G3a-3: a pinned server is book-checked only for a player who is not an admin on a machine
+/// that has one; elsewhere today's rule (the pin proof) stands.
 #[test]
 fn a_server_whose_operator_is_not_a_contact_cannot_be_joined() {
     let op = Keys::generate().public_key();
     let npub = nostr::ToBech32::to_bech32(&op).unwrap();
     assert_eq!(Arm::pinned(&npub), Arm::PinnedServer { operator: op.to_bytes() });
-    // Every machine: an operator who is not a friend (a Ken pin, a visit row) is refused.
+    let not_friends = [vec![], vec![friend(op.to_bytes(), Tier::Ken)], vec![friend(op.to_bytes(), Tier::Stranger)]];
+    // A machine with no admin: the pin goes ahead whatever the book, signed in or out.
     let mut open = Rig::new("g3a-pinned-open");
     let me = Some(Keys::generate().public_key());
-    for book in [vec![], vec![friend(op.to_bytes(), Tier::Ken)], vec![friend(op.to_bytes(), Tier::Stranger)]] {
-        assert_eq!(verdict(Arm::pinned(&npub), &here(&mut open, me, book)), Err(HOST_NOT_A_FRIEND));
+    for book in not_friends.clone() {
+        assert_eq!(verdict(Arm::pinned(&npub), &here(&mut open, me, book.clone())), Ok(()), "no admin");
+        assert_eq!(verdict(Arm::pinned(&npub), &here(&mut open, None, book)), Ok(()), "no admin, signed out");
     }
-    assert_eq!(verdict(Arm::pinned(&npub), &here(&mut open, me, vec![friend(op.to_bytes(), Tier::Kith)])), Ok(()));
-    // A child's friend counts once an admin has approved it.
+    // An administered machine: its admin keeps today's rule too.
     let mut h = administered("g3a-pinned");
+    let admin = Some(h.admin.public_key());
+    for book in not_friends.clone() {
+        assert_eq!(verdict(Arm::pinned(&npub), &here(&mut h.rig, admin, book)), Ok(()), "the admin");
+    }
+    // A child (and a signed-out seat): an operator who is not a friend is refused.
+    for book in not_friends {
+        let child = here(&mut h.rig, Some(h.child), book.clone());
+        assert_eq!(verdict(Arm::pinned(&npub), &child), Err(HOST_NOT_A_FRIEND), "a child");
+        assert_eq!(verdict(Arm::pinned(&npub), &here(&mut h.rig, None, book)), Err(HOST_NOT_A_FRIEND), "signed out");
+    }
+    // A child's friend counts once an admin has approved it.
     let book = vec![friend(op.to_bytes(), Tier::Kin)];
     let before = here(&mut h.rig, Some(h.child), book.clone());
     assert_eq!(verdict(Arm::pinned(&npub), &before), Err(crate::persona_gate::CONTACT_NEEDS_YES));
     h.rig.add(&h.admin, Body::Approve { subject: h.child, contact: Some(op) }).unwrap();
     assert_eq!(verdict(Arm::pinned(&npub), &here(&mut h.rig, Some(h.child), book)), Ok(()));
+}
+
+/// D-G3a-4: a join that followed its invite to a new host after a world handover is
+/// book-checked at `Ready` only for a player who is not an admin on a machine that has one. The
+/// first `Ready` of an ordinary join keeps decision 16 on every machine.
+#[test]
+fn a_join_continued_after_a_handover_is_book_checked_only_for_a_child() {
+    let original = Keys::generate().public_key();
+    let successor = Keys::generate().public_key();
+    let (o, s) = (original.to_bytes(), successor.to_bytes());
+    let book = vec![friend(o, Tier::Kith)];
+    // No admin: the new host need not be a friend (the joiner did not pick it).
+    let mut open = Rig::new("g3a-continued-open");
+    let me = Some(Keys::generate().public_key());
+    assert_eq!(at_ready(Some(o), s, true, &here(&mut open, me, book.clone())), Ok(()), "no admin");
+    assert_eq!(at_ready(Some(o), s, true, &here(&mut open, None, Vec::new())), Ok(()), "no admin, signed out");
+    // An ordinary first `Ready` (the host did not move) is still book-checked there.
+    assert_eq!(at_ready(Some(s), s, false, &here(&mut open, me, book.clone())), Err(HOST_NOT_A_FRIEND));
+    assert_eq!(at_ready(Some(s), s, true, &here(&mut open, me, book.clone())), Err(HOST_NOT_A_FRIEND));
+    // The admin of an administered machine: today's rule.
+    let mut h = administered("g3a-continued");
+    let admin = Some(h.admin.public_key());
+    assert_eq!(at_ready(Some(o), s, true, &here(&mut h.rig, admin, book.clone())), Ok(()), "the admin");
+    // A child: the new host must be an approved friend.
+    h.rig.add(&h.admin, Body::Approve { subject: h.child, contact: Some(original) }).unwrap();
+    let child = Some(h.child);
+    assert_eq!(at_ready(Some(o), o, false, &here(&mut h.rig, child, book.clone())), Ok(()), "the original host");
+    assert_eq!(at_ready(Some(o), s, true, &here(&mut h.rig, child, book.clone())), Err(HOST_NOT_A_FRIEND));
+    let both = vec![friend(o, Tier::Kith), friend(s, Tier::Kith)];
+    assert_eq!(
+        at_ready(Some(o), s, true, &here(&mut h.rig, child, both.clone())),
+        Err(crate::persona_gate::CONTACT_NEEDS_YES)
+    );
+    h.rig.add(&h.admin, Body::Approve { subject: h.child, contact: Some(successor) }).unwrap();
+    assert_eq!(at_ready(Some(o), s, true, &here(&mut h.rig, child, both)), Ok(()));
+}
+
+/// Review item 5: a contact join answered by another persona (a sibling signed in on the
+/// friend's shared computer, with the same runtime key) is refused at `Ready`, on every machine
+/// and even where the sibling is a friend too.
+#[test]
+fn a_sibling_answering_on_a_shared_computer_is_refused() {
+    let called = Keys::generate().public_key().to_bytes();
+    let sibling = Keys::generate().public_key().to_bytes();
+    let book = vec![friend(called, Tier::Kith), friend(sibling, Tier::Kin)];
+    let mut open = Rig::new("g3a-sibling-open");
+    let me = Some(Keys::generate().public_key());
+    let open_here = here(&mut open, me, book.clone());
+    assert_eq!(at_ready(Some(called), sibling, false, &open_here), Err(NOT_WHO_YOU_CALLED));
+    assert_eq!(at_ready(Some(called), called, false, &open_here), Ok(()));
+    // Nothing recorded as chosen is refused the same way (fail closed).
+    assert_eq!(at_ready(None, called, false, &open_here), Err(NOT_WHO_YOU_CALLED));
+    // The admin of an administered machine too.
+    let mut h = administered("g3a-sibling");
+    let admin = here(&mut h.rig, Some(h.admin.public_key()), book);
+    assert_eq!(at_ready(Some(called), sibling, false, &admin), Err(NOT_WHO_YOU_CALLED));
+}
+
+/// Review item 5: approval is read again at `Ready`, so a revoke while the join was connecting
+/// stops it before the visit is recorded or the transport attached.
+#[test]
+fn a_revoke_while_connecting_stops_the_join_at_ready() {
+    let mut h = administered("g3a-ready-revoke");
+    let host = Keys::generate().public_key();
+    let approval = h.rig.signed(&h.admin, Body::Approve { subject: h.child, contact: Some(host) });
+    let id = approval.id;
+    h.rig.store.add_record(approval).unwrap();
+    let book = vec![friend(host.to_bytes(), Tier::Kith)];
+    let at_start = here(&mut h.rig, Some(h.child), book.clone());
+    assert_eq!(verdict(Arm::OnlineHost { host: host.to_bytes() }, &at_start), Ok(()), "the join starts");
+    h.rig.add(&h.admin, Body::Revoke { record: id }).unwrap();
+    let then = here(&mut h.rig, Some(h.child), book);
+    assert_eq!(
+        at_ready(Some(host.to_bytes()), host.to_bytes(), false, &then),
+        Err(crate::persona_gate::CONTACT_NEEDS_YES)
+    );
 }
 
 #[test]
@@ -181,8 +271,15 @@ fn the_play_limit_holds_at_every_join_arm() {
     let op = Keys::generate().public_key();
     let npub = nostr::ToBech32::to_bech32(&op).unwrap();
     let book = vec![friend(op.to_bytes(), Tier::Kith)];
-    let joins =
-        [Arm::RoomCode, Arm::LanRoom, Arm::Keep, Arm::UnpinnedAddress, Arm::pinned(&npub), Arm::OnlineHost { host: op.to_bytes() }];
+    let joins = [
+        Arm::RoomCode,
+        Arm::LanRoom,
+        Arm::Keep,
+        Arm::UnpinnedAddress,
+        Arm::pinned(&npub),
+        Arm::OnlineHost { host: op.to_bytes() },
+        Arm::ContinuedHost { host: op.to_bytes() },
+    ];
     let admin = Some(h.admin.public_key());
     for arm in joins {
         assert_eq!(verdict(arm, &here(&mut h.rig, admin, book.clone())), Ok(()), "{arm:?} before the limit");

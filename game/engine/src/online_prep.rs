@@ -354,6 +354,9 @@ pub enum OnlineIntent {
     /// Call somebody who is hosting.
     Join {
         host_runtime: [u8; 32],
+        /// The persona the player chose to call: the contact row's, or the invite's host. The
+        /// host a join verifies at `Ready` must be this one (Tier 3 S10a, `join_rules::at_ready`).
+        chosen_host: [u8; 32],
         bearer: Option<[u8; 16]>,
         /// Exact validated original invitation; contacts carry None.
         invite: Option<Box<crate::invite::Invite>>,
@@ -548,6 +551,7 @@ mod tests {
         let relays = vec!["wss://relay.trotters.cc".to_string()];
         let intent = OnlineIntent::Join {
             host_runtime: [1; 32],
+            chosen_host: [3; 32],
             bearer: Some([2; 16]),
             invite: None,
             display_name: "Rowan".to_string(),
@@ -661,6 +665,7 @@ mod tests {
         let mut pending = PendingPrep {
             intent: OnlineIntent::Join {
                 host_runtime: [1; 32],
+                chosen_host: [3; 32],
                 bearer: None,
                 invite: None,
                 display_name: "Rowan".to_string(),

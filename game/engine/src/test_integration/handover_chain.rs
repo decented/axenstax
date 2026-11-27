@@ -173,6 +173,7 @@ fn admission(
 ) -> crate::online_join::OnlineJoin {
     let intent = crate::online_prep::OnlineIntent::Join {
         host_runtime: original.host_runtime,
+        chosen_host: nostr::PublicKey::parse(&original.host_persona).unwrap().to_bytes(),
         bearer: Some(original.bearer),
         invite: Some(Box::new(original.clone())),
         display_name: original.world_name.clone(),

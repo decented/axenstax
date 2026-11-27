@@ -906,9 +906,11 @@ impl super::GameState {
     }
 
     /// Publish an offer and park the join for `poll_online` to drive. §5.2 step 2.
+    #[allow(clippy::too_many_arguments)] // the intent's fields, then the prepared socket
     fn start_online_join(
         &mut self,
         host_runtime: [u8; 32],
+        chosen_host: [u8; 32],
         bearer: Option<[u8; 16]>,
         display_name: String,
         invite_relays: Vec<String>,
@@ -947,7 +949,7 @@ impl super::GameState {
         // invite (see `online_prep::join_relays`).
         let relays = crate::online_prep::join_relays(&invite_relays, &settings.online_relays);
         let relay = crate::rendezvous::relay_client::MultiRelay::start(relays);
-        let join = crate::online_join::OnlineJoin::start_resolved(
+        let mut join = crate::online_join::OnlineJoin::start_resolved(
             identity,
             persona,
             Box::new(relay),
@@ -963,6 +965,8 @@ impl super::GameState {
             crate::online_prep::retire(relay);
             e
         })?;
+        // Tier 3 S10a: the persona the player called, compared with the verified host at `Ready`.
+        join.choose_host(chosen_host);
         crate::online_prep::retire(self.online_join.replace((join, Instant::now())));
         Ok(())
     }
@@ -1025,12 +1029,19 @@ impl super::GameState {
                         OnlineIntent::Host { folder } => self.start_online_host(folder, prep),
                         OnlineIntent::Join {
                             host_runtime,
+                            chosen_host,
                             bearer,
                             display_name,
                             relays,
                             invite: _,
-                        } => self
-                            .start_online_join(host_runtime, bearer, display_name, relays, prep),
+                        } => self.start_online_join(
+                            host_runtime,
+                            chosen_host,
+                            bearer,
+                            display_name,
+                            relays,
+                            prep,
+                        ),
                     };
                     if let Err(e) = outcome {
                         log::error!("[online] could not start: {e}");
@@ -1097,11 +1108,13 @@ impl super::GameState {
             crate::online_join::JoinStep::Waiting
             | crate::online_join::JoinStep::Connecting { .. } => {}
             crate::online_join::JoinStep::Ready { world_name, host_persona } => {
-                // Tier 3 S10a (decision 16): the host this join verified must be in this
-                // player's book (for a non-admin, approved), and the limit "play in other
-                // people's worlds" still hold. Refused before the visit is recorded or the
-                // handshake starts.
-                if let Err(why) = crate::join_rules::gate(crate::join_rules::Arm::OnlineHost { host: host_persona }) {
+                // Tier 3 S10a (decision 16, D-G3a-4): the host this join verified must be the
+                // persona the player called (unless a world handover moved the world on) and in
+                // this player's book (for a non-admin, approved), and the limit "play in other
+                // people's worlds" still hold, read again now. Refused before the visit is
+                // recorded or the handshake starts.
+                let ready = crate::join_rules::ready_gate(join.chosen_host(), host_persona, join.handed_over());
+                if let Err(why) = ready {
                     crate::online_prep::retire(self.online_join.take());
                     if let Some(lease) = self.upnp_lease.take() {
                         lease.release();
@@ -10327,9 +10340,10 @@ impl super::GameState {
                     // through parse_connect_string. A pinned client refuses
                     // a server whose identity proof doesn't chain to that operator.
                     let parsed = crate::server_identity::connect::parse_connect_string(trimmed);
-                    // Tier 3 S10a: a pinned operator must be in this player's book (the
-                    // server's identity proof is then checked against that pin); with no
-                    // pin there is no proven host.
+                    // Tier 3 S10a: for a player who is not an admin on a machine that has
+                    // one, a pinned operator must be in their book (D-G3a-3; the server's
+                    // identity proof is then checked against that pin); with no pin there
+                    // is no proven host.
                     let gate = crate::join_rules::gate(match &parsed {
                         Ok(crate::server_identity::connect::ConnectInfo::Direct { operator_npub: Some(op), .. })
                         | Ok(crate::server_identity::connect::ConnectInfo::Resolve { operator_npub: op }) => {
@@ -10682,10 +10696,11 @@ impl super::GameState {
                             Instant::now() + std::time::Duration::from_secs(8),
                         ));
                     } else {
-                        match known.and_then(|c| c.runtime_pubkey) {
-                            Some(host_runtime) => {
+                        match known.and_then(|c| c.runtime_pubkey.map(|r| (r, c.pubkey))) {
+                            Some((host_runtime, chosen_host)) => {
                                 self.start_online_prep(crate::online_prep::OnlineIntent::Join {
                                     host_runtime,
+                                    chosen_host,
                                     // A contact needs no bearer: the host admits
                                     // them because of who they are.
                                     bearer: None,
@@ -10724,7 +10739,8 @@ impl super::GameState {
                             // `Ready` of the persona the join verified), and the limit
                             // "play in other people's worlds" holds.
                             let gate = match host_persona {
-                                Some(host) => crate::join_rules::gate(crate::join_rules::Arm::OnlineHost { host }),
+                                Some(host) => crate::join_rules::gate(crate::join_rules::Arm::OnlineHost { host })
+                                    .map(|()| host),
                                 None => Err(crate::join_rules::HOST_NOT_A_FRIEND),
                             };
                             // What every message about this call is written
@@ -10742,11 +10758,11 @@ impl super::GameState {
                                 .unwrap_or_else(|| {
                                     crate::friends_ui::short_npub(&inv.host_persona)
                                 });
-                            if let Err(why) = gate {
-                                self.online_toast(why, 8);
-                            } else {
-                                self.start_online_prep(crate::online_prep::OnlineIntent::Join {
+                            match gate {
+                                Err(why) => self.online_toast(why, 8),
+                                Ok(chosen_host) => self.start_online_prep(crate::online_prep::OnlineIntent::Join {
                                     host_runtime: inv.host_runtime,
+                                    chosen_host,
                                     bearer: Some(inv.bearer),
                                     invite: Some(Box::new(inv.clone())),
                                     display_name,
@@ -10754,7 +10770,7 @@ impl super::GameState {
                                     // relay settings would lose the handshake
                                     // whenever the two players' differ.
                                     relays: inv.relays.clone(),
-                                });
+                                }),
                             }
                         }
                         Err(e) => {

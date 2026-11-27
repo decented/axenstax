@@ -465,8 +465,12 @@ impl OnlineHost {
         self.book = book;
         self.book.retain(|c| !blocked.contains(&c.pubkey));
         self.approvals = approvals;
-        let new_book = &self.book;
+        // Tier 3 S10a: an invite guest this host's household approval no longer lets an invite
+        // admit (an approval withdrawn, or the household now applying) leaves the retained list
+        // and so this session's allowlist. A seated player is not removed here (G3b).
         let approvals = &self.approvals;
+        self.guests.retain(|pk| crate::online_admission::invite_may_admit(pk, approvals));
+        let new_book = &self.book;
         let guests = &self.guests;
         self.allowlist.retain(|pk| {
             !blocked.contains(pk)
@@ -1632,6 +1636,33 @@ pub(crate) mod tests {
         events.iter().any(|e| {
             matches!(e, HostEvent::Admitted { reason: AdmitReason::ByInvite, .. })
         })
+    }
+
+    /// Tier 3 S10a (review item 6): a book push whose household approval no longer lets an
+    /// invite admit a retained guest drops that guest from the retained list and the allowlist;
+    /// a guest the approval still names stays.
+    #[test]
+    fn an_invite_guest_whose_approval_is_withdrawn_leaves_the_retained_list() {
+        rt().block_on(async {
+            let hub = FakeRelayHub::new();
+            let (kept, dropped) = (Caller::new(), Caller::new());
+            let (mut host, host_runtime) = a_host(&hub, vec![]);
+            let first = host.invite().bearer;
+            let (events, _) = present(&mut host, &hub, &kept, &host_runtime, Some(first), NOW).await;
+            assert!(admitted_by_invite(&events), "{events:?}");
+            let second = host.mint_fresh_invite(NOW + 1).unwrap().bearer;
+            let (events, _) = present(&mut host, &hub, &dropped, &host_runtime, Some(second), NOW + 1).await;
+            assert!(admitted_by_invite(&events), "{events:?}");
+            let kept_pk = kept.persona.public_key().to_bytes();
+            let dropped_pk = dropped.persona.public_key().to_bytes();
+            assert!(host.access_policy().0.admits(&kept_pk) && host.access_policy().0.admits(&dropped_pk));
+
+            // The household now applies to this host and approves only `kept`.
+            host.set_book(vec![], vec![], Approvals::Needed { switch_on: true, approved: vec![kept_pk] });
+            assert!(host.access_policy().0.admits(&kept_pk), "an approved guest stays");
+            assert!(!host.access_policy().0.admits(&dropped_pk), "a guest no longer approved leaves");
+            assert!(!host.allowlist().contains(&dropped_pk) && host.allowlist().contains(&kept_pk));
+        });
     }
 
     #[test]
