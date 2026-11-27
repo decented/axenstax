@@ -112,10 +112,12 @@ impl HeadlessGame {
         }
     }
 
-    /// Pump `n` real frames (UI logic + time-based ticks, no paint).
+    /// Pump `n` real frames (UI logic + time-based ticks, no paint). Each frame runs in every mode,
+    /// the lobby and the pause menu included: the Menu/Paused idle cap is cleared before it
+    /// ([`crate::GameState::harness_frame`]), so a back-to-back call is never skipped.
     pub(crate) fn frames(&mut self, n: u32) {
         for _ in 0..n {
-            self.state.update_and_render();
+            self.state.harness_frame();
         }
     }
 
