@@ -1478,6 +1478,11 @@ impl super::GameState {
             }
             self.online_toast(why, 10);
         }
+        // Review fix D-R6: whoever is already seated is asked again, by the door they came in by
+        // (after the close above, so a closed world says so in its own words).
+        if let Some(server) = self.hosted_server.as_mut() {
+            server.recheck_seated();
+        }
     }
 
     /// Stop hosting/joining online: give the router its port back, close the

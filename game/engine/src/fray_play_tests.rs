@@ -897,3 +897,102 @@ fn a_revoke_while_hosting_closes_the_door_and_drops_joiners() {
     assert!(server.server.players.iter().all(|p| !(p.connected && p.verified_pubkey == Some(friend_pk))));
     assert_eq!(close_hosting_if_refused(&here(&mut house), false, false, Some(&mut server)), None, "said once");
 }
+
+/// Join over `transport` signed as `keys`, and keep the client (seated).
+fn seat(server: &mut HostedServer, transport: FrayClientTransport, keys: &Keys) -> RemoteClient {
+    let mut client = RemoteClient::connect_authed_on_transport(
+        Box::new(transport),
+        "Visitor",
+        driver(keys.clone(), Arc::new(Mutex::new(None)), None),
+        None,
+    );
+    settle(server, &mut client);
+    assert!(client.is_connected(), "seated: {}", state_name(&client.state));
+    client
+}
+
+/// Whether `keys` is seated in `server` now.
+fn seated(server: &HostedServer, keys: &Keys) -> bool {
+    let pk = keys.public_key().to_bytes();
+    server.server.players.iter().any(|p| p.connected && p.verified_pubkey == Some(pk))
+}
+
+/// `client` was let go with the doors' one sentence (within a second: well before this rig's
+/// client would be let go of its own accord).
+fn let_go_by_the_door(server: &mut HostedServer, client: &mut RemoteClient) {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while client.is_connected() && Instant::now() < deadline {
+        server.tick();
+        client.poll();
+        thread::sleep(Duration::from_millis(5));
+    }
+    let ConnectionState::Failed(why) = &client.state else {
+        panic!("the visitor's client was let go: {}", state_name(&client.state));
+    };
+    assert!(why.contains(DOOR_SHUT), "released by the door, with its line: {why}");
+}
+
+/// Review fix D-R6, the code door: an admin withdraws their yes to the host's friend while the
+/// friend is already in the world. At the next household change the friend is asked again, by the
+/// door they came in by, and let go; an unrelated change lets them stay.
+#[test]
+fn withdrawing_a_friends_approval_lets_a_seated_code_visitor_go() {
+    let hub = FakeRelayHub::new();
+    let cfg = test_cfg();
+    let mut house = HostHouse::new();
+    let admin = Keys::generate();
+    house.rig.claim(&admin).unwrap();
+    let host_pk = house.host.public_key();
+    house.rig.add(&admin, Body::Approve { subject: host_pk, contact: None }).unwrap();
+    let friend = Keys::generate();
+    house.befriend(&friend);
+    let yes = house.rig.signed(&admin, Body::Approve { subject: host_pk, contact: Some(friend.public_key()) });
+    let yes_id = yes.id;
+    house.rig.store.add_record(yes).unwrap();
+    let mut server = start_host(&house, |room| host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client()))));
+    let typed = decented_net::room::display_code(server.fray_room().expect("a Fray room").handle().code());
+    let join = PendingJoin::over(join_with_relay(&cfg, &Identity::ephemeral(), &typed, Box::new(hub.client())), typed);
+    let transport = reach_host(&mut server, join);
+    let mut client = seat(&mut server, transport, &friend);
+
+    // Control: a yes to somebody else changes nothing for the friend.
+    house.rig.add(&admin, Body::Approve { subject: host_pk, contact: Some(Keys::generate().public_key()) }).unwrap();
+    server.recheck_seated();
+    assert!(seated(&server, &friend), "an unrelated change: the friend stays");
+
+    house.rig.add(&admin, Body::Revoke { record: yes_id }).unwrap();
+    server.recheck_seated();
+    assert!(!seated(&server, &friend), "the friend is out of the world at once");
+    let_go_by_the_door(&mut server, &mut client);
+}
+
+/// Review fix D-R6, the LAN door: an admin turns `LanPlay` off while a signed-in player who came in
+/// over the LAN is in the world. At the next household change they are let go; an unrelated change
+/// lets them stay.
+#[test]
+fn turning_lan_play_off_lets_a_seated_lan_visitor_go() {
+    let cfg = test_cfg();
+    let mut house = HostHouse::new();
+    let admin = Keys::generate();
+    house.rig.claim(&admin).unwrap();
+    let line = house.rig.signed(
+        &admin,
+        Body::Grant { subject: None, capability: Capability::LanPlay, scope: GrantScope::Standing, expires: None },
+    );
+    let line_id = line.id;
+    house.rig.store.add_record(line).unwrap();
+    let mut server = start_host(&house, |room| host(&cfg, &Identity::ephemeral(), room));
+    let neighbour = Keys::generate();
+    let transport = dial_lan(&mut server, &cfg);
+    let mut client = seat(&mut server, transport, &neighbour);
+
+    // Control: a yes to somebody changes nothing at the LAN door.
+    house.rig.add(&admin, Body::Approve { subject: Keys::generate().public_key(), contact: None }).unwrap();
+    server.recheck_seated();
+    assert!(seated(&server, &neighbour), "an unrelated change: the LAN visitor stays");
+
+    house.rig.add(&admin, Body::Revoke { record: line_id }).unwrap();
+    server.recheck_seated();
+    assert!(!seated(&server, &neighbour), "the LAN visitor is out of the world at once");
+    let_go_by_the_door(&mut server, &mut client);
+}

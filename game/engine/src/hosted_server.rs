@@ -2079,6 +2079,17 @@ impl HostedServer {
         &self.blocklist
     }
 
+    /// Tier 3 S10a (review fix D-R6): ask every seated joiner again, now, the
+    /// question its join was asked: the access policy and, on a Fray host, the
+    /// door it came in by, for its verified key, read from the household as it
+    /// stands. The household watch calls this on every household change (an
+    /// approval withdrawn, `LanPlay` turned off), which changes neither the
+    /// allowlist nor the blocklist, so `set_access_policy` would not.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn recheck_seated(&mut self) {
+        self.enforce_access_policy();
+    }
+
     /// Re-run the join decision over every seated joiner and release those it
     /// now refuses, telling them why. Local slots are not subject to it, and a
     /// slot still in its handshake has not been decided yet: its join will be,
@@ -2102,6 +2113,19 @@ impl HostedServer {
             let pubkey = self.server.players[slot].verified_pubkey;
             let verdict =
                 crate::access_policy::decide_access(pubkey, &self.blocklist, &self.allow, self.require_signin);
+            // Tier 3 S10a (D-R6): a Fray host's door is asked again too, after the policy (so a
+            // block or a closed world keeps its own line), for the door this joiner came in by.
+            let door_shut = verdict.is_ok()
+                && self.doors.as_ref().is_some_and(|doors| {
+                    doors.admits(self.transports[slot].door(), pubkey.as_ref(), crate::keeps::unix_now()).is_err()
+                });
+            if door_shut {
+                log::info!("Doors: removing slot {slot} (its door no longer admits it)");
+                if let Some(left) = self.release_slot(slot, Some(crate::join_rules::DOOR_SHUT)) {
+                    self.send_to_joined_except(slot, &left);
+                }
+                continue;
+            }
             if let Err(why) = verdict {
                 log::info!("Access policy: removing slot {slot} ({why:?})");
                 // Tier 3 S10a (G4a): a world closed by the host's household says so, not the
