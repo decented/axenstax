@@ -160,6 +160,14 @@ pub fn contact_row_label(c: &Contact) -> String {
     short_npub(&npub)
 }
 
+/// The look-alike warning for a contact row (Tier 3 S10 decision 12): `Some` when the row's name looks
+/// like another name in `known` that belongs to a different key. A row with no name shows a key, not a
+/// name, and never warns.
+pub fn contact_row_note(c: &Contact, known: &crate::look_alike::Known) -> Option<String> {
+    let name = c.display_name.as_deref().filter(|n| !n.trim().is_empty())?;
+    crate::look_alike::note(known, name, &c.pubkey)
+}
+
 /// The one-line explanation under the "Friends" heading. Pinned by a test so it
 /// cannot drift into discovery or social-network framing (CLAUDE.md red lines
 /// 1 and 4).
@@ -258,7 +266,9 @@ pub fn shows_in_friends(c: &Contact) -> bool {
 pub fn connected_label(display_name: &str, persona: Option<&[u8; 32]>, book: &[Contact]) -> String {
     if let Some(pk) = persona {
         if let Some(c) = crate::contacts::find(book, pk) {
-            return contact_row_label(c);
+            // Tier 3 S10 decision 12: a name that looks like another contact's, under another key.
+            let note = contact_row_note(c, &crate::look_alike::Known::from_book(book));
+            return crate::look_alike::with_note(&contact_row_label(c), note.as_deref());
         }
         if let Some(npub) = nostr::PublicKey::from_slice(pk)
             .ok()
@@ -280,18 +290,33 @@ pub fn connected_label(display_name: &str, persona: Option<&[u8; 32]>, book: &[C
 /// When the only name we have for the host IS the world's name — a link pasted
 /// from somebody who isn't in the book yet — saying it twice ("Joined Ivy's
 /// Hollow at Ivy's Hollow's.") reads as a bug, so it is said once.
-pub fn joined_toast(world_name: &str, host_name: &str) -> String {
+///
+/// `look_alike` is the host's look-alike warning (Tier 3 S10 decision 12, [`crate::look_alike::note`]):
+/// when the host's name looks like another contact's under a different key, the toast says so.
+pub fn joined_toast(world_name: &str, host_name: &str, look_alike: Option<&str>) -> String {
     let world = if world_name.trim().is_empty() {
         "the world"
     } else {
         world_name.trim()
     };
     let host = host_name.trim();
-    if host.is_empty() || host == world {
+    let said = if host.is_empty() || host == world {
         format!("Joined {world}.")
     } else {
         format!("Joined {world} at {host}\u{2019}s.")
+    };
+    match look_alike {
+        Some(note) => format!("{said} {note}."),
+        None => said,
     }
+}
+
+/// The toast for a join that went ahead: [`joined_toast`] with the host's look-alike warning
+/// (Tier 3 S10 decision 12) worked out from `book`, the joining player's contacts.
+pub fn joined_toast_for(world_name: &str, host_name: &str, host: &[u8; 32], book: &[Contact]) -> String {
+    let known = crate::look_alike::Known::from_book(book);
+    let note = crate::look_alike::note(&known, host_name, host);
+    joined_toast(world_name, host_name, note.as_deref())
 }
 
 // ---------------------------------------------------------------------------
@@ -423,13 +448,14 @@ pub fn draw_friends_section(ui: &mut egui::Ui, state: &mut crate::menu::MenuStat
 
     // Snapshot so the row loop can stage an action without holding a
     // borrow of `state`.
-    let rows: Vec<(String, String, bool)> = state
+    let known = crate::look_alike::Known::from_book(&state.contacts);
+    let rows: Vec<(String, String, bool, Option<String>)> = state
         .contacts
         .iter()
         .filter(|c| shows_in_friends(c))
-        .map(|c| (hex::encode(c.pubkey), contact_row_label(c), can_join(c, &state.approvals)))
+        .map(|c| (hex::encode(c.pubkey), contact_row_label(c), can_join(c, &state.approvals), contact_row_note(c, &known)))
         .collect();
-    for (persona_hex, label, joinable) in rows {
+    for (persona_hex, label, joinable, note) in rows {
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), m.hit()),
             egui::Layout::right_to_left(egui::Align::Center),
@@ -445,6 +471,10 @@ pub fn draw_friends_section(ui: &mut egui::Ui, state: &mut crate::menu::MenuStat
                 });
             },
         );
+        // Tier 3 S10 decision 12: a look-alike of another friend's name, under another key.
+        if let Some(note) = note {
+            ui.label(egui::RichText::new(note).size(m.px(11.0)).color(egui::Color32::from_rgb(230, 190, 120)));
+        }
         ui.add_space(m.px(6.0));
     }
 
@@ -795,7 +825,7 @@ mod tests {
     #[test]
     fn the_joined_toast_is_the_spec_sentence() {
         assert_eq!(
-            joined_toast("Ivy's Hollow", "Rowan"),
+            joined_toast("Ivy's Hollow", "Rowan", None),
             "Joined Ivy's Hollow at Rowan\u{2019}s."
         );
     }
@@ -805,12 +835,12 @@ mod tests {
         // A pasted invite from somebody not in the book has only ONE human word
         // in it — the world's name. "Joined X at X's." reads as a bug.
         assert_eq!(
-            joined_toast("Ivy's Hollow", "Ivy's Hollow"),
+            joined_toast("Ivy's Hollow", "Ivy's Hollow", None),
             "Joined Ivy's Hollow."
         );
-        assert_eq!(joined_toast("Ivy's Hollow", "  "), "Joined Ivy's Hollow.");
+        assert_eq!(joined_toast("Ivy's Hollow", "  ", None), "Joined Ivy's Hollow.");
         assert_eq!(
-            joined_toast("", "Rowan"),
+            joined_toast("", "Rowan", None),
             "Joined the world at Rowan\u{2019}s."
         );
     }
@@ -823,7 +853,7 @@ mod tests {
             friends_empty_line().to_string(),
             your_address_lead().to_string(),
             add_friend_lead().to_string(),
-            joined_toast("Ivy's Hollow", "Rowan"),
+            joined_toast("Ivy's Hollow", "Rowan", None),
             connected_label("", None, &[]),
             "Nobody here yet.".to_string(),
         ];

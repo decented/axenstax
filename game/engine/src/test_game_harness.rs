@@ -231,6 +231,9 @@ mod tests {
     #[path = "chat_world.rs"]
     mod chat_world;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "look_alike.rs"]
+    mod look_alike;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "trials_island.rs"]
     mod trials_island;
     #[cfg(not(target_arch = "wasm32"))]

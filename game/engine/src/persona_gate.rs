@@ -257,6 +257,32 @@ pub fn ask_request(store: &mut HouseholdStore, persona: &PublicKey, now: u64) ->
     Request::new(&store.install_id(), now, Body::Approve { subject: *persona, contact: None })
 }
 
+/// The lines a request to sign is shown with on the admin page and the approval prompt: the plain
+/// sentence the signer shows (unchanged: what is shown is what is signed), then, for each persona the
+/// request names whose name `known` holds, the look-alike warning when that name looks like another
+/// known name under a different key (Tier 3 S10 decision 12).
+pub fn prompt_lines(request: &Request, known: &crate::look_alike::Known) -> Vec<String> {
+    let named: Vec<PublicKey> = match &request.body {
+        Body::AdminAdd { subject, .. } | Body::AdminRemove { subject } | Body::Approve { subject, contact: None } => {
+            vec![*subject]
+        }
+        Body::Approve { subject, contact: Some(c) } => vec![*subject, *c],
+        Body::Grant { subject: Some(s), .. } | Body::Limits { subject: Some(s), .. } => vec![*s],
+        Body::AdminsIKnow { keys } => keys.iter().copied().collect(),
+        _ => Vec::new(),
+    };
+    let mut lines = vec![request.sentence()];
+    for pk in named {
+        let key = pk.to_bytes();
+        if let Some(name) = known.name_of(&key)
+            && let Some(note) = crate::look_alike::note(known, name, &key)
+        {
+            lines.push(format!("{name}: {note}"));
+        }
+    }
+    lines
+}
+
 // ─── Proof of possession ────────────────────────────────────────────────────
 
 /// The local challenge: kind 21236, a fresh nonce, the `axenstax-local-signin` audience, built for

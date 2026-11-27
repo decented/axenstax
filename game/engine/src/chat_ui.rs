@@ -342,6 +342,7 @@ fn draw_suggestions(
     font: &egui::FontId,
     view: &SuggestionView,
     rows: usize,
+    notes: &[(String, String)],
 ) -> Option<usize> {
     if view.candidates.is_empty() && view.hint.is_none() {
         return None;
@@ -372,10 +373,25 @@ fn draw_suggestions(
                     egui::RichText::new(&view.candidates[i]).color(colour).font(font.clone()),
                 )
                 .sense(egui::Sense::click());
+                let note = complete::note_for(notes, &view.candidates[i]);
                 let response = egui::Frame::new()
                     .fill(fill)
                     .inner_margin(egui::Margin::symmetric(4, 1))
-                    .show(ui, |ui| ui.add(label))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let response = ui.add(label);
+                            // Tier 3 S10 decision 12: a look-alike of a name the player knows.
+                            if let Some(note) = note {
+                                ui.label(
+                                    egui::RichText::new(note)
+                                        .color(egui::Color32::from_rgb(230, 190, 120))
+                                        .font(font.clone()),
+                                );
+                            }
+                            response
+                        })
+                        .inner
+                    })
                     .inner;
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     clicked = Some(i);
@@ -519,7 +535,7 @@ pub fn draw_chat(
                 ui.add_space(4.0);
                 // Tab-completion candidates, directly above the input line.
                 if let Some(view) = &view
-                    && let Some(i) = draw_suggestions(ui, &font, view, lay.suggestion_rows)
+                    && let Some(i) = draw_suggestions(ui, &font, view, lay.suggestion_rows, completion.map_or(&[][..], |c| c.roster_notes))
                 {
                     let picked = view.candidates[i].clone();
                     state.accept(view.replace_from, &picked);
@@ -887,6 +903,7 @@ mod tests {
                     op_level: crate::commands::OpLevel::Op,
                     registry,
                     roster_names: &[],
+                    roster_notes: &[],
                 };
                 draw_chat(ctx, state, 0, scale, Some(&comp));
             });

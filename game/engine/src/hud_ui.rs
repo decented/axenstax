@@ -38,9 +38,13 @@ pub const MIN_VIEWPORT_FOR_CRAFTING: u32 = 600;
 /// non-empty (multiplayer). Default-collapsed (just a title bar) so it stays
 /// unobtrusive until the user expands it. A guest / unverified joiner shows no
 /// npub. Fixed window id so the count in the title doesn't reset its state.
+///
+/// Tier 3 S10 decision 12: a handle that looks like a name `known` holds under another key says "A
+/// different person from the <name> you know" and the short key, under the handle.
 pub fn draw_player_inspect(
     ctx: &egui::Context,
     roster: &HashMap<u32, RemoteIdentity>,
+    known: &crate::look_alike::Known,
     cursor_captured: bool,
 ) {
     if roster.is_empty() {
@@ -62,6 +66,9 @@ pub fn draw_player_inspect(
         .show(ctx, |ui| {
             for (_slot, id) in entries {
                 ui.label(egui::RichText::new(&id.handle).strong().color(GOLD_TEXT));
+                if let Some(note) = crate::look_alike::note_for_npub(known, &id.handle, &id.npub) {
+                    ui.label(egui::RichText::new(note).small().color(egui::Color32::from_rgb(230, 190, 120)));
+                }
                 if id.npub.is_empty() {
                     ui.label(egui::RichText::new("guest — no verified npub").small().weak());
                 } else {

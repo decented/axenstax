@@ -113,13 +113,16 @@ pub struct Hearing {
     me: Option<[u8; 32]>,
     book: Vec<Contact>,
     approvals: Approvals,
+    /// The names in `book`, for the look-alike warning on a delivered line (decision 12).
+    known: crate::look_alike::Known,
 }
 
 impl Hearing {
     pub fn of(h: &Household, screen: &Screen, book: Vec<Contact>, file: Option<CommsLevel>, now: u64) -> Hearing {
         let level = screen_level(h, screen, file, now);
         let approvals = crate::persona_gate::approvals_for(h, screen.owner.as_ref());
-        Hearing { level, me: screen.owner.map(|pk| pk.to_bytes()), book, approvals }
+        let known = crate::look_alike::Known::from_book(&book);
+        Hearing { level, me: screen.owner.map(|pk| pk.to_bytes()), book, approvals, known }
     }
 
     /// This machine now, for a screen of `seats` seats (read once per batch of delivered lines).
@@ -143,6 +146,14 @@ impl Hearing {
                 Some(pk) => self.level == CommsLevel::Anyone || self.hears(&pk),
             },
         }
+    }
+
+    /// The look-alike warning for a delivered line (Tier 3 S10 decision 12): `Some` when the speaker's
+    /// name looks like a name this screen's contacts hold under another key. A system line has no
+    /// speaker, and the screen's own key never warns.
+    pub fn look_alike(&self, from: Option<[u8; 32]>, name: &str) -> Option<String> {
+        let key = from.filter(|pk| Some(*pk) != self.me)?;
+        crate::look_alike::note(&self.known, name, &key)
     }
 
     /// A contact this screen may hear: any tier but a stranger's, where household approval lets it.

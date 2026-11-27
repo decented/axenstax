@@ -9,7 +9,10 @@
 use crate::console_snapshot::ConsoleSnapshot;
 
 /// Draw the Operator panel for the latest received snapshot.
-pub fn draw_operator_panel(ui: &mut egui::Ui, snap: &ConsoleSnapshot) {
+///
+/// Tier 3 S10 decision 12: a connected player whose handle looks like a name `known` holds under
+/// another key gets "A different person from the <name> you know" and the short key under their row.
+pub fn draw_operator_panel(ui: &mut egui::Ui, snap: &ConsoleSnapshot, known: &crate::look_alike::Known) {
     ui.heading("Operator Console");
     ui.label(format!(
         "{}  ({}/{} players)",
@@ -47,6 +50,9 @@ pub fn draw_operator_panel(ui: &mut egui::Ui, snap: &ConsoleSnapshot) {
             format!("{} ({})", p.handle, p.npub)
         };
         ui.label(format!("  {who}"));
+        if let Some(note) = crate::look_alike::note_for_npub(known, &p.handle, &p.npub) {
+            ui.label(egui::RichText::new(format!("  {note}")).small().color(egui::Color32::from_rgb(230, 190, 120)));
+        }
     }
 }
 

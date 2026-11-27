@@ -1205,8 +1205,15 @@ impl super::GameState {
                         // later proposes is checked against exactly this.
                         self.set_joined_host(host_persona, host_runtime);
                         self.joined_continuation = continuation;
+                        // Tier 3 S10 decision 12: a host whose name looks like another contact's
+                        // (under another key) is called out in the toast.
                         self.online_toast(
-                            crate::friends_ui::joined_toast(&world_name, &host_name),
+                            crate::friends_ui::joined_toast_for(
+                                &world_name,
+                                &host_name,
+                                &host_persona,
+                                &crate::contacts::load_local_book(),
+                            ),
                             6,
                         );
                         self.pending_online_world = Some("remote_game".to_string());
@@ -22229,9 +22236,14 @@ impl super::GameState {
                 // no-ops). Lets a specific person be verified by their full npub.
                 if pidx == 0 {
                     if let Some(rc) = self.remote_client.as_ref() {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let known = self.known_names.get();
+                        #[cfg(target_arch = "wasm32")]
+                        let known = &crate::look_alike::Known::default();
                         crate::hud_ui::draw_player_inspect(
                             &self.renderer.egui.ctx,
                             rc.roster(),
+                            known,
                             self.input.cursor_captured,
                         );
                     }
@@ -22243,12 +22255,13 @@ impl super::GameState {
                     // can't trip the `wants_pointer_input()` gameplay gate.
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(snap) = self.operator_snapshot.as_ref() {
+                        let known_names = self.known_names.get();
                         egui::Window::new("Operator Console")
                             .default_open(false)
                             .resizable(true)
                             .interactable(!self.input.cursor_captured)
                             .show(&self.renderer.egui.ctx, |ui| {
-                                crate::operator_panel::draw_operator_panel(ui, snap);
+                                crate::operator_panel::draw_operator_panel(ui, snap, known_names);
                             });
                     }
                 }
@@ -22831,10 +22844,30 @@ impl super::GameState {
             .as_ref()
             .map(|c| c.roster().values().map(|who| who.handle.clone()).collect())
             .unwrap_or_default();
+        // Tier 3 S10 decision 12: a handle that looks like a name this persona knows under another
+        // key is drawn with its warning beside it in the completion list.
+        #[cfg(not(target_arch = "wasm32"))]
+        let roster_notes: Vec<(String, String)> = self
+            .remote_client
+            .as_ref()
+            .map(|c| {
+                let known = self.known_names.get();
+                c.roster()
+                    .values()
+                    .filter_map(|who| {
+                        crate::look_alike::note_for_npub(known, &who.handle, &who.npub)
+                            .map(|note| (who.handle.clone(), note))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        let roster_notes: Vec<(String, String)> = Vec::new();
         let completion = crate::commands::CompletionContext {
             op_level: crate::world_exit::local_command_op_level(self.remote_client.is_some()),
             registry: &self.cmd_registry,
             roster_names: &roster_names,
+            roster_notes: &roster_notes,
         };
         let chat_action = crate::chat_ui::draw_chat(
             &self.renderer.egui.ctx,
@@ -23696,7 +23729,8 @@ impl super::GameState {
             let hearing = (!pending_chat.is_empty()).then(|| crate::chat_rules::Hearing::now(self.players.len()));
             for deliver in &pending_chat {
                 if hearing.as_ref().is_some_and(|h| h.keeps(deliver.kind, deliver.from_pubkey)) {
-                    let line = Self::chat_line_for_delivery(deliver, self.tick_counter);
+                    let warning = hearing.as_ref().and_then(|h| h.look_alike(deliver.from_pubkey, &deliver.from_name));
+                    let line = Self::chat_line_for_delivery(deliver, self.tick_counter, warning.as_deref());
                     self.chat.push_log(line);
                 }
             }
@@ -25594,22 +25628,22 @@ impl super::GameState {
     /// build never receives a `ChatDeliverPacket` to convert (see
     /// `send_chat_line`).
     #[cfg(not(target_arch = "wasm32"))]
-    fn chat_line_for_delivery(
+    ///
+    /// `look_alike` is the speaker's look-alike warning (Tier 3 S10 decision 12,
+    /// [`crate::chat_rules::Hearing::look_alike`]); it sits between the name and the words, on the
+    /// same line, so it hides with the line when the seats change.
+    pub(crate) fn chat_line_for_delivery(
         deliver: &crate::protocol::ChatDeliverPacket,
         tick: u64,
+        look_alike: Option<&str>,
     ) -> crate::commands::ChatLine {
+        let said = || format!("{}: {}", crate::look_alike::with_note(&deliver.from_name, look_alike), deliver.text);
         match deliver.kind {
             crate::protocol::ChatWireKind::System => {
                 crate::commands::ChatLine::system(deliver.text.clone(), tick)
             }
-            crate::protocol::ChatWireKind::Player => crate::commands::ChatLine::player(
-                format!("{}: {}", deliver.from_name, deliver.text),
-                tick,
-            ),
-            crate::protocol::ChatWireKind::Room => crate::commands::ChatLine::room(
-                format!("{}: {}", deliver.from_name, deliver.text),
-                tick,
-            ),
+            crate::protocol::ChatWireKind::Player => crate::commands::ChatLine::player(said(), tick),
+            crate::protocol::ChatWireKind::Room => crate::commands::ChatLine::room(said(), tick),
         }
     }
 
