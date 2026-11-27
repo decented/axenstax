@@ -91,6 +91,18 @@ impl ChatState {
         }
     }
 
+    /// Forget what a player typed: the up-arrow recall, its cursor, the input line (any draft), a
+    /// line waiting to be sent and any Tab cycle. The log stays (the caller trims it). Used when
+    /// the seats at the screen change, so the next player cannot recall the last one's lines.
+    pub fn forget_typed(&mut self) {
+        self.history.clear();
+        self.history_cursor = None;
+        self.input.clear();
+        self.pending_submit = None;
+        self.cycle = None;
+        self.cursor_to_end = false;
+    }
+
     /// Forget everything chat holds: the log, the up-arrow history, the input
     /// line and any Tab cycle. Chat belongs to one world: entering a world
     /// (a new one, a load, the same world reloaded, the Workshop, a trial, or

@@ -9,6 +9,7 @@ use super::*;
 use crate::admin::test_rig::{now, Rig};
 use crate::admin::Body;
 use crate::capability::{Capability, GrantScope, Limit, SeatLimits};
+use crate::chat_ui::ChatState;
 use crate::comms::{speak_ok, CommsLevel, Tier};
 use crate::join_rules::tests::friend;
 use crate::protocol::ChatWireKind;
@@ -201,19 +202,71 @@ fn an_unidentified_seat_hides_all_chat_and_history() {
             line(ChatLineKind::System, "World saved"),
         ]
     };
+    let chat_with = |log: Vec<ChatLine>| ChatState { log, ..ChatState::new() };
     let mut seen = SeatsSeen::default();
-    let mut log = said();
-    seen.note(one(h.child), &mut log);
-    seen.note(one(h.child), &mut log);
-    assert_eq!(log.len(), 4, "the same seats keep their history");
-    seen.note(Screen { owner: Some(h.child), seats: 2 }, &mut log);
-    assert_eq!(log.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["World saved"], "a second seat sat down");
-    let mut log = said();
-    seen.note(Screen { owner: None, seats: 2 }, &mut log);
-    assert_eq!(log.len(), 1, "seat 0 signed out");
-    let mut log = said();
-    seen.note(one(Keys::generate().public_key()), &mut log);
-    assert_eq!(log.len(), 1, "another persona sat down at seat 0");
+    let mut chat = chat_with(said());
+    seen.note(one(h.child), &mut chat);
+    seen.note(one(h.child), &mut chat);
+    assert_eq!(chat.log.len(), 4, "the same seats keep their history");
+    seen.note(Screen { owner: Some(h.child), seats: 2 }, &mut chat);
+    assert_eq!(chat.log.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["World saved"], "a second seat sat down");
+    let mut chat = chat_with(said());
+    seen.note(Screen { owner: None, seats: 2 }, &mut chat);
+    assert_eq!(chat.log.len(), 1, "seat 0 signed out");
+    let mut chat = chat_with(said());
+    seen.note(one(Keys::generate().public_key()), &mut chat);
+    assert_eq!(chat.log.len(), 1, "another persona sat down at seat 0");
+}
+
+/// R3 (D-R9): a screen with no verified owner sends no chat from here, whatever the server would
+/// say; one with an owner and no limit still sends.
+#[test]
+fn a_screen_with_no_verified_owner_sends_nothing() {
+    let mut h = administered("r3-no-owner");
+    let hh = h.rig.store.household();
+    let signed_out = Screen { owner: None, seats: 1 };
+    assert_eq!(send_refusal(hh, &signed_out, None, now()), Some(SHARED_SCREEN), "signed out on one seat");
+    assert_eq!(send_refusal(hh, &Screen { owner: None, seats: 2 }, None, now()), Some(SHARED_SCREEN));
+    assert_eq!(send_refusal(hh, &one(h.child), None, now()), None, "control: a signed-in player may");
+    // On a machine with no admin too.
+    let mut open = Rig::new("r3-no-owner-open");
+    assert_eq!(send_refusal(open.store.household(), &signed_out, None, now()), Some(SHARED_SCREEN));
+}
+
+/// R3: when the seats or the owner change, what the last player typed is forgotten as well as
+/// shown: the up-arrow recall, its cursor and any draft.
+#[test]
+fn a_new_seat_cannot_recall_the_last_players_lines() {
+    let child = Keys::generate().public_key();
+    let typed = || {
+        let mut chat = ChatState::new();
+        chat.push_history("my secret line".to_string());
+        chat.push_history("/help".to_string());
+        chat.history_cursor = Some(0);
+        chat.input = "half a thought".to_string();
+        chat
+    };
+    let mut seen = SeatsSeen::default();
+    let mut chat = typed();
+    seen.note(one(child), &mut chat);
+    seen.note(one(child), &mut chat);
+    assert_eq!(chat.history.len(), 2, "the same player keeps their recall");
+    assert_eq!(chat.input, "half a thought", "and their draft");
+
+    for (what, next) in [
+        ("a second seat sat down", Screen { owner: Some(child), seats: 2 }),
+        ("seat 0 signed out", Screen { owner: None, seats: 1 }),
+        ("another persona sat down", one(Keys::generate().public_key())),
+    ] {
+        let mut seen = SeatsSeen::default();
+        let mut chat = typed();
+        seen.note(one(child), &mut chat);
+        seen.note(next, &mut chat);
+        assert!(chat.history.is_empty(), "{what}: the recall is gone");
+        assert_eq!(chat.history_cursor, None, "{what}: and its cursor");
+        assert!(chat.input.is_empty(), "{what}: and the draft");
+        assert_eq!(chat.history_prev(), None, "{what}: up-arrow brings nothing back");
+    }
 }
 
 #[test]

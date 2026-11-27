@@ -22920,6 +22920,9 @@ impl super::GameState {
             roster_names: &roster_names,
             roster_notes: &roster_notes,
         };
+        // A change of seats clears what the last player typed before chat is drawn (R3).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.chat_seats.note(crate::chat_rules::Screen::now(self.players.len()), &mut self.chat);
         let chat_action = crate::chat_ui::draw_chat(
             &self.renderer.egui.ctx,
             &mut self.chat,
@@ -23776,7 +23779,7 @@ impl super::GameState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let screen = crate::chat_rules::Screen::now(self.players.len());
-            self.chat_seats.note(screen, &mut self.chat.log);
+            self.chat_seats.note(screen, &mut self.chat);
             let hearing = (!pending_chat.is_empty()).then(|| crate::chat_rules::Hearing::now(self.players.len()));
             for deliver in &pending_chat {
                 if hearing.as_ref().is_some_and(|h| h.keeps(deliver.kind, deliver.from_pubkey)) {

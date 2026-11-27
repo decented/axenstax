@@ -10,7 +10,8 @@
 //!   admin line or request (`capability::offers_step_up`).
 //! - **The screen** ([`Screen`], [`screen_level`]): a seat with no persona has no chat, so while one
 //!   is present (any seat after the first, or seat 0 signed out) the screen's level is `Blocked`: no
-//!   line is sent or shown, and the visible history is hidden when the seats change ([`SeatsSeen`]).
+//!   line is sent or shown, and the visible history and what was typed (the recall, its cursor and
+//!   any draft) are cleared when the seats change ([`SeatsSeen`]).
 //! - **The receive filter** ([`Hearing::keeps`]): a client drops a delivered player line from anyone
 //!   who is not a contact it may hear (household approval applies; a hear-only `Ken` row hears), and
 //!   shows nothing but system lines at `Blocked`. The world room's lines are left as they are.
@@ -26,6 +27,7 @@ use nostr::PublicKey;
 
 use crate::admin::{AdminPaths, Household, HouseholdStore};
 use crate::capability::{self, Capability, Limit, PlayerRef, PolicyCtx};
+use crate::chat_ui::ChatState;
 use crate::commands::{ChatLine, ChatLineKind};
 use crate::comms::{CommsLevel, Tier};
 use crate::contacts::Contact;
@@ -85,16 +87,15 @@ pub fn screen_level(h: &Household, screen: &Screen, file: Option<CommsLevel>, no
     }
 }
 
-/// Why a typed line is not sent from this screen, if it is not. Signed out on a single seat is left
-/// to the server, which answers that chat needs a sign-in, as before.
+/// Why a typed line is not sent from this screen, if it is not. A screen with no verified owner (a
+/// seat after the first, or seat 0 signed out) sends nothing: a connection that was authenticated
+/// before the owner left still has a verified identity at the server, so the server's refusal is
+/// not relied on (R3, D-R9).
 pub fn send_refusal(h: &Household, screen: &Screen, file: Option<CommsLevel>, now: u64) -> Option<&'static str> {
-    if screen.seats > 1 {
+    if screen.has_unidentified_seat() {
         return Some(SHARED_SCREEN);
     }
-    match screen.owner {
-        Some(_) if screen_level(h, screen, file, now) == CommsLevel::Blocked => Some(CHAT_OFF),
-        _ => None,
-    }
+    (screen_level(h, screen, file, now) == CommsLevel::Blocked).then_some(CHAT_OFF)
 }
 
 /// [`send_refusal`] on this machine now, for a screen of `seats` seats.
@@ -168,10 +169,13 @@ impl Hearing {
 pub struct SeatsSeen(Option<Screen>);
 
 impl SeatsSeen {
-    /// Note `screen`; when it differs from the last one seen, hide what was said before.
-    pub fn note(&mut self, screen: Screen, log: &mut Vec<ChatLine>) {
+    /// Note `screen`; when it differs from the last one seen, hide what was said before and forget
+    /// what the last player typed: the up-arrow recall, its cursor and any draft (R3), so a new seat
+    /// cannot bring the previous player's lines back into the input.
+    pub fn note(&mut self, screen: Screen, chat: &mut ChatState) {
         if self.0.is_some_and(|seen| seen != screen) {
-            hide_history(log);
+            hide_history(&mut chat.log);
+            chat.forget_typed();
         }
         self.0 = Some(screen);
     }

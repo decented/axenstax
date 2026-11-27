@@ -798,17 +798,22 @@ fn game_harness_a_second_seat_hides_the_chat_log() {
     hg.ui_frames(2);
     hg.state.chat.push_log(ChatLine::echo("said before".to_string(), hg.state.tick_counter));
     hg.state.chat.push_log(ChatLine::system("a notice".to_string(), hg.state.tick_counter));
+    hg.state.chat.push_history("typed before".to_string());
+    hg.state.chat.input = "a draft".to_string();
     hg.ui_frames(2);
     let has = |s: &crate::GameState, t: &str| s.chat.log.iter().any(|l| l.text == t);
     assert!(has(&hg.state, "said before"), "control: one seat keeps the history");
+    assert_eq!(hg.state.chat.history, ["typed before"], "control: and the recall");
 
     let spawn = hg.state.players[0].player.pos;
     hg.state.add_local_seat(spawn);
     hg.ui_frames(2);
     let (said, notice) = (has(&hg.state, "said before"), has(&hg.state, "a notice"));
+    let (recall, draft) = (hg.state.chat.history.clone(), hg.state.chat.input.clone());
     finish();
     assert!(!said, "a second seat hides what was said before");
     assert!(notice, "system notices stay");
+    assert!(recall.is_empty() && draft.is_empty(), "and forgets what was typed: {recall:?} {draft:?}");
 }
 
 #[test]
