@@ -396,6 +396,10 @@ pub fn check_join_signer(wire: &SignetAuthEventWire, owner: &[u8; 32], owner_now
 /// The join signer: `signer` signs the server's challenge on a worker thread (its own
 /// current-thread runtime), and the result goes out only if [`check_join_signer`] passes against
 /// `owner` and what `owner_now` says then.
+///
+/// Review fix (native_signer.rs:411): the owner can change after the worker has checked and
+/// before `RemoteClient` sends what it signed, so the result carries the same check
+/// ([`crate::remote_client::SignedJoin::send_check`]), asked again at the transport send.
 pub fn join_sign_driver<S, F>(signer: S, owner: [u8; 32], owner_now: F) -> crate::remote_client::SignDriverFn
 where
     S: NostrSigner + Send + 'static,
@@ -406,11 +410,12 @@ where
         std::thread::spawn(move || {
             let res = (|| -> Result<crate::remote_client::SignedJoin, String> {
                 let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-                rt.block_on(async move {
-                    let wire = build_join_auth_event(&signer, &nonce_hex, &origin).await.map_err(|e| e.to_string())?;
-                    check_join_signer(&wire, &owner, owner_now())?;
-                    Ok(crate::remote_client::SignedJoin { auth_event: wire, credential: None })
-                })
+                let wire = rt.block_on(build_join_auth_event(&signer, &nonce_hex, &origin)).map_err(|e| e.to_string())?;
+                check_join_signer(&wire, &owner, owner_now())?;
+                let signed_by = wire.clone();
+                let send_check: crate::remote_client::SendCheck =
+                    Box::new(move || check_join_signer(&signed_by, &owner, owner_now()));
+                Ok(crate::remote_client::SignedJoin { auth_event: wire, credential: None, send_check: Some(send_check) })
             })();
             let _ = tx.send(res);
         });

@@ -172,7 +172,7 @@ fn driver(keys: Keys, seen: Arc<Mutex<Option<String>>>, sign_over: Option<String
         *seen.lock().unwrap() = Some(origin.clone());
         let over = sign_over.unwrap_or(origin);
         let signed = pollster::block_on(crate::signet::native_signer::build_join_auth_event(&keys, &nonce, &over))
-            .map(|auth_event| SignedJoin { auth_event, credential: None })
+            .map(|auth_event| SignedJoin { auth_event, credential: None, send_check: None })
             .map_err(|e| format!("{e:?}"));
         let (tx, rx) = mpsc::channel();
         tx.send(signed).unwrap();
