@@ -400,9 +400,23 @@ impl SignetBlocks {
     /// to fall back on, so on an unreadable Signet the answer is the sentence
     /// that tells the player why it can't start.
     pub fn for_new_host(self) -> Result<Vec<[u8; 32]>, String> {
+        self.for_new_host_at(&crate::data_dir::data_root())
+    }
+
+    /// [`for_new_host`](Self::for_new_host) on the data root `root`. When it is the old,
+    /// machine-wide list carried at the first run that could not be read (D-G2a-3), the sentence
+    /// says so and how it is cleared: reconnecting this player's own Signet would not clear it.
+    pub fn for_new_host_at(self, root: &std::path::Path) -> Result<Vec<[u8; 32]>, String> {
         match self {
             SignetBlocks::Known(blocked) => Ok(blocked),
-            SignetBlocks::Unreadable => Err(crate::signet_contacts::ui::HOST_REFUSED.to_string()),
+            SignetBlocks::Unreadable => {
+                Err(if matches!(crate::persona_store::carried_blocks(root), crate::persona_store::Carried::Unreadable) {
+                    crate::signet_contacts::ui::CARRIED_UNREADABLE
+                } else {
+                    crate::signet_contacts::ui::HOST_REFUSED
+                }
+                .to_string())
+            }
         }
     }
 }

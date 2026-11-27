@@ -33,6 +33,11 @@ pub const UNREADABLE: &str =
 /// Friends column when it is drawn, and in a strip across the top when it isn't.
 pub const HOST_REFUSED: &str =
     "Your Signet contacts can't be read. Press Disconnect in the lobby, then connect Signet again.";
+/// Why a world can't be hosted when the old, machine-wide Signet contacts list could not be read
+/// when it was carried into the per-player folders (Tier 3 S10a, D-G2a-3), and how it is cleared.
+pub const CARRIED_UNREADABLE: &str = "Hosting is stopped on this computer: an older Signet contacts list couldn't be \
+     read, so its blocks are kept for every player. An admin can clear them on the grown-ups page in Settings. On a \
+     computer with no admin, connecting Signet contacts again clears them.";
 /// What a host is told when the Signet files become unreadable mid-game.
 pub const HOST_LOST_SIGNET_FRIENDS: &str =
     "Your Signet contacts can't be read, so friends who were only on your Signet list were removed from this game. Press Disconnect in the lobby, then connect Signet again.";
