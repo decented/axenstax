@@ -138,9 +138,8 @@ after any engine change.
 > your own reverse proxy with a public certificate in front, and have players join
 > with `wss://<your-domain>/ws`.
 
-The app checks a `wss://` server's certificate against the standard public
-authorities only. A self-signed certificate is refused, and adding it to the
-player's own computer does not help. So on a box with no domain, join with
+The app expects a `wss://` server to have a certificate from a public authority.
+So on a box with no domain, join with
 `ws://` on the home network and do not offer the server over the internet.
 
 ### Tell the server its public address (required)

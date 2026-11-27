@@ -65,6 +65,7 @@ quick first-five-minutes summary.
 - **[Quiet nights](quiet-nights.md)** — what a Hamlet changes about monsters, raids and coming back at the Hearth
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, how a guest becomes one, the Welcome, and what a place spares
 - **[The Tally](the-tally.md)** — the off-by-default grown-ups' panel
+- **[For grown-ups](for-grown-ups.md)** — what leaves the computer, what the admin controls do, what a child is refused and why, and where the controls stop
 
 ### More reference
 

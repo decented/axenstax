@@ -275,9 +275,11 @@ personas that signed a claim. Spec: `docs/superpowers/specs/2026-11-15-between-w
   play limits hold at every join arm and host action, PlansOut at both file
   exports, typed chat at send and receive, the Grown-up panel at its draw site. A
   revoke ends a visit in progress and closes a hosted world. Railway, Plans in
-  and guests are stored and shown only; S11, S12 and S15 read them. A name that
+  and guests are stored only; S11, S12 and S15 read them. A name that
   matches a known one under another key gets "A different person from the ..."
-  on every surface that shows a name.
+  on the friends column, join toast, in-world inspector, delivered chat and
+  operator roster (the approval prompt and admin page reuse the same lines when
+  they draw them).
 - **Known limits, stated plainly.** No join proves who is hosting yet (that is
   the separate "join proof" project): a room code, an unpinned address and a Keep
   are refused for a non-admin on an administered machine and unchanged elsewhere.
@@ -305,19 +307,21 @@ setup only and never game traffic. Modules: `invite.rs`, `runtime_identity.rs`,
 software the two players run themselves, never an AxeNStax-operated service —
 see the red lines above and Spec 04 §1.9's "supersedes §1.7" note.
 
-**Admission on an administered machine (S10a).** Everything above is the rule
-where no admin exists. Where one does, a non-admin player also needs the admin's
-yes per contact ("New contacts need my yes" is itself a signed record, on by
-default), and `join_rules.rs` asks the household at every arm: Host Game, Host
-online, re-invite, Keep, room code, Games on this network, address, contact,
-invite, the `Ready` step and a join continued after a world handover. A host's
-room-code or invite door admits only a persona in the host's book; its LAN door
-admits nobody where `LanPlay` is off (the room is still announced). On a
-machine with no admin an unpinned address, room code and Keep join as before.
-**No join proves who is hosting yet**; the host persona is checked against the
-joiner's book only where the engine already verifies it: a contact or invite join
-on every machine, a pinned dedicated server and a join continued after a handover
-only for a non-admin on an administered machine. Do not claim host proof anywhere.
+**Doors and joins without host proof (S10a, `join_rules.rs`).** On every machine:
+a host's room-code or invite door admits only a persona in the host's book, and at
+the `Ready` step of a contact or invite join the verified host persona must be in
+the joiner's book and must be the one the joiner picked (a world handover that
+moved the world is the one exception). **On an administered machine only:** a
+non-admin player also needs the admin's yes per contact ("New contacts need my
+yes" is itself a signed record, on by default); an invite to a non-admin host
+admits only a persona an admin approved; a pinned dedicated server and a join
+continued after a handover are book-checked; a join with no proven host (room
+code, unpinned address, Keep) is refused; the host's LAN door admits nobody where
+`LanPlay` is off (the room is still announced); and the two play limits hold at
+every join arm and host action. On a machine with no admin an unpinned address,
+room code and Keep join as before. **No join proves who is hosting yet**: nothing
+checks the live host beyond the persona the engine already verifies. Do not claim
+host proof anywhere.
 
 ## Project Structure
 
