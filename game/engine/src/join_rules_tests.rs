@@ -341,14 +341,14 @@ fn a_revoke_mid_visit_disconnects() {
     // The child's own permission to play elsewhere goes (the play limit), mid-visit.
     let (mut h, host, book, visit) = visiting("g3b-mid-visit");
     let child = h.child;
-    assert_eq!(visit_refused(visit, false, &here(&mut h.rig, Some(child), book.clone())), None, "the visit goes on");
+    assert_eq!(visit_refused(visit, 0, false, &here(&mut h.rig, Some(child), book.clone())), None, "the visit goes on");
     // A visit with no arm was let in by nothing the household can ask again (review fix D-R3).
-    assert_eq!(visit_refused(None, false, &here(&mut h.rig, Some(child), book.clone())), Some(VISIT_ENDED), "no arm, ends");
+    assert_eq!(visit_refused(None, 0, false, &here(&mut h.rig, Some(child), book.clone())), Some(VISIT_ENDED), "no arm, ends");
     h.rig.add(&h.admin, Body::Limits { subject: Some(child), off: off(Limit::PlayOthersWorlds), guests: None }).unwrap();
     let now_here = here(&mut h.rig, Some(child), book.clone());
-    assert_eq!(visit_refused(visit, false, &now_here), Some(VISIT_ENDED));
+    assert_eq!(visit_refused(visit, 0, false, &now_here), Some(VISIT_ENDED));
     for arm in [Arm::PinnedServer { operator: host.to_bytes() }, Arm::ContinuedHost { host: host.to_bytes() }] {
-        assert_eq!(visit_refused(Some(arm), false, &now_here), Some(VISIT_ENDED), "{arm:?}");
+        assert_eq!(visit_refused(Some(arm), 0, false, &now_here), Some(VISIT_ENDED), "{arm:?}");
     }
 
     // The child's approval to play here is withdrawn: the household watch signs them out (the gate
@@ -364,12 +364,12 @@ fn a_revoke_mid_visit_disconnects() {
         .find(|r| matches!(r.body(), Body::Approve { subject, contact: None } if *subject == child))
         .map(|r| r.id())
         .unwrap();
-    assert_eq!(visit_refused(visit, false, &here(&mut h.rig, Some(child), book)), None);
+    assert_eq!(visit_refused(visit, 0, false, &here(&mut h.rig, Some(child), book)), None);
     h.rig.add(&h.admin, Body::Revoke { record: approval }).unwrap();
     assert!(matches!(crate::persona_gate::verdict(h.rig.store.household(), &child), crate::persona_gate::Verdict::NeedsYes));
-    assert_eq!(visit_refused(visit, false, &here(&mut h.rig, None, Vec::new())), Some(VISIT_ENDED));
+    assert_eq!(visit_refused(visit, 0, false, &here(&mut h.rig, None, Vec::new())), Some(VISIT_ENDED));
     for arm in UNPROVEN {
-        assert_eq!(visit_refused(Some(arm), false, &here(&mut h.rig, None, Vec::new())), Some(VISIT_ENDED), "{arm:?}");
+        assert_eq!(visit_refused(Some(arm), 0, false, &here(&mut h.rig, None, Vec::new())), Some(VISIT_ENDED), "{arm:?}");
     }
 
     // On a machine with no admin a visit is left as it is.
@@ -377,7 +377,7 @@ fn a_revoke_mid_visit_disconnects() {
     let friend_pk = Keys::generate().public_key();
     let open_here = here(&mut open, Some(Keys::generate().public_key()), vec![friend(friend_pk.to_bytes(), Tier::Kin)]);
     for arm in [Arm::OnlineHost { host: friend_pk.to_bytes() }, Arm::RoomCode, Arm::Keep, Arm::UnpinnedAddress] {
-        assert_eq!(visit_refused(Some(arm), false, &open_here), None, "{arm:?}");
+        assert_eq!(visit_refused(Some(arm), 0, false, &open_here), None, "{arm:?}");
     }
 }
 
@@ -395,18 +395,18 @@ fn a_revoke_of_the_host_contact_mid_visit_disconnects() {
         .map(|r| r.id())
         .unwrap();
     let pinned = Some(Arm::PinnedServer { operator: host.to_bytes() });
-    assert_eq!(visit_refused(visit, false, &here(&mut h.rig, Some(child), book.clone())), None);
-    assert_eq!(visit_refused(pinned, false, &here(&mut h.rig, Some(child), book.clone())), None);
+    assert_eq!(visit_refused(visit, 0, false, &here(&mut h.rig, Some(child), book.clone())), None);
+    assert_eq!(visit_refused(pinned, 0, false, &here(&mut h.rig, Some(child), book.clone())), None);
     h.rig.add(&h.admin, Body::Revoke { record: approval }).unwrap();
     let now_here = here(&mut h.rig, Some(child), book.clone());
-    assert_eq!(visit_refused(visit, false, &now_here), Some(VISIT_ENDED), "the host no longer counts");
-    assert_eq!(visit_refused(pinned, false, &now_here), Some(VISIT_ENDED), "a pinned operator, the same");
+    assert_eq!(visit_refused(visit, 0, false, &now_here), Some(VISIT_ENDED), "the host no longer counts");
+    assert_eq!(visit_refused(pinned, 0, false, &now_here), Some(VISIT_ENDED), "a pinned operator, the same");
     // The play limit was never touched: it is the host's approval that ended it.
     assert!(capability::allowed(h.rig.store.household(), &PlayerRef::Persona(child), Limit::PlayOthersWorlds));
     // The admin's own visit is not the household's to end.
     let admin = h.admin.public_key();
     let admins_book = vec![friend(host.to_bytes(), Tier::Kith)];
-    assert_eq!(visit_refused(visit, false, &here(&mut h.rig, Some(admin), admins_book)), None);
+    assert_eq!(visit_refused(visit, 0, false, &here(&mut h.rig, Some(admin), admins_book)), None);
 }
 
 /// Review fix (D-R5): a visit whose owner the household watch signed out ends, even where the
@@ -416,11 +416,26 @@ fn a_visit_ends_when_its_owner_is_signed_out_whatever_the_computer_allows() {
     let mut h = administered("r2a-owner-left");
     h.rig.grant(&h.admin, None, Capability::LanPlay, GrantScope::Standing).unwrap();
     let signed_out = here(&mut h.rig, None, Vec::new());
-    assert_eq!(visit_refused(Some(Arm::LanRoom), false, &signed_out), None, "control: a signed-out seat passes");
-    assert_eq!(visit_refused(Some(Arm::LanRoom), true, &signed_out), Some(VISIT_ENDED));
+    assert_eq!(visit_refused(Some(Arm::LanRoom), 0, false, &signed_out), None, "control: a signed-out seat passes");
+    assert_eq!(visit_refused(Some(Arm::LanRoom), 0, true, &signed_out), Some(VISIT_ENDED));
     for arm in UNPROVEN {
-        assert_eq!(visit_refused(Some(arm), true, &signed_out), Some(VISIT_ENDED), "{arm:?}");
+        assert_eq!(visit_refused(Some(arm), 0, true, &signed_out), Some(VISIT_ENDED), "{arm:?}");
     }
+}
+
+/// Review fix (D-R13): a visit or a join checked under one sign-in generation ends once the
+/// generation has moved on (a sign-out, a new pairing, a restore), even with the same persona back
+/// and the household unchanged; the household watch's own sign-out keeps its line.
+#[test]
+fn a_visit_checked_under_another_sign_in_ends() {
+    let mut h = administered("r4b-generation");
+    h.rig.grant(&h.admin, None, Capability::LanPlay, GrantScope::Standing).unwrap();
+    let child = h.child;
+    let at = |rig: &mut Rig, g: u64| here(rig, Some(child), Vec::new()).at_generation(g);
+    assert_eq!(visit_refused(Some(Arm::LanRoom), 3, false, &at(&mut h.rig, 3)), None, "control: the same sign-in");
+    assert_eq!(visit_refused(Some(Arm::LanRoom), 3, false, &at(&mut h.rig, 4)), Some(SIGN_IN_CHANGED));
+    assert_eq!(visit_refused(None, 3, false, &at(&mut h.rig, 4)), Some(SIGN_IN_CHANGED));
+    assert_eq!(visit_refused(Some(Arm::LanRoom), 3, true, &at(&mut h.rig, 4)), Some(VISIT_ENDED), "the watch's line");
 }
 
 /// Review fix (D-R4): an online host preparation is asked "host for others" again, and stops when

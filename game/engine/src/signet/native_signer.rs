@@ -297,7 +297,16 @@ impl Binding {
     }
 }
 
-static NATIVE_OWNER: RwLock<Option<Binding>> = RwLock::new(None);
+/// The published owner and the sign-in generation (Tier 3 S10a review fix D-R13): the generation
+/// moves on every publication (a sign-in, a restore, the same key paired again) and on every
+/// sign-out, so whatever was checked under one generation can tell that the seat has changed since,
+/// even when the same persona is back.
+struct Owner {
+    generation: u64,
+    binding: Option<Binding>,
+}
+
+static NATIVE_OWNER: RwLock<Owner> = RwLock::new(Owner { generation: 0, binding: None });
 
 /// The signed-in persona pubkey (hex), or `None` for a guest. Pure read.
 pub fn current_owner_pubkey() -> Option<String> {
@@ -306,20 +315,48 @@ pub fn current_owner_pubkey() -> Option<String> {
 
 /// The published owner with its session and provenance.
 pub fn binding() -> Option<Binding> {
-    NATIVE_OWNER.read().ok().and_then(|g| g.clone())
+    binding_at().1
 }
 
-/// Publish `b` as the owner (a sign-in's commit, or startup's publication).
+/// The sign-in generation now. Read it before asking a gate: a seat that changes after the read is
+/// then seen as a change at the next check (it fails closed).
+pub fn generation() -> u64 {
+    NATIVE_OWNER.read().map(|g| g.generation).unwrap_or(u64::MAX)
+}
+
+/// The sign-in generation and the published owner, read together.
+pub fn binding_at() -> (u64, Option<Binding>) {
+    NATIVE_OWNER.read().map(|g| (g.generation, g.binding.clone())).unwrap_or((u64::MAX, None))
+}
+
+/// A signed-in seat as checked: the owner's key and the sign-in generation it was published under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seat {
+    pub owner: [u8; 32],
+    pub generation: u64,
+}
+
+/// The seat signed in now (`None`: signed out, or a cached hex that is not a key).
+pub fn seat_now() -> Option<Seat> {
+    let (generation, b) = binding_at();
+    b.and_then(|b| b.owner_bytes()).map(|owner| Seat { owner, generation })
+}
+
+/// Publish `b` as the owner (a sign-in's commit, or startup's publication). The generation moves on.
 pub fn publish_owner(b: Binding) {
     if let Ok(mut g) = NATIVE_OWNER.write() {
-        *g = Some(b);
+        g.generation = g.generation.wrapping_add(1);
+        g.binding = Some(b);
     }
 }
 
-/// Clear the owner (signed out in this process; the files are not touched here).
+/// Clear the owner (signed out in this process; the files are not touched here). The generation
+/// moves on if somebody was signed in.
 pub fn clear_owner() {
     if let Ok(mut g) = NATIVE_OWNER.write() {
-        *g = None;
+        if g.binding.take().is_some() {
+            g.generation = g.generation.wrapping_add(1);
+        }
     }
 }
 
@@ -335,6 +372,15 @@ pub fn bind_owner_for_test(owner: &str) {
 pub struct OwnerSigner {
     pub session: BunkerSession,
     pub owner: [u8; 32],
+    /// The sign-in generation the owner was read under (D-R13).
+    pub generation: u64,
+}
+
+impl OwnerSigner {
+    /// The seat this signer signs for.
+    pub fn seat(&self) -> Seat {
+        Seat { owner: self.owner, generation: self.generation }
+    }
 }
 
 /// What [`restore_bound_from`] found.
@@ -350,6 +396,11 @@ pub enum Bound {
 /// Restore the session at `path` only if it is the one `bound` was confirmed with (one read: the
 /// record judged is the record restored).
 pub fn restore_bound_from(path: &Path, bound: Option<&Binding>, scope: SignScope) -> Result<Bound, String> {
+    restore_bound_at(path, 0, bound, scope)
+}
+
+/// [`restore_bound_from`] for an owner read under sign-in `generation`, which the signer carries.
+fn restore_bound_at(path: &Path, generation: u64, bound: Option<&Binding>, scope: SignScope) -> Result<Bound, String> {
     let Some(b) = bound else { return Ok(Bound::Nobody) };
     let Some(owner) = b.owner_bytes() else { return Ok(Bound::Nobody) };
     let Some(persisted) = load_session_from(path)? else { return Ok(Bound::Nobody) };
@@ -357,7 +408,7 @@ pub fn restore_bound_from(path: &Path, bound: Option<&Binding>, scope: SignScope
         return Ok(Bound::Mismatch);
     }
     BunkerSession::restore(persisted, SessionOptions::default(), scope)
-        .map(|session| Bound::Signer(Box::new(OwnerSigner { session, owner })))
+        .map(|session| Bound::Signer(Box::new(OwnerSigner { session, owner, generation })))
         .map_err(|e| e.to_string())
 }
 
@@ -366,7 +417,8 @@ pub fn restore_bound_from(path: &Path, bound: Option<&Binding>, scope: SignScope
 /// as, whatever files are on disk; a session on disk other than the one the owner was confirmed
 /// with signs this copy out (in memory: the files are the other pairing's) and is not used.
 pub fn restore_signer() -> Result<Option<OwnerSigner>, String> {
-    match restore_bound_from(&session_path(), binding().as_ref(), play_scope())? {
+    let (generation, bound) = binding_at();
+    match restore_bound_at(&session_path(), generation, bound.as_ref(), play_scope())? {
         Bound::Nobody => Ok(None),
         Bound::Mismatch => {
             log::warn!("[signin] the play session on disk is not the one this game confirmed; signed out here");
@@ -384,10 +436,12 @@ pub fn files_hold(b: &Binding, identity: &Path, session: &Path) -> bool {
         && matches!(load_session_from(session), Ok(Some(p)) if b.session == Some(session_id(&p)))
 }
 
-/// Check a signed join before it leaves: signed by `owner`, and `owner` still the one published
-/// (`owner_now`). Anything else is refused, so a game never joins as another persona.
-pub fn check_join_signer(wire: &SignetAuthEventWire, owner: &[u8; 32], owner_now: Option<[u8; 32]>) -> Result<(), String> {
-    if wire.pubkey != *owner || owner_now != Some(*owner) {
+/// Check a signed join before it leaves: signed by the seat's owner, and that seat (the owner and
+/// the sign-in generation it was checked under) still the one signed in (`now`). Anything else is
+/// refused, so a game never joins as another persona, nor as the same persona after a sign-out and
+/// a new pairing (D-R13).
+pub fn check_join_signer(wire: &SignetAuthEventWire, seat: &Seat, now: Option<Seat>) -> Result<(), String> {
+    if wire.pubkey != seat.owner || now != Some(*seat) {
         return Err("This join was not signed by the persona signed in here.".to_string());
     }
     Ok(())
@@ -395,15 +449,15 @@ pub fn check_join_signer(wire: &SignetAuthEventWire, owner: &[u8; 32], owner_now
 
 /// The join signer: `signer` signs the server's challenge on a worker thread (its own
 /// current-thread runtime), and the result goes out only if [`check_join_signer`] passes against
-/// `owner` and what `owner_now` says then.
+/// `seat` and what `seat_now` says then.
 ///
 /// Review fix (native_signer.rs:411): the owner can change after the worker has checked and
 /// before `RemoteClient` sends what it signed, so the result carries the same check
 /// ([`crate::remote_client::SignedJoin::send_check`]), asked again at the transport send.
-pub fn join_sign_driver<S, F>(signer: S, owner: [u8; 32], owner_now: F) -> crate::remote_client::SignDriverFn
+pub fn join_sign_driver<S, F>(signer: S, seat: Seat, seat_now: F) -> crate::remote_client::SignDriverFn
 where
     S: NostrSigner + Send + 'static,
-    F: Fn() -> Option<[u8; 32]> + Send + 'static,
+    F: Fn() -> Option<Seat> + Send + 'static,
 {
     Box::new(move |nonce_hex: String, origin: String| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -411,10 +465,10 @@ where
             let res = (|| -> Result<crate::remote_client::SignedJoin, String> {
                 let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
                 let wire = rt.block_on(build_join_auth_event(&signer, &nonce_hex, &origin)).map_err(|e| e.to_string())?;
-                check_join_signer(&wire, &owner, owner_now())?;
+                check_join_signer(&wire, &seat, seat_now())?;
                 let signed_by = wire.clone();
                 let send_check: crate::remote_client::SendCheck =
-                    Box::new(move || check_join_signer(&signed_by, &owner, owner_now()));
+                    Box::new(move || check_join_signer(&signed_by, &seat, seat_now()));
                 Ok(crate::remote_client::SignedJoin { auth_event: wire, credential: None, send_check: Some(send_check) })
             })();
             let _ = tx.send(res);

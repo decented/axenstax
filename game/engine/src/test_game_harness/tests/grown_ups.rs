@@ -478,7 +478,7 @@ fn joined(hg: &mut HeadlessGame, arm: crate::join_rules::Arm) -> crate::transpor
         crate::remote_client::build_join_request_guest("Me", 0),
         None,
     ));
-    hg.state.remote_client.as_mut().unwrap().set_visit(arm);
+    hg.state.remote_client.as_mut().unwrap().set_visit(arm, crate::signet::native_signer::generation());
     srv
 }
 
@@ -569,6 +569,9 @@ fn game_harness_a_limit_cancels_an_online_join_still_preparing() {
     let child = sign_in_a_child();
     let mut g = Grownup::claims_this_computer();
     g.approve(child);
+    // The sign-in above is a change the game asks every join about (D-R13): taken before the
+    // preparation starts, as a real one would be.
+    settle_watch(&mut state);
     let host = Keys::generate().public_key().to_bytes();
     state.online_prep = Some(crate::online_prep::PendingPrep::still_running_for_test(
         crate::online_prep::OnlineIntent::Join {
@@ -579,7 +582,7 @@ fn game_harness_a_limit_cancels_an_online_join_still_preparing() {
             display_name: "Ivy".to_string(),
             relays: Vec::new(),
         },
-    ).owned_by(Some(child.to_bytes())));
+    ).owned_by(Some(child.to_bytes()), crate::signet::native_signer::generation()));
     settle_watch(&mut state);
     assert!(state.online_prep.is_some(), "control: the join is still preparing");
 
@@ -632,7 +635,7 @@ fn game_harness_turning_hosting_off_cancels_an_online_host_still_preparing() {
     let folder = hg.state.world_name.clone();
     hg.state.online_prep = Some(
         crate::online_prep::PendingPrep::still_running_for_test(crate::online_prep::OnlineIntent::Host { folder })
-            .owned_by(Some(child.to_bytes())),
+            .owned_by(Some(child.to_bytes()), crate::signet::native_signer::generation()),
     );
     settle_watch(&mut hg.state);
     assert!(hg.state.online_prep.is_some(), "control: the host is still preparing");
@@ -668,7 +671,7 @@ fn game_harness_a_prepared_host_is_asked_again_when_it_is_committed() {
     let folder = hg.state.world_name.clone();
     hg.state.online_prep = Some(
         crate::online_prep::PendingPrep::finished_for_test(crate::online_prep::OnlineIntent::Host { folder }, Ok(a_finished_prep()))
-            .owned_by(Some(child.to_bytes())),
+            .owned_by(Some(child.to_bytes()), crate::signet::native_signer::generation()),
     );
     let taken = frames_for(&mut hg.state, 5, |s| s.online_prep.is_none());
     let (host, said) = (hg.state.online_host.is_some(), toast(&hg.state));
@@ -693,11 +696,117 @@ fn game_harness_a_fray_join_is_asked_again_before_it_attaches() {
     g.sign(crate::admin_page::revoke_body(lan));
     settle_watch(&mut state);
     let (_srv, client) = crate::transport::channel_pair();
-    state.attach_fray_join(crate::join_rules::Arm::LanRoom, Box::new(client));
+    state.attach_fray_join(crate::join_rules::Arm::LanRoom, crate::signet::native_signer::generation(), Box::new(client));
     let (joined, said) = (state.remote_client.is_some(), notice(&state));
     finish();
     assert!(!joined, "no world is joined");
     assert_eq!(said.as_deref(), Some(crate::join_rules::VISIT_ENDED), "with the plain line");
+}
+
+/// Review fix (D-R13): the player's own sign-out in the lobby (which the household watch does not
+/// see) cancels a LAN join still connecting, and says the sign-in changed.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_signing_out_in_the_lobby_cancels_a_lan_join_still_connecting() {
+    isolate_saves();
+    clear_household();
+    let mut state = lobby();
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    g.turn_on(Capability::LanPlay);
+    settle_watch(&mut state);
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("a socket that never answers");
+    act(&mut state, crate::menu::MenuAction::JoinLanRoom(a_lan_room(&silent)));
+    assert!(state.fray_join.is_some(), "control: the LAN join is connecting");
+
+    // The lobby's "Sign out": no household change at all.
+    crate::native_signin::sign_out();
+    // The very next frame, before a join to nobody can give up by itself.
+    state.harness_frame();
+    let (stopped, said, client) = (state.fray_join.is_none(), notice(&state), state.remote_client.is_some());
+    finish();
+    assert!(stopped, "signing out cancels the join");
+    assert!(!client, "no world is joined");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::SIGN_IN_CHANGED), "with the sign-in line");
+}
+
+/// Review fix (D-R13): a host checked for one sign-in is not built for another. The persona
+/// signed in changes, or the same persona pairs again, after the verdict and before the host is
+/// built: nothing is built and the sign-in line is the answer (not a later failure).
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_host_whose_sign_in_changed_after_its_verdict_is_not_built() {
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-host-seat-{:?}", std::thread::current().id()));
+    let child = sign_in_a_child();
+    let server_before = hg.state.hosted_server.is_some();
+    let mut outcomes = Vec::new();
+    for same_key in [false, true] {
+        let checked = crate::signet::native_signer::generation();
+        if same_key {
+            sign_in_as(&child);
+        } else {
+            sign_in_a_child();
+        }
+        let folder = hg.state.world_name.clone();
+        let out = hg.state.start_online_host_with(
+            folder,
+            a_finished_prep(),
+            crate::online_prep::HostInputs {
+                identity: crate::runtime_identity::RuntimeIdentity::from_parts(Keys::generate(), None),
+                persona: child.to_bytes(),
+                relays: Vec::new(),
+                book: Vec::new(),
+                blocked: Vec::new(),
+                approvals: crate::online_admission::Approvals::NotNeeded,
+                generation: checked,
+            },
+            |_| panic!("no relay is started for a host that is not built"),
+        );
+        outcomes.push((out.err(), hg.state.hosted_server.is_some(), hg.state.online_host.is_some()));
+    }
+    finish();
+    for (out, server, host) in outcomes {
+        assert_eq!(out.as_deref(), Some(crate::join_rules::SIGN_IN_CHANGED), "refused with the sign-in line");
+        assert_eq!(server, server_before, "no server is built");
+        assert!(!host, "no online host");
+    }
+}
+
+/// Review fix (D-R13): restoring the signer for a join can sign the seat out (the session on disk
+/// is another pairing's). The admin's room-code join, allowed when it was checked, then stops: no
+/// guest join request goes out (a guest seat on this computer would have been refused).
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_restore_that_signs_the_admin_out_sends_no_guest_join() {
+    use crate::signet::native_signer as ns;
+    use crate::transport::ServerTransport;
+    isolate_saves();
+    clear_household();
+    let mut state = lobby();
+    let g = Grownup::claims_this_computer();
+    sign_in_as(&g.admin.public_key());
+    let checked = crate::join_rules::checked(crate::join_rules::Arm::RoomCode).expect("control: the admin may join by code");
+    assert!(crate::join_rules::gate(crate::join_rules::Arm::RoomCode).is_ok());
+    // Another copy of the game paired someone else since.
+    let theirs = signet_nip46_client::PersistedSession {
+        app_secret_key: Keys::generate().secret_key().to_secret_hex(),
+        bunker_uri: format!("bunker://{}?relay=wss%3A%2F%2Frelay.example", Keys::generate().public_key().to_hex()),
+        scope: Some(ns::play_scope()),
+    };
+    ns::save_session_to(&ns::session_path(), &theirs).expect("write the other session");
+    let (srv, client) = crate::transport::channel_pair();
+    state.attach_fray_join(crate::join_rules::Arm::RoomCode, checked, Box::new(client));
+    let (signed_out, joined, said) =
+        (crate::save::current_owner_pubkey().is_none(), state.remote_client.is_some(), notice(&state));
+    let sent = srv.try_recv_from_client().is_some();
+    finish();
+    assert!(signed_out, "control: restoring the signer signed the admin out here");
+    assert!(!sent, "no guest join request goes out");
+    assert!(!joined, "no world is joined");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::SIGN_IN_CHANGED), "with the sign-in line");
 }
 
 #[test]

@@ -199,22 +199,37 @@ pub struct Here {
     book: Vec<Contact>,
     approvals: Approvals,
     now: u64,
+    /// The sign-in generation this was asked under (review fix D-R13).
+    generation: u64,
 }
 
 impl Here {
-    /// This machine now: the household files, the persona signed in and their book.
+    /// This machine now: the household files, the persona signed in and their book. The sign-in
+    /// generation is read first, so a seat that changes while the rest is read counts as changed.
     pub fn now() -> Here {
+        let generation = crate::signet::native_signer::generation();
         let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
         let household = store.household().clone();
         let me = crate::save::current_owner_pubkey().and_then(|hex| PublicKey::from_hex(&hex).ok());
-        Here::of(household, me, crate::contacts::load_local_book(), crate::keeps::unix_now())
+        Here::of(household, me, crate::contacts::load_local_book(), crate::keeps::unix_now()).at_generation(generation)
     }
 
     /// `household`, asked by `me` (`None`: signed out) whose book is `book`.
     pub fn of(household: Household, me: Option<PublicKey>, book: Vec<Contact>, now: u64) -> Here {
         let approvals = crate::persona_gate::approvals_for(&household, me.as_ref());
         let me = me.map_or(PlayerRef::NoPersona, PlayerRef::Persona);
-        Here { household, me, book, approvals, now }
+        Here { household, me, book, approvals, now, generation: 0 }
+    }
+
+    /// The same, asked under sign-in `generation`.
+    pub fn at_generation(mut self, generation: u64) -> Here {
+        self.generation = generation;
+        self
+    }
+
+    /// The sign-in generation this was asked under.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     fn is_admin(&self) -> bool {
@@ -307,6 +322,13 @@ pub fn gate(arm: Arm) -> Result<(), &'static str> {
     verdict(arm, &Here::now())
 }
 
+/// [`gate`], answered with the sign-in generation it was asked under (review fix D-R13): a join
+/// that goes ahead keeps it with its arm, and is stopped wherever it finds the generation moved on.
+pub fn checked(arm: Arm) -> Result<u64, &'static str> {
+    let here = Here::now();
+    verdict(arm, &here).map(|()| here.generation)
+}
+
 /// [`at_ready`] on this machine now. What the game loop's `JoinStep::Ready` calls. A join that goes
 /// ahead is answered with the arm it was let in by (the verified host, or the continued one), for
 /// the world it joins to keep.
@@ -325,6 +347,10 @@ pub fn ready_gate(chosen: Option<[u8; 32]>, verified: [u8; 32], continued: bool)
 /// What a player whose visit a grown-up's change ended is told (D-G2b-5, verbatim).
 pub const VISIT_ENDED: &str = "A grown-up on this computer changed who you can play with.";
 
+/// What a player is told when a join, a visit or an online preparation stops because the sign-in
+/// changed after it was checked (a sign-out, a new pairing, a restore: review fix D-R13).
+pub const SIGN_IN_CHANGED: &str = "The sign-in on this computer changed, so that stopped. Try again.";
+
 impl Here {
     /// The persona this is asked by, as raw bytes (`None`: signed out).
     pub fn persona(&self) -> Option<[u8; 32]> {
@@ -336,18 +362,24 @@ impl Here {
 }
 
 /// Whether a visit, or a join still connecting, must end now. `arm` is the one the visit or join
-/// keeps; `owner_left` says the household watch has just signed its owner out (or another persona
-/// is signed in than the one that started it).
+/// keeps, and `checked` the sign-in generation it was checked under; `owner_left` says the
+/// household watch has just signed its owner out (or another persona is signed in than the one
+/// that started it).
 ///
 /// - The owner left: it ends, whatever the computer lets a signed-out seat do (review fix D-R5;
 ///   the server still knows the persona that was let in).
+/// - The sign-in changed since it was checked (review fix D-R13): it ends, even when the same
+///   persona is back.
 /// - No arm: it ends. Every join in the game keeps one; a world with none was let in by nothing
 ///   the household can ask again.
 /// - Otherwise its arm is asked again against the household as it stands (the player's own
 ///   permission to play elsewhere, and the host it is visiting).
-pub fn visit_refused(arm: Option<Arm>, owner_left: bool, here: &Here) -> Option<&'static str> {
+pub fn visit_refused(arm: Option<Arm>, checked: u64, owner_left: bool, here: &Here) -> Option<&'static str> {
     if owner_left {
         return Some(VISIT_ENDED);
+    }
+    if checked != here.generation {
+        return Some(SIGN_IN_CHANGED);
     }
     match arm {
         None => Some(VISIT_ENDED),

@@ -656,7 +656,10 @@ fn a_game_signs_only_as_the_owner_it_confirmed() {
     assert!(crate::keeps::signed_in_as(&copy_b, &paths.identity, &paths.session));
 
     let join = |signer: Keys, owner: [u8; 32], owner_now: Option<[u8; 32]>| {
-        let drive = crate::signet::native_signer::join_sign_driver(signer, owner, move || owner_now);
+        use crate::signet::native_signer::Seat;
+        let seat = Seat { owner, generation: 7 };
+        let now = owner_now.map(|owner| Seat { owner, generation: 7 });
+        let drive = crate::signet::native_signer::join_sign_driver(signer, seat, move || now);
         drive("ab".repeat(32), "axenstax-join:test".to_string()).recv_timeout(Duration::from_secs(20)).unwrap()
     };
     let (ab, bb) = (a.public_key().to_bytes(), b.public_key().to_bytes());

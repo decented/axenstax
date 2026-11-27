@@ -150,11 +150,35 @@ fn hint_should_fire(shown: &mut std::collections::HashSet<Hint>, h: Hint) -> boo
 /// Tier 3 S10a G2b-fix (D-G2b-6): the signer is the session the published owner was confirmed
 /// with, and the signed event goes out only if it is that owner's and the owner is still the one
 /// published (`native_signer::join_sign_driver`).
+///
+/// Review fix D-R13: the seat compared is the owner and the sign-in generation the signer was
+/// restored under (which [`signer_for_join`] has matched to the join's check), so the same persona
+/// paired again between the signature and the send does not send the old one.
 #[cfg(not(target_arch = "wasm32"))]
 fn native_join_sign_driver(signer: crate::signet::native_signer::OwnerSigner) -> crate::remote_client::SignDriverFn {
-    crate::signet::native_signer::join_sign_driver(signer.session, signer.owner, || {
-        crate::signet::native_signer::binding().and_then(|b| b.owner_bytes())
-    })
+    let seat = signer.seat();
+    crate::signet::native_signer::join_sign_driver(signer.session, seat, crate::signet::native_signer::seat_now)
+}
+
+/// Tier 3 S10a review fix D-R13: the signer for a join whose arm was checked under sign-in
+/// generation `checked`, restored now. Restoring can itself sign the seat out (a session on disk
+/// that is not the owner's), and the seat can have changed since the check: either way the join
+/// stops, with [`crate::join_rules::SIGN_IN_CHANGED`], and never falls through to a guest join the
+/// new seat was not asked about. `Ok(None)`: nobody is signed in, as when the join was checked.
+#[cfg(not(target_arch = "wasm32"))]
+fn signer_for_join(checked: u64) -> Result<Option<crate::signet::native_signer::OwnerSigner>, &'static str> {
+    let signer = crate::signet::native_signer::restore_signer();
+    if crate::signet::native_signer::generation() != checked {
+        return Err(crate::join_rules::SIGN_IN_CHANGED);
+    }
+    match signer {
+        Ok(Some(s)) if s.generation != checked => Err(crate::join_rules::SIGN_IN_CHANGED),
+        Ok(signer) => Ok(signer),
+        Err(e) => {
+            log::warn!("restore_signer failed ({e}); guest join");
+            Ok(None)
+        }
+    }
 }
 
 /// Dial a dedicated server over WebSocket from the native client. Signed in →
@@ -164,23 +188,22 @@ fn native_join_sign_driver(signer: crate::signet::native_signer::OwnerSigner) ->
 /// actually dialled, after any `axenstax://` / relay resolution);
 /// otherwise a guest join, which a sign-in-required server (every dedicated
 /// server by default since 2026-10-06) refuses with its reason.
+///
+/// `checked` is the sign-in generation the join was checked under ([`signer_for_join`]).
 #[cfg(not(target_arch = "wasm32"))]
 fn connect_websocket_native(
     url: &str,
     operator_npub: Option<String>,
+    checked: u64,
 ) -> Result<crate::remote_client::RemoteClient, String> {
-    match crate::signet::native_signer::restore_signer() {
-        Ok(Some(session)) => crate::remote_client::RemoteClient::connect_websocket_authed(
+    match signer_for_join(checked).map_err(str::to_string)? {
+        Some(session) => crate::remote_client::RemoteClient::connect_websocket_authed(
             url,
             "Player",
             native_join_sign_driver(session),
             operator_npub,
         ),
-        Ok(None) => crate::remote_client::RemoteClient::connect_websocket(url, "Player", operator_npub),
-        Err(e) => {
-            log::warn!("restore_signer failed ({e}); guest join");
-            crate::remote_client::RemoteClient::connect_websocket(url, "Player", operator_npub)
-        }
+        None => crate::remote_client::RemoteClient::connect_websocket(url, "Player", operator_npub),
     }
 }
 
@@ -192,31 +215,62 @@ fn connect_websocket_native(
 /// On success the server is recorded in the local My Servers list.
 /// `player_relays` is the player's "Your relays" list — discovery reads only
 /// those (never a hidden fallback).
+///
+/// Tier 3 S10a review fix D-R16: the relay lookup can take seconds, so the join's arm (checked
+/// under sign-in generation `checked`) is asked again once it has resolved, before anything is
+/// dialled ([`join_resolved_server`]).
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_and_join_by_npub(
     operator_npub: &str,
     player_relays: &[String],
+    arm: crate::join_rules::Arm,
+    checked: u64,
 ) -> Result<crate::remote_client::RemoteClient, String> {
     let np = operator_npub.to_string();
     let relays = player_relays.to_vec();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let res = (|| -> Result<crate::server_resolve::ResolvedServer, String> {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| e.to_string())?;
-            rt.block_on(crate::server_resolve_native::resolve_by_npub(&np, &relays))
-        })();
-        let _ = tx.send(res);
-    });
-    let resolved = rx.recv().map_err(|_| "resolve thread died".to_string())??;
+    join_resolved_server(
+        operator_npub,
+        move || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let res = (|| -> Result<crate::server_resolve::ResolvedServer, String> {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|e| e.to_string())?;
+                    rt.block_on(crate::server_resolve_native::resolve_by_npub(&np, &relays))
+                })();
+                let _ = tx.send(res);
+            });
+            rx.recv().map_err(|_| "resolve thread died".to_string())?
+        },
+        || match crate::join_rules::visit_refused(Some(arm), checked, false, &crate::join_rules::Here::now()) {
+            Some(why) => Err(why.to_string()),
+            None => Ok(()),
+        },
+        |endpoint, operator| connect_websocket_native(endpoint, operator, checked),
+    )
+}
+
+/// A dedicated-server join by operator npub: `resolve` finds the server on the relays, then
+/// `recheck` asks the join's arm again (review fix D-R16: the household or the sign-in may have
+/// changed while the relays answered) and only then `connect` dials the first endpoint. A refusal
+/// dials nothing and records nothing in My Servers.
+#[cfg(not(target_arch = "wasm32"))]
+fn join_resolved_server<C>(
+    operator_npub: &str,
+    resolve: impl FnOnce() -> Result<crate::server_resolve::ResolvedServer, String>,
+    recheck: impl FnOnce() -> Result<(), String>,
+    connect: impl FnOnce(&str, Option<String>) -> Result<C, String>,
+) -> Result<C, String> {
+    let resolved = resolve()?;
     let endpoint = resolved
         .endpoints
         .first()
         .ok_or_else(|| "resolved server has no endpoint".to_string())?
         .clone();
-    let client = connect_websocket_native(&endpoint, Some(operator_npub.to_string()))?;
+    recheck()?;
+    let client = connect(&endpoint, Some(operator_npub.to_string()))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -625,10 +679,16 @@ pub(crate) fn prep_refused(
     owner_signed_out: bool,
     here: &crate::join_rules::Here,
 ) -> Option<&'static str> {
+    // Review fix D-R13: a preparation started under another sign-in (a sign-out, a new pairing, a
+    // restore since) stops, even with the same persona back.
+    if !owner_signed_out && prep.generation() != here.generation() {
+        return Some(crate::join_rules::SIGN_IN_CHANGED);
+    }
     let owner_left = owner_signed_out || prep.owner() != here.persona();
     match &prep.intent {
         crate::online_prep::OnlineIntent::Join { chosen_host, .. } => crate::join_rules::visit_refused(
             Some(crate::join_rules::Arm::OnlineHost { host: *chosen_host }),
+            prep.generation(),
             owner_left,
             here,
         ),
@@ -664,6 +724,9 @@ impl super::GameState {
     pub(crate) fn start_online_prep(&mut self, intent: crate::online_prep::OnlineIntent) {
         use crate::online_prep::{readiness, OnlineIntent, Readiness};
 
+        // Review fix D-R13: the sign-in generation, read before the gate and the owner; the
+        // preparation keeps it, and is stopped wherever it finds it moved on.
+        let generation = crate::signet::native_signer::generation();
         if self.online_prep.is_some() {
             // One at a time: two preparations would fight over the port and
             // over the phone.
@@ -759,7 +822,7 @@ impl super::GameState {
         };
         // Tier 3 S10a (review fix D-R4): the persona that started it; another one never commits it.
         self.online_prep = Some(
-            crate::online_prep::spawn(intent, port, identity.runtime_pubkey(), mint_with).owned_by(owner),
+            crate::online_prep::spawn(intent, port, identity.runtime_pubkey(), mint_with).owned_by(owner, generation),
         );
         self.online_toast(
             if waiting_on_phone {
@@ -772,18 +835,23 @@ impl super::GameState {
     }
 
     /// Host `folder` on the socket the worker bound. Spec §5.1 steps 3–4.
+    ///
+    /// Review fix D-R13: `owner` and `generation` are the persona and sign-in generation the
+    /// preparation was started and checked under; the host is that persona's (never re-read here),
+    /// and [`Self::start_online_host_with`] refuses it if the sign-in has changed since.
     fn start_online_host(
         &mut self,
         folder: String,
         prep: crate::online_prep::OnlinePrep,
+        owner: Option<[u8; 32]>,
+        generation: u64,
     ) -> Result<(), String> {
         if let Some(why) = crate::save::world_open_refusal(&folder) {
             return Err(why);
         }
         let settings = crate::graphics_settings::GraphicsSettings::load();
         let identity = Self::runtime_identity_for_screen()?;
-        let persona = Self::owner_persona_bytes()
-            .ok_or_else(|| crate::online_prep::NOT_SIGNED_IN.to_string())?;
+        let persona = owner.ok_or_else(|| crate::online_prep::NOT_SIGNED_IN.to_string())?;
         let (book, blocked) = crate::contacts::load_local_book_with_blocks();
         let blocked = blocked.for_new_host()?;
         let approvals = crate::persona_gate::approvals_now();
@@ -797,6 +865,7 @@ impl super::GameState {
                 book,
                 blocked,
                 approvals,
+                generation,
             },
             |relays| Box::new(crate::rendezvous::relay_client::MultiRelay::start(relays)),
         )
@@ -837,7 +906,14 @@ impl super::GameState {
             book,
             blocked,
             approvals,
+            generation,
         } = inputs;
+        // Review fix D-R13: the sign-in this host was checked under must still be the one signed
+        // in, or nothing is built (no server, no relay): a host is never started for a seat that
+        // changed after its verdict.
+        if crate::signet::native_signer::generation() != generation {
+            return Err(crate::join_rules::SIGN_IN_CHANGED.to_string());
+        }
         // Not merely "is there an attestation" — is it THIS persona's. After a
         // persona switch the old one still verifies, and every offer signed
         // under it is dropped in silence by the peer.
@@ -947,7 +1023,10 @@ impl super::GameState {
     }
 
     /// Publish an offer and park the join for `poll_online` to drive. §5.2 step 2.
-    #[allow(clippy::too_many_arguments)] // the intent's fields, then the prepared socket
+    ///
+    /// Review fix D-R13: `owner` and `generation` are the persona and sign-in generation the
+    /// preparation was checked under; the join calls as that persona and keeps the generation.
+    #[allow(clippy::too_many_arguments)] // the intent's fields, then the prepared socket and its check
     fn start_online_join(
         &mut self,
         host_runtime: [u8; 32],
@@ -956,12 +1035,15 @@ impl super::GameState {
         display_name: String,
         invite_relays: Vec<String>,
         prep: crate::online_prep::OnlinePrep,
+        (owner, generation): (Option<[u8; 32]>, u64),
     ) -> Result<(), String> {
+        if crate::signet::native_signer::generation() != generation {
+            return Err(crate::join_rules::SIGN_IN_CHANGED.to_string());
+        }
         let settings = crate::graphics_settings::GraphicsSettings::load();
         let now = self.online_now();
         let identity = Self::runtime_identity_for_screen()?;
-        let persona = Self::owner_persona_bytes()
-            .ok_or_else(|| crate::online_prep::NOT_SIGNED_IN.to_string())?;
+        let persona = owner.ok_or_else(|| crate::online_prep::NOT_SIGNED_IN.to_string())?;
         // The same check the host does, and for the same reason: an offer
         // signed under a stale persona is dropped by the host without a word,
         // which the player would otherwise read as "they didn't answer".
@@ -1008,6 +1090,7 @@ impl super::GameState {
         })?;
         // Tier 3 S10a: the persona the player called, compared with the verified host at `Ready`.
         join.choose_host(chosen_host);
+        join.checked_at(generation);
         crate::online_prep::retire(self.online_join.replace((join, Instant::now())));
         Ok(())
     }
@@ -1039,7 +1122,11 @@ impl super::GameState {
             push_book_to_hosted_world(self.online_host.as_mut(), self.hosted_server.as_mut(), &book, &blocked);
         }
         // Tier 3 S10a (G3b-1, decision 7 and D-G2b-5): a revoke bites now, not at the next use.
-        if household.policy_changed || household.book_changed || household.signed_out.is_some() {
+        // Review fix D-R13: so does any change of sign-in (the lobby's sign-out, a new pairing, a
+        // restore), which the household watch does not see; it is one integer to compare.
+        let sign_in = crate::signet::native_signer::generation();
+        let sign_in_changed = std::mem::replace(&mut self.seen_sign_in, sign_in) != sign_in;
+        if household.policy_changed || household.book_changed || household.signed_out.is_some() || sign_in_changed {
             self.after_household_change(household.signed_out.is_some());
         }
 
@@ -1080,11 +1167,14 @@ impl super::GameState {
                 }
                 (_, result) => result,
             };
-            let intent = self.online_prep.take().map(|p| p.intent);
-            match (intent, result) {
-                (Some(intent), Ok(prep)) => {
+            let taken = self.online_prep.take().map(|p| {
+                let checked = (p.owner(), p.generation());
+                (p.intent, checked)
+            });
+            match (taken, result) {
+                (Some((intent, checked)), Ok(prep)) => {
                     let outcome = match intent {
-                        OnlineIntent::Host { folder } => self.start_online_host(folder, prep),
+                        OnlineIntent::Host { folder } => self.start_online_host(folder, prep, checked.0, checked.1),
                         OnlineIntent::Join {
                             host_runtime,
                             chosen_host,
@@ -1099,6 +1189,7 @@ impl super::GameState {
                             display_name,
                             relays,
                             prep,
+                            checked,
                         ),
                     };
                     if let Err(e) = outcome {
@@ -1171,7 +1262,13 @@ impl super::GameState {
                 // this player's book (for a non-admin, approved), and the limit "play in other
                 // people's worlds" still hold, read again now. Refused before the visit is
                 // recorded or the handshake starts.
-                let ready = crate::join_rules::ready_gate(join.chosen_host(), host_persona, join.handed_over());
+                // Review fix D-R13: and the sign-in it was checked under must still be the one here.
+                let checked = join.generation();
+                let ready = if crate::signet::native_signer::generation() != checked {
+                    Err(crate::join_rules::SIGN_IN_CHANGED)
+                } else {
+                    crate::join_rules::ready_gate(join.chosen_host(), host_persona, join.handed_over())
+                };
                 let visit = match ready {
                     Ok(arm) => arm,
                     Err(why) => {
@@ -1232,7 +1329,7 @@ impl super::GameState {
                 // The winning transport goes through exactly the handshake a LAN
                 // join uses: the server challenges, the bunker signs, the
                 // persona is what the allowlist was written in terms of.
-                match crate::signet::native_signer::restore_signer() {
+                match signer_for_join(checked) {
                     Ok(Some(session)) => {
                         let mut client =
                             crate::remote_client::RemoteClient::connect_authed_on_transport(
@@ -1241,8 +1338,9 @@ impl super::GameState {
                                 native_join_sign_driver(session),
                                 None,
                             );
-                        // The world keeps the way in it was let in by (review fix D-R3).
-                        client.set_visit(visit);
+                        // The world keeps the way in it was let in by (review fix D-R3), and the
+                        // sign-in it was checked under (D-R13).
+                        client.set_visit(visit, checked);
                         self.remote_client = Some(client);
                         // The host this join verified: a world handover it
                         // later proposes is checked against exactly this.
@@ -1261,7 +1359,7 @@ impl super::GameState {
                         );
                         self.pending_online_world = Some("remote_game".to_string());
                     }
-                    _ => {
+                    other => {
                         // No signer, so no handshake, so no world — the port
                         // this joiner asked the router for goes back now, like
                         // the failure arm below. Renewing it would be keeping a
@@ -1269,7 +1367,7 @@ impl super::GameState {
                         if let Some(lease) = self.upnp_lease.take() {
                             lease.release();
                         }
-                        self.online_toast(crate::online_prep::NOT_SIGNED_IN, 8);
+                        self.online_toast(other.err().unwrap_or(crate::online_prep::NOT_SIGNED_IN), 8);
                     }
                 }
             }
@@ -1350,9 +1448,9 @@ impl super::GameState {
                 }
             }
             crate::fray_play::JoinPoll::Connected(transport) => {
-                let arm = join.arm();
+                let (arm, checked) = (join.arm(), join.generation());
                 self.fray_join = None;
-                self.attach_fray_join(arm, Box::new(transport));
+                self.attach_fray_join(arm, checked, Box::new(transport));
             }
         }
     }
@@ -1361,46 +1459,51 @@ impl super::GameState {
     /// household watch took while it connected, or one made since, still counts), then the
     /// handshake a LAN join always used, the world keeping the way in it was let in by. A join
     /// refused here is dropped, which closes the link.
-    pub(crate) fn attach_fray_join(&mut self, arm: crate::join_rules::Arm, transport: Box<dyn crate::transport::ClientTransport>) {
-        if let Some(why) = crate::join_rules::visit_refused(Some(arm), false, &crate::join_rules::Here::now()) {
-            self.pending_keep = None;
-            if let GameMode::Menu(ref mut menu_state) = self.mode {
+    ///
+    /// Review fix D-R13: `checked` is the sign-in generation the arm was checked under. A sign-in
+    /// that changed since, or that restoring the signer changes now, stops the join: it never
+    /// falls through to a guest join ([`signer_for_join`]).
+    pub(crate) fn attach_fray_join(
+        &mut self,
+        arm: crate::join_rules::Arm,
+        checked: u64,
+        transport: Box<dyn crate::transport::ClientTransport>,
+    ) {
+        let refuse = |state: &mut Self, why: &str| {
+            state.pending_keep = None;
+            if let GameMode::Menu(ref mut menu_state) = state.mode {
                 menu_state.notice = Some(why.to_string());
             }
-            return;
+        };
+        if let Some(why) = crate::join_rules::visit_refused(Some(arm), checked, false, &crate::join_rules::Here::now()) {
+            return refuse(self, why);
         }
-        let signer = crate::signet::native_signer::restore_signer();
+        let signer = match signer_for_join(checked) {
+            Ok(signer) => signer,
+            Err(why) => return refuse(self, why),
+        };
         // A Keep's world refuses guests: with no Signet session at the last moment
         // (the player signed out while the join was finding the Keep), say so and
         // leave, rather than join as a guest and be turned away.
-        if self.pending_keep.is_some() && !matches!(signer, Ok(Some(_))) {
-            self.pending_keep = None;
-            if let GameMode::Menu(ref mut menu_state) = self.mode {
-                menu_state.notice = Some(crate::keeps::SIGN_IN_FIRST.to_string());
-            }
-            return;
+        if self.pending_keep.is_some() && signer.is_none() {
+            return refuse(self, crate::keeps::SIGN_IN_FIRST);
         }
         let mut client = match signer {
-            Ok(Some(session)) => crate::remote_client::RemoteClient::connect_authed_on_transport(
+            Some(session) => crate::remote_client::RemoteClient::connect_authed_on_transport(
                 transport,
                 "Player",
                 native_join_sign_driver(session),
                 None,
             ),
-            // Not signed in: a guest join, which a host (sign-in
+            // Not signed in, as when the join was checked: a guest join, which a host (sign-in
             // required) refuses with its reason, as before.
-            signer => {
-                if let Err(e) = signer {
-                    log::warn!("restore_signer failed ({e}); guest join");
-                }
-                crate::remote_client::RemoteClient::from_transport(
-                    transport,
-                    crate::remote_client::build_join_request_guest("Player", 0),
-                    None,
-                )
-            }
+            None => crate::remote_client::RemoteClient::from_transport(
+                transport,
+                crate::remote_client::build_join_request_guest("Player", 0),
+                None,
+            ),
         };
-        client.set_visit(arm);
+        client.set_visit(arm, checked);
         self.remote_client = Some(client);
         if let GameMode::Menu(ref mut menu_state) = self.mode {
             menu_state.notice = None;
@@ -1448,8 +1551,10 @@ impl super::GameState {
             said.push(why);
         }
         // An online join connecting (it holds the router lease it asked for).
-        let online_join = self.online_join.as_ref().map(|(join, _)| join.arm());
-        if let Some(why) = online_join.and_then(|arm| crate::join_rules::visit_refused(arm, owner_signed_out, &here)) {
+        let online_join = self.online_join.as_ref().map(|(join, _)| (join.arm(), join.generation()));
+        if let Some(why) =
+            online_join.and_then(|(arm, checked)| crate::join_rules::visit_refused(arm, checked, owner_signed_out, &here))
+        {
             crate::online_prep::retire(self.online_join.take());
             if let Some(lease) = self.upnp_lease.take() {
                 lease.release();
@@ -1457,16 +1562,20 @@ impl super::GameState {
             said.push(why);
         }
         // A Fray join (a room code, a LAN room, a Keep) finding its host.
-        let fray_join = self.fray_join.as_ref().map(|join| join.arm());
-        if let Some(why) = fray_join.and_then(|arm| crate::join_rules::visit_refused(Some(arm), owner_signed_out, &here)) {
+        let fray_join = self.fray_join.as_ref().map(|join| (join.arm(), join.generation()));
+        if let Some(why) =
+            fray_join.and_then(|(arm, checked)| crate::join_rules::visit_refused(Some(arm), checked, owner_signed_out, &here))
+        {
             // Dropping the join closes the link.
             self.fray_join = None;
             self.pending_keep = None;
             said.push(why);
         }
         // The world this player is visiting.
-        let visit = self.remote_client.as_ref().map(|client| client.visit());
-        if let Some(why) = visit.and_then(|arm| crate::join_rules::visit_refused(arm, owner_signed_out, &here)) {
+        let visit = self.remote_client.as_ref().map(|client| (client.visit(), client.visit_generation()));
+        if let Some(why) =
+            visit.and_then(|(arm, checked)| crate::join_rules::visit_refused(arm, checked, owner_signed_out, &here))
+        {
             self.leave_world_with_notice(crate::world_exit::SaveChoice::Discard, why.to_string());
             said.push(why);
         }
@@ -10399,7 +10508,7 @@ impl super::GameState {
                 crate::menu::MenuAction::JoinGame(text) if crate::keeps::is_keep_text(&text) => {
                     let signed_in = crate::keeps::signed_in();
                     // Tier 3 S10a: a Keep proves no host persona (join proof's).
-                    let gate = crate::join_rules::gate(crate::join_rules::Arm::Keep);
+                    let gate = crate::join_rules::checked(crate::join_rules::Arm::Keep);
                     let saved = crate::keeps::current_path().map(|p| crate::keeps::load_list(&p)).unwrap_or_default();
                     let is_saved = |key: &[u8; 32]| fray_keep::keeps::contains(&saved, &fray_keep::hex_encode(key));
                     match crate::keeps::route_join(&text, signed_in, is_saved) {
@@ -10412,7 +10521,9 @@ impl super::GameState {
                             menu_state.dialog = crate::menu::MenuDialog::JoinKeep { invite };
                         }
                         crate::keeps::JoinRoute::Join(invite) => {
-                            let join = crate::fray_play::PendingJoin::invite(&invite, &self.graphics.online_relays);
+                            let checked = gate.unwrap_or_default();
+                            let join = crate::fray_play::PendingJoin::invite(&invite, &self.graphics.online_relays)
+                                .checked_at(checked);
                             log::info!("Joining {} by invite over Fray", join.label());
                             menu_state.notice = Some(crate::lan_ui::joining_notice(join.label()));
                             self.fray_join = Some(join);
@@ -10426,14 +10537,18 @@ impl super::GameState {
                 crate::menu::MenuAction::JoinKeep(invite) => {
                     if !crate::keeps::signed_in() {
                         menu_state.notice = Some(crate::keeps::SIGN_IN_FIRST.to_string());
-                    } else if let Err(why) = crate::join_rules::gate(crate::join_rules::Arm::Keep) {
-                        menu_state.notice = Some(why.to_string());
                     } else {
-                        let join = crate::fray_play::PendingJoin::invite(&invite, &self.graphics.online_relays);
-                        log::info!("Joining {} by invite over Fray", join.label());
-                        menu_state.notice = Some(crate::lan_ui::joining_notice(join.label()));
-                        self.fray_join = Some(join);
-                        self.pending_keep = Some(invite);
+                        match crate::join_rules::checked(crate::join_rules::Arm::Keep) {
+                            Err(why) => menu_state.notice = Some(why.to_string()),
+                            Ok(checked) => {
+                                let join = crate::fray_play::PendingJoin::invite(&invite, &self.graphics.online_relays)
+                                    .checked_at(checked);
+                                log::info!("Joining {} by invite over Fray", join.label());
+                                menu_state.notice = Some(crate::lan_ui::joining_notice(join.label()));
+                                self.fray_join = Some(join);
+                                self.pending_keep = Some(invite);
+                            }
+                        }
                     }
                 }
                 // B5 — anything but a server address is a room code: join over
@@ -10447,12 +10562,13 @@ impl super::GameState {
                     if !crate::fray_play::is_server_address(&text) =>
                 {
                     // Tier 3 S10a: a room code proves no host persona.
-                    let gate = crate::join_rules::gate(crate::join_rules::Arm::RoomCode);
+                    let gate = crate::join_rules::checked(crate::join_rules::Arm::RoomCode);
                     match decented_net::room::normalize_code(&text) {
                         Some(_) if gate.is_err() => menu_state.notice = gate.err().map(str::to_string),
                         Some(code) => {
                             log::info!("Joining room {code} over Fray");
-                            let join = crate::fray_play::PendingJoin::code(&code, &self.graphics.online_relays);
+                            let join = crate::fray_play::PendingJoin::code(&code, &self.graphics.online_relays)
+                                .checked_at(gate.unwrap_or_default());
                             menu_state.notice = Some(crate::lan_ui::joining_notice(join.label()));
                             self.fray_join = Some(join);
                             self.pending_keep = None;
@@ -10464,14 +10580,16 @@ impl super::GameState {
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::menu::MenuAction::JoinLanRoom(room) => {
                     // Tier 3 S10a: refused where `LanPlay` is off; otherwise today's rule.
-                    if let Err(why) = crate::join_rules::gate(crate::join_rules::Arm::LanRoom) {
-                        menu_state.notice = Some(why.to_string());
-                    } else {
-                        log::info!("Joining LAN room {} over Fray", room.code);
-                        let join = crate::fray_play::PendingJoin::lan(&room, &self.graphics.online_relays);
-                        menu_state.notice = Some(crate::lan_ui::joining_notice(join.label()));
-                        self.fray_join = Some(join);
-                        self.pending_keep = None;
+                    match crate::join_rules::checked(crate::join_rules::Arm::LanRoom) {
+                        Err(why) => menu_state.notice = Some(why.to_string()),
+                        Ok(checked) => {
+                            log::info!("Joining LAN room {} over Fray", room.code);
+                            let join =
+                                crate::fray_play::PendingJoin::lan(&room, &self.graphics.online_relays).checked_at(checked);
+                            menu_state.notice = Some(crate::lan_ui::joining_notice(join.label()));
+                            self.fray_join = Some(join);
+                            self.pending_keep = None;
+                        }
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]
@@ -10502,24 +10620,26 @@ impl super::GameState {
                         }
                         _ => crate::join_rules::Arm::UnpinnedAddress,
                     };
-                    let gate = crate::join_rules::gate(arm);
+                    let gate = crate::join_rules::checked(arm);
+                    let checked = gate.unwrap_or_default();
                     let connect_result = match gate.map_err(str::to_string).and(parsed) {
                         Ok(crate::server_identity::connect::ConnectInfo::Direct {
                             url,
                             operator_npub,
-                        }) => connect_websocket_native(&url, operator_npub),
+                        }) => connect_websocket_native(&url, operator_npub, checked),
                         // Resolve the operator npub to a live endpoint via
                         // relays, then dial + remember it (Spec A task 7).
                         Ok(crate::server_identity::connect::ConnectInfo::Resolve {
                             operator_npub,
-                        }) => resolve_and_join_by_npub(&operator_npub, &self.graphics.online_relays),
+                        }) => resolve_and_join_by_npub(&operator_npub, &self.graphics.online_relays, arm, checked),
                         Err(e) => Err(e),
                     };
                     match connect_result {
                         Ok(mut client) => {
                             log::info!("Connected to {address}, joining game...");
-                            // The world keeps the way in it was let in by (review fix D-R3).
-                            client.set_visit(arm);
+                            // The world keeps the way in it was let in by (review fix D-R3), and
+                            // the sign-in it was checked under (D-R13).
+                            client.set_visit(arm, checked);
                             self.remote_client = Some(client);
                             // Terrain is regenerated from the seed in JoinAccept
                             // (G3 — the server now sends its REAL seed).
@@ -26360,5 +26480,83 @@ mod broadcast_change_tests {
         let bc = broadcast_change(&w, 1, 70, 1, block::AIR);
         assert_eq!(bc.new_block, block::AIR);
         assert_eq!(bc.meta, 0, "an empty cell carries no metadata");
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod dedicated_join_tests {
+    use super::join_resolved_server;
+
+    fn resolved() -> crate::server_resolve::ResolvedServer {
+        crate::server_resolve::ResolvedServer {
+            endpoints: vec!["wss://server.example".to_string()],
+            name: "Ivy's server".to_string(),
+            about: String::new(),
+            region: String::new(),
+            players_cur: 0,
+            players_max: 8,
+            protocol: crate::protocol::PROTOCOL_VERSION,
+            privacy: String::new(),
+            operator_npub: String::new(),
+        }
+    }
+
+    /// Tier 3 S10a review fix D-R13: an online preparation started under one sign-in generation is
+    /// cancelled once the generation has moved on, even with the same persona signed in and the
+    /// household unchanged. Control: the same generation goes on.
+    #[test]
+    fn a_preparation_started_under_another_sign_in_is_cancelled() {
+        use crate::online_prep::{OnlineIntent, PendingPrep};
+        let mut rig = crate::admin::test_rig::Rig::new("r4b-prep-generation");
+        let me = nostr::Keys::generate().public_key();
+        let here = |rig: &mut crate::admin::test_rig::Rig, g: u64| {
+            crate::join_rules::Here::of(rig.store.household().clone(), Some(me), Vec::new(), 0).at_generation(g)
+        };
+        let prep = PendingPrep::still_running_for_test(OnlineIntent::Host { folder: "Ivy's Hollow".to_string() })
+            .owned_by(Some(me.to_bytes()), 3);
+        assert_eq!(super::prep_refused(&prep, false, &here(&mut rig, 3)), None, "control: the same sign-in");
+        assert_eq!(super::prep_refused(&prep, false, &here(&mut rig, 4)), Some(crate::join_rules::SIGN_IN_CHANGED));
+    }
+
+    /// Tier 3 S10a review fix D-R16: a dedicated join by operator npub is asked again after the
+    /// relays have answered, and a refusal then dials nothing. Control: allowed, it dials the
+    /// resolved endpoint with the pin.
+    #[test]
+    fn a_dedicated_join_is_asked_again_after_the_relays_answer_and_dials_nothing_when_refused() {
+        let order = std::cell::RefCell::new(Vec::new());
+        let out: Result<(), String> = join_resolved_server(
+            "npub1operator",
+            || {
+                order.borrow_mut().push("resolve");
+                Ok(resolved())
+            },
+            || {
+                order.borrow_mut().push("recheck");
+                Err(crate::join_rules::NO_PLAY_ELSEWHERE.to_string())
+            },
+            |_, _| {
+                order.borrow_mut().push("connect");
+                Ok(())
+            },
+        );
+        assert_eq!(out, Err(crate::join_rules::NO_PLAY_ELSEWHERE.to_string()));
+        assert_eq!(*order.borrow(), ["resolve", "recheck"], "nothing is dialled");
+
+        let dialled = std::cell::RefCell::new(None);
+        let out: Result<(), String> = join_resolved_server(
+            "npub1operator",
+            || Ok(resolved()),
+            || Ok(()),
+            |endpoint, pin| {
+                *dialled.borrow_mut() = Some((endpoint.to_string(), pin));
+                Err("dialled".to_string())
+            },
+        );
+        assert_eq!(out, Err("dialled".to_string()));
+        assert_eq!(
+            dialled.into_inner(),
+            Some(("wss://server.example".to_string(), Some("npub1operator".to_string()))),
+            "control: the resolved endpoint is dialled with the pin"
+        );
     }
 }

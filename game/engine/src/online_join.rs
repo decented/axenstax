@@ -130,6 +130,8 @@ pub struct OnlineJoin {
     /// The persona the player chose to call (the contact row's, or the invite's host), set by
     /// the game loop after `start`; compared with the verified host at `Ready` (Tier 3 S10a).
     chosen_host: Option<[u8; 32]>,
+    /// The sign-in generation the join was checked under (Tier 3 S10a review fix D-R13).
+    generation: u64,
 }
 
 impl OnlineJoin {
@@ -239,6 +241,7 @@ impl OnlineJoin {
             phase: Phase::Waiting,
             continuation,
             chosen_host: None,
+            generation: 0,
         })
     }
 
@@ -276,6 +279,16 @@ impl OnlineJoin {
     /// Record the persona the player chose to call (Tier 3 S10a; see `join_rules::at_ready`).
     pub(crate) fn choose_host(&mut self, persona: [u8; 32]) {
         self.chosen_host = Some(persona);
+    }
+
+    /// Record the sign-in generation the join was checked under (its preparation's).
+    pub(crate) fn checked_at(&mut self, generation: u64) {
+        self.generation = generation;
+    }
+
+    /// The sign-in generation the join was checked under.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// The persona the player chose to call, if the caller recorded one.

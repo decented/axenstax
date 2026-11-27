@@ -168,6 +168,8 @@ pub struct PendingJoin {
     /// The way in this join was let in by (Tier 3 S10a review fix D-R3): the household watch asks
     /// it again while the join connects, and the world it joins keeps it.
     arm: crate::join_rules::Arm,
+    /// The sign-in generation the arm was checked under (review fix D-R13).
+    generation: u64,
 }
 
 impl PendingJoin {
@@ -198,12 +200,23 @@ impl PendingJoin {
 
     /// Follow a join started elsewhere (tests start theirs on loopback), asked as a room code.
     pub fn over(handle: ClientHandle, label: String) -> PendingJoin {
-        PendingJoin { handle: Some(handle), label, invite: false, arm: crate::join_rules::Arm::RoomCode }
+        PendingJoin { handle: Some(handle), label, invite: false, arm: crate::join_rules::Arm::RoomCode, generation: 0 }
+    }
+
+    /// The same join, its arm checked under sign-in `generation` (`join_rules::checked`).
+    pub fn checked_at(mut self, generation: u64) -> PendingJoin {
+        self.generation = generation;
+        self
     }
 
     /// The way in this join was let in by.
     pub fn arm(&self) -> crate::join_rules::Arm {
         self.arm
+    }
+
+    /// The sign-in generation its arm was checked under.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn label(&self) -> &str {

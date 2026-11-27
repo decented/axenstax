@@ -461,6 +461,9 @@ pub struct RemoteClient {
     /// the household watch asks it again on every change, and it goes when the world does.
     #[cfg(not(target_arch = "wasm32"))]
     visit: Option<crate::join_rules::Arm>,
+    /// The sign-in generation `visit` was checked under (review fix D-R13).
+    #[cfg(not(target_arch = "wasm32"))]
+    visit_generation: u64,
     pub inventory_mode: crate::action_identity::InventoryMode,
     pub action_journal: Option<crate::action_journal::ActionJournal>,
     /// Set only after this attach's actual initial whole-window Sync succeeds.
@@ -839,14 +842,23 @@ impl RemoteClient {
     /// Keep `arm`, the way in the household let this join in by (Tier 3 S10a, D-R3). Native
     /// only: the web build joins nobody.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn set_visit(&mut self, arm: crate::join_rules::Arm) {
+    /// `generation` is the sign-in generation the arm was checked under (review fix D-R13): a
+    /// visit outlives no sign-out, re-pairing or restore.
+    pub(crate) fn set_visit(&mut self, arm: crate::join_rules::Arm, generation: u64) {
         self.visit = Some(arm);
+        self.visit_generation = generation;
     }
 
     /// The way in this world was let in by; `None` if no join recorded one.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn visit(&self) -> Option<crate::join_rules::Arm> {
         self.visit
+    }
+
+    /// The sign-in generation the visit's arm was checked under.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn visit_generation(&self) -> u64 {
+        self.visit_generation
     }
 
     /// Test only: put this client's transport inside `wrap` (a test counts what the client sends).
@@ -954,6 +966,8 @@ impl RemoteClient {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             visit: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            visit_generation: 0,
             transport,
             inventory_mode: crate::action_identity::InventoryMode::Mirror,
             action_journal: None,
@@ -1050,6 +1064,8 @@ impl RemoteClient {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             visit: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            visit_generation: 0,
             transport,
             inventory_mode: crate::action_identity::InventoryMode::Mirror,
             action_journal: None,
@@ -2805,13 +2821,22 @@ mod tests {
         use std::sync::{Arc, Mutex};
         let keys = nostr::Keys::generate();
         let me = keys.public_key().to_bytes();
-        let run = |flip: bool| {
+        use crate::signet::native_signer::Seat;
+        let seat = Seat { owner: me, generation: 4 };
+        // What happens to the seat between the worker's check and the send.
+        #[derive(Clone, Copy)]
+        enum Then {
+            Unchanged,
+            AnotherPersona,
+            SameKeyPairedAgain,
+        }
+        let run = |then: Then| {
             let (srv, client) = channel_pair();
-            let owner_now = Arc::new(Mutex::new(Some(me)));
-            let seen = owner_now.clone();
+            let seat_now = Arc::new(Mutex::new(Some(seat)));
+            let seen = seat_now.clone();
             type Relay = (Result<SignedJoin, String>, std::sync::mpsc::Sender<Result<SignedJoin, String>>);
             let (relay_tx, relay_rx) = std::sync::mpsc::channel::<Relay>();
-            let inner = crate::signet::native_signer::join_sign_driver(keys.clone(), me, move || *seen.lock().unwrap());
+            let inner = crate::signet::native_signer::join_sign_driver(keys.clone(), seat, move || *seen.lock().unwrap());
             // Hold the worker's result until the owner has (or has not) changed.
             let driver: SignDriverFn = Box::new(move |nonce, origin| {
                 let res = inner(nonce, origin).recv_timeout(std::time::Duration::from_secs(20)).unwrap();
@@ -2826,17 +2851,28 @@ mod tests {
             rc.poll();
             let (res, tx) = relay_rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the challenge was signed");
             assert!(res.is_ok(), "the worker's own check passes: {:?}", res.as_ref().err());
-            if flip {
-                *owner_now.lock().unwrap() = Some(nostr::Keys::generate().public_key().to_bytes());
+            match then {
+                Then::Unchanged => {}
+                Then::AnotherPersona => {
+                    let other = nostr::Keys::generate().public_key().to_bytes();
+                    *seat_now.lock().unwrap() = Some(Seat { owner: other, generation: 5 });
+                }
+                // Signed out and the same persona paired again: the same key, a later generation.
+                Then::SameKeyPairedAgain => *seat_now.lock().unwrap() = Some(Seat { owner: me, generation: 6 }),
             }
             tx.send(res).unwrap();
             rc.poll();
             (read_join_request(&srv), rc)
         };
-        let (sent, rc) = run(true);
+        let (sent, rc) = run(Then::AnotherPersona);
         assert!(sent.is_none(), "another persona signed in by the send: nothing sent");
         assert!(matches!(&rc.state, ConnectionState::Failed(_)));
-        let (sent, _) = run(false);
+        // Review fix D-R13: the same key paired again between the signature and the send is a new
+        // seat; the old seat's signature does not go out.
+        let (sent, rc) = run(Then::SameKeyPairedAgain);
+        assert!(sent.is_none(), "the same key paired again by the send: nothing sent");
+        assert!(matches!(&rc.state, ConnectionState::Failed(_)));
+        let (sent, _) = run(Then::Unchanged);
         assert_eq!(sent.and_then(|r| r.auth_event).map(|e| e.pubkey), Some(me), "control: sent, signed by the owner");
     }
 

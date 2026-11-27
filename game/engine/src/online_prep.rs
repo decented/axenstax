@@ -175,6 +175,9 @@ pub(crate) struct HostInputs {
     pub blocked: Vec<[u8; 32]>,
     /// What household approval adds to the book's rule (Tier 3 S10 decision 5).
     pub approvals: crate::online_admission::Approvals,
+    /// The sign-in generation `persona` was checked under (review fix D-R13): the host is not
+    /// built if it has moved on.
+    pub generation: u64,
 }
 
 // A freshly minted attestation is NOT carried here: `mint_and_store` writes it
@@ -391,6 +394,9 @@ pub struct PendingPrep {
     /// The persona signed in when it was started (Tier 3 S10a review fix D-R4): a preparation
     /// another persona would inherit is cancelled, and never committed.
     owner: Option<[u8; 32]>,
+    /// The sign-in generation it was started under (review fix D-R13): a preparation that outlives
+    /// a sign-out, a new pairing or a restore is cancelled, and never committed.
+    generation: u64,
     started: Instant,
     rx: Receiver<Result<OnlinePrep, String>>,
     _cancel: CancelPrep,
@@ -410,7 +416,7 @@ impl PendingPrep {
         let (tx, rx) = std::sync::mpsc::channel();
         // The sender is kept alive, so the receiver reads Empty, not Disconnected.
         std::mem::forget(tx);
-        PendingPrep { intent, owner: None, started: Instant::now(), rx, _cancel: CancelPrep::default() }
+        PendingPrep { intent, owner: None, generation: 0, started: Instant::now(), rx, _cancel: CancelPrep::default() }
     }
 
     /// Test builds: a preparation for `intent` that has already finished with `result`.
@@ -418,13 +424,20 @@ impl PendingPrep {
     pub(crate) fn finished_for_test(intent: OnlineIntent, result: Result<OnlinePrep, String>) -> PendingPrep {
         let (tx, rx) = std::sync::mpsc::channel();
         let _ = tx.send(result);
-        PendingPrep { intent, owner: None, started: Instant::now(), rx, _cancel: CancelPrep::default() }
+        PendingPrep { intent, owner: None, generation: 0, started: Instant::now(), rx, _cancel: CancelPrep::default() }
     }
 
-    /// The same preparation, started by `owner` (the persona signed in when it began).
-    pub(crate) fn owned_by(mut self, owner: Option<[u8; 32]>) -> PendingPrep {
+    /// The same preparation, started by `owner` (the persona signed in when it began) under sign-in
+    /// `generation` (read before the owner).
+    pub(crate) fn owned_by(mut self, owner: Option<[u8; 32]>, generation: u64) -> PendingPrep {
         self.owner = owner;
+        self.generation = generation;
         self
+    }
+
+    /// The sign-in generation it was started under.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// The persona signed in when it was started.
@@ -527,7 +540,7 @@ pub fn spawn(
         })();
         let _ = tx.send(res);
     });
-    PendingPrep { intent, owner: None, started: Instant::now(), rx, _cancel: cancel }
+    PendingPrep { intent, owner: None, generation: 0, started: Instant::now(), rx, _cancel: cancel }
 }
 
 /// Ask the persona to sign the kind-30420 over this install's runtime key, and
@@ -681,6 +694,7 @@ mod tests {
         drop(tx);
         let mut pending = PendingPrep {
             owner: None,
+            generation: 0,
             intent: OnlineIntent::Host { folder: "Ivy's Hollow".to_string() },
             started: Instant::now(),
             rx,
@@ -697,6 +711,7 @@ mod tests {
         let (_tx, rx) = std::sync::mpsc::channel::<Result<OnlinePrep, String>>();
         let mut pending = PendingPrep {
             owner: None,
+            generation: 0,
             intent: OnlineIntent::Join {
                 host_runtime: [1; 32],
                 chosen_host: [3; 32],
@@ -717,6 +732,7 @@ mod tests {
         let (_tx, rx) = std::sync::mpsc::channel::<Result<OnlinePrep, String>>();
         let mut pending = PendingPrep {
             owner: None,
+            generation: 0,
             intent: OnlineIntent::Host { folder: "W".to_string() },
             started: Instant::now() - (PREP_DEADLINE + Duration::from_secs(1)),
             rx,

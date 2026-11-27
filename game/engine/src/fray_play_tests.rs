@@ -639,7 +639,7 @@ fn an_invite_and_a_code_join_both_hand_the_client_the_hosts_proven_key_and_name(
 #[test]
 fn a_kicked_invite_join_folds_into_the_one_unreachable_sentence() {
     let host_key = [0x5a; 32];
-    let invite = PendingJoin { handle: None, label: crate::keeps::label(&host_key), invite: true, arm: crate::join_rules::Arm::Keep };
+    let invite = PendingJoin { handle: None, label: crate::keeps::label(&host_key), invite: true, arm: crate::join_rules::Arm::Keep, generation: 0 };
     assert_eq!(invite.disconnected(DisconnectReason::Kicked), crate::keeps::UNREACHABLE);
     // Another reason on an invite join is not folded.
     assert_eq!(
@@ -647,7 +647,7 @@ fn a_kicked_invite_join_folds_into_the_one_unreachable_sentence() {
         crate::lan_host::join_failure_notice("Keep 5a5a5a", "the host left")
     );
     // A code join that is kicked says so in its own words.
-    let code = PendingJoin { handle: None, label: "KMT RWX".into(), invite: false, arm: crate::join_rules::Arm::RoomCode };
+    let code = PendingJoin { handle: None, label: "KMT RWX".into(), invite: false, arm: crate::join_rules::Arm::RoomCode, generation: 0 };
     assert_eq!(code.disconnected(DisconnectReason::Kicked), crate::lan_host::join_failure_notice("KMT RWX", "the host turned us away"));
     assert_ne!(code.disconnected(DisconnectReason::Kicked), crate::keeps::UNREACHABLE);
 }
@@ -657,12 +657,12 @@ fn a_kicked_invite_join_folds_into_the_one_unreachable_sentence() {
 #[test]
 fn a_join_let_go_with_words_shows_the_hosts_sentence() {
     let said = "The Keep is too busy to open this world right now; try again later.";
-    let invite = PendingJoin { handle: None, label: crate::keeps::label(&[0x5a; 32]), invite: true, arm: crate::join_rules::Arm::Keep };
+    let invite = PendingJoin { handle: None, label: crate::keeps::label(&[0x5a; 32]), invite: true, arm: crate::join_rules::Arm::Keep, generation: 0 };
     assert_eq!(
         invite.disconnected(DisconnectReason::KickedWith(said.into())),
         crate::lan_host::join_failure_notice("Keep 5a5a5a", said)
     );
-    let code = PendingJoin { handle: None, label: "KMT RWX".into(), invite: false, arm: crate::join_rules::Arm::RoomCode };
+    let code = PendingJoin { handle: None, label: "KMT RWX".into(), invite: false, arm: crate::join_rules::Arm::RoomCode, generation: 0 };
     assert_eq!(
         code.disconnected(DisconnectReason::KickedWith(said.into())),
         crate::lan_host::join_failure_notice("KMT RWX", said)
