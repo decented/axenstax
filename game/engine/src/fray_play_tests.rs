@@ -851,8 +851,10 @@ fn a_revoke_while_hosting_closes_the_door_and_drops_joiners() {
     };
 
     assert_eq!(close_hosting_if_refused(&here(&mut house), false, false, Some(&mut server)), None, "nothing changed");
-    // Control: with nothing closed, the friend stays in the world over the same wait as below.
-    let wait = Instant::now() + Duration::from_secs(3);
+    // Control: with nothing closed, the friend stays in the world for a while. (This rig's client
+    // never applies its personal state, so the host lets it go of its own accord after a few
+    // seconds; the close must release it at once, by the closed door, well before that.)
+    let wait = Instant::now() + Duration::from_secs(1);
     while Instant::now() < wait {
         server.tick();
         client.poll();
@@ -864,7 +866,7 @@ fn a_revoke_while_hosting_closes_the_door_and_drops_joiners() {
     house.rig.add(&host_keys, Body::Limits { subject: None, off, guests: None }).unwrap();
     assert_eq!(close_hosting_if_refused(&here(&mut house), false, false, Some(&mut server)), Some(HOSTING_ENDED));
     server.tick();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(1);
     while client.is_connected() && Instant::now() < deadline {
         server.tick();
         client.poll();
