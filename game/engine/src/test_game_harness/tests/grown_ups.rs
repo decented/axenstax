@@ -847,3 +847,35 @@ fn game_harness_the_grownup_panel_is_hidden_and_its_switch_greyed_under_the_limi
     finish();
     assert!(shows(&seen, crate::menu::GROWNUP_LOCKED), "the greyed switch says why: {seen:?}");
 }
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_barred_seat_keeps_the_grownup_panel_off_the_whole_screen() {
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-panel-seats-{:?}", std::thread::current().id()));
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    hg.state.show_debug = true;
+    hg.state.graphics.grownup_panel = true;
+    let spawn = hg.state.players[0].player.pos;
+    hg.state.add_local_seat(spawn);
+    settle_watch(&mut hg.state);
+    let seen = painted(&hg.state);
+    assert!(shows(&seen, crate::tally_ui::PANEL_SENTENCE), "control: with no limit the panel shows: {seen:?}");
+
+    // The limit names the child, who is seat 0. Seat 1 takes the machine-wide limits, which allow
+    // the panel; the whole screen still shows none.
+    g.toggle_limit(child, Limit::GrownUpPanel);
+    let hidden = frames_for(&mut hg.state, 5, |s| {
+        let seen = painted(s);
+        shows(&seen, "XYZ:") && !shows(&seen, crate::tally_ui::PANEL_SENTENCE)
+    });
+    // Let a few more frames pass: a viewport that drew it late would show here.
+    hg.ui_frames(3);
+    let seen = painted(&hg.state);
+    finish();
+    assert!(hidden, "the F3 overlay shows without the panel: {seen:?}");
+    assert!(!shows(&seen, crate::tally_ui::PANEL_SENTENCE), "no seat shows the panel: {seen:?}");
+}

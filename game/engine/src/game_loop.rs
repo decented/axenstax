@@ -22536,10 +22536,13 @@ impl super::GameState {
                 // behind its own Settings switch. Independent of the sats gate: it
                 // takes the slot alone, or sits below the gauge when both show.
                 // Tier 3 S10a (G3b-1): and the limit "the Grown-up panel" leaves this seat allowed.
+                // R3: the tightest seat on the screen decides, before any viewport draws any copy:
+                // one barred seat means no viewport shows the panel, so it cannot appear on the other
+                // half of a restricted player's screen.
                 if crate::tally_ui::grownup_panel_shown(
                     self.show_debug,
                     self.graphics.grownup_panel,
-                    self.grownup_panel_allowed(pidx),
+                    (0..self.players.len()).all(|seat| self.grownup_panel_allowed(seat)),
                 ) {
                     let stock = self.tally_stock.read(&self.world, Instant::now());
                     // Tier 2 S9 — the four world terms, from the one function the
