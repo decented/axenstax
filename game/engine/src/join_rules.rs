@@ -341,6 +341,16 @@ fn remember_visit(arm: Arm) {
     }
 }
 
+/// Test setup: forget the visit's arm. [`VISIT`] is process-wide, so a visit one test let in
+/// would otherwise be asked again by the household watch in the next test that holds a joined
+/// world, and end that world on its first household change.
+#[cfg(test)]
+pub(crate) fn forget_visit_for_test() {
+    if let Ok(mut v) = VISIT.lock() {
+        *v = None;
+    }
+}
+
 /// The arm the latest join that went ahead was let in by (the visit in progress, or the join still
 /// connecting). Read by the game loop only while it is visiting or joining.
 pub fn visit_arm() -> Option<Arm> {

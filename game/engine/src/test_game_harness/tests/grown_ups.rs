@@ -24,6 +24,9 @@ fn clear_household() {
         let _ = std::fs::remove_file(profile.join(f));
     }
     crate::persona_gate::take_pending_ask();
+    // The visit's arm is process-wide too: a stale one ends the next joined world on its first
+    // household change.
+    crate::join_rules::forget_visit_for_test();
 }
 
 fn finish() {
