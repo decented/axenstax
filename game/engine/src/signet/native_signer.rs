@@ -353,10 +353,10 @@ pub fn publish_owner(b: Binding) {
 /// Clear the owner (signed out in this process; the files are not touched here). The generation
 /// moves on if somebody was signed in.
 pub fn clear_owner() {
-    if let Ok(mut g) = NATIVE_OWNER.write() {
-        if g.binding.take().is_some() {
-            g.generation = g.generation.wrapping_add(1);
-        }
+    if let Ok(mut g) = NATIVE_OWNER.write()
+        && g.binding.take().is_some()
+    {
+        g.generation = g.generation.wrapping_add(1);
     }
 }
 
@@ -395,6 +395,7 @@ pub enum Bound {
 
 /// Restore the session at `path` only if it is the one `bound` was confirmed with (one read: the
 /// record judged is the record restored).
+#[cfg(test)]
 pub fn restore_bound_from(path: &Path, bound: Option<&Binding>, scope: SignScope) -> Result<Bound, String> {
     restore_bound_at(path, 0, bound, scope)
 }
