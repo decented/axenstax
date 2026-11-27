@@ -18,13 +18,20 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 
+/// A question asked at the file commit: `Err` carries the line to show, and nothing is written.
+pub type CommitCheck = Box<dyn FnOnce() -> Result<(), &'static str> + Send>;
+
 /// What kind of OS dialog to open.
 // Android's BRIDGE stub (below) reads no payloads and builds no success results.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 pub enum FileDialogRequest {
     /// Show a "Save As" dialog; if the user confirms, write `bytes` to the
     /// chosen path on the worker thread.
-    SaveWorld { default_name: String, bytes: Vec<u8> },
+    ///
+    /// Tier 3 S10a (R3): `commit_check` is asked on the worker after a destination is chosen, just
+    /// before the file is written. A dialog can stay open for as long as the player likes, so the
+    /// answer given when it was opened may be out of date; a refusal writes nothing.
+    SaveWorld { default_name: String, bytes: Vec<u8>, commit_check: Option<CommitCheck> },
     /// Show an "Open" dialog filtered to `*.axeworld`; read the chosen file's
     /// bytes on the worker thread.
     OpenWorld,
@@ -68,6 +75,9 @@ pub enum FileDialogResult {
     GhostSaved(PathBuf),
     /// The user picked an `*.axeprofile` file and the worker read its bytes.
     ProfileToImport(Vec<u8>),
+    /// The destination was chosen but the commit check refused: nothing was written. Carries the
+    /// line to show (Tier 3 S10a, R3).
+    Refused(&'static str),
     /// The user dismissed the dialog without picking anything.
     Cancelled,
     /// Something went wrong (write error, read error, …). Carries a short
@@ -119,20 +129,35 @@ fn run_dialog(req: FileDialogRequest) -> FileDialogResult {
     FileDialogResult::Err(format!("{what} can't be imported or exported on this device yet."))
 }
 
+/// The file commit of a world Save As: ask the check, then write. A refusal writes nothing.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn commit_world(path: PathBuf, bytes: &[u8], check: Option<CommitCheck>) -> FileDialogResult {
+    if let Some(Err(why)) = check.map(|ask| ask()) {
+        return FileDialogResult::Refused(why);
+    }
+    match std::fs::write(&path, bytes) {
+        Ok(()) => FileDialogResult::WorldSaved(path),
+        Err(e) => FileDialogResult::Err(format!("Could not write file: {e}")),
+    }
+}
+
+/// [`commit_world`] for a test, which has no dialog to open.
+#[cfg(test)]
+pub(crate) fn commit_world_for_test(path: PathBuf, bytes: &[u8], check: Option<CommitCheck>) -> FileDialogResult {
+    commit_world(path, bytes, check)
+}
+
 #[cfg(not(target_os = "android"))]
 fn run_dialog(req: FileDialogRequest) -> FileDialogResult {
     match req {
-        FileDialogRequest::SaveWorld { default_name, bytes } => {
+        FileDialogRequest::SaveWorld { default_name, bytes, commit_check } => {
             let path = rfd::FileDialog::new()
                 .set_file_name(&default_name)
                 .add_filter("Axe'n'Stax world", &["axeworld"])
                 .save_file();
             match path {
                 None => FileDialogResult::Cancelled,
-                Some(p) => match std::fs::write(&p, &bytes) {
-                    Ok(()) => FileDialogResult::WorldSaved(p),
-                    Err(e) => FileDialogResult::Err(format!("Could not write file: {e}")),
-                },
+                Some(p) => commit_world(p, &bytes, commit_check),
             }
         }
         FileDialogRequest::OpenWorld => {

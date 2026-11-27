@@ -2776,6 +2776,11 @@ pub(crate) fn route_dialog_result(
         FileDialogResult::Cancelled => {
             *transfer_status = Some("Cancelled".to_string());
         }
+        // The Save As commit was refused after the destination was chosen (Tier 3 S10a, R3): the
+        // same words the export shows when it is refused before the dialog opens.
+        FileDialogResult::Refused(why) => {
+            *transfer_status = Some(format!("Export failed: {why}"));
+        }
         FileDialogResult::Err(e) => {
             *transfer_status = Some(format!("Save/open failed: {e}"));
         }
@@ -2829,10 +2834,31 @@ fn export_dialog_request_if(
 ) -> Result<crate::native_file_dialog::FileDialogRequest, String> {
     plans_out.map_err(str::to_string)?;
     let bytes = crate::native_world_io::export_world_native(name)?;
+    // The dialog may stay open for as long as the player likes: who started it is asked again,
+    // with the limit, when a destination is chosen (R3).
+    let initiator = crate::save::current_owner_pubkey().and_then(|hex| nostr::PublicKey::from_hex(&hex).ok());
     Ok(crate::native_file_dialog::FileDialogRequest::SaveWorld {
         default_name: format!("{name}.axeworld"),
         bytes,
+        commit_check: Some(Box::new(move || {
+            let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
+            let now = crate::save::current_owner_pubkey().and_then(|hex| nostr::PublicKey::from_hex(&hex).ok());
+            plans_out_at_commit(store.household(), initiator, now)
+        })),
     })
+}
+
+/// The Plans-out answer at the file commit of a Save As: the persona who opened the dialog, and
+/// whoever is signed in now, must both be allowed to send Plans out (a switch of persona while the
+/// dialog was open cannot loosen it).
+#[cfg(not(target_arch = "wasm32"))]
+fn plans_out_at_commit(
+    household: &crate::admin::Household,
+    initiator: Option<nostr::PublicKey>,
+    now: Option<nostr::PublicKey>,
+) -> Result<(), &'static str> {
+    crate::join_rules::plans_out(household, initiator)?;
+    crate::join_rules::plans_out(household, now)
 }
 
 // ---------------------------------------------------------------------------
@@ -6048,7 +6074,7 @@ mod tests {
 
         // Assert: the request is a SaveWorld with the right default_name.
         let (default_name, bytes) = match req {
-            FileDialogRequest::SaveWorld { default_name, bytes } => (default_name, bytes),
+            FileDialogRequest::SaveWorld { default_name, bytes, .. } => (default_name, bytes),
             _ => panic!("expected SaveWorld variant"),
         };
         assert_eq!(
@@ -6108,7 +6134,62 @@ mod tests {
         // The limit names the child only: the admin's export goes ahead.
         let theirs = plans_out(rig.store.household(), Some(admin.public_key()));
         assert_eq!(theirs, Ok(()));
-        assert!(super::export_dialog_request_if(world_name, theirs).is_ok());
+        let req = super::export_dialog_request_if(world_name, theirs).expect("an allowed export");
+        // And the request carries the question the file commit asks again (R3).
+        assert!(
+            matches!(req, crate::native_file_dialog::FileDialogRequest::SaveWorld { commit_check: Some(_), .. }),
+            "the Save As request carries its commit check"
+        );
+    }
+
+    /// Tier 3 S10a (R3): the Save As dialog may stay open while the household changes. When a
+    /// destination is chosen, the commit asks again: the persona who opened it and whoever is
+    /// signed in then must both be allowed, and a refusal writes nothing and says why.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_save_as_asks_the_plans_out_limit_again_at_the_file_commit() {
+        use crate::admin::test_rig::Rig;
+        use crate::admin::Body;
+        use crate::capability::Limit;
+        use crate::join_rules::NO_PLANS_OUT;
+        use crate::native_file_dialog::{FileDialogResult, CommitCheck};
+
+        let mut rig = Rig::new("r3-save-as-commit");
+        let admin = nostr::Keys::generate();
+        rig.claim(&admin).unwrap();
+        let child = nostr::Keys::generate().public_key();
+        let sibling = nostr::Keys::generate().public_key();
+        let dir = std::env::temp_dir().join(format!("r3-save-as-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("w.axeworld");
+
+        // Control: allowed when the dialog opened, still allowed at the commit.
+        assert_eq!(super::plans_out_at_commit(rig.store.household(), Some(child), Some(child)), Ok(()));
+
+        // The grown-up turns Plans out off for the child while the dialog is open.
+        let off = [Limit::PlansOut].into_iter().collect();
+        rig.add(&admin, Body::Limits { subject: Some(child), off, guests: None }).unwrap();
+        let answer = super::plans_out_at_commit(rig.store.household(), Some(child), Some(child));
+        assert_eq!(answer, Err(NO_PLANS_OUT));
+        // A switch of persona while the dialog was open does not loosen it, either way round.
+        assert_eq!(super::plans_out_at_commit(rig.store.household(), Some(child), Some(sibling)), Err(NO_PLANS_OUT));
+        assert_eq!(super::plans_out_at_commit(rig.store.household(), Some(sibling), Some(child)), Err(NO_PLANS_OUT));
+
+        // The file commit itself: a refusal writes nothing and shows the Plans-out line.
+        let check: CommitCheck = Box::new(move || answer);
+        let result = crate::native_file_dialog::commit_world_for_test(target.clone(), b"bytes", Some(check));
+        assert!(matches!(result, FileDialogResult::Refused(NO_PLANS_OUT)), "{result:?}");
+        assert!(!target.exists(), "nothing was written");
+        let mut status = None;
+        super::route_dialog_result(result, &mut status);
+        assert!(status.as_deref().unwrap().contains(NO_PLANS_OUT), "{status:?}");
+
+        // Control: an allowed commit writes.
+        let ok: CommitCheck = Box::new(|| Ok(()));
+        let result = crate::native_file_dialog::commit_world_for_test(target.clone(), b"bytes", Some(ok));
+        assert!(matches!(result, FileDialogResult::WorldSaved(_)), "{result:?}");
+        assert!(target.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // ── import_picked_world tests (Phase 3) ──────────────────────────────────
