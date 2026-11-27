@@ -73,6 +73,9 @@ app and point it at your box. Both land in the same world.
 2. **[Operator Console](operator-console.md)** — a small web page where you sign in
    with your own identity to manage who can join, the server's name and limits, and
    privacy — no command line.
+3. **[Household controls](household-controls.md)** — for whoever looks after a
+   computer the game runs on: where the admin records live, how to reset them, and
+   where the controls stop.
 
 ## Letting people find your server (optional)
 

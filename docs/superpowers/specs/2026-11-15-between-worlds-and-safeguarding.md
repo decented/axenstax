@@ -661,17 +661,21 @@ with no key.
 is the persona it claims (a per-host-start key bound to the channel, locality judged on-link, `wss://` pins, Keep
 owner proof, invites bound to one persona) is its own project, **join proof**, outside the Tier 3 sprint. Until it
 lands: a host's room-code or invite door admits only a persona in the host's book; a join goes ahead where the
-engine already verifies the host's persona (an online contact or invite join, a pinned dedicated server) only when
-that persona is in the joiner's book; and a join with **no proven host** (a room code, an unpinned address, a Keep)
+engine already verifies the host's persona only when that persona is in the joiner's book (an online contact or
+invite join, on every machine, checked at `Ready`; **a pinned dedicated server and a join continued after a world
+handover only for a non-admin on an administered machine**, because elsewhere the pin proof and the tester's own
+servers keep today's rule); a verified host that is not the persona the joiner picked is refused unless a world
+handover moved the world; and a join with **no proven host** (a room code, an unpinned address, a Keep)
 is **refused for a non-admin on an administered machine** and unchanged elsewhere. **`LanPlay` is enforced by
 door** until join proof can judge a peer's address: where it is off the LAN door admits nobody and "Games on this
 network" is refused (the room is still announced on the network). **The web build has no network join**: a
 keyless join is allowed only on the local network, and a browser cannot tell a local server from a stranger's
 same-origin one, so the web "Join Game" and the kiosk auto-join are removed from it.
 
-**A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
-scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
-shows something readable. `Once` lasts until the game closes. Grants are kept in `<data root>/profile/grants.json`
+**A grant** is an event signed by an admin's signer: `{ subject identity key, capability, household commitment or
+"home", scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
+shows something readable. The **household commitment** is HMAC-SHA256(install id, "axenstax-household-v1"), never the
+install id itself: the id stays on the machine, and the game checks the commitment against its own copy. `Once` lasts until the game closes. Grants are kept in `<data root>/profile/grants.json`
 (0600). The admin can revoke any grant from the admin page (one signature). **Amended (S10a, 2026-11-26):** disconnecting
 the permissions pairing in the signer **stops new grants only**; grants already signed stay until "Revoke" on the
 admin page withdraws one.
@@ -764,6 +768,10 @@ them up", never "safe for children out of the box", and never ahead of the relea
 - **An edited session file (S10a, 2026-11-26).** The permissions pairing's session file records which kinds the
   signer was asked for, and an edited file can claim that scope. This is the same kind of limit: whoever can write
   the profile folder can edit it. The signer still refuses any kind it was not actually granted when it paired.
+- **Windows (S10a, 2026-11-26).** The whole-computer record's folder, `%ProgramData%\axenstax\`, is read from the
+  environment the game was started with, because the build has no binding to the system's known-folder call. A process
+  started with a changed `ProgramData` reads a different folder. Windows is not built now; the folder must be resolved
+  through the operating system before it ships.
 - A modified build ignores all of it. Control of what is installed belongs to whoever looks after the machine.
 
 ## 8. Possible later improvements

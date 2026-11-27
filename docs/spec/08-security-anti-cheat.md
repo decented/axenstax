@@ -1288,6 +1288,67 @@ flowchart TD
 
 ---
 
+### 9.7 Household controls on one machine (Tier 3 S10a, native only, 2026-11-27)
+
+**Status**: built in the engine and unit-tested (`admin.rs`, `capability.rs`, `persona_gate.rs`, `persona_store.rs`,
+`join_rules.rs`, `chat_rules.rs`, `look_alike.rs`). Design and wording of record: the safeguarding spec
+(`docs/superpowers/specs/2026-11-15-between-worlds-and-safeguarding.md` §7.3 to §7.10). The rule that runs through it:
+the game asks "who signed this?", never "is this a child?". It holds no age and no parent-and-child record. The web
+build carries none of this code.
+
+This section is the threat model for the checks the game applies. It does not claim that anyone is "safe": the
+controls are for the grown-up who sets them up, and §9.7.2 lists where they stop.
+
+#### 9.7.1 Threats and what answers them
+
+| Threat | Mitigation |
+|---|---|
+| A player widens their own permissions by signing an admin claim or a grant with their own sign-in pairing | Two pairings with disjoint kind lists. The play pairing names kinds 21236 and 30420 on the QR code; the permissions pairing names 27424 only. The vendored client refuses to sign a kind outside its session's list before any network call (`SignScope`). The admin verifier accepts kind 27424 only, and no 30420 verifier accepts it. `sign_request` also refuses anything but a signer-scoped session whose list is exactly the permissions list. |
+| A pasted `bunker://` address (it cannot carry the kind list) | The permissions pairing is QR only. On an administered machine player sign-in is QR only, a paste is refused, and a play session paired without a list is ended when the first admin claims. |
+| A second self-signed claim to become admin | The first claim is accepted only from zero admins, and only as a self-signed `admin-claim`. Every later add or remove verifies against the membership trusted before it. The last admin cannot be removed by a record. |
+| A persona made on the side signs in on an administered machine | The persona needs an admin's approval before anything is written for it (checked at fresh sign-in, at restore and at startup). A fresh sign-in and a restore both end with the signer answering a local challenge, so a signer that reports a key it cannot sign with gets nothing. The challenge is a kind-21236 event with audience `axenstax-local-signin`, which the join verifier refuses, so it cannot be replayed as a join. |
+| A different record is signed from the one the admin was shown | The game shows who, what, once or always, and a four-word check phrase, before it asks. The same phrase is the record's readable content. `sign_request` requires the signer to return exactly the expected event (id, key, kind, time, content, tags) with a valid signature. |
+| The install id leaks to a signer or a relay | Records carry a commitment, HMAC-SHA256(install id, "axenstax-household-v1"), never the id. Records are never published. |
+| A damaged, unreadable or half-written household file | Fail closed. An unreadable membership file means nobody is an admin and nobody is approved; an unreadable `grants.json` means every limit on and no grants. Nothing is written over a file that failed to read. One advisory lock covers both files, writes go through a private temp file and a rename, and every policy read re-reads a changed file. A repeated record id counts once. |
+| A removed admin's earlier say-so keeps counting | Removal is folded in order: their earlier grants, approvals and step-ups end for good. Their revokes and limits keep counting, so removal never loosens a setting. |
+| A revoke that only bites at the next join | `can()` is asked at each use. The household is watched every 500 ms: a revoke or a limit signs a persona out, ends a visit in progress with a plain line, closes a hosted world to joiners, and re-resolves the host seat's chat level. |
+| A stranger with a room code, a forwarded invite or a shared link | The host's code and invite doors admit only a persona in the host's book. The LAN door admits nobody where `LanPlay` is off. An invite on an administered machine admits only a persona an admin approved. |
+| A joiner is sent to a host other than the one it picked | At `Ready` the verified host persona must be the one the joiner chose (a world handover that moved the world is the one exception), or the join is dropped with "Someone else answered on your friend's computer, so you didn't join." |
+| Chat from strangers, or shown on a screen with an unidentified seat | Typed chat only tightens: the household's typed-chat limit, the policy file (see below), the world operator, and a receive filter that drops a line from anyone who is not a contact it may hear. A screen takes its tightest seat's level, and its chat history is hidden when the seats change. |
+| A name that imitates a known one | One rule (`look_alike.rs`): a name that reads the same under another key is shown as "A different person from the <name> you know" with the short key, on every surface that shows a name. |
+| A reserved money line opened by a grant | `Sats` is a reserved slot only: no line, grant path or request names it, the verifier rejects a `Sats` grant even from an admin, and `charter_allows_sats` is untouched. |
+
+**The comms policy file.** `~/.config/axenstax/guardian-policy.json` is read only through
+`chat_rules::own_seat_level`, after `capability::can` has resolved the household's say. The tighter wins, so the file can
+never raise a level. A remote seat is still capped at `Approved` (`charter::comms_level`). Raising waits for a real
+capability boundary, as in the world-chat foundation doc §3.3.
+
+#### 9.7.2 Where it stops
+
+- **No join proves who is hosting yet.** The proof that a live host is the persona it claims (a per-host-start key bound
+  to the channel, locality judged on-link, `wss://` pins, Keep owner proof, invites bound to one persona) is the separate
+  "join proof" project. Until it lands, a join with no proven host (a room code, an unpinned address, a Keep) is refused
+  for a non-admin on an administered machine and unchanged elsewhere; where the engine already verifies the host's
+  persona, that persona must be in the joiner's book. A sibling using a contact's own still-valid attestation cannot be
+  told apart. A wrong answer at `Ready` is caught after the connection attempt, so the other computer sees the attempt.
+- **Files.** Someone who can write the profile folder can restore an older `grants.json` (a revoked grant counts again)
+  or edit the permissions session file to claim a scope. The game does not defend against files being replaced by an
+  account that owns them; the whole-computer record in the system folder, which a child's own account cannot write, is the
+  protection. Without it, a game started with another `AXENSTAX_DATA_DIR` reads another profile folder, which has no admin. This is the same class as the comms policy file. The signer still refuses any kind it was not granted when
+  it paired.
+- **Windows.** The whole-computer record's folder is taken from the environment the game was started with, not from the
+  operating system. Windows is not built now; resolve the folder through the system before it ships.
+- **The first claim.** On a machine nobody has set up, any player with a persona of their own can claim admin. The control
+  for that is the computer's administrator account.
+- **A signer set to always allow** the permissions pairing has switched the asking off.
+- **Chat.** `ChatAnyone` exists as a capability and verifier but has no admin line or request, because the server caps
+  every remote seat at `Approved` until grants travel on the wire. A modified build ignores all of this.
+
+**Not built here:** the whole-computer record's writer, travelled grants and guests (S15), and the railway, Plans-in and
+guest limits' readers (S11, S12, S15; the limits are stored and shown).
+
+---
+
 ## 10. Moderation and Abuse
 
 ### 10.1 Automated Chat Filtering

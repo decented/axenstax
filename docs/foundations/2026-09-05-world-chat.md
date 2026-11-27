@@ -103,6 +103,12 @@ Two consequences worth stating, because they are the safety properties:
 Evaluation is **server-side, per recipient**. The server never broadcasts a chat line and lets
 clients filter — a client that filters is a client that can be patched not to.
 
+> **Amended (Tier 3 S10a, G3b-1, 2026-11-27).** A client now also drops a delivered player line
+> from anyone who is not a contact it may hear (`chat_rules::Hearing`), and shows only system lines
+> while its own level is `Blocked`. This is a second, tightening-only layer for an honest client. It
+> is not the authority: the server's per-recipient decision above still is, and a patched client
+> that skips the filter gains nothing the server did not already send.
+
 ### 2.4 A player's own inbound filter
 
 Any player, adult included, may narrow what reaches them without changing what they may say:
@@ -171,6 +177,12 @@ struct Contact {
     is_child: bool,         // advisory; drives UI copy only, never a permission
 }
 ```
+
+> **Amended (Tier 3 S10a, G2a, 2026-11-26).** `Contact.is_child` is gone, fixtures included. The game
+> holds no age and no parent-and-child record; who may do what on a machine is decided by signed
+> household records (§3.6), not by a flag on a contact. A contact now carries a `scope` (its own
+> row, one owned by a persona, or unscoped) that is never stored and decides whose book it shows in.
+> The two paragraphs below describe the original design and are kept for the record.
 
 Nothing else is retained. Any shared secret, private key, token or relay credential present in an
 import source is **dropped at the parse boundary and never written to disk** — there is a test
@@ -253,6 +265,15 @@ boundary**: the Charter comms clause shipping upstream, or a Signet guardian att
 The bridge is confined to that one function by design, so the cutover is a body swap with no
 callers changed.
 
+> **Amended (Tier 3 S10a, G3b-1, 2026-11-27): the file now sits behind `can()`.** For this
+> machine's own seat, `chat_rules::own_seat_level` first resolves the household's say through
+> `capability::can` (the household's typed-chat limit is `Blocked`; a `ChatAnyone` grant would be
+> `Anyone`; otherwise `Approved`), then folds in the file's entry (`charter::file_entry`, unclamped).
+> **The tighter of the two wins, so the file can never raise a level.** The world's operator tightens
+> it again at the seat. A remote seat is still resolved by `charter::comms_level`, capped at
+> `Approved`. `ChatAnyone` therefore has no admin line and no request: the server could not honour it
+> until a joiner can present its grant on the wire. The replacement trigger is unchanged.
+
 When the upstream capability ships, the body is swapped for a relay-read and no caller changes.
 That is the whole reason for the one-function rule.
 
@@ -313,6 +334,35 @@ Consequence: a world that admits unauthenticated players (`HostedServer.require_
 a dedicated server started with `--allow-guests`; sign-in is its default since 2026-10-06) has chat only for those who did sign in. Operators are told
 this plainly, once, in the operator docs — not as a disclaimer, as a fact about what the software
 does.
+
+> **Amended (Tier 3 S10a, G3b-1, 2026-11-27): a shared screen.** The same rule holds on one screen.
+> A seat with no persona (any split-screen seat after the first, or seat 0 while signed out) has no
+> chat, so while one is present the screen takes its tightest seat's level: no line is sent or shown,
+> and the visible chat history is hidden when the seats change (`chat_rules::Screen`, `SeatsSeen`).
+
+### 3.6 Household controls (Tier 3 S10a, native only, 2026-11-27)
+
+Who may chat, and with whom, on a machine with an admin is now also decided by signed household
+records, not by a flag the game guesses. The records, the capability resolver and the rules are in
+the safeguarding spec (`docs/superpowers/specs/2026-11-15-between-worlds-and-safeguarding.md` §7.3 to
+§7.6) and the threat model is Spec 08 §9.7. What chat takes from them, as built:
+
+- **Typed chat is a limit.** An admin's signed `typed-chat` limit puts this machine's own seat at
+  `Blocked`: a system line says "Typed chat is turned off for you on this computer." and nothing is
+  sent. A limit only turns things off.
+- **Approved contacts.** For a player who is not an admin, a contact counts for chat tiers only once
+  an admin has approved it (a row the household has not said yes to reads as a stranger). A hear-only
+  `Ken` row still hears.
+- **The policy file only tightens** (§3.3, amended). **A shared screen takes its tightest seat**
+  (§3.5, amended).
+- **Revocation takes effect at once.** `can()` is asked at each use. When an admin revokes a grant,
+  approval or limit, the host seat's chat level is re-resolved without a rejoin.
+- **`ChatAnyone` is not offered.** The capability, its verifier and its resolver exist, and the
+  typed-chat limit holds it down, but there is no admin line and no request for it (§3.3, amended).
+- **Names.** A delivered line whose sender's name matches a known name under another key carries
+  "A different person from the <name> you know (npub1...)" between the name and the words
+  (`look_alike.rs`). The warning hides with the line when the seats change.
+- **The world room is untouched** by any of this, and so is guardian copy (still not wired, §3.4).
 
 ---
 
@@ -431,11 +481,12 @@ installer work.
   **fails** rather than reporting a confident pass — the same principle as `check.sh`'s own rule
   that a gate which skips itself is worse than no gate. Verified 2026-09-05: green on a clean
   bundle, red on a planted marker, canary seen inside the 25 MiB `.wasm`.
-- **No client-side permission filtering.** The server decides per recipient.
+- **No client-side permission filtering as the authority.** The server decides per recipient. A
+  client's own receive filter (§2.3, amended) may only tighten and never replaces that decision.
 - **No copy anywhere** — site, store listing, README — describing chat until it has shipped and
   been played. A safety claim ahead of the code is the FTC hook.
 - **The trotters lint stays.**
-- **`is_child` never reaches the permission functions.**
+- **No age flag reaches the permission functions.** `is_child` itself is gone (§3.1, amended).
 
 ---
 
