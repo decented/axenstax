@@ -10447,6 +10447,9 @@ impl super::GameState {
                         }
                     }
                 }
+                // The web build has no network join: a stray "Join Game" is refused, nothing is dialled.
+                #[cfg(target_arch = "wasm32")]
+                crate::menu::MenuAction::JoinGame(_) => menu_state.notice = Some(crate::menu::WEB_NO_JOIN.to_string()),
                 crate::menu::MenuAction::PlayScenario { def } => {
                     // Stash Column — launch an Experience into its world. The def's
                     // ArenaMode decides the world lifecycle:

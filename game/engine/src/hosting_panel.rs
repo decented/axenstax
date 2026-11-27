@@ -133,23 +133,35 @@ pub fn draw_page(ui: &mut egui::Ui, view: Option<&HostingView>, standing_deeds: 
         if v.closed {
             ui.colored_label(egui::Color32::from_rgb(230, 200, 150), CLOSED);
         }
-        row(ui, Control::SignIn, v.sign_in_text());
-        row(ui, Control::AllowList, &v.allow_text());
-        row(ui, Control::BlockList, &v.block_text());
-        ui.horizontal(|ui| {
-            ui.label(CHAT_LEVEL);
-            ui.label(egui::RichText::new(chat_text(v.chat)).strong());
-            for level in tighter_than(v.chat) {
-                if ui.small_button(chat_text(level)).clicked() {
-                    asked = Some(level);
+    }
+    // Every control, in the order of `CONTROLS`: a control added to the list is drawn here, and one
+    // that has no row is a compile error.
+    for control in CONTROLS {
+        match (control, view) {
+            (Control::SignIn, Some(v)) => row(ui, control, v.sign_in_text()),
+            (Control::AllowList, Some(v)) => row(ui, control, &v.allow_text()),
+            (Control::BlockList, Some(v)) => row(ui, control, &v.block_text()),
+            (Control::ChatLevel, Some(v)) => {
+                ui.horizontal(|ui| {
+                    ui.label(control.label());
+                    ui.label(egui::RichText::new(chat_text(v.chat)).strong());
+                    for level in tighter_than(v.chat) {
+                        if ui.small_button(chat_text(level)).clicked() {
+                            asked = Some(level);
+                        }
+                    }
+                });
+                if v.chat != CommsLevel::Blocked {
+                    ui.label(egui::RichText::new(CHAT_NOTE).size(12.0).color(egui::Color32::from_rgb(150, 150, 160)));
                 }
             }
-        });
-        if v.chat != CommsLevel::Blocked {
-            ui.label(egui::RichText::new(CHAT_NOTE).size(12.0).color(egui::Color32::from_rgb(150, 150, 160)));
+            (Control::StandingDeeds, _) => {
+                crate::lan_ui::draw_standing_deeds_row(ui, standing_deeds);
+            }
+            // The world is not at hand: only the session's own choice is drawn.
+            (_, None) => {}
         }
     }
-    crate::lan_ui::draw_standing_deeds_row(ui, standing_deeds);
     asked
 }
 

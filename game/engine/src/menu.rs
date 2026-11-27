@@ -148,6 +148,11 @@ fn app_feature_copy(feature: AppFeature) -> AppFeatureCopy {
     }
 }
 
+/// What the web build says to a "Join Game" it cannot honour: it has no network join (Tier 3 S10a,
+/// decision 11), because a browser cannot tell a local server from a stranger's.
+#[cfg(target_arch = "wasm32")]
+pub const WEB_NO_JOIN: &str = "Joining other people's worlds needs the desktop app.";
+
 /// Action returned from the menu each frame.
 pub enum MenuAction {
     None,

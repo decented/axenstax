@@ -17,6 +17,9 @@ const SOURCES: [(&str, &str); 6] = [
 
 const WASM_ONLY: &str = "#[cfg(target_arch = \"wasm32\")]";
 const NATIVE_ONLY: &str = "#[cfg(not(target_arch = \"wasm32\"))]";
+/// The one wasm arm there may be: it refuses and dials nothing.
+const WEB_REFUSAL: &str =
+    "crate::menu::MenuAction::JoinGame(_) => menu_state.notice = Some(crate::menu::WEB_NO_JOIN.to_string()),";
 
 /// Everything a browser join needs: nothing in the engine may name any of it.
 const BROWSER_JOIN: [&str; 6] = [
@@ -52,10 +55,18 @@ fn the_web_client_cannot_join_an_arbitrary_url() {
                     .rev()
                     .map(|l| l.trim())
                     .find(|l| l.starts_with("#[") || !(l.starts_with("//") || l.is_empty()));
-                assert_eq!(gate, Some(NATIVE_ONLY), "{file}:{}: a Join Game arm that is not native only", i + 1);
+                let refusal = gate == Some(WASM_ONLY) && t == WEB_REFUSAL;
+                assert!(
+                    gate == Some(NATIVE_ONLY) || refusal,
+                    "{file}:{}: a Join Game arm that is neither native only nor the web refusal",
+                    i + 1
+                );
             }
             if t == WASM_ONLY {
                 let head: String = lines[i + 1..].iter().take(4).copied().collect::<Vec<_>>().join(" ");
+                if lines[i + 1].trim() == WEB_REFUSAL {
+                    continue;
+                }
                 for dial in ["JoinGame", "connect_websocket", "connect_ws", "RemoteClient::connect"] {
                     assert!(!head.contains(dial), "{file}:{}: a wasm-only item that joins ({dial}): {head}", i + 1);
                 }
