@@ -109,7 +109,14 @@ pub fn note_line(note: &Note) -> String {
         Note::BadKey => BAD_KEY.to_string(),
         Note::Cleared => CLEARED.to_string(),
         Note::SignerFailed(e) => format!("It wasn't signed: {e}"),
+        Note::ClearRefused(crate::persona_store::ClearRefused::Io(why)) => {
+            format!("Not cleared. It couldn't be saved: {why}")
+        }
         Note::ClearRefused(_) => format!("Not cleared. {NOT_AN_ADMIN}"),
+        Note::ClearPending(why) => format!(
+            "Signed and saved, but the old Signet blocks couldn't be cleared: {why}. They are cleared \
+             the next time this page is opened after the game restarts."
+        ),
         Note::Refused(e) => match e {
             E::NotAnAdmin => NOT_AN_ADMIN.to_string(),
             E::NotFromZeroAdmins => "This computer already has an admin.".to_string(),

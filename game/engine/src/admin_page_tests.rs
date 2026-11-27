@@ -666,3 +666,53 @@ fn a_cancelled_qr_pairing_is_never_written_back() {
     assert!(f.paths.session.exists(), "control: a pairing still waiting is kept");
     assert_eq!(f.page.paired_admin(), Some(admin.public_key()));
 }
+
+/// S10a review fix D-R12, the first write: when the signed clear-carried record cannot be kept
+/// (grants.json fails to write), nothing is cleared, and the page says it couldn't be saved, not
+/// that the signer isn't an admin.
+#[test]
+fn a_clear_whose_record_cannot_be_saved_clears_nothing() {
+    let admin = Keys::generate();
+    let mut f = claimed("carried-record-fails", &admin);
+    let carried = f.dir.join("profile").join(persona_store::CARRIED_BLOCKS);
+    std::fs::write(&carried, br#"{"v":1,"unreadable":true}"#).unwrap();
+    f.page.clear_carried();
+    f.page.confirm();
+    f.page.store().fail_grants_write = Some("the disk is full".to_string());
+    f.page.tick(now());
+    let line = admin_ui::note_line(f.page.note().expect("a note"));
+    assert!(!line.contains(admin_ui::NOT_AN_ADMIN) && line.contains("the disk is full"), "{line}");
+    assert!(f.page.carried_unreadable(), "nothing is cleared without its record");
+    let grants = std::fs::read_to_string(&f.paths.admin.grants).unwrap_or_default();
+    assert!(!grants.contains("clear-carried"), "and no record is kept");
+}
+
+/// S10a review fix D-R12, the second write: the record is kept first and the carried file
+/// cleared second. When the clear fails, the record stays, the blocks stay (hosting stays
+/// stopped), and the page says the blocks couldn't be cleared, not that the signer isn't an
+/// admin. The next time the page opens its records, the kept record finishes the clear; opening
+/// it again changes nothing.
+#[test]
+fn a_clear_that_fails_after_its_record_is_kept_finishes_when_the_page_opens_again() {
+    let admin = Keys::generate();
+    let mut f = claimed("carried-clear-fails", &admin);
+    let carried = f.dir.join("profile").join(persona_store::CARRIED_BLOCKS);
+    std::fs::write(&carried, br#"{"v":1,"unreadable":true}"#).unwrap();
+    f.page.clear_carried();
+    f.page.confirm();
+    f.page.fail_clear = Some("the blocks file is read-only".to_string());
+    f.page.tick(now());
+    let line = admin_ui::note_line(f.page.note().expect("a note"));
+    assert!(!line.contains(admin_ui::NOT_AN_ADMIN) && line.contains("the blocks file is read-only"), "{line}");
+    assert!(f.page.carried_unreadable(), "the blocks stay until the clear finishes");
+    let grants = std::fs::read_to_string(&f.paths.admin.grants).unwrap();
+    assert!(grants.contains("clear-carried"), "the signed record is kept first");
+
+    for open in 0..2 {
+        let signer = LocalSigner { keys: admin.clone(), started: Arc::new(AtomicUsize::new(0)), out: None };
+        let mut again = AdminPage::with(f.paths.clone(), Box::new(signer));
+        let _ = again.household();
+        assert!(!again.carried_unreadable(), "opening the page again finishes the clear (open {open})");
+    }
+    assert!(!f.page.carried_unreadable());
+}

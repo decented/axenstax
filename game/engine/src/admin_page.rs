@@ -31,7 +31,7 @@ use std::sync::Arc;
 use nostr::{Event, EventId, PublicKey};
 use signet_nip46_client::{BunkerSession, PersistedSession};
 
-use crate::admin::{self, AdminPaths, Body, Household, HouseholdStore, RecordError, Request};
+use crate::admin::{self, AdminPaths, Body, ClearOutcome, Household, HouseholdStore, RecordError, Request};
 use crate::capability::{self, Capability, GrantScope, GuestLevel, Limit};
 use crate::persona_store::{self, Carried, ClearRefused};
 
@@ -181,6 +181,9 @@ pub enum Note {
     BadKey,
     Cleared,
     ClearRefused(ClearRefused),
+    /// The signed record is kept, but the carried file could not be cleared (why): the game
+    /// finishes it when the page next opens its records (S10a review fix D-R12).
+    ClearPending(String),
 }
 
 /// The page's typed fields.
@@ -216,6 +219,9 @@ pub struct AdminPage {
     note: Option<Note>,
     clock: u64,
     pub form: Form,
+    /// Test only: the clear of the carried file fails with this error.
+    #[cfg(test)]
+    fail_clear: Option<String>,
 }
 
 impl Default for AdminPage {
@@ -244,12 +250,22 @@ impl AdminPage {
             note: None,
             clock: 0,
             form: Form::default(),
+            #[cfg(test)]
+            fail_clear: None,
         }
     }
 
+    /// The page's store, opened on first use. Opening it finishes a kept clear-carried record
+    /// whose clear did not complete (S10a review fix D-R12).
     fn store(&mut self) -> &mut HouseholdStore {
-        let admin = self.paths.admin.clone();
-        self.store.get_or_insert_with(|| HouseholdStore::open(admin))
+        let (admin, root) = (self.paths.admin.clone(), self.paths.root.clone());
+        self.store.get_or_insert_with(|| {
+            let mut store = HouseholdStore::open(admin);
+            if let Err(e) = store.finish_clear_carried(|by, h| clear_blocks(&root, by, h)) {
+                log::warn!("[admin] could not finish clearing the old Signet blocks: {e:?}");
+            }
+            store
+        })
     }
 
     /// The household as it is on disk now (re-read when a file changed).
@@ -510,19 +526,32 @@ impl AdminPage {
 
     fn apply_clear(&mut self, ev: Event) -> Note {
         let root = self.paths.root.clone();
+        #[cfg(test)]
+        let fail = self.fail_clear.take();
         let cleared = self.store().clear_carried(ev, |by, h| {
-            persona_store::clear_carried_blocks(&root, &by.to_bytes(), h).map_err(|e| match e {
-                ClearRefused::Io(why) => RecordError::Io(why),
-                ClearRefused::NotAnAdmin | ClearRefused::NoAdmin => RecordError::NotAnAdmin,
-            })
+            #[cfg(test)]
+            if let Some(why) = fail {
+                return Err(why);
+            }
+            clear_blocks(&root, by, h)
         });
         match cleared {
-            Ok(()) => Note::Cleared,
+            Ok(ClearOutcome::Cleared) => Note::Cleared,
+            Ok(ClearOutcome::Pending(why)) => Note::ClearPending(why),
             Err(RecordError::NotAnAdmin) => Note::ClearRefused(ClearRefused::NotAnAdmin),
             Err(RecordError::Io(why)) => Note::ClearRefused(ClearRefused::Io(why)),
             Err(e) => Note::Refused(e),
         }
     }
+}
+
+/// Clear the carried blocks for `by`, whose kept record the store has verified (a no-op on a list
+/// already cleared).
+fn clear_blocks(root: &Path, by: &PublicKey, h: &Household) -> Result<(), String> {
+    persona_store::clear_carried_blocks(root, &by.to_bytes(), h).map_err(|e| match e {
+        ClearRefused::Io(why) => why,
+        ClearRefused::NotAnAdmin | ClearRefused::NoAdmin => "the signer isn't an admin of this computer".to_string(),
+    })
 }
 
 fn spawn_pairing(session: BunkerSession, generation: Arc<AtomicU64>, mine: u64, tx: Sender<PairEvent>) {

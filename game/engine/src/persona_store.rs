@@ -354,6 +354,10 @@ pub fn clear_carried_blocks(root: &Path, by: &[u8; 32], household: &crate::admin
         return Err(ClearRefused::NotAnAdmin);
     }
     let mut file = load_carried(root).map_err(ClearRefused::Io)?.unwrap_or(CarriedFile { v: 1, ..Default::default() });
+    if file.cleared_by.is_some() {
+        // Already cleared: a replayed clear changes nothing (S10a review fix D-R12).
+        return Ok(());
+    }
     file.blocked.clear();
     file.unreadable = false;
     file.cleared_by = Some(hex::encode(by));

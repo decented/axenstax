@@ -70,7 +70,7 @@ pub use signing::{
 #[allow(unused_imports)]
 pub(crate) use signing::sign_request_with;
 #[allow(unused_imports)]
-pub use store::{Household, HouseholdStore, Source};
+pub use store::{ClearOutcome, Household, HouseholdStore, Source};
 #[allow(unused_imports)]
 pub use verify::{fold_membership, verify_record, AdminEntry, Membership, RecordError, VerifiedRecord};
 // What the test modules below reach through `use super::*`: the file rows, and the names this

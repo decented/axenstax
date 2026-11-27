@@ -351,6 +351,9 @@ pub struct HouseholdStore {
     /// Test only: called between the re-read and the write, with the lock held.
     #[cfg(test)]
     pub(crate) pause_before_commit: Option<Box<dyn Fn() + Send>>,
+    /// Test only: the next write of `grants.json` fails with this error (and nothing is written).
+    #[cfg(test)]
+    pub(crate) fail_grants_write: Option<String>,
 }
 
 /// What the files hold right now.
@@ -429,6 +432,8 @@ impl HouseholdStore {
             },
             #[cfg(test)]
             pause_before_commit: None,
+            #[cfg(test)]
+            fail_grants_write: None,
         };
         store.resolve();
         store
@@ -565,30 +570,64 @@ impl HouseholdStore {
     /// file read again (S10a review). An id already in the history is ignored
     /// ([`RecordError::Duplicate`]).
     pub fn add_record(&mut self, ev: Event) -> Result<(), RecordError> {
-        self.keep(ev, None)
-    }
-
-    /// Keep a signed `clear-carried` record and clear the carried blocks with `clear`, in one hold
-    /// of the writers' lock (S10a review fix D-R7): the record is verified against the membership
-    /// on disk now, `clear` is given its signer and that household, and the record is kept only
-    /// if `clear` succeeds (so a replay of it is a [`RecordError::Duplicate`]). A cached key is
-    /// never authority: only a signed record clears.
-    pub fn clear_carried<'a>(
-        &mut self,
-        ev: Event,
-        clear: impl FnOnce(&PublicKey, &Household) -> Result<(), RecordError> + 'a,
-    ) -> Result<(), RecordError> {
-        self.keep(ev, Some(Box::new(clear)))
-    }
-
-    #[allow(clippy::type_complexity)]
-    fn keep<'a>(
-        &mut self,
-        ev: Event,
-        clear: Option<Box<dyn FnOnce(&PublicKey, &Household) -> Result<(), RecordError> + 'a>>,
-    ) -> Result<(), RecordError> {
         let _lock = self.lock()?;
         self.reload();
+        self.keep_locked(ev, false)
+    }
+
+    /// Keep a signed `clear-carried` record, then clear the carried blocks with `clear`, in one
+    /// hold of the writers' lock (S10a review fixes D-R7, D-R12). The record is verified against
+    /// the membership on disk now and written first; only then is `clear` given its signer and the
+    /// household (with the record in it). A cached key is never authority: only a signed record
+    /// clears. When the record cannot be written nothing is cleared (the error is returned). When
+    /// the clear fails the record stays ([`ClearOutcome::Pending`]) and
+    /// [`finish_clear_carried`](Self::finish_clear_carried) finishes it later; `clear` must
+    /// therefore change nothing on a list already cleared. A replay of the record is a
+    /// [`RecordError::Duplicate`].
+    pub fn clear_carried(
+        &mut self,
+        ev: Event,
+        clear: impl FnOnce(&PublicKey, &Household) -> Result<(), String>,
+    ) -> Result<ClearOutcome, RecordError> {
+        let _lock = self.lock()?;
+        self.reload();
+        let signer = ev.pubkey;
+        self.keep_locked(ev, true)?;
+        Ok(match clear(&signer, &self.resolved) {
+            Ok(()) => ClearOutcome::Cleared,
+            Err(why) => ClearOutcome::Pending(why),
+        })
+    }
+
+    /// Finish a kept `clear-carried` record whose clear did not complete (S10a review fix D-R12):
+    /// under the writers' lock, the latest such record that counts and whose signer is still an
+    /// admin is handed to `clear` (a no-op on a list already cleared). A record whose signer is no
+    /// longer an admin lapses, and the blocks stay: removing an admin never loosens. Returns
+    /// whether a record was found. Nothing is locked or written when there is none.
+    pub fn finish_clear_carried(
+        &mut self,
+        clear: impl FnOnce(&PublicKey, &Household) -> Result<(), String>,
+    ) -> Result<bool, RecordError> {
+        fn latest(h: &Household) -> Option<PublicKey> {
+            h.records()
+                .iter()
+                .rev()
+                .find(|r| matches!(r.body(), Body::ClearCarried) && h.is_admin(&r.signer()))
+                .map(|r| r.signer())
+        }
+        if latest(self.household()).is_none() {
+            return Ok(false);
+        }
+        let _lock = self.lock()?;
+        self.reload();
+        let Some(by) = latest(&self.resolved) else { return Ok(false) };
+        clear(&by, &self.resolved).map_err(RecordError::Io)?;
+        Ok(true)
+    }
+
+    /// [`add_record`](Self::add_record) and [`clear_carried`](Self::clear_carried), with the
+    /// writers' lock held and the files just re-read. `carried`: the caller is `clear_carried`.
+    fn keep_locked(&mut self, ev: Event, carried: bool) -> Result<(), RecordError> {
         if self.resolved.locked() {
             return Err(RecordError::Unreadable);
         }
@@ -629,10 +668,8 @@ impl HouseholdStore {
         if let Some(pause) = &self.pause_before_commit {
             pause();
         }
-        match (matches!(rec.body(), Body::ClearCarried), clear) {
-            (true, Some(clear)) => clear(&rec.signer(), &self.resolved)?,
-            (false, None) => {}
-            _ => return Err(RecordError::Malformed("a clear-carried record is kept by clear_carried only".into())),
+        if matches!(rec.body(), Body::ClearCarried) != carried {
+            return Err(RecordError::Malformed("a clear-carried record is kept by clear_carried only".into()));
         }
         let once = is_once(&rec);
         let seq = if once { self.disk_high_water() } else { self.next_seq() };
@@ -647,6 +684,10 @@ impl HouseholdStore {
         } else if once {
             keep_once(&self.once_key, row);
         } else {
+            #[cfg(test)]
+            if let Some(why) = self.fail_grants_write.take() {
+                return Err(RecordError::Io(why));
+            }
             let mut rows = self.grant_rows.clone();
             rows.push(row);
             write_durable(&self.paths.grants, &GrantsFile { version: GRANTS_FILE_VERSION, records: rows })?;
@@ -655,6 +696,15 @@ impl HouseholdStore {
         self.reload();
         Ok(())
     }
+}
+
+/// How a kept `clear-carried` record ended ([`HouseholdStore::clear_carried`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClearOutcome {
+    Cleared,
+    /// The record is kept, but clearing the carried file failed (why): the blocks stay until
+    /// [`HouseholdStore::finish_clear_carried`] finishes it.
+    Pending(String),
 }
 
 fn is_once(r: &VerifiedRecord) -> bool {
