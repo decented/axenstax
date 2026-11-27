@@ -51,10 +51,12 @@ impl Rig {
         self.store = HouseholdStore::open(self.paths.clone());
     }
 
+    /// The request for `body`, made against the household as it stands, as the admin page makes
+    /// it (a revoke of a grant names its line).
     pub(crate) fn request(&mut self, body: Body) -> Request {
         let install = self.store.install_id();
         self.clock = now().max(self.clock + 1);
-        Request::new(&install, self.clock, body)
+        self.store.household().request(&install, self.clock, body)
     }
 
     /// `body` signed by `by`, showing exactly the request built from it.

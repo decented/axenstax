@@ -262,7 +262,8 @@ impl AdminPage {
     fn request(&mut self, body: Body, now: u64) -> Request {
         self.clock = now.max(self.clock + 1);
         let install = self.store().install_id();
-        Request::new(&install, self.clock, body)
+        let clock = self.clock;
+        self.store().household().request(&install, clock, body)
     }
 
     /// Build the request for `body` and show it, waiting for the admin's yes. Nothing is signed.

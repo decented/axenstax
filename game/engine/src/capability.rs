@@ -285,22 +285,31 @@ impl Grant {
 /// admin when it was accepted; a removal has already ended that admin's grants, approvals and
 /// "admins I know", while their revokes and limits stay (D-G1-1).
 ///
-/// A revoke withdraws the record it names. When that record is a grant it also ends every earlier
-/// grant for the same line (the same persona and capability), whichever scope it was given with,
-/// `Standing`, `Once` or any other (D-G4a-4): a revoke from the page ends the permission, not one
-/// of its copies. A grant signed after the revoke starts the line afresh.
+/// A revoke withdraws the record it names. A revoke of a grant ([`Body::RevokeGrant`]) also ends
+/// every earlier grant for the line it names (the same persona and capability), whichever scope it
+/// was given with (D-G4a-4): a revoke from the page ends the permission, not one of its copies. The
+/// line is read from the revoke itself, never from its target (S10a review fix D-R1): the target
+/// may be gone (a `Once` grant after a restart, or a removed admin's grant), and the line must stay
+/// withdrawn. A grant signed after the revoke starts the line afresh.
 fn active(h: &Household) -> impl Iterator<Item = &VerifiedRecord> {
     let records = h.records();
     let line = |r: &VerifiedRecord| Grant::from_verified(r).map(|g| (g.subject, g.capability));
     let mut withdrawn: HashSet<EventId> = HashSet::new();
     for (at, r) in records.iter().enumerate() {
-        let Body::Revoke { record } = r.body() else { continue };
-        withdrawn.insert(*record);
-        let Some(target_line) = records.iter().find(|t| t.id() == *record).and_then(line) else { continue };
-        for earlier in &records[..at] {
-            if line(earlier) == Some(target_line) {
-                withdrawn.insert(earlier.id());
+        match r.body() {
+            Body::Revoke { record } => {
+                withdrawn.insert(*record);
             }
+            Body::RevokeGrant { record, subject, capability } => {
+                withdrawn.insert(*record);
+                let target_line = Some((*subject, *capability));
+                for earlier in &records[..at] {
+                    if line(earlier) == target_line {
+                        withdrawn.insert(earlier.id());
+                    }
+                }
+            }
+            _ => {}
         }
     }
     records.iter().filter(move |r| !withdrawn.contains(&r.id()))

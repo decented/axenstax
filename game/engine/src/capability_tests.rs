@@ -306,16 +306,77 @@ fn once_ends_when_the_game_closes() {
     assert!(!rig.can(child, Capability::ChatAnyone), "Once ends when the game closes");
     assert!(rig.can(child, Capability::NameTravels), "Standing survives");
 
-    // Copied into grants.json by hand, a Once grant is still not honoured.
+    // Copied into grants.json by hand as a correctly shaped row (its sequence number and the
+    // signed record), a Once grant is still not honoured, while the file stays readable and the
+    // standing grant beside it still works (S10a review: a bare event would make the whole file
+    // unreadable and pass for the wrong reason).
     let once = rig.signed(
         &admin,
         Body::Grant { subject: Some(child_pk), capability: Capability::ChatAnyone, scope: GrantScope::Once, expires: None },
     );
-    let mut file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&rig.paths.grants).unwrap()).unwrap();
-    file["records"].as_array_mut().unwrap().push(serde_json::to_value(&once).unwrap());
-    std::fs::write(&rig.paths.grants, serde_json::to_vec(&file).unwrap()).unwrap();
+    rig.append_unchecked(once);
     rig.restart();
-    assert!(!rig.can(child, Capability::ChatAnyone));
+    assert!(!rig.store.household().restricted(), "the row is well formed: the household still reads");
+    assert!(rig.can(child, Capability::NameTravels), "the standing grant still works");
+    assert!(!rig.can(child, Capability::ChatAnyone), "a Once grant read from disk is not honoured");
+}
+
+/// S10a review fix D-R1: a revoke of the `Once` copy of a line ends the `Always` copy too, and it
+/// stays ended after a restart, when the `Once` target row is gone. A revoke that finds its line
+/// from its target brings the standing grant back here. A bare revoke of a grant (one that names
+/// no line) is refused.
+#[test]
+fn revoking_once_keeps_always_withdrawn_after_a_restart() {
+    let mut rig = Rig::new("revoke-once-line");
+    let admin = Keys::generate();
+    rig.claim(&admin).unwrap();
+    let (_k, child) = persona();
+    let PlayerRef::Persona(child_pk) = child else { unreachable!() };
+    rig.grant(&admin, Some(child_pk), Capability::NameTravels, GrantScope::Standing).unwrap();
+    rig.grant(&admin, Some(child_pk), Capability::NameTravels, GrantScope::Once).unwrap();
+    let once_id = grants(rig.store.household()).iter().find(|g| g.scope() == GrantScope::Once).unwrap().id();
+
+    let install = rig.store.install_id();
+    let bare = crate::admin::test_rig::sign_with(&admin, &crate::admin::Request::new(&install, now(), Body::Revoke { record: once_id }));
+    assert!(matches!(rig.store.add_record(bare), Err(RecordError::Malformed(_))), "a bare revoke of a grant is refused");
+
+    rig.add(&admin, Body::Revoke { record: once_id }).unwrap();
+    assert!(
+        rig.store.household().records().iter().any(|r| matches!(
+            r.body(),
+            Body::RevokeGrant { subject: Some(s), capability: Capability::NameTravels, .. } if *s == child_pk
+        )),
+        "the revoke names its line"
+    );
+    assert!(!rig.can(child, Capability::NameTravels), "neither copy is left");
+    rig.restart();
+    assert!(!rig.can(child, Capability::NameTravels), "the standing grant stays withdrawn after a restart");
+    assert!(!rig.store.household().restricted());
+}
+
+/// S10a review fix D-R1: admin A revokes admin B's grant while A's own grant for the same line
+/// stands, then removes B. The removal ends B's grant (the revoke's target), and the line stays
+/// withdrawn: A's grant does not come back.
+#[test]
+fn a_revoke_holds_when_its_target_ended_with_its_admin() {
+    let mut rig = Rig::new("revoke-removed-target");
+    let (a, b) = (Keys::generate(), Keys::generate());
+    rig.claim(&a).unwrap();
+    rig.add(&a, Body::AdminAdd { subject: b.public_key(), ask_each_time: false }).unwrap();
+    let (_k, child) = persona();
+    let PlayerRef::Persona(child_pk) = child else { unreachable!() };
+    rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Standing).unwrap();
+    rig.grant(&b, Some(child_pk), Capability::NameTravels, GrantScope::Standing).unwrap();
+    let b_grant = grants(rig.store.household()).iter().find(|g| g.signer() == b.public_key()).unwrap().id();
+    rig.add(&a, Body::Revoke { record: b_grant }).unwrap();
+    assert!(!rig.can(child, Capability::NameTravels), "control: the line is withdrawn");
+    rig.add(&a, Body::AdminRemove { subject: b.public_key() }).unwrap();
+    for restart in [false, true] {
+        if restart {
+            rig.restart();
+        }
+        assert!(!rig.can(child, Capability::NameTravels), "A's grant stays withdrawn (restart {restart})");
+    }
 }
 
 /// Decision 6: with no admin nothing is offered as a step up anywhere, no grant can be made (there

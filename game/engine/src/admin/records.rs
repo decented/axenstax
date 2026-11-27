@@ -104,8 +104,13 @@ pub enum Body {
         scope: GrantScope,
         expires: Option<u64>,
     },
-    /// Withdraw an earlier record (a grant or an approval).
+    /// Withdraw an earlier record that is not a grant (an approval): exactly that record.
     Revoke { record: EventId },
+    /// Withdraw a grant, and with it every earlier grant for the same line (`subject` and
+    /// `capability`, D-G4a-4). The line is signed with the revoke (S10a review fix D-R1), so its
+    /// meaning does not depend on the target row still being there: after a restart a `Once` target
+    /// is gone, and a removal ends a removed admin's grants, but the line stays withdrawn.
+    RevokeGrant { record: EventId, subject: Option<PublicKey>, capability: Capability },
     /// `subject` may play here (no contact), or may count `contact` in their book.
     Approve { subject: PublicKey, contact: Option<PublicKey> },
     /// Limits for one persona, or for the whole machine (no subject). Lines can only be `off`.
@@ -123,7 +128,7 @@ impl Body {
             Body::AdminAdd { .. } => Role::AdminAdd,
             Body::AdminRemove { .. } => Role::AdminRemove,
             Body::Grant { .. } => Role::Grant,
-            Body::Revoke { .. } => Role::Revoke,
+            Body::Revoke { .. } | Body::RevokeGrant { .. } => Role::Revoke,
             Body::Approve { .. } => Role::Approve,
             Body::Limits { .. } => Role::Limits,
             Body::ApprovalSwitch { .. } => Role::ApprovalSwitch,
@@ -191,6 +196,13 @@ impl Request {
                 }
             }
             Body::Revoke { record } => rows.push(vec![T_RECORD.to_string(), record.to_hex()]),
+            Body::RevokeGrant { record, subject, capability } => {
+                rows.push(vec![T_RECORD.to_string(), record.to_hex()]);
+                if let Some(s) = subject {
+                    rows.push(vec![T_SUBJECT.to_string(), s.to_hex()]);
+                }
+                rows.push(vec![T_CAP.to_string(), capability.name().to_string()]);
+            }
             Body::Approve { subject, contact } => {
                 rows.push(vec![T_SUBJECT.to_string(), subject.to_hex()]);
                 if let Some(c) = contact {
@@ -255,6 +267,10 @@ impl Request {
             }
             Body::Revoke { record } => {
                 format!("Withdraw the permission {}.", &record.to_hex()[..12])
+            }
+            Body::RevokeGrant { record, subject, capability } => {
+                let who = subject.as_ref().map_or_else(|| "this computer".to_string(), short_key);
+                format!("Stop letting {who} {} (permission {}).", capability.line(), &record.to_hex()[..12])
             }
             Body::Approve { subject, contact: None } => format!("{} may play here.", short_key(subject)),
             Body::Approve { subject, contact: Some(c) } => {
@@ -377,8 +393,22 @@ pub(super) fn parse_request(ev: &Event, install_id: &str) -> Result<Request, Rec
         }
         Role::Revoke => {
             let id = need(one(&mut fields, T_RECORD)?, T_RECORD)?;
-            Body::Revoke {
-                record: EventId::from_hex(&id).map_err(|_| RecordError::Malformed("record id".into()))?,
+            let record = EventId::from_hex(&id).map_err(|_| RecordError::Malformed("record id".into()))?;
+            // A revoke of a grant names its line (D-R1); one that names none withdraws exactly its
+            // record (a persona with no capability is left over and refused below).
+            match one(&mut fields, T_CAP)? {
+                None => Body::Revoke { record },
+                Some(cap) => {
+                    let capability = Capability::parse(&cap).ok_or(RecordError::UnknownCapability)?;
+                    if capability.is_reserved() {
+                        return Err(RecordError::ReservedCapability);
+                    }
+                    let subject = one(&mut fields, T_SUBJECT)?.map(|s| parse_pk(&s)).transpose()?;
+                    if capability.is_machine_wide() != subject.is_none() {
+                        return Err(RecordError::Malformed("revoke subject".into()));
+                    }
+                    Body::RevokeGrant { record, subject, capability }
+                }
             }
         }
         Role::Approve => Body::Approve {

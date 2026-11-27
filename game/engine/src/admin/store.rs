@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::once::{keep_once, once_generation, once_rows_at};
 use super::paths::AdminPaths;
-use super::records::Body;
+use super::records::{Body, Request};
 use super::verify::{verify_record, Membership, RecordError, VerifiedRecord};
 use crate::capability::GrantScope;
 
@@ -200,6 +200,29 @@ impl Household {
     /// admins I know), in acceptance order. Empty under the restricted policy.
     pub(crate) fn records(&self) -> &[VerifiedRecord] {
         &self.records
+    }
+
+    /// The request for `body` made against this household as it stands (S10a review fix): a revoke
+    /// of a grant names the grant's line ([`Body::RevokeGrant`], D-R1). The admin page and the test
+    /// rig both build their requests here; [`HouseholdStore::add_record`] refuses a revoke of a
+    /// grant that names no line.
+    pub fn request(&self, install_id: &str, created_at: u64, body: Body) -> Request {
+        let body = match body {
+            Body::Revoke { record } => match self.grant_line(record) {
+                Some((subject, capability)) => Body::RevokeGrant { record, subject, capability },
+                None => Body::Revoke { record },
+            },
+            other => other,
+        };
+        Request::new(install_id, created_at, body)
+    }
+
+    /// The line (persona and capability) of the grant `id`, if it is one of the records that count.
+    fn grant_line(&self, id: EventId) -> Option<(Option<PublicKey>, crate::capability::Capability)> {
+        self.records.iter().find(|r| r.id() == id).and_then(|r| match r.body() {
+            Body::Grant { subject, capability, .. } => Some((*subject, *capability)),
+            _ => None,
+        })
     }
 }
 
@@ -514,6 +537,11 @@ impl HouseholdStore {
         }
         if !is_membership && self.resolved.restricted() {
             return Err(RecordError::Unreadable);
+        }
+        if let Body::Revoke { record } = rec.body()
+            && self.resolved.grant_line(*record).is_some()
+        {
+            return Err(RecordError::Malformed("a revoke of a grant names its line".into()));
         }
         #[cfg(test)]
         if let Some(pause) = &self.pause_before_commit {
