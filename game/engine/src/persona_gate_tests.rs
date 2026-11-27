@@ -818,8 +818,22 @@ async fn a_restore_judges_and_binds_the_session_it_read() {
     assert!(!published.get());
     assert!(paths.session.exists() && paths.identity.exists(), "the newer session is not the one refused");
 
+    // A session that replaced the one read before the commit: the restore is stale and publishes
+    // nobody (review fix persona_gate.rs:486); the newer pairing is left alone.
     let read = read_now(&paths);
     save_session_to(&paths.session, &a_session(true)).unwrap();
+    let published = Cell::new(false);
+    let out = confirm_restore(&admin, &read, &apk, &mut rig.store, &paths, now(), |_| {
+        published.set(true);
+        Some(Ok(()))
+    })
+    .await;
+    assert_eq!(out, Outcome::Stale);
+    assert!(!published.get(), "a superseded session is never published");
+    assert!(paths.session.exists() && paths.identity.exists());
+
+    // Unchanged files: committed, bound to the session read.
+    let read = read_now(&paths);
     let mut got = None;
     let out = confirm_restore(&admin, &read, &apk, &mut rig.store, &paths, now(), |b| {
         got = Some(b);
@@ -829,7 +843,62 @@ async fn a_restore_judges_and_binds_the_session_it_read() {
     assert_eq!(out, Outcome::Committed);
     let b = got.unwrap();
     assert_eq!((b.session, b.provenance), (Some(read.id), Provenance::Challenged));
-    assert!(matches!(restore_bound_from(&paths.session, Some(&b), play_scope()), Ok(Bound::Mismatch)));
+    assert!(matches!(restore_bound_from(&paths.session, Some(&b), play_scope()), Ok(Bound::Signer(_))));
+}
+
+/// Review fix (persona_gate.rs:486): another copy of the game pairs during the challenge, which
+/// the signer answers honestly. Under the writers' lock the success path finds the files are no
+/// longer the session judged (a new pairing of the same persona) or the identity claimed (another
+/// persona on the same session): nobody is published, and nothing is cleared.
+#[tokio::test]
+async fn a_restore_superseded_during_its_challenge_publishes_nobody() {
+    let mut rig = Rig::new("r2b-restore-superseded");
+    let paths = paths_of(&rig);
+    let admin = Keys::generate();
+    rig.claim(&admin).unwrap();
+    let apk = admin.public_key();
+
+    // A new session, the same persona.
+    signed_in_before(&paths, &apk, true);
+    let judged = read_now(&paths);
+    let newer = a_session(true);
+    let repair = Some((paths.clone(), newer.clone(), apk.to_hex()));
+    let published = Cell::new(false);
+    let signer = Odd { keys: admin.clone(), silent: false, repair };
+    let out = confirm_restore(&signer, &judged, &apk, &mut rig.store, &paths, now(), |_| {
+        published.set(true);
+        Some(Ok(()))
+    })
+    .await;
+    assert_eq!(out, Outcome::Stale);
+    assert!(!published.get(), "a new pairing: nobody published");
+    assert_eq!(paths.read_session().id(), Some(native_signer::session_id(&newer)), "the new pairing is kept");
+
+    // The same session, another persona's identity.
+    let judged = read_now(&paths);
+    let other = Keys::generate().public_key().to_hex();
+    let repair = Some((paths.clone(), judged.persisted.clone(), other.clone()));
+    let signer = Odd { keys: admin.clone(), silent: false, repair };
+    let out = confirm_restore(&signer, &judged, &apk, &mut rig.store, &paths, now(), |_| {
+        published.set(true);
+        Some(Ok(()))
+    })
+    .await;
+    assert_eq!(out, Outcome::Stale);
+    assert!(!published.get(), "another persona: nobody published");
+    assert_eq!(native_signer::load_identity_from(&paths.identity).pubkey_hex(), Some(other.as_str()), "kept");
+
+    // Control: the files unchanged during the challenge.
+    cache_identity_to(&paths.identity, &apk.to_hex()).unwrap();
+    let judged = read_now(&paths);
+    let signer = Odd { keys: admin.clone(), silent: false, repair: None };
+    let out = confirm_restore(&signer, &judged, &apk, &mut rig.store, &paths, now(), |_| {
+        published.set(true);
+        Some(Ok(()))
+    })
+    .await;
+    assert_eq!(out, Outcome::Committed);
+    assert!(published.get());
 }
 
 /// A restore of `loaded` for `claimed` on `rig`'s household.

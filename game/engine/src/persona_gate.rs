@@ -486,7 +486,14 @@ where
     let owner = claimed.to_hex();
     let way = Way::Restore { signer_scoped: loaded.scoped };
     let out = finish(signer, claimed, way, store, now, |provenance| {
-        publish(Binding { owner: owner.clone(), session: Some(loaded.id), provenance })
+        let binding = Binding { owner: owner.clone(), session: Some(loaded.id), provenance };
+        // Review fix (persona_gate.rs:486): under the writers' lock, the files must still be the
+        // session judged and the identity claimed. Another copy that signed out or paired someone
+        // else during the challenge has superseded this restore: nothing is published (stale).
+        if !native_signer::files_hold(&binding, &paths.identity, &paths.session) {
+            return None;
+        }
+        publish(binding)
     })
     .await;
     if out.clears_a_restore() {
