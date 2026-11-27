@@ -2822,28 +2822,63 @@ pub(crate) fn route_dialog_result(
 fn export_dialog_request(
     name: &str,
 ) -> Result<crate::native_file_dialog::FileDialogRequest, String> {
-    export_dialog_request_if(name, crate::join_rules::plans_out_now())
+    export_dialog_request_at(
+        name,
+        crate::admin::AdminPaths::for_this_machine(),
+        std::sync::Arc::new(signed_in_persona),
+        crate::native_world_io::export_world_native,
+    )
 }
 
-/// [`export_dialog_request`] once the household has answered the limit "send Plans out to files"
-/// (Tier 3 S10a: a world file carries the world's Plans). Refused before anything is packed.
+/// The persona signed in now (`None`: signed out).
 #[cfg(not(target_arch = "wasm32"))]
-fn export_dialog_request_if(
+fn signed_in_persona() -> Option<nostr::PublicKey> {
+    crate::save::current_owner_pubkey().and_then(|hex| nostr::PublicKey::from_hex(&hex).ok())
+}
+
+/// Who is signed in, asked when it is needed (a test answers for the game).
+#[cfg(not(target_arch = "wasm32"))]
+type SignedInFn = std::sync::Arc<dyn Fn() -> Option<nostr::PublicKey> + Send + Sync>;
+
+/// [`export_dialog_request`] against the household at `paths`, with `who` saying who is signed in
+/// and `pack` packing the world (Tier 3 S10a: a world file carries the world's Plans, so the
+/// limit "send Plans out to files" is asked).
+///
+/// Review fix D-R15: the persona who asks is read once, before anything is packed, and is the one
+/// the limit is asked for here and again at the file commit (with whoever is signed in then): a
+/// change of persona while the world is packed cannot put another initiator in its place. The
+/// commit asks under the household writers' lock and writes the file while it holds it.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_dialog_request_at(
     name: &str,
-    plans_out: Result<(), &'static str>,
+    paths: crate::admin::AdminPaths,
+    who: SignedInFn,
+    pack: impl FnOnce(&str) -> Result<Vec<u8>, String>,
 ) -> Result<crate::native_file_dialog::FileDialogRequest, String> {
-    plans_out.map_err(str::to_string)?;
-    let bytes = crate::native_world_io::export_world_native(name)?;
-    // The dialog may stay open for as long as the player likes: who started it is asked again,
-    // with the limit, when a destination is chosen (R3).
-    let initiator = crate::save::current_owner_pubkey().and_then(|hex| nostr::PublicKey::from_hex(&hex).ok());
+    let initiator = who();
+    {
+        let mut store = crate::admin::HouseholdStore::open(paths.clone());
+        crate::join_rules::plans_out(store.household(), initiator).map_err(str::to_string)?;
+    }
+    let bytes = pack(name)?;
+    // The dialog may stay open for as long as the player likes: the initiator is asked again,
+    // with whoever is signed in then, when a destination is chosen (R3).
     Ok(crate::native_file_dialog::FileDialogRequest::SaveWorld {
         default_name: format!("{name}.axeworld"),
         bytes,
-        commit_check: Some(Box::new(move || {
-            let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
-            let now = crate::save::current_owner_pubkey().and_then(|hex| nostr::PublicKey::from_hex(&hex).ok());
-            plans_out_at_commit(store.household(), initiator, now)
+        commit_check: Some(Box::new(move |write: crate::native_file_dialog::CommitWrite<'_>| {
+            let mut store = crate::admin::HouseholdStore::open(paths);
+            let held = store.under_writers_lock(|store| {
+                plans_out_at_commit(store.household(), initiator, who()).map(|()| write())
+            });
+            // No lock, no write (the failure is the file system's, said as such).
+            held.unwrap_or_else(|e| {
+                let why = match e {
+                    crate::admin::RecordError::Io(why) => why,
+                    other => format!("{other:?}"),
+                };
+                Ok(Err(std::io::Error::other(why)))
+            })
         })),
     })
 }
@@ -6126,7 +6161,11 @@ mod tests {
 
         let refused = plans_out(rig.store.household(), Some(child));
         assert_eq!(refused, Err(NO_PLANS_OUT));
-        assert_eq!(super::export_dialog_request_if(world_name, refused).err().as_deref(), Some(NO_PLANS_OUT));
+        let as_ = |who: Option<nostr::PublicKey>| -> super::SignedInFn { std::sync::Arc::new(move || who) };
+        let request = |who| {
+            super::export_dialog_request_at(world_name, rig.paths.clone(), as_(who), crate::native_world_io::export_world_native)
+        };
+        assert_eq!(request(Some(child)).err().as_deref(), Some(NO_PLANS_OUT));
         let transfer = std::path::Path::new("world-transfer").join(format!("{world_name}.axeworld"));
         assert_eq!(super::native_export_world_if(world_name, refused), NO_PLANS_OUT);
         assert!(!transfer.exists(), "nothing was written");
@@ -6134,7 +6173,7 @@ mod tests {
         // The limit names the child only: the admin's export goes ahead.
         let theirs = plans_out(rig.store.household(), Some(admin.public_key()));
         assert_eq!(theirs, Ok(()));
-        let req = super::export_dialog_request_if(world_name, theirs).expect("an allowed export");
+        let req = request(Some(admin.public_key())).expect("an allowed export");
         // And the request carries the question the file commit asks again (R3).
         assert!(
             matches!(req, crate::native_file_dialog::FileDialogRequest::SaveWorld { commit_check: Some(_), .. }),
@@ -6176,7 +6215,7 @@ mod tests {
         assert_eq!(super::plans_out_at_commit(rig.store.household(), Some(sibling), Some(child)), Err(NO_PLANS_OUT));
 
         // The file commit itself: a refusal writes nothing and shows the Plans-out line.
-        let check: CommitCheck = Box::new(move || answer);
+        let check: CommitCheck = Box::new(move |write| answer.map(|()| write()));
         let result = crate::native_file_dialog::commit_world_for_test(target.clone(), b"bytes", Some(check));
         assert!(matches!(result, FileDialogResult::Refused(NO_PLANS_OUT)), "{result:?}");
         assert!(!target.exists(), "nothing was written");
@@ -6185,10 +6224,67 @@ mod tests {
         assert!(status.as_deref().unwrap().contains(NO_PLANS_OUT), "{status:?}");
 
         // Control: an allowed commit writes.
-        let ok: CommitCheck = Box::new(|| Ok(()));
+        let ok: CommitCheck = Box::new(|write| Ok(write()));
         let result = crate::native_file_dialog::commit_world_for_test(target.clone(), b"bytes", Some(ok));
         assert!(matches!(result, FileDialogResult::WorldSaved(_)), "{result:?}");
         assert!(target.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review fix D-R15: the persona who opens a Save As is read once, before the world is packed.
+    /// While it packs, the grown-up turns Plans out off for that persona and another persona (who
+    /// may send Plans out) signs in: the commit still asks for the one who started it, and refuses.
+    /// Its answer and the write happen under the household writers' lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_persona_change_while_a_save_as_packs_still_asks_for_whoever_started_it() {
+        use crate::admin::test_rig::Rig;
+        use crate::admin::Body;
+        use crate::capability::Limit;
+        use crate::join_rules::NO_PLANS_OUT;
+        use crate::native_file_dialog::FileDialogResult;
+        use std::sync::{Arc, Mutex};
+
+        let mut rig = Rig::new("r4b-save-as-initiator");
+        let admin = nostr::Keys::generate();
+        rig.claim(&admin).unwrap();
+        let (child, sibling) = (nostr::Keys::generate().public_key(), nostr::Keys::generate().public_key());
+        let dir = std::env::temp_dir().join(format!("r4b-save-as-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("w.axeworld");
+        let signed_in = Arc::new(Mutex::new(Some(child)));
+        let seen = signed_in.clone();
+        let who: super::SignedInFn = Arc::new(move || *seen.lock().unwrap());
+        let paths = rig.paths.clone();
+        let req = super::export_dialog_request_at("w", paths, who, |_| {
+            let off = [Limit::PlansOut].into_iter().collect();
+            rig.add(&admin, Body::Limits { subject: Some(child), off, guests: None }).unwrap();
+            *signed_in.lock().unwrap() = Some(sibling);
+            Ok(b"bytes".to_vec())
+        })
+        .expect("allowed when it was opened");
+        let crate::native_file_dialog::FileDialogRequest::SaveWorld { commit_check, .. } = req else {
+            panic!("a Save As request");
+        };
+        let result = crate::native_file_dialog::commit_world_for_test(target.clone(), b"bytes", commit_check);
+        assert!(matches!(result, FileDialogResult::Refused(NO_PLANS_OUT)), "{result:?}");
+        assert!(!target.exists(), "nothing was written");
+
+        // The commit's answer and its write hold the household writers' lock. Control: allowed.
+        let lock = rig.store.lock_path();
+        let who: super::SignedInFn = Arc::new(move || Some(sibling));
+        let req = super::export_dialog_request_at("w", rig.paths.clone(), who, |_| Ok(b"bytes".to_vec())).unwrap();
+        let crate::native_file_dialog::FileDialogRequest::SaveWorld { commit_check: Some(check), .. } = req else {
+            panic!("a Save As request with its check");
+        };
+        let mut held = None;
+        let written = check(&mut || {
+            let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock)?;
+            held = Some(matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+            Ok(())
+        });
+        assert!(matches!(written, Ok(Ok(()))), "control: an allowed commit writes");
+        assert_eq!(held, Some(true), "the write runs under the household lock");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

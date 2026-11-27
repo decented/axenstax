@@ -18,8 +18,14 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 
-/// A question asked at the file commit: `Err` carries the line to show, and nothing is written.
-pub type CommitCheck = Box<dyn FnOnce() -> Result<(), &'static str> + Send>;
+/// The file write a [`CommitCheck`] runs once it has said yes.
+pub type CommitWrite<'a> = &'a mut dyn FnMut() -> std::io::Result<()>;
+
+/// A question asked at the file commit, which runs the write itself while its answer holds (Tier 3
+/// S10a review fix D-R15: under the household lock, so a household change in this game is ordered
+/// before or after the write, never between the answer and the file). `Err` carries the line to
+/// show, and nothing is written; `Ok` is what the write did.
+pub type CommitCheck = Box<dyn FnOnce(CommitWrite<'_>) -> Result<std::io::Result<()>, &'static str> + Send>;
 
 /// What kind of OS dialog to open.
 // Android's BRIDGE stub (below) reads no payloads and builds no success results.
@@ -132,10 +138,15 @@ fn run_dialog(req: FileDialogRequest) -> FileDialogResult {
 /// The file commit of a world Save As: ask the check, then write. A refusal writes nothing.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 fn commit_world(path: PathBuf, bytes: &[u8], check: Option<CommitCheck>) -> FileDialogResult {
-    if let Some(Err(why)) = check.map(|ask| ask()) {
-        return FileDialogResult::Refused(why);
-    }
-    match std::fs::write(&path, bytes) {
+    let mut write = || std::fs::write(&path, bytes);
+    let written = match check {
+        None => write(),
+        Some(ask) => match ask(&mut write) {
+            Err(why) => return FileDialogResult::Refused(why),
+            Ok(written) => written,
+        },
+    };
+    match written {
         Ok(()) => FileDialogResult::WorldSaved(path),
         Err(e) => FileDialogResult::Err(format!("Could not write file: {e}")),
     }
