@@ -536,7 +536,8 @@ pub struct ClaimQuestion {
 }
 
 impl ClaimQuestion {
-    /// "Asked" recorded at `file` (tests: a temporary profile).
+    /// "Asked" recorded at `file` (a test's temporary profile).
+    #[cfg(test)]
     pub fn at(file: PathBuf) -> ClaimQuestion {
         ClaimQuestion { file: Some(file), ..ClaimQuestion::default() }
     }
