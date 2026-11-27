@@ -450,3 +450,69 @@ fn plans_out_limits_file_export_only() {
     assert!(!allowed(rig.store.household(), &child, Limit::PlansOut), "the export checks the limit");
     assert_eq!(Capability::NameTravels.limited_by(), None);
 }
+
+/// S10a review fix D-R11: three revokes whose target is not a grant on the line they sign: one
+/// naming a limits row as the grant it stops (its readable line says it stops a permission), a
+/// plain revoke of that row, and a revoke of a grant that names another line than the grant's.
+fn wrong_revokes(name: &str) -> (Rig, PlayerRef, BTreeSet<Limit>, Vec<nostr::Event>) {
+    let mut rig = Rig::new(name);
+    let admin = Keys::generate();
+    rig.claim(&admin).unwrap();
+    let (_k, child) = persona();
+    let PlayerRef::Persona(child_pk) = child else { unreachable!() };
+    rig.grant(&admin, Some(child_pk), Capability::NameTravels, GrantScope::Standing).unwrap();
+    rig.grant(&admin, Some(child_pk), Capability::ChatAnyone, GrantScope::Standing).unwrap();
+    let off: BTreeSet<Limit> = [Limit::PlansOut].into_iter().collect();
+    rig.add(&admin, Body::Limits { subject: Some(child_pk), off: off.clone(), guests: None }).unwrap();
+    let h = rig.store.household().clone();
+    let limits_id = h.records().iter().find(|r| matches!(r.body(), Body::Limits { .. })).unwrap().id();
+    let travels_id = grants(&h).iter().find(|g| g.capability() == Capability::NameTravels).unwrap().id();
+    let wrong = vec![
+        rig.signed(
+            &admin,
+            Body::RevokeGrant { record: limits_id, subject: Some(child_pk), capability: Capability::NameTravels },
+        ),
+        rig.signed(&admin, Body::Revoke { record: limits_id }),
+        rig.signed(
+            &admin,
+            Body::RevokeGrant { record: travels_id, subject: Some(child_pk), capability: Capability::ChatAnyone },
+        ),
+    ];
+    (rig, child, off, wrong)
+}
+
+/// The limit and both grants are in force, and the household reads.
+fn all_in_force(rig: &mut Rig, child: PlayerRef, off: &BTreeSet<Limit>, when: &str) {
+    let PlayerRef::Persona(child_pk) = child else { unreachable!() };
+    let h = rig.store.household().clone();
+    assert!(!h.restricted(), "{when}: ignored, not damage");
+    assert_eq!(&own_limits(&h, Some(&child_pk)), off, "{when}: the limit stays in force");
+    assert!(rig.can(child, Capability::NameTravels), "{when}: the named grant stays");
+    assert!(rig.can(child, Capability::ChatAnyone), "{when}: the other line stays");
+}
+
+/// S10a review fix D-R11, at the store: a revoke whose target is not a grant on its line (a limits
+/// row, or a grant on another line) is refused when it is kept, and the limit stays in force.
+#[test]
+fn a_revoke_naming_a_limits_row_is_refused() {
+    let (mut rig, child, off, wrong) = wrong_revokes("revoke-limits-refused");
+    for ev in wrong {
+        assert!(
+            matches!(rig.store.add_record(ev), Err(RecordError::Malformed(_))),
+            "a revoke whose target is not a grant on its line is refused"
+        );
+    }
+    all_in_force(&mut rig, child, &off, "refused");
+}
+
+/// S10a review fix D-R11, in the fold: the same revokes written into grants.json by hand count
+/// for nothing. The limit stays in force and neither grant is withdrawn.
+#[test]
+fn a_revoke_naming_a_limits_row_on_disk_leaves_the_limit_in_force() {
+    let (mut rig, child, off, wrong) = wrong_revokes("revoke-limits-on-disk");
+    for ev in wrong {
+        rig.append_unchecked(ev);
+    }
+    rig.restart();
+    all_in_force(&mut rig, child, &off, "on disk");
+}

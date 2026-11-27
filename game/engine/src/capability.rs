@@ -291,20 +291,25 @@ impl Grant {
 /// line is read from the revoke itself, never from its target (S10a review fix D-R1): the target
 /// may be gone (a `Once` grant after a restart, or a removed admin's grant), and the line must stay
 /// withdrawn. A grant signed after the revoke starts the line afresh.
+///
+/// A revoke withdraws only a permission (S10a review fix D-R11): a plain revoke whose target is
+/// here and is not a grant or an approval (a limits row, a switch, another revoke), or a revoke of
+/// a grant whose target is here and is not a grant on the line it signs, is ignored. Its readable
+/// line says it stops a permission, so it must never lift a limit. The store refuses both when
+/// they are kept ([`revoke_target`]); one written into the file by hand is ignored here.
 fn active(h: &Household) -> impl Iterator<Item = &VerifiedRecord> {
     let records = h.records();
-    let line = |r: &VerifiedRecord| Grant::from_verified(r).map(|g| (g.subject, g.capability));
     let mut withdrawn: HashSet<EventId> = HashSet::new();
     for (at, r) in records.iter().enumerate() {
-        match r.body() {
-            Body::Revoke { record } => {
+        match (r.body(), revoke_target(records, r.body())) {
+            (_, RevokeTarget::Mismatch) => {}
+            (Body::Revoke { record }, _) => {
                 withdrawn.insert(*record);
             }
-            Body::RevokeGrant { record, subject, capability } => {
-                withdrawn.insert(*record);
+            (Body::RevokeGrant { subject, capability, .. }, _) => {
                 let target_line = Some((*subject, *capability));
                 for earlier in &records[..at] {
-                    if line(earlier) == target_line {
+                    if grant_line(earlier) == target_line {
                         withdrawn.insert(earlier.id());
                     }
                 }
@@ -313,6 +318,39 @@ fn active(h: &Household) -> impl Iterator<Item = &VerifiedRecord> {
         }
     }
     records.iter().filter(move |r| !withdrawn.contains(&r.id()))
+}
+
+/// The line (persona and capability) of a grant record.
+fn grant_line(r: &VerifiedRecord) -> Option<(Option<PublicKey>, Capability)> {
+    Grant::from_verified(r).map(|g| (g.subject, g.capability))
+}
+
+/// What a revoke's target is among `records` (S10a review fix D-R11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RevokeTarget {
+    /// Not a revoke, or a target it may withdraw: a plain revoke of a grant or an approval, a
+    /// revoke of a grant on the line it signs.
+    Applies,
+    /// The target is not among the records (a `Once` grant after a restart, a removed admin's
+    /// grant): a revoke of a grant still ends the line it signs (D-R1).
+    Absent,
+    /// The target is here and is something else: a limits row, a switch, another revoke, a grant
+    /// on another line. The revoke counts for nothing.
+    Mismatch,
+}
+
+/// Where `body`'s target stands among `records` (the fold and the store both ask).
+pub(crate) fn revoke_target(records: &[VerifiedRecord], body: &Body) -> RevokeTarget {
+    let find = |id: &EventId| records.iter().find(|r| r.id() == *id);
+    let verdict = |ok: bool| if ok { RevokeTarget::Applies } else { RevokeTarget::Mismatch };
+    match body {
+        Body::Revoke { record } => find(record).map_or(RevokeTarget::Absent, |t| {
+            verdict(matches!(t.body(), Body::Grant { .. } | Body::Approve { .. }))
+        }),
+        Body::RevokeGrant { record, subject, capability } => find(record)
+            .map_or(RevokeTarget::Absent, |t| verdict(grant_line(t) == Some((*subject, *capability)))),
+        _ => RevokeTarget::Applies,
+    }
 }
 
 /// The grants in force now (not withdrawn, signed by a current admin). None under the restricted

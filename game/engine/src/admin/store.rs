@@ -609,6 +609,14 @@ impl HouseholdStore {
         {
             return Err(RecordError::Malformed("a revoke of a grant names its line".into()));
         }
+        // D-R11: a revoke withdraws a permission only, on the line it signs. A target here of any
+        // other kind (a limits row, a switch, another revoke) or on another line is refused. A
+        // target no longer here (a `Once` grant after a restart) is kept: it ends the line it signs.
+        if crate::capability::revoke_target(self.resolved.records(), rec.body())
+            == crate::capability::RevokeTarget::Mismatch
+        {
+            return Err(RecordError::Malformed("a revoke names a permission on the line it signs".into()));
+        }
         // D-R8: a limits record replaces the whole set for its subject, so it must have been made
         // from the set that is in force now (read under the lock); otherwise another grown-up's
         // change would be silently undone.
