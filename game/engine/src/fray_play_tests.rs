@@ -851,11 +851,20 @@ fn a_revoke_while_hosting_closes_the_door_and_drops_joiners() {
     };
 
     assert_eq!(close_hosting_if_refused(&here(&mut house), false, false, Some(&mut server)), None, "nothing changed");
+    // Control: with nothing closed, the friend stays in the world over the same wait as below.
+    let wait = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < wait {
+        server.tick();
+        client.poll();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(client.is_connected(), "still in: {}", state_name(&client.state));
+    assert!(server.server.players.iter().any(|p| p.connected && p.verified_pubkey == Some(friend_pk)));
     let off = [Limit::HostForOthers].into_iter().collect();
     house.rig.add(&host_keys, Body::Limits { subject: None, off, guests: None }).unwrap();
     assert_eq!(close_hosting_if_refused(&here(&mut house), false, false, Some(&mut server)), Some(HOSTING_ENDED));
     server.tick();
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + Duration::from_secs(3);
     while client.is_connected() && Instant::now() < deadline {
         server.tick();
         client.poll();
