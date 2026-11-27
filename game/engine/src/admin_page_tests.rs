@@ -1,0 +1,412 @@
+//! Tier 3 S10a (G4a): the grown-ups page. The model is driven directly; the page is drawn by its
+//! real code in a headless egui context and its painted text read back. Records are signed with
+//! local keys (no network, no signer app); every file lives on a fresh temporary profile.
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use nostr::{Event, Keys, ToBech32};
+use signet_nip46_client::PersistedSession;
+
+use super::*;
+use crate::admin::test_rig::{fresh_dir, now, sign_with, write_system_record};
+use crate::admin_ui;
+use crate::capability::Capability;
+use crate::look_alike::Known;
+
+/// Signs a confirmed request at once with a local key, and counts every request it is handed.
+struct LocalSigner {
+    keys: Keys,
+    started: Arc<AtomicUsize>,
+    out: Option<Result<Event, String>>,
+}
+
+impl RecordSigner for LocalSigner {
+    fn start(&mut self, confirmed: Confirmed) {
+        self.started.fetch_add(1, Ordering::SeqCst);
+        self.out = Some(pollster::block_on(admin::sign_request_with(&self.keys, confirmed.request())));
+    }
+    fn poll(&mut self) -> Option<Result<Event, String>> {
+        self.out.take()
+    }
+}
+
+struct Fixture {
+    page: AdminPage,
+    started: Arc<AtomicUsize>,
+    dir: PathBuf,
+    paths: PagePaths,
+}
+
+fn paths_in(dir: &std::path::Path, system: Option<PathBuf>) -> PagePaths {
+    PagePaths {
+        admin: AdminPaths::in_profile(&dir.join("profile"), system),
+        session: dir.join("profile").join("admin_session.json"),
+        root: dir.to_path_buf(),
+    }
+}
+
+/// A page on a fresh profile whose signer holds `signs_as`.
+fn fixture(name: &str, signs_as: &Keys, system: Option<PathBuf>) -> Fixture {
+    let dir = fresh_dir(&format!("page-{name}"));
+    let paths = paths_in(&dir, system);
+    let started = Arc::new(AtomicUsize::new(0));
+    let signer = LocalSigner { keys: signs_as.clone(), started: started.clone(), out: None };
+    let page = AdminPage::with(paths.clone(), Box::new(signer));
+    Fixture { page, started, dir, paths }
+}
+
+/// Show `body`, say yes, and let the signer answer.
+fn sign(page: &mut AdminPage, body: Body) {
+    assert!(page.show(body, now()));
+    page.confirm();
+    page.tick(now());
+    assert_eq!(page.note(), Some(&Note::Saved), "kept");
+}
+
+/// `admin` claims through the page, as the first grown-up would.
+fn claimed(name: &str, admin: &Keys) -> Fixture {
+    let mut f = fixture(name, admin, None);
+    f.page.paired_for_test(admin.public_key());
+    sign(&mut f.page, Body::AdminClaim { ask_each_time: false });
+    f
+}
+
+fn painted(output: &egui::FullOutput) -> Vec<String> {
+    fn walk(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    output.shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut out));
+    out
+}
+
+/// The page's body drawn by its real code (a tall screen, so nothing is scrolled out of view).
+fn drawn(page: &mut AdminPage, known: &Known) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let input = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 6000.0))),
+        ..Default::default()
+    };
+    let mut last = Vec::new();
+    for _ in 0..3 {
+        last = painted(&ctx.run(input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| admin_ui::draw(ui, page, known, &[], now()));
+        }));
+    }
+    last
+}
+
+fn says(text: &[String], want: &str) -> bool {
+    text.iter().any(|t| t.contains(want))
+}
+
+/// Decision 1 ("what the admin sees"): a change is shown first, with who signs, what, how long and
+/// the check words, and nothing reaches the signer until the admin presses Sign. The record kept is
+/// the one shown. A page that signs as soon as a change is picked fails here.
+#[test]
+fn the_record_is_signed_only_after_the_admin_confirms_what_was_shown() {
+    let admin = Keys::generate();
+    let mut f = fixture("confirm", &admin, None);
+    f.page.paired_for_test(admin.public_key());
+    assert!(f.page.show(Body::AdminClaim { ask_each_time: true }, now()));
+    let shown = f.page.shown().expect("the claim is shown").request.clone();
+    for _ in 0..3 {
+        f.page.tick(now());
+    }
+    let text = drawn(&mut f.page, &Known::default());
+    assert_eq!(f.started.load(Ordering::SeqCst), 0, "nothing goes to the signer before Sign: {text:?}");
+    assert!(!f.page.household().has_admin(), "nothing is kept before Sign");
+    for want in [
+        admin_ui::CONFIRM_HEADING.to_string(),
+        shown.sentence(),
+        format!("{}: {}", admin_ui::CHECK_WORDS, shown.check_phrase()),
+        format!("{}: {}", admin_ui::SIGNED_BY, admin::short_key(&admin.public_key())),
+        format!("{}: yes", admin_ui::ASK_EACH_TIME),
+        admin_ui::SIGN.to_string(),
+    ] {
+        assert!(says(&text, &want), "the confirmation shows {want:?}: {text:?}");
+    }
+
+    f.page.confirm();
+    assert_eq!(f.started.load(Ordering::SeqCst), 1, "Sign hands the shown request to the signer once");
+    f.page.tick(now());
+    assert_eq!(f.page.note(), Some(&Note::Saved));
+    let h = f.page.household();
+    assert!(h.is_admin(&admin.public_key()));
+    assert!(h.membership().asks_each_time(&admin.public_key()), "the shown option is the one kept");
+    let kept = std::fs::read_to_string(&f.paths.admin.user).unwrap();
+    assert!(kept.contains(&shown.check_phrase()), "the record kept carries the check words shown");
+
+    // Nothing shown: Sign does nothing. A cancelled change never reaches the signer.
+    f.page.confirm();
+    assert!(f.page.show(Body::ApprovalSwitch { on: false }, now()));
+    f.page.decline();
+    f.page.confirm();
+    f.page.tick(now());
+    assert_eq!(f.started.load(Ordering::SeqCst), 1, "a cancelled change is never signed");
+    assert!(crate::capability::approval_switch_on(&f.page.household()));
+}
+
+/// Decision 6: the page offers each step-up line on its own, and never the reserved slot or
+/// `ChatAnyone` (decision 8): neither is drawn, and neither can be built as a grant.
+#[test]
+fn the_grown_ups_page_offers_no_sats_or_chat_anyone_line() {
+    let admin = Keys::generate();
+    let mut f = claimed("lines", &admin);
+    let child = Keys::generate().public_key();
+    f.page.form.player_npub = child.to_bech32().unwrap();
+    let h = f.page.household();
+    assert_eq!(
+        capability::page_lines(&h),
+        vec![Capability::NameTravels, Capability::TravelBeyondContacts, Capability::LanPlay]
+    );
+    for cap in [Capability::Sats, Capability::ChatAnyone] {
+        assert!(grant_body(&h, Some(child), cap).is_none(), "{cap:?} for a player");
+        assert!(grant_body(&h, None, cap).is_none(), "{cap:?} for the computer");
+    }
+    assert!(grant_body(&h, None, Capability::NameTravels).is_none(), "a player's line names a player");
+    assert!(grant_body(&h, Some(child), Capability::LanPlay).is_none(), "a machine line names nobody");
+    let text = drawn(&mut f.page, &Known::default());
+    for cap in [Capability::NameTravels, Capability::TravelBeyondContacts, Capability::LanPlay] {
+        assert!(says(&text, cap.line()), "{cap:?} is offered: {text:?}");
+    }
+    for cap in [Capability::Sats, Capability::ChatAnyone] {
+        assert!(!says(&text, cap.line()), "{cap:?} is never drawn: {text:?}");
+    }
+
+    // With no admin, nothing is offered at all.
+    let nobody = fixture("lines-none", &admin, None);
+    let mut page = nobody.page;
+    assert!(capability::page_lines(&page.household()).is_empty());
+    let text = drawn(&mut page, &Known::default());
+    assert!(!says(&text, admin_ui::PERMISSIONS), "{text:?}");
+}
+
+/// Decision 2: the permissions pairing keeps its own session file and nothing else: the player's
+/// session file, cached identity and published owner are untouched, and the page's code never
+/// reaches for the player's sign-in.
+#[test]
+fn the_permissions_pairing_never_signs_the_player_in() {
+    use crate::signet::native_signer;
+    let dir = fresh_dir("pairing");
+    let file = dir.join("profile").join("admin_session.json");
+    let admin = Keys::generate();
+    let persisted = PersistedSession {
+        app_secret_key: Keys::generate().secret_key().to_secret_hex(),
+        bunker_uri: format!("bunker://{}?relay=wss%3A%2F%2Frelay.invalid", Keys::generate().public_key().to_hex()),
+        scope: Some(admin::permissions_scope()),
+    };
+    let player_session = native_signer::session_path();
+    let player_identity = native_signer::identity_path();
+
+    finish_pairing(&file, &persisted, &admin.public_key()).expect("kept");
+    let kept = native_signer::load_session_from(&file).unwrap().expect("its own file");
+    assert_eq!(kept.app_secret_key, persisted.app_secret_key);
+    assert_eq!(kept.scope, Some(admin::permissions_scope()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert_ne!(
+        native_signer::current_owner_pubkey(),
+        Some(admin.public_key().to_hex()),
+        "the permissions pairing signs nobody in"
+    );
+    let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default();
+    assert!(!read(&player_session).contains(&persisted.app_secret_key), "the player's session file is not this pairing");
+    assert!(!read(&player_identity).contains(&admin.public_key().to_hex()), "nor is the player's cached identity");
+
+    // A session not paired for the admin kind alone is never kept here.
+    for scope in [Some(native_signer::play_scope()), None] {
+        let other = dir.join(format!("other-{}.json", scope.is_some()));
+        let wrong = PersistedSession { scope, ..persisted.clone() };
+        assert!(finish_pairing(&other, &wrong, &admin.public_key()).is_err());
+        assert!(!other.exists());
+    }
+
+    // The page never reaches for the player's sign-in.
+    let src = include_str!("admin_page.rs");
+    for banned in ["complete_sign_in", "publish_owner", "cache_identity", "native_signin::start", "MANAGER"] {
+        assert!(!src.contains(banned), "admin_page.rs names {banned}");
+    }
+}
+
+/// Decision 10: a `limits` record replaces the whole set for its subject, so a switch the admin
+/// changes is signed together with every other line as it stands (and the guests setting with
+/// the whole-computer limits). A player's own set is not merged with the computer's.
+#[test]
+fn toggling_one_limit_signs_the_whole_set() {
+    let admin = Keys::generate();
+    let mut f = claimed("limits", &admin);
+    sign(
+        &mut f.page,
+        Body::Limits { subject: None, off: [Limit::TypedChat].into_iter().collect(), guests: Some(GuestLevel::Off) },
+    );
+    let h = f.page.household();
+    assert_eq!(
+        limits_toggled(&h, None, Limit::Railway),
+        Body::Limits {
+            subject: None,
+            off: [Limit::TypedChat, Limit::Railway].into_iter().collect(),
+            guests: Some(GuestLevel::Off)
+        }
+    );
+    assert_eq!(
+        limits_toggled(&h, None, Limit::TypedChat),
+        Body::Limits { subject: None, off: BTreeSet::new(), guests: Some(GuestLevel::Off) }
+    );
+    assert_eq!(
+        guests_set(&h, GuestLevel::LocalAndGrants),
+        Body::Limits {
+            subject: None,
+            off: [Limit::TypedChat].into_iter().collect(),
+            guests: Some(GuestLevel::LocalAndGrants)
+        }
+    );
+    let child = Keys::generate().public_key();
+    let own = limits_toggled(&h, Some(child), Limit::PlansOut);
+    assert_eq!(own, Body::Limits { subject: Some(child), off: [Limit::PlansOut].into_iter().collect(), guests: None });
+    sign(&mut f.page, own);
+    let railway = limits_toggled(&f.page.household(), None, Limit::Railway);
+    sign(&mut f.page, railway);
+    let h = f.page.household();
+    let player = capability::PlayerRef::Persona(child);
+    assert_eq!(
+        capability::limits_for(&h, &player),
+        [Limit::TypedChat, Limit::Railway, Limit::PlansOut].into_iter().collect(),
+        "both sets hold, and the earlier line stayed off"
+    );
+    assert_eq!(capability::guest_level(&h), GuestLevel::Off, "the guests setting rode along");
+}
+
+/// A player's "Ask" (G2b) is answered on the page: "Say no" takes it; a signed yes approves the
+/// persona and takes it.
+#[test]
+fn a_players_ask_is_answered_on_the_page_and_then_taken() {
+    let admin = Keys::generate();
+    let mut f = claimed("ask", &admin);
+    let child = Keys::generate().public_key();
+    let install = f.page.household().install_id().unwrap().to_string();
+    let ask = Request::new(&install, now(), Body::Approve { subject: child, contact: None });
+
+    crate::persona_gate::ask(ask.clone());
+    assert!(f.page.show_ask(ask.clone()));
+    assert_eq!(f.page.shown().unwrap().request, ask, "the Ask is shown as the player's game made it");
+    f.page.decline();
+    assert_ne!(crate::persona_gate::pending_ask(), Some(ask.clone()), "a no answers the Ask");
+    assert_eq!(f.started.load(Ordering::SeqCst), 1, "only the claim was signed");
+    assert!(!capability::approved(&f.page.household(), &child, None));
+
+    crate::persona_gate::ask(ask.clone());
+    assert!(f.page.show_ask(ask.clone()));
+    f.page.confirm();
+    f.page.tick(now());
+    assert_eq!(f.page.note(), Some(&Note::Saved));
+    assert!(capability::approved(&f.page.household(), &child, None), "the yes is kept");
+    assert_ne!(crate::persona_gate::pending_ask(), Some(ask), "and the Ask is taken");
+}
+
+/// The page in each household state: no admin (the claim question), an admin (the controls), the
+/// whole-computer record (no membership controls), a paired signer that is not an admin, and an
+/// unreadable record (the plain line, no controls). Every state carries the advice, the known
+/// limits and the recovery line.
+#[test]
+fn the_page_draws_each_household_state() {
+    let admin = Keys::generate();
+    let common = [admin_ui::ALWAYS_ADVICE, admin_ui::NO_HOST_PROOF, admin_ui::CHILD_REFUSED, admin::RECOVERY_TEXT];
+
+    let mut none = fixture("state-none", &admin, None);
+    let text = drawn(&mut none.page, &Known::default());
+    assert!(says(&text, admin_ui::CLAIM_QUESTION) && says(&text, admin_ui::I_DO) && says(&text, admin_ui::NOT_NOW));
+    assert!(!says(&text, admin_ui::ADMINS), "{text:?}");
+    common.iter().for_each(|l| assert!(says(&text, l), "{l}"));
+
+    let mut ours = claimed("state-admin", &admin);
+    let text = drawn(&mut ours.page, &Known::default());
+    for want in [admin_ui::ADMINS, admin_ui::ADD_ADMIN, admin_ui::SWITCH, admin_ui::EVERYONE, admin_ui::YESES] {
+        assert!(says(&text, want), "{want}: {text:?}");
+    }
+    assert!(!says(&text, admin_ui::CLAIM_QUESTION));
+    assert!(!says(&text, admin_ui::REMOVE), "the last admin has no Remove");
+    common.iter().for_each(|l| assert!(says(&text, l), "{l}"));
+
+    let other = Keys::generate();
+    ours.page.paired_for_test(other.public_key());
+    let text = drawn(&mut ours.page, &Known::default());
+    assert!(says(&text, admin_ui::NOT_AN_ADMIN));
+    assert!(!says(&text, admin_ui::ADMINS) && !says(&text, admin_ui::EVERYONE), "{text:?}");
+
+    let sys_dir = fresh_dir("state-system-record");
+    let sys = sys_dir.join("admin.json");
+    let claim = sign_with(&admin, &Request::new("install-1", now(), Body::AdminClaim { ask_each_time: false }));
+    write_system_record(&sys, "install-1", &[claim]);
+    let mut locked = fixture("state-system", &admin, Some(sys));
+    locked.page.paired_for_test(admin.public_key());
+    let text = drawn(&mut locked.page, &Known::default());
+    assert!(says(&text, admin_ui::WHOLE_COMPUTER) && says(&text, admin_ui::ADMINS), "{text:?}");
+    assert!(!says(&text, admin_ui::ADD_ADMIN) && !says(&text, admin_ui::REMOVE), "{text:?}");
+    assert!(says(&text, admin_ui::EVERYONE), "the other records are still the page's");
+
+    let mut broken = claimed("state-unreadable", &admin);
+    std::fs::write(&broken.paths.admin.grants, b"not json").unwrap();
+    let text = drawn(&mut broken.page, &Known::default());
+    assert!(says(&text, admin_ui::UNREADABLE), "{text:?}");
+    for gone in [admin_ui::ADMINS, admin_ui::EVERYONE, admin_ui::CLAIM_QUESTION] {
+        assert!(!says(&text, gone), "{gone}: {text:?}");
+    }
+    common.iter().for_each(|l| assert!(says(&text, l), "{l}"));
+}
+
+/// D-G2a-3: an old Signet contacts list that could not be read when it was carried stops hosting
+/// for every player. The host refusal and the page say so and how it is cleared, and an admin
+/// clears it from the page (a paired signer that is not an admin cannot).
+#[test]
+fn an_unreadable_carried_list_says_why_hosting_stopped_and_an_admin_clears_it() {
+    use crate::contacts::SignetBlocks;
+    use crate::signet_contacts::ui::{CARRIED_UNREADABLE, HOST_REFUSED};
+    let admin = Keys::generate();
+    let mut f = claimed("carried", &admin);
+    assert_eq!(SignetBlocks::Unreadable.for_new_host_at(&f.dir), Err(HOST_REFUSED.to_string()), "nothing carried");
+    let carried = f.dir.join("profile").join(persona_store::CARRIED_BLOCKS);
+    std::fs::write(&carried, br#"{"v":1,"unreadable":true}"#).unwrap();
+    assert_eq!(SignetBlocks::Unreadable.for_new_host_at(&f.dir), Err(CARRIED_UNREADABLE.to_string()));
+    assert!(f.page.carried_unreadable());
+    let text = drawn(&mut f.page, &Known::default());
+    assert!(says(&text, CARRIED_UNREADABLE) && says(&text, admin_ui::CLEAR_CARRIED), "{text:?}");
+
+    f.page.paired_for_test(Keys::generate().public_key());
+    f.page.clear_carried();
+    assert!(matches!(f.page.note(), Some(Note::ClearRefused(_))));
+    assert!(f.page.carried_unreadable(), "a signer that is not an admin clears nothing");
+
+    f.page.paired_for_test(admin.public_key());
+    f.page.clear_carried();
+    assert_eq!(f.page.note(), Some(&Note::Cleared));
+    assert!(!f.page.carried_unreadable());
+    assert_eq!(SignetBlocks::Unreadable.for_new_host_at(&f.dir), Err(HOST_REFUSED.to_string()));
+}
+
+/// Decision 12 on the page: a player whose name looks like another you know is called out where the
+/// page names them, and in the confirmation of a change for them.
+#[test]
+fn the_page_and_its_confirmation_call_out_a_look_alike() {
+    let admin = Keys::generate();
+    let mut f = claimed("look-alike", &admin);
+    let (sam, other) = (Keys::generate().public_key(), Keys::generate().public_key());
+    let mut known = Known::default();
+    known.add(sam.to_bytes(), "Sam");
+    known.add(other.to_bytes(), "S\u{0430}m");
+    let warning = crate::look_alike::sentence("Sam", &other.to_bytes());
+    f.page.form.player_npub = other.to_bech32().unwrap();
+    let text = drawn(&mut f.page, &known);
+    assert!(says(&text, &warning), "the player's line: {text:?}");
+    assert!(f.page.show(Body::Approve { subject: other, contact: None }, now()));
+    let text = drawn(&mut f.page, &known);
+    assert!(says(&text, &format!("S\u{0430}m: {warning}")), "the confirmation: {text:?}");
+}

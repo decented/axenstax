@@ -10017,6 +10017,7 @@ impl super::GameState {
                 {
                     self.settings_panel.grownup_locked =
                         !self.household_watch.seat_limits().allows(0, crate::capability::Limit::GrownUpPanel);
+                    self.settings_panel.known = self.known_names.get().clone();
                 }
                 let panel_action = crate::menu::draw_settings_panel(
                     &ctx,
@@ -11378,6 +11379,10 @@ impl super::GameState {
                 let ctx = self.renderer.egui.ctx.clone();
                 self.settings_panel.governor_note = self.governor_note();
                 self.settings_panel.grownup_locked = !self.grownup_panel_allowed(0);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.settings_panel.known = self.known_names.get().clone();
+                }
                 match crate::menu::draw_settings_panel(&ctx, &mut self.settings_panel, &mut self.graphics) {
                     crate::menu::SettingsPanelAction::Changed => {
                         self.apply_graphics_settings();

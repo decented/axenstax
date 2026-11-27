@@ -1,0 +1,554 @@
+//! Tier 3 S10a (G4a): the grown-ups page's model (build plan S10 decisions 1, 2, 5 to 7, 10, 13;
+//! spec §7.3 to §7.5). The egui half is `admin_ui.rs`; this half has no egui, so the rules it keeps
+//! are tested without a frame.
+//!
+//! - **The permissions pairing** ([`Pairing`]) has its own session file (`admin_session.json`), its
+//!   own state on this page (never the player's sign-in manager) and its own app name
+//!   ([`admin::PERMISSIONS_APP_NAME`]). It is QR only. Its last step, [`finish_pairing`], writes its
+//!   own session file and nothing else: the player's sign-in (session file, cached identity and
+//!   published owner) is never touched (decision 2).
+//! - **Shown, then signed.** Every change is first built as a [`Request`] and shown ([`AdminPage::show`]):
+//!   who signs, what, how long, and the check words. Only [`AdminPage::confirm`] hands that same
+//!   request (never a rebuilt one, whose time and check words would differ) to the signer, as a
+//!   [`Confirmed`] that nothing else can make. The signer must return exactly that record
+//!   (`admin::sign_request`), and the household store verifies it again before keeping it.
+//! - **Lines.** The page offers exactly [`capability::page_lines`]: never the reserved slot, never
+//!   `ChatAnyone`. A grant is offered as "always" only: a `Once` grant is held in the memory of the
+//!   one store that kept it, and every other reader opens its own store, so it would not reach them.
+//! - **Times.** Each request's `created_at` is later than the last one this page made, so two
+//!   identical bodies (grant, revoke, grant again) are two records.
+//!
+//! Native only.
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+
+use nostr::{Event, EventId, PublicKey};
+use signet_nip46_client::{BunkerSession, PersistedSession};
+
+use crate::admin::{self, AdminPaths, Body, Household, HouseholdStore, RecordError, Request};
+use crate::capability::{self, Capability, GrantScope, GuestLevel, Limit};
+use crate::persona_store::{self, Carried, ClearRefused};
+
+/// Where the page reads and writes.
+#[derive(Clone, Debug)]
+pub struct PagePaths {
+    pub admin: AdminPaths,
+    /// The permissions pairing's session file.
+    pub session: PathBuf,
+    /// The data root (the carried Signet blocks).
+    pub root: PathBuf,
+}
+
+impl PagePaths {
+    pub fn for_this_machine() -> PagePaths {
+        PagePaths {
+            admin: AdminPaths::for_this_machine(),
+            session: admin::admin_session_path(),
+            root: crate::data_dir::data_root(),
+        }
+    }
+}
+
+/// The permissions pairing, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pairing {
+    NotPaired,
+    /// A session file is here; asking its signer which key it holds.
+    Checking,
+    /// The QR is on screen.
+    AwaitingScan { uri: String },
+    Paired { admin: PublicKey },
+    Failed { message: String },
+}
+
+enum PairEvent {
+    Paired(PublicKey),
+    Failed(String),
+    /// No session file (nothing to check).
+    NotPaired,
+}
+
+/// The permissions pairing's last step: keep its session in its own file (0600). Nothing else is
+/// written and nobody is signed in: the player's sign-in is a different pairing with different
+/// files (decision 2). A session that was not paired for the admin kind alone is refused.
+pub fn finish_pairing(session_file: &Path, persisted: &PersistedSession, admin: &PublicKey) -> Result<(), String> {
+    if persisted.scope.as_ref() != Some(&admin::permissions_scope()) {
+        return Err("that pairing was not made for this computer's admin records".to_string());
+    }
+    crate::signet::native_signer::save_session_to(session_file, persisted)?;
+    log::info!("[admin] permissions pairing kept for {}", admin::short_key(admin));
+    Ok(())
+}
+
+/// A request the admin has seen and confirmed. Only [`AdminPage::confirm`] makes one.
+pub struct Confirmed(Request);
+
+impl Confirmed {
+    pub fn request(&self) -> &Request {
+        &self.0
+    }
+}
+
+/// Signs a confirmed request and later hands back the signed record.
+pub trait RecordSigner {
+    fn start(&mut self, confirmed: Confirmed);
+    fn poll(&mut self) -> Option<Result<Event, String>>;
+}
+
+/// The production signer: the permissions pairing, restored from its own file for each record.
+pub struct PairedSigner {
+    session: PathBuf,
+    rx: Option<Receiver<Result<Event, String>>>,
+}
+
+impl PairedSigner {
+    pub fn new(session: PathBuf) -> PairedSigner {
+        PairedSigner { session, rx: None }
+    }
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())
+}
+
+impl RecordSigner for PairedSigner {
+    fn start(&mut self, confirmed: Confirmed) {
+        let (tx, rx) = channel();
+        self.rx = Some(rx);
+        let path = self.session.clone();
+        std::thread::spawn(move || {
+            let out = runtime().and_then(|rt| {
+                rt.block_on(async move {
+                    let session = admin::restore_permissions_session(&path)?
+                        .ok_or_else(|| "pair the grown-up's signer first".to_string())?;
+                    let signed = admin::sign_request(&session, confirmed.request()).await;
+                    session.shutdown().await;
+                    signed
+                })
+            });
+            let _ = tx.send(out);
+        });
+    }
+
+    fn poll(&mut self) -> Option<Result<Event, String>> {
+        let got = self.rx.as_ref()?.try_recv().ok()?;
+        self.rx = None;
+        Some(got)
+    }
+}
+
+/// What the page shows waiting for the admin's yes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub request: Request,
+    /// A player's "Ask" (`persona_gate::pending_ask`): answered here, then taken.
+    pub ask: bool,
+    /// What a revoke withdraws, said in words beside the record's own sentence.
+    pub about: Option<String>,
+}
+
+/// The last thing that happened, for one line under the page's title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    Saved,
+    Refused(RecordError),
+    SignerFailed(String),
+    BadKey,
+    Cleared,
+    ClearRefused(ClearRefused),
+}
+
+/// The page's typed fields.
+#[derive(Clone, Debug, Default)]
+pub struct Form {
+    pub claim_asks: bool,
+    /// "Not now" to the claim question (this run only).
+    pub claim_dismissed: bool,
+    pub add_npub: String,
+    pub add_asks: bool,
+    pub player_npub: String,
+    pub friend_npub: String,
+}
+
+pub struct AdminPage {
+    paths: PagePaths,
+    store: Option<HouseholdStore>,
+    signer: Box<dyn RecordSigner>,
+    pairing: Pairing,
+    pair_rx: Option<Receiver<PairEvent>>,
+    /// Bumped by every pairing change; a worker started under an older value stops and keeps nothing.
+    generation: Arc<AtomicU64>,
+    /// "I do" before the pairing existed: show the claim once it is paired.
+    claim_after_pairing: bool,
+    shown: Option<Shown>,
+    signing: Option<Shown>,
+    note: Option<Note>,
+    clock: u64,
+    pub form: Form,
+}
+
+impl Default for AdminPage {
+    fn default() -> AdminPage {
+        let paths = PagePaths::for_this_machine();
+        let signer = Box::new(PairedSigner::new(paths.session.clone()));
+        AdminPage::with(paths, signer)
+    }
+}
+
+impl AdminPage {
+    /// A page over `paths`, signing with `signer` (tests: a local key).
+    pub fn with(paths: PagePaths, signer: Box<dyn RecordSigner>) -> AdminPage {
+        AdminPage {
+            paths,
+            store: None,
+            signer,
+            pairing: Pairing::NotPaired,
+            pair_rx: None,
+            generation: Arc::new(AtomicU64::new(0)),
+            claim_after_pairing: false,
+            shown: None,
+            signing: None,
+            note: None,
+            clock: 0,
+            form: Form::default(),
+        }
+    }
+
+    fn store(&mut self) -> &mut HouseholdStore {
+        let admin = self.paths.admin.clone();
+        self.store.get_or_insert_with(|| HouseholdStore::open(admin))
+    }
+
+    /// The household as it is on disk now (re-read when a file changed).
+    pub fn household(&mut self) -> Household {
+        self.store().household().clone()
+    }
+
+    pub fn pairing(&self) -> &Pairing {
+        &self.pairing
+    }
+
+    /// The key of the live permissions pairing, once its signer has said which key it holds.
+    pub fn paired_admin(&self) -> Option<PublicKey> {
+        match &self.pairing {
+            Pairing::Paired { admin } => Some(*admin),
+            _ => None,
+        }
+    }
+
+    pub fn shown(&self) -> Option<&Shown> {
+        self.shown.as_ref()
+    }
+
+    pub fn signing(&self) -> Option<&Shown> {
+        self.signing.as_ref()
+    }
+
+    pub fn note(&self) -> Option<&Note> {
+        self.note.as_ref()
+    }
+
+    pub fn set_note(&mut self, note: Note) {
+        self.note = Some(note);
+    }
+
+    /// A request for `body`, later than every request this page made before.
+    fn request(&mut self, body: Body, now: u64) -> Request {
+        self.clock = now.max(self.clock + 1);
+        let install = self.store().install_id();
+        Request::new(&install, self.clock, body)
+    }
+
+    /// Build the request for `body` and show it, waiting for the admin's yes. Nothing is signed.
+    /// Refused (false) while another record is being signed.
+    pub fn show(&mut self, body: Body, now: u64) -> bool {
+        self.show_about(body, None, now)
+    }
+
+    /// [`show`](Self::show) with a line saying what a revoke withdraws.
+    pub fn show_about(&mut self, body: Body, about: Option<String>, now: u64) -> bool {
+        if self.signing.is_some() {
+            return false;
+        }
+        let request = self.request(body, now);
+        self.shown = Some(Shown { request, ask: false, about });
+        self.note = None;
+        true
+    }
+
+    /// Show a player's "Ask" as it was made (its sentence and check words are what the player's
+    /// game built).
+    pub fn show_ask(&mut self, request: Request) -> bool {
+        if self.signing.is_some() {
+            return false;
+        }
+        self.shown = Some(Shown { request, ask: true, about: None });
+        self.note = None;
+        true
+    }
+
+    /// The admin said yes to what is shown: hand exactly that request to the signer.
+    pub fn confirm(&mut self) {
+        if self.signing.is_some() {
+            return;
+        }
+        let Some(shown) = self.shown.take() else { return };
+        self.signer.start(Confirmed(shown.request.clone()));
+        self.signing = Some(shown);
+    }
+
+    /// The admin said no (or cancelled). A declined "Ask" is answered, so it is taken.
+    pub fn decline(&mut self) {
+        if let Some(shown) = self.shown.take()
+            && shown.ask
+        {
+            take_ask(&shown.request);
+        }
+    }
+
+    /// Once a frame while the page is up: the pairing's and the signer's answers.
+    pub fn tick(&mut self, now: u64) {
+        self.poll_pairing(now);
+        let Some(result) = self.signer.poll() else { return };
+        let Some(shown) = self.signing.take() else { return };
+        self.note = Some(match result {
+            Err(e) => Note::SignerFailed(e),
+            Ok(ev) => match self.store().add_record(ev) {
+                Ok(()) => {
+                    if shown.ask {
+                        take_ask(&shown.request);
+                    }
+                    Note::Saved
+                }
+                Err(e) => Note::Refused(e),
+            },
+        });
+    }
+
+    // ─── The permissions pairing ───────────────────────────────────────────
+
+    fn next_generation(&mut self) -> u64 {
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// The page opened: if a pairing was kept, ask its signer which key it holds.
+    pub fn check_pairing(&mut self) {
+        if self.pairing != Pairing::NotPaired || self.pair_rx.is_some() || !self.paths.session.exists() {
+            return;
+        }
+        self.pairing = Pairing::Checking;
+        let mine = self.next_generation();
+        let (tx, rx) = channel();
+        self.pair_rx = Some(rx);
+        let (path, generation) = (self.paths.session.clone(), self.generation.clone());
+        std::thread::spawn(move || {
+            let ev = runtime().map_or_else(PairEvent::Failed, |rt| {
+                rt.block_on(async move {
+                    let session = match admin::restore_permissions_session(&path) {
+                        Ok(Some(s)) => s,
+                        Ok(None) => return PairEvent::NotPaired,
+                        Err(e) => return PairEvent::Failed(e),
+                    };
+                    let got = session.user_public_key().await;
+                    session.shutdown().await;
+                    match got {
+                        Ok(pk) => PairEvent::Paired(pk),
+                        Err(e) => PairEvent::Failed(crate::signet::native_signer::map_signer_error(&e).to_string()),
+                    }
+                })
+            });
+            if generation.load(Ordering::SeqCst) == mine {
+                let _ = tx.send(ev);
+            }
+        });
+    }
+
+    /// Show the permissions pairing's QR and wait for the grown-up's phone.
+    pub fn pair_by_qr(&mut self, relays: &[String]) {
+        let mine = self.next_generation();
+        match admin::begin_permissions_qr(crate::native_signin::signin_relays(relays)) {
+            Ok((uri, session)) => {
+                let (tx, rx) = channel();
+                self.pair_rx = Some(rx);
+                self.pairing = Pairing::AwaitingScan { uri };
+                spawn_pairing(session, self.paths.session.clone(), self.generation.clone(), mine, tx);
+            }
+            Err(e) => {
+                self.pair_rx = None;
+                self.pairing =
+                    Pairing::Failed { message: crate::signet::native_signer::map_signer_error(&e).to_string() };
+            }
+        }
+    }
+
+    /// "I do": the claim, shown once the pairing is there (pairing first if it is not).
+    pub fn i_do(&mut self, relays: &[String], now: u64) {
+        if self.paired_admin().is_some() {
+            let ask_each_time = self.form.claim_asks;
+            self.show(Body::AdminClaim { ask_each_time }, now);
+        } else {
+            self.claim_after_pairing = true;
+            if !matches!(self.pairing, Pairing::AwaitingScan { .. } | Pairing::Checking) {
+                self.pair_by_qr(relays);
+            }
+        }
+    }
+
+    /// Forget the pairing here (its session file goes). Records already signed stay; only Revoke
+    /// withdraws one.
+    pub fn disconnect(&mut self) {
+        self.next_generation();
+        self.pair_rx = None;
+        self.claim_after_pairing = false;
+        let _ = crate::signet::native_signer::clear_session_at(&self.paths.session);
+        self.pairing = Pairing::NotPaired;
+    }
+
+    fn poll_pairing(&mut self, now: u64) {
+        let Some(rx) = &self.pair_rx else { return };
+        let Ok(ev) = rx.try_recv() else { return };
+        self.pair_rx = None;
+        self.pairing = match ev {
+            PairEvent::Paired(admin) => Pairing::Paired { admin },
+            PairEvent::Failed(message) => Pairing::Failed { message },
+            PairEvent::NotPaired => Pairing::NotPaired,
+        };
+        if self.claim_after_pairing && self.paired_admin().is_some() {
+            self.claim_after_pairing = false;
+            if !self.household().has_admin() {
+                let ask_each_time = self.form.claim_asks;
+                self.show(Body::AdminClaim { ask_each_time }, now);
+            }
+        }
+    }
+
+    /// Tests: as if the pairing had answered for `admin`.
+    #[cfg(test)]
+    pub fn paired_for_test(&mut self, admin: PublicKey) {
+        self.pairing = Pairing::Paired { admin };
+    }
+
+    // ─── The old Signet blocks (D-G2a-3) ───────────────────────────────────
+
+    /// The old Signet contacts file could not be read when it was carried: hosting is stopped for
+    /// every player until it is cleared.
+    pub fn carried_unreadable(&self) -> bool {
+        matches!(persona_store::carried_blocks(&self.paths.root), Carried::Unreadable)
+    }
+
+    /// Clear the carried blocks, as the admin the live pairing holds.
+    pub fn clear_carried(&mut self) {
+        let Some(by) = self.paired_admin() else {
+            self.note = Some(Note::ClearRefused(ClearRefused::NotAnAdmin));
+            return;
+        };
+        let h = self.household();
+        self.note = Some(match persona_store::clear_carried_blocks(&self.paths.root, &by.to_bytes(), &h) {
+            Ok(()) => Note::Cleared,
+            Err(e) => Note::ClearRefused(e),
+        });
+    }
+}
+
+fn spawn_pairing(session: BunkerSession, file: PathBuf, generation: Arc<AtomicU64>, mine: u64, tx: Sender<PairEvent>) {
+    std::thread::spawn(move || {
+        let current = |g: &AtomicU64| g.load(Ordering::SeqCst) == mine;
+        let rt = match runtime() {
+            Ok(rt) => rt,
+            Err(e) => {
+                let _ = tx.send(PairEvent::Failed(e));
+                return;
+            }
+        };
+        rt.block_on(async move {
+            let cancelled = async {
+                while current(&generation) {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            };
+            let got = tokio::select! {
+                r = session.user_public_key() => Some(r),
+                () = cancelled => None,
+            };
+            let ev = match got {
+                None => {
+                    session.shutdown().await;
+                    return;
+                }
+                Some(Err(e)) => PairEvent::Failed(crate::signet::native_signer::map_signer_error(&e).to_string()),
+                Some(Ok(admin)) => match session.persist().await {
+                    Err(e) => PairEvent::Failed(crate::signet::native_signer::map_signer_error(&e).to_string()),
+                    Ok(persisted) if current(&generation) => match finish_pairing(&file, &persisted, &admin) {
+                        Ok(()) => PairEvent::Paired(admin),
+                        Err(e) => PairEvent::Failed(e),
+                    },
+                    Ok(_) => {
+                        session.shutdown().await;
+                        return;
+                    }
+                },
+            };
+            session.shutdown().await;
+            if current(&generation) {
+                let _ = tx.send(ev);
+            }
+        });
+    });
+}
+
+/// Take the waiting "Ask" if it is still this one.
+fn take_ask(request: &Request) {
+    if crate::persona_gate::pending_ask().as_ref() == Some(request) {
+        crate::persona_gate::take_pending_ask();
+    }
+}
+
+// ─── Request bodies the page builds ────────────────────────────────────────
+
+/// A standing grant of `cap` (`subject` must be `None` exactly for a machine-wide line). `None`
+/// for a line the page does not offer (the reserved slot, `ChatAnyone`, anything with no admin).
+pub fn grant_body(h: &Household, subject: Option<PublicKey>, cap: Capability) -> Option<Body> {
+    if !capability::page_lines(h).contains(&cap) || cap.is_machine_wide() != subject.is_none() {
+        return None;
+    }
+    Some(Body::Grant { subject, capability: cap, scope: GrantScope::Standing, expires: None })
+}
+
+/// The limits record with `limit` switched for `subject` (`None`: everyone on this computer), and
+/// every other line as it stands: a `limits` record replaces the whole set.
+pub fn limits_toggled(h: &Household, subject: Option<PublicKey>, limit: Limit) -> Body {
+    let mut off: BTreeSet<Limit> = capability::own_limits(h, subject.as_ref());
+    if !off.remove(&limit) {
+        off.insert(limit);
+    }
+    let guests = subject.is_none().then(|| capability::guest_level(h));
+    Body::Limits { subject, off, guests }
+}
+
+/// The whole-computer limits record with guests set to `level`, every limit as it stands.
+pub fn guests_set(h: &Household, level: GuestLevel) -> Body {
+    Body::Limits { subject: None, off: capability::own_limits(h, None), guests: Some(level) }
+}
+
+/// The record that withdraws `id`.
+pub fn revoke_body(id: EventId) -> Body {
+    Body::Revoke { record: id }
+}
+
+/// An npub (or hex key) typed into the page.
+pub fn parse_key(s: &str) -> Option<PublicKey> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    PublicKey::parse(s).ok()
+}
+
+#[cfg(test)]
+#[path = "admin_page_tests.rs"]
+mod tests;

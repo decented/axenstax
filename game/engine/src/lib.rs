@@ -209,6 +209,9 @@ mod join_rules;
 mod chat_rules;
 // Tier 3 S10a (G3b-2, decision 12): the look-alike warning, one rule for every surface.
 mod look_alike;
+// Tier 3 S10a (G4a): the grown-ups page in Settings (its model, and its egui half). Native only.
+mod admin_page;
+mod admin_ui;
 mod guardian_copy;
 // Online play by contact (2026-09-06) — the invite link/QR format. Native only:
 // the web build is the anonymous local sandbox and carries no online surface.

@@ -345,7 +345,6 @@ pub enum ClearRefused {
 
 /// Clear the carried blocks by hand: only an admin, on a computer that has one.
 /// With no admin the list is cleared by the next re-pair of the Signet sync.
-#[allow(dead_code)] // the admin page's "Clear the old Signet blocks" (S10a G4)
 pub fn clear_carried_blocks(root: &Path, by: &[u8; 32], household: &crate::admin::Household) -> Result<(), ClearRefused> {
     if !household.has_admin() {
         return Err(ClearRefused::NoAdmin);

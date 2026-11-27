@@ -2480,7 +2480,8 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
             {
                 let mut paste = paste_uri;
                 let mut show = show_paste;
-                match draw_signin_dialog(ctx, &mut paste, &mut show, &state.relays, &mut state.show_relays) {
+                let known = crate::look_alike::Known::from_book(&state.contacts);
+                match draw_signin_dialog(ctx, &mut paste, &mut show, &state.relays, &mut state.show_relays, &known) {
                     SignInDialogResult::Close => {
                         crate::native_signin::close_dialog();
                         state.dialog = MenuDialog::None;
@@ -5075,6 +5076,15 @@ pub struct SettingsPanelState {
     /// computer has turned the Grown-up panel off for the player signed in. The switch is shown
     /// greyed out and the setting on this device is left as it is.
     pub grownup_locked: bool,
+    /// The grown-ups page (Tier 3 S10a G4a): its state, and whether it is open in place of Settings.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub admin: crate::admin_page::AdminPage,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub admin_open: bool,
+    /// The names the signed-in player knows, for the grown-ups page's look-alike lines. Set by the
+    /// game loop each frame the panel is drawn.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub known: crate::look_alike::Known,
 }
 
 /// What the greyed-out Grown-up panel switch says (Tier 3 S10a G3b-1).
@@ -5135,6 +5145,15 @@ pub fn draw_settings_panel(
         MINIMAP_ZOOM_MIN, MASTER_VOLUME_MAX, MASTER_VOLUME_MIN, THUNDER_VOLUME_MAX, THUNDER_VOLUME_MIN, CHAT_TEXT_SCALE_MAX,
         CHAT_TEXT_SCALE_MIN, CHAT_TEXT_SCALE_STEP,
     };
+    // The grown-ups page takes the panel's place while it is open (Tier 3 S10a G4a).
+    #[cfg(not(target_arch = "wasm32"))]
+    if state.admin_open {
+        let now = crate::keeps::unix_now();
+        if !crate::admin_ui::draw_window(ctx, &mut state.admin, &state.known, &gfx.online_relays, now) {
+            state.admin_open = false;
+        }
+        return SettingsPanelAction::None;
+    }
     let mut action = SettingsPanelAction::None;
     // The slider labels below name the zoom and free-look keys as bound.
     let keys = crate::keybindings::Bindings::from_overrides(&gfx.key_bindings).0;
@@ -5614,6 +5633,13 @@ pub fn draw_settings_panel(
             {
                 ui.add_space(12.0);
                 crate::relays_ui::draw(ui, &mut state.relays, gfx);
+                // The grown-ups page (Tier 3 S10a G4a): opened from here, drawn in its own window.
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(crate::admin_ui::HEADING).size(15.0 * ts).strong());
+                ui.label(egui::RichText::new(crate::admin_ui::SETTINGS_LEAD).size(11.0 * ts).color(DIM_TEXT));
+                if ui.button(crate::admin_ui::OPEN).clicked() {
+                    state.admin_open = true;
+                }
             }
 
             // Version line.
@@ -6348,6 +6374,7 @@ fn draw_signin_dialog(
     show_paste: &mut bool,
     relays: &[String],
     show_relays: &mut bool,
+    known: &crate::look_alike::Known,
 ) -> SignInDialogResult {
     use crate::native_signin::{self, SignInStatus};
 
@@ -6433,6 +6460,15 @@ fn draw_signin_dialog(
                         egui::Color32::from_rgb(230, 200, 150),
                         crate::persona_gate::NEEDS_YES,
                     );
+                    // What the Ask asks for, as the grown-ups page will show it (decision 12:
+                    // with the look-alike line when the name looks like another known one).
+                    for (i, line) in crate::persona_gate::prompt_lines(request, known).iter().enumerate() {
+                        if i == 0 {
+                            ui.label(egui::RichText::new(line).size(12.0));
+                        } else {
+                            ui.colored_label(egui::Color32::from_rgb(230, 200, 150), line);
+                        }
+                    }
                     ui.add_space(10.0);
                     let asked = crate::persona_gate::pending_ask().as_ref() == Some(request);
                     ui.horizontal(|ui| {

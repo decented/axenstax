@@ -444,6 +444,48 @@ pub fn approved_contacts(h: &Household, subject: &PublicKey) -> BTreeSet<PublicK
         .collect()
 }
 
+/// The step-up lines the admin page offers (S10a G4a): every line [`offers_step_up`] offers, so
+/// never the reserved `Sats` slot and never `ChatAnyone` (decision 8), and nothing with no admin.
+pub fn page_lines(h: &Household) -> Vec<Capability> {
+    Capability::ALL.into_iter().filter(|c| offers_step_up(h, *c)).collect()
+}
+
+/// One approval in force, as the admin page lists it (with a Revoke).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Approval {
+    pub id: EventId,
+    pub subject: PublicKey,
+    /// `None`: "may play here"; otherwise the contact they may count.
+    pub contact: Option<PublicKey>,
+}
+
+/// Every approval in force (not withdrawn, signed by a current admin), in acceptance order.
+pub fn approvals(h: &Household) -> Vec<Approval> {
+    if h.restricted() {
+        return Vec::new();
+    }
+    active(h)
+        .filter(|r| h.is_admin(&r.signer()))
+        .filter_map(|r| match r.body() {
+            Body::Approve { subject, contact } => Some(Approval { id: r.id(), subject: *subject, contact: *contact }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The limits the latest record for exactly `subject` turned off (`None`: the whole computer), not
+/// merged with the machine-wide ones. A new `limits` record replaces this set, so the admin page
+/// signs the whole set each time one switch changes.
+pub fn own_limits(h: &Household, subject: Option<&PublicKey>) -> BTreeSet<Limit> {
+    active(h)
+        .filter_map(|r| match r.body() {
+            Body::Limits { subject: s, off, .. } if s.as_ref() == subject => Some(off.clone()),
+            _ => None,
+        })
+        .last()
+        .unwrap_or_default()
+}
+
 /// The admin's "admins I know" (latest signed list; read by S15).
 pub fn admins_i_know(h: &Household) -> BTreeSet<PublicKey> {
     if h.restricted() {
