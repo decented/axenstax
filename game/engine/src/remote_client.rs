@@ -446,6 +446,10 @@ pub fn damage_cause_from_wire(cause: protocol::WireDamageCause) -> crate::surviv
 
 /// A remote game client connected to a server.
 pub struct RemoteClient {
+    /// The way into this world the household let the join in by (Tier 3 S10a review fix D-R3):
+    /// the household watch asks it again on every change, and it goes when the world does.
+    #[cfg(not(target_arch = "wasm32"))]
+    visit: Option<crate::join_rules::Arm>,
     pub inventory_mode: crate::action_identity::InventoryMode,
     pub action_journal: Option<crate::action_journal::ActionJournal>,
     /// Set only after this attach's actual initial whole-window Sync succeeds.
@@ -821,6 +825,19 @@ impl ClientTransport for NoTransport {
 }
 
 impl RemoteClient {
+    /// Keep `arm`, the way in the household let this join in by (Tier 3 S10a, D-R3). Native
+    /// only: the web build joins nobody.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_visit(&mut self, arm: crate::join_rules::Arm) {
+        self.visit = Some(arm);
+    }
+
+    /// The way in this world was let in by; `None` if no join recorded one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn visit(&self) -> Option<crate::join_rules::Arm> {
+        self.visit
+    }
+
     /// Test only: put this client's transport inside `wrap` (a test counts what the client sends).
     #[cfg(test)]
     pub(crate) fn wrap_transport_for_test(&mut self, wrap: impl FnOnce(Box<dyn ClientTransport>) -> Box<dyn ClientTransport>) {
@@ -924,6 +941,8 @@ impl RemoteClient {
         let packet = protocol::serialize_packet(PacketType::JoinRequest, &join_req);
         transport.send_to_server(&packet);
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            visit: None,
             transport,
             inventory_mode: crate::action_identity::InventoryMode::Mirror,
             action_journal: None,
@@ -1018,6 +1037,8 @@ impl RemoteClient {
         base.ws_host = transport.ws_host().unwrap_or_default();
         let client_nonce = hex::decode(&base.client_nonce_hex).unwrap_or_default();
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            visit: None,
             transport,
             inventory_mode: crate::action_identity::InventoryMode::Mirror,
             action_journal: None,

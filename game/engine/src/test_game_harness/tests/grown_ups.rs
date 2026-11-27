@@ -24,9 +24,6 @@ fn clear_household() {
         let _ = std::fs::remove_file(profile.join(f));
     }
     crate::persona_gate::take_pending_ask();
-    // The visit's arm is process-wide too: a stale one ends the next joined world on its first
-    // household change.
-    crate::join_rules::forget_visit_for_test();
 }
 
 fn finish() {
@@ -103,7 +100,10 @@ impl Grownup {
 
     fn sign(&mut self, body: Body) -> nostr::EventId {
         self.at += 1;
-        let ev = crate::admin::test_rig::sign_with(&self.admin, &Request::new(&self.install, self.at, body));
+        // Built against the household as it stands, as the admin page builds it (a revoke of a
+        // grant names its line; a limits record names the set it replaces).
+        let request = self.store.household().request(&self.install, self.at, body);
+        let ev = crate::admin::test_rig::sign_with(&self.admin, &request);
         let id = ev.id;
         self.store.add_record(ev).expect("the record is kept");
         id
@@ -111,8 +111,8 @@ impl Grownup {
 
     /// "May play here": a yes for `who` (without one, the household watch signs a player who is
     /// not an admin out of an administered machine).
-    fn approve(&mut self, who: nostr::PublicKey) {
-        self.sign(Body::Approve { subject: who, contact: None });
+    fn approve(&mut self, who: nostr::PublicKey) -> nostr::EventId {
+        self.sign(Body::Approve { subject: who, contact: None })
     }
 
     /// "Turn on" a whole-computer permission, always.
@@ -470,14 +470,15 @@ fn game_harness_the_hosting_panel_shows_the_worlds_rules_and_its_chat_level_only
 
 // ─── The household in the game loop (G3a, G3b) ──────────────────────────
 
-/// A joined world (a connection the test holds the server end of).
-fn joined(hg: &mut HeadlessGame) -> crate::transport::ChannelServerTransport {
+/// A joined world let in by `arm` (a connection the test holds the server end of).
+fn joined(hg: &mut HeadlessGame, arm: crate::join_rules::Arm) -> crate::transport::ChannelServerTransport {
     let (srv, client) = crate::transport::channel_pair();
     hg.state.remote_client = Some(crate::remote_client::RemoteClient::from_transport(
         Box::new(client),
         crate::remote_client::build_join_request_guest("Me", 0),
         None,
     ));
+    hg.state.remote_client.as_mut().unwrap().set_visit(arm);
     srv
 }
 
@@ -492,7 +493,7 @@ fn game_harness_a_revoke_mid_visit_leaves_the_world_with_the_plain_line() {
     g.approve(child);
     let lan = g.turn_on(Capability::LanPlay);
     assert_eq!(crate::join_rules::gate(crate::join_rules::Arm::LanRoom), Ok(()), "the visit goes ahead");
-    let _srv = joined(&mut hg);
+    let _srv = joined(&mut hg, crate::join_rules::Arm::LanRoom);
     settle_watch(&mut hg.state);
     assert!(matches!(hg.state.mode, GameMode::Playing) && hg.state.remote_client.is_some(), "control: still visiting");
 
@@ -505,9 +506,34 @@ fn game_harness_a_revoke_mid_visit_leaves_the_world_with_the_plain_line() {
     assert_eq!(left_notice.as_deref(), Some(crate::join_rules::VISIT_ENDED), "with the plain line");
 }
 
+/// Press a lobby action the way the menu does, and draw until the frame has taken it.
+fn act(state: &mut crate::GameState, action: crate::menu::MenuAction) {
+    state.test_menu_action = Some(action);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while state.test_menu_action.is_some() {
+        state.harness_frame();
+        assert!(Instant::now() < deadline, "the lobby never took the action");
+    }
+}
+
+/// A room in "Games on this network" at `silent`, a socket the test holds that never answers (so
+/// a join to it stays connecting until QUIC gives up).
+fn a_lan_room(silent: &std::net::UdpSocket) -> decented_net::LanRoom {
+    decented_net::LanRoom {
+        name: "Ivy's World".to_string(),
+        code: "KMTRWX".to_string(),
+        player_count: 1,
+        max_players: 4,
+        addr: silent.local_addr().expect("the silent socket's address"),
+        token: "00".repeat(16),
+    }
+}
+
+/// Review fix (D-R3): a LAN join started from the menu and still connecting is cancelled by the
+/// revoke, with the plain line, and never becomes a world.
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
-fn game_harness_a_revoke_cancels_a_join_still_connecting() {
+fn game_harness_a_revoke_cancels_a_lan_join_still_connecting() {
     isolate_saves();
     clear_household();
     let mut state = lobby();
@@ -515,7 +541,34 @@ fn game_harness_a_revoke_cancels_a_join_still_connecting() {
     let mut g = Grownup::claims_this_computer();
     g.approve(child);
     let lan = g.turn_on(Capability::LanPlay);
-    assert_eq!(crate::join_rules::gate(crate::join_rules::Arm::LanRoom), Ok(()), "the join goes ahead");
+    settle_watch(&mut state);
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("a socket that never answers");
+    act(&mut state, crate::menu::MenuAction::JoinLanRoom(a_lan_room(&silent)));
+    assert!(state.fray_join.is_some(), "control: the LAN join is connecting");
+
+    g.sign(crate::admin_page::revoke_body(lan));
+    // The watch looks on the very next frame (it runs before the join is polled), so the join
+    // cannot have failed by itself first: a join to nobody gives up within a second.
+    state.household_watch.look_next_tick();
+    state.harness_frame();
+    let (stopped, said, client) = (state.fray_join.is_none(), notice(&state), state.remote_client.is_some());
+    finish();
+    assert!(stopped, "the revoke cancels the join");
+    assert!(!client, "no world is joined");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::VISIT_ENDED), "with the plain line");
+}
+
+/// An online join still preparing is cancelled when the limit "play in other people's worlds" is
+/// ticked.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_limit_cancels_an_online_join_still_preparing() {
+    isolate_saves();
+    clear_household();
+    let mut state = lobby();
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
     let host = Keys::generate().public_key().to_bytes();
     state.online_prep = Some(crate::online_prep::PendingPrep::still_running_for_test(
         crate::online_prep::OnlineIntent::Join {
@@ -526,15 +579,124 @@ fn game_harness_a_revoke_cancels_a_join_still_connecting() {
             display_name: "Ivy".to_string(),
             relays: Vec::new(),
         },
-    ));
+    ).owned_by(Some(child.to_bytes())));
     settle_watch(&mut state);
-    assert!(state.online_prep.is_some(), "control: the join is still connecting");
+    assert!(state.online_prep.is_some(), "control: the join is still preparing");
 
-    g.sign(crate::admin_page::revoke_body(lan));
+    g.toggle_limit(child, Limit::PlayOthersWorlds);
     let stopped = frames_for(&mut state, 5, |s| s.online_prep.is_none());
     let said = toast(&state);
     finish();
-    assert!(stopped, "the revoke cancels the join");
+    assert!(stopped, "the limit cancels the join");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::VISIT_ENDED), "with the plain line");
+}
+
+/// Review fix (D-R5): withdrawing "may play here" signs the child out and ends the visit, even
+/// though the computer lets anybody play on the network (a signed-out seat would pass).
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_withdrawing_may_play_here_ends_the_visit_whatever_the_computer_allows() {
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-yes-{:?}", std::thread::current().id()));
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    let yes = g.approve(child);
+    g.turn_on(Capability::LanPlay);
+    let _srv = joined(&mut hg, crate::join_rules::Arm::LanRoom);
+    settle_watch(&mut hg.state);
+    assert!(matches!(hg.state.mode, GameMode::Playing) && hg.state.remote_client.is_some(), "control: still visiting");
+
+    g.sign(crate::admin_page::revoke_body(yes));
+    let left = frames_for(&mut hg.state, 5, |s| matches!(s.mode, GameMode::Menu(_)));
+    let (signed_out, client) = (crate::save::current_owner_pubkey().is_none(), hg.state.remote_client.is_some());
+    let said = notice(&hg.state);
+    finish();
+    assert!(signed_out, "control: the child is signed out");
+    assert!(left, "the visit ends");
+    assert!(!client, "the connection is gone");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::VISIT_ENDED), "with the plain line");
+}
+
+/// Review fix (D-R4): an online host still preparing when hosting is turned off is cancelled; it
+/// never starts a world for others.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_turning_hosting_off_cancels_an_online_host_still_preparing() {
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-prep-{:?}", std::thread::current().id()));
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    let folder = hg.state.world_name.clone();
+    hg.state.online_prep = Some(
+        crate::online_prep::PendingPrep::still_running_for_test(crate::online_prep::OnlineIntent::Host { folder })
+            .owned_by(Some(child.to_bytes())),
+    );
+    settle_watch(&mut hg.state);
+    assert!(hg.state.online_prep.is_some(), "control: the host is still preparing");
+
+    g.toggle_limit(child, Limit::HostForOthers);
+    let stopped = frames_for(&mut hg.state, 5, |s| s.online_prep.is_none());
+    let said = toast(&hg.state);
+    finish();
+    assert!(stopped, "turning hosting off cancels the preparation");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::NO_HOSTING), "with the verdict's line");
+}
+
+/// What an online preparation's worker hands back: a loopback socket and nothing else.
+fn a_finished_prep() -> crate::online_prep::OnlinePrep {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("a loopback socket");
+    let punch_socket = socket.try_clone().expect("its clone");
+    crate::online_prep::OnlinePrep { socket, punch_socket, candidates: Vec::new(), mapping: None, continuation: None }
+}
+
+/// Review fix (D-R4): a host preparation that finishes after hosting was turned off (a change the
+/// household watch had already taken) is asked again when it is committed, and starts nothing.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_prepared_host_is_asked_again_when_it_is_committed() {
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-commit-{:?}", std::thread::current().id()));
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    g.toggle_limit(child, Limit::HostForOthers);
+    settle_watch(&mut hg.state);
+    let folder = hg.state.world_name.clone();
+    hg.state.online_prep = Some(
+        crate::online_prep::PendingPrep::finished_for_test(crate::online_prep::OnlineIntent::Host { folder }, Ok(a_finished_prep()))
+            .owned_by(Some(child.to_bytes())),
+    );
+    let taken = frames_for(&mut hg.state, 5, |s| s.online_prep.is_none());
+    let (host, said) = (hg.state.online_host.is_some(), toast(&hg.state));
+    finish();
+    assert!(taken, "the finished preparation is taken");
+    assert!(!host, "no online host starts");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::NO_HOSTING), "with the verdict's line");
+}
+
+/// Review fix (D-R3): a Fray join that reaches its host after a revoke the household watch had
+/// already taken is asked again before its connection becomes a world.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_fray_join_is_asked_again_before_it_attaches() {
+    isolate_saves();
+    clear_household();
+    let mut state = lobby();
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    let lan = g.turn_on(Capability::LanPlay);
+    g.sign(crate::admin_page::revoke_body(lan));
+    settle_watch(&mut state);
+    let (_srv, client) = crate::transport::channel_pair();
+    state.attach_fray_join(crate::join_rules::Arm::LanRoom, Box::new(client));
+    let (joined, said) = (state.remote_client.is_some(), notice(&state));
+    finish();
+    assert!(!joined, "no world is joined");
     assert_eq!(said.as_deref(), Some(crate::join_rules::VISIT_ENDED), "with the plain line");
 }
 
@@ -604,7 +766,10 @@ fn game_harness_typed_chat_refused_shows_the_line_and_sends_nothing() {
     let child = sign_in_a_child();
     let mut g = Grownup::claims_this_computer();
     g.approve(child);
-    let srv = joined(&mut hg);
+    // The visit's own way in stays open throughout (the household watch asks it again on each
+    // change).
+    g.turn_on(Capability::LanPlay);
+    let srv = joined(&mut hg, crate::join_rules::Arm::LanRoom);
     hg.state.remote_client.as_mut().unwrap().seat_for_test(1);
     hg.ui_frames(2);
     let _ = chat_sent(&srv);

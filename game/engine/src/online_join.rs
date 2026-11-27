@@ -283,6 +283,12 @@ impl OnlineJoin {
         self.chosen_host
     }
 
+    /// The way in this join was let in by while it connects (Tier 3 S10a review fix D-R3): the
+    /// persona the player called. `None` if none was recorded (the household watch then ends it).
+    pub(crate) fn arm(&self) -> Option<crate::join_rules::Arm> {
+        self.chosen_host.map(|host| crate::join_rules::Arm::OnlineHost { host })
+    }
+
     /// Whether this join followed its invite to a new host after a world handover: the
     /// continuation's current authority is not the invite's own host.
     pub(crate) fn handed_over(&self) -> bool {

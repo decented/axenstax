@@ -165,13 +165,18 @@ pub struct PendingJoin {
     /// A Keep invite join: a Keep says nothing to an invite it does not honour,
     /// so its failures are worded for that (`keeps::invite_failure_text`).
     invite: bool,
+    /// The way in this join was let in by (Tier 3 S10a review fix D-R3): the household watch asks
+    /// it again while the join connects, and the world it joins keeps it.
+    arm: crate::join_rules::Arm,
 }
 
 impl PendingJoin {
     /// Join a room from the "Games on this network" list.
     pub fn lan(room: &LanRoom, relays: &[String]) -> PendingJoin {
         let handle = decented_net::join_lan(&play_config(relays), &session_identity(), room);
-        Self::over(handle, crate::lan_ui::room_label(room))
+        let mut join = Self::over(handle, crate::lan_ui::room_label(room));
+        join.arm = crate::join_rules::Arm::LanRoom;
+        join
     }
 
     /// Join by room code over the player's relays.
@@ -187,12 +192,18 @@ impl PendingJoin {
         let handle = decented_net::join_invite(&play_config(relays), &session_identity(), &invite.secret, invite.host_key);
         let mut join = Self::over(handle, crate::keeps::label(&invite.host_key));
         join.invite = true;
+        join.arm = crate::join_rules::Arm::Keep;
         join
     }
 
-    /// Follow a join started elsewhere (tests start theirs on loopback).
+    /// Follow a join started elsewhere (tests start theirs on loopback), asked as a room code.
     pub fn over(handle: ClientHandle, label: String) -> PendingJoin {
-        PendingJoin { handle: Some(handle), label, invite: false }
+        PendingJoin { handle: Some(handle), label, invite: false, arm: crate::join_rules::Arm::RoomCode }
+    }
+
+    /// The way in this join was let in by.
+    pub fn arm(&self) -> crate::join_rules::Arm {
+        self.arm
     }
 
     pub fn label(&self) -> &str {

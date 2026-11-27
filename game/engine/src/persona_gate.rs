@@ -745,6 +745,12 @@ impl HouseholdWatch {
         out
     }
 
+    /// Test builds: look at the files on the next tick, whenever the last look was.
+    #[cfg(test)]
+    pub(crate) fn look_next_tick(&mut self) {
+        self.next = None;
+    }
+
     /// The seats' limits as of the last tick (every limit on before the first): what a draw site
     /// reads, so no frame opens the household files.
     pub fn seat_limits(&self) -> &crate::capability::SeatLimits {

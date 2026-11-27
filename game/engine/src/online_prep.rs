@@ -388,6 +388,9 @@ pub fn join_relays(from_invite: &[String], settings: &[String]) -> Vec<String> {
 /// A preparation in flight.
 pub struct PendingPrep {
     pub intent: OnlineIntent,
+    /// The persona signed in when it was started (Tier 3 S10a review fix D-R4): a preparation
+    /// another persona would inherit is cancelled, and never committed.
+    owner: Option<[u8; 32]>,
     started: Instant,
     rx: Receiver<Result<OnlinePrep, String>>,
     _cancel: CancelPrep,
@@ -407,7 +410,26 @@ impl PendingPrep {
         let (tx, rx) = std::sync::mpsc::channel();
         // The sender is kept alive, so the receiver reads Empty, not Disconnected.
         std::mem::forget(tx);
-        PendingPrep { intent, started: Instant::now(), rx, _cancel: CancelPrep::default() }
+        PendingPrep { intent, owner: None, started: Instant::now(), rx, _cancel: CancelPrep::default() }
+    }
+
+    /// Test builds: a preparation for `intent` that has already finished with `result`.
+    #[cfg(test)]
+    pub(crate) fn finished_for_test(intent: OnlineIntent, result: Result<OnlinePrep, String>) -> PendingPrep {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send(result);
+        PendingPrep { intent, owner: None, started: Instant::now(), rx, _cancel: CancelPrep::default() }
+    }
+
+    /// The same preparation, started by `owner` (the persona signed in when it began).
+    pub(crate) fn owned_by(mut self, owner: Option<[u8; 32]>) -> PendingPrep {
+        self.owner = owner;
+        self
+    }
+
+    /// The persona signed in when it was started.
+    pub(crate) fn owner(&self) -> Option<[u8; 32]> {
+        self.owner
     }
 
     /// `None` while it is still running. `Some` exactly once — the caller drops
@@ -505,7 +527,7 @@ pub fn spawn(
         })();
         let _ = tx.send(res);
     });
-    PendingPrep { intent, started: Instant::now(), rx, _cancel: cancel }
+    PendingPrep { intent, owner: None, started: Instant::now(), rx, _cancel: cancel }
 }
 
 /// Ask the persona to sign the kind-30420 over this install's runtime key, and
@@ -658,6 +680,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel::<Result<OnlinePrep, String>>();
         drop(tx);
         let mut pending = PendingPrep {
+            owner: None,
             intent: OnlineIntent::Host { folder: "Ivy's Hollow".to_string() },
             started: Instant::now(),
             rx,
@@ -673,6 +696,7 @@ mod tests {
     fn a_preparation_still_running_reports_nothing_yet() {
         let (_tx, rx) = std::sync::mpsc::channel::<Result<OnlinePrep, String>>();
         let mut pending = PendingPrep {
+            owner: None,
             intent: OnlineIntent::Join {
                 host_runtime: [1; 32],
                 chosen_host: [3; 32],
@@ -692,6 +716,7 @@ mod tests {
     fn a_preparation_past_its_deadline_gives_up_with_something_readable() {
         let (_tx, rx) = std::sync::mpsc::channel::<Result<OnlinePrep, String>>();
         let mut pending = PendingPrep {
+            owner: None,
             intent: OnlineIntent::Host { folder: "W".to_string() },
             started: Instant::now() - (PREP_DEADLINE + Duration::from_secs(1)),
             rx,
