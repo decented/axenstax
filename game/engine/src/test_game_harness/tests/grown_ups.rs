@@ -1,0 +1,659 @@
+//! Tier 3 S10a (G4a, G4b-2): the grown-ups surfaces and the household's game-loop wiring in real
+//! frames. Their rules and draw code are tested without a GPU (`admin_page_tests.rs`,
+//! `hosting_panel_tests.rs`, `chat_rules_tests.rs`, `join_rules`); these drive the game's own
+//! frame, where each surface reads the files, the signed-in persona and the world the game holds.
+//!
+//! Lobby and pause-menu frames go through `GameState::harness_frame` (the idle-frame cap would
+//! otherwise skip their egui pass). The household files, the signed-in owner, the sign-in status
+//! and the visit are process-wide: run these one at a time (`--test-threads=1`).
+use super::*;
+use crate::admin::{AdminPaths, Body, HouseholdStore, Request};
+use crate::capability::{Capability, GrantScope, Limit};
+use crate::comms::Tier;
+use crate::contacts::{AddedVia, Contact, Scope};
+use nostr::{Keys, ToBech32};
+use std::time::{Duration, Instant};
+
+const SAM: &str = "Sam";
+const LOOK_ALIKE: &str = "S\u{0430}m";
+
+/// The household files and the claim question's mark on this process's test data root.
+fn clear_household() {
+    let profile = crate::data_dir::profile_dir();
+    for f in ["admin.json", "grants.json", "admin_session.json", "household.lock", "claim_question_asked"] {
+        let _ = std::fs::remove_file(profile.join(f));
+    }
+    crate::persona_gate::take_pending_ask();
+}
+
+fn finish() {
+    crate::native_signin::reset();
+    crate::signet::native_signer::clear_owner();
+    let _ = std::fs::remove_file(crate::signet::native_signer::session_path());
+    clear_household();
+}
+
+/// Sign `me` in the way a QR pairing leaves it: a scoped play session on disk, and the owner bound
+/// to that session (the household watch signs out a binding with no session behind it). Call it
+/// after the game is created, so its start-up restore never dials the session's (made-up) signer.
+fn sign_in_as(me: &nostr::PublicKey) {
+    use crate::signet::native_signer as ns;
+    let session = signet_nip46_client::PersistedSession {
+        app_secret_key: Keys::generate().secret_key().to_secret_hex(),
+        bunker_uri: format!("bunker://{}?relay=wss%3A%2F%2Frelay.example", Keys::generate().public_key().to_hex()),
+        scope: Some(ns::play_scope()),
+    };
+    ns::save_session_to(&ns::session_path(), &session).expect("write the session");
+    ns::bind_owner_for_test(&me.to_hex());
+}
+
+fn contact(pubkey: [u8; 32], name: &str, tier: Tier) -> Contact {
+    Contact {
+        pubkey,
+        display_name: Some(name.to_string()),
+        tier,
+        scope: Scope::Own,
+        runtime_pubkey: None,
+        added_via: AddedVia::Paste,
+        added_at: 0,
+        last_joined: None,
+    }
+}
+
+/// Sign a fresh persona in and give it a Sam and a look-alike of Sam among its contacts; returns
+/// the persona's key and theirs.
+fn sign_in_knowing_two_sams() -> (nostr::PublicKey, [u8; 32], [u8; 32]) {
+    isolate_saves();
+    let (sam, other) = (Keys::generate().public_key().to_bytes(), Keys::generate().public_key().to_bytes());
+    let me = Keys::generate().public_key();
+    sign_in_as(&me);
+    let path = crate::contacts::current_mirror_path().expect("a signed-in persona has a contacts mirror");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    crate::contacts::save_mirror(&path, &[contact(sam, SAM, Tier::Kin), contact(other, LOOK_ALIKE, Tier::Kith)])
+        .expect("write the mirror");
+    (me, sam, other)
+}
+
+/// Sign a fresh persona in (a player who is not an admin); returns its key.
+fn sign_in_a_child() -> nostr::PublicKey {
+    let child = Keys::generate().public_key();
+    sign_in_as(&child);
+    child
+}
+
+/// A computer an admin claimed, and the admin's phone that signs its records.
+struct Grownup {
+    store: HouseholdStore,
+    install: String,
+    admin: Keys,
+    at: u64,
+}
+
+impl Grownup {
+    fn claims_this_computer() -> Grownup {
+        let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
+        let install = store.install_id();
+        let mut g = Grownup { store, install, admin: Keys::generate(), at: crate::keeps::unix_now() };
+        g.sign(Body::AdminClaim { ask_each_time: false });
+        g
+    }
+
+    fn sign(&mut self, body: Body) -> nostr::EventId {
+        self.at += 1;
+        let ev = crate::admin::test_rig::sign_with(&self.admin, &Request::new(&self.install, self.at, body));
+        let id = ev.id;
+        self.store.add_record(ev).expect("the record is kept");
+        id
+    }
+
+    /// "May play here": a yes for `who` (without one, the household watch signs a player who is
+    /// not an admin out of an administered machine).
+    fn approve(&mut self, who: nostr::PublicKey) {
+        self.sign(Body::Approve { subject: who, contact: None });
+    }
+
+    /// "Turn on" a whole-computer permission, always.
+    fn turn_on(&mut self, cap: Capability) -> nostr::EventId {
+        let body = crate::admin_page::grant_body(self.store.household(), None, cap, GrantScope::Standing)
+            .expect("the page offers this line");
+        self.sign(body)
+    }
+
+    /// Tick (or untick) one of `who`'s limits.
+    fn toggle_limit(&mut self, who: nostr::PublicKey, limit: Limit) {
+        let body = crate::admin_page::limits_toggled(self.store.household(), Some(who), limit);
+        self.sign(body);
+    }
+}
+
+fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+    fn walk(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::epaint::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+            egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out
+}
+
+fn painted(state: &crate::GameState) -> Vec<String> {
+    texts(&state.renderer.egui.last_shapes).into_iter().map(|(t, _)| t).collect()
+}
+
+fn shows(seen: &[String], want: &str) -> bool {
+    seen.iter().any(|t| t.contains(want))
+}
+
+/// Run frames until every line in `want` is painted (or give up); the last frame's text.
+fn frames_until(state: &mut crate::GameState, want: &[String]) -> Vec<String> {
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        state.harness_frame();
+        seen = painted(state);
+        if want.iter().all(|w| shows(&seen, w)) {
+            break;
+        }
+    }
+    seen
+}
+
+/// Run frames until `done` holds or `secs` of wall-clock time pass (the household watch looks at
+/// the files every 500 ms, and its first look only records what it saw).
+fn frames_for(state: &mut crate::GameState, secs: u64, mut done: impl FnMut(&crate::GameState) -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline {
+        state.harness_frame();
+        if done(state) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Let the household watch take its first look (what it sees then is not a change).
+fn settle_watch(state: &mut crate::GameState) {
+    let until = Instant::now() + Duration::from_millis(700);
+    while Instant::now() < until {
+        state.harness_frame();
+    }
+}
+
+/// Press and release the primary button on the painted text `label` (two frames).
+fn click(state: &mut crate::GameState, label: &str) {
+    let rect = texts(&state.renderer.egui.last_shapes)
+        .into_iter()
+        .find(|(t, _)| t == label)
+        .map(|(_, r)| r)
+        .unwrap_or_else(|| panic!("{label:?} is painted: {:?}", painted(state)));
+    let at = rect.center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    state.renderer.egui.headless_events.extend([egui::Event::PointerMoved(at), button(true)]);
+    state.harness_frame();
+    state.renderer.egui.headless_events.push(button(false));
+    state.harness_frame();
+}
+
+fn key(key: egui::Key) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::default() }
+}
+
+fn lobby() -> crate::GameState {
+    let mut state = pollster::block_on(crate::GameState::new_headless(1280, 720));
+    state.graphics.online_relays = Vec::new();
+    let mut menu = crate::menu::MenuState::new();
+    // A lobby page that draws at once (the home page waits for its opening).
+    menu.go(crate::menu::LobbyPage::PlayTogether);
+    state.mode = GameMode::Menu(Box::new(menu));
+    state.contacts_dirty = true;
+    state
+}
+
+fn notice(state: &crate::GameState) -> Option<String> {
+    match &state.mode {
+        GameMode::Menu(menu) => menu.notice.clone(),
+        _ => None,
+    }
+}
+
+fn toast(state: &crate::GameState) -> Option<String> {
+    state.toast.as_ref().map(|(t, _)| t.clone())
+}
+
+// ─── The harness itself ──────────────────────────────────────────────────
+
+/// The G4b-2 root cause, kept as a regression: a lobby frame with Settings open paints Settings'
+/// own text (it used to read the last pass that ran: the lobby's, then a blank sizing pass).
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_lobby_settings_paints_its_own_text() {
+    isolate_saves();
+    let mut state = lobby();
+    let seen = frames_until(&mut state, &["Play together".to_string()]);
+    assert!(shows(&seen, "Play together"), "the lobby page: {seen:?}");
+    if let GameMode::Menu(menu) = &mut state.mode {
+        menu.show_settings = true;
+    }
+    state.settings_panel.open = true;
+    let want = ["Settings".to_string(), "Preset: ".to_string()];
+    let seen = frames_until(&mut state, &want);
+    for w in &want {
+        assert!(shows(&seen, w), "lobby Settings in the real frame shows {w:?}: {seen:?}");
+    }
+    assert!(!shows(&seen, "Play together"), "the lobby page is not drawn under Settings: {seen:?}");
+}
+
+// ─── The grown-ups page and the sign-in prompt (G4a, D-G4a-3 revised) ────
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_the_grown_ups_page_shows_an_ask_with_its_look_alike_and_check_words() {
+    clear_household();
+    let mut state = lobby();
+    let (me, _sam, other) = sign_in_knowing_two_sams();
+    // An admin claimed this computer (the persona signed in may play here); a persona called
+    // "Sаm" asked to play here.
+    let mut g = Grownup::claims_this_computer();
+    g.approve(me);
+    let subject = nostr::PublicKey::from_slice(&other).unwrap();
+    let ask = Request::new(&g.install, crate::keeps::unix_now() + 1, Body::Approve { subject, contact: None });
+    crate::persona_gate::ask(ask.clone());
+
+    if let GameMode::Menu(menu) = &mut state.mode {
+        menu.show_settings = true;
+    }
+    state.settings_panel.open = true;
+    state.settings_panel.admin_open = true;
+    state.settings_panel.admin.paired_for_test(g.admin.public_key());
+    let look_alike = format!("{LOOK_ALIKE}: {}", crate::look_alike::sentence(SAM, &other));
+    let want = [crate::admin_ui::WAITING.to_string(), ask.sentence(), look_alike.clone(), crate::admin_ui::REVIEW.to_string()];
+    let seen = frames_until(&mut state, &want);
+    for w in &want {
+        assert!(shows(&seen, w), "the page in the real lobby frame shows {w:?}: {seen:?}");
+    }
+
+    // Review: the confirmation, with the look-alike line and the check words, before any signing.
+    state.settings_panel.admin.show_ask(ask.clone());
+    let want = [
+        crate::admin_ui::CONFIRM_HEADING.to_string(),
+        look_alike,
+        format!("{}: {}", crate::admin_ui::CHECK_WORDS, ask.check_phrase()),
+        crate::admin_ui::SIGN.to_string(),
+    ];
+    let seen = frames_until(&mut state, &want);
+    state.settings_panel.admin.decline();
+    finish();
+    for w in &want {
+        assert!(shows(&seen, w), "the confirmation shows {w:?}: {seen:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_the_sign_in_prompt_shows_the_asking_key_in_full_and_no_look_alike_line() {
+    clear_household();
+    // The lobby's book holds a Sam and a "Sаm": the prompt still compares nothing (a refused
+    // persona carries no name), it shows the key and says to check it.
+    let mut state = lobby();
+    let (_me, _sam, other) = sign_in_knowing_two_sams();
+    let subject = nostr::PublicKey::from_slice(&other).unwrap();
+    let ask = Request::new("an-install", crate::keeps::unix_now(), Body::Approve { subject, contact: None });
+    // The status first, so the dialog never starts a pairing of its own.
+    crate::native_signin::show_needs_approval(ask.clone());
+
+    if let GameMode::Menu(menu) = &mut state.mode {
+        menu.dialog = crate::menu::MenuDialog::SignIn { paste_uri: String::new(), show_paste: false };
+    }
+    let npub = subject.to_bech32().unwrap();
+    let want = [
+        crate::persona_gate::NEEDS_YES.to_string(),
+        ask.sentence(),
+        npub.clone(),
+        crate::persona_gate::CHECK_THIS_KEY.to_string(),
+    ];
+    let seen = frames_until(&mut state, &want);
+    finish();
+    for w in &want {
+        assert!(shows(&seen, w), "the sign-in prompt shows {w:?}: {seen:?}");
+    }
+    assert!(seen.iter().any(|t| t == &npub), "the full npub is its own line: {seen:?}");
+    let look_alike = crate::look_alike::sentence(SAM, &other);
+    assert!(!shows(&seen, &look_alike), "no look-alike line on the sign-in prompt: {seen:?}");
+}
+
+// ─── The claim question (D-G4a-2) ────────────────────────────────────────
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_the_claim_question_is_asked_once_and_never_on_an_administered_machine_or_a_guest_seat() {
+    isolate_saves();
+    clear_household();
+    let question = [crate::admin_ui::CLAIM_PROMPT.to_string(), crate::admin_ui::SET_UP.to_string(), crate::admin_ui::NOT_NOW.to_string()];
+    let lobby_line = "Play together".to_string();
+
+    // A guest seat (signed out) on a machine with no admin: the lobby, no question.
+    let mut state = lobby();
+    settle_watch(&mut state);
+    let seen = painted(&state);
+    assert!(shows(&seen, &lobby_line), "the lobby is drawn: {seen:?}");
+    assert!(!shows(&seen, crate::admin_ui::CLAIM_PROMPT), "never asked of a guest seat: {seen:?}");
+
+    // A sign-in on that machine: asked, in the lobby frame.
+    sign_in_a_child();
+    let seen = frames_until(&mut state, &question);
+    for w in &question {
+        assert!(shows(&seen, w), "the claim question shows {w:?}: {seen:?}");
+    }
+    // "Not now": the window goes and "asked" is recorded.
+    click(&mut state, crate::admin_ui::NOT_NOW);
+    let seen = frames_until(&mut state, &[lobby_line.clone()]);
+    assert!(shows(&seen, &lobby_line) && !shows(&seen, crate::admin_ui::CLAIM_PROMPT), "answered, it goes: {seen:?}");
+    assert!(crate::admin_page::claim_asked_path().exists(), "the answer is recorded");
+
+    // The next game, the next sign-in: not asked again.
+    crate::signet::native_signer::clear_owner();
+    let mut state = lobby();
+    sign_in_a_child();
+    settle_watch(&mut state);
+    let seen = painted(&state);
+    assert!(shows(&seen, &lobby_line), "the lobby is drawn: {seen:?}");
+    assert!(!shows(&seen, crate::admin_ui::CLAIM_PROMPT), "asked once only: {seen:?}");
+
+    // An administered machine, never answered: not asked.
+    crate::signet::native_signer::clear_owner();
+    let _ = std::fs::remove_file(crate::admin_page::claim_asked_path());
+    let _g = Grownup::claims_this_computer();
+    let mut state = lobby();
+    sign_in_a_child();
+    settle_watch(&mut state);
+    let seen = painted(&state);
+    finish();
+    assert!(shows(&seen, &lobby_line), "the lobby is drawn: {seen:?}");
+    assert!(!shows(&seen, crate::admin_ui::CLAIM_PROMPT), "never asked on an administered machine: {seen:?}");
+}
+
+// ─── The hosting panel (§7.7, decision 14) ───────────────────────────────
+
+/// A world this machine hosts online (a lending host, an online host on a fake relay).
+fn hosting_online(name: &str) -> HeadlessGame {
+    let mut hg = HeadlessGame::boot_into_world(name);
+    let seed = hg.state.biome_gen.seed;
+    let hs = crate::hosted_server::HostedServer::start_host(
+        1,
+        name.to_string(),
+        seed,
+        4,
+        crate::hosted_server::RemoteTransport::WebSocket { port: 0 },
+        crate::hosted_server::HostWorld::Lent,
+    )
+    .expect("the lending host starts");
+    hg.state.hosted_server = Some(hs);
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    hg.state.online_host = Some(crate::online_host::tests::a_host(&hub, Vec::new()).0);
+    hg
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_the_hosting_panel_shows_the_worlds_rules_and_its_chat_level_only_tightens() {
+    use crate::comms::CommsLevel;
+    use crate::hosting_panel as hp;
+    isolate_saves();
+    clear_household();
+    let name = format!("grown-ups-hosting-{:?}", std::thread::current().id());
+    let mut hg = hosting_online(&name);
+    hg.state.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
+    let view = hg.state.hosted_server.as_ref().unwrap().hosting_view();
+    assert_eq!(view.chat, CommsLevel::Anyone, "a new world starts with no tightening");
+    let want: Vec<String> = [
+        "Hosting online",
+        hp::SIGN_IN,
+        view.sign_in_text(),
+        hp::ALLOW_LIST,
+        &view.allow_text(),
+        hp::BLOCK_LIST,
+        &view.block_text(),
+        hp::CHAT_LEVEL,
+        hp::chat_text(CommsLevel::Anyone),
+        hp::chat_text(CommsLevel::Approved),
+        hp::chat_text(CommsLevel::Blocked),
+        crate::lan_ui::STANDING_DEEDS_LABEL,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let seen = frames_until(&mut hg.state, &want);
+    for w in &want {
+        assert!(shows(&seen, w), "the pause menu's hosting panel shows {w:?}: {seen:?}");
+    }
+    assert!(!shows(&seen, hp::CLOSED), "an open world: {seen:?}");
+
+    // "contacts only": the world's level tightens, the row says so, and only "no chat" is offered.
+    click(&mut hg.state, hp::chat_text(CommsLevel::Approved));
+    let level = hg.state.hosted_server.as_ref().unwrap().hosting_view().chat;
+    assert_eq!(level, CommsLevel::Approved, "the click tightened the world's chat level");
+    let seen = frames_until(&mut hg.state, &[hp::chat_text(CommsLevel::Approved).to_string()]);
+    assert!(!shows(&seen, hp::chat_text(CommsLevel::Anyone)), "never offered looser: {seen:?}");
+    assert!(shows(&seen, hp::chat_text(CommsLevel::Approved)) && shows(&seen, hp::chat_text(CommsLevel::Blocked)), "{seen:?}");
+
+    // Closed to joiners: the page says so.
+    hg.state.hosted_server.as_mut().unwrap().close_to_joiners();
+    let seen = frames_until(&mut hg.state, &[hp::CLOSED.to_string()]);
+    assert!(shows(&seen, hp::CLOSED), "the closed line: {seen:?}");
+    hg.state.online_host = None;
+}
+
+// ─── The household in the game loop (G3a, G3b) ──────────────────────────
+
+/// A joined world (a connection the test holds the server end of).
+fn joined(hg: &mut HeadlessGame) -> crate::transport::ChannelServerTransport {
+    let (srv, client) = crate::transport::channel_pair();
+    hg.state.remote_client = Some(crate::remote_client::RemoteClient::from_transport(
+        Box::new(client),
+        crate::remote_client::build_join_request_guest("Me", 0),
+        None,
+    ));
+    srv
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_revoke_mid_visit_leaves_the_world_with_the_plain_line() {
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-visit-{:?}", std::thread::current().id()));
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    let lan = g.turn_on(Capability::LanPlay);
+    assert_eq!(crate::join_rules::gate(crate::join_rules::Arm::LanRoom), Ok(()), "the visit goes ahead");
+    let _srv = joined(&mut hg);
+    settle_watch(&mut hg.state);
+    assert!(matches!(hg.state.mode, GameMode::Playing) && hg.state.remote_client.is_some(), "control: still visiting");
+
+    g.sign(crate::admin_page::revoke_body(lan));
+    let left = frames_for(&mut hg.state, 5, |s| matches!(s.mode, GameMode::Menu(_)));
+    let (left_notice, client) = (notice(&hg.state), hg.state.remote_client.is_some());
+    finish();
+    assert!(left, "the revoke ends the visit");
+    assert!(!client, "the connection is gone");
+    assert_eq!(left_notice.as_deref(), Some(crate::join_rules::VISIT_ENDED), "with the plain line");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_revoke_cancels_a_join_still_connecting() {
+    isolate_saves();
+    clear_household();
+    let mut state = lobby();
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    let lan = g.turn_on(Capability::LanPlay);
+    assert_eq!(crate::join_rules::gate(crate::join_rules::Arm::LanRoom), Ok(()), "the join goes ahead");
+    let host = Keys::generate().public_key().to_bytes();
+    state.online_prep = Some(crate::online_prep::PendingPrep::still_running_for_test(
+        crate::online_prep::OnlineIntent::Join {
+            host_runtime: host,
+            chosen_host: host,
+            bearer: None,
+            invite: None,
+            display_name: "Ivy".to_string(),
+            relays: Vec::new(),
+        },
+    ));
+    settle_watch(&mut state);
+    assert!(state.online_prep.is_some(), "control: the join is still connecting");
+
+    g.sign(crate::admin_page::revoke_body(lan));
+    let stopped = frames_for(&mut state, 5, |s| s.online_prep.is_none());
+    let said = toast(&state);
+    finish();
+    assert!(stopped, "the revoke cancels the join");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::VISIT_ENDED), "with the plain line");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_revoke_while_hosting_online_stops_answering() {
+    isolate_saves();
+    clear_household();
+    let mut hg = hosting_online(&format!("grown-ups-host-{:?}", std::thread::current().id()));
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    settle_watch(&mut hg.state);
+    assert!(hg.state.online_host.is_some(), "control: hosting online");
+    assert!(hg.state.hosted_server.as_ref().unwrap().accepts_joiners(), "control: a world hosted for others");
+    assert_eq!(crate::save::current_owner_pubkey(), Some(child.to_hex()), "control: still signed in");
+    assert!(!hg.state.hosted_server.as_ref().unwrap().is_closed_to_joiners(), "control: open to joiners");
+
+    g.toggle_limit(child, Limit::HostForOthers);
+    let stopped = frames_for(&mut hg.state, 5, |s| s.online_host.is_none());
+    let closed = hg.state.hosted_server.as_ref().is_some_and(|s| s.is_closed_to_joiners());
+    let said = toast(&hg.state);
+    finish();
+    assert!(stopped, "the online host stops answering");
+    assert!(closed, "the world closes to joiners");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::HOSTING_ENDED));
+}
+
+/// Open the chat line, type `line` and press Enter until the line is taken (the chat closes on a
+/// submit, sent or refused).
+fn say(state: &mut crate::GameState, line: &str) {
+    state.chat.open_with_prefix("");
+    state.harness_frame();
+    state.chat.input = line.to_string();
+    for _ in 0..5 {
+        state.harness_frame();
+        state.renderer.egui.headless_events.push(key(egui::Key::Enter));
+        state.harness_frame();
+        if !state.chat.open {
+            break;
+        }
+    }
+    assert!(!state.chat.open, "{line:?} was submitted (input left: {:?})", state.chat.input);
+}
+
+/// The chat lines the test's server end received since the last call.
+fn chat_sent(srv: &crate::transport::ChannelServerTransport) -> Vec<String> {
+    use crate::transport::ServerTransport;
+    let mut out = Vec::new();
+    while let Some(pkt) = srv.try_recv_from_client() {
+        if let Some((crate::protocol::PacketType::ChatSay, body)) = crate::protocol::deserialize_header(&pkt) {
+            let say: crate::protocol::ChatSayPacket = crate::protocol::safe_deserialize(body).expect("a chat packet");
+            out.push(say.text);
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_typed_chat_refused_shows_the_line_and_sends_nothing() {
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-chat-{:?}", std::thread::current().id()));
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    let srv = joined(&mut hg);
+    hg.state.remote_client.as_mut().unwrap().seat_for_test(1);
+    hg.ui_frames(2);
+    let _ = chat_sent(&srv);
+
+    // Control: with typed chat allowed, the line goes out.
+    say(&mut hg.state, "hello there");
+    assert_eq!(chat_sent(&srv), ["hello there"], "control: an allowed line is sent");
+
+    g.toggle_limit(child, Limit::TypedChat);
+    say(&mut hg.state, "second line");
+    let sent = chat_sent(&srv);
+    let log: Vec<String> = hg.state.chat.log.iter().map(|l| l.text.clone()).collect();
+    finish();
+    assert!(sent.is_empty(), "a refused line is never sent: {sent:?}");
+    assert!(log.iter().any(|l| l == crate::chat_rules::CHAT_OFF), "the player is told why: {log:?}");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_second_seat_hides_the_chat_log() {
+    use crate::commands::ChatLine;
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-seats-{:?}", std::thread::current().id()));
+    sign_in_a_child();
+    hg.ui_frames(2);
+    hg.state.chat.push_log(ChatLine::echo("said before".to_string(), hg.state.tick_counter));
+    hg.state.chat.push_log(ChatLine::system("a notice".to_string(), hg.state.tick_counter));
+    hg.ui_frames(2);
+    let has = |s: &crate::GameState, t: &str| s.chat.log.iter().any(|l| l.text == t);
+    assert!(has(&hg.state, "said before"), "control: one seat keeps the history");
+
+    let spawn = hg.state.players[0].player.pos;
+    hg.state.add_local_seat(spawn);
+    hg.ui_frames(2);
+    let (said, notice) = (has(&hg.state, "said before"), has(&hg.state, "a notice"));
+    finish();
+    assert!(!said, "a second seat hides what was said before");
+    assert!(notice, "system notices stay");
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_the_grownup_panel_is_hidden_and_its_switch_greyed_under_the_limit() {
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-panel-{:?}", std::thread::current().id()));
+    let child = sign_in_a_child();
+    let mut g = Grownup::claims_this_computer();
+    g.approve(child);
+    hg.state.show_debug = true;
+    hg.state.graphics.grownup_panel = true;
+    settle_watch(&mut hg.state);
+    assert_eq!(crate::save::current_owner_pubkey(), Some(child.to_hex()), "control: still signed in");
+    let seen = painted(&hg.state);
+    assert!(shows(&seen, crate::tally_ui::PANEL_SENTENCE), "control: the panel shows with F3: {seen:?}");
+
+    g.toggle_limit(child, Limit::GrownUpPanel);
+    let hidden = frames_for(&mut hg.state, 5, |s| {
+        let seen = painted(s);
+        shows(&seen, "XYZ:") && !shows(&seen, crate::tally_ui::PANEL_SENTENCE)
+    });
+    let seen = painted(&hg.state);
+    assert!(hidden, "the F3 overlay shows without the panel: {seen:?}");
+
+    // The pause menu's Settings: the switch is greyed and says why.
+    hg.state.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
+    hg.state.settings_panel.open = true;
+    let seen = frames_until(&mut hg.state, &[crate::menu::GROWNUP_LOCKED.to_string()]);
+    finish();
+    assert!(shows(&seen, crate::menu::GROWNUP_LOCKED), "the greyed switch says why: {seen:?}");
+}

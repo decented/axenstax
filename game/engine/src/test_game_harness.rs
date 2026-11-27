@@ -258,6 +258,9 @@ mod tests {
     #[path = "look_alike.rs"]
     mod look_alike;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "grown_ups.rs"]
+    mod grown_ups;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "trials_island.rs"]
     mod trials_island;
     #[cfg(not(target_arch = "wasm32"))]

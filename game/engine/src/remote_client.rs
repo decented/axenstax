@@ -2322,6 +2322,13 @@ impl RemoteClient {
         }
     }
 
+    /// Test-only: count this client as seated (what a `JoinAccept` does to its state, without
+    /// the world the accept carries), so a frame test can watch what it sends.
+    #[cfg(test)]
+    pub(crate) fn seat_for_test(&mut self, player_index: u32) {
+        self.state = ConnectionState::Connected { player_index, seed: 0 };
+    }
+
     /// Test-only: send a raw Hearth request, as a modified or lagging client could.
     #[cfg(test)]
     pub(crate) fn send_hearth_request_for_test(&mut self, req: &crate::hearth_wire::HearthRequest) {

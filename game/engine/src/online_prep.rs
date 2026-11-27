@@ -400,6 +400,16 @@ impl Drop for CancelPrep {
 }
 
 impl PendingPrep {
+    /// Test builds: a preparation for `intent` that is still running (it never finishes before its
+    /// deadline), so a frame can find a join still connecting without touching the network.
+    #[cfg(test)]
+    pub(crate) fn still_running_for_test(intent: OnlineIntent) -> PendingPrep {
+        let (tx, rx) = std::sync::mpsc::channel();
+        // The sender is kept alive, so the receiver reads Empty, not Disconnected.
+        std::mem::forget(tx);
+        PendingPrep { intent, started: Instant::now(), rx, _cancel: CancelPrep::default() }
+    }
+
     /// `None` while it is still running. `Some` exactly once — the caller drops
     /// the `PendingPrep` on any outcome, including the deadline.
     pub fn take_ready(&mut self) -> Option<Result<OnlinePrep, String>> {
