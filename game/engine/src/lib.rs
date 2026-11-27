@@ -205,6 +205,8 @@ mod persona_store;
 mod persona_gate;
 // Tier 3 S10a: joins and doors without host proof, and the play limits at every arm.
 mod join_rules;
+// Tier 3 S10a (G3b-1): chat only tightens (the household's say, the receive filter, a shared screen).
+mod chat_rules;
 mod guardian_copy;
 // Online play by contact (2026-09-06) — the invite link/QR format. Native only:
 // the web build is the anonymous local sandbox and carries no online surface.
@@ -1678,6 +1680,9 @@ pub(crate) struct GameState {
     /// Tier 3 S10a: follows the household (a claim, an approval, a revoke) while the game runs.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) household_watch: crate::persona_gate::HouseholdWatch,
+    /// Tier 3 S10a (G3b-1): who was at the screen, to hide the chat history when the seats change.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) chat_seats: crate::chat_rules::SeatsSeen,
     /// Text to put on the clipboard at the next egui pass. Copying needs the
     /// egui context, which the dispatch sites do not have.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2479,6 +2484,8 @@ impl GameState {
             persona_watch: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             household_watch: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            chat_seats: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pending_clipboard: None,
             #[cfg(not(target_arch = "wasm32"))]

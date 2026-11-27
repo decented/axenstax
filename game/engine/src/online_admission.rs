@@ -126,13 +126,18 @@ impl Approvals {
 /// `Kith`, so a `Stranger` visit row and a hear-only `Ken` row never count)
 /// **and** household approval for a player who is not an admin.
 pub fn counts(c: &Contact, approvals: &Approvals) -> bool {
-    admits_play(c.tier)
-        && match approvals {
-            Approvals::NotNeeded => true,
-            Approvals::Needed { switch_on, approved } => {
-                approved.contains(&c.pubkey) || (!*switch_on && !c.needs_approval_whatever_the_switch())
-            }
+    admits_play(c.tier) && approval_allows(c, approvals)
+}
+
+/// The household half of [`counts`], whatever the row's tier: chat reads it too (Tier 3 S10a
+/// G3b-1, `chat_rules`), where a hear-only `Ken` row still hears.
+pub fn approval_allows(c: &Contact, approvals: &Approvals) -> bool {
+    match approvals {
+        Approvals::NotNeeded => true,
+        Approvals::Needed { switch_on, approved } => {
+            approved.contains(&c.pubkey) || (!*switch_on && !c.needs_approval_whatever_the_switch())
         }
+    }
 }
 
 /// [`counts`] for whoever `book` holds under `pubkey` (nobody: `false`).
