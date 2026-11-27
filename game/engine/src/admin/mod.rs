@@ -78,7 +78,7 @@ pub use verify::{fold_membership, verify_record, AdminEntry, Membership, RecordE
 #[cfg(test)]
 use records::parse_request;
 #[cfg(test)]
-use store::{AdminFile, GrantsFile, Row, FILE_VERSION};
+use store::{AdminFile, GrantsFile, Row, ADMIN_FILE_VERSION, GRANTS_FILE_VERSION};
 #[cfg(test)]
 use nostr::{Event, PublicKey};
 #[cfg(test)]

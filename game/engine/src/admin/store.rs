@@ -13,9 +13,15 @@ use super::records::{Body, Request};
 use super::verify::{verify_record, Membership, RecordError, VerifiedRecord};
 use crate::capability::GrantScope;
 
-/// Version of `admin.json` / `grants.json` (2: rows carry their sequence number). Any other
-/// version reads as damaged (fail closed).
-pub(super) const FILE_VERSION: u32 = 2;
+/// Version of `admin.json` and the whole-computer record (2: rows carry their sequence number).
+/// Any other version reads as damaged (fail closed).
+pub(super) const ADMIN_FILE_VERSION: u32 = 2;
+
+/// Version of `grants.json` (3, S10a review fix D-R10: a revoke of a grant names its line). In a
+/// version 2 file a bare revoke of a grant ended the whole line; read with today's meaning (it
+/// withdraws exactly its record) it would bring the line's other grants back. So any other
+/// version, version 2 included, reads as damaged: the restricted policy, no migration.
+pub(super) const GRANTS_FILE_VERSION: u32 = 3;
 
 /// One kept record and its place in the household's history. The sequence number is shared by
 /// `admin.json` and `grants.json`, so the two files fold in the order their records were accepted.
@@ -363,7 +369,7 @@ struct Disk {
 fn read_disk(paths: &AdminPaths) -> Disk {
     // Stamped before reading: a write that lands after this is seen as a change next time.
     let stamps = stamps(paths);
-    let valid_admin = |f: &AdminFile| f.version == FILE_VERSION && !f.install_id.is_empty();
+    let valid_admin = |f: &AdminFile| f.version == ADMIN_FILE_VERSION && !f.install_id.is_empty();
     let user = |paths: &AdminPaths| match read_file(&paths.user, valid_admin) {
         FileRead::Value(f) => (Source::User, Some(f)),
         FileRead::Absent => (Source::None, None),
@@ -385,7 +391,7 @@ fn read_disk(paths: &AdminPaths) -> Disk {
         None => (None, Vec::new()),
     };
     let (grant_rows, grants_readable) =
-        match read_file(&paths.grants, |f: &GrantsFile| f.version == FILE_VERSION) {
+        match read_file(&paths.grants, |f: &GrantsFile| f.version == GRANTS_FILE_VERSION) {
             FileRead::Value(f) => (f.records, true),
             FileRead::Absent => (Vec::new(), true),
             FileRead::Damaged(e) => {
@@ -626,13 +632,16 @@ impl HouseholdStore {
         if is_membership {
             let mut rows = self.membership_rows.clone();
             rows.push(row);
-            write_durable(&self.paths.user, &AdminFile { version: FILE_VERSION, install_id: install, records: rows })?;
+            write_durable(
+                &self.paths.user,
+                &AdminFile { version: ADMIN_FILE_VERSION, install_id: install, records: rows },
+            )?;
         } else if once {
             keep_once(&self.once_key, row);
         } else {
             let mut rows = self.grant_rows.clone();
             rows.push(row);
-            write_durable(&self.paths.grants, &GrantsFile { version: FILE_VERSION, records: rows })?;
+            write_durable(&self.paths.grants, &GrantsFile { version: GRANTS_FILE_VERSION, records: rows })?;
         }
         // Still under the lock: read back what was written.
         self.reload();

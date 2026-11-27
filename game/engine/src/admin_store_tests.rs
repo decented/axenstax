@@ -591,3 +591,34 @@ fn no_membership_change_while_the_grants_file_cannot_be_read() {
     page.add_record(add).unwrap();
     assert!(rig.store.household().is_admin(&b), "control: kept once the file reads");
 }
+
+/// S10a review fix D-R10: `grants.json` moved to version 3 when a revoke of a grant began to name
+/// its line. In a version 2 file a bare revoke meant "withdraw the whole line"; read with today's
+/// meaning (withdraw only its record) it would bring the second grant for that line back. So a
+/// version 2 file is not read: the household is held to the restricted policy. The same rows in a
+/// version 3 file read (there the bare revoke withdraws exactly its record).
+#[test]
+fn a_version_2_grants_file_is_the_restricted_policy() {
+    let mut rig = Rig::new("grants-v2");
+    let a = Keys::generate();
+    rig.claim(&a).unwrap();
+    let (child_pk, _) = child();
+    rig.add(&a, standing(child_pk, Capability::NameTravels)).unwrap();
+    rig.add(&a, standing(child_pk, Capability::NameTravels)).unwrap();
+    let first = grants(rig.store.household())[0].id();
+    let install = rig.store.install_id();
+    let bare = super::test_rig::sign_with(&a, &Request::new(&install, now() + 30, Body::Revoke { record: first }));
+    rig.append_unchecked(bare);
+    let with_version = |rig: &mut Rig, version: u32| {
+        let mut f: serde_json::Value = serde_json::from_slice(&read(&rig.paths.grants)).unwrap();
+        f["version"] = serde_json::json!(version);
+        std::fs::write(&rig.paths.grants, serde_json::to_vec(&f).unwrap()).unwrap();
+        rig.restart();
+    };
+    with_version(&mut rig, 2);
+    assert!(rig.store.household().restricted(), "a version 2 file is the restricted policy");
+    assert!(grants(rig.store.household()).is_empty());
+    with_version(&mut rig, 3);
+    assert!(!rig.store.household().restricted(), "the same rows as version 3 read");
+    assert_eq!(grants(rig.store.household()).len(), 1, "the bare revoke withdraws exactly its record");
+}

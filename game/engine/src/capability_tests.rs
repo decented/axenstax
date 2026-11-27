@@ -149,7 +149,7 @@ fn a_grant_signed_by_a_non_admin_is_ignored() {
         &child_keys,
         Body::Grant { subject: Some(child_pk), capability: Capability::ChatAnyone, scope: GrantScope::Standing, expires: None },
     );
-    let file = serde_json::json!({"version": 2, "records": [{"seq": 50, "event": forged}]});
+    let file = serde_json::json!({"version": 3, "records": [{"seq": 50, "event": forged}]});
     std::fs::write(&rig.paths.grants, serde_json::to_vec(&file).unwrap()).unwrap();
     rig.restart();
     assert!(!rig.store.household().restricted(), "a whole record that does not count is skipped, not damage");

@@ -101,7 +101,7 @@ impl Rig {
         let path = self.paths.grants.clone();
         let mut f: super::GrantsFile = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
-            Err(_) => super::GrantsFile { version: super::FILE_VERSION, records: Vec::new() },
+            Err(_) => super::GrantsFile { version: super::GRANTS_FILE_VERSION, records: Vec::new() },
         };
         let seq = self.store.next_seq() + 1_000;
         f.records.push(super::Row { seq, event: ev });
@@ -118,7 +118,7 @@ pub(crate) fn sign_with(by: &Keys, req: &Request) -> Event {
 /// Write `events` as a whole-computer record at `path`, for `install_id`.
 pub(crate) fn write_system_record(path: &Path, install_id: &str, events: &[Event]) {
     let records = events.iter().map(|e| super::Row { seq: 0, event: e.clone() }).collect();
-    let f = super::AdminFile { version: super::FILE_VERSION, install_id: install_id.to_string(), records };
+    let f = super::AdminFile { version: super::ADMIN_FILE_VERSION, install_id: install_id.to_string(), records };
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, serde_json::to_vec(&f).unwrap()).unwrap();
 }
