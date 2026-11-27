@@ -2,7 +2,7 @@
 
 This page is for the person who looks after the computer Axe'n'Stax runs on. It covers where the controls are kept, how to reset them, and where they stop. The player-facing page is [For grown-ups](../player-guide/for-grown-ups.md). That page never gives the reset steps. They are here, and in the safeguarding spec (`docs/superpowers/specs/2026-11-15-between-worlds-and-safeguarding.md` §7.3 and §7.10), only.
 
-Native app only. The code is compiled out of the web build.
+Native app only. The code is compiled out of the web build, and `tools/smoke/forbidden-symbol.mjs` fails if a built web bundle holds any of the file names below (`admin.json`, `grants.json`, `admin_session.json`, `/etc/axenstax`). The web build also has no network join: a browser cannot tell a local server from a stranger's on the same web address.
 
 The controls are for the grown-up who sets them up. They are not a promise that a child is safe. Read "Where it stops" before relying on them.
 
