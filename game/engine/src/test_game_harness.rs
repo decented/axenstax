@@ -18,6 +18,22 @@ pub(crate) struct HeadlessGame {
     pub(crate) state: crate::GameState,
 }
 
+impl crate::GameState {
+    /// One frame that really runs an egui pass, in every mode (Tier 3 S10a G4b-2).
+    ///
+    /// `update_and_render` caps the lobby and the pause menu at about 20 frames a second: a call
+    /// within 50 ms of the last Menu or Paused frame returns before any egui pass
+    /// (`last_menu_frame`). Headless calls come back to back, so in those modes most calls ran no
+    /// pass at all and `EguiIntegration::last_shapes` kept the previous one; the one pass that did
+    /// run after a window opened was that window's first, an invisible sizing pass, which paints
+    /// only `Shape::Noop`. This clears the cap before the frame (the cap itself is unchanged) and
+    /// makes no other difference. Playing and Loading frames are never capped.
+    pub(crate) fn harness_frame(&mut self) {
+        self.last_menu_frame = None;
+        self.update_and_render();
+    }
+}
+
 impl HeadlessGame {
     /// Boot the full game headless and drive the REAL world-entry flow
     /// (`GameMode::Loading` → `begin_load` → `step_load` frames) into the
@@ -100,6 +116,14 @@ impl HeadlessGame {
     pub(crate) fn frames(&mut self, n: u32) {
         for _ in 0..n {
             self.state.update_and_render();
+        }
+    }
+
+    /// Pump `n` frames that each run a real egui pass in every mode, the lobby and the pause
+    /// menu included ([`crate::GameState::harness_frame`]).
+    pub(crate) fn ui_frames(&mut self, n: u32) {
+        for _ in 0..n {
+            self.state.harness_frame();
         }
     }
 
