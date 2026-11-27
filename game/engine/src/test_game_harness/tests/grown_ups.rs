@@ -366,15 +366,30 @@ fn game_harness_the_claim_question_is_asked_once_and_never_on_an_administered_ma
     assert!(shows(&seen, &lobby_line), "the lobby is drawn: {seen:?}");
     assert!(!shows(&seen, crate::admin_ui::CLAIM_PROMPT), "asked once only: {seen:?}");
 
-    // An administered machine, never answered: not asked.
+    // Never answered, another game: "Set up" opens lobby Settings at the grown-ups page.
     crate::signet::native_signer::clear_owner();
     let _ = std::fs::remove_file(crate::admin_page::claim_asked_path());
-    let _g = Grownup::claims_this_computer();
     let mut state = lobby();
     sign_in_a_child();
+    let seen = frames_until(&mut state, &question);
+    assert!(shows(&seen, crate::admin_ui::SET_UP), "asked again until answered: {seen:?}");
+    click(&mut state, crate::admin_ui::SET_UP);
+    let settings = matches!(&state.mode, GameMode::Menu(m) if m.show_settings);
+    assert!(settings && state.settings_panel.admin_open, "Set up opens the grown-ups page");
+    assert!(crate::admin_page::claim_asked_path().exists(), "the answer is recorded");
+
+    // An administered machine, never answered, a player with a yes who stays signed in: not asked.
+    crate::signet::native_signer::clear_owner();
+    let _ = std::fs::remove_file(crate::admin_page::claim_asked_path());
+    let mut g = Grownup::claims_this_computer();
+    let mut state = lobby();
+    let child = sign_in_a_child();
+    g.approve(child);
     settle_watch(&mut state);
     let seen = painted(&state);
+    let owner = crate::save::current_owner_pubkey();
     finish();
+    assert_eq!(owner, Some(child.to_hex()), "control: still signed in");
     assert!(shows(&seen, &lobby_line), "the lobby is drawn: {seen:?}");
     assert!(!shows(&seen, crate::admin_ui::CLAIM_PROMPT), "never asked on an administered machine: {seen:?}");
 }
@@ -552,6 +567,8 @@ fn say(state: &mut crate::GameState, line: &str) {
     state.harness_frame();
     state.chat.input = line.to_string();
     for _ in 0..5 {
+        // Focus the line again before each press (the chat asks for focus once, when it opens).
+        state.chat.focus_pending = true;
         state.harness_frame();
         state.renderer.egui.headless_events.push(key(egui::Key::Enter));
         state.harness_frame();
