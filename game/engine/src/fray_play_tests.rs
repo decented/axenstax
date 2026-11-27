@@ -879,7 +879,7 @@ fn a_revoke_while_hosting_closes_the_door_and_drops_joiners() {
     let ConnectionState::Failed(why) = &client.state else {
         panic!("the friend's client was let go: {}", state_name(&client.state));
     };
-    assert!(why.contains("allowlist"), "released by the closed door: {why}");
+    assert!(why.contains(crate::join_rules::WORLD_CLOSED), "released by the closed world, with its own line: {why}");
 
     // The contacts sync pushes the book again: still closed.
     crate::game_loop::push_book_to_hosted_world(None, Some(&mut server), &[], &crate::contacts::SignetBlocks::Known(Vec::new()));

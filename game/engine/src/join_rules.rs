@@ -358,6 +358,10 @@ pub fn visit_refused(visit: Option<Arm>, here: &Here) -> Option<&'static str> {
 pub const HOSTING_ENDED: &str =
     "A grown-up on this computer changed who you can play with, so your world is closed to visitors.";
 
+/// What a joiner is told when the world it is in closes because the host's household changed who
+/// the host may play with (Tier 3 S10a G4a; sent with the release, `HostedServer::close_to_joiners`).
+pub const WORLD_CLOSED: &str = "This world was closed by its host's household.";
+
 /// Whether a world this player hosts for others must close to joiners now: "host for others" asked
 /// again, and the owner's permission to play here (`owner_signed_out`: the household watch has
 /// just signed the host out). `online` is hosting by contact; otherwise "Host Game".

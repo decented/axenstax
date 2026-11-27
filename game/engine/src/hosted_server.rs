@@ -2104,7 +2104,13 @@ impl HostedServer {
                 crate::access_policy::decide_access(pubkey, &self.blocklist, &self.allow, self.require_signin);
             if let Err(why) = verdict {
                 log::info!("Access policy: removing slot {slot} ({why:?})");
-                let reason = crate::access_policy::reject_reason(why);
+                // Tier 3 S10a (G4a): a world closed by the host's household says so, not the
+                // allowlist's line (a block still says it is a block).
+                let reason = if self.closed_to_joiners && why != crate::access_policy::AccessReject::Blocked {
+                    crate::join_rules::WORLD_CLOSED.to_string()
+                } else {
+                    crate::access_policy::reject_reason(why)
+                };
                 if let Some(left) = self.release_slot(slot, Some(&reason)) {
                     self.send_to_joined_except(slot, &left);
                 }
