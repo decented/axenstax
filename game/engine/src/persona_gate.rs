@@ -674,6 +674,8 @@ pub struct HouseholdWatch {
     next: Option<Instant>,
     seen: Option<PolicySeen>,
     seat_limits: crate::capability::SeatLimits,
+    /// D-G4a-2: the claim question, looked at each tick.
+    claim: crate::admin_page::ClaimQuestion,
 }
 
 impl HouseholdWatch {
@@ -722,6 +724,7 @@ impl HouseholdWatch {
             owner,
         };
         self.seat_limits = crate::capability::SeatLimits::of(h, owner.as_ref());
+        self.claim.look(h, owner);
         if self.seen.as_ref() != Some(&seen) {
             out.policy_changed = self.seen.is_some();
             self.seen = Some(seen);
@@ -733,6 +736,16 @@ impl HouseholdWatch {
     /// reads, so no frame opens the household files.
     pub fn seat_limits(&self) -> &crate::capability::SeatLimits {
         &self.seat_limits
+    }
+
+    /// D-G4a-2: the claim question is waiting for an answer (the lobby shows it).
+    pub fn claim_question(&self) -> bool {
+        self.claim.waiting()
+    }
+
+    /// D-G4a-2: the claim question was answered ("Set up" or "Not now").
+    pub fn answer_claim_question(&mut self) {
+        self.claim.answer();
     }
 }
 

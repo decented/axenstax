@@ -166,12 +166,16 @@ fn the_grown_ups_page_offers_no_sats_or_chat_anyone_line() {
         vec![Capability::NameTravels, Capability::TravelBeyondContacts, Capability::LanPlay]
     );
     for cap in [Capability::Sats, Capability::ChatAnyone] {
-        assert!(grant_body(&h, Some(child), cap).is_none(), "{cap:?} for a player");
-        assert!(grant_body(&h, None, cap).is_none(), "{cap:?} for the computer");
+        for scope in [GrantScope::Once, GrantScope::Standing] {
+            assert!(grant_body(&h, Some(child), cap, scope).is_none(), "{cap:?} for a player");
+            assert!(grant_body(&h, None, cap, scope).is_none(), "{cap:?} for the computer");
+        }
     }
-    assert!(grant_body(&h, None, Capability::NameTravels).is_none(), "a player's line names a player");
-    assert!(grant_body(&h, Some(child), Capability::LanPlay).is_none(), "a machine line names nobody");
+    assert!(grant_body(&h, None, Capability::NameTravels, GrantScope::Standing).is_none(), "a player's line names a player");
+    assert!(grant_body(&h, Some(child), Capability::LanPlay, GrantScope::Standing).is_none(), "a machine line names nobody");
     let text = drawn(&mut f.page, &Known::default());
+    // D-G4a-1: every grant is offered once and always.
+    assert!(says(&text, admin_ui::ONCE) && says(&text, admin_ui::ALWAYS), "{text:?}");
     for cap in [Capability::NameTravels, Capability::TravelBeyondContacts, Capability::LanPlay] {
         assert!(says(&text, cap.line()), "{cap:?} is offered: {text:?}");
     }
@@ -409,4 +413,93 @@ fn the_page_and_its_confirmation_call_out_a_look_alike() {
     assert!(f.page.show(Body::Approve { subject: other, contact: None }, now()));
     let text = drawn(&mut f.page, &known);
     assert!(says(&text, &format!("S\u{0430}m: {warning}")), "the confirmation: {text:?}");
+}
+
+// ─── D-G4a-2: the claim question ─────────────────────────────────────────────
+
+/// The claim question's file on a fixture's profile.
+fn asked_file(dir: &std::path::Path) -> PathBuf {
+    dir.join("profile").join("claim_question_asked")
+}
+
+/// D-G4a-2 (§7.3): on a machine with no admin, the first sign-in asks "Set up grown-up controls on
+/// this computer?" once. It waits on screen until it is answered; either answer records "asked" in
+/// the per-user data (never the household's files); and it is not asked again, by the next game,
+/// at a later sign-in, or for another persona. A signed-out player (or a guest seat) is never
+/// asked. A question that ignores the "asked" record asks again here.
+#[test]
+fn the_claim_question_is_asked_once_on_a_machine_with_no_admin() {
+    let admin = Keys::generate();
+    let mut f = fixture("claim-question-none", &admin, None);
+    let file = asked_file(&f.dir);
+    let (me, sibling) = (Keys::generate().public_key(), Keys::generate().public_key());
+    let mut q = ClaimQuestion::at(file.clone());
+    let h = f.page.household();
+    assert!(!h.has_admin(), "control: no admin");
+    assert!(!q.look(&h, None), "signed out, or a guest seat: never asked");
+    assert!(q.look(&h, Some(me)), "the first sign-in asks");
+    assert!(q.look(&h, Some(me)) && q.waiting(), "it waits on screen until it is answered");
+
+    let ctx = egui::Context::default();
+    let mut text = Vec::new();
+    for _ in 0..3 {
+        text = painted(&ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| admin_ui::claim_question_body(ui));
+        }));
+    }
+    for want in [admin_ui::CLAIM_PROMPT, admin_ui::SET_UP, admin_ui::NOT_NOW] {
+        assert!(says(&text, want), "{want}: {text:?}");
+    }
+
+    q.answer();
+    assert!(!q.waiting(), "answered");
+    assert!(file.exists(), "\"asked\" is recorded in the per-user data");
+    assert!(!f.paths.admin.user.exists() && !f.paths.admin.grants.exists(), "the household's files are untouched");
+    assert!(!q.look(&h, None) && !q.look(&h, Some(me)), "not asked again at the next sign-in");
+
+    let mut next_game = ClaimQuestion::at(file.clone());
+    assert!(!next_game.look(&h, Some(me)), "nor by the next game");
+    assert!(!next_game.look(&h, Some(sibling)), "nor for another persona");
+    assert!(!f.page.household().has_admin(), "and it claimed nothing");
+}
+
+/// D-G4a-2: never asked on an administered machine (an admin, the whole-computer record, admin
+/// records that cannot be read), whoever signs in; an admin appearing while it waits takes it away;
+/// and nothing is recorded, since it was never answered.
+#[test]
+fn the_claim_question_is_never_asked_on_an_administered_machine() {
+    let admin = Keys::generate();
+    let me = Keys::generate().public_key();
+
+    let mut ours = claimed("claim-question-admin", &admin);
+    let h = ours.page.household();
+    let mut q = ClaimQuestion::at(asked_file(&ours.dir));
+    assert!(!q.look(&h, Some(me)), "a player signs in on a claimed computer");
+    assert!(!q.look(&h, Some(admin.public_key())), "the admin signs in");
+
+    let sys_dir = fresh_dir("claim-question-system-record");
+    let sys = sys_dir.join("admin.json");
+    let claim = sign_with(&admin, &Request::new("install-1", now(), Body::AdminClaim { ask_each_time: false }));
+    write_system_record(&sys, "install-1", &[claim]);
+    let mut whole = fixture("claim-question-system", &admin, Some(sys));
+    let h = whole.page.household();
+    assert!(!ClaimQuestion::at(asked_file(&whole.dir)).look(&h, Some(me)), "the whole-computer record");
+
+    let mut broken = fixture("claim-question-unreadable", &admin, None);
+    std::fs::create_dir_all(broken.dir.join("profile")).unwrap();
+    std::fs::write(&broken.paths.admin.user, b"not json").unwrap();
+    let h = broken.page.household();
+    assert!(h.locked(), "control: the admin record cannot be read");
+    assert!(!ClaimQuestion::at(asked_file(&broken.dir)).look(&h, Some(me)), "unreadable admin records");
+
+    let mut later = fixture("claim-question-claimed-meanwhile", &admin, None);
+    let mut q = ClaimQuestion::at(asked_file(&later.dir));
+    assert!(q.look(&later.page.household(), Some(me)), "control: asked with no admin");
+    later.page.paired_for_test(admin.public_key());
+    sign(&mut later.page, Body::AdminClaim { ask_each_time: false });
+    assert!(!q.look(&later.page.household(), Some(me)), "an admin appearing takes it away");
+
+    for dir in [&ours.dir, &whole.dir, &broken.dir, &later.dir] {
+        assert!(!asked_file(dir).exists(), "never answered, so nothing is recorded");
+    }
 }

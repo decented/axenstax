@@ -13,8 +13,9 @@
 //!   [`Confirmed`] that nothing else can make. The signer must return exactly that record
 //!   (`admin::sign_request`), and the household store verifies it again before keeping it.
 //! - **Lines.** The page offers exactly [`capability::page_lines`]: never the reserved slot, never
-//!   `ChatAnyone`. A grant is offered as "always" only: a `Once` grant is held in the memory of the
-//!   one store that kept it, and every other reader opens its own store, so it would not reach them.
+//!   `ChatAnyone`. Each grant is offered "once" (until the game closes) or "always" (until it is
+//!   withdrawn): a `Once` grant is kept in the process's one table (`admin::end_once_grants`), so
+//!   every reader in the game sees it (D-G4a-1).
 //! - **Times.** Each request's `created_at` is later than the last one this page made, so two
 //!   identical bodies (grant, revoke, grant again) are two records.
 //!
@@ -508,15 +509,92 @@ fn take_ask(request: &Request) {
     }
 }
 
+// ─── The claim question (D-G4a-2, spec §7.3) ─────────────────────────────────
+
+/// Where "asked" is recorded: `profile/claim_question_asked`, in the game's per-user data. Never
+/// the household's files, and never one persona's folder (a sibling would be asked again).
+pub fn claim_asked_path() -> PathBuf {
+    crate::data_dir::profile_dir().join("claim_question_asked")
+}
+
+/// D-G4a-2: on a machine with no admin, the first sign-in after this build asks once "Set up
+/// grown-up controls on this computer?" ("Set up" opens the grown-ups page at the claim; "Not
+/// now"). Either answer records "asked" ([`claim_asked_path`]) and it is never asked again. It
+/// never blocks play, and it is never asked on an administered machine (an admin, the
+/// whole-computer record, or records that cannot be read) or of a guest seat or a signed-out
+/// player. Looked at from `HouseholdWatch::tick` (never per frame); the file is read once.
+#[derive(Debug, Default)]
+pub struct ClaimQuestion {
+    /// `None`: [`claim_asked_path`].
+    file: Option<PathBuf>,
+    /// Whether "asked" is recorded (read at the first sign-in it matters for).
+    asked: Option<bool>,
+    /// The persona signed in at the last look.
+    last: Option<PublicKey>,
+    /// Due and not yet answered: shown in the lobby until it is.
+    waiting: bool,
+}
+
+impl ClaimQuestion {
+    /// "Asked" recorded at `file` (tests: a temporary profile).
+    pub fn at(file: PathBuf) -> ClaimQuestion {
+        ClaimQuestion { file: Some(file), ..ClaimQuestion::default() }
+    }
+
+    fn file(&self) -> PathBuf {
+        self.file.clone().unwrap_or_else(claim_asked_path)
+    }
+
+    fn asked(&mut self) -> bool {
+        if self.asked.is_none() {
+            self.asked = Some(self.file().exists());
+        }
+        self.asked == Some(true)
+    }
+
+    /// Look at the household and the persona signed in (`None`: signed out, or a guest seat).
+    /// True while the question is waiting: due at a sign-in (a persona signed in that was not at
+    /// the last look) on a machine with no admin, when "asked" was never recorded. An admin
+    /// appearing, or the player signing out, takes it away unanswered.
+    pub fn look(&mut self, h: &Household, signed_in: Option<PublicKey>) -> bool {
+        let fresh = signed_in.is_some() && signed_in != self.last;
+        self.last = signed_in;
+        if signed_in.is_none() || h.has_admin() {
+            self.waiting = false;
+        } else if fresh && !self.asked() {
+            self.waiting = true;
+        }
+        self.waiting
+    }
+
+    /// Whether the question is waiting for an answer.
+    pub fn waiting(&self) -> bool {
+        self.waiting
+    }
+
+    /// Either answer ("Set up" or "Not now"): "asked" is recorded and the question is not asked
+    /// again. A failed write is logged; the question is then asked again by the next game.
+    pub fn answer(&mut self) {
+        let file = self.file();
+        let written = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, b"asked\n"));
+        if let Err(e) = written {
+            log::warn!("[admin] could not record the claim question as asked ({}): {e}", file.display());
+        }
+        self.asked = Some(true);
+        self.waiting = false;
+    }
+}
+
 // ─── Request bodies the page builds ────────────────────────────────────────
 
-/// A standing grant of `cap` (`subject` must be `None` exactly for a machine-wide line). `None`
-/// for a line the page does not offer (the reserved slot, `ChatAnyone`, anything with no admin).
-pub fn grant_body(h: &Household, subject: Option<PublicKey>, cap: Capability) -> Option<Body> {
+/// A grant of `cap`, once or always (`subject` must be `None` exactly for a machine-wide line).
+/// `None` for a line the page does not offer (the reserved slot, `ChatAnyone`, anything with no
+/// admin).
+pub fn grant_body(h: &Household, subject: Option<PublicKey>, cap: Capability, scope: GrantScope) -> Option<Body> {
     if !capability::page_lines(h).contains(&cap) || cap.is_machine_wide() != subject.is_none() {
         return None;
     }
-    Some(Body::Grant { subject, capability: cap, scope: GrantScope::Standing, expires: None })
+    Some(Body::Grant { subject, capability: cap, scope, expires: None })
 }
 
 /// The limits record with `limit` switched for `subject` (`None`: everyone on this computer), and

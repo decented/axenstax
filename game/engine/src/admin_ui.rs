@@ -54,7 +54,10 @@ pub const SAY_YES: &str = "Say yes";
 pub const FRIEND: &str = "A friend they may play with (their npub)";
 pub const SAY_YES_TO_FRIEND: &str = "Say yes to this friend";
 pub const PERMISSIONS: &str = "Permissions (each is its own line, off until you turn it on)";
-pub const TURN_ON: &str = "Turn on";
+pub const TURN_ON: &str = "Turn on:";
+/// The two ways a grant is offered (D-G4a-1).
+pub const ONCE: &str = "Once (until the game closes)";
+pub const ALWAYS: &str = "Always";
 pub const IS_ON: &str = "on";
 pub const LIMITS: &str = "Limits (ticked means turned off)";
 pub const EVERYONE: &str = "Everyone on this computer";
@@ -139,6 +142,40 @@ fn who_label(ui: &mut egui::Ui, pk: &PublicKey, known: &Known) {
 fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(10.0);
     ui.label(egui::RichText::new(text).strong());
+}
+
+/// D-G4a-2 (spec §7.3): the claim question, asked once at the first sign-in on a computer with
+/// no admin.
+pub const CLAIM_PROMPT: &str = "Set up grown-up controls on this computer?";
+pub const SET_UP: &str = "Set up";
+
+/// The claim question in a small window over the lobby (the lobby stays usable behind it).
+/// `Some(true)`: "Set up"; `Some(false)`: "Not now"; `None`: not answered yet.
+pub fn draw_claim_question(ctx: &egui::Context) -> Option<bool> {
+    let mut answer = None;
+    egui::Window::new(HEADING)
+        .id(egui::Id::new("claim_question"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| answer = claim_question_body(ui));
+    answer
+}
+
+/// The question's body, as [`draw_claim_question`] draws it.
+pub fn claim_question_body(ui: &mut egui::Ui) -> Option<bool> {
+    let mut answer = None;
+    ui.label(CLAIM_PROMPT);
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if ui.button(SET_UP).clicked() {
+            answer = Some(true);
+        }
+        if ui.button(NOT_NOW).clicked() {
+            answer = Some(false);
+        }
+    });
+    answer
 }
 
 /// The page, in its own window (it replaces Settings while it is open). Returns false when the
@@ -458,10 +495,13 @@ fn grant_row(
                 }
             }
             None => {
-                if ui.button(TURN_ON).clicked()
-                    && let Some(body) = admin_page::grant_body(h, subject, cap)
-                {
-                    page.show(body, now);
+                ui.label(TURN_ON);
+                for (label, scope) in [(ONCE, GrantScope::Once), (ALWAYS, GrantScope::Standing)] {
+                    if ui.button(label).clicked()
+                        && let Some(body) = admin_page::grant_body(h, subject, cap, scope)
+                    {
+                        page.show(body, now);
+                    }
                 }
             }
         }
@@ -524,6 +564,9 @@ fn draw_in_force(ui: &mut egui::Ui, page: &mut AdminPage, h: &Household, known: 
                 }
             }
             ui.label(g.capability().line());
+            if g.scope() == GrantScope::Once {
+                ui.label(egui::RichText::new(UNTIL_CLOSED).color(DIM));
+            }
             if ui.button(REVOKE).clicked() {
                 page.show_about(admin_page::revoke_body(g.id()), Some(g.capability().line().to_string()), now);
             }

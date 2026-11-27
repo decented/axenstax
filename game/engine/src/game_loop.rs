@@ -10001,6 +10001,23 @@ impl super::GameState {
                 }
             }
 
+            // Tier 3 S10a (D-G4a-2, spec §7.3): the claim question, once, at the first
+            // sign-in on a computer with no admin. It never blocks play (the lobby stays
+            // usable behind it); "Set up" opens the grown-ups page at the claim.
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.household_watch.claim_question()
+                && !menu_state.show_settings
+                && matches!(menu_state.dialog, crate::menu::MenuDialog::None)
+                && let Some(set_up) = crate::admin_ui::draw_claim_question(&self.renderer.egui.ctx.clone())
+            {
+                self.household_watch.answer_claim_question();
+                if set_up {
+                    menu_state.show_settings = true;
+                    self.settings_panel.open = true;
+                    self.settings_panel.admin_open = true;
+                }
+            }
+
             // Lobby Settings — the SAME panel (and `self.settings_panel` state) the
             // pause menu opens, so graphics, "Your relays" and the tester unlock are
             // reachable without entering a world. No world is loaded here, so only
