@@ -344,7 +344,7 @@ pub enum Bound {
     /// The session on disk is not the one the owner was confirmed with (another copy of the game
     /// paired someone, or re-paired): it is never used by this copy.
     Mismatch,
-    Signer(OwnerSigner),
+    Signer(Box<OwnerSigner>),
 }
 
 /// Restore the session at `path` only if it is the one `bound` was confirmed with (one read: the
@@ -357,7 +357,7 @@ pub fn restore_bound_from(path: &Path, bound: Option<&Binding>, scope: SignScope
         return Ok(Bound::Mismatch);
     }
     BunkerSession::restore(persisted, SessionOptions::default(), scope)
-        .map(|session| Bound::Signer(OwnerSigner { session, owner }))
+        .map(|session| Bound::Signer(Box::new(OwnerSigner { session, owner })))
         .map_err(|e| e.to_string())
 }
 
@@ -373,7 +373,7 @@ pub fn restore_signer() -> Result<Option<OwnerSigner>, String> {
             crate::native_signin::sign_out_here();
             Ok(None)
         }
-        Bound::Signer(s) => Ok(Some(s)),
+        Bound::Signer(s) => Ok(Some(*s)),
     }
 }
 

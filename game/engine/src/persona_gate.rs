@@ -76,7 +76,8 @@ pub struct SignInPaths {
     pub identity: PathBuf,
 }
 
-/// What the session file says about the signer's scope.
+/// What the session file says about the signer's scope (test rigs only).
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionFile {
     /// Paired with `perms` (the signer was asked for the play kinds only).
@@ -138,6 +139,7 @@ impl SignInPaths {
         }
     }
 
+    #[cfg(test)]
     pub fn session_file(&self) -> SessionFile {
         match self.read_session() {
             SessionRead::Present(l) if l.scoped => SessionFile::Scoped,
