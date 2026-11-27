@@ -1165,6 +1165,18 @@ impl super::GameState {
                     }
                     Err(why.to_string())
                 }
+                // Review fix D-R14: the attestation the phone signed for it is kept only now, with
+                // the preparation and its sign-in still current.
+                (None, Ok(mut prep)) => match crate::online_prep::keep_attestation(&mut prep) {
+                    Ok(()) => Ok(prep),
+                    Err(e) => {
+                        log::error!("[online] could not keep the runtime attestation: {e}");
+                        if let Some(mapping) = prep.mapping.take() {
+                            crate::online_prep::LeaseKeeper::new(mapping, Instant::now()).release();
+                        }
+                        Err("This device couldn't prepare its online key.".to_string())
+                    }
+                },
                 (_, result) => result,
             };
             let taken = self.online_prep.take().map(|p| {

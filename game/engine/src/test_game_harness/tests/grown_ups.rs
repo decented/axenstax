@@ -652,7 +652,14 @@ fn game_harness_turning_hosting_off_cancels_an_online_host_still_preparing() {
 fn a_finished_prep() -> crate::online_prep::OnlinePrep {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("a loopback socket");
     let punch_socket = socket.try_clone().expect("its clone");
-    crate::online_prep::OnlinePrep { socket, punch_socket, candidates: Vec::new(), mapping: None, continuation: None }
+    crate::online_prep::OnlinePrep {
+        socket,
+        punch_socket,
+        candidates: Vec::new(),
+        mapping: None,
+        continuation: None,
+        attestation: None,
+    }
 }
 
 /// Review fix (D-R4): a host preparation that finishes after hosting was turned off (a change the

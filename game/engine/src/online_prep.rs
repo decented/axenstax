@@ -163,6 +163,11 @@ pub struct OnlinePrep {
     pub candidates: Vec<Candidate>,
     pub mapping: Option<PortMapping>,
     pub(crate) continuation: Option<crate::handover::live::continuation::Resolved>,
+    /// The runtime attestation the phone signed for this preparation, not yet kept (review fix
+    /// D-R14): the game loop writes it ([`keep_attestation`]) only once it has asked the
+    /// preparation again, so a preparation cancelled, or overtaken by another sign-in, while the
+    /// phone was asked writes nothing.
+    pub(crate) attestation: Option<nostr::Event>,
 }
 
 /// Inputs loaded by the game loop before hosting. Keeping relay construction
@@ -180,10 +185,23 @@ pub(crate) struct HostInputs {
     pub generation: u64,
 }
 
-// A freshly minted attestation is NOT carried here: `mint_and_store` writes it
-// to `profile/runtime_attestation.json`, and the caller rebuilds its
-// `RuntimeIdentity` from disk, so there is exactly one source of truth for what
-// this install is attested as.
+// A freshly minted attestation is carried here, not written by the worker (review fix D-R14):
+// the game loop writes it to `profile/runtime_attestation.json` once the preparation is still
+// current ([`keep_attestation`]), and then rebuilds its `RuntimeIdentity` from disk, so there is
+// still exactly one source of truth for what this install is attested as.
+
+/// Write the attestation `prep` carries (if any) to `path`, taking it out of `prep`.
+pub(crate) fn keep_attestation_at(prep: &mut OnlinePrep, path: &std::path::Path) -> Result<(), String> {
+    match prep.attestation.take() {
+        Some(ev) => crate::runtime_identity::store_attestation(path, &ev),
+        None => Ok(()),
+    }
+}
+
+/// [`keep_attestation_at`] this install's attestation file.
+pub(crate) fn keep_attestation(prep: &mut OnlinePrep) -> Result<(), String> {
+    keep_attestation_at(prep, &crate::runtime_identity::attestation_path())
+}
 
 /// Let go of something whose `Drop` is slow, somewhere other than the frame.
 ///
@@ -522,34 +540,44 @@ pub fn spawn(
     runtime_pubkey: nostr::PublicKey,
     mint_with: Option<signet_nip46_client::BunkerSession>,
 ) -> PendingPrep {
+    let mint = mint_with.map(|session| -> Mint { Box::new(move || mint_attestation(&session, &runtime_pubkey)) });
+    spawn_with(intent, port, mint)
+}
+
+/// Asks the phone for the runtime attestation (on the worker); what it signed is returned, never
+/// written there.
+pub(crate) type Mint = Box<dyn FnOnce() -> Result<nostr::Event, String> + Send>;
+
+/// [`spawn`] with the signature asked by `mint` (tests hold the phone's answer back).
+pub(crate) fn spawn_with(intent: OnlineIntent, port: u16, mint: Option<Mint>) -> PendingPrep {
     let (tx, rx) = std::sync::mpsc::channel();
     let cancel = CancelPrep::default();
     let worker_cancel = cancel.0.clone();
     let worker_intent = intent.clone();
     std::thread::spawn(move || {
         let res = (|| -> Result<OnlinePrep, String> {
-            if let Some(session) = mint_with {
-                mint_and_store(&session, &runtime_pubkey)?;
-            }
+            // Review fix D-R14: the signed attestation goes back with the preparation; the worker
+            // writes nothing, so an answer that arrives after a cancel is lost with it.
+            let attestation = mint.map(|ask| ask()).transpose()?;
             let now = nostr::Timestamp::now().as_secs();
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
             let continuation = rt.block_on(resolve_intent(&worker_intent, now, &worker_cancel))?;
             if worker_cancel.load(std::sync::atomic::Ordering::Relaxed) { return Err("Online preparation cancelled.".into()); }
             let (socket, punch_socket, candidates, mapping) = bind_and_gather(port)?;
-            Ok(OnlinePrep { socket, punch_socket, candidates, mapping, continuation })
+            Ok(OnlinePrep { socket, punch_socket, candidates, mapping, continuation, attestation })
         })();
         let _ = tx.send(res);
     });
     PendingPrep { intent, owner: None, generation: 0, started: Instant::now(), rx, _cancel: cancel }
 }
 
-/// Ask the persona to sign the kind-30420 over this install's runtime key, and
-/// write it to `profile/runtime_attestation.json`.
+/// Ask the persona to sign the kind-30420 over this install's runtime key. Kept by the game loop
+/// once the preparation is still current ([`keep_attestation`]).
 ///
 /// The bunker round-trip is the only online step, and it is `async` only
 /// because `NostrSigner` is; a current-thread runtime on this worker is the
 /// same shape `native_join_sign_driver` already uses for the join signature.
-fn mint_and_store(
+fn mint_attestation(
     session: &signet_nip46_client::BunkerSession,
     runtime: &nostr::PublicKey,
 ) -> Result<nostr::Event, String> {
@@ -563,16 +591,59 @@ fn mint_and_store(
         nostr::Timestamp::now(),
         crate::runtime_identity::PLAYER_DELEGATION_DAYS,
     ))?;
-    crate::runtime_identity::store_attestation(
-        &crate::runtime_identity::attestation_path(),
-        &ev,
-    )?;
     Ok(ev)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review fix D-R14: the player cancels while the phone is being asked to sign. The answer
+    /// that arrives afterwards is lost with the preparation: nothing is written to this install's
+    /// attestation file. Control: a preparation the game loop still wants keeps what it carries.
+    #[test]
+    fn a_late_phone_answer_after_a_cancel_writes_nothing() {
+        let keys = nostr::Keys::generate();
+        let ev = nostr::EventBuilder::new(nostr::Kind::Custom(30420), "attestation").sign_with_keys(&keys).unwrap();
+        let id = ev.id.to_hex();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (answered_tx, answered_rx) = std::sync::mpsc::channel::<()>();
+        let late = ev.clone();
+        let mint: Mint = Box::new(move || {
+            let _ = release_rx.recv();
+            let _ = answered_tx.send(());
+            Ok(late)
+        });
+        let pending = spawn_with(OnlineIntent::Host { folder: "__r4b_cancelled_prep".to_string() }, 0, Some(mint));
+        // Cancelled while the phone is asked.
+        drop(pending);
+        release_tx.send(()).unwrap();
+        answered_rx.recv_timeout(Duration::from_secs(20)).expect("the phone answers, late");
+        let path = crate::runtime_identity::attestation_path();
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            let written = std::fs::read_to_string(&path).is_ok_and(|s| s.contains(&id));
+            assert!(!written, "a late answer writes nothing");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Control: what a current preparation carries is kept, once.
+        let dir = std::env::temp_dir().join(format!("r4b-keep-attestation-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut prep = OnlinePrep {
+            punch_socket: socket.try_clone().unwrap(),
+            socket,
+            candidates: Vec::new(),
+            mapping: None,
+            continuation: None,
+            attestation: Some(ev),
+        };
+        keep_attestation_at(&mut prep, &dir.join("a.json")).unwrap();
+        assert!(std::fs::read_to_string(dir.join("a.json")).unwrap().contains(&id), "kept");
+        assert!(prep.attestation.is_none(), "taken out of the preparation");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// REGRESSION (whole-branch review, IMPORTANT 5). The join used to publish
     /// its offer to whatever relays THIS machine had configured, ignoring the

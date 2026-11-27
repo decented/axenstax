@@ -147,6 +147,7 @@ fn host(
         candidates: Vec::new(),
         mapping: None,
         continuation,
+        attestation: None,
     };
     game.state
         .start_online_host_with(
