@@ -18,8 +18,11 @@ use crate::capability::GrantScope;
 pub(super) const FILE_VERSION: u32 = 2;
 
 /// One kept record and its place in the household's history. The sequence number is shared by
-/// `admin.json` and `grants.json` (and this game's `Once` grants), so the two files fold in the
-/// order their records were accepted.
+/// `admin.json` and `grants.json`, so the two files fold in the order their records were accepted.
+/// Sequence numbers are allocated on disk only, under the writers' lock. A `Once` grant (memory
+/// only) takes none: its `seq` is the household's disk high-water mark when it was granted (S10a
+/// review fix D-R2), so it folds after every disk row it saw and before every disk row written
+/// later, by this game or another copy of it (which cannot see this game's `Once` table).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Row {
     /// 0 for a row of a whole-computer record written without one (folded first).
@@ -243,7 +246,8 @@ struct Fold {
     policy_damaged: bool,
 }
 
-/// Which list a row came from (also the tie-break order for equal sequence numbers).
+/// Which list a row came from (also the tie-break order for equal sequence numbers: a `Once` grant
+/// whose mark is N folds after the disk row N it saw).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
     Membership,
@@ -509,17 +513,35 @@ impl HouseholdStore {
         self.membership_rows.iter().chain(&self.grant_rows).chain(&self.once_rows).any(|r| r.event.id == id)
     }
 
+    /// The highest sequence number on disk (as last read: under the writers' lock, what is there).
+    fn disk_high_water(&self) -> u64 {
+        self.membership_rows.iter().chain(&self.grant_rows).map(|r| r.seq).max().unwrap_or(0)
+    }
+
+    /// The next disk sequence number. `Once` grants take none (D-R2), so another copy of the game,
+    /// which cannot see them, allocates exactly what this one would.
     pub(super) fn next_seq(&self) -> u64 {
-        self.membership_rows.iter().chain(&self.grant_rows).chain(&self.once_rows).map(|r| r.seq).max().unwrap_or(0)
-            + 1
+        self.disk_high_water() + 1
+    }
+
+    /// Tests: a store opened by another copy of the game on the same profile. It has its own
+    /// process's `Once` table, so it sees none of this game's `Once` grants.
+    #[cfg(test)]
+    pub(crate) fn open_in_another_game(paths: AdminPaths) -> HouseholdStore {
+        let mut store = HouseholdStore::open(paths);
+        store.once_key = store.once_key.with_extension("another-game");
+        store.resolve();
+        store
     }
 
     /// Keep `ev`: under the writers' lock, re-read the files, verify it against the household as it
     /// stands on disk, and write it durably: membership records in `admin.json`, a `Once` grant in
     /// memory only, everything else in `grants.json`. The household is re-resolved at once, so a
-    /// revoke stops its grant at the next question. A locked household, or a policy record while
-    /// `grants.json` cannot be read, is refused and nothing is written. An id already in the
-    /// history is ignored ([`RecordError::Duplicate`]).
+    /// revoke stops its grant at the next question. While the restricted policy is in force (a
+    /// locked household, or a `grants.json` that cannot be read) every record is refused and
+    /// nothing is written, a membership change included: it would take effect once the grants
+    /// file read again (S10a review). An id already in the history is ignored
+    /// ([`RecordError::Duplicate`]).
     pub fn add_record(&mut self, ev: Event) -> Result<(), RecordError> {
         let _lock = self.lock()?;
         self.reload();
@@ -535,7 +557,7 @@ impl HouseholdStore {
         if is_membership && self.source == Source::System {
             return Err(RecordError::LockedForTheComputer);
         }
-        if !is_membership && self.resolved.restricted() {
+        if self.resolved.restricted() {
             return Err(RecordError::Unreadable);
         }
         if let Body::Revoke { record } = rec.body()
@@ -547,12 +569,14 @@ impl HouseholdStore {
         if let Some(pause) = &self.pause_before_commit {
             pause();
         }
-        let row = Row { seq: self.next_seq(), event: ev };
+        let once = is_once(&rec);
+        let seq = if once { self.disk_high_water() } else { self.next_seq() };
+        let row = Row { seq, event: ev };
         if is_membership {
             let mut rows = self.membership_rows.clone();
             rows.push(row);
             write_durable(&self.paths.user, &AdminFile { version: FILE_VERSION, install_id: install, records: rows })?;
-        } else if is_once(&rec) {
+        } else if once {
             keep_once(&self.once_key, row);
         } else {
             let mut rows = self.grant_rows.clone();

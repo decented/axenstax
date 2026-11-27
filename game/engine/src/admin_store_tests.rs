@@ -542,3 +542,52 @@ fn a_revoke_ends_every_grant_for_that_line_whichever_scope() {
         assert!(can_in(&mut rig.store, &child, Capability::NameTravels), "a later grant counts");
     }
 }
+
+// ─── S10a review fixes D-R2 and store:515 ───────────────────────────────────
+
+/// D-R2: this game holds a standing grant and a `Once` grant for one line; another copy of the
+/// game, which cannot see this game's `Once` table, revokes the line. The `Once` grant was
+/// accepted first, so the revoke ends it too. With `Once` grants taking sequence numbers, the
+/// other copy's revoke gets the same number as the `Once` grant and folds before it. A `Once`
+/// grant made after the revoke counts.
+#[test]
+fn a_revoke_from_another_game_ends_an_earlier_once() {
+    let mut rig = Rig::new("once-other-game");
+    let a = Keys::generate();
+    rig.claim(&a).unwrap();
+    let (child_pk, child) = child();
+    rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Standing).unwrap();
+    rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Once).unwrap();
+    let mut other = HouseholdStore::open_in_another_game(rig.paths.clone());
+    assert_eq!(grants(other.household()).len(), 1, "control: the other game sees only the standing grant");
+    let standing_id = grants(other.household())[0].id();
+    let revoke = rig.signed(&a, Body::Revoke { record: standing_id });
+    other.add_record(revoke).unwrap();
+    assert!(!can_in(&mut rig.store, &child, Capability::NameTravels), "the earlier Once grant ends with the line");
+    assert!(!can_in(&mut other, &child, Capability::NameTravels), "and the other game agrees");
+
+    rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Once).unwrap();
+    assert!(can_in(&mut rig.store, &child, Capability::NameTravels), "a Once grant after the revoke counts");
+}
+
+/// Review should-fix (store.rs:515): an admin-add signed while the household read cleanly, and
+/// kept through another store after `grants.json` became unreadable, is refused: nothing is
+/// written, and the new admin does not appear when the grants file reads again. Once it reads,
+/// the same record is kept.
+#[test]
+fn no_membership_change_while_the_grants_file_cannot_be_read() {
+    let mut rig = Rig::new("restricted-membership");
+    let a = Keys::generate();
+    rig.claim(&a).unwrap();
+    let b = Keys::generate().public_key();
+    let mut page = HouseholdStore::open(rig.paths.clone());
+    let add = rig.signed(&a, Body::AdminAdd { subject: b, ask_each_time: false });
+    let before = read(&rig.paths.user);
+    std::fs::write(&rig.paths.grants, b"not json").unwrap();
+    assert_eq!(page.add_record(add.clone()).unwrap_err(), RecordError::Unreadable);
+    assert_eq!(read(&rig.paths.user), before, "admin.json is not written");
+    std::fs::remove_file(&rig.paths.grants).unwrap();
+    assert!(!page.household().is_admin(&b), "nothing waits to take effect");
+    page.add_record(add).unwrap();
+    assert!(rig.store.household().is_admin(&b), "control: kept once the file reads");
+}
