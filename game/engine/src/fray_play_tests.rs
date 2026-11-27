@@ -966,6 +966,40 @@ fn withdrawing_a_friends_approval_lets_a_seated_code_visitor_go() {
     let_go_by_the_door(&mut server, &mut client);
 }
 
+/// R3 (from R2b): a Signet contacts sync takes the friend out of the host's book while they are
+/// seated by the code door. The push to the hosted world leaves the lists as they were, so only the
+/// recheck at the push reaches them: they are let go by the door; a push that keeps them lets them
+/// stay.
+#[test]
+fn a_contacts_sync_that_removes_a_friend_lets_a_seated_code_visitor_go() {
+    let hub = FakeRelayHub::new();
+    let cfg = test_cfg();
+    let mut house = HostHouse::new();
+    let admin = Keys::generate();
+    house.rig.claim(&admin).unwrap();
+    let host_pk = house.host.public_key();
+    house.rig.add(&admin, Body::Approve { subject: host_pk, contact: None }).unwrap();
+    let friend = Keys::generate();
+    house.befriend(&friend);
+    house.rig.add(&admin, Body::Approve { subject: host_pk, contact: Some(friend.public_key()) }).unwrap();
+    let mut server = start_host(&house, |room| host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client()))));
+    let typed = decented_net::room::display_code(server.fray_room().expect("a Fray room").handle().code());
+    let join = PendingJoin::over(join_with_relay(&cfg, &Identity::ephemeral(), &typed, Box::new(hub.client())), typed);
+    let transport = reach_host(&mut server, join);
+    let mut client = seat(&mut server, transport, &friend);
+    let nobody_blocked = crate::contacts::SignetBlocks::Known(Vec::new());
+
+    // Control: a sync that leaves the book as it was lets the friend stay.
+    crate::game_loop::push_book_to_hosted_world(None, Some(&mut server), &[], &nobody_blocked);
+    assert!(seated(&server, &friend), "an unchanged book: the friend stays");
+
+    // The sync removes them from the book the door reads.
+    house.book.lock().unwrap().clear();
+    crate::game_loop::push_book_to_hosted_world(None, Some(&mut server), &[], &nobody_blocked);
+    assert!(!seated(&server, &friend), "the friend is out of the world at once");
+    let_go_by_the_door(&mut server, &mut client);
+}
+
 /// Review fix D-R6, the LAN door: an admin turns `LanPlay` off while a signed-in player who came in
 /// over the LAN is in the world. At the next household change they are let go; an unrelated change
 /// lets them stay.

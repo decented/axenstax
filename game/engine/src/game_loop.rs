@@ -583,14 +583,20 @@ pub(crate) fn push_book_to_hosted_world(
         crate::contacts::SignetBlocks::Known(blocked) => blocked.clone(),
         crate::contacts::SignetBlocks::Unreadable => server.blocklist().to_vec(),
     };
-    let Some(host) = host else {
-        server.set_blocklist(blocked);
-        return;
-    };
-    // The household's say (S10 decision 5) is read with the book, every push.
-    host.set_book(book.to_vec(), blocked, crate::persona_gate::approvals_now());
-    let (list, blocklist) = host.access_policy();
-    server.set_access_policy(true, list, blocklist);
+    match host {
+        None => server.set_blocklist(blocked),
+        Some(host) => {
+            // The household's say (S10 decision 5) is read with the book, every push.
+            host.set_book(book.to_vec(), blocked, crate::persona_gate::approvals_now());
+            let (list, blocklist) = host.access_policy();
+            server.set_access_policy(true, list, blocklist);
+        }
+    }
+    // R3 (from R2b): a push that leaves the lists as they were (a Signet contacts sync that removed
+    // a friend) changes nothing at the server, but a code visitor already seated came in through
+    // that friend's entry in the book: asked again by their door, they go if it no longer lets them
+    // in.
+    server.recheck_seated();
 }
 
 /// Tier 3 S10a (G3b-1, D-G2b-5): close `server` to joiners if the household no longer lets its
