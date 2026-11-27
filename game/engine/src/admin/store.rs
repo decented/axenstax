@@ -169,6 +169,8 @@ pub struct Household {
     install_id: Option<String>,
     membership: Membership,
     records: Vec<VerifiedRecord>,
+    /// The sequence number each of `records` was kept with (same order).
+    seqs: Vec<u64>,
     /// `grants.json` read cleanly (absent counts as clean).
     policy_readable: bool,
 }
@@ -205,10 +207,16 @@ impl Household {
         &self.records
     }
 
-    /// The request for `body` made against this household as it stands (S10a review fix): a revoke
-    /// of a grant names the grant's line ([`Body::RevokeGrant`], D-R1). The admin page and the test
+    /// The sequence number record `id` was kept with.
+    pub(crate) fn seq_of(&self, id: EventId) -> Option<u64> {
+        self.records.iter().position(|r| r.id() == id).map(|i| self.seqs[i])
+    }
+
+    /// The request for `body` made against this household as it stands (S10a review fixes): a
+    /// revoke of a grant names the grant's line ([`Body::RevokeGrant`], D-R1), and a `limits`
+    /// record names the limit set it replaces (`Request::base`, D-R8). The admin page and the test
     /// rig both build their requests here; [`HouseholdStore::add_record`] refuses a revoke of a
-    /// grant that names no line.
+    /// grant that names no line, and a `limits` record whose set has changed since.
     pub fn request(&self, install_id: &str, created_at: u64, body: Body) -> Request {
         let body = match body {
             Body::Revoke { record } => match self.grant_line(record) {
@@ -217,7 +225,11 @@ impl Household {
             },
             other => other,
         };
-        Request::new(install_id, created_at, body)
+        let base = match &body {
+            Body::Limits { subject, .. } => Some(crate::capability::limits_base(self, subject.as_ref())),
+            _ => None,
+        };
+        Request { base, ..Request::new(install_id, created_at, body) }
     }
 
     /// The line (persona and capability) of the grant `id`, if it is one of the records that count.
@@ -241,7 +253,8 @@ fn ends_with_removal(r: &VerifiedRecord) -> bool {
 /// The outcome of folding every row in acceptance order.
 struct Fold {
     membership: Membership,
-    records: Vec<VerifiedRecord>,
+    /// Each with the sequence number it was kept with.
+    records: Vec<(u64, VerifiedRecord)>,
     membership_damaged: bool,
     policy_damaged: bool,
 }
@@ -272,7 +285,7 @@ fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install:
         policy_damaged: false,
     };
     let mut seen = HashSet::new();
-    for (_, origin, _, ev) in all {
+    for (seq, origin, _, ev) in all {
         if !seen.insert(ev.id) {
             log::warn!("[admin] record {} repeated; ignored", ev.id);
             continue;
@@ -285,13 +298,13 @@ fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install:
                 } else if is_membership {
                     if let Body::AdminRemove { subject } = rec.body() {
                         let gone = *subject;
-                        out.records.retain(|r| !(r.signer() == gone && ends_with_removal(r)));
+                        out.records.retain(|(_, r)| !(r.signer() == gone && ends_with_removal(r)));
                     }
                     out.membership.apply(&rec);
                 } else if origin == Origin::Grants && is_once(&rec) {
                     // A Once grant read from disk ended when the game that got it closed.
                 } else {
-                    out.records.push(rec);
+                    out.records.push((seq, rec));
                 }
             }
             Err(e) if e.is_damage() => {
@@ -405,6 +418,7 @@ impl HouseholdStore {
                 install_id: None,
                 membership: Membership::default(),
                 records: Vec::new(),
+                seqs: Vec::new(),
                 policy_readable: true,
             },
             #[cfg(test)]
@@ -467,14 +481,16 @@ impl HouseholdStore {
             membership = f.membership;
             records = f.records;
         }
+        let (mut seqs, mut records): (Vec<u64>, Vec<VerifiedRecord>) = records.into_iter().unzip();
         if matches!(source, Source::SystemUnreadable | Source::UserUnreadable) {
             membership = Membership::default();
         }
         if matches!(source, Source::SystemUnreadable | Source::UserUnreadable) || !policy_readable {
             records.clear();
+            seqs.clear();
         }
         self.resolved =
-            Household { source, install_id: self.install_id.clone(), membership, records, policy_readable };
+            Household { source, install_id: self.install_id.clone(), membership, records, seqs, policy_readable };
     }
 
     /// The writers' lock: one advisory lock file in the profile, held until the returned file is
@@ -564,6 +580,14 @@ impl HouseholdStore {
             && self.resolved.grant_line(*record).is_some()
         {
             return Err(RecordError::Malformed("a revoke of a grant names its line".into()));
+        }
+        // D-R8: a limits record replaces the whole set for its subject, so it must have been made
+        // from the set that is in force now (read under the lock); otherwise another grown-up's
+        // change would be silently undone.
+        if let Body::Limits { subject, .. } = rec.body()
+            && rec.request.base != Some(crate::capability::limits_base(&self.resolved, subject.as_ref()))
+        {
+            return Err(RecordError::SettingsChanged);
         }
         #[cfg(test)]
         if let Some(pause) = &self.pause_before_commit {

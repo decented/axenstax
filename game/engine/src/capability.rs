@@ -505,6 +505,17 @@ pub fn own_limits(h: &Household, subject: Option<&PublicKey>) -> BTreeSet<Limit>
         .unwrap_or_default()
 }
 
+/// The sequence number of the limit set [`own_limits`] reads for exactly `subject` (`None`: the
+/// whole computer, guests included): 0 when there is none. A new `limits` record names it as its
+/// base and is refused if it has changed (S10a review fix D-R8).
+pub fn limits_base(h: &Household, subject: Option<&PublicKey>) -> u64 {
+    active(h)
+        .filter(|r| matches!(r.body(), Body::Limits { subject: s, .. } if s.as_ref() == subject))
+        .last()
+        .and_then(|r| h.seq_of(r.id()))
+        .unwrap_or(0)
+}
+
 /// The admin's "admins I know" (latest signed list; read by S15).
 pub fn admins_i_know(h: &Household) -> BTreeSet<PublicKey> {
     if h.restricted() {

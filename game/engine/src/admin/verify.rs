@@ -45,6 +45,10 @@ pub enum RecordError {
     Unreadable,
     /// A record with this id is already in the history: ignored.
     Duplicate,
+    /// A `limits` record made from a limit set that has since changed (another grown-up's change
+    /// came first), or one that names no set: refused, so the page can show the current state
+    /// (S10a review fix D-R8).
+    SettingsChanged,
 }
 
 impl RecordError {

@@ -151,7 +151,8 @@ fn a_second_self_signed_claim_fails() {
     let mut c_store = HouseholdStore::open(a.paths.clone());
     a.add(&first, Body::Revoke { record: id }).unwrap();
     let install = c_store.install_id();
-    let limits = sign_with(&first, &Request::new(&install, now(), Body::Limits { subject: None, off: Default::default(), guests: None }));
+    let body = Body::Limits { subject: None, off: Default::default(), guests: None };
+    let limits = sign_with(&first, &c_store.household().request(&install, now(), body));
     c_store.add_record(limits).unwrap();
     a.restart();
     assert!(!a.can(PlayerRef::Persona(child), Capability::NameTravels), "the revoke survived the other store's write");

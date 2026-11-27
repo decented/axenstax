@@ -115,6 +115,7 @@ pub fn note_line(note: &Note) -> String {
             E::Unreadable => UNREADABLE.to_string(),
             E::LockedForTheComputer => WHOLE_COMPUTER.to_string(),
             E::Duplicate => "That change is already saved.".to_string(),
+            E::SettingsChanged => "Another grown-up changed these settings. Check them again.".to_string(),
             E::Io(why) => format!("It couldn't be saved: {why}"),
             _ => "That record didn't match the one shown, so it wasn't kept.".to_string(),
         },

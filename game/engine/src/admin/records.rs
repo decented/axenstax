@@ -144,6 +144,11 @@ pub struct Request {
     pub install_id: String,
     pub created_at: u64,
     pub body: Body,
+    /// A `limits` record only: the sequence number of the limit set it replaces (0: none), so a
+    /// replacement made from a set that has since changed is refused (S10a review fix D-R8). Set
+    /// by [`Household::request`](super::Household::request); [`HouseholdStore::add_record`]
+    /// (super::HouseholdStore::add_record) refuses a `limits` record without one.
+    pub base: Option<u64>,
 }
 
 const T_ROLE: &str = "role";
@@ -159,10 +164,11 @@ const T_GUESTS: &str = "guests";
 const T_SWITCH: &str = "switch";
 const T_KNOW: &str = "know";
 const T_ASK: &str = "ask-each-time";
+const T_BASE: &str = "base";
 
 impl Request {
     pub fn new(install_id: &str, created_at: u64, body: Body) -> Request {
-        Request { install_id: install_id.to_string(), created_at, body }
+        Request { install_id: install_id.to_string(), created_at, body, base: None }
     }
 
     pub fn role(&self) -> Role {
@@ -218,6 +224,9 @@ impl Request {
                 }
                 if let Some(g) = guests {
                     rows.push(vec![T_GUESTS.to_string(), g.as_str().to_string()]);
+                }
+                if let Some(b) = self.base {
+                    rows.push(vec![T_BASE.to_string(), b.to_string()]);
                 }
             }
             Body::ApprovalSwitch { on } => {
@@ -359,6 +368,7 @@ pub(super) fn parse_request(ev: &Event, install_id: &str) -> Result<Request, Rec
         Some("no") => Ok(false),
         _ => Err(RecordError::Malformed("ask-each-time".into())),
     };
+    let mut base = None;
     let body = match role {
         Role::AdminClaim => Body::AdminClaim { ask_each_time: ask(one(&mut fields, T_ASK)?)? },
         Role::AdminAdd => Body::AdminAdd {
@@ -431,6 +441,9 @@ pub(super) fn parse_request(ev: &Event, install_id: &str) -> Result<Request, Rec
             if guests.is_some() && subject.is_some() {
                 return Err(RecordError::Malformed("guests for one persona".into()));
             }
+            base = one(&mut fields, T_BASE)?
+                .map(|b| b.parse::<u64>().map_err(|_| RecordError::Malformed("base".into())))
+                .transpose()?;
             Body::Limits { subject, off, guests }
         }
         Role::ApprovalSwitch => Body::ApprovalSwitch {
@@ -454,7 +467,7 @@ pub(super) fn parse_request(ev: &Event, install_id: &str) -> Result<Request, Rec
     if install != install_commitment(install_id) {
         return Err(RecordError::OtherInstall);
     }
-    let req = Request { install_id: install_id.to_string(), created_at: ev.created_at.as_secs(), body };
+    let req = Request { install_id: install_id.to_string(), created_at: ev.created_at.as_secs(), body, base };
     // The tags must be exactly the canonical ones (no reordering or duplicates hidden by parsing).
     if req.tag_rows() != rows {
         return Err(RecordError::Malformed("tags are not canonical".into()));

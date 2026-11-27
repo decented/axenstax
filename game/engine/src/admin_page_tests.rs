@@ -503,3 +503,49 @@ fn the_claim_question_is_never_asked_on_an_administered_machine() {
         assert!(!asked_file(dir).exists(), "never answered, so nothing is recorded");
     }
 }
+
+/// S10a review fix D-R8: two pages (two copies of the game) start from the same settings. One turns
+/// a switch off and signs; the other then signs a different change made from the old settings. That
+/// replacement is refused with "Another grown-up changed these settings. Check them again." and the
+/// first change stays; made again from the current settings it is kept. The same for the guests
+/// setting, which rides on the whole-computer limits.
+#[test]
+fn a_stale_limits_change_does_not_undo_another_grown_ups_change() {
+    for first_is_guests in [false, true] {
+        let admin = Keys::generate();
+        let mut f = claimed(if first_is_guests { "stale-guests" } else { "stale-limits" }, &admin);
+        let started = Arc::new(AtomicUsize::new(0));
+        let signer = LocalSigner { keys: admin.clone(), started, out: None };
+        let mut other = AdminPage::with(f.paths.clone(), Box::new(signer));
+        other.paired_for_test(admin.public_key());
+        let (h1, h2) = (f.page.household(), other.household());
+        let first = if first_is_guests { guests_set(&h1, GuestLevel::Off) } else { limits_toggled(&h1, None, Limit::TypedChat) };
+        assert!(f.page.show(first, now()));
+        assert!(other.show(limits_toggled(&h2, None, Limit::Railway), now()));
+        f.page.confirm();
+        f.page.tick(now());
+        assert_eq!(f.page.note(), Some(&Note::Saved));
+        other.confirm();
+        other.tick(now());
+        let note = other.note().cloned().expect("a note");
+        assert_eq!(note, Note::Refused(RecordError::SettingsChanged), "guests first: {first_is_guests}");
+        assert_eq!(admin_ui::note_line(&note), "Another grown-up changed these settings. Check them again.");
+        let h = other.household();
+        if first_is_guests {
+            assert_eq!(capability::guest_level(&h), GuestLevel::Off, "the first change stays");
+        } else {
+            assert!(capability::own_limits(&h, None).contains(&Limit::TypedChat), "the first change stays");
+        }
+        assert!(!capability::own_limits(&h, None).contains(&Limit::Railway), "the stale one was not kept");
+
+        // Made again from what is there now, it is kept beside the first.
+        sign(&mut other, limits_toggled(&h, None, Limit::Railway));
+        let h = other.household();
+        assert!(capability::own_limits(&h, None).contains(&Limit::Railway));
+        if first_is_guests {
+            assert_eq!(capability::guest_level(&h), GuestLevel::Off);
+        } else {
+            assert!(capability::own_limits(&h, None).contains(&Limit::TypedChat));
+        }
+    }
+}

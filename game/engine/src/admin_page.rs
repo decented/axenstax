@@ -186,6 +186,10 @@ pub struct AdminPage {
     generation: Arc<AtomicU64>,
     /// "I do" before the pairing existed: show the claim once it is paired.
     claim_after_pairing: bool,
+    /// The household as the page last read it ([`household`](Self::household)): what the page
+    /// shows is what a request is made against, so a limits record names the set its switches
+    /// were drawn from (D-R8).
+    seen: Option<Household>,
     shown: Option<Shown>,
     signing: Option<Shown>,
     note: Option<Note>,
@@ -212,6 +216,7 @@ impl AdminPage {
             pair_rx: None,
             generation: Arc::new(AtomicU64::new(0)),
             claim_after_pairing: false,
+            seen: None,
             shown: None,
             signing: None,
             note: None,
@@ -227,7 +232,9 @@ impl AdminPage {
 
     /// The household as it is on disk now (re-read when a file changed).
     pub fn household(&mut self) -> Household {
-        self.store().household().clone()
+        let h = self.store().household().clone();
+        self.seen = Some(h.clone());
+        h
     }
 
     pub fn pairing(&self) -> &Pairing {
@@ -263,7 +270,11 @@ impl AdminPage {
         self.clock = now.max(self.clock + 1);
         let install = self.store().install_id();
         let clock = self.clock;
-        self.store().household().request(&install, clock, body)
+        let h = match &self.seen {
+            Some(h) => h.clone(),
+            None => self.household(),
+        };
+        h.request(&install, clock, body)
     }
 
     /// Build the request for `body` and show it, waiting for the admin's yes. Nothing is signed.
@@ -318,6 +329,8 @@ impl AdminPage {
         self.poll_pairing(now);
         let Some(result) = self.signer.poll() else { return };
         let Some(shown) = self.signing.take() else { return };
+        // What the page read before is out of date once it writes (or tries to).
+        self.seen = None;
         self.note = Some(match result {
             Err(e) => Note::SignerFailed(e),
             Ok(ev) => match self.store().add_record(ev) {
