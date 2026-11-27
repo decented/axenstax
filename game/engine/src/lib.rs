@@ -600,6 +600,8 @@ mod discovery;
 mod lan_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod lan_ui;
+// Tier 3 S10a (G4b-1): the hosting panel's page (Spec B §7.7). Native only.
+mod hosting_panel;
 mod remote_client;
 mod remote_entities;
 mod entity_broadcast;
@@ -615,13 +617,10 @@ mod use_edits;
 mod item_actions;
 mod mob_interact;
 mod local_mob_click;
-// WebSocket transport — the dedicated-server pipe that BOTH the browser PWA and
-// the native client speak (browsers can't do QUIC). Native half here; the
-// browser half is `ws_transport_web` (wasm32-only).
+// WebSocket transport — the native client's pipe to a dedicated server. Native only: the web
+// build has no network join (Tier 3 S10a, decision 11), so it carries no WebSocket client.
 #[cfg(not(target_arch = "wasm32"))]
 mod ws_transport;
-#[cfg(target_arch = "wasm32")]
-mod ws_transport_web;
 // Headless dedicated-server entry point (`--server`). Native-only — it never
 // creates a window/renderer, so it runs on a GPU-less Docker host.
 #[cfg(not(target_arch = "wasm32"))]
@@ -703,6 +702,10 @@ mod test_harness;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod test_integration;
+// Tier 3 S10a (decision 11): the web build has no network join (reads the engine's own source).
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod web_rule_tests;
 // A headless Keep-world join probe: one `#[ignore]`d, env-driven test that joins a
 // Keep's AxeNStax world by room code through the real client path (see the module doc).
 #[cfg(test)]
@@ -1796,11 +1799,6 @@ pub(crate) struct GameState {
     /// `touch_input::TOUCH_PLATFORM` const, so the field must exist on every
     /// target for them to compile. On desktop nothing ever writes to it.
     pub(crate) touch: crate::touch_input::TouchInput,
-    /// One-shot guard for the dedicated-server auto-join. When the Docker-served
-    /// page sets `window.AXENSTAX_DEDICATED_WS`, the menu auto-joins that server
-    /// exactly once instead of waiting for a manual click.
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) dedicated_autojoin_done: bool,
     /// Per-frame render durations (seconds). Rolling ~5-second window — fed
     /// by `update_and_render`, consumed by the #44 debug-HUD FPS line (native +
     /// WASM).
@@ -2096,7 +2094,7 @@ pub(crate) struct GameState {
     /// variant by design (avoids exhaustive-match surgery). See `scenario.rs`.
     pub(crate) scenario: Option<crate::scenario::ScenarioState>,
     /// Kiosk / showcase config (Spec 2026-06-19 §8 Phase 2). Disabled in normal
-    /// play; on the web kiosk it is read from `ws_transport_web::showcase_config`.
+    /// play. (The web kiosk that once read it from the page left with the web join.)
     pub(crate) showcase: crate::showcase::ShowcaseConfig,
     /// The visiting guest's personal basket — EPHEMERAL (never saved).
     pub(crate) basket: crate::showcase::Basket,
@@ -2527,8 +2525,6 @@ impl GameState {
             window_inbox: Default::default(),
             pending_mined: Vec::new(),
             touch: crate::touch_input::TouchInput::new(),
-            #[cfg(target_arch = "wasm32")]
-            dedicated_autojoin_done: false,
             frame_samples: std::collections::VecDeque::with_capacity(300),
             last_frame_instant: None,
             last_menu_frame: None,

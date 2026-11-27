@@ -2174,6 +2174,28 @@ impl HostedServer {
         self.operator_comms = level;
     }
 
+    /// The operator controls in force on this world, for the hosting panel (Spec B §7.7): sign-in,
+    /// the allow list, how many are blocked, the chat level and whether the world is closed to
+    /// joiners. A read of the live policy, so the page cannot disagree with what admission does.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn hosting_view(&self) -> crate::hosting_panel::HostingView {
+        crate::hosting_panel::HostingView::new(
+            self.require_signin,
+            &self.allow,
+            self.blocklist.len(),
+            self.operator_comms,
+            self.closed_to_joiners,
+        )
+    }
+
+    /// The hosting panel's chat choice: the operator may only tighten, so a level looser than the
+    /// one in force changes nothing. Takes effect for players who join after it; the host's own seat
+    /// is re-resolved by [`Self::resolve_host_seat_chat_now`]. Native-only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn tighten_chat_level(&mut self, asked: crate::comms::CommsLevel) {
+        self.operator_comms = crate::hosting_panel::tightened(self.operator_comms, asked);
+    }
+
     /// Tier 3 S10a (G3b-1, decision 7): re-resolve the host seat's chat level and tier map from
     /// `household` as it stands, at once (a revoke, a limit or an approval). Seat 0 only, and only
     /// where it was given chat at the start (a verified persona on a world others can join).
@@ -10415,6 +10437,56 @@ pub(crate) mod tests {
         rig.add(&admin, crate::admin::Body::Limits { subject: Some(child), off, guests: None }).unwrap();
         hs.resolve_host_seat_chat(rig.store.household(), &book, None, now);
         assert_eq!(hs.server.players[0].comms.level, CommsLevel::Blocked);
+    }
+
+    /// Spec B §7.7 (decision 14): the hosting panel carries every operator control that is built
+    /// (sign-in, the allow list, the block list, the chat level and `standing_deeds`), reads each from
+    /// the live world, and its chat choice only tightens. A control left off the page, a page that
+    /// reads somewhere else than the world, or a chat button that loosens fails here.
+    #[test]
+    fn the_hosting_panel_reaches_every_built_operator_control() {
+        use crate::comms::CommsLevel;
+        use crate::hosting_panel::{self as panel, Control};
+        // The built set is §7.7's: sign-in, the allow and block lists, chat level, standing_deeds.
+        assert_eq!(
+            panel::CONTROLS.map(Control::label),
+            ["Sign-in", "Allow list", "Block list", "Chat level", "Deeds to become of a place"]
+        );
+
+        let mut hs = start_room_test_server("hosting-panel", 1);
+        let (a, b, c) = ([1u8; 32], [2u8; 32], [3u8; 32]);
+        hs.set_access_policy(true, crate::access_policy::Allow::only([a, b]), vec![c]);
+        let view = hs.hosting_view();
+        assert!(view.signin_required);
+        assert_eq!(view.allow_text(), "on, 2 listed", "the allow list is the world's own");
+        assert_eq!(view.block_text(), "1 blocked", "and so is the block list");
+        assert_eq!(view.chat, CommsLevel::Anyone, "an operator who has not tightened");
+
+        let mut deeds = 3u8;
+        let text = crate::hosting_panel::tests::drawn(Some(&view), &mut deeds);
+        for control in panel::CONTROLS {
+            assert!(text.iter().any(|t| t == control.label()), "{control:?} has a row: {text:?}");
+        }
+        for value in ["required", "on, 2 listed", "1 blocked", "everyone in the world", "3"] {
+            assert!(text.iter().any(|t| t == value), "the row value {value:?} is shown: {text:?}");
+        }
+
+        // The chat choice reaches the world, tighten only.
+        hs.tighten_chat_level(CommsLevel::Approved);
+        assert_eq!(hs.hosting_view().chat, CommsLevel::Approved);
+        hs.tighten_chat_level(CommsLevel::Anyone);
+        assert_eq!(hs.hosting_view().chat, CommsLevel::Approved, "a looser ask changes nothing");
+        hs.tighten_chat_level(CommsLevel::Blocked);
+        assert_eq!(hs.hosting_view().chat, CommsLevel::Blocked);
+
+        // A world closed by its host's household says so; the page reads that from the world too.
+        assert!(!view.closed);
+        hs.close_to_joiners();
+        let closed = hs.hosting_view();
+        assert!(closed.closed);
+        assert_eq!(closed.allow_text(), "on, nobody listed (nobody can join)");
+        let text = crate::hosting_panel::tests::drawn(Some(&closed), &mut deeds);
+        assert!(text.iter().any(|t| t == panel::CLOSED), "the closed line is shown: {text:?}");
     }
 
     #[test]

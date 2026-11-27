@@ -22,6 +22,10 @@
 //   Node subprocess), guardian copy (NIP-17 over the family's relays), the
 //   guardian policy file, and the custom URL scheme.
 //
+//   It also checks that no admin code and no network join reached the build
+//   (Tier 3 S10a, decision 11): the household's file names, the whole-computer
+//   record's path, and the markers only the removed browser join carried.
+//
 //   It also checks the feedback channel: the game has NO /bug, /idea
 //   or mailbox. Markers are specific (never the bare word "mailbox" — wgpu's
 //   `PresentMode::Mailbox` contains it). A second pass looks at the game site's
@@ -69,6 +73,17 @@ const FORBIDDEN = [
   ["axenstax://keep", "Keep invite links and My Keeps are native only — the web build is the anonymous local taster"],
   ["signet:contacts:proj:", "Signet contacts sync (signet/contacts_wire) is native only"],
   ["signet-contacts:pairing-code:v1", "Signet contacts pairing is native only"],
+  // Tier 3 S10a: the machine admin's records are native only (`admin.rs` and friends compile out of
+  // wasm by a file-level cfg), and the web build has no network join (decision 11): a browser cannot
+  // tell a local server from a stranger's same-origin one, so the wasm "Join Game" arm, the kiosk
+  // auto-join and the browser's WebSocket client are gone.
+  ["admin.json", "the household's admin record is a native profile file — no admin code reaches the web build"],
+  ["grants.json", "the household's grants file is a native profile file — no admin code reaches the web build"],
+  ["admin_session.json", "the permissions pairing's session file is native only — no admin code reaches the web build"],
+  ["/etc/axenstax", "the whole-computer admin record's Linux path is native only — no admin code reaches the web build"],
+  ["AXENSTAX_DEDICATED_WS", "the page global the web auto-join read — the web build has no network join"],
+  ["Dedicated-server page detected", "the web kiosk auto-join's log line — the web build has no network join"],
+  ["WebSocket::new(", "the browser WebSocket client — the web build has no network join"],
   // The feedback channel — removed (web 2026-10-01, native 2026-11-01).
   ["AxeMailbox", "the web lobby mailbox (mailbox.js) was removed — no feedback channel on web"],
   ["AxeNip59", "the web NIP-59 gift-wrap helper (nip59.js) was removed — no feedback channel on web"],

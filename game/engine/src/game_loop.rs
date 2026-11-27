@@ -10131,29 +10131,9 @@ impl super::GameState {
                 }
             }
 
-            // Dedicated-server page (Docker): a one-shot auto-join. When the
-            // served page sets `window.AXENSTAX_DEDICATED_WS`, opening the URL
-            // drops the player straight into that server's world instead of
-            // requiring a manual Join click. Web-only; inert for the solo PWA.
-            #[cfg(target_arch = "wasm32")]
-            if matches!(action, crate::menu::MenuAction::None)
-                && self.remote_client.is_none()
-                && !self.dedicated_autojoin_done
-            {
-                self.dedicated_autojoin_done = true;
-                if let Some(url) = crate::ws_transport_web::dedicated_server_url() {
-                    // Read kiosk flags from the served page (inert if unset).
-                    self.showcase = crate::ws_transport_web::showcase_config();
-                    if self.showcase.enabled {
-                        log::info!("Showcase kiosk armed: {:?}", self.showcase);
-                        // Safe default for an anonymous public kiosk (spec §13 #4):
-                        // read-only Adventure so a guest can't grief the gallery.
-                        self.play_mode = crate::play_mode::PlayMode::Adventure;
-                    }
-                    log::info!("Dedicated-server page detected — auto-joining {url}");
-                    action = crate::menu::MenuAction::JoinGame(url);
-                }
-            }
+            // Tier 3 S10a (decision 11): the web build has no network join. A browser cannot tell a
+            // local server from a stranger's same-origin one, so there is no "Join Game" arm and no
+            // kiosk auto-join here; only the native arms below join anything.
 
             // Handle actions that need mutable access to menu_state
             let mut load_world = None;
@@ -10465,50 +10445,6 @@ impl super::GameState {
                             menu_state.notice =
                                 Some(crate::lan_host::join_failure_notice(&address, &e));
                         }
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                crate::menu::MenuAction::JoinGame(address) => {
-                    log::info!("Joining server at: {address}");
-                    // The browser can only speak WebSocket. Accept a ws/wss URL
-                    // as-is; a bare host becomes `wss://host/ws` (the Caddy front).
-                    // C1 — split any `#op=npub` pin and the friendly `axenstax://`
-                    // scheme. The browser can't verify the proof yet (verification
-                    // needs the native nostr crate), so the pin is threaded but
-                    // unused here; native clients enforce it.
-                    let raw = address.trim();
-                    let (base, op_pin) = match raw.split_once("#op=") {
-                        Some((b, np)) => (b.trim(), Some(np.trim().to_string())),
-                        None => (raw, None),
-                    };
-                    let base = base.strip_prefix("axenstax://").unwrap_or(base);
-                    let url = if base.starts_with("ws://") || base.starts_with("wss://") {
-                        base.to_string()
-                    } else {
-                        format!("wss://{base}/ws")
-                    };
-                    // Phase 4: if the page holds a sign-capable Signet signer,
-                    // join AUTHENTICATED (wait for the challenge → sign via the JS
-                    // bridge → send the signed JoinRequest). The dedicated-server
-                    // guest-boot page has no signer, so it stays a guest join.
-                    let connect_result = if crate::wasm_auth::has_js_signer() {
-                        crate::remote_client::RemoteClient::connect_websocket_authed(
-                            &url,
-                            "Player",
-                            crate::wasm_auth::js_sign_driver(),
-                            op_pin,
-                        )
-                    } else {
-                        crate::remote_client::RemoteClient::connect_websocket(&url, "Player", op_pin)
-                    };
-                    match connect_result {
-                        Ok(client) => {
-                            log::info!("Connecting to {url}…");
-                            self.remote_client = Some(client);
-                            // Terrain regenerates from the seed in JoinAccept (G3).
-                            load_world = Some("remote_game".to_string());
-                        }
-                        Err(e) => log::error!("Failed to connect: {e}"),
                     }
                 }
                 crate::menu::MenuAction::PlayScenario { def } => {
@@ -11461,15 +11397,25 @@ impl super::GameState {
             if clicked != -1 || !self.handover_holds_play() {
                 self.difficulty = difficulty;
             }
-            // T2-10: while this machine hosts a game, show its room code.
+            // T2-10: while this machine hosts a game, show its room code. Tier 3 S10a (G4b-1): both
+            // hosting panels carry the one hosting page (Spec B §7.7); a chat level the host asks
+            // for is only ever stricter, and reaches the host's own seat at once.
             #[cfg(not(target_arch = "wasm32"))]
-            if let (Some(room), Some(hs)) = (self.lan_host.as_ref(), self.hosted_server.as_ref())
-                && let Some(view) = room.view(hs)
             {
-                crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &view, hs.occupancy(), &mut self.standing_deeds);
-            } else if self.lan_host.is_none() && self.online_host.is_some() {
-                // Tier 3 S2 (T §7.2): an online host has no room code to show, but the same choice.
-                crate::lan_ui::draw_online_host_panel(&self.renderer.egui.ctx, &mut self.standing_deeds);
+                let view = self.hosted_server.as_ref().map(|hs| hs.hosting_view());
+                let mut asked = None;
+                if let (Some(room), Some(hs), Some(v)) = (self.lan_host.as_ref(), self.hosted_server.as_ref(), view.as_ref())
+                    && let Some(rv) = room.view(hs)
+                {
+                    asked = crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &rv, hs.occupancy(), &mut self.standing_deeds, Some(v));
+                } else if self.lan_host.is_none() && self.online_host.is_some() {
+                    // Tier 3 S2 (T §7.2): an online host has no room code to show, but the same page.
+                    asked = crate::lan_ui::draw_online_host_panel(&self.renderer.egui.ctx, &mut self.standing_deeds, view.as_ref());
+                }
+                if let (Some(level), Some(hs)) = (asked, self.hosted_server.as_mut()) {
+                    hs.tighten_chat_level(level);
+                    hs.resolve_host_seat_chat_now();
+                }
             }
 
             match clicked {

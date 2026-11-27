@@ -241,31 +241,41 @@ pub fn draw_standing_deeds_row(ui: &mut egui::Ui, value: &mut u8) -> bool {
     *value != before
 }
 
-/// The panel an online host sees in the pause menu (Tier 3 T §7.2): its one choice, the
-/// `standing_deeds` control. (A LAN host's is the row in [`draw_host_panel`].)
-pub fn draw_online_host_panel(ctx: &egui::Context, standing_deeds: &mut u8) {
+/// The panel an online host sees in the pause menu: the hosting panel's page
+/// ([`crate::hosting_panel`]), with the `standing_deeds` control (Tier 3 T §7.2). Returns a stricter
+/// chat level the host asked for.
+pub fn draw_online_host_panel(
+    ctx: &egui::Context,
+    standing_deeds: &mut u8,
+    view: Option<&crate::hosting_panel::HostingView>,
+) -> Option<crate::comms::CommsLevel> {
     egui::Area::new(egui::Id::new("online_host_panel"))
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -28.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width(420.0);
-                ui.label(egui::RichText::new("Hosting online").strong().size(15.0));
-                draw_standing_deeds_row(ui, standing_deeds);
-            });
-        });
+            egui::Frame::popup(ui.style())
+                .show(ui, |ui| {
+                    ui.set_max_width(420.0);
+                    ui.label(egui::RichText::new("Hosting online").strong().size(15.0));
+                    crate::hosting_panel::draw_page(ui, view, standing_deeds)
+                })
+                .inner
+        })
+        .inner
 }
 
 /// The pause-menu panel shown while this machine hosts: the room code, whether
-/// it is published, how full the world is, a copy button, and the host's one choice, how many
-/// deeds make a guest of a place (`standing_deeds`).
+/// it is published, how full the world is, a copy button, and the hosting panel's page
+/// ([`crate::hosting_panel`]): sign-in, the allow and block lists, the chat level and how many
+/// deeds make a guest of a place (`standing_deeds`). Returns a stricter chat level the host asked for.
 pub fn draw_host_panel(
     ctx: &egui::Context,
     access: &HostAccess,
     room: &RoomView,
     players: (usize, usize),
     standing_deeds: &mut u8,
-) {
+    view: Option<&crate::hosting_panel::HostingView>,
+) -> Option<crate::comms::CommsLevel> {
     egui::Area::new(egui::Id::new("lan_host_panel"))
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -28.0))
         .order(egui::Order::Foreground)
@@ -296,9 +306,11 @@ pub fn draw_host_panel(
                 });
                 ui.label(egui::RichText::new(code_status_line(room.status)).size(12.0));
                 ui.add_space(4.0);
-                draw_standing_deeds_row(ui, standing_deeds);
-            });
-        });
+                crate::hosting_panel::draw_page(ui, view, standing_deeds)
+            })
+            .inner
+        })
+        .inner
 }
 
 #[cfg(test)]
@@ -429,7 +441,7 @@ mod tests {
                     screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))),
                     ..Default::default()
                 });
-                draw_host_panel(&ctx, &access, &RoomView { code: "KMT RWX".into(), status }, (1, 5), &mut 2);
+                let _ = draw_host_panel(&ctx, &access, &RoomView { code: "KMT RWX".into(), status }, (1, 5), &mut 2, None);
                 let _ = ctx.end_pass();
             }
         }

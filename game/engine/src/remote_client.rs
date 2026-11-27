@@ -862,22 +862,18 @@ impl RemoteClient {
         )
     }
 
-    /// Connect to a dedicated server over WebSocket as a **guest** — the path
-    /// the browser PWA (which has no signer) and a signed-out native client use
-    /// (browsers can't speak QUIC). A sign-in-required server — every dedicated
-    /// server by default — refuses it. `url` is `ws://host:port` (native) or
-    /// `wss://host/ws` (browser, via the Caddy front).
+    /// Connect to a dedicated server over WebSocket as a **guest** — the path a signed-out
+    /// native client uses. A sign-in-required server — every dedicated server by default —
+    /// refuses it. `url` is `ws://host:port` or `wss://host/ws`. Native only: the web build has
+    /// no network join (Tier 3 S10a, decision 11).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn connect_websocket(
         url: &str,
         player_name: &str,
         pinned_op_npub: Option<String>,
     ) -> Result<Self, String> {
-        #[cfg(not(target_arch = "wasm32"))]
         let transport: Box<dyn ClientTransport> =
             Box::new(crate::ws_transport::connect_ws(url)?);
-        #[cfg(target_arch = "wasm32")]
-        let transport: Box<dyn ClientTransport> =
-            Box::new(crate::ws_transport_web::connect_ws(url)?);
         log::info!("Connecting to server at {url} (WebSocket, guest)...");
         Ok(Self::from_transport(
             transport,
@@ -887,28 +883,23 @@ impl RemoteClient {
     }
 
     /// Connect to a dedicated server over WebSocket with **verified identity**
-    /// (browser + native). Like `connect_websocket` but defers the JoinRequest
-    /// until the challenge arrives, then signs via `driver(nonce, origin)`. The
-    /// web driver bridges to the page's Signet signer (4b); on any signer error
+    /// (native only). Like `connect_websocket` but defers the JoinRequest
+    /// until the challenge arrives, then signs via `driver(nonce, origin)`. On any signer error
     /// the caller may fall back to a guest `connect_websocket`.
     /// Live callers: the native `ws://` / `axenstax://` joins in game_loop.rs
-    /// (signed by the restored bunker via `native_join_sign_driver`) and the
-    /// wasm join path. WebSocket has no channel binding, so the joiner signs
+    /// (signed by the restored bunker via `native_join_sign_driver`). WebSocket has no channel binding, so the joiner signs
     /// `axenstax-join:ws-host:<the host it dialled>` (v66) and declares that
     /// host in the JoinRequest; a server with `--public-host` refuses any other
     /// host (Spec 04 §1.8.1). `url` must be the address actually dialled.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn connect_websocket_authed(
         url: &str,
         player_name: &str,
         driver: SignDriverFn,
         pinned_op_npub: Option<String>,
     ) -> Result<Self, String> {
-        #[cfg(not(target_arch = "wasm32"))]
         let transport: Box<dyn ClientTransport> =
             Box::new(crate::ws_transport::connect_ws(url)?);
-        #[cfg(target_arch = "wasm32")]
-        let transport: Box<dyn ClientTransport> =
-            Box::new(crate::ws_transport_web::connect_ws(url)?);
         log::info!("Connecting to server at {url} (WebSocket, authed)...");
         Ok(Self::from_transport_authed(
             transport,
