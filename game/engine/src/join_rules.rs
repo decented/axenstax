@@ -300,14 +300,72 @@ fn in_my_book(here: &Here, host: &[u8; 32]) -> Result<(), &'static str> {
     Err(if a_friend { crate::persona_gate::CONTACT_NEEDS_YES } else { HOST_NOT_A_FRIEND })
 }
 
-/// [`verdict`] on this machine now. What every arm in the game loop calls.
+/// [`verdict`] on this machine now. What every arm in the game loop calls. A join arm that goes
+/// ahead is remembered as the visit's arm ([`visit_arm`]), so the household watch can ask it again.
 pub fn gate(arm: Arm) -> Result<(), &'static str> {
-    verdict(arm, &Here::now())
+    let answer = verdict(arm, &Here::now());
+    if answer.is_ok() && !is_hosting(arm) {
+        remember_visit(arm);
+    }
+    answer
 }
 
-/// [`at_ready`] on this machine now. What the game loop's `JoinStep::Ready` calls.
+/// [`at_ready`] on this machine now. What the game loop's `JoinStep::Ready` calls. A join that goes
+/// ahead is remembered under the arm it was let in by (the verified host, or the continued one).
 pub fn ready_gate(chosen: Option<[u8; 32]>, verified: [u8; 32], continued: bool) -> Result<(), &'static str> {
-    at_ready(chosen, verified, continued, &Here::now())
+    let answer = at_ready(chosen, verified, continued, &Here::now());
+    if answer.is_ok() {
+        remember_visit(if chosen == Some(verified) {
+            Arm::OnlineHost { host: verified }
+        } else {
+            Arm::ContinuedHost { host: verified }
+        });
+    }
+    answer
+}
+
+// ─── Live revocation (D-G2b-5, Tier 3 S10a G3b-1) ───────────────────────────
+
+/// What a player whose visit a grown-up's change ended is told (D-G2b-5, verbatim).
+pub const VISIT_ENDED: &str = "A grown-up on this computer changed who you can play with.";
+
+fn is_hosting(arm: Arm) -> bool {
+    matches!(arm, Arm::HostGame | Arm::HostOnline | Arm::Reinvite)
+}
+
+static VISIT: std::sync::Mutex<Option<Arm>> = std::sync::Mutex::new(None);
+
+fn remember_visit(arm: Arm) {
+    if let Ok(mut v) = VISIT.lock() {
+        *v = Some(arm);
+    }
+}
+
+/// The arm the latest join that went ahead was let in by (the visit in progress, or the join still
+/// connecting). Read by the game loop only while it is visiting or joining.
+pub fn visit_arm() -> Option<Arm> {
+    VISIT.lock().ok().and_then(|v| *v)
+}
+
+/// Whether a visit let in by `visit` must end now: its arm, asked again against the household as
+/// it stands (the player's own permission to play elsewhere, and the host it is visiting).
+pub fn visit_refused(visit: Option<Arm>, here: &Here) -> Option<&'static str> {
+    let arm = visit?;
+    verdict(arm, here).err().map(|_| VISIT_ENDED)
+}
+
+/// What a host whose world a grown-up's change closed to visitors is told.
+pub const HOSTING_ENDED: &str =
+    "A grown-up on this computer changed who you can play with, so your world is closed to visitors.";
+
+/// Whether a world this player hosts for others must close to joiners now: "host for others" asked
+/// again, and the owner's permission to play here (`owner_signed_out`: the household watch has
+/// just signed the host out). `online` is hosting by contact; otherwise "Host Game".
+pub fn hosting_refused(online: bool, owner_signed_out: bool, here: &Here) -> Option<&'static str> {
+    if owner_signed_out {
+        return Some(HOSTING_ENDED);
+    }
+    verdict(if online { Arm::HostOnline } else { Arm::HostGame }, here).err().map(|_| HOSTING_ENDED)
 }
 
 /// The limit "send Plans out to files", for whoever is signed in on `household`: a world file

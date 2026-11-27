@@ -811,3 +811,75 @@ fn two_signed_in_non_contacts_play_on_an_allowed_lan() {
     let transport = dial_lan(&mut server, &cfg);
     signed_join_is_seated(&mut server, transport, joiner);
 }
+
+/// Tier 3 S10a (G3b-1, D-G2b-5): an admin turns "host for others" off while a friend is in the
+/// host's world. At the household watch's next tick the world closes to joiners: the friend is
+/// released, a book push in the same breath does not reopen it, and the friend's rejoin is
+/// refused. The close is said once.
+#[test]
+fn a_revoke_while_hosting_closes_the_door_and_drops_joiners() {
+    use crate::capability::Limit;
+    use crate::game_loop::close_hosting_if_refused;
+    use crate::join_rules::{Here, HOSTING_ENDED};
+    let hub = FakeRelayHub::new();
+    let cfg = test_cfg();
+    let mut house = HostHouse::new();
+    // The host is this machine's admin, so its own book needs nobody's yes at the code door.
+    let host_keys = house.host.clone();
+    house.rig.claim(&host_keys).unwrap();
+    let mut server = start_host(&house, |room| {
+        host_with_relay(&cfg, &Identity::ephemeral(), room, Some(Box::new(hub.client())))
+    });
+    let code = server.fray_room().expect("a Fray room").handle().code().to_string();
+    let typed = decented_net::room::display_code(&code);
+    let friend = Keys::generate();
+    let friend_pk = friend.public_key().to_bytes();
+    house.befriend(&friend);
+    let join = PendingJoin::over(join_with_relay(&cfg, &Identity::ephemeral(), &typed, Box::new(hub.client())), typed.clone());
+    let transport = reach_host(&mut server, join);
+    let mut client = RemoteClient::connect_authed_on_transport(
+        Box::new(transport),
+        "Friend",
+        driver(friend.clone(), Arc::new(Mutex::new(None)), None),
+        None,
+    );
+    settle(&mut server, &mut client);
+    assert!(client.is_connected(), "joined: {}", state_name(&client.state));
+    let here = |house: &mut HostHouse| {
+        let book = house.book.lock().unwrap().clone();
+        Here::of(house.rig.store.household().clone(), Some(house.host.public_key()), book, crate::admin::test_rig::now())
+    };
+
+    assert_eq!(close_hosting_if_refused(&here(&mut house), false, false, Some(&mut server)), None, "nothing changed");
+    let off = [Limit::HostForOthers].into_iter().collect();
+    house.rig.add(&host_keys, Body::Limits { subject: None, off, guests: None }).unwrap();
+    assert_eq!(close_hosting_if_refused(&here(&mut house), false, false, Some(&mut server)), Some(HOSTING_ENDED));
+    server.tick();
+    let deadline = Instant::now() + WAIT;
+    while client.is_connected() && Instant::now() < deadline {
+        server.tick();
+        client.poll();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        server.server.players.iter().all(|p| !(p.connected && p.verified_pubkey == Some(friend_pk))),
+        "the friend is out of the world"
+    );
+    assert!(!client.is_connected(), "the friend's client was let go: {}", state_name(&client.state));
+
+    // The contacts sync pushes the book again: still closed.
+    crate::game_loop::push_book_to_hosted_world(None, Some(&mut server), &[], &crate::contacts::SignetBlocks::Known(Vec::new()));
+    server.tick();
+    let join = PendingJoin::over(join_with_relay(&cfg, &Identity::ephemeral(), &typed, Box::new(hub.client())), typed);
+    let transport = reach_host(&mut server, join);
+    let mut again = RemoteClient::connect_authed_on_transport(
+        Box::new(transport),
+        "Friend",
+        driver(friend, Arc::new(Mutex::new(None)), None),
+        None,
+    );
+    settle(&mut server, &mut again);
+    assert!(matches!(again.state, ConnectionState::Failed(_)), "the rejoin is refused: {}", state_name(&again.state));
+    assert!(server.server.players.iter().all(|p| !(p.connected && p.verified_pubkey == Some(friend_pk))));
+    assert_eq!(close_hosting_if_refused(&here(&mut house), false, false, Some(&mut server)), None, "said once");
+}

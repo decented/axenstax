@@ -324,3 +324,100 @@ fn the_host_limit_holds_at_both_host_actions_and_the_reinvite() {
         assert_eq!(verdict(arm, &here(&mut h.rig, admin, Vec::new())), Err(NO_HOSTING), "{arm:?}, machine-wide");
     }
 }
+
+// ─── Live revocation (S10a G3b-1, D-G2b-5) ──────────────────────────────────
+
+/// A child visiting `host`, a friend the admin approved for them.
+fn visiting(name: &str) -> (House, PublicKey, Vec<Contact>, Option<Arm>) {
+    let mut h = administered(name);
+    let host = Keys::generate().public_key();
+    h.rig.add(&h.admin, Body::Approve { subject: h.child, contact: Some(host) }).unwrap();
+    let book = vec![friend(host.to_bytes(), Tier::Kith)];
+    (h, host, book, Some(Arm::OnlineHost { host: host.to_bytes() }))
+}
+
+#[test]
+fn a_revoke_mid_visit_disconnects() {
+    // The child's own permission to play elsewhere goes (the play limit), mid-visit.
+    let (mut h, host, book, visit) = visiting("g3b-mid-visit");
+    let child = h.child;
+    assert_eq!(visit_refused(visit, &here(&mut h.rig, Some(child), book.clone())), None, "the visit goes on");
+    assert_eq!(visit_refused(None, &here(&mut h.rig, Some(child), book.clone())), None, "no visit, nothing to end");
+    h.rig.add(&h.admin, Body::Limits { subject: Some(child), off: off(Limit::PlayOthersWorlds), guests: None }).unwrap();
+    let now_here = here(&mut h.rig, Some(child), book.clone());
+    assert_eq!(visit_refused(visit, &now_here), Some(VISIT_ENDED));
+    for arm in [Arm::PinnedServer { operator: host.to_bytes() }, Arm::ContinuedHost { host: host.to_bytes() }] {
+        assert_eq!(visit_refused(Some(arm), &now_here), Some(VISIT_ENDED), "{arm:?}");
+    }
+
+    // The child's approval to play here is withdrawn: the household watch signs them out (the gate
+    // says NeedsYes), and signed out they have no book.
+    let (mut h, _host, book, visit) = visiting("g3b-mid-visit-signout");
+    let child = h.child;
+    let approval = h
+        .rig
+        .store
+        .household()
+        .records()
+        .iter()
+        .find(|r| matches!(r.body(), Body::Approve { subject, contact: None } if *subject == child))
+        .map(|r| r.id())
+        .unwrap();
+    assert_eq!(visit_refused(visit, &here(&mut h.rig, Some(child), book)), None);
+    h.rig.add(&h.admin, Body::Revoke { record: approval }).unwrap();
+    assert!(matches!(crate::persona_gate::verdict(h.rig.store.household(), &child), crate::persona_gate::Verdict::NeedsYes));
+    assert_eq!(visit_refused(visit, &here(&mut h.rig, None, Vec::new())), Some(VISIT_ENDED));
+    for arm in UNPROVEN {
+        assert_eq!(visit_refused(Some(arm), &here(&mut h.rig, None, Vec::new())), Some(VISIT_ENDED), "{arm:?}");
+    }
+
+    // On a machine with no admin a visit is left as it is.
+    let mut open = Rig::new("g3b-mid-visit-open");
+    let friend_pk = Keys::generate().public_key();
+    let open_here = here(&mut open, Some(Keys::generate().public_key()), vec![friend(friend_pk.to_bytes(), Tier::Kin)]);
+    for arm in [Arm::OnlineHost { host: friend_pk.to_bytes() }, Arm::RoomCode, Arm::Keep, Arm::UnpinnedAddress] {
+        assert_eq!(visit_refused(Some(arm), &open_here), None, "{arm:?}");
+    }
+}
+
+#[test]
+fn a_revoke_of_the_host_contact_mid_visit_disconnects() {
+    let (mut h, host, book, visit) = visiting("g3b-host-revoked");
+    let child = h.child;
+    let approval = h
+        .rig
+        .store
+        .household()
+        .records()
+        .iter()
+        .find(|r| matches!(r.body(), Body::Approve { contact: Some(c), .. } if *c == host))
+        .map(|r| r.id())
+        .unwrap();
+    let pinned = Some(Arm::PinnedServer { operator: host.to_bytes() });
+    assert_eq!(visit_refused(visit, &here(&mut h.rig, Some(child), book.clone())), None);
+    assert_eq!(visit_refused(pinned, &here(&mut h.rig, Some(child), book.clone())), None);
+    h.rig.add(&h.admin, Body::Revoke { record: approval }).unwrap();
+    let now_here = here(&mut h.rig, Some(child), book.clone());
+    assert_eq!(visit_refused(visit, &now_here), Some(VISIT_ENDED), "the host no longer counts");
+    assert_eq!(visit_refused(pinned, &now_here), Some(VISIT_ENDED), "a pinned operator, the same");
+    // The play limit was never touched: it is the host's approval that ended it.
+    assert!(capability::allowed(h.rig.store.household(), &PlayerRef::Persona(child), Limit::PlayOthersWorlds));
+    // The admin's own visit is not the household's to end.
+    let admin = h.admin.public_key();
+    let admins_book = vec![friend(host.to_bytes(), Tier::Kith)];
+    assert_eq!(visit_refused(visit, &here(&mut h.rig, Some(admin), admins_book)), None);
+}
+
+#[test]
+fn hosting_is_asked_again_for_host_for_others_and_the_owners_sign_in() {
+    let mut h = administered("g3b-hosting-rule");
+    let child = h.child;
+    for online in [false, true] {
+        assert_eq!(hosting_refused(online, false, &here(&mut h.rig, Some(child), Vec::new())), None);
+        assert_eq!(hosting_refused(online, true, &here(&mut h.rig, Some(child), Vec::new())), Some(HOSTING_ENDED));
+    }
+    h.rig.add(&h.admin, Body::Limits { subject: Some(child), off: off(Limit::HostForOthers), guests: None }).unwrap();
+    for online in [false, true] {
+        assert_eq!(hosting_refused(online, false, &here(&mut h.rig, Some(child), Vec::new())), Some(HOSTING_ENDED));
+    }
+}

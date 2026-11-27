@@ -593,6 +593,22 @@ pub(crate) fn push_book_to_hosted_world(
     server.set_access_policy(true, list, blocklist);
 }
 
+/// Tier 3 S10a (G3b-1, D-G2b-5): close `server` to joiners if the household no longer lets its
+/// owner host for others (or signed the owner out). Says why, once: a world already closed is
+/// left as it is. `online` is hosting by contact.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn close_hosting_if_refused(
+    here: &crate::join_rules::Here,
+    owner_signed_out: bool,
+    online: bool,
+    server: Option<&mut crate::hosted_server::HostedServer>,
+) -> Option<&'static str> {
+    let server = server.filter(|s| s.accepts_joiners() && !s.is_closed_to_joiners())?;
+    let why = crate::join_rules::hosting_refused(online, owner_signed_out, here)?;
+    server.close_to_joiners();
+    Some(why)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl super::GameState {
     /// Epoch seconds. Every online payload is stamped in unix time (the relay
@@ -997,6 +1013,10 @@ impl super::GameState {
             let (book, blocked) = crate::contacts::load_local_book_with_blocks();
             push_book_to_hosted_world(self.online_host.as_mut(), self.hosted_server.as_mut(), &book, &blocked);
         }
+        // Tier 3 S10a (G3b-1, decision 7 and D-G2b-5): a revoke bites now, not at the next use.
+        if household.policy_changed || household.book_changed || household.signed_out.is_some() {
+            self.after_household_change(household.signed_out.is_some());
+        }
 
         // 0 — Signet contacts sync changed the book (a newer snapshot, a
         // revocation, a disconnect): the column re-reads it, and a world being
@@ -1340,6 +1360,44 @@ impl super::GameState {
             Some(path) => crate::keeps::settle(client, &mut self.pending_keep, &path, crate::keeps::unix_now()),
             // Signed out: a Keep refuses guests, and nothing is kept for one.
             None => self.pending_keep = None,
+        }
+    }
+
+    /// Tier 3 S10a (G3b-1, decision 7 and D-G2b-5): the household changed. The host seat's chat
+    /// is re-resolved at once; a visit (or a join still connecting) whose arm no longer goes ahead
+    /// ends, with the plain line; a world hosted for others that its owner may no longer host
+    /// closes to joiners (and stops answering online).
+    fn after_household_change(&mut self, owner_signed_out: bool) {
+        if let Some(server) = self.hosted_server.as_mut() {
+            server.resolve_host_seat_chat_now();
+        }
+        let here = crate::join_rules::Here::now();
+        let joining = self.online_join.is_some()
+            || matches!(
+                self.online_prep.as_ref().map(|p| &p.intent),
+                Some(crate::online_prep::OnlineIntent::Join { .. })
+            );
+        if (self.remote_client.is_some() || joining)
+            && let Some(why) = crate::join_rules::visit_refused(crate::join_rules::visit_arm(), &here)
+        {
+            if joining {
+                crate::online_prep::retire(self.online_join.take());
+                self.online_prep = None;
+                if let Some(lease) = self.upnp_lease.take() {
+                    lease.release();
+                }
+            }
+            if self.remote_client.is_some() {
+                self.leave_world_with_notice(crate::world_exit::SaveChoice::Discard, why.to_string());
+            }
+            self.online_toast(why, 10);
+        }
+        let online = self.online_host.is_some();
+        if let Some(why) = close_hosting_if_refused(&here, owner_signed_out, online, self.hosted_server.as_mut()) {
+            if online {
+                self.stop_online();
+            }
+            self.online_toast(why, 10);
         }
     }
 
@@ -9948,6 +10006,11 @@ impl super::GameState {
                 // No world is running here, so there is nothing for the governor to
                 // report.
                 self.settings_panel.governor_note = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.settings_panel.grownup_locked =
+                        !self.household_watch.seat_limits().allows(0, crate::capability::Limit::GrownUpPanel);
+                }
                 let panel_action = crate::menu::draw_settings_panel(
                     &ctx,
                     &mut self.settings_panel,
@@ -11307,6 +11370,7 @@ impl super::GameState {
             if self.settings_panel.open {
                 let ctx = self.renderer.egui.ctx.clone();
                 self.settings_panel.governor_note = self.governor_note();
+                self.settings_panel.grownup_locked = !self.grownup_panel_allowed(0);
                 match crate::menu::draw_settings_panel(&ctx, &mut self.settings_panel, &mut self.graphics) {
                     crate::menu::SettingsPanelAction::Changed => {
                         self.apply_graphics_settings();
@@ -22407,7 +22471,12 @@ impl super::GameState {
                 // Living world S5 (D16) — the grown-up panel, in the same F3 slot,
                 // behind its own Settings switch. Independent of the sats gate: it
                 // takes the slot alone, or sits below the gauge when both show.
-                if self.show_debug && self.graphics.grownup_panel {
+                // Tier 3 S10a (G3b-1): and the limit "the Grown-up panel" leaves this seat allowed.
+                if crate::tally_ui::grownup_panel_shown(
+                    self.show_debug,
+                    self.graphics.grownup_panel,
+                    self.grownup_panel_allowed(pidx),
+                ) {
                     let stock = self.tally_stock.read(&self.world, Instant::now());
                     // Tier 2 S9 — the four world terms, from the one function the
                     // dedicated server's snapshot also calls.
@@ -22774,8 +22843,25 @@ impl super::GameState {
             self.graphics.chat_text_scale,
             Some(&completion),
         );
+        // Tier 3 S10a (G3b-1): a typed line that would go out is asked first (the typed-chat limit,
+        // the policy file, a shared screen). `/` commands are not chat.
+        #[cfg(not(target_arch = "wasm32"))]
+        let chat_refused = match &chat_action {
+            crate::chat_ui::ChatAction::Submit(line) if !line.trim_start().starts_with('/') && self.chat_goes_out() => {
+                crate::chat_rules::send_refusal_now(self.players.len())
+            }
+            _ => None,
+        };
         match chat_action {
             crate::chat_ui::ChatAction::Cancel => {
+                self.chat.close();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::chat_ui::ChatAction::Submit(_) if chat_refused.is_some() => {
+                self.chat.push_log(crate::commands::ChatLine::system(
+                    chat_refused.unwrap_or_default().to_string(),
+                    self.tick_counter,
+                ));
                 self.chat.close();
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -23600,10 +23686,20 @@ impl super::GameState {
         // World chat (Phase 2) — push every line delivered this poll (host
         // loopback + joined-remote, folded together above) into the HUD log.
         // Native-only — the web build carries no chat surface at all (§6).
+        // Tier 3 S10a (G3b-1, decisions 8 and 9): the screen takes its tightest seat (a seat with no
+        // persona has no chat, and the visible history is hidden when the seats change), and a line
+        // from anyone who is not a contact this screen may hear is dropped.
         #[cfg(not(target_arch = "wasm32"))]
-        for deliver in &pending_chat {
-            let line = Self::chat_line_for_delivery(deliver, self.tick_counter);
-            self.chat.push_log(line);
+        {
+            let screen = crate::chat_rules::Screen::now(self.players.len());
+            self.chat_seats.note(screen, &mut self.chat.log);
+            let hearing = (!pending_chat.is_empty()).then(|| crate::chat_rules::Hearing::now(self.players.len()));
+            for deliver in &pending_chat {
+                if hearing.as_ref().is_some_and(|h| h.keeps(deliver.kind, deliver.from_pubkey)) {
+                    let line = Self::chat_line_for_delivery(deliver, self.tick_counter);
+                    self.chat.push_log(line);
+                }
+            }
         }
 
         // Advance the per-remote-player swing window. Detect a rising edge on
@@ -25435,6 +25531,7 @@ impl super::GameState {
     /// today's sensible web behaviour, not a silent drop.
     #[cfg(not(target_arch = "wasm32"))]
     fn send_chat_line(&mut self, text: &str) -> bool {
+        // Tier 3 S10a (G3b-1): the caller has asked `chat_rules::send_refusal_now` first.
         // D3 — a local-only authority has nobody to deliver to: the caller
         // keeps single-player's local echo.
         if let Some(ref server) = self.hosted_server
@@ -25453,6 +25550,32 @@ impl super::GameState {
             return true;
         }
         false
+    }
+
+    /// Whether a typed line would go to a server (host loopback or a joined world), not stay a
+    /// single-player echo. Tier 3 S10a (G3b-1).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn chat_goes_out(&self) -> bool {
+        self.remote_client.is_some()
+            || self
+                .hosted_server
+                .as_ref()
+                .is_some_and(|s| !s.local_only() && !s.local_transports.is_empty())
+    }
+
+    /// Whether the limit "the Grown-up panel" leaves local seat `seat` allowed (Tier 3 S10a G3b-1;
+    /// seat 0 is the persona signed in, every other seat takes the machine-wide limits). Read from
+    /// the household watch's copy, so no frame opens the household files.
+    fn grownup_panel_allowed(&self, seat: usize) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.household_watch.seat_limits().allows(seat, crate::capability::Limit::GrownUpPanel)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = seat;
+            true
+        }
     }
 
     /// wasm counterpart of the native `send_chat_line` above — see its doc
