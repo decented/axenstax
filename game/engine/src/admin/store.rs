@@ -1,0 +1,542 @@
+//! The household's files, how they read and write, the household resolved from them, and the
+//! store every change goes through.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use nostr::{Event, EventId, PublicKey};
+use serde::{Deserialize, Serialize};
+
+use super::once::{keep_once, once_generation, once_rows_at};
+use super::paths::AdminPaths;
+use super::records::Body;
+use super::verify::{verify_record, Membership, RecordError, VerifiedRecord};
+use crate::capability::GrantScope;
+
+/// Version of `admin.json` / `grants.json` (2: rows carry their sequence number). Any other
+/// version reads as damaged (fail closed).
+pub(super) const FILE_VERSION: u32 = 2;
+
+/// One kept record and its place in the household's history. The sequence number is shared by
+/// `admin.json` and `grants.json` (and this game's `Once` grants), so the two files fold in the
+/// order their records were accepted.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Row {
+    /// 0 for a row of a whole-computer record written without one (folded first).
+    #[serde(default)]
+    pub(super) seq: u64,
+    pub(super) event: Event,
+}
+
+/// `admin.json` (and the system record).
+#[derive(Serialize, Deserialize, Default)]
+pub(super) struct AdminFile {
+    pub(super) version: u32,
+    pub(super) install_id: String,
+    pub(super) records: Vec<Row>,
+}
+
+/// `grants.json`.
+#[derive(Serialize, Deserialize, Default)]
+pub(super) struct GrantsFile {
+    pub(super) version: u32,
+    pub(super) records: Vec<Row>,
+}
+
+/// How one file read.
+enum FileRead<T> {
+    /// Confirmed not there (`NotFound`).
+    Absent,
+    Value(T),
+    /// Any other read error, or contents that are not a file the game wrote.
+    Damaged(String),
+}
+
+fn read_file<T: for<'de> Deserialize<'de>>(path: &Path, valid: impl Fn(&T) -> bool) -> FileRead<T> {
+    match std::fs::read(path) {
+        Ok(b) => match serde_json::from_slice::<T>(&b) {
+            Ok(v) if valid(&v) => FileRead::Value(v),
+            Ok(_) => FileRead::Damaged(format!("{}: unknown version or no install id", path.display())),
+            Err(e) => FileRead::Damaged(format!("{}: {e}", path.display())),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileRead::Absent,
+        Err(e) => FileRead::Damaged(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Write `v` durably: a private (0600) temporary file beside `path`, synced, renamed over it, then
+/// the directory synced. A crash leaves the old file or the new one, never a torn one.
+fn write_durable<T: Serialize>(path: &Path, v: &T) -> Result<(), RecordError> {
+    use std::io::Write;
+    let bytes = serde_json::to_vec_pretty(v).map_err(|e| RecordError::Io(e.to_string()))?;
+    let dir = path.parent().ok_or_else(|| RecordError::Io(format!("{}: no folder", path.display())))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.{}.tmp", random_install_id()));
+    fn commit(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(tmp, path)?;
+        #[cfg(unix)]
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    }
+    let result = commit(dir, &tmp, path, &bytes);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result.map_err(|e| RecordError::Io(format!("{}: {e}", path.display())))
+}
+
+/// What a file looked like when it was last read: a writer's rename gives a new inode, and any
+/// change moves the length or the time. Compared before every policy read (F5). The change time
+/// (`ctime`) moves on a chmod or an in-place write whose modification time was put back, and an
+/// open-for-read probe sees a file that became unreadable (S10a G2b-fix: a read failure is the
+/// restricted policy, so it must be noticed).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Stamp {
+    Absent,
+    Present { len: u64, modified: Option<std::time::SystemTime>, inode: u64, changed: (i64, i64), readable: bool },
+    Error(std::io::ErrorKind),
+}
+
+fn stamp(path: Option<&Path>) -> Stamp {
+    let Some(path) = path else { return Stamp::Absent };
+    match std::fs::metadata(path) {
+        Ok(m) => {
+            #[cfg(unix)]
+            let (inode, changed) = {
+                use std::os::unix::fs::MetadataExt;
+                (m.ino(), (m.ctime(), m.ctime_nsec()))
+            };
+            #[cfg(not(unix))]
+            let (inode, changed) = (0, (0, 0));
+            let readable = std::fs::File::open(path).is_ok();
+            Stamp::Present { len: m.len(), modified: m.modified().ok(), inode, changed, readable }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stamp::Absent,
+        Err(e) => Stamp::Error(e.kind()),
+    }
+}
+
+fn stamps(paths: &AdminPaths) -> [Stamp; 3] {
+    [stamp(paths.system.as_deref()), stamp(Some(&paths.user)), stamp(Some(&paths.grants))]
+}
+
+/// Where the membership was read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// No record anywhere: no admin.
+    None,
+    /// `profile/admin.json`.
+    User,
+    /// The whole-computer record (the per-user one is ignored).
+    System,
+    /// A whole-computer record is there but cannot be read, or holds a damaged row. Fails closed:
+    /// the machine counts as administered, nobody is an admin, the per-user record is still ignored.
+    SystemUnreadable,
+    /// No whole-computer record, and `profile/admin.json` cannot be read or holds a damaged row.
+    /// Fails closed the same way (never "no admin": no claim, no default LAN play).
+    UserUnreadable,
+}
+
+fn random_install_id() -> String {
+    use nostr::prelude::rand::rngs::OsRng;
+    use nostr::prelude::rand::RngCore;
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    hex::encode(b)
+}
+
+/// The household as resolved from the records: membership, and every other verified record that
+/// still counts. Capability, limit and approval questions are answered from it at each call
+/// (`capability::can` and friends).
+#[derive(Clone, Debug)]
+pub struct Household {
+    source: Source,
+    install_id: Option<String>,
+    membership: Membership,
+    records: Vec<VerifiedRecord>,
+    /// `grants.json` read cleanly (absent counts as clean).
+    policy_readable: bool,
+}
+
+impl Household {
+    /// Whether this machine has an admin (a locked household, whose record cannot be read, counts).
+    pub fn has_admin(&self) -> bool {
+        self.locked() || matches!(self.source, Source::System) || !self.membership.is_empty()
+    }
+    /// The membership could not be read: administered, nobody is an admin, nothing is written.
+    pub fn locked(&self) -> bool {
+        matches!(self.source, Source::SystemUnreadable | Source::UserUnreadable)
+    }
+    /// The restricted policy is in force (the membership is locked, or `grants.json` could not be
+    /// read): every limit on, no grant, no approval.
+    pub fn restricted(&self) -> bool {
+        self.locked() || !self.policy_readable
+    }
+    pub fn source(&self) -> Source {
+        self.source
+    }
+    pub fn membership(&self) -> &Membership {
+        &self.membership
+    }
+    pub fn is_admin(&self, pk: &PublicKey) -> bool {
+        self.membership.is_admin(pk)
+    }
+    pub fn install_id(&self) -> Option<&str> {
+        self.install_id.as_deref()
+    }
+    /// The non-membership records that count (grants, revokes, approvals, limits, switches,
+    /// admins I know), in acceptance order. Empty under the restricted policy.
+    pub(crate) fn records(&self) -> &[VerifiedRecord] {
+        &self.records
+    }
+}
+
+/// Records that a removal ends for good (D-G1-1): what a removed admin let happen. Their revokes,
+/// limits and switch-on (tightening) keep counting.
+fn ends_with_removal(r: &VerifiedRecord) -> bool {
+    matches!(
+        r.body(),
+        Body::Grant { .. } | Body::Approve { .. } | Body::AdminsIKnow { .. } | Body::ApprovalSwitch { on: false }
+    )
+}
+
+/// The outcome of folding every row in acceptance order.
+struct Fold {
+    membership: Membership,
+    records: Vec<VerifiedRecord>,
+    membership_damaged: bool,
+    policy_damaged: bool,
+}
+
+/// Which list a row came from (also the tie-break order for equal sequence numbers).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Origin {
+    Membership,
+    Grants,
+    Once,
+}
+
+/// Fold the membership rows, `grants.json`'s rows and this game's `Once` grants together, in
+/// sequence order: each record is verified against the membership in force when it was accepted.
+/// A repeated id is ignored; a damaged row marks its file damaged; a whole record that does not
+/// count here (another install, a non-admin, a second claim) is skipped.
+fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install: &str) -> Fold {
+    let mut all: Vec<(u64, Origin, usize, &Event)> = Vec::new();
+    for (origin, rows) in [(Origin::Membership, membership_rows), (Origin::Grants, grant_rows), (Origin::Once, once_rows)] {
+        all.extend(rows.iter().enumerate().map(|(i, r)| (r.seq, origin, i, &r.event)));
+    }
+    all.sort_by_key(|&(seq, origin, i, _)| (seq, origin, i));
+    let mut out = Fold {
+        membership: Membership::default(),
+        records: Vec::new(),
+        membership_damaged: false,
+        policy_damaged: false,
+    };
+    let mut seen = HashSet::new();
+    for (_, origin, _, ev) in all {
+        if !seen.insert(ev.id) {
+            log::warn!("[admin] record {} repeated; ignored", ev.id);
+            continue;
+        }
+        match verify_record(ev, install, &out.membership) {
+            Ok(rec) => {
+                let is_membership = rec.request.role().is_membership();
+                if is_membership != (origin == Origin::Membership) {
+                    log::warn!("[admin] record {} is in the wrong file; ignored", ev.id);
+                } else if is_membership {
+                    if let Body::AdminRemove { subject } = rec.body() {
+                        let gone = *subject;
+                        out.records.retain(|r| !(r.signer() == gone && ends_with_removal(r)));
+                    }
+                    out.membership.apply(&rec);
+                } else if origin == Origin::Grants && is_once(&rec) {
+                    // A Once grant read from disk ended when the game that got it closed.
+                } else {
+                    out.records.push(rec);
+                }
+            }
+            Err(e) if e.is_damage() => {
+                log::warn!("[admin] record {} is damaged ({e:?}); failing closed", ev.id);
+                match origin {
+                    Origin::Membership => out.membership_damaged = true,
+                    Origin::Grants | Origin::Once => out.policy_damaged = true,
+                }
+            }
+            Err(e) => log::warn!("[admin] record {} ignored: {e:?}", ev.id),
+        }
+    }
+    out
+}
+
+/// The household's records on disk and in memory. Every change goes through [`add_record`], which
+/// verifies the record against the household as it stands and re-resolves it at once; every read
+/// goes through [`household`], which re-reads the files first if either changed.
+///
+/// [`add_record`]: HouseholdStore::add_record
+/// [`household`]: HouseholdStore::household
+pub struct HouseholdStore {
+    paths: AdminPaths,
+    source: Source,
+    install_id: Option<String>,
+    membership_rows: Vec<Row>,
+    grant_rows: Vec<Row>,
+    grants_readable: bool,
+    /// This household's place in the process's `Once` table ([`ONCE_GRANTS`]): its `grants.json`
+    /// path, so every store opened on the same profile reads the same `Once` grants (D-G4a-1).
+    once_key: PathBuf,
+    /// This household's `Once` grants as of the last resolve, and the table's generation then: a
+    /// newer generation re-resolves at the next question.
+    once_rows: Vec<Row>,
+    once_seen: u64,
+    stamps: [Stamp; 3],
+    resolved: Household,
+    /// Test only: called between the re-read and the write, with the lock held.
+    #[cfg(test)]
+    pub(crate) pause_before_commit: Option<Box<dyn Fn() + Send>>,
+}
+
+/// What the files hold right now.
+struct Disk {
+    source: Source,
+    install_id: Option<String>,
+    membership_rows: Vec<Row>,
+    grant_rows: Vec<Row>,
+    grants_readable: bool,
+    stamps: [Stamp; 3],
+}
+
+/// Read the files. The system path is read directly; only a confirmed `NotFound` falls back to the
+/// per-user record. Any other error, or an invalid file, locks the membership; an unreadable or
+/// invalid `grants.json` is the restricted policy. Nothing here writes.
+fn read_disk(paths: &AdminPaths) -> Disk {
+    // Stamped before reading: a write that lands after this is seen as a change next time.
+    let stamps = stamps(paths);
+    let valid_admin = |f: &AdminFile| f.version == FILE_VERSION && !f.install_id.is_empty();
+    let user = |paths: &AdminPaths| match read_file(&paths.user, valid_admin) {
+        FileRead::Value(f) => (Source::User, Some(f)),
+        FileRead::Absent => (Source::None, None),
+        FileRead::Damaged(e) => {
+            log::warn!("[admin] {e}; the household is locked until it is fixed");
+            (Source::UserUnreadable, None)
+        }
+    };
+    let (source, admin_file) = match paths.system.as_deref().map(|p| read_file(p, valid_admin)) {
+        Some(FileRead::Value(f)) => (Source::System, Some(f)),
+        Some(FileRead::Damaged(e)) => {
+            log::warn!("[admin] {e}; the household is locked until it is fixed");
+            (Source::SystemUnreadable, None)
+        }
+        Some(FileRead::Absent) | None => user(paths),
+    };
+    let (install_id, membership_rows) = match admin_file {
+        Some(f) => (Some(f.install_id), f.records),
+        None => (None, Vec::new()),
+    };
+    let (grant_rows, grants_readable) =
+        match read_file(&paths.grants, |f: &GrantsFile| f.version == FILE_VERSION) {
+            FileRead::Value(f) => (f.records, true),
+            FileRead::Absent => (Vec::new(), true),
+            FileRead::Damaged(e) => {
+                log::warn!("[admin] {e}; the restricted policy holds until it is fixed");
+                (Vec::new(), false)
+            }
+        };
+    Disk { source, install_id, membership_rows, grant_rows, grants_readable, stamps }
+}
+
+impl HouseholdStore {
+    /// Read the records: the system record first (when present the per-user one is ignored), then
+    /// `grants.json`. A `Once` grant found on disk is dropped (it ended when the game that got it
+    /// closed).
+    pub fn open(paths: AdminPaths) -> HouseholdStore {
+        let disk = read_disk(&paths);
+        let mut store = HouseholdStore {
+            paths: paths.clone(),
+            source: disk.source,
+            install_id: disk.install_id,
+            membership_rows: disk.membership_rows,
+            grant_rows: disk.grant_rows,
+            grants_readable: disk.grants_readable,
+            once_key: paths.grants.clone(),
+            once_rows: Vec::new(),
+            once_seen: 0,
+            stamps: disk.stamps,
+            resolved: Household {
+                source: Source::None,
+                install_id: None,
+                membership: Membership::default(),
+                records: Vec::new(),
+                policy_readable: true,
+            },
+            #[cfg(test)]
+            pause_before_commit: None,
+        };
+        store.resolve();
+        store
+    }
+
+    /// Re-read both files (keeping this game's `Once` grants and an install id not yet written),
+    /// so the household is what is on disk now, not a snapshot another store (another screen, or
+    /// another copy of the game) has since moved past.
+    fn reload(&mut self) {
+        let disk = read_disk(&self.paths);
+        self.source = disk.source;
+        if disk.install_id.is_some() {
+            self.install_id = disk.install_id;
+        }
+        self.membership_rows = disk.membership_rows;
+        self.grant_rows = disk.grant_rows;
+        self.grants_readable = disk.grants_readable;
+        self.stamps = disk.stamps;
+        self.resolve();
+    }
+
+    /// The household as it stands now: re-read first if either file changed since the last read
+    /// (F5), so a revoke made through another store or another copy of the game holds at the next
+    /// question; re-resolved if the process's `Once` table changed (a `Once` grant kept, or ended,
+    /// through another store).
+    pub fn household(&mut self) -> &Household {
+        if stamps(&self.paths) != self.stamps {
+            self.reload();
+        } else if once_generation() != self.once_seen {
+            self.resolve();
+        }
+        &self.resolved
+    }
+
+    /// This install's id, made (in memory, written with the first claim) when there is none yet.
+    /// Every request is made for it (a record carries only its [`install_commitment`]).
+    pub fn install_id(&mut self) -> String {
+        self.install_id.get_or_insert_with(random_install_id).clone()
+    }
+
+    fn resolve(&mut self) {
+        (self.once_seen, self.once_rows) = once_rows_at(&self.once_key);
+        let mut source = if self.source == Source::User && self.membership_rows.is_empty() {
+            Source::None
+        } else {
+            self.source
+        };
+        let mut policy_readable = self.grants_readable;
+        let (mut membership, mut records) = (Membership::default(), Vec::new());
+        if let Some(install) = &self.install_id {
+            let f = fold(&self.membership_rows, &self.grant_rows, &self.once_rows, install);
+            if f.membership_damaged {
+                source = if source == Source::System { Source::SystemUnreadable } else { Source::UserUnreadable };
+            }
+            policy_readable &= !f.policy_damaged;
+            membership = f.membership;
+            records = f.records;
+        }
+        if matches!(source, Source::SystemUnreadable | Source::UserUnreadable) {
+            membership = Membership::default();
+        }
+        if matches!(source, Source::SystemUnreadable | Source::UserUnreadable) || !policy_readable {
+            records.clear();
+        }
+        self.resolved =
+            Household { source, install_id: self.install_id.clone(), membership, records, policy_readable };
+    }
+
+    /// The writers' lock: one advisory lock file in the profile, held until the returned file is
+    /// dropped.
+    fn lock(&self) -> Result<std::fs::File, RecordError> {
+        let path = self.paths.lock_file();
+        let io = |e: std::io::Error| RecordError::Io(format!("{}: {e}", path.display()));
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(io)?;
+        }
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(io)?;
+        f.lock().map_err(io)?;
+        Ok(f)
+    }
+
+    /// Run `f` under the writers' lock, on the household as it is on disk now (re-read
+    /// unconditionally once the lock is held). S10a G2b-fix: the sign-in's final policy read and
+    /// its commit, the cached publication at startup, and every deletion of the sign-in files run
+    /// here, so a claim or revoke by another copy of the game is ordered before or after them,
+    /// never between. `f` must not await, and must not call [`add_record`](Self::add_record)
+    /// (a second hold of the lock from this process would wait for ever).
+    pub(crate) fn under_writers_lock<R>(&mut self, f: impl FnOnce(&mut HouseholdStore) -> R) -> Result<R, RecordError> {
+        let _lock = self.lock()?;
+        self.reload();
+        Ok(f(self))
+    }
+
+    /// The writers' lock file (tests: a second open of it must not get the lock while a commit
+    /// runs).
+    #[cfg(test)]
+    pub(crate) fn lock_path(&self) -> PathBuf {
+        self.paths.lock_file()
+    }
+
+    fn holds(&self, id: EventId) -> bool {
+        self.membership_rows.iter().chain(&self.grant_rows).chain(&self.once_rows).any(|r| r.event.id == id)
+    }
+
+    pub(super) fn next_seq(&self) -> u64 {
+        self.membership_rows.iter().chain(&self.grant_rows).chain(&self.once_rows).map(|r| r.seq).max().unwrap_or(0)
+            + 1
+    }
+
+    /// Keep `ev`: under the writers' lock, re-read the files, verify it against the household as it
+    /// stands on disk, and write it durably: membership records in `admin.json`, a `Once` grant in
+    /// memory only, everything else in `grants.json`. The household is re-resolved at once, so a
+    /// revoke stops its grant at the next question. A locked household, or a policy record while
+    /// `grants.json` cannot be read, is refused and nothing is written. An id already in the
+    /// history is ignored ([`RecordError::Duplicate`]).
+    pub fn add_record(&mut self, ev: Event) -> Result<(), RecordError> {
+        let _lock = self.lock()?;
+        self.reload();
+        if self.resolved.locked() {
+            return Err(RecordError::Unreadable);
+        }
+        let install = self.install_id.clone().ok_or(RecordError::OtherInstall)?;
+        if self.holds(ev.id) {
+            return Err(RecordError::Duplicate);
+        }
+        let rec = verify_record(&ev, &install, &self.resolved.membership)?;
+        let is_membership = rec.request.role().is_membership();
+        if is_membership && self.source == Source::System {
+            return Err(RecordError::LockedForTheComputer);
+        }
+        if !is_membership && self.resolved.restricted() {
+            return Err(RecordError::Unreadable);
+        }
+        #[cfg(test)]
+        if let Some(pause) = &self.pause_before_commit {
+            pause();
+        }
+        let row = Row { seq: self.next_seq(), event: ev };
+        if is_membership {
+            let mut rows = self.membership_rows.clone();
+            rows.push(row);
+            write_durable(&self.paths.user, &AdminFile { version: FILE_VERSION, install_id: install, records: rows })?;
+        } else if is_once(&rec) {
+            keep_once(&self.once_key, row);
+        } else {
+            let mut rows = self.grant_rows.clone();
+            rows.push(row);
+            write_durable(&self.paths.grants, &GrantsFile { version: FILE_VERSION, records: rows })?;
+        }
+        // Still under the lock: read back what was written.
+        self.reload();
+        Ok(())
+    }
+}
+
+fn is_once(r: &VerifiedRecord) -> bool {
+    matches!(r.body(), Body::Grant { scope: GrantScope::Once, .. })
+}

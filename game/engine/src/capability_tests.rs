@@ -126,7 +126,7 @@ fn no_code_outside_the_verifier_can_make_a_grant() {
     assert!(grant_literals[0].starts_with("capability.rs:"), "{grant_literals:?}");
     assert!(ctor_calls.iter().all(|c| c.starts_with("capability.rs:")), "{ctor_calls:?}");
     assert_eq!(record_literals.len(), 1, "VerifiedRecord literals: {record_literals:?}");
-    assert!(record_literals[0].starts_with("admin.rs:"), "{record_literals:?}");
+    assert!(record_literals[0].starts_with("verify.rs:"), "{record_literals:?}"); // admin/verify.rs
 }
 
 /// Decision 6: a grant signed by anyone who is not an admin of this machine is refused when
