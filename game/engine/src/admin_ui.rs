@@ -85,10 +85,12 @@ pub const BAD_KEY: &str = "That isn't an npub.";
 pub const CLEAR_CARRIED: &str = "Clear the old Signet blocks";
 pub const CLEARED: &str = "The old Signet blocks are cleared.";
 pub const BACK: &str = "Back";
-/// What the page says plainly about what it cannot do yet (no join proof).
-pub const NO_HOST_PROOF: &str = "No join yet proves who is hosting a world. Where the game already checks the host's \
-                                 key (a friend's world, an invite, a server whose address carries its operator's key), \
-                                 it also checks that person is one of the player's contacts.";
+/// What the page says plainly about what it cannot do yet (no join proof). Shown only where the
+/// computer has an admin (R3): what it says about a pinned server is D-G3a-3.
+pub const NO_HOST_PROOF: &str = "No join yet proves who is hosting a world. A friend's world and an invite are checked \
+                                 against the player's contacts. A server whose address carries its operator's key is \
+                                 checked against them only for a player who isn't an admin; for an admin it only has \
+                                 to prove it belongs to that operator.";
 pub const CHILD_REFUSED: &str = "On this computer, a player who isn't an admin can't join by room code, by a server \
                                  address alone or by a Keep link, because the game can't yet check who is hosting \
                                  those. They play with a friend once you say yes to that friend (unless \"New contacts \
@@ -231,7 +233,7 @@ pub fn draw(ui: &mut egui::Ui, page: &mut AdminPage, known: &Known, relays: &[St
     if h.restricted() {
         ui.add_space(8.0);
         ui.colored_label(AMBER, UNREADABLE);
-        footer(ui);
+        footer(ui, h.has_admin());
         return;
     }
     let me = page.paired_admin();
@@ -262,10 +264,15 @@ pub fn draw(ui: &mut egui::Ui, page: &mut AdminPage, known: &Known, relays: &[St
         draw_everyone(ui, page, &h, now);
         draw_in_force(ui, page, &h, known, now);
     }
-    footer(ui);
+    footer(ui, h.has_admin());
 }
 
-fn footer(ui: &mut egui::Ui) {
+/// What the page cannot yet do, and how to recover. It describes the rules of an administered
+/// computer, so a computer with no admin has none (R3).
+fn footer(ui: &mut egui::Ui, administered: bool) {
+    if !administered {
+        return;
+    }
     ui.add_space(12.0);
     ui.separator();
     for line in [NO_HOST_PROOF, CHILD_REFUSED, admin::RECOVERY_TEXT] {

@@ -324,12 +324,16 @@ fn a_players_ask_is_answered_on_the_page_and_then_taken() {
 fn the_page_draws_each_household_state() {
     let admin = Keys::generate();
     let common = [admin_ui::ALWAYS_ADVICE, admin_ui::NO_HOST_PROOF, admin_ui::CHILD_REFUSED, admin::RECOVERY_TEXT];
+    // The footer describes the rules of an administered computer, so a computer with no admin has
+    // none (R3, and its pinned-server line is the exception D-G3a-3 gives).
+    let footer = [admin_ui::NO_HOST_PROOF, admin_ui::CHILD_REFUSED, admin::RECOVERY_TEXT];
 
     let mut none = fixture("state-none", &admin, None);
     let text = drawn(&mut none.page, &Known::default());
     assert!(says(&text, admin_ui::CLAIM_QUESTION) && says(&text, admin_ui::I_DO) && says(&text, admin_ui::NOT_NOW));
     assert!(!says(&text, admin_ui::ADMINS), "{text:?}");
-    common.iter().for_each(|l| assert!(says(&text, l), "{l}"));
+    assert!(says(&text, admin_ui::ALWAYS_ADVICE), "the advice is not the footer's");
+    footer.iter().for_each(|l| assert!(!says(&text, l), "no admin, no footer: {l}"));
 
     let mut ours = claimed("state-admin", &admin);
     let text = drawn(&mut ours.page, &Known::default());
@@ -345,6 +349,7 @@ fn the_page_draws_each_household_state() {
     let text = drawn(&mut ours.page, &Known::default());
     assert!(says(&text, admin_ui::NOT_AN_ADMIN));
     assert!(!says(&text, admin_ui::ADMINS) && !says(&text, admin_ui::EVERYONE), "{text:?}");
+    footer.iter().for_each(|l| assert!(says(&text, l), "{l}"));
 
     let sys_dir = fresh_dir("state-system-record");
     let sys = sys_dir.join("admin.json");
@@ -356,6 +361,7 @@ fn the_page_draws_each_household_state() {
     assert!(says(&text, admin_ui::WHOLE_COMPUTER) && says(&text, admin_ui::ADMINS), "{text:?}");
     assert!(!says(&text, admin_ui::ADD_ADMIN) && !says(&text, admin_ui::REMOVE), "{text:?}");
     assert!(says(&text, admin_ui::EVERYONE), "the other records are still the page's");
+    footer.iter().for_each(|l| assert!(says(&text, l), "{l}"));
 
     let mut broken = claimed("state-unreadable", &admin);
     std::fs::write(&broken.paths.admin.grants, b"not json").unwrap();
@@ -364,7 +370,28 @@ fn the_page_draws_each_household_state() {
     for gone in [admin_ui::ADMINS, admin_ui::EVERYONE, admin_ui::CLAIM_QUESTION] {
         assert!(!says(&text, gone), "{gone}: {text:?}");
     }
-    common.iter().for_each(|l| assert!(says(&text, l), "{l}"));
+    footer.iter().for_each(|l| assert!(says(&text, l), "{l}"));
+}
+
+/// R3 (D-G3a-3): the footer's line on host proof says a pinned server is book-checked only for a
+/// player who isn't an admin, and claims no more than the rule in `join_rules::verdict`.
+#[test]
+fn the_footer_names_the_pinned_server_exception_and_claims_what_the_rule_does() {
+    use crate::join_rules::{verdict, Arm, Here};
+    let text = admin_ui::NO_HOST_PROOF;
+    assert!(text.contains("operator's key") && text.contains("only for a player who isn't an admin"), "{text}");
+    assert!(text.contains("an invite"), "{text}");
+
+    // The rule it describes: on a computer with an admin, a pinned server whose operator is not
+    // one of the player's contacts is refused for a non-admin and goes ahead for an admin.
+    let admin = Keys::generate();
+    let mut f = claimed("footer-rule", &admin);
+    let operator = Keys::generate().public_key().to_bytes();
+    let child = Keys::generate().public_key();
+    let h = f.page.household();
+    let arm = Arm::PinnedServer { operator };
+    assert!(verdict(arm, &Here::of(h.clone(), Some(child), Vec::new(), now())).is_err(), "a child is book-checked");
+    assert_eq!(verdict(arm, &Here::of(h, Some(admin.public_key()), Vec::new(), now())), Ok(()), "an admin is not");
 }
 
 /// D-G2a-3: an old Signet contacts list that could not be read when it was carried stops hosting
