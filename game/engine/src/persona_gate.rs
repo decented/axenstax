@@ -261,6 +261,9 @@ pub fn ask_request(store: &mut HouseholdStore, persona: &PublicKey, now: u64) ->
 /// sentence the signer shows (unchanged: what is shown is what is signed), then, for each persona the
 /// request names whose name `known` holds, the look-alike warning when that name looks like another
 /// known name under a different key (Tier 3 S10 decision 12).
+// BRIDGE: drawn by the admin page and the sign-in approval prompt, which G4 builds — drop this allow when
+// G4 calls it (tested now through `look_alike_tests`).
+#[allow(dead_code)]
 pub fn prompt_lines(request: &Request, known: &crate::look_alike::Known) -> Vec<String> {
     let named: Vec<PublicKey> = match &request.body {
         Body::AdminAdd { subject, .. } | Body::AdminRemove { subject } | Body::Approve { subject, contact: None } => {

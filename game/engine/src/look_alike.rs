@@ -31,7 +31,9 @@ pub struct Known {
 }
 
 impl Known {
-    /// The names in `book` (a contact with no name adds nothing).
+    /// The names in `book` (a contact with no name adds nothing). Native only: the web build has no
+    /// contacts and no surface that shows a persona's name.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn from_book(book: &[crate::contacts::Contact]) -> Known {
         let mut known = Known::default();
         for c in book {
@@ -49,6 +51,7 @@ impl Known {
         }
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
@@ -71,7 +74,7 @@ impl Known {
             .filter(|(k, _)| k != key)
             .find(|(_, known)| {
                 let known = skeleton(known);
-                shown.iter().any(|s| *s == known)
+                shown.contains(&known)
             })
             .map(|(_, known)| known.as_str())
     }
