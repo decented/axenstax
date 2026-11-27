@@ -257,11 +257,24 @@ pub fn ask_request(store: &mut HouseholdStore, persona: &PublicKey, now: u64) ->
     Request::new(&store.install_id(), now, Body::Approve { subject: *persona, contact: None })
 }
 
-/// The lines a request to sign is shown with on the admin page and the approval prompt: the plain
+/// The line under the key on the sign-in prompt (D-G4a-3, revised: household records and a refused
+/// persona hold keys only, so there is no name to compare and no look-alike line on that surface).
+pub const CHECK_THIS_KEY: &str = "Check this key with the player before you say yes.";
+
+/// The key a refused persona asks to play with, as the sign-in prompt shows it: the short form and
+/// the full `npub` to copy (npub only, never hex). `None` for any request that is not a player's Ask.
+pub fn asking_key(request: &Request) -> Option<(String, String)> {
+    let Body::Approve { subject, contact: None } = &request.body else { return None };
+    let full = nostr::ToBech32::to_bech32(subject).ok()?;
+    Some((crate::admin::short_key(subject), full))
+}
+
+/// The lines a request to sign is shown with on the admin page: the plain
 /// sentence the signer shows (unchanged: what is shown is what is signed), then, for each persona the
 /// request names whose name `known` holds, the look-alike warning when that name looks like another
 /// known name under a different key (Tier 3 S10 decision 12).
-// Drawn by the grown-ups page (`admin_ui`) and the sign-in approval prompt (`menu::draw_signin_dialog`).
+// Drawn by the grown-ups page (`admin_ui`). The sign-in prompt does not use it: a refused persona carries
+// no name, so it shows the key instead ([`asking_key`], D-G4a-3 revised).
 pub fn prompt_lines(request: &Request, known: &crate::look_alike::Known) -> Vec<String> {
     let named: Vec<PublicKey> = match &request.body {
         Body::AdminAdd { subject, .. } | Body::AdminRemove { subject } | Body::Approve { subject, contact: None } => {

@@ -276,7 +276,8 @@ fn a_look_alike_name_is_called_out() {
     let toast = crate::friends_ui::joined_toast_for("Ivy's Hollow", LOOK_ALIKE, &p.other, &book);
     assert!(toast.contains(&want), "join toast: {toast}");
 
-    // Approval prompt (a persona asking to play here) and admin page (a limit set for a persona).
+    // Admin page: an Ask (a persona asking to play here; the sign-in prompt shows the key instead, D-G4a-3
+    // revised) and a limit set for a persona.
     let pk = nostr::PublicKey::from_slice(&p.other).unwrap();
     let mut names = known.clone();
     names.add(p.other, LOOK_ALIKE);
@@ -342,4 +343,43 @@ fn a_look_alike_in_the_online_panels_connected_list_is_called_out() {
     assert!(label.contains(&p.warning()), "{label}");
     let plain = crate::friends_ui::connected_label("whatever", Some(&p.sam), &[contact(p.sam, Some(SAM), Tier::Kin)]);
     assert_eq!(plain, "Sam");
+}
+
+/// D-G4a-3 (revised): the sign-in prompt for a refused persona shows the key it asks with, short and
+/// in full to copy (an `npub`, never hex), and tells the player to check it with the person. It
+/// carries no look-alike line (the refused persona has no name to compare).
+#[test]
+fn the_sign_in_prompt_shows_the_asking_key_in_full_and_says_to_check_it() {
+    let subject = nostr::Keys::generate().public_key();
+    let ask = crate::admin::Request::new("install", 0, crate::admin::Body::Approve { subject, contact: None });
+    let full = nostr::ToBech32::to_bech32(&subject).unwrap();
+    let drawn = |request: &crate::admin::Request| {
+        let ctx = egui::Context::default();
+        let mut last = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+                ..Default::default()
+            };
+            last = painted(&ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| crate::admin_ui::draw_asking_key(ui, request));
+            }));
+        }
+        last
+    };
+
+    let text = drawn(&ask);
+    assert!(text.iter().any(|t| t.contains(&full)), "the full npub is shown to copy: {text:?}");
+    assert!(text.iter().any(|t| t.contains(&crate::admin::short_key(&subject))), "and its short form: {text:?}");
+    assert!(text.iter().any(|t| t.contains(crate::persona_gate::CHECK_THIS_KEY)), "and the line to check it: {text:?}");
+    assert!(
+        text.iter().all(|t| !t.contains(&subject.to_hex()) && !t.contains("different person")),
+        "never hex, and no look-alike line on this surface: {text:?}"
+    );
+    assert!(crate::copy_lint::banned_in(crate::persona_gate::CHECK_THIS_KEY, crate::copy_lint::BANNED_MONEY_WORDS).is_empty());
+
+    // Only a player's Ask has a key to show.
+    let claim = crate::admin::Request::new("install", 0, crate::admin::Body::AdminClaim { ask_each_time: false });
+    assert!(crate::persona_gate::asking_key(&claim).is_none());
+    assert!(drawn(&claim).is_empty(), "nothing is drawn for a request that is not an Ask");
 }

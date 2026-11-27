@@ -2480,8 +2480,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
             {
                 let mut paste = paste_uri;
                 let mut show = show_paste;
-                let known = crate::look_alike::Known::from_book(&state.contacts);
-                match draw_signin_dialog(ctx, &mut paste, &mut show, &state.relays, &mut state.show_relays, &known) {
+                match draw_signin_dialog(ctx, &mut paste, &mut show, &state.relays, &mut state.show_relays) {
                     SignInDialogResult::Close => {
                         crate::native_signin::close_dialog();
                         state.dialog = MenuDialog::None;
@@ -6374,7 +6373,6 @@ fn draw_signin_dialog(
     show_paste: &mut bool,
     relays: &[String],
     show_relays: &mut bool,
-    known: &crate::look_alike::Known,
 ) -> SignInDialogResult {
     use crate::native_signin::{self, SignInStatus};
 
@@ -6460,15 +6458,11 @@ fn draw_signin_dialog(
                         egui::Color32::from_rgb(230, 200, 150),
                         crate::persona_gate::NEEDS_YES,
                     );
-                    // What the Ask asks for, as the grown-ups page will show it (decision 12:
-                    // with the look-alike line when the name looks like another known one).
-                    for (i, line) in crate::persona_gate::prompt_lines(request, known).iter().enumerate() {
-                        if i == 0 {
-                            ui.label(egui::RichText::new(line).size(12.0));
-                        } else {
-                            ui.colored_label(egui::Color32::from_rgb(230, 200, 150), line);
-                        }
-                    }
+                    // What the Ask asks for, and the key it asks for: a refused persona carries no
+                    // name, so there is nothing to compare and no look-alike line here (D-G4a-3,
+                    // revised). The player is told to check the key with the person.
+                    ui.label(egui::RichText::new(request.sentence()).size(12.0));
+                    crate::admin_ui::draw_asking_key(ui, request);
                     ui.add_space(10.0);
                     let asked = crate::persona_gate::pending_ask().as_ref() == Some(request);
                     ui.horizontal(|ui| {

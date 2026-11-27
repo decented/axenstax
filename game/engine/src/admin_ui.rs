@@ -314,6 +314,21 @@ fn draw_pairing(ui: &mut egui::Ui, page: &mut AdminPage, relays: &[String]) {
     ui.label(egui::RichText::new(ALWAYS_ADVICE).size(11.0).color(DIM));
 }
 
+/// The asking persona's key on the sign-in prompt (D-G4a-3, revised): the short form, the full `npub`
+/// to copy, and the line telling the player to check it. Nothing is drawn for a request that is not a
+/// player's Ask.
+pub fn draw_asking_key(ui: &mut egui::Ui, request: &admin::Request) {
+    let Some((short, full)) = crate::persona_gate::asking_key(request) else { return };
+    ui.label(format!("Key: {short}"));
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new(&full).monospace().size(11.0));
+        if ui.small_button("Copy").clicked() {
+            ui.ctx().copy_text(full.clone());
+        }
+    });
+    ui.colored_label(AMBER, crate::persona_gate::CHECK_THIS_KEY);
+}
+
 /// The confirmation step: everything the record says, then Sign or Cancel.
 fn draw_confirm(ui: &mut egui::Ui, page: &mut AdminPage, shown: &Shown, known: &Known) {
     let req = &shown.request;
