@@ -363,6 +363,35 @@ pub fn allowed(h: &Household, player: &PlayerRef, limit: Limit) -> bool {
     !limits_for(h, player).contains(&limit)
 }
 
+/// The limits of the seats at one screen (Tier 3 S10a G3b-1): seat 0 is the persona signed in
+/// (signed out: none); every other seat has no persona and takes the machine-wide limits. Read at
+/// a draw site from the household watch's copy, refreshed at every watch tick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatLimits {
+    own: BTreeSet<Limit>,
+    machine: BTreeSet<Limit>,
+}
+
+impl Default for SeatLimits {
+    /// Before the household is first read, every limit is on (fails closed).
+    fn default() -> SeatLimits {
+        SeatLimits { own: Limit::ALL.into_iter().collect(), machine: Limit::ALL.into_iter().collect() }
+    }
+}
+
+impl SeatLimits {
+    pub fn of(h: &Household, owner: Option<&PublicKey>) -> SeatLimits {
+        let own = owner.map_or(PlayerRef::NoPersona, |pk| PlayerRef::Persona(*pk));
+        SeatLimits { own: limits_for(h, &own), machine: limits_for(h, &PlayerRef::NoPersona) }
+    }
+
+    /// Whether `limit` leaves local seat `seat` allowed.
+    pub fn allows(&self, seat: usize, limit: Limit) -> bool {
+        let set = if seat == 0 { &self.own } else { &self.machine };
+        !set.contains(&limit)
+    }
+}
+
 /// The guests setting (latest machine-wide record; default local game only).
 pub fn guest_level(h: &Household) -> GuestLevel {
     if h.restricted() {

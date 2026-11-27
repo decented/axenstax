@@ -621,6 +621,20 @@ pub struct WatchTick {
     pub book_changed: bool,
     /// The player was signed out, and why.
     pub signed_out: Option<&'static str>,
+    /// Any record of the household changed (a grant, a revoke, a limit, an approval, a claim), or
+    /// the persona it is read for (Tier 3 S10a G3b-1): the host seat's chat is re-resolved, and a
+    /// visit or a hosted world is asked again (D-G2b-5).
+    pub policy_changed: bool,
+}
+
+/// What [`HouseholdWatch`] compares between ticks to see a change of policy: every record's id,
+/// whether there is an admin, whether the policy is restricted, and the persona signed in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PolicySeen {
+    records: Vec<nostr::EventId>,
+    has_admin: bool,
+    restricted: bool,
+    owner: Option<PublicKey>,
 }
 
 /// Follows the household while the game runs (a claim, an approval, a revoke, a switch, made on
@@ -631,6 +645,8 @@ pub struct HouseholdWatch {
     store: Option<HouseholdStore>,
     last: Option<Approvals>,
     next: Option<Instant>,
+    seen: Option<PolicySeen>,
+    seat_limits: crate::capability::SeatLimits,
 }
 
 impl HouseholdWatch {
@@ -665,12 +681,31 @@ impl HouseholdWatch {
                 }
             }
         }
-        let approvals = approvals_for(store.household(), current_owner().as_ref());
+        let owner = current_owner();
+        let h = store.household();
+        let approvals = approvals_for(h, owner.as_ref());
         if self.last.as_ref() != Some(&approvals) {
             out.book_changed = self.last.is_some();
             self.last = Some(approvals);
         }
+        let seen = PolicySeen {
+            records: h.records().iter().map(|r| r.id()).collect(),
+            has_admin: h.has_admin(),
+            restricted: h.restricted(),
+            owner,
+        };
+        self.seat_limits = crate::capability::SeatLimits::of(h, owner.as_ref());
+        if self.seen.as_ref() != Some(&seen) {
+            out.policy_changed = self.seen.is_some();
+            self.seen = Some(seen);
+        }
         out
+    }
+
+    /// The seats' limits as of the last tick (every limit on before the first): what a draw site
+    /// reads, so no frame opens the household files.
+    pub fn seat_limits(&self) -> &crate::capability::SeatLimits {
+        &self.seat_limits
     }
 }
 

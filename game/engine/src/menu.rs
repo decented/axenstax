@@ -5071,7 +5071,14 @@ pub struct SettingsPanelState {
     pub relays: crate::relays_ui::RelaysUiState,
     /// Settings → Controls: the capture and Reset all state (`keybindings_ui`).
     pub controls: crate::keybindings_ui::KeyBindingsUi,
+    /// Set by the game loop each frame the panel is drawn (Tier 3 S10a G3b-1): an admin of this
+    /// computer has turned the Grown-up panel off for the player signed in. The switch is shown
+    /// greyed out and the setting on this device is left as it is.
+    pub grownup_locked: bool,
 }
+
+/// What the greyed-out Grown-up panel switch says (Tier 3 S10a G3b-1).
+pub const GROWNUP_LOCKED: &str = "An admin of this computer has turned the Grown-up panel off.";
 
 /// The plain version line shown at the foot of Settings, e.g. `AxeNStax v0.2.28`.
 pub fn version_line() -> String {
@@ -5407,7 +5414,11 @@ pub fn draw_settings_panel(
             }
             // Living world S5 (D16) — the Tally and world bloom, for grown-ups,
             // drawn with the F3 overlay. Off unless someone turns it on.
-            if ui
+            if state.grownup_locked {
+                let mut shown = gfx.grownup_panel;
+                ui.add_enabled(false, egui::Checkbox::new(&mut shown, "Grown-up panel (F3)"));
+                ui.label(GROWNUP_LOCKED);
+            } else if ui
                 .checkbox(&mut gfx.grownup_panel, "Grown-up panel (F3)")
                 .changed()
             {
