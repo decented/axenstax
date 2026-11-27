@@ -44,8 +44,10 @@ impl Rig {
         Rig { dir, paths, store, clock: 0 }
     }
 
-    /// The game closes and opens again: a new store over the same files.
+    /// The game closes and opens again: its `Once` grants end (D-G4a-1), and a new store opens
+    /// over the same files.
     pub(crate) fn restart(&mut self) {
+        super::end_once_grants_at(&self.paths);
         self.store = HouseholdStore::open(self.paths.clone());
     }
 

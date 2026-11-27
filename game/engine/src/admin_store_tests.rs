@@ -427,3 +427,74 @@ fn the_install_id_never_leaves_the_machine() {
     // The file on this machine keeps the id itself.
     assert!(String::from_utf8(read(&rig.paths.user)).unwrap().contains(&install));
 }
+
+// ─── D-G4a-1: the process's one `Once` table ────────────────────────────────
+
+fn can_in(s: &mut HouseholdStore, who: &PlayerRef, cap: Capability) -> bool {
+    can(who, cap, &PolicyCtx { household: s.household(), now: now(), operator_allows: true })
+}
+
+/// D-G4a-1: a `Once` grant kept through one store (the grown-ups page's) is seen by every other
+/// reader in the game: a store opened afterwards (the join rules, the doors, chat, the gate each
+/// open their own), and one already open, at its next question. A table kept per store fails here.
+#[test]
+fn a_once_grant_is_seen_by_every_reader_in_the_game() {
+    let mut rig = Rig::new("once-shared");
+    let a = Keys::generate();
+    rig.claim(&a).unwrap();
+    let (child_pk, child) = child();
+    let mut already_open = HouseholdStore::open(rig.paths.clone());
+    assert!(!can_in(&mut already_open, &child, Capability::NameTravels), "control: not on yet");
+
+    rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Once).unwrap();
+    assert!(can_in(&mut rig.store, &child, Capability::NameTravels), "the store that kept it");
+    let mut opened_after = HouseholdStore::open(rig.paths.clone());
+    assert!(can_in(&mut opened_after, &child, Capability::NameTravels), "a second store opened afterwards sees it");
+    assert_eq!(grants(opened_after.household()).iter().map(|g| g.scope()).collect::<Vec<_>>(), vec![GrantScope::Once]);
+    assert!(can_in(&mut already_open, &child, Capability::NameTravels), "a store already open sees it at its next question");
+}
+
+/// D-G4a-1: the game closing clears the table (the exit hook calls `end_once_grants`; a test clears
+/// only its own profile, since tests share the process). The grant ends for every store, and the
+/// grant was never written: the files are byte for byte what they were before it.
+#[test]
+fn a_once_grant_ends_when_the_game_closes() {
+    let mut rig = Rig::new("once-closes");
+    let a = Keys::generate();
+    rig.claim(&a).unwrap();
+    let (child_pk, child) = child();
+    let files = |rig: &Rig| (std::fs::read(&rig.paths.user).ok(), std::fs::read(&rig.paths.grants).ok());
+    let before = files(&rig);
+    rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Once).unwrap();
+    let mut other = HouseholdStore::open(rig.paths.clone());
+    assert!(can_in(&mut other, &child, Capability::NameTravels), "control: on while the game runs");
+    assert_eq!(files(&rig), before, "a Once grant is never written");
+
+    end_once_grants_at(&rig.paths);
+    assert!(!can_in(&mut rig.store, &child, Capability::NameTravels), "ended in the store that kept it");
+    assert!(!can_in(&mut other, &child, Capability::NameTravels), "and in every other one");
+    let mut reopened = HouseholdStore::open(rig.paths.clone());
+    assert!(!can_in(&mut reopened, &child, Capability::NameTravels), "and the next game has none");
+    assert!(grants(reopened.household()).is_empty());
+    assert_eq!(files(&rig), before, "nothing was written");
+}
+
+/// D-G4a-1: a revoke of a `Once` grant's record, made through any store, ends it for every reader
+/// at its next question, with the game still running.
+#[test]
+fn a_revoke_ends_a_once_grant() {
+    let mut rig = Rig::new("once-revoked");
+    let a = Keys::generate();
+    rig.claim(&a).unwrap();
+    let (child_pk, child) = child();
+    rig.grant(&a, Some(child_pk), Capability::NameTravels, GrantScope::Once).unwrap();
+    let mut reader = HouseholdStore::open(rig.paths.clone());
+    assert!(can_in(&mut reader, &child, Capability::NameTravels), "control");
+    let id = grants(rig.store.household())[0].id();
+
+    let mut page = HouseholdStore::open(rig.paths.clone());
+    page.add_record(rig.signed(&a, Body::Revoke { record: id })).unwrap();
+    assert!(!can_in(&mut reader, &child, Capability::NameTravels), "a reader already open");
+    assert!(!can_in(&mut rig.store, &child, Capability::NameTravels), "the store that kept it");
+    assert!(!can_in(&mut HouseholdStore::open(rig.paths.clone()), &child, Capability::NameTravels), "a new one");
+}

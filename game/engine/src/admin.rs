@@ -1082,8 +1082,13 @@ pub struct HouseholdStore {
     membership_rows: Vec<Row>,
     grant_rows: Vec<Row>,
     grants_readable: bool,
-    /// `Once` grants: in memory only, gone when the game closes.
+    /// This household's place in the process's `Once` table ([`ONCE_GRANTS`]): its `grants.json`
+    /// path, so every store opened on the same profile reads the same `Once` grants (D-G4a-1).
+    once_key: PathBuf,
+    /// This household's `Once` grants as of the last resolve, and the table's generation then: a
+    /// newer generation re-resolves at the next question.
     once_rows: Vec<Row>,
+    once_seen: u64,
     stamps: [Stamp; 3],
     resolved: Household,
     /// Test only: called between the re-read and the write, with the lock held.
@@ -1147,13 +1152,15 @@ impl HouseholdStore {
     pub fn open(paths: AdminPaths) -> HouseholdStore {
         let disk = read_disk(&paths);
         let mut store = HouseholdStore {
-            paths,
+            paths: paths.clone(),
             source: disk.source,
             install_id: disk.install_id,
             membership_rows: disk.membership_rows,
             grant_rows: disk.grant_rows,
             grants_readable: disk.grants_readable,
+            once_key: paths.grants.clone(),
             once_rows: Vec::new(),
+            once_seen: 0,
             stamps: disk.stamps,
             resolved: Household {
                 source: Source::None,
@@ -1187,10 +1194,13 @@ impl HouseholdStore {
 
     /// The household as it stands now: re-read first if either file changed since the last read
     /// (F5), so a revoke made through another store or another copy of the game holds at the next
-    /// question.
+    /// question; re-resolved if the process's `Once` table changed (a `Once` grant kept, or ended,
+    /// through another store).
     pub fn household(&mut self) -> &Household {
         if stamps(&self.paths) != self.stamps {
             self.reload();
+        } else if once_generation() != self.once_seen {
+            self.resolve();
         }
         &self.resolved
     }
@@ -1202,6 +1212,7 @@ impl HouseholdStore {
     }
 
     fn resolve(&mut self) {
+        (self.once_seen, self.once_rows) = once_rows_at(&self.once_key);
         let mut source = if self.source == Source::User && self.membership_rows.is_empty() {
             Source::None
         } else {
@@ -1303,7 +1314,7 @@ impl HouseholdStore {
             rows.push(row);
             write_durable(&self.paths.user, &AdminFile { version: FILE_VERSION, install_id: install, records: rows })?;
         } else if is_once(&rec) {
-            self.once_rows.push(row);
+            keep_once(&self.once_key, row);
         } else {
             let mut rows = self.grant_rows.clone();
             rows.push(row);
@@ -1317,6 +1328,57 @@ impl HouseholdStore {
 
 fn is_once(r: &VerifiedRecord) -> bool {
     matches!(r.body(), Body::Grant { scope: GrantScope::Once, .. })
+}
+
+// ─── `Once` grants (D-G4a-1) ────────────────────────────────────────────────
+
+/// The process's `Once` grants: ONE table shared by every [`HouseholdStore`] the game opens (the
+/// join rules, the doors, chat, the persona gate, the grown-ups page), keyed by the household's
+/// `grants.json` path, with a generation that moves at every change so a long-lived store sees
+/// it at its next question. Never written to disk: it ends when the game closes
+/// ([`end_once_grants`]), and a revoke of a `Once` grant's record ends it at once (the fold).
+struct OnceTable {
+    generation: u64,
+    rows: Vec<(PathBuf, Row)>,
+}
+
+static ONCE_GRANTS: std::sync::Mutex<OnceTable> =
+    std::sync::Mutex::new(OnceTable { generation: 0, rows: Vec::new() });
+
+fn once_table() -> std::sync::MutexGuard<'static, OnceTable> {
+    ONCE_GRANTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn once_generation() -> u64 {
+    once_table().generation
+}
+
+/// The table's generation and the `Once` rows kept for the household at `key`.
+fn once_rows_at(key: &Path) -> (u64, Vec<Row>) {
+    let t = once_table();
+    (t.generation, t.rows.iter().filter(|(k, _)| k == key).map(|(_, r)| r.clone()).collect())
+}
+
+/// Keep a verified `Once` grant (called under the writers' lock by [`HouseholdStore::add_record`]).
+fn keep_once(key: &Path, row: Row) {
+    let mut t = once_table();
+    t.rows.push((key.to_path_buf(), row));
+    t.generation += 1;
+}
+
+/// The game closes: every `Once` grant ends. Nothing is written.
+pub fn end_once_grants() {
+    let mut t = once_table();
+    t.rows.clear();
+    t.generation += 1;
+}
+
+/// [`end_once_grants`] for one household only (a test's profile; tests share the process).
+#[cfg(test)]
+pub(crate) fn end_once_grants_at(paths: &AdminPaths) {
+    let mut t = once_table();
+    t.rows.retain(|(k, _)| *k != paths.grants);
+    t.generation += 1;
 }
 
 #[cfg(test)]

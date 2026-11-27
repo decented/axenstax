@@ -2804,6 +2804,13 @@ impl ApplicationHandler for App {
         }
     }
 
+    /// The game is closing, by whichever path asked the loop to exit: this game's `Once` grants
+    /// end with it (Tier 3 S10a D-G4a-1; they were never written).
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::admin::end_once_grants();
+    }
+
     /// Android destroys the native window (and therefore the wgpu surface)
     /// every time the app is backgrounded. Desktop and web never do this, which
     /// is why `resumed`'s `if self.state.is_some() { return }` guard is safe.
