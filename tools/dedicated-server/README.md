@@ -1,8 +1,9 @@
 # Axe'n'Stax Dedicated Server (Docker)
 
-A self-hostable multiplayer server. **Both the web app and the native app join
-the same world** — the web client can't speak the native QUIC transport, so the
-server speaks **WebSocket**, which both targets use.
+A self-hostable multiplayer server. **Players join from the Axe'n'Stax desktop
+app.** The web build joins no server (the web rule), so a browser at the server's
+address sees only a static page that says to use the desktop app. The server
+speaks **WebSocket** for the desktop app's `ws://` / `wss://` joins.
 
 One container runs two things behind one HTTPS origin:
 
@@ -12,12 +13,13 @@ One container runs two things behind one HTTPS origin:
   **not currently tick pistons, hoppers, kegs, dispensers or crops**, and
   inventory and combat are **not yet server-authoritative** (a fix for the block
   ticks is in progress);
-- a **Caddy front** that serves the web client and reverse-proxies the game
-  socket, so the self-signed cert is trusted once and reused for `wss`.
+- a **Caddy front** that serves that static page (no script, no wasm) and
+  reverse-proxies the game socket, so the self-signed cert is trusted once and
+  reused for `wss`.
 
 ```
                        ┌──────────── one container ────────────┐
- https://BOX:8443  ───▶│ Caddy :8443  /      → web client (PWA) │
+ https://BOX:8443  ───▶│ Caddy :8443  /      → static page       │
                        │              /ws     → 127.0.0.1:6767   │
  ws://BOX:6767     ───────────────────────────▶ engine --server │
                        │                         /worlds (volume)│
@@ -48,8 +50,8 @@ There are two compose files:
 cd tools/dedicated-server
 docker compose up -d              # pulls ghcr.io/decented/axenstax-{server,operator-console}
 
-# B. Build from source (developers) — needs Rust + trunk on the host:
-./build.sh                        # cargo + trunk + docker compose -f docker-compose.build.yml build
+# B. Build from source (developers) — needs Rust on the host:
+./build.sh                        # cargo + docker compose -f docker-compose.build.yml build
 docker compose up -d              # finds the locally-built image, runs it (no pull)
 
 # Give it the address players use (it won't start the game server without one):
@@ -57,8 +59,8 @@ docker compose up -d              # finds the locally-built image, runs it (no p
 #    AXENSTAX_PUBLIC_HOST in the compose file. A LAN IP is fine at home.
 
 # Then, from any machine on the same network:
-#    Web    →  open  https://<this-box-ip>:8443   (accept the cert warning once)
-#    Native →  Join  ws://<this-box-ip>:6767
+#    Desktop app →  Join  ws://<this-box-ip>:6767
+#    (A browser at https://<this-box-ip>:8443 sees only a page saying so.)
 ```
 
 Find `<this-box-ip>` with `ip -4 addr` / `hostname -I` (e.g. `192.168.1.20`).
@@ -101,17 +103,12 @@ Design: `docs/superpowers/specs/2026-06-21-server-setup-wizard-design.md`.
 > verified Signet identity may join. Start the server with `--allow-guests`
 > (or set `AXENSTAX_ALLOW_GUESTS=1`) to admit anonymous guests too.
 
-- **Web (Chromium PWA):** opening `https://BOX:8443` boots a guest and
-  auto-joins this server (the page sets `window.AXENSTAX_DEDICATED_WS`). The
-  web build has no sign-in, so browser players can only join a server that
-  admits guests (`AXENSTAX_ALLOW_GUESTS=1`); otherwise they are turned away
-  with "sign-in required".
-  A browser joiner's block edits never reach the server (L-web-edit), so it
-  keeps its own client-side break drops and its edits stay in its own copy of
-  the world (Spec 04 §4.2e).
-- **Native:** in the lobby choose **Join Game** and enter `ws://BOX:6767`
+- **Desktop app:** in the lobby choose **Join Game** and enter `ws://BOX:6767`
   (the native Join dialog accepts `ws://`/`wss://` URLs as well as the legacy
   `ip:port` QUIC form).
+- **Browser:** opening `https://BOX:8443` shows only a page that says "Join this
+  server from the Axe'n'Stax desktop app." The web build joins no server
+  (the web rule), so there is no browser client and no browser auto-join.
 
 ### Public address (required)
 
@@ -133,8 +130,7 @@ any other port is refused, so a relay listening on another port of your name
 can't pass. `host:port` covers that port only; if you serve on a port that is
 none of those, list it (`play.example.org:9000`). The scheme is not part of what
 is signed: a `:443` entry also admits a plaintext `ws://host` join on port 80,
-and `:80` also admits `wss://host`. List every address players (and browsers
-opening the `:8443` page) use: a join by any other address is refused with a
+and `:80` also admits `wss://host`. List every address players use: a join by any other address is refused with a
 generic "this server expects to be reached at its public address" (the refusal
 never says which addresses the server is configured with; the server's own log
 does). A malformed entry stops the server at start-up.
@@ -320,12 +316,12 @@ allowlist here.
 
 ## Creator Gallery / showcase kiosk (optional)
 
-Turn this box into a contained, unattended **gallery / booth**: a guest opening
-`:8443` is locked to read-only **Adventure**, walks a curated room, **clicks
-exhibits to collect** them into a personal basket, and **exits to one terminal
-screen** (no escape to the lobby). Off by default — a normal server is unaffected.
-Kiosk visitors are browser guests, so a kiosk box also needs
-`AXENSTAX_ALLOW_GUESTS=1` (sign-in is required by default).
+Turn this box into a contained, unattended **gallery / booth**: a guest is locked
+to read-only **Adventure**, walks a curated room, **clicks exhibits to collect**
+them into a personal basket, and **exits to one terminal screen** (no escape to
+the lobby). Off by default — a normal server is unaffected. The browser no longer
+joins a server (the web rule), so the booth's visitors use the desktop app, and a
+kiosk box also needs `AXENSTAX_ALLOW_GUESTS=1` (sign-in is required by default).
 
 **1 — Author the gallery (native, on your own machine).** In a creative world,
 drop your images into `worlds/<name>/exhibits/` and place them with the
@@ -354,7 +350,7 @@ AXENSTAX_SHOWCASE: "1"
 # AXENSTAX_AUTO_LOOP_SECS: "60"   # optional: reset to a fresh session for a booth
 ```
 
-Then `docker compose up -d`. A web client renders the exhibits (defs over the
+Then `docker compose up -d`. The desktop app renders the exhibits (defs over the
 join protocol, images over `/exhibits/`); the kiosk loop contains the session. A
 gallery with **no** exhibits is the **2a demo-kiosk** (containment + exit screen)
 — a valid events booth on its own.
@@ -391,17 +387,17 @@ remote, no shell — is a later owner-side step; the verify+apply path is in pla
 
 ## The self-signed certificate
 
-There's no public domain, so the front uses a self-signed cert. Browsers show a
-one-time warning — click through (**Advanced → Proceed**). Because the page and
-the game socket share the one origin, the `wss` connection reuses that trust with
-no second prompt. (WebGPU also *requires* a secure context off-localhost, which
-is why the web path is HTTPS, not plain HTTP.)
+There's no public domain, so the front uses a self-signed cert. A browser shows a
+one-time warning on the stub page — click through (**Advanced → Proceed**). The
+page and the game socket share the one origin, so a `wss` connection from the
+desktop app uses the same certificate (the plain `ws://BOX:6767` socket needs none).
 
 ## Deploying on a VPS (real domain — no cert warning)
 
 Point a DNS A/AAAA record at the VPS, set `AXENSTAX_DOMAIN`, and expose 80 + 443.
-Caddy then fetches a real Let's Encrypt certificate — players just open
-`https://<domain>` with no warning, and the `wss` game socket rides the same cert.
+Caddy then fetches a real Let's Encrypt certificate — the `wss` game
+socket rides the same cert, and a browser at `https://<domain>` sees only the stub
+page with no warning.
 
 In `docker-compose.yml`: uncomment the `80:80` / `443:443` ports and set
 `AXENSTAX_DOMAIN: "play.example.com"`, then `./build.sh && docker compose up -d`.
@@ -420,18 +416,14 @@ address"); add any other address players use to `AXENSTAX_PUBLIC_HOST`.
   `aarch64-unknown-linux-gnu` and stage it before `docker compose build`.
 - A fully self-contained, cross-arch image (compile the engine inside Docker via
   `docker buildx --platform linux/amd64,linux/arm64`) is the next step — it removes
-  the host-toolchain requirement entirely. Not yet wired here (the WASM/trunk web
-  bundle build inside Docker needs verifying on real hardware).
+  the host-toolchain requirement entirely. Not yet wired here (the engine build
+  inside Docker needs verifying on real hardware).
 
 ## Known limitations (alpha)
 
-- **Web joiners are guests.** The browser build has no sign-in, so a server
-  serving web players must set `AXENSTAX_ALLOW_GUESTS=1`. Native clients that
-  are signed in join with their verified Signet identity; a guest's display
-  name is client-asserted.
-- **Web-player edits not yet propagated.** A browser joiner sees the shared world
-  and everyone moving, but its own block edits aren't sent to the server yet
-  (the ~30 edit hooks are still native-gated). Native joiners' edits propagate.
+- **Guests.** A signed-in desktop player joins with their verified Signet
+  identity; a guest (only if `AXENSTAX_ALLOW_GUESTS=1`) has a client-asserted
+  display name.
 - Not the Spec 07 Agones fleet — this is a single self-hostable world server.
 
 See the design spec: `docs/superpowers/specs/2026-06-16-dedicated-docker-server-design.md`.

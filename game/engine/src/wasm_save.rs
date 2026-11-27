@@ -184,13 +184,13 @@ fn jsval_err(e: JsValue) -> String {
 /// True when the named global glue function (e.g. `window.axenstax_list_worlds`)
 /// is actually present on the page.
 ///
-/// The dedicated-server page (`index.dedicated.html`) — and any minimal
-/// embedder — serves the engine WITHOUT the website's `/static/*.js` bridge
+/// A minimal embedder (the dedicated-server image's page was one until it became a
+/// static stub with no wasm) serves the engine WITHOUT the website's `/static/*.js` bridge
 /// layer. Calling an absent `catch` async bridge constructs
 /// `JsFuture::from(undefined)`, whose `.then` lookup throws an uncaught
 /// `TypeError: Cannot read properties of undefined (reading 'then')` and
 /// hard-crashes the boot — exactly what the lobby's `list_worlds` fetch did on
-/// the Docker page (red error bar, stuck on "Starting game…"). Each wrapper
+/// that page (red error bar, stuck on "Starting game…"). Each wrapper
 /// below consults this first and degrades to a safe default (empty world list /
 /// cloud-off / no skin) instead of crashing. On the full website the bridges are
 /// present, so this always returns `true` and behaviour is unchanged.

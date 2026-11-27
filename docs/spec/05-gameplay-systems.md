@@ -4673,10 +4673,10 @@ normal lobby), clicks exhibits to **collect** them into a personal **basket**, a
   (ray-vs-quad, nearest in reach — exhibits are free quads the block raycast can't
   hit). `GameState` carries `showcase`/`basket`/`showcase_exited`.
 - **Armed by flag, off by default.** Native server: `--showcase`/`AXENSTAX_SHOWCASE`
-  (+ `--exit-action`, `--auto-loop-secs`). Web kiosk: the same `window.AXENSTAX_*`
-  globals on `index.dedicated.html` (default OFF), read via
-  `ws_transport_web::showcase_config`. Every kiosk branch is flag-guarded, so a
-  normal server and the normal PWA are byte-identical.
+  (+ `--exit-action`, `--auto-loop-secs`). The web kiosk is gone (the web rule,
+  G4b-1; `index.dedicated.html` and `ws_transport_web` were removed), so a
+  visitor uses the desktop app. Every kiosk branch is flag-guarded, so a
+  normal server is byte-identical.
 - **Safe default = Adventure** (read-only; doors, gates and trapdoors still open for everyone, and since C3d run 20 a guest's toggle is shared with every player) so an anonymous guest can't grief
   (spec §13 #4); building locked; operator moderation via the console.
 - **Containment.** When `should_dead_end_exit`, the three exit transitions

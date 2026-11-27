@@ -1,16 +1,17 @@
 # Axe'n'Stax dedicated server — all-in-one image.
 #
-# Serves the web client (guest-boot PWA) AND the game socket from ONE origin so
-# a self-signed cert is trusted once and reused (no mixed-content wall). The
-# native client joins the same box over plain ws://host:6767.
+# Serves the game socket over TLS (wss /ws) and a static stub page from ONE origin,
+# so a self-signed cert is trusted once and reused. A browser at the box's address
+# sees only the stub, which says to join from the desktop app; the web build has no
+# network join. The desktop app joins over plain ws://host:6767 (or wss).
 #
-# The engine binary + the web bundle are built ON THE HOST (see build.sh) and
-# COPIED in — this image just packages them with Caddy. (Host build keeps the
+# The engine binary is built ON THE HOST (see build.sh) and COPIED in, with the
+# stub page — this image just packages them with Caddy. (Host build keeps the
 # image small and avoids recompiling the whole Rust/wasm graph in Docker.)
 #
 # Layout the build expects under the build context (tools/dedicated-server/):
 #   stage/axenstax-engine   — the release `--server` binary (glibc/linux-amd64)
-#   stage/web/              — the trunk `dist/` from index.dedicated.html
+#   stage/web/              — the static stub page (copied from ./web/ by build.sh)
 
 # trixie (glibc 2.41), NOT bookworm (2.36): the engine binary is HOST-built, and a
 # host/CI builder on Ubuntu 24.04 produces a binary that needs GLIBC_2.39. The runtime
@@ -57,7 +58,7 @@ ENV AXENSTAX_WORLDS_DIR=/worlds \
     AXENSTAX_AUTOSAVE_SECS=60
 VOLUME ["/worlds"]
 
-# 8443 = web (HTTPS) + game socket (WSS /ws) for browsers (self-signed / no-domain).
+# 8443 = the stub page (HTTPS) + game socket (WSS /ws) (self-signed / no-domain).
 # 6767 = game socket (plain ws) for native clients ("STAX"/"6-7" — see ws_transport.rs).
 # 80/443 = ACME HTTP-01 challenge + public HTTPS when AXENSTAX_DOMAIN is set (VPS).
 EXPOSE 80 443 8443 6767

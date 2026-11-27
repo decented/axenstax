@@ -82,6 +82,11 @@ carried (`AXENSTAX_DEDICATED_WS`, its auto-join log line, and the browser's
 `WebSocket::new(`). The same script already keeps chat, the room plug and the
 feedback channel out of the web build.
 
+The dedicated server's Docker image follows the same rule: it ships no browser
+client. A browser at the server's address sees one static page that says "Join this
+server from the Axe'n'Stax desktop app." Players join a dedicated server from the
+desktop app, over `ws://` or `wss://`.
+
 ---
 
 ## Getting started
