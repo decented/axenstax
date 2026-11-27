@@ -559,6 +559,28 @@ impl HouseholdStore {
     /// file read again (S10a review). An id already in the history is ignored
     /// ([`RecordError::Duplicate`]).
     pub fn add_record(&mut self, ev: Event) -> Result<(), RecordError> {
+        self.keep(ev, None)
+    }
+
+    /// Keep a signed `clear-carried` record and clear the carried blocks with `clear`, in one hold
+    /// of the writers' lock (S10a review fix D-R7): the record is verified against the membership
+    /// on disk now, `clear` is given its signer and that household, and the record is kept only
+    /// if `clear` succeeds (so a replay of it is a [`RecordError::Duplicate`]). A cached key is
+    /// never authority: only a signed record clears.
+    pub fn clear_carried<'a>(
+        &mut self,
+        ev: Event,
+        clear: impl FnOnce(&PublicKey, &Household) -> Result<(), RecordError> + 'a,
+    ) -> Result<(), RecordError> {
+        self.keep(ev, Some(Box::new(clear)))
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn keep<'a>(
+        &mut self,
+        ev: Event,
+        clear: Option<Box<dyn FnOnce(&PublicKey, &Household) -> Result<(), RecordError> + 'a>>,
+    ) -> Result<(), RecordError> {
         let _lock = self.lock()?;
         self.reload();
         if self.resolved.locked() {
@@ -592,6 +614,11 @@ impl HouseholdStore {
         #[cfg(test)]
         if let Some(pause) = &self.pause_before_commit {
             pause();
+        }
+        match (matches!(rec.body(), Body::ClearCarried), clear) {
+            (true, Some(clear)) => clear(&rec.signer(), &self.resolved)?,
+            (false, None) => {}
+            _ => return Err(RecordError::Malformed("a clear-carried record is kept by clear_carried only".into())),
         }
         let once = is_once(&rec);
         let seq = if once { self.disk_high_water() } else { self.next_seq() };

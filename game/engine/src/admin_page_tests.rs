@@ -384,13 +384,19 @@ fn an_unreadable_carried_list_says_why_hosting_stopped_and_an_admin_clears_it() 
     let text = drawn(&mut f.page, &Known::default());
     assert!(says(&text, CARRIED_UNREADABLE) && says(&text, admin_ui::CLEAR_CARRIED), "{text:?}");
 
-    f.page.paired_for_test(Keys::generate().public_key());
-    f.page.clear_carried();
-    assert!(matches!(f.page.note(), Some(Note::ClearRefused(_))));
+    let stranger_keys = Keys::generate();
+    let signer = LocalSigner { keys: stranger_keys.clone(), started: Arc::new(AtomicUsize::new(0)), out: None };
+    let mut stranger = AdminPage::with(f.paths.clone(), Box::new(signer));
+    stranger.paired_for_test(stranger_keys.public_key());
+    stranger.clear_carried();
+    stranger.confirm();
+    stranger.tick(now());
+    assert!(matches!(stranger.note(), Some(Note::ClearRefused(_))), "{:?}", stranger.note());
     assert!(f.page.carried_unreadable(), "a signer that is not an admin clears nothing");
 
-    f.page.paired_for_test(admin.public_key());
     f.page.clear_carried();
+    f.page.confirm();
+    f.page.tick(now());
     assert_eq!(f.page.note(), Some(&Note::Cleared));
     assert!(!f.page.carried_unreadable());
     assert_eq!(SignetBlocks::Unreadable.for_new_host_at(&f.dir), Err(HOST_REFUSED.to_string()));
@@ -548,4 +554,59 @@ fn a_stale_limits_change_does_not_undo_another_grown_ups_change() {
             assert!(capability::own_limits(&h, None).contains(&Limit::TypedChat));
         }
     }
+}
+
+/// S10a review fix D-R7: with the permissions pairing already connected, "Clear the old Signet
+/// blocks" clears nothing and asks the signer nothing until the grown-up has seen the request (with
+/// its check words) and said yes; the signed record clears them. The membership is the one on disk
+/// when the record is applied: an admin removed after signing clears nothing.
+#[test]
+fn clearing_the_carried_blocks_is_a_signed_record() {
+    let admin = Keys::generate();
+    let mut f = claimed("carried-signed", &admin);
+    let carried = f.dir.join("profile").join(persona_store::CARRIED_BLOCKS);
+    std::fs::write(&carried, br#"{"v":1,"unreadable":true}"#).unwrap();
+    let before = f.started.load(Ordering::SeqCst);
+    f.page.clear_carried();
+    assert!(f.page.carried_unreadable(), "the cached key alone clears nothing");
+    assert_eq!(f.started.load(Ordering::SeqCst), before, "and nothing is signed before the yes");
+    let shown = f.page.shown().expect("the clear is shown").request.clone();
+    assert_eq!(shown.body, Body::ClearCarried);
+    assert!(shown.readable().ends_with(&format!("Check words: {}.", shown.check_phrase())));
+    f.page.confirm();
+    f.page.tick(now());
+    assert_eq!(f.page.note(), Some(&Note::Cleared));
+    assert!(!f.page.carried_unreadable());
+
+    // Signed by A, then A is removed (by B, through another store) before it is applied.
+    std::fs::write(&carried, br#"{"v":1,"unreadable":true}"#).unwrap();
+    let b = Keys::generate();
+    sign(&mut f.page, Body::AdminAdd { subject: b.public_key(), ask_each_time: false });
+    f.page.clear_carried();
+    f.page.confirm();
+    let mut other = HouseholdStore::open(f.paths.admin.clone());
+    let install = other.install_id();
+    let remove = other.household().request(&install, now() + 5, Body::AdminRemove { subject: admin.public_key() });
+    other.add_record(sign_with(&b, &remove)).unwrap();
+    f.page.tick(now());
+    assert!(matches!(f.page.note(), Some(Note::ClearRefused(_))), "{:?}", f.page.note());
+    assert!(f.page.carried_unreadable(), "a removed admin's clear clears nothing");
+}
+
+/// Review should-fix (admin_page.rs:128): the page shows admin A as "Signed by", but the phone now
+/// answers for admin B (another copy of the game re-paired). B's record is not kept.
+#[test]
+fn a_record_signed_by_another_key_than_the_one_shown_is_not_kept() {
+    let (a, b) = (Keys::generate(), Keys::generate());
+    let mut f = claimed("signed-by", &a);
+    sign(&mut f.page, Body::AdminAdd { subject: b.public_key(), ask_each_time: false });
+    let signer = LocalSigner { keys: b.clone(), started: Arc::new(AtomicUsize::new(0)), out: None };
+    let mut page = AdminPage::with(f.paths.clone(), Box::new(signer));
+    page.paired_for_test(a.public_key());
+    let child = Keys::generate().public_key();
+    assert!(page.show(Body::Approve { subject: child, contact: None }, now()));
+    page.confirm();
+    page.tick(now());
+    assert!(matches!(page.note(), Some(Note::SignerFailed(_))), "{:?}", page.note());
+    assert!(!capability::approved(&page.household(), &child, None), "nothing is kept");
 }

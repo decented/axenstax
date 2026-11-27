@@ -86,14 +86,26 @@ pub fn finish_pairing(session_file: &Path, persisted: &PersistedSession, admin: 
     Ok(())
 }
 
-/// A request the admin has seen and confirmed. Only [`AdminPage::confirm`] makes one.
-pub struct Confirmed(Request);
+/// A request the admin has seen and confirmed, with the signer the page showed beside it ("Signed
+/// by"). Only [`AdminPage::confirm`] makes one. The record that comes back must be signed by that
+/// key (S10a review: another copy of the game may have re-paired in between).
+pub struct Confirmed {
+    request: Request,
+    signer: PublicKey,
+}
 
 impl Confirmed {
     pub fn request(&self) -> &Request {
-        &self.0
+        &self.request
+    }
+    /// The key shown as "Signed by" when the admin said yes.
+    pub fn signer(&self) -> PublicKey {
+        self.signer
     }
 }
+
+/// What the page says when the record came back signed by another key than the one shown.
+const OTHER_SIGNER: &str = "the phone answered for a different grown-up than the one shown";
 
 /// Signs a confirmed request and later hands back the signed record.
 pub trait RecordSigner {
@@ -129,7 +141,9 @@ impl RecordSigner for PairedSigner {
                         .ok_or_else(|| "pair the grown-up's signer first".to_string())?;
                     let signed = admin::sign_request(&session, confirmed.request()).await;
                     session.shutdown().await;
-                    signed
+                    signed.and_then(|ev| {
+                        if ev.pubkey == confirmed.signer() { Ok(ev) } else { Err(OTHER_SIGNER.to_string()) }
+                    })
                 })
             });
             let _ = tx.send(out);
@@ -192,6 +206,8 @@ pub struct AdminPage {
     seen: Option<Household>,
     shown: Option<Shown>,
     signing: Option<Shown>,
+    /// The key shown as "Signed by" for what is being signed.
+    signing_as: Option<PublicKey>,
     note: Option<Note>,
     clock: u64,
     pub form: Form,
@@ -219,6 +235,7 @@ impl AdminPage {
             seen: None,
             shown: None,
             signing: None,
+            signing_as: None,
             note: None,
             clock: 0,
             form: Form::default(),
@@ -305,14 +322,17 @@ impl AdminPage {
         true
     }
 
-    /// The admin said yes to what is shown: hand exactly that request to the signer.
+    /// The admin said yes to what is shown: hand exactly that request to the signer, with the
+    /// paired key shown as "Signed by". Nothing happens with no pairing (Sign is not offered).
     pub fn confirm(&mut self) {
         if self.signing.is_some() {
             return;
         }
+        let Some(signer) = self.paired_admin() else { return };
         let Some(shown) = self.shown.take() else { return };
-        self.signer.start(Confirmed(shown.request.clone()));
+        self.signer.start(Confirmed { request: shown.request.clone(), signer });
         self.signing = Some(shown);
+        self.signing_as = Some(signer);
     }
 
     /// The admin said no (or cancelled). A declined "Ask" is answered, so it is taken.
@@ -329,10 +349,13 @@ impl AdminPage {
         self.poll_pairing(now);
         let Some(result) = self.signer.poll() else { return };
         let Some(shown) = self.signing.take() else { return };
+        let expected = self.signing_as.take();
         // What the page read before is out of date once it writes (or tries to).
         self.seen = None;
         self.note = Some(match result {
             Err(e) => Note::SignerFailed(e),
+            Ok(ev) if Some(ev.pubkey) != expected => Note::SignerFailed(OTHER_SIGNER.to_string()),
+            Ok(ev) if shown.request.body == Body::ClearCarried => self.apply_clear(ev),
             Ok(ev) => match self.store().add_record(ev) {
                 Ok(()) => {
                     if shown.ask {
@@ -456,17 +479,28 @@ impl AdminPage {
         matches!(persona_store::carried_blocks(&self.paths.root), Carried::Unreadable)
     }
 
-    /// Clear the carried blocks, as the admin the live pairing holds.
+    /// "Clear the old Signet blocks": shown as a request like every other change (S10a review fix
+    /// D-R7). It clears only once the grown-up's signer returns the signed record and the store
+    /// keeps it under the writers' lock, with the membership as it stands then; the paired key
+    /// on its own is never authority.
     pub fn clear_carried(&mut self) {
-        let Some(by) = self.paired_admin() else {
-            self.note = Some(Note::ClearRefused(ClearRefused::NotAnAdmin));
-            return;
-        };
-        let h = self.household();
-        self.note = Some(match persona_store::clear_carried_blocks(&self.paths.root, &by.to_bytes(), &h) {
-            Ok(()) => Note::Cleared,
-            Err(e) => Note::ClearRefused(e),
+        self.show(Body::ClearCarried, nostr::Timestamp::now().as_secs());
+    }
+
+    fn apply_clear(&mut self, ev: Event) -> Note {
+        let root = self.paths.root.clone();
+        let cleared = self.store().clear_carried(ev, |by, h| {
+            persona_store::clear_carried_blocks(&root, &by.to_bytes(), h).map_err(|e| match e {
+                ClearRefused::Io(why) => RecordError::Io(why),
+                ClearRefused::NotAnAdmin | ClearRefused::NoAdmin => RecordError::NotAnAdmin,
+            })
         });
+        match cleared {
+            Ok(()) => Note::Cleared,
+            Err(RecordError::NotAnAdmin) => Note::ClearRefused(ClearRefused::NotAnAdmin),
+            Err(RecordError::Io(why)) => Note::ClearRefused(ClearRefused::Io(why)),
+            Err(e) => Note::Refused(e),
+        }
     }
 }
 

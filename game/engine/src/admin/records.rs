@@ -49,10 +49,11 @@ pub enum Role {
     Limits,
     ApprovalSwitch,
     AdminsIKnow,
+    ClearCarried,
 }
 
 impl Role {
-    pub const ALL: [Role; 9] = [
+    pub const ALL: [Role; 10] = [
         Role::AdminClaim,
         Role::AdminAdd,
         Role::AdminRemove,
@@ -62,6 +63,7 @@ impl Role {
         Role::Limits,
         Role::ApprovalSwitch,
         Role::AdminsIKnow,
+        Role::ClearCarried,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -75,6 +77,7 @@ impl Role {
             Role::Limits => "limits",
             Role::ApprovalSwitch => "approval-switch",
             Role::AdminsIKnow => "admins-i-know",
+            Role::ClearCarried => "clear-carried",
         }
     }
 
@@ -119,6 +122,10 @@ pub enum Body {
     ApprovalSwitch { on: bool },
     /// The admin's signed list of admins whose say-so this machine accepts (§7.6; read by S15).
     AdminsIKnow { keys: BTreeSet<PublicKey> },
+    /// Clear the old Signet blocks carried on this computer (D-G2a-3), signed like every other
+    /// change (S10a review fix D-R7) and applied under the writers' lock by
+    /// [`HouseholdStore::clear_carried`](super::HouseholdStore::clear_carried).
+    ClearCarried,
 }
 
 impl Body {
@@ -133,6 +140,7 @@ impl Body {
             Body::Limits { .. } => Role::Limits,
             Body::ApprovalSwitch { .. } => Role::ApprovalSwitch,
             Body::AdminsIKnow { .. } => Role::AdminsIKnow,
+            Body::ClearCarried => Role::ClearCarried,
         }
     }
 }
@@ -237,6 +245,7 @@ impl Request {
                     rows.push(vec![T_KNOW.to_string(), k.to_hex()]);
                 }
             }
+            Body::ClearCarried => {}
         }
         rows
     }
@@ -302,6 +311,7 @@ impl Request {
                 format!("New contacts need my yes: {}.", if *on { "on" } else { "off" })
             }
             Body::AdminsIKnow { keys } => format!("Admins I know: {}.", keys.len()),
+            Body::ClearCarried => "Clear the old Signet blocks carried on this computer.".to_string(),
         }
     }
 
@@ -460,6 +470,7 @@ pub(super) fn parse_request(ev: &Event, install_id: &str) -> Result<Request, Rec
             }
             Body::AdminsIKnow { keys }
         }
+        Role::ClearCarried => Body::ClearCarried,
     };
     if let Some(k) = fields.keys().next() {
         return Err(RecordError::Malformed(format!("tag {k} does not belong to {}", role.as_str())));
