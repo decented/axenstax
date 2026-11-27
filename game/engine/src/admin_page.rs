@@ -69,6 +69,11 @@ pub enum Pairing {
 
 enum PairEvent {
     Paired(PublicKey),
+    /// The QR pairing's answer: the signer's key and the session to keep. The worker writes
+    /// nothing; the page keeps it when it takes this answer ([`AdminPage::tick`]), on the same
+    /// thread as "Disconnect", so a pairing cancelled while its worker finished is never written
+    /// back (S10a review, admin_page.rs:487).
+    Persisted { admin: PublicKey, persisted: PersistedSession },
     Failed(String),
     /// No session file (nothing to check).
     NotPaired,
@@ -414,7 +419,7 @@ impl AdminPage {
                 let (tx, rx) = channel();
                 self.pair_rx = Some(rx);
                 self.pairing = Pairing::AwaitingScan { uri };
-                spawn_pairing(session, self.paths.session.clone(), self.generation.clone(), mine, tx);
+                spawn_pairing(session, self.generation.clone(), mine, tx);
             }
             Err(e) => {
                 self.pair_rx = None;
@@ -438,7 +443,8 @@ impl AdminPage {
     }
 
     /// Forget the pairing here (its session file goes). Records already signed stay; only Revoke
-    /// withdraws one.
+    /// withdraws one. A QR pairing still waiting is dropped with its answer channel: its worker's
+    /// answer is never taken, so its session is never written.
     pub fn disconnect(&mut self) {
         self.next_generation();
         self.pair_rx = None;
@@ -453,6 +459,10 @@ impl AdminPage {
         self.pair_rx = None;
         self.pairing = match ev {
             PairEvent::Paired(admin) => Pairing::Paired { admin },
+            PairEvent::Persisted { admin, persisted } => match finish_pairing(&self.paths.session, &persisted, &admin) {
+                Ok(()) => Pairing::Paired { admin },
+                Err(message) => Pairing::Failed { message },
+            },
             PairEvent::Failed(message) => Pairing::Failed { message },
             PairEvent::NotPaired => Pairing::NotPaired,
         };
@@ -469,6 +479,17 @@ impl AdminPage {
     #[cfg(test)]
     pub fn paired_for_test(&mut self, admin: PublicKey) {
         self.pairing = Pairing::Paired { admin };
+    }
+
+    /// Tests: a QR pairing started as [`pair_by_qr`](Self::pair_by_qr) starts one, with the
+    /// returned sender standing in for its worker.
+    #[cfg(test)]
+    fn qr_pairing_for_test(&mut self) -> Sender<PairEvent> {
+        self.next_generation();
+        let (tx, rx) = channel();
+        self.pair_rx = Some(rx);
+        self.pairing = Pairing::AwaitingScan { uri: "nostrconnect://test".to_string() };
+        tx
     }
 
     // ─── The old Signet blocks (D-G2a-3) ───────────────────────────────────
@@ -504,7 +525,7 @@ impl AdminPage {
     }
 }
 
-fn spawn_pairing(session: BunkerSession, file: PathBuf, generation: Arc<AtomicU64>, mine: u64, tx: Sender<PairEvent>) {
+fn spawn_pairing(session: BunkerSession, generation: Arc<AtomicU64>, mine: u64, tx: Sender<PairEvent>) {
     std::thread::spawn(move || {
         let current = |g: &AtomicU64| g.load(Ordering::SeqCst) == mine;
         let rt = match runtime() {
@@ -532,14 +553,7 @@ fn spawn_pairing(session: BunkerSession, file: PathBuf, generation: Arc<AtomicU6
                 Some(Err(e)) => PairEvent::Failed(crate::signet::native_signer::map_signer_error(&e).to_string()),
                 Some(Ok(admin)) => match session.persist().await {
                     Err(e) => PairEvent::Failed(crate::signet::native_signer::map_signer_error(&e).to_string()),
-                    Ok(persisted) if current(&generation) => match finish_pairing(&file, &persisted, &admin) {
-                        Ok(()) => PairEvent::Paired(admin),
-                        Err(e) => PairEvent::Failed(e),
-                    },
-                    Ok(_) => {
-                        session.shutdown().await;
-                        return;
-                    }
+                    Ok(persisted) => PairEvent::Persisted { admin, persisted },
                 },
             };
             session.shutdown().await;

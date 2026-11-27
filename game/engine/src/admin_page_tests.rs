@@ -610,3 +610,32 @@ fn a_record_signed_by_another_key_than_the_one_shown_is_not_kept() {
     assert!(matches!(page.note(), Some(Note::SignerFailed(_))), "{:?}", page.note());
     assert!(!capability::approved(&page.household(), &child, None), "nothing is kept");
 }
+
+/// Review should-fix (admin_page.rs:487): a QR pairing cancelled with "Disconnect" while its worker
+/// was finishing is never written back, whenever the worker's answer arrives; an answer to a
+/// pairing still waiting is kept by the page when it takes it.
+#[test]
+fn a_cancelled_qr_pairing_is_never_written_back() {
+    let admin = Keys::generate();
+    let mut f = fixture("pair-cancel", &admin, None);
+    let persisted = PersistedSession {
+        app_secret_key: Keys::generate().secret_key().to_secret_hex(),
+        bunker_uri: format!("bunker://{}?relay=wss%3A%2F%2Frelay.invalid", Keys::generate().public_key().to_hex()),
+        scope: Some(admin::permissions_scope()),
+    };
+    let answer = || PairEvent::Persisted { admin: admin.public_key(), persisted: persisted.clone() };
+
+    let worker = f.page.qr_pairing_for_test();
+    f.page.disconnect();
+    let _ = worker.send(answer());
+    f.page.tick(now());
+    assert!(!f.paths.session.exists(), "the cancelled pairing's session is not kept");
+    assert_eq!(f.page.pairing(), &Pairing::NotPaired);
+
+    let worker = f.page.qr_pairing_for_test();
+    worker.send(answer()).unwrap();
+    assert!(!f.paths.session.exists(), "nothing is written before the page takes the answer");
+    f.page.tick(now());
+    assert!(f.paths.session.exists(), "control: a pairing still waiting is kept");
+    assert_eq!(f.page.paired_admin(), Some(admin.public_key()));
+}
