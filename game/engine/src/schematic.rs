@@ -20,7 +20,8 @@ use std::collections::HashMap;
 pub const MAX_SCHEM_DECOMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Tier 3 S11 (decision 10, T10) — the most a `.schem` file (compressed) may hold: 1 MiB, checked before the
-/// read and on the stream.
+/// read and on the stream. Native only, as `/import`'s read is.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MAX_SCHEM_FILE_BYTES: u64 = 1024 * 1024;
 
 /// Max per-axis size. Tier 3 S11 (T10): the Plan bounds (`plan_wash::MAX_AXIS`, 32; was 255, the `u8` limit).
