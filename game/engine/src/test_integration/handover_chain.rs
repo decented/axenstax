@@ -225,6 +225,7 @@ fn admission(
         original.world_name.clone(),
         Some(prepared),
         now(),
+        crate::signet::native_signer::Checked::on(crate::signet::native_signer::publication_for_test(), 0),
     )
     .map_err(|(why, _)| why)
     .unwrap();
@@ -399,7 +400,7 @@ fn game_harness_handover_original_link_full_transfer_handback_and_later_epoch() 
                     .state
                     .start_online_prep(crate::online_prep::OnlineIntent::Host {
                         folder: source.state.world_name.clone(),
-                    });
+                    }, None);
                 assert!(source.state.online_prep.is_none());
                 let copy = crate::invite::Invite::parse(
                     source.state.pending_clipboard.as_ref().unwrap(),

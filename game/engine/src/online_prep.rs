@@ -190,17 +190,38 @@ pub(crate) struct HostInputs {
 // current ([`keep_attestation`]), and then rebuilds its `RuntimeIdentity` from disk, so there is
 // still exactly one source of truth for what this install is attested as.
 
+/// Why an attestation was not kept.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum KeepRefused {
+    /// The sign-in the preparation was checked under is no longer the one here (review fix D-R18).
+    SignInChanged,
+    /// The file could not be written (the detail is for the log).
+    Io(String),
+}
+
 /// Write the attestation `prep` carries (if any) to `path`, taking it out of `prep`.
-pub(crate) fn keep_attestation_at(prep: &mut OnlinePrep, path: &std::path::Path) -> Result<(), String> {
-    match prep.attestation.take() {
-        Some(ev) => crate::runtime_identity::store_attestation(path, &ev),
-        None => Ok(()),
+///
+/// Review fix D-R18: the file is replaced only while the sign-in `checked` is still the one here,
+/// under the sign-in publication lock; a refused attestation stays in `prep` and is dropped with it.
+pub(crate) fn keep_attestation_at(
+    prep: &mut OnlinePrep,
+    path: &std::path::Path,
+    checked: crate::signet::native_signer::Checked,
+) -> Result<(), KeepRefused> {
+    let Some(ev) = prep.attestation.as_ref() else { return Ok(()) };
+    match checked.commit("attestation", |_| crate::runtime_identity::store_attestation(path, ev)) {
+        Ok(Ok(())) => {
+            prep.attestation = None;
+            Ok(())
+        }
+        Ok(Err(e)) => Err(KeepRefused::Io(e)),
+        Err(_) => Err(KeepRefused::SignInChanged),
     }
 }
 
 /// [`keep_attestation_at`] this install's attestation file.
-pub(crate) fn keep_attestation(prep: &mut OnlinePrep) -> Result<(), String> {
-    keep_attestation_at(prep, &crate::runtime_identity::attestation_path())
+pub(crate) fn keep_attestation(prep: &mut OnlinePrep, checked: crate::signet::native_signer::Checked) -> Result<(), KeepRefused> {
+    keep_attestation_at(prep, &crate::runtime_identity::attestation_path(), checked)
 }
 
 /// Let go of something whose `Drop` is slow, somewhere other than the frame.
@@ -639,7 +660,21 @@ mod tests {
             continuation: None,
             attestation: Some(ev),
         };
-        keep_attestation_at(&mut prep, &dir.join("a.json")).unwrap();
+        let publication = crate::signet::native_signer::publication_for_test();
+        let checked = crate::signet::native_signer::Checked::on(publication, publication.generation());
+        // Review fix D-R18: a sign-in published after the game's last look, as the write begins,
+        // writes nothing.
+        publication.before_commit_for_test("attestation", move || {
+            publication.publish(crate::signet::native_signer::Binding {
+                owner: "aa".repeat(32),
+                session: None,
+                provenance: crate::signet::native_signer::Provenance::Challenged,
+            })
+        });
+        assert_eq!(keep_attestation_at(&mut prep, &dir.join("a.json"), checked), Err(KeepRefused::SignInChanged));
+        assert!(!dir.join("a.json").exists(), "a sign-in published as it was written: nothing written");
+        let checked = crate::signet::native_signer::Checked::on(publication, publication.generation());
+        keep_attestation_at(&mut prep, &dir.join("a.json"), checked).unwrap();
         assert!(std::fs::read_to_string(dir.join("a.json")).unwrap().contains(&id), "kept");
         assert!(prep.attestation.is_none(), "taken out of the preparation");
         let _ = std::fs::remove_dir_all(&dir);

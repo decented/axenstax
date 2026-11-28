@@ -132,6 +132,8 @@ pub struct OnlineJoin {
     chosen_host: Option<[u8; 32]>,
     /// The sign-in generation the join was checked under (Tier 3 S10a review fix D-R13).
     generation: u64,
+    /// The persona the join calls as: the one its preparation was checked for (review fix D-R21).
+    persona: [u8; 32],
 }
 
 impl OnlineJoin {
@@ -154,7 +156,8 @@ impl OnlineJoin {
         display_name: String,
         now: u64,
     ) -> Result<OnlineJoin, crate::online_host::StartFailed> {
-        Self::start_resolved(identity, persona, relay, socket, candidates, host_runtime, bearer, display_name, None, now)
+        let checked = crate::signet::native_signer::Checked::on(crate::signet::native_signer::publication_for_test(), 0);
+        Self::start_resolved(identity, persona, relay, socket, candidates, host_runtime, bearer, display_name, None, now, checked)
     }
 
     #[allow(clippy::too_many_arguments)] // separate identity, transport and checked route
@@ -163,7 +166,9 @@ impl OnlineJoin {
         socket: UdpSocket, candidates: Vec<Candidate>, host_runtime: [u8; 32],
         bearer: Option<[u8; 16]>, display_name: String,
         continuation: Option<crate::handover::live::continuation::Resolved>, now: u64,
+        checked: crate::signet::native_signer::Checked,
     ) -> Result<OnlineJoin, crate::online_host::StartFailed> {
+        let persona_bytes = persona;
         let (host_runtime, bearer) = if let Some(resolved) = &continuation {
             let authority = match resolved.authority() { Ok(authority) => authority, Err(e) => return Err((e.to_string(), relay)) };
             if now > resolved.expiry() { return Err(("The invitation's authority has expired.".into(), relay)); }
@@ -224,8 +229,12 @@ impl OnlineJoin {
         // ONE offer, handed to the relay worker, which holds it until every
         // relay in the set has had it. Republishing per relay here would show
         // the host four copies of the same call.
-        if let Err(e) = relay.publish(&ev) {
-            return Err((e, relay));
+        // Review fix D-R18: published only while the sign-in the join was checked under is still
+        // the one here, under the sign-in publication lock (the relay worker takes it from there).
+        match checked.commit("online offer", |_| relay.publish(&ev)) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err((e, relay)),
+            Err(changed) => return Err((changed.line().to_string(), relay)),
         }
 
         Ok(OnlineJoin {
@@ -241,7 +250,8 @@ impl OnlineJoin {
             phase: Phase::Waiting,
             continuation,
             chosen_host: None,
-            generation: 0,
+            generation: checked.generation(),
+            persona: persona_bytes,
         })
     }
 
@@ -281,9 +291,9 @@ impl OnlineJoin {
         self.chosen_host = Some(persona);
     }
 
-    /// Record the sign-in generation the join was checked under (its preparation's).
-    pub(crate) fn checked_at(&mut self, generation: u64) {
-        self.generation = generation;
+    /// The persona the join calls as (its preparation's, as checked).
+    pub(crate) fn persona(&self) -> [u8; 32] {
+        self.persona
     }
 
     /// The sign-in generation the join was checked under.
@@ -610,6 +620,49 @@ mod tests {
             let offer = crate::rendezvous::payload::open_offer(&host.runtime, &ev).unwrap();
             assert_eq!(offer.session, joiner.session());
             assert!(host_relay.try_recv().is_none(), "exactly one offer");
+        });
+    }
+
+    /// Review fix D-R18: a sign-in published after the game's last look and before the offer goes
+    /// out (here, as its commit begins) publishes nothing: the call stops with the sign-in line.
+    #[test]
+    fn a_sign_in_published_as_the_offer_goes_out_publishes_nothing() {
+        use crate::signet::native_signer::{publication_for_test, Binding, Checked, Provenance};
+        rt().block_on(async {
+            let hub = FakeRelayHub::new();
+            let host = Host::new();
+            let host_relay = hub.client();
+            host_relay.subscribe(KIND_JOIN_OFFER, &host.runtime.public_key().to_hex()).unwrap();
+            let persona = Keys::generate();
+            let runtime = Keys::generate();
+            let attestation = pollster::block_on(crate::runtime_identity::mint_player_attestation(
+                &persona,
+                &runtime.public_key(),
+                nostr::Timestamp::from(NOW - 10),
+                90,
+            ))
+            .unwrap();
+            let publication = publication_for_test();
+            let checked = Checked::on(publication, publication.generation());
+            publication.before_commit_for_test("online offer", move || {
+                publication.publish(Binding { owner: "aa".repeat(32), session: None, provenance: Provenance::Challenged })
+            });
+            let out = OnlineJoin::start_resolved(
+                RuntimeIdentity::from_parts(runtime, Some(attestation)),
+                persona.public_key().to_bytes(),
+                Box::new(hub.client()),
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                Vec::new(),
+                host.runtime.public_key().to_bytes(),
+                None,
+                "Rowan".to_string(),
+                None,
+                NOW,
+                checked,
+            );
+            let why = out.err().map(|(why, _relay)| why);
+            assert_eq!(why.as_deref(), Some(crate::join_rules::SIGN_IN_CHANGED), "stopped with the sign-in line");
+            assert!(host_relay.try_recv().is_none(), "no offer published");
         });
     }
 

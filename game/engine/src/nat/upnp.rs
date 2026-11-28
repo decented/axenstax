@@ -79,9 +79,35 @@ pub struct PortMapping {
     local: SocketAddr,
     last_renew: Instant,
     released: ReleaseOnce,
+    /// A test double's record of how it was let go (`"removed"`: an explicit [`PortMapping::remove`];
+    /// `"dropped"`: dropped un-released). A double touches no router.
+    #[cfg(test)]
+    probe: Option<std::sync::Arc<std::sync::Mutex<Option<&'static str>>>>,
 }
 
 impl PortMapping {
+    /// A mapping on no router that records how it is let go (review fix D-R22's tests).
+    #[cfg(test)]
+    pub(crate) fn probe_for_test() -> (PortMapping, std::sync::Arc<std::sync::Mutex<Option<&'static str>>>) {
+        let probe = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let gateway = Gateway {
+            addr: "192.0.2.1:1900".parse().unwrap(),
+            root_url: String::new(),
+            control_url: String::new(),
+            control_schema_url: String::new(),
+            control_schema: Default::default(),
+        };
+        let m = PortMapping {
+            gateway,
+            external: "192.0.2.1:40000".parse().unwrap(),
+            local: "192.0.2.2:40000".parse().unwrap(),
+            last_renew: Instant::now(),
+            released: ReleaseOnce::default(),
+            probe: Some(probe.clone()),
+        };
+        (m, probe)
+    }
+
     /// The address a peer outside the house should dial.
     pub fn external_addr(&self) -> SocketAddr {
         self.external
@@ -112,6 +138,12 @@ impl PortMapping {
     /// Blocking (a SOAP round-trip), so callers on the frame thread go through
     /// `online_prep::LeaseKeeper::release`, which does it on a worker.
     pub fn remove(mut self) {
+        #[cfg(test)]
+        if let Some(probe) = &self.probe {
+            *probe.lock().unwrap() = Some("removed");
+            self.released.take();
+            return;
+        }
         self.release_once();
     }
 
@@ -137,6 +169,12 @@ impl Drop for PortMapping {
     /// the app being closed.
     fn drop(&mut self) {
         if self.released.released() {
+            return;
+        }
+        #[cfg(test)]
+        if let Some(probe) = &self.probe {
+            *probe.lock().unwrap() = Some("dropped");
+            self.released.take();
             return;
         }
         log::debug!("[nat] a port mapping was dropped un-released — giving it back");
@@ -175,6 +213,8 @@ pub fn map_port(local: SocketAddr, search_timeout: Duration) -> Result<PortMappi
         local,
         last_renew: Instant::now(),
         released: ReleaseOnce::default(),
+        #[cfg(test)]
+        probe: None,
     })
 }
 
@@ -226,6 +266,7 @@ mod tests {
             local: "192.0.2.2:40000".parse().unwrap(),
             last_renew: Instant::now(),
             released: ReleaseOnce::default(),
+            probe: None,
         };
         assert!(m.released.take(), "stand in for an explicit remove()");
         let started = Instant::now();

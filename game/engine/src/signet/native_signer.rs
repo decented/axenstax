@@ -306,7 +306,155 @@ struct Owner {
     binding: Option<Binding>,
 }
 
-static NATIVE_OWNER: RwLock<Owner> = RwLock::new(Owner { generation: 0, binding: None });
+/// A sign-in publication: the owner and its generation behind one lock (review fix D-R18). The
+/// game has one, [`NATIVE_OWNER`]; tests make their own so they never move the game's.
+pub struct Publication {
+    owner: RwLock<Owner>,
+    /// Test hooks run at the entry of [`Publication::commit_if_current`] for one named commit,
+    /// before the lock is taken: a stand-in for a sign-in published between a commit's last check
+    /// and the commit itself.
+    #[cfg(test)]
+    before_commit: std::sync::Mutex<Vec<(&'static str, Box<dyn FnOnce() + Send>)>>,
+}
+
+/// Why a commit did not happen: the sign-in it was checked under is no longer the one published.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignInChanged;
+
+impl SignInChanged {
+    /// The line the player is shown ([`crate::join_rules::SIGN_IN_CHANGED`]).
+    pub fn line(self) -> &'static str {
+        crate::join_rules::SIGN_IN_CHANGED
+    }
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    /// Set while this thread runs a commit under the publication lock. A read or a publication
+    /// from inside one could deadlock (a reader queued behind a waiting writer), so debug builds
+    /// stop there instead.
+    static IN_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn not_in_commit() {
+    #[cfg(debug_assertions)]
+    assert!(
+        !IN_COMMIT.with(std::cell::Cell::get),
+        "the sign-in publication was read or written from inside a commit that holds it"
+    );
+}
+
+impl Publication {
+    pub const fn new() -> Publication {
+        Publication {
+            owner: RwLock::new(Owner { generation: 0, binding: None }),
+            #[cfg(test)]
+            before_commit: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The sign-in generation now (`u64::MAX` if the lock is poisoned: matches nothing checked).
+    pub fn generation(&self) -> u64 {
+        not_in_commit();
+        self.owner.read().map(|g| g.generation).unwrap_or(u64::MAX)
+    }
+
+    /// The sign-in generation and the published owner, read together.
+    pub fn binding_at(&self) -> (u64, Option<Binding>) {
+        not_in_commit();
+        self.owner.read().map(|g| (g.generation, g.binding.clone())).unwrap_or((u64::MAX, None))
+    }
+
+    /// The seat signed in now (`None`: signed out, or a cached hex that is not a key).
+    pub fn seat_now(&self) -> Option<Seat> {
+        let (generation, b) = self.binding_at();
+        b.and_then(|b| b.owner_bytes()).map(|owner| Seat { owner, generation })
+    }
+
+    /// Publish `b` as the owner. The generation moves on.
+    pub fn publish(&self, b: Binding) {
+        not_in_commit();
+        if let Ok(mut g) = self.owner.write() {
+            g.generation = g.generation.wrapping_add(1);
+            g.binding = Some(b);
+        }
+    }
+
+    /// Clear the owner. The generation moves on if somebody was signed in.
+    pub fn clear(&self) {
+        not_in_commit();
+        if let Ok(mut g) = self.owner.write()
+            && g.binding.take().is_some()
+        {
+            g.generation = g.generation.wrapping_add(1);
+        }
+    }
+
+    /// Review fix D-R18: run `commit` only if the sign-in generation is still `expected`, holding
+    /// the publication lock while it runs, so no sign-in, sign-out or re-pairing is published
+    /// between the comparison and the commit. `commit` is handed the owner as checked (the
+    /// binding published under `expected`).
+    ///
+    /// `commit` must be cheap (an enqueue, a file replace) and must not read or publish the
+    /// sign-in, or take the household lock (Save As takes that one first, then this). `what`
+    /// names the commit in the log and for test hooks.
+    pub fn commit_if_current<T>(
+        &self,
+        what: &'static str,
+        expected: u64,
+        commit: impl FnOnce(Option<&Binding>) -> T,
+    ) -> Result<T, SignInChanged> {
+        #[cfg(test)]
+        self.test_point(what);
+        not_in_commit();
+        let Ok(g) = self.owner.read() else { return Err(SignInChanged) };
+        if g.generation != expected {
+            log::info!("[signin] {what}: not done, the sign-in changed since it was checked");
+            return Err(SignInChanged);
+        }
+        #[cfg(debug_assertions)]
+        IN_COMMIT.with(|c| c.set(true));
+        // Cleared on the way out whatever `commit` does (a panic too).
+        struct Out;
+        impl Drop for Out {
+            fn drop(&mut self) {
+                #[cfg(debug_assertions)]
+                IN_COMMIT.with(|c| c.set(false));
+            }
+        }
+        let _out = Out;
+        Ok(commit(g.binding.as_ref()))
+    }
+
+    /// Run `hook` at the entry of the next commit named `what` (before its lock is taken).
+    #[cfg(test)]
+    pub fn before_commit_for_test(&self, what: &'static str, hook: impl FnOnce() + Send + 'static) {
+        self.before_commit.lock().unwrap().push((what, Box::new(hook)));
+    }
+
+    /// Run the hooks named `what` (a commit's entry, or another point a test names).
+    #[cfg(test)]
+    pub fn test_point(&self, what: &'static str) {
+        let due: Vec<_> = {
+            let mut hooks = self.before_commit.lock().unwrap();
+            let (due, kept) = std::mem::take(&mut *hooks).into_iter().partition(|(w, _)| *w == what);
+            *hooks = kept;
+            due
+        };
+        for (_, hook) in due {
+            hook();
+        }
+    }
+}
+
+impl Default for Publication {
+    fn default() -> Self {
+        Publication::new()
+    }
+}
+
+/// The game's sign-in publication.
+pub static NATIVE_OWNER: Publication = Publication::new();
 
 /// The signed-in persona pubkey (hex), or `None` for a guest. Pure read.
 pub fn current_owner_pubkey() -> Option<String> {
@@ -321,12 +469,51 @@ pub fn binding() -> Option<Binding> {
 /// The sign-in generation now. Read it before asking a gate: a seat that changes after the read is
 /// then seen as a change at the next check (it fails closed).
 pub fn generation() -> u64 {
-    NATIVE_OWNER.read().map(|g| g.generation).unwrap_or(u64::MAX)
+    NATIVE_OWNER.generation()
 }
 
 /// The sign-in generation and the published owner, read together.
 pub fn binding_at() -> (u64, Option<Binding>) {
-    NATIVE_OWNER.read().map(|g| (g.generation, g.binding.clone())).unwrap_or((u64::MAX, None))
+    NATIVE_OWNER.binding_at()
+}
+
+/// [`Publication::commit_if_current`] on the game's publication.
+pub fn commit_if_current<T>(
+    what: &'static str,
+    expected: u64,
+    commit: impl FnOnce(Option<&Binding>) -> T,
+) -> Result<T, SignInChanged> {
+    NATIVE_OWNER.commit_if_current(what, expected, commit)
+}
+
+/// A sign-in as something was checked under: the publication and its generation then (review fix
+/// D-R18). What carries one commits through it, so a test can hand it a publication of its own.
+#[derive(Clone, Copy)]
+pub struct Checked {
+    publication: &'static Publication,
+    generation: u64,
+}
+
+impl Checked {
+    /// Checked under `generation` of the game's publication.
+    pub fn at(generation: u64) -> Checked {
+        Checked { publication: &NATIVE_OWNER, generation }
+    }
+
+    /// Checked under `generation` of `publication` (tests).
+    #[cfg(test)]
+    pub fn on(publication: &'static Publication, generation: u64) -> Checked {
+        Checked { publication, generation }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// [`Publication::commit_if_current`] for this check.
+    pub fn commit<T>(&self, what: &'static str, commit: impl FnOnce(Option<&Binding>) -> T) -> Result<T, SignInChanged> {
+        self.publication.commit_if_current(what, self.generation, commit)
+    }
 }
 
 /// A signed-in seat as checked: the owner's key and the sign-in generation it was published under.
@@ -336,28 +523,15 @@ pub struct Seat {
     pub generation: u64,
 }
 
-/// The seat signed in now (`None`: signed out, or a cached hex that is not a key).
-pub fn seat_now() -> Option<Seat> {
-    let (generation, b) = binding_at();
-    b.and_then(|b| b.owner_bytes()).map(|owner| Seat { owner, generation })
-}
-
 /// Publish `b` as the owner (a sign-in's commit, or startup's publication). The generation moves on.
 pub fn publish_owner(b: Binding) {
-    if let Ok(mut g) = NATIVE_OWNER.write() {
-        g.generation = g.generation.wrapping_add(1);
-        g.binding = Some(b);
-    }
+    NATIVE_OWNER.publish(b)
 }
 
 /// Clear the owner (signed out in this process; the files are not touched here). The generation
 /// moves on if somebody was signed in.
 pub fn clear_owner() {
-    if let Ok(mut g) = NATIVE_OWNER.write()
-        && g.binding.take().is_some()
-    {
-        g.generation = g.generation.wrapping_add(1);
-    }
+    NATIVE_OWNER.clear()
 }
 
 /// Publish `owner` bound to whatever session is at [`session_path`] now (GPU harness tests that
@@ -450,15 +624,15 @@ pub fn check_join_signer(wire: &SignetAuthEventWire, seat: &Seat, now: Option<Se
 
 /// The join signer: `signer` signs the server's challenge on a worker thread (its own
 /// current-thread runtime), and the result goes out only if [`check_join_signer`] passes against
-/// `seat` and what `seat_now` says then.
+/// `seat` and what `publication` says then.
 ///
 /// Review fix (native_signer.rs:411): the owner can change after the worker has checked and
-/// before `RemoteClient` sends what it signed, so the result carries the same check
-/// ([`crate::remote_client::SignedJoin::send_check`]), asked again at the transport send.
-pub fn join_sign_driver<S, F>(signer: S, seat: Seat, seat_now: F) -> crate::remote_client::SignDriverFn
+/// before `RemoteClient` sends what it signed, so the result carries the send itself
+/// ([`crate::remote_client::SignedJoin::send_check`]): review fix D-R18 runs it under the
+/// publication lock, only while the seat's sign-in is still the one published.
+pub fn join_sign_driver<S>(signer: S, seat: Seat, publication: &'static Publication) -> crate::remote_client::SignDriverFn
 where
     S: NostrSigner + Send + 'static,
-    F: Fn() -> Option<Seat> + Send + 'static,
 {
     Box::new(move |nonce_hex: String, origin: String| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -466,16 +640,28 @@ where
             let res = (|| -> Result<crate::remote_client::SignedJoin, String> {
                 let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
                 let wire = rt.block_on(build_join_auth_event(&signer, &nonce_hex, &origin)).map_err(|e| e.to_string())?;
-                check_join_signer(&wire, &seat, seat_now())?;
-                let signed_by = wire.clone();
-                let send_check: crate::remote_client::SendCheck =
-                    Box::new(move || check_join_signer(&signed_by, &seat, seat_now()));
+                check_join_signer(&wire, &seat, publication.seat_now())?;
+                let signed_by = wire.pubkey;
+                let send_check: crate::remote_client::SendCheck = Box::new(move |send: &mut dyn FnMut()| {
+                    let refused = || "This join was not signed by the persona signed in here.".to_string();
+                    if signed_by != seat.owner {
+                        return Err(refused());
+                    }
+                    // The generation names the seat: one published under it is this seat's owner.
+                    publication.commit_if_current("signed join", seat.generation, |_| send()).map_err(|_| refused())
+                });
                 Ok(crate::remote_client::SignedJoin { auth_event: wire, credential: None, send_check: Some(send_check) })
             })();
             let _ = tx.send(res);
         });
         rx
     })
+}
+
+/// A publication of its own for a test, never the game's (leaked: a driver keeps it).
+#[cfg(test)]
+pub fn publication_for_test() -> &'static Publication {
+    Box::leak(Box::new(Publication::new()))
 }
 
 /// The persona published as owner now (signed in and, on a machine with an admin, confirmed).
@@ -816,6 +1002,51 @@ mod tests {
         assert_eq!(current_owner_pubkey(), Some("c".repeat(64)));
         clear_owner();
         assert_eq!(current_owner_pubkey(), None);
+    }
+
+    /// Review fix D-R18: a commit runs only under the generation it was checked under, and is
+    /// handed the owner published under it.
+    #[test]
+    fn a_commit_runs_only_while_its_sign_in_is_published() {
+        let p = publication_for_test();
+        let who = |o: &str| Binding { owner: o.to_string(), session: None, provenance: Provenance::Challenged };
+        p.publish(who("aa"));
+        let checked = p.generation();
+        assert_eq!(p.commit_if_current("t", checked, |b| b.map(|b| b.owner.clone())), Ok(Some("aa".to_string())));
+        // The same owner published again: a new generation, so the old check commits nothing.
+        p.publish(who("aa"));
+        let mut ran = false;
+        assert_eq!(p.commit_if_current("t", checked, |_| ran = true), Err(SignInChanged));
+        assert!(!ran, "nothing committed");
+        // A sign-in published as the commit begins (after the caller's last look) refuses it too.
+        let now = p.generation();
+        p.before_commit_for_test("t", move || p.clear());
+        assert_eq!(p.commit_if_current("t", now, |_| ran = true), Err(SignInChanged));
+        assert!(!ran, "nothing committed");
+    }
+
+    /// Review fix D-R18: the publication is held while the commit runs; a sign-in published from
+    /// another thread waits for it.
+    #[test]
+    fn a_sign_in_waits_for_a_commit_in_progress() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let p = publication_for_test();
+        p.publish(Binding { owner: "aa".to_string(), session: None, provenance: Provenance::Challenged });
+        let checked = p.generation();
+        let published = std::sync::Arc::new(AtomicBool::new(false));
+        let seen = published.clone();
+        let mut publisher = None;
+        let during = p.commit_if_current("t", checked, |_| {
+            publisher = Some(std::thread::spawn(move || {
+                p.publish(Binding { owner: "bb".to_string(), session: None, provenance: Provenance::Challenged });
+                seen.store(true, Ordering::SeqCst);
+            }));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            published.load(Ordering::SeqCst)
+        });
+        publisher.expect("the publisher started").join().unwrap();
+        assert_eq!(during, Ok(false), "the sign-in waited for the commit");
+        assert_ne!(p.generation(), checked, "and went in after it");
     }
 
     // ── The headline: client build → server verify, offline, local key ───────
