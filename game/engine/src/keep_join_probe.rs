@@ -127,7 +127,7 @@ fn persona(path: Option<String>) -> Keys {
 fn driver(keys: Keys) -> SignDriverFn {
     Box::new(move |nonce: String, origin: String| {
         let signed = pollster::block_on(crate::signet::native_signer::build_join_auth_event(&keys, &nonce, &origin))
-            .map(|auth_event| SignedJoin { auth_event, credential: None })
+            .map(|auth_event| SignedJoin { auth_event, credential: None, send_check: None })
             .map_err(|e| format!("{e:?}"));
         let (tx, rx) = mpsc::channel();
         tx.send(signed).unwrap();

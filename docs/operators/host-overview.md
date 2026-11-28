@@ -12,8 +12,9 @@ and the **[Operator Console](operator-console.md)** page covers managing it.
 
 ## Why run your own?
 
-- **Play with friends and family** — one shared world that everyone joins, from the
-  browser *or* the app, no accounts required.
+- **Play with friends and family** — one shared world that everyone joins with the
+  desktop app. (The browser version is an offline sandbox and cannot join: see "The
+  web version" below.)
 - **You own it.** The world saves live on *your* machine. Nothing phones home, and
   no one can take it away or change the rules on you.
 - **You set the rules.** Who can join (open, invite-only, or sign-in-required),
@@ -58,11 +59,33 @@ One small Docker container runs **two things behind one secure web address**:
 
 - the **game server** — the real, authoritative world (blocks, mobs, carts, economy,
   saves), running without a screen;
-- a **web front** that serves the browser version of the game *and* the connection
-  for the app, so a browser trusts the security certificate once and reuses it.
+- a **web front** that carries the connection for the app, so the security
+  certificate is checked once and reused.
 
-Players just open `https://<your-box>` in Chrome/Edge, or pick **Join Game** in the
-app and point it at your box. Both land in the same world.
+Players pick **Join Game** in the desktop app and point it at your box, by its
+address or, better, by the address your operator key names. A remote server needs a
+publicly trusted certificate: see [Run Your Own Server](dedicated-server.md).
+
+### The web version
+
+The browser version of the game is an anonymous, offline sandbox. It has **no
+network join**: no "Join Game", and nothing that opens your server's address from a
+page. The reason is plain. A keyless join is only allowed on a local network, and a
+browser cannot tell a local server from a stranger's server on the same web address.
+So the browser build leaves joining out altogether, and so it carries none of the
+machine admin code either (the household's records are native files).
+
+This is checked, not just intended. `tools/smoke/forbidden-symbol.mjs` scans the
+built web bundle and fails if it holds any of: `admin.json`, `grants.json`,
+`admin_session.json`, `/etc/axenstax`, or the strings only the old browser join
+carried (`AXENSTAX_DEDICATED_WS`, its auto-join log line, and the browser's
+`WebSocket::new(`). The same script already keeps chat, the room plug and the
+feedback channel out of the web build.
+
+The dedicated server's Docker image follows the same rule: it ships no browser
+client. A browser at the server's address sees one static page that says "Join this
+server from the Axe'n'Stax desktop app." Players join a dedicated server from the
+desktop app, over `ws://` or `wss://`.
 
 ---
 
@@ -73,6 +96,9 @@ app and point it at your box. Both land in the same world.
 2. **[Operator Console](operator-console.md)** — a small web page where you sign in
    with your own identity to manage who can join, the server's name and limits, and
    privacy — no command line.
+3. **[Household controls](household-controls.md)** — for whoever looks after a
+   computer the game runs on: where the admin records live, how to reset them, and
+   where the controls stop.
 
 ## Letting people find your server (optional)
 

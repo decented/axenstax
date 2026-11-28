@@ -42,7 +42,7 @@ services:
     image: ghcr.io/decented/axenstax-server:latest
     container_name: axenstax-server
     ports:
-      - "8443:8443"   # HTTPS front + game socket over TLS (WSS /ws)
+      - "8443:8443"   # HTTPS front + game socket over TLS (WSS /ws); self-signed unless AXENSTAX_DOMAIN is set, and the app refuses a self-signed wss://
       - "6767:6767"   # game socket (plain ws) — native clients (ws://box:6767)
     volumes:
       - axenstax-worlds:/worlds
@@ -80,7 +80,7 @@ compose file. On a home network the box's LAN IP is a fine answer.
 Then, from any machine on the same network:
 
 ```text
-Native →  Join  ws://<this-box-ip>:6767   (or wss://<this-box-ip>:8443/ws behind TLS)
+Native →  Join  ws://<this-box-ip>:6767
 ```
 
 Find `<this-box-ip>` with `ip -4 addr` / `hostname -I` (e.g. `192.168.1.20`).
@@ -132,13 +132,15 @@ after any engine change.
 
 > **Plain `ws://` is unencrypted.** The quick-start `ws://BOX:6767` socket carries
 > everything in clear text, including the sign-in auth event a signed-in player
-> sends when joining. On a trusted home LAN that is a small risk; over the internet
-> put the game socket behind TLS (the Caddy front on `:8443` gives you `wss://`, or
-> terminate TLS on your own reverse proxy) and have players join with `wss://`.
+> sends when joining. On a trusted home LAN that is a small risk. A server that
+> players reach over the internet needs **a publicly trusted certificate**: use a
+> real domain (see "Deploying on a VPS"), where Caddy fetches one for you, or put
+> your own reverse proxy with a public certificate in front, and have players join
+> with `wss://<your-domain>/ws`.
 
-On a no-domain box the Caddy front uses a self-signed certificate, so a `wss://`
-join needs that certificate trusted on the player's machine; use a real domain
-(see "Deploying on a VPS") to avoid that.
+The app expects a `wss://` server to have a certificate from a public authority.
+So on a box with no domain, join with
+`ws://` on the home network and do not offer the server over the internet.
 
 ### Tell the server its public address (required)
 

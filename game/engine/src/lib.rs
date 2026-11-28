@@ -194,7 +194,24 @@ mod access_policy;
 mod server_policy;
 mod comms;
 mod charter;
+// Tier 3 S10a: the machine admin's signed household records, and capabilities, grants and limits
+// resolved from them. Native only (the file-level cfg gates each).
+mod admin;
+mod capability;
 mod contacts;
+// Tier 3 S10a: each persona's own contacts, Keeps, servers and Signet files.
+mod persona_store;
+// Tier 3 S10a: the persona gate (approval, the local challenge, QR only) and approval in the book.
+mod persona_gate;
+// Tier 3 S10a: joins and doors without host proof, and the play limits at every arm.
+mod join_rules;
+// Tier 3 S10a (G3b-1): chat only tightens (the household's say, the receive filter, a shared screen).
+mod chat_rules;
+// Tier 3 S10a (G3b-2, decision 12): the look-alike warning, one rule for every surface.
+mod look_alike;
+// Tier 3 S10a (G4a): the grown-ups page in Settings (its model, and its egui half). Native only.
+mod admin_page;
+mod admin_ui;
 mod guardian_copy;
 // Online play by contact (2026-09-06) — the invite link/QR format. Native only:
 // the web build is the anonymous local sandbox and carries no online surface.
@@ -584,6 +601,8 @@ mod discovery;
 mod lan_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod lan_ui;
+// Tier 3 S10a (G4b-1): the hosting panel's page (Spec B §7.7). Native only.
+mod hosting_panel;
 mod remote_client;
 mod remote_entities;
 mod entity_broadcast;
@@ -599,13 +618,10 @@ mod use_edits;
 mod item_actions;
 mod mob_interact;
 mod local_mob_click;
-// WebSocket transport — the dedicated-server pipe that BOTH the browser PWA and
-// the native client speak (browsers can't do QUIC). Native half here; the
-// browser half is `ws_transport_web` (wasm32-only).
+// WebSocket transport — the native client's pipe to a dedicated server. Native only: the web
+// build has no network join (Tier 3 S10a, decision 11), so it carries no WebSocket client.
 #[cfg(not(target_arch = "wasm32"))]
 mod ws_transport;
-#[cfg(target_arch = "wasm32")]
-mod ws_transport_web;
 // Headless dedicated-server entry point (`--server`). Native-only — it never
 // creates a window/renderer, so it runs on a GPU-less Docker host.
 #[cfg(not(target_arch = "wasm32"))]
@@ -687,6 +703,10 @@ mod test_harness;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod test_integration;
+// Tier 3 S10a (decision 11): the web build has no network join (reads the engine's own source).
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod web_rule_tests;
 // A headless Keep-world join probe: one `#[ignore]`d, env-driven test that joins a
 // Keep's AxeNStax world by room code through the real client path (see the module doc).
 #[cfg(test)]
@@ -1671,6 +1691,24 @@ pub(crate) struct GameState {
     /// the book instead of showing a stale Friends column.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) contacts_dirty: bool,
+    /// Tier 3 S10a: notices a sign-in or sign-out (polled in `poll_online`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) persona_watch: crate::persona_store::PersonaWatch,
+    /// Tier 3 S10a: follows the household (a claim, an approval, a revoke) while the game runs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) household_watch: crate::persona_gate::HouseholdWatch,
+    /// Tier 3 S10a review fix D-R13: the sign-in generation last looked at. A sign-out, a new
+    /// pairing or a restore (from the lobby too, which the household watch does not see) asks every
+    /// join, visit and preparation again.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) seen_sign_in: u64,
+    /// Tier 3 S10a (G3b-1): who was at the screen, to hide the chat history when the seats change.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) chat_seats: crate::chat_rules::SeatsSeen,
+    /// Tier 3 S10 decision 12: the names the signed-in persona knows, for the look-alike warning on
+    /// the surfaces drawn every frame (the in-world inspector, the operator roster).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) known_names: crate::look_alike::KnownCache,
     /// Text to put on the clipboard at the next egui pass. Copying needs the
     /// egui context, which the dispatch sites do not have.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1775,11 +1813,6 @@ pub(crate) struct GameState {
     /// `touch_input::TOUCH_PLATFORM` const, so the field must exist on every
     /// target for them to compile. On desktop nothing ever writes to it.
     pub(crate) touch: crate::touch_input::TouchInput,
-    /// One-shot guard for the dedicated-server auto-join. When the Docker-served
-    /// page sets `window.AXENSTAX_DEDICATED_WS`, the menu auto-joins that server
-    /// exactly once instead of waiting for a manual click.
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) dedicated_autojoin_done: bool,
     /// Per-frame render durations (seconds). Rolling ~5-second window — fed
     /// by `update_and_render`, consumed by the #44 debug-HUD FPS line (native +
     /// WASM).
@@ -2075,7 +2108,7 @@ pub(crate) struct GameState {
     /// variant by design (avoids exhaustive-match surgery). See `scenario.rs`.
     pub(crate) scenario: Option<crate::scenario::ScenarioState>,
     /// Kiosk / showcase config (Spec 2026-06-19 §8 Phase 2). Disabled in normal
-    /// play; on the web kiosk it is read from `ws_transport_web::showcase_config`.
+    /// play. (The web kiosk that once read it from the page left with the web join.)
     pub(crate) showcase: crate::showcase::ShowcaseConfig,
     /// The visiting guest's personal basket — EPHEMERAL (never saved).
     pub(crate) basket: crate::showcase::Basket,
@@ -2471,6 +2504,16 @@ impl GameState {
             #[cfg(not(target_arch = "wasm32"))]
             contacts_dirty: false,
             #[cfg(not(target_arch = "wasm32"))]
+            persona_watch: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            household_watch: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            seen_sign_in: crate::signet::native_signer::generation(),
+            #[cfg(not(target_arch = "wasm32"))]
+            chat_seats: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            known_names: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             pending_clipboard: None,
             #[cfg(not(target_arch = "wasm32"))]
             operator_snapshot: None,
@@ -2500,8 +2543,6 @@ impl GameState {
             window_inbox: Default::default(),
             pending_mined: Vec::new(),
             touch: crate::touch_input::TouchInput::new(),
-            #[cfg(target_arch = "wasm32")]
-            dedicated_autojoin_done: false,
             frame_samples: std::collections::VecDeque::with_capacity(300),
             last_frame_instant: None,
             last_menu_frame: None,
@@ -2775,6 +2816,13 @@ impl ApplicationHandler for App {
                 window_clone.request_redraw();
             });
         }
+    }
+
+    /// The game is closing, by whichever path asked the loop to exit: this game's `Once` grants
+    /// end with it (Tier 3 S10a D-G4a-1; they were never written).
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::admin::end_once_grants();
     }
 
     /// Android destroys the native window (and therefore the wgpu surface)
@@ -3516,9 +3564,15 @@ pub fn run() {
     // First resolve the per-user data dir (and copy any legacy CWD state into
     // it) — BEFORE anything reads native state (audit 2026-09-27).
     data_dir::init();
-    native_boot_services();
+    native_world_services();
 
     let args: Vec<String> = std::env::args().collect();
+    // Tier 3 S10a G2b-fix item 11: a dedicated server, the operator's commands and
+    // the headless tools dispatch below with no player identity: no startup gate,
+    // no phone prompt, no cleanup of the player's sign-in.
+    if persona_gate::starts_player_identity(&args) {
+        native_identity_services();
+    }
 
     // D3 — `--solo-hosted`: single-player runs through a local, network-silent
     // server (opt-in; the default stays standalone). Refused with `--no-lend`
@@ -3647,10 +3701,18 @@ pub fn run() {
 }
 
 /// Boot steps every native CLIENT entry point shares, run once the data root is
-/// fixed ([`run`] via `data_dir::init`, [`android_main`] via
-/// `data_dir::init_at`). One function so desktop and Android cannot drift.
-#[cfg(not(target_arch = "wasm32"))]
+/// fixed ([`android_main`] via `data_dir::init_at`; [`run`] calls the two halves
+/// itself, the identity half only for an interactive start). Android has no
+/// argument dispatch, so it always runs both.
+#[cfg(target_os = "android")]
 fn native_boot_services() {
+    native_world_services();
+    native_identity_services();
+}
+
+/// The boot steps that are about worlds, not the player: run for every native start.
+#[cfg(not(target_arch = "wasm32"))]
+fn native_world_services() {
     // P3: the bounded startup sweep of inert handover imports (no handover
     // session exists yet in this process).
     #[cfg(not(target_arch = "wasm32"))]
@@ -3670,16 +3732,28 @@ fn native_boot_services() {
     // interrupted) moves into the worlds folder now (main thread).
     #[cfg(not(target_arch = "wasm32"))]
     handover_game::promote_activated_imports();
+
+    // Retired in-game feedback: delete the files it left in the profile
+    // directory (the same `profile/` the Signet identity uses).
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::retired_files::remove_retired_mailbox_files(&crate::data_dir::profile_dir());
+}
+
+/// The player's identity services: the startup gate on the cached sign-in, the
+/// persona's stores and the contacts sync. Never run for a non-interactive mode
+/// (`persona_gate::starts_player_identity`).
+#[cfg(not(target_arch = "wasm32"))]
+fn native_identity_services() {
     let identity = signet::native_signer::init_identity();
     match identity.npub() {
         Some(npub) => log::info!("Signed in as {npub} (cached identity, offline)"),
         None => log::info!("Playing as guest — sign-in is optional"),
     }
 
-    // Retired in-game feedback: delete the files it left in the profile
-    // directory (the same `profile/` the Signet identity above uses).
+    // Tier 3 S10a: carry the old Signet blocks and copy the old contacts, Keeps
+    // and servers into the signed-in persona's folder, before anything reads one.
     #[cfg(not(target_arch = "wasm32"))]
-    crate::retired_files::remove_retired_mailbox_files(&crate::data_dir::profile_dir());
+    crate::persona_store::boot(&crate::data_dir::data_root(), crate::keeps::unix_now());
 
     // Signet contacts sync: boot fetch + the 15-minute loop, on its own
     // worker thread (never the frame thread).
@@ -3949,7 +4023,7 @@ fn fixture_together(menu: &mut crate::menu::MenuState) {
         pubkey: nostr::Keys::generate().public_key().to_bytes(),
         display_name: name.map(str::to_string),
         tier,
-        is_child: false,
+        scope: crate::contacts::Scope::Own,
         runtime_pubkey: None,
         added_via: AddedVia::Paste,
         added_at: 1_700_000_000,

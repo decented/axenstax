@@ -46,6 +46,9 @@ pub struct ChatState {
     /// The next frame puts the text cursor at the end of the line (after Tab or
     /// a clicked suggestion has rewritten it).
     pub cursor_to_end: bool,
+    /// The text field's own state (undo history, selection) is dropped when the field is next drawn:
+    /// set when what was typed is forgotten, so an undo cannot bring it back (S10a review fix D-R17).
+    pub(crate) reset_edit: bool,
 }
 
 /// One Tab-completion in progress. It lasts only while the input line is
@@ -88,7 +91,21 @@ impl ChatState {
             pending_submit: None,
             cycle: None,
             cursor_to_end: false,
+            reset_edit: false,
         }
+    }
+
+    /// Forget what a player typed: the up-arrow recall, its cursor, the input line (any draft), a
+    /// line waiting to be sent and any Tab cycle. The log stays (the caller trims it). Used when
+    /// the seats at the screen change, so the next player cannot recall the last one's lines.
+    pub fn forget_typed(&mut self) {
+        self.history.clear();
+        self.history_cursor = None;
+        self.input.clear();
+        self.pending_submit = None;
+        self.cycle = None;
+        self.cursor_to_end = false;
+        self.reset_edit = true;
     }
 
     /// Forget everything chat holds: the log, the up-arrow history, the input
@@ -98,6 +115,7 @@ impl ChatState {
     /// from another world, or from before a reload, never show.
     pub fn clear_for_new_world(&mut self) {
         *self = Self::new();
+        self.reset_edit = true;
     }
 
     /// Open with an optional prefix already filled (e.g. `/` for slash-key
@@ -342,6 +360,7 @@ fn draw_suggestions(
     font: &egui::FontId,
     view: &SuggestionView,
     rows: usize,
+    notes: &[(String, String)],
 ) -> Option<usize> {
     if view.candidates.is_empty() && view.hint.is_none() {
         return None;
@@ -372,10 +391,25 @@ fn draw_suggestions(
                     egui::RichText::new(&view.candidates[i]).color(colour).font(font.clone()),
                 )
                 .sense(egui::Sense::click());
+                let note = complete::note_for(notes, &view.candidates[i]);
                 let response = egui::Frame::new()
                     .fill(fill)
                     .inner_margin(egui::Margin::symmetric(4, 1))
-                    .show(ui, |ui| ui.add(label))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let response = ui.add(label);
+                            // Tier 3 S10 decision 12: a look-alike of a name the player knows.
+                            if let Some(note) = note {
+                                ui.label(
+                                    egui::RichText::new(note)
+                                        .color(egui::Color32::from_rgb(230, 190, 120))
+                                        .font(font.clone()),
+                                );
+                            }
+                            response
+                        })
+                        .inner
+                    })
                     .inner;
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     clicked = Some(i);
@@ -519,12 +553,16 @@ pub fn draw_chat(
                 ui.add_space(4.0);
                 // Tab-completion candidates, directly above the input line.
                 if let Some(view) = &view
-                    && let Some(i) = draw_suggestions(ui, &font, view, lay.suggestion_rows)
+                    && let Some(i) = draw_suggestions(ui, &font, view, lay.suggestion_rows, completion.map_or(&[][..], |c| c.roster_notes))
                 {
                     let picked = view.candidates[i].clone();
                     state.accept(view.replace_from, &picked);
                 }
                 let input_id = egui::Id::new(INPUT_ID);
+                if std::mem::take(&mut state.reset_edit) {
+                    // The field keeps its own undo history in egui's memory, apart from `input`.
+                    egui::text_edit::TextEditState::default().store(ui.ctx(), input_id);
+                }
                 if state.cursor_to_end {
                     state.cursor_to_end = false;
                     let end = state.input.chars().count();
@@ -853,6 +891,9 @@ mod tests {
         size: egui::Vec2,
         scale: f32,
         output: egui::FullOutput,
+        /// Seconds the headless context has seen: the text field's undo history only starts a new
+        /// undo point after its text has been still for a while.
+        time: f64,
     }
 
     impl Rig {
@@ -866,6 +907,7 @@ mod tests {
                 size,
                 scale,
                 output: Default::default(),
+                time: 0.0,
             };
             // Warm up: the field takes focus on the first frame it exists.
             for _ in 0..4 {
@@ -877,6 +919,7 @@ mod tests {
         fn frame(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+                time: Some(self.time),
                 events,
                 modifiers,
                 ..Default::default()
@@ -887,9 +930,16 @@ mod tests {
                     op_level: crate::commands::OpLevel::Op,
                     registry,
                     roster_names: &[],
+                    roster_notes: &[],
                 };
                 draw_chat(ctx, state, 0, scale, Some(&comp));
             });
+        }
+
+        /// Let `secs` pass, then draw a frame.
+        fn wait(&mut self, secs: f64) {
+            self.time += secs;
+            self.frame(vec![], egui::Modifiers::NONE);
         }
 
         fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
@@ -964,6 +1014,30 @@ mod tests {
         assert_eq!(rig.state.input, "/time get");
         rig.key(egui::Key::Tab, egui::Modifiers::NONE);
         assert_eq!(rig.state.input, "/time set");
+    }
+
+    /// D-R17: the text field keeps its own undo history in egui's memory, apart from `input`. A new
+    /// seat at the screen must not be able to undo its way back into the last player's draft.
+    #[test]
+    fn a_new_seat_cannot_undo_into_the_old_draft() {
+        let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        let mut rig = Rig::new(egui::vec2(1280.0, 720.0), 1.5, "");
+        for word in ["pass", "word draft"] {
+            rig.frame(vec![egui::Event::Text(word.to_string())], egui::Modifiers::NONE);
+            // The field keeps an undo point once its text has been still for a moment.
+            rig.wait(0.1);
+            rig.wait(3.0);
+        }
+        assert_eq!(rig.state.input, "password draft", "the draft was typed");
+        // Control: undo does step back in the same seat's draft, so the probe below can tell.
+        rig.key(egui::Key::Z, ctrl);
+        assert_eq!(rig.state.input, "pass", "undo works while nobody has changed seats");
+        rig.state.forget_typed();
+        rig.wait(3.0);
+        rig.wait(0.1);
+        assert_eq!(rig.state.input, "", "the new seat starts with an empty line");
+        rig.key(egui::Key::Z, ctrl);
+        assert_eq!(rig.state.input, "", "undo does not bring the old draft back");
     }
 
     /// Where a text was drawn: its rectangle and the clip rectangle it was drawn under.

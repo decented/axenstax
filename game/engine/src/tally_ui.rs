@@ -313,6 +313,12 @@ fn lay_out_panel(ctx: &egui::Context, painter: &egui::Painter, bounds: &egui::Re
     PanelLayout { rect, shown }
 }
 
+/// Whether the Grown-up panel is drawn on a seat: the F3 overlay is up, its Settings switch is on,
+/// and (Tier 3 S10a G3b-1) the limit "the Grown-up panel" leaves the seat allowed.
+pub fn grownup_panel_shown(show_debug: bool, switched_on: bool, allowed: bool) -> bool {
+    show_debug && switched_on && allowed
+}
+
 /// Draw the panel with its top edge `y_offset` below the viewport's top.
 /// `y_offset` is 0 when it has the slot to itself, and clears the Reserve
 /// gauge when that is showing too.

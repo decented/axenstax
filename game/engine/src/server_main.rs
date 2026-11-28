@@ -303,9 +303,9 @@ fn announce_flag(args: &[String]) -> bool {
 
 /// Resolve the showcase / kiosk-containment config from flags. Off by default —
 /// a normal dedicated server is unaffected. (Spec 2026-06-19 §8 Phase 2.) The
-/// enforcement is client-side (the web kiosk reads the same flags off the served
-/// page via `ws_transport_web::showcase_config`); the server logs it so an
-/// operator can see the kiosk is armed.
+/// enforcement is client-side; the server logs it so an operator can see the
+/// kiosk is armed. (The web kiosk that read the same flags off the served page left
+/// with the web join: Tier 3 S10a, decision 11.)
 fn showcase_config(args: &[String]) -> crate::showcase::ShowcaseConfig {
     let showcase = resolve(args, "--showcase", "AXENSTAX_SHOWCASE", "0");
     let exit_action = resolve(args, "--exit-action", "AXENSTAX_EXIT_ACTION", "board");

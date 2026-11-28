@@ -66,7 +66,7 @@ fn piece(name: &str) -> Option<(ArmourSlot, ArmourMaterial)> {
 
 fn complete(before: &[&str], partial: &str) -> Vec<String> {
     let reg = CommandRegistry::new();
-    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[] };
+    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[], roster_notes: &[] };
     GiveCommand.complete(before, partial, &ctx)
 }
 

@@ -24,6 +24,15 @@ pub struct CompletionContext<'a> {
     // only) — replace this with a real read when one does.
     #[allow(dead_code)]
     pub roster_names: &'a [String],
+    /// Tier 3 S10 decision 12: a handle in the roster that looks like a name the player knows under
+    /// another key, with its warning (`look_alike::note`). A candidate that is one of these handles
+    /// is drawn with its warning beside it, so a player picking a name is told before they pick.
+    pub roster_notes: &'a [(String, String)],
+}
+
+/// The look-alike warning to draw beside `candidate`, when it is a roster handle that has one.
+pub fn note_for<'a>(notes: &'a [(String, String)], candidate: &str) -> Option<&'a str> {
+    notes.iter().find(|(handle, _)| handle == candidate).map(|(_, note)| note.as_str())
 }
 
 /// The result of completing one line.

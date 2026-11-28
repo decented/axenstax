@@ -8,8 +8,9 @@
 //! The rule (spec §3.3):
 //!
 //! ```text
-//! admit(offer, contacts, active_bearer, claims, now) =
-//!     if tier_of(persona) is Kin or Kith              -> Accept(AlreadyContact)
+//! admit(offer, contacts, approvals, active_bearer, claims, now) =
+//!     if counts(persona's row, approvals)             -> Accept(AlreadyContact)
+//!        (Kin or Kith, and approved where the household says so: S10 decision 5)
 //!     else if bearer is claimed by somebody else      -> Refuse(BearerInvalid)
 //!     else if bearer is this persona's, or the live
 //!          unclaimed one, and is unexpired            -> Accept(ByInvite)
@@ -27,7 +28,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use crate::comms::Tier;
-use crate::contacts::{tier_of, Contact};
+use crate::contacts::Contact;
 use crate::invite::BEARER_LEN;
 
 /// Why a join was admitted.
@@ -97,6 +98,61 @@ pub fn admits_play(tier: Tier) -> bool {
     matches!(tier, Tier::Kin | Tier::Kith)
 }
 
+/// What household approval adds to the play rule, for the persona whose book
+/// this is (Tier 3 S10 decision 5). Built from the household by
+/// `persona_gate::approvals_for`; asked at every reader of the book (the
+/// friends column's Join, the online host's allowlist and `set_book`, and
+/// [`admit`]) through [`counts`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Approvals {
+    /// No household approval applies: this machine has no admin, the player is
+    /// an admin, or the book is the install's (a process with no sign-in).
+    NotNeeded,
+    /// A player who is not an admin, on a machine that has one: a contact counts
+    /// once an admin approved it for this player. With "New contacts need my yes"
+    /// switched off by an admin's signed record, a row that is this persona's own
+    /// counts without one; a row nobody has said is theirs never does.
+    Needed { switch_on: bool, approved: Vec<[u8; 32]> },
+}
+
+impl Approvals {
+    /// Nobody counts (the restricted policy: a household file that cannot be read).
+    pub fn nobody() -> Approvals {
+        Approvals::Needed { switch_on: true, approved: Vec::new() }
+    }
+}
+
+/// The book's rule (S10 decision 5): the play rule ([`admits_play`]: `Kin` or
+/// `Kith`, so a `Stranger` visit row and a hear-only `Ken` row never count)
+/// **and** household approval for a player who is not an admin.
+pub fn counts(c: &Contact, approvals: &Approvals) -> bool {
+    admits_play(c.tier) && approval_allows(c, approvals)
+}
+
+/// The household half of [`counts`], whatever the row's tier: chat reads it too (Tier 3 S10a
+/// G3b-1, `chat_rules`), where a hear-only `Ken` row still hears.
+pub fn approval_allows(c: &Contact, approvals: &Approvals) -> bool {
+    match approvals {
+        Approvals::NotNeeded => true,
+        Approvals::Needed { switch_on, approved } => {
+            approved.contains(&c.pubkey) || (!*switch_on && !c.needs_approval_whatever_the_switch())
+        }
+    }
+}
+
+/// [`counts`] for whoever `book` holds under `pubkey` (nobody: `false`).
+pub fn counts_in(book: &[Contact], pubkey: &[u8; 32], approvals: &Approvals) -> bool {
+    crate::contacts::find(book, pubkey).is_some_and(|c| counts(c, approvals))
+}
+
+/// Whether household approval lets an invite admit `persona` (Tier 3 S10a; see [`admit`]).
+pub fn invite_may_admit(persona: &[u8; 32], approvals: &Approvals) -> bool {
+    match approvals {
+        Approvals::NotNeeded => true,
+        Approvals::Needed { approved, .. } => approved.contains(persona),
+    }
+}
+
 /// Constant-time 16-byte comparison. A bearer is a shared secret, and the
 /// number of relay round-trips an attacker can drive is not something this
 /// process controls, so the comparison does not short-circuit on the first
@@ -114,12 +170,20 @@ pub fn admit(
     persona: &[u8; 32],
     offered: Option<[u8; BEARER_LEN]>,
     book: &[Contact],
+    approvals: &Approvals,
     active: Option<&ActiveBearer>,
     claims: &[BearerClaim],
     now: u64,
 ) -> Admission {
-    if admits_play(tier_of(book, persona)) {
+    if counts_in(book, persona, approvals) {
         return Admission::Accept(AdmitReason::AlreadyContact);
+    }
+    // Tier 3 S10a: an invite lets in only somebody the household lets this host's world take.
+    // For a player who is not an admin on a machine with one, that is a persona an admin has
+    // approved for them, whatever the switch says (an invitee is nobody's contact row, so
+    // nothing has vouched for them). Refused as somebody with no invite is: in silence.
+    if !invite_may_admit(persona, approvals) {
+        return Admission::Refuse(Refusal::NotAContact);
     }
     // A claimed bearer opens for its owner until it expires and for nobody else.
     // `BearerInvalid` is never sent, so a second persona hears what somebody
@@ -197,7 +261,7 @@ mod tests {
             pubkey: ALICE,
             display_name: Some("Alice".to_string()),
             tier,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: None,
             added_via: AddedVia::Kenspeckle,
             added_at: 0,
@@ -214,7 +278,7 @@ mod tests {
         // Exhaustive over the tier axis, so adding a tier later fails here
         // rather than silently defaulting somebody in.
         for tier in ALL_TIERS {
-            let got = admit(&ALICE, None, &book_at(tier), Some(&active()), &[], 500);
+            let got = admit(&ALICE, None, &book_at(tier), &Approvals::NotNeeded, Some(&active()), &[], 500);
             match tier {
                 Tier::Kin | Tier::Kith => {
                     assert_eq!(got, Admission::Accept(AdmitReason::AlreadyContact), "{tier:?}")
@@ -230,7 +294,7 @@ mod tests {
     #[test]
     fn a_stranger_with_the_live_bearer_is_admitted() {
         assert_eq!(
-            admit(&ALICE, Some(BEARER), &[], Some(&active()), &[], 500),
+            admit(&ALICE, Some(BEARER), &[], &Approvals::NotNeeded, Some(&active()), &[], 500),
             Admission::Accept(AdmitReason::ByInvite)
         );
     }
@@ -238,11 +302,11 @@ mod tests {
     #[test]
     fn the_bearer_is_valid_up_to_and_including_its_expiry_second() {
         assert_eq!(
-            admit(&ALICE, Some(BEARER), &[], Some(&active()), &[], 1_000),
+            admit(&ALICE, Some(BEARER), &[], &Approvals::NotNeeded, Some(&active()), &[], 1_000),
             Admission::Accept(AdmitReason::ByInvite)
         );
         assert_eq!(
-            admit(&ALICE, Some(BEARER), &[], Some(&active()), &[], 1_001),
+            admit(&ALICE, Some(BEARER), &[], &Approvals::NotNeeded, Some(&active()), &[], 1_001),
             Admission::Refuse(Refusal::BearerExpired)
         );
     }
@@ -250,7 +314,7 @@ mod tests {
     #[test]
     fn a_wrong_bearer_is_invalid_not_expired() {
         assert_eq!(
-            admit(&ALICE, Some(WRONG), &[], Some(&active()), &[], 500),
+            admit(&ALICE, Some(WRONG), &[], &Approvals::NotNeeded, Some(&active()), &[], 500),
             Admission::Refuse(Refusal::BearerInvalid)
         );
     }
@@ -258,7 +322,7 @@ mod tests {
     #[test]
     fn a_bearer_with_no_invite_open_is_invalid() {
         assert_eq!(
-            admit(&ALICE, Some(BEARER), &[], None, &[], 500),
+            admit(&ALICE, Some(BEARER), &[], &Approvals::NotNeeded, None, &[], 500),
             Admission::Refuse(Refusal::BearerInvalid)
         );
     }
@@ -266,7 +330,7 @@ mod tests {
     #[test]
     fn a_stranger_with_no_bearer_is_simply_not_a_contact() {
         assert_eq!(
-            admit(&ALICE, None, &[], Some(&active()), &[], 500),
+            admit(&ALICE, None, &[], &Approvals::NotNeeded, Some(&active()), &[], 500),
             Admission::Refuse(Refusal::NotAContact)
         );
     }
@@ -275,7 +339,7 @@ mod tests {
     fn being_a_contact_beats_a_wrong_bearer() {
         // A Kith friend who pasted a stale link still gets in.
         assert_eq!(
-            admit(&ALICE, Some(WRONG), &book_at(Tier::Kith), Some(&active()), &[], 500),
+            admit(&ALICE, Some(WRONG), &book_at(Tier::Kith), &Approvals::NotNeeded, Some(&active()), &[], 500),
             Admission::Accept(AdmitReason::AlreadyContact)
         );
     }
@@ -289,14 +353,14 @@ mod tests {
         const BOB: [u8; 32] = [2u8; 32];
         let claims = [claim(ALICE)];
         assert_eq!(
-            admit(&ALICE, Some(BEARER), &[], Some(&active()), &claims, 1_000),
+            admit(&ALICE, Some(BEARER), &[], &Approvals::NotNeeded, Some(&active()), &claims, 1_000),
             Admission::Accept(AdmitReason::ByInvite)
         );
         assert_eq!(
-            admit(&ALICE, Some(BEARER), &[], Some(&active()), &claims, 1_001),
+            admit(&ALICE, Some(BEARER), &[], &Approvals::NotNeeded, Some(&active()), &claims, 1_001),
             Admission::Refuse(Refusal::BearerExpired)
         );
-        let refused = admit(&BOB, Some(BEARER), &[], Some(&active()), &claims, 500);
+        let refused = admit(&BOB, Some(BEARER), &[], &Approvals::NotNeeded, Some(&active()), &claims, 500);
         assert_eq!(refused, Admission::Refuse(Refusal::BearerInvalid));
         assert!(!is_reply_worthy(Refusal::BearerInvalid), "silence, as with no invite");
     }
@@ -311,15 +375,15 @@ mod tests {
         let live = ActiveBearer { bearer: NEW, expires_at: 2_000 };
         let claims = [claim(ALICE)];
         assert_eq!(
-            admit(&ALICE, Some(BEARER), &[], Some(&live), &claims, 500),
+            admit(&ALICE, Some(BEARER), &[], &Approvals::NotNeeded, Some(&live), &claims, 500),
             Admission::Accept(AdmitReason::ByInvite)
         );
         assert_eq!(
-            admit(&BOB, Some(BEARER), &[], Some(&live), &claims, 500),
+            admit(&BOB, Some(BEARER), &[], &Approvals::NotNeeded, Some(&live), &claims, 500),
             Admission::Refuse(Refusal::BearerInvalid)
         );
         assert_eq!(
-            admit(&BOB, Some(NEW), &[], Some(&live), &claims, 500),
+            admit(&BOB, Some(NEW), &[], &Approvals::NotNeeded, Some(&live), &claims, 500),
             Admission::Accept(AdmitReason::ByInvite)
         );
     }
@@ -327,7 +391,7 @@ mod tests {
     #[test]
     fn a_claim_does_nothing_for_someone_who_presents_no_bearer() {
         assert_eq!(
-            admit(&ALICE, None, &[], Some(&active()), &[claim(ALICE)], 500),
+            admit(&ALICE, None, &[], &Approvals::NotNeeded, Some(&active()), &[claim(ALICE)], 500),
             Admission::Refuse(Refusal::NotAContact),
             "a reconnect needs the link: the claim isn't a standing right"
         );

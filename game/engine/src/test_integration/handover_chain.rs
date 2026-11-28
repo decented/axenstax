@@ -60,7 +60,7 @@ impl Actor {
             pubkey: self.pubkey(),
             display_name: None,
             tier: crate::comms::Tier::Kith,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: Some(self.keys().public_key().to_bytes()),
             added_via: crate::contacts::AddedVia::Paste,
             added_at: now(),
@@ -147,6 +147,7 @@ fn host(
         candidates: Vec::new(),
         mapping: None,
         continuation,
+        attestation: None,
     };
     game.state
         .start_online_host_with(
@@ -158,6 +159,8 @@ fn host(
                 relays,
                 book: vec![peer.contact()],
                 blocked: Vec::new(),
+                approvals: crate::online_admission::Approvals::NotNeeded,
+                generation: crate::signet::native_signer::generation(),
             },
             |_| Box::new(hub.client()),
         )
@@ -172,6 +175,7 @@ fn admission(
 ) -> crate::online_join::OnlineJoin {
     let intent = crate::online_prep::OnlineIntent::Join {
         host_runtime: original.host_runtime,
+        chosen_host: nostr::PublicKey::parse(&original.host_persona).unwrap().to_bytes(),
         bearer: Some(original.bearer),
         invite: Some(Box::new(original.clone())),
         display_name: original.world_name.clone(),
@@ -221,6 +225,7 @@ fn admission(
         original.world_name.clone(),
         Some(prepared),
         now(),
+        crate::signet::native_signer::Checked::on(crate::signet::native_signer::publication_for_test(), 0),
     )
     .map_err(|(why, _)| why)
     .unwrap();
@@ -395,7 +400,7 @@ fn game_harness_handover_original_link_full_transfer_handback_and_later_epoch() 
                     .state
                     .start_online_prep(crate::online_prep::OnlineIntent::Host {
                         folder: source.state.world_name.clone(),
-                    });
+                    }, None);
                 assert!(source.state.online_prep.is_none());
                 let copy = crate::invite::Invite::parse(
                     source.state.pending_clipboard.as_ref().unwrap(),

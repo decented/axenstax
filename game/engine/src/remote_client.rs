@@ -285,7 +285,19 @@ fn transport_closed_reason(
 pub struct SignedJoin {
     pub auth_event: crate::signet::SignetAuthEventWire,
     pub credential: Option<crate::signet::SignetCredentialWire>,
+    /// Runs the transport send, on the main loop (review fix native_signer.rs:411, D-R18): it
+    /// calls the send it is handed only while the signer that made it is still the persona signed
+    /// in here, holding the sign-in publication so none lands in between. An `Err` fails the join
+    /// with its words and sends nothing. `None`: nothing to ask (a test driver).
+    pub send_check: Option<SendCheck>,
 }
+
+/// [`SignedJoin::send_check`]: given the send, does it (and says `Ok`) or refuses. `Send` on native
+/// (it is made on the signing worker).
+#[cfg(not(target_arch = "wasm32"))]
+pub type SendCheck = Box<dyn FnOnce(&mut dyn FnMut()) -> Result<(), String> + Send>;
+#[cfg(target_arch = "wasm32")]
+pub type SendCheck = Box<dyn FnOnce(&mut dyn FnMut()) -> Result<(), String>>;
 
 /// One-shot signing driver: given the server's `(challenge_hex, origin)`, kick
 /// off signing off the main loop and return a receiver that yields exactly one
@@ -446,6 +458,13 @@ pub fn damage_cause_from_wire(cause: protocol::WireDamageCause) -> crate::surviv
 
 /// A remote game client connected to a server.
 pub struct RemoteClient {
+    /// The way into this world the household let the join in by (Tier 3 S10a review fix D-R3):
+    /// the household watch asks it again on every change, and it goes when the world does.
+    #[cfg(not(target_arch = "wasm32"))]
+    visit: Option<crate::join_rules::Arm>,
+    /// The sign-in generation `visit` was checked under (review fix D-R13).
+    #[cfg(not(target_arch = "wasm32"))]
+    visit_generation: u64,
     pub inventory_mode: crate::action_identity::InventoryMode,
     pub action_journal: Option<crate::action_journal::ActionJournal>,
     /// Set only after this attach's actual initial whole-window Sync succeeds.
@@ -821,6 +840,28 @@ impl ClientTransport for NoTransport {
 }
 
 impl RemoteClient {
+    /// Keep `arm`, the way in the household let this join in by (Tier 3 S10a, D-R3). Native
+    /// only: the web build joins nobody.
+    #[cfg(not(target_arch = "wasm32"))]
+    /// `generation` is the sign-in generation the arm was checked under (review fix D-R13): a
+    /// visit outlives no sign-out, re-pairing or restore.
+    pub(crate) fn set_visit(&mut self, arm: crate::join_rules::Arm, generation: u64) {
+        self.visit = Some(arm);
+        self.visit_generation = generation;
+    }
+
+    /// The way in this world was let in by; `None` if no join recorded one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn visit(&self) -> Option<crate::join_rules::Arm> {
+        self.visit
+    }
+
+    /// The sign-in generation the visit's arm was checked under.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn visit_generation(&self) -> u64 {
+        self.visit_generation
+    }
+
     /// Test only: put this client's transport inside `wrap` (a test counts what the client sends).
     #[cfg(test)]
     pub(crate) fn wrap_transport_for_test(&mut self, wrap: impl FnOnce(Box<dyn ClientTransport>) -> Box<dyn ClientTransport>) {
@@ -862,22 +903,19 @@ impl RemoteClient {
         )
     }
 
-    /// Connect to a dedicated server over WebSocket as a **guest** — the path
-    /// the browser PWA (which has no signer) and a signed-out native client use
-    /// (browsers can't speak QUIC). A sign-in-required server — every dedicated
-    /// server by default — refuses it. `url` is `ws://host:port` (native) or
-    /// `wss://host/ws` (browser, via the Caddy front).
+    /// Connect to a dedicated server over WebSocket as a **guest** — the path a signed-out
+    /// native client uses. A sign-in-required server — every dedicated server by default —
+    /// refuses it. `url` is `ws://host:port` or `wss://host/ws`. Native only: the web build has
+    /// no network join (Tier 3 S10a, decision 11). The game's own guest join goes through
+    /// [`Self::from_transport_with`] (review fix D-R18); this is the tests' way in.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn connect_websocket(
         url: &str,
         player_name: &str,
         pinned_op_npub: Option<String>,
     ) -> Result<Self, String> {
-        #[cfg(not(target_arch = "wasm32"))]
         let transport: Box<dyn ClientTransport> =
             Box::new(crate::ws_transport::connect_ws(url)?);
-        #[cfg(target_arch = "wasm32")]
-        let transport: Box<dyn ClientTransport> =
-            Box::new(crate::ws_transport_web::connect_ws(url)?);
         log::info!("Connecting to server at {url} (WebSocket, guest)...");
         Ok(Self::from_transport(
             transport,
@@ -887,28 +925,23 @@ impl RemoteClient {
     }
 
     /// Connect to a dedicated server over WebSocket with **verified identity**
-    /// (browser + native). Like `connect_websocket` but defers the JoinRequest
-    /// until the challenge arrives, then signs via `driver(nonce, origin)`. The
-    /// web driver bridges to the page's Signet signer (4b); on any signer error
+    /// (native only). Like `connect_websocket` but defers the JoinRequest
+    /// until the challenge arrives, then signs via `driver(nonce, origin)`. On any signer error
     /// the caller may fall back to a guest `connect_websocket`.
     /// Live callers: the native `ws://` / `axenstax://` joins in game_loop.rs
-    /// (signed by the restored bunker via `native_join_sign_driver`) and the
-    /// wasm join path. WebSocket has no channel binding, so the joiner signs
+    /// (signed by the restored bunker via `native_join_sign_driver`). WebSocket has no channel binding, so the joiner signs
     /// `axenstax-join:ws-host:<the host it dialled>` (v66) and declares that
     /// host in the JoinRequest; a server with `--public-host` refuses any other
     /// host (Spec 04 §1.8.1). `url` must be the address actually dialled.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn connect_websocket_authed(
         url: &str,
         player_name: &str,
         driver: SignDriverFn,
         pinned_op_npub: Option<String>,
     ) -> Result<Self, String> {
-        #[cfg(not(target_arch = "wasm32"))]
         let transport: Box<dyn ClientTransport> =
             Box::new(crate::ws_transport::connect_ws(url)?);
-        #[cfg(target_arch = "wasm32")]
-        let transport: Box<dyn ClientTransport> =
-            Box::new(crate::ws_transport_web::connect_ws(url)?);
         log::info!("Connecting to server at {url} (WebSocket, authed)...");
         Ok(Self::from_transport_authed(
             transport,
@@ -919,20 +952,45 @@ impl RemoteClient {
     }
 
     /// Build a client around a transport, sending the JoinRequest immediately
-    /// (guest path). Transport-agnostic (QUIC / WebSocket / channel).
+    /// (guest path). Transport-agnostic (QUIC / WebSocket / channel). Tests only: the game's own
+    /// guest join is [`Self::from_transport_with`] under its sign-in (review fix D-R18).
+    #[cfg(test)]
     pub(crate) fn from_transport(
+        transport: Box<dyn ClientTransport>,
+        join_req: protocol::JoinRequestPacket,
+        pinned_op_npub: Option<String>,
+    ) -> Self {
+        let sent = Self::from_transport_with(transport, join_req, pinned_op_npub, |send| {
+            send();
+            Ok::<(), std::convert::Infallible>(())
+        });
+        match sent {
+            Ok(client) => client,
+            Err(never) => match never {},
+        }
+    }
+
+    /// [`Self::from_transport`], the JoinRequest's send handed to `commit`, which does it or
+    /// refuses (review fix D-R18: a guest join goes out only under the sign-in it was checked
+    /// under). A refusal builds no client, and the transport is dropped.
+    pub(crate) fn from_transport_with<E>(
         transport: Box<dyn ClientTransport>,
         mut join_req: protocol::JoinRequestPacket,
         pinned_op_npub: Option<String>,
-    ) -> Self {
+        commit: impl FnOnce(&mut dyn FnMut()) -> Result<(), E>,
+    ) -> Result<Self, E> {
         // v66: a WebSocket joiner declares the host it dialled — the server
         // checks it and signs its identity proof over it, guests included.
         join_req.ws_host = transport.ws_host().unwrap_or_default();
         let client_nonce = hex::decode(&join_req.client_nonce_hex).unwrap_or_default();
         let req_keyless = join_req.auth_event.is_none();
         let packet = protocol::serialize_packet(PacketType::JoinRequest, &join_req);
-        transport.send_to_server(&packet);
-        Self {
+        commit(&mut || transport.send_to_server(&packet))?;
+        Ok(Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            visit: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            visit_generation: 0,
             transport,
             inventory_mode: crate::action_identity::InventoryMode::Mirror,
             action_journal: None,
@@ -1011,7 +1069,7 @@ impl RemoteClient {
             #[cfg(not(target_arch = "wasm32"))]
             handover_drain: None,
             replay: Default::default(),
-        }
+        })
     }
 
     /// Build a client around a transport WITHOUT sending the JoinRequest. The
@@ -1027,6 +1085,10 @@ impl RemoteClient {
         base.ws_host = transport.ws_host().unwrap_or_default();
         let client_nonce = hex::decode(&base.client_nonce_hex).unwrap_or_default();
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            visit: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            visit_generation: 0,
             transport,
             inventory_mode: crate::action_identity::InventoryMode::Mirror,
             action_journal: None,
@@ -1790,19 +1852,35 @@ impl RemoteClient {
                         let mut req = base;
                         req.auth_event = Some(signed.auth_event);
                         req.handle_credential = signed.credential;
-                        // Native only: the wasm build has no sign-in (and no credential reader).
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            self.own_handle = req
-                                .handle_credential
-                                .clone()
-                                .and_then(|c| crate::signet::SignetCredential::try_from(c).ok())
-                                .and_then(|c| crate::signet::extract_display_name(&c).map(str::to_string))
-                                .map(|n| crate::display_text::sanitise(&n, 32, 32))
-                                .filter(|n| !n.is_empty());
-                        }
                         let pkt = protocol::serialize_packet(PacketType::JoinRequest, &req);
-                        self.transport.send_to_server(&pkt);
+                        let transport = &self.transport;
+                        let mut send = || transport.send_to_server(&pkt);
+                        let sent = match signed.send_check {
+                            Some(check) => check(&mut send),
+                            None => {
+                                send();
+                                Ok(())
+                            }
+                        };
+                        match sent {
+                            Err(e) => {
+                                log::warn!("Join not sent: {e}");
+                                self.state = ConnectionState::Failed(e);
+                            }
+                            Ok(()) => {
+                                // Native only: the wasm build has no sign-in (and no credential reader).
+                                #[cfg(not(target_arch = "wasm32"))]
+                                {
+                                    self.own_handle = req
+                                        .handle_credential
+                                        .clone()
+                                        .and_then(|c| crate::signet::SignetCredential::try_from(c).ok())
+                                        .and_then(|c| crate::signet::extract_display_name(&c).map(str::to_string))
+                                        .map(|n| crate::display_text::sanitise(&n, 32, 32))
+                                        .filter(|n| !n.is_empty());
+                                }
+                            }
+                        }
                         changed = true;
                     }
                     Ok(Err(e)) => {
@@ -2331,6 +2409,13 @@ impl RemoteClient {
         }
     }
 
+    /// Test-only: count this client as seated (what a `JoinAccept` does to its state, without
+    /// the world the accept carries), so a frame test can watch what it sends.
+    #[cfg(test)]
+    pub(crate) fn seat_for_test(&mut self, player_index: u32) {
+        self.state = ConnectionState::Connected { player_index, seed: 0 };
+    }
+
     /// Test-only: send a raw Hearth request, as a modified or lagging client could.
     #[cfg(test)]
     pub(crate) fn send_hearth_request_for_test(&mut self, req: &crate::hearth_wire::HearthRequest) {
@@ -2727,7 +2812,7 @@ mod tests {
         rc.poll();
         assert!(rc.awaiting_signer(), "still waiting while the phone is unanswered");
 
-        tx.send(Ok(SignedJoin {
+        tx.send(Ok(SignedJoin { send_check: None,
             auth_event: wire_signed_over(&"b".repeat(64), &crate::signet::join_origin(None)),
             credential: None,
         }))
@@ -2737,12 +2822,110 @@ mod tests {
         assert!(read_join_request(&srv).is_some());
     }
 
+    /// Review fix (native_signer.rs:411): a signed join whose check refuses at the send (the
+    /// persona signed in here changed after it was signed) never reaches the wire: the join fails
+    /// with the check's words.
+    #[test]
+    fn a_signed_join_refused_at_the_send_never_goes_out() {
+        let (srv, client) = channel_pair();
+        let driver: SignDriverFn = Box::new(|nonce, origin| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let send_check: SendCheck = Box::new(|_send| Err("not the persona signed in here".to_string()));
+            tx.send(Ok(SignedJoin { auth_event: wire_signed_over(&nonce, &origin), credential: None, send_check: Some(send_check) }))
+                .unwrap();
+            rx
+        });
+        let mut rc = RemoteClient::from_transport_authed(Box::new(client), build_join_request_guest("Builder", 0), driver, None);
+        let chal = protocol::ChallengePacket { nonce_hex: "a".repeat(64) };
+        srv.send_to_client(&protocol::serialize_packet(PacketType::Challenge, &chal));
+        rc.poll();
+        rc.poll();
+        assert!(read_join_request(&srv).is_none(), "nothing sent");
+        assert!(matches!(&rc.state, ConnectionState::Failed(why) if why == "not the persona signed in here"));
+    }
+
+    /// Review fix (native_signer.rs:411), through the real join signer: the owner is the signer's
+    /// when the worker checks, and another persona by the time the client would send. The join
+    /// does not go out; with the owner unchanged, it does.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_join_signer_asks_again_at_the_send() {
+        use crate::signet::native_signer::{Binding, Provenance, Seat};
+        let keys = nostr::Keys::generate();
+        let me = keys.public_key().to_bytes();
+        let signed_in = |owner: [u8; 32]| Binding { owner: hex::encode(owner), session: None, provenance: Provenance::Challenged };
+        // What happens to the seat between the worker's check and the send.
+        #[derive(Clone, Copy)]
+        enum Then {
+            Unchanged,
+            AnotherPersona,
+            SameKeyPairedAgain,
+            /// Review fix D-R18: the same key paired again after the client's last look and before
+            /// the send, as the send's commit begins.
+            PairedAgainAtTheCommit,
+        }
+        let run = |then: Then| {
+            let (srv, client) = channel_pair();
+            // The test's own publication: `me` signed in, generation 1.
+            let publication = crate::signet::native_signer::publication_for_test();
+            publication.publish(signed_in(me));
+            let seat = Seat { owner: me, generation: 1 };
+            type Relay = (Result<SignedJoin, String>, std::sync::mpsc::Sender<Result<SignedJoin, String>>);
+            let (relay_tx, relay_rx) = std::sync::mpsc::channel::<Relay>();
+            let inner = crate::signet::native_signer::join_sign_driver(keys.clone(), seat, publication, None);
+            // Hold the worker's result until the owner has (or has not) changed.
+            let driver: SignDriverFn = Box::new(move |nonce, origin| {
+                let res = inner(nonce, origin).recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+                let (tx, rx) = std::sync::mpsc::channel();
+                relay_tx.send((res, tx)).unwrap();
+                rx
+            });
+            let mut rc =
+                RemoteClient::from_transport_authed(Box::new(client), build_join_request_guest("Builder", 0), driver, None);
+            let chal = protocol::ChallengePacket { nonce_hex: "a".repeat(64) };
+            srv.send_to_client(&protocol::serialize_packet(PacketType::Challenge, &chal));
+            rc.poll();
+            let (res, tx) = relay_rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the challenge was signed");
+            assert!(res.is_ok(), "the worker's own check passes: {:?}", res.as_ref().err());
+            match then {
+                Then::Unchanged => {}
+                Then::AnotherPersona => publication.publish(signed_in(nostr::Keys::generate().public_key().to_bytes())),
+                // Signed out and the same persona paired again: the same key, a later generation.
+                Then::SameKeyPairedAgain => {
+                    publication.clear();
+                    publication.publish(signed_in(me));
+                }
+                Then::PairedAgainAtTheCommit => {
+                    publication.before_commit_for_test("signed join", move || publication.publish(signed_in(me)))
+                }
+            }
+            tx.send(res).unwrap();
+            rc.poll();
+            (read_join_request(&srv), rc)
+        };
+        // Review fix D-R26: each refusal for a seat that moved says the sign-in line.
+        let sign_in_changed = |rc: &RemoteClient| matches!(&rc.state, ConnectionState::Failed(e) if e == crate::join_rules::SIGN_IN_CHANGED);
+        let (sent, rc) = run(Then::AnotherPersona);
+        assert!(sent.is_none(), "another persona signed in by the send: nothing sent");
+        assert!(sign_in_changed(&rc), "with the sign-in line");
+        // Review fix D-R13: the same key paired again between the signature and the send is a new
+        // seat; the old seat's signature does not go out.
+        let (sent, rc) = run(Then::SameKeyPairedAgain);
+        assert!(sent.is_none(), "the same key paired again by the send: nothing sent");
+        assert!(sign_in_changed(&rc), "with the sign-in line");
+        let (sent, rc) = run(Then::PairedAgainAtTheCommit);
+        assert!(sent.is_none(), "the same key paired again as the send commits: nothing sent");
+        assert!(sign_in_changed(&rc), "with the sign-in line");
+        let (sent, _) = run(Then::Unchanged);
+        assert_eq!(sent.and_then(|r| r.auth_event).map(|e| e.pubkey), Some(me), "control: sent, signed by the owner");
+    }
+
     #[test]
     fn authed_join_waits_for_challenge_then_sends_signed_request() {
         let (srv, client) = channel_pair();
         let driver: SignDriverFn = Box::new(|nonce, origin| {
             let (tx, rx) = std::sync::mpsc::channel();
-            tx.send(Ok(SignedJoin {
+            tx.send(Ok(SignedJoin { send_check: None,
                 auth_event: wire_signed_over(&nonce, &origin),
                 credential: None,
             }))
@@ -2807,7 +2990,7 @@ mod tests {
         let driver: SignDriverFn = Box::new(move |nonce, origin| {
             *seen_d.lock().unwrap() = Some(origin.clone());
             let (tx, rx) = std::sync::mpsc::channel();
-            tx.send(Ok(SignedJoin { auth_event: wire_signed_over(&nonce, &origin), credential: None }))
+            tx.send(Ok(SignedJoin { send_check: None, auth_event: wire_signed_over(&nonce, &origin), credential: None }))
                 .unwrap();
             rx
         });
@@ -2852,7 +3035,7 @@ mod tests {
         let (srv, client) = channel_pair();
         let driver: SignDriverFn = Box::new(move |nonce, origin| {
             let (tx, rx) = std::sync::mpsc::channel();
-            tx.send(Ok(SignedJoin { auth_event: wire_signed_over(&nonce, &origin), credential: None }))
+            tx.send(Ok(SignedJoin { send_check: None, auth_event: wire_signed_over(&nonce, &origin), credential: None }))
                 .unwrap();
             rx
         });

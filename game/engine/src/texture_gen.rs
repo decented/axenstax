@@ -6235,10 +6235,9 @@ mod tests {
     }
 
     /// DRIFT GUARD (renderer-fix hardening wave): the JS pre-flight gates
-    /// hard-code a floor of 512 array layers in FOUR places —
+    /// hard-code a floor of 512 array layers in THREE places —
     /// `REQUIRED_TEXTURE_ARRAY_LAYERS` in tools/sites/game/static/webgpu-check.js,
-    /// mirrored in tools/sites/marketing/static/webgpu-probe.js and
-    /// game/engine/index.dedicated.html, plus the defensive fallback in
+    /// mirrored in tools/sites/marketing/static/webgpu-probe.js, plus the defensive fallback in
     /// tools/sites/game/static/auth.js (the ONLY gate if webgpu-check.js fails
     /// to load, so a stale value there silently reproduces the original crash).
     /// Below the floor, a device is refused the friendly "can't run yet" gate
@@ -6246,7 +6245,7 @@ mod tests {
     /// trying to allocate the block-texture atlas (`assert_block_texture_layers_fit`).
     /// That floor is only safe while it stays above `texture_count()`. If a
     /// future block-registry wave grows the atlas past 512, this test fails
-    /// loudly — bump the floor in ALL FOUR JS sites above and update this
+    /// loudly — bump the floor in ALL THREE JS sites above and update this
     /// assertion's constant together.
     // --- species-tint run (mob-species-tint foundation, 2026-07-11) ------
 
@@ -6475,10 +6474,9 @@ mod tests {
         assert!(
             texture_count() <= JS_REQUIRED_TEXTURE_ARRAY_LAYERS_FLOOR,
             "texture_count() ({}) has grown past the JS pre-flight gate's floor ({}) — \
-             bump the 512 floor in ALL FOUR sites: tools/sites/game/static/webgpu-check.js, \
-             tools/sites/marketing/static/webgpu-probe.js, \
-             game/engine/index.dedicated.html, and tools/sites/game/static/auth.js \
-             (defensive fallback), then raise this constant to match",
+             bump the 512 floor in ALL THREE sites: tools/sites/game/static/webgpu-check.js, \
+             tools/sites/marketing/static/webgpu-probe.js, and \
+             tools/sites/game/static/auth.js (defensive fallback), then raise this constant to match",
             texture_count(),
             JS_REQUIRED_TEXTURE_ARRAY_LAYERS_FLOOR
         );

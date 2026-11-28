@@ -555,7 +555,7 @@ Every install has zero or more **admins**. An admin is a persona; the word match
 
 - **Claiming.** The first persona to sign in on an install with no admin is asked "Who looks after this copy of
   the game?" with two answers: "I do" and "Not now". "I do" asks that persona's signer to sign an admin claim
-  (readable text: "I look after AxeNStax on <device name>"). If that persona's signer is on another device, the
+  (readable text: "I look after Axe'n'Stax on this computer"; no device name, which could identify a household). If that persona's signer is on another device, the
   request lands there like any other. Until an admin exists, every player has the ordinary default (§7.5)
   and no step up is available to anyone.
 - **Least friction for an adult alone, but never a blanket yes (owner, B20).** Sign in and answer "I do". Each
@@ -565,6 +565,9 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   removing an admin needs an existing admin's signature. Either admin's signature is enough for a grant.
 - **Where the record lives.** `<data root>/profile/admin.json` (0600): admin identity keys, an install id (random,
   never sent anywhere), the signed claims, and the admin's signed list of **admins I know** (§7.6).
+  **What the signer receives (S10a, 2026-11-26):** each record's plain sentence and check words, its role and
+  fields (persona keys, a capability, a time), and in place of the install id a commitment to it,
+  HMAC-SHA256(install id, "axenstax-household-v1"), which the game checks against its own copy.
 - **Two pairings, kept apart (so "always" cannot quietly open things).** A player's ordinary sign-in pairing asks
   the signer for the play kinds only, by name, so it can never be used to sign an admin claim or a grant, whatever
   the signer is set to. Claims and grants go over a separate **permissions pairing** with the admin's signer,
@@ -573,6 +576,12 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   you are the only person who uses it." An adult alone may choose always; that is the low-friction path.
   **Verify at slice start** whether the identity app's existing never-auto-signed permission-statement kind fits
   a grant; if it does, use it, and every grant is then a real prompt whatever the signer is set to.
+  **Amended (S10a, 2026-11-26).** The record kind is a new **admin record kind**, picked from the unused range and
+  never published; it is never 30420, no 30420 verifier accepts it and the admin verifier accepts no 30420. Each
+  pairing asks for its kinds by name on the QR code (`perms`), and the game itself refuses to ask a session for a
+  kind outside its list. A pasted `bunker://` address cannot carry that list, so **the permissions pairing is QR
+  only**, and **on an administered machine so is player sign-in**: a play session paired without the list (pasted,
+  or from before S10) is ended when the first admin claims, and that player pairs again by QR.
 - **What the admin is shown.** Because a signer may show only a kind number, the game shows the full request on
   its own screen first (who, what, once or always) with a four-word check phrase, and the same phrase is the
   grant's readable content. An admin who cannot see the game's screen should answer no.
@@ -581,6 +590,8 @@ Every install has zero or more **admins**. An admin is a persona; the word match
   through the system's privilege prompt; Windows: a machine-wide folder with administrator-only write). Every
   build (package, portable or otherwise) reads the system record first and, when it exists, ignores a per-user
   one. Not offered where the system has no such place (Android: see §7.10).
+  **Amended (S10a, 2026-11-26).** S10a builds the **reader only** (system record first, then the per-user one);
+  there is no writer yet and the admin page does not offer the lock.
 - **Recovery.** A lost phone or key: the computer's administrator removes the system record; without the lock,
   removing the per-user record does the same. Both return the install to "no admin" and the ordinary default. The
   admin page, like every other player-facing page, says only "If you lose your signer, whoever administers this
@@ -626,7 +637,7 @@ is the `LanPlay` line below, off until the admin turns it on (owner, B29).
 | `NameTravels` | attach a name to a Plan that leaves a world; claim past marks (§3.4) | an admin |
 | `TravelBeyondContacts` | letters and one-hop visas (§5.6) | an admin |
 | `Sats` | a reserved slot only: no admin line, no grant path, no request (owner, B23) | nobody; nothing is built |
-| `ChatAnyone` | typed chat with people in the same world who are not contacts | an admin, as its own line, off by default (owner, B22). The world's operator must also allow it; an operator can only tighten. |
+| `ChatAnyone` | typed chat with people in the same world who are not contacts | an admin, as its own line, off by default (owner, B22). The world's operator must also allow it; an operator can only tighten. **Amended (S10a, 2026-11-26):** there is no admin line and no request for it until grants travel on the wire; the server checks both parties and caps every remote seat at `Approved`, so the line could not work before the joiner can present its grant. The capability and its verifier exist. |
 | `LanPlay` | playing with other machines on the local network (hosting or joining there) | an admin, as its own line, off by default (owner, 2026-11-16, B29) |
 
 **A server is reached through a contact or a Keep, never by a bare address (owner, B24).** A player may join a
@@ -646,10 +657,163 @@ seats and, where `LanPlay` is allowed, on the local network, and a guest-open se
 local network, or by a signed-in player whose contact operates it; there is no case of joining a stranger's server
 with no key.
 
-**A grant** is an event signed by an admin's signer: `{ subject identity key, capability, install id or "home",
-scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
-shows something readable. `Once` lasts until the game closes. Grants are kept in `<data root>/profile/grants.json`
-(0600). The admin can revoke any grant from the admin page (one signature) or by disconnecting in their signer.
+**Amended (S10a, 2026-11-26): what S10a enforces, and what waits for "join proof".** The proof that the live host
+is the persona it claims (a per-host-start key bound to the channel, locality judged on-link, `wss://` pins, Keep
+owner proof, invites bound to one persona) is its own project, **join proof**, outside the Tier 3 sprint. Until it
+lands: a host's room-code or invite door admits only a persona in the host's book; a join goes ahead where the
+engine already verifies the host's persona only when that persona is in the joiner's book (an online contact or
+invite join, on every machine, checked at `Ready`; **a pinned dedicated server and a join continued after a world
+handover only for a non-admin on an administered machine**, because elsewhere the pin proof and the tester's own
+servers keep today's rule); a verified host that is not the persona the joiner picked is refused unless a world
+handover moved the world; and a join with **no proven host** (a room code, an unpinned address, a Keep)
+is **refused for a non-admin on an administered machine** and unchanged elsewhere. **`LanPlay` is enforced by
+door** until join proof can judge a peer's address: where it is off the LAN door admits nobody and "Games on this
+network" is refused (the room is still announced on the network). **The web build has no network join**: a
+keyless join is allowed only on the local network, and a browser cannot tell a local server from a stranger's
+same-origin one, so the web "Join Game" and the kiosk auto-join are removed from it.
+
+**Amended (S10a review fixes, 2026-11-27): live revocation, as built.** A grown-up's change bites when it is made,
+not at the next use. Every join and every world keeps the **arm** it was let in by, and at each household change
+(a record kept, a persona signed out) the game asks each of them again:
+- **Pending joins.** A join still connecting (a Fray join by room code or local room, or an online contact or invite
+  preparation) is cancelled if its arm is now refused, and each join is checked again just before it attaches
+  (a Fray join before its client is installed, an online join at its `Ready`), so one that was refused while it
+  connected never installs a client. A signed
+  join's signer is asked once more at the transport send, so a join signed before another persona signed in never
+  goes out. Each also keeps the sign-in generation it was checked under (see below).
+- **A host still preparing.** An online host that is still preparing is cancelled when "host for others" is refused
+  or its persona is no longer the one signed in, and checked again when the preparation commits: a refusal gives
+  the router's port back and ends as an error.
+- **Signing the owner out ends the visit**, and every pending join, whatever the computer would let a signed-out
+  seat do. A visit that kept no arm ends too (it fails closed).
+- **Seated visitors (R2b).** A Host Game (Fray) host asks every seated visitor again, by the door they came in by
+  (the code, the local network door, an invite) and the key they proved, and releases anyone it no longer admits
+  with the doors' one sentence. This runs at a household change, and also when the host's contact book changes
+  (including a Signet contacts sync that removes a friend), so a code visitor whose door was that entry goes too.
+  Only a Fray host has doors. An online host (by contact) has none: it runs its allowlist again over every seated
+  visitor (see "Online hosts admit by allowlist" below) and releases anyone the list no longer admits, with the
+  reason the list gives.
+- **The RevokeGrant line.** Withdrawing a grant is a signed `RevokeGrant` record that names the grant's record, its
+  subject and its capability. The line it withdraws is read from the revoke, never from its target, so "always"
+  stays withdrawn after a restart, a revoke also ends an earlier `Once` for the same line, and a revoke still holds
+  when its grant's own admin has since been removed. A revoke withdraws a permission only. A `RevokeGrant` whose
+  target is on this computer and is not a grant on the line it signs (a limits row, a switch, another revoke, a grant
+  on another line) is refused when it is kept, and the fold ignores one that is already in the file, so such a record
+  can never lift a limit. So is a revoke naming a membership row (an admin's claim, add or removal): that row is on
+  disk, only kept apart from the grants, so it is a row of the wrong kind and not a missing one, and the line the
+  revoke signs stays as it was. Only a target that is in no record at all (a `Once` grant after a restart, a
+  removed admin's grant) is accepted and still ends its line. A plain `Revoke` withdraws exactly the one record it names (an approval);
+  one aimed at a grant in force, or at anything but a grant or an approval, is refused.
+- **The grants file is version 3.** `grants.json` was bumped because a bare revoke in a version 2 file meant
+  "withdraw the whole line", and now withdraws one record. A grants file of any other version, version 2
+  included, is read as damaged: the household is restricted until the file is fixed or deleted, with the usual
+  "can't be read" line. There is no migration; the format had not shipped, so only development profiles hold a
+  version 2 file. `admin.json` and the system record keep version 2.
+- **The limits base.** A limits record carries the sequence number of the limit set it replaces. A record whose base
+  is missing or no longer current is refused, and the page says "Another grown-up changed these settings. Check
+  them again.", so two grown-ups cannot silently undo each other.
+- **Clearing the old Signet blocks** is a signed record (`clear-carried`) from an admin. It is made through the same
+  confirm-and-sign flow as the other records, and only the store keeps it, under the writers' lock with the signer
+  checked against the current admins. **The record is written first and the list is cleared second.** If the record
+  cannot be saved, nothing is cleared and the page says it could not be saved (an input or output error is never
+  reported as "not an admin"). If the record was saved and the clearing then failed, the record stays, the list
+  stays, and the page says the blocks were not cleared; the clearing is finished the next time the page opens its
+  store after the game starts, provided the latest kept record is signed by someone who is still an admin. Clearing
+  a list that is already cleared changes nothing (the file is left exactly as it was, including who cleared it), so
+  a replay is harmless. A record whose signer has since been removed is not finished: removing an admin never
+  loosens anything. The removal also ends the record, as it ends that admin's grants and approvals, so adding the
+  same admin again does not bring an unfinished clearing back: opening the page then clears nothing, and a
+  clearing needs a new signature. The game does not look for an unfinished
+  clearing at start-up, only when the grown-ups page opens.
+- **A computer with no admin has nobody to clear them.** There the carried list is cleared by the next re-pair of
+  the Signet contacts sync (`persona_store::note_signet_repaired`), which records the persona signed in. Where an
+  admin exists, a re-pair changes nothing: only an admin clears the list, and a re-pair made while an admin existed
+  never counts later.
+- **A shared screen** (above) also sends no chat from a screen with no verified owner, and forgets what the last
+  player typed (recall, cursor, draft) when the seats change. A Save As of a world file reads the persona who
+  asked once, before the world is packed, and asks the Plans-out limit for that persona at the start and again at
+  the file commit (the destination chosen); the commit's answer and the file write both hold the household
+  writers' lock, so the limit read is the one in force as the file is written. The persona signed in at the commit
+  is asked too, and a refusal at either writes nothing. A restriction made by another process after the commit
+  check is out of scope.
+- **The sign-in generation.** The signer keeps one counter, held with the signed-in persona behind one lock (the
+  sign-in publication), that moves whenever a sign-in is published: a sign-in's commit, the confirmation of a
+  restored signer, the same key paired again, and a sign-out (when somebody was signed in). Merely loading the
+  existing signer for a join (`restore_signer`) reads the counter and moves nothing; the one exception is a session
+  on disk that is another pairing's, which signs this copy out, and that moves it. Every pending join (a Fray join
+  by room code or local room, an online contact or invite join, a dedicated-server join), every visit in progress,
+  and every online preparation (host or join) carries the generation it was checked under. Any change stops
+  them, with the line "The sign-in on this computer changed, so that stopped. Try again." Where it is checked: the
+  per-frame pass (a sign-out in the lobby and a restore are seen at once), before a Fray join attaches, at an
+  online join's `Ready` and before it starts, before an online host is built, before a guest join's request is
+  sent, and at the signed send, which compares the whole seat (persona and generation), so the same key paired
+  again between signing and sending sends nothing. A host commits as the persona that was checked, not one read
+  again. Restoring the signer for a join that was checked refuses when the restore signs the seat out or was made
+  under another generation. The rule stops a join outright rather than asking the new seat's gate again. **A
+  running online host is not closed by a sign-in change on its own**: the household's rules and its owner being
+  signed out still close it, as described above.
+- **One lock for every commit.** A check made earlier can be overtaken before the action it allowed, so each action
+  that cannot be taken back compares the generation and acts while holding the sign-in publication lock, which no
+  sign-in, sign-out or re-pair can take meanwhile. The actions are: the signed join request's send; the guest join
+  request's enqueue (the WebSocket dial comes first, outside the lock); the online offer's publish to the relays;
+  the runtime attestation's write to disk; the `last_joined` write for a visit; and the publishing of a built
+  online host. A refusal sends or writes nothing and says the sign-in line above. An online host is built first and
+  compared again under the lock as it is published: a sign-in published while it was built, the same key paired
+  again included, tears it down (no server, no online host, the router's port given back).
+- **A checked seat that had an owner never becomes a guest.** If the seat that was checked had an owner, a join
+  whose session is missing, unreadable or fails to restore stops with the sign-in line instead of going out as a
+  guest join. Only a seat that was signed out when it was checked joins as a guest.
+- **A contact or invite join keeps its gate's generation.** The online preparation takes the generation from the
+  gate the contact or invite handler asked, and never reads the counter itself. A sign-in published between that
+  gate and the preparation's start stops it before any worker starts (no router or relay work). A join with no
+  gate of its own is not prepared.
+- **An online join at `Ready`** asks the gate again, then restores and checks the signer, and only then records
+  the visit, in the contacts of the persona that was checked (not whoever is signed in by then), and then begins
+  the handshake. A restore that rejects the join records no visit.
+- **A session is only used for its own persona.** The play session file records the key of the persona it was
+  paired for, written in the same file replace as the session (its other fields keep their meaning, so an older
+  build still reads it, and the session's fingerprint does not change). A sign-in writes its session before it
+  caches the persona, so one stopped in between can leave a new session beside the persona cached before. On a
+  machine with no admin, startup publishes the cached persona only when the session's key is theirs; otherwise it
+  clears that session (if it is still the same file), publishes nobody and starts signed out. The cached
+  persona's file stays, so a later start publishes it with no session behind it.
+  A restore that finds the bound session recording another persona's key clears it and signs this copy out. A
+  session file from before this rule records no key and still restores on a machine with no admin (nobody is
+  signed out by the upgrade), but its signer's key is checked before what it signs is used: the runtime
+  attestation is written only if the persona signed in (as checked) signed it, and the signed join request goes
+  out only if that persona signed it. One signed as somebody else writes or sends nothing, clears that session,
+  signs this copy out and says the sign-in line. At an online join's `Ready` such a session has shown no key yet,
+  so that visit's `last_joined` is not recorded; the join goes on and is checked at the send. The owner's own
+  first signature (the attestation or the join) rewrites the file with the owner's key. On a machine with an
+  admin a restore already needs the signer to answer the local challenge for the cached key.
+- **The router's port is given back at once** by every refusal for the sign-in that comes after a mapping was
+  obtained: a host start, a join start, a host's teardown, the attestation's refusal, and a join whose offer could
+  not start. Each releases the mapping explicitly rather than leaving it to be dropped.
+- **The household's own sign-out is not a sign-in change.** When the household watch signs the owner out (a
+  grown-up's change on the page or in another copy of the game), what that ends is told the household's line, "A
+  grown-up on this computer changed who you can play with." (a host's preparation is told "...so your world is
+  closed to visitors."), not the sign-in line, even though the counter moved too.
+- **Not covered.** My Servers' record of a dedicated join is not one of these commits and is not under the lock.
+- **The preparation's attestation.** The signature a phone makes for an online preparation's runtime key goes back
+  with the preparation and is written to disk only when the game takes that preparation again while it is still
+  current (not cancelled, not refused, same generation). One cancelled, or overtaken by another sign-in, while the
+  phone was being asked writes nothing.
+- **A dedicated server joined by operator key** is asked again once the relays have answered, before the game
+  dials: the join's arm is checked under its generation, a refusal dials nothing, and nothing is recorded in My
+  Servers.
+- **Online hosts admit by allowlist.** An online host (QUIC, by contact) hands its server an allowlist and never
+  an open door: the host's own persona, the contacts in its book who count under the household's approvals, and
+  those admitted this session by the invite's bearer, less anyone blocked. A first host with no contacts admits
+  itself and no stranger. Every push of the list is worked out again from the host's current book, approvals and
+  blocks.
+
+**A grant** is an event signed by an admin's signer: `{ subject identity key, capability, household commitment or
+"home", scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
+shows something readable. The **household commitment** is HMAC-SHA256(install id, "axenstax-household-v1"), never the
+install id itself: the id stays on the machine, and the game checks the commitment against its own copy. `Once` lasts until the game closes. Grants are kept in `<data root>/profile/grants.json`
+(0600). The admin can revoke any grant from the admin page (one signature). **Amended (S10a, 2026-11-26):** disconnecting
+the permissions pairing in the signer **stops new grants only**; grants already signed stay until "Revoke" on the
+admin page withdraws one.
 The event kind is picked from the unused range at build; it is never published to a relay by the game.
 
 **Limits (tightening, per player or for the whole machine).** The admin page carries the switches the withdrawn
@@ -732,6 +896,17 @@ them up", never "safe for children out of the box", and never ahead of the relea
   that data can reset the admin. A phone has no such lock; there
   the device's own controls are what keep the game's data in place.
 - An admin whose signer is set to always allow the permissions pairing has, in effect, switched the asking off.
+- **Restoring an older file (S10a, 2026-11-26).** Someone who can write the game's profile folder can put back
+  an older `grants.json`, from before a revoke, and the revoked grant counts again. The game does not defend
+  against files being replaced by an account that owns them. The protection is the whole-computer record in the
+  system folder, which a child's own account cannot write. This is the same kind of limit as the comms policy file.
+- **An edited session file (S10a, 2026-11-26).** The permissions pairing's session file records which kinds the
+  signer was asked for, and an edited file can claim that scope. This is the same kind of limit: whoever can write
+  the profile folder can edit it. The signer still refuses any kind it was not actually granted when it paired.
+- **Windows (S10a, 2026-11-26).** The whole-computer record's folder, `%ProgramData%\axenstax\`, is read from the
+  environment the game was started with, because the build has no binding to the system's known-folder call. A process
+  started with a changed `ProgramData` reads a different folder. Windows is not built now; the folder must be resolved
+  through the operating system before it ships.
 - A modified build ignores all of it. Control of what is installed belongs to whoever looks after the machine.
 
 ## 8. Possible later improvements

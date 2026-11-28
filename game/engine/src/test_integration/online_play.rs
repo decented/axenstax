@@ -105,6 +105,7 @@ fn host_for(hub: &FakeRelayHub, host: &Player, book: Vec<Contact>) -> OnlineHost
         "Ivy's Hollow".to_string(),
         vec!["wss://nos.lol".to_string()],
         book,
+        crate::online_admission::Approvals::NotNeeded,
         NOW,
     )
     .map_err(|(e, _relay)| e)
@@ -199,7 +200,7 @@ fn a_known_contact_joins_with_no_bearer_at_all() {
         pubkey: joiner.persona_bytes(),
         display_name: Some("Rowan".to_string()),
         tier: Tier::Kith,
-        is_child: false,
+        scope: crate::contacts::Scope::Own,
         runtime_pubkey: Some(joiner.runtime_bytes()),
         added_via: AddedVia::Paste,
         added_at: NOW - 86_400,
@@ -287,7 +288,7 @@ fn a_full_world_is_explained_end_to_end() {
         pubkey: joiner.persona_bytes(),
         display_name: Some("Rowan".to_string()),
         tier: Tier::Kin,
-        is_child: false,
+        scope: crate::contacts::Scope::Own,
         runtime_pubkey: Some(joiner.runtime_bytes()),
         added_via: AddedVia::Kenspeckle,
         added_at: 0,

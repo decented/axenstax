@@ -1,10 +1,8 @@
-//! WebSocket transport (native) — the dedicated-server pipe that BOTH the
-//! browser PWA and the native client speak.
+//! WebSocket transport (native) — the dedicated-server pipe the native client speaks.
 //!
-//! Plain `ws` only: TLS for the browser is terminated by the Caddy front in the
-//! Docker image, so the engine never needs a TLS stack here. The browser uses
-//! `web_sys::WebSocket` (see `ws_transport_web.rs`); this module is the native
-//! half — the server accept loop plus a native client connector.
+//! Plain `ws` only: TLS is terminated by the Caddy front in the Docker image, so the engine never
+//! needs a TLS stack here. This module is the server accept loop plus a native client connector.
+//! The web build has no network join (Tier 3 S10a, decision 11), so there is no browser half.
 //!
 //! It mirrors `network.rs` (QUIC): an accept thread runs a tokio runtime,
 //! accepts connections, and hands each to `HostedServer` as an opaque

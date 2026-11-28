@@ -18,20 +18,24 @@ struct SignedIn;
 impl SignedIn {
     fn new() -> Self {
         cache_identity_to(&identity_path(), &"1".repeat(64)).unwrap();
+        let _ = std::fs::create_dir_all(keeps_file().parent().unwrap());
         let stored = signet_nip46_client::PersistedSession {
             app_secret_key: "a".repeat(64),
             bunker_uri: "bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.example.org".to_string(),
+            scope: None,
         };
         save_session_to(&session_path(), &stored).unwrap();
+        crate::signet::native_signer::bind_owner_for_test(&"1".repeat(64));
         SignedIn
     }
 }
 
 impl Drop for SignedIn {
     fn drop(&mut self) {
+        crate::signet::native_signer::clear_owner();
         let _ = clear_identity_at(&identity_path());
         let _ = clear_session_at(&session_path());
-        let _ = std::fs::remove_file(keeps::path());
+        let _ = std::fs::remove_file(keeps_file());
     }
 }
 
@@ -46,7 +50,7 @@ fn pump(state: &mut crate::GameState, frames: usize) {
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
 fn game_harness_a_tapped_keep_link_waits_for_the_menu_then_asks() {
     let _signed_in = SignedIn::new();
-    let _ = std::fs::remove_file(keeps::path());
+    let _ = std::fs::remove_file(keeps_file());
     let link = fray_keep::format_invite_link(keeps::LINK_PREFIX, &HOST, &SECRET);
     let mut state = pollster::block_on(crate::GameState::new_headless(1280, 720));
     state.graphics.online_relays = Vec::new();
@@ -92,4 +96,10 @@ fn game_harness_a_tapped_keep_link_waits_for_the_menu_then_asks() {
         "the first-time confirm is up"
     );
     assert!(state.fray_join.is_none(), "nothing dialled before Join");
+}
+
+/// The test persona's saved-Keeps file (Tier 3 S10: Keeps are per persona; the
+/// persona is `"1" * 64`, published by the sign-in helper above).
+fn keeps_file() -> std::path::PathBuf {
+    crate::persona_store::Stores::persona_at(crate::data_dir::data_root(), [0x11; 32]).keeps().unwrap()
 }

@@ -231,6 +231,13 @@ pub trait ServerTransport: MaybeSend {
     fn is_closed(&self) -> bool {
         false
     }
+    /// Tier 3 S10a: the Fray door this joiner came in by (`HostEvent::PeerJoined`'s
+    /// `admitted_by`). `None` for a transport with no doors (QUIC, WebSocket, a channel, a
+    /// Keep's pipe): a Fray host seats nobody without one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn door(&self) -> Option<crate::join_rules::Door> {
+        None
+    }
     /// `--keep-world` (`keep_pipe`): ask the Keep's gate whether the player the
     /// server just verified as `persona` may join. `true` when this transport
     /// asked: the server then holds the slot, sending it nothing, until

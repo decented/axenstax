@@ -20,7 +20,7 @@ services:
     image: ghcr.io/decented/axenstax-server:latest
     container_name: axenstax-server
     ports:
-      - "8443:8443"   # web (HTTPS) + game socket (WSS /ws) — browsers (no-domain/LAN)
+      - "8443:8443"   # stub page (HTTPS) + game socket (WSS /ws) (no-domain/LAN)
       - "6767:6767"   # game socket (plain ws) — native clients (ws://box:6767)
       # - "80:80"
       # - "443:443"

@@ -108,12 +108,26 @@ struct Shared {
     truncated: bool,
     stale: bool,
     unreadable: bool,
+    /// Whose grant and snapshot the worker reads and writes: the persona
+    /// signed in, or nobody (Tier 3 S10 decision 4). Re-pointed on every
+    /// persona change ([`repoint`]).
+    target: Option<Target>,
+}
+
+/// One persona's Signet files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Target {
+    persona: [u8; 32],
+    paths: StorePaths,
 }
 
 enum Cmd {
     SyncNow,
-    Persist(Box<Grant>),
-    Disconnect,
+    /// Save this grant into this persona's folder (the one the pairing was
+    /// started and continued under), never whoever is signed in by the time
+    /// the worker gets to it.
+    Persist(Box<Grant>, Target),
+    Disconnect(StorePaths),
 }
 
 struct Service {
@@ -189,15 +203,6 @@ pub fn read_book_part_at(paths: &StorePaths, now: u64) -> SignetRead<crate::cont
     }
 }
 
-/// The snapshot's contribution to the book right now (read by
-/// `contacts::load_local_book`). Reads the files directly so it works before
-/// (or without) `init`.
-pub fn read_book_part_now() -> SignetRead<crate::contacts::SignetPart> {
-    let read = read_book_part_at(&StorePaths::default_paths(), unix_now());
-    note_read_problem(&read);
-    read
-}
-
 /// Whether `problem` is news: a different one from the last, which it replaces.
 /// No problem clears the last, so one that comes back is warned about again.
 fn is_new_problem(last: &mut Option<String>, problem: Option<&str>) -> bool {
@@ -207,7 +212,7 @@ fn is_new_problem(last: &mut Option<String>, problem: Option<&str>) -> bool {
 }
 
 /// Warn once per distinct problem: this file is read every minute, and more.
-fn note_read_problem<T>(read: &SignetRead<T>) {
+pub(crate) fn note_read_problem<T>(read: &SignetRead<T>) {
     static LAST: Mutex<Option<String>> = Mutex::new(None);
     let problem = match read {
         SignetRead::Unreadable(why) => Some(why.as_str()),
@@ -228,9 +233,22 @@ fn note_read_problem<T>(read: &SignetRead<T>) {
 /// (D10: stale adds nobody), so it raises `book_changed` — that is what makes
 /// expired Kin/Kith leave a hosted world's allowlist without a fetch. Going
 /// unreadable or coming back does too, for the same reason.
-fn refresh_from_disk(sh: &mut Shared, paths: &StorePaths, now: u64) {
+fn refresh_from_disk(sh: &mut Shared, now: u64) {
     let was_stale = sh.stale;
     let was_unreadable = sh.unreadable;
+    let Some(paths) = sh.target.as_ref().map(|t| t.paths.clone()) else {
+        // Signed out: no Signet here.
+        sh.connected = false;
+        sh.unreadable = false;
+        sh.people = 0;
+        sh.truncated = false;
+        sh.stale = false;
+        if was_stale || was_unreadable {
+            sh.book_changed = true;
+        }
+        return;
+    };
+    let paths = &paths;
     sh.connected = store::load_grant(&paths.grant).ok().is_some();
     let read = read_current_snapshot(paths);
     note_read_problem(&read);
@@ -260,13 +278,15 @@ fn generation(shared: &Arc<Mutex<Shared>>) -> Option<u64> {
     shared.lock().ok().map(|sh| sh.generation)
 }
 
-fn run_sync(shared: &Arc<Mutex<Shared>>, paths: &StorePaths, rt: &tokio::runtime::Runtime) {
+fn run_sync(shared: &Arc<Mutex<Shared>>, rt: &tokio::runtime::Runtime) {
     let now = unix_now();
-    let started_gen = {
+    let (started_gen, paths) = {
         let Ok(mut sh) = shared.lock() else { return };
+        let Some(target) = sh.target.clone() else { return };
         sh.last_attempt = Some(now);
-        sh.generation
+        (sh.generation, target.paths)
     };
+    let paths = &paths;
     let result = sync::sync_once(paths, now, &mut |url, filter| {
         let r = rt.block_on(relay::fetch_events(url, filter));
         // Disconnected while the relay was answering: nothing may be written
@@ -278,7 +298,7 @@ fn run_sync(shared: &Arc<Mutex<Shared>>, paths: &StorePaths, rt: &tokio::runtime
     });
     let Ok(mut sh) = shared.lock() else { return };
     if sh.generation != started_gen {
-        refresh_from_disk(&mut sh, paths, unix_now());
+        refresh_from_disk(&mut sh, unix_now());
         return;
     }
     match result {
@@ -294,7 +314,7 @@ fn run_sync(shared: &Arc<Mutex<Shared>>, paths: &StorePaths, rt: &tokio::runtime
             sh.book_changed = true;
         }
     }
-    refresh_from_disk(&mut sh, paths, unix_now());
+    refresh_from_disk(&mut sh, unix_now());
 }
 
 /// Start the worker: one sync now (boot, D11), then every 15 minutes or on a
@@ -303,10 +323,12 @@ pub fn init() {
     if SERVICE.get().is_some() {
         return;
     }
-    let paths = StorePaths::default_paths();
-    let shared = Arc::new(Mutex::new(Shared::default()));
+    let shared = Arc::new(Mutex::new(Shared {
+        target: target_of(&crate::persona_store::Stores::current()),
+        ..Shared::default()
+    }));
     if let Ok(mut sh) = shared.lock() {
-        refresh_from_disk(&mut sh, &paths, unix_now());
+        refresh_from_disk(&mut sh, unix_now());
     }
     let (tx, rx) = channel::<Cmd>();
     let worker_shared = shared.clone();
@@ -315,7 +337,7 @@ pub fn init() {
             log::warn!("[signet-contacts] no runtime; sync disabled");
             return;
         };
-        run_sync(&worker_shared, &paths, &rt);
+        run_sync(&worker_shared, &rt);
         let mut next_sync = Instant::now() + SYNC_INTERVAL;
         loop {
             let wait = next_sync.saturating_duration_since(Instant::now()).min(STALENESS_TICK);
@@ -323,18 +345,27 @@ pub fn init() {
                 Err(RecvTimeoutError::Timeout) if Instant::now() < next_sync => {
                     // No fetch due — but expiry is time-driven (D10).
                     if let Ok(mut sh) = worker_shared.lock() {
-                        refresh_from_disk(&mut sh, &paths, unix_now());
+                        refresh_from_disk(&mut sh, unix_now());
                     }
                 }
                 Ok(Cmd::SyncNow) | Err(RecvTimeoutError::Timeout) => {
-                    run_sync(&worker_shared, &paths, &rt);
+                    run_sync(&worker_shared, &rt);
                     next_sync = Instant::now() + SYNC_INTERVAL;
                 }
-                Ok(Cmd::Persist(grant)) => {
-                    match store::save_grant(&paths.grant, &grant) {
+                Ok(Cmd::Persist(grant, target)) => {
+                    match store::save_grant(&target.paths.grant, &grant) {
                         // The old snapshot belonged to an older grant, if any.
                         // A leftover is ignored anyway (grant_id mismatch).
-                        Ok(()) => store::discard_snapshot(&paths.snapshot),
+                        Ok(()) => {
+                            store::discard_snapshot(&target.paths.snapshot);
+                            let mut household =
+                                crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
+                            crate::persona_store::note_signet_repaired(
+                                &crate::data_dir::data_root(),
+                                &target.persona,
+                                household.household(),
+                            );
+                        }
                         Err(e) => log::warn!("[signet-contacts] could not save the grant: {e}"),
                     }
                     if let Ok(mut sh) = worker_shared.lock() {
@@ -343,10 +374,10 @@ pub fn init() {
                         sh.last_synced = None;
                         sh.book_changed = true;
                     }
-                    run_sync(&worker_shared, &paths, &rt);
+                    run_sync(&worker_shared, &rt);
                     next_sync = Instant::now() + SYNC_INTERVAL;
                 }
-                Ok(Cmd::Disconnect) => {
+                Ok(Cmd::Disconnect(paths)) => {
                     // `disconnect()` already deleted both files; this pass
                     // catches a snapshot an in-flight sync wrote meanwhile.
                     if let Err(e) = store::delete_all(&paths) {
@@ -355,7 +386,7 @@ pub fn init() {
                     if let Ok(mut sh) = worker_shared.lock() {
                         sh.last_synced = None;
                         sh.book_changed = true;
-                        refresh_from_disk(&mut sh, &paths, unix_now());
+                        refresh_from_disk(&mut sh, unix_now());
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -431,6 +462,11 @@ pub fn column_sync_due(last_attempt: Option<u64>, now: u64) -> bool {
 /// "Connect Signet contacts": a fresh app key and challenge (D5), the QR, and
 /// a waiter thread on the pairing relay (the first of `player_relays`).
 pub fn start_pairing(player_relays: &[String]) {
+    // Signed out there is no folder to pair into.
+    if with_shared(|sh| sh.target.is_none()).unwrap_or(true) {
+        log::warn!("[signet-contacts] sign in first: a grant belongs to one persona");
+        return;
+    }
     let relay = pairing_relay(player_relays);
     let Some(challenge) = pairing_flow::fresh_challenge() else {
         log::warn!("[signet-contacts] no randomness for a challenge");
@@ -486,14 +522,15 @@ pub fn start_pairing(player_relays: &[String]) {
 pub fn continue_pairing() {
     let grant = with_shared(|sh| {
         sh.cancel = None;
-        sh.flow.continue_pressed(unix_now())
+        let target = sh.target.clone()?;
+        sh.flow.continue_pressed(unix_now()).map(|g| (g, target))
     })
     .flatten();
-    if let Some(g) = grant {
+    if let Some((g, target)) = grant {
         if let Some(Ok(mut sh)) = SERVICE.get().map(|s| s.shared.lock()) {
             sh.connected = true;
         }
-        send(Cmd::Persist(Box::new(g)));
+        send(Cmd::Persist(Box::new(g), target));
     }
 }
 
@@ -515,7 +552,10 @@ pub fn sync_now() {
 /// and now, not when the worker gets to it: the worker may be stuck behind a
 /// relay, and the Signet rows must stop counting the moment the player asks.
 pub fn disconnect() {
-    let paths = StorePaths::default_paths();
+    // The signed-in persona's own grant: never the install files (they stay for
+    // the dedicated server) and never another persona's.
+    let stores = crate::persona_store::Stores::current();
+    let (Some(_), Some(paths)) = (stores.persona(), stores.signet()) else { return };
     if let Err(e) = store::delete_all(&paths) {
         log::warn!("[signet-contacts] {e}");
     }
@@ -524,9 +564,42 @@ pub fn disconnect() {
         sh.notice = None;
         sh.last_synced = None;
         sh.book_changed = true;
-        refresh_from_disk(sh, &paths, unix_now());
+        refresh_from_disk(sh, unix_now());
     });
-    send(Cmd::Disconnect);
+    send(Cmd::Disconnect(paths));
+}
+
+fn target_of(stores: &crate::persona_store::Stores) -> Option<Target> {
+    Some(Target { persona: stores.persona()?, paths: stores.signet()? })
+}
+
+/// Point the worker at `stores`' Signet files (Tier 3 S10 decision 4), on
+/// every persona change. Anything in flight for the previous persona is
+/// dropped: the generation moves on (a sync that started under it writes
+/// nothing), a pairing is cancelled (its grant would land in the wrong
+/// folder), and the book is re-read. No-op when it already points there.
+pub fn repoint(stores: &crate::persona_store::Stores) {
+    let target = target_of(stores);
+    let moved = with_shared(|sh| {
+        if sh.target == target {
+            return false;
+        }
+        sh.target = target;
+        sh.generation = sh.generation.wrapping_add(1);
+        if let Some(c) = sh.cancel.take() {
+            c.store(true, Ordering::Relaxed);
+        }
+        sh.flow.cancel();
+        sh.notice = None;
+        sh.last_synced = None;
+        sh.last_attempt = None;
+        sh.book_changed = true;
+        refresh_from_disk(sh, unix_now());
+        true
+    });
+    if moved == Some(true) {
+        send(Cmd::SyncNow);
+    }
 }
 
 pub fn dismiss_notice() {
@@ -575,6 +648,10 @@ mod tests {
         }
     }
 
+    fn shared_at(paths: &StorePaths) -> Shared {
+        Shared { target: Some(Target { persona: [7; 32], paths: paths.clone() }), ..Shared::default() }
+    }
+
     fn book_part_at(paths: &StorePaths, now: u64) -> Option<crate::contacts::SignetPart> {
         read_book_part_at(paths, now).value()
     }
@@ -599,8 +676,8 @@ mod tests {
         let paths = tmp("stale");
         store::save_grant(&paths.grant, &grant(&"a".repeat(32))).unwrap();
         store::save_snapshot(&paths.snapshot, &snapshot(&"a".repeat(32), 1000)).unwrap();
-        let mut sh = Shared::default();
-        refresh_from_disk(&mut sh, &paths, 900);
+        let mut sh = shared_at(&paths);
+        refresh_from_disk(&mut sh, 900);
         sh.book_changed = false;
         // Fresh: Kin admitted, the block applies.
         let part = book_part_at(&paths, 900).unwrap();
@@ -608,7 +685,7 @@ mod tests {
         assert_eq!(part.blocked, vec![[2; 32]]);
 
         // No fetch at all — only time passes beyond expiresAt.
-        refresh_from_disk(&mut sh, &paths, 1001);
+        refresh_from_disk(&mut sh, 1001);
         assert!(sh.stale);
         assert!(sh.book_changed, "a stale flip must re-push the book");
         let part = book_part_at(&paths, 1001).unwrap();
@@ -617,7 +694,7 @@ mod tests {
 
         // Steady state does not re-raise it.
         sh.book_changed = false;
-        refresh_from_disk(&mut sh, &paths, 1002);
+        refresh_from_disk(&mut sh, 1002);
         assert!(!sh.book_changed);
     }
 
@@ -664,8 +741,8 @@ mod tests {
             // And Disconnect gets the player out, whatever went wrong.
             store::delete_all(&paths).unwrap();
             assert_eq!(blocks_at(&paths, 900), SignetBlocks::Known(Vec::new()), "{name}: disconnected");
-            let mut sh = Shared::default();
-            refresh_from_disk(&mut sh, &paths, 900);
+            let mut sh = shared_at(&paths);
+            refresh_from_disk(&mut sh, 900);
             assert!(!sh.unreadable && !sh.connected, "{name}: the row offers Connect again");
         }
     }
@@ -697,18 +774,18 @@ mod tests {
         let paths = tmp("flip");
         store::save_grant(&paths.grant, &grant(&"a".repeat(32))).unwrap();
         store::save_snapshot(&paths.snapshot, &snapshot(&"a".repeat(32), 1000)).unwrap();
-        let mut sh = Shared::default();
-        refresh_from_disk(&mut sh, &paths, 900);
+        let mut sh = shared_at(&paths);
+        refresh_from_disk(&mut sh, 900);
         sh.book_changed = false;
 
         std::fs::write(&paths.grant, b"{not json").unwrap();
-        refresh_from_disk(&mut sh, &paths, 900);
+        refresh_from_disk(&mut sh, 900);
         assert!(sh.unreadable && sh.book_changed);
         assert!(ui::offers_disconnect(sh.connected, sh.unreadable), "even with the grant gone");
 
         assert!(std::mem::take(&mut sh.went_unreadable), "the host is told, once");
         sh.book_changed = false;
-        refresh_from_disk(&mut sh, &paths, 900);
+        refresh_from_disk(&mut sh, 900);
         assert!(sh.unreadable, "still, after the file was moved aside");
         assert!(!sh.book_changed, "steady state does not re-raise it");
         assert!(!sh.went_unreadable, "and not again on every refresh");
@@ -716,10 +793,10 @@ mod tests {
 
         // Fixed, then broken again: that is a new flip.
         store::delete_all(&paths).unwrap();
-        refresh_from_disk(&mut sh, &paths, 900);
+        refresh_from_disk(&mut sh, 900);
         assert!(!sh.unreadable && !sh.went_unreadable);
         std::fs::write(&paths.grant, b"{not json").unwrap();
-        refresh_from_disk(&mut sh, &paths, 900);
+        refresh_from_disk(&mut sh, 900);
         assert!(sh.went_unreadable, "a second flip is told again");
     }
 
@@ -739,12 +816,66 @@ mod tests {
         store::save_grant(&paths.grant, &grant(&"e".repeat(32))).unwrap();
         store::save_snapshot(&paths.snapshot, &snapshot(&"a".repeat(32), 1000)).unwrap();
         assert_eq!(book_part_at(&paths, 900), None);
-        let mut sh = Shared::default();
-        refresh_from_disk(&mut sh, &paths, 900);
+        let mut sh = shared_at(&paths);
+        refresh_from_disk(&mut sh, 900);
         assert!(sh.connected);
         assert_eq!(sh.people, 0, "the row must agree with the book");
         // And with no grant at all, an orphan snapshot counts for nothing.
         std::fs::remove_file(&paths.grant).unwrap();
         assert_eq!(book_part_at(&paths, 900), None);
+    }
+}
+
+/// Writes a Signet grant and a fresh snapshot for the per-persona store tests.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::store::{self, Grant, Snapshot, StorePaths, GRANT_VERSION};
+    use super::REQUESTED_CAPS;
+    use crate::signet::contacts_wire::projection::{Frontier, Identity, ProjectedContact, Tier as WireTier};
+    use crate::signet::contacts_wire::Projection;
+
+    /// A connected grant whose snapshot (valid until `expires_at`) names each
+    /// `(pubkey, blocked)`: a Kith contact, or a block.
+    pub(crate) fn write_signet(paths: &StorePaths, people: &[([u8; 32], bool)], expires_at: u64) {
+        let grant_id = "a".repeat(32);
+        let grant = Grant {
+            v: GRANT_VERSION,
+            app_secret_hex: nostr::Keys::generate().secret_key().to_secret_hex(),
+            grant_id: grant_id.clone(),
+            rail_pubkey: "b".repeat(64),
+            projection_tag: "c".repeat(32),
+            relay: "wss://relay.example.com".into(),
+            granted_capabilities: REQUESTED_CAPS.to_vec(),
+            max_staleness_seconds: 21_600,
+            paired_at: 1,
+        };
+        let contacts = people
+            .iter()
+            .enumerate()
+            .map(|(n, (pk, blocked))| ProjectedContact {
+                contact_id: format!("{n:032x}"),
+                identities: Some(vec![Identity { pubkey: hex::encode(pk), verification: None }]),
+                display_name: None,
+                effective_tier: Some(WireTier::Kith),
+                tier_source: None,
+                roles: None,
+                contact_methods: None,
+                blocked: Some(*blocked),
+                checks: None,
+            })
+            .collect();
+        let p = Projection {
+            v: 2,
+            grant_id,
+            scopes: REQUESTED_CAPS.to_vec(),
+            frontier: Frontier { max_clock: 1, op_count: 1, published_at: 1, device_id: "d".repeat(32) },
+            issued_at: 0,
+            expires_at,
+            contacts,
+            revoked: false,
+            truncated: false,
+        };
+        store::save_grant(&paths.grant, &grant).unwrap();
+        store::save_snapshot(&paths.snapshot, &Snapshot::replacing(None, p, 50)).unwrap();
     }
 }

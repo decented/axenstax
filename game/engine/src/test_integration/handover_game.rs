@@ -656,6 +656,7 @@ fn game_harness_handover_frozen_host_answers_no_online_call_until_released() {
         "Loop".into(),
         vec!["wss://relay.example".into()],
         Vec::new(),
+        crate::online_admission::Approvals::NotNeeded,
         now(),
     )
     .map_err(|(e, _)| e)
@@ -881,6 +882,7 @@ fn game_harness_handover_disclosed_abort_rotation_keeps_the_root_and_retires_the
         "Loop".into(),
         vec!["wss://relay.example".into()],
         Vec::new(),
+        crate::online_admission::Approvals::NotNeeded,
         now(),
     )
     .map_err(|(e, _)| e)
@@ -949,6 +951,7 @@ fn game_harness_handover_retired_world_leaves_without_saving_and_its_commit_stil
         "Loop".into(),
         vec!["wss://relay.example".into()],
         Vec::new(),
+        crate::online_admission::Approvals::NotNeeded,
         now(),
     )
     .map_err(|(e, _)| e)
@@ -1379,6 +1382,7 @@ fn cancel_after_disclosure_rotates_the_invite(tag: &str, at: SourceStage) {
         "Loop".into(),
         vec!["wss://relay.example".into()],
         Vec::new(),
+        crate::online_admission::Approvals::NotNeeded,
         now(),
     )
     .map_err(|(e, _)| e)

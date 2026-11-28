@@ -20,12 +20,13 @@
 //! ## Pair → persist → restore
 //!
 //! ```no_run
-//! use signet_nip46_client::{BunkerSession, SessionOptions};
+//! use signet_nip46_client::{BunkerSession, SessionOptions, SignScope};
 //! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
 //! // 1. Pair (the user approves on their phone on first use).
 //! let session = BunkerSession::pair(
 //!     "bunker://<remote-pubkey>?relay=wss://relay.trotters.cc&secret=...",
 //!     SessionOptions::default(),
+//!     SignScope::kinds([1]),                              // the kinds it may sign
 //! )?;
 //! let _persona = session.user_public_key().await?;       // round-trips to the bunker
 //!
@@ -35,7 +36,7 @@
 //!
 //! // 3. On a later launch — reconnect WITHOUT a fresh approval.
 //! let persisted = serde_json::from_str(&json)?;
-//! let session = BunkerSession::restore(persisted, SessionOptions::default())?;
+//! let session = BunkerSession::restore(persisted, SessionOptions::default(), SignScope::kinds([1]))?;
 //! # Ok(()) }
 //! ```
 //!
@@ -74,6 +75,50 @@ impl Default for SessionOptions {
     }
 }
 
+/// The event kinds a session may sign: its **allow list**.
+///
+/// Every session carries one, given when it is paired or restored (there is no default,
+/// so no caller can forget it). [`NostrSigner::sign_event`] refuses any kind outside it
+/// **before** a request reaches the signer, whatever the signer itself would allow. A
+/// client-initiated (`nostrconnect://`) pairing also advertises it to the signer as the
+/// NIP-46 `perms` query parameter (`sign_event:<kind>`, comma-separated), so a signer that
+/// honours `perms` limits itself to the same kinds. A pasted `bunker://` URI is made by the
+/// signer and cannot carry it: such a session is still limited here, but the signer was
+/// never told (see [`BunkerSession::signer_scoped`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignScope {
+    kinds: Vec<u16>,
+}
+
+impl SignScope {
+    /// An allow list of exactly these kinds (sorted, de-duplicated). An empty list signs nothing.
+    pub fn kinds<I: IntoIterator<Item = u16>>(kinds: I) -> Self {
+        let mut kinds: Vec<u16> = kinds.into_iter().collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        Self { kinds }
+    }
+
+    /// Whether a session with this scope may sign an event of `kind`.
+    pub fn allows(&self, kind: u16) -> bool {
+        self.kinds.binary_search(&kind).is_ok()
+    }
+
+    /// The kinds, ascending.
+    pub fn as_slice(&self) -> &[u16] {
+        &self.kinds
+    }
+
+    /// The NIP-46 `perms` value advertised on a `nostrconnect://` URI.
+    pub fn perms_param(&self) -> String {
+        self.kinds
+            .iter()
+            .map(|k| format!("sign_event:{k}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
 /// Everything needed to silently reconnect a session on a later launch.
 ///
 /// Holds **no user key**: `app_secret_key` is the throwaway NIP-46 *client* identity, and
@@ -86,6 +131,13 @@ pub struct PersistedSession {
     pub app_secret_key: String,
     /// `bunker://<remote-signer-pubkey>?relay=...` — the reconnect URI (secret stripped).
     pub bunker_uri: String,
+    /// The allow list the **signer was asked for** when this session was paired (`perms`
+    /// on a `nostrconnect://` QR). `None` = **unscoped**: a file written before scopes
+    /// existed, or a pasted `bunker://` pairing that could not carry `perms`. It records
+    /// what the signer was told; the allow list enforced locally is the one given to
+    /// [`BunkerSession::restore`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<SignScope>,
 }
 
 /// A live NIP-46 bunker session. Implements [`nostr::signer::NostrSigner`].
@@ -103,6 +155,11 @@ pub struct BunkerSession {
     /// The URI this session was paired/restored from, kept for a secret-less persist
     /// fallback when the canonical post-handshake `bunker_uri()` isn't reachable yet.
     original_uri: String,
+    /// The kinds this session may sign, enforced in [`NostrSigner::sign_event`].
+    allow: SignScope,
+    /// Whether the signer was asked for `allow` (a `nostrconnect://` pairing with `perms`,
+    /// or a restore of one). `false` for a pasted `bunker://` and an unscoped file.
+    signer_scoped: bool,
 }
 
 /// State for a client-initiated pairing awaiting the signer's `connect` response.
@@ -127,10 +184,14 @@ impl BunkerSession {
     /// is generated for this session. Construction is offline; the first
     /// [`user_public_key`](Self::user_public_key) / sign call performs the relay handshake
     /// and triggers the bunker's approval prompt.
-    pub fn pair(uri: &str, opts: SessionOptions) -> Result<Self, Error> {
+    ///
+    /// `allow` is the session's allow list. A `bunker://` URI is made by the signer and
+    /// cannot carry `perms`, so the signer is not told it ([`signer_scoped`](Self::signer_scoped)
+    /// is `false`); it is still enforced here.
+    pub fn pair(uri: &str, opts: SessionOptions, allow: SignScope) -> Result<Self, Error> {
         let parsed = NostrConnectURI::parse(uri).map_err(|e| Error::Uri(e.to_string()))?;
         let app_keys = Keys::generate();
-        Self::from_uri(parsed, app_keys, opts, uri.to_string())
+        Self::from_uri(parsed, app_keys, opts, uri.to_string(), allow, false)
     }
 
     /// A session whose rust-nostr client is ready at construction (`pair` / `restore`).
@@ -139,6 +200,8 @@ impl BunkerSession {
         app_keys: Keys,
         opts: SessionOptions,
         original_uri: String,
+        allow: SignScope,
+        signer_scoped: bool,
     ) -> Result<Self, Error> {
         let inner = NostrConnect::new(uri, app_keys.clone(), opts.timeout, None)
             .map_err(|e| Error::Connect(e.to_string()))?;
@@ -148,6 +211,8 @@ impl BunkerSession {
             pending: None,
             timeout: opts.timeout,
             original_uri,
+            allow,
+            signer_scoped,
         })
     }
 
@@ -160,11 +225,13 @@ impl BunkerSession {
     ///
     /// This is the reverse of [`pair`](Self::pair) (where the *bunker* generates a
     /// `bunker://` URI the app consumes). Construction is offline. Generic NIP-46:
-    /// `app_name` is shown to the signer; `relays` are where the app listens.
+    /// `app_name` is shown to the signer; `relays` are where the app listens; `allow` is
+    /// the session's allow list, advertised to the signer as `perms`.
     pub fn pair_nostrconnect<I, S>(
         relays: I,
         app_name: S,
         opts: SessionOptions,
+        allow: SignScope,
     ) -> Result<(String, Self), Error>
     where
         I: IntoIterator<Item = String>,
@@ -179,8 +246,13 @@ impl BunkerSession {
         }
         let app_keys = Keys::generate();
         let secret = generate_connect_secret();
-        let uri_string =
-            build_nostrconnect_uri(&app_keys.public_key(), &relay_urls, &app_name.into(), &secret)?;
+        let uri_string = build_nostrconnect_uri(
+            &app_keys.public_key(),
+            &relay_urls,
+            &app_name.into(),
+            &secret,
+            &allow,
+        )?;
         Ok((
             uri_string.clone(),
             Self {
@@ -193,18 +265,59 @@ impl BunkerSession {
                 }),
                 timeout: opts.timeout,
                 original_uri: uri_string,
+                allow,
+                signer_scoped: true,
             },
         ))
     }
 
     /// Reconnect a previously-paired session by reusing its stored app keypair + bunker
     /// URI. Re-uses the existing NIP-46 grant, so a well-behaved bunker does not re-prompt.
-    pub fn restore(persisted: PersistedSession, opts: SessionOptions) -> Result<Self, Error> {
+    ///
+    /// `allow` is the restored session's allow list. A file that records a different scope
+    /// (a session paired for other kinds) is refused with [`Error::Scope`]; an unscoped file
+    /// (`scope: None`) restores limited to `allow`, with [`signer_scoped`](Self::signer_scoped)
+    /// `false`.
+    pub fn restore(
+        persisted: PersistedSession,
+        opts: SessionOptions,
+        allow: SignScope,
+    ) -> Result<Self, Error> {
+        let signer_scoped = match &persisted.scope {
+            None => false,
+            Some(s) if *s == allow => true,
+            Some(s) => {
+                return Err(Error::Scope(format!(
+                    "the saved session was paired for kinds {:?}, not {:?}",
+                    s.as_slice(),
+                    allow.as_slice()
+                )))
+            }
+        };
         let parsed =
             NostrConnectURI::parse(&persisted.bunker_uri).map_err(|e| Error::Uri(e.to_string()))?;
         let app_keys =
             Keys::parse(&persisted.app_secret_key).map_err(|e| Error::Key(e.to_string()))?;
-        Self::from_uri(parsed, app_keys, opts, persisted.bunker_uri)
+        Self::from_uri(parsed, app_keys, opts, persisted.bunker_uri, allow, signer_scoped)
+    }
+
+    /// The session's allow list.
+    pub fn allow_list(&self) -> &SignScope {
+        &self.allow
+    }
+
+    /// Whether this session may sign an event of `kind` (the check
+    /// [`NostrSigner::sign_event`] makes before asking the signer).
+    pub fn may_sign(&self, kind: Kind) -> bool {
+        self.allow.allows(kind.as_u16())
+    }
+
+    /// Whether the signer was asked for this session's allow list when it paired
+    /// (`perms` on a `nostrconnect://` QR). `false` for a pasted `bunker://` and for a
+    /// restored unscoped file: the allow list is still enforced here, but the signer was
+    /// never told it.
+    pub fn signer_scoped(&self) -> bool {
+        self.signer_scoped
     }
 
     /// The ready rust-nostr client. For a `nostrconnect://` pairing the first call runs
@@ -271,6 +384,7 @@ impl BunkerSession {
         Ok(PersistedSession {
             app_secret_key: self.app_keys.secret_key().to_secret_hex(),
             bunker_uri,
+            scope: self.signer_scoped.then(|| self.allow.clone()),
         })
     }
 
@@ -331,14 +445,15 @@ fn generate_connect_secret() -> String {
 }
 
 /// Build the `nostrconnect://` QR URI per current NIP-46: app pubkey, every relay, the
-/// one-shot `secret`, and the app name both as `name=` and as `metadata={"name":..}`
-/// (rust-nostr 0.44's parser requires `metadata`; some signers read `name`). Every
-/// query value is form-urlencoded.
+/// one-shot `secret`, the requested `perms` (the session's allow list), and the app name
+/// both as `name=` and as `metadata={"name":..}` (rust-nostr 0.44's parser requires
+/// `metadata`; some signers read `name`). Every query value is form-urlencoded.
 fn build_nostrconnect_uri(
     app_pk: &PublicKey,
     relays: &[RelayUrl],
     app_name: &str,
     secret: &str,
+    allow: &SignScope,
 ) -> Result<String, Error> {
     let mut url = Url::parse(&format!("nostrconnect://{}", app_pk.to_hex()))
         .map_err(|e| Error::Uri(e.to_string()))?;
@@ -348,6 +463,7 @@ fn build_nostrconnect_uri(
             q.append_pair("relay", relay.as_str_without_trailing_slash());
         }
         q.append_pair("secret", secret);
+        q.append_pair("perms", &allow.perms_param());
         q.append_pair("name", app_name);
         q.append_pair(
             "metadata",
@@ -511,6 +627,13 @@ impl NostrSigner for BunkerSession {
 
     fn sign_event(&self, unsigned: UnsignedEvent) -> BoxedFuture<'_, Result<Event, SignerError>> {
         Box::pin(async move {
+            // The allow list is checked before anything reaches the signer.
+            if !self.may_sign(unsigned.kind) {
+                return Err(SignerError::backend(Error::Scope(format!(
+                    "this session may not sign kind {}",
+                    unsigned.kind.as_u16()
+                ))));
+            }
             self.ready()
                 .await
                 .map_err(SignerError::backend)?
@@ -580,18 +703,46 @@ impl NostrSigner for BunkerSession {
 mod tests {
     use super::*;
 
+    fn scope() -> SignScope {
+        SignScope::kinds([1])
+    }
+
+    #[test]
+    fn the_qr_uri_carries_the_allow_list_as_perms() {
+        let (uri, session) = BunkerSession::pair_nostrconnect(
+            ["wss://relay.trotters.cc".to_string()],
+            "x",
+            SessionOptions::default(),
+            SignScope::kinds([30420, 21236, 21236]),
+        )
+        .unwrap();
+        let q = query(&uri);
+        assert_eq!(get(&q, "perms"), Some("sign_event:21236,sign_event:30420"));
+        assert!(session.signer_scoped());
+        assert!(NostrConnectURI::parse(&uri).is_ok());
+    }
+
+    #[tokio::test]
+    async fn sign_event_refuses_a_kind_outside_the_allow_list() {
+        let s = BunkerSession::pair(BUNKER_URI, SessionOptions::default(), scope()).unwrap();
+        assert!(!s.signer_scoped(), "a pasted bunker:// cannot carry perms");
+        let unsigned = EventBuilder::new(Kind::Custom(7), "").build(Keys::generate().public_key());
+        let err = NostrSigner::sign_event(&s, unsigned).await.unwrap_err();
+        assert!(err.to_string().contains("may not sign kind 7"), "{err}");
+    }
+
     // A well-formed bunker URI for construction tests (random pubkey; never connected).
     const BUNKER_URI: &str = "bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.trotters.cc&secret=abc123";
 
     #[test]
     fn pair_constructs_from_a_valid_bunker_uri() {
-        let s = BunkerSession::pair(BUNKER_URI, SessionOptions::default());
+        let s = BunkerSession::pair(BUNKER_URI, SessionOptions::default(), scope());
         assert!(s.is_ok(), "pairing should construct (no live connection yet)");
     }
 
     #[test]
     fn pair_rejects_a_malformed_uri() {
-        let s = BunkerSession::pair("not-a-uri", SessionOptions::default());
+        let s = BunkerSession::pair("not-a-uri", SessionOptions::default(), scope());
         assert!(matches!(s, Err(Error::Uri(_))));
     }
 
@@ -603,6 +754,7 @@ mod tests {
             ["wss://relay.trotters.cc".to_string()],
             "Axe'n'Stax",
             SessionOptions::default(),
+        scope(),
         )
         .expect("client pairing should construct (no live connection yet)");
         assert!(uri.starts_with("nostrconnect://"), "expected a nostrconnect URI, got {uri}");
@@ -629,6 +781,7 @@ mod tests {
             ["wss://relay.trotters.cc".to_string()],
             "Axe'n'Stax",
             SessionOptions::default(),
+        scope(),
         )
         .unwrap();
         let q = query(&uri);
@@ -652,6 +805,7 @@ mod tests {
                 ["wss://relay.trotters.cc".to_string()],
                 "x",
                 SessionOptions::default(),
+            scope(),
             )
             .unwrap()
             .1
@@ -743,6 +897,7 @@ mod tests {
             ["wss://relay.trotters.cc".to_string()],
             "Axe'n'Stax",
             SessionOptions::default(),
+        scope(),
         )
         .unwrap();
         assert!(matches!(session.persist().await, Err(Error::Connect(_))));
@@ -770,14 +925,14 @@ mod tests {
             other => panic!("expected a bunker URI, got {other:?}"),
         }
         // And it restores.
-        assert!(BunkerSession::restore(p, SessionOptions::default()).is_ok());
+        assert!(BunkerSession::restore(p, SessionOptions::default(), scope()).is_ok());
     }
 
     #[test]
     fn pair_nostrconnect_rejects_an_empty_relay_list() {
         let r: [String; 0] = [];
         assert!(matches!(
-            BunkerSession::pair_nostrconnect(r, "Axe'n'Stax", SessionOptions::default()),
+            BunkerSession::pair_nostrconnect(r, "Axe'n'Stax", SessionOptions::default(), scope()),
             Err(Error::Uri(_))
         ));
     }
@@ -790,9 +945,10 @@ mod tests {
         let persisted = PersistedSession {
             app_secret_key: app_keys.secret_key().to_secret_hex(),
             bunker_uri: BUNKER_URI.to_string(),
+            scope: None,
         };
         let restored =
-            BunkerSession::restore(persisted, SessionOptions::default()).expect("restore");
+            BunkerSession::restore(persisted, SessionOptions::default(), scope()).expect("restore");
         assert_eq!(
             restored.inner.get().unwrap().local_keys().public_key(),
             app_keys.public_key(),
@@ -805,9 +961,10 @@ mod tests {
         let persisted = PersistedSession {
             app_secret_key: "deadbeef".to_string(), // too short to be a valid secret key
             bunker_uri: BUNKER_URI.to_string(),
+            scope: None,
         };
         assert!(matches!(
-            BunkerSession::restore(persisted, SessionOptions::default()),
+            BunkerSession::restore(persisted, SessionOptions::default(), scope()),
             Err(Error::Key(_))
         ));
     }
@@ -817,6 +974,7 @@ mod tests {
         let p = PersistedSession {
             app_secret_key: "a".repeat(64),
             bunker_uri: BUNKER_URI.to_string(),
+            scope: None,
         };
         let json = serde_json::to_string(&p).unwrap();
         let back: PersistedSession = serde_json::from_str(&json).unwrap();
@@ -826,7 +984,7 @@ mod tests {
 
     #[test]
     fn secretless_fallback_strips_the_connect_secret() {
-        let s = BunkerSession::pair(BUNKER_URI, SessionOptions::default()).unwrap();
+        let s = BunkerSession::pair(BUNKER_URI, SessionOptions::default(), scope()).unwrap();
         let stripped = s.secretless_original().unwrap();
         assert!(
             !stripped.contains("secret="),

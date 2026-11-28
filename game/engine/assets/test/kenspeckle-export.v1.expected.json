@@ -3,24 +3,24 @@
     "pubkey": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "display_name": "Mum",
     "tier": "kin",
-    "is_child": false
+    "owner": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   },
   {
     "pubkey": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "display_name": "Wee Yin",
     "tier": "kin",
-    "is_child": true
+    "owner": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   },
   {
     "pubkey": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "display_name": "Pal",
     "tier": "kith",
-    "is_child": false
+    "owner": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   },
   {
     "pubkey": "0000000000000000000000000000000000000000000000000000000000000000",
     "display_name": null,
     "tier": "ken",
-    "is_child": false
+    "owner": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   }
 ]

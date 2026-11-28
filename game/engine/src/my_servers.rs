@@ -122,19 +122,26 @@ impl MyServers {
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // the web localStorage backend is dead — the web build is a login-free taster with no My Servers
 const STORAGE_KEY: &str = "axenstax_servers";
 
+/// The signed-in persona's list, `profile/personas/<npub hex>/my_servers.json`
+/// (Tier 3 S10 decision 4), or `None` signed out: a guest's servers are kept
+/// nowhere.
 #[cfg(not(target_arch = "wasm32"))]
-fn servers_path() -> std::path::PathBuf {
-    crate::data_dir::data_root().join("my_servers.json")
+fn servers_path() -> Option<std::path::PathBuf> {
+    crate::persona_store::Stores::current().my_servers()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn load_raw() -> Option<String> {
-    std::fs::read_to_string(servers_path()).ok()
+    std::fs::read_to_string(servers_path()?).ok()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn save_raw(json: &str) {
-    let _ = std::fs::write(servers_path(), json);
+    let Some(path) = servers_path() else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, json);
 }
 
 #[cfg(target_arch = "wasm32")]

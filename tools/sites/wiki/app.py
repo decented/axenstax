@@ -134,6 +134,7 @@ SECTIONS = {
             {"path": "player-guide/quiet-nights.md", "title": "Quiet nights", "short": "What a Hamlet changes about monsters, raids and coming back at the Hearth"},
             {"path": "player-guide/sawmill-and-stone-mill.md", "title": "Sawmill and Stone Mill", "short": "Craft, place and power both mills"},
             {"path": "player-guide/guests-and-people-of-a-place.md", "title": "Guests and People of a Place", "short": "Who is of a place, how a guest becomes one, the Welcome, and what a place spares"},
+            {"path": "player-guide/for-grown-ups.md", "title": "For Grown-Ups", "short": "What leaves the computer, what the admin controls do, what a player is refused and why"},
             {"path": "player-guide/the-tally.md", "title": "The Tally (Grown-Ups' Panel)", "short": "An off-by-default panel for grown-ups: what was made, and how alive the world is"},
             {"path": "player-guide/bitcoin-and-sats.md", "title": "Bitcoin & Sats", "short": "What the sat numbers mean — Vendor Block trade, Plaque tipping, plain English", "group": "More reference"},
             {"path": "player-guide/trade-value.md", "title": "Trade Value & the In-Game Economy", "short": "The complexity ladder, in-game trade scoring, Genesis Block"},

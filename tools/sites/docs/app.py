@@ -177,6 +177,7 @@ SECTIONS = {
             {"path": "operators/host-overview.md", "title": "Host Your Own Server", "short": "What it is, why, and what you need — start here"},
             {"path": "operators/dedicated-server.md", "title": "Run Your Own Server", "short": "Self-host the dedicated server in Docker — install + run"},
             {"path": "operators/operator-console.md", "title": "Operator Console", "short": "Manage who can join, settings + privacy — no command line"},
+            {"path": "operators/household-controls.md", "title": "Household Controls", "short": "For whoever looks after a computer: where the admin records live, resetting them, where the controls stop"},
             {"path": "operators/world-chat.md", "title": "World Chat", "short": "Turn on in-world chat for your server — tiers, Charter ceiling, rooms"},
         ],
     },

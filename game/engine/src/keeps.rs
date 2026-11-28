@@ -24,7 +24,9 @@ use crate::protocol::{self, KeepPass};
 /// Where a Keep's invite link starts.
 pub const LINK_PREFIX: &str = "axenstax://keep/";
 
-/// The saved Keeps' file, in the data root beside `my_servers.json`.
+/// The saved Keeps' file name, as the tests write it. Its place (each
+/// persona's own folder) is `persona_store`'s.
+#[cfg(test)]
 pub const FILE: &str = "keeps.json";
 
 /// Most passes one connection to a Keep may have accepted, for the life of the
@@ -75,9 +77,11 @@ pub fn label(host_key: &[u8; 32]) -> String {
     fray_keep::display_name(None, host_key)
 }
 
-/// The saved-Keeps file.
-pub fn path() -> PathBuf {
-    crate::data_dir::data_root().join(FILE)
+/// The signed-in persona's saved-Keeps file,
+/// `profile/personas/<npub hex>/keeps.json` (Tier 3 S10 decision 4), or `None`
+/// signed out: a Keep refuses guests, and a guest's Keeps are kept nowhere.
+pub fn current_path() -> Option<PathBuf> {
+    crate::persona_store::Stores::current().keeps()
 }
 
 /// The saved Keeps, newest first. A file that cannot be read gives an empty list (and
@@ -101,10 +105,18 @@ pub fn signed_in_with(identity: &Path, session: &Path) -> bool {
     load_identity_from(identity).npub().is_some() && matches!(load_session_from(session), Ok(Some(_)))
 }
 
-/// [`signed_in_with`] over the player's own files.
+/// Signed in for a Keep: the persona published as owner, with the player's own files still exactly
+/// the ones it was confirmed with (Tier 3 S10a G2b-fix, D-G2b-6: the same binding a join checks).
+/// Files on disk before the persona is confirmed, after it was refused, or written by another copy
+/// of the game for someone else are signed out.
 pub fn signed_in() -> bool {
-    use crate::signet::native_signer::{identity_path, session_path};
-    signed_in_with(&identity_path(), &session_path())
+    use crate::signet::native_signer::{binding, identity_path, session_path};
+    binding().is_some_and(|b| signed_in_as(&b, &identity_path(), &session_path()))
+}
+
+/// [`signed_in`] for `b` over the files at `identity` and `session`.
+pub fn signed_in_as(b: &crate::signet::native_signer::Binding, identity: &Path, session: &Path) -> bool {
+    signed_in_with(identity, session) && crate::signet::native_signer::files_hold(b, identity, session)
 }
 
 /// Seconds since the Unix epoch.

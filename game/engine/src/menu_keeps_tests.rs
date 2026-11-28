@@ -153,7 +153,7 @@ impl Rig {
             events,
             ..Default::default()
         };
-        let (keeps, armed, expanded, join, file) = (&mut self.keeps, &mut self.armed, &mut self.expanded, &mut self.join, &self.file.0);
+        let (keeps, armed, expanded, join, file) = (&mut self.keeps, &mut self.armed, &mut self.expanded, &mut self.join, Some(self.file.0.as_path()));
         let output = self.ctx.run(input, |ctx| {
             let _ = draw_join_dialog(ctx, "", &lan, &mut picked, JoinKeepsPane { keeps, forget_armed: armed, expanded, file, join });
         });
@@ -241,8 +241,9 @@ fn the_forget_sentence_is_inside_the_dialog_on_a_phone() {
 fn a_join_from_the_dialog_closes_it_and_dials_through_the_lobby() {
     // The real lobby arm: a Join in the open dialog closes it and returns the action.
     let _root = crate::save::WorldsRootGuard::new("join-dialog-keeps");
-    let file = crate::keeps::path();
+    let file = crate::persona_store::Stores::persona_at(crate::data_dir::data_root(), [0x5a; 32]).keeps().unwrap();
     let _ = std::fs::remove_file(&file);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let invite = Invite { host_key: HOST, secret: SECRET };
     assert!(crate::keeps::save_invite_join(&file, &invite, Some("Fray test host"), crate::keeps::unix_now()));
     let mut state = MenuState::new();

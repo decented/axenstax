@@ -165,13 +165,20 @@ pub struct PendingJoin {
     /// A Keep invite join: a Keep says nothing to an invite it does not honour,
     /// so its failures are worded for that (`keeps::invite_failure_text`).
     invite: bool,
+    /// The way in this join was let in by (Tier 3 S10a review fix D-R3): the household watch asks
+    /// it again while the join connects, and the world it joins keeps it.
+    arm: crate::join_rules::Arm,
+    /// The sign-in generation the arm was checked under (review fix D-R13).
+    generation: u64,
 }
 
 impl PendingJoin {
     /// Join a room from the "Games on this network" list.
     pub fn lan(room: &LanRoom, relays: &[String]) -> PendingJoin {
         let handle = decented_net::join_lan(&play_config(relays), &session_identity(), room);
-        Self::over(handle, crate::lan_ui::room_label(room))
+        let mut join = Self::over(handle, crate::lan_ui::room_label(room));
+        join.arm = crate::join_rules::Arm::LanRoom;
+        join
     }
 
     /// Join by room code over the player's relays.
@@ -187,12 +194,29 @@ impl PendingJoin {
         let handle = decented_net::join_invite(&play_config(relays), &session_identity(), &invite.secret, invite.host_key);
         let mut join = Self::over(handle, crate::keeps::label(&invite.host_key));
         join.invite = true;
+        join.arm = crate::join_rules::Arm::Keep;
         join
     }
 
-    /// Follow a join started elsewhere (tests start theirs on loopback).
+    /// Follow a join started elsewhere (tests start theirs on loopback), asked as a room code.
     pub fn over(handle: ClientHandle, label: String) -> PendingJoin {
-        PendingJoin { handle: Some(handle), label, invite: false }
+        PendingJoin { handle: Some(handle), label, invite: false, arm: crate::join_rules::Arm::RoomCode, generation: 0 }
+    }
+
+    /// The same join, its arm checked under sign-in `generation` (`join_rules::checked`).
+    pub fn checked_at(mut self, generation: u64) -> PendingJoin {
+        self.generation = generation;
+        self
+    }
+
+    /// The way in this join was let in by.
+    pub fn arm(&self) -> crate::join_rules::Arm {
+        self.arm
+    }
+
+    /// The sign-in generation its arm was checked under.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn label(&self) -> &str {

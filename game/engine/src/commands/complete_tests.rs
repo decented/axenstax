@@ -2,7 +2,7 @@ use super::*;
 use crate::commands::test_support::{full_registry, run_named};
 
 fn at(reg: &CommandRegistry, op: OpLevel, line: &str) -> Completion {
-    let ctx = CompletionContext { op_level: op, registry: reg, roster_names: &[] };
+    let ctx = CompletionContext { op_level: op, registry: reg, roster_names: &[], roster_notes: &[] };
     complete(line, &ctx).unwrap_or_else(|| panic!("'{line}' got no completion"))
 }
 
@@ -13,7 +13,7 @@ fn names(c: &Completion) -> Vec<&str> {
 #[test]
 fn plain_text_gets_no_completion() {
     let reg = full_registry();
-    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[] };
+    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[], roster_notes: &[] };
     assert_eq!(complete("hello there", &ctx), None);
     assert_eq!(complete("", &ctx), None);
     assert_eq!(complete("give to", &ctx), None);
@@ -138,7 +138,7 @@ fn the_last_word_is_what_gets_replaced() {
     let c = at(&reg, OpLevel::Op, "/zzzz foo");
     assert!(c.candidates.is_empty() && c.usage_hint.is_none());
     // Inside an open quote the word rules do not apply.
-    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[] };
+    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[], roster_notes: &[] };
     assert_eq!(complete("/waypoint add \"my ba", &ctx), None);
 }
 
@@ -196,7 +196,7 @@ fn says_unrecognised(command: &str, log: &[String]) -> bool {
 #[test]
 fn every_probe_offers_something_and_every_suggestion_is_accepted_by_its_command() {
     let reg = full_registry();
-    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[] };
+    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[], roster_notes: &[] };
     for (name, before) in PROBES {
         let cmd = reg.lookup(name).unwrap_or_else(|| panic!("no command {name}"));
         let all = cmd.complete(before, "", &ctx);
@@ -219,7 +219,7 @@ fn every_probe_offers_something_and_every_suggestion_is_accepted_by_its_command(
 #[test]
 fn the_filtering_completers_agree_with_the_ranking_rule() {
     let reg = full_registry();
-    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[] };
+    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[], roster_notes: &[] };
     for (name, before) in PROBES {
         let cmd = reg.lookup(name).unwrap();
         let all = cmd.complete(before, "", &ctx);
@@ -263,7 +263,7 @@ fn arm_words(src: &str) -> Vec<String> {
 #[test]
 fn every_word_a_command_matches_is_offered_or_named_as_deliberately_not_offered() {
     let reg = full_registry();
-    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[] };
+    let ctx = CompletionContext { op_level: OpLevel::Op, registry: &reg, roster_names: &[], roster_notes: &[] };
     // (command, its source, where its matching starts, words accepted but not offered)
     let rows: Vec<(&str, &str, &str, &[&str])> = vec![
         ("time", include_str!("builtins/time.rs"), "fn execute(", &[]),

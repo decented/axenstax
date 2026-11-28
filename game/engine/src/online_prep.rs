@@ -163,6 +163,11 @@ pub struct OnlinePrep {
     pub candidates: Vec<Candidate>,
     pub mapping: Option<PortMapping>,
     pub(crate) continuation: Option<crate::handover::live::continuation::Resolved>,
+    /// The runtime attestation the phone signed for this preparation, not yet kept (review fix
+    /// D-R14): the game loop writes it ([`keep_attestation`]) only once it has asked the
+    /// preparation again, so a preparation cancelled, or overtaken by another sign-in, while the
+    /// phone was asked writes nothing.
+    pub(crate) attestation: Option<nostr::Event>,
 }
 
 /// Inputs loaded by the game loop before hosting. Keeping relay construction
@@ -173,12 +178,61 @@ pub(crate) struct HostInputs {
     pub relays: Vec<String>,
     pub book: Vec<crate::contacts::Contact>,
     pub blocked: Vec<[u8; 32]>,
+    /// What household approval adds to the book's rule (Tier 3 S10 decision 5).
+    pub approvals: crate::online_admission::Approvals,
+    /// The sign-in generation `persona` was checked under (review fix D-R13): the host is not
+    /// built if it has moved on.
+    pub generation: u64,
 }
 
-// A freshly minted attestation is NOT carried here: `mint_and_store` writes it
-// to `profile/runtime_attestation.json`, and the caller rebuilds its
-// `RuntimeIdentity` from disk, so there is exactly one source of truth for what
-// this install is attested as.
+// A freshly minted attestation is carried here, not written by the worker (review fix D-R14):
+// the game loop writes it to `profile/runtime_attestation.json` once the preparation is still
+// current ([`keep_attestation`]), and then rebuilds its `RuntimeIdentity` from disk, so there is
+// still exactly one source of truth for what this install is attested as.
+
+/// Why an attestation was not kept.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum KeepRefused {
+    /// The sign-in the preparation was checked under is no longer the one here (review fix D-R18).
+    SignInChanged,
+    /// The file could not be written (the detail is for the log).
+    Io(String),
+    /// Review fix D-R25: the phone signed as another persona than the one signed in (a session paired
+    /// for somebody else): nothing written; the game clears that session.
+    WrongSigner,
+}
+
+/// Write the attestation `prep` carries (if any) to `path`, taking it out of `prep`.
+///
+/// Review fix D-R18: the file is replaced only while the sign-in `checked` is still the one here,
+/// under the sign-in publication lock; a refused attestation stays in `prep` and is dropped with it.
+pub(crate) fn keep_attestation_at(
+    prep: &mut OnlinePrep,
+    path: &std::path::Path,
+    checked: crate::signet::native_signer::Checked,
+) -> Result<(), KeepRefused> {
+    let Some(ev) = prep.attestation.as_ref() else { return Ok(()) };
+    let kept = checked.commit("attestation", |owner| {
+        // Review fix D-R25: only an attestation the owner as checked signed is theirs to keep.
+        if owner.and_then(crate::signet::native_signer::Binding::owner_bytes) != Some(ev.pubkey.to_bytes()) {
+            return Err(KeepRefused::WrongSigner);
+        }
+        crate::runtime_identity::store_attestation(path, ev).map_err(KeepRefused::Io)
+    });
+    match kept {
+        Ok(Ok(())) => {
+            prep.attestation = None;
+            Ok(())
+        }
+        Ok(Err(refused)) => Err(refused),
+        Err(_) => Err(KeepRefused::SignInChanged),
+    }
+}
+
+/// [`keep_attestation_at`] this install's attestation file.
+pub(crate) fn keep_attestation(prep: &mut OnlinePrep, checked: crate::signet::native_signer::Checked) -> Result<(), KeepRefused> {
+    keep_attestation_at(prep, &crate::runtime_identity::attestation_path(), checked)
+}
 
 /// Let go of something whose `Drop` is slow, somewhere other than the frame.
 ///
@@ -352,6 +406,9 @@ pub enum OnlineIntent {
     /// Call somebody who is hosting.
     Join {
         host_runtime: [u8; 32],
+        /// The persona the player chose to call: the contact row's, or the invite's host. The
+        /// host a join verifies at `Ready` must be this one (Tier 3 S10a, `join_rules::at_ready`).
+        chosen_host: [u8; 32],
         bearer: Option<[u8; 16]>,
         /// Exact validated original invitation; contacts carry None.
         invite: Option<Box<crate::invite::Invite>>,
@@ -383,6 +440,12 @@ pub fn join_relays(from_invite: &[String], settings: &[String]) -> Vec<String> {
 /// A preparation in flight.
 pub struct PendingPrep {
     pub intent: OnlineIntent,
+    /// The persona signed in when it was started (Tier 3 S10a review fix D-R4): a preparation
+    /// another persona would inherit is cancelled, and never committed.
+    owner: Option<[u8; 32]>,
+    /// The sign-in generation it was started under (review fix D-R13): a preparation that outlives
+    /// a sign-out, a new pairing or a restore is cancelled, and never committed.
+    generation: u64,
     started: Instant,
     rx: Receiver<Result<OnlinePrep, String>>,
     _cancel: CancelPrep,
@@ -395,6 +458,42 @@ impl Drop for CancelPrep {
 }
 
 impl PendingPrep {
+    /// Test builds: a preparation for `intent` that is still running (it never finishes before its
+    /// deadline), so a frame can find a join still connecting without touching the network.
+    #[cfg(test)]
+    pub(crate) fn still_running_for_test(intent: OnlineIntent) -> PendingPrep {
+        let (tx, rx) = std::sync::mpsc::channel();
+        // The sender is kept alive, so the receiver reads Empty, not Disconnected.
+        std::mem::forget(tx);
+        PendingPrep { intent, owner: None, generation: 0, started: Instant::now(), rx, _cancel: CancelPrep::default() }
+    }
+
+    /// Test builds: a preparation for `intent` that has already finished with `result`.
+    #[cfg(test)]
+    pub(crate) fn finished_for_test(intent: OnlineIntent, result: Result<OnlinePrep, String>) -> PendingPrep {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send(result);
+        PendingPrep { intent, owner: None, generation: 0, started: Instant::now(), rx, _cancel: CancelPrep::default() }
+    }
+
+    /// The same preparation, started by `owner` (the persona signed in when it began) under sign-in
+    /// `generation` (read before the owner).
+    pub(crate) fn owned_by(mut self, owner: Option<[u8; 32]>, generation: u64) -> PendingPrep {
+        self.owner = owner;
+        self.generation = generation;
+        self
+    }
+
+    /// The sign-in generation it was started under.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The persona signed in when it was started.
+    pub(crate) fn owner(&self) -> Option<[u8; 32]> {
+        self.owner
+    }
+
     /// `None` while it is still running. `Some` exactly once — the caller drops
     /// the `PendingPrep` on any outcome, including the deadline.
     pub fn take_ready(&mut self) -> Option<Result<OnlinePrep, String>> {
@@ -472,34 +571,44 @@ pub fn spawn(
     runtime_pubkey: nostr::PublicKey,
     mint_with: Option<signet_nip46_client::BunkerSession>,
 ) -> PendingPrep {
+    let mint = mint_with.map(|session| -> Mint { Box::new(move || mint_attestation(&session, &runtime_pubkey)) });
+    spawn_with(intent, port, mint)
+}
+
+/// Asks the phone for the runtime attestation (on the worker); what it signed is returned, never
+/// written there.
+pub(crate) type Mint = Box<dyn FnOnce() -> Result<nostr::Event, String> + Send>;
+
+/// [`spawn`] with the signature asked by `mint` (tests hold the phone's answer back).
+pub(crate) fn spawn_with(intent: OnlineIntent, port: u16, mint: Option<Mint>) -> PendingPrep {
     let (tx, rx) = std::sync::mpsc::channel();
     let cancel = CancelPrep::default();
     let worker_cancel = cancel.0.clone();
     let worker_intent = intent.clone();
     std::thread::spawn(move || {
         let res = (|| -> Result<OnlinePrep, String> {
-            if let Some(session) = mint_with {
-                mint_and_store(&session, &runtime_pubkey)?;
-            }
+            // Review fix D-R14: the signed attestation goes back with the preparation; the worker
+            // writes nothing, so an answer that arrives after a cancel is lost with it.
+            let attestation = mint.map(|ask| ask()).transpose()?;
             let now = nostr::Timestamp::now().as_secs();
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
             let continuation = rt.block_on(resolve_intent(&worker_intent, now, &worker_cancel))?;
             if worker_cancel.load(std::sync::atomic::Ordering::Relaxed) { return Err("Online preparation cancelled.".into()); }
             let (socket, punch_socket, candidates, mapping) = bind_and_gather(port)?;
-            Ok(OnlinePrep { socket, punch_socket, candidates, mapping, continuation })
+            Ok(OnlinePrep { socket, punch_socket, candidates, mapping, continuation, attestation })
         })();
         let _ = tx.send(res);
     });
-    PendingPrep { intent, started: Instant::now(), rx, _cancel: cancel }
+    PendingPrep { intent, owner: None, generation: 0, started: Instant::now(), rx, _cancel: cancel }
 }
 
-/// Ask the persona to sign the kind-30420 over this install's runtime key, and
-/// write it to `profile/runtime_attestation.json`.
+/// Ask the persona to sign the kind-30420 over this install's runtime key. Kept by the game loop
+/// once the preparation is still current ([`keep_attestation`]).
 ///
 /// The bunker round-trip is the only online step, and it is `async` only
 /// because `NostrSigner` is; a current-thread runtime on this worker is the
 /// same shape `native_join_sign_driver` already uses for the join signature.
-fn mint_and_store(
+fn mint_attestation(
     session: &signet_nip46_client::BunkerSession,
     runtime: &nostr::PublicKey,
 ) -> Result<nostr::Event, String> {
@@ -513,16 +622,107 @@ fn mint_and_store(
         nostr::Timestamp::now(),
         crate::runtime_identity::PLAYER_DELEGATION_DAYS,
     ))?;
-    crate::runtime_identity::store_attestation(
-        &crate::runtime_identity::attestation_path(),
-        &ev,
-    )?;
     Ok(ev)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review fix D-R14: the player cancels while the phone is being asked to sign. The answer
+    /// that arrives afterwards is lost with the preparation: nothing is written to this install's
+    /// attestation file. Control: a preparation the game loop still wants keeps what it carries.
+    #[test]
+    fn a_late_phone_answer_after_a_cancel_writes_nothing() {
+        let keys = nostr::Keys::generate();
+        let ev = nostr::EventBuilder::new(nostr::Kind::Custom(30420), "attestation").sign_with_keys(&keys).unwrap();
+        let id = ev.id.to_hex();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (answered_tx, answered_rx) = std::sync::mpsc::channel::<()>();
+        let late = ev.clone();
+        let mint: Mint = Box::new(move || {
+            let _ = release_rx.recv();
+            let _ = answered_tx.send(());
+            Ok(late)
+        });
+        let pending = spawn_with(OnlineIntent::Host { folder: "__r4b_cancelled_prep".to_string() }, 0, Some(mint));
+        // Cancelled while the phone is asked.
+        drop(pending);
+        release_tx.send(()).unwrap();
+        answered_rx.recv_timeout(Duration::from_secs(20)).expect("the phone answers, late");
+        let path = crate::runtime_identity::attestation_path();
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            let written = std::fs::read_to_string(&path).is_ok_and(|s| s.contains(&id));
+            assert!(!written, "a late answer writes nothing");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Control: what a current preparation carries is kept, once.
+        let dir = std::env::temp_dir().join(format!("r4b-keep-attestation-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut prep = OnlinePrep {
+            punch_socket: socket.try_clone().unwrap(),
+            socket,
+            candidates: Vec::new(),
+            mapping: None,
+            continuation: None,
+            attestation: Some(ev),
+        };
+        let publication = crate::signet::native_signer::publication_for_test();
+        let checked = crate::signet::native_signer::Checked::on(publication, publication.generation());
+        // Review fix D-R18: a sign-in published after the game's last look, as the write begins,
+        // writes nothing.
+        let signer = keys.public_key().to_hex();
+        publication.before_commit_for_test("attestation", move || {
+            publication.publish(crate::signet::native_signer::Binding {
+                owner: signer,
+                session: None,
+                provenance: crate::signet::native_signer::Provenance::Challenged,
+            })
+        });
+        assert_eq!(keep_attestation_at(&mut prep, &dir.join("a.json"), checked), Err(KeepRefused::SignInChanged));
+        assert!(!dir.join("a.json").exists(), "a sign-in published as it was written: nothing written");
+        let checked = crate::signet::native_signer::Checked::on(publication, publication.generation());
+        keep_attestation_at(&mut prep, &dir.join("a.json"), checked).unwrap();
+        assert!(std::fs::read_to_string(dir.join("a.json")).unwrap().contains(&id), "kept");
+        assert!(prep.attestation.is_none(), "taken out of the preparation");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review fix D-R25: an attestation is kept only if the owner signed in (as checked) signed it.
+    /// One signed by another persona (a session paired for somebody else, bound to this owner)
+    /// writes nothing and stays out of the file. Control: the owner's own is kept.
+    #[test]
+    fn an_attestation_signed_by_another_persona_is_not_kept() {
+        let (owner, other) = (nostr::Keys::generate(), nostr::Keys::generate());
+        let attest = |by: &nostr::Keys| nostr::EventBuilder::new(nostr::Kind::Custom(30420), "").sign_with_keys(by).unwrap();
+        let dir = std::env::temp_dir().join(format!("r6-keep-attestation-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut prep = OnlinePrep {
+            punch_socket: socket.try_clone().unwrap(),
+            socket,
+            candidates: Vec::new(),
+            mapping: None,
+            continuation: None,
+            attestation: Some(attest(&other)),
+        };
+        let publication = crate::signet::native_signer::publication_for_test();
+        publication.publish(crate::signet::native_signer::Binding {
+            owner: owner.public_key().to_hex(),
+            session: None,
+            provenance: crate::signet::native_signer::Provenance::OfflineCache,
+        });
+        let checked = crate::signet::native_signer::Checked::on(publication, publication.generation());
+        assert_eq!(keep_attestation_at(&mut prep, &dir.join("a.json"), checked), Err(KeepRefused::WrongSigner));
+        assert!(!dir.join("a.json").exists(), "nothing written");
+        prep.attestation = Some(attest(&owner));
+        keep_attestation_at(&mut prep, &dir.join("a.json"), checked).unwrap();
+        assert!(dir.join("a.json").exists(), "control: the owner's own is kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// REGRESSION (whole-branch review, IMPORTANT 5). The join used to publish
     /// its offer to whatever relays THIS machine had configured, ignoring the
@@ -546,6 +746,7 @@ mod tests {
         let relays = vec!["wss://relay.trotters.cc".to_string()];
         let intent = OnlineIntent::Join {
             host_runtime: [1; 32],
+            chosen_host: [3; 32],
             bearer: Some([2; 16]),
             invite: None,
             display_name: "Rowan".to_string(),
@@ -642,6 +843,8 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel::<Result<OnlinePrep, String>>();
         drop(tx);
         let mut pending = PendingPrep {
+            owner: None,
+            generation: 0,
             intent: OnlineIntent::Host { folder: "Ivy's Hollow".to_string() },
             started: Instant::now(),
             rx,
@@ -657,8 +860,11 @@ mod tests {
     fn a_preparation_still_running_reports_nothing_yet() {
         let (_tx, rx) = std::sync::mpsc::channel::<Result<OnlinePrep, String>>();
         let mut pending = PendingPrep {
+            owner: None,
+            generation: 0,
             intent: OnlineIntent::Join {
                 host_runtime: [1; 32],
+                chosen_host: [3; 32],
                 bearer: None,
                 invite: None,
                 display_name: "Rowan".to_string(),
@@ -675,6 +881,8 @@ mod tests {
     fn a_preparation_past_its_deadline_gives_up_with_something_readable() {
         let (_tx, rx) = std::sync::mpsc::channel::<Result<OnlinePrep, String>>();
         let mut pending = PendingPrep {
+            owner: None,
+            generation: 0,
             intent: OnlineIntent::Host { folder: "W".to_string() },
             started: Instant::now() - (PREP_DEADLINE + Duration::from_secs(1)),
             rx,

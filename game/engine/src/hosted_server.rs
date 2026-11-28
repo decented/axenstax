@@ -842,6 +842,16 @@ pub struct HostedServer {
     /// of the allowlist (block wins, Spec B §5). Runtime-mutable by admin commands.
     #[cfg(not(target_arch = "wasm32"))]
     blocklist: Vec<[u8; 32]>,
+    /// Tier 3 S10 decision 4: whose contacts book this world reads. A server
+    /// with no local seat (the dedicated server, a Keep's world) reads the
+    /// install files; a host client's reads the persona signed in on it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) book_source: crate::persona_store::BookSource,
+    /// Tier 3 S10a (decision 16): "Host Game"'s doors. Set on the Fray path only: each verified
+    /// join is seated only through a door that admits it (the code and invite doors: the host's
+    /// book; the LAN door: `LanPlay`), read from the household at that join.
+    #[cfg(not(target_arch = "wasm32"))]
+    doors: Option<crate::join_rules::HostDoors>,
 
     /// World chat (Phase 3) — the operator's chat-tightening policy for this
     /// world. Charter sets the ceiling; the operator may only tighten
@@ -851,6 +861,9 @@ pub struct HostedServer {
     /// native-only — there is no chat on web at all (spec §0/§6).
     #[cfg(not(target_arch = "wasm32"))]
     operator_comms: crate::comms::CommsLevel,
+    /// Tier 3 S10a (G3b-1): closed to joiners for the rest of this run (`close_to_joiners`).
+    #[cfg(not(target_arch = "wasm32"))]
+    closed_to_joiners: bool,
 
     /// Operator-private session telemetry (Spec B §6 / Spec C). Records verified
     /// player connect/disconnect **only when the operator opts into a tracking
@@ -1187,9 +1200,13 @@ impl HostedServer {
             // a local file via native-only crypto, and there is no sign-in (so
             // no verified key, so no chat regardless of `comms`) on the web
             // taster in the first place.
+            // Tier 3 S10a (G3b-1): this machine's household has its say through
+            // `capability::can` (`chat_rules::own_seat_level`, the policy file
+            // folded in behind it), and the seat's tier map is the book with
+            // the household's approvals applied. Re-resolved whenever the
+            // household changes (`resolve_host_seat_chat`).
             #[cfg(not(target_arch = "wasm32"))]
             {
-                sp.comms = resolve_join_comms(crate::charter::comms_level(&pk), operator_comms);
                 // World chat (Phase 4) — this machine's local contacts book,
                 // if a guardian has dropped a Kenspeckle export in the config
                 // dir (`contacts::load_local_book`, §3.2). Best-effort: an
@@ -1197,10 +1214,18 @@ impl HostedServer {
                 // safe by construction (`ServerPlayer::tier_of` falls back to
                 // `Stranger`), so the tier rule has real data to read when it
                 // exists and simply talks to nobody when it doesn't.
-                sp.contacts = crate::contacts::load_local_book()
-                    .into_iter()
-                    .map(|c| (c.pubkey, c.tier))
-                    .collect();
+                let book = crate::contacts::load_book(
+                    &crate::persona_store::BookSource::for_local_seats(num_local_players).stores(),
+                );
+                let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
+                host_seat_chat(
+                    sp,
+                    store.household(),
+                    &book,
+                    crate::charter::file_entry(&pk),
+                    operator_comms,
+                    crate::keeps::unix_now(),
+                );
             }
         }
 
@@ -1364,7 +1389,13 @@ impl HostedServer {
             #[cfg(not(target_arch = "wasm32"))]
             blocklist: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            book_source: crate::persona_store::BookSource::for_local_seats(num_local_players),
+            #[cfg(not(target_arch = "wasm32"))]
+            doors: None,
+            #[cfg(not(target_arch = "wasm32"))]
             operator_comms,
+            #[cfg(not(target_arch = "wasm32"))]
+            closed_to_joiners: false,
             #[cfg(not(target_arch = "wasm32"))]
             session_log: crate::console_telemetry::SessionLog::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1538,6 +1569,7 @@ impl HostedServer {
             max_remote_players,
             host_world,
             blocked,
+            crate::join_rules::HostDoors::for_this_machine(),
             |room| decented_net::host(&cfg, &id, room),
         )
     }
@@ -1545,6 +1577,7 @@ impl HostedServer {
     /// [`Self::start_fray_host`] with the room started by `open_room` (tests
     /// start it on a private beacon port, or over an in-process relay).
     #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)] // the room's inputs, and its doors (Tier 3 S10a)
     pub(crate) fn start_fray_host_with(
         num_local_players: usize,
         server_name: String,
@@ -1552,6 +1585,7 @@ impl HostedServer {
         max_remote_players: usize,
         host_world: HostWorld,
         blocked: Vec<[u8; 32]>,
+        doors: crate::join_rules::HostDoors,
         open_room: impl FnOnce(decented_net::RoomInfo) -> decented_net::HostHandle,
     ) -> Result<Self, String> {
         if max_remote_players == 0 {
@@ -1566,11 +1600,14 @@ impl HostedServer {
             None,
             host_world,
         )?;
-        // Sign-in stays required (decision 3) and there is no allowlist (the room
-        // code is what lets people in); the player's Signet blocks are refused,
-        // as the online host refuses them. Set before the room exists, so no join
-        // can be seated without it.
+        // Sign-in stays required (decision 3) and the player's Signet blocks are
+        // refused, as the online host refuses them. There is no allowlist: the
+        // doors decide who else is seated (Tier 3 S10a decision 16: the code and
+        // invite doors seat only the host's book, the LAN door only where
+        // `LanPlay` is allowed). Both are set before the room exists, so no join
+        // can be seated without them.
         server.set_access_policy(true, crate::access_policy::Allow::Open, blocked);
+        server.doors = Some(doors);
         // Fray counts the host's own seat in the room's size, and refuses a
         // joiner past it, as the QUIC accept thread did.
         // Not the world's folder name: Fray hands the room's name to anyone
@@ -2011,6 +2048,14 @@ impl HostedServer {
     ) {
         blocklist.sort_unstable();
         blocklist.dedup();
+        // Tier 3 S10a (G3b-1): a world closed to joiners stays closed, whatever a later book push
+        // asks for.
+        #[cfg(not(target_arch = "wasm32"))]
+        let (require_signin, allow) = if self.closed_to_joiners {
+            (true, crate::access_policy::Allow::Only(Default::default()))
+        } else {
+            (require_signin, allow)
+        };
         if self.require_signin == require_signin && self.allow == allow && self.blocklist == blocklist {
             return;
         }
@@ -2032,6 +2077,17 @@ impl HostedServer {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn blocklist(&self) -> &[[u8; 32]] {
         &self.blocklist
+    }
+
+    /// Tier 3 S10a (review fix D-R6): ask every seated joiner again, now, the
+    /// question its join was asked: the access policy and, on a Fray host, the
+    /// door it came in by, for its verified key, read from the household as it
+    /// stands. The household watch calls this on every household change (an
+    /// approval withdrawn, `LanPlay` turned off), which changes neither the
+    /// allowlist nor the blocklist, so `set_access_policy` would not.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn recheck_seated(&mut self) {
+        self.enforce_access_policy();
     }
 
     /// Re-run the join decision over every seated joiner and release those it
@@ -2057,9 +2113,28 @@ impl HostedServer {
             let pubkey = self.server.players[slot].verified_pubkey;
             let verdict =
                 crate::access_policy::decide_access(pubkey, &self.blocklist, &self.allow, self.require_signin);
+            // Tier 3 S10a (D-R6): a Fray host's door is asked again too, after the policy (so a
+            // block or a closed world keeps its own line), for the door this joiner came in by.
+            let door_shut = verdict.is_ok()
+                && self.doors.as_ref().is_some_and(|doors| {
+                    doors.admits(self.transports[slot].door(), pubkey.as_ref(), crate::keeps::unix_now()).is_err()
+                });
+            if door_shut {
+                log::info!("Doors: removing slot {slot} (its door no longer admits it)");
+                if let Some(left) = self.release_slot(slot, Some(crate::join_rules::DOOR_SHUT)) {
+                    self.send_to_joined_except(slot, &left);
+                }
+                continue;
+            }
             if let Err(why) = verdict {
                 log::info!("Access policy: removing slot {slot} ({why:?})");
-                let reason = crate::access_policy::reject_reason(why);
+                // Tier 3 S10a (G4a): a world closed by the host's household says so, not the
+                // allowlist's line (a block still says it is a block).
+                let reason = if self.closed_to_joiners && why != crate::access_policy::AccessReject::Blocked {
+                    crate::join_rules::WORLD_CLOSED.to_string()
+                } else {
+                    crate::access_policy::reject_reason(why)
+                };
                 if let Some(left) = self.release_slot(slot, Some(&reason)) {
                     self.send_to_joined_except(slot, &left);
                 }
@@ -2121,6 +2196,85 @@ impl HostedServer {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_chat_level(&mut self, level: crate::comms::CommsLevel) {
         self.operator_comms = level;
+    }
+
+    /// The operator controls in force on this world, for the hosting panel (Spec B §7.7): sign-in,
+    /// the allow list, how many are blocked, the chat level and whether the world is closed to
+    /// joiners. A read of the live policy, so the page cannot disagree with what admission does.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn hosting_view(&self) -> crate::hosting_panel::HostingView {
+        crate::hosting_panel::HostingView::new(
+            self.require_signin,
+            &self.allow,
+            self.blocklist.len(),
+            self.operator_comms,
+            self.closed_to_joiners,
+        )
+    }
+
+    /// The hosting panel's chat choice: the operator may only tighten, so a level looser than the
+    /// one in force changes nothing. Takes effect for players who join after it; the host's own seat
+    /// is re-resolved by [`Self::resolve_host_seat_chat_now`]. Native-only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn tighten_chat_level(&mut self, asked: crate::comms::CommsLevel) {
+        self.operator_comms = crate::hosting_panel::tightened(self.operator_comms, asked);
+    }
+
+    /// Tier 3 S10a (G3b-1, decision 7): re-resolve the host seat's chat level and tier map from
+    /// `household` as it stands, at once (a revoke, a limit or an approval). Seat 0 only, and only
+    /// where it was given chat at the start (a verified persona on a world others can join).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn resolve_host_seat_chat(
+        &mut self,
+        household: &crate::admin::Household,
+        book: &[crate::contacts::Contact],
+        file: Option<crate::comms::CommsLevel>,
+        now: u64,
+    ) {
+        if self.local_only() || self.num_local_players == 0 {
+            return;
+        }
+        let operator = self.operator_comms;
+        if let Some(sp) = self.server.players.get_mut(0) {
+            host_seat_chat(sp, household, book, file, operator, now);
+        }
+    }
+
+    /// [`Self::resolve_host_seat_chat`] from this machine's household, book and policy file now.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn resolve_host_seat_chat_now(&mut self) {
+        let Some(pk) = self.server.players.first().and_then(|p| p.verified_pubkey) else {
+            return;
+        };
+        let book = crate::contacts::load_book(
+            &crate::persona_store::BookSource::for_local_seats(self.num_local_players).stores(),
+        );
+        let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
+        self.resolve_host_seat_chat(store.household(), &book, crate::charter::file_entry(&pk), crate::keeps::unix_now());
+    }
+
+    /// Whether this world takes joiners from other machines (not a local-only authority).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn accepts_joiners(&self) -> bool {
+        !self.local_only() && self.max_remote_players > 0
+    }
+
+    /// Tier 3 S10a (G3b-1, D-G2b-5): close this world to joiners for the rest of its run. Every
+    /// seated joiner is released (through the access policy's own teardown, so a slot outside the
+    /// lend window or during a handover freeze goes at the next full tick), a joiner still in its
+    /// handshake is decided against the closed policy, and every later join is refused. Lifting
+    /// the limit does not reopen it: the host starts hosting again.
+    /// Whether [`Self::close_to_joiners`] has closed this world.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_closed_to_joiners(&self) -> bool {
+        self.closed_to_joiners
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn close_to_joiners(&mut self) {
+        self.closed_to_joiners = true;
+        let blocklist = self.blocklist.clone();
+        self.set_access_policy(true, crate::access_policy::Allow::Only(Default::default()), blocklist);
     }
 
     /// `/room join <link>` (spec §4.5). Attaches a [`crate::kithmoot_keeper::KithMootKeeper`]
@@ -5288,6 +5442,7 @@ impl HostedServer {
                             // spent): it goes on with that identity.
                             let admitted = self.take_keep_admission(i);
                             let gate_said_yes = admitted.is_some();
+                            let book_stores = self.book_source.stores();
                             let verdict = match admitted {
                                 Some(identity) => Ok(identity),
                                 None => resolve_join_identity(
@@ -5302,9 +5457,19 @@ impl HostedServer {
                                     // T2-8: the host's own contacts book names a known
                                     // joiner. Read per verified join (rare), never
                                     // cached — a Signet sync can change it mid-session.
-                                    crate::contacts::load_local_book,
+                                    || crate::contacts::load_book(&book_stores),
                                 ),
                             };
+                            // Tier 3 S10a (decision 16): a Fray host seats a
+                            // verified join only through a door that admits it
+                            // (after block and sign-in, which refused first).
+                            let verdict = verdict.and_then(|id| match self.doors.as_ref() {
+                                Some(doors) => doors
+                                    .admits(self.transports[i].door(), id.pubkey.as_ref(), crate::keeps::unix_now())
+                                    .map(|()| id)
+                                    .map_err(str::to_string),
+                                None => Ok(id),
+                            });
                             match verdict {
                                 Ok(id) => {
                                     // `--keep-world` — the Keep decides who
@@ -8678,6 +8843,9 @@ fn verify_join_signet_auth(
         signet::VerifyResult::NpFallbackRejected => {
             return Err("natural-person key not accepted on this server")
         }
+        signet::VerifyResult::LocalSignInAudience => {
+            return Err("a local sign-in proof is not a join")
+        }
         signet::VerifyResult::ExpiredCredential
         | signet::VerifyResult::CredentialPubkeyMismatch => {
             // Not produced by verify_auth_event — guarded for completeness.
@@ -8711,7 +8879,8 @@ fn verify_join_signet_auth(
             signet::VerifyResult::WrongChallenge
             | signet::VerifyResult::WrongOrigin
             | signet::VerifyResult::CreatedAtOutsideSkew
-            | signet::VerifyResult::NpFallbackRejected => {
+            | signet::VerifyResult::NpFallbackRejected
+            | signet::VerifyResult::LocalSignInAudience => {
                 return Err("handle_credential verify produced an unexpected variant")
             }
         }
@@ -8908,6 +9077,29 @@ fn resolve_join_comms(
     operator: crate::comms::CommsLevel,
 ) -> crate::comms::Party {
     crate::comms::Party::at(crate::comms::effective_level(charter, operator))
+}
+
+/// Tier 3 S10a (G3b-1): this machine's own seat `sp` (a verified persona) takes its chat level from
+/// the household (`chat_rules::own_seat_level`, with the policy file's `file` entry folded in
+/// behind it), tightened by the operator, and its tier map from `book` with the household's
+/// approvals applied. A remote seat never comes here: it stays at `charter::comms_level`, at most
+/// `Approved` (decision 8).
+#[cfg(not(target_arch = "wasm32"))]
+fn host_seat_chat(
+    sp: &mut crate::server::ServerPlayer,
+    household: &crate::admin::Household,
+    book: &[crate::contacts::Contact],
+    file: Option<crate::comms::CommsLevel>,
+    operator: crate::comms::CommsLevel,
+    now: u64,
+) {
+    let Some(pk) = sp.verified_pubkey.and_then(|b| nostr::PublicKey::from_slice(&b).ok()) else {
+        return;
+    };
+    let level = crate::chat_rules::own_seat_level(household, &pk, file, now);
+    sp.comms = resolve_join_comms(level, operator);
+    let approvals = crate::persona_gate::approvals_for(household, Some(&pk));
+    sp.contacts = crate::chat_rules::chat_tiers(book, &approvals);
 }
 
 /// The identity decision for a joining client.
@@ -9901,7 +10093,7 @@ pub(crate) mod tests {
             pubkey,
             display_name: name.map(str::to_string),
             tier: crate::comms::Tier::Kin,
-            is_child: false,
+            scope: crate::contacts::Scope::Own,
             runtime_pubkey: None,
             added_via: crate::contacts::AddedVia::Paste,
             added_at: 0,
@@ -10219,6 +10411,129 @@ pub(crate) mod tests {
     fn join_operator_blocked_beats_a_charter_anyone() {
         let party = resolve_join_comms(crate::comms::CommsLevel::Anyone, crate::comms::CommsLevel::Blocked);
         assert_eq!(party, crate::comms::Party::at(crate::comms::CommsLevel::Blocked));
+    }
+
+    // ── Tier 3 S10a (G3b-1): the host seat's chat from this machine's household ──
+
+    /// A machine with an admin, a child the admin has said may play here, and a hosted world
+    /// whose seat 0 is that child (as `HostedServer::start` makes it for a signed-in host).
+    fn child_hosting(tag: &str) -> (crate::admin::test_rig::Rig, nostr::Keys, nostr::PublicKey, HostedServer) {
+        let mut rig = crate::admin::test_rig::Rig::new(tag);
+        let admin = nostr::Keys::generate();
+        rig.claim(&admin).unwrap();
+        let child = nostr::Keys::generate().public_key();
+        rig.add(&admin, crate::admin::Body::Approve { subject: child, contact: None }).unwrap();
+        let mut hs = start_room_test_server(tag, 1);
+        hs.server.players[0].verified_pubkey = Some(child.to_bytes());
+        (rig, admin, child, hs)
+    }
+
+    #[test]
+    fn a_revoked_grant_stops_at_once() {
+        use crate::comms::CommsLevel;
+        let (mut rig, admin, child, mut hs) = child_hosting("g3b-revoked");
+        let now = crate::admin::test_rig::now();
+        let kin = nostr::Keys::generate().public_key();
+        let book = vec![crate::join_rules::tests::friend(kin.to_bytes(), crate::comms::Tier::Kin)];
+        rig.grant(&admin, Some(child), crate::capability::Capability::ChatAnyone, crate::capability::GrantScope::Standing)
+            .unwrap();
+        rig.add(&admin, crate::admin::Body::Approve { subject: child, contact: Some(kin) }).unwrap();
+        hs.resolve_host_seat_chat(rig.store.household(), &book, None, now);
+        assert_eq!(hs.server.players[0].comms.level, CommsLevel::Anyone);
+        assert_eq!(hs.server.players[0].tier_of(&kin.to_bytes()), crate::comms::Tier::Kin);
+
+        // Each revoke re-resolves the seat at once, with no rejoin: the grant, then the approval.
+        let ids: Vec<_> = crate::capability::grants(rig.store.household()).iter().map(|g| g.id()).collect();
+        rig.add(&admin, crate::admin::Body::Revoke { record: ids[0] }).unwrap();
+        hs.resolve_host_seat_chat(rig.store.household(), &book, None, now);
+        assert_eq!(hs.server.players[0].comms.level, CommsLevel::Approved, "the grant is gone");
+        let approval = rig
+            .store
+            .household()
+            .records()
+            .iter()
+            .find(|r| matches!(r.body(), crate::admin::Body::Approve { contact: Some(c), .. } if *c == kin))
+            .map(|r| r.id())
+            .unwrap();
+        rig.add(&admin, crate::admin::Body::Revoke { record: approval }).unwrap();
+        hs.resolve_host_seat_chat(rig.store.household(), &book, None, now);
+        assert_eq!(hs.server.players[0].tier_of(&kin.to_bytes()), crate::comms::Tier::Stranger, "no longer approved");
+
+        // A limit is a change too.
+        let off = [crate::capability::Limit::TypedChat].into_iter().collect();
+        rig.add(&admin, crate::admin::Body::Limits { subject: Some(child), off, guests: None }).unwrap();
+        hs.resolve_host_seat_chat(rig.store.household(), &book, None, now);
+        assert_eq!(hs.server.players[0].comms.level, CommsLevel::Blocked);
+    }
+
+    /// Spec B §7.7 (decision 14): the hosting panel carries every operator control that is built
+    /// (sign-in, the allow list, the block list, the chat level and `standing_deeds`), reads each from
+    /// the live world, and its chat choice only tightens. A control left off the page, a page that
+    /// reads somewhere else than the world, or a chat button that loosens fails here.
+    #[test]
+    fn the_hosting_panel_reaches_every_built_operator_control() {
+        use crate::comms::CommsLevel;
+        use crate::hosting_panel::{self as panel, Control};
+        // The built set is §7.7's: sign-in, the allow and block lists, chat level, standing_deeds.
+        assert_eq!(
+            panel::CONTROLS.map(Control::label),
+            ["Sign-in", "Allow list", "Block list", "Chat level", "Deeds to become of a place"]
+        );
+
+        let mut hs = start_room_test_server("hosting-panel", 1);
+        let (a, b, c) = ([1u8; 32], [2u8; 32], [3u8; 32]);
+        hs.set_access_policy(true, crate::access_policy::Allow::only([a, b]), vec![c]);
+        let view = hs.hosting_view();
+        assert!(view.signin_required);
+        assert_eq!(view.allow_text(), "on, 2 listed", "the allow list is the world's own");
+        assert_eq!(view.block_text(), "1 blocked", "and so is the block list");
+        assert_eq!(view.chat, CommsLevel::Anyone, "an operator who has not tightened");
+
+        let mut deeds = 3u8;
+        let text = crate::hosting_panel::tests::drawn(Some(&view), &mut deeds);
+        for control in panel::CONTROLS {
+            assert!(text.iter().any(|t| t == control.label()), "{control:?} has a row: {text:?}");
+        }
+        for value in ["required", "on, 2 listed", "1 blocked", "everyone in the world", "3"] {
+            assert!(text.iter().any(|t| t == value), "the row value {value:?} is shown: {text:?}");
+        }
+
+        // The chat choice reaches the world, tighten only.
+        hs.tighten_chat_level(CommsLevel::Approved);
+        assert_eq!(hs.hosting_view().chat, CommsLevel::Approved);
+        hs.tighten_chat_level(CommsLevel::Anyone);
+        assert_eq!(hs.hosting_view().chat, CommsLevel::Approved, "a looser ask changes nothing");
+        hs.tighten_chat_level(CommsLevel::Blocked);
+        assert_eq!(hs.hosting_view().chat, CommsLevel::Blocked);
+
+        // A world closed by its host's household says so; the page reads that from the world too.
+        assert!(!view.closed);
+        hs.close_to_joiners();
+        let closed = hs.hosting_view();
+        assert!(closed.closed);
+        assert_eq!(closed.allow_text(), "on, nobody listed (nobody can join)");
+        let text = crate::hosting_panel::tests::drawn(Some(&closed), &mut deeds);
+        assert!(text.iter().any(|t| t == panel::CLOSED), "the closed line is shown: {text:?}");
+    }
+
+    #[test]
+    fn an_operator_can_still_tighten_chat() {
+        use crate::comms::CommsLevel;
+        let (mut rig, admin, child, mut hs) = child_hosting("g3b-operator");
+        let now = crate::admin::test_rig::now();
+        rig.grant(&admin, Some(child), crate::capability::Capability::ChatAnyone, crate::capability::GrantScope::Standing)
+            .unwrap();
+        hs.set_chat_level(CommsLevel::Approved);
+        hs.resolve_host_seat_chat(rig.store.household(), &[], None, now);
+        assert_eq!(hs.server.players[0].comms.level, CommsLevel::Approved, "the operator caps the grant");
+        hs.set_chat_level(CommsLevel::Blocked);
+        hs.resolve_host_seat_chat(rig.store.household(), &[], None, now);
+        assert_eq!(hs.server.players[0].comms.level, CommsLevel::Blocked);
+        // An operator who declines to tighten grants nothing.
+        let (mut rig, _admin, _child, mut hs) = child_hosting("g3b-operator-open");
+        hs.set_chat_level(CommsLevel::Anyone);
+        hs.resolve_host_seat_chat(rig.store.household(), &[], None, now);
+        assert_eq!(hs.server.players[0].comms.level, CommsLevel::Approved);
     }
 
     // ── World chat §4: the room plug, wired to `HostedServer` ──

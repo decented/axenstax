@@ -3,10 +3,10 @@
 #
 # Low-hanging-fruit design: this REUSES the proven host-build path (build.sh) and
 # the existing Dockerfiles — it does NOT introduce a from-scratch multi-stage build.
-# The runner host-compiles the engine + web bundle, build.sh tags both images with
+# The runner host-compiles the engine, build.sh tags both images with
 # their GHCR names via docker-compose.build.yml, we smoke-test, then push.
 #
-# Cost note: a cold run compiles the whole Rust + WASM graph (~tens of minutes).
+# Cost note: a cold run compiles the whole Rust graph (~tens of minutes).
 # Actions minutes are unlimited on a public repo, so this isn't a billing
 # concern any more, but it's still real wall-clock time and noise — that's
 # why this NEVER runs on a normal push, only on manual dispatch (dry-run by
@@ -111,27 +111,19 @@ jobs:
           done
           [ "$fail" -eq 0 ]
 
-      - name: Install Rust (stable + wasm target)
+      - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable (pinned 2026-09-28)
-        with:
-          targets: wasm32-unknown-unknown
 
       - name: Cache cargo build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: game/engine
 
-      - name: Install trunk + engine build deps
+      - name: Install engine build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libudev-dev pkg-config
-          TRUNK_SHA256=f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b
-          curl -fsSL https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz -o trunk.tar.gz
-          echo "${TRUNK_SHA256}  trunk.tar.gz" | sha256sum -c -
-          sudo tar -xzf trunk.tar.gz -C /usr/local/bin trunk
-          rm -f trunk.tar.gz
-          trunk --version
 
       - name: Build images from source (build.sh → docker-compose.build.yml)
         working-directory: tools/dedicated-server

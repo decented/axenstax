@@ -20,7 +20,7 @@ services:
     image: ghcr.io/decented/axenstax-server:latest
     container_name: axenstax-server
     ports:
-      - "8443:8443"   # web (HTTPS) + game socket (WSS /ws) — browsers (no-domain/LAN)
+      - "8443:8443"   # stub page (HTTPS) + game socket (WSS /ws) (no-domain/LAN)
       - "6767:6767"   # game socket (plain ws) — native clients (ws://box:6767)
       # VPS with a real domain (AXENSTAX_DOMAIN below): expose 80+443 for ACME.
       # - "80:80"
@@ -62,8 +62,8 @@ services:
       # AXENSTAX_DELEGATION_DAYS: "90"
       # --- Access control (optional; see README) ---
       # Sign-in is REQUIRED by default: only players with a verified Signet
-      # identity may join. The browser client this box serves on :8443 has no
-      # sign-in, so web players (and the showcase kiosk below) need guests:
+      # identity may join. A browser at :8443 sees only a stub page (the web build
+      # joins no server), so guests are for desktop players without a sign-in:
       # AXENSTAX_ALLOW_GUESTS: "1"       # "1" → also admit anonymous guests
       # AXENSTAX_WHITELIST: ""           # comma-separated npubs: a non-blank value turns the
       #                                  #   allowlist on (implies sign-in; see README)

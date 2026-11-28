@@ -493,6 +493,7 @@ fn signed_in_needs_a_stored_session_as_well_as_the_cached_identity() {
     let stored = PersistedSession {
         app_secret_key: "a".repeat(64),
         bunker_uri: "bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.example.org".to_string(),
+        scope: None,
     };
 
     assert!(!signed_in_with(&identity, &session), "neither file");

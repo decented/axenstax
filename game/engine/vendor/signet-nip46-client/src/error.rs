@@ -18,6 +18,9 @@ pub enum Error {
     Connect(String),
     /// The remote signer rejected or failed a request (approval declined, timeout, …).
     Signer(String),
+    /// Refused here, before the signer was asked: the kind is outside the session's allow
+    /// list, or a saved session was paired for a different allow list.
+    Scope(String),
 }
 
 impl fmt::Display for Error {
@@ -27,6 +30,7 @@ impl fmt::Display for Error {
             Error::Key(m) => write!(f, "invalid persisted app secret key: {m}"),
             Error::Connect(m) => write!(f, "NIP-46 connect/transport error: {m}"),
             Error::Signer(m) => write!(f, "remote signer error: {m}"),
+            Error::Scope(m) => write!(f, "outside this session's allow list: {m}"),
         }
     }
 }

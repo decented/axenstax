@@ -89,21 +89,31 @@ pub fn comms_level(pubkey: &[u8; 32]) -> CommsLevel {
     level_from_policy(&json, pubkey)
 }
 
+/// Tier 3 S10a (G3b-1): what the policy file says for `pubkey`, unclamped (`None`: no file, no
+/// entry, or nothing readable). Only `chat_rules::own_seat_level` reads it, and only as a
+/// tightener of the level `capability::can` resolved: the tighter wins, so it can never raise.
+// BRIDGE: the same local tightening-only file as `comms_level` (same replacement trigger).
+pub fn file_entry(pubkey: &[u8; 32]) -> Option<CommsLevel> {
+    let json = std::fs::read_to_string(policy_path()?).ok()?;
+    requested_from_policy(&json, pubkey)
+}
+
+/// `subject`'s entry in the policy file's raw JSON, if it has a readable one.
+fn requested_from_policy(json: &str, subject: &[u8; 32]) -> Option<CommsLevel> {
+    serde_json::from_str::<GuardianPolicyFile>(json).ok().and_then(|file| {
+        let subject_hex = hex::encode(subject);
+        file.entries
+            .iter()
+            .find(|e| e.subject.trim().eq_ignore_ascii_case(&subject_hex))
+            .and_then(|e| CommsLevel::parse(&e.comms))
+    })
+}
+
 /// Parse `subject`'s entry out of the policy file's raw JSON and clamp it to
 /// the safe default. Anything unreadable, or no entry, is the default. Split
 /// out so it's unit-testable without a real config dir.
 fn level_from_policy(json: &str, subject: &[u8; 32]) -> CommsLevel {
-    let requested = serde_json::from_str::<GuardianPolicyFile>(json)
-        .ok()
-        .and_then(|file| {
-            let subject_hex = hex::encode(subject);
-            file.entries
-                .iter()
-                .find(|e| e.subject.trim().eq_ignore_ascii_case(&subject_hex))
-                .and_then(|e| CommsLevel::parse(&e.comms))
-        })
-        .unwrap_or(SAFE_DEFAULT);
-    requested.min(SAFE_DEFAULT)
+    requested_from_policy(json, subject).unwrap_or(SAFE_DEFAULT).min(SAFE_DEFAULT)
 }
 
 #[cfg(test)]

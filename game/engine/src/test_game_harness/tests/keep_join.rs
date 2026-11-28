@@ -19,17 +19,25 @@ struct SignetFiles;
 impl SignetFiles {
     fn cache_identity(&self) {
         cache_identity_to(&identity_path(), &"1".repeat(64)).unwrap();
+        crate::signet::native_signer::bind_owner_for_test(&"1".repeat(64));
+        let _ = std::fs::create_dir_all(keeps_file().parent().unwrap());
     }
 
     fn store_session(&self) {
         let stored = signet_nip46_client::PersistedSession {
             app_secret_key: "a".repeat(64),
             bunker_uri: "bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.example.org".to_string(),
+            scope: None,
         };
         save_session_to(&session_path(), &stored).unwrap();
+        // The owner is bound to the session it was confirmed with (S10a G2b-fix).
+        if let Some(owner) = crate::signet::native_signer::current_owner_pubkey() {
+            crate::signet::native_signer::bind_owner_for_test(&owner);
+        }
     }
 
     fn sign_out(&self) {
+        crate::signet::native_signer::clear_owner();
         clear_identity_at(&identity_path()).unwrap();
         clear_session_at(&session_path()).unwrap();
     }
@@ -38,7 +46,7 @@ impl SignetFiles {
 impl Drop for SignetFiles {
     fn drop(&mut self) {
         self.sign_out();
-        let _ = std::fs::remove_file(keeps::path());
+        let _ = std::fs::remove_file(keeps_file());
     }
 }
 
@@ -85,7 +93,7 @@ fn assert_dialled_and_drop(state: &mut crate::GameState, invite: Invite, why: &s
 fn game_harness_a_keep_link_signs_in_first_asks_once_and_dials_a_saved_keep() {
     let signet = SignetFiles;
     signet.sign_out();
-    let _ = std::fs::remove_file(keeps::path());
+    let _ = std::fs::remove_file(keeps_file());
     let invite = Invite { host_key: HOST, secret: SECRET };
     let link = fray_keep::format_invite_link(keeps::LINK_PREFIX, &HOST, &SECRET);
     let mut state = lobby();
@@ -123,7 +131,7 @@ fn game_harness_a_keep_link_signs_in_first_asks_once_and_dials_a_saved_keep() {
     assert_dialled_and_drop(&mut state, invite, "after the confirm");
 
     // The Keep is now saved: the pasted link dials with no confirm.
-    assert!(keeps::save_invite_join(&keeps::path(), &invite, Some("Ada's Keep"), 100));
+    assert!(keeps::save_invite_join(&keeps_file(), &invite, Some("Ada's Keep"), 100));
     act(&mut state, MenuAction::JoinGame(link.clone()));
     assert_dialled_and_drop(&mut state, invite, "saved Keep, pasted link");
     // A signed-out player with it saved is still told to sign in first.
@@ -155,4 +163,10 @@ fn game_harness_a_keep_link_signs_in_first_asks_once_and_dials_a_saved_keep() {
     }
     assert!(state.pending_keep.is_none(), "a failed join clears the pending Keep");
     assert!(menu(&state).notice.as_deref().is_some_and(|n| !n.is_empty()), "the lobby says why");
+}
+
+/// The test persona's saved-Keeps file (Tier 3 S10: Keeps are per persona; the
+/// persona is `"1" * 64`, published by the sign-in helper above).
+fn keeps_file() -> std::path::PathBuf {
+    crate::persona_store::Stores::persona_at(crate::data_dir::data_root(), [0x11; 32]).keeps().unwrap()
 }

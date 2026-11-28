@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use nostr::{Event, Timestamp, ToBech32};
-use signet_nip46_client::{BunkerSession, PersistedSession, SessionOptions};
+use signet_nip46_client::{BunkerSession, PersistedSession, SessionOptions, SignScope};
 
 use crate::server_identity::attestation::mint_attestation;
 use crate::server_identity::store::{generate_runtime, load, write_0600, ServerIdentity};
@@ -23,6 +23,17 @@ pub const DEFAULT_DELEGATION_DAYS: u64 = 90;
 /// Event kinds the runtime key is authorised to sign: join-challenge (27420)
 /// and authoritative claims (27421). Provisional; documented in the spec.
 pub const DEFAULT_KINDS: [u16; 2] = [27420, 27421];
+/// The kinds the **operator pairing** may sign (Tier 3 S10a, decision 1): the
+/// server's runtime-key attestation (30420, minted at pairing and on renewal) and
+/// the operator's admin commands (27422). Its own scope, never the player's play
+/// list or the household permissions list.
+pub fn operator_scope() -> SignScope {
+    SignScope::kinds([
+        crate::server_identity::attestation::ATTESTATION_KIND,
+        crate::server_identity::admin::ADMIN_CMD_KIND,
+    ])
+}
+
 /// App name shown to the operator's signer during pairing.
 const APP_NAME: &str = "Axe'n'Stax Server";
 
@@ -150,13 +161,27 @@ pub async fn pair_server(
         None => generate_runtime(dir)?,
     };
     let (uri, session) =
-        BunkerSession::pair_nostrconnect([relay.to_string()], APP_NAME, SessionOptions::default())
-            .map_err(|e| e.to_string())?;
+        BunkerSession::pair_nostrconnect(
+            [relay.to_string()],
+            APP_NAME,
+            SessionOptions::default(),
+            operator_scope(),
+        )
+        .map_err(|e| e.to_string())?;
     println!("\nPair this server with your Heartwood — scan the QR or paste the URI into your signer:\n");
     print_qr(&uri);
     println!("\n{uri}\n");
     println!("Waiting for approval on your Heartwood…");
     mint_and_store(dir, &mut id, session, name, host, validity_days).await
+}
+
+/// The operator's saved session, restored offline with the operator scope. A file
+/// from before scopes existed restores unscoped (the signer was never told the
+/// list) and is still limited to [`operator_scope`] here.
+fn restore_operator_session(dir: &Path, missing: &str) -> Result<BunkerSession, String> {
+    let persisted = load_session(dir)?.ok_or_else(|| missing.to_string())?;
+    BunkerSession::restore(persisted, SessionOptions::default(), operator_scope())
+        .map_err(|e| e.to_string())
 }
 
 /// Silent renewal via the stored bunker session — no fresh approval if the grant
@@ -170,10 +195,7 @@ pub async fn refresh_delegation(
     validity_days: u64,
 ) -> Result<String, String> {
     let mut id = load(dir)?.ok_or_else(|| "not provisioned — run --pair-server first".to_string())?;
-    let persisted = load_session(dir)?
-        .ok_or_else(|| "no saved bunker session — run --pair-server".to_string())?;
-    let session =
-        BunkerSession::restore(persisted, SessionOptions::default()).map_err(|e| e.to_string())?;
+    let session = restore_operator_session(dir, "no saved bunker session — run --pair-server")?;
     mint_and_store(dir, &mut id, session, name, host, validity_days).await
 }
 
@@ -191,10 +213,8 @@ pub async fn sign_admin_command_via_session(
     let server = load(dir)?
         .ok_or_else(|| "not provisioned — run --pair-server first".to_string())?
         .runtime_pubkey();
-    let persisted = load_session(dir)?
-        .ok_or_else(|| "no saved bunker session — run --pair-server first".to_string())?;
     let session =
-        BunkerSession::restore(persisted, SessionOptions::default()).map_err(|e| e.to_string())?;
+        restore_operator_session(dir, "no saved bunker session — run --pair-server first")?;
     let ev = crate::server_identity::admin::sign_admin_command(&session, verb, arg, &server).await?;
     session.shutdown().await;
     Ok(ev)
@@ -212,6 +232,44 @@ mod tests {
     #[test]
     fn gate_blocks_anonymous_when_required() {
         assert!(startup_gate(None, true, Timestamp::from(1)).is_err());
+    }
+
+    /// Tier 3 S10a: the operator pairing keeps its own scope. An operator session
+    /// file written before scopes existed (no `scope` field) restores through the
+    /// real path and may still sign an admin command (27422) and renew the
+    /// attestation (30420), and nothing the play or permissions pairings sign. The
+    /// live round trip to the operator's signer is the owner boundary.
+    #[tokio::test]
+    async fn a_restored_operator_session_still_signs_admin_commands() {
+        use nostr::{EventBuilder, Keys, Kind, NostrSigner};
+        let dir = std::env::temp_dir().join(format!(
+            "axenstax-op-scope-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = Keys::generate();
+        let old = format!(
+            r#"{{"app_secret_key":"{}","bunker_uri":"bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.trotters.cc"}}"#,
+            app.secret_key().to_secret_hex()
+        );
+        std::fs::write(session_path(&dir), old).unwrap();
+        let session = restore_operator_session(&dir, "missing").expect("old operator file restores");
+        assert!(!session.signer_scoped(), "an old file is unscoped");
+        let cmd = Kind::Custom(crate::server_identity::admin::ADMIN_CMD_KIND);
+        let att = Kind::Custom(crate::server_identity::attestation::ATTESTATION_KIND);
+        assert!(session.may_sign(cmd), "the operator session must still sign admin commands");
+        assert!(session.may_sign(att), "and renew its attestation");
+        for k in [crate::signet::AUTH_EVENT_KIND as u16, crate::admin::ADMIN_RECORD_KIND] {
+            assert!(!session.may_sign(Kind::Custom(k)), "kind {k} is not the operator's");
+        }
+        // The real signing path refuses outside the scope before any network.
+        let unsigned = EventBuilder::new(Kind::Custom(crate::admin::ADMIN_RECORD_KIND), "")
+            .build(Keys::generate().public_key());
+        let err = NostrSigner::sign_event(&session, unsigned).await.unwrap_err();
+        assert!(err.to_string().contains("may not sign kind"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

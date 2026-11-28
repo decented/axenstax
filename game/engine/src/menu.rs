@@ -148,6 +148,11 @@ fn app_feature_copy(feature: AppFeature) -> AppFeatureCopy {
     }
 }
 
+/// What the web build says to a "Join Game" it cannot honour: it has no network join (Tier 3 S10a,
+/// decision 11), because a browser cannot tell a local server from a stranger's.
+#[cfg(target_arch = "wasm32")]
+pub const WEB_NO_JOIN: &str = "Joining other people's worlds needs the desktop app.";
+
 /// Action returned from the menu each frame.
 pub enum MenuAction {
     None,
@@ -523,6 +528,10 @@ pub struct MenuState {
     /// book into a running `OnlineHost`) whenever the mirror changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub contacts: Vec<crate::contacts::Contact>,
+    /// What household approval adds to the book's rule for the signed-in
+    /// persona (Tier 3 S10 decision 5), read with `contacts`. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub approvals: crate::online_admission::Approvals,
     /// A copy of the player's "Your relays" list (`GraphicsSettings.online_relays`),
     /// refreshed by the caller every frame before drawing — the sign-in QR and
     /// Signet contacts pairing read it from here. Native only.
@@ -676,7 +685,7 @@ impl MenuState {
             #[cfg(not(target_arch = "wasm32"))]
             my_servers: crate::my_servers::MyServers::load(),
             #[cfg(not(target_arch = "wasm32"))]
-            keeps: crate::keeps::load_list(&crate::keeps::path()),
+            keeps: crate::keeps::current_path().map(|p| crate::keeps::load_list(&p)).unwrap_or_default(),
             #[cfg(not(target_arch = "wasm32"))]
             keep_forget_armed: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -688,6 +697,8 @@ impl MenuState {
             trial_info: None,
             #[cfg(not(target_arch = "wasm32"))]
             contacts: crate::contacts::load_local_book(),
+            #[cfg(not(target_arch = "wasm32"))]
+            approvals: crate::persona_gate::approvals_now(),
             #[cfg(not(target_arch = "wasm32"))]
             relays: crate::graphics_settings::default_online_relays(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1582,7 +1593,7 @@ pub(crate) fn draw_my_keeps_column_inner(
     state: &mut MenuState,
     m: &crate::ui_safe_area::Metrics,
 ) -> MenuAction {
-    draw_my_keeps(ui, &mut state.keeps, &mut state.keep_forget_armed, &crate::keeps::path(), KeepsLayout::Whole, Some(m))
+    draw_my_keeps(ui, &mut state.keeps, &mut state.keep_forget_armed, crate::keeps::current_path().as_deref(), KeepsLayout::Whole, Some(m))
 }
 
 /// How the My Keeps rows are laid out.
@@ -1622,7 +1633,7 @@ fn draw_my_keeps(
     ui: &mut egui::Ui,
     keeps: &mut Vec<crate::keeps::Keep>,
     forget_armed: &mut Option<String>,
-    file: &std::path::Path,
+    file: Option<&std::path::Path>,
     layout: KeepsLayout<'_>,
     m: Option<&crate::ui_safe_area::Metrics>,
 ) -> MenuAction {
@@ -1713,8 +1724,11 @@ fn draw_my_keeps(
     if let Some(host_hex) = forget
         && let Some(host_key) = fray_keep::parse_hex32(&host_hex)
     {
-        crate::keeps::forget(file, &host_key);
-        *keeps = crate::keeps::load_list(file);
+        // Signed out there is no file (and no Keeps to forget).
+        if let Some(file) = file {
+            crate::keeps::forget(file, &host_key);
+            *keeps = crate::keeps::load_list(file);
+        }
     }
     action
 }
@@ -2052,7 +2066,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
     // greyed button is worse than two small file reads a frame.
     #[cfg(not(target_arch = "wasm32"))]
     let (host_online_enabled, host_online_note) = {
-        let signed_in = crate::signet::native_signer::load_identity().npub().is_some();
+        let signed_in = crate::signet::native_signer::current_identity().npub().is_some();
         let attested = crate::runtime_identity::load_attestation(
             &crate::runtime_identity::attestation_path(),
         )
@@ -2354,7 +2368,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
             #[cfg(not(target_arch = "wasm32"))]
             let mut keep_join = MenuAction::None;
             #[cfg(not(target_arch = "wasm32"))]
-            let keeps_file = crate::keeps::path();
+            let keeps_file = crate::keeps::current_path();
             let result = draw_join_dialog(
                 ctx,
                 &address,
@@ -2367,7 +2381,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     keeps: &mut state.keeps,
                     forget_armed: &mut state.keep_forget_armed,
                     expanded: &mut state.keeps_expanded,
-                    file: &keeps_file,
+                    file: keeps_file.as_deref(),
                     join: &mut keep_join,
                 },
             );
@@ -2473,7 +2487,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                 let mut show = show_paste;
                 match draw_signin_dialog(ctx, &mut paste, &mut show, &state.relays, &mut state.show_relays) {
                     SignInDialogResult::Close => {
-                        crate::native_signin::reset();
+                        crate::native_signin::close_dialog();
                         state.dialog = MenuDialog::None;
                     }
                     SignInDialogResult::Stay => {
@@ -2762,6 +2776,11 @@ pub(crate) fn route_dialog_result(
         FileDialogResult::Cancelled => {
             *transfer_status = Some("Cancelled".to_string());
         }
+        // The Save As commit was refused after the destination was chosen (Tier 3 S10a, R3): the
+        // same words the export shows when it is refused before the dialog opens.
+        FileDialogResult::Refused(why) => {
+            *transfer_status = Some(format!("Export failed: {why}"));
+        }
         FileDialogResult::Err(e) => {
             *transfer_status = Some(format!("Save/open failed: {e}"));
         }
@@ -2803,11 +2822,78 @@ pub(crate) fn route_dialog_result(
 fn export_dialog_request(
     name: &str,
 ) -> Result<crate::native_file_dialog::FileDialogRequest, String> {
-    let bytes = crate::native_world_io::export_world_native(name)?;
+    export_dialog_request_at(
+        name,
+        crate::admin::AdminPaths::for_this_machine(),
+        std::sync::Arc::new(signed_in_persona),
+        crate::native_world_io::export_world_native,
+    )
+}
+
+/// The persona signed in now (`None`: signed out).
+#[cfg(not(target_arch = "wasm32"))]
+fn signed_in_persona() -> Option<nostr::PublicKey> {
+    crate::save::current_owner_pubkey().and_then(|hex| nostr::PublicKey::from_hex(&hex).ok())
+}
+
+/// Who is signed in, asked when it is needed (a test answers for the game).
+#[cfg(not(target_arch = "wasm32"))]
+type SignedInFn = std::sync::Arc<dyn Fn() -> Option<nostr::PublicKey> + Send + Sync>;
+
+/// [`export_dialog_request`] against the household at `paths`, with `who` saying who is signed in
+/// and `pack` packing the world (Tier 3 S10a: a world file carries the world's Plans, so the
+/// limit "send Plans out to files" is asked).
+///
+/// Review fix D-R15: the persona who asks is read once, before anything is packed, and is the one
+/// the limit is asked for here and again at the file commit (with whoever is signed in then): a
+/// change of persona while the world is packed cannot put another initiator in its place. The
+/// commit asks under the household writers' lock and writes the file while it holds it.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_dialog_request_at(
+    name: &str,
+    paths: crate::admin::AdminPaths,
+    who: SignedInFn,
+    pack: impl FnOnce(&str) -> Result<Vec<u8>, String>,
+) -> Result<crate::native_file_dialog::FileDialogRequest, String> {
+    let initiator = who();
+    {
+        let mut store = crate::admin::HouseholdStore::open(paths.clone());
+        crate::join_rules::plans_out(store.household(), initiator).map_err(str::to_string)?;
+    }
+    let bytes = pack(name)?;
+    // The dialog may stay open for as long as the player likes: the initiator is asked again,
+    // with whoever is signed in then, when a destination is chosen (R3).
     Ok(crate::native_file_dialog::FileDialogRequest::SaveWorld {
         default_name: format!("{name}.axeworld"),
         bytes,
+        commit_check: Some(Box::new(move |write: crate::native_file_dialog::CommitWrite<'_>| {
+            let mut store = crate::admin::HouseholdStore::open(paths);
+            let held = store.under_writers_lock(|store| {
+                plans_out_at_commit(store.household(), initiator, who()).map(|()| write())
+            });
+            // No lock, no write (the failure is the file system's, said as such).
+            held.unwrap_or_else(|e| {
+                let why = match e {
+                    crate::admin::RecordError::Io(why) => why,
+                    other => format!("{other:?}"),
+                };
+                Ok(Err(std::io::Error::other(why)))
+            })
+        })),
     })
+}
+
+/// The Plans-out answer at the file commit of a Save As: the persona who opened the dialog, and
+/// whoever is signed in now, must both be allowed to send Plans out (a switch of persona while the
+/// dialog was open cannot loosen it).
+#[cfg(not(target_arch = "wasm32"))]
+fn plans_out_at_commit(
+    household: &crate::admin::Household,
+    initiator: Option<nostr::PublicKey>,
+    now: Option<nostr::PublicKey>,
+) -> Result<(), &'static str> {
+    crate::join_rules::plans_out(household, initiator)?;
+    crate::join_rules::plans_out(household, now)
 }
 
 // ---------------------------------------------------------------------------
@@ -2853,6 +2939,16 @@ fn import_picked_profile(bytes: &[u8]) -> (String, bool) {
 /// for display in the lobby's transfer-status line.
 #[cfg(not(target_arch = "wasm32"))]
 fn native_export_world(name: &str) -> String {
+    native_export_world_if(name, crate::join_rules::plans_out_now())
+}
+
+/// [`native_export_world`] once the household has answered the limit "send Plans out to files"
+/// (Tier 3 S10a). Refused before anything is packed or written.
+#[cfg(not(target_arch = "wasm32"))]
+fn native_export_world_if(name: &str, plans_out: Result<(), &'static str>) -> String {
+    if let Err(why) = plans_out {
+        return why.to_string();
+    }
     match crate::native_world_io::export_world_native(name) {
         Err(e) => format!("Export failed: {e}"),
         Ok(bytes) => {
@@ -3730,8 +3826,9 @@ struct JoinKeepsPane<'a> {
     forget_armed: &'a mut Option<String>,
     /// A compact card shows only the newest Keeps until this is set (More Keeps / Fewer Keeps).
     expanded: &'a mut bool,
-    /// The saved-Keeps file a completed Forget removes the Keep from.
-    file: &'a std::path::Path,
+    /// The saved-Keeps file a completed Forget removes the Keep from (`None`
+    /// signed out).
+    file: Option<&'a std::path::Path>,
     /// Set to `JoinKeep` when a row's Join was tapped; the caller closes the dialog and dials.
     join: &'a mut MenuAction,
 }
@@ -5040,7 +5137,23 @@ pub struct SettingsPanelState {
     pub relays: crate::relays_ui::RelaysUiState,
     /// Settings → Controls: the capture and Reset all state (`keybindings_ui`).
     pub controls: crate::keybindings_ui::KeyBindingsUi,
+    /// Set by the game loop each frame the panel is drawn (Tier 3 S10a G3b-1): an admin of this
+    /// computer has turned the Grown-up panel off for the player signed in. The switch is shown
+    /// greyed out and the setting on this device is left as it is.
+    pub grownup_locked: bool,
+    /// The grown-ups page (Tier 3 S10a G4a): its state, and whether it is open in place of Settings.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub admin: crate::admin_page::AdminPage,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub admin_open: bool,
+    /// The names the signed-in player knows, for the grown-ups page's look-alike lines. Set by the
+    /// game loop each frame the panel is drawn.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub known: crate::look_alike::Known,
 }
+
+/// What the greyed-out Grown-up panel switch says (Tier 3 S10a G3b-1).
+pub const GROWNUP_LOCKED: &str = "An admin of this computer has turned the Grown-up panel off.";
 
 /// The plain version line shown at the foot of Settings, e.g. `AxeNStax v0.2.28`.
 pub fn version_line() -> String {
@@ -5097,6 +5210,15 @@ pub fn draw_settings_panel(
         MINIMAP_ZOOM_MIN, MASTER_VOLUME_MAX, MASTER_VOLUME_MIN, THUNDER_VOLUME_MAX, THUNDER_VOLUME_MIN, CHAT_TEXT_SCALE_MAX,
         CHAT_TEXT_SCALE_MIN, CHAT_TEXT_SCALE_STEP,
     };
+    // The grown-ups page takes the panel's place while it is open (Tier 3 S10a G4a).
+    #[cfg(not(target_arch = "wasm32"))]
+    if state.admin_open {
+        let now = crate::keeps::unix_now();
+        if !crate::admin_ui::draw_window(ctx, &mut state.admin, &state.known, &gfx.online_relays, now) {
+            state.admin_open = false;
+        }
+        return SettingsPanelAction::None;
+    }
     let mut action = SettingsPanelAction::None;
     // The slider labels below name the zoom and free-look keys as bound.
     let keys = crate::keybindings::Bindings::from_overrides(&gfx.key_bindings).0;
@@ -5376,7 +5498,11 @@ pub fn draw_settings_panel(
             }
             // Living world S5 (D16) — the Tally and world bloom, for grown-ups,
             // drawn with the F3 overlay. Off unless someone turns it on.
-            if ui
+            if state.grownup_locked {
+                let mut shown = gfx.grownup_panel;
+                ui.add_enabled(false, egui::Checkbox::new(&mut shown, "Grown-up panel (F3)"));
+                ui.label(GROWNUP_LOCKED);
+            } else if ui
                 .checkbox(&mut gfx.grownup_panel, "Grown-up panel (F3)")
                 .changed()
             {
@@ -5572,6 +5698,13 @@ pub fn draw_settings_panel(
             {
                 ui.add_space(12.0);
                 crate::relays_ui::draw(ui, &mut state.relays, gfx);
+                // The grown-ups page (Tier 3 S10a G4a): opened from here, drawn in its own window.
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(crate::admin_ui::HEADING).size(15.0 * ts).strong());
+                ui.label(egui::RichText::new(crate::admin_ui::SETTINGS_LEAD).size(11.0 * ts).color(DIM_TEXT));
+                if ui.button(crate::admin_ui::OPEN).clicked() {
+                    state.admin_open = true;
+                }
             }
 
             // Version line.
@@ -5976,7 +6109,7 @@ mod tests {
 
         // Assert: the request is a SaveWorld with the right default_name.
         let (default_name, bytes) = match req {
-            FileDialogRequest::SaveWorld { default_name, bytes } => (default_name, bytes),
+            FileDialogRequest::SaveWorld { default_name, bytes, .. } => (default_name, bytes),
             _ => panic!("expected SaveWorld variant"),
         };
         assert_eq!(
@@ -5998,6 +6131,161 @@ mod tests {
     fn export_dialog_request_fails_for_nonexistent_world() {
         let result = super::export_dialog_request("__menu_export_req_nonexistent_world_p2");
         assert!(result.is_err(), "must return Err for a world that does not exist");
+    }
+
+    /// Tier 3 S10a (G1-fix hand-off): the limit "send Plans out to files" stops both world-file
+    /// exports (the Save As dialog and the world-transfer folder) before anything is packed or
+    /// written; for a player it does not name, and by default, they go ahead.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_plans_out_limit_stops_both_world_file_exports() {
+        use crate::admin::test_rig::Rig;
+        use crate::admin::Body;
+        use crate::capability::Limit;
+        use crate::join_rules::{plans_out, NO_PLANS_OUT};
+        use crate::save::{world_dir, write_world_folder, WorldMeta};
+
+        let world_name = "__menu_export_plans_out_g3a_51c2";
+        let meta = WorldMeta::new(world_name);
+        let save = crate::save::minimal_world_save_for_tests(7);
+        write_world_folder(world_name, &meta, &save, &crate::world::World::new()).expect("a world to export");
+        let _guard = Cleanup(world_dir(world_name));
+
+        let mut rig = Rig::new("g3a-plans-out");
+        let admin = nostr::Keys::generate();
+        rig.claim(&admin).unwrap();
+        let child = nostr::Keys::generate().public_key();
+        assert_eq!(plans_out(rig.store.household(), Some(child)), Ok(()), "allowed by default");
+        let off = [Limit::PlansOut].into_iter().collect();
+        rig.add(&admin, Body::Limits { subject: Some(child), off, guests: None }).unwrap();
+
+        let refused = plans_out(rig.store.household(), Some(child));
+        assert_eq!(refused, Err(NO_PLANS_OUT));
+        let as_ = |who: Option<nostr::PublicKey>| -> super::SignedInFn { std::sync::Arc::new(move || who) };
+        let request = |who| {
+            super::export_dialog_request_at(world_name, rig.paths.clone(), as_(who), crate::native_world_io::export_world_native)
+        };
+        assert_eq!(request(Some(child)).err().as_deref(), Some(NO_PLANS_OUT));
+        let transfer = std::path::Path::new("world-transfer").join(format!("{world_name}.axeworld"));
+        assert_eq!(super::native_export_world_if(world_name, refused), NO_PLANS_OUT);
+        assert!(!transfer.exists(), "nothing was written");
+
+        // The limit names the child only: the admin's export goes ahead.
+        let theirs = plans_out(rig.store.household(), Some(admin.public_key()));
+        assert_eq!(theirs, Ok(()));
+        let req = request(Some(admin.public_key())).expect("an allowed export");
+        // And the request carries the question the file commit asks again (R3).
+        assert!(
+            matches!(req, crate::native_file_dialog::FileDialogRequest::SaveWorld { commit_check: Some(_), .. }),
+            "the Save As request carries its commit check"
+        );
+    }
+
+    /// Tier 3 S10a (R3): the Save As dialog may stay open while the household changes. When a
+    /// destination is chosen, the commit asks again: the persona who opened it and whoever is
+    /// signed in then must both be allowed, and a refusal writes nothing and says why.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_save_as_asks_the_plans_out_limit_again_at_the_file_commit() {
+        use crate::admin::test_rig::Rig;
+        use crate::admin::Body;
+        use crate::capability::Limit;
+        use crate::join_rules::NO_PLANS_OUT;
+        use crate::native_file_dialog::{FileDialogResult, CommitCheck};
+
+        let mut rig = Rig::new("r3-save-as-commit");
+        let admin = nostr::Keys::generate();
+        rig.claim(&admin).unwrap();
+        let child = nostr::Keys::generate().public_key();
+        let sibling = nostr::Keys::generate().public_key();
+        let dir = std::env::temp_dir().join(format!("r3-save-as-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("w.axeworld");
+
+        // Control: allowed when the dialog opened, still allowed at the commit.
+        assert_eq!(super::plans_out_at_commit(rig.store.household(), Some(child), Some(child)), Ok(()));
+
+        // The grown-up turns Plans out off for the child while the dialog is open.
+        let off = [Limit::PlansOut].into_iter().collect();
+        rig.add(&admin, Body::Limits { subject: Some(child), off, guests: None }).unwrap();
+        let answer = super::plans_out_at_commit(rig.store.household(), Some(child), Some(child));
+        assert_eq!(answer, Err(NO_PLANS_OUT));
+        // A switch of persona while the dialog was open does not loosen it, either way round.
+        assert_eq!(super::plans_out_at_commit(rig.store.household(), Some(child), Some(sibling)), Err(NO_PLANS_OUT));
+        assert_eq!(super::plans_out_at_commit(rig.store.household(), Some(sibling), Some(child)), Err(NO_PLANS_OUT));
+
+        // The file commit itself: a refusal writes nothing and shows the Plans-out line.
+        let check: CommitCheck = Box::new(move |write| answer.map(|()| write()));
+        let result = crate::native_file_dialog::commit_world_for_test(target.clone(), b"bytes", Some(check));
+        assert!(matches!(result, FileDialogResult::Refused(NO_PLANS_OUT)), "{result:?}");
+        assert!(!target.exists(), "nothing was written");
+        let mut status = None;
+        super::route_dialog_result(result, &mut status);
+        assert!(status.as_deref().unwrap().contains(NO_PLANS_OUT), "{status:?}");
+
+        // Control: an allowed commit writes.
+        let ok: CommitCheck = Box::new(|write| Ok(write()));
+        let result = crate::native_file_dialog::commit_world_for_test(target.clone(), b"bytes", Some(ok));
+        assert!(matches!(result, FileDialogResult::WorldSaved(_)), "{result:?}");
+        assert!(target.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review fix D-R15: the persona who opens a Save As is read once, before the world is packed.
+    /// While it packs, the grown-up turns Plans out off for that persona and another persona (who
+    /// may send Plans out) signs in: the commit still asks for the one who started it, and refuses.
+    /// Its answer and the write happen under the household writers' lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_persona_change_while_a_save_as_packs_still_asks_for_whoever_started_it() {
+        use crate::admin::test_rig::Rig;
+        use crate::admin::Body;
+        use crate::capability::Limit;
+        use crate::join_rules::NO_PLANS_OUT;
+        use crate::native_file_dialog::FileDialogResult;
+        use std::sync::{Arc, Mutex};
+
+        let mut rig = Rig::new("r4b-save-as-initiator");
+        let admin = nostr::Keys::generate();
+        rig.claim(&admin).unwrap();
+        let (child, sibling) = (nostr::Keys::generate().public_key(), nostr::Keys::generate().public_key());
+        let dir = std::env::temp_dir().join(format!("r4b-save-as-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("w.axeworld");
+        let signed_in = Arc::new(Mutex::new(Some(child)));
+        let seen = signed_in.clone();
+        let who: super::SignedInFn = Arc::new(move || *seen.lock().unwrap());
+        let paths = rig.paths.clone();
+        let req = super::export_dialog_request_at("w", paths, who, |_| {
+            let off = [Limit::PlansOut].into_iter().collect();
+            rig.add(&admin, Body::Limits { subject: Some(child), off, guests: None }).unwrap();
+            *signed_in.lock().unwrap() = Some(sibling);
+            Ok(b"bytes".to_vec())
+        })
+        .expect("allowed when it was opened");
+        let crate::native_file_dialog::FileDialogRequest::SaveWorld { commit_check, .. } = req else {
+            panic!("a Save As request");
+        };
+        let result = crate::native_file_dialog::commit_world_for_test(target.clone(), b"bytes", commit_check);
+        assert!(matches!(result, FileDialogResult::Refused(NO_PLANS_OUT)), "{result:?}");
+        assert!(!target.exists(), "nothing was written");
+
+        // The commit's answer and its write hold the household writers' lock. Control: allowed.
+        let lock = rig.store.lock_path();
+        let who: super::SignedInFn = Arc::new(move || Some(sibling));
+        let req = super::export_dialog_request_at("w", rig.paths.clone(), who, |_| Ok(b"bytes".to_vec())).unwrap();
+        let crate::native_file_dialog::FileDialogRequest::SaveWorld { commit_check: Some(check), .. } = req else {
+            panic!("a Save As request with its check");
+        };
+        let mut held = None;
+        let written = check(&mut || {
+            let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock)?;
+            held = Some(matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+            Ok(())
+        });
+        assert!(matches!(written, Ok(Ok(()))), "control: an allowed commit writes");
+        assert_eq!(held, Some(true), "the write runs under the household lock");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // ── import_picked_world tests (Phase 3) ──────────────────────────────────
@@ -6344,6 +6632,39 @@ fn draw_signin_dialog(
                 SignInStatus::Idle => {
                     ui.label("Starting…");
                     ctx.request_repaint();
+                }
+                SignInStatus::NeedsApproval { request } => {
+                    // Tier 3 S10 decision 3: signed out, nothing written for this
+                    // persona; "Ask" leaves the request for the admin page.
+                    ui.colored_label(
+                        egui::Color32::from_rgb(230, 200, 150),
+                        crate::persona_gate::NEEDS_YES,
+                    );
+                    // What the Ask asks for, and the key it asks for: a refused persona carries no
+                    // name, so there is nothing to compare and no look-alike line here (D-G4a-3,
+                    // revised). The player is told to check the key with the person.
+                    ui.label(egui::RichText::new(request.sentence()).size(12.0));
+                    crate::admin_ui::draw_asking_key(ui, request);
+                    ui.add_space(10.0);
+                    let asked = crate::persona_gate::pending_ask().as_ref() == Some(request);
+                    ui.horizontal(|ui| {
+                        if !asked && ui.button("Ask").clicked() {
+                            crate::persona_gate::ask(request.clone());
+                        }
+                        if ui.button("Try again").clicked() {
+                            native_signin::reset();
+                        }
+                        if ui.button("Close").clicked() {
+                            result = SignInDialogResult::Close;
+                        }
+                    });
+                    if asked {
+                        ui.label(
+                            egui::RichText::new("Asked. An admin can say yes on this computer's admin page.")
+                                .size(11.0)
+                                .color(SUBTITLE_COLOR),
+                        );
+                    }
                 }
             }
 

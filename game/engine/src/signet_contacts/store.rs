@@ -27,8 +27,9 @@ use crate::signet::contacts_wire::{Ack, Capability, Projection};
 pub const GRANT_VERSION: u32 = 1;
 pub const SNAPSHOT_VERSION: u32 = 1;
 
-/// Where the two files live.
-#[derive(Clone, Debug)]
+/// Where the two files live: one persona's folder on a client, the profile
+/// itself for a process with no interactive sign-in (`persona_store::Stores`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StorePaths {
     pub grant: PathBuf,
     pub snapshot: PathBuf,
@@ -40,11 +41,6 @@ impl StorePaths {
             grant: dir.join("signet-contacts-grant.json"),
             snapshot: dir.join("signet-contacts.json"),
         }
-    }
-
-    /// The real profile directory.
-    pub fn default_paths() -> Self {
-        Self::in_profile(&crate::data_dir::profile_dir())
     }
 }
 
@@ -232,7 +228,7 @@ pub fn save_snapshot(path: &Path, snapshot: &Snapshot) -> Result<(), String> {
 
 /// Write to a 0600 temp sibling, then rename over the target, so a crash
 /// mid-write leaves the old file (or none), never a torn one.
-fn write_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
