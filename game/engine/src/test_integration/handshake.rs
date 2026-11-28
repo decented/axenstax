@@ -276,7 +276,9 @@ fn protocol_version_is_the_pinned_value() {
     // Tier 3 dev v104 — Tier 3 S3 (the free claim): `InputPacket.edit_free`, appended.
     // Tier 3 dev v105 — Tier 3 S5 (the Bloomery and the Village stage): `PlaceView.asks` and `closed_asks`, appended.
     // v106 — main 0.2.42 merged into Tier 3: both sides' additions, above both numbers.
-    assert_eq!(protocol::PROTOCOL_VERSION, 106);
+    // v107 — main 0.2.43 merged into Tier 3 (0.3.1): main's v103 (ToolType::Spyglass, tool byte 13,
+    // InputPacket.spyglass_raised, player_flags::SIGHTING 0x20) above Tier 3's 106.
+    assert_eq!(protocol::PROTOCOL_VERSION, 107);
 }
 
 #[test]

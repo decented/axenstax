@@ -349,7 +349,9 @@ impl Player {
         if !self.in_water
             && world.is_climbable(feet_block_x, feet_y, feet_block_z)
         {
-            let speed = WALK_SPEED;
+            // pt1124 review 4 item 6 — a spyglass look or a raised shield steps off at
+            // sneak speed; the climb below is the ladder's own.
+            let speed = if input.guarding || input.sighting { SNEAK_SPEED } else { WALK_SPEED };
             let mut move_dir = Vec3::ZERO;
             move_dir += camera.horizontal_forward() * input.move_forward;
             move_dir += camera.right() * input.move_right;
@@ -367,7 +369,9 @@ impl Player {
 
         if self.in_water {
             // Swimming: free-form movement like flying but slower, with water drag
-            let speed = if input.sprint { 4.0 } else { 2.5 }; // swim sprint!
+            // swim sprint! (never while looking through a spyglass or guarding with a
+            // shield: review 4 item 6)
+            let speed = if input.sprint && !input.guarding && !input.sighting { 4.0 } else { 2.5 };
             let mut move_dir = Vec3::ZERO;
             let fwd = camera.horizontal_forward();
             let right = camera.right();
@@ -413,7 +417,8 @@ impl Player {
         // (`sprint_boots_mult`, refreshed by the caller each tick from the
         // equipped Boots material); walking/sneaking are unaffected.
         // Off-hand release (slice 5) — a raised shield: sneak speed, no sprint.
-        let speed = if input.guarding {
+        // pt1124 (0.2.43) — so does a spyglass look.
+        let speed = if input.guarding || input.sighting {
             SNEAK_SPEED
         } else if input.sprint {
             SPRINT_SPEED * self.sprint_boots_mult
@@ -479,7 +484,7 @@ impl Player {
             self.on_ground = false;
 
             // Sprint-jump: boost forward velocity for ~4 block jump distance
-            if input.sprint && !input.guarding && move_dir.length_squared() > 0.0 {
+            if input.sprint && !input.guarding && !input.sighting && move_dir.length_squared() > 0.0 {
                 let boost_dir = move_dir.normalize();
                 self.velocity.x += boost_dir.x * 0.2;
                 self.velocity.z += boost_dir.z * 0.2;
@@ -521,6 +526,18 @@ impl Player {
     }
 
     fn tick_flying(&mut self, input: &PlayerIntent, camera: &Camera) {
+        if input.guarding || input.sighting {
+            // pt1124 review 4 item 6 — a spyglass look or a raised shield in flight:
+            // across at sneak speed with no sprint; rising and sinking keep flight speed.
+            let mut across = camera.horizontal_forward() * input.move_forward + camera.right() * input.move_right;
+            across.y = 0.0;
+            if across.length_squared() > 0.0 {
+                across = across.normalize();
+            }
+            let up = f32::from(u8::from(input.jump_held)) - f32::from(u8::from(input.sneak));
+            self.velocity = Vec3::new(across.x * SNEAK_SPEED, up * FLY_SPEED, across.z * SNEAK_SPEED) / 20.0;
+            return;
+        }
         let speed = if input.sprint {
             FLY_SPRINT_SPEED
         } else {
@@ -1494,6 +1511,198 @@ mod tests {
         assert!(sneak < walk && walk < sprint, "the speeds are ordered ({sneak} < {walk} < {sprint})");
         assert!((guard - sneak).abs() < 1e-4, "guarding walks at sneak speed ({guard} vs {sneak})");
         assert!((guard_sprint - sneak).abs() < 1e-4, "and a sprint held with it does not sprint ({guard_sprint})");
+    }
+
+    /// pt1124 (0.2.43) — looking through a spyglass walks at sneak speed and does not
+    /// sprint, as a raised shield does.
+    #[test]
+    fn looking_through_a_spyglass_walks_at_sneak_speed_and_does_not_sprint() {
+        let (world, registry, cam) = runway_setup();
+        let run = |intent: PlayerIntent| {
+            let mut p = Player::new(Vec3::new(0.0, 64.0, 0.0));
+            for _ in 0..60 {
+                p.tick(&intent, &cam, &world, &registry, PlayMode::Survival);
+            }
+            p.velocity.length()
+        };
+        let sneak = run(PlayerIntent { move_right: 1.0, sneak: true, ..Default::default() });
+        let look = run(PlayerIntent { move_right: 1.0, sighting: true, ..Default::default() });
+        let look_sprint = run(PlayerIntent { move_right: 1.0, sighting: true, sprint: true, ..Default::default() });
+        assert!((look - sneak).abs() < 1e-4, "looking walks at sneak speed ({look} vs {sneak})");
+        assert!((look_sprint - sneak).abs() < 1e-4, "and a sprint held with it does not sprint ({look_sprint})");
+        // The server builds the same intent from the joiner's input.
+        let pkt = crate::protocol::InputPacket { spyglass_raised: true, ..Default::default() };
+        assert!(PlayerIntent::from_input_packet(&pkt).sighting);
+    }
+
+    fn horizontal(v: Vec3) -> f32 {
+        Vec3::new(v.x, 0.0, v.z).length()
+    }
+
+    /// pt1124 review 4 item 6 — on a ladder a look walks off at sneak speed, and the
+    /// climb (jump up, sneak down) is unchanged.
+    #[test]
+    fn looking_through_a_spyglass_on_a_ladder_walks_at_sneak_speed_and_still_climbs() {
+        let mut world = World::new();
+        let registry = BlockRegistry::new();
+        for x in -3..=3 {
+            for z in -3..=3 {
+                world.set_block(x, 63, z, block::STONE);
+            }
+        }
+        for y in 64..=70 {
+            world.set_block(0, y, 0, block::LADDER);
+        }
+        let cam = Camera::new(Vec3::new(0.5, 66.0, 0.5), 1.0);
+        let one = |intent: PlayerIntent| {
+            let mut p = Player::new(Vec3::new(0.5, 66.0, 0.5));
+            p.tick(&intent, &cam, &world, &registry, PlayMode::Survival);
+            p.velocity
+        };
+        let walk = one(PlayerIntent { move_right: 1.0, jump_held: true, ..Default::default() });
+        let look = one(PlayerIntent { move_right: 1.0, jump_held: true, sighting: true, sprint: true, ..Default::default() });
+        assert!((horizontal(walk) - WALK_SPEED / 20.0).abs() < 1e-4, "the ladder walks at walk speed ({walk})");
+        assert!((horizontal(look) - SNEAK_SPEED / 20.0).abs() < 1e-4, "a look on it at sneak speed ({look})");
+        assert_eq!(look.y, ladder_climb_vy(true, false), "and the climb is the ladder's own");
+        let down = one(PlayerIntent { sneak: true, sighting: true, ..Default::default() });
+        assert_eq!(down.y, ladder_climb_vy(false, true), "sneak still climbs down");
+    }
+
+    /// pt1124 review 4 item 6 — in water a look never swim-sprints, and swimming up
+    /// and down is unchanged (the plain swim's own vector).
+    #[test]
+    fn looking_through_a_spyglass_in_water_does_not_swim_sprint() {
+        let mut world = World::new();
+        let registry = BlockRegistry::new();
+        for x in -12..=12 {
+            for z in -12..=12 {
+                world.set_block(x, 59, z, block::STONE);
+                for y in 60..=70 {
+                    world.set_block(x, y, z, block::WATER);
+                }
+            }
+        }
+        let cam = Camera::new(Vec3::new(0.5, 65.0, 0.5), 1.0);
+        let run = |intent: PlayerIntent| {
+            let mut p = Player::new(Vec3::new(0.5, 65.0, 0.5));
+            for _ in 0..20 {
+                p.tick(&intent, &cam, &world, &registry, PlayMode::Survival);
+            }
+            assert!(p.in_water);
+            p.velocity
+        };
+        let swim = run(PlayerIntent { move_right: 1.0, jump_held: true, ..Default::default() });
+        let sprint = run(PlayerIntent { move_right: 1.0, jump_held: true, sprint: true, ..Default::default() });
+        let look = run(PlayerIntent { move_right: 1.0, jump_held: true, sprint: true, sighting: true, ..Default::default() });
+        assert!(horizontal(sprint) > horizontal(swim) * 1.2, "a swim sprint is faster ({sprint} vs {swim})");
+        assert!((look - swim).length() < 1e-5, "a look swims as a plain swim, up included ({look} vs {swim})");
+    }
+
+    /// pt1124 review 4 item 6 — in Creative flight a look moves across at sneak speed
+    /// with no sprint, and rises and sinks at flight speed.
+    #[test]
+    fn looking_through_a_spyglass_in_flight_moves_across_at_sneak_speed_and_keeps_up_and_down() {
+        let world = World::new();
+        let registry = BlockRegistry::new();
+        let cam = Camera::new(Vec3::new(0.5, 90.0, 0.5), 1.0);
+        let one = |intent: PlayerIntent| {
+            let mut p = Player::new(Vec3::new(0.5, 90.0, 0.5));
+            p.flying = true;
+            p.tick(&intent, &cam, &world, &registry, PlayMode::Creative);
+            p.velocity
+        };
+        let fly = one(PlayerIntent { move_forward: 1.0, sprint: true, ..Default::default() });
+        assert!((horizontal(fly) - FLY_SPRINT_SPEED / 20.0).abs() < 1e-3, "sprint flight ({fly})");
+        let look = one(PlayerIntent { move_forward: 1.0, sprint: true, sighting: true, ..Default::default() });
+        assert!((horizontal(look) - SNEAK_SPEED / 20.0).abs() < 1e-4, "a look flies across at sneak speed ({look})");
+        let up = one(PlayerIntent { move_forward: 1.0, jump_held: true, sprint: true, sighting: true, ..Default::default() });
+        assert!((horizontal(up) - SNEAK_SPEED / 20.0).abs() < 1e-4, "still sneak speed across while rising ({up})");
+        assert!((up.y - FLY_SPEED / 20.0).abs() < 1e-4, "and rises at flight speed ({up})");
+        let down = one(PlayerIntent { sneak: true, sighting: true, ..Default::default() });
+        assert!((down.y + FLY_SPEED / 20.0).abs() < 1e-4, "and sinks at flight speed ({down})");
+    }
+
+    /// pt1124 review 4 item 6 — on a ladder a raised shield walks off at sneak speed,
+    /// and the climb (jump up, sneak down) is unchanged.
+    #[test]
+    fn a_raised_shield_on_a_ladder_walks_at_sneak_speed_and_still_climbs() {
+        let mut world = World::new();
+        let registry = BlockRegistry::new();
+        for x in -3..=3 {
+            for z in -3..=3 {
+                world.set_block(x, 63, z, block::STONE);
+            }
+        }
+        for y in 64..=70 {
+            world.set_block(0, y, 0, block::LADDER);
+        }
+        let cam = Camera::new(Vec3::new(0.5, 66.0, 0.5), 1.0);
+        let one = |intent: PlayerIntent| {
+            let mut p = Player::new(Vec3::new(0.5, 66.0, 0.5));
+            p.tick(&intent, &cam, &world, &registry, PlayMode::Survival);
+            p.velocity
+        };
+        let walk = one(PlayerIntent { move_right: 1.0, jump_held: true, ..Default::default() });
+        let guard = one(PlayerIntent { move_right: 1.0, jump_held: true, guarding: true, sprint: true, ..Default::default() });
+        assert!((horizontal(walk) - WALK_SPEED / 20.0).abs() < 1e-4, "the ladder walks at walk speed ({walk})");
+        assert!((horizontal(guard) - SNEAK_SPEED / 20.0).abs() < 1e-4, "a guard on it at sneak speed ({guard})");
+        assert_eq!(guard.y, ladder_climb_vy(true, false), "and the climb is the ladder's own");
+        let down = one(PlayerIntent { sneak: true, guarding: true, ..Default::default() });
+        assert_eq!(down.y, ladder_climb_vy(false, true), "sneak still climbs down");
+    }
+
+    /// pt1124 review 4 item 6 — in water a raised shield never swim-sprints, and
+    /// swimming up and down is unchanged (the plain swim's own vector).
+    #[test]
+    fn a_raised_shield_in_water_does_not_swim_sprint() {
+        let mut world = World::new();
+        let registry = BlockRegistry::new();
+        for x in -12..=12 {
+            for z in -12..=12 {
+                world.set_block(x, 59, z, block::STONE);
+                for y in 60..=70 {
+                    world.set_block(x, y, z, block::WATER);
+                }
+            }
+        }
+        let cam = Camera::new(Vec3::new(0.5, 65.0, 0.5), 1.0);
+        let run = |intent: PlayerIntent| {
+            let mut p = Player::new(Vec3::new(0.5, 65.0, 0.5));
+            for _ in 0..20 {
+                p.tick(&intent, &cam, &world, &registry, PlayMode::Survival);
+            }
+            assert!(p.in_water);
+            p.velocity
+        };
+        let swim = run(PlayerIntent { move_right: 1.0, jump_held: true, ..Default::default() });
+        let sprint = run(PlayerIntent { move_right: 1.0, jump_held: true, sprint: true, ..Default::default() });
+        let guard = run(PlayerIntent { move_right: 1.0, jump_held: true, sprint: true, guarding: true, ..Default::default() });
+        assert!(horizontal(sprint) > horizontal(swim) * 1.2, "a swim sprint is faster ({sprint} vs {swim})");
+        assert!((guard - swim).length() < 1e-5, "a guard swims as a plain swim, up included ({guard} vs {swim})");
+    }
+
+    /// pt1124 review 4 item 6 — in Creative flight a raised shield moves across at
+    /// sneak speed with no sprint, and rises and sinks at flight speed.
+    #[test]
+    fn a_raised_shield_in_flight_moves_across_at_sneak_speed_and_keeps_up_and_down() {
+        let world = World::new();
+        let registry = BlockRegistry::new();
+        let cam = Camera::new(Vec3::new(0.5, 90.0, 0.5), 1.0);
+        let one = |intent: PlayerIntent| {
+            let mut p = Player::new(Vec3::new(0.5, 90.0, 0.5));
+            p.flying = true;
+            p.tick(&intent, &cam, &world, &registry, PlayMode::Creative);
+            p.velocity
+        };
+        let fly = one(PlayerIntent { move_forward: 1.0, sprint: true, ..Default::default() });
+        assert!((horizontal(fly) - FLY_SPRINT_SPEED / 20.0).abs() < 1e-3, "sprint flight ({fly})");
+        let guard = one(PlayerIntent { move_forward: 1.0, sprint: true, guarding: true, ..Default::default() });
+        assert!((horizontal(guard) - SNEAK_SPEED / 20.0).abs() < 1e-4, "a guard flies across at sneak speed ({guard})");
+        let up = one(PlayerIntent { move_forward: 1.0, jump_held: true, sprint: true, guarding: true, ..Default::default() });
+        assert!((horizontal(up) - SNEAK_SPEED / 20.0).abs() < 1e-4, "still sneak speed across while rising ({up})");
+        assert!((up.y - FLY_SPEED / 20.0).abs() < 1e-4, "and rises at flight speed ({up})");
+        let down = one(PlayerIntent { sneak: true, guarding: true, ..Default::default() });
+        assert!((down.y + FLY_SPEED / 20.0).abs() < 1e-4, "and sinks at flight speed ({down})");
     }
 
     /// A guard is not a crouch: no ledge protection, so a body walks off an edge.

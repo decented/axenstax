@@ -354,7 +354,7 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // Deepslate (385, its own revision 10) merged in as revision 13: format 78.
     assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 13);
     assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 78, "65 fields + layout revision 13");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 106);
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 107, "main 0.2.43's Spyglass (103) merged above Tier 3's 106; no save change");
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

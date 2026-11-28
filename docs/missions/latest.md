@@ -1,16 +1,41 @@
-# Axe'n'Stax test missions: build 0.3.0
+# Axe'n'Stax test missions: build 0.3.1
 
 This is the test guide for the current build. A tester, or a chat assistant co-hosting their session, reads it for what to type, exact numbers, what success looks like, and why something might not work.
 
-Build 0.3.0 is build 0.2.42 (the fixes from the last playtest, already on the tester's Desktop) **plus the first part of "the turn"**: places with a Hearth, people of a place, Sawmills and Stone Mills, quiet nights, the Bloomery and the Village stage, the Site Board's asks, and taking a copy of a Plan from its plaque. The new parts are checked against the game's code. They were also checked by automated tests, including runs of the real game window with one and two players on one computer. **No person has played them on a device yet**, so treat anything odd as a finding, not a mistake of yours.
+Build 0.3.1 is build 0.3.0 plus **the spyglass** from 0.2.43 (see Mission 0b). Build 0.3.0 was build 0.2.42 (the fixes from the last playtest) **plus the first part of "the turn"**: places with a Hearth, people of a place, Sawmills and Stone Mills, quiet nights, the Bloomery and the Village stage, the Site Board's asks, and taking a copy of a Plan from its plaque. The new parts are checked against the game's code. They were also checked by automated tests, including runs of the real game window with one and two players on one computer. **No person has played them on a device yet**, so treat anything odd as a finding, not a mistake of yours.
 
 Everything new in this file was checked against the game's code for this build. The 0.2.42 re-checks in Mission 0 come from the 0.2.42 guide, which was checked the same way. If the game and this guide disagree, that is worth reporting.
 
-- **Build:** 0.3.0 (desktop app, Linux). There is no phone build of 0.3.0: the phone app stays where it was, so phone testing waits for a later build.
-- **Playing with a friend:** this build changes the network protocol again. A 0.2.42 (or older) player cannot join a 0.3.0 world, and a 0.3.0 player cannot join an older one: the join is refused. Both players must be on 0.3.0.
-- **Your old worlds:** a world made before this build has **no turn**. In it a Hearth is an ordinary block and nothing about places happens. Every mission below that needs places uses a **new world made at the Sprint pace** (see "Before every mission"). Do not take a world you saved in 0.3.0 back to 0.2.42.
-- **This session:** first the "Ask first" questions, then **Mission 0** (the short 0.2.42 re-checks), then start **Mission 1** and **Mission 2** early, because places change slowly and you do other missions while you wait. The whole turn (Camp, Hamlet, Village) is roughly **an hour of play or more at Sprint** (each step takes minutes, one after the other), with the Hearth read from time to time.
+- **Build:** 0.3.1 (desktop app, Linux). There is no phone build of 0.3.1: the phone app stays where it was, so phone testing waits for a later build.
+- **Co-host: tell the tester to use 0.3.1 from now on, not 0.3.0.** 0.3.1 opens worlds saved in 0.3.0, so carry on in the same test world. Never open a world that has a spyglass in it in 0.2.42 or 0.3.0: the older build sets the newer save aside and falls back to an earlier one, so recent progress would seem lost.
+- **Playing with a friend:** this build changes the network protocol again. A 0.3.0, 0.2.43 or older player cannot join a 0.3.1 world, and a 0.3.1 player cannot join an older one: the join is refused. Both players must be on 0.3.1.
+- **Your old worlds:** a world made before this build has **no turn**. In it a Hearth is an ordinary block and nothing about places happens. Every mission below that needs places uses a **new world made at the Sprint pace** (see "Before every mission"). Do not take a world you saved in 0.3.1 back to 0.3.0 or 0.2.42.
+- **First session:** first the "Ask first" questions, then **Mission 0** (the short 0.2.42 re-checks) and **Mission 0b** (the spyglass, a few minutes), then start **Mission 1** and **Mission 2** early, because places change slowly and you do other missions while you wait. The whole turn (Camp, Hamlet, Village) is roughly **an hour of play or more at Sprint** (each step takes minutes, one after the other), with the Hearth read from time to time. You can stop and carry on another day: see "Taking your time, or stopping and coming back" below.
 - **Coming next:** a joiner taking copies of Plans, and the later steps of the turn
+
+---
+
+## Taking your time, or stopping and coming back
+
+**Co-host:** tell the tester this at the start.
+
+Do it all in one go if you like, or stop whenever you want and carry on another day. There is no set number of sessions.
+
+**What takes waiting time.** Most of the guide moves as fast as you play. Only the turn needs real minutes spent standing in the place. At Sprint, with just enough mills and food, each step takes about:
+- **Food:** 6 to 12 minutes, to Camp (Mission 2).
+- **Wood:** 12 minutes (Mission 3).
+- **Stone:** 18 minutes, to Hamlet (Mission 3).
+- **Iron:** 24 minutes, to Village (Mission 6). About half that with more bloomeries.
+
+Each material starts only once the one before it is Plentiful. So start the next step as soon as you can, and do other missions in the place while it turns. The whole turn is about an hour of waiting. **Mission 10 needs about 20 minutes in one sitting** with the second player there, because the game judges people once every 20 minutes and forgets uncounted deeds when the world is closed.
+
+**Stopping and coming back:**
+- Save and quit as normal: press **Esc**, then **Save and Quit**. Places, and how far each has turned, are saved with the world.
+- Next time, **load the same Sprint world**. A new world starts from Wild again.
+- A place turns only while someone is in it. While you are away it simply waits; nothing slips back.
+- **Carry on in this same chat.** Tell the co-host "carrying on" and it picks up where you left off.
+
+**Co-host, when the tester stops:** write down which mission they reached, and what the Hearth said: the title, and each row's word. When they come back in the same chat, read it back, remind them to load the same world, and carry on from there.
 
 ---
 
@@ -19,15 +44,16 @@ Everything new in this file was checked against the game's code for this build. 
 **Co-host:** ask these at the start of the session, before Mission 0, and put the answers in your report under Re-checks.
 
 1. **Do you ever play with a game controller** (an Xbox or PlayStation pad), or always with the keyboard and mouse? Just the answer is enough. It was not answered last time. This build adds two things that use a second controller: a second player on one screen (Missions 10 and 11), and a second player's button on a Plan's plaque.
-2. **Is there a second person you can play with today?** Either a friend on 0.3.0, or a second controller on this computer. Missions 10 and 11 need one of those. Without one, skip them.
+2. **Is there a second person you can play with today?** Either a friend on 0.3.1, or a second controller on this computer. Missions 10 and 11 need one of those. Without one, skip them.
 3. **If your things ever disappear again, stop and tell us straight away**, before doing anything else. (Nothing disappeared last session.) Could you fly (Creative) at that moment? Was any message or red screen on screen? What was near you?
 
 ---
 
-## New in 0.3.0
+## New in 0.3.0 and 0.3.1
 
 | What | Where to try it |
 |---|---|
+| **The spyglass** (new in 0.3.1): **C** zooms only while you hold one; hold right-click or C to look through it | Mission 0b |
 | **A world now has a pace** (Sprint, Steady or Saga) chosen when you make it, and a **place** can turn: first Food, then Wood, Stone and Iron become **Plentiful** | Before every mission, then Missions 1 to 3 and 6 |
 | **The Hearth**: put one down and the land round it becomes a place. Open it to read how the place is doing | Mission 1 |
 | **A Camp** (Food Plentiful) gives everyone standing in it freedom from hunger | Mission 2 |
@@ -47,7 +73,7 @@ Everything new in this file was checked against the game's code for this build. 
 1. **Make a new Survival world just for testing, at the Sprint pace.** In the Create dialog pick **Survival** (not Creative, not a flat world: those have no turn), leave commands on, and under **PACE** press **Sprint** ("An evening. Things change fast."). It says "Chosen now; it cannot be changed later." Call it something like "turn test". The missions use chat commands, and commands mark a world as "cheats used". Keep them out of your real world.
 2. **Press T** (or /) to open chat and type a command. Press **Tab** to finish a command or an item name.
 3. **Type `/gm s`.** The game must reply **"Switched to survival"** (or "already in survival"). **Stay in Survival for the whole turn.** In Creative every place stands still: nothing turns and nothing slips. If you can still fly, you are in Creative.
-4. **Check the build number** at the bottom of the Settings menu (**Esc**, **Settings**, scroll to the end). It should say **AxeNStax v0.3.0**. Use that number in the feedback.
+4. **Check the build number** at the bottom of the Settings menu (**Esc**, **Settings**, scroll to the end). It should say **AxeNStax v0.3.1**. Use that number in the feedback.
 5. **Find open land, away from any village**, and stay near it. A village is already a place of its own (see Mission 9).
 
 **Good to know:**
@@ -63,7 +89,7 @@ Everything new in this file was checked against the game's code for this build. 
 
 **What it tests:** the 0.2.42 fixes that are in this build too. These come from the last playtest. Do them quickly, in a throwaway world or the new one, and say pass or fail for each, quoting any text the game showed.
 
-1. **Settings, the pause menu and the relays window scroll.** **Esc**, **Settings**, mouse wheel over the list. Pass: you can reach the last line (**AxeNStax v0.3.0**), and **Back** stays on screen. The pause menu scrolls too, down to **Switch to Creative** in Survival.
+1. **Settings, the pause menu and the relays window scroll.** **Esc**, **Settings**, mouse wheel over the list. Pass: you can reach the last line (**AxeNStax v0.3.1**), and **Back** stays on screen. The pause menu scrolls too, down to **Switch to Creative** in Survival.
 2. **The grave is visible.** `/give dirt 4`, `/kill`, **Respawn**, walk back. Pass: a weathered stone slab on an earth mound stands where you died, drawn at once. Right-click it to get your things back: it disappears at once. (This one uses `/kill`, so do it when your bag holds only test items. In a Hamlet or bigger place there is no grave: see Mission 5.)
 3. **`/give` by name.** `/give spruce planks`, `/give deepslate`, `/give cobbled deepslate`, `/give granite`, `/give birch log`. Press **Tab** after a few letters. Pass: each gives that item. Deepslate drops **Cobbled Deepslate** when broken (a stone pickaxe or better), and Cobbled Deepslate makes stone tools.
 4. **The furnace screen.** `/give furnace`, `/give raw_iron 8`, `/give spruce planks 8`, `/give coal 2`. Place it, right-click it. Pass: click raw iron (goes into **Input**), click planks (go into **Fuel**), after 10 seconds **Output** shows **Iron Ingot**. Shift-click moves a whole stack. A wrong move says why in orange text for about 3 seconds. A full bag says **"Your inventory is full"**.
@@ -83,7 +109,34 @@ Everything new in this file was checked against the game's code for this build. 
 16. **Respawn:** with no bed, `/kill` and respawn: you stand on dry land. With a bed slept in once: you come back inside the room.
 17. **Chat completion:** `/gi` then **Tab** gives `/give`. `/give tor` then **Tab** gives `/give torch`.
 
-**If it does not work:** anything that looks like the old build means the build number at the bottom of Settings is not **v0.3.0**. Tab only completes lines that start with `/`. The furnace smelts only raw iron, raw copper and tin.
+**If it does not work:** anything that looks like the old build means the build number at the bottom of Settings is not **v0.3.1**. Tab only completes lines that start with `/`. The furnace smelts only raw iron, raw copper and tin.
+
+---
+
+## Mission 0b: The spyglass (new in 0.3.1)
+
+**What it tests:** the tester asked for "a spyglass or binoculars instead of the zoom key". It takes a few minutes, in any world.
+
+- **What changed:** the **C** key no longer zooms on its own. It zooms only while you hold a **spyglass** in either hand. With no spyglass, C does nothing. (One exception: in the skin painter, C still zooms as before.)
+- **Make one:** at a **workbench**, put **glass on top of two copper ingots** in one column (one wide, three tall, any column). It makes 1 spyglass. The recipe book has its card under Tools. Quick way to get the parts: `/give glass`, `/give copper_ingot 2`. Or skip crafting: `/give spyglass` (`/give telescope` works too).
+- **Steps:**
+  1. Hold the spyglass in your hand. **Hold right-click** to look through it. Then let go.
+  2. Hold **C** instead of right-click. Then put the spyglass in the off-hand (**F**) with a pickaxe in the main hand, and hold C again.
+  3. While looking, walk around, and try to mine or place a block.
+  4. While looking, press **F**, change the hotbar slot, open the inventory and press Escape. Each time, keep the button held.
+  5. Press **F5** (third person) and hold right-click.
+  6. Put the spyglass away (empty hand) and press C.
+- **Pass:**
+  1. The view zooms in behind a **round lens**: dark outside a circle, with a thin rim. Your hand disappears. Letting go ends it at once.
+  2. C does the same, from either hand.
+  3. You walk slowly (like sneaking, no sprinting), also on ladders, swimming and flying in Creative. Nothing is mined or placed.
+  4. Each of those ends the look. It stays off until you **let go and press again**.
+  5. In third person your character **raises the spyglass to its eye**. The view does not zoom in third person.
+  6. Nothing happens.
+- **How far it zooms:** Settings has a **"Spyglass zoom (hold C)"** slider. That is the old zoom slider, and it sets how far the spyglass zooms.
+- **It never wears out** and stacks one per slot.
+- **With a friend:** your friend sees you holding it and raising it to your eye.
+- **Important, old builds:** a world that has a spyglass in it **cannot be opened by an older build** (0.2.42 or 0.3.0). The older build falls back to an earlier save of that world and sets the newer save aside, so you would lose recent progress until you open it in this build again. **Don't open spyglass worlds in an old build.**
 
 ---
 
@@ -317,6 +370,8 @@ It is in the recipe book under Stations. (`/give copper_ingot 6`, `/give furnace
 5. Hover over the Bloomery.
 6. Put **20 oak leaves** (`/give leaves 20`) in the top chest. Wait **20 seconds**.
 
+*Co-host:* right-clicking the Bloomery itself opens nothing, and right-clicking it with coal does nothing. Fuel only ever goes into the chest on top: open that chest and put the fuel in it. Holding a chest and right-clicking the Bloomery puts the chest beside it, not on top; to put it on top, stand so you can see the Bloomery's top face and right-click that.
+
 **Look for:**
 - The hover text: **"Bloomery — powered"** (or **"Bloomery — unpowered"**), then **"Fuel goes in the chest above. Ingots come out below. Needs a Stone Mill within 16 blocks."**
 - After about **20 seconds** (400 ticks): **one iron ingot** in the bottom chest, and the 20 leaves gone.
@@ -451,7 +506,7 @@ It is in the recipe book under Stations. (`/give copper_ingot 6`, `/give furnace
 
 # With a second player
 
-You need either a friend on 0.3.0 (signed in), or a second controller on this computer. For split-screen: the host plays on keyboard and mouse, the second player picks up a controller and presses **A** (Xbox) or **X** (PlayStation). **Player 1 always has the keyboard and mouse**, and each player has their own window. In split-screen the second player is called **"Player 2"** in the Hearth.
+You need either a friend on 0.3.1 (signed in), or a second controller on this computer. For split-screen: the host plays on keyboard and mouse, the second player picks up a controller and presses **A** (Xbox) or **X** (PlayStation). **Player 1 always has the keyboard and mouse**, and each player has their own window. In split-screen the second player is called **"Player 2"** in the Hearth.
 
 ## Mission 10: Guests, deeds and Welcome
 
@@ -544,6 +599,10 @@ You need either a friend on 0.3.0 (signed in), or a second controller on this co
 - A hand-made world file can carry a Plan author's name at rest; the game never shows, copies or hands it over, and drops it at the next save.
 - Not yet checked by a person: putting a **copy** in a Vendor Block set to Master (the game's own check refuses it).
 
+**The spyglass (0.3.1)**
+- A 0.3.0 player and a 0.3.1 player cannot play together (the join is refused).
+- 0.2.42 and 0.3.0 cannot open a world with a spyglass in it (see Mission 0b).
+
 **Carried over from 0.2.42**
 - Other players do not see your worn armour, your fishing line or bobber, or you eating.
 - A brigand stepping down off a one-block ledge can nudge a shielded player 1.5 to 2.5 blocks once.
@@ -624,6 +683,7 @@ At the end, write a short list like this, one line per mission, and hand it to t
 Build (bottom of Settings):
 Ask first: controller or keyboard and mouse? / second player today? / anything disappear?:
 Mission 0 (0.2.42 re-checks, pass / fail each): scroll / grave / /give names / furnace / shield / torch in F5 / icons / armour 24-15-24 / fishing / eating / drops / bedrock / log speeds / delete world / controls / respawn / Tab:
+Mission 0b Spyglass (round lens, C from either hand, slow walk and no mining, each interruption ends it until pressed again, raised to the eye in F5, C does nothing without one): worked / didn't. What happened:
 Mission 1 Found a Hearth (title Hearth: Wild, five rows, "This land is claimed." with Hearth kept, edge toast, place comes back): worked / didn't. What happened:
 Mission 2 Camp (field and kitchen and animals, Food words, Hearth: Camp, leaf, Satoshi lines, Entering/Leaving Camp, hunger every 60 s): worked / didn't. Minutes it took:
 Mission 3 Mills (Sawmill needs 4 in reach, planks 4 per log, sapling left; Stone Mill 1 per 5 s, "This needs natural stone under it."; Hamlet): worked / didn't. What happened:

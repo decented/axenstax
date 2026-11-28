@@ -808,7 +808,16 @@ pub struct InputPacket {
     /// window holds a shield (`ServerPlayer::shield_guard`), so a lying client
     /// gains nothing a modified client could not claim already.
     pub shield_raised: bool,
-    /// v104 (Tier 3 S3, C5; appended) — parallel to `block_changes`: the client's FREE CLAIM for each
+    /// v103 (pt1124, 0.2.43) — this player is looking through a spyglass: a
+    /// held right-click with a spyglass to raise (the shield's rule,
+    /// `hands::raised_item`), or the Zoom key with a spyglass in either hand
+    /// (`spyglass::look_frame`). APPENDED after `shield_raised`. Client-asserted
+    /// and harmless: the server walks the body at sneak speed with no sprint by
+    /// it (the client predicts the same, `PlayerIntent::sighting`) and relays it
+    /// as `player_flags::SIGHTING`; it never protects and never acts. The zoom
+    /// and the lens are the client's own.
+    pub spyglass_raised: bool,
+    /// v104 (Tier 3 S3, C5; appended, after `spyglass_raised` from v107) — parallel to `block_changes`: the client's FREE CLAIM for each
     /// edit (T §11.3). `true` says the client predicted this placement as free (its Place's `free`
     /// bits and the block's class, `places_client::free_here`) and took nothing for it. The server
     /// reads the claim only for a placement and decides itself: claimed free where the cell is free,
@@ -977,6 +986,10 @@ pub mod player_flags {
     /// pose. The relayed raise, from the player's latest input flag (a flags bit,
     /// no layout change); presentation only.
     pub const GUARDING: u8 = 0x10;
+    /// v103 (pt1124, 0.2.43) — looking through a spyglass: peers draw the arm
+    /// raising it to the eye (the spyglass hand, the main hand's first). From the
+    /// player's latest `InputPacket.spyglass_raised`; presentation only.
+    pub const SIGHTING: u8 = 0x20;
 }
 
 /// Per-player state as seen by other clients.
@@ -3235,7 +3248,19 @@ pub struct ServerAnnouncePacket {
 ///   `ItemAction::Hearth`, `ItemNote::NoSuchGuest` = 33, `InputPacket.edit_free`, the 29-byte
 ///   `PlaceView`), and blocks 381 to 384 are Tier 3's real blocks, not reserved stand-ins. Either
 ///   side's v102..v105 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 106;
+/// - v103 (2026-11-26, 0.2.43, pt1124): **the Spyglass.** `ToolType::Spyglass`
+///   is tool byte 13 in every item and on the avatar wire; `InputPacket`
+///   appends `spyglass_raised: bool` (the look: the server walks the body at
+///   sneak speed by it and relays it); `player_flags::SIGHTING` (0x20) is the
+///   relayed raised pose. A v102 peer decodes neither the byte nor the field, so
+///   the bump refuses it at join (`protocol_mismatch_reason`).
+/// - v107 (2026-11-26, main 0.2.43 merged into Tier 3, 0.3.1): main released v103 (0.2.43, the
+///   Spyglass) with the meanings below while Tier 3 held v106 (0.3.0, a local tester build).
+///   The merged wire takes the next number above both: every v106 meaning plus main's v103
+///   items. `InputPacket` keeps main's released order (`shield_raised`, then `spyglass_raised`),
+///   and Tier 3's `edit_free` follows them. Main's v103 peer, and Tier 3's v106 peer, are
+///   refused at join.
+pub const PROTOCOL_VERSION: u32 = 107;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3452,7 +3477,9 @@ mod tests {
         // Tier 3 dev v103 — Tier 3 S2: `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
         // Tier 3 dev v104 — Tier 3 S3: `InputPacket.edit_free`, appended.
         // v106 — main 0.2.42 merged into Tier 3: both sides' additions, above both numbers.
-        assert_eq!(super::PROTOCOL_VERSION, 106);
+        // main v103 — 0.2.43: ToolType::Spyglass (tool byte 13), InputPacket.spyglass_raised, player_flags::SIGHTING (0x20).
+        // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
+        assert_eq!(super::PROTOCOL_VERSION, 107);
     }
 
     #[test]
@@ -3686,6 +3713,7 @@ mod tests {
                 unfit: 1, hand: crate::hands::Hand::Main,
             }], held_tool: crate::protocol::HeldWire::NO_TOOL, off_id: 0, off_kind: 0, off_tool: crate::protocol::HeldWire::NO_TOOL,
             shield_raised: true,
+            spyglass_raised: true,
             edit_free: vec![true],
         };
         let bytes = bincode::serialize(&pkt).unwrap();
@@ -3808,9 +3836,9 @@ mod tests {
         // v101: each use tag then carries its hand (Main = 0).
         tail.extend_from_slice(&0u32.to_le_bytes());
         // v101: held_tool u8, off_kind u8, off_id u16, off_tool u8 and then
-        // shield_raised (a bool, one byte) close the packet (all zero in a
-        // default-built one).
-        tail.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        // shield_raised (a bool, one byte); v103: spyglass_raised (a bool) follows
+        // (all zero in a default-built one).
+        tail.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0]);
         // v104 (Tier 3 S3, C5): edit_free (u64 length + one byte a claim) closes the packet.
         tail.extend_from_slice(&1u64.to_le_bytes());
         tail.push(1);
@@ -3819,7 +3847,7 @@ mod tests {
         // `0` byte).
         let prefix = bytes.len() - tail.len();
         assert_eq!(&bytes[prefix..], &tail[..]);
-        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 6 + 8)]);
+        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 7 + 8)]);
     }
 
     #[test]
@@ -4241,7 +4269,9 @@ mod tests {
         // Tier 3 dev v103 (Tier 3 S2, the Welcome): `ItemAction::Hearth` (= 16), `HearthOp::Welcome`, `ItemNote::NoSuchGuest` (33).
         // Tier 3 dev v104 (Tier 3 S3, the free claim): `InputPacket.edit_free`, appended.
         // v106 — main 0.2.42 merged into Tier 3: both sides' additions, above both numbers.
-        assert_eq!(PROTOCOL_VERSION, 106);
+        // main v103 (0.2.43): ToolType::Spyglass (tool byte 13), InputPacket.spyglass_raised, player_flags::SIGHTING (0x20).
+        // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
+        assert_eq!(PROTOCOL_VERSION, 107);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -5703,13 +5733,14 @@ mod oc_wire_tests {
                 T::Eraser => 10,
                 T::DraftingStamp => 11,
                 T::Shield => 12,
+                T::Spyglass => 13,
             }
         }
         let all = [
             T::Pickaxe, T::Axe, T::Sword, T::Shovel, T::Bow, T::Hoe, T::FlintAndSteel,
-            T::Shears, T::FishingRod, T::Slingshot, T::Eraser, T::DraftingStamp, T::Shield,
+            T::Shears, T::FishingRod, T::Slingshot, T::Eraser, T::DraftingStamp, T::Shield, T::Spyglass,
         ];
-        let mut seen = [false; 13];
+        let mut seen = [false; 14];
         let mut bytes = std::collections::HashSet::new();
         for t in all {
             seen[place(t)] = true;
@@ -5732,7 +5763,7 @@ mod oc_wire_tests {
             }
         }
         assert!(seen.iter().all(|s| *s), "every tool type is listed");
-        assert_eq!(bytes.len(), 13, "one byte per type, whatever the material");
+        assert_eq!(bytes.len(), 14, "one byte per type, whatever the material");
         // Not a tool: no tool byte. An empty hand: the empty pair.
         for item in [crate::item::Item::Block(crate::block::TORCH), crate::item::Item::Material(crate::item::MaterialId::Stick)] {
             let wire = HeldWire::of(Some(&item));
@@ -5775,9 +5806,9 @@ mod oc_wire_tests {
             let bytes = serialize_packet(PacketType::ClientInput, &input);
             let back: InputPacket = safe_deserialize(&bytes[1..]).unwrap();
             assert_eq!(back.shield_raised, raised);
-            // v104: `edit_free` (an empty list, its u64 length) now closes the packet, so the flag is the byte
-            // before those eight: still appended right after off_tool.
-            assert_eq!(bytes[bytes.len() - 9], raised as u8, "the flag sits right after off_tool");
+            // v103 appends `spyglass_raised` after it, and v104's `edit_free` (an empty list, its u64
+            // length) closes the packet, so the flag is the byte before those nine.
+            assert_eq!(bytes[bytes.len() - 10], raised as u8, "the flag follows off_tool");
             assert_eq!(&bytes[bytes.len() - 8..], &[0u8; 8], "an empty `edit_free` closes the packet");
         }
         // The default (an input built with `..Default::default()`) is lowered.
@@ -5794,6 +5825,34 @@ mod oc_wire_tests {
         let back: PlayerState = safe_deserialize(&bincode::serialize(&state).unwrap()).unwrap();
         assert_ne!(back.flags & pf::GUARDING, 0);
         assert_eq!(bincode::serialize(&state).unwrap().len(), bincode::serialize(&PlayerState { flags: 0, ..state.clone() }).unwrap().len(), "a flags bit changes no length");
+    }
+
+    /// v103 (pt1124, 0.2.43) — `spyglass_raised` is appended after `shield_raised` (main's last field;
+    /// v107 keeps that order and Tier 3's `edit_free` follows), and
+    /// the relayed look is the 0x20 bit of `PlayerState.flags` (no layout change).
+    #[test]
+    fn the_input_packet_appends_spyglass_raised_and_the_look_is_a_flags_bit() {
+        for raised in [true, false] {
+            let input = InputPacket { spyglass_raised: raised, shield_raised: !raised, health: 20.0, ..Default::default() };
+            let bytes = serialize_packet(PacketType::ClientInput, &input);
+            let back: InputPacket = safe_deserialize(&bytes[1..]).unwrap();
+            assert_eq!((back.spyglass_raised, back.shield_raised), (raised, !raised));
+            // v107: Tier 3's `edit_free` (an empty list, its u64 length) follows it and closes the packet.
+            assert_eq!(bytes[bytes.len() - 9], raised as u8, "the flag is appended after shield_raised, before `edit_free`");
+            assert_eq!(&bytes[bytes.len() - 8..], &[0u8; 8], "an empty `edit_free` closes the packet");
+        }
+        assert!(!InputPacket::default().spyglass_raised);
+        use player_flags as pf;
+        assert_eq!(pf::SIGHTING, 0x20);
+        assert_eq!([pf::SWINGING, pf::CROUCHING, pf::ON_GROUND, pf::SEATED, pf::GUARDING].iter().fold(0, |a, b| a | b) & pf::SIGHTING, 0);
+        // The spyglass rides the held wire as tool byte 13, in either hand.
+        let spy = crate::item::Item::Tool(crate::crafting::Tool::new(crate::crafting::ToolType::Spyglass, crate::crafting::ToolMaterial::Wood));
+        let wire = HeldWire::of(Some(&spy));
+        assert_eq!(wire.tool, 13);
+        assert_eq!(wire.tool_type(), Some(crate::crafting::ToolType::Spyglass));
+        // The full-fidelity item wire round-trips it (drops, grants, the window).
+        let full = crate::inventory::item_to_wire_full(&spy);
+        assert_eq!(crate::inventory::item_from_wire_full(&full), Some(spy));
     }
 
     /// v101 — the shield's wear report is the variant appended after `GraveAt`, so no

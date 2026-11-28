@@ -282,22 +282,24 @@ fn a_protocol_100_client_is_refused_cleanly() {
 /// 0.2.42 merged into Tier 3) keeps the refusal.
 #[test]
 fn a_protocol_101_client_is_refused_cleanly() {
-    assert_eq!(protocol::PROTOCOL_VERSION, 106);
+    assert!(protocol::PROTOCOL_VERSION > 101);
     assert_refused_at_join(101);
 }
 
-/// v106 — a peer on main's released v102 (0.2.42) or on a Tier 3 dev version (102 to 105)
-/// reads the wire differently (Tier 3's packets and fields, or main's meanings), so each is
-/// refused at join with the readable reason.
+/// v107 (main 0.2.43 merged into Tier 3, 0.3.1) — a peer on main's released v102 (0.2.42) or
+/// v103 (0.2.43, the spyglass), on a Tier 3 dev version (102 to 105), or on Tier 3's v106 (0.3.0)
+/// reads the wire differently (Tier 3's packets and fields, main's meanings, or no Spyglass and
+/// no `InputPacket.spyglass_raised`), so each is refused at join with the readable reason.
 #[test]
-fn main_0_2_42_and_tier3_dev_clients_are_refused_cleanly() {
-    for old in [102, 103, 104, 105] {
+fn main_0_2_43_and_tier3_0_3_0_clients_are_refused_cleanly() {
+    assert_eq!(protocol::PROTOCOL_VERSION, 107);
+    for old in [102, 103, 104, 105, 106] {
         assert_refused_at_join(old);
     }
 }
 
 fn assert_refused_at_join(old: u32) {
-    let mut hs = start_open_server(&format!("t106-join-v{old}"), 7);
+    let mut hs = start_open_server(&format!("t107-join-v{old}"), 7);
     let client = hs.attach_test_remote();
     let mut req = build_join_request_guest("OldBuild", 0);
     req.protocol_version = old;
@@ -316,4 +318,13 @@ fn assert_refused_at_join(old: u32) {
     }
     assert!(!accepted, "v{old}: never let in");
     assert_eq!(reason, Some(protocol::protocol_mismatch_reason(old)), "v{old}");
+}
+
+/// v103 (pt1124, 0.2.43) — a protocol-102 client cannot decode a Spyglass (tool
+/// byte 13) in an item or on the avatar wire, nor the appended
+/// `InputPacket.spyglass_raised`, so it is refused at join with the readable
+/// reason, never let in.
+#[test]
+fn a_protocol_102_client_is_refused_cleanly() {
+    assert_refused_at_join(102);
 }

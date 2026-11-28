@@ -2748,6 +2748,9 @@ against the slice before allocating.
       3 wrote them. A main 0.2.42 save (footer 73, 63 fields) loads with its Cobbled Deepslate intact
       (`a_main_0_2_42_save_with_cobbled_deepslate_loads_on_the_merged_build`), a Tier 3 dev 73 save (64 fields) loads, and a
       footer-79 save is refused as one from a newer build. Protocol 106 (Spec 04).
+      Main 0.2.43 (the Spyglass) merged in for 0.3.1 at protocol 107 and changes no layout: the Spyglass is
+      `ToolType`'s appended variant 13 inside the nested item save, so a 0.2.43 save (footer 73, 63 fields) holding one
+      loads with it intact (`a_main_0_2_43_save_holding_a_spyglass_loads_on_the_merged_build`).
     - **The off-hand slot and field 63 (format 71, 2026-11-13).** A local player's off-hand item
       (`PlayerSlot.offhand: Option<ItemStack>`, beside the armour, not slot 36 of the inventory) is saved as the
       appended field 63, `WorldSave.player_offhands: Option<Vec<SavedSlot>>`, element `i` = local player `i`'s

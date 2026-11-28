@@ -94,14 +94,18 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // Protocol 102 on main (0.2.42) was recomputed by the same script and gave
     // 0fc9ceba.., 410b4826.. and 7ce3a5ed... Protocol 106 (main 0.2.42 merged into
     // Tier 3): the same script, which reproduced both the Tier 3 105 values and
-    // main's 102 values exactly, gives the 106 fence and both messages below.
+    // main's 102 values exactly, gives the 106 fence and both messages.
+    // Protocol 103 on main (0.2.43, the spyglass) was recomputed by the same script and gave
+    // 9f230059.., 762431fa.. and be243c7e... Protocol 107 (main 0.2.43 merged into Tier 3,
+    // 0.3.1): the same script, which reproduced both the Tier 3 106 values and main's 103
+    // values exactly, gives the 107 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "964fe961a10bd29e790b47d3998ab70a10c9778ba84a3ecd6e0a102dd307bca6"
+        "ca9131e581ead4619218c5a1aeb3ae187190c09838346ed346afdde4af3d7da4"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -109,7 +113,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "27c641085227a3e4f5325e050176a286f657cc4068ad3b26e3c92c669cb9ad06"
+        "ece93ce8b0aa3b8e14aaf70de477a75a24749104e9d23c0e7738b4537496eb22"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -126,7 +130,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "c33c312ae6598df31a0f945c1646b7a40ec18c65a4d243896bcec995e0142265"
+        "9fb8c011fd6676a06033ed638ee3e6dfc6edf8e92da12717cb1c1fb598631a6c"
     );
 }
 

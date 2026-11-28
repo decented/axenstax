@@ -192,18 +192,23 @@ fn a_bear_and_a_hyena_neither_chase_nor_bite_in_a_hamlet() {
             if protected {
                 hamlet(&mut h.server.world, [0, 5, 0]);
             }
-            for x in 3..=6 {
+            for x in 3..=10 {
                 h.set_block(x, 4, 1, crate::block::STONE);
             }
             h.teleport_player(0, Vec3::new(4.5, 5.0, 1.5));
             h.server.players[0].server_simulated = true;
             crate::spawn_protection::disarm(&mut h.server.players[0]);
-            let mob = entity::spawn_mob(&mut h.server.ecs, kind, Vec3::new(5.5, 5.0, 1.5));
-            h.server.ecs.get::<&mut MobAi>(mob).unwrap().state = AiState::Idle { timer: 20 };
-            crate::combat::notify_hit_bear_or_hyena(&mut h.server.ecs, mob, 0);
+            // The chase is read from a mob four blocks off: since 0.2.42 a provoked bear or hyena stops at
+            // the player's box, so one already beside the player stands still whether or not it chases.
+            let far = entity::spawn_mob(&mut h.server.ecs, kind, Vec3::new(8.5, 5.0, 1.5));
+            let near = entity::spawn_mob(&mut h.server.ecs, kind, Vec3::new(5.5, 5.0, 1.5));
+            for mob in [far, near] {
+                h.server.ecs.get::<&mut MobAi>(mob).unwrap().state = AiState::Idle { timer: 20 };
+                crate::combat::notify_hit_bear_or_hyena(&mut h.server.ecs, mob, 0);
+            }
             let health = h.server.players[0].combat.health;
             h.tick(1);
-            let chased = h.ecs().get::<&entity::Velocity>(mob).unwrap().0.x < 0.0;
+            let chased = h.ecs().get::<&entity::Velocity>(far).unwrap().0.x < 0.0;
             let bitten = h.server.players[0].combat.health < health;
             assert_eq!(chased, !protected, "{kind:?} chase");
             assert_eq!(bitten, !protected, "{kind:?} bite");
