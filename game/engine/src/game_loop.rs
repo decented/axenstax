@@ -7040,6 +7040,11 @@ impl super::GameState {
         self.world.places.standing_deeds = self.standing_deeds;
         if let Some(hs) = self.hosted_server.as_mut() {
             hs.server.standing_deeds = self.standing_deeds;
+            // Tier 3 S11 H4 (decision 11) — and its `plans_from_outside`, the same way (S6b's joiners ask it).
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                hs.server.plans_from_outside = self.plans_from_outside;
+            }
         }
         // Spec 40 — apply a pending "Reset Workshop" wipe now that the Workshop
         // world is fully loaded and we're ticking in Playing. A single platform-
@@ -11923,14 +11928,17 @@ impl super::GameState {
             {
                 let view = self.hosted_server.as_ref().map(|hs| hs.hosting_view());
                 let mut asked = None;
+                // Tier 3 S11 H4 (decisions 11, 12) — the two Plan rows, from the game's state and back.
+                let mut plans = self.hosting_plan_rows();
                 if let (Some(room), Some(hs), Some(v)) = (self.lan_host.as_ref(), self.hosted_server.as_ref(), view.as_ref())
                     && let Some(rv) = room.view(hs)
                 {
-                    asked = crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &rv, hs.occupancy(), &mut self.standing_deeds, Some(v));
+                    asked = crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &rv, hs.occupancy(), &mut self.standing_deeds, &mut plans, Some(v));
                 } else if self.lan_host.is_none() && self.online_host.is_some() {
                     // Tier 3 S2 (T §7.2): an online host has no room code to show, but the same page.
-                    asked = crate::lan_ui::draw_online_host_panel(&self.renderer.egui.ctx, &mut self.standing_deeds, view.as_ref());
+                    asked = crate::lan_ui::draw_online_host_panel(&self.renderer.egui.ctx, &mut self.standing_deeds, &mut plans, view.as_ref());
                 }
+                self.apply_hosting_plan_rows(plans);
                 if let (Some(level), Some(hs)) = (asked, self.hosted_server.as_mut()) {
                     hs.tighten_chat_level(level);
                     hs.resolve_host_seat_chat_now();
@@ -19800,6 +19808,9 @@ impl super::GameState {
             // Tier 3 S1 (§11.3) — the Hearth window stays true: closed on death, out of reach or
             // when the place goes, and the server told when a joined seat's window is gone.
             self.sync_hearth_window(pidx);
+            // Tier 3 S11 H4 (ruling R-H3b2-4) — and the Drafting Table window, by the same reach rule.
+            #[cfg(not(target_arch = "wasm32"))]
+            self.sync_drafting_window(pidx);
             // Audit 2026-09-27 / review W4 S4 — the sats-only economy dialogs
             // open only while sats are on for this server AND player (never
             // on web). Closed here, before any dialog draws.
@@ -22236,7 +22247,8 @@ impl super::GameState {
                         crate::plan_ui::PlaqueDialogOutcome::InProgress
                         | crate::plan_ui::PlaqueDialogOutcome::Closed
                         | crate::plan_ui::PlaqueDialogOutcome::TakeCopy(_)
-                        | crate::plan_ui::PlaqueDialogOutcome::ShowMine => {}
+                        | crate::plan_ui::PlaqueDialogOutcome::ShowMine
+                        | crate::plan_ui::PlaqueDialogOutcome::RefuseMark => {}
                         crate::plan_ui::PlaqueDialogOutcome::TipLink(idx) => {
                             // Spec 25 Phase 7 — route a 1-sat tip
                             // through the unified helper. The recipient

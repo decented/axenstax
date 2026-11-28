@@ -46,7 +46,7 @@ pub const MAX_FILE_BYTES: u64 = 512 * 1024;
 /// The file name extension.
 pub const FILE_EXT: &str = "axeplan";
 /// The domain of a rebuilt chain link's hash (T3).
-const LINK_DOMAIN: &[u8] = b"AxeNStax/plan-file-link/v1";
+pub(crate) const LINK_DOMAIN: &[u8] = b"AxeNStax/plan-file-link/v1";
 
 /// One generation of a Plan's lineage: the design hash its mark signed and that mark, or `None` (unmarked, or
 /// a mark that did not check out).

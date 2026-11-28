@@ -20,6 +20,7 @@ use crate::persona_store::Owner;
 use crate::plan::PlanData;
 use crate::plan_copy::{CopyRefusal, Seat};
 use crate::plan_file::{Admitted, FileRefusal, Incoming};
+use crate::plans_from_outside::{Outside, OutsideRefusal, Who};
 use crate::world::World;
 
 /// What the Table says it costs.
@@ -46,6 +47,8 @@ pub enum DrawRefusal {
     NoPaper,
     /// The Plan store could not write the body.
     NotSaved,
+    /// H4 (decisions 11, 12): `plans_from_outside` does not admit the seat, or the mark is refused here.
+    Outside(OutsideRefusal),
 }
 
 impl DrawRefusal {
@@ -59,17 +62,19 @@ impl DrawRefusal {
             DrawRefusal::NoRoom => CopyRefusal::NoRoom.words(),
             DrawRefusal::NoPaper => CopyRefusal::NoPaper.words(),
             DrawRefusal::NotSaved => CopyRefusal::NotSaved.words(),
+            DrawRefusal::Outside(r) => r.words(),
         }
     }
 }
 
 /// Decision 9 — `seat`, whose stores are `owner` under `root`, draws the folio entry `entry` at a Drafting
-/// Table: the entry's body from the Plan store, through the one admission path, then [`hold_admitted`]. The
-/// draw entry point. Returns the Plan as held.
+/// Table: the entry's body from the Plan store, through the one admission path, then [`hold_admitted`] (which
+/// asks `outside`). The draw entry point. Returns the Plan as held.
 pub fn draw_from_folio(
     world: &mut World,
     seat: Seat<'_>,
     entry: &crate::folio::FolioEntry,
+    outside: &Outside,
     root: &Path,
     owner: Owner,
 ) -> Result<PlanData, DrawRefusal> {
@@ -86,26 +91,29 @@ pub fn draw_from_folio(
     // T3, T4, T5 — the folio's body and mark set are never trusted: the same path a file takes.
     let admitted = crate::plan_file::admit(Incoming { plan: body, mark: entry.mark, ancestors: entry.ancestors.clone() })
         .map_err(DrawRefusal::NotAdmitted)?;
-    hold_admitted(world, seat, admitted, root, owner)
+    hold_admitted(world, seat, admitted, outside, root, owner)
 }
 
 /// Decision 9 — the tail every Drafting Table action ends in, for a Plan already admitted (a folio draw, or
 /// H3b-2's opened file): room, paper and a checked store write, then the debit, the bag, the mark's row
 /// (`plan_file::record`) and the folio entry for `owner`. Nothing changes unless every check passes.
 ///
-/// "Bring Plans in" is asked before an opened file reaches here (`plan_file_action::open_bytes`); a folio draw
-/// is NOT gated by it (the limit reads "from files"): ungated pending a session ruling (H3b-2 notes).
-/// GATE: H4 (refused marks, `plans_from_outside`) checks here, before payment.
+/// The gates (ruling R-H3b2-1, two separate ones): "Bring Plans in" is asked before an opened file reaches here
+/// (`plan_file_action::open_bytes`), and never of a folio draw. Here, first, before room, paper or the store:
+/// `outside` (H4) — `plans_from_outside` for this local seat (decision 11) and the refused marks as they are
+/// now (decision 12), on the marks that passed admission (its own and every carried ancestor's).
 pub fn hold_admitted(
     world: &mut World,
     seat: Seat<'_>,
     admitted: Admitted,
+    outside: &Outside,
     root: &Path,
     owner: Owner,
 ) -> Result<PlanData, DrawRefusal> {
     if !seat.may_take() {
         return Err(DrawRefusal::NotNow);
     }
+    outside.check(Who::local(seat.index), &admitted).map_err(DrawRefusal::Outside)?;
     let slot = seat.slot;
     if slot.inventory.free_slot_count() == 0 {
         return Err(DrawRefusal::NoRoom);

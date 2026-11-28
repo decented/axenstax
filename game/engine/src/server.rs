@@ -1254,6 +1254,12 @@ pub struct GameServer {
     /// dedicated server's is `--standing-deeds`; a `--no-lend` host's is its host client's panel
     /// choice; a lent world's is written by the host client itself (see `sync_places_creative`).
     pub standing_deeds: u8,
+    /// Tier 3 S11 H4 (decision 11) — the operator's `plans_from_outside`: who may bring a Plan in from outside
+    /// (a file open or a folio draw). `anyone` here (a home host's default, which its game hands in each tick);
+    /// a dedicated server sets `host` unless asked otherwise (`plans_from_outside::dedicated_choice`). A server
+    /// policy, never world state.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub plans_from_outside: crate::plans_from_outside::PlansFromOutside,
     /// Living world Tier 2 S5 — is this world open to joiners (a lending host, a
     /// dedicated server, a `--no-lend` host)? Only time it is open counts toward
     /// a Plot owner's 60 days (`succession`): a local-only authority
@@ -1498,6 +1504,8 @@ impl GameServer {
             column_refill_per_tick: 0,
             lent: false,
             standing_deeds: crate::places::standing::DEFAULT_STANDING_DEEDS,
+            #[cfg(not(target_arch = "wasm32"))]
+            plans_from_outside: crate::plans_from_outside::PlansFromOutside::HOME,
             open_to_joiners: true,
             succession_clock: None,
             bloom: crate::bloom::BloomField::new(),

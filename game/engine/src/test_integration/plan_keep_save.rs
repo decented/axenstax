@@ -113,6 +113,7 @@ fn draws_village_line(w: &World, cell: Cell) -> bool {
         offer: crate::plan_ui::CopyOffer::Nothing,
         maker_lines: Vec::new(),
         claim: false,
+        refuse: None,
     };
     assert!(view.plaque.is_some(), "{cell:?} has its row");
     let ctx = egui::Context::default();

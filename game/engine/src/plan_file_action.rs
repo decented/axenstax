@@ -185,6 +185,7 @@ pub fn open_bytes(
     ask: &Ask,
     here: &Here,
     household: &Household,
+    outside: &crate::plans_from_outside::Outside,
     root: &Path,
     owner: Owner,
 ) -> Result<PlanData, &'static str> {
@@ -195,5 +196,5 @@ pub fn open_bytes(
     still_holds(ask, here, household)?;
     let incoming = crate::plan_file::decode(&read.map_err(|r| r.words())?).map_err(|r| r.words())?;
     let admitted = crate::plan_file::admit(incoming).map_err(|r| r.words())?;
-    crate::drafting::hold_admitted(world, seat, admitted, root, owner).map_err(|r| r.words())
+    crate::drafting::hold_admitted(world, seat, admitted, outside, root, owner).map_err(|r| r.words())
 }

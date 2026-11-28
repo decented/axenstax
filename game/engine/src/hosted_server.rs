@@ -10474,10 +10474,11 @@ pub(crate) mod tests {
     fn the_hosting_panel_reaches_every_built_operator_control() {
         use crate::comms::CommsLevel;
         use crate::hosting_panel::{self as panel, Control};
-        // The built set is §7.7's: sign-in, the allow and block lists, chat level, standing_deeds.
+        // The built set is §7.7's: sign-in, the allow and block lists, chat level, standing_deeds, and (Tier 3
+        // S11 H4) plans_from_outside and the refused marks.
         assert_eq!(
             panel::CONTROLS.map(Control::label),
-            ["Sign-in", "Allow list", "Block list", "Chat level", "Deeds to become of a place"]
+            ["Sign-in", "Allow list", "Block list", "Chat level", "Deeds to become of a place", "Plans from outside", "Refused marks"]
         );
 
         let mut hs = start_room_test_server("hosting-panel", 1);

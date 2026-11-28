@@ -225,6 +225,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "drafting_table.rs"]
     mod drafting_table;
+    // Tier 3 S11 H4 — a refused mark at an open plaque window; the Drafting Table window's reach.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "refused_marks.rs"]
+    mod refused_marks;
     // Tier 3 S6a F3c — the plaque-window tests F3b left: the joined small window, the commit recheck, licences.
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window_more.rs"]

@@ -10,19 +10,22 @@
 //! A mark is shown as two words ([`two_words`]), never as hex. "Show this is mine" signs [`claim_message`]
 //! (its own domain, `AxeNStax/plan-claim/v1`), so a mark signature never passes as a claim, nor a claim as a mark.
 //!
-//! The types, the two messages and the two words compile on every target, so a web build decodes a Plan that
-//! carries a mark key. Signing, verifying, key generation and the secrets file are native only (T8: the web makes
+//! The types and the two words compile on every target, so a web build decodes a Plan that carries a mark key.
+//! The two messages (with their domains), signing, verifying, key generation and the secrets file are native only
+//! (H4: the domains are forbidden markers of the web bundle, `tools/smoke/forbidden-symbol.mjs`) (T8: the web makes
 //! and verifies no marks). Nothing here is on an authority tick: key generation and the file belong to the
 //! capturing client.
 
 
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use sha2::{Digest, Sha256};
 
 /// The domain of the mark's signed message (B §3.2).
+#[cfg(not(target_arch = "wasm32"))]
 pub const MARK_DOMAIN: &[u8] = b"AxeNStax/plan-mark/v1";
 /// The domain of a claim's signed message (decision 7).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the web signs no claims (decision 13)
+#[cfg(not(target_arch = "wasm32"))] // the web signs no claims (decision 13)
 pub const CLAIM_DOMAIN: &[u8] = b"AxeNStax/plan-claim/v1";
 
 /// A Plan's mark key: the x-only public key of the pair made for that one Plan. Never shown as hex; see
@@ -39,6 +42,7 @@ pub struct Mark {
 }
 
 /// `SHA-256("AxeNStax/plan-mark/v1" || design hash)`: what a mark signs.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn mark_message(design_hash: &[u8; 32]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(MARK_DOMAIN);
@@ -50,7 +54,7 @@ pub fn mark_message(design_hash: &[u8; 32]) -> [u8; 32] {
 /// claimant key)`: what "Show this is mine" signs with the mark's secret. Every field is 32 bytes, so no two
 /// different claims share a message. The nonce is the host's, fresh per request; the world session id names
 /// the world session the claim is for; the claimant key is the claiming persona's x-only key.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the web signs no claims (decision 13)
+#[cfg(not(target_arch = "wasm32"))] // the web signs no claims (decision 13)
 pub fn claim_message(
     nonce: &[u8; 32],
     mark: &MarkKey,
@@ -300,8 +304,6 @@ mod native {
         v.try_into().ok()
     }
 
-    // BRIDGE: `len`, `is_empty` and `keys` are H3's folio; remove the allow there.
-    #[cfg_attr(not(test), allow(dead_code))]
     impl MarkSecrets {
         /// Read `path`: missing, unreadable, larger than [`MAX_SECRETS_BYTES`] or not a file this game wrote,
         /// it starts empty. A row whose secret does not make its own key is dropped; past [`MAX_SECRET_ROWS`]
@@ -350,15 +352,18 @@ mod native {
             self.rows.iter().find(|(k, _)| k == key).map(|(_, s)| s)
         }
 
+        #[cfg(test)]
         pub fn len(&self) -> usize {
             self.rows.len()
         }
 
+        #[cfg(test)]
         pub fn is_empty(&self) -> bool {
             self.rows.is_empty()
         }
 
         /// The kept keys, oldest first.
+        #[cfg(test)]
         pub fn keys(&self) -> impl Iterator<Item = &MarkKey> {
             self.rows.iter().map(|(k, _)| k)
         }

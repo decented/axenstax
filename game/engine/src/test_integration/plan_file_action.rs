@@ -79,7 +79,7 @@ fn open_refused(w: &mut World, s: &mut PlayerSlot, bytes: &[u8], ask: &Ask, here
     let pk = h.child.to_bytes();
     let (before, marks, makers, folio) = (window(s), w.plan_tables.marks.clone(), w.plan_tables.makers.clone(), folio_bytes(dir, &pk));
     let me = h.me();
-    let got = open_bytes(w, survival(s), Ok(bytes.to_vec()), ask, here, h.rig.store.household(), dir, me);
+    let got = open_bytes(w, survival(s), Ok(bytes.to_vec()), ask, here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), dir, me);
     assert_eq!(got.map(|_| ()), Err(want), "{here:?}");
     assert_eq!(window(s), before, "{want}: nothing taken, nothing added");
     assert_eq!((&w.plan_tables.marks, &w.plan_tables.makers), (&marks, &makers), "{want}: no row");
@@ -139,7 +139,7 @@ fn a_denied_file_action_and_a_stale_picker_result_change_nothing() {
     let FileDialogResult::PlanToOpen(read) = read_plan(&path, gate(ask, seen.clone(), h.rig.paths.clone())) else {
         panic!("control: the worker reads");
     };
-    let held = open_bytes(&mut b, survival(&mut s), read, &ask, &here, h.rig.store.household(), &dir, me).expect("opened");
+    let held = open_bytes(&mut b, survival(&mut s), read, &ask, &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me).expect("opened");
     assert_eq!(paper_held(&s), 1, "one paper");
     assert_eq!(plans(&s), vec![held.clone()]);
     assert_eq!((held.name.clone(), design_hash(&held), held.mark), (name_of(&design_hash(&plan)), design_hash(&plan), plan.mark));
@@ -258,7 +258,7 @@ fn a_derivative_carries_its_parents_marks_through_file_and_folio() {
     let mut b = World::new();
     let mut s = seat();
     s.inventory.set_slot(0, Some(paper(4)));
-    let in_b = open_bytes(&mut b, survival(&mut s), Ok(bytes), &ask, &here, h.rig.store.household(), &dir, me).expect("opened");
+    let in_b = open_bytes(&mut b, survival(&mut s), Ok(bytes), &ask, &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me).expect("opened");
     assert_eq!((design_hash(&in_b), in_b.mark), (d_child, child.mark));
     assert_eq!(checked_row(&b, &in_b).ancestors, lineage, "the parent's mark arrived with the file");
     assert!(crate::plan_mark::verify_mark(&parent_mark, &d_parent), "and verifies against the parent's design");
@@ -268,7 +268,7 @@ fn a_derivative_carries_its_parents_marks_through_file_and_folio() {
     let entry = folio::load(&dir, me).entries().iter().rev().find(|e| e.design_hash == d_child).cloned().expect("the entry");
     assert_eq!((entry.mark.map(|m| m.key), entry.ancestors.clone()), (child.mark, lineage.clone()), "the folio keeps the ancestry");
     let mut c = World::new();
-    let in_c = crate::drafting::draw_from_folio(&mut c, survival(&mut s), &entry, &dir, me).expect("drawn");
+    let in_c = crate::drafting::draw_from_folio(&mut c, survival(&mut s), &entry, &crate::plans_from_outside::Outside::open(), &dir, me).expect("drawn");
     assert_eq!((design_hash(&in_c), in_c.mark), (d_child, child.mark));
     assert_eq!(checked_row(&c, &in_c).ancestors, lineage, "the parent's mark arrived with the draw");
     assert_eq!(in_c.derivation_chain[0].plan_hash, link_hash(&d_parent));
@@ -301,14 +301,14 @@ fn naming_a_copy_then_exporting_and_drawing_it() {
     let mut b = World::new();
     let mut s = seat();
     s.inventory.set_slot(0, Some(paper(4)));
-    let in_b = open_bytes(&mut b, survival(&mut s), Ok(bytes), &here.ask(0, Way::In), &here, h.rig.store.household(), &dir, me).expect("opened");
+    let in_b = open_bytes(&mut b, survival(&mut s), Ok(bytes), &here.ask(0, Way::In), &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me).expect("opened");
     assert_eq!((in_b.name.as_str(), design_hash(&in_b), in_b.mark), (generated.as_str(), design_hash(&plan), plan.mark));
 
     let folio_file = folio_bytes(&dir, &h.child.to_bytes());
     assert!(!contains(&folio_file, b"Secret Den"), "no typed name in the folio");
     let entry = folio::load(&dir, me).entries().last().cloned().expect("the open's entry");
     let mut c = World::new();
-    let in_c = crate::drafting::draw_from_folio(&mut c, survival(&mut s), &entry, &dir, me).expect("drawn");
+    let in_c = crate::drafting::draw_from_folio(&mut c, survival(&mut s), &entry, &crate::plans_from_outside::Outside::open(), &dir, me).expect("drawn");
     assert_eq!(in_c.name, generated, "drawn by its generated name");
     assert!(!format!("{in_c:?}").contains("Secret Den"));
 }

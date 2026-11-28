@@ -39,9 +39,24 @@ pub(super) fn named_capture(w: &mut World, x0: i32, n: i32, name: &str, dir: &st
     plan
 }
 
-/// Seat `s` (index 0, native) draws `entry` in `w`.
+/// Seat `s` (index 0, native) draws `entry` in `w` (a world open to Plans from outside, nothing refused).
 fn draw(w: &mut World, s: &mut PlayerSlot, mode: PlayMode, entry: &FolioEntry, dir: &std::path::Path, owner: Owner) -> Result<PlanData, DrawRefusal> {
-    drafting::draw_from_folio(w, Seat { slot: s, index: 0, mode, web: false }, entry, dir, owner)
+    draw_under(w, s, 0, mode, entry, &crate::plans_from_outside::Outside::open(), dir, owner)
+}
+
+/// Local seat `index` (native) draws `entry` in `w` under `outside`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_under(
+    w: &mut World,
+    s: &mut PlayerSlot,
+    index: usize,
+    mode: PlayMode,
+    entry: &FolioEntry,
+    outside: &crate::plans_from_outside::Outside,
+    dir: &std::path::Path,
+    owner: Owner,
+) -> Result<PlanData, DrawRefusal> {
+    drafting::draw_from_folio(w, Seat { slot: s, index, mode, web: false }, entry, outside, dir, owner)
 }
 
 pub(super) fn seat() -> PlayerSlot {

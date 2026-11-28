@@ -599,6 +599,8 @@ pub enum PlaqueDialogOutcome {
     TakeCopy(crate::plan_copy::Shown),
     /// Tier 3 S11 H2 (decision 7) — "Show this is mine" was pressed for the mark this plaque carries.
     ShowMine,
+    /// Tier 3 S11 H4 (decision 12) — the host pressed "Refuse this mark" for the mark this plaque carries.
+    RefuseMark,
 }
 
 /// The copy button's words (decision 10).
@@ -632,6 +634,8 @@ pub struct PlaqueRects {
     pub tips: Vec<egui::Rect>,
     /// Tier 3 S11 H2 — the "Show this is mine" button, when offered.
     pub claim: Option<egui::Rect>,
+    /// Tier 3 S11 H4 — the host's "Refuse this mark" button, when offered.
+    pub refuse: Option<egui::Rect>,
     /// Whether this frame actually painted the window's offer: not egui's invisible sizing pass (a window's
     /// first-ever frame) and not a pass egui will discard (review 3 of S6a, finding 4), with the button and
     /// its price line laid out whole inside the window's clip (review of F6, finding 2: a viewport too short
@@ -716,6 +720,9 @@ pub struct PlaqueView<'a> {
     pub maker_lines: Vec<String>,
     /// Decision 7 — "Show this is mine" is offered to this seat.
     pub claim: bool,
+    /// Tier 3 S11 H4 (decision 12) — the host's "Refuse this mark" button's words, when this seat is the host
+    /// and the plaque carries a mark not already refused (native only; the web reads no marks: always `None`).
+    pub refuse: Option<&'static str>,
 }
 
 /// The smallest the scrolling lineage may be (points).
@@ -954,6 +961,13 @@ fn draw_lineage(
             rects.claim = Some(resp.rect);
             if sense.senses_click() && resp.clicked() {
                 *outcome = PlaqueDialogOutcome::ShowMine;
+            }
+        }
+        if let Some(words) = view.refuse {
+            let resp = ui.add(egui::Button::new(egui::RichText::new(words).size(12.0)).sense(sense));
+            rects.refuse = Some(resp.rect);
+            if sense.senses_click() && resp.clicked() {
+                *outcome = PlaqueDialogOutcome::RefuseMark;
             }
         }
         ui.add_space(8.0);
@@ -1328,7 +1342,7 @@ mod tests {
     }
 
     fn view<'a>(plaque: Option<&'a crate::plan::ArchitectPlaqueData>, offer: CopyOffer) -> PlaqueView<'a> {
-        PlaqueView { plaque, tip_eligible: true, tips_visible: true, procgen_source: false, counts: None, offer, maker_lines: Vec::new(), claim: false }
+        PlaqueView { plaque, tip_eligible: true, tips_visible: true, procgen_source: false, counts: None, offer, maker_lines: Vec::new(), claim: false, refuse: None }
     }
 
     fn seats() -> Vec<crate::screen::ViewportRect> {

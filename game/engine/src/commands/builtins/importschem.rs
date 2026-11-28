@@ -209,6 +209,79 @@ mod tests {
     /// persona (or machine-wide, for a seat with none) the command is refused with the limit's own line, the
     /// file is never opened (the read counter does not move) and nothing is added; "send Plans out" being off
     /// does not stop it (the two are independent); allowed, the same file imports.
+    /// Ruling R-H3b2-3 — the real `/import` path: `execute` asks "Bring Plans in" for the seat that typed it
+    /// (`plan_file_action::plans_in_now`, this computer's household) before it reads. With an admin's record
+    /// turning it off machine-wide (seat 1 plays as no persona), the command is refused with the limit's words
+    /// and the file is never opened; with the household gone, the same command imports it. Writes this
+    /// process's machine household, so it runs alone (ignored; by name, single threaded).
+    #[test]
+    #[ignore = "writes this process's machine household; run alone by name, --test-threads=1"]
+    fn the_import_command_is_refused_when_bring_plans_in_is_off() {
+        use crate::admin::test_rig::Rig;
+        use crate::admin::{AdminPaths, Body};
+        use crate::capability::Limit;
+        use crate::plan_file_action::NO_PLANS_IN;
+        let profile = crate::data_dir::profile_dir();
+        let clear = || {
+            for f in ["admin.json", "grants.json", "household.lock"] {
+                let _ = std::fs::remove_file(profile.join(f));
+            }
+        };
+        clear();
+        let dir = std::env::temp_dir().join(format!("axenstax-import-execute-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = file(&dir, "shed.schem", &schem(2, 1, 1, 2));
+        let reads = || crate::schematic::SCHEM_FILE_READS.with(|c| c.get());
+        let mut world = World::new();
+        let typed = |world: &mut World| {
+            let (mut t, mut st, mut creative) = (0u32, 4u32, false);
+            let mut players = vec![
+                PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 0.5),
+                PlayerSlot::new(1, glam::Vec3::new(2.0, 70.0, 0.0), 0.5),
+            ];
+            let mut log = Vec::new();
+            let (mut ch, mut ev, mut ps) = (false, false, false);
+            let reg = CommandRegistry::new();
+            let mut ctx = CommandContext {
+                world,
+                world_time: &mut t,
+                world_time_step: &mut st,
+                is_creative: &mut creative,
+                play_mode: &mut crate::play_mode::PlayMode::Survival,
+                seed: 42,
+                world_name: "test",
+                players: &mut players,
+                player_idx: 1,
+                op_level: OpLevel::None,
+                current_tick: 0,
+                log: &mut log,
+                registry: &reg,
+                cheats_used_marker: &mut ch,
+                ever_creative_marker: &mut ev,
+                pure_survival_broken_marker: &mut ps,
+            };
+            let r = ImportSchemCommand.execute(&mut ctx, &[good.to_string_lossy().into_owned()]);
+            (r, log.iter().map(|l| l.text.clone()).collect::<Vec<_>>())
+        };
+
+        let mut rig = Rig::over(AdminPaths::for_this_machine());
+        let admin = nostr::Keys::generate();
+        rig.claim(&admin).unwrap();
+        rig.add(&admin, Body::Limits { subject: None, off: [Limit::PlansIn].into(), guests: None }).unwrap();
+        let before = reads();
+        let (r, log) = typed(&mut world);
+        assert!(matches!(r, CommandResult::Error(ref m) if m == NO_PLANS_IN), "{r:?}");
+        assert!(log.iter().any(|l| l == NO_PLANS_IN), "{log:?}");
+        assert_eq!(reads(), before, "refused before the file was read");
+        assert!(world.plan_registry.find_by_plan_name("shed").is_none(), "nothing added");
+
+        clear();
+        let (r, _) = typed(&mut world);
+        assert!(matches!(r, CommandResult::Success), "with no household the same command imports: {r:?}");
+        assert_eq!(reads(), before + 1, "and reads the file once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_import_command_obeys_bring_plans_in_and_reads_nothing_when_denied() {
         use crate::admin::test_rig::Rig;

@@ -404,6 +404,9 @@ fn open_world_with(
     standing_deeds_env: Option<&str>,
 ) -> Result<HostedServer, String> {
     let standing_deeds = crate::server_main::standing_deeds_from(args, standing_deeds_env)?;
+    // Tier 3 S11 decision 11 — a Keep is a server with no host seat: the dedicated default, `host`.
+    let plans_from_outside =
+        crate::plans_from_outside::dedicated_choice(args, std::env::var(crate::plans_from_outside::ENV).ok().as_deref())?;
     // A world saved by a newer engine is refused before anything loads or
     // writes it (Spec 02 §8.4).
     if let Some(why) = crate::save::world_open_refusal(world) {
@@ -418,6 +421,7 @@ fn open_world_with(
     let seed = crate::save::load_world_meta(world).seed;
     let mut hs = HostedServer::start_keep_world(world.to_string(), seed, max_players.max(1), joined)?;
     hs.server.standing_deeds = standing_deeds;
+    hs.server.plans_from_outside = plans_from_outside;
     hs.server.set_sim_distance(crate::server_stream::DEFAULT_SIM_DISTANCE);
     hs.set_chunk_sync(crate::chunk_push::ChunkSync::Touched);
     crate::server_main::settle_pop_secret(world, &mut hs.server);

@@ -44,6 +44,14 @@ impl Rig {
         Rig { dir, paths, store, clock: 0 }
     }
 
+    /// A rig over `paths` as they are (this process's machine household, for a test that drives a path which
+    /// asks `AdminPaths::for_this_machine`; such a test is `#[ignore]`d and run alone, never in parallel).
+    pub(crate) fn over(paths: AdminPaths) -> Rig {
+        let dir = paths.user.parent().map(Path::to_path_buf).unwrap_or_default();
+        let store = HouseholdStore::open(paths.clone());
+        Rig { dir, paths, store, clock: 0 }
+    }
+
     /// The game closes and opens again: its `Once` grants end (D-G4a-1), and a new store opens
     /// over the same files.
     pub(crate) fn restart(&mut self) {

@@ -79,11 +79,12 @@ impl GameState {
         let here = self.plan_file_here();
         let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
         let mode = self.play_mode;
-        let Some(slot) = self.players.get_mut(ask.seat) else { return action::SOMEONE_ELSE_NOW.to_string() };
-        let seat = Seat::local(slot, ask.seat, mode);
         let root = crate::data_dir::data_root();
         let owner = crate::plan_tables::seat_owner(ask.seat);
-        match action::open_bytes(&mut self.world, seat, read, &ask, &here, store.household(), &root, owner) {
+        let outside = self.outside_now();
+        let Some(slot) = self.players.get_mut(ask.seat) else { return action::SOMEONE_ELSE_NOW.to_string() };
+        let seat = Seat::local(slot, ask.seat, mode);
+        match action::open_bytes(&mut self.world, seat, read, &ask, &here, store.household(), &outside, &root, owner) {
             Ok(_) => action::OPENED_FROM_FILE.to_string(),
             Err(why) => why.to_string(),
         }
@@ -98,6 +99,18 @@ impl GameState {
         self.players[pidx].open_drafting = Some(TableWindow { cell, folio, signed_in, builder, line: None });
         if pidx == 0 {
             self.release_cursor();
+        }
+    }
+
+    /// Ruling R-H3b2-4 — once a frame per seat: the Drafting Table window closes when its seat died, walked out
+    /// of the reach a container window uses (`container_window::container_in_reach`, as the Hearth window's), or
+    /// the table is gone.
+    pub(crate) fn sync_drafting_window(&mut self, pidx: usize) {
+        let Some(cell) = self.players[pidx].open_drafting.as_ref().map(|w| w.cell) else { return };
+        let in_reach = crate::container_window::container_in_reach(self.players[pidx].player.eye_pos(), [cell.0, cell.1, cell.2]);
+        let stands = self.world.get_block(cell.0, cell.1, cell.2) == crate::block::DRAFTING_TABLE;
+        if self.players[pidx].is_dead() || !in_reach || !stands {
+            self.close_drafting_window(pidx);
         }
     }
 
@@ -154,8 +167,9 @@ impl GameState {
         let owner = crate::plan_tables::seat_owner(pidx);
         let root = crate::data_dir::data_root();
         let mode = self.play_mode;
+        let outside = self.outside_now();
         let seat = Seat::local(&mut self.players[pidx], pidx, mode);
-        let drawn = crate::drafting::draw_from_folio(&mut self.world, seat, &entry, &root, owner);
+        let drawn = crate::drafting::draw_from_folio(&mut self.world, seat, &entry, &outside, &root, owner);
         // The window lists the folio as it now stands (the draw's entry now names the drawn body).
         if let Some(w) = self.players[pidx].open_drafting.as_mut() {
             w.folio = crate::folio::load(&root, owner);
@@ -204,6 +218,56 @@ impl GameState {
                 let rx = crate::native_file_dialog::spawn_dialog(FileDialogRequest::SavePlan { bytes, gate });
                 self.plan_files.pending = Some((ask, rx));
             }
+        }
+    }
+
+    /// H4 (decisions 11, 12) — this world's `<world dir>/refused-marks.txt`.
+    pub(crate) fn refused_marks_path(&self) -> std::path::PathBuf {
+        crate::refused_marks::path(&crate::save::world_dir(&self.world_name))
+    }
+
+    /// H4 — the gate a Plan from outside passes, as it is at this action: the host's `plans_from_outside` and
+    /// the refused marks read again now (a file past its bound, or unreadable, keeps the last good list).
+    pub(crate) fn outside_now(&mut self) -> crate::plans_from_outside::Outside {
+        let path = self.refused_marks_path();
+        let refused = self.refused_marks.now(&path).clone();
+        crate::plans_from_outside::Outside { policy: self.plans_from_outside, refused }
+    }
+
+    /// H4 (decision 12) — the host adds `refusal` to this world's list (the hosting panel's entry box, the
+    /// plaque window's button). What to tell the host.
+    pub(crate) fn refuse_mark(&mut self, refusal: crate::refused_marks::Refusal) -> &'static str {
+        let path = self.refused_marks_path();
+        match crate::refused_marks::add(&mut self.refused_marks, &path, refusal) {
+            Ok(said) | Err(said) => said,
+        }
+    }
+
+    /// H4 — the hosting panel's two Plan rows, from the game's state.
+    pub(crate) fn hosting_plan_rows(&self) -> crate::hosting_panel::PlanRows {
+        crate::hosting_panel::PlanRows {
+            policy: self.plans_from_outside,
+            draft: self.refuse_draft.0.clone(),
+            refused: self.refused_marks.last().lines().iter().map(crate::refused_marks::Refusal::shown).collect(),
+            line: self.refuse_draft.1,
+            asked: false,
+        }
+    }
+
+    /// H4 — the rows back from a frame of the panel: the policy chosen, the box's text, and a "Refuse" press
+    /// (two words or hex added to this world's list; anything else is answered and changes nothing).
+    pub(crate) fn apply_hosting_plan_rows(&mut self, rows: crate::hosting_panel::PlanRows) {
+        self.plans_from_outside = rows.policy;
+        self.refuse_draft.0 = rows.draft;
+        if rows.asked {
+            let said = match crate::refused_marks::parse_line(&self.refuse_draft.0) {
+                Some(refusal) => self.refuse_mark(refusal),
+                None => crate::refused_marks::NOT_A_MARK,
+            };
+            if said == crate::refused_marks::ADDED {
+                self.refuse_draft.0.clear();
+            }
+            self.refuse_draft.1 = Some(said);
         }
     }
 

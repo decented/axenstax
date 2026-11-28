@@ -19,6 +19,11 @@ pub(crate) fn painted(output: &egui::FullOutput) -> Vec<String> {
 
 /// The page drawn by its real code, as the text a frame painted.
 pub(crate) fn drawn(view: Option<&HostingView>, deeds: &mut u8) -> Vec<String> {
+    drawn_with(view, deeds, &mut PlanRows::default())
+}
+
+/// [`drawn`], with the Plan rows' state `plans` (read back after the frames).
+pub(crate) fn drawn_with(view: Option<&HostingView>, deeds: &mut u8, plans: &mut PlanRows) -> Vec<String> {
     let ctx = egui::Context::default();
     let mut last = Vec::new();
     for _ in 0..3 {
@@ -28,7 +33,7 @@ pub(crate) fn drawn(view: Option<&HostingView>, deeds: &mut u8) -> Vec<String> {
         };
         last = painted(&ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                draw_page(ui, view, deeds);
+                draw_page(ui, view, deeds, plans);
             });
         }));
     }
@@ -112,4 +117,38 @@ fn the_pages_lines_carry_no_money_word_and_claim_no_host_proof() {
             assert!(!lower.contains(claim), "{text:?} claims {claim:?}");
         }
     }
+}
+
+/// Tier 3 S11 H4 (decisions 11, 12; T6) — the two Plan rows are drawn with or without the world at hand: the
+/// three `plans_from_outside` choices, the refused list as two words (never hex), the entry box's button, and
+/// the plain words that two words refuse broadly and that a maker can strip ancestry and an unmarked Plan
+/// escapes.
+#[test]
+fn the_plan_rows_say_their_limits_and_show_marks_as_two_words() {
+    use crate::plans_from_outside::PlansFromOutside;
+    let key = crate::plan_mark::MarkKey([0x21; 32]);
+    let refusal = crate::refused_marks::Refusal::Key(key);
+    for view in [None, Some(view(CommsLevel::Anyone, AllowView::Open, 0))] {
+        let mut rows = PlanRows { refused: vec![refusal.shown()], ..PlanRows::default() };
+        let text = drawn_with(view.as_ref(), &mut 2, &mut rows);
+        for line in [
+            crate::plans_from_outside::LABEL,
+            crate::plans_from_outside::HINT,
+            crate::refused_marks::LABEL,
+            crate::refused_marks::BROAD_NOTE,
+            crate::refused_marks::LIMIT_NOTE,
+            REFUSE,
+        ]
+        .into_iter()
+        .chain(PlansFromOutside::ALL.map(PlansFromOutside::shown))
+        {
+            assert!(text.iter().any(|t| t == line), "{line:?} is drawn: {text:?}");
+        }
+        assert!(text.iter().any(|t| t == &crate::plan_mark::two_words(&key)), "the mark as two words: {text:?}");
+        assert!(!text.iter().any(|t| t.contains(&hex::encode(key.0))), "never as hex");
+        assert_eq!(rows.policy, PlansFromOutside::HOME, "a frame with no click changes nothing");
+        assert!(!rows.asked);
+    }
+    let mut empty = PlanRows::default();
+    assert!(drawn_with(None, &mut 2, &mut empty).iter().any(|t| t == NONE_REFUSED));
 }

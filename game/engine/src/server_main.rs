@@ -62,6 +62,10 @@ struct ServerConfig {
     /// guest of a place, 1 to 4. Set by [`boot_preflight`], which refuses to start on any other
     /// value. A server policy: handed to the server at boot, never written into a world.
     standing_deeds: u8,
+    /// `--plans-from-outside` / `AXENSTAX_PLANS_FROM_OUTSIDE` (Tier 3 S11 decision 11): who may bring a Plan
+    /// in from outside, `host` unless asked. Set by [`boot_preflight`], which refuses to start on any other
+    /// word. A server policy: handed to the server at boot, never written into a world.
+    pub(crate) plans_from_outside: crate::plans_from_outside::PlansFromOutside,
 }
 
 /// The pace the operator asked for (`--pace sprint|steady|saga`, else `AXENSTAX_PACE`),
@@ -190,6 +194,7 @@ fn parse_config(args: &[String]) -> ServerConfig {
         chunk_sync,
         new_pace: None,
         standing_deeds: crate::places::standing::DEFAULT_STANDING_DEEDS,
+        plans_from_outside: crate::plans_from_outside::PlansFromOutside::DEDICATED,
     }
 }
 
@@ -478,6 +483,8 @@ fn boot_preflight(args: &[String], dir: &std::path::Path, env: &BootEnv) -> Resu
     let mut cfg = parse_config(args);
     cfg.new_pace = pace_choice(args)?;
     cfg.standing_deeds = standing_deeds_choice(args)?;
+    cfg.plans_from_outside =
+        crate::plans_from_outside::dedicated_choice(args, std::env::var(crate::plans_from_outside::ENV).ok().as_deref())?;
 
     // v66 — the addresses WebSocket joins must be addressed to (relay
     // protection, Spec 08 §9.0.1 T-JOIN-RELAY). A typo or no address at all
@@ -1090,6 +1097,8 @@ pub fn run(args: &[String]) {
     hs.server.set_sim_distance(cfg.sim_distance);
     // Tier 3 T §7.2 — the operator's standing-deeds policy (never written into the world).
     hs.server.standing_deeds = cfg.standing_deeds;
+    // Tier 3 S11 decision 11 — and its `plans_from_outside` (default `host` on a dedicated server).
+    hs.server.plans_from_outside = cfg.plans_from_outside;
     // Phase B2a — which chunks joiners are pushed (out to the sim distance).
     hs.set_chunk_sync(cfg.chunk_sync);
     settle_pop_secret(&cfg.world, &mut hs.server);
@@ -1109,6 +1118,7 @@ pub fn run(args: &[String]) {
     log::info!("  sim dist.  : {} columns", cfg.sim_distance);
     log::info!("  chunk sync : {:?}", cfg.chunk_sync);
     log::info!("  deeds      : {} different deeds make a guest of a place", cfg.standing_deeds);
+    log::info!("  plans in   : {} may bring Plans in from outside", cfg.plans_from_outside.word());
     match classify_boot_identity(identity.as_ref(), nostr::Timestamp::now()) {
         BootIdentity::Verified(npub) => log::info!("  identity   : VERIFIED ({npub})"),
         BootIdentity::Expired => {
@@ -1552,6 +1562,30 @@ mod tests {
         let cfg = showcase_config(&args);
         assert!(cfg.enabled);
         assert_eq!(cfg.auto_loop_secs, Some(60));
+    }
+
+    /// Tier 3 S11 decision 11 — `plans_from_outside` is `host` on a dedicated server unless asked (the flag, then
+    /// the environment; a word that is not one of the three, or a flag with no value, refuses to start), and
+    /// `anyone` on a home host (the server a home game hosts with, and the home game's own choice).
+    #[test]
+    fn dedicated_defaults_to_host_and_home_to_anyone() {
+        use crate::plans_from_outside::{dedicated_choice, PlansFromOutside as P};
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_config(&args(&[])).plans_from_outside, P::Host, "the dedicated config");
+        assert_eq!(dedicated_choice(&args(&[]), None), Ok(P::Host), "nothing asked: host");
+        assert_eq!(dedicated_choice(&args(&["--plans-from-outside", "members"]), None), Ok(P::Members));
+        assert_eq!(dedicated_choice(&args(&["--plans-from-outside", " Anyone "]), Some("host")), Ok(P::Anyone), "the flag wins");
+        assert_eq!(dedicated_choice(&args(&[]), Some("members")), Ok(P::Members), "then the environment");
+        assert_eq!(dedicated_choice(&args(&[]), Some("")), Ok(P::Host), "an empty environment is not asked");
+        for bad in [&["--plans-from-outside"][..], &["--plans-from-outside", "--world", "x"], &["--plans-from-outside", "friends"]] {
+            assert!(dedicated_choice(&args(bad), None).is_err_and(|e| e.contains("--plans-from-outside")), "{bad:?}");
+        }
+        assert!(dedicated_choice(&args(&[]), Some("everyone")).is_err());
+        // A home host: the server it hosts with starts at `anyone`, and so does its game's choice.
+        let home = crate::test_harness::TestHost::start_with(Default::default());
+        assert_eq!(home.server.plans_from_outside, P::Anyone, "a home host's server");
+        assert_eq!(P::HOME, P::Anyone, "a home game's choice");
+        assert_eq!(P::DEDICATED, P::Host);
     }
 
     #[test]

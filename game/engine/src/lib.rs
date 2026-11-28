@@ -366,6 +366,10 @@ mod plan_file_game; // Tier 3 S11 H3b-2 — the Drafting Table window and the Pl
 #[cfg(not(target_arch = "wasm32"))]
 mod drafting_ui; // Tier 3 S11 H3b-2 — the Drafting Table's window: its own two actions and a Builder's commission (decision 9). Native only.
 #[cfg(not(target_arch = "wasm32"))]
+mod plans_from_outside; // Tier 3 S11 H4 — who may bring a Plan in from outside, and the gate before payment (decision 11). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod refused_marks; // Tier 3 S11 H4 — the marks a host refuses: `refused-marks.txt`, bounded, last good kept (decision 12). Native only.
+#[cfg(not(target_arch = "wasm32"))]
 mod plan_file; // Tier 3 S11 H3a — the `.axeplan` file and the one admission path for a Plan from outside (decision 6; T3, T4, T5, T8). Native only.
 mod plan_mark; // Tier 3 S11 — the maker's mark: keys, signing, two words and a persona's mark secrets (decisions 3, 5, 7).
 mod plan_wash; // Tier 3 S6a — the washed copy of a Plan, and the shipped Plans' awarded forms (decision 1).
@@ -1756,6 +1760,18 @@ pub(crate) struct GameState {
     /// Tier 3 S11 H3b-2 — the Plan file actions: the world visit, what a picker's worker sees, the picker in flight.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plan_files: crate::plan_file_game::PlanFiles,
+    /// Tier 3 S11 H4 (decision 11) — the host's `plans_from_outside`: who may open a Plan file or draw from
+    /// their folio here. A runtime choice set on the hosting panel (default `anyone` on a home host), never
+    /// world state; handed to the world's authority each tick as `standing_deeds` is.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plans_from_outside: crate::plans_from_outside::PlansFromOutside,
+    /// Tier 3 S11 H4 (decision 12) — the last good list of this world's `refused-marks.txt`, read again at
+    /// every action (`GameState::outside_now`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) refused_marks: crate::refused_marks::Kept,
+    /// Tier 3 S11 H4 — what the host typed in the hosting panel's refused-marks box, and the line it was told.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) refuse_draft: (String, Option<&'static str>),
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) pending_ghost_dialog:
         Option<std::sync::mpsc::Receiver<crate::native_file_dialog::FileDialogResult>>,
@@ -2543,6 +2559,12 @@ impl GameState {
             pending_skin_save_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             plan_files: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plans_from_outside: crate::plans_from_outside::PlansFromOutside::HOME,
+            #[cfg(not(target_arch = "wasm32"))]
+            refused_marks: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            refuse_draft: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pending_ghost_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]

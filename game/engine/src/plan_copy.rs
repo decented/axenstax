@@ -36,6 +36,10 @@ pub enum CopyRefusal {
     NoPaper,
     /// The Plan store could not write the body: nothing is taken, and a retry can succeed.
     NotSaved,
+    /// Tier 3 S11 H4 (decision 12) — the plaque's mark, or an ancestor's, is on the host's refused list
+    /// (asked at the copy action, before payment). Native only: the web reads no marks.
+    #[cfg(not(target_arch = "wasm32"))]
+    RefusedMark,
 }
 
 impl CopyRefusal {
@@ -51,6 +55,8 @@ impl CopyRefusal {
             CopyRefusal::LookAgain => "This changed while you were looking. Look again.",
             CopyRefusal::NoPaper => "You need Blueprint Paper",
             CopyRefusal::NotSaved => "The Plan could not be saved on this computer.",
+            #[cfg(not(target_arch = "wasm32"))]
+            CopyRefusal::RefusedMark => crate::refused_marks::REFUSED_HERE,
         }
     }
 }
