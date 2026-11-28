@@ -303,9 +303,13 @@ pub fn show_capture_dialog(
 /// Returned by `show_inspect_dialog` to indicate what the player did
 /// this frame. The caller transitions to ghost-preview mode (Phase 8,
 /// deferred) OR clears the inspect target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InspectDialogOutcome {
     InProgress,
+    /// Tier 3 S11 H2 (decision 7) — "Show this is mine" was pressed for the mark this Plan carries.
+    ShowMine,
+    /// Tier 3 S11 H2 (decision 10) — "Name your copy" was pressed with this name.
+    Rename(String),
     /// Place button pressed — caller transitions to Phase 8 Ghost mode
     /// (when Ghost ships) or to a direct Phase 10+11 build at the
     /// player's facing position (pre-Phase-8 fallback).
@@ -314,12 +318,24 @@ pub enum InspectDialogOutcome {
     Closed,
 }
 
+/// Tier 3 S11 H2 — what the inspect window shows of who made a Plan, and what it offers the seat.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InspectMaker {
+    /// `plan_claim::maker_lines` for the Plan and the mark it carries.
+    pub lines: Vec<String>,
+    /// "Show this is mine" is offered (a signed-in seat that keeps this mark's secret and does not hold it).
+    pub claim: bool,
+    /// "Name your copy" is offered (the holder, at the keyboard, in a world it owns).
+    pub naming: bool,
+}
+
 /// Render the Inspect dialog for a Plan in the player's inventory.
 /// Read-only — no state mutation; the caller decides what to do with
-/// PlaceClicked.
+/// PlaceClicked, ShowMine and Rename.
 ///
 /// `is_creative` controls whether the material list renders the
 /// inventory delta colours (survival) or informational-only (creative).
+#[allow(clippy::too_many_arguments)]
 pub fn show_inspect_dialog(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
@@ -328,6 +344,7 @@ pub fn show_inspect_dialog(
     inventory: &crate::inventory::Inventory,
     is_creative: bool,
     registry: &BlockRegistry,
+    maker: &InspectMaker,
 ) -> InspectDialogOutcome {
     let overlay_rect = egui::Rect::from_min_size(
         egui::pos2(viewport.x as f32, viewport.y as f32),
@@ -344,7 +361,11 @@ pub fn show_inspect_dialog(
     );
 
     let panel_w = 560.0;
-    let panel_h = 520.0;
+    // Room for the maker lines and the two S11 rows below the fixed contents.
+    let panel_h = 520.0
+        + 20.0 * maker.lines.len() as f32
+        + if maker.claim { 44.0 } else { 0.0 }
+        + if maker.naming { 44.0 } else { 0.0 };
     let origin = egui::pos2(
         viewport.x as f32 + viewport.width as f32 / 2.0 - panel_w / 2.0,
         viewport.y as f32 + viewport.height as f32 / 2.0 - panel_h / 2.0,
@@ -410,8 +431,40 @@ pub fn show_inspect_dialog(
                         .italics()
                         .color(egui::Color32::from_rgb(140, 140, 180)),
                 );
+                // Tier 3 S11 H2 (decision 2) — the mark as two words, who drew it here, who holds this mark.
+                for line in &maker.lines {
+                    ui.label(egui::RichText::new(line.as_str()).size(12.0).color(egui::Color32::from_rgb(200, 200, 220)));
+                }
+                if maker.claim
+                    && ui
+                        .add(egui::Button::new(egui::RichText::new(crate::plan_claim::SHOW_THIS_IS_MINE).size(13.0)))
+                        .clicked()
+                {
+                    outcome = InspectDialogOutcome::ShowMine;
+                }
                 ui.add_space(12.0);
             });
+            if maker.naming {
+                // Decision 10 — the holder names their copy; the text is kept by egui for this seat's window
+                // until it is pressed (seeded again whenever the Plan's own name changes).
+                let id = egui::Id::new(("plan_name_copy", player_index));
+                let (mut seeded, mut buffer) = ui
+                    .data_mut(|d| d.get_temp::<(String, String)>(id))
+                    .unwrap_or_default();
+                if seeded != plan.name {
+                    seeded = plan.name.clone();
+                    buffer = plan.name.clone();
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(20.0);
+                    ui.add(egui::TextEdit::singleline(&mut buffer).char_limit(crate::plan_claim::PLAN_NAME_CHARS).desired_width(300.0));
+                    if ui.button(egui::RichText::new(crate::plan_claim::NAME_YOUR_COPY).size(13.0)).clicked() {
+                        outcome = InspectDialogOutcome::Rename(buffer.clone());
+                    }
+                });
+                ui.data_mut(|d| d.insert_temp(id, (seeded, buffer)));
+                ui.add_space(8.0);
+            }
 
             // ASCII top-down preview — monospace label.
             ui.horizontal(|ui| {
@@ -526,6 +579,8 @@ pub enum PlaqueDialogOutcome {
     /// Tier 3 S6a (decision 10) — "Take a copy" was pressed, under what the window showed when the press
     /// began (pointer-down, or the frame of the A press). The caller takes it through `plan_copy::take_local`.
     TakeCopy(crate::plan_copy::Shown),
+    /// Tier 3 S11 H2 (decision 7) — "Show this is mine" was pressed for the mark this plaque carries.
+    ShowMine,
 }
 
 /// The copy button's words (decision 10).
@@ -557,6 +612,8 @@ pub struct PlaqueRects {
     pub price: Option<egui::Rect>,
     pub close: Option<egui::Rect>,
     pub tips: Vec<egui::Rect>,
+    /// Tier 3 S11 H2 — the "Show this is mine" button, when offered.
+    pub claim: Option<egui::Rect>,
     /// Whether this frame actually painted the window's offer: not egui's invisible sizing pass (a window's
     /// first-ever frame) and not a pass egui will discard (review 3 of S6a, finding 4), with the button and
     /// its price line laid out whole inside the window's clip (review of F6, finding 2: a viewport too short
@@ -637,6 +694,10 @@ pub struct PlaqueView<'a> {
     pub procgen_source: bool,
     pub counts: Option<crate::plan_builds::PlanCounts>,
     pub offer: CopyOffer,
+    /// Tier 3 S11 H2 (decision 2) — `plan_claim::maker_lines` for this plaque's design and mark.
+    pub maker_lines: Vec<String>,
+    /// Decision 7 — "Show this is mine" is offered to this seat.
+    pub claim: bool,
 }
 
 /// The smallest the scrolling lineage may be (points).
@@ -864,6 +925,18 @@ fn draw_lineage(
         // been built. Never who built.
         for line in lines {
             ui.label(egui::RichText::new(line.as_str()).size(12.0).color(egui::Color32::from_rgb(200, 200, 220)));
+        }
+        // Tier 3 S11 H2 (decision 2) — the mark as two words, who drew the design here, who holds this mark.
+        for line in &view.maker_lines {
+            ui.label(egui::RichText::new(line.as_str()).size(12.0).color(egui::Color32::from_rgb(200, 200, 220)));
+        }
+        if view.claim {
+            // Decision 7 — only a signed-in seat is offered it, and only seat 0 signs in: the pointer's.
+            let resp = ui.add(egui::Button::new(egui::RichText::new(crate::plan_claim::SHOW_THIS_IS_MINE).size(12.0)).sense(sense));
+            rects.claim = Some(resp.rect);
+            if sense.senses_click() && resp.clicked() {
+                *outcome = PlaqueDialogOutcome::ShowMine;
+            }
         }
         ui.add_space(8.0);
     });
@@ -1237,7 +1310,7 @@ mod tests {
     }
 
     fn view<'a>(plaque: Option<&'a crate::plan::ArchitectPlaqueData>, offer: CopyOffer) -> PlaqueView<'a> {
-        PlaqueView { plaque, tip_eligible: true, tips_visible: true, procgen_source: false, counts: None, offer }
+        PlaqueView { plaque, tip_eligible: true, tips_visible: true, procgen_source: false, counts: None, offer, maker_lines: Vec::new(), claim: false }
     }
 
     fn seats() -> Vec<crate::screen::ViewportRect> {

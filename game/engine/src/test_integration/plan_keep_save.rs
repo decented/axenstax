@@ -111,6 +111,8 @@ fn draws_village_line(w: &World, cell: Cell) -> bool {
         procgen_source: w.procgen_plaque_sources.contains(&cell),
         counts: None,
         offer: crate::plan_ui::CopyOffer::Nothing,
+        maker_lines: Vec::new(),
+        claim: false,
     };
     assert!(view.plaque.is_some(), "{cell:?} has its row");
     let ctx = egui::Context::default();

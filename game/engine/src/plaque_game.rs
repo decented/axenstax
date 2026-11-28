@@ -101,6 +101,8 @@ impl crate::GameState {
             && !crate::nostrich_vow::is_vow_active(self.players[pidx].nostrich_vow.as_ref());
         // Living world Tier 2 S4 — the build counts live on the machine that owns the world.
         let counts = plaque.as_ref().and_then(|p| p.chain.last()).map(|own| self.world.plan_builds.counts(&own.plan_hash));
+        // Tier 3 S11 H2 — who drew this design here, who holds its mark, and the seat's claim.
+        let maker = self.plaque_maker(pidx, cell);
         let view = PlaqueView {
             plaque: plaque.as_ref(),
             tip_eligible,
@@ -108,6 +110,8 @@ impl crate::GameState {
             procgen_source: self.world.procgen_plaque_sources.contains(&cell),
             counts,
             offer,
+            maker_lines: maker.lines,
+            claim: maker.claim.is_some(),
         };
         // What the seat was shown: the live button its window drew in the last frame it was drawn, never the
         // offer made now. The pointer's press (recorded on its down edge, or a one-frame click) and A on the
@@ -131,6 +135,11 @@ impl crate::GameState {
             PlaqueDialogOutcome::Closed => self.close_plaque_window(pidx),
             PlaqueDialogOutcome::TakeCopy(shown) => {
                 let _ = self.take_plaque_copy(pidx, cell, shown);
+            }
+            PlaqueDialogOutcome::ShowMine => {
+                if let Some((mark, design)) = maker.claim {
+                    self.press_show_this_is_mine(pidx, mark, design);
+                }
             }
             PlaqueDialogOutcome::InProgress | PlaqueDialogOutcome::TipLink(_) => {}
         }

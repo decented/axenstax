@@ -21,7 +21,7 @@ use crate::world::{FaceAttachment, World};
 const Y: i32 = 70;
 
 /// A fresh, empty data root for secrets files.
-fn root(tag: &str) -> PathBuf {
+pub(super) fn root(tag: &str) -> PathBuf {
     let mut n = [0u8; 8];
     getrandom::fill(&mut n).unwrap();
     let root = std::env::temp_dir().join(format!("axenstax-plan-tables-{tag}-{}-{}", std::process::id(), hex::encode(n)));
@@ -29,17 +29,17 @@ fn root(tag: &str) -> PathBuf {
     root
 }
 
-fn files_under(dir: &std::path::Path) -> usize {
+pub(super) fn files_under(dir: &std::path::Path) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     rd.flatten().map(|e| if e.path().is_dir() { files_under(&e.path()) } else { 1 }).sum()
 }
 
 /// A persona's x-only key, from a local key pair.
-fn persona() -> [u8; 32] {
+pub(super) fn persona() -> [u8; 32] {
     nostr::Keys::generate().public_key().to_bytes()
 }
 
-fn npub_of(pk: &[u8; 32]) -> AuthorKey {
+pub(super) fn npub_of(pk: &[u8; 32]) -> AuthorKey {
     let npub = crate::hosted_server::verified_npub(Some(*pk)).unwrap();
     assert!(npub.starts_with("npub1"), "the bech32 form");
     AuthorKey::Npub(npub)
@@ -47,7 +47,7 @@ fn npub_of(pk: &[u8; 32]) -> AuthorKey {
 
 /// Paper laid on a floor of `n` tiles at `x0`, with `top` built on each: the same `top` and `n` anywhere is
 /// the same shape (cells are relative).
-fn lay(w: &mut World, x0: i32, n: i32, top: block::BlockId) -> PendingCapture {
+pub(super) fn lay(w: &mut World, x0: i32, n: i32, top: block::BlockId) -> PendingCapture {
     for x in x0..x0 + n {
         w.set_block(x, Y, 0, block::STONE);
         w.set_face_attachment((x, Y, 0), crate::mesh::Face::Top.index(), FaceAttachment::BlueprintBlank);
@@ -58,7 +58,7 @@ fn lay(w: &mut World, x0: i32, n: i32, top: block::BlockId) -> PendingCapture {
 }
 
 /// Commit `pending` as `GameState::confirm_capture` commits a local seat's capture.
-fn commit(
+pub(super) fn commit(
     w: &mut World,
     inv: &mut crate::inventory::Inventory,
     mut pending: PendingCapture,
@@ -72,13 +72,13 @@ fn commit(
 }
 
 /// A capture of a fresh shape at `x0`, by `owner`.
-fn capture(w: &mut World, x0: i32, top: block::BlockId, root: &std::path::Path, owner: Owner) -> PlanData {
+pub(super) fn capture(w: &mut World, x0: i32, top: block::BlockId, root: &std::path::Path, owner: Owner) -> PlanData {
     let pending = lay(w, x0, 2, top);
     commit(w, &mut crate::inventory::Inventory::new(), pending, None, root, owner).committed_plan
 }
 
 /// The mark row of `plan`'s mark, and that it checks out against the Plan's own design hash.
-fn checked_row<'a>(w: &'a World, plan: &PlanData) -> &'a MarkRow {
+pub(super) fn checked_row<'a>(w: &'a World, plan: &PlanData) -> &'a MarkRow {
     let key = plan.mark.expect("the Plan is marked");
     let row = w.plan_tables.marks.get(&key).expect("its mark row");
     assert_eq!(row.design_hash, design_hash(plan), "the row holds the Plan's design hash");
@@ -86,11 +86,11 @@ fn checked_row<'a>(w: &'a World, plan: &PlanData) -> &'a MarkRow {
     row
 }
 
-fn makers_in(t: &Option<SavedTable>) -> BTreeMap<DesignHash, MakerRow> {
+pub(super) fn makers_in(t: &Option<SavedTable>) -> BTreeMap<DesignHash, MakerRow> {
     t.as_ref().map(|t| bincode::deserialize(&t.rows).unwrap()).unwrap_or_default()
 }
 
-fn marks_in(t: &Option<SavedTable>) -> BTreeMap<MarkKey, MarkRow> {
+pub(super) fn marks_in(t: &Option<SavedTable>) -> BTreeMap<MarkKey, MarkRow> {
     t.as_ref().map(|t| bincode::deserialize(&t.rows).unwrap()).unwrap_or_default()
 }
 
@@ -160,27 +160,39 @@ fn identical_bodies_with_different_marks_survive_develop_and_reload() {
     assert_eq!(back.server.world.plan_tables.marks.len(), 2);
 }
 
-/// Decisions 2 and 3 (the marks half; H2 adds the claims) — two captures of one shape keep separate marks:
-/// two rows in `plan_marks`, one maker row whose `drew` is the first capture's (a later, signed-in capture
-/// never overwrites it), all as they were after a reload.
+/// Decisions 2, 3 and 7 — two captures of one shape keep separate marks and separate claims: two rows in
+/// `plan_marks`, one maker row whose `drew` is the first capture's (a later, signed-in capture never
+/// overwrites it), and a claim of the second mark binds that mark alone (the first, made signed out, cannot
+/// be claimed by anyone); all as they were after a reload, and no challenge is saved.
 #[test]
 fn two_captures_of_one_shape_keep_separate_marks_and_claims_after_reload() {
     let _g = WorldsRootGuard::new("plan-tables-two");
     let dir = root("two");
     let mut h = fresh("w");
+    let pk = persona();
     let a = capture(&mut h.server.world, 0, block::STONE, &dir, Owner::SignedOut);
-    let b = capture(&mut h.server.world, 10, block::STONE, &dir, Owner::Persona(persona()));
+    let b = capture(&mut h.server.world, 10, block::STONE, &dir, Owner::Persona(pk));
     let hash = design_hash(&a);
     assert_eq!(hash, design_hash(&b));
     assert_ne!(a.mark, b.mark);
+    // The claims half (H2).
+    let w = &mut h.server.world;
+    crate::plan_claim::claim_as_local_seat(w, &dir, Owner::Persona(pk), b.mark.unwrap(), hash).expect("b's mark is shown as the persona's");
+    assert_eq!(
+        crate::plan_claim::claim_as_local_seat(w, &dir, Owner::Persona(pk), a.mark.unwrap(), hash),
+        Err(crate::plan_claim::ClaimRefusal::NotYours),
+        "a mark made signed out has no kept secret"
+    );
     let before = (h.server.world.plan_tables.makers.clone(), h.server.world.plan_tables.marks.clone());
     assert_eq!(before.0.len(), 1, "one design");
     assert_eq!(before.0[&hash].drew, Some(Drew::Anonymous), "drew is the first capture's, never overwritten");
+    assert_eq!(before.0[&hash].holds, BTreeMap::from([(b.mark.unwrap(), npub_of(&pk))]), "the claim binds b's mark alone");
     assert_eq!(before.1.len(), 2, "two marks");
     h.server.try_save().unwrap();
     let back = reopen("w");
     assert_eq!(back.server.world.plan_tables.makers, before.0);
     assert_eq!(back.server.world.plan_tables.marks, before.1);
+    assert_eq!(back.server.world.plan_tables.desk.open_count(), 0, "no challenge is saved");
     checked_row(&back.server.world, &a);
     checked_row(&back.server.world, &b);
 }

@@ -230,6 +230,9 @@ pub struct PlayerSlot {
     /// the plaque block; dialog reads from `world.architect_plaques`
     /// at this position. None = no Plaque dialog open.
     pub pending_plaque: Option<(i32, i32, i32)>,
+    /// Tier 3 S11 H2 — what this seat's open plaque or inspect window has already looked up (a secrets-file
+    /// read, a kept body's design hash). Transient — not persisted.
+    pub maker_cache: crate::plan_claim::SeatCache,
     /// Tier 3 S6a (decision 9) — what the plaque window showed when a pointer press began on its "Take a
     /// copy" button, and at which plaque: egui reports the click on release, and a redraw can fall between
     /// the two, so the copy is taken under what was shown at pointer-down. Keyed by the cell, so a window
@@ -578,6 +581,7 @@ impl PlayerSlot {
             last_chosen_license: None,
             pending_inspect: None,
             pending_plaque: None,
+            maker_cache: crate::plan_claim::SeatCache::default(),
             plaque_press: None,
             plaque_drawn: None,
             pending_bell: None,

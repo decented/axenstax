@@ -22199,7 +22199,8 @@ impl super::GameState {
                     match outcome {
                         crate::plan_ui::PlaqueDialogOutcome::InProgress
                         | crate::plan_ui::PlaqueDialogOutcome::Closed
-                        | crate::plan_ui::PlaqueDialogOutcome::TakeCopy(_) => {}
+                        | crate::plan_ui::PlaqueDialogOutcome::TakeCopy(_)
+                        | crate::plan_ui::PlaqueDialogOutcome::ShowMine => {}
                         crate::plan_ui::PlaqueDialogOutcome::TipLink(idx) => {
                             // Spec 25 Phase 7 — route a 1-sat tip
                             // through the unified helper. The recipient
@@ -22330,6 +22331,8 @@ impl super::GameState {
                         _ => None,
                     });
                 if let Some(plan) = plan_data {
+                    // Tier 3 S11 H2 — the maker lines, the claim and "Name your copy" (`plan_maker_game`).
+                    let (maker, claim) = self.inspect_maker(pidx, &plan);
                     let outcome = crate::plan_ui::show_inspect_dialog(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
@@ -22338,9 +22341,18 @@ impl super::GameState {
                         &self.players[pidx].inventory,
                         self.is_creative,
                         &self.registry,
+                        &maker,
                     );
                     match outcome {
                         crate::plan_ui::InspectDialogOutcome::InProgress => {}
+                        crate::plan_ui::InspectDialogOutcome::ShowMine => {
+                            if let Some((mark, design)) = claim {
+                                self.press_show_this_is_mine(pidx, mark, design);
+                            }
+                        }
+                        crate::plan_ui::InspectDialogOutcome::Rename(name) => {
+                            self.name_held_copy(pidx, inspect_slot, &name);
+                        }
                         crate::plan_ui::InspectDialogOutcome::Closed => {
                             self.players[pidx].pending_inspect = None;
                             if pidx == 0 { self.capture_cursor(); }

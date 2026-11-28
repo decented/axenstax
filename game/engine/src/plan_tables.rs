@@ -95,6 +95,9 @@ pub struct PlanTables {
     pub makers: BTreeMap<DesignHash, MakerRow>,
     pub marks: BTreeMap<MarkKey, MarkRow>,
     carried: Option<(Option<SavedTable>, Option<SavedTable>)>,
+    /// H2 — the open "Show this is mine" challenges and this world session's id. Runtime only: never saved,
+    /// not in the live digest.
+    pub desk: crate::plan_claim::ClaimDesk,
 }
 
 /// What a local capture adds to the tables once its Plan is in the bag ([`PlanTables::record`]).
@@ -138,6 +141,17 @@ impl PlanTables {
     pub fn fits_capture(&self, design_hash: &DesignHash, drew: &Drew, ancestors: &[Option<(DesignHash, Mark)>]) -> bool {
         let row = MarkRow { design_hash: *design_hash, sig: [0; 64], ancestors: ancestors.to_vec() };
         self.encoded_bytes().saturating_add(self.added_bytes(design_hash, drew, &row)) <= MAX_TABLE_BYTES
+    }
+
+    /// T9 — would recording that `holder` holds `mark` of `design_hash` keep both tables within
+    /// [`MAX_TABLE_BYTES`]? Asked before a claim commits; past it the claim is refused.
+    pub fn fits_claim(&self, design_hash: &DesignHash, mark: MarkKey, holder: &AuthorKey) -> bool {
+        let old = self.makers.get(design_hash);
+        let mut row = old.cloned().unwrap_or_default();
+        row.holds.insert(mark, holder.clone());
+        let before = old.map_or(0, |r| encoded_len(&(design_hash, r)));
+        let after = encoded_len(&(design_hash, &row));
+        self.encoded_bytes().saturating_sub(before).saturating_add(after) <= MAX_TABLE_BYTES
     }
 
     /// Decisions 2 and 3 — a committed local capture: its mark row, and its design's `drew` if this world has
