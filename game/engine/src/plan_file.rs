@@ -67,6 +67,7 @@ pub enum FileRefusal {
 }
 
 impl FileRefusal {
+    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: H3b's Drafting Table window shows these (via `drafting::DrawRefusal::words`); remove the allow there.
     pub fn words(self) -> &'static str {
         match self {
             FileRefusal::TooLarge => "That Plan file is too large to open.",
@@ -374,10 +375,8 @@ pub fn record(world: &mut World, admitted: Admitted) -> PlanData {
     let plan = held_plan(world, &admitted);
     let Admitted { plan: arrived, mark, ancestors } = admitted;
     if let (Some(m), Some(_)) = (mark, plan.mark) {
-        if !world.plan_tables.marks.contains_key(&m.key) {
-            let design_hash = crate::plan_wash::design_hash(&arrived);
-            world.plan_tables.marks.insert(m.key, MarkRow { design_hash, sig: m.sig, ancestors });
-        }
+        let design_hash = crate::plan_wash::design_hash(&arrived);
+        world.plan_tables.marks.entry(m.key).or_insert(MarkRow { design_hash, sig: m.sig, ancestors });
     } else if mark.is_some() {
         log::warn!("plan tables: full, or not kept here; an arriving Plan is held unmarked");
     }

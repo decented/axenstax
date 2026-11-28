@@ -12,6 +12,10 @@
 //!
 //! Native only (decision 13): the web has no folio and no file.
 
+// BRIDGE: the Drafting Table window (S11 H3b, next agent) calls `draw_from_folio`, and H3b-2's "Open a Plan
+// file" calls `hold_admitted`; until then only the tests do. Remove this allow when the window lands.
+#![cfg_attr(not(test), allow(dead_code))]
+
 use std::path::Path;
 
 use crate::item::{Item, ItemStack};

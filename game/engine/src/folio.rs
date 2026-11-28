@@ -126,6 +126,7 @@ pub fn note_plaque_copy(world: &mut crate::world::World, cell: (i32, i32, i32), 
 }
 
 /// The folio of `owner` under `root`, for showing: empty when signed out, missing, unreadable or corrupt.
+#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: the Drafting Table window (S11 H3b) lists it; remove the allow there.
 pub fn load(root: &Path, owner: Owner) -> Folio {
     match owner {
         Owner::Persona(persona) => Folio::read(&path(root, &persona)).unwrap_or_default(),
@@ -141,6 +142,7 @@ pub struct Folio {
 
 impl Folio {
     /// The entries, oldest first.
+    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: the Drafting Table window (S11 H3b) lists them; remove the allow there.
     pub fn entries(&self) -> &[FolioEntry] {
         &self.entries
     }
