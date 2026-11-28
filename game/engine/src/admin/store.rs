@@ -90,13 +90,12 @@ fn write_durable<T: Serialize>(path: &Path, v: &T) -> Result<(), RecordError> {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let mut f = opts.open(tmp)?;
+        let mut f = crate::fsync::open_written(&mut opts, tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
+        crate::fsync::sync_written(&f)?;
         drop(f);
         std::fs::rename(tmp, path)?;
-        #[cfg(unix)]
-        std::fs::File::open(dir)?.sync_all()?;
+        crate::fsync::sync_dir(dir)?;
         Ok(())
     }
     let result = commit(dir, &tmp, path, &bytes);
