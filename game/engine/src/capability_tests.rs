@@ -516,3 +516,56 @@ fn a_revoke_naming_a_limits_row_on_disk_leaves_the_limit_in_force() {
     rig.restart();
     all_in_force(&mut rig, child, &off, "on disk");
 }
+
+/// A household with one admin, a standing grant of `NameTravels` to a child, and a `RevokeGrant`
+/// that signs that line but names the admin's own claim (a membership row, which is on disk and
+/// not among the records the fold keeps) as the grant it stops (S10a review fix D-R23).
+fn membership_revoke(name: &str) -> (Rig, Keys, PlayerRef, nostr::Event) {
+    let mut rig = Rig::new(name);
+    let admin = Keys::generate();
+    let claim = rig.signed(&admin, Body::AdminClaim { ask_each_time: false });
+    let claim_id = claim.id;
+    rig.store.add_record(claim).unwrap();
+    let (_k, child) = persona();
+    let PlayerRef::Persona(child_pk) = child else { unreachable!() };
+    rig.grant(&admin, Some(child_pk), Capability::NameTravels, GrantScope::Standing).unwrap();
+    let revoke = rig.signed(
+        &admin,
+        Body::RevokeGrant { record: claim_id, subject: Some(child_pk), capability: Capability::NameTravels },
+    );
+    assert!(rig.can(child, Capability::NameTravels), "the grant is in force to start with");
+    (rig, admin, child, revoke)
+}
+
+/// S10a review fix D-R23, at the store: a revoke of a grant that names a membership row is refused
+/// when it is kept, and the line it signs stays in force (a membership row is not "absent").
+#[test]
+fn a_revoke_naming_a_membership_row_is_refused() {
+    let (mut rig, _admin, child, revoke) = membership_revoke("revoke-membership-refused");
+    assert!(
+        matches!(rig.store.add_record(revoke), Err(RecordError::Malformed(_))),
+        "a revoke naming a membership row is refused"
+    );
+    assert!(rig.can(child, Capability::NameTravels), "the grant stays");
+    assert!(!rig.store.household().restricted(), "refused, not damage");
+}
+
+/// S10a review fix D-R23, in the fold: the same revoke written into grants.json by hand is ignored,
+/// and the line stays as it was. A revoke naming an id that is in no record at all still ends the
+/// line it signs (D-R1), so the rule for an absent target is intact.
+#[test]
+fn a_revoke_naming_a_membership_row_on_disk_leaves_the_line_in_force() {
+    let (mut rig, admin, child, revoke) = membership_revoke("revoke-membership-on-disk");
+    rig.append_unchecked(revoke);
+    rig.restart();
+    assert!(!rig.store.household().restricted(), "ignored, not damage");
+    assert!(rig.can(child, Capability::NameTravels), "the line stays in force");
+    let PlayerRef::Persona(child_pk) = child else { unreachable!() };
+    let absent = Body::RevokeGrant {
+        record: nostr::EventId::all_zeros(),
+        subject: Some(child_pk),
+        capability: Capability::NameTravels,
+    };
+    rig.add(&admin, absent).unwrap();
+    assert!(!rig.can(child, Capability::NameTravels), "control: an id in no record still ends its line");
+}

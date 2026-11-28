@@ -294,14 +294,16 @@ impl Grant {
 ///
 /// A revoke withdraws only a permission (S10a review fix D-R11): a plain revoke whose target is
 /// here and is not a grant or an approval (a limits row, a switch, another revoke), or a revoke of
-/// a grant whose target is here and is not a grant on the line it signs, is ignored. Its readable
+/// a grant whose target is here and is not a grant on the line it signs, is ignored. So is a revoke
+/// whose target is a membership row (a claim, an add or a removal; D-R23): that row is on disk,
+/// only not among these records, so it is not "gone" and the line the revoke signs is not ended. Its readable
 /// line says it stops a permission, so it must never lift a limit. The store refuses both when
 /// they are kept ([`revoke_target`]); one written into the file by hand is ignored here.
 fn active(h: &Household) -> impl Iterator<Item = &VerifiedRecord> {
     let records = h.records();
     let mut withdrawn: HashSet<EventId> = HashSet::new();
     for (at, r) in records.iter().enumerate() {
-        match (r.body(), revoke_target(records, r.body())) {
+        match (r.body(), revoke_target(h, r.body())) {
             (_, RevokeTarget::Mismatch) => {}
             (Body::Revoke { record }, _) => {
                 withdrawn.insert(*record);
@@ -340,15 +342,22 @@ pub(crate) enum RevokeTarget {
 }
 
 /// Where `body`'s target stands among `records` (the fold and the store both ask).
-pub(crate) fn revoke_target(records: &[VerifiedRecord], body: &Body) -> RevokeTarget {
-    let find = |id: &EventId| records.iter().find(|r| r.id() == *id);
+pub(crate) fn revoke_target(h: &Household, body: &Body) -> RevokeTarget {
+    let find = |id: &EventId| h.records().iter().find(|r| r.id() == *id);
     let verdict = |ok: bool| if ok { RevokeTarget::Applies } else { RevokeTarget::Mismatch };
+    // The membership rows are not among the records, so an id that is one of them is not absent: it
+    // is a row of the wrong kind, and a revoke naming it counts for nothing (S10a review fix D-R23).
+    // Only an id that is in no record kind at all is absent.
+    let absent = |id: &EventId| {
+        if h.is_membership_record(*id) { RevokeTarget::Mismatch } else { RevokeTarget::Absent }
+    };
     match body {
-        Body::Revoke { record } => find(record).map_or(RevokeTarget::Absent, |t| {
-            verdict(matches!(t.body(), Body::Grant { .. } | Body::Approve { .. }))
-        }),
+        Body::Revoke { record } => find(record).map_or_else(
+            || absent(record),
+            |t| verdict(matches!(t.body(), Body::Grant { .. } | Body::Approve { .. })),
+        ),
         Body::RevokeGrant { record, subject, capability } => find(record)
-            .map_or(RevokeTarget::Absent, |t| verdict(grant_line(t) == Some((*subject, *capability)))),
+            .map_or_else(|| absent(record), |t| verdict(grant_line(t) == Some((*subject, *capability)))),
         _ => RevokeTarget::Applies,
     }
 }

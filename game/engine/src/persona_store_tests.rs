@@ -350,3 +350,30 @@ fn contacts_dirty_is_set_on_every_sign_in_and_sign_out() {
     assert!(step(Some(&ada_hex)), "a straight switch of persona");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// S10a review fix D-R12 and its no-op: a clear replayed on a list already cleared changes nothing,
+/// not the list (blocks written into it since) and not who cleared it. Without the no-op the second
+/// call empties the list again and puts its own signer in as the one who cleared.
+#[test]
+fn a_replayed_clear_leaves_a_cleared_list_as_it_was() {
+    let root = root("clear-replay");
+    write_signet(&Stores::install_at(root.clone()).signet().unwrap(), &[([3; 32], true)], LATER);
+    boot(&root, NOW);
+    let mut rig = crate::admin::test_rig::Rig::new("persona-store-clear-replay");
+    let (first, second) = (nostr::Keys::generate(), nostr::Keys::generate());
+    rig.claim(&first).unwrap();
+    rig.add(&first, crate::admin::Body::AdminAdd { subject: second.public_key(), ask_each_time: false }).unwrap();
+    clear_carried_blocks(&root, &first.public_key().to_bytes(), rig.store.household()).unwrap();
+    let cleared = std::fs::read_to_string(carried_path(&root)).unwrap();
+    assert!(cleared.contains(&hex::encode(first.public_key().to_bytes())), "the first admin cleared it");
+
+    // Blocks carried onto the cleared file since (a hand edit stands in for a later carry).
+    let mut file = load_carried(&root).unwrap().unwrap();
+    file.blocked = vec![hex::encode([9u8; 32])];
+    save_carried(&root, &file).unwrap();
+    let before = std::fs::read_to_string(carried_path(&root)).unwrap();
+
+    clear_carried_blocks(&root, &second.public_key().to_bytes(), rig.store.household()).unwrap();
+    assert_eq!(std::fs::read_to_string(carried_path(&root)).unwrap(), before, "a replay changes nothing");
+    let _ = std::fs::remove_dir_all(&root);
+}

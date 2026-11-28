@@ -716,3 +716,41 @@ fn a_clear_that_fails_after_its_record_is_kept_finishes_when_the_page_opens_agai
     }
     assert!(!f.page.carried_unreadable());
 }
+
+/// S10a review fix D-R24: an unfinished clear signed by an admin who is then removed is not revived
+/// when that admin is added again. Opening the page does not clear; a new signed clear does.
+#[test]
+fn a_pending_clear_does_not_come_back_when_its_admin_is_added_again() {
+    let (admin, b) = (Keys::generate(), Keys::generate());
+    let mut f = claimed("carried-readd", &admin);
+    let carried = f.dir.join("profile").join(persona_store::CARRIED_BLOCKS);
+    sign(&mut f.page, Body::AdminAdd { subject: b.public_key(), ask_each_time: false });
+    std::fs::write(&carried, br#"{"v":1,"unreadable":true}"#).unwrap();
+    f.page.clear_carried();
+    f.page.confirm();
+    f.page.fail_clear = Some("the blocks file is read-only".to_string());
+    f.page.tick(now());
+    assert!(matches!(f.page.note(), Some(Note::ClearPending(_))), "{:?}", f.page.note());
+    assert!(f.page.carried_unreadable(), "the clear is pending");
+
+    // B removes the admin, then adds them again, through another store.
+    let mut other = HouseholdStore::open(f.paths.admin.clone());
+    let install = other.install_id();
+    let remove = other.household().request(&install, now() + 5, Body::AdminRemove { subject: admin.public_key() });
+    other.add_record(sign_with(&b, &remove)).unwrap();
+    let add = other.household().request(&install, now() + 6, Body::AdminAdd { subject: admin.public_key(), ask_each_time: false });
+    other.add_record(sign_with(&b, &add)).unwrap();
+
+    let signer = LocalSigner { keys: admin.clone(), started: Arc::new(AtomicUsize::new(0)), out: None };
+    let mut again = AdminPage::with(f.paths.clone(), Box::new(signer));
+    assert!(again.household().is_admin(&admin.public_key()), "the admin is an admin again");
+    assert!(again.carried_unreadable(), "opening the page does not run the old clear");
+
+    // Control: a clear signed now clears.
+    again.paired_for_test(admin.public_key());
+    again.clear_carried();
+    again.confirm();
+    again.tick(now());
+    assert_eq!(again.note(), Some(&Note::Cleared), "{:?}", again.note());
+    assert!(!again.carried_unreadable());
+}

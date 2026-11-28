@@ -174,6 +174,9 @@ pub struct Household {
     source: Source,
     install_id: Option<String>,
     membership: Membership,
+    /// The ids of the membership records that were folded (claims, adds, removals). They are not
+    /// among `records`, but a revoke naming one is a revoke of the wrong kind of row (D-R23).
+    membership_ids: HashSet<EventId>,
     records: Vec<VerifiedRecord>,
     /// The sequence number each of `records` was kept with (same order).
     seqs: Vec<u64>,
@@ -206,6 +209,10 @@ impl Household {
     }
     pub fn install_id(&self) -> Option<&str> {
         self.install_id.as_deref()
+    }
+    /// Whether `id` names one of the membership records (claim, add, removal) that were folded.
+    pub(crate) fn is_membership_record(&self, id: EventId) -> bool {
+        self.membership_ids.contains(&id)
     }
     /// The non-membership records that count (grants, revokes, approvals, limits, switches,
     /// admins I know), in acceptance order. Empty under the restricted policy.
@@ -248,17 +255,24 @@ impl Household {
 }
 
 /// Records that a removal ends for good (D-G1-1): what a removed admin let happen. Their revokes,
-/// limits and switch-on (tightening) keep counting.
+/// limits and switch-on (tightening) keep counting. A kept `clear-carried` record that has not
+/// finished its clear is one of them (S10a review fix D-R24): it is the removed admin's say-so, so it
+/// ends with their removal and an admin added again signs a new one.
 fn ends_with_removal(r: &VerifiedRecord) -> bool {
     matches!(
         r.body(),
-        Body::Grant { .. } | Body::Approve { .. } | Body::AdminsIKnow { .. } | Body::ApprovalSwitch { on: false }
+        Body::Grant { .. }
+            | Body::Approve { .. }
+            | Body::AdminsIKnow { .. }
+            | Body::ApprovalSwitch { on: false }
+            | Body::ClearCarried
     )
 }
 
 /// The outcome of folding every row in acceptance order.
 struct Fold {
     membership: Membership,
+    membership_ids: HashSet<EventId>,
     /// Each with the sequence number it was kept with.
     records: Vec<(u64, VerifiedRecord)>,
     membership_damaged: bool,
@@ -286,6 +300,7 @@ fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install:
     all.sort_by_key(|&(seq, origin, i, _)| (seq, origin, i));
     let mut out = Fold {
         membership: Membership::default(),
+        membership_ids: HashSet::new(),
         records: Vec::new(),
         membership_damaged: false,
         policy_damaged: false,
@@ -307,6 +322,7 @@ fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install:
                         out.records.retain(|(_, r)| !(r.signer() == gone && ends_with_removal(r)));
                     }
                     out.membership.apply(&rec);
+                    out.membership_ids.insert(rec.id());
                 } else if origin == Origin::Grants && is_once(&rec) {
                     // A Once grant read from disk ended when the game that got it closed.
                 } else {
@@ -426,6 +442,7 @@ impl HouseholdStore {
                 source: Source::None,
                 install_id: None,
                 membership: Membership::default(),
+                membership_ids: HashSet::new(),
                 records: Vec::new(),
                 seqs: Vec::new(),
                 policy_readable: true,
@@ -482,7 +499,7 @@ impl HouseholdStore {
             self.source
         };
         let mut policy_readable = self.grants_readable;
-        let (mut membership, mut records) = (Membership::default(), Vec::new());
+        let (mut membership, mut records, mut membership_ids) = (Membership::default(), Vec::new(), HashSet::new());
         if let Some(install) = &self.install_id {
             let f = fold(&self.membership_rows, &self.grant_rows, &self.once_rows, install);
             if f.membership_damaged {
@@ -490,18 +507,20 @@ impl HouseholdStore {
             }
             policy_readable &= !f.policy_damaged;
             membership = f.membership;
+            membership_ids = f.membership_ids;
             records = f.records;
         }
         let (mut seqs, mut records): (Vec<u64>, Vec<VerifiedRecord>) = records.into_iter().unzip();
         if matches!(source, Source::SystemUnreadable | Source::UserUnreadable) {
             membership = Membership::default();
+            membership_ids.clear();
         }
         if matches!(source, Source::SystemUnreadable | Source::UserUnreadable) || !policy_readable {
             records.clear();
             seqs.clear();
         }
         self.resolved =
-            Household { source, install_id: self.install_id.clone(), membership, records, seqs, policy_readable };
+            Household { source, install_id: self.install_id.clone(), membership, membership_ids, records, seqs, policy_readable };
     }
 
     /// The writers' lock: one advisory lock file in the profile, held until the returned file is
@@ -651,7 +670,7 @@ impl HouseholdStore {
         // D-R11: a revoke withdraws a permission only, on the line it signs. A target here of any
         // other kind (a limits row, a switch, another revoke) or on another line is refused. A
         // target no longer here (a `Once` grant after a restart) is kept: it ends the line it signs.
-        if crate::capability::revoke_target(self.resolved.records(), rec.body())
+        if crate::capability::revoke_target(&self.resolved, rec.body())
             == crate::capability::RevokeTarget::Mismatch
         {
             return Err(RecordError::Malformed("a revoke names a permission on the line it signs".into()));
