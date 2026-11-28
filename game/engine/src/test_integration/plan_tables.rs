@@ -40,7 +40,9 @@ fn persona() -> [u8; 32] {
 }
 
 fn npub_of(pk: &[u8; 32]) -> AuthorKey {
-    AuthorKey::Npub(crate::npub::hex_to_npub(&hex::encode(pk)))
+    let npub = crate::hosted_server::verified_npub(Some(*pk)).unwrap();
+    assert!(npub.starts_with("npub1"), "the bech32 form");
+    AuthorKey::Npub(npub)
 }
 
 /// Paper laid on a floor of `n` tiles at `x0`, with `top` built on each: the same `top` and `n` anywhere is

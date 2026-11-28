@@ -314,8 +314,12 @@ pub fn prepare_capture(
     if world.plan_keep.role() != KeepRole::Keeps {
         return None;
     }
+    // The persona's npub as a verified joiner's author key is written (`hosted_server::verified_npub`), so one
+    // person is one key whether they captured here at a seat or, from S6b, joined.
     let drew = match owner {
-        crate::persona_store::Owner::Persona(pk) => Drew::Key(AuthorKey::Npub(crate::npub::hex_to_npub(&hex::encode(pk)))),
+        crate::persona_store::Owner::Persona(pk) => {
+            crate::hosted_server::verified_npub(Some(pk)).map_or(Drew::Anonymous, |n| Drew::Key(AuthorKey::Npub(n)))
+        }
         crate::persona_store::Owner::SignedOut | crate::persona_store::Owner::Install => Drew::Anonymous,
     };
     let ancestors = parent.map(|p| world.plan_tables.ancestors_for_child(p)).unwrap_or_default();
