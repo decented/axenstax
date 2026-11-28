@@ -243,12 +243,15 @@ impl GameState {
         }
     }
 
-    /// H4 — the hosting panel's two Plan rows, from the game's state.
-    pub(crate) fn hosting_plan_rows(&self) -> crate::hosting_panel::PlanRows {
+    /// H4 — the hosting panel's two Plan rows, from the game's state: the refused list read again each frame the
+    /// panel is drawn (bounded; past its bound or unreadable, the last good list).
+    pub(crate) fn hosting_plan_rows(&mut self) -> crate::hosting_panel::PlanRows {
+        let path = self.refused_marks_path();
+        let refused = self.refused_marks.now(&path).lines().iter().map(crate::refused_marks::Refusal::shown).collect();
         crate::hosting_panel::PlanRows {
             policy: self.plans_from_outside,
             draft: self.refuse_draft.0.clone(),
-            refused: self.refused_marks.last().lines().iter().map(crate::refused_marks::Refusal::shown).collect(),
+            refused,
             line: self.refuse_draft.1,
             asked: false,
         }
