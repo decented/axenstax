@@ -34,24 +34,20 @@ fn game_harness_a_refusal_added_while_the_plaque_window_is_open_applies() {
     open_seat_0(&mut hg, cell);
     assert!(shown_at(&hg, COSTS_ONE_PAPER).is_some() && shown_at(&hg, TAKE_A_COPY).is_some(), "{:?}", words(&hg));
     assert!(shown_at(&hg, REFUSE_THIS_MARK).is_some(), "the host is offered the button: {:?}", words(&hg));
-    let button = shown_at(&hg, TAKE_A_COPY).unwrap();
+    let drawn = hg.state.players[0].plaque_drawn.map(|(_, s)| s).expect("the window recorded the offer it drew");
 
-    // Added by hand while the window is open, then the button where it was is pressed.
+    // Added by hand while the window is open. A press under the offer the window last drew (the button the
+    // seat saw) is refused at the press: nothing paid, nothing taken, the window open.
     std::fs::write(&list, format!("{}\n", hex::encode(key.0))).unwrap();
-    super::plaque_window::click_point(&mut hg, button.center());
+    assert_eq!(hg.state.take_plaque_copy(0, cell, drawn), Err(crate::plan_copy::CopyRefusal::RefusedMark), "at the press");
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (3, 0), "refused: nothing paid, nothing taken");
     assert_eq!(hg.state.players[0].pending_plaque, Some(cell), "the window stays open");
     hg.frames(2);
     assert!(shown_at(&hg, REFUSED_HERE).is_some(), "the window says why: {:?}", words(&hg));
     assert!(shown_at(&hg, TAKE_A_COPY).is_none(), "and offers no copy");
     assert!(shown_at(&hg, REFUSE_THIS_MARK).is_none(), "nor the button for a mark already refused");
-    // The press itself reads the list (not only the offer): a press under the window's last offer is refused.
-    let shown = hg.state.players[0].plaque_drawn.map(|(_, s)| s);
-    if let Some(shown) = shown {
-        assert!(hg.state.take_plaque_copy(0, cell, shown).is_err());
-    }
     let shown = crate::plan_copy::Shown { marker: crate::plan::marker(&award), free: false };
-    assert_eq!(hg.state.take_plaque_copy(0, cell, shown), Err(crate::plan_copy::CopyRefusal::RefusedMark), "at the press");
+    assert_eq!(hg.state.take_plaque_copy(0, cell, shown), Err(crate::plan_copy::CopyRefusal::RefusedMark));
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (3, 0));
 
     // Emptied by hand: the open window offers the copy again, and it buys one.
