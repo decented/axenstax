@@ -128,6 +128,18 @@ fn an_old_save_and_an_old_plan_file_load_with_no_mark() {
         _ => panic!("the bag holds the one Plan"),
     }
     assert_eq!(back.architect_plaques[0].chain.mark, None);
+
+    // The file half (H3a): a `.axeplan` holding the pre-S11 Plan bytes, no mark and no ancestors, is read
+    // and admitted as a version-1 Plan with no mark.
+    let mut file = b"AXPL\x01".to_vec();
+    file.extend_from_slice(&old_plan_bytes());
+    file.push(0);
+    file.extend_from_slice(&0u64.to_le_bytes());
+    let incoming = crate::plan_file::decode(&file).expect("an old Plan file reads");
+    assert_eq!((incoming.plan.version, incoming.plan.mark, incoming.mark), (1, None, None));
+    assert_eq!(incoming.plan.cells, old_plan().cells);
+    let admitted = crate::plan_file::admit(incoming).expect("and is admitted");
+    assert_eq!((admitted.plan.version, admitted.plan.mark, admitted.mark), (1, None, None));
 }
 
 /// A marked Plan carries the key as its last 33 bytes (`Some` tag, then the key) and round-trips; clearing

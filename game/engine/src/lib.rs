@@ -355,6 +355,8 @@ mod plan_keep_save; // Tier 3 S6a — WorldSave field 65: the keep's saved types
 mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque, kept in world state (decisions 2 to 4).
 mod plan_codec; // Tier 3 S11 — the version-aware encoding of a Plan and a plaque row, with their mark keys (T1, T2).
 mod plan_claim; // Tier 3 S11 H2 — the maker lines, "Show this is mine" and naming your copy (decisions 2, 7, 10).
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_file; // Tier 3 S11 H3a — the `.axeplan` file and the one admission path for a Plan from outside (decision 6; T3, T4, T5, T8). Native only.
 mod plan_mark; // Tier 3 S11 — the maker's mark: keys, signing, two words and a persona's mark secrets (decisions 3, 5, 7).
 mod plan_wash; // Tier 3 S6a — the washed copy of a Plan, and the shipped Plans' awarded forms (decision 1).
 mod commons; // Living world S3 — Commons footprints and the Plot/Commons overlap rule (spec §4).

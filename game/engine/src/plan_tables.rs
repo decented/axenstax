@@ -143,6 +143,12 @@ impl PlanTables {
         self.encoded_bytes().saturating_add(self.added_bytes(design_hash, drew, &row)) <= MAX_TABLE_BYTES
     }
 
+    /// T9 — would adding `row` (an arriving Plan's mark row, `plan_file::record`) keep both tables within
+    /// [`MAX_TABLE_BYTES`]? No maker row comes with it.
+    pub fn fits_mark_row(&self, row: &MarkRow) -> bool {
+        self.encoded_bytes().saturating_add(encoded_len(&(MarkKey([0; 32]), row))) <= MAX_TABLE_BYTES
+    }
+
     /// T9 — would recording that `holder` holds `mark` of `design_hash` keep both tables within
     /// [`MAX_TABLE_BYTES`]? Asked before a claim commits; past it the claim is refused.
     pub fn fits_claim(&self, design_hash: &DesignHash, mark: MarkKey, holder: &AuthorKey) -> bool {
