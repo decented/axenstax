@@ -770,6 +770,22 @@ not at the next use. Every join and every world keeps the **arm** it was let in 
 - **An online join at `Ready`** asks the gate again, then restores and checks the signer, and only then records
   the visit, in the contacts of the persona that was checked (not whoever is signed in by then), and then begins
   the handshake. A restore that rejects the join records no visit.
+- **A session is only used for its own persona.** The play session file records the key of the persona it was
+  paired for, written in the same file replace as the session (its other fields keep their meaning, so an older
+  build still reads it, and the session's fingerprint does not change). A sign-in writes its session before it
+  caches the persona, so one stopped in between can leave a new session beside the persona cached before. On a
+  machine with no admin, startup publishes the cached persona only when the session's key is theirs; otherwise it
+  clears that session (if it is still the same file), publishes nobody and starts signed out. The cached
+  persona's file stays, so a later start publishes it with no session, and its joins stop with the sign-in line.
+  A restore that finds the bound session recording another persona's key clears it and signs this copy out. A
+  session file from before this rule records no key and still restores on a machine with no admin (nobody is
+  signed out by the upgrade), but its signer's key is checked before what it signs is used: the runtime
+  attestation is written only if the persona signed in (as checked) signed it, and the signed join request goes
+  out only if that persona signed it. One signed as somebody else writes or sends nothing, clears that session,
+  signs this copy out and says the sign-in line. At an online join's `Ready` such a session has shown no key yet,
+  so that visit's `last_joined` is not recorded; the join goes on and is checked at the send. The owner's own
+  first signature (the attestation or the join) rewrites the file with the owner's key. On a machine with an
+  admin a restore already needs the signer to answer the local challenge for the cached key.
 - **The router's port is given back at once** by every refusal for the sign-in that comes after a mapping was
   obtained: a host start, a join start, a host's teardown, the attestation's refusal, and a join whose offer could
   not start. Each releases the mapping explicitly rather than leaving it to be dropped.
