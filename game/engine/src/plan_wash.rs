@@ -94,6 +94,9 @@ pub fn washed(plan: &PlanData) -> PlanData {
         authored_in: washed_origin(&plan.authored_in),
         develop_state: DevelopState::Developed,
         kind: plan.kind,
+        // Tier 3 S11: the keep holds the design, not the credit. A plaque row carries the mark key of the Plan
+        // it was built from (`ArchitectPlaqueData::mark`), so a kept body is never marked.
+        mark: None,
         marker: None,
     }
 }

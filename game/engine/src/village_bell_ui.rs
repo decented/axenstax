@@ -326,6 +326,7 @@ mod tests {
 
     fn plaque(name: &str, npub: &str) -> ArchitectPlaqueData {
         ArchitectPlaqueData {
+            mark: None,
             chain: vec![link(name, npub)],
             authored_in: "creative".to_string(),
             builder_credit: None,
@@ -348,7 +349,7 @@ mod tests {
         let mut map = ahash::AHashMap::new();
         map.insert(
             (0, 70, 0),
-            ArchitectPlaqueData { chain: vec![], authored_in: "creative".to_string(), builder_credit: None },
+            ArchitectPlaqueData { mark: None, chain: vec![], authored_in: "creative".to_string(), builder_credit: None },
         );
         let rows = collect_houses_near_bell((0, 70, 0), &map, 8);
         assert_eq!(rows.len(), 1);

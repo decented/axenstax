@@ -1114,6 +1114,7 @@ pub fn tick_item_pickups_for(
 
     // First pass: collect actions to take. Borrow checker won't let us
     // mutate `players[idx]` from inside the ECS query iterator directly.
+    #[allow(clippy::large_enum_variant)] // an `Item` holds a whole `PlanData` (Tier 3 S11 added its mark key); short-lived, not stored
     enum Action {
         Magnet(hecs::Entity, Vec3),               // (item, pull-direction)
         TryPickup(hecs::Entity, usize, crate::item::ItemStack),

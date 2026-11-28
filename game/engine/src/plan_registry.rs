@@ -336,6 +336,7 @@ mod tests {
 
     fn plan(name: &str, license: PlanLicense, cells: Vec<CapturedCell>, w: u8, d: u8) -> PlanData {
         PlanData {
+            mark: None,
             version: 1,
             name: name.to_string(),
             author_npub: String::new(),

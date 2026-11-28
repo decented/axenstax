@@ -887,6 +887,7 @@ pub fn capture_box_as_plan(
         return None;
     }
     Some(PlanData {
+        mark: None,
         version: 1,
         name: "Workshop reshape".to_string(),
         author_npub: String::new(),

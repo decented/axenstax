@@ -1172,6 +1172,7 @@ mod tests {
 
     fn plaque_of(links: usize) -> crate::plan::ArchitectPlaqueData {
         crate::plan::ArchitectPlaqueData {
+            mark: None,
             chain: (0..links).map(|i| link(&format!("Design {i}"), "npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq")).collect(),
             authored_in: "survival".into(),
             builder_credit: None,

@@ -87,7 +87,7 @@ impl DevelopState {
 /// Serde default for `PlanData.develop_state` — pre-Spec-38 saves load
 /// as `Developed` (already-finished blueprints, per the `DevelopState`
 /// comment).
-fn default_develop_state() -> DevelopState { DevelopState::Developed }
+pub(crate) fn default_develop_state() -> DevelopState { DevelopState::Developed }
 
 /// Spec 38 art-capture (2026-05-28) — what kind of thing this Plan
 /// captures. `Building` is the original 3D-flood-fill capture (Spec 24);
@@ -105,7 +105,7 @@ pub enum PlanKind {
 
 /// Serde default — pre-Spec-38 captures load as `Building` (the only
 /// kind that existed). Matches `develop_state`'s back-compat shape.
-fn default_plan_kind() -> PlanKind { PlanKind::Building }
+pub(crate) fn default_plan_kind() -> PlanKind { PlanKind::Building }
 
 /// Spec 38 multi-stage develop (2026-05-28) — inventory-icon colour
 /// for a captured plan, stepping through 4 visible Latent stages
@@ -173,7 +173,12 @@ pub struct CapturedCell {
 /// A captured-building blueprint. Embedded in `Item::Plan(PlanData)`.
 /// `PartialEq` lets `world::FaceAttachment` (which boxes a `PlanData` in its
 /// `Blueprint` variant) derive `PartialEq` for test assertions + diffing.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+///
+/// Serialised by hand (`plan_codec`): bincode is positional, so the trailing `mark` (Tier 3 S11) is encoded
+/// only when `version >= MARKED_PLAN_VERSION`, and a version-1 Plan encodes byte for byte as it did before
+/// S11. The `#[serde(default)]`s that used to sit on `authored_in`, `develop_state` and `kind` live on the
+/// by-name form there.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PlanData {
     /// Forward-compat byte. Always 1 for v1 captures; bump on any
     /// breaking content change so older clients can detect "I don't
@@ -205,7 +210,6 @@ pub struct PlanData {
     /// vs Survival". `#[serde(default)]` so pre-amendment saves
     /// (PROTOCOL_VERSION ≤ 17 captures) load as Survival, the
     /// conservative assumption.
-    #[serde(default = "default_authored_in")]
     pub authored_in: String,
     /// Spec 38 (Blueprint / Cyanotype, 2026-05-27) — develop state.
     /// Fresh post-Spec-38 captures land as `Latent { exposure_ticks: 0 }`
@@ -213,15 +217,18 @@ pub struct PlanData {
     /// laid-out direct-sunlight exposure. Pre-Spec-38 captures default
     /// to `Developed` (`default_develop_state`) so existing saves load
     /// as finished blueprints — see the `DevelopState` doc-comment.
-    #[serde(default = "default_develop_state")]
     pub develop_state: DevelopState,
     /// Spec 38 art-capture (2026-05-28). `Building` = the original 3D
     /// build flood-fill (Spec 24); `Art` = a 2D wall-slice capture
     /// that hangs as a Cyanotype Print. Defaults to `Building` so
     /// pre-art-capture saves keep loading as buildable plans. Set by
     /// the capture path (`capture` → Building, `capture_art` → Art).
-    #[serde(default = "default_plan_kind")]
     pub kind: PlanKind,
+    /// Tier 3 S11 (T1) — the maker's mark key this Plan item carries (`plan_mark`), or `None` (captured before
+    /// S11, on the web, past the table cap, or arrived unmarked). Encoded last, and only from
+    /// [`MARKED_PLAN_VERSION`]: set it with [`PlanData::set_mark`], which lifts the version, never on a
+    /// version-1 Plan. Not text and not in the design hash; developing a Plan keeps it.
+    pub mark: Option<crate::plan_mark::MarkKey>,
     /// C3c-3a (protocol v83) — `Some` only on the server's
     /// stand-in for a joiner's Plan ([`PlanData::marker_placeholder`]): the
     /// [`marker`] of the client's Plan, which the server never holds the body
@@ -230,12 +237,27 @@ pub struct PlanData {
     /// ever bincoded (a dedicated server's `WorldSave.players` rows,
     /// `save::serialize_inventory`) comes back WITHOUT its marker, as a
     /// body-less "Plan" — the sidecar lane stores Plans in
-    /// `protocol::WireItem::Plan` form instead.
-    #[serde(skip)]
+    /// `protocol::WireItem::Plan` form instead. Never encoded (`plan_codec`).
     pub marker: Option<[u8; 32]>,
 }
 
-fn default_authored_in() -> String { "survival".to_string() }
+/// Tier 3 S11 (T1) — the first [`PlanData::version`] whose encoding carries the trailing `mark`. Plans of an
+/// earlier version are encoded (and their markers, content hashes and design hashes computed) exactly as
+/// before S11.
+pub const MARKED_PLAN_VERSION: u8 = 2;
+
+impl PlanData {
+    /// Tier 3 S11 (T1) — give this Plan the mark key `key`, lifting its version to [`MARKED_PLAN_VERSION`] so
+    /// the key is encoded. The version is in the design hash, so a mark must sign the design hash computed
+    /// AFTER this call (`plan_mark::mark_plan` does it in that order).
+    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: called from capture from S11 H1b on.
+    pub fn set_mark(&mut self, key: crate::plan_mark::MarkKey) {
+        self.version = self.version.max(MARKED_PLAN_VERSION);
+        self.mark = Some(key);
+    }
+}
+
+pub(crate) fn default_authored_in() -> String { "survival".to_string() }
 
 /// C3c-3a — a Plan's identity on the wire and in the server's copy of a
 /// joiner's inventory: SHA-256 of the bincode of the WHOLE `PlanData`, every
@@ -282,6 +304,7 @@ impl PlanData {
     /// render stub alone (`protocol::PushedAttachment::Blueprint`).
     pub fn render_stub(developed: bool) -> Self {
         PlanData {
+            mark: None,
             version: 1,
             name: "Blueprint".to_string(),
             author_npub: String::new(),
@@ -343,6 +366,7 @@ impl PlanData {
             }
         }
         let mut data = PlanData {
+            mark: None,
             version: 1,
             name: "Test Plan 3×3".to_string(),
             author_npub: String::new(),
@@ -404,6 +428,7 @@ impl PlanData {
             }
         }
         let mut data = PlanData {
+            mark: None,
             version: 1,
             name: "Little Hut".to_string(),
             author_npub: String::new(),
@@ -442,6 +467,7 @@ impl PlanData {
         cells: Vec<CapturedCell>,
     ) -> Self {
         let mut data = PlanData {
+            mark: None,
             version: 1,
             name,
             author_npub: String::new(),
@@ -508,6 +534,7 @@ pub fn content_hash(data: &PlanData) -> [u8; 32] {
     // plan once Developed share a hash — develop progress is process
     // state, not content.
     let zeroed = PlanData {
+        mark: None,
         version: data.version,
         name: data.name.clone(),
         author_npub: data.author_npub.clone(),
@@ -858,6 +885,7 @@ pub fn capture(
         })
         .collect();
     let data = PlanData {
+        mark: None,
         version: 1,
         name: format!("Plan: {width}×{depth}"),
         author_npub: String::new(),
@@ -1003,6 +1031,7 @@ pub fn capture_art(
         })
         .collect();
     let data = PlanData {
+        mark: None,
         version: 1,
         name: format!("Cyanotype: {width}×{height}"),
         author_npub: String::new(),
@@ -1374,20 +1403,23 @@ pub type PresettledCells = std::collections::BTreeMap<(i32, i32, i32), Presettle
 /// Holds the plan's derivation chain plus the root plan's `authored_in`
 /// game-mode so the dialog can render the badge without re-looking up
 /// the original Plan item.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+///
+/// Serialised by hand (`plan_codec`): `builder_credit` and the Tier 3 S11 `mark` share one tag byte whose
+/// values 0 and 1 are the old `Option` tag, so a row with no mark encodes byte for byte as before S11.
+#[derive(Clone, Debug)]
 pub struct ArchitectPlaqueData {
     pub chain: Vec<DerivationLink>,
-    /// Mode the root plan was authored in. `#[serde(default)]` for the
+    /// Mode the root plan was authored in. Defaults (by name) for the
     /// same reason as `PlanData::authored_in` — legacy plaques in
     /// pre-amendment saves load as Survival.
-    #[serde(default = "default_authored_in")]
     pub authored_in: String,
     /// Spec 26 — Builder NPC credit. `Some` when the plaque was placed
     /// at the end of an NPC commission; renders an extra "Built by
     /// {villager} of {village} for {commissioner}" line in the dialog.
     /// `None` for player-driven builds + legacy plaques.
-    #[serde(default)]
     pub builder_credit: Option<crate::builder::BuilderCredit>,
+    /// Tier 3 S11 (T2) — the mark key of the Plan this plaque was built from, or `None`.
+    pub mark: Option<crate::plan_mark::MarkKey>,
 }
 
 impl ArchitectPlaqueData {
@@ -1396,6 +1428,7 @@ impl ArchitectPlaqueData {
             chain: plan.derivation_chain.clone(),
             authored_in: plan.authored_in.clone(),
             builder_credit: None,
+            mark: plan.mark,
         }
     }
 
@@ -1409,6 +1442,7 @@ impl ArchitectPlaqueData {
             chain: plan.derivation_chain.clone(),
             authored_in: plan.authored_in.clone(),
             builder_credit,
+            mark: plan.mark,
         }
     }
 }
@@ -3736,6 +3770,7 @@ mod tests {
     #[test]
     fn architect_plaque_data_bincode_round_trips() {
         let plaque = ArchitectPlaqueData {
+            mark: None,
             chain: vec![DerivationLink {
                 author_npub: "abc".to_string(),
                 plan_name: "Tavern".to_string(),
@@ -3839,6 +3874,7 @@ mod tests {
         let parent = PlanData::debug_3x3_stone();
         // Candidate is completely different — single cell, different block.
         let candidate = PlanData {
+            mark: None,
             version: 1,
             name: "Totally different".to_string(),
             author_npub: String::new(),
@@ -3876,6 +3912,7 @@ mod tests {
             cells.push(CapturedCell { rx: x, ry: 0, rz: 0, block_id: block::STONE });
         }
         PlanData {
+            mark: None,
             version: 1,
             name: format!("row-{width}"),
             author_npub: String::new(),

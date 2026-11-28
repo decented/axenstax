@@ -187,6 +187,7 @@ pub fn alternates_for(item: &Item) -> Vec<Item> {
 }
 
 /// What a pick does to the inventory.
+#[allow(clippy::large_enum_variant)] // an `Item` holds a whole `PlanData` (Tier 3 S11 added its mark key); short-lived, not stored
 #[derive(Clone, Debug, PartialEq)]
 pub enum PickPlan {
     /// Nothing happens: spectator, no pickable block, or (survival) the item

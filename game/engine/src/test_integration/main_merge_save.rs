@@ -39,14 +39,14 @@ fn main_chunk_file_all(id: u16, placed: bool) -> Vec<u8> {
 
 #[test]
 fn a_main_0_2_42_save_with_cobbled_deepslate_loads_on_the_merged_build() {
-    assert_eq!(SAVE_FORMAT_VERSION, 78);
+    assert_eq!(SAVE_FORMAT_VERSION, 79, "Tier 3 S11 took 79 (layout revision 14), above the merge's 78");
     assert_eq!(allowed_field_counts(73), &[63, 64], "footer 73 is main's 63 fields or Tier 3's dev 64");
     let _g = WorldsRootGuard::new("main-0242-save");
     let name = "main0242";
     let mut s = GameServer::new(0, name.into(), 42);
     s.world.set_block(1, 70, 1, block::STONE);
     s.try_save().expect("the world saves");
-    assert_eq!(split_save_footer(&std::fs::read(dat(name)).unwrap()).1, Some(78), "written now: footer 78");
+    assert_eq!(split_save_footer(&std::fs::read(dat(name)).unwrap()).1, Some(79), "written now: footer 79");
 
     // world.dat as main 0.2.42 wrote it: 63 fields under footer 73, a stack of Cobbled Deepslate in
     // the (legacy) bag.
@@ -77,7 +77,7 @@ fn a_main_0_2_42_save_with_cobbled_deepslate_loads_on_the_merged_build() {
     }
     // Written back at this build's footer, blocks intact.
     s.try_save().expect("saves again");
-    assert_eq!(split_save_footer(&std::fs::read(dat(name)).unwrap()).1, Some(78));
+    assert_eq!(split_save_footer(&std::fs::read(dat(name)).unwrap()).1, Some(79));
     let mut s = GameServer::new(0, name.into(), 42);
     s.initial_load().expect("opens again");
     assert_eq!(s.world.get_block(15, 79, 15), block::COBBLED_DEEPSLATE);
@@ -109,7 +109,7 @@ fn a_tier3_dev_footer_73_save_with_64_fields_loads_too() {
 #[test]
 fn a_main_0_2_43_save_holding_a_spyglass_loads_on_the_merged_build() {
     use crate::crafting::{ToolMaterial, ToolType, SPYGLASS_DURABILITY};
-    assert_eq!(SAVE_FORMAT_VERSION, 78, "0.2.43 changed no save layout");
+    assert_eq!(SAVE_FORMAT_VERSION, 79, "0.2.43 changed no save layout; Tier 3 S11 then took 79");
     let _g = WorldsRootGuard::new("main-0243-save");
     let name = "main0243";
     let mut s = GameServer::new(0, name.into(), 42);
@@ -143,5 +143,5 @@ fn a_main_0_2_43_save_holding_a_spyglass_loads_on_the_merged_build() {
     s.initial_load().expect("0.2.43's world opens");
     assert_eq!(s.world.get_block(1, 70, 1), block::STONE);
     s.try_save().expect("saves again");
-    assert_eq!(split_save_footer(&std::fs::read(dat(name)).unwrap()).1, Some(78), "written back at footer 78");
+    assert_eq!(split_save_footer(&std::fs::read(dat(name)).unwrap()).1, Some(79), "written back at footer 79");
 }

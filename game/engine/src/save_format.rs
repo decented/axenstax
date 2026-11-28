@@ -98,7 +98,14 @@ pub const WORLD_SAVE_FIELD_COUNT: u32 = 65;
 /// 13 (main 0.2.42 merged into Tier 3: Cobbled Deepslate 385 beside Tier 3's real blocks
 /// 381..=384): the same reason again. No `WorldSave` field was added, so the footer is 78 = 65
 /// fields + revision 13, above every footer either branch wrote.
-pub const SAVE_LAYOUT_REVISION: u32 = 13;
+///
+/// 14 (Tier 3 S11, T1 and T2: the maker's mark key): a nested change, not a block id. A `PlanData` of version
+/// 2 (`plan::MARKED_PLAN_VERSION`) carries a trailing `mark`, and a plaque row's credit tag gained the values
+/// 2 and 3 (a mark follows), so an older build could not decode a marked Plan in a bag, chest, grave, the
+/// keep or `plan_store`, nor a marked plaque row. Every older body still decodes and re-encodes byte for byte
+/// (`plan_codec`): a version-1 Plan has no mark field and an unmarked plaque row keeps tags 0 and 1. No
+/// `WorldSave` field was added, so the footer is 79 = 65 fields + revision 14.
+pub const SAVE_LAYOUT_REVISION: u32 = 14;
 
 /// The `world.dat` format version this build writes, and the newest it opens.
 /// Monotonic: both terms only ever increase.
@@ -147,7 +154,8 @@ pub const SAVE_FORMAT_VERSION: u32 = WORLD_SAVE_FIELD_COUNT + SAVE_LAYOUT_REVISI
 /// | 75     | 64     | 11       | Tier 3 S3, the Sawmill and Stone Mill, blocks 382, 383 | `places`  |
 /// | 76     | 64     | 12       | Tier 3 S5, the Bloomery, block 384                | `places`          |
 /// | 77     | 65     | 12       | Tier 3 S6a, the keep                              | `plan_keep`       |
-/// | 78     | 65     | 13       | main 0.2.42 merged into Tier 3 (this build)       | `plan_keep`       |
+/// | 78     | 65     | 13       | main 0.2.42 merged into Tier 3                    | `plan_keep`       |
+/// | 79     | 65     | 14       | Tier 3 S11, the mark key on a Plan and a plaque (this build) | `plan_keep` |
 ///
 /// (No commit wrote footer 63: S3 moved the field count and the layout revision together.)
 ///
@@ -181,6 +189,7 @@ pub const FOOTER_FIELD_COUNTS: &[(u32, &[u32])] = &[
     (76, &[64]),
     (77, &[65]),
     (78, &[65]),
+    (79, &[65]),
 ];
 
 /// The field counts a footer `version` was written with (empty for a footer the
@@ -469,17 +478,17 @@ mod tests {
     /// loading them as AIR and saving the holes back.
     #[test]
     fn a_world_written_now_carries_the_building_variants_version() {
-        // 78 as of main 0.2.42 merged into Tier 3 (layout revision 13: Cobbled Deepslate, block 385, beside Tier 3's blocks 381..=384), over 77 = Tier 3 S6a's `plan_keep` field (65), 76 = Tier 3 S5's Bloomery (block 384, layout revision 12), 75 = Tier 3 S3's Sawmill and Stone Mill (blocks 382 and 383, layout revision 11), 74 = Tier 3 S1's Hearth (block 381, layout revision 10), 73 = Tier 3 S1's `places` field (64) and main 0.2.42's Cobbled Deepslate (63 fields + layout revision 10), 72 = the hand lantern (block 380, layout revision 9), 71 = the off-hand slot's `player_offhands` field, 70 = the `/weather clear` hold's `weather_clear_until` field and 69 = living world Tier 2 S7's `site_boards` field and block 379; S6 took 378).
-        assert_eq!(SAVE_FORMAT_VERSION, 78, "65 fields + layout revision 13");
+        // 79 as of Tier 3 S11 (layout revision 14: the mark key on a Plan and a plaque row, no new field), over 78 = main 0.2.42 merged into Tier 3 (layout revision 13: Cobbled Deepslate, block 385, beside Tier 3's blocks 381..=384), over 77 = Tier 3 S6a's `plan_keep` field (65), 76 = Tier 3 S5's Bloomery (block 384, layout revision 12), 75 = Tier 3 S3's Sawmill and Stone Mill (blocks 382 and 383, layout revision 11), 74 = Tier 3 S1's Hearth (block 381, layout revision 10), 73 = Tier 3 S1's `places` field (64) and main 0.2.42's Cobbled Deepslate (63 fields + layout revision 10), 72 = the hand lantern (block 380, layout revision 9), 71 = the off-hand slot's `player_offhands` field, 70 = the `/weather clear` hold's `weather_clear_until` field and 69 = living world Tier 2 S7's `site_boards` field and block 379; S6 took 378).
+        assert_eq!(SAVE_FORMAT_VERSION, 79, "65 fields + layout revision 14");
         // The world holds no new block, and still carries the new version.
         let bytes = encode_world_save(&minimal_world_save_for_tests(5)).unwrap();
-        assert_eq!(split_save_footer(&bytes).1, Some(78));
+        assert_eq!(split_save_footer(&bytes).1, Some(79));
         assert!(check_version(split_save_footer(&bytes).1).is_ok(), "this build opens its own save");
-        // A build that stopped at 77 refuses this footer (78 > 77) the same
-        // way this build refuses 79: `check_version` is the one rule.
+        // A build that stopped at 78 refuses this footer (79 > 78) the same
+        // way this build refuses 80: `check_version` is the one rule.
         assert_eq!(
-            check_version(Some(78 + 1)),
-            Err(WorldSaveError::NewerVersion { found: 79, supported: 78 }),
+            check_version(Some(79 + 1)),
+            Err(WorldSaveError::NewerVersion { found: 80, supported: 79 }),
             "a footer one version past this build is refused"
         );
         let mut next = bincode::serialize(&minimal_world_save_for_tests(5)).unwrap();

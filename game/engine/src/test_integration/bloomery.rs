@@ -189,9 +189,9 @@ fn record(h: &TestHost, cell: Cell) -> Machine {
 #[test]
 fn a_footer_75_save_written_back_since_footer_76_still_loads() {
     // S6a's keep (field 65) has since taken the build to footer 77, and main 0.2.42's merge (layout revision
-    // 13) to 78: this pins footer 76's row and that a footer-75 world written back is written at this build's
-    // footer.
-    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (65, 13, 78));
+    // 13) to 78, and S11's mark key (layout revision 14) to 79: this pins footer 76's row and that a footer-75
+    // world written back is written at this build's footer.
+    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (65, 14, 79));
     assert_eq!(allowed_field_counts(76), &[64]);
     assert_eq!(allowed_field_counts(75), &[64], "footer 75 is still in the table");
     let _root = WorldsRootGuard::new("bloomery-footer-75");
@@ -220,15 +220,15 @@ fn a_footer_75_save_written_back_since_footer_76_still_loads() {
 #[test]
 fn a_footer_one_past_this_builds_is_refused_as_newer() {
     // Written when this build was footer 76; S6a's keep made 77 this build's own footer and main 0.2.42's
-    // merge made 78, so the newer footer is now 79.
-    assert_eq!(check_version(Some(79)), Err(WorldSaveError::NewerVersion { found: 79, supported: 78 }));
-    assert!(check_version(Some(78)).is_ok() && check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
+    // merge made 78 and S11's mark key 79, so the newer footer is now 80.
+    assert_eq!(check_version(Some(80)), Err(WorldSaveError::NewerVersion { found: 80, supported: 79 }));
+    assert!(check_version(Some(79)).is_ok() && check_version(Some(78)).is_ok() && check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
     let _root = WorldsRootGuard::new("bloomery-footer-77");
     let name = "footer77";
     let mut s = new_world(name);
     works_at(&mut s.world, AT, block::BLOOMERY, works::fresh(works::BLOOMERY_KIND));
     s.try_save().expect("the world saves");
-    rewrite_footer(name, 79);
+    rewrite_footer(name, 80);
     assert!(save::read_world_save(&world_dat(name)).err().expect("a newer footer is refused").is_newer_version());
     assert!(save::world_open_refusal(name).is_some(), "the open is refused");
     assert!(GameServer::new(0, name.into(), 42).initial_load().is_err(), "and the authority does not open it");

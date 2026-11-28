@@ -7078,6 +7078,7 @@ mod tests {
         // synthetic entry is enough to verify the shape survives the
         // wire format.
         let chain = crate::plan::ArchitectPlaqueData {
+            mark: None,
             chain: vec![crate::plan::DerivationLink {
                 author_npub: "npub1testabcdef".to_string(),
                 plan_name: "Test Cottage".to_string(),
@@ -7601,6 +7602,7 @@ mod tests {
         let plaque = SavedArchitectPlaque {
             x: 10, y: 11, z: 12,
             chain: crate::plan::ArchitectPlaqueData {
+                mark: None,
                 chain: vec![],
                 authored_in: "Survival".to_string(),
                 builder_credit: None,
@@ -8624,7 +8626,7 @@ mod tests {
     /// none carries the new block id, so the older footers lose nothing.
     #[test]
     fn footer_72_71_and_70_saves_from_before_cobbled_deepslate_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 78, "the build under test writes footer 78");
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 79, "the build under test writes footer 79");
         // Footer 73 twice: main 0.2.42's (63 fields + revision 10) and Tier 3 S1's dev save
         // (64 fields + revision 9); both decode through the table's two counts.
         for (version, fields) in [(73u32, 63u32), (73, 64), (72, 63), (71, 63), (70, 62)] {

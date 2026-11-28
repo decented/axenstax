@@ -471,6 +471,7 @@ mod tests {
             (acc.0.max(c.rx), acc.1.max(c.ry), acc.2.max(c.rz))
         });
         PlanData {
+            mark: None,
             version: 1,
             name: "small".into(),
             author_npub: String::new(),

@@ -18,6 +18,7 @@ fn link(name: &str, author: &str, hash: [u8; 32]) -> DerivationLink {
 /// engine from B §3.2's formula).
 fn one_cell() -> PlanData {
     PlanData {
+        mark: None,
         version: 1,
         name: "One".into(),
         author_npub: String::new(),
