@@ -231,3 +231,19 @@ fn a_claim_saves_the_key_and_never_the_roster_name() {
         "Someone who played here holds this mark"
     );
 }
+
+/// Decision 7 — a claim of a mark whose `plan_marks` row this world does not hold (dropped by an export's check,
+/// or never recorded past the cap) signs the design hash of the body the authority holds, and `holds` lands
+/// under that design.
+#[test]
+fn a_claim_of_a_mark_with_no_row_lands_under_the_bodys_design() {
+    let dir = root("claim-no-row");
+    let pk = persona();
+    let mut w = World::new();
+    let p = capture(&mut w, 0, block::STONE, &dir, Owner::Persona(pk));
+    let (mark, hash) = (p.mark.unwrap(), design_hash(&p));
+    w.plan_tables.marks.remove(&mark);
+    plan_claim::claim_as_local_seat(&mut w, &dir, Owner::Persona(pk), mark, hash).expect("the claim lands");
+    assert_eq!(w.plan_tables.makers[&hash].holds[&mark], npub_of(&pk));
+    assert!(w.plan_tables.marks.is_empty(), "a claim writes no mark row");
+}
