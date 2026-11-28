@@ -85,7 +85,7 @@ impl<'a> Seat<'a> {
 
     /// Decision 7 and 9 — a seat that may take a copy at all: offered, alive and not a Spectator (a Spectator
     /// has no inventory access, Spec 05). Adventure takes one as Survival and Creative do.
-    fn may_take(&self) -> bool {
+    pub(crate) fn may_take(&self) -> bool {
         offered(self.index, self.web) && !self.slot.is_dead() && !self.mode.is_spectator()
     }
 }
@@ -209,8 +209,8 @@ fn take_one(cell: &mut Option<ItemStack>) {
 }
 
 /// Take the one paper at `at`. A grid debit recomputes the crafting result, as the window helper does
-/// (`joiner_actions::take_owed_held`).
-fn debit(slot: &mut PlayerSlot, at: PaperAt) {
+/// (`joiner_actions::take_owed_held`). Shared with the Drafting Table's action (`drafting`, decision 9).
+pub(crate) fn debit(slot: &mut PlayerSlot, at: PaperAt) {
     match at {
         PaperAt::Bag(i) => {
             let mut cell = slot.inventory.take_slot(i);

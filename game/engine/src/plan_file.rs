@@ -67,7 +67,6 @@ pub enum FileRefusal {
 }
 
 impl FileRefusal {
-    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: H3b's Drafting Table action shows these; remove the allow there.
     pub fn words(self) -> &'static str {
         match self {
             FileRefusal::TooLarge => "That Plan file is too large to open.",
@@ -223,10 +222,16 @@ fn checked_ancestors(ancestors: &[Ancestor]) -> Vec<Ancestor> {
 /// The mark and ancestors this world can vouch for on `plan`: its mark key's `plan_marks` row, when that row
 /// signed this body's design hash and its mark checks out.
 fn vouched(plan: &PlanData, tables: &PlanTables) -> (Option<Mark>, Vec<Ancestor>) {
-    let design = crate::plan_wash::design_hash(plan);
-    let row = plan.mark.and_then(|key| tables.marks.get(&key).map(|row| (key, row)));
+    vouched_for(&crate::plan_wash::design_hash(plan), plan.mark, tables)
+}
+
+/// The mark and ancestors this world can vouch for on a body of design hash `design` carrying the mark key
+/// `key`: the key's `plan_marks` row, when that row signed `design` and its mark checks out (a file's, and a
+/// folio entry's, mark set: `folio::entry_for`).
+pub(crate) fn vouched_for(design: &DesignHash, key: Option<crate::plan_mark::MarkKey>, tables: &PlanTables) -> (Option<Mark>, Vec<Ancestor>) {
+    let row = key.and_then(|key| tables.marks.get(&key).map(|row| (key, row)));
     match row {
-        Some((key, row)) if row.design_hash == design && crate::plan_mark::verify_mark(&row.mark(key), &design) => {
+        Some((key, row)) if row.design_hash == *design && crate::plan_mark::verify_mark(&row.mark(key), design) => {
             (Some(row.mark(key)), checked_ancestors(&row.ancestors))
         }
         _ => (None, Vec::new()),
@@ -365,31 +370,38 @@ pub fn admit(incoming: Incoming) -> Result<Admitted, FileRefusal> {
 /// `plan_marks` (a row already there for that key stays as it is, when it signed the same design), within the
 /// table cap; otherwise the Plan is held unmarked. No maker row is written. The body is remembered, and the
 /// Plan as held is returned.
-#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: H3b's Drafting Table action calls it; remove the allow there.
 pub fn record(world: &mut World, admitted: Admitted) -> PlanData {
-    let Admitted { mut plan, mark, ancestors } = admitted;
-    if let Some(m) = mark {
-        let design = crate::plan_wash::design_hash(&plan);
-        let tables = &mut world.plan_tables;
+    let plan = held_plan(world, &admitted);
+    let Admitted { plan: arrived, mark, ancestors } = admitted;
+    if let (Some(m), Some(_)) = (mark, plan.mark) {
+        if !world.plan_tables.marks.contains_key(&m.key) {
+            let design_hash = crate::plan_wash::design_hash(&arrived);
+            world.plan_tables.marks.insert(m.key, MarkRow { design_hash, sig: m.sig, ancestors });
+        }
+    } else if mark.is_some() {
+        log::warn!("plan tables: full, or not kept here; an arriving Plan is held unmarked");
+    }
+    crate::plan_store::remember(&plan);
+    plan
+}
+
+/// The Plan [`record`] will hold for `admitted` in `world`, changing nothing: its mark key kept only in a
+/// keeping world where the mark's row is already there for the same design, or fits under the table cap.
+/// A Drafting Table action stores exactly this body before it takes payment (`drafting::hold_admitted`).
+pub fn held_plan(world: &World, admitted: &Admitted) -> PlanData {
+    let mut plan = admitted.plan.clone();
+    if let Some(m) = admitted.mark {
+        let design_hash = crate::plan_wash::design_hash(&plan);
+        let tables = &world.plan_tables;
         let kept = world.plan_keep.role() == KeepRole::Keeps
             && match tables.marks.get(&m.key) {
-                Some(row) => row.design_hash == design,
-                None => {
-                    let row = MarkRow { design_hash: design, sig: m.sig, ancestors };
-                    let fits = tables.fits_mark_row(&row);
-                    if fits {
-                        tables.marks.insert(m.key, row);
-                    } else {
-                        log::warn!("plan tables: full; an arriving Plan is held unmarked");
-                    }
-                    fits
-                }
+                Some(row) => row.design_hash == design_hash,
+                None => tables.fits_mark_row(&MarkRow { design_hash, sig: m.sig, ancestors: admitted.ancestors.clone() }),
             };
         if !kept {
             plan.mark = None;
         }
     }
-    crate::plan_store::remember(&plan);
     plan
 }
 

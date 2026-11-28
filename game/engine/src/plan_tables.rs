@@ -386,6 +386,12 @@ pub fn commit_capture(
     if let Some(prepared) = prepared.filter(|_| result.plan_inserted) {
         world.plan_tables.record(prepared);
     }
+    // Decision 8 — an own capture enters the capturing persona's folio (nothing signed out; a joined
+    // client's capture, in a world that keeps no tables, is S6b's).
+    if result.plan_inserted && world.plan_keep.role() != KeepRole::Off {
+        let plan = &result.committed_plan;
+        crate::folio::record(root, owner, crate::folio::entry_for(plan, plan.mark, &world.plan_tables));
+    }
     result
 }
 

@@ -68,6 +68,11 @@ impl crate::GameState {
         let mode = self.play_mode;
         let seat = Seat::local(&mut self.players[pidx], pidx, mode);
         let taken = plan_copy::take_local(&mut self.world, &self.registry, seat, cell, shown);
+        // Tier 3 S11 H3b-1 (decision 8) — a plaque copy enters the folio of the seat that took it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if taken.is_ok() {
+            crate::folio::note_plaque_copy(&mut self.world, cell, &crate::data_dir::data_root(), crate::plan_tables::seat_owner(pidx));
+        }
         if let Err(refusal) = taken {
             let words = refusal.words();
             if !words.is_empty() {

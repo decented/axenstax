@@ -264,9 +264,14 @@ fn a_capture_past_the_table_cap_is_unmarked_and_the_world_still_reopens() {
         i += 1;
     }
     let before = (t.makers.clone(), t.marks.clone());
-    let p = capture(&mut h.server.world, 0, block::STONE, &dir, Owner::Persona(persona()));
+    let pk = persona();
+    let p = capture(&mut h.server.world, 0, block::STONE, &dir, Owner::Persona(pk));
     assert_eq!((p.version, p.mark), (MARKED_PLAN_VERSION, None), "captured, unmarked");
-    assert_eq!(files_under(&dir), 0, "no key was made");
+    assert!(!crate::plan_mark::secrets_path(&dir, &pk).exists(), "no key was made");
+    // H3b-1 (decision 8): the Plan is held, so it is in the persona's folio, unmarked.
+    let folio = crate::folio::load(&dir, Owner::Persona(pk));
+    assert_eq!(folio.entries().iter().map(|e| e.mark).collect::<Vec<_>>(), vec![None], "in the folio, unmarked");
+    assert_eq!(files_under(&dir), 1, "the folio only");
     assert_eq!(h.server.world.plan_tables.makers, before.0, "no maker row");
     assert_eq!(h.server.world.plan_tables.marks, before.1, "no mark row");
     h.server.try_save().unwrap();

@@ -397,7 +397,9 @@ mod native {
         Ok((bytes.len() as u64 <= MAX_SECRETS_BYTES).then_some(bytes))
     }
 
-    fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    /// Write `bytes` to `path` privately (0600) and durably: a temporary file beside it, synced, renamed over
+    /// it, the folder synced. The secrets file's write, and the folio's (`folio::Folio::save`).
+    pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
         let dir = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

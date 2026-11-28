@@ -8643,9 +8643,14 @@ impl super::GameState {
                 alive.push((idx, slot.player.pos, &mut slot.inventory));
             }
             // Client sim picks up everything (the wire-eligibility filter is a
-            // server-path concern); the grant list is unused here — local
-            // inventories were mutated in place.
-            let _ = crate::entity::tick_item_pickups(&mut self.ecs, &mut alive, |_| true);
+            // server-path concern); local inventories were mutated in place.
+            let _grants = crate::entity::tick_item_pickups(&mut self.ecs, &mut alive, |_| true);
+            // Tier 3 S11 H3b-1 (decision 8) — a Plan picked up (a gift) enters the folio of the seat that
+            // picked it up. A joined client's world keeps no tables (S6b).
+            #[cfg(not(target_arch = "wasm32"))]
+            if !_grants.is_empty() && self.remote_client.is_none() {
+                crate::folio::note_pickups(&crate::data_dir::data_root(), &self.world.plan_tables, &_grants, crate::plan_tables::seat_owner);
+            }
         }
 
         // #15 — auto-collecting chests (top tiers) hoover nearby dropped items.
@@ -17802,6 +17807,8 @@ impl super::GameState {
                                 // The Plan the server is told of (by marker).
                                 let minted = joined.then(|| crate::inventory::plan_to_wire(&candidate.data));
                                 crate::plan_store::remember(&candidate.data);
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let folio_copy = candidate.data.clone();
                                 let plan_stack = crate::item::ItemStack {
                                     item: crate::item::Item::Plan(candidate.data),
                                     count: 1,
@@ -17815,6 +17822,12 @@ impl super::GameState {
                                     #[cfg(not(target_arch = "wasm32"))]
                                     if let Some(prepared) = prepared {
                                         self.world.plan_tables.record(prepared);
+                                    }
+                                    // Decision 8 — the art capture enters the seat's folio.
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    if !self.joined() {
+                                        let entry = crate::folio::entry_for(&folio_copy, folio_copy.mark, &self.world.plan_tables);
+                                        crate::folio::record(&crate::data_dir::data_root(), crate::plan_tables::seat_owner(pidx), entry);
                                     }
                                     let paper = self.players[pidx].take_one_for(hand);
                                     // C3c-3a — the server mirrors the mint on its
