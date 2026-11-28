@@ -28,6 +28,17 @@ impl crate::GameState {
         None
     }
 
+    /// The key the tables would record for seat `pidx`'s persona, when it is signed in (only seat 0 ever is,
+    /// `plan_tables::seat_owner`); `None` signed out and on the web.
+    fn viewer_key(&self, pidx: usize) -> Option<AuthorKey> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let crate::persona_store::Owner::Persona(pk) = crate::plan_tables::seat_owner(pidx) {
+            return plan_claim::claimant_key(&pk);
+        }
+        let _ = pidx;
+        None
+    }
+
     /// The roster name `key` has now ([`plan_claim::present_name`]): a joiner's while it is in the world, or
     /// seat 0's when `key` is the persona signed in there.
     pub(crate) fn maker_present_name(&self, key: &AuthorKey) -> Option<String> {
@@ -45,7 +56,14 @@ impl crate::GameState {
         if self.joined() {
             return MakerView::default();
         }
-        let lines = plan_claim::maker_lines(&self.world.plan_tables, design.as_ref(), mark, &|k| self.maker_present_name(k));
+        let viewer = self.viewer_key(pidx);
+        let lines = plan_claim::maker_lines_for(
+            &self.world.plan_tables,
+            design.as_ref(),
+            mark,
+            &|k| self.maker_present_name(k),
+            viewer.as_ref(),
+        );
         let claim = match (design, mark) {
             (Some(design), Some(mark)) => self.offers_claim(pidx, design, mark).then_some((mark, design)),
             _ => None,

@@ -153,11 +153,35 @@ fn the_claim_words_carry_no_money_word() {
         ClaimRefusal::NoNonce,
     ];
     let mut all: Vec<String> = refusals.iter().map(|r| r.words().to_string()).collect();
-    all.extend([SOMEONE_WHO_PLAYED_HERE, SHOW_THIS_IS_MINE, NAME_YOUR_COPY, SHOWN_AS_YOURS].map(str::to_string));
+    all.extend([SOMEONE_WHO_PLAYED_HERE, DRAWN_HERE_BY_YOU, SHOW_THIS_IS_MINE, NAME_YOUR_COPY, SHOWN_AS_YOURS].map(str::to_string));
     all.push(seat_words(0));
     all.push(mark_line(&MarkKey([0; 32])));
     for line in all {
         assert!(banned_in(&line, BANNED_MONEY_WORDS).is_empty(), "{line}");
         assert!(!line.to_lowercase().contains("anonymous"), "{line}");
     }
+}
+
+/// Ruling R-H2-1 — the persona who drew a design is told "Drawn here by you", never the roster fallback or a
+/// roster name; anyone else sees the drawer as before, and a viewer who is not the drawer is not told "you".
+#[test]
+fn the_maker_is_told_drawn_here_by_you() {
+    let (design, mark) = ([5; 32], MarkKey([6; 32]));
+    let me = npub(1);
+    let t = tables_with(design, Some(Drew::Key(me.clone())), &[]);
+    let nobody = |_: &AuthorKey| None;
+    let robin = |_: &AuthorKey| Some("Robin".to_string());
+    assert_eq!(maker_lines_for(&t, Some(&design), Some(mark), &nobody, Some(&me))[1..], [DRAWN_HERE_BY_YOU.to_string()]);
+    assert_eq!(maker_lines_for(&t, Some(&design), Some(mark), &robin, Some(&me))[1..], [DRAWN_HERE_BY_YOU.to_string()]);
+    assert_eq!(
+        maker_lines_for(&t, Some(&design), Some(mark), &nobody, Some(&npub(2)))[1..],
+        ["Drawn here by someone who played here".to_string()]
+    );
+    assert_eq!(maker_lines_for(&t, Some(&design), Some(mark), &robin, None)[1..], ["Drawn here by Robin".to_string()]);
+    // A seat key is never "you": a seat proves nobody.
+    let seat = tables_with(design, Some(Drew::Key(AuthorKey::Local(0))), &[]);
+    assert_eq!(
+        maker_lines_for(&seat, Some(&design), None, &nobody, Some(&AuthorKey::Local(0))),
+        ["Drawn here by player 1 on this computer".to_string()]
+    );
 }

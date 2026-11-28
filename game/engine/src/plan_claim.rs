@@ -1,7 +1,7 @@
 //! Tier 3 S11 step H2 (decision 2's display rule, decision 7, decision 10's "Naming your copy"; T9) — the
 //! maker lines a plaque and a Plan's inspect window show, "Show this is mine", and naming your copy.
 //!
-//! - **The maker lines** ([`maker_lines`]): the mark the item or plaque carries, as two words only; "Drawn here
+//! - **The maker lines** ([`maker_lines_for`]): the mark the item or plaque carries, as two words only; "Drawn here
 //!   by <name>" from the design's `plan_makers` row; "<name> holds this mark" for that one mark. <name> is
 //!   worked out each time it is shown ([`shown_name`]) and is never saved: the tables hold keys only.
 //! - **"Show this is mine"** (decision 7): the authority opens a challenge with a fresh nonce ([`challenge`]),
@@ -27,6 +27,8 @@ use crate::plan_tables::{DesignHash, Drew, PlanTables};
 
 /// How a persona key is shown when no roster name is known for it (decision 2).
 pub const SOMEONE_WHO_PLAYED_HERE: &str = "someone who played here";
+/// The "Drawn here by" line shown to the persona who drew the design (ruling R-H2-1).
+pub const DRAWN_HERE_BY_YOU: &str = "Drawn here by you";
 /// The button (decision 7).
 pub const SHOW_THIS_IS_MINE: &str = "Show this is mine";
 /// The inspect window's naming row (decision 10).
@@ -85,11 +87,25 @@ pub fn mark_line(mark: &MarkKey) -> String {
 /// `mark`: the mark's two words, "Drawn here by <name>" when this world knows who first drew the design, and
 /// "<name> holds this mark" when someone has shown that mark is theirs. A design first drawn signed out shows
 /// no "Drawn here by" line: there is nobody to name (and the word "anonymous" is never shown, B §3.7).
+#[cfg(test)]
 pub fn maker_lines(
     tables: &PlanTables,
     design: Option<&DesignHash>,
     mark: Option<MarkKey>,
     roster: &dyn Fn(&AuthorKey) -> Option<String>,
+) -> Vec<String> {
+    maker_lines_for(tables, design, mark, roster, None)
+}
+
+/// The maker lines as `viewer` (the persona key of the seat looking, if it is signed in) sees them: when the
+/// viewer is the one who drew the design, the line is [`DRAWN_HERE_BY_YOU`] (ruling R-H2-1), never a roster
+/// name or the fallback.
+pub fn maker_lines_for(
+    tables: &PlanTables,
+    design: Option<&DesignHash>,
+    mark: Option<MarkKey>,
+    roster: &dyn Fn(&AuthorKey) -> Option<String>,
+    viewer: Option<&AuthorKey>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(mark) = mark {
@@ -97,7 +113,12 @@ pub fn maker_lines(
     }
     let row = design.and_then(|h| tables.makers.get(h));
     if let Some(Drew::Key(drew)) = row.and_then(|r| r.drew.as_ref()) {
-        lines.push(format!("Drawn here by {}", shown_name(drew, roster)));
+        // Only a persona key is a viewer: a seat proves nobody.
+        if matches!(drew, AuthorKey::Npub(_)) && viewer == Some(drew) {
+            lines.push(DRAWN_HERE_BY_YOU.to_string());
+        } else {
+            lines.push(format!("Drawn here by {}", shown_name(drew, roster)));
+        }
     }
     if let (Some(row), Some(mark)) = (row, mark)
         && let Some(holder) = row.holds.get(&mark)

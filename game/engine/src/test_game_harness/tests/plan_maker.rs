@@ -61,7 +61,9 @@ fn game_harness_drawn_here_by_shows_on_the_plaque_and_the_inspect_window() {
         let mark = plan.mark.expect("a signed-in capture is marked");
         let hash = crate::plan_wash::design_hash(&plan);
         let mark_line = plan_claim::mark_line(&mark);
-        let drawn = "Drawn here by someone who played here";
+        // Ruling R-H2-1: the drawer, looking, is told "you", never the roster fallback.
+        let drawn = plan_claim::DRAWN_HERE_BY_YOU;
+        let fallback = "Drawn here by someone who played here";
         let holds = "Someone who played here holds this mark";
 
         // The inspect window.
@@ -69,6 +71,7 @@ fn game_harness_drawn_here_by_shows_on_the_plaque_and_the_inspect_window() {
         hg.frames(4);
         assert!(shown_at(&hg, &mark_line).is_some(), "the mark's two words: {:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>());
         assert!(shown_at(&hg, drawn).is_some(), "who drew it here");
+        assert!(shown_at(&hg, fallback).is_none(), "the drawer is never shown the fallback");
         assert!(shown_at(&hg, holds).is_none(), "nobody holds it yet");
         click_words(&mut hg, SHOW_THIS_IS_MINE, 0);
         let me = plan_claim::claimant_key(&pk).unwrap();
@@ -94,6 +97,7 @@ fn game_harness_drawn_here_by_shows_on_the_plaque_and_the_inspect_window() {
         for line in [mark_line.as_str(), drawn, holds] {
             assert!(shown_at(&hg, line).is_some(), "the plaque shows {line:?}: {:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>());
         }
+        assert!(shown_at(&hg, fallback).is_none(), "the plaque never shows the drawer the fallback");
         assert!(shown_at(&hg, SHOW_THIS_IS_MINE).is_none(), "already held");
         assert!(painted(&hg).iter().all(|(t, _, _)| !t.to_lowercase().contains(&hex[..8])), "no hex of the mark");
         click_words(&mut hg, "Close", 0);
