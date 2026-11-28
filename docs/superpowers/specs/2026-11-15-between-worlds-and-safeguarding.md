@@ -680,7 +680,7 @@ not at the next use. Every join and every world keeps the **arm** it was let in 
   (a Fray join before its client is installed, an online join at its `Ready`), so one that was refused while it
   connected never installs a client. A signed
   join's signer is asked once more at the transport send, so a join signed before another persona signed in never
-  goes out.
+  goes out. Each also keeps the sign-in generation it was checked under (see below).
 - **A host still preparing.** An online host that is still preparing is cancelled when "host for others" is refused
   or its persona is no longer the one signed in, and checked again when the preparation commits: a refusal gives
   the router's port back and ends as an error.
@@ -693,17 +693,67 @@ not at the next use. Every join and every world keeps the **arm** it was let in 
 - **The RevokeGrant line.** Withdrawing a grant is a signed `RevokeGrant` record that names the grant's record, its
   subject and its capability. The line it withdraws is read from the revoke, never from its target, so "always"
   stays withdrawn after a restart, a revoke also ends an earlier `Once` for the same line, and a revoke still holds
-  when its grant's own admin has since been removed. A plain `Revoke` withdraws exactly the one record it names
-  (an approval); one aimed at a grant in force is refused.
+  when its grant's own admin has since been removed. A revoke withdraws a permission only. A `RevokeGrant` whose
+  target is on this computer and is not a grant on the line it signs (a limits row, a switch, another revoke, a grant
+  on another line) is refused when it is kept, and the fold ignores one that is already in the file, so such a record
+  can never lift a limit. A target that is no longer here (a `Once` grant after a restart, a removed admin's grant)
+  is accepted and still ends its line. A plain `Revoke` withdraws exactly the one record it names (an approval);
+  one aimed at a grant in force, or at anything but a grant or an approval, is refused.
+- **The grants file is version 3.** `grants.json` was bumped because a bare revoke in a version 2 file meant
+  "withdraw the whole line", and now withdraws one record. A grants file of any other version, version 2
+  included, is read as damaged: the household is restricted until the file is fixed or deleted, with the usual
+  "can't be read" line. There is no migration; the format had not shipped, so only development profiles hold a
+  version 2 file. `admin.json` and the system record keep version 2.
 - **The limits base.** A limits record carries the sequence number of the limit set it replaces. A record whose base
   is missing or no longer current is refused, and the page says "Another grown-up changed these settings. Check
   them again.", so two grown-ups cannot silently undo each other.
-- **Clearing the old Signet blocks** is a signed record (`clear-carried`) from an admin, kept in `grants.json` and
-  never replayed; the list is cleared only by the store, verifying the record and clearing under one lock.
+- **Clearing the old Signet blocks** is a signed record (`clear-carried`) from an admin. It is made through the same
+  confirm-and-sign flow as the other records, and only the store keeps it, under the writers' lock with the signer
+  checked against the current admins. **The record is written first and the list is cleared second.** If the record
+  cannot be saved, nothing is cleared and the page says it could not be saved (an input or output error is never
+  reported as "not an admin"). If the record was saved and the clearing then failed, the record stays, the list
+  stays, and the page says the blocks were not cleared; the clearing is finished the next time the page opens its
+  store after the game starts, provided the latest kept record is signed by someone who is still an admin. Clearing
+  a list that is already cleared changes nothing, so a replay is harmless. A record whose signer has since been
+  removed is not finished: removing an admin never loosens anything. The game does not look for an unfinished
+  clearing at start-up, only when the grown-ups page opens.
+- **A computer with no admin has nobody to clear them.** There the carried list is cleared by the next re-pair of
+  the Signet contacts sync (`persona_store::note_signet_repaired`), which records the persona signed in. Where an
+  admin exists, a re-pair changes nothing: only an admin clears the list, and a re-pair made while an admin existed
+  never counts later.
 - **A shared screen** (above) also sends no chat from a screen with no verified owner, and forgets what the last
-  player typed (recall, cursor, draft) when the seats change. A Save As of a world file asks the Plans-out limit
-  again when the destination is chosen, for the persona who opened it and for whoever is signed in then; a refusal
-  writes nothing.
+  player typed (recall, cursor, draft) when the seats change. A Save As of a world file reads the persona who
+  asked once, before the world is packed, and asks the Plans-out limit for that persona at the start and again at
+  the file commit (the destination chosen); the commit's answer and the file write both hold the household
+  writers' lock, so the limit read is the one in force as the file is written. The persona signed in at the commit
+  is asked too, and a refusal at either writes nothing. A restriction made by another process after the commit
+  check is out of scope.
+- **The sign-in generation.** The signer keeps one counter, held with the signed-in persona, that moves whenever
+  that changes: a sign-in, a restore of the signer from disk, the same key paired again, and a sign-out (when
+  somebody was signed in). Every pending join (a Fray join by room code or local room, an online contact or
+  invite join, a dedicated-server join), every visit in progress, and every online preparation (host or join)
+  carries the generation it was checked under. Any change stops them, with the line "The sign-in on this
+  computer changed, so that stopped. Try again." Where it is checked: the per-frame pass (a sign-out in the lobby
+  and a restore are seen at once), before a Fray join attaches, at an online join's `Ready` and before it starts,
+  when a prepared host commits (before anything is built), before a guest join's request is sent, and at the
+  signed send, which compares the whole seat (persona and generation), so the same key paired again between
+  signing and sending sends nothing. A host commits as the persona that was checked, not one read again. Restoring
+  the signer for a join that was checked refuses when the restore signs the seat out or was made under another
+  generation, and never falls through to a guest join. The rule stops a join outright rather than asking the new
+  seat's gate again. **A running online host is not closed by a sign-in change on its own**: the household's rules
+  and its owner being signed out still close it, as described above.
+- **The preparation's attestation.** The signature a phone makes for an online preparation's runtime key goes back
+  with the preparation and is written to disk only when the game takes that preparation again while it is still
+  current (not cancelled, not refused, same generation). One cancelled, or overtaken by another sign-in, while the
+  phone was being asked writes nothing.
+- **A dedicated server joined by operator key** is asked again once the relays have answered, before the game
+  dials: the join's arm is checked under its generation, a refusal dials nothing, and nothing is recorded in My
+  Servers.
+- **Online hosts admit by allowlist.** An online host (QUIC, by contact) hands its server an allowlist and never
+  an open door: the host's own persona, the contacts in its book who count under the household's approvals, and
+  those admitted this session by the invite's bearer, less anyone blocked. A first host with no contacts admits
+  itself and no stranger. Every push of the list is worked out again from the host's current book, approvals and
+  blocks.
 
 **A grant** is an event signed by an admin's signer: `{ subject identity key, capability, household commitment or
 "home", scope: Once | Standing, issued, expires }`, with a plain-sentence content field so a signer that shows content
