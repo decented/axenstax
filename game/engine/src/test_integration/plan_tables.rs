@@ -466,3 +466,24 @@ fn a_capture_into_a_full_bag_makes_no_mark() {
     assert!(w.plan_tables.marks.is_empty() && w.plan_tables.makers.is_empty());
     assert_eq!(files_under(&dir), 0);
 }
+
+/// The two real capture sites in `game_loop.rs` (no frame drives them in a fast test): the Capture dialog's
+/// confirm commits through `plan_tables::commit_capture` (its one plain `commit_capture_with_paper` call is
+/// the web build's), and the art capture marks before it reads the body and records once the Plan is held.
+#[test]
+fn both_capture_sites_mark_and_record() {
+    let src = include_str!("../game_loop.rs");
+    let confirm = &src[src.find("pub(crate) fn confirm_capture(").expect("confirm_capture")..];
+    let confirm = &confirm[..confirm.find("\n    }\n").expect("its end")];
+    assert!(confirm.contains("crate::plan_tables::commit_capture("), "confirm_capture commits through the tables");
+    let plain = confirm.matches("crate::plan::commit_capture_with_paper(").count();
+    assert_eq!(plain, 1, "one plain commit");
+    let at = confirm.find("crate::plan::commit_capture_with_paper(").unwrap();
+    assert!(confirm[..at].trim_end().ends_with("#[cfg(target_arch = \"wasm32\")]\n        let result =") || confirm[..at].ends_with("#[cfg(target_arch = \"wasm32\")]\n        let result = "), "and it is the web build's");
+    let art = &src[src.find("crate::plan::capture_art(").expect("the art capture")..];
+    let art = &art[..art.find("capture_art refused").expect("its end")];
+    let prepare = art.find("crate::plan_tables::prepare_capture(").expect("the art capture is marked");
+    assert!(prepare < art.find("plan_to_wire(&candidate.data)").unwrap(), "before its body is read");
+    let add = art.find(".add_item(plan_stack).is_none()").expect("the bag insert");
+    assert!(art[add..].contains("self.world.plan_tables.record(prepared)"), "and recorded once it is held");
+}
