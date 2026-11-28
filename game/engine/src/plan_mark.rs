@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 /// The domain of the mark's signed message (B §3.2).
 pub const MARK_DOMAIN: &[u8] = b"AxeNStax/plan-mark/v1";
 /// The domain of a claim's signed message (decision 7).
+#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: used by "Show this is mine" and the plaque lines (S11 H2); remove the allow there.
 pub const CLAIM_DOMAIN: &[u8] = b"AxeNStax/plan-claim/v1";
 
 /// A Plan's mark key: the x-only public key of the pair made for that one Plan. Never shown as hex; see
@@ -49,6 +50,7 @@ pub fn mark_message(design_hash: &[u8; 32]) -> [u8; 32] {
 /// claimant key)`: what "Show this is mine" signs with the mark's secret. Every field is 32 bytes, so no two
 /// different claims share a message. The nonce is the host's, fresh per request; the world session id names
 /// the world session the claim is for; the claimant key is the claiming persona's x-only key.
+#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: used by "Show this is mine" and the plaque lines (S11 H2); remove the allow there.
 pub fn claim_message(
     nonce: &[u8; 32],
     mark: &MarkKey,
@@ -68,6 +70,7 @@ pub fn claim_message(
 
 /// The two words a mark shows as (B §3.2): the Feast lists, indexed by the mark key's first two bytes. The only
 /// text form of a mark on any surface.
+#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: used by "Show this is mine" and the plaque lines (S11 H2); remove the allow there.
 pub fn two_words(key: &MarkKey) -> String {
     crate::feast::two_words(key.0[0], key.0[1])
 }
@@ -198,6 +201,7 @@ mod native {
     }
 
     /// Decision 7 — sign a claim ([`claim_message`]) with the secret of the mark shown.
+    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: used by "Show this is mine" and the plaque lines (S11 H2); remove the allow there.
     pub fn sign_claim(
         secret: &MarkSecret,
         nonce: &[u8; 32],
@@ -210,6 +214,7 @@ mod native {
     }
 
     /// Decision 7 — does `sig` prove the holder of `mark`'s secret signed this claim?
+    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: used by "Show this is mine" and the plaque lines (S11 H2); remove the allow there.
     pub fn verify_claim(
         mark: &MarkKey,
         nonce: &[u8; 32],
@@ -298,6 +303,8 @@ mod native {
         v.try_into().ok()
     }
 
+    // BRIDGE: the readers below are H2's claim and H3's folio; remove the allow there.
+    #[cfg_attr(not(test), allow(dead_code))]
     impl MarkSecrets {
         /// Read `path`: missing, unreadable, larger than [`MAX_SECRETS_BYTES`] or not a file this game wrote,
         /// it starts empty. A row whose secret does not make its own key is dropped; past [`MAX_SECRET_ROWS`]
