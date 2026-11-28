@@ -230,6 +230,9 @@ pub struct PlayerSlot {
     /// the plaque block; dialog reads from `world.architect_plaques`
     /// at this position. None = no Plaque dialog open.
     pub pending_plaque: Option<(i32, i32, i32)>,
+    /// Tier 3 S11 H3b-2 — the Drafting Table window this seat has open (decision 9). Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub open_drafting: Option<crate::drafting_ui::TableWindow>,
     /// Tier 3 S11 H2 — what this seat's open plaque or inspect window has already looked up (a secrets-file
     /// read, a kept body's design hash). Transient — not persisted.
     pub maker_cache: crate::plan_claim::SeatCache,
@@ -466,8 +469,17 @@ impl PlayerSlot {
             || self.pending_plaque.is_some()
             || self.pending_bell.is_some()
             || self.pending_inspect.is_some()
+            || self.drafting_open()
             || self.pending_capture.is_some()
             || self.explorer_state.is_some()
+    }
+
+    /// Tier 3 S11 H3b-2 — whether this seat's Drafting Table window is open (never on the web).
+    pub fn drafting_open(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.open_drafting.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
     }
 
     /// The plaque window closes: the open cell, the pointer's press record and the offer last drawn all go
@@ -505,6 +517,10 @@ impl PlayerSlot {
         self.close_plaque();
         self.pending_bell = None;
         self.pending_inspect = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.open_drafting = None;
+        }
         self.pending_capture = None;
         self.explorer_state = None;
     }
@@ -581,6 +597,8 @@ impl PlayerSlot {
             last_chosen_license: None,
             pending_inspect: None,
             pending_plaque: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            open_drafting: None,
             maker_cache: crate::plan_claim::SeatCache::default(),
             plaque_press: None,
             plaque_drawn: None,
@@ -640,6 +658,7 @@ impl PlayerSlot {
             || self.pending_build_choice.is_some()
             || self.pending_capture.is_some()
             || self.pending_inspect.is_some()
+            || self.drafting_open()
             || self.pending_plaque.is_some()
             || self.open_furnace.is_some()
             || self.open_vendor.is_some()

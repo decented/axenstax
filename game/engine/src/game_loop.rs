@@ -3803,6 +3803,9 @@ impl super::GameState {
             self.local_personal = None;
             self.gameplay_preparation = None;
             self.gameplay_preparation_generation = self.gameplay_preparation_generation.wrapping_add(1);
+            // Tier 3 S11 H3b-2 — a new world visit: a Plan file picker opened in the last one changes nothing.
+            self.plan_files.new_visit();
+            for seat in &mut self.players { seat.open_drafting = None; }
         }
         for slot in &mut self.players { slot.reset_gameplay_holder(); }
         self.world.clear();
@@ -9145,6 +9148,7 @@ impl super::GameState {
                 || p.pending_build_choice.is_some()
                 || p.pending_capture.is_some()
                 || p.pending_inspect.is_some()
+                || p.drafting_open()
                 || p.pending_plaque.is_some()
                 || p.open_furnace.is_some()
                 || p.open_vendor.is_some()
@@ -9258,6 +9262,11 @@ impl super::GameState {
         }
         if p.pending_inspect.is_some() {
             p.pending_inspect = None;
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if p.open_drafting.is_some() {
+            p.open_drafting = None;
             return true;
         }
         if p.pending_plaque.is_some() {
@@ -9560,6 +9569,9 @@ impl super::GameState {
                 }
             }
         }
+        // Tier 3 S11 H3b-2 — publish what a Plan file picker's worker sees; act on a finished picker.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_plan_files();
         #[cfg(not(target_arch = "wasm32"))]
         {
             use std::sync::mpsc::TryRecvError;
@@ -16360,6 +16372,16 @@ impl super::GameState {
                                 break;
                             }
                         }
+                        // Tier 3 S11 H3b-2 (decision 9, ruling R-H3b1-3) — the table's own window: "Open a
+                        // Plan file" and "Draw from your folio" with no Builder present, and a claiming
+                        // Builder's commission as well.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            self.open_drafting_window(pidx, (ws[0], ws[1], ws[2]), builder_entity);
+                            self.players[pidx].place_cooldown = 8;
+                            continue;
+                        }
+                        #[cfg(target_arch = "wasm32")]
                         if let Some(b) = builder_entity {
                             self.players[pidx].open_commission_villager = Some(b);
                             self.players[pidx].pending_commission =
@@ -22332,6 +22354,10 @@ impl super::GameState {
                 } else {
                     self.players[pidx].pending_bell = None;
                 }
+            } else if self.players[pidx].drafting_open() {
+                // Tier 3 S11 H3b-2 — the Drafting Table window (`plan_file_game`).
+                #[cfg(not(target_arch = "wasm32"))]
+                self.draw_drafting_window(pidx, &screen.viewport);
             } else if let Some(inspect_slot) = self.players[pidx].pending_inspect {
                 // Spec 24 Phase 7 — Inspect dialog. The plan being
                 // inspected lives in the player's inventory at slot
@@ -22365,6 +22391,11 @@ impl super::GameState {
                         }
                         crate::plan_ui::InspectDialogOutcome::Rename(name) => {
                             self.name_held_copy(pidx, inspect_slot, &name);
+                        }
+                        crate::plan_ui::InspectDialogOutcome::SaveToFile => {
+                            // Tier 3 S11 H3b-2 (decision 10) — through the picker (`plan_file_game`).
+                            #[cfg(not(target_arch = "wasm32"))]
+                            self.press_save_to_file(pidx, inspect_slot);
                         }
                         crate::plan_ui::InspectDialogOutcome::Closed => {
                             self.players[pidx].pending_inspect = None;
@@ -23069,6 +23100,7 @@ impl super::GameState {
                 && self.players[pidx].pending_build_choice.is_none()
                 && self.players[pidx].pending_capture.is_none()
                 && self.players[pidx].pending_inspect.is_none()
+                && !self.players[pidx].drafting_open()
                 && self.players[pidx].pending_plaque.is_none()
                 && self.players[pidx].open_furnace.is_none()
                 && self.players[pidx].open_vendor.is_none()

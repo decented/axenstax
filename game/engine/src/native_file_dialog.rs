@@ -27,6 +27,14 @@ pub type CommitWrite<'a> = &'a mut dyn FnMut() -> std::io::Result<()>;
 /// show, and nothing is written; `Ok` is what the write did.
 pub type CommitCheck = Box<dyn FnOnce(CommitWrite<'_>) -> Result<std::io::Result<()>, &'static str> + Send>;
 
+/// The file read or write a [`PlanGate`] runs once it has said yes.
+pub type PlanIo<'a> = &'a mut dyn FnMut();
+
+/// Tier 3 S11 H3b-2 (decision 10) — the question a Plan file action's worker asks immediately before its I/O,
+/// running that I/O while its answer holds (`plan_file_action::gate`: the seat, world and persona that asked,
+/// and the limit, under the household writers' lock). `Err` carries the line to show; the I/O never ran.
+pub type PlanGate = Box<dyn FnOnce(PlanIo<'_>) -> Result<(), &'static str> + Send>;
+
 /// What kind of OS dialog to open.
 // Android's BRIDGE stub (below) reads no payloads and builds no success results.
 #[cfg_attr(target_os = "android", allow(dead_code))]
@@ -57,6 +65,13 @@ pub enum FileDialogRequest {
     /// `*.axeprofile`; read the chosen whole-profile bundle's bytes on the
     /// worker thread.
     OpenProfile,
+    /// Tier 3 S11 H3b-2 — "Save to file" on a Plan's inspect window: a "Save As" dialog filtered to
+    /// `*.axeplan`; `gate` is asked on the worker once a destination is chosen, immediately before the write
+    /// (decision 10: a stale or denied export creates or overwrites nothing).
+    SavePlan { bytes: Vec<u8>, gate: PlanGate },
+    /// Tier 3 S11 H3b-2 — "Open a Plan file" at a Drafting Table: an "Open" dialog filtered to `*.axeplan`;
+    /// `gate` is asked on the worker immediately before the capped read (decision 10).
+    OpenPlan { gate: PlanGate },
 }
 
 /// Result reported by the worker thread once the dialog closes and any I/O
@@ -81,6 +96,10 @@ pub enum FileDialogResult {
     GhostSaved(PathBuf),
     /// The user picked an `*.axeprofile` file and the worker read its bytes.
     ProfileToImport(Vec<u8>),
+    /// Tier 3 S11 H3b-2 — a Plan file was written. Carries the chosen path.
+    PlanSaved(PathBuf),
+    /// Tier 3 S11 H3b-2 — the picked Plan file, read through `plan_file::read_file` (capped), or why not.
+    PlanToOpen(Result<Vec<u8>, crate::plan_file::FileRefusal>),
     /// The destination was chosen but the commit check refused: nothing was written. Carries the
     /// line to show (Tier 3 S10a, R3).
     Refused(&'static str),
@@ -130,6 +149,8 @@ fn run_dialog(req: FileDialogRequest) -> FileDialogResult {
         FileDialogRequest::OpenSkin | FileDialogRequest::SaveSkin { .. } => "Skins",
         FileDialogRequest::OpenGhost | FileDialogRequest::SaveGhost { .. } => "Ghost files",
         FileDialogRequest::OpenProfile => "Profiles",
+        // Decision 13: Android draws no Plan file action; this arm is never reached.
+        FileDialogRequest::SavePlan { .. } | FileDialogRequest::OpenPlan { .. } => "Plan files",
     };
     log::warn!("file dialog requested on Android, but there is no SAF bridge yet");
     FileDialogResult::Err(format!("{what} can't be imported or exported on this device yet."))
@@ -158,9 +179,51 @@ pub(crate) fn commit_world_for_test(path: PathBuf, bytes: &[u8], check: Option<C
     commit_world(path, bytes, check)
 }
 
+/// Tier 3 S11 H3b-2 (decision 10) — the write of a Plan file to `path`, asked of `gate` immediately before it:
+/// a refusal writes nothing, so no file is created and none is overwritten.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub(crate) fn commit_plan(path: &std::path::Path, bytes: &[u8], gate: PlanGate) -> FileDialogResult {
+    let mut written = None;
+    if let Err(why) = gate(&mut || written = Some(crate::plan_file::write_file(path, bytes))) {
+        return FileDialogResult::Refused(why);
+    }
+    match written {
+        Some(Ok(())) => FileDialogResult::PlanSaved(path.to_path_buf()),
+        Some(Err(e)) => {
+            log::warn!("Plan file write failed for {path:?}: {e}");
+            FileDialogResult::Err("Couldn't save the Plan file — try a different folder.".to_string())
+        }
+        None => FileDialogResult::Err("Couldn't save the Plan file.".to_string()),
+    }
+}
+
+/// Tier 3 S11 H3b-2 (decision 10) — the capped read of the Plan file at `path`, asked of `gate` immediately
+/// before it: a refusal reads nothing.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub(crate) fn read_plan(path: &std::path::Path, gate: PlanGate) -> FileDialogResult {
+    let mut read = None;
+    if let Err(why) = gate(&mut || read = Some(crate::plan_file::read_file(path))) {
+        return FileDialogResult::Refused(why);
+    }
+    read.map_or_else(|| FileDialogResult::Err("Couldn't open the Plan file.".to_string()), FileDialogResult::PlanToOpen)
+}
+
 #[cfg(not(target_os = "android"))]
 fn run_dialog(req: FileDialogRequest) -> FileDialogResult {
     match req {
+        FileDialogRequest::SavePlan { bytes, gate } => {
+            let ext = crate::plan_file::FILE_EXT;
+            match rfd::FileDialog::new().set_file_name(format!("plan.{ext}")).add_filter("Axe'n'Stax Plan", &[ext]).save_file() {
+                None => FileDialogResult::Cancelled,
+                Some(p) => commit_plan(&p, &bytes, gate),
+            }
+        }
+        FileDialogRequest::OpenPlan { gate } => {
+            match rfd::FileDialog::new().add_filter("Axe'n'Stax Plan", &[crate::plan_file::FILE_EXT]).pick_file() {
+                None => FileDialogResult::Cancelled,
+                Some(p) => read_plan(&p, gate),
+            }
+        }
         FileDialogRequest::SaveWorld { default_name, bytes, commit_check } => {
             let path = rfd::FileDialog::new()
                 .set_file_name(&default_name)

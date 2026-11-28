@@ -44,7 +44,6 @@ pub const FILE_VERSION: u8 = 1;
 /// The largest file read or written: 512 KiB (decision 6).
 pub const MAX_FILE_BYTES: u64 = 512 * 1024;
 /// The file name extension.
-#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: H3b's picker names the file with it; remove the allow there.
 pub const FILE_EXT: &str = "axeplan";
 /// The domain of a rebuilt chain link's hash (T3).
 const LINK_DOMAIN: &[u8] = b"AxeNStax/plan-file-link/v1";
@@ -67,8 +66,7 @@ pub enum FileRefusal {
 }
 
 impl FileRefusal {
-    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: H3b's Drafting Table window shows these (via `drafting::DrawRefusal::words`); remove the allow there.
-    pub fn words(self) -> &'static str {
+        pub fn words(self) -> &'static str {
         match self {
             FileRefusal::TooLarge => "That Plan file is too large to open.",
             FileRefusal::Unreadable => "That file couldn't be read.",
@@ -241,7 +239,6 @@ pub(crate) fn vouched_for(design: &DesignHash, key: Option<crate::plan_mark::Mar
 
 /// Decision 6 — the `.axeplan` bytes for the Plan item `plan` held in a world with `tables`. Refused for a
 /// body that is not sound (a joined client's stand-in among them) or a file past [`MAX_FILE_BYTES`].
-#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: H3b's "Save to file" worker calls it; remove the allow there.
 pub fn encode(plan: &PlanData, tables: &PlanTables) -> Result<Vec<u8>, FileRefusal> {
     if !crate::plan_wash::is_sound(plan, crate::plan_wash::blocks()) {
         return Err(FileRefusal::Unsound);
@@ -272,7 +269,6 @@ pub(crate) fn encode_incoming(incoming: &Incoming) -> Result<Vec<u8>, FileRefusa
 }
 
 /// Write `bytes` to `path` durably: a temporary file beside it, synced, renamed over it, the folder synced.
-#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: H3b's "Save to file" worker calls it; remove the allow there.
 pub fn write_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err("a Plan file past its bound".into());
@@ -302,7 +298,6 @@ pub fn read_capped(reader: impl Read, declared: u64) -> Result<Vec<u8>, FileRefu
 }
 
 /// The bytes of the file at `path`, read through [`read_capped`].
-#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: H3b's "Open a Plan file" worker calls it; remove the allow there.
 pub fn read_file(path: &std::path::Path) -> Result<Vec<u8>, FileRefusal> {
     let f = std::fs::File::open(path).map_err(|_| FileRefusal::Unreadable)?;
     let declared = f.metadata().map_err(|_| FileRefusal::Unreadable)?.len();
@@ -331,8 +326,10 @@ pub fn decode(bytes: &[u8]) -> Result<Incoming, FileRefusal> {
     Ok(incoming)
 }
 
-/// The file at `path`, read ([`read_file`]), decoded ([`decode`]) and admitted ([`admit`]).
-#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: H3b's "Open a Plan file" worker calls it; remove the allow there.
+/// The file at `path`, read ([`read_file`]), decoded ([`decode`]) and admitted ([`admit`]), in one step. The
+/// game splits these (the read on the picker's worker, after its check; decode and admission when the bytes
+/// reach the game: `plan_file_action::open_bytes`), so only the tests use it whole.
+#[cfg(test)]
 pub fn open(path: &std::path::Path) -> Result<Admitted, FileRefusal> {
     admit(decode(&read_file(path)?)?)
 }

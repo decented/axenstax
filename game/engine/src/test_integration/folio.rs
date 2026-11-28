@@ -25,13 +25,13 @@ use crate::save::WorldsRootGuard;
 use crate::world::World;
 use glam::Vec3;
 
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
+pub(super) fn contains(hay: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }
 
 /// A capture of `n` stone tiles at `x0` named `name`, by `owner`, committed and stored as `confirm_capture`
 /// commits and stores it.
-fn named_capture(w: &mut World, x0: i32, n: i32, name: &str, dir: &std::path::Path, owner: Owner) -> PlanData {
+pub(super) fn named_capture(w: &mut World, x0: i32, n: i32, name: &str, dir: &std::path::Path, owner: Owner) -> PlanData {
     let mut pending = lay(w, x0, n, block::STONE);
     pending.candidate.data.name = name.to_string();
     let plan = commit(w, &mut Inventory::new(), pending, None, dir, owner).committed_plan;
@@ -44,11 +44,11 @@ fn draw(w: &mut World, s: &mut PlayerSlot, mode: PlayMode, entry: &FolioEntry, d
     drafting::draw_from_folio(w, Seat { slot: s, index: 0, mode, web: false }, entry, dir, owner)
 }
 
-fn seat() -> PlayerSlot {
+pub(super) fn seat() -> PlayerSlot {
     PlayerSlot::new(0, Vec3::ZERO, 1.0)
 }
 
-fn folio_bytes(dir: &std::path::Path, pk: &[u8; 32]) -> Vec<u8> {
+pub(super) fn folio_bytes(dir: &std::path::Path, pk: &[u8; 32]) -> Vec<u8> {
     std::fs::read(folio::path(dir, pk)).unwrap_or_default()
 }
 
@@ -238,6 +238,7 @@ fn a_gift_and_a_plaque_copy_enter_the_folio_of_the_right_persona() {
     let award = plaque(&mut h, &built, cell);
     assert_eq!((award.mark, h.server.world.architect_plaques[&cell].mark), (None, built.mark), "the row carries the mark");
     let registry = block::BlockRegistry::new();
+    let mut held = Vec::new();
     for (index, owner) in [(1, owner_of(1)), (0, owner_of(0))] {
         let mut s = seat_at(cell);
         s.inventory.set_slot(0, Some(paper(1)));
@@ -246,11 +247,59 @@ fn a_gift_and_a_plaque_copy_enter_the_folio_of_the_right_persona() {
         assert_eq!(take_local(&mut h.server.world, &registry, seat, cell, shown), Ok(()));
         let recorded = folio::note_plaque_copy(&mut h.server.world, cell, &dir, owner);
         assert_eq!(recorded, index == 0, "only the signed-in seat's copy is recorded");
+        held = plans(&s);
     }
     let entries = folio::load(&dir, owner_of(0)).entries().to_vec();
     assert_eq!(entries.len(), 2, "the gift and the plaque copy");
     let copy = &entries[1];
-    assert_eq!((copy.design_hash, copy.marker), (design_hash(&award), marker(&award)));
+    assert_eq!(held.len(), 1);
+    assert_eq!((copy.design_hash, copy.marker), (design_hash(&award), marker(&held[0])), "the copy as held");
     assert_eq!(copy.mark, Some(checked_row(&h.server.world, &built).mark(built.mark.unwrap())), "the plaque's mark set");
     assert_eq!(copy.name, name_of(&design_hash(&award)));
+}
+
+/// Ruling R-H3b1-2 (T1) — a plaque copy's ITEM carries the source Plan's mark key, as its folio entry does: the
+/// mark rides the item. The copy keeps the keep body's design (so the row's mark verifies against it), stays
+/// washed, and its body is stored under the marked item's marker. A plaque of an unmarked Plan, and a plaque
+/// row naming a key whose row signed another design, give an unmarked copy.
+#[test]
+fn a_plaque_copy_item_carries_its_mark_key() {
+    let _worlds = WorldsRootGuard::new("folio-plaque-mark");
+    let dir = root("folio-plaque-mark");
+    let mut h = host();
+    super::plan_copy::clear(&mut h, (-2, 68, -3), (12, 100, 3));
+    let built = named_capture(&mut h.server.world, 0, 3, "On the wall", &dir, Owner::SignedOut);
+    let key = built.mark.expect("a capture is marked");
+    let registry = block::BlockRegistry::new();
+    let mut copy_at = |h: &mut crate::test_harness::TestHost, cell| {
+        let mut s = seat_at(cell);
+        s.inventory.set_slot(0, Some(paper(1)));
+        let shown = quote_of(h, &mut s, PlayMode::Survival, cell).expect("a quote").shown();
+        let seat = Seat { slot: &mut s, index: 0, mode: PlayMode::Survival, web: false };
+        assert_eq!(take_local(&mut h.server.world, &registry, seat, cell, shown), Ok(()));
+        let held = plans(&s);
+        assert_eq!(held.len(), 1);
+        held[0].clone()
+    };
+    let cell = (8, 80, 8);
+    let award = plaque(&mut h, &built, cell);
+    assert_eq!(award.mark, None, "the keep's body is unmarked");
+    let copy = copy_at(&mut h, cell);
+    assert_eq!(copy.mark, Some(key), "the item carries the plaque's mark key");
+    assert_eq!(design_hash(&copy), design_hash(&award), "the same design");
+    assert!(crate::plan_mark::verify_mark(&checked_row(&h.server.world, &copy).mark(key), &design_hash(&copy)), "its mark verifies");
+    assert_eq!(copy.name, name_of(&design_hash(&award)), "washed");
+    assert_eq!(crate::plan_store::resolve(marker(&copy)), Some(copy.clone()), "stored as held");
+
+    // A plaque row whose key's row signed another design: the copy stays unmarked.
+    let other = named_capture(&mut h.server.world, 0, 2, "Elsewhere", &dir, Owner::SignedOut);
+    let cell2 = (8, 80, 4);
+    plaque(&mut h, &built, cell2);
+    h.server.world.architect_plaques.get_mut(&cell2).unwrap().mark = other.mark;
+    assert_eq!(copy_at(&mut h, cell2).mark, None, "a key that never signed this design is not put on the copy");
+    // A plaque of an unmarked Plan: unmarked.
+    let cell3 = (8, 80, 0);
+    plaque(&mut h, &built, cell3);
+    h.server.world.architect_plaques.get_mut(&cell3).unwrap().mark = None;
+    assert_eq!(copy_at(&mut h, cell3).mark, None);
 }

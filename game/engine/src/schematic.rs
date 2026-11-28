@@ -40,11 +40,19 @@ pub fn count_varints(bytes: &[i8]) -> usize {
     bytes.iter().filter(|&&b| (b as u8) & 0x80 == 0).count()
 }
 
+// Tier 3 S11 H3b-2 — how many times this thread reached `read_schem_file` (a refused `/import` reads nothing).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    pub(crate) static SCHEM_FILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// T10 — the `.schem` file at `path`, compressed, read only when it is at most [`MAX_SCHEM_FILE_BYTES`]: the
 /// size is checked before the read, and the read stops one byte past the bound.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_schem_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
+    #[cfg(test)]
+    SCHEM_FILE_READS.with(|c| c.set(c.get() + 1));
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let too_large = || format!("the file is larger than {} KiB", MAX_SCHEM_FILE_BYTES / 1024);
     if f.metadata().map_err(|e| e.to_string())?.len() > MAX_SCHEM_FILE_BYTES {

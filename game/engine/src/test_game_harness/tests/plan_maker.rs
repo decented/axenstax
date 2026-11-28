@@ -13,7 +13,7 @@ use crate::world::FaceAttachment;
 
 /// Seat 0 captures a row of three stone blocks laid on Blueprint Paper well away from it, as
 /// `GameState::confirm_capture` commits a local seat's capture; the Plan's bag slot.
-fn capture_at_seat_0(hg: &mut HeadlessGame, x0: i32) -> usize {
+pub(super) fn capture_at_seat_0(hg: &mut HeadlessGame, x0: i32) -> usize {
     let (y, z) = (70, 400);
     for x in x0..x0 + 3 {
         hg.state.world.set_block(x, y, z, block::STONE);
@@ -39,7 +39,7 @@ fn capture_at_seat_0(hg: &mut HeadlessGame, x0: i32) -> usize {
         .expect("the Plan")
 }
 
-fn held(hg: &HeadlessGame, slot: usize) -> crate::plan::PlanData {
+pub(super) fn held(hg: &HeadlessGame, slot: usize) -> crate::plan::PlanData {
     match &hg.state.players[0].inventory.slot(slot).expect("held").item {
         Item::Plan(p) => p.clone(),
         _ => panic!("a Plan"),

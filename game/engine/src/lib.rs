@@ -360,6 +360,12 @@ mod folio; // Tier 3 S11 H3b-1 — a persona's folio: every Plan it has held, on
 #[cfg(not(target_arch = "wasm32"))]
 mod drafting; // Tier 3 S11 H3b-1 — the Drafting Table's own action: "Draw from your folio" (decision 9). Native only.
 #[cfg(not(target_arch = "wasm32"))]
+mod plan_file_action; // Tier 3 S11 H3b-2 — the Plan file actions, checked when they happen: the picker's request and its worker, the two limits (decision 10). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_file_game; // Tier 3 S11 H3b-2 — the Drafting Table window and the Plan file pickers for a local seat. Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod drafting_ui; // Tier 3 S11 H3b-2 — the Drafting Table's window: its own two actions and a Builder's commission (decision 9). Native only.
+#[cfg(not(target_arch = "wasm32"))]
 mod plan_file; // Tier 3 S11 H3a — the `.axeplan` file and the one admission path for a Plan from outside (decision 6; T3, T4, T5, T8). Native only.
 mod plan_mark; // Tier 3 S11 — the maker's mark: keys, signing, two words and a persona's mark secrets (decisions 3, 5, 7).
 mod plan_wash; // Tier 3 S6a — the washed copy of a Plan, and the shipped Plans' awarded forms (decision 1).
@@ -1747,6 +1753,9 @@ pub(crate) struct GameState {
     /// Campaign G — the in-flight OS ghost export/import dialog (`.axeghost`).
     /// One slot for both directions: the result variants (`GhostSaved` vs
     /// `GhostJson`) disambiguate. Drained in `update_and_render`.
+    /// Tier 3 S11 H3b-2 — the Plan file actions: the world visit, what a picker's worker sees, the picker in flight.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plan_files: crate::plan_file_game::PlanFiles,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) pending_ghost_dialog:
         Option<std::sync::mpsc::Receiver<crate::native_file_dialog::FileDialogResult>>,
@@ -2532,6 +2541,8 @@ impl GameState {
             pending_skin_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             pending_skin_save_dialog: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_files: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pending_ghost_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]

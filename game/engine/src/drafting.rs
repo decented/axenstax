@@ -12,9 +12,6 @@
 //!
 //! Native only (decision 13): the web has no folio and no file.
 
-// BRIDGE: the Drafting Table window (S11 H3b, next agent) calls `draw_from_folio`, and H3b-2's "Open a Plan
-// file" calls `hold_admitted`; until then only the tests do. Remove this allow when the window lands.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::path::Path;
 
@@ -96,7 +93,8 @@ pub fn draw_from_folio(
 /// H3b-2's opened file): room, paper and a checked store write, then the debit, the bag, the mark's row
 /// (`plan_file::record`) and the folio entry for `owner`. Nothing changes unless every check passes.
 ///
-/// GATE: H3b-2 ("Bring Plans in") and H4 (refused marks, `plans_from_outside`) check here, before payment.
+/// "Bring Plans in" is asked before an opened file reaches here (`plan_file_action::open_bytes`).
+/// GATE: H4 (refused marks, `plans_from_outside`) checks here, before payment.
 pub fn hold_admitted(
     world: &mut World,
     seat: Seat<'_>,

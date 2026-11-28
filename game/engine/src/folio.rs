@@ -122,11 +122,12 @@ pub fn note_plaque_copy(world: &mut crate::world::World, cell: (i32, i32, i32), 
     }
     let mark = world.architect_plaques.get(&cell).and_then(|p| p.mark);
     let Ok(body) = crate::plan_copy::body_for(world, cell) else { return false };
+    // The body as the seat holds it (ruling R-H3b1-2: the copy carries the plaque's mark key).
+    let body = crate::plan_copy::with_plaque_mark(world, cell, body);
     record(root, owner, entry_for(&body, mark, &world.plan_tables))
 }
 
 /// The folio of `owner` under `root`, for showing: empty when signed out, missing, unreadable or corrupt.
-#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: the Drafting Table window (S11 H3b) lists it; remove the allow there.
 pub fn load(root: &Path, owner: Owner) -> Folio {
     match owner {
         Owner::Persona(persona) => Folio::read(&path(root, &persona)).unwrap_or_default(),
@@ -142,7 +143,6 @@ pub struct Folio {
 
 impl Folio {
     /// The entries, oldest first.
-    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: the Drafting Table window (S11 H3b) lists them; remove the allow there.
     pub fn entries(&self) -> &[FolioEntry] {
         &self.entries
     }

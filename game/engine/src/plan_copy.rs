@@ -261,6 +261,8 @@ pub fn take_local(
     if crate::plan::marker(&body) != shown.marker {
         return Err(CopyRefusal::LookAgain);
     }
+    // Tier 3 S11 (T1, ruling R-H3b1-2) — the mark rides the item: the copy carries the plaque row's mark key.
+    let body = with_plaque_mark(world, cell, body);
     if slot.inventory.free_slot_count() == 0 {
         return Err(CopyRefusal::NoRoom);
     }
@@ -279,6 +281,19 @@ pub fn take_local(
     let left = slot.inventory.add_item(ItemStack { item: Item::Plan(body), count: 1 });
     debug_assert!(left.is_none(), "room was judged before payment");
     Ok(())
+}
+
+/// Tier 3 S11 (T1, T2; ruling R-H3b1-2) — a copy of the plaque at `cell`, `body` being the keep's (washed,
+/// unmarked) body, as the seat holds it: carrying the plaque row's mark key when this world's `plan_marks` row
+/// for that key signed this body's design (setting the key keeps the design hash: the keep's body is already
+/// at the marked version; a version-1 body would change its design, so it stays unmarked). Otherwise as it is.
+pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanData) -> PlanData {
+    let Some(key) = world.architect_plaques.get(&cell).and_then(|p| p.mark) else { return body };
+    let mut marked = body.clone();
+    marked.set_mark(key);
+    let design = crate::plan_wash::design_hash(&marked);
+    let signed = world.plan_tables.marks.get(&key).is_some_and(|row| row.design_hash == design);
+    if signed && design == crate::plan_wash::design_hash(&body) { marked } else { body }
 }
 
 /// Decision 6 — the body bound to the plaque at `cell`, inflated and checked (decision 2): it must inflate

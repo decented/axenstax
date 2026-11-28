@@ -221,6 +221,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plan_maker.rs"]
     mod plan_maker;
+    // Tier 3 S11 H3b-2 — the Drafting Table window: "Draw from your folio" with no Builder, by the pointer.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "drafting_table.rs"]
+    mod drafting_table;
     // Tier 3 S6a F3c — the plaque-window tests F3b left: the joined small window, the commit recheck, licences.
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window_more.rs"]

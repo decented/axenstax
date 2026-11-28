@@ -159,7 +159,9 @@ impl crate::GameState {
     pub(crate) fn inspect_maker(&mut self, pidx: usize, plan: &PlanData) -> (InspectMaker, Option<(MarkKey, DesignHash)>) {
         let view = self.item_maker(pidx, plan);
         let naming = pidx == 0 && !self.joined() && plan.marker.is_none();
-        (InspectMaker { lines: view.lines, claim: view.claim.is_some(), naming }, view.claim)
+        // Tier 3 S11 H3b-2 — "Save to file" for seat 0 (the pointer's seat) where this build has file actions.
+        let save_to_file = pidx == 0 && !self.joined() && plan.marker.is_none() && cfg!(not(any(target_arch = "wasm32", target_os = "android")));
+        (InspectMaker { lines: view.lines, claim: view.claim.is_some(), naming, save_to_file }, view.claim)
     }
 
     /// Seat `pidx` names the Plan in its bag slot `slot` (decision 10): only its name changes, the body is

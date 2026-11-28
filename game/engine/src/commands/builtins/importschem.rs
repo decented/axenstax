@@ -45,33 +45,48 @@ impl Command for ImportSchemCommand {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            // Tier 3 S11 (T10) — the compressed read is bounded.
-            let bytes = match crate::schematic::read_schem_file(std::path::Path::new(&path)) {
-                Ok(b) => b,
-                Err(e) => {
-                    let m = format!("Can't read '{path}': {e}");
-                    ctx.error(m.clone());
-                    return CommandResult::Error(m);
-                }
-            };
-            let name = std::path::Path::new(&path)
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "imported".to_string());
-            match crate::schematic::parse_schem(&bytes, name.clone()) {
-                Ok(plan) => {
-                    let cells = plan.cells.len();
-                    ctx.world.plan_registry.add(plan);
-                    ctx.success(format!(
-                        "Imported '{name}' ({cells} blocks). Use /buildguide {name}"
-                    ));
-                    CommandResult::Success
-                }
-                Err(e) => {
-                    let m = format!("Import failed: {e}");
-                    ctx.error(m.clone());
-                    CommandResult::Error(m)
-                }
+            // Tier 3 S11 H3b-2 (decision 10) — "Bring Plans in" is asked first, for the seat that typed it.
+            let plans_in = crate::plan_file_action::plans_in_now(ctx.player_idx);
+            import_if(ctx, &path, plans_in)
+        }
+    }
+}
+
+/// `/import <path>` once "Bring Plans in" has answered `plans_in` for the seat that typed it (Tier 3 S11
+/// H3b-2, decision 10): refused before the file is opened, so a denied import reads nothing.
+#[cfg(not(target_arch = "wasm32"))]
+fn import_if(ctx: &mut CommandContext, path: &str, plans_in: Result<(), &'static str>) -> CommandResult {
+    if let Err(why) = plans_in {
+        ctx.error(why.to_string());
+        return CommandResult::Error(why.to_string());
+    }
+    {
+        // Tier 3 S11 (T10) — the compressed read is bounded.
+        let bytes = match crate::schematic::read_schem_file(std::path::Path::new(&path)) {
+            Ok(b) => b,
+            Err(e) => {
+                let m = format!("Can't read '{path}': {e}");
+                ctx.error(m.clone());
+                return CommandResult::Error(m);
+            }
+        };
+        let name = std::path::Path::new(&path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "imported".to_string());
+        match crate::schematic::parse_schem(&bytes, name.clone()) {
+            Ok(plan) => {
+                let cells = plan.cells.len();
+                ctx.world.plan_registry.add(plan);
+                ctx.success(format!(
+                    "Imported '{name}' ({cells} blocks). Use /buildguide {name}"
+                ));
+                CommandResult::Success
+            }
+            Err(e) => {
+                let m = format!("Import failed: {e}");
+                ctx.error(m.clone());
+                CommandResult::Error(m)
             }
         }
     }
@@ -85,7 +100,8 @@ mod tests {
     use crate::world::World;
     use std::io::Write;
 
-    fn run(world: &mut World, path: &std::path::Path) -> (CommandResult, Vec<String>) {
+    /// `/import` as the seat typing it, with "Bring Plans in" answering `plans_in`.
+    fn run_if(world: &mut World, path: &std::path::Path, plans_in: Result<(), &'static str>) -> (CommandResult, Vec<String>) {
         let mut t = 0u32;
         let mut s = 4u32;
         let mut creative = false;
@@ -111,8 +127,12 @@ mod tests {
             ever_creative_marker: &mut ev,
             pure_survival_broken_marker: &mut ps,
         };
-        let r = ImportSchemCommand.execute(&mut ctx, &[path.to_string_lossy().into_owned()]);
+        let r = super::import_if(&mut ctx, &path.to_string_lossy(), plans_in);
         (r, log.iter().map(|l| l.text.clone()).collect())
+    }
+
+    fn run(world: &mut World, path: &std::path::Path) -> (CommandResult, Vec<String>) {
+        run_if(world, path, Ok(()))
     }
 
     fn named(out: &mut Vec<u8>, tag: u8, name: &str) {
@@ -182,6 +202,55 @@ mod tests {
         let plan = &world.plan_registry.find_by_plan_name("cube").expect("imported").plan;
         assert!(crate::plan_wash::is_sound(plan, crate::plan_wash::blocks()));
         assert_eq!(plan.cells.len(), 32 * 32 * 32);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Decision 10 — `/import` obeys "Bring Plans in", asked before it reads: with the limit off for the seat's
+    /// persona (or machine-wide, for a seat with none) the command is refused with the limit's own line, the
+    /// file is never opened (the read counter does not move) and nothing is added; "send Plans out" being off
+    /// does not stop it (the two are independent); allowed, the same file imports.
+    #[test]
+    fn the_import_command_obeys_bring_plans_in_and_reads_nothing_when_denied() {
+        use crate::admin::test_rig::Rig;
+        use crate::admin::Body;
+        use crate::capability::Limit;
+        use crate::plan_file_action::{plans_in, NO_PLANS_IN};
+        let dir = std::env::temp_dir().join(format!("axenstax-import-plans-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = file(&dir, "hut.schem", &schem(2, 1, 1, 2));
+        let reads = || crate::schematic::SCHEM_FILE_READS.with(|c| c.get());
+        let mut rig = Rig::new("h3b2-import-plans-in");
+        let admin = nostr::Keys::generate();
+        rig.claim(&admin).unwrap();
+        let child = nostr::Keys::generate().public_key();
+        let mut world = World::new();
+
+        // "Send Plans out" off: the import still runs.
+        rig.add(&admin, Body::Limits { subject: Some(child), off: [Limit::PlansOut].into(), guests: None }).unwrap();
+        assert_eq!(plans_in(rig.store.household(), Some(child)), Ok(()));
+        // Bring Plans in off for the child, then machine-wide (a seat with no persona).
+        for subject in [Some(child), None] {
+            rig.add(&admin, Body::Limits { subject, off: [Limit::PlansIn].into(), guests: None }).unwrap();
+            let me = subject;
+            let answer = plans_in(rig.store.household(), me);
+            assert_eq!(answer, Err(NO_PLANS_IN), "{subject:?}");
+            let before = reads();
+            let (r, log) = run_if(&mut world, &good, answer);
+            assert!(matches!(r, CommandResult::Error(ref m) if m == NO_PLANS_IN), "{r:?}");
+            assert!(log.iter().any(|l| l == NO_PLANS_IN), "{log:?}");
+            assert_eq!(reads(), before, "{subject:?}: refused before the file was read");
+            assert!(world.plan_registry.find_by_plan_name("hut").is_none(), "nothing added");
+        }
+        // Allowed (the limits lifted): the same file is read and imported.
+        rig.add(&admin, Body::Limits { subject: None, off: Default::default(), guests: None }).unwrap();
+        rig.add(&admin, Body::Limits { subject: Some(child), off: Default::default(), guests: None }).unwrap();
+        let answer = plans_in(rig.store.household(), Some(child));
+        assert_eq!(answer, Ok(()));
+        let before = reads();
+        let (r, log) = run_if(&mut world, &good, answer);
+        assert!(matches!(r, CommandResult::Success), "{r:?} {log:?}");
+        assert_eq!(reads(), before + 1, "control: the allowed import reads the file");
+        assert!(world.plan_registry.find_by_plan_name("hut").is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

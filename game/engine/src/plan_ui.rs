@@ -310,6 +310,8 @@ pub enum InspectDialogOutcome {
     ShowMine,
     /// Tier 3 S11 H2 (decision 10) — "Name your copy" was pressed with this name.
     Rename(String),
+    /// Tier 3 S11 H3b-2 (decision 10; B §3.3) — "Save to file" was pressed (native, not Android).
+    SaveToFile,
     /// Place button pressed — caller transitions to Phase 8 Ghost mode
     /// (when Ghost ships) or to a direct Phase 10+11 build at the
     /// player's facing position (pre-Phase-8 fallback).
@@ -317,6 +319,9 @@ pub enum InspectDialogOutcome {
     /// Close button pressed or dialog dismissed.
     Closed,
 }
+
+/// Tier 3 S11 H3b-2 — the inspect window's file button (native, not Android: `plan_file_game`).
+pub const SAVE_TO_FILE: &str = "Save to file";
 
 /// Tier 3 S11 H2 — what the inspect window shows of who made a Plan, and what it offers the seat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -327,6 +332,8 @@ pub struct InspectMaker {
     pub claim: bool,
     /// "Name your copy" is offered (the holder, at the keyboard, in a world it owns).
     pub naming: bool,
+    /// Tier 3 S11 H3b-2 — "Save to file" is offered (seat 0, not joined, a build with file actions).
+    pub save_to_file: bool,
 }
 
 /// Render the Inspect dialog for a Plan in the player's inventory.
@@ -365,7 +372,8 @@ pub fn show_inspect_dialog(
     let panel_h = 520.0
         + 20.0 * maker.lines.len() as f32
         + if maker.claim { 44.0 } else { 0.0 }
-        + if maker.naming { 44.0 } else { 0.0 };
+        + if maker.naming { 44.0 } else { 0.0 }
+        + if maker.save_to_file { 36.0 } else { 0.0 };
     let origin = egui::pos2(
         viewport.x as f32 + viewport.width as f32 / 2.0 - panel_w / 2.0,
         viewport.y as f32 + viewport.height as f32 / 2.0 - panel_h / 2.0,
@@ -463,6 +471,16 @@ pub fn show_inspect_dialog(
                     }
                 });
                 ui.data_mut(|d| d.insert_temp(id, (seeded, buffer)));
+                ui.add_space(8.0);
+            }
+            // Tier 3 S11 H3b-2 (B §3.3) — "Save to file": the file carries no name, no key and no world.
+            if maker.save_to_file {
+                ui.horizontal(|ui| {
+                    ui.add_space(20.0);
+                    if ui.button(egui::RichText::new(SAVE_TO_FILE).size(13.0)).clicked() {
+                        outcome = InspectDialogOutcome::SaveToFile;
+                    }
+                });
                 ui.add_space(8.0);
             }
 
