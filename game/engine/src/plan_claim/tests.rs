@@ -153,7 +153,7 @@ fn the_claim_words_carry_no_money_word() {
         ClaimRefusal::NoNonce,
     ];
     let mut all: Vec<String> = refusals.iter().map(|r| r.words().to_string()).collect();
-    all.extend([SOMEONE_WHO_PLAYED_HERE, DRAWN_HERE_BY_YOU, SHOW_THIS_IS_MINE, NAME_YOUR_COPY, SHOWN_AS_YOURS].map(str::to_string));
+    all.extend([SOMEONE_WHO_PLAYED_HERE, DRAWN_HERE_BY_YOU, YOU_HOLD_THIS_MARK, SHOW_THIS_IS_MINE, NAME_YOUR_COPY, SHOWN_AS_YOURS].map(str::to_string));
     all.push(seat_words(0));
     all.push(mark_line(&MarkKey([0; 32])));
     for line in all {
@@ -183,5 +183,36 @@ fn the_maker_is_told_drawn_here_by_you() {
     assert_eq!(
         maker_lines_for(&seat, Some(&design), None, &nobody, Some(&AuthorKey::Local(0))),
         ["Drawn here by player 1 on this computer".to_string()]
+    );
+}
+
+/// Ruling R-H3a-3 — the persona who holds a mark (it proved it keeps the mark's secret) is told "You hold this
+/// mark" in place of the holder line, whatever the roster says; anyone else sees the holder as before; a seat
+/// key is never "you"; and a viewer is told "you" only for the mark it holds, not for another mark of the design.
+#[test]
+fn the_holder_is_told_you_hold_this_mark() {
+    let (design, mark, other) = ([5; 32], MarkKey([6; 32]), MarkKey([7; 32]));
+    let me = npub(1);
+    let t = tables_with(design, Some(Drew::Key(npub(3))), &[(mark, me.clone())]);
+    let nobody = |_: &AuthorKey| None;
+    let robin = |_: &AuthorKey| Some("Robin".to_string());
+    for roster in [&nobody as &dyn Fn(&AuthorKey) -> Option<String>, &robin] {
+        let lines = maker_lines_for(&t, Some(&design), Some(mark), roster, Some(&me));
+        assert_eq!(lines.last().map(String::as_str), Some(YOU_HOLD_THIS_MARK), "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("holds this mark")), "no holder line for the viewer's own: {lines:?}");
+    }
+    assert_eq!(
+        maker_lines_for(&t, Some(&design), Some(mark), &nobody, Some(&npub(2))).last().map(String::as_str),
+        Some("Someone who played here holds this mark")
+    );
+    assert_eq!(maker_lines_for(&t, Some(&design), Some(mark), &robin, None).last().map(String::as_str), Some("Robin holds this mark"));
+    assert!(
+        !maker_lines_for(&t, Some(&design), Some(other), &nobody, Some(&me)).iter().any(|l| l == YOU_HOLD_THIS_MARK),
+        "another mark of the design is not the viewer's"
+    );
+    let seat = tables_with(design, None, &[(mark, AuthorKey::Local(1))]);
+    assert_eq!(
+        maker_lines_for(&seat, Some(&design), Some(mark), &nobody, Some(&AuthorKey::Local(1))).last().map(String::as_str),
+        Some("Player 2 on this computer holds this mark")
     );
 }

@@ -60,7 +60,7 @@ fn the_plan_file_has_no_text_and_rereading_blanks_again() {
     let written = raw(&bytes);
     no_text(&written.plan);
     assert!(!written.plan.is_master);
-    assert_eq!(written.plan.derivation_chain[0].plan_hash, unpaired_link_hash(&design_hash(&plan), 0));
+    assert_eq!(written.plan.derivation_chain[0].plan_hash, link_hash(&design_hash(&plan)), "R-H3a-1: its own design");
 
     // Hand-edited: text everywhere, the title hash back on the link.
     let mut edited = written.clone();
@@ -294,7 +294,7 @@ fn a_parent_mark_verifies_with_different_cells_in_a_world_that_never_saw_the_par
     assert!(plan_mark::verify_mark(&parent_mark, &design_hash(&parent)));
     assert!(!b.plan_tables.marks.contains_key(&parent_mark.key), "b never saw the parent");
     assert_eq!(held.derivation_chain[0].plan_hash, link_hash(&design_hash(&parent)), "the parent by its design");
-    assert_eq!(held.derivation_chain[1].plan_hash, unpaired_link_hash(&design_hash(&held), 1));
+    assert_eq!(held.derivation_chain[1].plan_hash, link_hash(&design_hash(&held)), "R-H3a-1: its own design");
 
     let child_mark = row.mark(held.mark.unwrap());
     let mut inv = crate::inventory::Inventory::new();
@@ -306,6 +306,38 @@ fn a_parent_mark_verifies_with_different_cells_in_a_world_that_never_saw_the_par
         checked_row(&b, &grandchild).ancestors,
         vec![Some((design_hash(&parent), parent_mark)), Some((design_hash(&held), child_mark))]
     );
+}
+
+/// Ruling R-H3a-1 — a parent and its derivative, both admitted by file into one world that never saw either
+/// captured, meet: the parent's own link and the child's link to it are one hash (`link_hash` of the parent's
+/// design), so a build of the child counts towards the parent's own "built from" there. A link with no carried
+/// pair (the derivative of an unmarked parent) still takes the child's design and its index.
+#[test]
+fn a_parent_and_a_derivative_admitted_into_one_world_share_the_parents_link_hash() {
+    let dir = root("file-meet");
+    let mut a = World::new();
+    let parent = named_capture(&mut a, 0, 2, "Parent", &dir, Owner::SignedOut);
+    let mut pending = lay(&mut a, 10, 3, block::OAK_PLANKS);
+    pending.mark_as_derivative = true;
+    let child = commit(&mut a, &mut crate::inventory::Inventory::new(), pending, Some(&parent), &dir, Owner::SignedOut).committed_plan;
+
+    let mut b = World::new();
+    let parent_held = arrive(&mut b, &plan_file::encode(&parent, &a.plan_tables).unwrap());
+    let child_held = arrive(&mut b, &plan_file::encode(&child, &a.plan_tables).unwrap());
+    let parent_key = crate::plan_builds::build_key(&parent_held);
+    assert_eq!(parent_key, link_hash(&design_hash(&parent)), "the parent's own link is its design's");
+    assert_eq!(child_held.derivation_chain[0].plan_hash, parent_key, "the child names the parent by the same hash");
+    assert_eq!(crate::plan_builds::ancestors_of(&child_held), vec![parent_key]);
+    assert_ne!(crate::plan_builds::build_key(&child_held), parent_key, "the child keeps its own key");
+    b.plan_builds.note_completed(crate::plan_builds::build_key(&child_held), &crate::plan_builds::ancestors_of(&child_held));
+    assert_eq!(b.plan_builds.counts(&parent_key).built_from, 1, "the child's build reaches the parent's count");
+
+    // An unmarked parent carries no pair: the child's link to it is the child-and-index form.
+    let mut unmarked = child.clone();
+    unmarked.mark = None;
+    let mut c = World::new();
+    let held = arrive(&mut c, &plan_file::encode(&unmarked, &a.plan_tables).unwrap());
+    assert_eq!(held.derivation_chain[0].plan_hash, unpaired_link_hash(&design_hash(&held), 0));
 }
 
 /// B §3.3, §9 — a mark that does not check out is dropped, never refused on: the Plan arrives unmarked with

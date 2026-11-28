@@ -349,9 +349,11 @@ strikes) are S6b's to set afresh, per attempt and not only per completed body.
 **Amended for S11 (T1, T3, T4):** `PlanData` gains a version that carries the mark key (a version-aware decode reads
 older bytes as unmarked), so its layout is not unchanged; this is a save layout revision and a protocol bump at
 S11's merge. A file open and a folio draw go through **one admission path**, which rebuilds every derivation link's
-`plan_hash` as `SHA-256("AxeNStax/plan-file-link/v1" || design hash)` (the ancestor's design hash where its pair is
-carried, else the child's design hash and the link index), so build counts stay distinct per design and no hash
-can confirm a guessed private title. `plan_wash::is_sound` must hold before a body is stored, shown or paid for.
+`plan_hash` as `SHA-256("AxeNStax/plan-file-link/v1" || design hash)` wherever that link's design hash is known: the
+ancestor's where its (design hash, mark) pair is carried, and the Plan's own for its own (last) link. Only an earlier
+link with no carried pair uses the child's design hash and the link index instead. So a parent and its derivative
+admitted into one world name the parent by one hash, and a build of the derivative counts towards the parent's own
+count there; build counts stay distinct per design and no hash can confirm a guessed private title. `plan_wash::is_sound` must hold before a body is stored, shown or paid for.
 **Every text field is blanked on write**: `PlanData.name`, each `DerivationLink.plan_name`, every `author_npub`, and
 `authored_in`; `captured_at` is zeroed. So the file holds blocks, sizes, hashes and marks, and no word anyone typed.
 (The blanked copy has a different built `content_hash` from the named original; that is expected, and is why the

@@ -47,7 +47,8 @@ fn held(hg: &HeadlessGame, slot: usize) -> crate::plan::PlanData {
 }
 
 /// Decisions 2, 7 and 10 — the inspect window and the plaque window show the mark as two words, "Drawn here by"
-/// and, once "Show this is mine" has been pressed and checked, "<name> holds this mark"; never the mark's hex.
+/// and, once "Show this is mine" has been pressed and checked, the holder line ("You hold this mark" to the
+/// holder, ruling R-H3a-3); never the mark's hex.
 /// The button is gone once the seat holds the mark. Naming the copy keeps its mark and design.
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
@@ -64,7 +65,9 @@ fn game_harness_drawn_here_by_shows_on_the_plaque_and_the_inspect_window() {
         // Ruling R-H2-1: the drawer, looking, is told "you", never the roster fallback.
         let drawn = plan_claim::DRAWN_HERE_BY_YOU;
         let fallback = "Drawn here by someone who played here";
-        let holds = "Someone who played here holds this mark";
+        // Ruling R-H3a-3: the holder, looking, is told "You hold this mark", never the roster fallback.
+        let holds = plan_claim::YOU_HOLD_THIS_MARK;
+        let holds_fallback = "Someone who played here holds this mark";
 
         // The inspect window.
         hg.state.players[0].pending_inspect = Some(slot);
@@ -78,6 +81,7 @@ fn game_harness_drawn_here_by_shows_on_the_plaque_and_the_inspect_window() {
         assert!(plan_claim::holds(&hg.state.world.plan_tables, &hash, &mark, &me), "the press claimed the mark");
         hg.frames(2);
         assert!(shown_at(&hg, holds).is_some(), "the inspect window says who holds the mark");
+        assert!(shown_at(&hg, holds_fallback).is_none(), "the holder is never shown the fallback");
         assert!(shown_at(&hg, SHOW_THIS_IS_MINE).is_none(), "no button once it is held");
         let hex = hex::encode(mark.0);
         assert!(painted(&hg).iter().all(|(t, _, _)| !t.to_lowercase().contains(&hex[..8])), "no hex of the mark");
@@ -98,6 +102,7 @@ fn game_harness_drawn_here_by_shows_on_the_plaque_and_the_inspect_window() {
             assert!(shown_at(&hg, line).is_some(), "the plaque shows {line:?}: {:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>());
         }
         assert!(shown_at(&hg, fallback).is_none(), "the plaque never shows the drawer the fallback");
+        assert!(shown_at(&hg, holds_fallback).is_none(), "the plaque never shows the holder the fallback");
         assert!(shown_at(&hg, SHOW_THIS_IS_MINE).is_none(), "already held");
         assert!(painted(&hg).iter().all(|(t, _, _)| !t.to_lowercase().contains(&hex[..8])), "no hex of the mark");
         click_words(&mut hg, "Close", 0);

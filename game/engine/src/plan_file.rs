@@ -126,8 +126,9 @@ pub struct Admitted {
 
 // ── Chain links ──────────────────────────────────────────────────────
 
-/// T3 — a rebuilt link's hash where the ancestor's (design hash, mark) is carried:
-/// `SHA-256("AxeNStax/plan-file-link/v1" || design hash)`.
+/// T3, ruling R-H3a-1 — a rebuilt link's hash wherever its design hash is known (the ancestor's, where its
+/// (design hash, mark) is carried, and the Plan's own link's): `SHA-256("AxeNStax/plan-file-link/v1" || design
+/// hash)`. So a parent's own link and a derivative's link to it meet, in any world both arrive in.
 pub fn link_hash(design: &DesignHash) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(LINK_DOMAIN);
@@ -135,8 +136,8 @@ pub fn link_hash(design: &DesignHash) -> [u8; 32] {
     h.finalize().into()
 }
 
-/// T3 — a rebuilt link's hash where no pair is carried: `SHA-256("AxeNStax/plan-file-link/v1" || child's design
-/// hash || link index as a little-endian u32)`.
+/// T3 — a rebuilt earlier link's hash where no pair is carried: `SHA-256("AxeNStax/plan-file-link/v1" || child's
+/// design hash || link index as a little-endian u32)`.
 pub fn unpaired_link_hash(child: &DesignHash, index: u32) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(LINK_DOMAIN);
@@ -145,10 +146,11 @@ pub fn unpaired_link_hash(child: &DesignHash, index: u32) -> [u8; 32] {
     h.finalize().into()
 }
 
-/// T3, T4 — give every link of `plan`'s chain a hash built from design hashes only. The ancestors are in chain
-/// order, oldest first, and stand for the links before the Plan's own (last) one, aligned at the end (a
-/// carried list may have lost its oldest generations, or name more than the chain does). An empty chain gets
-/// one link, the Plan's own.
+/// T3, T4, ruling R-H3a-1 — give every link of `plan`'s chain a hash built from design hashes only. The Plan's
+/// own (last) link is [`link_hash`] of its own design hash. The ancestors are in chain order, oldest first, and
+/// stand for the links before it, aligned at the end (a carried list may have lost its oldest generations, or
+/// name more than the chain does); an earlier link with no carried pair is [`unpaired_link_hash`]. An empty
+/// chain gets one link, the Plan's own.
 pub fn rebuild_chain(plan: &mut PlanData, ancestors: &[Ancestor]) {
     if plan.derivation_chain.is_empty() {
         plan.derivation_chain.push(crate::plan::DerivationLink {
@@ -169,6 +171,7 @@ pub fn rebuild_chain(plan: &mut PlanData, ancestors: &[Ancestor]) {
             .and_then(|j| ancestors.get(j).copied().flatten());
         link.plan_hash = match pair {
             Some((design, _)) => link_hash(&design),
+            None if i == own => link_hash(&child),
             None => unpaired_link_hash(&child, u32::try_from(i).unwrap_or(u32::MAX)),
         };
     }
@@ -331,14 +334,18 @@ pub fn open(path: &std::path::Path) -> Result<Admitted, FileRefusal> {
 // ── Admission ────────────────────────────────────────────────────────
 
 /// T3, T4, T5 — the one admission path for a Plan body from outside this world (a file, a folio draw). Pure:
-/// nothing in any world changes; [`record`] does that once the Plan is held. In order: blank again; refused
-/// unless sound; the mark kept only when it checks out against the recomputed design hash (a version-1 body
+/// nothing in any world changes; [`record`] does that once the Plan is held. In order: blank again; a Plan
+/// version newer than this build knows (above [`MARKED_PLAN_VERSION`]) refused as [`FileRefusal::Malformed`]
+/// (ruling R-H3a-2: one this build cannot read); refused unless sound; the mark kept only when it checks out against the recomputed design hash (a version-1 body
 /// carries none), each ancestor likewise (`None` in its place), the newest [`MAX_ANCESTORS`]; every chain
 /// hash rebuilt ([`rebuild_chain`]); washed (the generated name, not a Master); the mark key put back.
 pub fn admit(incoming: Incoming) -> Result<Admitted, FileRefusal> {
     let Incoming { mut plan, mark, ancestors } = incoming;
     blank(&mut plan);
     plan.marker = None;
+    if plan.version > MARKED_PLAN_VERSION {
+        return Err(FileRefusal::Malformed);
+    }
     if !crate::plan_wash::is_sound(&plan, crate::plan_wash::blocks()) {
         return Err(FileRefusal::Unsound);
     }

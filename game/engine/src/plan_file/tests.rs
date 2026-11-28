@@ -35,8 +35,9 @@ fn the_file_link_hashes_have_these_known_answers() {
     );
 }
 
-/// T3 — ancestors stand for the links before the Plan's own, aligned at the end; a link with no carried pair,
-/// and the Plan's own link, take the child's design hash and their index; an empty chain gets the Plan's own.
+/// T3, R-H3a-1 — ancestors stand for the links before the Plan's own, aligned at the end; an earlier link with no
+/// carried pair takes the child's design hash and its index; the Plan's own link is `link_hash` of the child's
+/// design hash; an empty chain gets the Plan's own.
 #[test]
 fn rebuilt_links_take_the_carried_ancestor_or_the_child_and_index() {
     let m = |b: u8| Mark { key: crate::plan_mark::MarkKey([b; 32]), sig: [b; 64] };
@@ -53,7 +54,7 @@ fn rebuilt_links_take_the_carried_ancestor_or_the_child_and_index() {
     // Two generations carried for two earlier links: in order.
     rebuild_chain(&mut p, &[Some(([1; 32], m(1))), None]);
     let hashes: Vec<_> = p.derivation_chain.iter().map(|l| l.plan_hash).collect();
-    assert_eq!(hashes, vec![link_hash(&[1; 32]), unpaired_link_hash(&child, 1), unpaired_link_hash(&child, 2)]);
+    assert_eq!(hashes, vec![link_hash(&[1; 32]), unpaired_link_hash(&child, 1), link_hash(&child)]);
     // More carried than the chain names: the newest stand for the links there are.
     rebuild_chain(&mut p, &[Some(([1; 32], m(1))), Some(([2; 32], m(2))), Some(([3; 32], m(3)))]);
     assert_eq!(p.derivation_chain[0].plan_hash, link_hash(&[2; 32]));
@@ -66,7 +67,25 @@ fn rebuilt_links_take_the_carried_ancestor_or_the_child_and_index() {
     p.derivation_chain.clear();
     rebuild_chain(&mut p, &[]);
     assert_eq!(p.derivation_chain.len(), 1);
-    assert_eq!(p.derivation_chain[0].plan_hash, unpaired_link_hash(&child, 0));
+    assert_eq!(p.derivation_chain[0].plan_hash, link_hash(&child));
+    // The own link is never the child-and-index form, whatever is carried.
+    assert!(p.derivation_chain.iter().all(|l| l.plan_hash != unpaired_link_hash(&child, 0)));
+}
+
+/// Ruling R-H3a-2 — admission refuses a Plan of a version newer than this build knows, with the words for a
+/// Plan it cannot read, and takes the newest version it knows.
+#[test]
+fn admission_refuses_a_plan_version_newer_than_it_knows() {
+    let at = |v: u8| {
+        let mut p = body(2, "");
+        p.version = v;
+        admit(Incoming { plan: p, mark: None, ancestors: Vec::new() })
+    };
+    assert!(at(MARKED_PLAN_VERSION).is_ok(), "the newest version it knows");
+    assert!(at(1).is_ok(), "an old Plan");
+    assert_eq!(at(MARKED_PLAN_VERSION + 1), Err(FileRefusal::Malformed));
+    assert_eq!(at(200), Err(FileRefusal::Malformed));
+    assert_eq!(FileRefusal::Malformed.words(), "That isn't a Plan file this game can open.");
 }
 
 /// Decision 6 — a file of 512 KiB and one byte is refused before a byte of it is read; a length that lied (or

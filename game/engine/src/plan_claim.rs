@@ -29,6 +29,8 @@ use crate::plan_tables::{DesignHash, Drew, PlanTables};
 pub const SOMEONE_WHO_PLAYED_HERE: &str = "someone who played here";
 /// The "Drawn here by" line shown to the persona who drew the design (ruling R-H2-1).
 pub const DRAWN_HERE_BY_YOU: &str = "Drawn here by you";
+/// The holder line shown to the persona who holds the mark (ruling R-H3a-3).
+pub const YOU_HOLD_THIS_MARK: &str = "You hold this mark";
 /// The button (decision 7).
 pub const SHOW_THIS_IS_MINE: &str = "Show this is mine";
 /// The inspect window's naming row (decision 10).
@@ -98,8 +100,9 @@ pub fn maker_lines(
 }
 
 /// The maker lines as `viewer` (the persona key of the seat looking, if it is signed in) sees them: when the
-/// viewer is the one who drew the design, the line is [`DRAWN_HERE_BY_YOU`] (ruling R-H2-1), never a roster
-/// name or the fallback.
+/// viewer is the one who drew the design, the line is [`DRAWN_HERE_BY_YOU`] (ruling R-H2-1), and when the viewer
+/// holds the mark (it proved it keeps the mark's secret, decision 7), the holder line is [`YOU_HOLD_THIS_MARK`]
+/// (ruling R-H3a-3); never a roster name or the fallback for the viewer's own key.
 pub fn maker_lines_for(
     tables: &PlanTables,
     design: Option<&DesignHash>,
@@ -123,7 +126,11 @@ pub fn maker_lines_for(
     if let (Some(row), Some(mark)) = (row, mark)
         && let Some(holder) = row.holds.get(&mark)
     {
-        lines.push(capitalised(format!("{} holds this mark", shown_name(holder, roster))));
+        if matches!(holder, AuthorKey::Npub(_)) && viewer == Some(holder) {
+            lines.push(YOU_HOLD_THIS_MARK.to_string());
+        } else {
+            lines.push(capitalised(format!("{} holds this mark", shown_name(holder, roster))));
+        }
     }
     lines
 }
