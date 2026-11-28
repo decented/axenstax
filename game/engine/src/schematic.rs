@@ -212,6 +212,13 @@ mod tests {
         assert_eq!(plan.cells.len(), 1);
         assert_eq!(plan.cells[0].rx, 0);
         assert_eq!(plan.cells[0].block_id, block::STONE);
+        // Tier 3 S11 (R-H1b-1) — a schematic turned into a new Plan is version 2, unmarked, and its own chain
+        // link hashes the version-2 body.
+        assert_eq!(plan.version, crate::plan::MARKED_PLAN_VERSION);
+        assert_eq!(plan.mark, None);
+        let mut unlinked = plan.clone();
+        unlinked.derivation_chain.clear();
+        assert_eq!(plan.derivation_chain[0].plan_hash, crate::plan::content_hash(&unlinked));
     }
 
     #[test]

@@ -455,9 +455,12 @@ impl PlanData {
     }
 
     /// #10 — build a finished, importable plan from raw cells + dimensions (the
-    /// schematic-import path). Same shape as a capture: Developed, Building-kind,
+    /// schematic-import path, `/import`). Same shape as a capture: Developed, Building-kind,
     /// Master, with a fresh content-hash derivation link. License is conservative
     /// (`AllRightsReserved`) since imported builds carry no original-author grant.
+    ///
+    /// Tier 3 S11 (R-H1a-1, R-H1b-1) — a new Plan built from cells, so version 2 (set before the chain's
+    /// content hash is taken). Not a capture of this world: it is never marked.
     pub fn from_imported(
         name: String,
         width: u8,
@@ -465,9 +468,19 @@ impl PlanData {
         height: u8,
         cells: Vec<CapturedCell>,
     ) -> Self {
+        Self::from_cells_at(MARKED_PLAN_VERSION, name, width, depth, height, cells)
+    }
+
+    /// A built-in Plan made in code from cells (the Satoshi starter hut): as [`from_imported`](Self::from_imported),
+    /// but at version 1, as it has always been, so its hashes (and every hut already given) stay as they were.
+    pub fn built_in_from_cells(name: String, width: u8, depth: u8, height: u8, cells: Vec<CapturedCell>) -> Self {
+        Self::from_cells_at(1, name, width, depth, height, cells)
+    }
+
+    fn from_cells_at(version: u8, name: String, width: u8, depth: u8, height: u8, cells: Vec<CapturedCell>) -> Self {
         let mut data = PlanData {
             mark: None,
-            version: 1,
+            version,
             name,
             author_npub: String::new(),
             license: PlanLicense::AllRightsReserved,

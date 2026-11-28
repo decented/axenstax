@@ -886,9 +886,11 @@ pub fn capture_box_as_plan(
     if cells.is_empty() {
         return None;
     }
+    // Tier 3 S11 (R-H1a-1, R-H1b-1) — a new Plan built from cells is version 2. It becomes a reshape, never a
+    // Plan in a bag, so it is never marked.
     Some(PlanData {
         mark: None,
-        version: 1,
+        version: crate::plan::MARKED_PLAN_VERSION,
         name: "Workshop reshape".to_string(),
         author_npub: String::new(),
         license: PlanLicense::Ccbysa,
@@ -1621,6 +1623,16 @@ mod tests {
         let data = crate::micro_model::MicroModelData::from_plan(&plan, crate::micro_model::MICRO_SCALE_16)
             .expect("16³-bounded capture bakes");
         assert_eq!(data.voxels.len(), 3);
+    }
+
+    /// Tier 3 S11 (R-H1b-1) — the Workshop capture is a new Plan built from cells: version 2, unmarked.
+    #[test]
+    fn the_workshop_capture_is_a_version_2_plan() {
+        let mut w = crate::world::World::new();
+        w.set_block(0, 0, 0, crate::block::STONE);
+        let plan = capture_box_as_plan(&w, [0, 0, 0], RESHAPE_BOX).expect("non-empty capture");
+        assert_eq!(plan.version, crate::plan::MARKED_PLAN_VERSION);
+        assert_eq!(plan.mark, None);
     }
 
     #[test]
