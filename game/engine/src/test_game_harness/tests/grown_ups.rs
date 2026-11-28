@@ -98,6 +98,12 @@ impl Grownup {
         g
     }
 
+    /// Approve one of `who`'s contacts: `who` may play with them.
+    fn approve_contact(&mut self, who: nostr::PublicKey, contact: [u8; 32]) -> nostr::EventId {
+        let contact = nostr::PublicKey::from_slice(&contact).expect("a contact's key");
+        self.sign(Body::Approve { subject: who, contact: Some(contact) })
+    }
+
     fn sign(&mut self, body: Body) -> nostr::EventId {
         self.at += 1;
         // Built against the household as it stands, as the admin page builds it (a revoke of a
@@ -558,25 +564,31 @@ fn game_harness_a_revoke_cancels_a_lan_join_still_connecting() {
     assert_eq!(said.as_deref(), Some(crate::join_rules::VISIT_ENDED), "with the plain line");
 }
 
-/// An online join still preparing is cancelled when the limit "play in other people's worlds" is
-/// ticked.
+/// An online join still preparing keeps running through a household change that does not touch it,
+/// and is cancelled when the limit "play in other people's worlds" is ticked. The host is an
+/// approved contact, so the preparation is allowed to begin with; the first half would fail if
+/// every household change cancelled it.
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
 fn game_harness_a_limit_cancels_an_online_join_still_preparing() {
     isolate_saves();
     clear_household();
     let mut state = lobby();
-    let child = sign_in_a_child();
+    let (child, sam, _look_alike) = sign_in_knowing_two_sams();
     let mut g = Grownup::claims_this_computer();
     g.approve(child);
+    g.approve_contact(child, sam);
     // The sign-in above is a change the game asks every join about (D-R13): taken before the
     // preparation starts, as a real one would be.
     settle_watch(&mut state);
-    let host = Keys::generate().public_key().to_bytes();
+    assert!(
+        crate::join_rules::gate(crate::join_rules::Arm::OnlineHost { host: sam }).is_ok(),
+        "control: this player may join a contact's world",
+    );
     state.online_prep = Some(crate::online_prep::PendingPrep::still_running_for_test(
         crate::online_prep::OnlineIntent::Join {
-            host_runtime: host,
-            chosen_host: host,
+            host_runtime: sam,
+            chosen_host: sam,
             bearer: None,
             invite: None,
             display_name: "Ivy".to_string(),
@@ -585,6 +597,12 @@ fn game_harness_a_limit_cancels_an_online_join_still_preparing() {
     ).owned_by(Some(child.to_bytes()), crate::signet::native_signer::generation()));
     settle_watch(&mut state);
     assert!(state.online_prep.is_some(), "control: the join is still preparing");
+
+    // A change that has nothing to do with this join: LAN play turned on.
+    g.turn_on(Capability::LanPlay);
+    settle_watch(&mut state);
+    let kept = state.online_prep.is_some();
+    assert!(kept, "an unrelated household change leaves the preparation running");
 
     g.toggle_limit(child, Limit::PlayOthersWorlds);
     let stopped = frames_for(&mut state, 5, |s| s.online_prep.is_none());
