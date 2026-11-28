@@ -8,7 +8,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use web_time::{Duration, Instant};
 
@@ -56,7 +56,7 @@ impl GameState {
         self.plan_files.pending = None;
         let line = match result {
             None | Some(FileDialogResult::Cancelled) => None,
-            Some(FileDialogResult::PlanSaved(_)) => Some(action::SAVED_TO_FILE.to_string()),
+            Some(FileDialogResult::PlanSaved(path)) => Some(format!("{} ({})", action::SAVED_TO_FILE, path.display())),
             Some(FileDialogResult::PlanToOpen(read)) => Some(self.apply_opened_plan(ask, read)),
             Some(FileDialogResult::Refused(why)) => Some(why.to_string()),
             Some(FileDialogResult::Err(e)) => Some(e),
@@ -215,5 +215,5 @@ impl GameState {
 /// A fresh [`Watch`] (tests).
 #[cfg(test)]
 pub(crate) fn watch(here: Here) -> Watch {
-    Arc::new(Mutex::new(here))
+    Arc::new(std::sync::Mutex::new(here))
 }
