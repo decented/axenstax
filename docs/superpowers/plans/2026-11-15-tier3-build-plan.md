@@ -2550,7 +2550,7 @@ client's mint even when its checks disagree, `hosted_server.rs:3139-3154`), with
 - **T11 (to S6b):** the authority's capture check uses a bounded scan that stops as soon as it leaves the capture
   envelope. Test there: `an_oversized_connected_wall_costs_the_host_a_bounded_scan`.
 
-#### Build steps (one opus agent each, through the wrapper)
+#### Build steps (one agent each, through the wrapper)
 - **H1** `plan_mark.rs` (keys, sign, verify, two words, secrets files), both tables and fields, capture writes the
   row and the mark, Save As carries ancestors, export/import/handover rules, digest.
 - **H2** plaque and inspect lines, "Show this is mine".
