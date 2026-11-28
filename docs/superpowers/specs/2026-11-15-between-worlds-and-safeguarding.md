@@ -324,22 +324,34 @@ strikes) are S6b's to set afresh, per attempt and not only per completed body.
 ### 3.2 Leaving the world: the mark
 - **The design hash.** `plan::design_hash(plan) = SHA-256("AxeNStax/plan-design/v1" || version || width || depth ||
   height || cells)`: the blocks and the size, and nothing a person typed. (The built `content_hash` also covers the
-  name, the author field and the licence, so it cannot be used here.) `plan_makers` and `plan_marks` are keyed by
-  the design hash.
+  name, the author field and the licence, so it cannot be used here.) **Amended for S11 (plan rev 4, T1/T2):** a
+  mark is found by its **mark key**, never by the body: two identical bodies share a design hash, and developing a
+  Plan changes its body. The Plan item and the plaque row carry `mark: Option<MarkKey>`; `plan_marks` is keyed by
+  mark key, and each row holds its own signed design hash.
 - When a Plan is captured, the **maker's client** makes a fresh secp256k1 key pair for that one Plan. The **mark** is
   `{ pubkey: [u8;32], sig: [u8;64] }`, a BIP-340 signature by that key over
   `SHA-256("AxeNStax/plan-mark/v1" || design_hash)`. The secret half is written to
-  `<data root>/profile/plan_marks.json` (0600), keyed by design hash, and never leaves the device.
-- The public mark is sent with the mint and kept in `World.plan_marks: BTreeMap<PlanHash, Mark>` (**`WorldSave`
-  field 69**, no identity in it, kept by export). A Plan captured before this slice, or on a build with no key
+  `profile/personas/<npub>/plan_marks.json` (0600), keyed by mark key, and never leaves the device. **Amended for
+  S11:** a capture made **signed out** still gets a fresh mark (the credit travels), but its secret is **not kept**:
+  signed-out seats share one device and cannot be told apart later, so only a persona can claim a mark (§3.4) or
+  keep a folio.
+- The public mark is sent with the mint and kept in `World.plan_marks: BTreeMap<MarkKey, MarkRow>` (a `WorldSave`
+  field numbered at S11's merge; no identity in it; kept by export). A Plan captured before this slice, or on a build with no key
   support, has no mark and travels unmarked.
 - A mark is shown as **two words** from fixed lists (the Feast-name scheme, indexed by the mark's first bytes), for
   example "Amber Heron": "Made by the hand of Amber Heron." Never as hex.
-- **Lineage**: a Plan saved as a derivative keeps its parents' marks alongside (`ancestor_marks`, in the same order
-  as its derivation chain), so "after a design by Amber Heron" survives washing.
+- **Lineage**: a Plan saved as a derivative keeps its parents' marks alongside, in the same order as its derivation
+  chain, so "after a design by Amber Heron" survives washing. **Amended for S11:** each ancestor is carried as a
+  (design hash, mark) pair, so its mark can be verified with no copy of its body.
 
 ### 3.3 The Plan file
-`.axeplan`: `magic "AXPL" | version u8 = 1 | PlanData (bincode, unchanged layout) | mark: Option<Mark> | ancestor_marks: Vec<Option<Mark>>`.
+`.axeplan`: `magic "AXPL" | version u8 = 1 | PlanData (bincode) | mark: Option<Mark> | ancestors: Vec<Option<(DesignHash, Mark)>>`.
+**Amended for S11 (T1, T3, T4):** `PlanData` gains a version that carries the mark key (a version-aware decode reads
+older bytes as unmarked), so its layout is not unchanged; this is a save layout revision and a protocol bump at
+S11's merge. A file open and a folio draw go through **one admission path**, which rebuilds every derivation link's
+`plan_hash` as `SHA-256("AxeNStax/plan-file-link/v1" || design hash)` (the ancestor's design hash where its pair is
+carried, else the child's design hash and the link index), so build counts stay distinct per design and no hash
+can confirm a guessed private title. `plan_wash::is_sound` must hold before a body is stored, shown or paid for.
 **Every text field is blanked on write**: `PlanData.name`, each `DerivationLink.plan_name`, every `author_npub`, and
 `authored_in`; `captured_at` is zeroed. So the file holds blocks, sizes, hashes and marks, and no word anyone typed.
 (The blanked copy has a different built `content_hash` from the named original; that is expected, and is why the
@@ -376,7 +388,9 @@ symbol in blocks; that is what §3.6 is for.)
 - Operator policy `plans_from_outside: host | members | anyone`, default **`anyone` on a home host** (its joiners
   are already the host's contacts) and **`host` on a dedicated server**. Both are the host's choice about their own
   world, never the maker's (the exception to B2).
-- Removing a build is the ordinary block edit; the host is always allowed to.
+- Removing a build is the ordinary block edit under the world's ordinary rules. **Amended for S11:** a Commons still
+  protects its authors' blocks from everyone, the host included; a host who wants a refused build gone inside a
+  Commons removes the Commons Stone first, as today.
 
 ### 3.7 Who can link a mark to a person (stated plainly)
 A mark by itself links to nothing: it is a fresh key used once. These can still link a Plan to a person:

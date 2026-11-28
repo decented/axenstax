@@ -2431,13 +2431,161 @@ for an admin record by a modified game (an unmodified game never asks the play s
 signer stops new grants but does not revoke old ones (Revoke does); the whole-computer lock has a reader and no
 writer; a forwarded online invite or Keep guest pass admits its first holder (join proof, and the Keep lane).
 
-### S11. Maker's mark and Plan files
-- [ ] `plan_mark.rs`: key generation, sign, verify, two-word names, the local secrets file.
-- [ ] Fields 68 and 69; "Drawn here by" on plaques; generated names for Plans from outside.
-- [ ] `.axeplan` read and write, the folio, "Draw from your folio"; the admin's file limits honoured.
-- [ ] `refused-marks.txt`, `plans_from_outside`, descendants refused.
-- [ ] "Show this is mine" inside one world.
-- [ ] Web: none of it compiled in; forbidden symbols added; `the_web_build_contains_no_plan_file_or_gate_code`.
+### S11. Maker's mark, world names, Plan files, folio, refused marks (plan, 2026-11-24, rev 4: final; round 3 answered by the session as T<n>)
+
+Spec: B §3 (all of it; this plan follows it and lists only what the spec leaves open) and §9's S11 tests.
+Evidence: the S11 code survey kept with the session notes (E.<section>). Builds after S10 merges (its limits) and S6a
+(the wash, the keep, `design_hash`). Branch `tier3-s11` from journey-spec. Marks and files native only.
+
+**Scope: local seats.** A joined capture reaches the authority only as a marker (E.0.1) and plaque rows never reach
+a joiner (E.0.2). These go to S6b, named there: (a) the authority records a joiner's maker row only from the body
+uploaded **at that joiner's own capture** (an upload of a held or file Plan never credits the uploader);
+(b) "Drawn here by" and "holds this mark" reach a joined viewer through S6b's plaque view; (c) the joined "Open a
+Plan file" upload; (d) the joined "Show this is mine" request and reply; (e) **the authority checks a joiner's
+reported capture against its own world** (the cells must be what that area holds; today the server mirrors a
+client's mint even when its checks disagree, `hosted_server.rs:3139-3154`), with the test
+`reporting_a_held_plan_as_a_capture_never_writes_a_maker_row`. S11 has one wire change: the `PlanData` version that carries the mark key (T1).
+
+#### Decisions (session, owner-delegated; each answers E.I<n> or a round-1 review item R<n>)
+1. **Field numbers at merge** (E.0.4): the two tables take the next free `WorldSave` numbers when S11 merges.
+2. **`plan_makers`** (§3.1; R4, R5; round 2 items 2, 3, 13): `BTreeMap<DesignHash, MakerRow { drew:
+   Option<AuthorKey>, holds: BTreeMap<MarkKey, AuthorKey> }>`. `drew` is the world-local key of the first capture
+   in this world, set once, never overwritten (§3.8), and may be absent (a Plan that only arrived). `holds` binds
+   each proven claim to the particular mark it proved, so two independent captures of one shape keep separate
+   claims. The plaque **and** the Plan's inspect window show "Drawn here by <name>" and "<name> holds this mark"
+   for the mark that item or plaque carries. <name> is the roster name when present; otherwise "someone who played
+   here" (an npub key) or "player <n> on this computer" (a local seat key); no name text is saved. **World export drops the table and
+   import clears any incoming rows** (R1); handover maps seat 0 to the source npub and drops rows of seats with no
+   proven identity (credit, not ownership, so the row goes rather than refusing the handover as
+   `places_save::neutralise` does for ownership).
+3. **`plan_marks`** (§3.2; R3; round 2 items 1, 2, 4): keyed by the Plan item's **body marker** (`plan::marker`,
+   the key `plan_store` uses), so each body carries its own marks and two captures of one shape never share a slot:
+   `Marks { mark: Option<Mark>, ancestors: Vec<Option<(DesignHash, Mark)>> }`, ancestors in derivation-chain order,
+   **each with the design hash its mark signed**, so a parent mark verifies in a world that never saw the parent.
+   Save As appends the parent's own (design hash, mark); a plaque copy, a file and a folio entry carry the whole
+   set. Export keeps the table but **verifies every mark against its design hash and drops a bad one**. A mark
+   shows as **two words only** (§3.2), never hex. Spec §3.2 and §3.3 are amended to this shape.
+4. **The mark travels by default** (R2): S11 never asks for `NameTravels`. That grant only gates attaching a
+   persona name (S14).
+5. **Mark secrets** (R6; round 2 item 11): `profile/personas/<npub>/plan_marks.json` for a signed-in persona (D6).
+   A signed-out native capture still gets a fresh mark (credit travels) and records the local seat as `drew`, but
+   its secret is **not kept**: signed-out seats share one device and cannot be told apart later, so only a persona
+   can claim a mark or keep a folio. Atomic 0600 writes; at most 8,192 rows (oldest dropped); the read is bounded
+   (2 MiB) before parsing; missing or corrupt starts empty (R14).
+6. **The `.axeplan` file as §3.3** (R7, R8; round 2 item 5): magic, version, PlanData, mark, ancestor (design hash,
+   mark) pairs; every text field blanked and `captured_at` zeroed on write **and again on read**; **every chain
+   link's `plan_hash` is zeroed too** (it is a content hash over the private title, so a guessed name could be
+   confirmed against it; lineage across worlds rides the ancestor pairs instead); at most **512 KiB**, checked before the
+   read; the bounded decoder rejects trailing bytes and bad lengths; every mark is verified against the recomputed
+   design hash and a failing one is dropped; `plan_wash::is_sound` must hold before the body is stored, shown,
+   rotated or paid for. The generated name is shown after import, never written.
+7. **"Show this is mine"** (§3.4; R5; round 2 item 10): the host sends a fresh nonce; the client signs
+   `SHA-256("AxeNStax/plan-claim/v1" || nonce || mark key || design hash || world session id || claimant key)` with
+   the secret for the mark on the displayed item or plaque; a proof is used once. On success `holds[mark] =
+   claimant`; `drew` is untouched.
+8. **The folio** (§3.3; R12): per persona only (`profile/personas/<npub>/folio.json`; signed out: none),
+   every Plan the player has held: own captures, opened files, gifts and plaque copies, recorded on acquisition for
+   the seat that acquired it. An entry holds design hash, body marker (to find the body in `plan_store` after a
+   restart), generated name and mark set. At most 1,024 entries; bounded read (R14).
+9. **The Drafting Table gets its own action** (R11): "Open a Plan file" and "Draw from your folio" work with no
+   Builder present, cost 1 Blueprint Paper through the payment and inventory steps F3 built (shared, not
+   `take_local` itself), and a failure debits nothing and adds no folio entry. A drawn body is washed and not a
+   Master.
+10. **File actions are checked when they happen** (R10; round 2 items 6, 7, 8): the picker's request carries the
+    seat, world and persona that asked; the worker re-checks them, and the limit, **immediately before any I/O**
+    (a stale or denied export creates or overwrites nothing); reads go through a capped reader (the stream, not
+    only the size first seen). "Bring Plans in" gates every incoming route, **the `/import` command included**
+    (checked before it reads; its compressed read is bounded too); "send Plans out" gates writes; the two are
+    independent. `plans_from_outside` governs admission only (file opens and folio draws), never export.
+    Refused marks (decision 12) are checked on a file open and a folio draw **before payment**.
+    **Naming your copy** (§3.5; round 2 item 14): the inspect window gains "Name your copy" for the holder; the
+    name lives in this world and is blanked on file write.
+11. **`plans_from_outside: host | members | anyone`** (§3.6; R9): default `anyone` on a home host, `host` on a
+    dedicated server; `members` is the host's contacts at Kin or Kith plus local seats. It applies to file opens and
+    folio draws alike. A home host sets it on the hosting panel; a dedicated server by flag.
+12. **Refused marks** (§3.6; R13): `refused-marks.txt` lines are two words or hex (two words refuse every mark with
+    those words: the host's choice, stated on the panel). The hosting panel has an entry box and a "Refuse this
+    mark" button on the plaque window for the host. A Plan is refused when its mark **or any ancestor mark** is
+    listed; the check runs at the copy action and at upload, against the list as it is then (an open window does
+    not keep a stale answer). The read is bounded (64 KiB); an oversized or unreadable file keeps the last good list.
+    **Removing a refused build** (round 2 item 12): the ordinary block edit under the world's ordinary rules; a
+    Commons still protects its authors from everyone, the host included. Spec §3.6's "always allowed" is amended
+    to say so (a host who wants it gone can remove the Commons Stone first, as today).
+13. **Web and Android** (E.I14, I16): web makes and reads no marks or files; a web capture travels unmarked. Android
+    makes marks; its file actions are absent (no picker there).
+14. **Accepted as they are** (E.I15): `design_hash` ignores `kind`; the first capture of a shape is its maker.
+15. **Which worlds hold the tables** (E.I19): `Keeps` keeps them; `Asleep` saves them back byte for byte; `Off`
+    holds none. Both tables enter `sim_digest` and the Keep checkpoint (E.I18).
+
+#### Round 3 answers (session, final; these override the decisions above where they differ)
+- **T1, T2: the mark rides the item, not the body.** Two identical bodies share a marker, and developing a Plan
+  changes its marker, so a mark is never found by marker. The Plan item and the plaque row gain an optional
+  `mark: Option<MarkKey>`. **True cost (checked 2026-11-24):** `Item::Plan` holds the whole `PlanData`
+  (`item.rs:616`) and bincode is positional, so the key is a new trailing `PlanData` field behind a bumped
+  `PlanData.version` with a version-aware decode for old bytes. That is **a save layout revision and a protocol
+  bump at S11's merge** (bags, chests, graves, the joiner's window sync and Plan files all carry `PlanData`), and
+  the `.axeplan` contract's "PlanData, unchanged layout" is amended. H1 owns the migration and its tests
+  (`an_old_save_and_an_old_plan_file_load_with_no_mark`).
+  `plan_marks` becomes `BTreeMap<MarkKey, MarkRow { design_hash, sig, ancestors: Vec<Option<(DesignHash, Mark)>> }>`:
+  the row holds its own signed design hash, so export verifies it with no cached body. Developing a Plan keeps the
+  item's mark key. Test: `identical_bodies_with_different_marks_survive_develop_and_reload`.
+- **T3, T4: admission rebuilds the chain.** A file open **and a folio draw** both go through one admission path,
+  which replaces every chain `plan_hash` with `SHA-256("AxeNStax/plan-file-link/v1" || design hash)` (the
+  ancestor's design hash where its pair is carried; else `|| child design hash || link index`). Build counts
+  stay distinct per design and no value can confirm a private title. Tests:
+  `two_file_designs_keep_separate_build_counts`, `a_folio_draw_carries_no_private_title_hash`.
+- **T5:** the admission path runs `is_sound` on every body (file or folio) before preview or payment.
+- **T6, stated limit:** refusing descendants holds for the ancestry a Plan carries; a maker can strip it, and an
+  unmarked file escapes. The hosting panel and operator page say so in plain words.
+- **T7:** `drew` records the persona key when the capturing seat is signed in, else `Anonymous`; handover maps only
+  persona keys, never a seat. Test: `a_signed_out_capture_stays_anonymous_after_handover`.
+- **T8:** the web build drops every incoming mark on import (it cannot verify) and exports none; a native world that
+  passes through the web loses its marks (stated limit).
+- **T9: bounded tables.** `plan_makers` and `plan_marks` together are capped at 2 MiB encoded and ancestors at 32
+  generations (the oldest dropped). The check runs before a capture or claim commits: past the cap a capture still
+  captures but gets no mark and no row, and a claim is refused with a message. Test:
+  `a_capture_past_the_table_cap_is_unmarked_and_the_world_still_reopens`.
+- **T10:** `/import` rejects a schematic whose declared size passes the Plan bounds, or whose index count does not
+  equal its declared volume, before any allocation beyond the header.
+- **T11 (to S6b):** the authority's capture check uses a bounded scan that stops as soon as it leaves the capture
+  envelope. Test there: `an_oversized_connected_wall_costs_the_host_a_bounded_scan`.
+
+#### Build steps (one opus agent each, through the wrapper)
+- **H1** `plan_mark.rs` (keys, sign, verify, two words, secrets files), both tables and fields, capture writes the
+  row and the mark, Save As carries ancestors, export/import/handover rules, digest.
+- **H2** plaque and inspect lines, "Show this is mine".
+- **H3** `.axeplan` read and write, the folio, the Drafting Table action, the limit checks at the action.
+- **H4** refused marks, `plans_from_outside`, the panel controls, web gates and forbidden symbols, docs (B §3 as
+  built, the operator page), the S6b items above written into S6b's plan section.
+Then the independent diff review (3 rounds at most), GPU tests in batches, `./check.sh`.
+
+#### Tests (beyond B §9's S11 list)
+`an_exported_world_has_no_maker_rows_and_keeps_marks`, `an_imported_world_brings_no_maker_rows`,
+`a_marked_plan_exports_its_mark_with_no_name_or_key`, `a_derivative_carries_its_parents_marks_through_file_and_folio`,
+`a_descendant_of_a_refused_mark_whose_parent_never_reached_this_world_is_refused`,
+`drawn_here_by_shows_on_the_plaque_and_the_inspect_window`, `a_claim_in_a_second_world_sets_holds_and_keeps_drew`,
+`a_reused_proof_is_refused`, `a_signed_out_capture_gets_a_mark_and_records_the_seat`,
+`the_plan_file_has_no_text_and_rereading_blanks_again`, `a_file_of_512_kib_plus_one_is_refused_unread`,
+`a_small_malformed_file_is_refused_and_nothing_is_stored`, `a_renamed_local_copy_exported_again_carries_no_name`,
+`dedicated_defaults_to_host_and_home_to_anyone`, `a_folio_draw_obeys_plans_from_outside`,
+`a_denied_file_action_and_a_stale_picker_result_change_nothing`,
+`the_drafting_table_draws_without_a_builder_and_a_failed_draw_debits_nothing`,
+`a_gift_and_a_plaque_copy_enter_the_folio_of_the_right_persona`,
+`an_oversized_refusal_file_keeps_the_last_good_list`, `a_refusal_added_while_the_plaque_window_is_open_applies`,
+`a_two_word_refusal_refuses_every_mark_with_those_words`,
+`a_parent_mark_verifies_with_different_cells_in_a_world_that_never_saw_the_parent`,
+`two_captures_of_one_shape_keep_separate_marks_and_claims_after_reload`, `a_claim_before_any_capture_then_a_capture_keeps_both`,
+`an_export_drops_a_hand_edited_bad_mark_and_keeps_a_good_one`, `two_files_with_different_private_titles_are_byte_identical`,
+`the_import_command_obeys_bring_plans_in_and_reads_nothing_when_denied`, `a_stale_export_writes_no_file`,
+`a_refused_folio_draw_costs_nothing`, `an_export_is_allowed_when_imports_are_restricted`,
+`a_claim_signature_is_domain_bound`, `a_signed_out_capture_is_marked_but_not_claimable`,
+`the_maker_line_after_the_maker_leaves_or_the_seat_changes_hands`, `naming_a_copy_then_exporting_and_drawing_it`, `a_joined_capture_writes_no_maker_row`,
+`an_asleep_world_saves_the_tables_back_byte_for_byte`, `handover_maps_seat_0_and_drops_unproven_seats`.
+
+#### Known limits
+Joined players get no maker rows or plaque lines until S6b; a Plan's mark can be shown as yours only on the device
+(and persona) that made it, and never if it was made signed out; a Commons protects a refused build's blocks; one maker per shape whatever its kind; a web capture stays unmarked; a two-word
+refusal is broad by design.
 
 ### S12. The Station and the Gate
 - [ ] **Read first:** the join handshake, sidecar saves, contacts storage and visible-identity sections of the
