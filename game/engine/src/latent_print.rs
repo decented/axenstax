@@ -414,6 +414,15 @@ mod tests {
             },
             other => panic!("expected the Plan back, got {other:?}"),
         }
+        // The laid Latent Print block (the other develop driver) keeps it too.
+        let mut world = world_with_open_sky_latent_at(pos);
+        if let Some(BlockEntityData::LatentPrint(d)) = world.block_entities.get_mut(&pos) {
+            d.plan_data.develop_state = DevelopState::Latent { exposure_ticks: DEVELOP_THRESHOLD_TICKS - 1 };
+            d.plan_data.set_mark(key);
+        }
+        assert_eq!(tick_develop(&mut world, DAYTIME), vec![pos]);
+        let data = world.block_entities.get(&pos).and_then(BlockEntityData::as_latent_print).expect("still laid");
+        assert_eq!((data.plan_data.develop_state, data.plan_data.mark), (DevelopState::Developed, Some(key)));
     }
 
     #[test]

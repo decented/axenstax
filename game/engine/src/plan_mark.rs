@@ -260,7 +260,15 @@ mod native {
     }
 
     fn keep(path: &Path, key: MarkKey, secret: MarkSecret) -> bool {
-        let mut secrets = MarkSecrets::load(path);
+        // A file that is there but cannot be read now is not "missing or corrupt": writing over it would erase
+        // every secret it holds, so this mark goes unkept instead.
+        let mut secrets = match MarkSecrets::read(path) {
+            Ok(s) => s,
+            Err(e) => {
+                log::warn!("plan marks: {} could not be read ({e}); the new mark's secret was not kept", path.display());
+                return false;
+            },
+        };
         secrets.insert(key, secret);
         match secrets.save(path) {
             Ok(()) => true,
@@ -299,13 +307,19 @@ mod native {
         /// it starts empty. A row whose secret does not make its own key is dropped; past [`MAX_SECRET_ROWS`]
         /// only the newest are kept.
         pub fn load(path: &Path) -> MarkSecrets {
-            let Some(bytes) = read_bounded(path) else { return MarkSecrets::default() };
+            Self::read(path).unwrap_or_default()
+        }
+
+        /// As [`load`](Self::load), except that a file which is there and cannot be read (an I/O error other than
+        /// not found) is an error rather than an empty set, so a writer does not overwrite it.
+        pub fn read(path: &Path) -> std::io::Result<MarkSecrets> {
+            let Some(bytes) = read_bounded(path)? else { return Ok(MarkSecrets::default()) };
             let Ok(file) = serde_json::from_slice::<SecretsFile>(&bytes) else {
                 log::warn!("plan marks: {} is not a marks file; starting empty", path.display());
-                return MarkSecrets::default();
+                return Ok(MarkSecrets::default());
             };
             if file.version != SECRETS_VERSION {
-                return MarkSecrets::default();
+                return Ok(MarkSecrets::default());
             }
             let mut rows: Vec<(MarkKey, MarkSecret)> = file
                 .rows
@@ -319,7 +333,7 @@ mod native {
             if rows.len() > MAX_SECRET_ROWS {
                 rows.drain(..rows.len() - MAX_SECRET_ROWS);
             }
-            MarkSecrets { rows }
+            Ok(MarkSecrets { rows })
         }
 
         /// Keep `secret` for `key` as the newest row, dropping the oldest past [`MAX_SECRET_ROWS`].
@@ -365,17 +379,22 @@ mod native {
         }
     }
 
-    /// The file's bytes if it is there and no larger than [`MAX_SECRETS_BYTES`]: the size is checked before
-    /// the read, and the read itself stops one byte past the bound (a file that grows in between is refused).
-    fn read_bounded(path: &Path) -> Option<Vec<u8>> {
-        let f = std::fs::File::open(path).ok()?;
-        if f.metadata().ok()?.len() > MAX_SECRETS_BYTES {
+    /// The file's bytes if it is there and no larger than [`MAX_SECRETS_BYTES`] (`None`: missing, or past the
+    /// bound): the size is checked before the read, and the read itself stops one byte past the bound (a file
+    /// that grows in between is refused). Any other I/O error is an error.
+    fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        let f = match std::fs::File::open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if f.metadata()?.len() > MAX_SECRETS_BYTES {
             log::warn!("plan marks: {} is larger than its bound; starting empty", path.display());
-            return None;
+            return Ok(None);
         }
         let mut bytes = Vec::new();
-        f.take(MAX_SECRETS_BYTES + 1).read_to_end(&mut bytes).ok()?;
-        (bytes.len() as u64 <= MAX_SECRETS_BYTES).then_some(bytes)
+        f.take(MAX_SECRETS_BYTES + 1).read_to_end(&mut bytes)?;
+        Ok((bytes.len() as u64 <= MAX_SECRETS_BYTES).then_some(bytes))
     }
 
     fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

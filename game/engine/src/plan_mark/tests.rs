@@ -61,9 +61,16 @@ fn a_claim_signature_is_domain_bound() {
     assert!(verify_claim(&key, &nonce, &design, &session, &claimant, &claim));
     assert!(!verify_mark(&Mark { key, sig: claim }, &design), "a claim is no mark");
     assert!(!verify_claim(&key, &nonce, &design, &session, &claimant, &mark.sig), "a mark is no claim");
-    // Not the bare design hash, nor the message without its domain.
-    let bare = crate::signet::verify::schnorr_verify_bip340(&key.0, &design, &mark.sig);
-    assert!(!bare, "the mark signs the domain-separated message, not the design hash");
+    // Neither message without its domain: the mark does not verify over SHA-256(design hash), nor the claim
+    // over SHA-256 of its fields alone.
+    let bare: [u8; 32] = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(design).into()
+    };
+    assert!(
+        !crate::signet::verify::schnorr_verify_bip340(&key.0, &bare, &mark.sig),
+        "the mark signs the domain-separated message"
+    );
     let undomained: [u8; 32] = {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
@@ -202,6 +209,34 @@ fn the_secrets_file_keeps_the_newest_8192_rows() {
     assert_eq!(back.len(), MAX_SECRET_ROWS);
     assert_eq!(back.keys().next(), Some(&keys[3]));
     assert_eq!(back.keys().last(), Some(keys.last().unwrap()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A secrets file that is there but cannot be read is not overwritten: the new mark still travels, unkept.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_secrets_file_is_not_overwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp_root("unreadable");
+    let persona = [0x31; 32];
+    let mut first = plan();
+    assert!(mark_plan(&mut first, &root, Owner::Persona(persona)).unwrap().kept);
+    let path = secrets_path(&root, &persona);
+    let before = std::fs::read(&path).unwrap();
+    // No read permission: a rename over it would still succeed, so only the read error stops the write.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        // Running with the privilege to read anything: nothing to prove here.
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+    assert!(MarkSecrets::read(&path).is_err());
+    let mut second = plan();
+    let minted = mark_plan(&mut second, &root, Owner::Persona(persona)).unwrap();
+    assert!(!minted.kept);
+    assert!(verify_mark(&minted.mark, &crate::plan_wash::design_hash(&second)));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before, "nothing was written over it");
     let _ = std::fs::remove_dir_all(&root);
 }
 
