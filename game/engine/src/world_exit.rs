@@ -581,6 +581,9 @@ impl crate::GameState {
         #[cfg(target_arch = "wasm32")]
         let handover_notice: Option<String> = None;
         let live = self.live_world.take();
+        // Tier 3 S11 H3b-2 — the visit ends here: a Plan file picker still open changes nothing after it.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_files.new_visit();
         let joined = self.remote_client.is_some();
         // Reaching the line after this means any save it asked for landed
         // (and dropped the autosave it superseded).

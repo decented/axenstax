@@ -16375,13 +16375,14 @@ impl super::GameState {
                         // Tier 3 S11 H3b-2 (decision 9, ruling R-H3b1-3) — the table's own window: "Open a
                         // Plan file" and "Draw from your folio" with no Builder present, and a claiming
                         // Builder's commission as well.
+                        // Seat 0 only: its buttons take seat 0's pointer, and no other seat's controller closes
+                        // it yet; another seat keeps the Builder's commission as before.
                         #[cfg(not(target_arch = "wasm32"))]
-                        {
+                        if pidx == 0 {
                             self.open_drafting_window(pidx, (ws[0], ws[1], ws[2]), builder_entity);
                             self.players[pidx].place_cooldown = 8;
                             continue;
                         }
-                        #[cfg(target_arch = "wasm32")]
                         if let Some(b) = builder_entity {
                             self.players[pidx].open_commission_villager = Some(b);
                             self.players[pidx].pending_commission =

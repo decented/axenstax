@@ -93,7 +93,8 @@ pub fn draw_from_folio(
 /// H3b-2's opened file): room, paper and a checked store write, then the debit, the bag, the mark's row
 /// (`plan_file::record`) and the folio entry for `owner`. Nothing changes unless every check passes.
 ///
-/// "Bring Plans in" is asked before an opened file reaches here (`plan_file_action::open_bytes`).
+/// "Bring Plans in" is asked before an opened file reaches here (`plan_file_action::open_bytes`); a folio draw
+/// is NOT gated by it (the limit reads "from files"): ungated pending a session ruling (H3b-2 notes).
 /// GATE: H4 (refused marks, `plans_from_outside`) checks here, before payment.
 pub fn hold_admitted(
     world: &mut World,
