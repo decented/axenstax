@@ -45,7 +45,8 @@ impl Command for ImportSchemCommand {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let bytes = match std::fs::read(&path) {
+            // Tier 3 S11 (T10) — the compressed read is bounded.
+            let bytes = match crate::schematic::read_schem_file(std::path::Path::new(&path)) {
                 Ok(b) => b,
                 Err(e) => {
                     let m = format!("Can't read '{path}': {e}");
@@ -73,5 +74,114 @@ impl Command for ImportSchemCommand {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::commands::registry::CommandRegistry;
+    use crate::player_slot::PlayerSlot;
+    use crate::world::World;
+    use std::io::Write;
+
+    fn run(world: &mut World, path: &std::path::Path) -> (CommandResult, Vec<String>) {
+        let mut t = 0u32;
+        let mut s = 4u32;
+        let mut creative = false;
+        let mut players = vec![PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 0.5)];
+        let mut log = Vec::new();
+        let (mut ch, mut ev, mut ps) = (false, false, false);
+        let reg = CommandRegistry::new();
+        let mut ctx = CommandContext {
+            world,
+            world_time: &mut t,
+            world_time_step: &mut s,
+            is_creative: &mut creative,
+            play_mode: &mut crate::play_mode::PlayMode::Survival,
+            seed: 42,
+            world_name: "test",
+            players: &mut players,
+            player_idx: 0,
+            op_level: OpLevel::None,
+            current_tick: 0,
+            log: &mut log,
+            registry: &reg,
+            cheats_used_marker: &mut ch,
+            ever_creative_marker: &mut ev,
+            pure_survival_broken_marker: &mut ps,
+        };
+        let r = ImportSchemCommand.execute(&mut ctx, &[path.to_string_lossy().into_owned()]);
+        (r, log.iter().map(|l| l.text.clone()).collect())
+    }
+
+    fn named(out: &mut Vec<u8>, tag: u8, name: &str) {
+        out.push(tag);
+        out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        out.extend_from_slice(name.as_bytes());
+    }
+
+    /// A gzipped Sponge v2 `.schem`: `w` x `h` x `l`, a stone-only palette, and `blocks` indices of 0.
+    fn schem(w: i16, h: i16, l: i16, blocks: usize) -> Vec<u8> {
+        let mut nbt = Vec::new();
+        named(&mut nbt, 10, "Schematic");
+        for (k, v) in [("Width", w), ("Height", h), ("Length", l)] {
+            named(&mut nbt, 2, k);
+            nbt.extend_from_slice(&v.to_be_bytes());
+        }
+        named(&mut nbt, 10, "Palette");
+        named(&mut nbt, 3, "minecraft:stone");
+        nbt.extend_from_slice(&0i32.to_be_bytes());
+        nbt.push(0);
+        named(&mut nbt, 7, "BlockData");
+        nbt.extend_from_slice(&(blocks as i32).to_be_bytes());
+        nbt.extend(std::iter::repeat_n(0u8, blocks));
+        nbt.push(0);
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&nbt).unwrap();
+        gz.finish().unwrap()
+    }
+
+    fn file(dir: &std::path::Path, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    /// T10 — `/import` refuses a schematic whose declared size passes the Plan bounds (32 a side), or whose
+    /// block data does not hold exactly one index per declared cell, before it allocates the schematic's body;
+    /// a compressed file past its bound is refused unread; a good one is imported as a sound Plan.
+    #[test]
+    fn the_import_command_refuses_a_schematic_past_the_plan_bounds_or_its_volume_before_allocating() {
+        let dir = std::env::temp_dir().join(format!("axenstax-import-t10-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut world = World::new();
+        let allocations = || crate::schematic::BODY_ALLOCATIONS.with(|c| c.get());
+        let refused = [
+            ("wide.schem", schem(33, 1, 1, 33), "too large"),
+            ("short.schem", schem(2, 2, 2, 7), "holds 7 blocks"),
+            ("long.schem", schem(2, 2, 2, 9), "holds 9 blocks"),
+            ("lying.schem", schem(32, 32, 32, 1), "holds 1 blocks"),
+        ];
+        for (name, bytes, why) in refused {
+            let before = allocations();
+            let (r, log) = run(&mut world, &file(&dir, name, &bytes));
+            assert!(matches!(r, CommandResult::Error(ref m) if m.contains(why)), "{name}: {r:?} {log:?}");
+            assert_eq!(allocations(), before, "{name}: refused on its header, before the body was allocated");
+            assert!(world.plan_registry.find_by_plan_name(name.trim_end_matches(".schem")).is_none(), "{name}: nothing added");
+        }
+        // Past the compressed bound: refused unread (the bytes need not even be gzip).
+        let big = file(&dir, "big.schem", &vec![0u8; crate::schematic::MAX_SCHEM_FILE_BYTES as usize + 1]);
+        let (r, _) = run(&mut world, &big);
+        assert!(matches!(r, CommandResult::Error(ref m) if m.contains("larger than")), "{r:?}");
+        // A good one, at the bound of 32 a side.
+        let before = allocations();
+        let (r, log) = run(&mut world, &file(&dir, "cube.schem", &schem(32, 32, 32, 32 * 32 * 32)));
+        assert!(matches!(r, CommandResult::Success), "{r:?} {log:?}");
+        assert_eq!(allocations(), before + 1);
+        let plan = &world.plan_registry.find_by_plan_name("cube").expect("imported").plan;
+        assert!(crate::plan_wash::is_sound(plan, crate::plan_wash::blocks()));
+        assert_eq!(plan.cells.len(), 32 * 32 * 32);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
