@@ -250,7 +250,6 @@ impl PlanData {
     /// Tier 3 S11 (T1) — give this Plan the mark key `key`, lifting its version to [`MARKED_PLAN_VERSION`] so
     /// the key is encoded. The version is in the design hash, so a mark must sign the design hash computed
     /// AFTER this call (`plan_mark::mark_plan` does it in that order).
-    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: called from capture from S11 H1b on.
     pub fn set_mark(&mut self, key: crate::plan_mark::MarkKey) {
         self.version = self.version.max(MARKED_PLAN_VERSION);
         self.mark = Some(key);
@@ -886,7 +885,9 @@ pub fn capture(
         .collect();
     let data = PlanData {
         mark: None,
-        version: 1,
+        // Tier 3 S11 (ruling R-H1a-1): every new capture is a version-2 Plan, marked or not, so its design
+        // hash depends on its cells and this era, never on whether it got a mark.
+        version: MARKED_PLAN_VERSION,
         name: format!("Plan: {width}×{depth}"),
         author_npub: String::new(),
         license: PlanLicense::Ccbysa,
@@ -1032,7 +1033,8 @@ pub fn capture_art(
         .collect();
     let data = PlanData {
         mark: None,
-        version: 1,
+        // Tier 3 S11 (R-H1a-1): a version-2 Plan, as `capture`'s.
+        version: MARKED_PLAN_VERSION,
         name: format!("Cyanotype: {width}×{height}"),
         author_npub: String::new(),
         license: PlanLicense::Ccbysa,

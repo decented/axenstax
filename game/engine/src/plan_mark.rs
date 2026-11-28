@@ -15,10 +15,6 @@
 //! and verifies no marks). Nothing here is on an authority tick: key generation and the file belong to the
 //! capturing client.
 
-// BRIDGE: H1a lands the mark's types and functions before their callers: capture minting and the tables
-// (S11 H1b), the plaque and inspect lines and "Show this is mine" (H2), the Plan file and the folio (H3) —
-// replace this allow when H1b calls `mark_plan` from the capture path.
-#![cfg_attr(not(test), allow(dead_code, unused_imports))]
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -77,7 +73,7 @@ pub fn two_words(key: &MarkKey) -> String {
 }
 
 /// Serde for a 64-byte signature: a fixed tuple of 64 bytes (bincode: the raw bytes, no length).
-mod sig64 {
+pub(crate) mod sig64 {
     use serde::de::{Error, SeqAccess, Visitor};
     use serde::ser::SerializeTuple;
     use serde::{Deserializer, Serializer};

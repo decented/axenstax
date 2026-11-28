@@ -349,6 +349,7 @@ mod crew_mood; // Living world Tier 2 S7 — villagers' moods from a place's blo
 mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been built here (spec §4).
 mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
+mod plan_tables; // Tier 3 S11 — WorldSave fields 66 and 67: who first drew each design here, and each mark's signed row (decisions 2, 3, 15; T2, T7, T9).
 mod plan_keep_save; // Tier 3 S6a — WorldSave field 65: the keep's saved types, capture, restore and the migration of older plaques (decisions 2 and 6).
 mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque, kept in world state (decisions 2 to 4).
 mod plan_codec; // Tier 3 S11 — the version-aware encoding of a Plan and a plaque row, with their mark keys (T1, T2).

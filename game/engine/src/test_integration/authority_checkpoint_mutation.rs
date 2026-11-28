@@ -117,6 +117,8 @@ save_fields! {
             bodies: vec![crate::plan_keep_save::SavedKeptPlan { marker: [6; 32], body: vec![9, 9] }],
             plaques: vec![crate::plan_keep_save::SavedPlaquePlan { x: 4, y: 64, z: 4, marker: [6; 32], generated: false }],
         }),
+        plan_makers: |s| s.plan_makers = Some(crate::plan_tables::SavedTable { rows: vec![1, 2] }),
+        plan_marks: |s| s.plan_marks = Some(crate::plan_tables::SavedTable { rows: vec![3, 4] }),
     ],
 }
 
@@ -426,8 +428,12 @@ fn a_record_from_an_older_build_is_no_mismatch() {
     save.plot_succession = None;
     save.site_boards = None;
     save.plan_keep = None;
+    save.plan_makers = None;
+    save.plan_marks = None;
     let mut body = bincode::serialize(&save).unwrap();
-    body.pop(); // The keep's `None`: a format 59 writer had none,
+    body.pop(); // The mark table's `None`: a format 59 writer had none,
+    body.pop(); // nor the maker table's,
+    body.pop(); // nor the keep's,
     body.pop(); // nor the Places field's,
     body.pop(); // nor the off-hand column's,
     body.pop(); // nor the weather hold's,

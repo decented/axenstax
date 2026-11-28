@@ -17784,6 +17784,21 @@ impl super::GameState {
                                     self.players[pidx].place_cooldown = 8;
                                     continue;
                                 }
+                                // Tier 3 S11 — a local seat's art capture is marked before anything reads its
+                                // body (none in a joined client's world, which keeps no table; none when the
+                                // Plan would not fit, so no mark is made for a Plan that is never held).
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let mut candidate = candidate;
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let prepared = crate::plan_mint::plan_fits(&self.players[pidx].inventory)
+                                    .then(|| crate::plan_tables::prepare_capture(
+                                        &self.world,
+                                        &mut candidate.data,
+                                        None,
+                                        &crate::data_dir::data_root(),
+                                        crate::plan_tables::seat_owner(pidx),
+                                    ))
+                                    .flatten();
                                 // The Plan the server is told of (by marker).
                                 let minted = joined.then(|| crate::inventory::plan_to_wire(&candidate.data));
                                 crate::plan_store::remember(&candidate.data);
@@ -17797,6 +17812,10 @@ impl super::GameState {
                                     continue;
                                 }
                                 if self.players[pidx].inventory.add_item(plan_stack).is_none() {
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    if let Some(prepared) = prepared {
+                                        self.world.plan_tables.record(prepared);
+                                    }
                                     let paper = self.players[pidx].take_one_for(hand);
                                     // C3c-3a — the server mirrors the mint on its
                                     // copy of our window: the Plan's marker
@@ -24679,8 +24698,22 @@ impl super::GameState {
                 }
             });
         // Take the pending so commit can consume it.
-        let pending = self.players[pidx].pending_capture.take().unwrap();
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut pending = self.players[pidx].pending_capture.take().unwrap();
         let consume_paper = !self.joined();
+        // Tier 3 S11 — a local seat's capture is marked and its maker and mark rows written (`plan_tables`);
+        // a joined client's world keeps no table, so its capture stays unmarked (S6b). The web makes no marks.
+        #[cfg(not(target_arch = "wasm32"))]
+        let result = crate::plan_tables::commit_capture(
+            &mut self.world,
+            &mut self.players[pidx].inventory,
+            &mut pending,
+            parent_plan.as_ref(),
+            consume_paper,
+            &crate::data_dir::data_root(),
+            crate::plan_tables::seat_owner(pidx),
+        );
+        #[cfg(target_arch = "wasm32")]
         let result = crate::plan::commit_capture_with_paper(
             &mut self.world,
             &mut self.players[pidx].inventory,

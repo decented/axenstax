@@ -72,7 +72,7 @@ pub struct SavedPlaquePlan {
 }
 
 /// A byte vector written and read as one blob (`serialize_bytes` / `deserialize_byte_buf`).
-mod blob {
+pub(crate) mod blob {
     use serde::de::{Deserializer, SeqAccess, Visitor};
     use serde::ser::Serializer;
 

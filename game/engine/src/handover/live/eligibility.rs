@@ -323,6 +323,10 @@ pub fn neutralise(save: &mut WorldSave, source_npub: &str) -> Result<(), Refusal
             "Something here belongs to a split-screen player, who has no proven identity to carry it.",
         ));
     }
+    // Tier 3 S11 field 66 (`plan_makers`, T7): credit, not ownership. A persona key stays as it is; a seat
+    // is never mapped to the source's npub (it proves nobody): a seat's first capture becomes anonymous and
+    // a seat's claim goes. Field 67 (`plan_marks`) names nobody.
+    crate::plan_tables::neutralise(&mut save.plan_makers);
     // Tier 3 S6a field 65 (`plan_keep`, the keep): Plan bodies by marker and plaque bindings by cell. It
     // names no seat, so there is nothing to map here; but a load keeps its blobs unread, so a body may name
     // an author: the pack washes it before anything is written (`checkpoint::pack_snapshot`, review

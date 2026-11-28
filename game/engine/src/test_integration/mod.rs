@@ -31,6 +31,7 @@ mod plan_builds; // Living world Tier 2 S4 — Plan build counts: completion on 
 mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque: binding, retiring, the sweep, the lookup.
 mod plan_keep_budget; // Tier 3 S6a — the keep's share, applied where a build begins (decision 5).
 mod plan_keep_save; // Tier 3 S6a — the keep in a save (WorldSave field 65): capture, restore, migration, asleep, at use.
+mod plan_tables; // Tier 3 S11 — the two Plan tables (fields 66, 67): capture's mark and maker row, Save As, the cap, asleep, digest, export, import, handover.
 mod main_merge_save; // main 0.2.42 merged into Tier 3 — main's footer-73 save (63 fields, Cobbled Deepslate) and Tier 3's dev 73 both open; format 78.
 mod plan_keep_export; // Tier 3 S6a — the keep at the export funnel: the author preflight, the rewrite, export and import.
 mod plan_copy; // Tier 3 S6a step F3a — taking a copy by the rule: `plan_copy::quote` and `take_local` (decisions 7 to 9).

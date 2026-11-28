@@ -118,7 +118,7 @@ fn an_old_save_and_an_old_plan_file_load_with_no_mark() {
     let mut save = crate::save::minimal_world_save_for_tests(7);
     save.inventory = vec![crate::save::SavedSlot::Plan { data: old_plan() }];
     save.architect_plaques = vec![crate::save::SavedArchitectPlaque { x: 1, y: 2, z: 3, chain: old_plaque() }];
-    let body = bincode::serialize(&save).unwrap();
+    let body = crate::save::body_before_plan_tables(&bincode::serialize(&save).unwrap());
     assert!(contains(&body, &old_plan_bytes()) && contains(&body, &old_plaque_bytes()), "the old layout");
     let mut file = body.clone();
     file.extend_from_slice(&crate::save_format::footer_bytes(78));
@@ -232,4 +232,23 @@ fn a_strict_decoder_reads_both_plan_layouts() {
     let mut extra = old_plan_bytes();
     extra.push(0);
     assert!(strict().deserialize::<PlanData>(&extra).is_err(), "a version-1 Plan has no mark byte");
+}
+
+/// Ruling R-H1a-1 — a new capture is a version-2 Plan whether or not it got a mark: with no mark it encodes
+/// the old fields, the version byte 2 and an Option tag 0, and decodes back unchanged; marking it later
+/// leaves its version (and so its design hash) as it was.
+#[test]
+fn a_version_2_plan_with_no_mark_encodes_and_decodes() {
+    let mut p = old_plan();
+    p.version = MARKED_PLAN_VERSION;
+    let bytes = bincode::serialize(&p).unwrap();
+    let mut expected = old_plan_bytes();
+    expected[0] = MARKED_PLAN_VERSION;
+    expected.push(0);
+    assert_eq!(bytes, expected);
+    assert_eq!(bincode::deserialize::<PlanData>(&bytes).unwrap(), p);
+    let hash = crate::plan_wash::design_hash(&p);
+    p.set_mark(MarkKey([0x11; 32]));
+    assert_eq!(p.version, MARKED_PLAN_VERSION, "set_mark leaves a version-2 Plan's version alone");
+    assert_eq!(crate::plan_wash::design_hash(&p), hash, "so its design hash is unchanged");
 }

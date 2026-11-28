@@ -129,10 +129,10 @@ fn draws_village_line(w: &World, cell: Cell) -> bool {
 
 #[test]
 fn a_world_written_now_has_65_fields_and_an_older_footer_still_loads() {
-    // 79 since Tier 3 S11 (layout revision 14, the mark key, no new field); 78 since main 0.2.42 merged in
-    // (layout revision 13, no new field); 77 was S6a's own footer.
-    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_FORMAT_VERSION), (65, 79));
-    assert_eq!(allowed_field_counts(79), &[65]);
+    // 81 since Tier 3 S11 (layout revision 14, the mark key, and fields 66 and 67, the Plan tables); 78 since
+    // main 0.2.42 merged in (layout revision 13, no new field); 77 was S6a's own footer.
+    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_FORMAT_VERSION), (67, 81));
+    assert_eq!(allowed_field_counts(81), &[67]);
     assert_eq!(allowed_field_counts(78), &[65]);
     assert_eq!(allowed_field_counts(77), &[65]);
     assert_eq!(allowed_field_counts(76), &[64], "the newest older footer keeps its row");
@@ -141,7 +141,7 @@ fn a_world_written_now_has_65_fields_and_an_older_footer_still_loads() {
     let mine = design("Mine", 3);
     let cell = build(&mut h, &mine, (6, Y, 6));
     h.server.try_save().unwrap();
-    assert_eq!(split_save_footer(&std::fs::read(dat("w")).unwrap()).1, Some(79), "written now: footer 79");
+    assert_eq!(split_save_footer(&std::fs::read(dat("w")).unwrap()).1, Some(81), "written now: footer 81");
     let now = saved("w").plan_keep.expect("a keeping world writes the field");
     assert_eq!(now.plaques, vec![SavedPlaquePlan { x: cell.0, y: cell.1, z: cell.2, marker: marker(&washed(&mine)), generated: false }]);
 
@@ -155,7 +155,7 @@ fn a_world_written_now_has_65_fields_and_an_older_footer_still_loads() {
     assert_eq!(body_for(&mut back.server.world, cell), Err(CopyRefusal::NotKept), "an old player build of no shipped Plan");
     back.server.try_save().unwrap();
     assert_eq!(saved("w").plan_keep, Some(SavedPlanKeep::default()), "migrated: Some, and empty");
-    assert_eq!(split_save_footer(&std::fs::read(dat("w")).unwrap()).1, Some(79));
+    assert_eq!(split_save_footer(&std::fs::read(dat("w")).unwrap()).1, Some(81));
 }
 
 /// Through each writer and its opener: the server's (`try_save` / `initial_load`), the folder writer

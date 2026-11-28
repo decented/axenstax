@@ -127,6 +127,8 @@ pub fn unpack_world_for_import(
     // Tier 3 S6a (review 2) — the keep (field 65) is washed at rest before the import writes it anywhere:
     // a body that fails the copy check, and every binding naming it, never reach this machine's world.
     crate::plan_keep_save::wash_at_rest(&mut save.plan_keep);
+    // Tier 3 S11 (decision 2, R1) — no incoming maker row, and only incoming marks that check out.
+    crate::plan_tables::scrub_for_import(&mut save.plan_makers, &mut save.plan_marks);
     Ok((meta, save, images))
 }
 
@@ -588,6 +590,8 @@ pub(crate) mod tests {
             player_offhands: None,
             places: None,
             plan_keep: None,
+            plan_makers: None,
+            plan_marks: None,
         }
     }
 

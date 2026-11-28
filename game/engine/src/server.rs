@@ -4204,6 +4204,8 @@ impl GameServer {
             player_offhands: None,
             places: crate::places_save::capture(&self.world),
             plan_keep: crate::plan_keep_save::capture(&self.world),
+            plan_makers: crate::plan_tables::capture_makers(&self.world),
+            plan_marks: crate::plan_tables::capture_marks(&self.world),
             exhibits: self.world.exhibits.clone(),
             composters: self
                 .world
