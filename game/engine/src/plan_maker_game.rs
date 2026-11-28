@@ -5,7 +5,7 @@
 
 use crate::authorship::AuthorKey;
 use crate::plan::PlanData;
-use crate::plan_claim::{self, SeatCache};
+use crate::plan_claim;
 use crate::plan_mark::MarkKey;
 use crate::plan_tables::DesignHash;
 use crate::plan_ui::InspectMaker;
@@ -64,7 +64,7 @@ impl crate::GameState {
         if plan_claim::claimant_key(&pk).is_some_and(|me| plan_claim::holds(&self.world.plan_tables, &design, &mark, &me)) {
             return false;
         }
-        let cache: &mut SeatCache = &mut self.players[pidx].maker_cache;
+        let cache: &mut plan_claim::SeatCache = &mut self.players[pidx].maker_cache;
         match cache.secret {
             Some((p, m, kept)) if p == pk && m == mark => kept,
             _ => {
