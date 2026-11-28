@@ -2872,7 +2872,7 @@ mod tests {
             let seat = Seat { owner: me, generation: 1 };
             type Relay = (Result<SignedJoin, String>, std::sync::mpsc::Sender<Result<SignedJoin, String>>);
             let (relay_tx, relay_rx) = std::sync::mpsc::channel::<Relay>();
-            let inner = crate::signet::native_signer::join_sign_driver(keys.clone(), seat, publication);
+            let inner = crate::signet::native_signer::join_sign_driver(keys.clone(), seat, publication, None);
             // Hold the worker's result until the owner has (or has not) changed.
             let driver: SignDriverFn = Box::new(move |nonce, origin| {
                 let res = inner(nonce, origin).recv_timeout(std::time::Duration::from_secs(20)).unwrap();
@@ -2903,17 +2903,19 @@ mod tests {
             rc.poll();
             (read_join_request(&srv), rc)
         };
+        // Review fix D-R26: each refusal for a seat that moved says the sign-in line.
+        let sign_in_changed = |rc: &RemoteClient| matches!(&rc.state, ConnectionState::Failed(e) if e == crate::join_rules::SIGN_IN_CHANGED);
         let (sent, rc) = run(Then::AnotherPersona);
         assert!(sent.is_none(), "another persona signed in by the send: nothing sent");
-        assert!(matches!(&rc.state, ConnectionState::Failed(_)));
+        assert!(sign_in_changed(&rc), "with the sign-in line");
         // Review fix D-R13: the same key paired again between the signature and the send is a new
         // seat; the old seat's signature does not go out.
         let (sent, rc) = run(Then::SameKeyPairedAgain);
         assert!(sent.is_none(), "the same key paired again by the send: nothing sent");
-        assert!(matches!(&rc.state, ConnectionState::Failed(_)));
+        assert!(sign_in_changed(&rc), "with the sign-in line");
         let (sent, rc) = run(Then::PairedAgainAtTheCommit);
         assert!(sent.is_none(), "the same key paired again as the send commits: nothing sent");
-        assert!(matches!(&rc.state, ConnectionState::Failed(_)));
+        assert!(sign_in_changed(&rc), "with the sign-in line");
         let (sent, _) = run(Then::Unchanged);
         assert_eq!(sent.and_then(|r| r.auth_event).map(|e| e.pubkey), Some(me), "control: sent, signed by the owner");
     }

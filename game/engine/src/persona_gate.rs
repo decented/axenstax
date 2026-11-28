@@ -104,6 +104,8 @@ pub struct Loaded {
     pub persisted: PersistedSession,
     pub id: SessionId,
     pub scoped: bool,
+    /// The persona key the file records (review fix D-R25; `None`: a file from before it).
+    pub owner: Option<[u8; 32]>,
 }
 
 impl SessionRead {
@@ -129,10 +131,10 @@ impl SignInPaths {
 
     /// Read the session file once.
     pub fn read_session(&self) -> SessionRead {
-        match native_signer::load_session_from(&self.session) {
-            Ok(Some(p)) => {
+        match native_signer::load_owned_session_from(&self.session) {
+            Ok(Some((p, owner))) => {
                 let (id, scoped) = (native_signer::session_id(&p), p.scope.is_some());
-                SessionRead::Present(Loaded { persisted: p, id, scoped })
+                SessionRead::Present(Loaded { persisted: p, id, scoped, owner })
             }
             Ok(None) => SessionRead::Absent,
             Err(_) => SessionRead::Unreadable,
@@ -517,7 +519,8 @@ pub enum Startup {
     NeedsYes(Request),
     /// Never restored: an "ask each time" admin or a session the signer never scoped (signed out,
     /// the files cleared), or no session to confirm with or an unusable cached key (signed out,
-    /// the files kept).
+    /// the files kept), or (review fix D-R25) a session paired for another persona than the cached
+    /// identity (signed out, the session cleared).
     NotRestored,
     /// A household file cannot be read: signed out, nothing published, the files kept.
     Unavailable,
@@ -543,6 +546,14 @@ fn startup_locked<P: FnOnce(Binding)>(store: &mut HouseholdStore, paths: &SignIn
     match verdict(store.household(), &claimed) {
         Verdict::Restricted => Startup::Unavailable,
         Verdict::Open => {
+            // Review fix D-R25: a session that records another persona's key (a sign-in stopped
+            // between its session and its identity) is never published as the cached persona's.
+            if let SessionRead::Present(l) = &session
+                && l.owner.is_some_and(|k| k != claimed.to_bytes())
+            {
+                native_signer::clear_session_if_still(&paths.session, &l.id);
+                return Startup::NotRestored;
+            }
             publish(Binding { owner: hex.clone(), session: session.id(), provenance: Provenance::OfflineCache });
             Startup::Publish(hex)
         }

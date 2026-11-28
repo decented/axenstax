@@ -200,6 +200,76 @@ pub fn load_session_from(path: &Path) -> Result<Option<PersistedSession>, String
     }
 }
 
+/// The play session as the file holds it (Tier 3 S10a review fix D-R25): the session record with
+/// its fields and their meaning unchanged (so an older build reads the file as before), and the key
+/// of the persona it was paired for, written in the same file replace. A file written before D-R25
+/// has no key. [`session_id`] is the record's alone, so a file rewritten with its key is the same
+/// session.
+#[derive(Serialize, Deserialize)]
+struct OwnedSessionFile {
+    #[serde(flatten)]
+    session: PersistedSession,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner_pubkey: Option<String>,
+}
+
+/// The play session at `path` and the persona key it records (`None`: a file from before D-R25).
+/// `Ok(None)` when there is none; a recorded key that is not a key is unreadable.
+pub fn load_owned_session_from(path: &Path) -> Result<Option<(PersistedSession, Option<[u8; 32]>)>, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("read session: {e}")),
+    };
+    let f: OwnedSessionFile = serde_json::from_slice(&bytes).map_err(|e| format!("parse session: {e}"))?;
+    let owner = match f.owner_pubkey {
+        None => None,
+        Some(hex) => Some(PublicKey::from_hex(&hex).map_err(|_| "parse session: owner key".to_string())?.to_bytes()),
+    };
+    Ok(Some((f.session, owner)))
+}
+
+/// Write the play session at `path` with the key of the persona it was paired for (review fix
+/// D-R25): one file replace (a temporary file, owner-only, synced, renamed over the old one), so
+/// the record and its key are never seen apart.
+pub fn save_owned_session_to(path: &Path, persisted: &PersistedSession, owner_hex: &str) -> Result<(), String> {
+    use std::io::Write;
+    let dir = path.parent().ok_or("session path has no folder")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("mkdir profile: {e}"))?;
+    let file = OwnedSessionFile { session: persisted.clone(), owner_pubkey: Some(owner_hex.to_string()) };
+    let json = serde_json::to_vec(&file).map_err(|e| format!("serialise session: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    let write = || -> std::io::Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = crate::fsync::open_written(&mut opts, &tmp)?;
+        f.write_all(&json)?;
+        crate::fsync::sync_written(&f)?;
+        drop(f);
+        restrict_perms(&tmp)?;
+        std::fs::rename(&tmp, path)?;
+        crate::fsync::sync_dir(dir)
+    };
+    write().map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("write session: {e}")
+    })
+}
+
+/// Remove the play session at `path` only if it is still session `id` (review fix D-R25: a newer
+/// pairing written since survives). Returns whether it went. Run under the household writers' lock.
+pub fn clear_session_if_still(path: &Path, id: &SessionId) -> bool {
+    match load_session_from(path) {
+        Ok(Some(p)) if session_id(&p) == *id => clear_session_at(path).is_ok(),
+        _ => false,
+    }
+}
+
 /// Remove the persisted session (sign-out). Missing file is success.
 pub fn clear_session_at(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
@@ -548,6 +618,12 @@ pub struct OwnerSigner {
     pub owner: [u8; 32],
     /// The sign-in generation the owner was read under (D-R13).
     pub generation: u64,
+    /// The session restored (its [`session_id`]).
+    pub id: SessionId,
+    /// Review fix D-R25: the session file records the owner's key, written with the session when
+    /// the signer returned it. `false` for a file from before D-R25: the signer's key is known only
+    /// once it has signed something ([`settle_signer_here`]).
+    pub confirmed: bool,
 }
 
 impl OwnerSigner {
@@ -564,6 +640,9 @@ pub enum Bound {
     /// The session on disk is not the one the owner was confirmed with (another copy of the game
     /// paired someone, or re-paired): it is never used by this copy.
     Mismatch,
+    /// Review fix D-R25: the session is the bound one, but its file records another persona's key:
+    /// it is never used for this owner.
+    WrongOwner(SessionId),
     Signer(Box<OwnerSigner>),
 }
 
@@ -578,12 +657,17 @@ pub fn restore_bound_from(path: &Path, bound: Option<&Binding>, scope: SignScope
 fn restore_bound_at(path: &Path, generation: u64, bound: Option<&Binding>, scope: SignScope) -> Result<Bound, String> {
     let Some(b) = bound else { return Ok(Bound::Nobody) };
     let Some(owner) = b.owner_bytes() else { return Ok(Bound::Nobody) };
-    let Some(persisted) = load_session_from(path)? else { return Ok(Bound::Nobody) };
-    if b.session != Some(session_id(&persisted)) {
+    let Some((persisted, recorded)) = load_owned_session_from(path)? else { return Ok(Bound::Nobody) };
+    let id = session_id(&persisted);
+    if b.session != Some(id) {
         return Ok(Bound::Mismatch);
     }
+    if recorded.is_some_and(|k| k != owner) {
+        return Ok(Bound::WrongOwner(id));
+    }
+    let confirmed = recorded.is_some();
     BunkerSession::restore(persisted, SessionOptions::default(), scope)
-        .map(|session| Bound::Signer(Box::new(OwnerSigner { session, owner, generation })))
+        .map(|session| Bound::Signer(Box::new(OwnerSigner { session, owner, generation, id, confirmed })))
         .map_err(|e| e.to_string())
 }
 
@@ -600,9 +684,52 @@ pub fn restore_signer() -> Result<Option<OwnerSigner>, String> {
             crate::native_signin::sign_out_here();
             Ok(None)
         }
+        Bound::WrongOwner(id) => {
+            log::warn!("[signin] the play session on disk was paired for another persona; cleared and signed out");
+            settle_signer_here(id, None, false);
+            Ok(None)
+        }
         Bound::Signer(s) => Ok(Some(*s)),
     }
 }
+
+/// Review fix D-R25: what the first signature of a restored session showed about its signer's key,
+/// acted on for this machine's session file. `matched` (signed as the owner): a file from before
+/// D-R25 (`owner_hex` given) is rewritten with the owner's key. Not matched: the session is cleared
+/// and this copy signed out. Either only while the file is still session `id`, under the household
+/// writers' lock. Never call it from inside a commit (the lock order is household, then sign-in).
+pub fn settle_signer_here(id: SessionId, owner_hex: Option<&str>, matched: bool) {
+    settle_signer_at(&session_path(), &crate::admin::AdminPaths::for_this_machine(), id, owner_hex, matched);
+    if !matched {
+        crate::native_signin::sign_out_here();
+    }
+}
+
+/// [`settle_signer_here`]'s file half, for the session at `path` and the household at `admin`.
+pub fn settle_signer_at(path: &Path, admin: &crate::admin::AdminPaths, id: SessionId, owner_hex: Option<&str>, matched: bool) {
+    let act = || {
+        if !matched {
+            clear_session_if_still(path, &id);
+            return;
+        }
+        let Some(owner_hex) = owner_hex else { return };
+        if let Ok(Some((p, None))) = load_owned_session_from(path)
+            && session_id(&p) == id
+            && let Err(e) = save_owned_session_to(path, &p, owner_hex)
+        {
+            log::warn!("[signin] could not record the persona key in the play session: {e}");
+        }
+    };
+    let mut store = crate::admin::HouseholdStore::open(admin.clone());
+    if store.under_writers_lock(|_| act()).is_err() && !matched {
+        // No lock: still clear, compared on the session as above.
+        act();
+    }
+}
+
+/// What a join signer does once its signature shows the signer's key ([`settle_signer_here`] for
+/// the game's; tests record it).
+pub type SignerSettle = Box<dyn FnOnce(bool) + Send>;
 
 /// Whether the sign-in files at `identity` and `session` are exactly what `b` was confirmed with:
 /// the cached identity names the owner and the session on disk is the bound one.
@@ -615,11 +742,32 @@ pub fn files_hold(b: &Binding, identity: &Path, session: &Path) -> bool {
 /// the sign-in generation it was checked under) still the one signed in (`now`). Anything else is
 /// refused, so a game never joins as another persona, nor as the same persona after a sign-out and
 /// a new pairing (D-R13).
-pub fn check_join_signer(wire: &SignetAuthEventWire, seat: &Seat, now: Option<Seat>) -> Result<(), String> {
-    if wire.pubkey != seat.owner || now != Some(*seat) {
-        return Err("This join was not signed by the persona signed in here.".to_string());
+///
+/// Review fixes D-R25 and D-R26: both refusals say [`crate::join_rules::SIGN_IN_CHANGED`] (the
+/// session signed as somebody else, or the seat moved on).
+pub fn check_join_signer(wire: &SignetAuthEventWire, seat: &Seat, now: Option<Seat>) -> Result<(), JoinSignerRefused> {
+    if wire.pubkey != seat.owner {
+        return Err(JoinSignerRefused::WrongSigner);
+    }
+    if now != Some(*seat) {
+        return Err(JoinSignerRefused::SeatMoved);
     }
     Ok(())
+}
+
+/// Why [`check_join_signer`] refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinSignerRefused {
+    /// The session signed as another key than the seat's owner (D-R25: its session is cleared).
+    WrongSigner,
+    /// The seat's sign-in is no longer the one published.
+    SeatMoved,
+}
+
+impl JoinSignerRefused {
+    pub fn line(self) -> &'static str {
+        crate::join_rules::SIGN_IN_CHANGED
+    }
 }
 
 /// The join signer: `signer` signs the server's challenge on a worker thread (its own
@@ -630,7 +778,15 @@ pub fn check_join_signer(wire: &SignetAuthEventWire, seat: &Seat, now: Option<Se
 /// before `RemoteClient` sends what it signed, so the result carries the send itself
 /// ([`crate::remote_client::SignedJoin::send_check`]): review fix D-R18 runs it under the
 /// publication lock, only while the seat's sign-in is still the one published.
-pub fn join_sign_driver<S>(signer: S, seat: Seat, publication: &'static Publication) -> crate::remote_client::SignDriverFn
+///
+/// Review fix D-R25: `settle` (if any) is told on the worker whether the signature was the seat
+/// owner's, before anything is sent: a session that signed as somebody else is cleared there.
+pub fn join_sign_driver<S>(
+    signer: S,
+    seat: Seat,
+    publication: &'static Publication,
+    settle: Option<SignerSettle>,
+) -> crate::remote_client::SignDriverFn
 where
     S: NostrSigner + Send + 'static,
 {
@@ -640,15 +796,24 @@ where
             let res = (|| -> Result<crate::remote_client::SignedJoin, String> {
                 let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
                 let wire = rt.block_on(build_join_auth_event(&signer, &nonce_hex, &origin)).map_err(|e| e.to_string())?;
-                check_join_signer(&wire, &seat, publication.seat_now())?;
+                let checked = check_join_signer(&wire, &seat, publication.seat_now());
+                if checked != Err(JoinSignerRefused::SeatMoved)
+                    && let Some(settle) = settle
+                {
+                    settle(checked.is_ok());
+                }
+                checked.map_err(|why| {
+                    log::warn!("[signin] join not sent: {why:?}");
+                    why.line().to_string()
+                })?;
                 let signed_by = wire.pubkey;
                 let send_check: crate::remote_client::SendCheck = Box::new(move |send: &mut dyn FnMut()| {
-                    let refused = || "This join was not signed by the persona signed in here.".to_string();
                     if signed_by != seat.owner {
-                        return Err(refused());
+                        return Err(JoinSignerRefused::WrongSigner.line().to_string());
                     }
                     // The generation names the seat: one published under it is this seat's owner.
-                    publication.commit_if_current("signed join", seat.generation, |_| send()).map_err(|_| refused())
+                    // Review fix D-R26: a refusal here is the sign-in line.
+                    publication.commit_if_current("signed join", seat.generation, |_| send()).map_err(|c| c.line().to_string())
                 });
                 Ok(crate::remote_client::SignedJoin { auth_event: wire, credential: None, send_check: Some(send_check) })
             })();
@@ -709,9 +874,23 @@ pub fn complete_sign_in(
     pubkey_hex: &str,
     provenance: Provenance,
 ) -> Result<NativeIdentity, String> {
-    save_session_to(&session_path(), persisted)?;
-    cache_identity_to(&identity_path(), pubkey_hex)?;
-    publish_owner(Binding { owner: pubkey_hex.to_string(), session: Some(session_id(persisted)), provenance });
+    complete_sign_in_at(&session_path(), &identity_path(), persisted, pubkey_hex, provenance, publish_owner)
+}
+
+/// [`complete_sign_in`] with its files at `session` and `identity`, publishing through `publish`.
+pub fn complete_sign_in_at(
+    session: &Path,
+    identity: &Path,
+    persisted: &PersistedSession,
+    pubkey_hex: &str,
+    provenance: Provenance,
+    publish: impl FnOnce(Binding),
+) -> Result<NativeIdentity, String> {
+    // Review fix D-R25: the session records whose it is in the same file replace, so a sign-in
+    // interrupted before the identity is cached is never taken for the persona cached before.
+    save_owned_session_to(session, persisted, pubkey_hex)?;
+    cache_identity_to(identity, pubkey_hex)?;
+    publish(Binding { owner: pubkey_hex.to_string(), session: Some(session_id(persisted)), provenance });
     Ok(NativeIdentity::SignedIn { pubkey_hex: pubkey_hex.to_string() })
 }
 
@@ -941,6 +1120,88 @@ mod tests {
         let back = load_session_from(&p).unwrap().unwrap();
         assert_eq!(back.app_secret_key, persisted.app_secret_key);
         assert_eq!(back.bunker_uri, persisted.bunker_uri);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn a_play_session() -> PersistedSession {
+        PersistedSession {
+            app_secret_key: Keys::generate().secret_key().to_secret_hex(),
+            bunker_uri: format!("bunker://{}?relay=wss%3A%2F%2Frelay.example", Keys::generate().public_key().to_hex()),
+            scope: Some(play_scope()),
+        }
+    }
+
+    /// Review fix D-R25 (a): the session file records its persona's key beside the session, which
+    /// keeps its fields and their meaning: an older build reads the new file as a bare session, a
+    /// file from before reads with no key, and the session's fingerprint does not change.
+    #[test]
+    fn a_session_file_records_its_persona_and_older_files_still_read() {
+        let dir = temp_path("owned");
+        let (new, old) = (dir.join("new.json"), dir.join("old.json"));
+        let session = a_play_session();
+        let me = Keys::generate().public_key();
+        save_owned_session_to(&new, &session, &me.to_hex()).unwrap();
+        save_session_to(&old, &session).unwrap();
+        let bare: PersistedSession = serde_json::from_slice(&std::fs::read(&new).unwrap()).expect("an older build reads it");
+        assert_eq!(session_id(&bare), session_id(&session));
+        let (back, owner) = load_owned_session_from(&new).unwrap().unwrap();
+        assert_eq!((session_id(&back), owner), (session_id(&session), Some(me.to_bytes())));
+        let (back, owner) = load_owned_session_from(&old).unwrap().unwrap();
+        assert_eq!((session_id(&back), owner), (session_id(&session), None), "a file from before: no key");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&new).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review fix D-R25 (c): a session the owner's signature confirmed rewrites a file from before
+    /// with the owner's key (the same session, so still bound); one that signed as somebody else is
+    /// cleared. Neither touches a newer pairing written since.
+    #[test]
+    fn a_signature_settles_a_legacy_session() {
+        let dir = temp_path("settle");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, admin) = (dir.join("signet_session.json"), crate::admin::AdminPaths::in_profile(&dir, None));
+        let me = Keys::generate().public_key();
+        let session = a_play_session();
+        let id = session_id(&session);
+        save_session_to(&path, &session).unwrap();
+        settle_signer_at(&path, &admin, id, Some(&me.to_hex()), true);
+        let (back, owner) = load_owned_session_from(&path).unwrap().unwrap();
+        assert_eq!((session_id(&back), owner), (id, Some(me.to_bytes())), "rewritten with the owner's key");
+
+        // A newer pairing written since is not touched, either way.
+        let newer = a_play_session();
+        save_session_to(&path, &newer).unwrap();
+        settle_signer_at(&path, &admin, id, Some(&me.to_hex()), true);
+        settle_signer_at(&path, &admin, id, None, false);
+        let (back, owner) = load_owned_session_from(&path).unwrap().unwrap();
+        assert_eq!((session_id(&back), owner), (session_id(&newer), None), "the newer pairing survives");
+
+        // Signed as somebody else: cleared.
+        settle_signer_at(&path, &admin, session_id(&newer), None, false);
+        assert!(!path.exists(), "the session that signed as somebody else is cleared");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review fix D-R25: a session file that records another persona's key is never restored for
+    /// this owner, even when it is the session the owner was bound to; one recording the owner is
+    /// confirmed; one from before restores unconfirmed.
+    #[test]
+    fn a_session_recording_another_persona_is_not_restored() {
+        let dir = temp_path("wrong-owner");
+        let path = dir.join("signet_session.json");
+        let (me, them) = (Keys::generate().public_key(), Keys::generate().public_key());
+        let session = a_play_session();
+        let bound = Binding { owner: me.to_hex(), session: Some(session_id(&session)), provenance: Provenance::OfflineCache };
+        save_owned_session_to(&path, &session, &them.to_hex()).unwrap();
+        assert!(matches!(restore_bound_from(&path, Some(&bound), play_scope()), Ok(Bound::WrongOwner(_))));
+        save_owned_session_to(&path, &session, &me.to_hex()).unwrap();
+        assert!(matches!(restore_bound_from(&path, Some(&bound), play_scope()), Ok(Bound::Signer(s)) if s.confirmed));
+        save_session_to(&path, &session).unwrap();
+        assert!(matches!(restore_bound_from(&path, Some(&bound), play_scope()), Ok(Bound::Signer(s)) if !s.confirmed));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

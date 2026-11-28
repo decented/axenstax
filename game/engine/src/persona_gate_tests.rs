@@ -288,6 +288,80 @@ fn a_restored_unapproved_identity_is_not_published_after_an_admin_appears() {
     assert!(nothing_on_disk(&paths), "signed out");
 }
 
+/// Review fix D-R25 (a)+(b): a sign-in writes its session (with the persona's key) before it caches
+/// the persona. One stopped in between leaves B's session beside A's cached identity. On a machine
+/// with no admin that start is a guest: nobody is published and the session is cleared. Control: a
+/// matching pair (A's session, recording A, beside A) is published, bound to that session.
+#[test]
+fn an_interrupted_sign_in_starts_as_a_guest_and_clears_the_session() {
+    use crate::signet::native_signer::save_owned_session_to;
+    let mut rig = Rig::new("r6-interrupted");
+    let paths = paths_of(&rig);
+    let (a, b) = (Keys::generate().public_key(), Keys::generate().public_key());
+    cache_identity_to(&paths.identity, &a.to_hex()).unwrap();
+    save_owned_session_to(&paths.session, &a_session(true), &b.to_hex()).unwrap();
+    let mut published = None;
+    assert_eq!(startup(&mut rig.store, &paths, now(), |bd| published = Some(bd)), Startup::NotRestored);
+    assert_eq!(published, None, "nobody is published");
+    assert!(!paths.session.exists(), "B's session is cleared");
+
+    // Control: the pair a whole sign-in leaves.
+    let session = a_session(true);
+    save_owned_session_to(&paths.session, &session, &a.to_hex()).unwrap();
+    let mut published = None;
+    assert_eq!(startup(&mut rig.store, &paths, now(), |bd| published = Some(bd)), Startup::Publish(a.to_hex()));
+    let bound = published.expect("published");
+    assert_eq!(bound.session, Some(crate::signet::native_signer::session_id(&session)), "bound to that session");
+    assert_eq!(live_check(&mut rig.store, &bound, &paths, now()), Live::Keep);
+}
+
+/// Review fix D-R25 (a): the real sign-in writer, stopped after B's session and before B's
+/// identity (the identity file cannot be replaced), leaves B's session naming B beside A's cached
+/// identity; startup on a machine with no admin then publishes nobody.
+#[test]
+#[cfg(unix)]
+fn a_sign_in_stopped_before_its_identity_publishes_nobody_at_the_next_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new("r6-stopped-sign-in");
+    let paths = paths_of(&rig);
+    let (a, b) = (Keys::generate().public_key(), Keys::generate().public_key());
+    signed_in_before(&paths, &a, true);
+    std::fs::set_permissions(&paths.identity, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let mut published = false;
+    let out = crate::signet::native_signer::complete_sign_in_at(
+        &paths.session,
+        &paths.identity,
+        &a_session(true),
+        &b.to_hex(),
+        Provenance::LiveQr,
+        |_| published = true,
+    );
+    std::fs::set_permissions(&paths.identity, std::fs::Permissions::from_mode(0o644)).unwrap();
+    if out.is_ok() {
+        // Running as a user the mode does not stop (root): nothing to show here.
+        return;
+    }
+    assert!(!published, "the stopped sign-in published nobody");
+    assert_eq!(load_identity_from(&paths.identity).pubkey_hex(), Some(a.to_hex().as_str()), "A is still cached");
+    let mut at_start = None;
+    assert_eq!(startup(&mut rig.store, &paths, now(), |bd| at_start = Some(bd)), Startup::NotRestored);
+    assert_eq!(at_start, None, "nobody is published at the next start");
+}
+
+/// Review fix D-R25 (c): a session file from before D-R25 (no persona key) still restores on a
+/// machine with no admin: nobody is signed out by the upgrade.
+#[test]
+fn a_legacy_session_still_restores_on_a_machine_with_no_admin() {
+    let mut rig = Rig::new("r6-legacy");
+    let paths = paths_of(&rig);
+    let a = Keys::generate().public_key();
+    signed_in_before(&paths, &a, true);
+    let mut published = None;
+    assert_eq!(startup(&mut rig.store, &paths, now(), |bd| published = Some(bd)), Startup::Publish(a.to_hex()));
+    let bound = published.expect("published");
+    assert!(matches!(restore_bound_from(&paths.session, Some(&bound), play_scope()), Ok(Bound::Signer(s)) if !s.confirmed));
+}
+
 #[test]
 fn a_pasted_session_is_ended_when_an_admin_claims() {
     let mut rig = Rig::new("g2b-pasted");
@@ -655,6 +729,7 @@ fn a_game_signs_only_as_the_owner_it_confirmed() {
     let copy_b = bound(&paths, &b.public_key(), Provenance::Challenged);
     assert!(crate::keeps::signed_in_as(&copy_b, &paths.identity, &paths.session));
 
+    // Review fix D-R25: the driver is told whether the signature was the owner's (`settled`).
     let join = |signer: Keys, owner: [u8; 32], owner_now: Option<[u8; 32]>| {
         use crate::signet::native_signer::Seat;
         // A publication of the test's own: the owner signed in now (if any) is its first.
@@ -663,15 +738,24 @@ fn a_game_signs_only_as_the_owner_it_confirmed() {
             publication.publish(Binding { owner: hex::encode(now), session: None, provenance: Provenance::Challenged });
         }
         let seat = Seat { owner, generation: 1 };
-        let drive = crate::signet::native_signer::join_sign_driver(signer, seat, publication);
-        drive("ab".repeat(32), "axenstax-join:test".to_string()).recv_timeout(Duration::from_secs(20)).unwrap()
+        let (settled_tx, settled_rx) = std::sync::mpsc::channel();
+        let settle: crate::signet::native_signer::SignerSettle = Box::new(move |matched| settled_tx.send(matched).unwrap());
+        let drive = crate::signet::native_signer::join_sign_driver(signer, seat, publication, Some(settle));
+        let res = drive("ab".repeat(32), "axenstax-join:test".to_string()).recv_timeout(Duration::from_secs(20)).unwrap();
+        (res, settled_rx.try_recv().ok())
     };
     let (ab, bb) = (a.public_key().to_bytes(), b.public_key().to_bytes());
-    assert!(join(b.clone(), ab, Some(ab)).is_err(), "a join signed by another persona never goes out");
-    assert!(join(a.clone(), ab, None).is_err(), "signed out while it was signing");
-    assert!(join(a.clone(), ab, Some(bb)).is_err(), "another owner published while it was signing");
-    let signed = join(a.clone(), ab, Some(ab)).unwrap();
-    assert_eq!(signed.auth_event.pubkey, ab);
+    let line = Some(crate::join_rules::SIGN_IN_CHANGED.to_string());
+    let (res, settled) = join(b.clone(), ab, Some(ab));
+    assert_eq!(res.err(), line, "a join signed by another persona never goes out, with the sign-in line");
+    assert_eq!(settled, Some(false), "and its session is cleared");
+    let (res, settled) = join(a.clone(), ab, None);
+    assert_eq!(res.err(), line, "signed out while it was signing");
+    assert_eq!(settled, None, "the signer is not judged for a seat that moved");
+    assert_eq!(join(a.clone(), ab, Some(bb)).0.err(), line, "another owner published while it was signing");
+    let (res, settled) = join(a.clone(), ab, Some(ab));
+    assert_eq!(res.unwrap().auth_event.pubkey, ab);
+    assert_eq!(settled, Some(true), "the owner's own signature confirms the session");
 }
 
 /// Item 7: the final policy read and the commit run under the household writers' lock (the open

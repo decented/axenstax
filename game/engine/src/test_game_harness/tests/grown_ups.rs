@@ -43,7 +43,8 @@ fn sign_in_as(me: &nostr::PublicKey) {
         bunker_uri: format!("bunker://{}?relay=wss%3A%2F%2Frelay.example", Keys::generate().public_key().to_hex()),
         scope: Some(ns::play_scope()),
     };
-    ns::save_session_to(&ns::session_path(), &session).expect("write the session");
+    // Review fix D-R25: as a sign-in writes it, the session records whose it is.
+    ns::save_owned_session_to(&ns::session_path(), &session, &me.to_hex()).expect("write the session");
     ns::bind_owner_for_test(&me.to_hex());
 }
 
@@ -1143,6 +1144,83 @@ fn game_harness_a_restore_that_rejects_an_online_join_records_no_visit() {
     assert!(!joined, "no world is joined");
     assert_eq!(said.as_deref(), Some(crate::join_rules::SIGN_IN_CHANGED), "with the sign-in line");
     assert!(control.0.is_some() && control.1, "control: the owner's own session records the visit and joins");
+}
+
+/// A play session as a build from before review fix D-R25 wrote it (no persona key), bound to `me`
+/// as startup binds a cached identity on a machine with no admin.
+fn a_legacy_session_bound_to(me: &nostr::PublicKey) {
+    use crate::signet::native_signer as ns;
+    let session = signet_nip46_client::PersistedSession {
+        app_secret_key: Keys::generate().secret_key().to_secret_hex(),
+        bunker_uri: format!("bunker://{}?relay=wss%3A%2F%2Frelay.example", Keys::generate().public_key().to_hex()),
+        scope: Some(ns::play_scope()),
+    };
+    ns::save_session_to(&ns::session_path(), &session).expect("write the session");
+    ns::bind_owner_for_test(&me.to_hex());
+}
+
+/// Review fix D-R25 (c): a session file from before D-R25 still restores on a machine with no admin,
+/// but what its signer signs is checked against the owner before it is kept. An attestation signed
+/// by another persona (the session was paired for somebody else) writes nothing, clears that
+/// session, signs this copy out and says the sign-in line.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_an_attestation_another_persona_signed_is_not_kept() {
+    use crate::signet::native_signer as ns;
+    isolate_saves();
+    clear_household();
+    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-wrong-signer-{:?}", std::thread::current().id()));
+    let me = Keys::generate().public_key();
+    a_legacy_session_bound_to(&me);
+    settle_watch(&mut hg.state);
+    assert_eq!(crate::save::current_owner_pubkey(), Some(me.to_hex()), "control: the legacy session restored");
+    let theirs = Keys::generate();
+    let ev = nostr::EventBuilder::new(nostr::Kind::Custom(30420), "").sign_with_keys(&theirs).unwrap();
+    let mut prep = a_finished_prep();
+    prep.attestation = Some(ev.clone());
+    let folder = hg.state.world_name.clone();
+    hg.state.online_prep = Some(
+        crate::online_prep::PendingPrep::finished_for_test(crate::online_prep::OnlineIntent::Host { folder }, Ok(prep))
+            .owned_by(Some(me.to_bytes()), ns::generation()),
+    );
+    let taken = frames_for(&mut hg.state, 5, |s| s.online_prep.is_none());
+    let kept = std::fs::read_to_string(crate::runtime_identity::attestation_path()).is_ok_and(|s| s.contains(&ev.id.to_hex()));
+    let (session_left, owner, host, said) =
+        (ns::session_path().exists(), crate::save::current_owner_pubkey(), hg.state.online_host.is_some(), toast(&hg.state));
+    finish();
+    assert!(taken, "the finished preparation is taken");
+    assert!(!kept, "no attestation is written");
+    assert!(!host, "no online host starts");
+    assert!(!session_left, "the session that signed as somebody else is cleared");
+    assert_eq!(owner, None, "and this copy is signed out");
+    assert_eq!(said.as_deref(), Some(crate::join_rules::SIGN_IN_CHANGED), "with the sign-in line");
+}
+
+/// Review fix D-R25 (c): at an online join's `Ready`, a session file from before D-R25 has not shown
+/// its signer's key yet, so the visit is not recorded (the join goes on; its signature is checked at
+/// the send). Control: a session that records the owner's key records the visit.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_session_that_never_named_its_persona_records_no_visit() {
+    isolate_saves();
+    clear_household();
+    let mut state = lobby();
+    let (me, sam, _) = sign_in_knowing_two_sams();
+    a_legacy_session_bound_to(&me);
+    settle_watch(&mut state);
+    let (landing, _srv) = a_ready_join(me.to_bytes(), sam);
+    state.land_online_join(landing);
+    let legacy = (last_joined(&me, &sam), state.remote_client.take().is_some());
+
+    sign_in_as(&me);
+    settle_watch(&mut state);
+    let (landing, _srv) = a_ready_join(me.to_bytes(), sam);
+    state.land_online_join(landing);
+    let control = (last_joined(&me, &sam), state.remote_client.take().is_some());
+    finish();
+    assert_eq!(legacy.0, None, "no visit recorded for a signer not yet known to be the owner");
+    assert!(legacy.1, "the join goes on, to be checked at the signed send");
+    assert!(control.0.is_some() && control.1, "control: a session that names the owner records the visit and joins");
 }
 
 /// Review fix D-R18: the visit is written only under the sign-in the join was checked under. The

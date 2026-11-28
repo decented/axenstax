@@ -155,9 +155,20 @@ fn hint_should_fire(shown: &mut std::collections::HashSet<Hint>, h: Hint) -> boo
 /// restored under (which [`signer_for_join`] has matched to the join's check), so the same persona
 /// paired again between the signature and the send does not send the old one.
 #[cfg(not(target_arch = "wasm32"))]
+///
+/// Review fix D-R25: the signature shows the session's signer key. One signed as somebody else
+/// clears the session and signs this copy out; the owner's own rewrites a session file from before
+/// D-R25 with the owner's key.
 fn native_join_sign_driver(signer: crate::signet::native_signer::OwnerSigner) -> crate::remote_client::SignDriverFn {
     let seat = signer.seat();
-    crate::signet::native_signer::join_sign_driver(signer.session, seat, &crate::signet::native_signer::NATIVE_OWNER)
+    let (id, owner_hex, confirmed) = (signer.id, hex::encode(signer.owner), signer.confirmed);
+    let settle: crate::signet::native_signer::SignerSettle = Box::new(move |matched| {
+        let legacy = (!confirmed).then_some(owner_hex.as_str());
+        if !matched || legacy.is_some() {
+            crate::signet::native_signer::settle_signer_here(id, legacy, matched);
+        }
+    });
+    crate::signet::native_signer::join_sign_driver(signer.session, seat, &crate::signet::native_signer::NATIVE_OWNER, Some(settle))
 }
 
 /// Tier 3 S10a review fix D-R13: the signer for a join whose arm was checked under sign-in
@@ -881,6 +892,12 @@ impl super::GameState {
                 .flatten()
                 .map(|s| s.session)
         };
+        // A restore that found a session not this owner's signed this copy out (review fix D-R25):
+        // that is the sign-in line, not "sign in first".
+        if crate::signet::native_signer::generation() != generation {
+            self.online_toast(crate::join_rules::SIGN_IN_CHANGED, 8);
+            return;
+        }
 
         let mint_with = match readiness(owner.is_some(), attested, session.is_some()) {
             Readiness::Blocked(why) => {
@@ -1280,12 +1297,31 @@ impl super::GameState {
                 // Review fix D-R18: and written under the sign-in it was checked under.
                 (None, Ok(mut prep)) => {
                     let checked = self.online_prep.as_ref().map_or(u64::MAX, crate::online_prep::PendingPrep::generation);
-                    match crate::online_prep::keep_attestation(&mut prep, crate::signet::native_signer::Checked::at(checked)) {
+                    let minted = prep.attestation.is_some();
+                    let kept = crate::online_prep::keep_attestation(&mut prep, crate::signet::native_signer::Checked::at(checked));
+                    // Review fix D-R25: the phone's signature showed the session's signer key. The
+                    // owner's own rewrites a session file from before D-R25 with the owner's key;
+                    // anybody else's clears that session and signs this copy out.
+                    let settled = match &kept {
+                        Ok(()) if minted => Some(true),
+                        Err(crate::online_prep::KeepRefused::WrongSigner) => Some(false),
+                        _ => None,
+                    };
+                    if let Some(matched) = settled
+                        && let (now, Some(b)) = crate::signet::native_signer::binding_at()
+                        && now == checked
+                        && let Some(id) = b.session
+                    {
+                        crate::signet::native_signer::settle_signer_here(id, Some(b.owner.as_str()), matched);
+                    }
+                    match kept {
                         Ok(()) => Ok(prep),
                         Err(refused) => {
                             release_mapping(prep.mapping.take());
                             match refused {
-                                crate::online_prep::KeepRefused::SignInChanged => Err(crate::join_rules::SIGN_IN_CHANGED.to_string()),
+                                crate::online_prep::KeepRefused::SignInChanged | crate::online_prep::KeepRefused::WrongSigner => {
+                                    Err(crate::join_rules::SIGN_IN_CHANGED.to_string())
+                                }
                                 crate::online_prep::KeepRefused::Io(e) => {
                                     log::error!("[online] could not keep the runtime attestation: {e}");
                                     Err("This device couldn't prepare its online key.".to_string())
@@ -1475,6 +1511,16 @@ impl super::GameState {
             Err(why) => return stop(self, why, Some(transport)),
         };
 
+        // Review fix D-R25: the visit is recorded only for a signer whose key is known to be the
+        // owner's (its session file records it). A session file from before D-R25 has not signed
+        // anything yet: the join goes on and its signature is checked at the send, but this one
+        // visit is not recorded.
+        let contact = contact.filter(|_| {
+            if !session.confirmed {
+                log::info!("[online] the play session does not record its persona yet; this visit is not recorded");
+            }
+            session.confirmed
+        });
         if let Some(mut c) = contact {
             // Spec §5.2 step 3 — the visit is recorded on the person,
             // because a friend's world is reached through them.

@@ -197,6 +197,9 @@ pub(crate) enum KeepRefused {
     SignInChanged,
     /// The file could not be written (the detail is for the log).
     Io(String),
+    /// Review fix D-R25: the phone signed as another persona than the one signed in (a session paired
+    /// for somebody else): nothing written; the game clears that session.
+    WrongSigner,
 }
 
 /// Write the attestation `prep` carries (if any) to `path`, taking it out of `prep`.
@@ -209,12 +212,19 @@ pub(crate) fn keep_attestation_at(
     checked: crate::signet::native_signer::Checked,
 ) -> Result<(), KeepRefused> {
     let Some(ev) = prep.attestation.as_ref() else { return Ok(()) };
-    match checked.commit("attestation", |_| crate::runtime_identity::store_attestation(path, ev)) {
+    let kept = checked.commit("attestation", |owner| {
+        // Review fix D-R25: only an attestation the owner as checked signed is theirs to keep.
+        if owner.and_then(crate::signet::native_signer::Binding::owner_bytes) != Some(ev.pubkey.to_bytes()) {
+            return Err(KeepRefused::WrongSigner);
+        }
+        crate::runtime_identity::store_attestation(path, ev).map_err(KeepRefused::Io)
+    });
+    match kept {
         Ok(Ok(())) => {
             prep.attestation = None;
             Ok(())
         }
-        Ok(Err(e)) => Err(KeepRefused::Io(e)),
+        Ok(Err(refused)) => Err(refused),
         Err(_) => Err(KeepRefused::SignInChanged),
     }
 }
@@ -664,9 +674,10 @@ mod tests {
         let checked = crate::signet::native_signer::Checked::on(publication, publication.generation());
         // Review fix D-R18: a sign-in published after the game's last look, as the write begins,
         // writes nothing.
+        let signer = keys.public_key().to_hex();
         publication.before_commit_for_test("attestation", move || {
             publication.publish(crate::signet::native_signer::Binding {
-                owner: "aa".repeat(32),
+                owner: signer,
                 session: None,
                 provenance: crate::signet::native_signer::Provenance::Challenged,
             })
@@ -677,6 +688,39 @@ mod tests {
         keep_attestation_at(&mut prep, &dir.join("a.json"), checked).unwrap();
         assert!(std::fs::read_to_string(dir.join("a.json")).unwrap().contains(&id), "kept");
         assert!(prep.attestation.is_none(), "taken out of the preparation");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review fix D-R25: an attestation is kept only if the owner signed in (as checked) signed it.
+    /// One signed by another persona (a session paired for somebody else, bound to this owner)
+    /// writes nothing and stays out of the file. Control: the owner's own is kept.
+    #[test]
+    fn an_attestation_signed_by_another_persona_is_not_kept() {
+        let (owner, other) = (nostr::Keys::generate(), nostr::Keys::generate());
+        let attest = |by: &nostr::Keys| nostr::EventBuilder::new(nostr::Kind::Custom(30420), "").sign_with_keys(by).unwrap();
+        let dir = std::env::temp_dir().join(format!("r6-keep-attestation-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut prep = OnlinePrep {
+            punch_socket: socket.try_clone().unwrap(),
+            socket,
+            candidates: Vec::new(),
+            mapping: None,
+            continuation: None,
+            attestation: Some(attest(&other)),
+        };
+        let publication = crate::signet::native_signer::publication_for_test();
+        publication.publish(crate::signet::native_signer::Binding {
+            owner: owner.public_key().to_hex(),
+            session: None,
+            provenance: crate::signet::native_signer::Provenance::OfflineCache,
+        });
+        let checked = crate::signet::native_signer::Checked::on(publication, publication.generation());
+        assert_eq!(keep_attestation_at(&mut prep, &dir.join("a.json"), checked), Err(KeepRefused::WrongSigner));
+        assert!(!dir.join("a.json").exists(), "nothing written");
+        prep.attestation = Some(attest(&owner));
+        keep_attestation_at(&mut prep, &dir.join("a.json"), checked).unwrap();
+        assert!(dir.join("a.json").exists(), "control: the owner's own is kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
