@@ -686,18 +686,23 @@ not at the next use. Every join and every world keeps the **arm** it was let in 
   the router's port back and ends as an error.
 - **Signing the owner out ends the visit**, and every pending join, whatever the computer would let a signed-out
   seat do. A visit that kept no arm ends too (it fails closed).
-- **Seated visitors (R2b).** A Host Game or online host asks every seated visitor again, by the door they came in by
+- **Seated visitors (R2b).** A Host Game (Fray) host asks every seated visitor again, by the door they came in by
   (the code, the local network door, an invite) and the key they proved, and releases anyone it no longer admits
   with the doors' one sentence. This runs at a household change, and also when the host's contact book changes
   (including a Signet contacts sync that removes a friend), so a code visitor whose door was that entry goes too.
+  Only a Fray host has doors. An online host (by contact) has none: it runs its allowlist again over every seated
+  visitor (see "Online hosts admit by allowlist" below) and releases anyone the list no longer admits, with the
+  reason the list gives.
 - **The RevokeGrant line.** Withdrawing a grant is a signed `RevokeGrant` record that names the grant's record, its
   subject and its capability. The line it withdraws is read from the revoke, never from its target, so "always"
   stays withdrawn after a restart, a revoke also ends an earlier `Once` for the same line, and a revoke still holds
   when its grant's own admin has since been removed. A revoke withdraws a permission only. A `RevokeGrant` whose
   target is on this computer and is not a grant on the line it signs (a limits row, a switch, another revoke, a grant
   on another line) is refused when it is kept, and the fold ignores one that is already in the file, so such a record
-  can never lift a limit. A target that is no longer here (a `Once` grant after a restart, a removed admin's grant)
-  is accepted and still ends its line. A plain `Revoke` withdraws exactly the one record it names (an approval);
+  can never lift a limit. So is a revoke naming a membership row (an admin's claim, add or removal): that row is on
+  disk, only kept apart from the grants, so it is a row of the wrong kind and not a missing one, and the line the
+  revoke signs stays as it was. Only a target that is in no record at all (a `Once` grant after a restart, a
+  removed admin's grant) is accepted and still ends its line. A plain `Revoke` withdraws exactly the one record it names (an approval);
   one aimed at a grant in force, or at anything but a grant or an approval, is refused.
 - **The grants file is version 3.** `grants.json` was bumped because a bare revoke in a version 2 file meant
   "withdraw the whole line", and now withdraws one record. A grants file of any other version, version 2
@@ -714,8 +719,11 @@ not at the next use. Every join and every world keeps the **arm** it was let in 
   reported as "not an admin"). If the record was saved and the clearing then failed, the record stays, the list
   stays, and the page says the blocks were not cleared; the clearing is finished the next time the page opens its
   store after the game starts, provided the latest kept record is signed by someone who is still an admin. Clearing
-  a list that is already cleared changes nothing, so a replay is harmless. A record whose signer has since been
-  removed is not finished: removing an admin never loosens anything. The game does not look for an unfinished
+  a list that is already cleared changes nothing (the file is left exactly as it was, including who cleared it), so
+  a replay is harmless. A record whose signer has since been removed is not finished: removing an admin never
+  loosens anything. The removal also ends the record, as it ends that admin's grants and approvals, so adding the
+  same admin again does not bring an unfinished clearing back: opening the page then clears nothing, and a
+  clearing needs a new signature. The game does not look for an unfinished
   clearing at start-up, only when the grown-ups page opens.
 - **A computer with no admin has nobody to clear them.** There the carried list is cleared by the next re-pair of
   the Signet contacts sync (`persona_store::note_signet_repaired`), which records the persona signed in. Where an
@@ -728,20 +736,48 @@ not at the next use. Every join and every world keeps the **arm** it was let in 
   writers' lock, so the limit read is the one in force as the file is written. The persona signed in at the commit
   is asked too, and a refusal at either writes nothing. A restriction made by another process after the commit
   check is out of scope.
-- **The sign-in generation.** The signer keeps one counter, held with the signed-in persona, that moves whenever
-  that changes: a sign-in, a restore of the signer from disk, the same key paired again, and a sign-out (when
-  somebody was signed in). Every pending join (a Fray join by room code or local room, an online contact or
-  invite join, a dedicated-server join), every visit in progress, and every online preparation (host or join)
-  carries the generation it was checked under. Any change stops them, with the line "The sign-in on this
-  computer changed, so that stopped. Try again." Where it is checked: the per-frame pass (a sign-out in the lobby
-  and a restore are seen at once), before a Fray join attaches, at an online join's `Ready` and before it starts,
-  when a prepared host commits (before anything is built), before a guest join's request is sent, and at the
-  signed send, which compares the whole seat (persona and generation), so the same key paired again between
-  signing and sending sends nothing. A host commits as the persona that was checked, not one read again. Restoring
-  the signer for a join that was checked refuses when the restore signs the seat out or was made under another
-  generation, and never falls through to a guest join. The rule stops a join outright rather than asking the new
-  seat's gate again. **A running online host is not closed by a sign-in change on its own**: the household's rules
-  and its owner being signed out still close it, as described above.
+- **The sign-in generation.** The signer keeps one counter, held with the signed-in persona behind one lock (the
+  sign-in publication), that moves whenever a sign-in is published: a sign-in's commit, the confirmation of a
+  restored signer, the same key paired again, and a sign-out (when somebody was signed in). Merely loading the
+  existing signer for a join (`restore_signer`) reads the counter and moves nothing; the one exception is a session
+  on disk that is another pairing's, which signs this copy out, and that moves it. Every pending join (a Fray join
+  by room code or local room, an online contact or invite join, a dedicated-server join), every visit in progress,
+  and every online preparation (host or join) carries the generation it was checked under. Any change stops
+  them, with the line "The sign-in on this computer changed, so that stopped. Try again." Where it is checked: the
+  per-frame pass (a sign-out in the lobby and a restore are seen at once), before a Fray join attaches, at an
+  online join's `Ready` and before it starts, before an online host is built, before a guest join's request is
+  sent, and at the signed send, which compares the whole seat (persona and generation), so the same key paired
+  again between signing and sending sends nothing. A host commits as the persona that was checked, not one read
+  again. Restoring the signer for a join that was checked refuses when the restore signs the seat out or was made
+  under another generation. The rule stops a join outright rather than asking the new seat's gate again. **A
+  running online host is not closed by a sign-in change on its own**: the household's rules and its owner being
+  signed out still close it, as described above.
+- **One lock for every commit.** A check made earlier can be overtaken before the action it allowed, so each action
+  that cannot be taken back compares the generation and acts while holding the sign-in publication lock, which no
+  sign-in, sign-out or re-pair can take meanwhile. The actions are: the signed join request's send; the guest join
+  request's enqueue (the WebSocket dial comes first, outside the lock); the online offer's publish to the relays;
+  the runtime attestation's write to disk; the `last_joined` write for a visit; and the publishing of a built
+  online host. A refusal sends or writes nothing and says the sign-in line above. An online host is built first and
+  compared again under the lock as it is published: a sign-in published while it was built, the same key paired
+  again included, tears it down (no server, no online host, the router's port given back).
+- **A checked seat that had an owner never becomes a guest.** If the seat that was checked had an owner, a join
+  whose session is missing, unreadable or fails to restore stops with the sign-in line instead of going out as a
+  guest join. Only a seat that was signed out when it was checked joins as a guest.
+- **A contact or invite join keeps its gate's generation.** The online preparation takes the generation from the
+  gate the contact or invite handler asked, and never reads the counter itself. A sign-in published between that
+  gate and the preparation's start stops it before any worker starts (no router or relay work). A join with no
+  gate of its own is not prepared.
+- **An online join at `Ready`** asks the gate again, then restores and checks the signer, and only then records
+  the visit, in the contacts of the persona that was checked (not whoever is signed in by then), and then begins
+  the handshake. A restore that rejects the join records no visit.
+- **The router's port is given back at once** by every refusal for the sign-in that comes after a mapping was
+  obtained: a host start, a join start, a host's teardown, the attestation's refusal, and a join whose offer could
+  not start. Each releases the mapping explicitly rather than leaving it to be dropped.
+- **The household's own sign-out is not a sign-in change.** When the household watch signs the owner out (a
+  grown-up's change on the page or in another copy of the game), what that ends is told the household's line, "A
+  grown-up on this computer changed who you can play with." (a host's preparation is told "...so your world is
+  closed to visitors."), not the sign-in line, even though the counter moved too.
+- **Not covered.** My Servers' record of a dedicated join is not one of these commits and is not under the lock.
 - **The preparation's attestation.** The signature a phone makes for an online preparation's runtime key goes back
   with the preparation and is written to disk only when the game takes that preparation again while it is still
   current (not cancelled, not refused, same generation). One cancelled, or overtaken by another sign-in, while the
