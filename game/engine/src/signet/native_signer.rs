@@ -696,11 +696,13 @@ pub fn restore_signer() -> Result<Option<OwnerSigner>, String> {
 /// Review fix D-R25: what the first signature of a restored session showed about its signer's key,
 /// acted on for this machine's session file. `matched` (signed as the owner): a file from before
 /// D-R25 (`owner_hex` given) is rewritten with the owner's key. Not matched: the session is cleared
-/// and this copy signed out. Either only while the file is still session `id`, under the household
-/// writers' lock. Never call it from inside a commit (the lock order is household, then sign-in).
+/// and this copy signed out (if the owner is still bound to it). The file is touched only while it
+/// is still session `id`, under the household writers' lock. Never call it from inside a commit (the lock order is household, then sign-in).
 pub fn settle_signer_here(id: SessionId, owner_hex: Option<&str>, matched: bool) {
     settle_signer_at(&session_path(), &crate::admin::AdminPaths::for_this_machine(), id, owner_hex, matched);
-    if !matched {
+    // Signed out only while the owner is still bound to that session: a sign-in published since
+    // (while the phone was asked) is not undone.
+    if !matched && binding().is_some_and(|b| b.session == Some(id)) {
         crate::native_signin::sign_out_here();
     }
 }

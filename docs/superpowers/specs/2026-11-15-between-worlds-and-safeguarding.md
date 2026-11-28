@@ -776,7 +776,7 @@ not at the next use. Every join and every world keeps the **arm** it was let in 
   caches the persona, so one stopped in between can leave a new session beside the persona cached before. On a
   machine with no admin, startup publishes the cached persona only when the session's key is theirs; otherwise it
   clears that session (if it is still the same file), publishes nobody and starts signed out. The cached
-  persona's file stays, so a later start publishes it with no session, and its joins stop with the sign-in line.
+  persona's file stays, so a later start publishes it with no session behind it.
   A restore that finds the bound session recording another persona's key clears it and signs this copy out. A
   session file from before this rule records no key and still restores on a machine with no admin (nobody is
   signed out by the upgrade), but its signer's key is checked before what it signs is used: the runtime
