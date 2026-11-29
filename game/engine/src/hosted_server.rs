@@ -1780,6 +1780,15 @@ impl HostedServer {
         self.host_world == HostWorld::Lent
     }
 
+    /// D6, D13 (M1, R-F1-2) — does this server honour a line at all? Only a lending home host does: the
+    /// machine that owns the world lends it to this server. A dedicated server (no host seat) and an owning
+    /// `--no-lend` host (a BRIDGE) never do, whatever lines their world holds and whatever book reaches them:
+    /// a Gate join there is refused with [`crate::gates::NO_LINE`], nobody riding their arches is told of it,
+    /// and every viewer is told each saved line's lamp dark and no line (`gates_wire::views_for`).
+    pub(crate) fn honours_lines(&self) -> bool {
+        self.lends_host_world()
+    }
+
     /// BRIDGE (`--no-lend`, deleted with it): is this a host whose own client
     /// world overwrites this server's Plots every tick
     /// ([`Self::mirror_host_world_state`])? An owning server with a host client.
@@ -8180,14 +8189,17 @@ impl HostedServer {
                 // Tier 3 S12a (D5) — and the lines in its pushed columns: per arch the lamp as this
                 // joiner's verified persona sees it, and a `has_line` bit; never the persona a line
                 // names, a runtime key or a pet name (`gates_wire::GateSent::plan`; seq per connection).
+                // A server that honours no line (R-F1-2) tells every lamp dark and no line.
                 // Local seats read the world's lines themselves and are sent none.
                 let viewer = self.server.players[i].verified_pubkey;
+                let honours = self.honours_lines();
                 let planned = self.gate_sent[i].plan(
                     self.server_tick,
                     &self.server.world,
                     self.chunk_pushes[i].sent_columns().map(|(cx, cz, _)| (cx, cz)),
                     viewer.as_ref(),
                     &self.line_contacts,
+                    honours,
                 );
                 for packet in planned {
                     let pkt = protocol::serialize_packet(protocol::PacketType::GateState, &packet);

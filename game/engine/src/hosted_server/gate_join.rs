@@ -31,14 +31,6 @@ impl HostedServer {
         }
     }
 
-    /// D6, D13 — does this server honour a line at all? Only a lending home host does: the machine that owns
-    /// the world lends it to this server. A dedicated server (no host seat) and an owning `--no-lend` host
-    /// (a BRIDGE) never do, whatever lines their world holds and whatever book reaches them, so a Gate join
-    /// there is refused with [`crate::gates::NO_LINE`] and nobody riding their arches is told of it.
-    pub(super) fn honours_lines(&self) -> bool {
-        self.lends_host_world()
-    }
-
     /// D6 — the working arch a Gate join by `rider` (its verified persona; `None` a guest) may arrive at.
     /// `None`: refuse with [`crate::gates::NO_LINE`].
     pub(super) fn gate_line_for(&self, rider: Option<&[u8; 32]>) -> Option<Cell> {

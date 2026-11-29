@@ -623,3 +623,120 @@ fn a_gate_join_to_a_dedicated_or_no_lend_server_is_refused() {
         drop((gate, plain));
     }
 }
+
+/// A plain signed join to an owning server (it ticks itself), and every packet it is sent from then on.
+struct Watcher {
+    client: ChannelClientTransport,
+    slot: usize,
+    log: Vec<Vec<u8>>,
+}
+
+impl Watcher {
+    fn join(hs: &mut HostedServer, secret: [u8; 32], binding: u8) -> Watcher {
+        let client = hs.attach_test_remote_with_binding(Some([binding; 32]));
+        send_signed_join_via(&client, secret, Some([binding; 32]), false);
+        let mut w = Watcher { client, slot: usize::MAX, log: Vec::new() };
+        watch(hs, &mut [&mut w], 1);
+        let persona = persona_of(secret);
+        w.slot = hs.server.players.iter().position(|p| p.verified_pubkey == Some(persona)).expect("joined, verified");
+        w
+    }
+
+    /// Its GateState packets, in the order sent.
+    fn gate_states(&self) -> Vec<crate::gates_wire::GateStatePacket> {
+        self.log
+            .iter()
+            .filter_map(|pkt| match protocol::deserialize_header(pkt) {
+                Some((PacketType::GateState, body)) => Some(protocol::safe_deserialize(body).expect("a GateState decodes")),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn watch(hs: &mut HostedServer, watchers: &mut [&mut Watcher], ticks: u32) {
+    for _ in 0..ticks {
+        hs.tick();
+        for w in watchers.iter_mut() {
+            while let Some(pkt) = w.client.try_recv_from_server() {
+                w.log.push(pkt);
+            }
+        }
+    }
+}
+
+/// R-F1-2 (D5, D6, D13) — a server that honours no line tells every viewer each saved line's lamp dark and
+/// no line, in its first full snapshot and in the changed-only packets after it. A dedicated server whose
+/// saved working arch names the rider (a current Kin contact, so a lending host would tell it `LitForYou`)
+/// tells the rider and a second viewer, both standing under that arch, the arch with `Dark` and no line; a
+/// second line set after they joined reaches them in a later packet, dark and no line too. An owning
+/// `--no-lend` host (its world asleep, holding no line to honour) tells them nothing lit and no line either.
+#[test]
+fn a_server_that_honours_no_lines_shows_every_lamp_dark() {
+    use crate::gates::Lamp;
+    let _g = WorldsRootGuard::new("gate-join-honours-no-lines");
+    let book = vec![contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];
+    let second_buffer = (BUFFER.0 - 10, BUFFER.1, BUFFER.2);
+    for (local_seats, name) in [(0usize, "gate-dark-dedicated"), (1, "gate-dark-no-lend")] {
+        let keystone = saved_world_naming_the_rider(name, &book);
+        let mut hs = HostedServer::start(local_seats, name.into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
+        hs.server.difficulty = crate::survival::Difficulty::Peaceful;
+        assert!(!hs.honours_lines(), "{name}: honours no line");
+        push(&mut hs, &book, known());
+        let dedicated = local_seats == 0;
+        if dedicated {
+            assert_eq!(
+                gates::line_for_rider(&hs.server.world, Some(&persona_of(RIDER)), hs.line_contacts_for_test()),
+                Some(keystone),
+                "{name}: the world keeps a working line naming a current Kin contact"
+            );
+        }
+        let mut rider = Watcher::join(&mut hs, RIDER, 0x81);
+        let mut other = Watcher::join(&mut hs, OTHER, 0x82);
+        for w in [&rider, &other] {
+            hs.server.players[w.slot].player.pos = under_arch(BUFFER);
+        }
+        watch(&mut hs, &mut [&mut rider, &mut other], 30);
+        if dedicated {
+            let k2 = build_arch(&mut hs.server.world, second_buffer);
+            set_line(&mut hs.server.world, k2, OTHER, &book);
+            assert_eq!(hs.server.world.gates.lines().count(), 2, "{name}: two saved lines");
+            let before = (rider.gate_states().len(), other.gate_states().len());
+            watch(&mut hs, &mut [&mut rider, &mut other], 45);
+            for (w, n) in [(&rider, before.0), (&other, before.1)] {
+                let later: Vec<_> = w.gate_states().into_iter().skip(n).collect();
+                assert!(
+                    later.iter().any(|p| !p.full && p.arches.iter().any(|v| (v.x, v.y, v.z) == k2)),
+                    "{name}: the line set after the join reaches slot {} in a changed-only packet",
+                    w.slot
+                );
+            }
+        }
+        for w in [&rider, &other] {
+            let states = w.gate_states();
+            assert!(states.first().is_some_and(|p| p.full && p.seq == 1), "{name}: slot {} had its full snapshot", w.slot);
+            for p in &states {
+                for v in &p.arches {
+                    assert_eq!(
+                        (Lamp::from_wire(v.lamp), v.has_line),
+                        (Lamp::Dark, false),
+                        "{name}: slot {} is told every lamp dark and no line (seq {}, full {})",
+                        w.slot,
+                        p.seq,
+                        p.full
+                    );
+                }
+            }
+            if dedicated {
+                assert!(
+                    states.iter().any(|p| p.arches.iter().any(|v| (v.x, v.y, v.z) == keystone)),
+                    "{name}: slot {} holds the arch's column and is told of its line",
+                    w.slot
+                );
+            }
+            let mut told = crate::gates_wire::RemoteGates::default();
+            states.into_iter().for_each(|p| told.receive(p));
+            assert_eq!(told.at(keystone), (Lamp::Dark, false), "{name}: slot {} reads the arch dark, no line", w.slot);
+        }
+    }
+}

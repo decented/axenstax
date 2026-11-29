@@ -11,6 +11,7 @@ use crate::hosted_server::tests::send_signed_join;
 use crate::hosted_server::{HostedServer, RemoteTransport};
 use crate::plan_keep::KeepRole;
 use crate::save::{self, world_dir, WorldMeta, WorldsRootGuard};
+use crate::sim_lend::OwnedSimParts;
 use crate::world::World;
 
 const Y: i32 = 70;
@@ -584,20 +585,21 @@ fn persona_of(secret: [u8; 32]) -> [u8; 32] {
     nostr::Keys::new(nostr::SecretKey::from_slice(&secret).unwrap()).public_key().to_bytes()
 }
 
-fn viewer(hs: &mut HostedServer, secret: [u8; 32]) -> Viewer {
+fn viewer(hs: &mut HostedServer, host: &mut OwnedSimParts, secret: [u8; 32]) -> Viewer {
     let client = hs.attach_test_remote_with_binding(Some([31; 32]));
     send_signed_join(&client, secret, Some([31; 32]));
     let persona = persona_of(secret);
     let mut v = Viewer { client, slot: usize::MAX, persona, log: Vec::new() };
-    pump(hs, &mut [&mut v], 1);
+    pump(hs, host, &mut [&mut v], 1);
     v.slot = hs.server.players.iter().position(|p| p.verified_pubkey == Some(persona)).expect("joined, verified");
     v
 }
 
-fn pump(hs: &mut HostedServer, viewers: &mut [&mut Viewer], ticks: u32) {
+/// `ticks` lent ticks of the lending host (its world lent to its server), every viewer's packets logged.
+fn pump(hs: &mut HostedServer, host: &mut OwnedSimParts, viewers: &mut [&mut Viewer], ticks: u32) {
     use crate::transport::ClientTransport as _;
     for _ in 0..ticks {
-        hs.tick();
+        host.lend_tick(hs);
         for v in viewers.iter_mut() {
             while let Some(pkt) = v.client.try_recv_from_server() {
                 v.log.push(pkt);
@@ -640,7 +642,8 @@ fn no_viewer_receives_a_persona_key_or_pet_name() {
     use crate::comms::Tier;
     use crate::gates::Lamp;
     let _g = WorldsRootGuard::new("gates-viewers");
-    let mut hs = HostedServer::start(0, "viewers".into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
+    // A lending home host: the only kind that honours a line (R-F1-2; the others tell every lamp dark).
+    let (mut hs, mut host) = super::gate_join::start_lent("viewers");
     let (s1, s2, s3) = ([66; 32], [67; 32], [68; 32]);
     let (p1, p2, p3) = (persona_of(s1), persona_of(s2), persona_of(s3));
     let runtime = |n: u8| [0xC0 | n; 32];
@@ -654,8 +657,8 @@ fn no_viewer_receives_a_persona_key_or_pet_name() {
     push(&mut hs, &full_book);
     assert!(hs.line_contacts_for_test().holds(&p1) && hs.line_contacts_for_test().holds(&ALICE));
 
-    let mut v1 = viewer(&mut hs, s1);
-    pump(&mut hs, &mut [&mut v1], 3);
+    let mut v1 = viewer(&mut hs, &mut host, s1);
+    pump(&mut hs, &mut host, &mut [&mut v1], 3);
     let first = gate_packets(&v1);
     assert!(first.first().is_some_and(|(p, _)| p.full && p.seq == 1), "the connection's first GateState is its full snapshot");
     // Two arches in the viewers' own spawn column (pushed first): the first set works, the other is dark.
@@ -664,25 +667,25 @@ fn no_viewer_receives_a_persona_key_or_pet_name() {
         ((at.x.floor() as i32).div_euclid(16), (at.z.floor() as i32).div_euclid(16))
     };
     let (lit, dark) = ((cx * 16 + 2, 120, cz * 16 + 2), (cx * 16 + 12, 120, cz * 16 + 12));
-    arch(&mut hs.server.world, lit);
-    arch(&mut hs.server.world, dark);
-    gates::set_line(&mut hs.server.world, lit, ALICE).unwrap();
-    gates::set_line(&mut hs.server.world, dark, BRAN).unwrap();
-    pump(&mut hs, &mut [&mut v1], 25);
+    arch(&mut host.world, lit);
+    arch(&mut host.world, dark);
+    gates::set_line(&mut host.world, lit, ALICE).unwrap();
+    gates::set_line(&mut host.world, dark, BRAN).unwrap();
+    pump(&mut hs, &mut host, &mut [&mut v1], 25);
     assert!(gate_packets(&v1).iter().any(|(p, _)| !p.full && p.arches.len() == 2), "an updated packet told V1 of both");
     assert_eq!((told(&v1, lit), told(&v1, dark)), ((Lamp::Lit, true), (Lamp::Dark, true)));
 
     // V2 joins after the lines: its full snapshot holds both.
-    let mut v2 = viewer(&mut hs, s2);
-    pump(&mut hs, &mut [&mut v1, &mut v2], 3);
+    let mut v2 = viewer(&mut hs, &mut host, s2);
+    pump(&mut hs, &mut host, &mut [&mut v1, &mut v2], 3);
     let snap = gate_packets(&v2);
     assert!(snap.first().is_some_and(|(p, _)| p.full && p.arches.len() == 2), "V2's snapshot holds both lines");
     assert_eq!((told(&v2, lit), told(&v2, dark)), ((Lamp::Lit, true), (Lamp::Dark, true)));
 
     // The line now names V1, and the old working line is cleared: V1 sees it lit for them, V2 lit.
-    gates::set_line(&mut hs.server.world, dark, p1).unwrap();
-    assert_eq!(gates::clear_line(&mut hs.server.world, lit), Ok(true));
-    pump(&mut hs, &mut [&mut v1, &mut v2], 25);
+    gates::set_line(&mut host.world, dark, p1).unwrap();
+    assert_eq!(gates::clear_line(&mut host.world, lit), Ok(true));
+    pump(&mut hs, &mut host, &mut [&mut v1, &mut v2], 25);
     assert_eq!(told(&v1, dark), (Lamp::LitForYou, true), "the arch names V1, a current contact");
     assert_eq!(told(&v2, dark), (Lamp::Lit, true), "and only V1");
     assert_eq!((told(&v1, lit), told(&v2, lit)), ((Lamp::Dark, false), (Lamp::Dark, false)), "a cleared line is gone");
@@ -693,24 +696,24 @@ fn no_viewer_receives_a_persona_key_or_pet_name() {
         .map(|c| if c.pubkey == p1 { crate::contacts::Contact { tier: Tier::Ken, ..c.clone() } } else { c.clone() })
         .collect();
     push(&mut hs, &demoted);
-    pump(&mut hs, &mut [&mut v1, &mut v2], 25);
+    pump(&mut hs, &mut host, &mut [&mut v1, &mut v2], 25);
     assert_eq!(told(&v1, dark), (Lamp::Lit, true), "a demoted contact sees the line lit, not for them");
     push(&mut hs, &full_book);
-    pump(&mut hs, &mut [&mut v1, &mut v2], 25);
+    pump(&mut hs, &mut host, &mut [&mut v1, &mut v2], 25);
     assert_eq!(told(&v1, dark), (Lamp::LitForYou, true), "and again once a contact");
 
     // V1 leaves; V3, another persona, takes the same slot and is told afresh, as itself.
     use crate::transport::ClientTransport as _;
     v1.client.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::Disconnect, &()));
-    pump(&mut hs, &mut [&mut v1, &mut v2], 2);
-    let mut v3 = viewer(&mut hs, s3);
+    pump(&mut hs, &mut host, &mut [&mut v1, &mut v2], 2);
+    let mut v3 = viewer(&mut hs, &mut host, s3);
     assert_eq!(v3.slot, v1.slot, "the freed slot is reused");
-    pump(&mut hs, &mut [&mut v2, &mut v3], 3);
+    pump(&mut hs, &mut host, &mut [&mut v2, &mut v3], 3);
     let snap = gate_packets(&v3);
     assert!(snap.first().is_some_and(|(p, _)| p.full && p.seq == 1), "the reused slot starts from a full snapshot");
     assert_eq!(told(&v3, dark), (Lamp::Lit, true), "computed for the persona the slot holds now");
-    gates::set_line(&mut hs.server.world, dark, p3).unwrap();
-    pump(&mut hs, &mut [&mut v2, &mut v3], 25);
+    gates::set_line(&mut host.world, dark, p3).unwrap();
+    pump(&mut hs, &mut host, &mut [&mut v2, &mut v3], 25);
     assert_eq!((told(&v3, dark), told(&v2, dark)), ((Lamp::LitForYou, true), (Lamp::Lit, true)));
 
     // Not one byte sent to any viewer holds an absent line's persona, a runtime key or a pet name; and no

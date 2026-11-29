@@ -89,16 +89,24 @@ pub struct GateStatePacket {
 }
 
 /// Every line of `world` in the columns `held`, as `viewer` (its verified persona; `None` a guest) is told
-/// of it, by cell.
-pub fn views_for(world: &World, held: &BTreeSet<(i32, i32)>, viewer: Option<&Persona>, contacts: &LineContacts) -> BTreeMap<Cell, ArchView> {
+/// of it, by cell. On a server that honours no line (`honours` false: a dedicated server, a `--no-lend`
+/// host; R-F1-2) every saved line is told dark, with no line.
+pub fn views_for(
+    world: &World,
+    held: &BTreeSet<(i32, i32)>,
+    viewer: Option<&Persona>,
+    contacts: &LineContacts,
+    honours: bool,
+) -> BTreeMap<Cell, ArchView> {
     let working = gates::working_arch(world).map(|(c, _)| c);
     world
         .gates
         .lines()
         .filter(|((x, _, z), _)| held.contains(&(x.div_euclid(16), z.div_euclid(16))))
         .map(|(cell, line)| {
-            let lamp = gates::lamp_for(working, cell, &line, viewer, contacts);
-            (cell, ArchView { x: cell.0, y: cell.1, z: cell.2, lamp: lamp.to_wire(), has_line: true })
+            let (lamp, has_line) =
+                if honours { (gates::lamp_for(working, cell, &line, viewer, contacts), true) } else { (Lamp::Dark, false) };
+            (cell, ArchView { x: cell.0, y: cell.1, z: cell.2, lamp: lamp.to_wire(), has_line })
         })
         .collect()
 }
@@ -118,7 +126,8 @@ impl GateSent {
     /// `held`: every column the joiner has been pushed; interest is the lines in them. The first packet of
     /// a connection is the one full snapshot, sent as soon as the joiner holds a column (even with no line
     /// in interest); after it, changes go out on the beat ([`BEAT_TICKS`]), and a told arch that leaves
-    /// interest or loses its line gets one `gone`.
+    /// interest or loses its line gets one `gone`. `honours`: whether this server honours a line at all
+    /// ([`views_for`]).
     pub fn plan(
         &mut self,
         tick: u64,
@@ -126,6 +135,7 @@ impl GateSent {
         held: impl IntoIterator<Item = (i32, i32)>,
         viewer: Option<&Persona>,
         contacts: &LineContacts,
+        honours: bool,
     ) -> Vec<GateStatePacket> {
         let mut held = held.into_iter().peekable();
         if !self.snapshot_sent {
@@ -137,7 +147,7 @@ impl GateSent {
             return Vec::new();
         }
         let held: BTreeSet<(i32, i32)> = held.collect();
-        let now = views_for(world, &held, viewer, contacts);
+        let now = views_for(world, &held, viewer, contacts, honours);
         let views: Vec<ArchView> = now.iter().filter(|(c, v)| self.told.get(c) != Some(v)).map(|(_, v)| *v).collect();
         let gone: Vec<ArchGone> = self
             .told
