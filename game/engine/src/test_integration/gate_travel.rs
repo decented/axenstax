@@ -295,3 +295,20 @@ fn the_hosts_lamp_shows_the_departure_check() {
     w.set_block(BUFFER.0, BUFFER.1, BUFFER.2, crate::block::STONE);
     assert_eq!(look(host_side_of(&w, keystone, true, false, None, 1)), None, "the layout broken: dark");
 }
+
+/// D9 (b2-4) — a crossing under way takes what is said for it as its reason, except "The line closed." itself
+/// (the screen's own heading, never a reason under it): said after another reason, it leaves that one; said
+/// alone, the crossing closes with no reason. A closed crossing takes nothing more.
+#[test]
+fn a_crossing_never_takes_the_line_closed_as_its_reason() {
+    use gate_travel::{Crossing, LINE_CLOSED};
+    let mut c = Crossing::Underway { to: "a pet name".into(), said: None };
+    c.say(LINE_CLOSED);
+    assert_eq!(c.closed(), Crossing::Closed { why: None }, "the heading alone is no reason");
+    c.say(gates::NO_LINE);
+    c.say(LINE_CLOSED);
+    assert_eq!(c.closed(), Crossing::Closed { why: Some(gates::NO_LINE.to_string()) }, "the reason said before it stands");
+    let mut shut = c.closed();
+    shut.say(join_rules::SIGN_IN_CHANGED);
+    assert_eq!(shut, Crossing::Closed { why: Some(gates::NO_LINE.to_string()) }, "a closed crossing takes nothing more");
+}
