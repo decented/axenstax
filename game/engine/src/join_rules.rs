@@ -208,10 +208,16 @@ impl Here {
     /// generation is read first, so a seat that changes while the rest is read counts as changed.
     pub fn now() -> Here {
         let generation = crate::signet::native_signer::generation();
+        Here::now_with_book(generation, crate::contacts::load_local_book())
+    }
+
+    /// [`Here::now`] with the book already read (`book`, the current persona's, read after the sign-in
+    /// `generation` was), so a caller that also needs the blocks reads the book once.
+    pub fn now_with_book(generation: u64, book: Vec<Contact>) -> Here {
         let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
         let household = store.household().clone();
         let me = crate::save::current_owner_pubkey().and_then(|hex| PublicKey::from_hex(&hex).ok());
-        Here::of(household, me, crate::contacts::load_local_book(), crate::keeps::unix_now()).at_generation(generation)
+        Here::of(household, me, book, crate::keeps::unix_now()).at_generation(generation)
     }
 
     /// `household`, asked by `me` (`None`: signed out) whose book is `book`.

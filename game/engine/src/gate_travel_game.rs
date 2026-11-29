@@ -45,21 +45,94 @@ pub(crate) struct LampReads {
     here: crate::join_rules::Here,
     book: Vec<crate::contacts::Contact>,
     blocks: crate::contacts::SignetBlocks,
-    generation: u64,
-    read_at: web_time::Instant,
+    fresh: Freshness,
 }
 
 impl LampReads {
     fn now() -> LampReads {
         let generation = crate::signet::native_signer::generation();
-        let here = crate::join_rules::Here::now();
+        let stamp = Stamp::of(&lamp_inputs());
         let (book, blocks) = crate::contacts::load_local_book_with_blocks();
-        LampReads { here, book, blocks, generation, read_at: web_time::Instant::now() }
+        let here = crate::join_rules::Here::now_with_book(generation, book.clone());
+        let at = web_time::Instant::now();
+        LampReads { here, book, blocks, fresh: Freshness { generation, read_at: at, looked_at: at, stamp } }
+    }
+}
+
+/// m7 — how often the lamp looks whether its files changed, and the longest it keeps a read even when none
+/// did (the book and the household's limits also move with the clock: a Signet snapshot goes stale, a
+/// grant's window closes). Presentation only: the ride out asks again, fresh (`host_lamp`).
+pub(crate) const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+pub(crate) const READ_AT_LEAST_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// m7 — one input file of the lamp as last seen: its length and modification time, absent, or not known
+/// (it could not be looked at, so it counts as changed).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Seen {
+    Missing,
+    At(std::time::SystemTime, u64),
+    Unknown,
+}
+
+/// m7 — the lamp's input files ([`lamp_inputs`]) as last seen, with the persona signed in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    owner: Option<String>,
+    files: Vec<Seen>,
+}
+
+impl Stamp {
+    fn of(paths: &[std::path::PathBuf]) -> Stamp {
+        let files = paths
+            .iter()
+            .map(|p| match std::fs::metadata(p) {
+                Ok(m) => m.modified().map_or(Seen::Unknown, |t| Seen::At(t, m.len())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Seen::Missing,
+                Err(_) => Seen::Unknown,
+            })
+            .collect();
+        Stamp { owner: crate::save::current_owner_pubkey(), files }
     }
 
-    /// Read again after two seconds, or at once when the sign-in changed.
-    fn fresh(&self, generation: u64) -> bool {
-        self.generation == generation && self.read_at.elapsed() < std::time::Duration::from_secs(2)
+    /// The same files, each seen the same and none unknown.
+    fn unchanged(&self, now: &Stamp) -> bool {
+        self == now && !self.files.contains(&Seen::Unknown)
+    }
+}
+
+/// m7 — every file the lamp's reads open: the household's records (`AdminPaths`) and the book's
+/// ([`crate::contacts::book_inputs`]).
+fn lamp_inputs() -> Vec<std::path::PathBuf> {
+    let admin = crate::admin::AdminPaths::for_this_machine();
+    let mut out: Vec<std::path::PathBuf> = admin.system.into_iter().chain([admin.user, admin.grants]).collect();
+    out.extend(crate::contacts::book_inputs());
+    out
+}
+
+/// m7 — whether a [`LampReads`] still stands, and when its files were last looked at.
+pub(crate) struct Freshness {
+    generation: u64,
+    read_at: web_time::Instant,
+    looked_at: web_time::Instant,
+    stamp: Stamp,
+}
+
+impl Freshness {
+    /// The reads stand while the sign-in is the same and either the files were looked at under
+    /// [`LOOK_EVERY`] ago, or they are looked at now (`look`, only then) and none changed, and the read is
+    /// under [`READ_AT_LEAST_EVERY`] old.
+    fn stands(&mut self, generation: u64, now: web_time::Instant, look: impl FnOnce() -> Stamp) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        if now.saturating_duration_since(self.looked_at) < LOOK_EVERY {
+            return true;
+        }
+        if now.saturating_duration_since(self.read_at) >= READ_AT_LEAST_EVERY {
+            return false;
+        }
+        self.looked_at = now;
+        self.stamp.unchanged(&look())
     }
 }
 
@@ -68,11 +141,21 @@ impl crate::GameState {
     /// departure check ([`gate_travel::departure`], the one J3b-1 check) as [`gate_travel::lamp_look`], green
     /// when eligible, red when not, `None` (dark) on no working arch. The world side is asked every call;
     /// the files it reads come from [`LampReads`]. Never a promise the far host answers (D10).
+    ///
+    /// m7 — nothing is read while no seat of this machine can see the lamp (it is drawn dark there, out of
+    /// sight); the files are read again only when one of them changed, the sign-in changed, or the last read
+    /// is a minute old ([`Freshness::stands`]).
     pub(crate) fn own_lamp_look(&mut self) -> Option<crate::gate_lamp::Look> {
         let (keystone, line) = crate::gates::working_arch(&self.world)?;
+        let seats: Vec<glam::Vec3> = self.players.iter().map(|p| p.player.pos).collect();
+        let lamps = crate::gates::lamp_cells(&self.world, keystone);
+        if !lamps.iter().any(|&lamp| crate::gate_lamp::in_sight(&seats, lamp, self.effective_render_distance())) {
+            return None;
+        }
         let side = self.host_side(keystone);
         let generation = crate::signet::native_signer::generation();
-        if !self.lamp_reads.as_ref().is_some_and(|r| r.fresh(generation)) {
+        let now = web_time::Instant::now();
+        if !self.lamp_reads.as_mut().is_some_and(|r| r.fresh.stands(generation, now, || Stamp::of(&lamp_inputs()))) {
             self.lamp_reads = Some(LampReads::now());
         }
         let r = self.lamp_reads.as_ref()?;
@@ -360,4 +443,57 @@ fn pet_name(book: &[crate::contacts::Contact], persona: &crate::gates::Persona) 
                 .and_then(|pk| nostr::ToBech32::to_bech32(&pk).ok())
                 .map_or_else(String::new, |npub| crate::friends_ui::short_npub(&npub))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Freshness, Seen, Stamp, LOOK_EVERY, READ_AT_LEAST_EVERY};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    fn at(secs: u64) -> Seen {
+        Seen::At(UNIX_EPOCH + Duration::from_secs(secs), 10)
+    }
+
+    fn stamp(owner: &str, files: Vec<Seen>) -> Stamp {
+        Stamp { owner: Some(owner.to_string()), files }
+    }
+
+    /// m7 — the host lamp's reads stand while nothing changed: under two seconds after the last look the
+    /// files are not even looked at; after that they are looked at once (a stat each), and the reads stand
+    /// when every file is seen as before. They are read again when a file changed, appeared or went, could not
+    /// be looked at, the persona or the sign-in changed (at once, without a look), or the read is a minute
+    /// old (without a look).
+    #[test]
+    fn the_lamp_reads_its_files_again_only_when_one_changed() {
+        let t0 = web_time::Instant::now();
+        let was = || stamp("p", vec![at(1), Seen::Missing]);
+        let fresh = || Freshness { generation: 7, read_at: t0, looked_at: t0, stamp: was() };
+        let no_look = || -> Stamp { panic!("the files were looked at") };
+
+        let mut f = fresh();
+        assert!(f.stands(7, t0 + LOOK_EVERY - Duration::from_millis(1), no_look), "inside two seconds: no look");
+        let mut looks = 0;
+        assert!(f.stands(7, t0 + LOOK_EVERY, || {
+            looks += 1;
+            was()
+        }));
+        assert_eq!(looks, 1, "looked at once, and nothing changed");
+        assert!(f.stands(7, t0 + LOOK_EVERY + Duration::from_secs(1), no_look), "two seconds from that look");
+
+        let later = t0 + LOOK_EVERY + Duration::from_secs(1);
+        for (why, now) in [
+            ("a file changed", stamp("p", vec![at(2), Seen::Missing])),
+            ("a file appeared", stamp("p", vec![at(1), at(3)])),
+            ("a file went", stamp("p", vec![Seen::Missing, Seen::Missing])),
+            ("a file could not be looked at", stamp("p", vec![Seen::Unknown, Seen::Missing])),
+            ("another persona", stamp("q", vec![at(1), Seen::Missing])),
+        ] {
+            assert!(!fresh().stands(7, later, || now), "{why}: read again");
+        }
+        let unknown = || stamp("p", vec![Seen::Unknown, Seen::Missing]);
+        let mut f = Freshness { stamp: unknown(), ..fresh() };
+        assert!(!f.stands(7, later, unknown), "a file not known is never the same");
+        assert!(!fresh().stands(8, t0, no_look), "a new sign-in: read again at once");
+        assert!(!fresh().stands(7, t0 + READ_AT_LEAST_EVERY, no_look), "a minute old: read again");
+    }
 }

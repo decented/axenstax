@@ -78,6 +78,16 @@ pub fn hover_line(lamp: Lamp, has_line: bool) -> Option<&'static str> {
     (has_line && lamp != Lamp::LitForYou).then_some(A_LINE_ELSEWHERE)
 }
 
+/// m7 — whether a seat standing at one of `seats` could see the lamp at `lamp`: within the render distance
+/// (`render_distance` chunks, and the chunk the seat stands in) horizontally. Out of sight, the host's lamp
+/// is not worked out at all (no file is read for it).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn in_sight(seats: &[glam::Vec3], lamp: Cell, render_distance: i32) -> bool {
+    let reach = (render_distance.max(0) + 1) as f32 * crate::chunk::CHUNK_SIZE as f32;
+    let at = glam::Vec2::new(lamp.0 as f32 + 0.5, lamp.2 as f32 + 0.5);
+    seats.iter().any(|p| glam::Vec2::new(p.x, p.z).distance(at) <= reach)
+}
+
 /// The glass a lamp is drawn with (RGBA, blended over the block).
 pub const fn colour(look: Look) -> [f32; 4] {
     match look {
@@ -102,6 +112,20 @@ mod tests {
         assert!(green[1] > green[0] && green[1] > green[2], "Green: {green:?}");
         assert!(red[0] > red[1] && red[0] > red[2], "Red: {red:?}");
         assert!(amber[3] > 0.0 && green[3] > 0.0 && red[3] > 0.0);
+    }
+
+    /// m7 — a lamp is in sight of a seat within the render distance (plus the seat's own chunk) across, at
+    /// any height, and out of sight of every seat past it; no seat sees nothing.
+    #[test]
+    fn a_lamp_is_in_sight_within_the_render_distance() {
+        let lamp = (100, 70, 0);
+        let near = glam::Vec3::new(100.5 + 3.0 * 16.0, 10.0, 0.5);
+        let far = glam::Vec3::new(100.5 + 3.0 * 16.0 + 1.0, 70.0, 0.5);
+        assert!(in_sight(&[near], lamp, 2), "48 blocks off at render distance 2 (and its own chunk)");
+        assert!(!in_sight(&[far], lamp, 2), "49 blocks off is past it");
+        assert!(in_sight(&[far, near], lamp, 2), "one seat in sight is enough");
+        assert!(in_sight(&[far], lamp, 3));
+        assert!(!in_sight(&[], lamp, 32), "no seat sees nothing");
     }
 
     /// D5 — a viewer reads "A line to another world." at an arch with a line that is not lit for them (lit,
