@@ -467,6 +467,7 @@ fn a_blocked_arrival_falls_back() {
     let seated = out.seated();
     assert_eq!(seated.spawn(), under_arch(BUFFER), "an evicted column reads through");
     assert_eq!(hs.server.players[seated.slot()].player.pos, under_arch(BUFFER));
+    assert!(host.world.is_column_evicted(cx, cz), "read through: the join brought nothing back");
 }
 
 /// D6, D7 — nothing in the inventory crosses a Gate: the join request has no field that could carry an
