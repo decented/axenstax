@@ -359,6 +359,9 @@ fn a_fork_leaves_out_a_save_file_it_cannot_decode() {
     std::fs::write(dir.join("autosave").join("world.dat.corrupt-1700000000"), &own).unwrap();
     std::fs::write(dir.join("world.dat.corrupt-1700000000"), &own).unwrap();
     std::fs::write(dir.join("world.dat.tmp"), &own).unwrap();
+    // m6 — a quarantine copy of any other file is left out too (here one holding the persona).
+    std::fs::create_dir_all(dir.join("sidecars")).unwrap();
+    std::fs::write(dir.join("sidecars").join("player.dat.corrupt-1700000000"), &own).unwrap();
     save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
 
     let fork = save::fork_world("w", "W").expect("the world forks");
@@ -369,6 +372,10 @@ fn a_fork_leaves_out_a_save_file_it_cannot_decode() {
     }
     assert_eq!(save::read_world_save(&world_dat(&fork)).unwrap().gates, None, "the fork's own save, scrubbed");
     assert!(!world_dir(&fork).join("autosave").join("world.dat").exists(), "the undecodable autosave is left out");
+    assert!(
+        files.iter().all(|(p, _)| !p.to_string_lossy().contains(".corrupt-")),
+        "no quarantine copy is forked: {files:?}"
+    );
     assert_eq!(std::fs::read(dir.join("autosave").join("world.dat")).unwrap(), broken, "the source is untouched");
 }
 
