@@ -239,9 +239,10 @@ fn transit_is_cleared_by_a_persona_switch_or_an_unrelated_visit() {
     assert!(!t.survives(Some([9; 32]), 7), "a persona switch");
     assert!(!t.survives(None, 7), "a sign-out");
     assert!(!t.survives(Some([1; 32]), 8), "a new sign-in, even of the same persona");
-    assert!(t.kept_by_landing(true, [2; 32]), "the crossing it made");
-    assert!(!t.kept_by_landing(false, [2; 32]), "an ordinary join to the same host");
-    assert!(!t.kept_by_landing(true, [3; 32]), "a crossing to somebody else");
+    assert!(t.kept_by_landing(true, Some([2; 32])), "the crossing it made (whoever answered: Go back stays)");
+    assert!(!t.kept_by_landing(false, Some([2; 32])), "an ordinary join to the same host");
+    assert!(!t.kept_by_landing(true, Some([3; 32])), "a crossing to somebody else");
+    assert!(!t.kept_by_landing(true, None), "a join that named nobody");
 }
 
 /// D8 [R1-9] — a home world that is no longer there is never opened (the lobby's Load would make a fresh one):

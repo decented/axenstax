@@ -191,9 +191,10 @@ impl Transit {
         signed_in == Some(self.persona) && generation == self.sign_in_generation
     }
 
-    /// D8 — whether a join landing now keeps the Transit: only the crossing it made (a `via_gate` join to the
-    /// host the line named). Any other join is an unrelated visit and clears it.
-    pub fn kept_by_landing(&self, via_gate: bool, verified_host: Persona) -> bool {
-        via_gate && verified_host == self.far_host
+    /// D8, D9 — whether a join landing now keeps the Transit: only the crossing it made (a `via_gate` join that
+    /// CALLED the host the line named, `named`, whoever answered: a crossing refused at `Ready` because somebody
+    /// else answered still offers Go back). Any other join is an unrelated visit and clears it.
+    pub fn kept_by_landing(&self, via_gate: bool, named: Option<Persona>) -> bool {
+        via_gate && named == Some(self.far_host)
     }
 }

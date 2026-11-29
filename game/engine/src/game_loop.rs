@@ -1543,7 +1543,7 @@ impl super::GameState {
             crate::join_rules::ready_gate(chosen_host, host_persona, handed_over)
         };
         // D8 — any join landing that is not this Transit's crossing is an unrelated visit: the Transit goes.
-        if self.transit.as_ref().is_some_and(|t| !t.kept_by_landing(via_gate, host_persona)) {
+        if self.transit.as_ref().is_some_and(|t| !t.kept_by_landing(via_gate, chosen_host)) {
             self.transit = None;
         }
         let visit = match ready {
