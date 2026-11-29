@@ -291,6 +291,14 @@ fn a_no_lend_host_has_no_gate() {
     let field = saved("w").gates;
     assert!(field.is_some());
     assert_eq!(working(&reopen("w").server.world), Some((4, Y, 4)), "awake, the line works");
+    // A world loaded awake whose role then becomes asleep (a hosted `--no-lend` server attached after the
+    // load, `GameState::fix_keep_role`): its lines are in memory, and none is honoured or set.
+    let mut flipped = reopen("w");
+    flipped.server.world.plan_keep.set_role(KeepRole::Asleep);
+    assert_eq!(gates::working_arch(&flipped.server.world), None, "a world gone to sleep honours no line");
+    arch(&mut flipped.server.world, (12, Y, 4));
+    assert_eq!(gates::set_line(&mut flipped.server.world, (12, Y, 4), BRAN), Err(LineRefusal::NoGateHere));
+    drop(flipped);
 
     // The real `--no-lend` host: an owning server with a local seat sleeps.
     let hs = HostedServer::start(1, "w".into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
