@@ -934,3 +934,55 @@ fn game_harness_go_back_that_cannot_go_back_says_why_in_the_list() {
     assert!(!crate::save::world_exists(&h.home), "no world is made fresh");
     finish();
 }
+
+/// m4 (D6, D9) — the far host's refusal through the real Travelling screen: the far line is cleared before
+/// the ride, so the far host refuses the Gate join; the crossing closes on the Travelling screen with "The
+/// line closed. Your world is saved.", the far host's "There's no line from them to you." and Go back, which
+/// reopens the world left. The far host seats nobody as the rider, and while the crossing was under way
+/// nothing but the refusal was taken as its reason (the join's own "Joined ..." toast never is).
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_line_closed_at_the_far_end_says_so_on_the_travelling_screen() {
+    let mut h = at_home("gate-far-no-line");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let (mut hs, mut host, far_keystone) = far_host("gate-far-no-line-far");
+    assert_eq!(gates::clear_line(&mut host.world, far_keystone), Ok(true), "the far line is cleared");
+    assert!(gates::working_arch(&host.world).is_none());
+    ride_out(&mut h, &hub);
+    until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
+    h.hg.state.test_join_keys = Some(rider_keys());
+    let transport = BoundClient { inner: hs.attach_test_remote_with_binding(Some([0x4E; 32])), binding: [0x4E; 32] };
+    let (join, _) = h.hg.state.online_join.as_mut().unwrap();
+    assert!(join.via_gate(), "the call is a Gate crossing");
+    join.answered_for_test("Far world", persona_of(OTHER), Box::new(transport));
+    let mut said = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !matches!(h.hg.state.crossing, Some(Crossing::Closed { .. })) {
+        step(&mut h, Some((&mut hs, &mut host)));
+        if let Some(Crossing::Underway { said: Some(why), .. }) = &h.hg.state.crossing {
+            said.push(why.clone());
+        }
+        assert!(Instant::now() < deadline, "the crossing closes: {:?}", h.hg.state.crossing);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!said.iter().any(|w| w.starts_with("Joined")), "a join's success is no reason the line closed: {said:?}");
+    assert_eq!(
+        h.hg.state.crossing,
+        Some(Crossing::Closed { why: Some(gates::NO_LINE.to_string()) }),
+        "closed with the far host's refusal"
+    );
+    assert!(matches!(h.hg.state.mode, GameMode::Menu(_)), "in the list");
+    let rider = persona_of(RIDER);
+    assert!(
+        (0..hs.server.players.len()).all(|i| !(hs.server.players[i].server_simulated && hs.server.players[i].verified_pubkey == Some(rider))),
+        "the far host seated nobody as the rider"
+    );
+    let seen = painted_until(&mut h.hg.state, &[gate_travel::LINE_CLOSED, gates::NO_LINE, ui::GO_BACK]);
+    for want in [gate_travel::LINE_CLOSED, gates::NO_LINE, ui::GO_BACK, ui::CLOSE] {
+        assert!(seen.iter().any(|t| t.contains(want)), "the Travelling screen shows {want:?}: {seen:?}");
+    }
+    click(&mut h.hg.state, ui::GO_BACK);
+    until(&mut h, None, "Go back reopens the world left", |s| matches!(s.mode, GameMode::Playing));
+    reopened_home_locally(&h, "Go back");
+    finish();
+}

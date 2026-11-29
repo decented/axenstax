@@ -1654,11 +1654,10 @@ impl super::GameState {
         self.set_joined_host(host_persona, host_runtime);
         self.joined_continuation = continuation;
         // Tier 3 S10 decision 12: a host whose name looks like another contact's
-        // (under another key) is called out in the toast.
-        self.online_toast(
-            crate::friends_ui::joined_toast_for(&world_name, &host_name, &host_persona, &crate::contacts::load_local_book()),
-            6,
-        );
+        // (under another key) is called out in the toast. Set directly, not by
+        // `online_toast`: a join's success is never why a crossing closed (m4).
+        let joined = crate::friends_ui::joined_toast_for(&world_name, &host_name, &host_persona, &crate::contacts::load_local_book());
+        self.toast = Some((joined, Instant::now() + std::time::Duration::from_secs(6)));
         self.pending_online_world = Some("remote_game".to_string());
     }
 
