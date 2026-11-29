@@ -610,13 +610,15 @@ const OTHER_TEXT_FILES: &[&str] = &[
     // Tier 3 S12a (J4): the Gate's lines, outside `gate_travel_ui.rs`: the lamp's and the departure's
     // refusals (D2, D4, D9 to D11), the crossing and the way home (D8, D9), the visitor's hover line (D5),
     // the far host's refusal (D6), and the joins' and limits' lines the departure and the crossing show
-    // (S10a's, D1). Pinned by `every_gate_line_is_reached_by_the_lint`.
+    // (S10a's, D1), and the join's failures the Travelling screen shows (`failure_copy`). Pinned by
+    // `every_gate_line_is_reached_by_the_lint`.
     "gate_travel.rs",
     "gate_travel_game.rs",
     "gate_lamp.rs",
     "gates.rs",
     "join_rules.rs",
     "online_prep.rs",
+    "online_join.rs",
     "capability.rs",
     "persona_gate.rs",
 ];
