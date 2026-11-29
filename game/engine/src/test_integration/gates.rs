@@ -580,8 +580,8 @@ fn told(v: &Viewer, cell: Cell) -> (gates::Lamp, bool) {
 /// D5 [R1-4, R2-m2] — what two viewers and a reused slot are told of the lines, in the first full snapshot
 /// and in the changed-only packets after it: a lamp and a `has_line` bit per arch, never a persona, a
 /// runtime key or a pet name. Each book row holds its own runtime-key and pet-name markers (R-J1a-4), and the
-/// host's list is built from the book as every book push builds it (`gates_host::line_contacts`; the
-/// household is given, not read, so no other test's files can change it). `LitForYou` goes only to the viewer the working arch names while it is
+/// host's list arrives through the real book push (`push_book_to_hosted_world_with`; the household is given,
+/// not read, so no other test's files can change it). `LitForYou` goes only to the viewer the working arch names while it is
 /// a current contact: demoted, it sees `Lit`; a new persona in its slot starts from a full snapshot of its
 /// own (`Lit`).
 #[test]
@@ -597,7 +597,8 @@ fn no_viewer_receives_a_persona_key_or_pet_name() {
     let book_row = |pk: [u8; 32], n: u8| row(pk, Tier::Kin, Some(runtime(n)), Some(&pet(n)));
     let full_book = vec![book_row(ALICE, 1), book_row(BRAN, 2), book_row(p1, 3), book_row(p2, 4), book_row(p3, 5)];
     let push = |hs: &mut HostedServer, book: &[crate::contacts::Contact]| {
-        hs.set_line_contacts(crate::gates_host::line_contacts(book, &[], &NOT_NEEDED))
+        let nobody_blocked = crate::contacts::SignetBlocks::Known(Vec::new());
+        crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &nobody_blocked, &NOT_NEEDED)
     };
     push(&mut hs, &full_book);
     assert!(hs.line_contacts_for_test().holds(&p1) && hs.line_contacts_for_test().holds(&ALICE));

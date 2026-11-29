@@ -106,15 +106,16 @@ impl GateSent {
         viewer: Option<&Persona>,
         contacts: &LineContacts,
     ) -> Vec<GateStatePacket> {
-        let held: BTreeSet<(i32, i32)> = held.into_iter().collect();
+        let mut held = held.into_iter().peekable();
         if !self.snapshot_sent {
-            if held.is_empty() {
+            if held.peek().is_none() {
                 self.told.clear();
                 return Vec::new();
             }
         } else if !tick.is_multiple_of(BEAT_TICKS) {
             return Vec::new();
         }
+        let held: BTreeSet<(i32, i32)> = held.collect();
         let now = views_for(world, &held, viewer, contacts);
         let views: Vec<ArchView> = now.iter().filter(|(c, v)| self.told.get(c) != Some(v)).map(|(_, v)| *v).collect();
         let gone: Vec<ArchGone> = self

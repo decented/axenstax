@@ -698,6 +698,23 @@ pub(crate) fn push_book_to_hosted_world(
     book: &[crate::contacts::Contact],
     blocked: &crate::contacts::SignetBlocks,
 ) {
+    if server.is_none() {
+        return;
+    }
+    // The household's say (S10 decision 5) is read with the book, every push.
+    push_book_to_hosted_world_with(host, server, book, blocked, &crate::persona_gate::approvals_now());
+}
+
+/// [`push_book_to_hosted_world`] with the household's approvals given (one read per push; tests give
+/// them so no other test's household files can change the answer).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn push_book_to_hosted_world_with(
+    host: Option<&mut crate::online_host::OnlineHost>,
+    server: Option<&mut crate::hosted_server::HostedServer>,
+    book: &[crate::contacts::Contact],
+    blocked: &crate::contacts::SignetBlocks,
+    approvals: &crate::online_admission::Approvals,
+) {
     let Some(server) = server else {
         return;
     };
@@ -707,12 +724,11 @@ pub(crate) fn push_book_to_hosted_world(
     };
     // Tier 3 S12a (D5, D6): the host's current Kin/Kith list, read with the book every push, whichever
     // way the world is hosted: who may see a line's lamp `LitForYou`.
-    server.set_line_contacts(crate::gates_host::line_contacts(book, &blocked, &crate::persona_gate::approvals_now()));
+    server.set_line_contacts(crate::gates_host::line_contacts(book, &blocked, approvals));
     match host {
         None => server.set_blocklist(blocked),
         Some(host) => {
-            // The household's say (S10 decision 5) is read with the book, every push.
-            host.set_book(book.to_vec(), blocked, crate::persona_gate::approvals_now());
+            host.set_book(book.to_vec(), blocked, approvals.clone());
             let (list, blocklist) = host.access_policy();
             server.set_access_policy(true, list, blocklist);
         }
