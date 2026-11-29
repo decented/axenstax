@@ -2205,6 +2205,25 @@ mutation per new rule, each killed): in the step notes, which are working notes 
 - S6a leaves S6b a keep keyed by washed marker, a wash function, an admission function, a payment order and a
   price predicate; nothing in S6a has to change for it.
 
+**From S11 (S11 is built; these are the joined-player parts it left, B §3 "As built (S11)").**
+- (a) The authority records a joiner's maker row only from the body uploaded **at that joiner's own capture**. An upload
+  of a held or file Plan never credits the uploader.
+- (b) "Drawn here by" and "holds this mark" reach a joined viewer through S6b's plaque view (plaque rows never reach a
+  joiner today; `plan_claim::maker_lines_for` and the shown-name rules are ready to be called).
+- (c) The joined "Open a Plan file": the body is uploaded and the host's `plans_from_outside` and refused marks decide.
+  S11 built the gate to call (`plans_from_outside::Outside::check` with `Who { contact: Some(tier) }`, run before the paper
+  is taken); S6b resolves the joiner's tier from the host's contacts and calls it at the upload. The dedicated server reads
+  no `refused-marks.txt` yet; S6b wires that reader (`refused_marks::Kept`).
+- (d) The joined "Show this is mine" request and reply: S11 built the three halves (`plan_claim::challenge`, `sign`,
+  `accept`); S6b puts the wire between them, with the joiner's verified key as the claimant.
+- (e) **The authority checks a joiner's reported capture against its own world** (the cells must be what that area holds;
+  today the server mirrors a client's mint even when its checks disagree, `hosted_server.rs:3139-3154`), with the test
+  `reporting_a_held_plan_as_a_capture_never_writes_a_maker_row`. T11's bounded scan belongs here too.
+- **m4 (review of S11, deferred).** A claim's design hash is checked against the mark's row: in `plan_claim::challenge`,
+  when a `plan_marks` row exists for the mark, require `row.design_hash == design_hash` before `accept` records
+  `holds[mark]`. In S11 the caller reads the hash from the body it holds, so a local claim cannot name another design's
+  row; under S6b's wire a joiner's claim could. Add a test that a claim naming another design's row is refused.
+
 #### Corrections to B §2 and the plan's tables (made with this revision, 2026-11-24)
 
 B §2: bodies are kept in world state (field 65), washed and deflated, bound to plaque cells, with decision 5's
@@ -2436,6 +2455,10 @@ writer; a forwarded online invite or Keep guest pass admits its first holder (jo
 Spec: B §3 (all of it; this plan follows it and lists only what the spec leaves open) and §9's S11 tests.
 Evidence: the S11 code survey kept with the session notes (E.<section>). Builds after S10 merges (its limits) and S6a
 (the wash, the keep, `design_hash`). Branch `tier3-s11` from journey-spec. Marks and files native only.
+
+**Status (2026-11-29): S11 is BUILT on branch `tier3-s11`, independently reviewed once (0 blockers, 2 majors, 6 minors) and
+fixed (the one deferred minor, m4, is in S6b's "From S11" list). What was built is B §3 "As built (S11)"; protocol 108,
+save layout revision 14, `WorldSave` fields 66 and 67.**
 
 **Scope: local seats.** A joined capture reaches the authority only as a marker (E.0.1) and plaque rows never reach
 a joiner (E.0.2). These go to S6b, named there: (a) the authority records a joiner's maker row only from the body
