@@ -22,6 +22,25 @@ use crate::test_integration::gate_join::{build_arch, contact, known, persona_of,
 use nostr::Keys;
 use std::time::{Duration, Instant};
 
+/// The joiner's end of a channel that reports the connection's channel binding, as a QUIC connection does
+/// (the join is signed over it).
+struct BoundClient {
+    inner: crate::transport::ChannelClientTransport,
+    binding: [u8; 32],
+}
+
+impl crate::transport::ClientTransport for BoundClient {
+    fn send_to_server(&self, data: &[u8]) {
+        self.inner.send_to_server(data)
+    }
+    fn try_recv_from_server(&self) -> Option<crate::transport::Packet> {
+        self.inner.try_recv_from_server()
+    }
+    fn channel_binding(&self) -> Option<[u8; 32]> {
+        Some(self.binding)
+    }
+}
+
 fn rider_keys() -> Keys {
     Keys::new(nostr::SecretKey::from_slice(&RIDER).unwrap())
 }
@@ -298,7 +317,7 @@ fn game_harness_a_real_ride_out_and_a_real_ride_home() {
     ride_out(&mut h, &hub);
     until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
     h.hg.state.test_join_keys = Some(rider_keys());
-    let transport = hs.attach_test_remote_with_binding(Some([0x3C; 32]));
+    let transport = BoundClient { inner: hs.attach_test_remote_with_binding(Some([0x3C; 32])), binding: [0x3C; 32] };
     let (join, _) = h.hg.state.online_join.as_mut().unwrap();
     assert!(join.via_gate(), "the call is a Gate crossing");
     join.answered_for_test("Far world", persona_of(OTHER), Box::new(transport));
@@ -308,11 +327,17 @@ fn game_harness_a_real_ride_out_and_a_real_ride_home() {
     });
     let rider = persona_of(RIDER);
     let slot = hs.server.players.iter().position(|p| p.verified_pubkey == Some(rider)).expect("the far host verified the rider");
-    let at = hs.server.players[slot].player.pos;
+    // The client stands where its JoinAccept put it: under the far arch, which only a via_gate join admitted by
+    // the line is given (D6, D7). (The far server's own copy of the body is read inside its lend; see notes.)
+    let at = h.hg.state.players[0].player.pos;
     assert_eq!(
         (at.x.floor() as i32, at.y.round() as i32, at.z.floor() as i32),
         far_buffer,
-        "seated under the far arch: a via_gate join, admitted by the line (D6, D7)"
+        "seated under the far arch: a via_gate join, admitted by the line (D6, D7); layout {} line {:?} client {:?} spawn {:?}",
+        gates::layout_valid(&host.world, far_keystone),
+        gates::working_arch(&host.world).map(|(c, _)| c),
+        h.hg.state.players[0].player.pos,
+        hs.server.players[slot].spawn_pos,
     );
     for _ in 0..10 {
         host.lend_tick(&mut hs);
