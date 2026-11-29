@@ -912,7 +912,7 @@ impl super::GameState {
             }
             Err(e) => {
                 log::error!("[online] runtime identity: {e}");
-                self.online_toast("This device couldn't prepare its online key.", 8);
+                self.online_toast(crate::online_prep::NO_ONLINE_KEY, 8);
                 return;
             }
         };
@@ -1025,7 +1025,7 @@ impl super::GameState {
             Ok(None) => Err("This device has nowhere to keep its online key.".to_string()),
             Err(e) => {
                 log::error!("[online] runtime identity: {e}");
-                Err("This device couldn't prepare its online key.".to_string())
+                Err(crate::online_prep::NO_ONLINE_KEY.to_string())
             }
         }
     }
@@ -1393,7 +1393,7 @@ impl super::GameState {
                                 }
                                 crate::online_prep::KeepRefused::Io(e) => {
                                     log::error!("[online] could not keep the runtime attestation: {e}");
-                                    Err("This device couldn't prepare its online key.".to_string())
+                                    Err(crate::online_prep::NO_ONLINE_KEY.to_string())
                                 }
                             }
                         }

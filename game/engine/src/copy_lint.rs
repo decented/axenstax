@@ -621,6 +621,12 @@ const OTHER_TEXT_FILES: &[&str] = &[
     "online_join.rs",
     "capability.rs",
     "persona_gate.rs",
+    // Tier 3 S12a (m9): the generic lines that also reach the Travelling screen as a crossing's reason:
+    // the connection's own failures, and the far host's ordinary refusals (its JoinReject reasons and the
+    // access policy's).
+    "remote_client.rs",
+    "hosted_server.rs",
+    "access_policy.rs",
 ];
 
 /// Tier 3 S1: every non-test file of `src/places/` (the Hearth's toasts and the like), scanned as
@@ -834,6 +840,7 @@ fn every_gate_line_is_reached_by_the_lint() {
     use crate::{gate_travel as t, gate_travel_ui as ui, join_rules as j};
     let scanned: HashSet<String> =
         ui_source_files().iter().flat_map(|(name, text)| rust_string_literals(name, text)).map(|i| i.text).collect();
+    let blocked = crate::access_policy::reject_reason(crate::access_policy::AccessReject::Blocked);
     let lines = [
         // The lamp and the departure (D2, D4, D9, D10, D11; D1's joins and limits; signed in).
         t::NO_KEY_YET,
@@ -848,6 +855,9 @@ fn every_gate_line_is_reached_by_the_lint() {
         j::NO_PLAY_ELSEWHERE,
         crate::persona_gate::CONTACT_NEEDS_YES,
         crate::online_prep::NOT_SIGNED_IN,
+        crate::online_prep::NO_ONLINE_KEY,
+        // The far host's ordinary refusals, which a crossing shows as its reason too (m9).
+        blocked.as_str(),
         // The crossing at `Ready` (D1 c), its failure and the way home (D8, D9).
         j::SIGN_IN_CHANGED,
         j::NOT_WHO_YOU_CALLED,
