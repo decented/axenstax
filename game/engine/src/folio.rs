@@ -127,7 +127,8 @@ pub fn note_plaque_copy(world: &mut crate::world::World, cell: (i32, i32, i32), 
     record(root, owner, entry_for(&body, mark, &world.plan_tables))
 }
 
-/// The folio of `owner` under `root`, for showing: empty when signed out, missing, unreadable or corrupt.
+/// The folio of `owner` under `root`, for showing: empty when signed out, missing, unreadable, corrupt or of
+/// another version (the file itself is left as it is: [`record`] never writes over it).
 pub fn load(root: &Path, owner: Owner) -> Folio {
     match owner {
         Owner::Persona(persona) => Folio::read(&path(root, &persona)).unwrap_or_default(),
@@ -158,18 +159,20 @@ impl Folio {
         }
     }
 
-    /// Read `path`: missing, corrupt or not a folio this game wrote, it starts empty; a file that is there and
-    /// cannot be read now (an I/O error other than not found), or is past [`MAX_FOLIO_BYTES`], is an error, so
-    /// a writer never overwrites it. A row that does not parse is dropped; its name is always the generated
-    /// one (a hand-edited name is not believed); past [`MAX_ENTRIES`] only the newest are kept.
+    /// Read `path`: missing, it starts empty. A file that is there and is not understood is an error, so a
+    /// writer never overwrites it ([`load`] shows it as empty): one that cannot be read now (an I/O error other
+    /// than not found), is past [`MAX_FOLIO_BYTES`], is not a folio, or has another version (a later build's).
+    /// A row that does not parse is dropped; its name is always the generated one (a hand-edited name is not
+    /// believed); past [`MAX_ENTRIES`] only the newest are kept.
     pub fn read(path: &Path) -> std::io::Result<Folio> {
         let Some(bytes) = read_bounded(path)? else { return Ok(Folio::default()) };
-        let Ok(file) = serde_json::from_slice::<FolioFile>(&bytes) else {
-            log::warn!("folio: {} is not a folio; starting empty", path.display());
-            return Ok(Folio::default());
+        let not_understood = |why: &str| {
+            log::warn!("folio: {} {why}; it is left as it is", path.display());
+            std::io::Error::new(std::io::ErrorKind::InvalidData, format!("folio: {why}"))
         };
+        let file = serde_json::from_slice::<FolioFile>(&bytes).map_err(|_| not_understood("is not a folio"))?;
         if file.version != FOLIO_VERSION {
-            return Ok(Folio::default());
+            return Err(not_understood("is a version this build does not know"));
         }
         let mut entries: Vec<FolioEntry> = file.entries.iter().filter_map(EntryRow::entry).collect();
         if entries.len() > MAX_ENTRIES {

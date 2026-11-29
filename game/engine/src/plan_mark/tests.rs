@@ -274,3 +274,34 @@ fn the_secrets_file_read_is_bounded_and_a_bad_file_starts_empty() {
     assert_eq!(MarkSecrets::load(&path).len(), 1);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Review M1 (ruling) — a secrets file that is there but not understood (not JSON, another version, past its
+/// bound) survives a signed-in capture byte for byte: the capture still marks and signs its Plan, and its
+/// secret simply goes unkept. Control: with the file gone the same capture keeps its secret.
+#[test]
+fn a_secrets_file_this_build_cannot_read_survives_a_capture() {
+    let root = temp_root("not-understood");
+    let persona = [0x5C; 32];
+    let path = secrets_path(&root, &persona);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let s = fresh_secret().unwrap();
+    let row = format!("{{\"mark\":\"{}\",\"secret\":\"{}\"}}", hex::encode(s.key().unwrap().0), hex::encode(s.bytes()));
+    let later = format!("{{\"version\":2,\"rows\":[{row}]}}");
+    let small = format!("{{\"version\":1,\"rows\":[{row}]}}");
+    let padded = format!("{}{}", small, " ".repeat(MAX_SECRETS_BYTES as usize + 1 - small.len()));
+    for (shape, bytes) in [("not JSON", b"{ not json".to_vec()), ("version 2", later.into_bytes()), ("past the bound", padded.into_bytes())] {
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(MarkSecrets::read(&path).is_err(), "{shape}: not understood");
+        assert!(MarkSecrets::load(&path).is_empty(), "{shape}: shown as empty");
+        let mut p = plan();
+        let minted = mark_plan(&mut p, &root, Owner::Persona(persona)).unwrap();
+        assert!(!minted.kept, "{shape}: the new secret is not kept");
+        assert_eq!(p.mark, Some(minted.mark.key), "{shape}: the capture is still marked");
+        assert!(verify_mark(&minted.mark, &crate::plan_wash::design_hash(&p)));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes, "{shape}: the file survives byte for byte");
+    }
+    std::fs::remove_file(&path).unwrap();
+    let mut p = plan();
+    assert!(mark_plan(&mut p, &root, Owner::Persona(persona)).unwrap().kept, "control: missing, the secret is kept");
+    let _ = std::fs::remove_dir_all(&root);
+}

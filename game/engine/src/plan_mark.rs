@@ -262,8 +262,9 @@ mod native {
     }
 
     fn keep(path: &Path, key: MarkKey, secret: MarkSecret) -> bool {
-        // A file that is there but cannot be read now is not "missing or corrupt": writing over it would erase
-        // every secret it holds, so this mark goes unkept instead.
+        // A file that is there but cannot be read now, or is not one this build understands (bad JSON, another
+        // version, past its bound), is left as it is: writing over it would erase every secret it holds, so
+        // this mark goes unkept instead (the capture still works; its mark just cannot be claimed later).
         let mut secrets = match MarkSecrets::read(path) {
             Ok(s) => s,
             Err(e) => {
@@ -312,16 +313,19 @@ mod native {
             Self::read(path).unwrap_or_default()
         }
 
-        /// As [`load`](Self::load), except that a file which is there and cannot be read (an I/O error other than
-        /// not found) is an error rather than an empty set, so a writer does not overwrite it.
+        /// As [`load`](Self::load), except that a file which is there and is not understood is an error rather
+        /// than an empty set, so a writer does not overwrite it: one that cannot be read (an I/O error other
+        /// than not found), is past [`MAX_SECRETS_BYTES`], is not a marks file, or has another version (a later
+        /// build's). Only a missing file is an empty set.
         pub fn read(path: &Path) -> std::io::Result<MarkSecrets> {
             let Some(bytes) = read_bounded(path)? else { return Ok(MarkSecrets::default()) };
-            let Ok(file) = serde_json::from_slice::<SecretsFile>(&bytes) else {
-                log::warn!("plan marks: {} is not a marks file; starting empty", path.display());
-                return Ok(MarkSecrets::default());
+            let not_understood = |why: &str| {
+                log::warn!("plan marks: {} {why}; it is left as it is", path.display());
+                std::io::Error::new(std::io::ErrorKind::InvalidData, format!("plan marks: {why}"))
             };
+            let file = serde_json::from_slice::<SecretsFile>(&bytes).map_err(|_| not_understood("is not a marks file"))?;
             if file.version != SECRETS_VERSION {
-                return Ok(MarkSecrets::default());
+                return Err(not_understood("is a version this build does not know"));
             }
             let mut rows: Vec<(MarkKey, MarkSecret)> = file
                 .rows
@@ -384,22 +388,28 @@ mod native {
         }
     }
 
-    /// The file's bytes if it is there and no larger than [`MAX_SECRETS_BYTES`] (`None`: missing, or past the
-    /// bound): the size is checked before the read, and the read itself stops one byte past the bound (a file
-    /// that grows in between is refused). Any other I/O error is an error.
+    /// The file's bytes if it is there (`None`: missing). Past [`MAX_SECRETS_BYTES`] is an error: the size is
+    /// checked before the read, and the read itself stops one byte past the bound (a file that grows in
+    /// between is refused). Any other I/O error is an error.
     fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
         let f = match std::fs::File::open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
+        let too_large = || {
+            log::warn!("plan marks: {} is larger than its bound; it is left as it is", path.display());
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "plan marks: larger than its bound")
+        };
         if f.metadata()?.len() > MAX_SECRETS_BYTES {
-            log::warn!("plan marks: {} is larger than its bound; starting empty", path.display());
-            return Ok(None);
+            return Err(too_large());
         }
         let mut bytes = Vec::new();
         f.take(MAX_SECRETS_BYTES + 1).read_to_end(&mut bytes)?;
-        Ok((bytes.len() as u64 <= MAX_SECRETS_BYTES).then_some(bytes))
+        if bytes.len() as u64 > MAX_SECRETS_BYTES {
+            return Err(too_large());
+        }
+        Ok(Some(bytes))
     }
 
     /// Write `bytes` to `path` privately (0600) and durably: a temporary file beside it, synced, renamed over

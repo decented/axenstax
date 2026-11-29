@@ -107,8 +107,10 @@ fn the_folio_read_is_bounded_and_believes_no_name() {
     assert!(load(&root, Owner::Persona(pk)).entries().is_empty());
 
     std::fs::write(&p, b"{ not a folio").unwrap();
-    assert!(Folio::read(&p).unwrap().entries().is_empty(), "corrupt starts empty");
-    assert!(record(&root, Owner::Persona(pk), entry(1, None, 1)));
+    assert!(Folio::read(&p).is_err(), "corrupt is not understood");
+    assert!(load(&root, Owner::Persona(pk)).entries().is_empty(), "and shows as empty");
+    std::fs::remove_file(&p).unwrap();
+    assert!(record(&root, Owner::Persona(pk), entry(1, None, 1)), "missing: the first record writes it");
 
     let mut f = Folio::default();
     f.insert(entry(4, None, 4));
@@ -126,4 +128,31 @@ fn the_folio_read_is_bounded_and_believes_no_name() {
     f.entries.push(entry(6, None, 6));
     std::fs::write(&p, f.to_bytes().unwrap()).unwrap();
     assert_eq!(Folio::read(&p).unwrap().entries(), &[entry(6, None, 6)], "the over-long row is dropped");
+}
+
+/// Review M1 (ruling) — a folio file that is there but not understood (not JSON, another version, past the
+/// bound) is not written over: `record` (the writer every route uses) records nothing and leaves it byte for
+/// byte, and the folio shows as empty. Control: with the file gone the same record writes.
+#[test]
+fn a_folio_file_this_build_cannot_read_survives_a_record() {
+    let root = temp_root("not-understood");
+    let pk = [0x3C; 32];
+    let p = path(&root, &pk);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let mut later = Folio::default();
+    later.insert(entry(7, Some(7), 7));
+    let later = String::from_utf8(later.to_bytes().unwrap()).unwrap().replacen("\"version\":1", "\"version\":2", 1);
+    assert!(later.contains("\"version\":2"), "{later}");
+    let mut padded = String::from_utf8(Folio::default().to_bytes().unwrap()).unwrap();
+    padded.push_str(&" ".repeat(MAX_FOLIO_BYTES as usize + 1 - padded.len()));
+    for (shape, bytes) in [("not JSON", b"{ not a folio".to_vec()), ("version 2", later.into_bytes()), ("past the bound", padded.into_bytes())] {
+        std::fs::write(&p, &bytes).unwrap();
+        assert!(Folio::read(&p).is_err(), "{shape}: not understood");
+        assert!(!record(&root, Owner::Persona(pk), entry(1, None, 1)), "{shape}: nothing recorded");
+        assert_eq!(std::fs::read(&p).unwrap(), bytes, "{shape}: the file survives byte for byte");
+        assert!(load(&root, Owner::Persona(pk)).entries().is_empty(), "{shape}: shown as empty");
+    }
+    std::fs::remove_file(&p).unwrap();
+    assert!(record(&root, Owner::Persona(pk), entry(1, None, 1)), "control: missing, the record writes");
+    let _ = std::fs::remove_dir_all(&root);
 }
