@@ -49,7 +49,8 @@ pub struct HostSide {
     pub working: bool,
     /// The world is a retired handover source (`GameState::source_handover_retired`).
     pub moved: bool,
-    /// Remote connections live in the hosted world (`HostedServer::occupancy().0`; none when not hosting).
+    /// Remote connections live in the hosted world (`HostedServer::remote_connections()`, which leaves out
+    /// the host's own screen seats; none when not hosting).
     pub remote_connections: usize,
     /// Screen seats playing here (`GameState::players.len()`).
     pub screen_seats: usize,

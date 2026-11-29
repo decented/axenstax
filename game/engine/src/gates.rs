@@ -80,7 +80,6 @@ pub struct SavedGates {
 }
 
 /// Why a line was not set or cleared.
-// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineRefusal {
     /// The world does not keep lines (a `--no-lend` host's, or a joined client's).
@@ -135,7 +134,6 @@ impl LineContacts {
 /// ([`Seat::is_host`]) may, only to a persona on the host's `contacts`, and only in a world that keeps, on a
 /// Gate Arch. Every refusal leaves the table as it was. Both host paths (a plain local world and a lending
 /// host) reach it through `gates_host::set_line_from_book`.
-// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
 pub fn set_line_as(
     world: &mut World,
     seat: Seat,
@@ -156,7 +154,6 @@ pub fn set_line_as(
 }
 
 /// D13 — the authority's clear: only the host's own seat, in a world that keeps.
-// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
 pub fn clear_line_as(world: &mut World, seat: Seat, cell: Cell) -> Result<bool, LineRefusal> {
     if world.plan_keep.role() != KeepRole::Keeps {
         return Err(LineRefusal::NoGateHere);
@@ -254,7 +251,6 @@ impl Gates {
 /// keeps the ordinal; a different persona, or an arch with none, takes a fresh one. Only in a world that
 /// keeps, and only on a Gate Arch. Who may set, and to whom, is [`set_line_as`]'s rule (D13): nothing else
 /// calls this outside tests.
-// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
 pub fn set_line(world: &mut World, cell: Cell, destination: Persona) -> Result<u64, LineRefusal> {
     if world.plan_keep.role() != KeepRole::Keeps {
         return Err(LineRefusal::NoGateHere);
@@ -276,7 +272,6 @@ pub fn set_line(world: &mut World, cell: Cell, destination: Persona) -> Result<u
 
 /// D4 — clear the line at `cell`. Returns whether there was one. Only in a world that keeps. Who may is
 /// [`clear_line_as`]'s rule.
-// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
 pub fn clear_line(world: &mut World, cell: Cell) -> Result<bool, LineRefusal> {
     if world.plan_keep.role() != KeepRole::Keeps {
         return Err(LineRefusal::NoGateHere);
