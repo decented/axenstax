@@ -100,34 +100,34 @@ fn under_arch(buffer: Cell) -> Vec3 {
 }
 
 /// What a join came to: seated (its initial packets) or refused (the reason and the JoinReject's bytes).
-pub(super) enum Outcome {
+pub(crate) enum Outcome {
     Seated(Box<Seated>),
     Refused { reason: String, packet: Vec<u8> },
 }
 
-pub(super) struct Seated {
+pub(crate) struct Seated {
     accept: protocol::JoinAcceptPacket,
     sync: Option<protocol::InventorySyncPacket>,
     personal: Option<protocol::PersonalSnapshot>,
 }
 
 impl Seated {
-    pub(super) fn slot(&self) -> usize {
+    pub(crate) fn slot(&self) -> usize {
         self.accept.player_index as usize
     }
-    fn spawn(&self) -> Vec3 {
+    pub(crate) fn spawn(&self) -> Vec3 {
         Vec3::new(self.accept.spawn_x, self.accept.spawn_y, self.accept.spawn_z)
     }
 }
 
 impl Outcome {
-    pub(super) fn seated(self) -> Seated {
+    pub(crate) fn seated(self) -> Seated {
         match self {
             Outcome::Seated(s) => *s,
             Outcome::Refused { reason, .. } => panic!("refused: {reason}"),
         }
     }
-    fn refused(self) -> (String, Vec<u8>) {
+    pub(crate) fn refused(self) -> (String, Vec<u8>) {
         match self {
             Outcome::Refused { reason, packet } => (reason, packet),
             Outcome::Seated(s) => panic!("seated on slot {}", s.slot()),
@@ -135,7 +135,7 @@ impl Outcome {
     }
 }
 
-fn outcome(client: &ChannelClientTransport) -> Outcome {
+pub(crate) fn outcome(client: &ChannelClientTransport) -> Outcome {
     let (mut accept, mut sync, mut personal) = (None, None, None);
     while let Some(pkt) = client.try_recv_from_server() {
         match protocol::deserialize_header(&pkt) {

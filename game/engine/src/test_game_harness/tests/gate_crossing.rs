@@ -126,16 +126,91 @@ fn far_host(name: &str) -> (crate::hosted_server::HostedServer, crate::sim_lend:
     (hs, host, keystone)
 }
 
-/// The far server's seat for the joined rider: the one server-simulated body holding the rider's persona
-/// (never the far host's own local seat).
+/// The far server's seat for the joined rider: the one server-simulated body in the world holding the rider's
+/// persona (never the far host's own local seat, nor a seat the rider has left).
 fn joined_seat(hs: &crate::hosted_server::HostedServer) -> usize {
     let rider = persona_of(RIDER);
     let seats: Vec<usize> = (0..hs.server.players.len())
-        .filter(|&i| hs.server.players[i].server_simulated && hs.server.players[i].verified_pubkey == Some(rider))
+        .filter(|&i| {
+            let p = &hs.server.players[i];
+            p.server_simulated && p.is_in_world() && p.verified_pubkey == Some(rider)
+        })
         .collect();
     assert_eq!(seats.len(), 1, "the far host seated the rider once: {seats:?}");
     assert_ne!(hs.server.players[0].verified_pubkey, Some(rider), "the far host's own seat is not the rider's");
     seats[0]
+}
+
+/// The crossing's whole outward leg, by the real GameState: the home run-up ridden, the saving leave, the
+/// contact join as a Gate crossing answered over a channel bound with `binding`, and the arrival under the far
+/// arch (client from its JoinAccept, and the far server's body). Returns the far server's seat for the rider.
+fn cross_to_far(
+    h: &mut Home,
+    hub: &crate::rendezvous::relay_client::FakeRelayHub,
+    hs: &mut crate::hosted_server::HostedServer,
+    host: &mut crate::sim_lend::OwnedSimParts,
+    far_keystone: Cell,
+    binding: u8,
+) -> usize {
+    let far_buffer = gates::buffer_of(far_keystone);
+    ride_out(h, hub);
+    until(h, None, "the call goes out", |s| s.online_join.is_some());
+    h.hg.state.test_join_keys = Some(rider_keys());
+    let transport = BoundClient { inner: hs.attach_test_remote_with_binding(Some([binding; 32])), binding: [binding; 32] };
+    let (join, _) = h.hg.state.online_join.as_mut().unwrap();
+    assert!(join.via_gate(), "the call is a Gate crossing");
+    join.answered_for_test("Far world", persona_of(OTHER), Box::new(transport));
+    until(h, Some((&mut *hs, &mut *host)), "the rider arrives in the far world", |s| {
+        matches!(s.mode, GameMode::Playing)
+            && s.remote_client.as_ref().is_some_and(|c| matches!(c.state, crate::remote_client::ConnectionState::Connected { .. }))
+    });
+    let slot = joined_seat(hs);
+    // The client stands where its JoinAccept put it, and the far server's body with it: under the far arch,
+    // which only a via_gate join admitted by the line is given (D6, D7).
+    let at = h.hg.state.players[0].player.pos;
+    assert_eq!(
+        (at.x.floor() as i32, at.y.round() as i32, at.z.floor() as i32),
+        far_buffer,
+        "seated under the far arch: a via_gate join, admitted by the line (D6, D7); layout {} line {:?} spawn {:?}",
+        gates::layout_valid(&host.world, far_keystone),
+        gates::working_arch(&host.world).map(|(c, _)| c),
+        hs.server.players[slot].spawn_pos,
+    );
+    let body = hs.server.players[slot].player.pos;
+    assert_eq!((body.x.floor() as i32, body.y.round() as i32, body.z.floor() as i32), far_buffer, "and so does the far server's body");
+    for _ in 0..10 {
+        host.lend_tick(hs);
+        h.hg.state.harness_frame();
+    }
+    assert!(h.hg.state.crossing.is_none(), "the crossing arrived: no Travelling screen");
+    assert!(h.hg.state.transit.is_some(), "the Transit waits for the way home");
+    slot
+}
+
+/// The way home: a cart left at the far run-up's start carries the rider's far seat through the far arch,
+/// the far server tells the client (packet 84), and the world left is reopened locally, the Transit spent.
+/// The far server then sees the rider gone.
+fn ride_home_from_far(
+    h: &mut Home,
+    hs: &mut crate::hosted_server::HostedServer,
+    host: &mut crate::sim_lend::OwnedSimParts,
+    far_keystone: Cell,
+    slot: usize,
+) {
+    let sp = &mut hs.server.players[slot];
+    let id = send_cart(&mut host.ecs, &mut host.world, &mut sp.ride, far_keystone);
+    sp.riding = Some(id);
+    until(h, Some((&mut *hs, &mut *host)), "the way home reopens the world left", |s| {
+        matches!(s.mode, GameMode::Playing) && s.remote_client.is_none() && s.world_name.starts_with("gate-home-")
+    });
+    reopened_home_locally(h, "the way home");
+    for _ in 0..200 {
+        if hs.remote_connections() == 0 {
+            break;
+        }
+        host.lend_tick(hs);
+    }
+    assert_eq!(hs.remote_connections(), 0, "the far host saw the rider leave");
 }
 
 /// Seat the host's seat on a cart at the first run-up cell and send it towards the arch, in `world`/`ecs`.
@@ -336,48 +411,104 @@ fn game_harness_a_real_ride_out_and_a_real_ride_home() {
     let mut h = at_home("gate-real");
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
     let (mut hs, mut host, far_keystone) = far_host("gate-real-far");
-    let far_buffer = gates::buffer_of(far_keystone);
-
-    ride_out(&mut h, &hub);
-    until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
-    h.hg.state.test_join_keys = Some(rider_keys());
-    let transport = BoundClient { inner: hs.attach_test_remote_with_binding(Some([0x3C; 32])), binding: [0x3C; 32] };
-    let (join, _) = h.hg.state.online_join.as_mut().unwrap();
-    assert!(join.via_gate(), "the call is a Gate crossing");
-    join.answered_for_test("Far world", persona_of(OTHER), Box::new(transport));
-    until(&mut h, Some((&mut hs, &mut host)), "the rider arrives in the far world", |s| {
-        matches!(s.mode, GameMode::Playing)
-            && s.remote_client.as_ref().is_some_and(|c| matches!(c.state, crate::remote_client::ConnectionState::Connected { .. }))
-    });
-    let slot = joined_seat(&hs);
-    // The client stands where its JoinAccept put it, and the far server's body with it: under the far arch,
-    // which only a via_gate join admitted by the line is given (D6, D7).
-    let at = h.hg.state.players[0].player.pos;
-    assert_eq!(
-        (at.x.floor() as i32, at.y.round() as i32, at.z.floor() as i32),
-        far_buffer,
-        "seated under the far arch: a via_gate join, admitted by the line (D6, D7); layout {} line {:?} client {:?} spawn {:?}",
-        gates::layout_valid(&host.world, far_keystone),
-        gates::working_arch(&host.world).map(|(c, _)| c),
-        h.hg.state.players[0].player.pos,
-        hs.server.players[slot].spawn_pos,
-    );
-    let body = hs.server.players[slot].player.pos;
-    assert_eq!((body.x.floor() as i32, body.y.round() as i32, body.z.floor() as i32), far_buffer, "and so does the far server's body");
-    for _ in 0..10 {
-        host.lend_tick(&mut hs);
-        h.hg.state.harness_frame();
-    }
-    assert!(h.hg.state.crossing.is_none(), "the crossing arrived: no Travelling screen");
-    assert!(h.hg.state.transit.is_some(), "the Transit waits for the way home");
-
-    // The way home: a cart left at the far run-up's start.
-    let sp = &mut hs.server.players[slot];
-    let id = send_cart(&mut host.ecs, &mut host.world, &mut sp.ride, far_keystone);
-    sp.riding = Some(id);
-    until(&mut h, Some((&mut hs, &mut host)), "the way home reopens the world left", |s| {
-        matches!(s.mode, GameMode::Playing) && s.remote_client.is_none() && s.world_name.starts_with("gate-home-")
-    });
-    reopened_home_locally(&h, "the way home");
+    let slot = cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x3C);
+    ride_home_from_far(&mut h, &mut hs, &mut host, far_keystone, slot);
     finish();
+}
+
+/// R2-N1, D8, D11 — home, away, home, away again: after a real ride out and a real ride home, the world
+/// reopened LOCALLY (no hosted server: the plain local world owns the arch and rolls the cart) still rides
+/// out: the second ride over the home run-up triggers, leaves the world saved and arrives under the far arch
+/// again, with a fresh Transit naming the world left.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_home_away_home_away_again() {
+    let mut h = at_home("gate-again");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let (mut hs, mut host, far_keystone) = far_host("gate-again-far");
+    let slot = cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x3C);
+    ride_home_from_far(&mut h, &mut hs, &mut host, far_keystone, slot);
+    assert!(h.hg.state.hosted_server.is_none(), "home again, as a plain local world: no authority to own the ride");
+    assert!(h.hg.state.host_lamp(h.keystone).is_ok(), "the home lamp is green again: {:?}", h.hg.state.host_lamp(h.keystone).err());
+    let again = cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x3D);
+    assert_eq!(
+        h.hg.state.transit.as_ref().map(|t| t.home_world.as_str()),
+        Some(h.home.as_str()),
+        "away again, with a fresh Transit naming the world left"
+    );
+    assert!(hs.server.players[again].is_in_world(), "the far host seated the rider again");
+    finish();
+}
+
+/// R2-14, D13, D6, D7 — a line set on a lending host admits the reciprocal join: the host (signed in, its
+/// world lent to its own `HostedServer` every tick) sets a line through the arch window's press from its own
+/// seat, its book pushed to the hosted world as the game pushes it; the rider the line names then joins by
+/// Gate and is seated standing under the arch. The control: the same Gate join before the line was set is
+/// refused with the line's reason.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_line_set_on_a_lending_host_admits_the_reciprocal_join() {
+    let worlds = crate::save::WorldsRootGuard::new("gate-reciprocal");
+    clear_household();
+    let name = "gate-reciprocal-host";
+    let mut hg = HeadlessGame::boot_into_world(name);
+    let host_keys = Keys::new(nostr::SecretKey::from_slice(&OTHER).unwrap());
+    sign_in_and_attest(&host_keys);
+    let mirror = crate::contacts::current_mirror_path().expect("a signed-in persona has a contacts mirror");
+    std::fs::create_dir_all(mirror.parent().unwrap()).unwrap();
+    crate::contacts::save_mirror(&mirror, &[contact(RIDER, Tier::Kin)]).expect("write the mirror");
+    // The host's start as the game makes it (`start_online_host_with`: a lending server, its access list and
+    // its line contacts from the book), the network edges stood in for (a finished preparation, a fake relay).
+    let identity = crate::runtime_identity::RuntimeIdentity::load().unwrap().expect("this install's runtime key");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let relay = hub.client();
+    let folder = hg.state.world_name.clone();
+    hg.state
+        .start_online_host_with(
+            folder,
+            finished_prep(),
+            crate::online_prep::HostInputs {
+                identity,
+                persona: persona_of(OTHER),
+                relays: Vec::new(),
+                book: vec![contact(RIDER, Tier::Kin)],
+                blocked: Vec::new(),
+                approvals: crate::online_admission::Approvals::NotNeeded,
+                generation: crate::signet::native_signer::generation(),
+            },
+            move |_| Box::new(relay),
+        )
+        .expect("the online host starts");
+    assert!(hg.state.hosted_server.as_ref().unwrap().lends_host_world(), "a lending host");
+    assert_eq!(hg.state.hosted_server.as_ref().unwrap().server.players[0].verified_pubkey, Some(persona_of(OTHER)), "the host's own seat");
+    let at = hg.state.players[0].player.pos;
+    let buffer = (at.x as i32 + 3, at.y as i32 + 30, at.z as i32);
+    let keystone = build_arch(&mut hg.state.world, buffer);
+    hg.hosted_ticks(2);
+
+    let gate_join = |hg: &mut HeadlessGame, binding: u8| {
+        let client = hg.state.hosted_server.as_mut().unwrap().attach_test_remote_with_binding(Some([binding; 32]));
+        crate::hosted_server::tests::send_signed_join_via(&client, RIDER, Some([binding; 32]), true);
+        hg.hosted_ticks(1);
+        crate::test_integration::gate_join::outcome(&client)
+    };
+    let (reason, _) = gate_join(&mut hg, 0x51).refused();
+    assert_eq!(reason, gates::NO_LINE, "control: no line yet, the Gate join is refused");
+
+    assert!(hg.state.arch_window_opens(0), "the host's seat opens the arch window on a lending host");
+    hg.state.press_arch(0, keystone, Some(ArchPress::Set(persona_of(RIDER))));
+    assert_eq!(hg.state.world.gates.line_at(keystone).map(|l| l.destination), Some(persona_of(RIDER)), "the press set the line");
+    hg.hosted_ticks(2);
+    let seated = gate_join(&mut hg, 0x52).seated();
+    let spawn = seated.spawn();
+    assert_eq!(
+        (spawn.x.floor() as i32, spawn.y.round() as i32, spawn.z.floor() as i32),
+        buffer,
+        "the rider the line names is seated standing under the arch (D6, D7)"
+    );
+    let body = hg.state.hosted_server.as_ref().unwrap().server.players[seated.slot()].player.pos;
+    assert_eq!((body.x.floor() as i32, body.y.round() as i32, body.z.floor() as i32), buffer, "and so is the server's body");
+    drop(hg);
+    finish();
+    drop(worlds);
 }
