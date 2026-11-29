@@ -1640,6 +1640,11 @@ pub(crate) struct GameState {
     /// Remote client (when this machine has JOINED a server). Cross-platform now
     /// — the browser joins the dedicated WebSocket server through this too.
     pub(crate) remote_client: Option<crate::remote_client::RemoteClient>,
+    /// Tier 3 S12a (D11) — the gate event this client holds for the frame boundary: the host's own seat rode
+    /// its own world's working arch (`GateTrigger::Own`: a plain local world's cart tick, or a lending host's
+    /// outbox), not yet taken (`take_gate_trigger`). A joined client's ride home stays on its
+    /// `RemoteClient` (packet 84) until taken. Cleared when the world is left.
+    pub(crate) gate_trigger: Option<crate::gates::GateTrigger>,
     /// Online play by contact — the host-side rendezvous, while hosting online.
     /// `Some` only between "Host online" succeeding and leaving the world.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2500,6 +2505,7 @@ impl GameState {
             #[cfg(not(target_arch = "wasm32"))]
             entry_toast: crate::lan_host::EntryToast::default(),
             remote_client: None,
+            gate_trigger: None,
             #[cfg(not(target_arch = "wasm32"))]
             online_host: None,
             #[cfg(not(target_arch = "wasm32"))]

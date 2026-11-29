@@ -58,6 +58,23 @@ pub struct ArchGone {
     pub z: i32,
 }
 
+/// The payload of packet 84, `PacketType::GateEntered`, authority to ONE joiner (D11): the joiner's cart
+/// entered the buffer of the working arch whose keystone is here, after a full run-up, and the line there
+/// names it (its lamp is `LitForYou`, D3, D5). The keystone's cell alone: the joiner already knows the arch
+/// from its `GateState`. What its client does with it (the way home) is the client's (J3b, D8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateEnteredPacket {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+impl GateEnteredPacket {
+    pub const fn keystone(&self) -> Cell {
+        (self.x, self.y, self.z)
+    }
+}
+
 /// The payload of `PacketType::GateState`, authority to joiner.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GateStatePacket {
@@ -208,6 +225,9 @@ mod tests {
         let ArchGone { x, y, z } = ArchGone { x: 1, y: 2, z: 3 };
         assert_eq!((x, y, z), (1, 2, 3));
         assert_eq!(bincode::serialize(&ArchGone { x, y, z }).unwrap().len(), 12);
+        // Packet 84 is the keystone's cell alone (12).
+        let GateEnteredPacket { x, y, z } = GateEnteredPacket { x: 4, y: 5, z: 6 };
+        assert_eq!(bincode::serialize(&GateEnteredPacket { x, y, z }).unwrap().len(), 12);
         for (lamp, byte) in [(Lamp::Dark, 0), (Lamp::Lit, 1), (Lamp::LitForYou, 2)] {
             assert_eq!(lamp.to_wire(), byte);
             assert_eq!(Lamp::from_wire(byte), lamp);

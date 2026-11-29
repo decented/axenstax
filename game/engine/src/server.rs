@@ -1429,6 +1429,11 @@ pub struct GameServer {
     /// Only a lent world queues here; a joiner's effects land on its server
     /// body at once.
     pub(crate) sim_events: crate::sim_mobs::SimEvents,
+    /// Tier 3 S12a (D11) — this tick's rides through the working arch by joiners (`cart::tick_carts`'s
+    /// entries whose cart a joiner rides), drained by `HostedServer::broadcast_state` in the same tick:
+    /// each goes to its rider as packet 84 only while the line there names it (`LitForYou`, D3, D5); the
+    /// rest are dropped. A lent world's host seat goes through `sim_events` instead. Output only.
+    pub(crate) gate_rides: Vec<crate::gates::GateRide>,
     /// Server-side view radius in chunks (Spec 39 — was the `RENDER_DISTANCE`
     /// const). Defaults to the High preset; in hosted single-player the client
     /// keeps it in sync with the player's render-distance dial.
@@ -1554,6 +1559,7 @@ impl GameServer {
             animal_life_simulated: false,
             lent_local_seats: Vec::new(),
             sim_events: crate::sim_mobs::SimEvents::default(),
+            gate_rides: Vec::new(),
             render_distance: crate::graphics_settings::DEFAULT_RENDER_DISTANCE,
             difficulty: crate::survival::Difficulty::Normal,
             // Random until the meta's is read: never a guessable default.
@@ -2851,7 +2857,8 @@ impl GameServer {
         // carts identically). Carts omit OnGround so the physics tick above
         // skips them; this drives their timed cell-to-cell travel instead.
         if self.runs(SimSystem::Carts) {
-            crate::cart::tick_carts(&mut self.ecs, &mut self.world);
+            let entries = crate::cart::tick_carts(&mut self.ecs, &mut self.world);
+            self.route_gate_entries(entries, &local_seats);
         }
 
         // MP-D2c-1 — every joiner's seat, now its mount has moved (entity
@@ -3180,6 +3187,27 @@ impl GameServer {
         }
     }
 
+    /// Tier 3 S12a (D3, D11) — who rides each cart that entered the working arch's buffer after a full
+    /// run-up this tick (`cart::tick_carts`), before the seat follow ends the ride at the park. A lent
+    /// world's host seat (local seat 0) goes to its client through the outbox (`SimEvent::GateEntered`), to
+    /// be acted on at its frame boundary, never inside this tick; a second screen seat is not the host and
+    /// rides out nowhere (D3). A joiner's goes to `gate_rides`, for `HostedServer` to send only if the line
+    /// names it. A cart nobody here rides (an owning `--no-lend` server's local shadow) is dropped.
+    fn route_gate_entries(&mut self, entries: Vec<crate::cart::GateEntry>, local_seats: &[crate::sim_mobs::LocalSeat]) {
+        for entry in entries {
+            let keystone = entry.keystone;
+            if let Some(seat) = local_seats.iter().find(|s| s.mount == entry.cart) {
+                if self.lent && seat.slot == 0 {
+                    self.sim_events.push(crate::sim_mobs::SimEvent::GateEntered { slot: seat.slot, keystone });
+                }
+            } else if let Some(slot) =
+                self.players.iter().position(|sp| sp.server_simulated && sp.riding == Some(entry.cart))
+            {
+                self.gate_rides.push(crate::gates::GateRide { slot, keystone });
+            }
+        }
+    }
+
     /// Follow the host's steered seats for this tick's contact queries. These
     /// are trusted body shadows, never server-simulated rides: the outbox
     /// returns ride state and dismounts to the local PlayerSlots themselves.
@@ -3404,7 +3432,7 @@ impl GameServer {
                     let meta = self.world.meta_at(x, y, z);
                     self.pending_block_changes.push(crate::protocol::BlockChange::with_meta(x, y, z, block, meta));
                 }
-                other @ (SimEvent::ParrotAlarm { .. } | SimEvent::Seat(_) | SimEvent::HostileContacts { .. } | SimEvent::Deaths(_) | SimEvent::Machines(_)) => {
+                other @ (SimEvent::ParrotAlarm { .. } | SimEvent::Seat(_) | SimEvent::HostileContacts { .. } | SimEvent::Deaths(_) | SimEvent::Machines(_) | SimEvent::GateEntered { .. }) => {
                     if self.lent {
                         self.sim_events.push(other);
                     }

@@ -43,7 +43,7 @@
 //!   `lent_local_seats`.
 //! - Output, what is sent and not what is: `wire_tick_seed`, `pending_block_changes`,
 //!   `pending_item_grants`, `pending_kill_events`, `pending_bred_events`,
-//!   `released_joiners`, `released_mounts`, `sim_events`.
+//!   `released_joiners`, `released_mounts`, `sim_events`, `gate_rides`.
 //! - Join and handover event paths: `failed_joiner_reads`, `next_attach_gen`,
 //!   `tables_gone` (feeds a joiner's table verdict only),
 //!   `selected_local_personal`, `gameplay_preparation`.

@@ -521,6 +521,10 @@ pub struct RemoteClient {
     remote_places: crate::places_client::RemotePlaces<crate::places_wire::PlaceView>,
     /// Tier 3 S12a (D5, packet 83): the lamp and `has_line` the authority told this client per arch.
     remote_gates: crate::gates_wire::RemoteGates,
+    /// Tier 3 S12a (D11, packet 84): the far host's server said this client's cart entered the buffer of
+    /// the arch whose line names it (the keystone), not yet taken by the game loop (`take_gate_entered`).
+    /// The latest wins: a ride is acted on at the next frame boundary. Part of the connection.
+    gate_entered: Option<crate::gates::Cell>,
     /// Tier 3 S2 B5b (§7.4) — what this connection last saw of each Place for the player's own
     /// sign (`standing_show::SignMemory`). It is part of the connection: a reconnect starts it
     /// empty, so the first look at the first snapshot never toasts.
@@ -1030,6 +1034,7 @@ impl RemoteClient {
             region_people: Default::default(),
             remote_places: Default::default(),
             remote_gates: Default::default(),
+            gate_entered: None,
             standing_sign: Default::default(),
             own_handle: None,
             keyless: req_keyless,
@@ -1129,6 +1134,7 @@ impl RemoteClient {
             region_people: Default::default(),
             remote_places: Default::default(),
             remote_gates: Default::default(),
+            gate_entered: None,
             standing_sign: Default::default(),
             own_handle: None,
             keyless: false,
@@ -1815,6 +1821,13 @@ impl RemoteClient {
                             self.remote_gates.receive(packet);
                         }
                     }
+                    // Tier 3 S12a (D11): a ride through the arch whose line names this client, after a
+                    // full run-up (sent only for `LitForYou`). Held for the game loop's frame boundary.
+                    PacketType::GateEntered => {
+                        if let Ok(packet) = protocol::safe_deserialize::<crate::gates_wire::GateEnteredPacket>(payload) {
+                            self.gate_entered = Some(packet.keystone());
+                        }
+                    }
                     // Tier 3 S1 (§11.3): the answer to this client's Hearth window request. Only a
                     // reply to the open view's own incarnation counts; any other is ignored.
                     PacketType::HearthView => {
@@ -2360,6 +2373,14 @@ impl RemoteClient {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn remote_gates(&self) -> &crate::gates_wire::RemoteGates {
         &self.remote_gates
+    }
+
+    /// Tier 3 S12a (D11): the keystone of the arch the far server last said this client rode into (packet
+    /// 84), taken once. `GameState::take_gate_trigger` reads it as `gates::GateTrigger::Far`.
+    // BRIDGE: consumed by the way home (J3b, `GameState::take_gate_trigger`'s caller); remove the allow then.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn take_gate_entered(&mut self) -> Option<crate::gates::Cell> {
+        self.gate_entered.take()
     }
 
     /// The Places this server has told this client of (Tier 3 S1, §11.3).

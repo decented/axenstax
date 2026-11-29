@@ -8003,6 +8003,9 @@ impl HostedServer {
         let any_joiner = (self.num_local_players..self.transports.len())
             .any(|i| self.handshake_done[i] && !self.disconnected[i]);
         let views = if any_joiner { crate::block_views::views_in(&self.server.world) } else { Vec::new() };
+        // Tier 3 S12a (D11) — this tick's rides into the working arch by joiners, each told below to its
+        // rider alone, or to nobody.
+        let gate_rides = std::mem::take(&mut self.server.gate_rides);
         for i in 0..self.transports.len() {
             if !self.handshake_done[i] || self.disconnected[i] {
                 continue;
@@ -8179,6 +8182,21 @@ impl HostedServer {
                 // Tier 3 S1 (§11.3) — and its open Hearth view, if any: closed (`None`) when it can
                 // no longer look, else a fresh body when anything in it changed, once per 20 ticks.
                 self.tick_hearth_view(i);
+            }
+            // Tier 3 S12a (D3, D5, D11) — and its own rides into the working arch's buffer after a full
+            // run-up (packet 84), only while the line there names it: its verified persona is the
+            // destination and a current Kin/Kith contact of the host (`gates::line_for_rider`, the lamp's
+            // own predicate). A rider the line does not name, a guest and a local seat hear nothing.
+            if i >= self.num_local_players {
+                let rider = self.server.players.get(i).and_then(|sp| sp.verified_pubkey);
+                for ride in gate_rides.iter().filter(|r| r.slot == i) {
+                    if crate::gates::line_for_rider(&self.server.world, rider.as_ref(), &self.line_contacts) == Some(ride.keystone) {
+                        let (x, y, z) = ride.keystone;
+                        let packet = crate::gates_wire::GateEnteredPacket { x, y, z };
+                        let pkt = protocol::serialize_packet(protocol::PacketType::GateEntered, &packet);
+                        self.transports[i].send_to_client(&pkt);
+                    }
+                }
             }
         }
     }

@@ -289,11 +289,134 @@ pub fn clear_line(world: &mut World, cell: Cell) -> Result<bool, LineRefusal> {
     Ok(world.gates.lines.remove(&cell).is_some())
 }
 
-/// D11's layout check for the arch at `cell`.
-// BRIDGE: always true — replace with D11's layout (arch frame over a TRACK terminus buffer, a run-up of at
-// least 16 straight level TRACK cells, the lamp beside its first cell) when J3a builds the trigger.
-pub fn layout_valid(_world: &World, _cell: Cell) -> bool {
-    true
+/// D11 — how many straight level cells of track a run-up needs, and how many of them a cart must have
+/// rolled over, moving in towards the arch, when it enters the buffer for the ride to count.
+pub const RUN_UP_CELLS: u32 = 16;
+
+/// How far from the buffer the run-up is followed looking for its lamp. A run-up may be longer than
+/// [`RUN_UP_CELLS`]; its first cell is the one the Signal Lamp stands beside.
+pub const RUN_UP_SCAN: i32 = 64;
+
+/// D11 as one unit (R-J1a-1): the arch whose keystone is at `keystone`, laid out to carry a line. Made only by
+/// [`layout_of`]; the trigger (`cart::tick_carts`) reads the same value, so the lamp and the ride cannot
+/// disagree about where the run-up is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    /// The keystone (the Gate Arch block), where the line is kept.
+    pub keystone: Cell,
+    /// The buffer cell of track under it, a terminus: where the cart parks.
+    pub buffer: Cell,
+    /// One step along the run-up, AWAY from the buffer (`(dx, dz)`, one of the four horizontal units).
+    pub out: (i32, i32),
+    /// How many run-up cells lead into the buffer: at least [`RUN_UP_CELLS`]; the last is beside the lamp.
+    pub cells: i32,
+}
+
+impl Layout {
+    /// Which run-up cell `c` is, counting from the buffer (`1` is the cell next to it, [`Layout::cells`] the
+    /// one beside the lamp); `None` when it is not one.
+    pub fn run_up_index(&self, c: Cell) -> Option<i32> {
+        let (b, (dx, dz)) = (self.buffer, self.out);
+        if c.1 != b.1 {
+            return None;
+        }
+        let k = if dx != 0 { (c.0 - b.0) * dx } else { (c.2 - b.2) * dz };
+        let on_line = if dx != 0 { c.2 == b.2 } else { c.0 == b.0 };
+        (on_line && (1..=self.cells).contains(&k)).then_some(k)
+    }
+
+    /// D11 [R2-N2] — a cart's run-up count after it hops from `from` to `to`: one more when it leaves a
+    /// run-up cell moving in towards the arch (so a cart that sets off from the cell beside the lamp has
+    /// counted every run-up cell when it enters the buffer), else nothing (any other hop starts it again).
+    pub fn count_after_hop(&self, count: u32, from: Cell, to: Cell) -> u32 {
+        let inward = (from.0 - self.out.0, from.1, from.2 - self.out.1);
+        if to == inward && self.run_up_index(from).is_some() { count.saturating_add(1) } else { 0 }
+    }
+
+    /// Whether the hop `from` to `to` enters the buffer, moving towards the arch.
+    pub fn enters_buffer(&self, from: Cell, to: Cell) -> bool {
+        to == self.buffer && self.run_up_index(from) == Some(1)
+    }
+}
+
+/// Is the cell a full solid block (a cube, not a slab, stair or other shaped block)?
+fn full_solid(world: &World, (x, y, z): Cell) -> bool {
+    let id = world.get_block(x, y, z);
+    crate::plan_wash::blocks().is_solid(id) && !crate::block_shape::is_shaped(id)
+}
+
+/// The track cells a cart at `c` could roll to (the flat four and their ramps), as `rail::next_track_step`
+/// reads them.
+fn track_links(world: &World, c: Cell) -> impl Iterator<Item = Cell> + '_ {
+    crate::rail::linked_neighbours(c)
+        .into_iter()
+        .filter(move |n| world.get_block(n.0, n.1, n.2) == crate::rail::TRACK)
+}
+
+/// D11 as one unit, R-J1a-1's geometry: the keystone a Gate Arch; under it two clear cells and the buffer,
+/// a TRACK terminus (its only link one flat cell of track, so a cart parks there); a post of full solid
+/// blocks each side of the buffer across the track, from the buffer's level to the top row (the top row's
+/// ends); and a run-up of at least [`RUN_UP_CELLS`] straight level track cells into the buffer from that one
+/// side, each but the first linked only to the cells before and after it (no bend, slope or branch), the
+/// first with a Signal Lamp beside it. `None`: the arch carries no line (its lamp is dark).
+pub fn layout_of(world: &World, keystone: Cell) -> Option<Layout> {
+    let at = |c: Cell| world.get_block(c.0, c.1, c.2);
+    if at(keystone) != block::GATE_ARCH {
+        return None;
+    }
+    let buffer = buffer_of(keystone);
+    let (bx, by, bz) = buffer;
+    if at(buffer) != crate::rail::TRACK {
+        return None;
+    }
+    let solids = crate::plan_wash::blocks();
+    if (1..KEYSTONE_ABOVE_BUFFER).any(|dy| solids.is_solid(at((bx, by + dy, bz)))) {
+        return None;
+    }
+    // The terminus: exactly one link, a flat one, which names the run-up's side.
+    let mut links = track_links(world, buffer);
+    let first = links.next()?;
+    if links.next().is_some() || first.1 != by {
+        return None;
+    }
+    let out = (first.0 - bx, first.2 - bz);
+    let across = (out.1, out.0);
+    for side in [1, -1] {
+        let (px, pz) = (bx + across.0 * side, bz + across.1 * side);
+        if (0..=KEYSTONE_ABOVE_BUFFER).any(|dy| !full_solid(world, (px, by + dy, pz))) {
+            return None;
+        }
+    }
+    let cell = |k: i32| (bx + out.0 * k, by, bz + out.1 * k);
+    let lamp_beside = |c: Cell| {
+        [1, -1].into_iter().any(|side| at((c.0 + across.0 * side, c.1, c.2 + across.1 * side)) == block::SIGNAL_LAMP)
+    };
+    for k in 1..=RUN_UP_SCAN {
+        let here = cell(k);
+        if at(here) != crate::rail::TRACK {
+            return None;
+        }
+        if k >= RUN_UP_CELLS as i32 && lamp_beside(here) {
+            return Some(Layout { keystone, buffer, out, cells: k });
+        }
+        // Not the first cell: the run-up goes on, straight, and the cart must roll through.
+        let (before, after) = (cell(k - 1), cell(k + 1));
+        if track_links(world, here).any(|n| n != before && n != after) {
+            return None;
+        }
+    }
+    None
+}
+
+/// D11's layout check for the arch at `keystone` ([`layout_of`]).
+pub fn layout_valid(world: &World, keystone: Cell) -> bool {
+    layout_of(world, keystone).is_some()
+}
+
+/// D11 — the working arch's layout (`None` when the world has no working arch): what the cart trigger
+/// counts a run-up against.
+pub fn working_layout(world: &World) -> Option<Layout> {
+    working_arch(world).and_then(|(cell, _)| layout_of(world, cell))
 }
 
 /// D4 — the world's one working arch: the line with the lowest ordinal (then y, z, x) whose cell holds a
@@ -339,6 +462,30 @@ pub fn line_for_rider(world: &World, rider: Option<&Persona>, contacts: &LineCon
     let rider = rider?;
     let (cell, line) = working_arch(world)?;
     (lamp_for(Some(cell), cell, &line, Some(rider), contacts) == Lamp::LitForYou).then_some(cell)
+}
+
+// ── The trigger (D11) ────────────────────────────────────────────────
+
+/// D11 — a joiner's ride through the working arch on the authority (`GameServer::gate_rides`): the slot
+/// riding and the arch's keystone. `HostedServer` tells the rider (packet 84) only when [`line_for_rider`]
+/// is this keystone for its verified persona (D3, D5); nobody else ever hears of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GateRide {
+    pub slot: usize,
+    pub keystone: Cell,
+}
+
+/// D11 — the gate event a rider's own client holds after a ride into a working arch's buffer with a full
+/// run-up, for the departure to act on at the frame boundary (J3b; never inside a tick: leaving tears the
+/// hosted server down). `GameState::take_gate_trigger` drains it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateTrigger {
+    /// The host's own seat (local seat 0) rode its own world's working arch: a plain local world (its client
+    /// rolls the carts) or a lending host (its server does, `SimEvent::GateEntered`). The ride out (D9, D10).
+    Own { keystone: Cell },
+    /// The far host's server told this joined client that its cart entered the arch whose line names it
+    /// (packet 84, sent only for `LitForYou`). The way home (D8).
+    Far { keystone: Cell },
 }
 
 // ── Save ─────────────────────────────────────────────────────────────

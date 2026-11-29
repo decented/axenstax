@@ -162,6 +162,22 @@ pub struct CartData {
     /// interception). Once it crosses [`Hull::breach_max`] the cart breaks.
     #[serde(skip)]
     pub breach: f32,
+    /// Tier 3 S12a (D11 [R2-N2]) — how many cells of the working arch's run-up this cart has rolled over
+    /// in a row, moving in towards the arch (`gates::Layout::count_after_hop`). Ephemeral, like `breach`:
+    /// `#[serde(skip)]`, so neither a save nor the wire carries it; a stop or any other hop starts it again.
+    /// A ridden cart entering the buffer with at least `gates::RUN_UP_CELLS` is a ride through the Gate.
+    #[serde(skip)]
+    pub run_up: u32,
+}
+
+/// Tier 3 S12a (D11) — a ridden cart that has just entered the working arch's buffer, moving towards the
+/// arch, after a full run-up: what [`tick_carts`] reports. The caller resolves who rides `cart` (a local
+/// seat, a joiner) and drains it after the tick (`gates` module doc, "The trigger").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GateEntry {
+    pub cart: hecs::Entity,
+    /// The working arch's keystone (where its line is kept).
+    pub keystone: Cell,
 }
 
 /// Cart roll speed in cells/tick. 0.08 cells/tick ≈ 1.6 blocks/s at 20 TPS — a
@@ -304,9 +320,20 @@ fn neighbour_dir(from: Cell, to: Cell) -> glam::Vec3 {
 /// cell (stamping `came_from` and `facing`). At a terminus / junction the
 /// stepper returns `None` and the cart parks (`speed → 0`, `progress → 0`).
 pub fn advance(
+    c: CartData,
+    is_track: impl Fn(Cell) -> bool,
+    powered: impl Fn(Cell) -> bool,
+) -> CartData {
+    advance_with(c, is_track, powered, |_, _| {})
+}
+
+/// [`advance`], telling `on_hop` of every cell-to-cell hop the cart makes this tick, `(from, to)`, in
+/// order (the Gate's run-up count, `tick_carts`).
+pub fn advance_with(
     mut c: CartData,
     is_track: impl Fn(Cell) -> bool,
     powered: impl Fn(Cell) -> bool,
+    mut on_hop: impl FnMut(Cell, Cell),
 ) -> CartData {
     if c.speed <= 0.0 {
         return c;
@@ -336,6 +363,7 @@ pub fn advance(
         steps += 1;
         match rail::next_track_step(c.cell, c.came_from, &is_track) {
             Some(next) => {
+                on_hop(c.cell, next);
                 c.facing = yaw_to(c.cell, next);
                 c.came_from = Some(c.cell);
                 c.cell = next;
@@ -628,10 +656,19 @@ pub fn spawn_cart_from(ecs: &mut hecs::World, mut data: CartData) -> hecs::Entit
 ///     moving→parked-at-terminus this tick into a small `Vec`.
 ///   * **Phase B** — drop the immutable borrow, then for each just-parked cart
 ///     resolve its depot chest and `transfer_all` the cargo in (mutable world).
-pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) {
+///
+/// Tier 3 S12a (D11) — and the Gate's trigger, here so it runs on whichever side runs `SimSystem::Carts`
+/// (a plain local world's client, a lending host's or a dedicated server): every hop updates the cart's
+/// run-up count against the working arch's layout (`gates::working_layout`, looked up once a tick, only
+/// when a cart hops), a stop clears it, and a cart carrying `Ridden` that enters the buffer with at least
+/// `gates::RUN_UP_CELLS` is returned as a [`GateEntry`]. One hop into the buffer per arrival, so one entry
+/// per arrival; the park (and the rider's dismount, after this tick) comes later.
+pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) -> Vec<GateEntry> {
     // ── Phase A: advance carts (immutable world reads only) ──────────────────
     let mut just_parked: Vec<(hecs::Entity, Cell)> = Vec::new();
+    let mut entries: Vec<GateEntry> = Vec::new();
     {
+        let mut layout: Option<Option<crate::gates::Layout>> = None;
         let is_track = |cell: Cell| world.get_block(cell.0, cell.1, cell.2) == rail::TRACK;
         // Spec 48 — a TRACK cell is "powered" when its meta state-bit is set (the
         // powered-rail flag `power_tick` rides on an adjacent energised cable).
@@ -639,9 +676,29 @@ pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) {
             world.get_block(cell.0, cell.1, cell.2) == rail::TRACK
                 && crate::meta::state(world.meta_at(cell.0, cell.1, cell.2)) != 0
         };
-        for (id, (pos, cart)) in ecs.query_mut::<(&mut crate::entity::Position, &mut CartData)>() {
+        for (id, (pos, cart, ridden)) in
+            ecs.query_mut::<(&mut crate::entity::Position, &mut CartData, Option<&crate::entity::Ridden>)>()
+        {
             let was_moving = cart.speed > 0.0;
-            *cart = advance(std::mem::take(cart), is_track, powered);
+            let mut run_up = cart.run_up;
+            let mut entered = None;
+            let moved = advance_with(std::mem::take(cart), is_track, powered, |from, to| {
+                let Some(gate) = *layout.get_or_insert_with(|| crate::gates::working_layout(world)) else {
+                    run_up = 0;
+                    return;
+                };
+                let counted = gate.count_after_hop(run_up, from, to);
+                if gate.enters_buffer(from, to) && counted >= crate::gates::RUN_UP_CELLS {
+                    entered = Some(gate.keystone);
+                }
+                run_up = counted;
+            });
+            *cart = moved;
+            // A stop starts the count again.
+            cart.run_up = if cart.speed > 0.0 { run_up } else { 0 };
+            if let (Some(keystone), Some(_)) = (entered, ridden) {
+                entries.push(GateEntry { cart: id, keystone });
+            }
             pos.0 = render_position(cart, is_track);
             // "Just parked at a terminus this tick": it was rolling, now it's
             // stopped exactly on a cell whose stepper yields no onward step
@@ -674,6 +731,7 @@ pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) {
             c.cargo = cargo;
         }
     }
+    entries
 }
 
 #[cfg(test)]

@@ -1,0 +1,409 @@
+//! Tier 3 S12a step J3a — the arch's layout as one unit and the Gate's trigger (D11, R-J1a-1).
+//!
+//! The trigger lives in `cart::tick_carts`, whichever side runs `SimSystem::Carts`. The seam tests roll real
+//! carts with the real `tick_carts` over a plain local world (what a standalone client runs); the routing
+//! tests drive a real lending `HostedServer` (`lent_world`), where the server rolls the host's carts and its
+//! joiners': the host seat's ride reaches its client through the outbox (`SimEvent::GateEntered`), and a
+//! joiner hears of its own ride (packet 84) only while the line there names it (D3, D5).
+//!
+//! The rig is J2's `build_arch`: buffer at `BUFFER`, a 16-cell run-up along -z (run-up cell `k` is
+//! `BUFFER - (0, 0, k)`), the lamp beside cell 16. Towards the arch is +z.
+
+use glam::Vec3;
+
+use super::gate_join::{build_arch, contact, join, known, push, set_line, start_lent, OTHER, RIDER};
+use crate::block;
+use crate::cart::{self, GateEntry};
+use crate::comms::Tier;
+use crate::gates::{self, Cell};
+use crate::protocol::{self, PacketType};
+use crate::save::WorldsRootGuard;
+use crate::sim_mobs::SimEvent;
+use crate::transport::{ChannelClientTransport, ClientTransport as _};
+use crate::world::World;
+
+const BUFFER: Cell = (0, 70, 0);
+const NAMED: [u8; 32] = [0xA1; 32];
+/// Enough ticks for a cart to roll the whole rig (17 cells at `CART_SPEED`) and park.
+const RIDE_TICKS: u32 = 400;
+const TOWARDS_THE_ARCH: Vec3 = Vec3::Z;
+const AWAY: Vec3 = Vec3::NEG_Z;
+
+/// Run-up cell `k` of a rig whose buffer is `buffer` (1 is next to the buffer, 16 beside the lamp).
+fn up(buffer: Cell, k: i32) -> Cell {
+    (buffer.0, buffer.1, buffer.2 - k)
+}
+
+fn run_up(k: i32) -> Cell {
+    up(BUFFER, k)
+}
+
+/// A plain local world with the rig and a line on it: its keystone, the working arch.
+fn rig() -> (World, hecs::World, Cell) {
+    let mut w = World::new();
+    let keystone = build_arch(&mut w, BUFFER);
+    gates::set_line(&mut w, keystone, NAMED).unwrap();
+    assert_eq!(gates::working_arch(&w).map(|(c, _)| c), Some(keystone), "the rig's arch works");
+    (w, hecs::World::new(), keystone)
+}
+
+/// A cart on `at`, ridden or not (`Ridden`, as a seat carries), and dispatched looking `look`.
+fn cart_at(w: &mut World, ecs: &mut hecs::World, at: Cell, ridden: bool, look: Vec3) -> hecs::Entity {
+    let id = cart::spawn_cart(ecs, at);
+    if ridden {
+        ecs.insert_one(id, crate::entity::Ridden).unwrap();
+    }
+    assert_eq!(cart::dispatch_cart(ecs, w, at, look), Some(id), "the cart sets off");
+    id
+}
+
+fn data(ecs: &hecs::World, id: hecs::Entity) -> cart::CartData {
+    (*ecs.get::<&cart::CartData>(id).unwrap()).clone()
+}
+
+/// Roll every cart with the real `tick_carts` until all have parked (or `max` ticks): what it reported.
+fn roll(w: &mut World, ecs: &mut hecs::World, max: u32) -> Vec<GateEntry> {
+    let mut out = Vec::new();
+    for _ in 0..max {
+        out.extend(cart::tick_carts(ecs, w));
+        if ecs.query::<&cart::CartData>().iter().all(|(_, c)| c.speed <= 0.0) {
+            break;
+        }
+    }
+    out
+}
+
+/// Dispatch the parked cart `id` from where it stands, looking `look`, and roll it until it parks.
+fn send(w: &mut World, ecs: &mut hecs::World, id: hecs::Entity, look: Vec3) -> Vec<GateEntry> {
+    let at = data(ecs, id).cell;
+    assert_eq!(cart::dispatch_cart(ecs, w, at, look), Some(id));
+    roll(w, ecs, RIDE_TICKS)
+}
+
+// ── The seam (a plain local world's client runs these carts) ─────────
+
+/// D11 — a ridden cart that rolls the whole run-up into the buffer is reported once, naming the working arch,
+/// before it parks; it parks on the buffer, its count cleared. Lying there, or rolled out again (away from
+/// the arch), it reports nothing; brought back, it is a second arrival and reports once more.
+#[test]
+fn the_trigger_fires_once_per_arrival() {
+    let (mut w, mut ecs, keystone) = rig();
+    let id = cart_at(&mut w, &mut ecs, run_up(16), true, TOWARDS_THE_ARCH);
+    let mut first = Vec::new();
+    let mut entered_at = None;
+    for t in 0..RIDE_TICKS {
+        let got = cart::tick_carts(&mut ecs, &mut w);
+        if !got.is_empty() && entered_at.is_none() {
+            entered_at = Some((t, data(&ecs, id)));
+        }
+        first.extend(got);
+    }
+    assert_eq!(first, vec![GateEntry { cart: id, keystone }], "one entry, naming the arch");
+    let (_, at_entry) = entered_at.unwrap();
+    assert_eq!(at_entry.cell, BUFFER, "reported as it entered the buffer");
+    assert!(at_entry.speed > 0.0, "before the park (the rider is still seated)");
+    let parked = data(&ecs, id);
+    assert_eq!((parked.cell, parked.speed, parked.run_up), (BUFFER, 0.0, 0), "parked on the buffer, the count cleared");
+    assert!(roll(&mut w, &mut ecs, 100).is_empty(), "a parked cart says nothing more");
+
+    assert!(send(&mut w, &mut ecs, id, AWAY).is_empty(), "rolling out, away from the arch");
+    assert_eq!(data(&ecs, id).cell, run_up(16), "back at the run-up's start");
+    assert_eq!(send(&mut w, &mut ecs, id, TOWARDS_THE_ARCH), vec![GateEntry { cart: id, keystone }], "a second arrival");
+}
+
+/// D11 — only an occupied cart triggers: an empty one rolls the whole run-up into the buffer and parks, and
+/// nothing is reported. The same cart ridden does (the positive control).
+#[test]
+fn an_empty_cart_does_nothing() {
+    let (mut w, mut ecs, keystone) = rig();
+    let id = cart_at(&mut w, &mut ecs, run_up(16), false, TOWARDS_THE_ARCH);
+    assert!(roll(&mut w, &mut ecs, RIDE_TICKS).is_empty(), "an empty cart is no ride");
+    assert_eq!(data(&ecs, id).cell, BUFFER, "though it rolled the run-up and parked under the arch");
+    assert!(send(&mut w, &mut ecs, id, AWAY).is_empty());
+    ecs.insert_one(id, crate::entity::Ridden).unwrap();
+    assert_eq!(send(&mut w, &mut ecs, id, TOWARDS_THE_ARCH), vec![GateEntry { cart: id, keystone }], "ridden, it is");
+}
+
+/// D11 [R2-N2] — the run-up must be rolled: a ridden cart set off from inside it (cell 15, 8 or 1) enters the
+/// buffer moving towards the arch and parks, and nothing is reported. A stop part-way starts the count again.
+/// The controls: from the lamp's cell (16), and from further back along a longer track (the cells beyond the
+/// run-up do not count, the 16 do), it fires.
+#[test]
+fn a_cart_started_inside_the_run_up_does_nothing() {
+    for start in [15, 8, 1] {
+        let (mut w, mut ecs, _) = rig();
+        let id = cart_at(&mut w, &mut ecs, run_up(start), true, TOWARDS_THE_ARCH);
+        assert!(roll(&mut w, &mut ecs, RIDE_TICKS).is_empty(), "set off from run-up cell {start}");
+        assert_eq!(data(&ecs, id).cell, BUFFER, "it still parked under the arch (from {start})");
+    }
+    // A stop part-way: the count starts again, so the rest of the run-up is not enough.
+    let (mut w, mut ecs, keystone) = rig();
+    let id = cart_at(&mut w, &mut ecs, run_up(16), true, TOWARDS_THE_ARCH);
+    for _ in 0..200 {
+        assert!(cart::tick_carts(&mut ecs, &mut w).is_empty());
+        if data(&ecs, id).cell == run_up(4) {
+            break;
+        }
+    }
+    assert_eq!(data(&ecs, id).cell, run_up(4));
+    assert!(data(&ecs, id).run_up >= 12, "it had counted the cells it rolled");
+    ecs.get::<&mut cart::CartData>(id).unwrap().speed = 0.0;
+    assert!(cart::tick_carts(&mut ecs, &mut w).is_empty());
+    assert_eq!(data(&ecs, id).run_up, 0, "a stop starts the count again");
+    assert!(send(&mut w, &mut ecs, id, TOWARDS_THE_ARCH).is_empty(), "the last four cells are not a run-up");
+    // From the lamp's cell: it fires.
+    assert!(send(&mut w, &mut ecs, id, AWAY).is_empty());
+    assert_eq!(send(&mut w, &mut ecs, id, TOWARDS_THE_ARCH), vec![GateEntry { cart: id, keystone }]);
+    // From further back, along a longer straight track: it fires once.
+    let (mut w, mut ecs, keystone) = rig();
+    for k in 17..=24 {
+        let (x, y, z) = run_up(k);
+        w.set_block(x, y, z, crate::rail::TRACK);
+    }
+    assert!(gates::layout_valid(&w, keystone), "a longer straight track with the lamp at cell 16 is valid");
+    let id = cart_at(&mut w, &mut ecs, run_up(24), true, TOWARDS_THE_ARCH);
+    assert_eq!(roll(&mut w, &mut ecs, 2 * RIDE_TICKS), vec![GateEntry { cart: id, keystone }]);
+}
+
+/// Rebuild the rig's run-up as `cells` (in order away from the buffer), the lamp beside the last of them, on
+/// `across` (+x or -x of it).
+fn relay(w: &mut World, cells: &[Cell], lamp: Cell) {
+    for k in 1..=16 {
+        let (x, y, z) = run_up(k);
+        w.set_block(x, y, z, block::AIR);
+    }
+    let (x, y, z) = (BUFFER.0 + 1, BUFFER.1, BUFFER.2 - 16);
+    w.set_block(x, y, z, block::AIR);
+    for &(x, y, z) in cells {
+        w.set_block(x, y, z, crate::rail::TRACK);
+    }
+    w.set_block(lamp.0, lamp.1, lamp.2, block::SIGNAL_LAMP);
+}
+
+/// D11 — the run-up must be at least 16 straight level cells: one of 15 (the lamp beside its last), 20
+/// straight cells with the lamp beside the 15th, a run-up bent half-way, and one that climbs a ramp are not
+/// valid layouts. The arch has no working line (its lamp is dark) and a ridden cart rolled from the far end
+/// into the buffer reports nothing.
+#[test]
+fn a_short_or_bent_run_up_does_nothing() {
+    let (bx, by, bz) = BUFFER;
+    let straight = |n: i32| (1..=n).map(run_up).collect::<Vec<_>>();
+    let mut bent: Vec<Cell> = (1..=8).map(run_up).collect();
+    bent.extend((1..=8).map(|dx| (bx + dx, by, bz - 8)));
+    let mut sloped: Vec<Cell> = (1..=8).map(run_up).collect();
+    sloped.extend((9..=16).map(|k| (bx, by + 1, bz - k)));
+    let cases: [(&str, Vec<Cell>, Cell, Cell); 4] = [
+        ("15 cells", straight(15), (bx + 1, by, bz - 15), run_up(15)),
+        ("lamp at 15 of 20", straight(20), (bx + 1, by, bz - 15), run_up(20)),
+        ("bent", bent, (bx + 8, by, bz - 9), (bx + 8, by, bz - 8)),
+        ("sloped", sloped, (bx + 1, by + 1, bz - 16), (bx, by + 1, bz - 16)),
+    ];
+    for (name, cells, lamp, start) in cases {
+        let (mut w, mut ecs, keystone) = rig();
+        relay(&mut w, &cells, lamp);
+        assert_eq!(gates::layout_of(&w, keystone), None, "{name}: not a valid layout");
+        assert_eq!(gates::working_arch(&w), None, "{name}: no working line, the lamp is dark");
+        assert_eq!(w.gates.line_at(keystone).map(|l| l.destination), Some(NAMED), "{name}: the line is kept");
+        let look = if name == "bent" { Vec3::NEG_X } else { TOWARDS_THE_ARCH };
+        let id = cart_at(&mut w, &mut ecs, start, true, look);
+        assert!(roll(&mut w, &mut ecs, 2 * RIDE_TICKS).is_empty(), "{name}: nothing happens");
+        assert_eq!(data(&ecs, id).cell, BUFFER, "{name}: the cart still rolled into the buffer");
+    }
+}
+
+/// D11 — the buffer must be a terminus under the arch: with the track running on through the arch the cart
+/// does not park there and nothing triggers (and the arch has no working line).
+#[test]
+fn a_through_track_does_not_park_or_trigger() {
+    let (mut w, mut ecs, keystone) = rig();
+    let (bx, by, bz) = BUFFER;
+    for dz in 1..=3 {
+        w.set_block(bx, by, bz + dz, crate::rail::TRACK);
+    }
+    assert_eq!(gates::layout_of(&w, keystone), None, "a through track is not a terminus");
+    assert_eq!(gates::working_arch(&w), None);
+    let id = cart_at(&mut w, &mut ecs, run_up(16), true, TOWARDS_THE_ARCH);
+    assert!(roll(&mut w, &mut ecs, 2 * RIDE_TICKS).is_empty(), "nothing triggers");
+    assert_eq!(data(&ecs, id).cell, (bx, by, bz + 3), "the cart rolled on through the arch, to the end of the track");
+}
+
+/// D11, R-J1a-1 — the layout is checked as one unit: the rig is valid (with the lamp either side of cell 16),
+/// and each part taken away or changed makes it not valid: a post cell, a top-row end, a post that is a
+/// slab, a cell under the keystone filled, the lamp, the buffer's track, a branch off the run-up, the
+/// keystone itself.
+#[test]
+fn the_layout_is_checked_as_one_unit() {
+    let (bx, by, bz) = BUFFER;
+    let (w, _, keystone) = rig();
+    assert_eq!(
+        gates::layout_of(&w, keystone),
+        Some(gates::Layout { keystone, buffer: BUFFER, out: (0, -1), cells: 16 }),
+        "the rig is valid: 16 run-up cells along -z"
+    );
+    let other_side = |w: &mut World| {
+        w.set_block(bx + 1, by, bz - 16, block::AIR);
+        w.set_block(bx - 1, by, bz - 16, block::SIGNAL_LAMP);
+    };
+    let (mut w, _, keystone) = rig();
+    other_side(&mut w);
+    assert!(gates::layout_valid(&w, keystone), "the lamp may stand either side of the first cell");
+    type Break = fn(&mut World);
+    let breaks: [(&str, Break); 10] = [
+        ("a post's foot", |w| w.set_block(BUFFER.0 - 1, BUFFER.1, BUFFER.2, block::AIR)),
+        ("a post's middle", |w| w.set_block(BUFFER.0 + 1, BUFFER.1 + 2, BUFFER.2, block::AIR)),
+        ("a top-row end", |w| w.set_block(BUFFER.0 + 1, BUFFER.1 + 3, BUFFER.2, block::AIR)),
+        ("a slab in a post", |w| w.set_block(BUFFER.0 - 1, BUFFER.1 + 1, BUFFER.2, block::STONE_SLAB)),
+        ("the cell above the buffer", |w| w.set_block(BUFFER.0, BUFFER.1 + 1, BUFFER.2, block::STONE)),
+        ("the cell under the keystone", |w| w.set_block(BUFFER.0, BUFFER.1 + 2, BUFFER.2, block::STONE)),
+        ("the lamp", |w| w.set_block(BUFFER.0 + 1, BUFFER.1, BUFFER.2 - 16, block::AIR)),
+        ("the buffer's track", |w| w.set_block(BUFFER.0, BUFFER.1, BUFFER.2, block::AIR)),
+        ("a branch off the run-up", |w| w.set_block(BUFFER.0 - 1, BUFFER.1, BUFFER.2 - 9, crate::rail::TRACK)),
+        ("the keystone", |w| w.set_block(BUFFER.0, BUFFER.1 + 3, BUFFER.2, block::STONE)),
+    ];
+    for (name, break_it) in breaks {
+        let (mut w, _, keystone) = rig();
+        break_it(&mut w);
+        assert_eq!(gates::layout_of(&w, keystone), None, "{name}");
+    }
+}
+
+// ── A lending host: the server rolls the carts ──────────────────────
+
+/// What a joiner was told of its rides into the Gate (packet 84): the keystones, in order.
+fn gate_entered(client: &ChannelClientTransport) -> Vec<Cell> {
+    let mut out = Vec::new();
+    while let Some(pkt) = client.try_recv_from_server() {
+        if let Some((PacketType::GateEntered, body)) = protocol::deserialize_header(&pkt) {
+            out.push(protocol::safe_deserialize::<crate::gates_wire::GateEnteredPacket>(body).unwrap().keystone());
+        }
+    }
+    out
+}
+
+/// The host's outbox events of a Gate ride, drained.
+fn host_rides(host: &mut crate::sim_lend::OwnedSimParts) -> Vec<(usize, Cell)> {
+    std::mem::take(&mut host.events)
+        .into_iter()
+        .filter_map(|e| match e {
+            SimEvent::GateEntered { slot, keystone } => Some((slot, keystone)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Seat joiner `slot` on a fresh cart at run-up cell 16 of `buffer` (in the host's ECS, which the server
+/// borrows), set it off towards the arch, and roll the lent world until the cart parks. Returns the cart.
+fn joiner_rides(hs: &mut crate::hosted_server::HostedServer, host: &mut crate::sim_lend::OwnedSimParts, slot: usize, buffer: Cell) -> hecs::Entity {
+    let start = up(buffer, 16);
+    let id = cart::spawn_cart(&mut host.ecs, start);
+    let sp = &mut hs.server.players[slot];
+    sp.riding = Some(id);
+    crate::riding::mount(&mut host.ecs, id, &mut sp.ride);
+    assert_eq!(cart::dispatch_cart(&mut host.ecs, &mut host.world, start, TOWARDS_THE_ARCH), Some(id));
+    for _ in 0..RIDE_TICKS {
+        host.lend_tick(hs);
+        if host.ecs.get::<&cart::CartData>(id).unwrap().speed <= 0.0 {
+            break;
+        }
+    }
+    assert_eq!(host.ecs.get::<&cart::CartData>(id).unwrap().cell, buffer, "the cart parked under the arch");
+    assert_eq!(hs.server.players[slot].riding, None, "the park ended the ride");
+    id
+}
+
+/// D11 — walking through the arch does nothing: the joiner the line names walks the whole run-up into the
+/// buffer and stands there, on a lending host, and hears nothing; the host's own seat walking it raises
+/// nothing in its outbox. The control: the same joiner riding a cart over the run-up is told once, with the
+/// keystone (packet 84).
+#[test]
+fn walking_through_the_arch_does_nothing() {
+    let _g = WorldsRootGuard::new("gate-trigger-walk");
+    let (mut hs, mut host) = start_lent("gate-trigger-walk");
+    let buffer = (30, 120, -13);
+    let keystone = build_arch(&mut host.world, buffer);
+    let book = [contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let (rider, out) = join(&mut hs, &mut host, RIDER, 1, false);
+    let slot = out.seated().slot();
+    let _ = gate_entered(&rider);
+    for k in (0..=16).rev() {
+        let at = up(buffer, k);
+        let feet = Vec3::new(at.0 as f32 + 0.5, at.1 as f32, at.2 as f32 + 0.5);
+        hs.server.players[slot].player.pos = feet;
+        hs.server.players[0].player.pos = feet;
+        for _ in 0..13 {
+            host.lend_tick(&mut hs);
+        }
+    }
+    for _ in 0..40 {
+        host.lend_tick(&mut hs);
+    }
+    assert!(gate_entered(&rider).is_empty(), "walking through is no ride");
+    assert!(host_rides(&mut host).is_empty(), "nor for the host's seat");
+    joiner_rides(&mut hs, &mut host, slot, buffer);
+    assert_eq!(gate_entered(&rider), vec![keystone], "riding the run-up in a cart is, once");
+    assert!(host_rides(&mut host).is_empty(), "a joiner's ride is not the host's");
+}
+
+/// D3, D5, D11 — on a lending host, a joiner on a cart through the working arch is told of it only while the
+/// line there names it and it is a current Kin/Kith contact of the host: a joiner the line does not name
+/// hears nothing, and neither does the named one once demoted; the named one, current, is told once. The
+/// host's own seat riding it reaches the host's client through the outbox (slot 0, the keystone), and no
+/// joiner hears of that.
+#[test]
+fn a_joined_rider_hears_the_gate_only_when_the_line_names_them() {
+    let _g = WorldsRootGuard::new("gate-trigger-joined");
+    let (mut hs, mut host) = start_lent("gate-trigger-joined");
+    let buffer = (30, 120, -13);
+    let keystone = build_arch(&mut host.world, buffer);
+    let book = [contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let (named, out) = join(&mut hs, &mut host, RIDER, 1, false);
+    let named_slot = out.seated().slot();
+    let (other, out) = join(&mut hs, &mut host, OTHER, 2, false);
+    let other_slot = out.seated().slot();
+    let _ = (gate_entered(&named), gate_entered(&other));
+
+    // The line does not name OTHER: nothing.
+    let cart = joiner_rides(&mut hs, &mut host, other_slot, buffer);
+    host.ecs.despawn(cart).unwrap();
+    assert!(gate_entered(&other).is_empty(), "a line that is not theirs says nothing");
+    assert!(gate_entered(&named).is_empty(), "nor to anyone else");
+
+    // The host's own seat rides it: its client hears, through the outbox; no joiner does.
+    let start = up(buffer, 16);
+    let cart = cart::spawn_cart(&mut host.ecs, start);
+    let mut ride = crate::riding::RideState::default();
+    crate::riding::mount(&mut host.ecs, cart, &mut ride);
+    assert_eq!(cart::dispatch_cart(&mut host.ecs, &mut host.world, start, TOWARDS_THE_ARCH), Some(cart));
+    for _ in 0..RIDE_TICKS {
+        hs.server.lent_local_seats = vec![crate::sim_mobs::LocalSeat {
+            slot: 0,
+            mount: cart,
+            input: Default::default(),
+            ride,
+            off: None,
+        }];
+        host.lend_tick(&mut hs);
+        if host.ecs.get::<&cart::CartData>(cart).unwrap().speed <= 0.0 {
+            break;
+        }
+    }
+    assert_eq!(host_rides(&mut host), vec![(0, keystone)], "the host's seat, once, to its own client");
+    assert!(gate_entered(&named).is_empty() && gate_entered(&other).is_empty(), "no joiner hears of the host's ride");
+    host.ecs.despawn(cart).unwrap();
+
+    // The named rider, a current contact: told once.
+    let cart = joiner_rides(&mut hs, &mut host, named_slot, buffer);
+    host.ecs.despawn(cart).unwrap();
+    assert_eq!(gate_entered(&named), vec![keystone], "the line names them: told once");
+    assert!(gate_entered(&other).is_empty());
+
+    // Demoted (Ken): the line still names them, but they are not a current contact: nothing.
+    let demoted = [contact(RIDER, Tier::Ken), contact(OTHER, Tier::Kin)];
+    push(&mut hs, &demoted, known());
+    joiner_rides(&mut hs, &mut host, named_slot, buffer);
+    assert!(gate_entered(&named).is_empty(), "a demoted contact hears nothing");
+}

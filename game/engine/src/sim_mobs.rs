@@ -115,6 +115,10 @@ pub enum SimEvent {
     Deaths(crate::sim_death::DeathBatch),
     /// Reserved before machine mutations, drained immediately at that phase.
     Machines(crate::sim_machines::MachineBatch),
+    /// Tier 3 S12a (D11) — the lent world's host seat (`slot` 0) rode a cart into the working arch's buffer
+    /// after a full run-up (`cart::tick_carts`, routed by `GameServer::route_gate_entries`): its client
+    /// holds it as `gates::GateTrigger::Own` for the departure, acted on at the frame boundary.
+    GateEntered { slot: usize, keystone: crate::gates::Cell },
 }
 
 /// The outbox: [`SimEvent`]s in the order the phases made them.

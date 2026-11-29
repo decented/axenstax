@@ -5944,6 +5944,13 @@ impl super::GameState {
                     self.particles.puff(pos, glam::Vec3::Y, 6, self.tick_counter ^ (pet.to_bits().get() << 8));
                 }
                 SimEvent::Machines(batch) => self.apply_machine_batch(batch),
+                // Tier 3 S12a (D11) — the lending server saw the host's own seat ride into the working
+                // arch's buffer after a full run-up: held for the frame boundary (J3b's departure).
+                SimEvent::GateEntered { slot, keystone } => {
+                    if (crate::gates::Seat { slot, local_seats: self.players.len() }).is_host() {
+                        self.gate_trigger = Some(crate::gates::GateTrigger::Own { keystone });
+                    }
+                }
                 SimEvent::Deaths(batch) => {
                     for notice in batch.notices() {
                         match *notice {
@@ -5981,6 +5988,35 @@ impl super::GameState {
                 }
             }
         }
+    }
+
+    /// Tier 3 S12a (D3, D11) — a world this client rolls the carts of (a plain local world; a `--no-lend`
+    /// host's copy keeps no line, so its tick reports none): a cart from `cart::tick_carts`'s entries that
+    /// the host's own seat rides is held for the frame boundary as `GateTrigger::Own`. A second screen seat
+    /// is not the host and rides out nowhere.
+    fn note_gate_entries(&mut self, entries: &[crate::cart::GateEntry]) {
+        let local_seats = self.players.len();
+        for entry in entries {
+            if let Some(slot) = self.players.iter().position(|p| p.riding == Some(entry.cart))
+                && (crate::gates::Seat { slot, local_seats }).is_host()
+            {
+                self.gate_trigger = Some(crate::gates::GateTrigger::Own { keystone: entry.keystone });
+            }
+        }
+    }
+
+    /// Tier 3 S12a (D11) — the gate event for this frame boundary, taken once: the host's own seat's ride
+    /// out of its own world (`GateTrigger::Own`), else the far server's word that this joined client rode
+    /// into the arch whose line names it (`GateTrigger::Far`, packet 84). J3b acts on it here, outside the
+    /// tick (leaving a world tears its hosted server down).
+    // BRIDGE: the departure and the way home (J3b) are its caller; remove the allow then.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn take_gate_trigger(&mut self) -> Option<crate::gates::GateTrigger> {
+        if let Some(own) = self.gate_trigger.take() {
+            return Some(own);
+        }
+        let keystone = self.remote_client.as_mut()?.take_gate_entered()?;
+        Some(crate::gates::GateTrigger::Far { keystone })
     }
 
     /// Local slots remain trusted: after landing this tick's effects and
@@ -8542,7 +8578,8 @@ impl super::GameState {
         // timed cell-to-cell travel + render position instead. The server's on
         // a lent world (D1); `tick_hosted_server` re-runs the ride-along after.
         if self.sim_runs(SimSystem::Carts) {
-            crate::cart::tick_carts(&mut self.ecs, &mut self.world);
+            let entries = crate::cart::tick_carts(&mut self.ecs, &mut self.world);
+            self.note_gate_entries(&entries);
         }
 
         // Ride-along — pin every rider to its seat now that entity physics

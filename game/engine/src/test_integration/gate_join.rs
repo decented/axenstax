@@ -19,19 +19,19 @@ use crate::world::World;
 use glam::Vec3;
 
 /// The rider's secret key, and another contact's.
-const RIDER: [u8; 32] = [0x5A; 32];
-const OTHER: [u8; 32] = [0x5B; 32];
+pub(super) const RIDER: [u8; 32] = [0x5A; 32];
+pub(super) const OTHER: [u8; 32] = [0x5B; 32];
 const NOT_NEEDED: crate::online_admission::Approvals = crate::online_admission::Approvals::NotNeeded;
 /// The host's own seat (local seat 0 of the machine that owns the world).
 const HOST_SEAT: gates::Seat = gates::Seat { slot: 0, local_seats: 1 };
 /// The arch's buffer cell of track, high above any terrain.
 const BUFFER: Cell = (30, 120, -13);
 
-fn persona_of(secret: [u8; 32]) -> [u8; 32] {
+pub(super) fn persona_of(secret: [u8; 32]) -> [u8; 32] {
     nostr::Keys::new(nostr::SecretKey::from_slice(&secret).unwrap()).public_key().to_bytes()
 }
 
-fn contact(secret: [u8; 32], tier: Tier) -> Contact {
+pub(super) fn contact(secret: [u8; 32], tier: Tier) -> Contact {
     Contact {
         pubkey: persona_of(secret),
         display_name: Some("a pet name".into()),
@@ -45,17 +45,17 @@ fn contact(secret: [u8; 32], tier: Tier) -> Contact {
 }
 
 /// The host's book reaches its server as the game loop pushes it.
-fn push(hs: &mut HostedServer, book: &[Contact], blocks: SignetBlocks) {
+pub(super) fn push(hs: &mut HostedServer, book: &[Contact], blocks: SignetBlocks) {
     crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &blocks, &NOT_NEEDED);
 }
 
-fn known() -> SignetBlocks {
+pub(super) fn known() -> SignetBlocks {
     SignetBlocks::Known(Vec::new())
 }
 
 /// A lending host (the shape a host has: an owning host with screen seats is the `--no-lend` bridge, where
 /// the Gate is off): its world lent to its server for every tick.
-fn start_lent(name: &str) -> (HostedServer, OwnedSimParts) {
+pub(super) fn start_lent(name: &str) -> (HostedServer, OwnedSimParts) {
     let (mut hs, host) = super::lent_world::start_prepared_lent(name);
     hs.server.difficulty = crate::survival::Difficulty::Peaceful;
     (hs, host)
@@ -64,8 +64,8 @@ fn start_lent(name: &str) -> (HostedServer, OwnedSimParts) {
 /// An arch as R-J1a-1 has it, with `buffer` its cell of track: a stone floor, a straight run-up of 16
 /// track cells along -z into the buffer, two posts across the track, the keystone (the Gate Arch) at
 /// buffer + (0, 3, 0) with the two cells between clear, and the lamp beside the first run-up cell.
-/// Returns the keystone. (The layout check is J3a's; this rig is meant to pass it.)
-fn build_arch(w: &mut World, (x, y, z): Cell) -> Cell {
+/// Returns the keystone. J3a's layout check (`gates::layout_of`) accepts exactly this, with 16 run-up cells.
+pub(super) fn build_arch(w: &mut World, (x, y, z): Cell) -> Cell {
     for dz in -18..=2 {
         for dx in -2..=2 {
             w.set_block(x + dx, y - 1, z + dz, crate::block::STONE);
@@ -89,7 +89,7 @@ fn build_arch(w: &mut World, (x, y, z): Cell) -> Cell {
 }
 
 /// The host's seat sets the line at `keystone` to `secret`'s persona, through the one setter.
-fn set_line(w: &mut World, keystone: Cell, secret: [u8; 32], book: &[Contact]) {
+pub(super) fn set_line(w: &mut World, keystone: Cell, secret: [u8; 32], book: &[Contact]) {
     crate::gates_host::set_line_from_book(w, HOST_SEAT, keystone, &persona_of(secret), book, &[], &NOT_NEEDED)
         .expect("the host sets a line to a Kin contact");
 }
@@ -100,19 +100,19 @@ fn under_arch(buffer: Cell) -> Vec3 {
 }
 
 /// What a join came to: seated (its initial packets) or refused (the reason and the JoinReject's bytes).
-enum Outcome {
+pub(super) enum Outcome {
     Seated(Box<Seated>),
     Refused { reason: String, packet: Vec<u8> },
 }
 
-struct Seated {
+pub(super) struct Seated {
     accept: protocol::JoinAcceptPacket,
     sync: Option<protocol::InventorySyncPacket>,
     personal: Option<protocol::PersonalSnapshot>,
 }
 
 impl Seated {
-    fn slot(&self) -> usize {
+    pub(super) fn slot(&self) -> usize {
         self.accept.player_index as usize
     }
     fn spawn(&self) -> Vec3 {
@@ -121,7 +121,7 @@ impl Seated {
 }
 
 impl Outcome {
-    fn seated(self) -> Seated {
+    pub(super) fn seated(self) -> Seated {
         match self {
             Outcome::Seated(s) => *s,
             Outcome::Refused { reason, .. } => panic!("refused: {reason}"),
@@ -160,7 +160,7 @@ fn outcome(client: &ChannelClientTransport) -> Outcome {
 
 /// A signed join by `secret` over a bound transport (a twin could be replaced), through one lent tick; a
 /// seated join installs its personal state as a real client does.
-fn join(
+pub(super) fn join(
     hs: &mut HostedServer,
     host: &mut OwnedSimParts,
     secret: [u8; 32],
@@ -413,11 +413,15 @@ fn an_arrival_stands_inside_the_arch_and_keeps_bed_death_and_inventory() {
 
     // A dead life: restored dead, with no override.
     let i = gate.slot();
+    // It dies at its bed, not under the arch: what a death leaves where the body is would fill the arch's
+    // clear cells, and an arch that is not laid out (J3a's `gates::layout_of`) carries no line.
+    hs.server.players[i].player.pos = bed;
     hs.server.players[i].combat.health = 0.0;
     hs.server.players[i].combat.dead = true;
     host.lend_tick(&mut hs);
     host.lend_tick(&mut hs);
     leave(&mut hs, &mut host, c);
+    assert!(gates::layout_valid(&host.world, keystone), "the arch still stands laid out");
     let (_c, out) = join(&mut hs, &mut host, RIDER, 54, true);
     let dead = out.seated();
     let sp = &hs.server.players[dead.slot()];
@@ -426,10 +430,12 @@ fn an_arrival_stands_inside_the_arch_and_keeps_bed_death_and_inventory() {
     assert_eq!(sp.spawn_pos, bed);
 }
 
-/// D7 [R2-7] — when no body can stand on the buffer (its head cell blocked, or no ground under it), a
-/// seated Gate join arrives where a plain join would (a fresh rider: its join spawn). On a lending host
-/// whose arch column the host has streamed out (evicted, read through), the arrival is still under the
-/// arch: "not readable" is not "not loaded".
+/// D7 [R2-7] — when no body can stand on the buffer (no ground under it), a seated Gate join arrives where a
+/// plain join would (a fresh rider: its join spawn). The head cell blocked is no longer an arrival case: the
+/// two cells over the buffer are part of the arch's layout (R-J1a-1, J3a's `gates::layout_of`), so a filled
+/// one takes the line out of work and the Gate join is refused like any other. On a lending host whose arch
+/// column the host has streamed out (evicted, read through), the arrival is still under the arch: "not
+/// readable" is not "not loaded".
 #[test]
 fn a_blocked_arrival_falls_back() {
     let _g = WorldsRootGuard::new("gate-join-blocked");
@@ -438,20 +444,27 @@ fn a_blocked_arrival_falls_back() {
     let book: Vec<Contact> = riders.iter().map(|s| contact(*s, Tier::Kin)).collect();
     push(&mut hs, &book, known());
     let (x, y, z) = BUFFER;
-    let blockers: [(&str, (i32, i32, i32), crate::block::BlockId); 2] =
-        [("the head cell blocked", (x, y + 1, z), crate::block::STONE), ("no ground under the buffer", (x, y - 1, z), crate::block::AIR)];
-    for ((what, cell, id), secret) in blockers.into_iter().zip(riders) {
-        let keystone = build_arch(&mut host.world, BUFFER);
-        set_line(&mut host.world, keystone, secret, &book);
-        host.world.set_block(cell.0, cell.1, cell.2, id);
-        assert!(gates::working_arch(&host.world).is_some(), "{what}: the line still stands");
-        let (_c, out) = join(&mut hs, &mut host, secret, 70 + secret[0], true);
-        let seated = out.seated();
-        let sp = &hs.server.players[seated.slot()];
-        assert_eq!(sp.player.pos, sp.spawn_pos, "{what}: at its join spawn");
-        assert_eq!(seated.spawn(), sp.spawn_pos, "{what}: and the client starts there");
-        assert!(seated.spawn().distance(under_arch(BUFFER)) > 2.0, "{what}: not under the arch");
-    }
+    // The head cell blocked: the arch is not laid out, so there is no line to arrive by.
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, riders[0], &book);
+    host.world.set_block(x, y + 1, z, crate::block::STONE);
+    assert!(!gates::layout_valid(&host.world, keystone), "the head cell blocked: not laid out");
+    assert!(gates::working_arch(&host.world).is_none(), "the line is out of work");
+    let (_c, out) = join(&mut hs, &mut host, riders[0], 70 + riders[0][0], true);
+    assert_eq!(out.refused().0, gates::NO_LINE, "refused like any other Gate join with no line");
+    // No ground under the buffer: the line works, the body cannot stand there.
+    let what = "no ground under the buffer";
+    let secret = riders[1];
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, secret, &book);
+    host.world.set_block(x, y - 1, z, crate::block::AIR);
+    assert!(gates::working_arch(&host.world).is_some(), "{what}: the line still stands");
+    let (_c, out) = join(&mut hs, &mut host, secret, 70 + secret[0], true);
+    let seated = out.seated();
+    let sp = &hs.server.players[seated.slot()];
+    assert_eq!(sp.player.pos, sp.spawn_pos, "{what}: at its join spawn");
+    assert_eq!(seated.spawn(), sp.spawn_pos, "{what}: and the client starts there");
+    assert!(seated.spawn().distance(under_arch(BUFFER)) > 2.0, "{what}: not under the arch");
 
     // A lending host, the arch's column streamed out: read through, the arrival stands.
     drop((hs, host));

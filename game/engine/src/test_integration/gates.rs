@@ -62,16 +62,16 @@ fn set_alice(w: &mut World, cell: Cell) -> u64 {
 
 const NOT_NEEDED: crate::online_admission::Approvals = crate::online_admission::Approvals::NotNeeded;
 
-/// A Gate Arch at `cell`, standing on a Track (the layout stand-in some tests use, below).
+/// A whole arch whose keystone (the Gate Arch) is at `cell`, laid out as D11 and R-J1a-1 have it (J2's rig:
+/// posts, two clear cells, the buffer of track, a 16-cell run-up along -z and its lamp), so its line can work.
 fn arch(w: &mut World, cell: Cell) {
-    w.set_block(cell.0, cell.1 - 1, cell.2, crate::rail::TRACK);
-    w.set_block(cell.0, cell.1, cell.2, block::GATE_ARCH);
+    let keystone = super::gate_join::build_arch(w, gates::buffer_of(cell));
+    assert_eq!(keystone, cell);
 }
 
-/// A stand-in for D11's layout (J3a's): a Track under the arch. Only to show the working arch skips an
-/// arch whose layout is not valid, and keeps its ordinal while it is not.
-fn on_track(w: &World, (x, y, z): Cell) -> bool {
-    w.get_block(x, y - 1, z) == crate::rail::TRACK
+/// The buffer cell of track under the arch at `keystone`: take it away and the layout is not valid.
+fn buffer(keystone: Cell) -> (i32, i32, i32) {
+    gates::buffer_of(keystone)
 }
 
 fn working(w: &World) -> Option<Cell> {
@@ -105,8 +105,9 @@ fn a_world_holds_one_working_arch_without_a_station() {
     // A Gate Arch is the only block a line goes on.
     assert_eq!(gates::set_line(&mut w, (5, Y, 5), ALICE), Err(LineRefusal::NotAnArch));
     // An arch whose layout is not valid is passed over: the next by ordinal works.
-    w.set_block(a.0, a.1 - 1, a.2, block::AIR);
-    assert_eq!(gates::working_arch_by(&w, on_track).map(|(c, _)| c), Some(b), "A's track is gone: B works");
+    let (bx, by, bz) = buffer(a);
+    w.set_block(bx, by, bz, block::AIR);
+    assert_eq!(working(&w), Some(b), "A's track is gone: B works");
     assert_eq!(line(&w, a), Some((ALICE, 0)), "A keeps its line and its ordinal");
 }
 
@@ -200,10 +201,11 @@ fn ordinals_survive_reload_refresh_and_replacement() {
     assert_eq!(working(w), Some(low));
     assert_eq!(gates::set_line(w, third, CERI), Ok(9));
     // Track lost and put back: the arch is passed over meanwhile, and its ordinal stays.
-    w.set_block(low.0, low.1 - 1, low.2, block::AIR);
-    assert_eq!(gates::working_arch_by(w, on_track).map(|(c, _)| c), Some(high));
-    w.set_block(low.0, low.1 - 1, low.2, crate::rail::TRACK);
-    assert_eq!(gates::working_arch_by(w, on_track).map(|(c, _)| c), Some(low), "back on its old turn");
+    let (bx, by, bz) = buffer(low);
+    w.set_block(bx, by, bz, block::AIR);
+    assert_eq!(working(w), Some(high));
+    w.set_block(bx, by, bz, crate::rail::TRACK);
+    assert_eq!(working(w), Some(low), "back on its old turn");
     assert_eq!(line(w, low), Some((CERI, 7)));
     // A load drops a line whose arch has gone (a hand-made field naming a plain cell).
     again.server.try_save().unwrap();
@@ -697,7 +699,7 @@ fn a_piston_does_not_move_an_arch() {
     };
     // A push.
     piston(&mut w, (0, Y, 0));
-    arch(&mut w, (1, Y, 0));
+    w.set_block(1, Y, 0, block::GATE_ARCH);
     let ordinal = set_alice(&mut w, (1, Y, 0));
     crate::piston::extend(&mut w, (0, Y, 0), east);
     assert_eq!(w.get_block(1, Y, 0), block::GATE_ARCH, "the arch is not pushed");
@@ -707,7 +709,7 @@ fn a_piston_does_not_move_an_arch() {
     piston(&mut w, (0, Y, 10));
     w.set_block(1, Y, 10, block::PISTON_HEAD);
     w.set_meta((1, Y, 10), east);
-    arch(&mut w, (2, Y, 10));
+    w.set_block(2, Y, 10, block::GATE_ARCH);
     let ordinal = set_alice(&mut w, (2, Y, 10));
     crate::piston::retract(&mut w, (0, Y, 10), east, true);
     assert_eq!(w.get_block(2, Y, 10), block::GATE_ARCH, "the arch is not pulled");
