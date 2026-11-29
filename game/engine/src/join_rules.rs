@@ -342,6 +342,39 @@ pub fn ready_gate(chosen: Option<[u8; 32]>, verified: [u8; 32], continued: bool)
     })
 }
 
+// ─── A Gate crossing (Tier 3 S12a, D1) ──────────────────────────────────────
+
+/// The limit "railway travel", at a Gate crossing (Tier 3 S12a D10).
+pub const NO_RAILWAY: &str = "Railway travel is switched off on this computer.";
+
+/// Tier 3 S12a (D1) — whether this player may ride a line to `host`: the ordinary contact join's verdict
+/// ([`Arm::OnlineHost`]: "play in other people's worlds", and `host` in this player's book, approved where it
+/// applies), and the limit "railway travel" for the same household and player. Asked when the departing
+/// host's lamp is drawn and at departure; at `Ready` by [`crossing_at_ready`]. The arm the visit keeps is the
+/// plain [`Arm::OnlineHost`]: railway travel turned off later never ends the visit (nor its ride home).
+pub fn crossing_verdict(host: &[u8; 32], here: &Here) -> Result<(), &'static str> {
+    verdict(Arm::OnlineHost { host: *host }, here)?;
+    if capability::allowed(&here.household, &here.me, Limit::Railway) {
+        Ok(())
+    } else {
+        Err(NO_RAILWAY)
+    }
+}
+
+/// Tier 3 S12a (D1 c) — a Gate crossing at `Ready`, read again from the files then: the sign-in it was
+/// checked under (`checked`) must still be the one here, the host the answer verified must be the persona the
+/// line names (a crossing is never a handover, so there is no continued-host exception), and
+/// [`crossing_verdict`] must hold for it.
+pub fn crossing_at_ready(checked: u64, named: [u8; 32], verified: [u8; 32], here: &Here) -> Result<Arm, &'static str> {
+    if checked != here.generation {
+        return Err(SIGN_IN_CHANGED);
+    }
+    if named != verified {
+        return Err(NOT_WHO_YOU_CALLED);
+    }
+    crossing_verdict(&verified, here).map(|()| Arm::OnlineHost { host: verified })
+}
+
 // ─── Live revocation (D-G2b-5, Tier 3 S10a G3b-1) ───────────────────────────
 
 /// What a player whose visit a grown-up's change ended is told (D-G2b-5, verbatim).

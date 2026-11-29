@@ -2179,6 +2179,13 @@ impl HostedServer {
     /// answer an offer with `full` instead of silence. Same arithmetic as the
     /// LAN heartbeat, kept in one place so the two can't disagree.
     #[cfg(not(target_arch = "wasm32"))]
+    /// Tier 3 S12a (D10) — how many remote players are connected now (the slots past the local screen seats
+    /// that are not disconnected): what keeps a departing host from riding a line out from under them.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn remote_connections(&self) -> usize {
+        self.disconnected.iter().skip(self.num_local_players).filter(|d| !**d).count()
+    }
+
     pub fn occupancy(&self) -> (usize, usize) {
         let active = self.disconnected.iter().filter(|d| !**d).count();
         (active, self.num_local_players + self.max_remote_players)

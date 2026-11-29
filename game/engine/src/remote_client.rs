@@ -902,13 +902,23 @@ impl RemoteClient {
         driver: SignDriverFn,
         pinned_op_npub: Option<String>,
     ) -> Self {
+        Self::connect_authed_on_transport_as(transport, player_name, driver, pinned_op_npub, false)
+    }
+
+    /// [`Self::connect_authed_on_transport`], saying whether the join is a Gate crossing (Tier 3 S12a D1, D6:
+    /// `JoinRequestPacket::via_gate`, which the far host checks against its working arch).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn connect_authed_on_transport_as(
+        transport: Box<dyn ClientTransport>,
+        player_name: &str,
+        driver: SignDriverFn,
+        pinned_op_npub: Option<String>,
+        via_gate: bool,
+    ) -> Self {
         log::info!("Joining over an online transport (QUIC, authed)...");
-        Self::from_transport_authed(
-            transport,
-            build_join_request_guest(player_name, 0),
-            driver,
-            pinned_op_npub,
-        )
+        let mut request = build_join_request_guest(player_name, 0);
+        request.via_gate = via_gate;
+        Self::from_transport_authed(transport, request, driver, pinned_op_npub)
     }
 
     /// Connect to a dedicated server over WebSocket as a **guest** — the path a signed-out
@@ -2377,8 +2387,6 @@ impl RemoteClient {
 
     /// Tier 3 S12a (D11): the keystone of the arch the far server last said this client rode into (packet
     /// 84), taken once. `GameState::take_gate_trigger` reads it as `gates::GateTrigger::Far`.
-    // BRIDGE: consumed by the way home (J3b, `GameState::take_gate_trigger`'s caller); remove the allow then.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn take_gate_entered(&mut self) -> Option<crate::gates::Cell> {
         self.gate_entered.take()
     }

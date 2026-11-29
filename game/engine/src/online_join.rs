@@ -130,6 +130,8 @@ pub struct OnlineJoin {
     /// The persona the player chose to call (the contact row's, or the invite's host), set by
     /// the game loop after `start`; compared with the verified host at `Ready` (Tier 3 S10a).
     chosen_host: Option<[u8; 32]>,
+    /// Tier 3 S12a (D1, D6) — a Gate crossing (set by the game loop after `start`, as `chosen_host` is).
+    via_gate: bool,
     /// The sign-in generation the join was checked under (Tier 3 S10a review fix D-R13).
     generation: u64,
     /// The persona the join calls as: the one its preparation was checked for (review fix D-R21).
@@ -250,6 +252,7 @@ impl OnlineJoin {
             phase: Phase::Waiting,
             continuation,
             chosen_host: None,
+            via_gate: false,
             generation: checked.generation(),
             persona: persona_bytes,
         })
@@ -289,6 +292,16 @@ impl OnlineJoin {
     /// Record the persona the player chose to call (Tier 3 S10a; see `join_rules::at_ready`).
     pub(crate) fn choose_host(&mut self, persona: [u8; 32]) {
         self.chosen_host = Some(persona);
+    }
+
+    /// Tier 3 S12a (D1, D6) — mark this join a Gate crossing.
+    pub(crate) fn cross_by_gate(&mut self) {
+        self.via_gate = true;
+    }
+
+    /// Whether this join is a Gate crossing.
+    pub(crate) fn via_gate(&self) -> bool {
+        self.via_gate
     }
 
     /// The persona the join calls as (its preparation's, as checked).

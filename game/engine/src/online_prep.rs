@@ -418,6 +418,10 @@ pub enum OnlineIntent {
         /// Empty for a contact call, which carries no invite; see
         /// [`join_relays`].
         relays: Vec<String>,
+        /// Tier 3 S12a (D1, D6) — a Gate crossing: the host rode a line out of its own world. The join
+        /// request says so (`JoinRequestPacket::via_gate`), and `Ready` asks `join_rules::crossing_at_ready`
+        /// (railway travel too, never a handover). `false` for every other join.
+        via_gate: bool,
     },
 }
 
@@ -751,6 +755,7 @@ mod tests {
             invite: None,
             display_name: "Rowan".to_string(),
             relays: relays.clone(),
+            via_gate: false,
         };
         match intent {
             OnlineIntent::Join { relays: carried, .. } => assert_eq!(carried, relays),
@@ -869,6 +874,7 @@ mod tests {
                 invite: None,
                 display_name: "Rowan".to_string(),
                 relays: Vec::new(),
+                via_gate: false,
             },
             started: Instant::now(),
             rx,
