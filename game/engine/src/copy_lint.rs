@@ -386,8 +386,12 @@ fn markdown_items(label: &str, raw: &str) -> Vec<Item> {
 
 // ─── Rust string-literal extraction (the egui text surfaces) ─────────────
 
-/// Cut `src` at its test module (`#[cfg(test)]` directly followed by `mod`),
-/// so test fixtures that name banned words on purpose are never linted.
+/// Cut `src` at its test module (`#[cfg(test)]` directly followed by an inline
+/// `mod .. {`), so test fixtures that name banned words on purpose are never
+/// linted. A test module declared in its own file (`#[cfg(test)] mod x;`, as
+/// `hosted_server.rs` declares several at its top) is not the cut: the file's
+/// code after it is still linted (S12a fix-2: the far host's inline JoinReject
+/// reasons were not reached).
 fn without_test_module(src: &str) -> &str {
     let mut offset = 0;
     let lines: Vec<&str> = src.split_inclusive('\n').collect();
@@ -395,7 +399,8 @@ fn without_test_module(src: &str) -> &str {
         if line.trim() == "#[cfg(test)]" {
             let next = lines[i + 1..].iter().map(|l| l.trim()).find(|l| !l.is_empty());
             if next.is_some_and(|n| {
-                n.starts_with("mod ") || n.starts_with("pub mod ") || n.starts_with("pub(crate) mod ")
+                (n.starts_with("mod ") || n.starts_with("pub mod ") || n.starts_with("pub(crate) mod "))
+                    && !n.split("//").next().unwrap_or(n).trim_end().ends_with(';')
             }) {
                 return &src[..offset];
             }
@@ -858,6 +863,10 @@ fn every_gate_line_is_reached_by_the_lint() {
         crate::online_prep::NO_ONLINE_KEY,
         // The far host's ordinary refusals, which a crossing shows as its reason too (m9).
         blocked.as_str(),
+        // One inline line each of the connection's failures (`remote_client.rs`) and of the far host's
+        // JoinReject reasons (`hosted_server.rs`): their files are scanned (fix-1 mutation 22).
+        "Personal state wasn't received and applied in time.",
+        "A signed-in player is needed.",
         // The crossing at `Ready` (D1 c), its failure and the way home (D8, D9).
         j::SIGN_IN_CHANGED,
         j::NOT_WHO_YOU_CALLED,
@@ -1019,4 +1028,13 @@ fn ui_scan_bites_on_a_banned_literal() {
     let items = rust_string_literals("fake_ui.rs", src);
     let err = scan("fake surface", &items, BANNED_MONEY_WORDS).expect_err("'earn' in a label");
     assert!(err.contains("fake_ui.rs:1") && err.contains("\"earn\""));
+}
+
+/// S12a fix-2 — the lint stops at a file's inline test module, never at a test module declared in its own
+/// file: what follows such a declaration is still linted.
+#[test]
+fn a_test_module_in_its_own_file_does_not_end_the_lint() {
+    let src = "#[cfg(test)]\nmod pack_tests;\n#[cfg(test)]\nmod shelf_tests; // a note\nfn f() { g(\"after the declaration\"); }\n#[cfg(test)]\nmod tests {\n    fn t() { h(\"a fixture\"); }\n}\n";
+    let texts: Vec<String> = rust_string_literals("fake.rs", src).into_iter().map(|i| i.text).collect();
+    assert_eq!(texts, vec!["after the declaration".to_string()]);
 }
