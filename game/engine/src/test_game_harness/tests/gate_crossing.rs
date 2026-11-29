@@ -831,6 +831,21 @@ fn look_at_lamp(hg: &mut HeadlessGame, lamp: Cell) -> [f32; 3] {
     face
 }
 
+/// Look straight up from where seat 0 stands (a rider seated under the far arch sees its keystone overhead)
+/// for up to `frames` frames with no tick in them: whether "A line to another world." was painted.
+fn hover_painted(h: &mut Home, frames: u32) -> bool {
+    for _ in 0..frames {
+        h.hg.state.players[0].camera.pitch = 1.5;
+        h.hg.state.last_tick = web_time::Instant::now();
+        h.hg.state.tick_accumulator = std::time::Duration::ZERO;
+        h.hg.state.harness_frame();
+        if texts(&h.hg.state).iter().any(|(t, _)| t.contains(crate::gate_lamp::A_LINE_ELSEWHERE)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// D5, R-J3b2-3, J4 (D2, D10, spec B §5.3) — the Signal Lamp is drawn per viewer, with no block light. In the
 /// host's own world the working arch's lamp shows the departure check: GREEN while the host may ride out, RED
 /// once it refuses (the line's contact gone from the book), and dark once the line is cleared; a coloured
@@ -859,7 +874,9 @@ fn game_harness_the_signal_lamp_is_drawn_per_viewer() {
     // read again at once here; the game reads them every two seconds).
     let mirror = crate::contacts::current_mirror_path().expect("the rider's contacts mirror");
     crate::contacts::save_mirror(&mirror, &[]).expect("empty the mirror");
-    h.hg.state.lamp_reads = None;
+    // Two seconds on (the reads are kept, not dropped): the lamp looks at its files, sees the book changed,
+    // and reads them again (m7; fix-1 mutation 16).
+    h.hg.state.lamp_reads.as_mut().expect("the lamp read its files").look_older(crate::gate_travel_game::LOOK_EVERY);
     assert!(matches!(h.hg.state.host_lamp(h.keystone), Err(gate_travel::Refused::Red(_))), "the departure check refuses");
     h.hg.ticks(1);
     assert_eq!(h.hg.state.renderer.gate_lamps(0), &[(lamp, Look::Red)][..], "refused: the lamp is red");
@@ -880,6 +897,15 @@ fn game_harness_the_signal_lamp_is_drawn_per_viewer() {
     h.hg.state.press_arch(0, h.keystone, Some(ArchPress::Set(persona_of(OTHER))));
     assert!(h.hg.state.host_lamp(h.keystone).is_ok(), "the line is set again");
     assert_eq!(h.hg.state.gate_hover_line(h.keystone), None, "the host's own world shows no hover line");
+    // m7 — no seat of this machine in sight of the lamp: nothing is read, and the lamp is not drawn (fix-1
+    // mutation 19). Asked directly, with no tick, so nothing streams round the far-off body.
+    let back = h.hg.state.players[0].player.pos;
+    h.hg.state.players[0].player.pos = back + glam::Vec3::new(4000.0, 0.0, 0.0);
+    h.hg.state.lamp_reads = None;
+    assert_eq!(h.hg.state.own_lamp_look(), None, "out of sight: the lamp is drawn dark");
+    assert!(h.hg.state.lamp_reads.is_none(), "and nothing was read for it");
+    h.hg.state.players[0].player.pos = back;
+    assert_eq!(h.hg.state.own_lamp_look(), Some(Look::Green), "back in sight: green again");
 
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
     let (mut hs, mut host, far_keystone) = far_host("gate-lamp-far");
@@ -889,6 +915,7 @@ fn game_harness_the_signal_lamp_is_drawn_per_viewer() {
         s.renderer.gate_lamps(0) == [(far_lamp, Look::Green)]
     });
     assert_eq!(h.hg.state.gate_hover_line(far_keystone), None, "the rider the line names is not told it runs elsewhere");
+    assert!(!hover_painted(&mut h, 20), "and no hover line is painted at the arch overhead");
     let book = [contact(RIDER, Tier::Kin), contact(THIRD, Tier::Kin)];
     push(&mut hs, &book, known());
     set_line(&mut host.world, far_keystone, THIRD, &book);
@@ -896,6 +923,7 @@ fn game_harness_the_signal_lamp_is_drawn_per_viewer() {
         s.renderer.gate_lamps(0) == [(far_lamp, Look::Amber)]
     });
     assert_eq!(h.hg.state.gate_hover_line(far_keystone), Some(crate::gate_lamp::A_LINE_ELSEWHERE), "a visitor reads that it runs elsewhere");
+    assert!(hover_painted(&mut h, 60), "the hover line is painted at the arch overhead (j4-11): {:?}", texts(&h.hg.state));
     gates::clear_line(&mut host.world, far_keystone).expect("the far host clears its line");
     until(&mut h, Some((&mut hs, &mut host)), "the far lamp is dark", |s| s.renderer.gate_lamps(0).is_empty());
     assert_eq!(h.hg.state.gate_hover_line(far_keystone), None, "no line: no hover line");

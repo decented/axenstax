@@ -59,6 +59,16 @@ impl LampReads {
     }
 }
 
+#[cfg(test)]
+impl LampReads {
+    /// Test only: as if the files were last looked at `by` earlier, so the next read looks at them again.
+    pub(crate) fn look_older(&mut self, by: std::time::Duration) {
+        if let Some(at) = self.fresh.looked_at.checked_sub(by) {
+            self.fresh.looked_at = at;
+        }
+    }
+}
+
 /// m7 — how often the lamp looks whether its files changed, and the longest it keeps a read even when none
 /// did (the book and the household's limits also move with the clock: a Signet snapshot goes stale, a
 /// grant's window closes). Presentation only: the ride out asks again, fresh (`host_lamp`).
