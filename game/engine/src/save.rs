@@ -4930,12 +4930,16 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // a forked copy is a new world, and duplicating them would breach H3. Nor the
     // authority's records (`authority/`): they bind the source's chunks and hold its
     // players' keys, and a fork's own first persist writes its own.
-    copy_dir_recursive(&source_dir, &dest_dir, &["handover", crate::authority_checkpoint::RECORDS_DIR])
-        .map_err(|e| format!("fork copy: {e}"))?;
     // Tier 3 S12a (D14): a fork starts unowned, so another owner can claim it; the lines (field 68) name the
-    // source host's contacts and stay behind, in `world.dat` and in the recoverable autosave alike. A copy
-    // that cannot be scrubbed is removed, never left playable with the lines in it.
-    if let Err(e) = scrub_lines_in_copy(&dest_dir) {
+    // source host's contacts and stay behind, in `world.dat` and in the recoverable autosave alike. So no
+    // save file is copied raw: the two the fork keeps are decoded and scrubbed into it, one that does not
+    // decode is left out, and so is every other copy of one (a quarantined `*.corrupt-*` copy, a stray
+    // `world.dat*.tmp`). A copy that cannot be scrubbed is removed, never left playable with the lines in it.
+    copy_dir_filtered(&source_dir, &dest_dir, &["handover", crate::authority_checkpoint::RECORDS_DIR], &|rel| {
+        fork_leaves_out(rel)
+    })
+    .map_err(|e| format!("fork copy: {e}"))?;
+    if let Err(e) = scrub_lines_into(&source_dir, &dest_dir) {
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(format!("fork copy: {e}"));
     }
@@ -5005,16 +5009,37 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     Ok(new_folder)
 }
 
-/// Tier 3 S12a (D14) — drop the lines (field 68) from a copied world folder's `world.dat` and
-/// `autosave/world.dat`. A file that holds none is left byte for byte; one that does not decode is left too
-/// (no reader can open it, so none can read a line from it).
+/// Tier 3 S12a (D14) — the two save files a fork carries: `world.dat` and the recoverable autosave.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn scrub_lines_in_copy(dir: &std::path::Path) -> Result<(), String> {
-    for rel in ["world.dat", "autosave/world.dat"] {
-        let path = dir.join(rel);
-        let Ok(bytes) = fs::read(&path) else { continue };
-        let Ok(mut save) = read_world_save(&bytes) else { continue };
+const FORKED_SAVES: [&str; 2] = ["world.dat", "autosave/world.dat"];
+
+/// Tier 3 S12a (D14) — what a fork's raw copy leaves out (`rel` relative to the world folder): the two save
+/// files (they reach the fork only through [`scrub_lines_into`]), every quarantined copy (`*.corrupt-*`) and
+/// any other save file beside them (`world.dat*`, a stray `.tmp` of one), none of which is decoded and
+/// scrubbed.
+#[cfg(not(target_arch = "wasm32"))]
+fn fork_leaves_out(rel: &std::path::Path) -> bool {
+    let name = rel.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    name.contains(".corrupt-") || name.starts_with("world.dat")
+}
+
+/// Tier 3 S12a (D14) — write `src`'s `world.dat` and `autosave/world.dat` into the fork `dst` without the
+/// lines (field 68). A file that holds none goes over byte for byte; one that does not decode is left out
+/// (fail closed: its bytes might hold a line no scrub could reach).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn scrub_lines_into(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    for rel in FORKED_SAVES {
+        let Ok(bytes) = fs::read(src.join(rel)) else { continue };
+        let Ok(mut save) = read_world_save(&bytes) else {
+            log::warn!("fork: {rel} does not decode, so it is left out of the copy");
+            continue;
+        };
+        let path = dst.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
         if save.gates.is_none() {
+            write_atomic(&path, &bytes)?;
             continue;
         }
         crate::gates::scrub(&mut save.gates);
@@ -5535,20 +5560,42 @@ fn dir_size(path: &std::path::Path) -> u64 {
 /// Recursively copy a directory.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path, skip_top: &[&str]) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        if skip_top.iter().any(|n| entry.file_name() == *n) {
-            continue;
+    copy_dir_filtered(src, dst, skip_top, &|_| false)
+}
+
+/// Recursively copy a directory, leaving out the top-level entries named in `skip_top` and every file whose
+/// path relative to `src` `leave_out` picks.
+#[cfg(not(target_arch = "wasm32"))]
+fn copy_dir_filtered(
+    src: &std::path::Path,
+    dst: &std::path::Path,
+    skip_top: &[&str],
+    leave_out: &dyn Fn(&std::path::Path) -> bool,
+) -> std::io::Result<()> {
+    fn walk(
+        src: &std::path::Path,
+        dst: &std::path::Path,
+        rel: &std::path::Path,
+        skip_top: &[&str],
+        leave_out: &dyn Fn(&std::path::Path) -> bool,
+    ) -> std::io::Result<()> {
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            if skip_top.iter().any(|n| entry.file_name() == *n) {
+                continue;
+            }
+            let rel = rel.join(entry.file_name());
+            let dest_path = dst.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                walk(&entry.path(), &dest_path, &rel, &[], leave_out)?;
+            } else if !leave_out(&rel) {
+                fs::copy(entry.path(), &dest_path)?;
+            }
         }
-        let dest_path = dst.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir_recursive(&entry.path(), &dest_path, &[])?;
-        } else {
-            fs::copy(entry.path(), &dest_path)?;
-        }
+        Ok(())
     }
-    Ok(())
+    walk(src, dst, std::path::Path::new(""), skip_top, leave_out)
 }
 
 /// Format current time as ISO 8601.

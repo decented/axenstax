@@ -322,6 +322,55 @@ fn lines_are_scrubbed_from_every_copy_another_owner_can_hold() {
     }
 }
 
+/// Every file under `dir`, at any depth, with its bytes.
+fn every_file(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(every_file(&path));
+        } else {
+            out.push((path.clone(), std::fs::read(&path).unwrap()));
+        }
+    }
+    out
+}
+
+/// D14 (m6, fail closed) — a fork never copies a save file it cannot decode and scrub: a world whose
+/// recoverable autosave does not decode (its bytes still holding ALICE's persona), with quarantined copies of
+/// its save (`world.dat.corrupt-*`, one in the autosave too) and a stray `world.dat.tmp`, all holding the
+/// line, forks with no file anywhere in the fork holding the persona. The undecodable autosave and every
+/// other copy are left out; the fork's own `world.dat` is there, scrubbed (the positive control: the copy
+/// still happened).
+#[test]
+fn a_fork_leaves_out_a_save_file_it_cannot_decode() {
+    let _g = WorldsRootGuard::new("gates-fork-fail-closed");
+    owned_world_with_a_line("w");
+    let own = world_dat("w");
+    assert!(holds(&own, &ALICE));
+    let dir = world_dir("w");
+    let mut broken = vec![0xFF_u8; 64];
+    broken.extend_from_slice(&ALICE);
+    broken.extend_from_slice(&[0xFF; 64]);
+    assert!(save::read_world_save(&broken).is_err(), "the planted autosave does not decode");
+    std::fs::create_dir_all(dir.join("autosave")).unwrap();
+    std::fs::write(dir.join("autosave").join("world.dat"), &broken).unwrap();
+    std::fs::write(dir.join("autosave").join("world.dat.corrupt-1700000000"), &own).unwrap();
+    std::fs::write(dir.join("world.dat.corrupt-1700000000"), &own).unwrap();
+    std::fs::write(dir.join("world.dat.tmp"), &own).unwrap();
+    save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
+
+    let fork = save::fork_world("w", "W").expect("the world forks");
+    let files = every_file(&world_dir(&fork));
+    assert!(files.iter().any(|(p, _)| p.ends_with("world_meta.json")), "the fork was made: {files:?}");
+    for (path, bytes) in &files {
+        assert!(!holds(bytes, &ALICE), "no persona in the fork's {}", path.display());
+    }
+    assert_eq!(save::read_world_save(&world_dat(&fork)).unwrap().gates, None, "the fork's own save, scrubbed");
+    assert!(!world_dir(&fork).join("autosave").join("world.dat").exists(), "the undecodable autosave is left out");
+    assert_eq!(std::fs::read(dir.join("autosave").join("world.dat")).unwrap(), broken, "the source is untouched");
+}
+
 // ── A `--no-lend` host ──────────────────────────────────────────────
 
 /// D13 [R2-N1, R2-14] — a two-world `--no-lend` host (a BRIDGE) has no Gate: its worlds sleep, so no line is
