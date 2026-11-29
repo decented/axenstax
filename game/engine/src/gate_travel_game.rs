@@ -188,7 +188,13 @@ impl crate::GameState {
         ));
     }
 
+    /// [`gate_travel::IN_YOUR_LIST`], said where the player is (m3): in the lobby (where Go back is pressed,
+    /// and which draws no toast) as its notice; in a world (a ride home that cannot go home) as a toast.
     fn say_in_your_list(&mut self) {
+        if let crate::GameMode::Menu(menu) = &mut self.mode {
+            menu.notice = Some(gate_travel::IN_YOUR_LIST.to_string());
+            return;
+        }
         self.toast = Some((
             gate_travel::IN_YOUR_LIST.to_string(),
             web_time::Instant::now() + std::time::Duration::from_secs(8),

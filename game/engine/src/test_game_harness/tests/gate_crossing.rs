@@ -901,3 +901,36 @@ fn game_harness_the_signal_lamp_is_drawn_per_viewer() {
     assert_eq!(h.hg.state.gate_hover_line(far_keystone), None, "no line: no hover line");
     finish();
 }
+
+/// m3 (D9) — Go back that can no longer go back says why where the player is: a crossing to a host who never
+/// answers closes in the list; the world left is then deleted; Go back reopens nothing, the Travelling screen
+/// goes, and the lobby's own notice (the lobby draws no toast) shows "Your world is in your world list."
+/// many frames later. (A Transit that stops surviving, a sign-out or persona switch, is cleared by
+/// `poll_online` first, so the screen is gone before Go back can be pressed.)
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_go_back_that_cannot_go_back_says_why_in_the_list() {
+    let mut h = at_home("gate-no-way-back");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    ride_out(&mut h, &hub);
+    until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
+    h.hg.state.online_join.as_mut().unwrap().1 = Instant::now() - crate::online_join::ANSWER_TIMEOUT - Duration::from_secs(1);
+    until(&mut h, None, "the crossing closes", |s| matches!(s.crossing, Some(Crossing::Closed { .. })));
+    let seen = painted_until(&mut h.hg.state, &[gate_travel::LINE_CLOSED, ui::GO_BACK]);
+    assert!(seen.iter().any(|t| t == ui::GO_BACK), "Go back is offered: {seen:?}");
+    assert!(!seen.iter().any(|t| t.contains(gate_travel::IN_YOUR_LIST)), "the control: not yet said: {seen:?}");
+    std::fs::remove_dir_all(crate::save::world_dir(&h.home)).unwrap();
+    assert!(!crate::save::world_exists(&h.home));
+    click(&mut h.hg.state, ui::GO_BACK);
+    for _ in 0..30 {
+        h.hg.state.harness_frame();
+    }
+    let seen: Vec<String> = texts(&h.hg.state).into_iter().map(|(t, _)| t).collect();
+    assert!(seen.iter().any(|t| t.contains(gate_travel::IN_YOUR_LIST)), "the lobby says where the world is: {seen:?}");
+    let s = &h.hg.state;
+    assert!(matches!(s.mode, GameMode::Menu(_)), "still in the list");
+    assert!(s.crossing.is_none() && s.transit.is_none(), "the screen and the Transit are gone");
+    assert!(s.pending_menu_action.is_none(), "nothing is opened");
+    assert!(!crate::save::world_exists(&h.home), "no world is made fresh");
+    finish();
+}
