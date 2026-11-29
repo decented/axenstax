@@ -17850,6 +17850,7 @@ impl super::GameState {
                                     continue;
                                 }
                                 if self.players[pidx].inventory.add_item(plan_stack).is_none() {
+                                    let paper = self.players[pidx].take_one_for(hand);
                                     #[cfg(not(target_arch = "wasm32"))]
                                     if let Some(prepared) = prepared {
                                         self.world.plan_tables.record(prepared);
@@ -17860,7 +17861,6 @@ impl super::GameState {
                                         let entry = crate::folio::entry_for(&folio_copy, folio_copy.mark, &self.world.plan_tables);
                                         crate::folio::record(&crate::data_dir::data_root(), crate::plan_tables::seat_owner(pidx), entry);
                                     }
-                                    let paper = self.players[pidx].take_one_for(hand);
                                     // C3c-3a — the server mirrors the mint on its
                                     // copy of our window: the Plan's marker
                                     // placeholder lands, then the paper goes.
