@@ -5557,8 +5557,8 @@ fn dir_size(path: &std::path::Path) -> u64 {
     total
 }
 
-/// Recursively copy a directory.
-#[cfg(not(target_arch = "wasm32"))]
+/// Recursively copy a directory (test fixtures; a fork copies through [`copy_dir_filtered`]).
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path, skip_top: &[&str]) -> std::io::Result<()> {
     copy_dir_filtered(src, dst, skip_top, &|_| false)
 }
