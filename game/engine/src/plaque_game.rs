@@ -55,6 +55,10 @@ impl crate::GameState {
         let seat = Seat::local(&mut self.players[pidx], pidx, mode);
         let web = seat.web;
         match plan_copy::quote(&mut self.world, &seat, cell) {
+            // Tier 3 S11 H4 (decision 12) — a refused mark's plaque stops offering copies: the list read again
+            // each frame the window is drawn (bounded, 64 KiB), and again at the press (`take_plaque_copy`).
+            #[cfg(not(target_arch = "wasm32"))]
+            Ok(_) if self.refuses_plaque_now(cell) => CopyOffer::Line(crate::refused_marks::REFUSED_HERE),
             Ok(quote) => CopyOffer::Button(quote),
             Err(CopyRefusal::NotNow) if !plan_copy::offered(pidx, web) => CopyOffer::Line(plan_copy::FIRST_PLAYER_ONLY),
             Err(CopyRefusal::NotNow) => CopyOffer::Nothing,
@@ -66,8 +70,24 @@ impl crate::GameState {
     /// says nothing), and the window stays open to redraw what is now true.
     pub(crate) fn take_plaque_copy(&mut self, pidx: usize, cell: (i32, i32, i32), shown: plan_copy::Shown) -> Result<(), CopyRefusal> {
         let mode = self.play_mode;
+        // Tier 3 S11 H4 (decision 12) — at the copy action, before any payment, against the refused marks as
+        // they are now (read again: an open window keeps no stale answer). Its own mark or a carried ancestor's.
+        #[cfg(not(target_arch = "wasm32"))]
+        let refused = self.refuses_plaque_now(cell);
         let seat = Seat::local(&mut self.players[pidx], pidx, mode);
+        #[cfg(not(target_arch = "wasm32"))]
+        let taken = if refused {
+            Err(CopyRefusal::RefusedMark)
+        } else {
+            plan_copy::take_local(&mut self.world, &self.registry, seat, cell, shown)
+        };
+        #[cfg(target_arch = "wasm32")]
         let taken = plan_copy::take_local(&mut self.world, &self.registry, seat, cell, shown);
+        // Tier 3 S11 H3b-1 (decision 8) — a plaque copy enters the folio of the seat that took it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if taken.is_ok() {
+            crate::folio::note_plaque_copy(&mut self.world, cell, &crate::data_dir::data_root(), crate::plan_tables::seat_owner(pidx));
+        }
         if let Err(refusal) = taken {
             let words = refusal.words();
             if !words.is_empty() {
@@ -101,6 +121,8 @@ impl crate::GameState {
             && !crate::nostrich_vow::is_vow_active(self.players[pidx].nostrich_vow.as_ref());
         // Living world Tier 2 S4 — the build counts live on the machine that owns the world.
         let counts = plaque.as_ref().and_then(|p| p.chain.last()).map(|own| self.world.plan_builds.counts(&own.plan_hash));
+        // Tier 3 S11 H2 — who drew this design here, who holds its mark, and the seat's claim.
+        let maker = self.plaque_maker(pidx, cell);
         let view = PlaqueView {
             plaque: plaque.as_ref(),
             tip_eligible,
@@ -108,6 +130,9 @@ impl crate::GameState {
             procgen_source: self.world.procgen_plaque_sources.contains(&cell),
             counts,
             offer,
+            maker_lines: maker.lines,
+            claim: maker.claim.is_some(),
+            refuse: self.refuse_offer(pidx, cell),
         };
         // What the seat was shown: the live button its window drew in the last frame it was drawn, never the
         // offer made now. The pointer's press (recorded on its down edge, or a one-frame click) and A on the
@@ -132,8 +157,55 @@ impl crate::GameState {
             PlaqueDialogOutcome::TakeCopy(shown) => {
                 let _ = self.take_plaque_copy(pidx, cell, shown);
             }
+            PlaqueDialogOutcome::ShowMine => {
+                if let Some((mark, design)) = maker.claim {
+                    self.press_show_this_is_mine(pidx, mark, design);
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            PlaqueDialogOutcome::RefuseMark => {
+                if let Some(key) = plaque.as_ref().and_then(|p| p.mark)
+                    && self.may_refuse_marks(pidx)
+                {
+                    let said = self.refuse_mark(crate::refused_marks::Refusal::Key(key));
+                    self.toast = Some((said.to_string(), web_time::Instant::now() + web_time::Duration::from_secs(3)));
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            PlaqueDialogOutcome::RefuseMark => {}
             PlaqueDialogOutcome::InProgress | PlaqueDialogOutcome::TipLink(_) => {}
         }
         outcome
+    }
+
+    /// Tier 3 S11 H4 (decision 12) — is a copy of the plaque at `cell` refused by this world's list as it is now
+    /// (read again; past its bound or unreadable, the last good list)?
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn refuses_plaque_now(&mut self, cell: (i32, i32, i32)) -> bool {
+        let path = self.refused_marks_path();
+        self.refused_marks.now(&path).refuses_plaque(&self.world, cell)
+    }
+
+    /// Tier 3 S11 H4 (decision 12) — may seat `pidx` refuse marks in this world? The host: seat 0 of a game that
+    /// is not joined to someone else's.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn may_refuse_marks(&self, pidx: usize) -> bool {
+        pidx == 0 && !self.joined()
+    }
+
+    /// The "Refuse this mark" button for seat `pidx` at the plaque at `cell`: the host, a plaque that carries a
+    /// mark, and that mark not refused already.
+    fn refuse_offer(&self, pidx: usize, cell: (i32, i32, i32)) -> Option<&'static str> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let key = self.world.architect_plaques.get(&cell).and_then(|p| p.mark)?;
+            (self.may_refuse_marks(pidx) && !self.refused_marks.last().refuses_key(&key))
+                .then_some(crate::refused_marks::REFUSE_THIS_MARK)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (pidx, cell);
+            None
+        }
     }
 }

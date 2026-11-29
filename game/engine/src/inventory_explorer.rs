@@ -72,6 +72,7 @@ impl ExplorerState {
 }
 
 /// What the egui draw call wants the caller to do this frame.
+#[allow(clippy::large_enum_variant)] // an `Item` holds a whole `PlanData` (Tier 3 S11 added its mark key); short-lived, not stored
 #[derive(Clone, Debug)]
 pub enum ExplorerOutcome {
     /// Dialog still rendering, no terminal action.

@@ -36,6 +36,10 @@ pub enum CopyRefusal {
     NoPaper,
     /// The Plan store could not write the body: nothing is taken, and a retry can succeed.
     NotSaved,
+    /// Tier 3 S11 H4 (decision 12) — the plaque's mark, or an ancestor's, is on the host's refused list
+    /// (asked at the copy action, before payment). Native only: the web reads no marks.
+    #[cfg(not(target_arch = "wasm32"))]
+    RefusedMark,
 }
 
 impl CopyRefusal {
@@ -51,6 +55,8 @@ impl CopyRefusal {
             CopyRefusal::LookAgain => "This changed while you were looking. Look again.",
             CopyRefusal::NoPaper => "You need Blueprint Paper",
             CopyRefusal::NotSaved => "The Plan could not be saved on this computer.",
+            #[cfg(not(target_arch = "wasm32"))]
+            CopyRefusal::RefusedMark => crate::refused_marks::REFUSED_HERE,
         }
     }
 }
@@ -85,7 +91,7 @@ impl<'a> Seat<'a> {
 
     /// Decision 7 and 9 — a seat that may take a copy at all: offered, alive and not a Spectator (a Spectator
     /// has no inventory access, Spec 05). Adventure takes one as Survival and Creative do.
-    fn may_take(&self) -> bool {
+    pub(crate) fn may_take(&self) -> bool {
         offered(self.index, self.web) && !self.slot.is_dead() && !self.mode.is_spectator()
     }
 }
@@ -209,8 +215,8 @@ fn take_one(cell: &mut Option<ItemStack>) {
 }
 
 /// Take the one paper at `at`. A grid debit recomputes the crafting result, as the window helper does
-/// (`joiner_actions::take_owed_held`).
-fn debit(slot: &mut PlayerSlot, at: PaperAt) {
+/// (`joiner_actions::take_owed_held`). Shared with the Drafting Table's action (`drafting`, decision 9).
+pub(crate) fn debit(slot: &mut PlayerSlot, at: PaperAt) {
     match at {
         PaperAt::Bag(i) => {
             let mut cell = slot.inventory.take_slot(i);
@@ -261,6 +267,8 @@ pub fn take_local(
     if crate::plan::marker(&body) != shown.marker {
         return Err(CopyRefusal::LookAgain);
     }
+    // Tier 3 S11 (T1, ruling R-H3b1-2) — the mark rides the item: the copy carries the plaque row's mark key.
+    let body = with_plaque_mark(world, cell, body);
     if slot.inventory.free_slot_count() == 0 {
         return Err(CopyRefusal::NoRoom);
     }
@@ -279,6 +287,19 @@ pub fn take_local(
     let left = slot.inventory.add_item(ItemStack { item: Item::Plan(body), count: 1 });
     debug_assert!(left.is_none(), "room was judged before payment");
     Ok(())
+}
+
+/// Tier 3 S11 (T1, T2; ruling R-H3b1-2) — a copy of the plaque at `cell`, `body` being the keep's (washed,
+/// unmarked) body, as the seat holds it: carrying the plaque row's mark key when this world's `plan_marks` row
+/// for that key signed this body's design (setting the key keeps the design hash: the keep's body is already
+/// at the marked version; a version-1 body would change its design, so it stays unmarked). Otherwise as it is.
+pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanData) -> PlanData {
+    let Some(key) = world.architect_plaques.get(&cell).and_then(|p| p.mark) else { return body };
+    let mut marked = body.clone();
+    marked.set_mark(key);
+    let design = crate::plan_wash::design_hash(&marked);
+    let signed = world.plan_tables.marks.get(&key).is_some_and(|row| row.design_hash == design);
+    if signed && design == crate::plan_wash::design_hash(&body) { marked } else { body }
 }
 
 /// Decision 6 — the body bound to the plaque at `cell`, inflated and checked (decision 2): it must inflate

@@ -380,6 +380,12 @@ impl GameServer {
             e.bytes(&b.marker);
             e.bytes(&b.body);
         }
+        // Tier 3 S11 — the two Plan tables (fields 66 and 67) as a save would write them: present or not,
+        // then each table's encoded rows (sorted maps, canonical; a sleeping world's as it loaded them).
+        for table in [crate::plan_tables::capture_makers(w), crate::plan_tables::capture_marks(w)] {
+            e.u8(u8::from(table.is_some()));
+            e.bytes(&table.unwrap_or_default().rows);
+        }
         // Free provenance (S3 fills it): a sorted map of 4,096-bit masks.
         e.u64(w.free_cells.len() as u64);
         for (cell, mask) in &w.free_cells {

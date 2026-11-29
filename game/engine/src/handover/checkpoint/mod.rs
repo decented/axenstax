@@ -52,6 +52,11 @@ fn validate_metadata(meta: &WorldMeta) -> Result<()> {
     }
     Ok(())
 }
+/// The neutral-copy check, its refusal as text (Tier 3 S11's handover test).
+#[cfg(test)]
+pub(crate) fn validate_neutral_for_tests(save: &WorldSave) -> std::result::Result<(), String> {
+    validate_neutral(save).map_err(|e| format!("{e:?}"))
+}
 fn validate_neutral(save: &WorldSave) -> Result<()> {
     if save.local_personal.is_some() || !save.players.is_empty()
         || save.player_offhands.is_some()
@@ -88,6 +93,8 @@ fn validate_neutral(save: &WorldSave) -> Result<()> {
         || save.block_authors.as_ref().is_some_and(|a| a.has_seat_keys())
         // Tier 3 §11.2: likewise a Place's founder, member, pending and lighter keys.
         || crate::places_save::names_a_seat(&save.places)
+        // Tier 3 S11: a maker row's seat key (`plan_tables::neutralise` turns every one into nobody).
+        || crate::plan_tables::names_a_seat(&save.plan_makers)
         // Tier 3 S6a field 65 (`plan_keep`): bodies and plaque bindings name no seat, so there is
         // nothing here to map. Its bodies are washed by the pack (`pack::pack_snapshot`, review finding 6).
         || !save.raid_kills.is_empty()

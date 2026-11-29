@@ -815,6 +815,10 @@ pub struct World {
     /// is entered. Emptied by [`World::clear`] (the role stays); a generation twin starts with an empty one.
     /// In memory only until S6a step F2 saves it.
     pub plan_keep: crate::plan_keep::PlanKeep,
+    /// Tier 3 S11 (decisions 2, 3, 15) — who first drew each design here and each mark's signed row
+    /// (`plan_tables`, `WorldSave` fields 66 and 67), held by the keep's role. Emptied by [`World::clear`];
+    /// a generation twin starts with empty ones.
+    pub plan_tables: crate::plan_tables::PlanTables,
     /// Spec 40 §5 (2026-06-18) — world cells to skip when meshing (render-only:
     /// block DATA is untouched, so raycast / charging / collapse / save are all
     /// unaffected). Used to hide a block while it's blown up in the Workshop so
@@ -1086,6 +1090,7 @@ impl World {
             beacon_browse_cache: Vec::new(),
             procgen_plaque_sources: ahash::AHashSet::new(),
             plan_keep: crate::plan_keep::PlanKeep::default(),
+            plan_tables: crate::plan_tables::PlanTables::default(),
             render_hidden: ahash::AHashSet::new(),
             brigand_hideouts: AHashMap::new(),
             salt_licks: ahash::AHashSet::new(),
@@ -2394,6 +2399,8 @@ impl World {
         self.procgen_plaque_sources.clear();
         // Tier 3 S6a — the kept Plans and their bindings go with the plaque rows; the role is the session's.
         self.plan_keep.clear();
+        // Tier 3 S11 — and the two Plan tables.
+        self.plan_tables.clear();
         self.brigand_hideouts.clear();
         self.bounties.clear();
         self.bounty_next_id = 0;

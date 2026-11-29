@@ -2803,6 +2803,9 @@ pub(crate) fn route_dialog_result(
             // Handled upstream in poll_dialog (needs &mut self for world-list
             // refresh), exactly like WorldToImport. A clear no-op here.
         }
+        FileDialogResult::PlanSaved(_) | FileDialogResult::PlanToOpen(_) => {
+            // Tier 3 S11 H3b-2 — handled by the game's own Plan file poll (`plan_file_game`).
+        }
     }
     true // dialog is done after one result
 }

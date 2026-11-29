@@ -307,6 +307,7 @@ identity above):
 | `AXENSTAX_ALLOW_GUESTS` (or `--allow-guests`) | `0` | `1` ⇒ also admit anonymous guests. Unset, **only players with a verified Signet identity may join**. The flag may stand alone (`--allow-guests`) or take a value (`--allow-guests 1`, `--allow-guests=0`; `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`) — a falsy value keeps sign-in required, and any other value refuses to start |
 | `AXENSTAX_STANDING_DEEDS` (or `--standing-deeds`) | `2` | How many different deeds make a guest of a place (1 to 4; a world with a turn, Tier 3 spec §7.2). The command line wins over the environment. Anything but a whole number from 1 to 4 refuses to start. A server policy, never written into a world |
 | `AXENSTAX_WHITELIST` | _(unset)_ | Comma-separated npubs allowed to join. A non-blank value turns the allowlist on, which **implies** sign-in |
+| `AXENSTAX_PLANS_FROM_OUTSIDE` (or `--plans-from-outside`) | `host` | Who may bring a Plan in from outside this world (a Plan file, or a draw from a player's own folio): `host`, `members` (your contacts at Kin or Kith, and the seats on this computer) or `anyone`. Write the flag with its value as a second word (`--plans-from-outside members`). The command line wins over the environment. Any other word, or the flag with no value, refuses to start. A server policy, never written into a world. It never limits saving a Plan to a file. See "Plans from outside" below |
 
 **Sign-in is required by default** (since 2026-10-06). The old
 `AXENSTAX_REQUIRE_SIGNIN` / `--require-signin` switch is no longer read — it is
@@ -363,6 +364,43 @@ are refused.
 
 **Age gates are not yet enforced** — that needs a verifiable Signet *age* credential
 (the engine today only carries the kind-31000 display-name credential).
+
+---
+
+## Plans from outside, and refused marks
+
+A Plan (a blueprint) can carry its maker's **mark**, shown as two words such as "Amber Heron". A mark is a fresh key made
+once for that one Plan. It names nobody and links to nobody on its own. As the host you can choose who may bring a Plan in
+from outside your world, and you can refuse marks. Both are your choice about your own world, never the maker's.
+
+**Plans from outside.** `AXENSTAX_PLANS_FROM_OUTSIDE` / `--plans-from-outside` takes `host`, `members` or `anyone`.
+On a dedicated server (and on a Keep) the default is **`host`**: only the host's own seat may bring a Plan in. A home
+host's game defaults to `anyone` and changes it on the hosting panel. It governs admission only: opening a Plan file and
+drawing from a folio. It never governs saving a Plan out. The start-up log shows the choice (`plans in   : host may bring Plans in from outside`).
+
+**Refused marks.** The file is `<worlds>/<world>/refused-marks.txt`: in the Docker setup `/worlds/server-world/refused-marks.txt`
+(the `AXENSTAX_WORLD` folder under the volume).
+
+- One mark a line, as its **two words** (any case) or its **64 hex characters**. Blank lines and lines starting with `#`
+  are skipped. A line that is neither refuses nothing and is warned about in the log by its line number.
+- Two words refuse **every** mark that shows those words, other makers' marks as well (about one mark in 256). Hex
+  refuses one mark.
+- A Plan is refused when its own mark or **any ancestor mark it carries** is listed. The file is read again at each
+  check, before anything is taken from the player.
+- The file is read up to **64 KiB**. A file past that, or one that cannot be read, keeps the last good list; if the
+  very first read of a world finds it so, nothing is refused until you fix it, and the hosting panel says so.
+- The game on the hosting machine adds a line from its hosting panel or from a plaque's "Refuse this mark" button, and
+  keeps your own lines and comments. Writing it by hand works too.
+
+**What this does not do (stated plainly).** A refusal holds only for the ancestry a Plan carries: a maker can strip it, and a
+Plan with no mark is never refused. A two-word line is broad by design. Removing a refused build is the ordinary block edit
+under the world's ordinary rules, and a Commons still protects its authors' blocks from everyone, you included: remove the
+Commons Stone first if you want a refused build gone.
+
+**Not yet in force on a dedicated server.** The policy and the file are read by the game on the hosting machine for the seats
+on that computer. A dedicated server's joiners cannot yet bring a Plan in, so neither the flag nor the file changes anything
+for them today; the server accepts the flag and logs it so your setup is ready. Joined players' uploads, and the server
+reading the file, arrive with the joined Plan exchange (Tier 3 S6b).
 
 ---
 

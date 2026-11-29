@@ -138,6 +138,8 @@ pub(super) fn save_holds_a_plan_author(save: &WorldSave) -> bool {
         // Field 65 (the keep) holds deflated Plan bodies, read first (decision 2): each blob under the
         // store's 16 MiB bound and without the marker check (`plan_keep_save::export_reading`).
         plan_keep,
+        // Fields 66 and 67 (Tier 3 S11) hold design hashes, keys and marks: no Plan, no item.
+        plan_makers: _, plan_marks: _,
     } = save;
 
     crate::plan_keep_save::keep_names_an_author(plan_keep, plan_names_an_author)

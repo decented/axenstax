@@ -247,6 +247,7 @@ pub fn draw_standing_deeds_row(ui: &mut egui::Ui, value: &mut u8) -> bool {
 pub fn draw_online_host_panel(
     ctx: &egui::Context,
     standing_deeds: &mut u8,
+    plans: &mut crate::hosting_panel::PlanRows,
     view: Option<&crate::hosting_panel::HostingView>,
 ) -> Option<crate::comms::CommsLevel> {
     egui::Area::new(egui::Id::new("online_host_panel"))
@@ -257,7 +258,7 @@ pub fn draw_online_host_panel(
                 .show(ui, |ui| {
                     ui.set_max_width(420.0);
                     ui.label(egui::RichText::new("Hosting online").strong().size(15.0));
-                    crate::hosting_panel::draw_page(ui, view, standing_deeds)
+                    crate::hosting_panel::draw_page(ui, view, standing_deeds, plans)
                 })
                 .inner
         })
@@ -274,6 +275,7 @@ pub fn draw_host_panel(
     room: &RoomView,
     players: (usize, usize),
     standing_deeds: &mut u8,
+    plans: &mut crate::hosting_panel::PlanRows,
     view: Option<&crate::hosting_panel::HostingView>,
 ) -> Option<crate::comms::CommsLevel> {
     egui::Area::new(egui::Id::new("lan_host_panel"))
@@ -306,7 +308,7 @@ pub fn draw_host_panel(
                 });
                 ui.label(egui::RichText::new(code_status_line(room.status)).size(12.0));
                 ui.add_space(4.0);
-                crate::hosting_panel::draw_page(ui, view, standing_deeds)
+                crate::hosting_panel::draw_page(ui, view, standing_deeds, plans)
             })
             .inner
         })
@@ -441,7 +443,7 @@ mod tests {
                     screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))),
                     ..Default::default()
                 });
-                let _ = draw_host_panel(&ctx, &access, &RoomView { code: "KMT RWX".into(), status }, (1, 5), &mut 2, None);
+                let _ = draw_host_panel(&ctx, &access, &RoomView { code: "KMT RWX".into(), status }, (1, 5), &mut 2, &mut crate::hosting_panel::PlanRows::default(), None);
                 let _ = ctx.end_pass();
             }
         }

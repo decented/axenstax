@@ -3803,6 +3803,9 @@ impl super::GameState {
             self.local_personal = None;
             self.gameplay_preparation = None;
             self.gameplay_preparation_generation = self.gameplay_preparation_generation.wrapping_add(1);
+            // Tier 3 S11 H3b-2 — a new world visit: a Plan file picker opened in the last one changes nothing.
+            self.plan_files.new_visit();
+            for seat in &mut self.players { seat.open_drafting = None; }
         }
         for slot in &mut self.players { slot.reset_gameplay_holder(); }
         self.world.clear();
@@ -7037,6 +7040,11 @@ impl super::GameState {
         self.world.places.standing_deeds = self.standing_deeds;
         if let Some(hs) = self.hosted_server.as_mut() {
             hs.server.standing_deeds = self.standing_deeds;
+            // Tier 3 S11 H4 (decision 11) — and its `plans_from_outside`, the same way (S6b's joiners ask it).
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                hs.server.plans_from_outside = self.plans_from_outside;
+            }
         }
         // Spec 40 — apply a pending "Reset Workshop" wipe now that the Workshop
         // world is fully loaded and we're ticking in Playing. A single platform-
@@ -8643,9 +8651,14 @@ impl super::GameState {
                 alive.push((idx, slot.player.pos, &mut slot.inventory));
             }
             // Client sim picks up everything (the wire-eligibility filter is a
-            // server-path concern); the grant list is unused here — local
-            // inventories were mutated in place.
-            let _ = crate::entity::tick_item_pickups(&mut self.ecs, &mut alive, |_| true);
+            // server-path concern); local inventories were mutated in place.
+            let _grants = crate::entity::tick_item_pickups(&mut self.ecs, &mut alive, |_| true);
+            // Tier 3 S11 H3b-1 (decision 8) — a Plan picked up (a gift) enters the folio of the seat that
+            // picked it up. A joined client's world keeps no tables (S6b).
+            #[cfg(not(target_arch = "wasm32"))]
+            if !_grants.is_empty() && self.remote_client.is_none() {
+                crate::folio::note_pickups(&crate::data_dir::data_root(), &self.world.plan_tables, &_grants, crate::plan_tables::seat_owner);
+            }
         }
 
         // #15 — auto-collecting chests (top tiers) hoover nearby dropped items.
@@ -9140,6 +9153,7 @@ impl super::GameState {
                 || p.pending_build_choice.is_some()
                 || p.pending_capture.is_some()
                 || p.pending_inspect.is_some()
+                || p.drafting_open()
                 || p.pending_plaque.is_some()
                 || p.open_furnace.is_some()
                 || p.open_vendor.is_some()
@@ -9253,6 +9267,11 @@ impl super::GameState {
         }
         if p.pending_inspect.is_some() {
             p.pending_inspect = None;
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if p.open_drafting.is_some() {
+            p.open_drafting = None;
             return true;
         }
         if p.pending_plaque.is_some() {
@@ -9555,6 +9574,9 @@ impl super::GameState {
                 }
             }
         }
+        // Tier 3 S11 H3b-2 — publish what a Plan file picker's worker sees; act on a finished picker.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_plan_files();
         #[cfg(not(target_arch = "wasm32"))]
         {
             use std::sync::mpsc::TryRecvError;
@@ -11906,14 +11928,17 @@ impl super::GameState {
             {
                 let view = self.hosted_server.as_ref().map(|hs| hs.hosting_view());
                 let mut asked = None;
+                // Tier 3 S11 H4 (decisions 11, 12) — the two Plan rows, from the game's state and back.
+                let mut plans = self.hosting_plan_rows();
                 if let (Some(room), Some(hs), Some(v)) = (self.lan_host.as_ref(), self.hosted_server.as_ref(), view.as_ref())
                     && let Some(rv) = room.view(hs)
                 {
-                    asked = crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &rv, hs.occupancy(), &mut self.standing_deeds, Some(v));
+                    asked = crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &rv, hs.occupancy(), &mut self.standing_deeds, &mut plans, Some(v));
                 } else if self.lan_host.is_none() && self.online_host.is_some() {
                     // Tier 3 S2 (T §7.2): an online host has no room code to show, but the same page.
-                    asked = crate::lan_ui::draw_online_host_panel(&self.renderer.egui.ctx, &mut self.standing_deeds, view.as_ref());
+                    asked = crate::lan_ui::draw_online_host_panel(&self.renderer.egui.ctx, &mut self.standing_deeds, &mut plans, view.as_ref());
                 }
+                self.apply_hosting_plan_rows(plans);
                 if let (Some(level), Some(hs)) = (asked, self.hosted_server.as_mut()) {
                     hs.tighten_chat_level(level);
                     hs.resolve_host_seat_chat_now();
@@ -16355,6 +16380,17 @@ impl super::GameState {
                                 break;
                             }
                         }
+                        // Tier 3 S11 H3b-2 (decision 9, ruling R-H3b1-3) — the table's own window: "Open a
+                        // Plan file" and "Draw from your folio" with no Builder present, and a claiming
+                        // Builder's commission as well.
+                        // Seat 0 only: its buttons take seat 0's pointer, and no other seat's controller closes
+                        // it yet; another seat keeps the Builder's commission as before.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if pidx == 0 {
+                            self.open_drafting_window(pidx, (ws[0], ws[1], ws[2]), builder_entity);
+                            self.players[pidx].place_cooldown = 8;
+                            continue;
+                        }
                         if let Some(b) = builder_entity {
                             self.players[pidx].open_commission_villager = Some(b);
                             self.players[pidx].pending_commission =
@@ -17784,9 +17820,26 @@ impl super::GameState {
                                     self.players[pidx].place_cooldown = 8;
                                     continue;
                                 }
+                                // Tier 3 S11 — a local seat's art capture is marked before anything reads its
+                                // body (none in a joined client's world, which keeps no table; none when the
+                                // Plan would not fit, so no mark is made for a Plan that is never held).
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let mut candidate = candidate;
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let prepared = crate::plan_mint::plan_fits(&self.players[pidx].inventory)
+                                    .then(|| crate::plan_tables::prepare_capture(
+                                        &self.world,
+                                        &mut candidate.data,
+                                        None,
+                                        &crate::data_dir::data_root(),
+                                        crate::plan_tables::seat_owner(pidx),
+                                    ))
+                                    .flatten();
                                 // The Plan the server is told of (by marker).
                                 let minted = joined.then(|| crate::inventory::plan_to_wire(&candidate.data));
                                 crate::plan_store::remember(&candidate.data);
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let folio_copy = candidate.data.clone();
                                 let plan_stack = crate::item::ItemStack {
                                     item: crate::item::Item::Plan(candidate.data),
                                     count: 1,
@@ -17798,6 +17851,16 @@ impl super::GameState {
                                 }
                                 if self.players[pidx].inventory.add_item(plan_stack).is_none() {
                                     let paper = self.players[pidx].take_one_for(hand);
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    if let Some(prepared) = prepared {
+                                        self.world.plan_tables.record(prepared);
+                                    }
+                                    // Decision 8 — the art capture enters the seat's folio.
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    if !self.joined() {
+                                        let entry = crate::folio::entry_for(&folio_copy, folio_copy.mark, &self.world.plan_tables);
+                                        crate::folio::record(&crate::data_dir::data_root(), crate::plan_tables::seat_owner(pidx), entry);
+                                    }
                                     // C3c-3a — the server mirrors the mint on its
                                     // copy of our window: the Plan's marker
                                     // placeholder lands, then the paper goes.
@@ -19745,6 +19808,9 @@ impl super::GameState {
             // Tier 3 S1 (§11.3) — the Hearth window stays true: closed on death, out of reach or
             // when the place goes, and the server told when a joined seat's window is gone.
             self.sync_hearth_window(pidx);
+            // Tier 3 S11 H4 (ruling R-H3b2-4) — and the Drafting Table window, by the same reach rule.
+            #[cfg(not(target_arch = "wasm32"))]
+            self.sync_drafting_window(pidx);
             // Audit 2026-09-27 / review W4 S4 — the sats-only economy dialogs
             // open only while sats are on for this server AND player (never
             // on web). Closed here, before any dialog draws.
@@ -22180,7 +22246,9 @@ impl super::GameState {
                     match outcome {
                         crate::plan_ui::PlaqueDialogOutcome::InProgress
                         | crate::plan_ui::PlaqueDialogOutcome::Closed
-                        | crate::plan_ui::PlaqueDialogOutcome::TakeCopy(_) => {}
+                        | crate::plan_ui::PlaqueDialogOutcome::TakeCopy(_)
+                        | crate::plan_ui::PlaqueDialogOutcome::ShowMine
+                        | crate::plan_ui::PlaqueDialogOutcome::RefuseMark => {}
                         crate::plan_ui::PlaqueDialogOutcome::TipLink(idx) => {
                             // Spec 25 Phase 7 — route a 1-sat tip
                             // through the unified helper. The recipient
@@ -22299,6 +22367,10 @@ impl super::GameState {
                 } else {
                     self.players[pidx].pending_bell = None;
                 }
+            } else if self.players[pidx].drafting_open() {
+                // Tier 3 S11 H3b-2 — the Drafting Table window (`plan_file_game`).
+                #[cfg(not(target_arch = "wasm32"))]
+                self.draw_drafting_window(pidx, &screen.viewport);
             } else if let Some(inspect_slot) = self.players[pidx].pending_inspect {
                 // Spec 24 Phase 7 — Inspect dialog. The plan being
                 // inspected lives in the player's inventory at slot
@@ -22311,6 +22383,8 @@ impl super::GameState {
                         _ => None,
                     });
                 if let Some(plan) = plan_data {
+                    // Tier 3 S11 H2 — the maker lines, the claim and "Name your copy" (`plan_maker_game`).
+                    let (maker, claim) = self.inspect_maker(pidx, &plan);
                     let outcome = crate::plan_ui::show_inspect_dialog(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
@@ -22319,9 +22393,23 @@ impl super::GameState {
                         &self.players[pidx].inventory,
                         self.is_creative,
                         &self.registry,
+                        &maker,
                     );
                     match outcome {
                         crate::plan_ui::InspectDialogOutcome::InProgress => {}
+                        crate::plan_ui::InspectDialogOutcome::ShowMine => {
+                            if let Some((mark, design)) = claim {
+                                self.press_show_this_is_mine(pidx, mark, design);
+                            }
+                        }
+                        crate::plan_ui::InspectDialogOutcome::Rename(name) => {
+                            self.name_held_copy(pidx, inspect_slot, &name);
+                        }
+                        crate::plan_ui::InspectDialogOutcome::SaveToFile => {
+                            // Tier 3 S11 H3b-2 (decision 10) — through the picker (`plan_file_game`).
+                            #[cfg(not(target_arch = "wasm32"))]
+                            self.press_save_to_file(pidx, inspect_slot);
+                        }
                         crate::plan_ui::InspectDialogOutcome::Closed => {
                             self.players[pidx].pending_inspect = None;
                             if pidx == 0 { self.capture_cursor(); }
@@ -23025,6 +23113,7 @@ impl super::GameState {
                 && self.players[pidx].pending_build_choice.is_none()
                 && self.players[pidx].pending_capture.is_none()
                 && self.players[pidx].pending_inspect.is_none()
+                && !self.players[pidx].drafting_open()
                 && self.players[pidx].pending_plaque.is_none()
                 && self.players[pidx].open_furnace.is_none()
                 && self.players[pidx].open_vendor.is_none()
@@ -24679,8 +24768,22 @@ impl super::GameState {
                 }
             });
         // Take the pending so commit can consume it.
-        let pending = self.players[pidx].pending_capture.take().unwrap();
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut pending = self.players[pidx].pending_capture.take().unwrap();
         let consume_paper = !self.joined();
+        // Tier 3 S11 — a local seat's capture is marked and its maker and mark rows written (`plan_tables`);
+        // a joined client's world keeps no table, so its capture stays unmarked (S6b). The web makes no marks.
+        #[cfg(not(target_arch = "wasm32"))]
+        let result = crate::plan_tables::commit_capture(
+            &mut self.world,
+            &mut self.players[pidx].inventory,
+            &mut pending,
+            parent_plan.as_ref(),
+            consume_paper,
+            &crate::data_dir::data_root(),
+            crate::plan_tables::seat_owner(pidx),
+        );
+        #[cfg(target_arch = "wasm32")]
         let result = crate::plan::commit_capture_with_paper(
             &mut self.world,
             &mut self.players[pidx].inventory,

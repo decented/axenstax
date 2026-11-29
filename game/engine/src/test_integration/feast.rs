@@ -351,10 +351,12 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // S8's Blighted Crop (377) took it to 7; S6's Commons Shelf (378) took it to 8, and S7's Site Board (379) joined it.
     // The off-hand release's Lantern (380) took it to 9; Tier 3 S1's Hearth (381) to 10; S3's Works blocks (382, 383) to 11;
     // S5's Bloomery (384) to 12. S6a's `plan_keep` field (65) took the format to 77 with no block id. Main 0.2.42's Cobbled
-    // Deepslate (385, its own revision 10) merged in as revision 13: format 78.
-    assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 13);
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 78, "65 fields + layout revision 13");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 107, "main 0.2.43's Spyglass (103) merged above Tier 3's 106; no save change");
+    // Deepslate (385, its own revision 10) merged in as revision 13: format 78. S11's mark key on a Plan and a
+    // plaque row (no block id) took it to revision 14, and its two Plan tables (fields 66, 67) to format 81,
+    // protocol 108.
+    assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 14);
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 81, "67 fields + layout revision 14");
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 108, "Tier 3 S11's marked PlanData (108) above main 0.2.43's merge (107)");
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

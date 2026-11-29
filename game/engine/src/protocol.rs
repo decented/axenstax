@@ -3260,7 +3260,12 @@ pub struct ServerAnnouncePacket {
 ///   items. `InputPacket` keeps main's released order (`shield_raised`, then `spyglass_raised`),
 ///   and Tier 3's `edit_free` follows them. Main's v103 peer, and Tier 3's v106 peer, are
 ///   refused at join.
-pub const PROTOCOL_VERSION: u32 = 107;
+/// - v108 (2026-11-28, Tier 3 S11, the maker's mark key, T1 and T2): a `PlanData` of version 2
+///   (`plan::MARKED_PLAN_VERSION`) appends `mark: Option<MarkKey>` (`plan_codec`), and a plaque
+///   row's credit tag gains the values 2 and 3 (a mark follows). Every packet, pack and window
+///   that carries an `Item::Plan` body can hold one, which a v107 peer cannot decode, so the bump
+///   refuses it at join. A version-1 Plan and an unmarked plaque row encode exactly as in v107.
+pub const PROTOCOL_VERSION: u32 = 108;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3479,7 +3484,8 @@ mod tests {
         // v106 — main 0.2.42 merged into Tier 3: both sides' additions, above both numbers.
         // main v103 — 0.2.43: ToolType::Spyglass (tool byte 13), InputPacket.spyglass_raised, player_flags::SIGHTING (0x20).
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
-        assert_eq!(super::PROTOCOL_VERSION, 107);
+        // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
+        assert_eq!(super::PROTOCOL_VERSION, 108);
     }
 
     #[test]
@@ -4271,7 +4277,8 @@ mod tests {
         // v106 — main 0.2.42 merged into Tier 3: both sides' additions, above both numbers.
         // main v103 (0.2.43): ToolType::Spyglass (tool byte 13), InputPacket.spyglass_raised, player_flags::SIGHTING (0x20).
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
-        assert_eq!(PROTOCOL_VERSION, 107);
+        // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
+        assert_eq!(PROTOCOL_VERSION, 108);
     }
 
     fn sample_accept() -> JoinAcceptPacket {

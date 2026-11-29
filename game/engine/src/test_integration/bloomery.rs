@@ -165,7 +165,13 @@ fn world_dat(name: &str) -> Vec<u8> {
 fn rewrite_footer(name: &str, version: u32) {
     let bytes = world_dat(name);
     let body = split_save_footer(&bytes).0;
-    let mut body = if version < 77 { save::body_before_plan_keep(body) } else { body.to_vec() };
+    let mut body = if version < 77 {
+        save::body_before_plan_keep(body)
+    } else if version < 81 {
+        save::body_before_plan_tables(body)
+    } else {
+        body.to_vec()
+    };
     body.extend_from_slice(&footer_bytes(version));
     std::fs::write(world_dir(name).join("world.dat"), body).expect("world.dat rewritten");
 }
@@ -189,9 +195,9 @@ fn record(h: &TestHost, cell: Cell) -> Machine {
 #[test]
 fn a_footer_75_save_written_back_since_footer_76_still_loads() {
     // S6a's keep (field 65) has since taken the build to footer 77, and main 0.2.42's merge (layout revision
-    // 13) to 78: this pins footer 76's row and that a footer-75 world written back is written at this build's
-    // footer.
-    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (65, 13, 78));
+    // 13) to 78, and S11's mark key (layout revision 14) and two Plan tables (fields 66, 67) to 81: this pins footer 76's row and that a footer-75
+    // world written back is written at this build's footer.
+    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (67, 14, 81));
     assert_eq!(allowed_field_counts(76), &[64]);
     assert_eq!(allowed_field_counts(75), &[64], "footer 75 is still in the table");
     let _root = WorldsRootGuard::new("bloomery-footer-75");
@@ -220,15 +226,15 @@ fn a_footer_75_save_written_back_since_footer_76_still_loads() {
 #[test]
 fn a_footer_one_past_this_builds_is_refused_as_newer() {
     // Written when this build was footer 76; S6a's keep made 77 this build's own footer and main 0.2.42's
-    // merge made 78, so the newer footer is now 79.
-    assert_eq!(check_version(Some(79)), Err(WorldSaveError::NewerVersion { found: 79, supported: 78 }));
-    assert!(check_version(Some(78)).is_ok() && check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
+    // merge made 78 and S11's mark key and two Plan tables 81, so the newer footer is now 82.
+    assert_eq!(check_version(Some(82)), Err(WorldSaveError::NewerVersion { found: 82, supported: 81 }));
+    assert!(check_version(Some(81)).is_ok() && check_version(Some(79)).is_ok() && check_version(Some(78)).is_ok() && check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
     let _root = WorldsRootGuard::new("bloomery-footer-77");
     let name = "footer77";
     let mut s = new_world(name);
     works_at(&mut s.world, AT, block::BLOOMERY, works::fresh(works::BLOOMERY_KIND));
     s.try_save().expect("the world saves");
-    rewrite_footer(name, 79);
+    rewrite_footer(name, 82);
     assert!(save::read_world_save(&world_dat(name)).err().expect("a newer footer is refused").is_newer_version());
     assert!(save::world_open_refusal(name).is_some(), "the open is refused");
     assert!(GameServer::new(0, name.into(), 42).initial_load().is_err(), "and the authority does not open it");

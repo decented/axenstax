@@ -388,6 +388,43 @@ mod tests {
         assert_eq!(world.take_attachment_changes(), vec![((0, 70, 0), Face::Top.index() as u8)], "the flip");
     }
 
+    /// Tier 3 S11 (T1): developing a Plan changes its body (and its marker) but keeps the item's mark key, from
+    /// the first exposure tick to the developed paper taken back off the face.
+    #[test]
+    fn developing_a_marked_plan_keeps_its_mark_key() {
+        let key = crate::plan_mark::MarkKey([0x6D; 32]);
+        let mut world = World::new();
+        let pos = (0, 70, 0);
+        world.set_sky_light_at(pos.0, pos.1 + 1, pos.2, 15);
+        let mut plan = PlanData::debug_3x3_stone();
+        plan.develop_state = DevelopState::Latent { exposure_ticks: DEVELOP_THRESHOLD_TICKS - 2 };
+        plan.set_mark(key);
+        let latent_marker = crate::plan::marker(&plan);
+        world.set_face_attachment(pos, Face::Top.index(), FaceAttachment::Blueprint(Box::new(plan)));
+        tick_develop_attachments(&mut world, DAYTIME);
+        tick_develop_attachments(&mut world, DAYTIME);
+        assert_eq!(attachment_state(&world, pos), DevelopState::Developed);
+        let att = world.face_attachment_at(pos, Face::Top.index()).expect("still laid").clone();
+        match crate::blueprint_attach::recovered_item_for(&att) {
+            crate::item::Item::Plan(p) => {
+                assert_eq!(p.mark, Some(key), "the developed Plan keeps its mark key");
+                assert_ne!(crate::plan::marker(&p), latent_marker, "while its body changed");
+                let back: PlanData = bincode::deserialize(&bincode::serialize(&p).unwrap()).unwrap();
+                assert_eq!(back.mark, Some(key), "and keeps it through a save");
+            },
+            other => panic!("expected the Plan back, got {other:?}"),
+        }
+        // The laid Latent Print block (the other develop driver) keeps it too.
+        let mut world = world_with_open_sky_latent_at(pos);
+        if let Some(BlockEntityData::LatentPrint(d)) = world.block_entities.get_mut(&pos) {
+            d.plan_data.develop_state = DevelopState::Latent { exposure_ticks: DEVELOP_THRESHOLD_TICKS - 1 };
+            d.plan_data.set_mark(key);
+        }
+        assert_eq!(tick_develop(&mut world, DAYTIME), vec![pos]);
+        let data = world.block_entities.get(&pos).and_then(BlockEntityData::as_latent_print).expect("still laid");
+        assert_eq!((data.plan_data.develop_state, data.plan_data.mark), (DevelopState::Developed, Some(key)));
+    }
+
     #[test]
     fn tick_develop_attachments_ignores_developed() {
         let mut world =

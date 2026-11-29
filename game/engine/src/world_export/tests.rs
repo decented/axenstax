@@ -231,6 +231,7 @@ pub(crate) fn fixture() -> Fixture {
     save.architect_plaques = vec![SavedArchitectPlaque {
         x: 41, y: 80, z: 40,
         chain: ArchitectPlaqueData {
+            mark: None,
             chain: vec![empty_link()],
             authored_in: "survival".into(),
             builder_credit: credit(),

@@ -353,7 +353,7 @@ pub fn hut_cells() -> Vec<CapturedCell> {
 
 /// The gifted starter schematic — the same wooden hut Satoshi lives in.
 pub fn starter_hut_plan() -> PlanData {
-    PlanData::from_imported(
+    PlanData::built_in_from_cells(
         "Satoshi's Starter Hut".to_string(),
         HUT_W,
         HUT_W,

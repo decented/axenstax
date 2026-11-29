@@ -347,10 +347,31 @@ mod site_board_ui; // Living world Tier 2 S7 — the Site Board window.
 mod site_board_client; // Living world Tier 2 S7 — the client half: where a window's op goes.
 mod crew_mood; // Living world Tier 2 S7 — villagers' moods from a place's bloom (spec §7).
 mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been built here (spec §4).
+mod plan_maker_game; // Tier 3 S11 H2 — the plaque and inspect windows' maker lines, "Show this is mine" and "Name your copy" for a local seat.
 mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
+mod plan_tables; // Tier 3 S11 — WorldSave fields 66 and 67: who first drew each design here, and each mark's signed row (decisions 2, 3, 15; T2, T7, T9).
 mod plan_keep_save; // Tier 3 S6a — WorldSave field 65: the keep's saved types, capture, restore and the migration of older plaques (decisions 2 and 6).
 mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque, kept in world state (decisions 2 to 4).
+mod plan_codec; // Tier 3 S11 — the version-aware encoding of a Plan and a plaque row, with their mark keys (T1, T2).
+mod plan_claim; // Tier 3 S11 H2 — the maker lines, "Show this is mine" and naming your copy (decisions 2, 7, 10).
+#[cfg(not(target_arch = "wasm32"))]
+mod folio; // Tier 3 S11 H3b-1 — a persona's folio: every Plan it has held, on its own device (decision 8). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod drafting; // Tier 3 S11 H3b-1 — the Drafting Table's own action: "Draw from your folio" (decision 9). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_file_action; // Tier 3 S11 H3b-2 — the Plan file actions, checked when they happen: the picker's request and its worker, the two limits (decision 10). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_file_game; // Tier 3 S11 H3b-2 — the Drafting Table window and the Plan file pickers for a local seat. Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod drafting_ui; // Tier 3 S11 H3b-2 — the Drafting Table's window: its own two actions and a Builder's commission (decision 9). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plans_from_outside; // Tier 3 S11 H4 — who may bring a Plan in from outside, and the gate before payment (decision 11). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod refused_marks; // Tier 3 S11 H4 — the marks a host refuses: `refused-marks.txt`, bounded, last good kept (decision 12). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_file; // Tier 3 S11 H3a — the `.axeplan` file and the one admission path for a Plan from outside (decision 6; T3, T4, T5, T8). Native only.
+mod plan_mark; // Tier 3 S11 — the maker's mark: keys, signing, two words and a persona's mark secrets (decisions 3, 5, 7).
 mod plan_wash; // Tier 3 S6a — the washed copy of a Plan, and the shipped Plans' awarded forms (decision 1).
 mod commons; // Living world S3 — Commons footprints and the Plot/Commons overlap rule (spec §4).
 mod growth;
@@ -1736,6 +1757,21 @@ pub(crate) struct GameState {
     /// Campaign G — the in-flight OS ghost export/import dialog (`.axeghost`).
     /// One slot for both directions: the result variants (`GhostSaved` vs
     /// `GhostJson`) disambiguate. Drained in `update_and_render`.
+    /// Tier 3 S11 H3b-2 — the Plan file actions: the world visit, what a picker's worker sees, the picker in flight.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plan_files: crate::plan_file_game::PlanFiles,
+    /// Tier 3 S11 H4 (decision 11) — the host's `plans_from_outside`: who may open a Plan file or draw from
+    /// their folio here. A runtime choice set on the hosting panel (default `anyone` on a home host), never
+    /// world state; handed to the world's authority each tick as `standing_deeds` is.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plans_from_outside: crate::plans_from_outside::PlansFromOutside,
+    /// Tier 3 S11 H4 (decision 12) — the last good list of this world's `refused-marks.txt`, read again at
+    /// every action (`GameState::outside_now`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) refused_marks: crate::refused_marks::Kept,
+    /// Tier 3 S11 H4 — what the host typed in the hosting panel's refused-marks box, and the line it was told.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) refuse_draft: (String, Option<&'static str>),
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) pending_ghost_dialog:
         Option<std::sync::mpsc::Receiver<crate::native_file_dialog::FileDialogResult>>,
@@ -2521,6 +2557,14 @@ impl GameState {
             pending_skin_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             pending_skin_save_dialog: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_files: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plans_from_outside: crate::plans_from_outside::PlansFromOutside::HOME,
+            #[cfg(not(target_arch = "wasm32"))]
+            refused_marks: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            refuse_draft: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pending_ghost_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]

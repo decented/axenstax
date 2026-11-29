@@ -15,11 +15,56 @@ use crate::nbt::{self, Nbt};
 use crate::plan::{CapturedCell, PlanData};
 use std::collections::HashMap;
 
-/// Ceiling on a `.schem`'s decompressed NBT (matches `nbt::MAX_ALLOC_BYTES`).
-pub const MAX_SCHEM_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+/// Ceiling on a `.schem`'s decompressed NBT. Tier 3 S11 (T10): 16 MiB (was 256 MiB, `nbt::MAX_ALLOC_BYTES`):
+/// a schematic within the Plan bounds holds at most 32,768 blocks, whose block data is at most 160 KiB.
+pub const MAX_SCHEM_DECOMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Max per-axis size — `PlanData` dimensions are `u8`.
-pub const MAX_AXIS: i32 = 255;
+/// Tier 3 S11 (decision 10, T10) — the most a `.schem` file (compressed) may hold: 1 MiB, checked before the
+/// read and on the stream. Native only, as `/import`'s read is.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_SCHEM_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Max per-axis size. Tier 3 S11 (T10): the Plan bounds (`plan_wash::MAX_AXIS`, 32; was 255, the `u8` limit).
+pub const MAX_AXIS: i32 = crate::plan_wash::MAX_AXIS as i32;
+
+#[cfg(test)]
+thread_local! {
+    /// T10 — how many times this thread allocated a schematic's body (its palette, indices and cells): a test
+    /// pins that a schematic refused on its header allocated none.
+    pub(crate) static BODY_ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many palette indices a packed varint stream holds (each ends at a byte with the high bit clear), with
+/// no allocation: what [`decode_varints`] would return the length of.
+pub fn count_varints(bytes: &[i8]) -> usize {
+    bytes.iter().filter(|&&b| (b as u8) & 0x80 == 0).count()
+}
+
+// Tier 3 S11 H3b-2 — how many times this thread reached `read_schem_file` (a refused `/import` reads nothing).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    pub(crate) static SCHEM_FILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// T10 — the `.schem` file at `path`, compressed, read only when it is at most [`MAX_SCHEM_FILE_BYTES`]: the
+/// size is checked before the read, and the read stops one byte past the bound.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_schem_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    #[cfg(test)]
+    SCHEM_FILE_READS.with(|c| c.set(c.get() + 1));
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let too_large = || format!("the file is larger than {} KiB", MAX_SCHEM_FILE_BYTES / 1024);
+    if f.metadata().map_err(|e| e.to_string())?.len() > MAX_SCHEM_FILE_BYTES {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    f.take(MAX_SCHEM_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_SCHEM_FILE_BYTES {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
 
 /// Decode a packed LEB128 varint stream (Sponge `BlockData`) into palette
 /// indices. Each value is 7 bits/byte, little-endian, high bit = continue.
@@ -111,6 +156,17 @@ pub fn schem_to_plan(root: &Nbt, name: String) -> Result<PlanData, String> {
     };
 
     let palette_map = palette_tag.as_compound().ok_or("Palette is not a compound")?;
+    let data = data_tag.as_byte_array().ok_or("block data is not a byte array")?;
+    // Tier 3 S11 (T10) — the header's promise checked before the body is allocated: one index per cell of
+    // the declared volume, no more and no fewer.
+    let volume = (w * h * l) as usize;
+    let count = count_varints(data);
+    if count != volume {
+        return Err(format!("block data holds {count} blocks for a {w} x {h} x {l} schematic"));
+    }
+    #[cfg(test)]
+    BODY_ALLOCATIONS.with(|c| c.set(c.get() + 1));
+
     // Invert: palette index → blockstate string.
     let mut by_index: HashMap<u32, &str> = HashMap::new();
     for (state, idx) in palette_map {
@@ -119,7 +175,6 @@ pub fn schem_to_plan(root: &Nbt, name: String) -> Result<PlanData, String> {
         }
     }
 
-    let data = data_tag.as_byte_array().ok_or("block data is not a byte array")?;
     let indices = decode_varints(data);
 
     let mut cells = Vec::new();
@@ -143,9 +198,12 @@ pub fn schem_to_plan(root: &Nbt, name: String) -> Result<PlanData, String> {
         });
     }
 
-    Ok(PlanData::from_imported(
-        name, w as u8, l as u8, h as u8, cells,
-    ))
+    let plan = PlanData::from_imported(name, w as u8, l as u8, h as u8, cells);
+    // T5 — a Plan made here is sound before it is stored (an all-air schematic has no cells).
+    if !crate::plan_wash::is_sound(&plan, crate::plan_wash::blocks()) {
+        return Err("the schematic holds nothing that can be built".to_string());
+    }
+    Ok(plan)
 }
 
 /// Full import path: gunzip the `.schem` bytes, NBT-parse, convert to a plan.
@@ -212,12 +270,19 @@ mod tests {
         assert_eq!(plan.cells.len(), 1);
         assert_eq!(plan.cells[0].rx, 0);
         assert_eq!(plan.cells[0].block_id, block::STONE);
+        // Tier 3 S11 (R-H1b-1) — a schematic turned into a new Plan is version 2, unmarked, and its own chain
+        // link hashes the version-2 body.
+        assert_eq!(plan.version, crate::plan::MARKED_PLAN_VERSION);
+        assert_eq!(plan.mark, None);
+        let mut unlinked = plan.clone();
+        unlinked.derivation_chain.clear();
+        assert_eq!(plan.derivation_chain[0].plan_hash, crate::plan::content_hash(&unlinked));
     }
 
     #[test]
     fn schem_rejects_oversize() {
         let mut root_map = HashMap::new();
-        root_map.insert("Width".to_string(), Nbt::Short(300)); // > 255
+        root_map.insert("Width".to_string(), Nbt::Short(300)); // > 32
         root_map.insert("Height".to_string(), Nbt::Short(1));
         root_map.insert("Length".to_string(), Nbt::Short(1));
         root_map.insert("Palette".to_string(), Nbt::Compound(HashMap::new()));

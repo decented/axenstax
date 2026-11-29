@@ -292,8 +292,9 @@ fn a_protocol_101_client_is_refused_cleanly() {
 /// no `InputPacket.spyglass_raised`), so each is refused at join with the readable reason.
 #[test]
 fn main_0_2_43_and_tier3_0_3_0_clients_are_refused_cleanly() {
-    assert_eq!(protocol::PROTOCOL_VERSION, 107);
-    for old in [102, 103, 104, 105, 106] {
+    assert_eq!(protocol::PROTOCOL_VERSION, 108);
+    // 107 (0.3.1) too: it cannot decode a marked Plan (Tier 3 S11's v108).
+    for old in [102, 103, 104, 105, 106, 107] {
         assert_refused_at_join(old);
     }
 }

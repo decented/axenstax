@@ -217,6 +217,18 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window.rs"]
     mod plaque_window;
+    // Tier 3 S11 H2 — the maker lines on the plaque and inspect windows, "Show this is mine", "Name your copy".
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plan_maker.rs"]
+    mod plan_maker;
+    // Tier 3 S11 H3b-2 — the Drafting Table window: "Draw from your folio" with no Builder, by the pointer.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "drafting_table.rs"]
+    mod drafting_table;
+    // Tier 3 S11 H4 — a refused mark at an open plaque window; the Drafting Table window's reach.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "refused_marks.rs"]
+    mod refused_marks;
     // Tier 3 S6a F3c — the plaque-window tests F3b left: the joined small window, the commit recheck, licences.
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window_more.rs"]

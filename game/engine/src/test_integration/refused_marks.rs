@@ -1,0 +1,210 @@
+//! Tier 3 S11 step H4 — `plans_from_outside` (decision 11) and the refused marks (decision 12; T6) at the
+//! Drafting Table's actions, through the real routes: a folio draw (`drafting::draw_from_folio`), a Plan file
+//! opened (`plan_file::encode`, `decode`, `admit`, then `drafting::hold_admitted`, as `open_bytes` runs it), and
+//! the plaque rule (`refused_marks::Refused::refuses_plaque`, which `GameState::take_plaque_copy` asks before the
+//! copy). Every folio is on a temporary data root; the Plan store is each test's own worlds root.
+
+use super::folio::{draw_under, folio_bytes, named_capture, seat};
+use super::plan_copy::{paper, plans, window, Window};
+use super::plan_tables::{commit, lay, persona, root};
+use crate::block;
+use crate::comms::Tier;
+use crate::drafting::{self, DrawRefusal};
+use crate::folio::{self, FolioEntry};
+use crate::inventory::Inventory;
+use crate::persona_store::Owner;
+use crate::plan::PlanData;
+use crate::plan_copy::Seat;
+use crate::plan_mark::{two_words, MarkKey};
+use crate::plan_wash::design_hash;
+use crate::play_mode::PlayMode;
+use crate::player_slot::PlayerSlot;
+use crate::plans_from_outside::{Outside, OutsideRefusal, PlansFromOutside, Who};
+use crate::refused_marks::Refused;
+use crate::save::WorldsRootGuard;
+use crate::world::World;
+
+fn outside(policy: PlansFromOutside, list: &str) -> Outside {
+    Outside { policy, refused: Refused::parse(list) }
+}
+
+fn hex_of(key: &MarkKey) -> String {
+    hex::encode(key.0)
+}
+
+/// What a refused action must leave as it was: the seat's window, the world's two tables, the folio file.
+type Before = (Window, String, Vec<u8>);
+
+fn tables(w: &World) -> String {
+    format!("{:?}{:?}", w.plan_tables.marks, w.plan_tables.makers)
+}
+
+fn before(w: &World, s: &PlayerSlot, dir: &std::path::Path, pk: &[u8; 32]) -> Before {
+    (window(s), tables(w), folio_bytes(dir, pk))
+}
+
+fn unchanged(w: &World, s: &PlayerSlot, dir: &std::path::Path, pk: &[u8; 32], was: &Before, why: &str) {
+    assert_eq!(window(s), was.0, "{why}: nothing taken, nothing added");
+    assert_eq!(tables(w), was.1, "{why}: no mark row, no maker row");
+    assert_eq!(folio_bytes(dir, pk), was.2, "{why}: the folio is as it was");
+}
+
+/// A parent capture and its derivative in world `a`, both by `me`: the child's folio entry carries the parent's
+/// (design hash, mark) as its one ancestor.
+fn parent_and_child(a: &mut World, dir: &std::path::Path, me: Owner) -> (PlanData, PlanData, FolioEntry) {
+    let parent = named_capture(a, 0, 2, "Old Mill", dir, me);
+    let mut pending = lay(a, 10, 3, block::OAK_PLANKS);
+    pending.candidate.data.name = "Old Mill Annexe".into();
+    pending.mark_as_derivative = true;
+    let child = commit(a, &mut Inventory::new(), pending, Some(&parent), dir, me).committed_plan;
+    crate::plan_store::remember(&child);
+    let entry = folio::load(dir, me).entries().iter().find(|e| e.design_hash == design_hash(&child)).expect("the child's entry").clone();
+    assert_eq!(entry.ancestors.len(), 1, "the parent's mark rides the child's entry");
+    (parent, child, entry)
+}
+
+/// Decision 11 — a folio draw obeys `plans_from_outside`: under `host` only the host's own seat (seat 0) draws
+/// and another local seat is refused before any payment (nothing taken, no row, no folio change); under
+/// `members` and `anyone` every local seat draws. `members` is the host's Kin and Kith plus local seats, never a
+/// Ken contact or a stranger.
+#[test]
+fn a_folio_draw_obeys_plans_from_outside() {
+    let _worlds = WorldsRootGuard::new("outside-draw");
+    let dir = root("outside-draw");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let mut a = World::new();
+    named_capture(&mut a, 0, 2, "Barn", &dir, me);
+    let entry = folio::load(&dir, me).entries()[0].clone();
+
+    let mut b = World::new();
+    let mut s = seat();
+    s.inventory.set_slot(0, Some(paper(4)));
+    let host_only = outside(PlansFromOutside::Host, "");
+    let was = before(&b, &s, &dir, &pk);
+    assert_eq!(
+        draw_under(&mut b, &mut s, 1, PlayMode::Survival, &entry, &host_only, &dir, me).map(|_| ()),
+        Err(DrawRefusal::Outside(OutsideRefusal::NotFromYou)),
+        "seat 1 is not the host"
+    );
+    unchanged(&b, &s, &dir, &pk, &was, "host only, seat 1");
+    assert!(draw_under(&mut b, &mut s, 0, PlayMode::Survival, &entry, &host_only, &dir, me).is_ok(), "the host draws");
+    for policy in [PlansFromOutside::Members, PlansFromOutside::Anyone] {
+        assert!(
+            draw_under(&mut b, &mut s, 1, PlayMode::Survival, &entry, &outside(policy, ""), &dir, me).is_ok(),
+            "{policy:?}: a local seat draws"
+        );
+    }
+    assert_eq!(plans(&s).len(), 3, "three draws, three Plans");
+
+    // Who `members` is (S6b's joiners ask the same rule).
+    let joiner = |tier| Who { host: false, local_seat: false, contact: tier };
+    let members = PlansFromOutside::Members;
+    assert!(members.admits(joiner(Some(Tier::Kin))) && members.admits(joiner(Some(Tier::Kith))), "Kin and Kith");
+    assert!(!members.admits(joiner(Some(Tier::Ken))), "a Ken contact is not a member");
+    assert!(!members.admits(joiner(Some(Tier::Stranger))) && !members.admits(joiner(None)), "nor a stranger");
+    assert!(!PlansFromOutside::Host.admits(joiner(Some(Tier::Kin))), "host only: not even Kin");
+    assert!(PlansFromOutside::Anyone.admits(joiner(None)), "anyone");
+}
+
+/// Decisions 9, 12 — a folio draw of a refused mark costs nothing: refused by its two words or its hex, before
+/// the paper, the store or the bag (nothing taken, no row, no folio change). With the line gone it draws.
+#[test]
+fn a_refused_folio_draw_costs_nothing() {
+    let _worlds = WorldsRootGuard::new("refused-draw");
+    let dir = root("refused-draw");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let mut a = World::new();
+    let plan = named_capture(&mut a, 0, 2, "Granary", &dir, me);
+    let key = plan.mark.expect("marked");
+    let entry = folio::load(&dir, me).entries()[0].clone();
+
+    let mut b = World::new();
+    let mut s = seat();
+    s.inventory.set_slot(0, Some(paper(1)));
+    for list in [two_words(&key), hex_of(&key), format!("# the host's note\n{}", two_words(&key).to_uppercase())] {
+        let was = before(&b, &s, &dir, &pk);
+        let markers_before = crate::plan_store::resolve(entry.marker);
+        assert_eq!(
+            draw_under(&mut b, &mut s, 0, PlayMode::Survival, &entry, &outside(PlansFromOutside::Anyone, &list), &dir, me)
+                .map(|_| ()),
+            Err(DrawRefusal::Outside(OutsideRefusal::RefusedMark)),
+            "{list:?}"
+        );
+        unchanged(&b, &s, &dir, &pk, &was, &list);
+        assert_eq!(crate::plan_store::resolve(entry.marker), markers_before, "the store is as it was");
+    }
+    assert!(
+        draw_under(&mut b, &mut s, 0, PlayMode::Survival, &entry, &outside(PlansFromOutside::Anyone, "# nothing\n"), &dir, me)
+            .is_ok(),
+        "with no line for it, it draws"
+    );
+    assert_eq!(plans(&s).len(), 1, "that one draws");
+    assert!((0..36).all(|i| s.inventory.slot(i).is_none_or(|st| st.item != paper(1).item)), "and costs the paper");
+}
+
+/// Decision 12 — a descendant of a refused mark is refused in a world that never saw the parent: the
+/// derivative's file (and its folio entry) carries the parent's (design hash, mark), and the parent's mark on
+/// the list refuses it at the file open and the draw, before payment. Its own mark refuses it too; an unrelated
+/// line does not.
+#[test]
+fn a_descendant_of_a_refused_mark_whose_parent_never_reached_this_world_is_refused() {
+    let _worlds = WorldsRootGuard::new("refused-descendant");
+    let dir = root("refused-descendant");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let mut a = World::new();
+    let (parent, child, entry) = parent_and_child(&mut a, &dir, me);
+    let (pkey, ckey) = (parent.mark.expect("marked"), child.mark.expect("marked"));
+    let bytes = crate::plan_file::encode(&child, &a.plan_tables).expect("a file");
+    let unrelated = named_capture(&mut a, 20, 2, "Elsewhere", &dir, me).mark.expect("marked");
+
+    let mut b = World::new();
+    assert!(!b.plan_tables.marks.contains_key(&pkey), "the parent never reached world b");
+    let mut s = seat();
+    s.inventory.set_slot(0, Some(paper(2)));
+    let open = |b: &mut World, s: &mut PlayerSlot, gate: &Outside| {
+        let admitted = crate::plan_file::admit(crate::plan_file::decode(&bytes).expect("decodes")).expect("admitted");
+        let seat = Seat { slot: s, index: 0, mode: PlayMode::Survival, web: false };
+        drafting::hold_admitted(b, seat, admitted, gate, &dir, me).map(|_| ())
+    };
+    for list in [hex_of(&pkey), two_words(&pkey), hex_of(&ckey)] {
+        let gate = outside(PlansFromOutside::Anyone, &list);
+        let was = before(&b, &s, &dir, &pk);
+        assert_eq!(open(&mut b, &mut s, &gate), Err(DrawRefusal::Outside(OutsideRefusal::RefusedMark)), "file, {list}");
+        unchanged(&b, &s, &dir, &pk, &was, "file");
+        assert_eq!(
+            draw_under(&mut b, &mut s, 0, PlayMode::Survival, &entry, &gate, &dir, me).map(|_| ()),
+            Err(DrawRefusal::Outside(OutsideRefusal::RefusedMark)),
+            "folio, {list}"
+        );
+        unchanged(&b, &s, &dir, &pk, &was, "folio");
+    }
+    // Only when the unrelated mark's words differ from the parent's and the child's is the line unrelated.
+    if two_words(&unrelated) != two_words(&pkey) && two_words(&unrelated) != two_words(&ckey) {
+        assert_eq!(open(&mut b, &mut s, &outside(PlansFromOutside::Anyone, &two_words(&unrelated))), Ok(()), "an unrelated line");
+    }
+    assert_eq!(open(&mut b, &mut s, &outside(PlansFromOutside::Anyone, &hex_of(&unrelated))), Ok(()), "an unrelated mark");
+}
+
+/// B §9 — a refused mark blocks its descendants at a plaque too: the plaque row's own mark key, and the ancestor
+/// marks its `plan_marks` row carries, are what the copy action asks (`take_plaque_copy` asks this rule before
+/// the copy); a plaque whose Plan carries no mark is never refused (T6).
+#[test]
+fn a_refused_mark_blocks_its_descendants() {
+    let _worlds = WorldsRootGuard::new("refused-plaque");
+    let dir = root("refused-plaque");
+    let me = Owner::Persona(persona());
+    let mut w = World::new();
+    let (parent, child, _) = parent_and_child(&mut w, &dir, me);
+    let (pkey, ckey) = (parent.mark.expect("marked"), child.mark.expect("marked"));
+    let cell = (4, 70, 4);
+    w.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(&child));
+    assert_eq!(w.architect_plaques[&cell].mark, Some(ckey), "the plaque carries the child's mark");
+    assert!(Refused::parse(&hex_of(&pkey)).refuses_plaque(&w, cell), "the parent's mark refuses the child's plaque");
+    assert!(Refused::parse(&hex_of(&ckey)).refuses_plaque(&w, cell), "its own mark");
+    assert!(!Refused::parse("").refuses_plaque(&w, cell), "an empty list refuses nothing");
+    w.architect_plaques.get_mut(&cell).unwrap().mark = None;
+    assert!(!Refused::parse(&hex_of(&pkey)).refuses_plaque(&w, cell), "an unmarked Plan escapes (T6)");
+}

@@ -95,6 +95,22 @@ const FORBIDDEN = [
   ["Report a bug to the makers", "/bug is native only — it must not be compiled into the web build"],
   ["sending to the makers", "/bug and /idea are native only — their text must not be in the web build"],
   ["test-verdict", "Test Lab verdicts rode the removed web mailbox"],
+  // Tier 3 S11 (decision 13; T8): the web makes and reads no marks or Plan files. These are the mark and
+  // link domains, the native files, the file's extension and the Drafting Table's and host's native-only
+  // words. Pinned from the Rust side by `the_web_build_contains_no_plan_file_or_gate_code`
+  // (plans_from_outside_tests.rs), which reads this list. NOT "AxeNStax/plan-design/v1": the design hash
+  // (`plan_wash.rs`) compiles on both targets on purpose.
+  ["AxeNStax/plan-mark/v1", "the maker's mark is signed and checked on native only — the web makes and reads no marks"],
+  ["AxeNStax/plan-claim/v1", "\"Show this is mine\" is native only — the web signs no claims"],
+  ["AxeNStax/plan-file-link/v1", "a Plan from outside is admitted on native only — the web opens no Plan files"],
+  ["plan_marks.json", "a persona's mark secrets are a native profile file"],
+  ["folio.json", "the folio is a native profile file — the web keeps no folio"],
+  ["refused-marks.txt", "the host's refused marks are a native file — the web reads no marks"],
+  ["axeplan", "the Plan file (.axeplan) is native only — the web opens and writes no Plan files"],
+  ["Draw from your folio", "the Drafting Table's folio draw is native only"],
+  ["Open a Plan file", "the Drafting Table's file open is native only"],
+  ["Refuse this mark", "refusing a mark is native only — the web reads no marks"],
+  ["plans-from-outside", "the plans_from_outside policy gates native file opens and folio draws only"],
   // The public skin-publish path (S0): the only code that would write a player's
   // key into a public post. Bundle only: the site's static cloud.js keeps a
   // throwing stub of this name on purpose (test_offline_taster.py), and the

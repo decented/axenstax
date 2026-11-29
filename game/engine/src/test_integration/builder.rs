@@ -24,6 +24,7 @@ pub(super) fn fixture_plan(cells: Vec<CapturedCell>) -> PlanData {
         (acc.0.max(c.rx), acc.1.max(c.ry), acc.2.max(c.rz))
     });
     PlanData {
+        mark: None,
         version: 1,
         name: "test cottage".into(),
         author_npub: String::new(),
