@@ -411,6 +411,9 @@ fn game_harness_the_arch_window_sets_and_clears_a_line() {
     s.press_arch(0, h.keystone, Some(ArchPress::Clear));
     assert!(s.world.gates.line_at(h.keystone).is_none(), "cleared");
     s.mode = GameMode::Playing;
+    // D13 — only the host's own seat opens the window; a second screen seat's Use falls through.
+    assert!(s.arch_window_opens(0), "the host's seat, in its own world");
+    assert!(!s.arch_window_opens(1), "a second screen seat does not open the arch window");
     s.open_arch_window(0, h.keystone);
     let seen = painted_until(s, &[ui::ARCH_TITLE, ui::NO_LINE_SET, ui::SET_A_LINE, "a pet name"]);
     for want in [ui::ARCH_TITLE, ui::NO_LINE_SET, ui::SET_A_LINE, "a pet name"] {
