@@ -319,6 +319,9 @@ fn neighbour_dir(from: Cell, to: Cell) -> glam::Vec3 {
 /// While `progress` accumulates past a cell boundary we hop to the next track
 /// cell (stamping `came_from` and `facing`). At a terminus / junction the
 /// stepper returns `None` and the cart parks (`speed → 0`, `progress → 0`).
+// The tick rolls carts through [`advance_with`] (it counts the Gate's run-up); this hop-blind form is the
+// pure core the unit tests drive.
+#[cfg(test)]
 pub fn advance(
     c: CartData,
     is_track: impl Fn(Cell) -> bool,
