@@ -725,8 +725,8 @@ runs no line, no station list and no index of worlds.
 
 **As built (S12a, 2026-11-29).** S12a built the crafted arch and the Gate between two home hosts: one working arch per
 world, one line to one friend's world. It is on branch `tier3-s12a`, was reviewed once by an independent reader (0 blockers,
-1 major, 9 minors) and fixed. The plan's "S12" section (`docs/superpowers/plans/2026-11-15-tier3-build-plan.md`) holds the
-decisions (D1 to D15) these notes refer to. **Not built:** the Station (S9), letters and visas (S13), the Keep arch, joiners
+1 major, 9 minors) and fixed. The plan's "S12" section (`docs/superpowers/plans/2026-11-15-tier3-build-plan.md`) carries the
+status; the decisions behind it are kept with the session notes, not in this repository. **Not built:** the Station (S9), letters and visas (S13), the Keep arch, joiners
 riding out, members or remote seats setting a line, `home_lines.json`, and a cart on arrival. Where this part and §5.1 to §5.5
 differ, this part wins.
 
@@ -758,7 +758,7 @@ function, used by the lamp, the window, the trigger and the join):
 - **A grave in the arch.** A death on the buffer puts the grave in the cell above it, which fills a clear cell, so the line is
   out of work until the grave is emptied and broken (a limit, below).
 
-*One working arch per world (D4).* `World.gates` (`gates.rs`) is a table of lines keyed by the keystone cell: a destination
+*One working arch per world.* `World.gates` (`gates.rs`) is a table of lines keyed by the keystone cell: a destination
 persona and an **ordinal**, plus a saved `next_ordinal`. Setting a line on an arch with none, or to a different persona, takes
 the next ordinal; setting the same persona again keeps it; clearing removes the line; setting again takes a new one. The
 **working arch** is the line with the lowest ordinal whose arch block is there and whose layout is valid (ties by y, z, x).
@@ -768,7 +768,7 @@ cell is not an arch is dropped at load. Only a world that keeps its Plans (`Keep
 asleep one (a `--no-lend` host) carries the field byte for byte and honours nothing; a joined client holds none. The field
 enters `sim_digest` and the authority checkpoint (crash recovery of the same world).
 
-*Who sets a line (D13).* Only the host's own seat: local seat 0 of the machine that owns the world, a plain local world or a
+*Who sets a line.* Only the host's own seat: local seat 0 of the machine that owns the world, a plain local world or a
 lending host (`Seat::is_host`). A joiner, a second screen seat and a dedicated server's operator are refused. The line may
 name only a persona on the host's **line contacts**, which is the contact-join rule in full: Kin or Kith, plus household
 approval where it applies, minus Signet blocks (`gates_host::line_contacts`). **Unreadable Signet blocks fail closed**
@@ -777,7 +777,7 @@ opens the **arch window**: "Set a line" lists those contacts by pet name, "Clear
 It is local UI; there is no `ItemAction::Gate` on the wire, and a visitor's Use on an arch opens nothing. A piston never
 moves an arch.
 
-*The lamp, per viewer (D5, D2, D10).* A joined viewer is told, per arch in the chunks it holds, a lamp byte and `has_line`
+*The lamp, per viewer.* A joined viewer is told, per arch in the chunks it holds, a lamp byte and `has_line`
 (packet 83: a full snapshot first, then changes, at most 64 arches a packet). The lamp is **Dark** (not the working arch),
 **Lit** (the working arch, for anyone it does not name) or **LitForYou** (the viewer whose verified persona the line names,
 while that persona is also a current line contact of the host, so a demoted contact or an invitee never sees it). A viewer
@@ -785,11 +785,10 @@ is told no persona, no runtime key and no pet name. The pet name is drawn only o
 A viewer who is not LitForYou and sees a line reads "A line to another world." as the hover line. The lamp is drawn as a
 coloured glass over the lamp block: **amber** Lit, **green** LitForYou, nothing Dark. **The host's own lamp** in a world this
 machine owns shows the departure check instead: **green** when the host may ride out now, **red** when the line runs but the
-host may not (with the reason on a ride), dark on an invalid layout or no working line. It is **eligibility to attempt**
-(D1, D2, D10), never reachability: green does not promise the far host answers. On the web build every lamp is dark.
+host may not (with the reason on a ride), dark on an invalid layout or no working line. It is **eligibility to attempt**, never reachability: green does not promise the far host answers. On the web build every lamp is dark.
 
-*The ride out (D1, D9, D10, D11).* The trigger is in the shared `cart::tick_carts` seam: an **occupied** cart hops from the
-run-up's first cell into the buffer with a **run-up count of 16**. The count is per cart, ephemeral (not saved), adds one for
+*The ride out.* The trigger is in the shared `cart::tick_carts` seam: an **occupied** cart hops from the
+run-up cell next to the buffer into the buffer with a **run-up count of at least 16**. The count is per cart, ephemeral (not saved), adds one for
 each hop that leaves a run-up cell moving inward, and starts again on any other hop, on a stop, and when the cart goes from
 empty to occupied (a rider who mounts a moving cart must ride the run-up). A walker, an empty cart, a cart started inside the
 run-up and a short or bent run-up do nothing; it fires once per arrival, in all four run-up directions. It is detected on
@@ -809,7 +808,7 @@ ordinary checked contact join starts (`invite: None`, the chosen persona and sig
 that answered must be the host named with no handover exception, then the same verdict and Railway). A changed signer,
 withdrawn approval or Railway switched off ends the crossing as a failure. No copy says the Gate proves who hosts.
 
-*Joining the far world (D6, D7).* The far host's server runs one check in the join handshake, after the doors verdict and the
+*Joining the far world.* The far host's server runs one check in the join handshake, after the doors verdict and the
 Keep hold and before any twin search, slot change or sidecar load: a `via_gate` join is seated only when the **verified rider
 is a current line contact of this host** and the **working arch names the rider** (`gates::line_for_rider`, the lamp's own
 predicate). Every cause (a guest, a non-contact, unreadable blocks, no arch, an arch naming somebody else, a server that
@@ -817,29 +816,29 @@ honours no lines) gets **one refusal string, "There's no line from them to you."
 join (`via_gate: false`) is untouched. A server that is not a lending home host (a dedicated server, a `--no-lend` host)
 refuses a Gate join by an explicit check at the same site (`honours_lines`), and tells nobody of a ride into its arch.
 
-*Arriving (D7).* A seated Gate join stands on the **buffer cell under the far keystone**, when a body can stand exactly there
+*Arriving.* A seated Gate join stands on the **buffer cell under the far keystone**, when a body can stand exactly there
 (an evicted column reads through); else the ordinary restore or join spawn. Bed, death state, inventory and correction debt are
 restored as for any join; a rider whose saved life is dead is restored dead with no override. No cart is given, and no facing
 is promised. Protection is the existing spawn protection. **Nothing from the inventory crosses**: the rider has what they
 last had in that world, or a new joiner's start (§4).
 
-*The way home (D8).* The far host sees the rider on a cart through **its own** working arch, whose line names the rider, and
+*The way home.* The far host sees the rider on a cart through **its own** working arch, whose line names the rider, and
 the far server sends that rider packet 84, only while the lamp is LitForYou for them. The client then checks the Transit (the
 same persona and sign-in generation, the host it is joined to is the far host the Transit named, the home save still exists).
 If it matches it leaves the far world and reopens the home world **offline**, with no listener and no invite
-(`MenuAction::LoadWorld`, the lobby's own open): **"Host online" is a separate press** (O-3 reversed, as §5.3 already said).
+(`MenuAction::LoadWorld`, the lobby's own open): **"Host online" is a separate press** (as §5.3 already said).
 No protection is promised for the local return. If nothing matches, "Your world is in your world list." and nothing happens; a
 missing home world is never made fresh. The Transit is used up on return, and cleared by a sign-out, a persona switch, a new
-pairing or any unrelated join. A joiner who rides a line that is not theirs is told nothing (D3).
+pairing or any unrelated join. A joiner who rides a line that is not theirs is told nothing.
 
-*The Travelling screen (D9).* While under way: "Travelling…", "Riding the line to {pet name}." and **Cancel** (stops the
+*The Travelling screen.* While under way: "Travelling…", "Riding the line to {pet name}." and **Cancel** (stops the
 crossing; the Transit stays so Go back works). On any failure it shows "The line closed. Your world is saved." with the
 specific reason below it (an offline host, the far host's "There's no line from them to you.", a changed sign-in) and **Go
 back** (reopens the world locally) and **Close** (drops the Transit and leaves the world in the list). Where Go back cannot go
 back, "Your world is in your world list." shows where the player is: the lobby's notice (the lobby draws no toast), a toast
 only in a world. A join's own "Joined ..." toast is never taken for the reason a crossing closed.
 
-*Scrubs (D14).* Field 68 names a person. The owner's own save and autosave keep it. It is cleared from the ordinary export,
+*Scrubs.* Field 68 names a person. The owner's own save and autosave keep it. It is cleared from the ordinary export,
 an imported archive, the handover transfer copy, and every fork a different owner could claim (a fork copies `world.dat` and
 the autosave only after decoding and scrubbing them, and leaves out a file that does not decode, quarantined `*.corrupt-*`
 copies and stray `world.dat` temp files). The handover checkpoint refuses a populated field (`validate_neutral`, at the packer
@@ -852,9 +851,13 @@ setter's host function and packet 84's type and handler are native only (item-le
 pins each to its constant and checks the native gating of each defining module. Every Gate line is under the copy lint, which bans
 its listed words on every surface.
 
-*The Gate is off on a `--no-lend` host and on a dedicated server.* Neither has a working arch (the first is asleep; a
-dedicated server has no host seat, so no line can be set, and it honours none), so their lamps are dark and a Gate join is
-refused as above.
+*The Gate is off on a `--no-lend` host and on a dedicated server.* A `--no-lend` host's world is asleep (no working arch, so
+dark lamps, no setter, no trigger). A dedicated server has no host seat, so no line can be set there and it honours none: its
+world still loads a saved line and still has a working arch, but it holds no line contacts and refuses a Gate join at the
+join handshake by an explicit check (`honours_lines`: only a lending home host does), and sends nobody packet 84. At this
+commit its `GateState` packets still tell a viewer the lamp of a saved line as **Lit** with `has_line`, because the lamp is
+worked out from the saved world alone; a decision taken after the review is that such a server send Dark and no line, and
+that is not built yet.
 
 **Corrections to the text above.** (a) §5.1: block ids are 386 and 387, and the arch recipe is cobblestone, an iron ingot and
 Track (no stone bricks). (b) §5.2 and §5.5: the field is 68; only the host's seat sets a line, not "whoever has operator
@@ -868,16 +871,16 @@ protection is the existing length. (g) §5.5: the wire is `JoinRequest.via_gate`
 rendezvous; `Transit` is `{ persona, sign_in_generation, far_host, home_world }`.
 
 **Not built / known limits.**
-- **Hosts only ride (O-1).** A joiner who rides a line out is not offered it (D3); a joiner has no way yet to learn a
+- **Hosts only ride.** A joiner who rides a line out is not offered it; a joiner has no way yet to learn a
   destination it already knows.
-- **A moved or handed-over world drops its lines (O-5).** The handover copy is cleared; the authority checkpoint (crash recovery
+- **A moved or handed-over world drops its lines.** The handover copy is cleared; the authority checkpoint (crash recovery
   of the same world) keeps them.
-- **A cart is not seated on arrival (O-4),** and each host leaves an empty cart at the start of their own return run-up.
+- **A cart is not seated on arrival,** and each host leaves an empty cart at the start of their own return run-up.
 - **A grave in the arch puts the line out of work** until the grave is emptied and broken.
 - **A second screen seat blocks the host** (the departure check is red), and a second seat's ride triggers nothing.
-- **Administered machines (O-2):** the Gate follows the contact-join rule; there is no separate Gate limit beyond Railway.
-- **A dedicated server's saved line.** It honours none, but at this commit its `GateState` still tells viewers the lamp of a
-  saved line as Lit and `has_line`; the ruling (R-F1-2) is that it send Dark and no line, built in the fix round that follows.
+- **Administered machines:** the Gate follows the contact-join rule; there is no separate Gate limit beyond Railway.
+- **A dedicated server's saved line shows Lit.** It honours none (above), but until it sends Dark and no line a viewer there
+  can see a saved line's lamp lit and the hover "A line to another world."
 - **Not proved by tests (the owner's two-host test):** the relay rendezvous between two real machines, the QUIC punch and the
   bunker signing. Tests stand in for the network edges. Only run-ups along -z are ridden end to end; the trigger is tested in
   all four directions.

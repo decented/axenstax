@@ -67,9 +67,12 @@ needs the same things.
 
 - Everything above: the desktop app, signed in, and both online with a world open.
 - Each of you is in the other's friends list at **Kin** or **Kith**.
-- Each of you has joined the other once already (an invite link counts, in either
-  direction), so your game knows how to reach them. If it doesn't, the lamp is red
-  and says "Visit them once by invite first, then the line opens."
+- Each of you has joined the other's world once already, in each direction (an
+  invite link counts), so your game knows how to reach them. If it doesn't, the
+  lamp is red and says "Visit them once by invite first, then the line opens."
+- Your "Your relays" lists (Settings → Online) share at least one relay.
+- Each of you leaves an **empty cart** at the start of your own run-up. You arrive
+  on foot with no cart, so that cart is how you ride home.
 - If a grown-up runs your computer, railway travel has to be switched on for you.
 
 **Build your arch**
@@ -78,7 +81,8 @@ needs the same things.
    on top and a **Track** at the bottom (`C I C / C . C / C T C`). Craft a **Signal
    Lamp** in your hand grid: glass over a torch.
 2. Lay **16 or more straight, flat Track** cells ending at a buffer cell of Track
-   with nothing beyond it. Put the Signal Lamp beside the first of the 16.
+   with nothing beyond it. Put the Signal Lamp beside the track cell at the far
+   end, at least 16 cells from the arch. That cell is where your rides start.
 3. Over the buffer cell, build a frame three blocks wide and four tall out of
    full blocks. Keep the two cells above the buffer clear, and put the Gate Arch
    at the top in the middle.
@@ -90,8 +94,9 @@ A world has **one working arch**. Any other arch stays dark, and says
 
 **Riding the line**
 
-- Get in a cart at the lamp and ride the whole run-up into the arch. Walking
-  through does nothing.
+- Get in your cart at the lamp's end of the run-up and ride all the way into the
+  arch. Walking through does nothing, and neither does an empty cart or a ride that
+  starts fewer than 16 cells from the arch.
 - Your lamp shows **green** when you can ride out now and **red** when you can't.
   Green doesn't promise your friend is there. You can't ride out while other
   players are in your world, or with a second player on your screen.
