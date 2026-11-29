@@ -110,6 +110,34 @@ fn at_home(tag: &str) -> Home {
     Home { hg, keystone, home, _worlds: worlds }
 }
 
+/// The far host: a lending `HostedServer` whose own seat is the far host's persona (OTHER), with the rider
+/// a Kin contact in its book and an arch at (30, 120, -13) whose line names the rider. Returns the keystone.
+///
+/// The seat is stamped by hand: `HostedServer::start_host` stamps local seat 0 with this process's signed-in
+/// owner, and in this one process that is the rider (signed in at home), whereas on the far host's own
+/// machine it is the far host. Left as the rider, the far host's own seat holds the rider's persona too.
+fn far_host(name: &str) -> (crate::hosted_server::HostedServer, crate::sim_lend::OwnedSimParts, Cell) {
+    let (mut hs, mut host) = start_lent(name);
+    hs.server.players[0].verified_pubkey = Some(persona_of(OTHER));
+    let book = [contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, (30, 120, -13));
+    set_line(&mut host.world, keystone, RIDER, &book);
+    (hs, host, keystone)
+}
+
+/// The far server's seat for the joined rider: the one server-simulated body holding the rider's persona
+/// (never the far host's own local seat).
+fn joined_seat(hs: &crate::hosted_server::HostedServer) -> usize {
+    let rider = persona_of(RIDER);
+    let seats: Vec<usize> = (0..hs.server.players.len())
+        .filter(|&i| hs.server.players[i].server_simulated && hs.server.players[i].verified_pubkey == Some(rider))
+        .collect();
+    assert_eq!(seats.len(), 1, "the far host seated the rider once: {seats:?}");
+    assert_ne!(hs.server.players[0].verified_pubkey, Some(rider), "the far host's own seat is not the rider's");
+    seats[0]
+}
+
 /// Seat the host's seat on a cart at the first run-up cell and send it towards the arch, in `world`/`ecs`.
 fn send_cart(ecs: &mut hecs::World, world: &mut crate::world::World, ride: &mut crate::riding::RideState, keystone: Cell) -> hecs::Entity {
     let b = gates::buffer_of(keystone);
@@ -307,12 +335,8 @@ fn game_harness_the_arch_window_sets_and_clears_a_line() {
 fn game_harness_a_real_ride_out_and_a_real_ride_home() {
     let mut h = at_home("gate-real");
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
-    let (mut hs, mut host) = start_lent("gate-real-far");
-    let book = [contact(RIDER, Tier::Kin)];
-    push(&mut hs, &book, known());
-    let far_buffer = (30, 120, -13);
-    let far_keystone = build_arch(&mut host.world, far_buffer);
-    set_line(&mut host.world, far_keystone, RIDER, &book);
+    let (mut hs, mut host, far_keystone) = far_host("gate-real-far");
+    let far_buffer = gates::buffer_of(far_keystone);
 
     ride_out(&mut h, &hub);
     until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
@@ -325,10 +349,9 @@ fn game_harness_a_real_ride_out_and_a_real_ride_home() {
         matches!(s.mode, GameMode::Playing)
             && s.remote_client.as_ref().is_some_and(|c| matches!(c.state, crate::remote_client::ConnectionState::Connected { .. }))
     });
-    let rider = persona_of(RIDER);
-    let slot = hs.server.players.iter().position(|p| p.verified_pubkey == Some(rider)).expect("the far host verified the rider");
-    // The client stands where its JoinAccept put it: under the far arch, which only a via_gate join admitted by
-    // the line is given (D6, D7). (The far server's own copy of the body is read inside its lend; see notes.)
+    let slot = joined_seat(&hs);
+    // The client stands where its JoinAccept put it, and the far server's body with it: under the far arch,
+    // which only a via_gate join admitted by the line is given (D6, D7).
     let at = h.hg.state.players[0].player.pos;
     assert_eq!(
         (at.x.floor() as i32, at.y.round() as i32, at.z.floor() as i32),
@@ -339,6 +362,8 @@ fn game_harness_a_real_ride_out_and_a_real_ride_home() {
         h.hg.state.players[0].player.pos,
         hs.server.players[slot].spawn_pos,
     );
+    let body = hs.server.players[slot].player.pos;
+    assert_eq!((body.x.floor() as i32, body.y.round() as i32, body.z.floor() as i32), far_buffer, "and so does the far server's body");
     for _ in 0..10 {
         host.lend_tick(&mut hs);
         h.hg.state.harness_frame();
