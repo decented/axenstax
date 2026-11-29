@@ -816,8 +816,18 @@ fn look_at_lamp(hg: &mut HeadlessGame, lamp: Cell) -> [f32; 3] {
     let eye = [face[0] + 2.5, face[1] + 0.3, face[2]];
     let d = glam::Vec3::from_array(face) - glam::Vec3::from_array(eye);
     let (yaw, pitch) = ((-d.x).atan2(-d.z), d.y.atan2((d.x * d.x + d.z * d.z).sqrt()));
-    super::torch_diag::pose_eye(hg, eye, yaw, pitch);
-    hg.frames(2);
+    // Frames with no tick in them: a tick moves the camera with the body (and a survival body posed in the
+    // air falls), so the camera stays exactly where it was posed.
+    for _ in 0..2 {
+        super::torch_diag::pose_eye(hg, eye, yaw, pitch);
+        hg.state.last_tick = web_time::Instant::now();
+        hg.state.tick_accumulator = std::time::Duration::ZERO;
+        hg.state.harness_frame();
+    }
+    let cam = hg.state.players[0].camera.position;
+    // The frame sets the eye a little off the body's eye height (a fraction of a block); the shot projects
+    // through the view it drew with, so only a body that fell or moved would matter.
+    assert!((cam - glam::Vec3::from_array(eye)).length() < 0.25, "the camera is at {cam}, not near the posed eye {eye:?}");
     face
 }
 
