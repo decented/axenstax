@@ -37,6 +37,9 @@ pub const ADDED: &str = "That mark is refused in this world now.";
 pub const NOT_A_MARK: &str = "Type a mark's two words, or its 64-character hex.";
 /// The hosting panel's row.
 pub const LABEL: &str = "Refused marks";
+/// The hosting panel's line when the file is there but could not be read (past its bound, or not text) and no
+/// list read from it earlier is in force: nothing is refused until it is fixed (review m1).
+pub const UNREAD: &str = "Your refused marks file couldn't be read, so no marks are refused.";
 /// The panel's plain words (T6, decision 12).
 pub const BROAD_NOTE: &str =
     "Two words refuse every mark that shows those words, not only one maker's. Hex refuses one mark.";
@@ -190,6 +193,8 @@ pub struct Kept {
     path: Option<PathBuf>,
     last_good: Refused,
     warned: Option<Problem>,
+    /// A good list has been read from this file (so `last_good` is one, not the empty start).
+    read_good: bool,
 }
 
 impl Kept {
@@ -203,6 +208,7 @@ impl Kept {
             Ok(list) => {
                 self.last_good = list;
                 self.warned = None;
+                self.read_good = true;
             }
             Err(problem) => {
                 if self.warned.as_ref() != Some(&problem) {
@@ -217,6 +223,13 @@ impl Kept {
     /// The list as last read (for drawing a window; an action calls [`now`](Self::now)).
     pub fn last(&self) -> &Refused {
         &self.last_good
+    }
+
+    /// What the hosting panel says about the file as last read: [`UNREAD`] when it could not be read and no
+    /// good list from it is in force (the first read, in this world, found it past its bound or not text), so
+    /// nothing is refused; otherwise nothing.
+    pub fn notice(&self) -> Option<&'static str> {
+        (self.warned.is_some() && !self.read_good).then_some(UNREAD)
     }
 }
 

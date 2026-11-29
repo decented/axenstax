@@ -109,13 +109,48 @@ fn an_oversized_refusal_file_keeps_the_last_good_list() {
     let _ = std::fs::remove_dir_all(&other);
 }
 
+/// Review m1 — at the first read in a world, a file past its bound or not text refuses nothing (there is no
+/// last good list) and the hosting panel is told so ([`UNREAD`]); once a good list is in force a bad file keeps
+/// it and the panel says nothing; a missing file, or the file fixed, says nothing; another world starts again.
+#[test]
+fn a_refused_marks_file_unreadable_at_the_first_read_refuses_nothing_and_says_so() {
+    let dir = temp("unread-first");
+    let path = path(&dir);
+    let a = key(4, 5, 6);
+    let mut big = format!("{}\n", hex::encode(a.0));
+    big.push_str(&"#".repeat(MAX_BYTES as usize + 1 - big.len()));
+    for (shape, bytes) in [("oversized", big.clone().into_bytes()), ("not text", vec![0xFFu8, 0xFE, 0x00, 0x80])] {
+        let mut kept = Kept::default();
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(kept.now(&path).lines().is_empty(), "{shape}: no last good list, nothing refused");
+        assert_eq!(kept.notice(), Some(UNREAD), "{shape}: the panel says so");
+        std::fs::write(&path, format!("{}\n", hex::encode(a.0))).unwrap();
+        assert!(kept.now(&path).refuses_key(&a), "{shape}: fixed, read");
+        assert_eq!(kept.notice(), None, "{shape}: fixed, nothing said");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(kept.now(&path).refuses_key(&a), "{shape}: later, the last good list stands");
+        assert_eq!(kept.notice(), None, "{shape}: and no marks-refused-none line, which would be false");
+        let other = temp("unread-other");
+        let other_path = super::path(&other);
+        std::fs::write(&other_path, &bytes).unwrap();
+        assert!(kept.now(&other_path).lines().is_empty());
+        assert_eq!(kept.notice(), Some(UNREAD), "{shape}: another world starts again");
+        let _ = std::fs::remove_dir_all(&other);
+    }
+    let mut kept = Kept::default();
+    std::fs::remove_file(&path).unwrap();
+    assert!(kept.now(&path).lines().is_empty());
+    assert_eq!(kept.notice(), None, "missing: an empty list, nothing said");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The words the host is shown carry no money word.
 #[test]
 fn the_refused_marks_words_carry_no_money_word() {
     use crate::copy_lint::{banned_in, BANNED_MONEY_WORDS};
     use crate::plans_from_outside as p;
     let shown = p::PlansFromOutside::ALL.map(p::PlansFromOutside::shown);
-    for line in [REFUSE_THIS_MARK, REFUSED_HERE, ADDED, NOT_A_MARK, LABEL, BROAD_NOTE, LIMIT_NOTE, p::LABEL, p::HINT, p::NOT_FROM_YOU]
+    for line in [REFUSE_THIS_MARK, REFUSED_HERE, ADDED, NOT_A_MARK, LABEL, UNREAD, BROAD_NOTE, LIMIT_NOTE, p::LABEL, p::HINT, p::NOT_FROM_YOU]
         .into_iter()
         .chain(shown)
     {

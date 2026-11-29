@@ -137,6 +137,8 @@ pub struct PlanRows {
     pub draft: String,
     pub refused: Vec<String>,
     pub line: Option<&'static str>,
+    /// What to say about the refused-marks file itself (`refused_marks::Kept::notice`, review m1).
+    pub notice: Option<&'static str>,
     pub asked: bool,
 }
 
@@ -147,6 +149,7 @@ impl Default for PlanRows {
             draft: String::new(),
             refused: Vec::new(),
             line: None,
+            notice: None,
             asked: false,
         }
     }
@@ -178,6 +181,9 @@ fn draw_refused_marks(ui: &mut egui::Ui, rows: &mut PlanRows) {
         let list = if rows.refused.is_empty() { NONE_REFUSED.to_string() } else { rows.refused.join(", ") };
         ui.label(egui::RichText::new(list).strong());
     });
+    if let Some(notice) = rows.notice {
+        ui.colored_label(egui::Color32::from_rgb(230, 200, 150), notice);
+    }
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut rows.draft).desired_width(220.0).char_limit(80));
         if ui.small_button(REFUSE).clicked() {

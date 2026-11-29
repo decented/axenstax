@@ -150,5 +150,10 @@ fn the_plan_rows_say_their_limits_and_show_marks_as_two_words() {
         assert!(!rows.asked);
     }
     let mut empty = PlanRows::default();
-    assert!(drawn_with(None, &mut 2, &mut empty).iter().any(|t| t == NONE_REFUSED));
+    let text = drawn_with(None, &mut 2, &mut empty);
+    assert!(text.iter().any(|t| t == NONE_REFUSED));
+    assert!(!text.iter().any(|t| t == crate::refused_marks::UNREAD), "no notice, no line");
+    // Review m1 — the file could not be read at the first read: the panel says so.
+    let mut unread = PlanRows { notice: Some(crate::refused_marks::UNREAD), ..PlanRows::default() };
+    assert!(drawn_with(None, &mut 2, &mut unread).iter().any(|t| t == crate::refused_marks::UNREAD), "the notice is drawn");
 }
