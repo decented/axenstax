@@ -1433,6 +1433,8 @@ pub struct GameServer {
     /// entries whose cart a joiner rides), drained by `HostedServer::broadcast_state` in the same tick:
     /// each goes to its rider as packet 84 only while the line there names it (`LitForYou`, D3, D5); the
     /// rest are dropped. A lent world's host seat goes through `sim_events` instead. Output only.
+    // The web taster hosts nobody: no server tick runs there.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) gate_rides: Vec<crate::gates::GateRide>,
     /// Server-side view radius in chunks (Spec 39 — was the `RENDER_DISTANCE`
     /// const). Defaults to the High preset; in hosted single-player the client
@@ -3193,6 +3195,7 @@ impl GameServer {
     /// be acted on at its frame boundary, never inside this tick; a second screen seat is not the host and
     /// rides out nowhere (D3). A joiner's goes to `gate_rides`, for `HostedServer` to send only if the line
     /// names it. A cart nobody here rides (an owning `--no-lend` server's local shadow) is dropped.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn route_gate_entries(&mut self, entries: Vec<crate::cart::GateEntry>, local_seats: &[crate::sim_mobs::LocalSeat]) {
         for entry in entries {
             let keystone = entry.keystone;

@@ -731,11 +731,14 @@ pub struct HostedServer {
     /// whether the connection's one full snapshot went, and what each arch was last told as. Reset
     /// wherever `place_sent` is, so a reused slot starts again with a full snapshot computed for the
     /// persona it now holds.
+    // The web taster hosts nobody: the per-joiner lines are never sent there.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     gate_sent: Vec<crate::gates_wire::GateSent>,
     /// Tier 3 S12a (D5, D6): the host's current Kin/Kith contacts that count (the book's rule, minus
     /// every block), as the game loop last pushed them (`set_line_contacts`). Only these may see a
     /// line's lamp `LitForYou`. Empty (the default, and a dedicated server's) means nobody: an
     /// invite guest is never on it.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     line_contacts: crate::gates::LineContacts,
     /// Per-slot Hearth window (Tier 3 S1, `hearth_wire`, packet 82): the one open view and the
     /// highest `Open` incarnation taken. Reset wherever `place_sent` is, so a new connection
@@ -2083,6 +2086,7 @@ impl HostedServer {
     /// Tier 3 S12a (D5, D6) — replace the host's current Kin/Kith contacts (`gates_host::line_contacts`:
     /// the book's rule minus every block), pushed with every book push. Only a persona on it may see a
     /// line's lamp `LitForYou`; the next beat tells each joiner its lamp under the new list.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn set_line_contacts(&mut self, contacts: crate::gates::LineContacts) {
         self.line_contacts = contacts;
     }
