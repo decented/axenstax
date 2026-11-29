@@ -819,6 +819,9 @@ pub struct World {
     /// (`plan_tables`, `WorldSave` fields 66 and 67), held by the keep's role. Emptied by [`World::clear`];
     /// a generation twin starts with empty ones.
     pub plan_tables: crate::plan_tables::PlanTables,
+    /// Tier 3 S12a (D4) — each Gate Arch's line, by cell, and the next ordinal (`gates`, `WorldSave` field
+    /// 68), held by the keep's role. Emptied by [`World::clear`]; a generation twin starts with an empty one.
+    pub gates: crate::gates::Gates,
     /// Spec 40 §5 (2026-06-18) — world cells to skip when meshing (render-only:
     /// block DATA is untouched, so raycast / charging / collapse / save are all
     /// unaffected). Used to hide a block while it's blown up in the Workshop so
@@ -1091,6 +1094,7 @@ impl World {
             procgen_plaque_sources: ahash::AHashSet::new(),
             plan_keep: crate::plan_keep::PlanKeep::default(),
             plan_tables: crate::plan_tables::PlanTables::default(),
+            gates: crate::gates::Gates::default(),
             render_hidden: ahash::AHashSet::new(),
             brigand_hideouts: AHashMap::new(),
             salt_licks: ahash::AHashSet::new(),
@@ -2401,6 +2405,7 @@ impl World {
         self.plan_keep.clear();
         // Tier 3 S11 — and the two Plan tables.
         self.plan_tables.clear();
+        self.gates.clear();
         self.brigand_hideouts.clear();
         self.bounties.clear();
         self.bounty_next_id = 0;
@@ -2920,6 +2925,13 @@ impl World {
         // purpose, in the Site Board's form. Only in a world that keeps (`plan_keep::KeepRole::Keeps`).
         if (was == block::ARCHITECT_PLAQUE) != (block == block::ARCHITECT_PLAQUE) && self.plan_keep.keeps() {
             crate::plan_keep::retire_cell(self, (x, y, z));
+        }
+        // Tier 3 S12a (D4) — a line never outlives its arch: a Gate Arch that leaves the cell, by any path (a
+        // break, a replacement, a blast, a piston, `/we`, world-gen), takes the cell's line with it, and one
+        // that arrives starts with none (a same-cell replacement does not bring the old line back). Outside
+        // `edit` on purpose; role-gated as the plaque's retirement is.
+        if (was == block::GATE_ARCH) != (block == block::GATE_ARCH) && self.plan_keep.keeps() {
+            self.gates.retire((x, y, z));
         }
         if edit {
             self.mark_edited((x, y, z));

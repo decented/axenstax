@@ -386,6 +386,20 @@ impl GameServer {
             e.u8(u8::from(table.is_some()));
             e.bytes(&table.unwrap_or_default().rows);
         }
+        // Tier 3 S12a — the lines (field 68) as a save would write them: present or not, then each line (cell,
+        // destination, ordinal, sorted by cell) and the next ordinal.
+        let gates = crate::gates::capture(w);
+        e.u8(u8::from(gates.is_some()));
+        let gates = gates.unwrap_or_default();
+        e.u64(gates.lines.len() as u64);
+        for l in &gates.lines {
+            e.i32(l.x);
+            e.i32(l.y);
+            e.i32(l.z);
+            e.bytes(&l.destination);
+            e.u64(l.ordinal);
+        }
+        e.u64(gates.next_ordinal);
         // Free provenance (S3 fills it): a sorted map of 4,096-bit masks.
         e.u64(w.free_cells.len() as u64);
         for (cell, mask) in &w.free_cells {

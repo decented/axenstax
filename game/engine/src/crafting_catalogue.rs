@@ -1426,6 +1426,27 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Stations,
     ));
 
+    // Tier 3 S12a — Gate Arch: 6 cobblestone, 1 iron ingot and 1 Track, shaped → 1 (a workbench recipe).
+    out.push(card(
+        "Gate Arch",
+        ItemStack::new_block(block::GATE_ARCH, 1),
+        vec![blk(block::COBBLESTONE, 6), mat(M::IronIngot, 1), blk(crate::rail::TRACK, 1)],
+        grid(&[
+            (0, 0, cobble), (0, 1, CraftSlot::Material(M::IronIngot)), (0, 2, cobble),
+            (1, 0, cobble), (1, 2, cobble),
+            (2, 0, cobble), (2, 1, CraftSlot::Block(crate::rail::TRACK)), (2, 2, cobble),
+        ]),
+        RecipeCategory::Transport,
+    ));
+    // Tier 3 S12a — Signal Lamp: glass over a torch → 1 (fits the hand grid).
+    out.push(card(
+        "Signal Lamp",
+        ItemStack::new_block(block::SIGNAL_LAMP, 1),
+        vec![blk(block::GLASS, 1), blk(block::TORCH, 1)],
+        grid(&[(0, 0, CraftSlot::Block(block::GLASS)), (1, 0, CraftSlot::Block(block::TORCH))]),
+        RecipeCategory::Transport,
+    ));
+
     // Living world Tier 2 S7 — Site Board: a column of three planks between
     // two posts of sticks → 1.
     out.push(card(
@@ -1787,7 +1808,8 @@ mod tests {
         // 357 as of Tier 3 S3: + the Sawmill and the Stone Mill.
         // 358 as of Tier 3 S5: + the Bloomery.
         // 359 after main 0.2.43 merged in: + the Spyglass.
-        assert_eq!(all_cards().len(), 359, "catalogue size changed to {}", all_cards().len());
+        // 361 as of Tier 3 S12a: + the Gate Arch and the Signal Lamp.
+        assert_eq!(all_cards().len(), 361, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't
@@ -2119,6 +2141,50 @@ mod tests {
         let mut swapped = card.example_grid;
         swapped[0][1] = CraftSlot::Block(block::OAK_PLANKS);
         assert_eq!(match_recipe(&swapped).map(|o| o.item).filter(|i| *i == Item::Block(block::SAWMILL)), None);
+    }
+
+    /// Tier 3 S12a (D12): the Gate Arch is 6 cobblestone, an iron ingot and a Track, shaped, at the
+    /// workbench; cobbled deepslate works in the cobblestone slots. A filled centre, the Track and the iron
+    /// swapped, raw iron, and five cobblestone make nothing at all.
+    #[test]
+    fn six_cobblestone_an_iron_ingot_and_a_track_make_one_gate_arch() {
+        let card = card_named("Gate Arch");
+        let c = CraftSlot::Block(block::COBBLESTONE);
+        let i = CraftSlot::Material(MaterialId::IronIngot);
+        let t = CraftSlot::Block(crate::rail::TRACK);
+        let e = CraftSlot::Empty;
+        let full = [[c, i, c], [c, e, c], [c, t, c]];
+        assert_eq!(card.example_grid, full, "the card shows the recipe");
+        assert_eq!(card.station, CraftStation::Workbench);
+        let one = Some(ItemStack::new_block(block::GATE_ARCH, 1));
+        assert_eq!(match_recipe(&full), one);
+        let d = CraftSlot::Block(block::COBBLED_DEEPSLATE);
+        assert_eq!(match_recipe(&[[d, i, c], [d, e, d], [c, t, d]]), one, "cobbled deepslate is stone-tier");
+        let makes_anything = |g: &[[CraftSlot; 3]; 3]| match_recipe(g).is_some();
+        assert!(!makes_anything(&[[c, i, c], [c, c, c], [c, t, c]]), "a filled centre");
+        assert!(!makes_anything(&[[c, t, c], [c, e, c], [c, i, c]]), "the Track and the iron swapped");
+        assert!(!makes_anything(&[[c, CraftSlot::Material(MaterialId::RawIron), c], [c, e, c], [c, t, c]]), "raw iron");
+        for (r, col) in [(0, 0), (1, 0), (2, 2)] {
+            let mut five = full;
+            five[r][col] = CraftSlot::Empty;
+            assert!(!makes_anything(&five), "five cobblestone ({r}, {col} empty)");
+        }
+    }
+
+    /// Tier 3 S12a (D12): the Signal Lamp is glass over a torch, in the hand grid; the other way up, or a
+    /// glass pane, makes no lamp.
+    #[test]
+    fn glass_over_a_torch_makes_one_signal_lamp() {
+        let card = card_named("Signal Lamp");
+        let g = CraftSlot::Block(block::GLASS);
+        let q = CraftSlot::Block(block::TORCH);
+        let e = CraftSlot::Empty;
+        assert_eq!(card.example_grid, [[g, e, e], [q, e, e], [e, e, e]], "the card shows the recipe");
+        assert_eq!(card.station, CraftStation::PlayerGrid);
+        assert_eq!(match_recipe(&[[e, g, e], [e, q, e], [e, e, e]]), Some(ItemStack::new_block(block::SIGNAL_LAMP, 1)));
+        let lamp = |grid: &[[CraftSlot; 3]; 3]| match_recipe(grid).map(|o| o.item) == Some(Item::Block(block::SIGNAL_LAMP));
+        assert!(!lamp(&[[q, e, e], [g, e, e], [e, e, e]]), "upside down");
+        assert!(!lamp(&[[CraftSlot::Block(block::GLASS_PANE), e, e], [q, e, e], [e, e, e]]), "a pane");
     }
 
     /// Tier 3 S5 (decision 1): the Bloomery is 6 cobblestone, 2 copper ingots and a furnace, shaped, through

@@ -123,6 +123,8 @@ const TICK_PATH_FILES: &[&str] = &[
     "plan_keep.rs",
     "plan_keep_save.rs",
     "plan_copy.rs",
+    // Tier 3 S12a — the lines: which arch works, what a set allocates, what a write retires.
+    "gates.rs",
 ];
 
 /// `(file, text the line contains)` — the sanctioned uses, none of them on the

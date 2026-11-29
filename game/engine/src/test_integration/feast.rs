@@ -353,9 +353,10 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // S5's Bloomery (384) to 12. S6a's `plan_keep` field (65) took the format to 77 with no block id. Main 0.2.42's Cobbled
     // Deepslate (385, its own revision 10) merged in as revision 13: format 78. S11's mark key on a Plan and a
     // plaque row (no block id) took it to revision 14, and its two Plan tables (fields 66, 67) to format 81,
-    // protocol 108.
-    assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 14);
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 81, "67 fields + layout revision 14");
+    // protocol 108. S12a's Gate Arch and Signal Lamp (386, 387) took it to revision 15, and its lines (field
+    // 68) to format 83 (the protocol moves in S12a's one bump, J1b).
+    assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 15);
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 83, "68 fields + layout revision 15");
     assert_eq!(crate::protocol::PROTOCOL_VERSION, 108, "Tier 3 S11's marked PlanData (108) above main 0.2.43's merge (107)");
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {

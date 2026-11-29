@@ -150,7 +150,10 @@ pub fn left_out(id: BlockId) -> Option<&'static str> {
         // Work stations and the blocks the world's people use.
         CRAFTING_TABLE | DRAFTING_TABLE | REPAIR_BENCH | MILL | OVEN | AGING_RACK => "station",
         VILLAGE_BELL | MARKET_BELL | PLOT_MARKER | COMMONS_STONE | BOUNTY_BOARD | BLUEPRINT_PAPER
-        | CONSTRUCTION_ANCHOR | ARCHITECT_PLAQUE | SITE_BOARD | FEAST_TABLE | FEAST_MARKER => "civic",
+        | CONSTRUCTION_ANCHOR | ARCHITECT_PLAQUE | SITE_BOARD | FEAST_TABLE | FEAST_MARKER
+        // Tier 3 S12a: the Gate Arch (its line is a world table keyed by its cell, `World::gates`) and the
+        // Signal Lamp beside its run-up.
+        | GATE_ARCH | SIGNAL_LAMP => "civic",
         PISTON | PISTON_HEAD | STICKY_PISTON => "machine",
         HOPPER => "conduit",
         _ => return None,

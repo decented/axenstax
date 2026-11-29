@@ -217,6 +217,7 @@ fn neutral_save(seed: u32) -> WorldSave {
         plan_keep: None,
         plan_makers: None,
         plan_marks: None,
+        gates: None,
     }
 }
 
@@ -1958,6 +1959,25 @@ fn import_packed(f: &Fixture, t: &Temp, packed: &PackedCheckpoint) -> WorldSave 
     feed(&mut import, packed.archive());
     let receipt = import.complete(0, &mut import::NoFault).expect("the import completes");
     crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads")
+}
+
+/// Tier 3 S12a (D14) — the checkpoint boundary and its member: the packer refuses a save whose lines field is
+/// populated (the receiver's decoder runs the same `validate_neutral`), and the neutral copy's `world.dat`
+/// member, packed and admitted, holds no line and no byte of the persona. Called by
+/// `test_integration::gates::lines_are_scrubbed_from_every_copy_another_owner_can_hold`.
+pub(crate) fn a_checkpoint_member_carries_no_line(lines: crate::gates::SavedGates, persona: [u8; 32]) {
+    let (t, f) = (Temp::new(), Fixture::new());
+    let mut save = neutral_save(42);
+    save.gates = Some(lines);
+    assert!(pack_save(&f, &t, &save).is_err(), "the packer refuses a populated lines field");
+    save.gates = None;
+    let packed = pack_save(&f, &t, &save).expect("the neutral copy packs");
+    let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+    feed(&mut import, packed.archive());
+    let receipt = import.complete(0, &mut import::NoFault).expect("the import completes");
+    let member = fs::read(receipt.received_world().join("world.dat")).unwrap();
+    assert_eq!(crate::save::read_world_save(&member).expect("world.dat reads").gates, None, "the member has no line");
+    assert!(!member.windows(32).any(|w| w == persona), "nor the persona's bytes");
 }
 
 /// The share filled with full-size Plans (awards just under 1 MiB whose lineage hashes do not compress)
