@@ -234,7 +234,8 @@ impl Kept {
 }
 
 /// Add `refusal` to the list at `path`, as one more line at the end of the file as it is now (the host's own
-/// lines and comments kept), written durably through `crate::fsync`; `kept` then holds the new list. A file
+/// lines and comments kept), written durably through the world files' writer (`write_list`: the handover
+/// fence, the file's mode kept); `kept` then holds the new list. A file
 /// that cannot be read, or is past its bound, is never written over. Returns what to tell the host.
 pub fn add(kept: &mut Kept, path: &Path, refusal: Refusal) -> Result<&'static str, &'static str> {
     const NOT_WRITTEN: &str = "The refused marks file couldn't be written, so nothing changed.";
@@ -248,10 +249,21 @@ pub fn add(kept: &mut Kept, path: &Path, refusal: Refusal) -> Result<&'static st
         if text.len() as u64 > MAX_BYTES {
             return Err(NOT_WRITTEN);
         }
-        crate::plan_mark::write_private_atomic(path, text.as_bytes()).map_err(|_| NOT_WRITTEN)?;
+        write_list(path, text.as_bytes()).map_err(|_| NOT_WRITTEN)?;
     }
     kept.now(path);
     Ok(ADDED)
+}
+
+/// The list's write: through the writer the other world files use (`save::write_atomic_unique_tmp`: the
+/// handover save fence, so nothing lands in a frozen world folder; the replaced file's own mode kept), then the
+/// folder synced (review m3). The fence is asked first, so a frozen world's folder is not even created.
+fn write_list(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    crate::save_fence::check(path)?;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).ok_or("no folder")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    crate::save::write_atomic_unique_tmp(path, bytes)?;
+    crate::fsync::sync_dir(dir).map_err(|e| format!("sync {}: {e}", dir.display()))
 }
 
 #[cfg(test)]

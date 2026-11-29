@@ -144,6 +144,40 @@ fn a_refused_marks_file_unreadable_at_the_first_read_refuses_nothing_and_says_so
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Review m3 — "Refuse this mark" while the world is frozen for a handover writes nothing into its folder (the
+/// save fence the other world files obey): the file stays as it was, the host is told it couldn't be written,
+/// and no temporary file is left. With the fence lifted the same add lands, keeping the file's own mode.
+#[test]
+fn adding_a_refused_mark_obeys_the_handover_fence_and_keeps_the_files_mode() {
+    let dir = temp("fenced");
+    let path = path(&dir);
+    let a = key(7, 8, 9);
+    std::fs::write(&path, "# mine\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    let mut kept = Kept::default();
+    crate::save_fence::raise(&dir);
+    let fenced = add(&mut kept, &path, Refusal::Key(a));
+    crate::save_fence::forget(&dir);
+    assert_eq!(fenced, Err("The refused marks file couldn't be written, so nothing changed."));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# mine\n", "nothing written into a frozen world");
+    let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(names, vec![std::ffi::OsString::from(FILE_NAME)], "no temporary file left");
+    assert!(!kept.now(&path).refuses_key(&a));
+
+    assert_eq!(add(&mut kept, &path, Refusal::Key(a)), Ok(ADDED), "the fence lifted, it lands");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("# mine\n{}\n", hex::encode(a.0)));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640, "the file's own mode kept");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The words the host is shown carry no money word.
 #[test]
 fn the_refused_marks_words_carry_no_money_word() {
