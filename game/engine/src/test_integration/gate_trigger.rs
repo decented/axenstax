@@ -491,3 +491,43 @@ fn the_trigger_fires_in_every_run_up_direction() {
         assert!(roll(&mut w, &mut ecs, RIDE_TICKS).is_empty(), "from run-up cell 15 facing {out:?}");
     }
 }
+
+/// D5, R-J3b2-3 — what each Signal Lamp draws (`gate_lamp`): in a world this machine owns, the working arch's
+/// lamp is `Lit` and a line that is not the working one draws nothing; when the working arch goes, the next
+/// line's lamp lights. A joined client draws what the authority told it, at the lamp block of the told arch
+/// in its own chunks (`LitForYou` as told), and nothing for an arch told `Dark` or whose layout it cannot
+/// see. A world that does not keep (a `--no-lend` host's, a joined client's own) draws no lamp of its own.
+#[test]
+fn the_signal_lamp_draws_the_working_arch_or_what_the_host_told() {
+    use crate::gate_lamp;
+    use crate::gates::Lamp;
+    use crate::gates_wire::{ArchView, GateStatePacket, RemoteGates};
+    let (mut w, _, keystone) = rig();
+    let lamp = (BUFFER.0 + 1, BUFFER.1, BUFFER.2 - 16);
+    assert_eq!(gates::lamp_cells(&w, keystone), vec![lamp], "the lamp beside the run-up's first cell");
+    assert_eq!(gate_lamp::own_world(&w), vec![(lamp, Lamp::Lit)], "the working arch's lamp is lit");
+    let second_buffer = (BUFFER.0 + 20, BUFFER.1, BUFFER.2);
+    let second = build_arch(&mut w, second_buffer);
+    gates::set_line(&mut w, second, NAMED).unwrap();
+    assert_eq!(gate_lamp::own_world(&w), vec![(lamp, Lamp::Lit)], "a second line is dark: one line runs from here");
+    w.set_block(keystone.0, keystone.1, keystone.2, block::STONE);
+    let second_lamp = (second_buffer.0 + 1, second_buffer.1, second_buffer.2 - 16);
+    assert_eq!(gate_lamp::own_world(&w), vec![(second_lamp, Lamp::Lit)], "the working arch passed on, and its lamp with it");
+    w.plan_keep.set_role(crate::plan_keep::KeepRole::Off);
+    assert!(gate_lamp::own_world(&w).is_empty(), "a world that does not keep has no working arch: its lamps are dark");
+
+    // A joined client: its world holds the arch's blocks and no line; the authority tells it the lamp.
+    let mut client = World::new();
+    client.plan_keep.set_role(crate::plan_keep::KeepRole::Off);
+    let keystone = build_arch(&mut client, BUFFER);
+    let elsewhere = (BUFFER.0 + 40, BUFFER.1, BUFFER.2);
+    let view = |k: Cell, lamp: Lamp| ArchView { x: k.0, y: k.1, z: k.2, lamp: lamp.to_wire(), has_line: true };
+    let mut told = RemoteGates::default();
+    assert!(gate_lamp::own_world(&client).is_empty() && gate_lamp::joined(&client, &told).is_empty(), "told nothing: dark");
+    told.receive(GateStatePacket { seq: 1, full: true, arches: vec![view(keystone, Lamp::LitForYou), view(elsewhere, Lamp::Lit)], gone: vec![] });
+    assert_eq!(gate_lamp::joined(&client, &told), vec![(lamp, Lamp::LitForYou)], "as told, at the lamp block (an arch it cannot see draws nothing)");
+    told.receive(GateStatePacket { seq: 2, full: false, arches: vec![view(keystone, Lamp::Lit)], gone: vec![] });
+    assert_eq!(gate_lamp::joined(&client, &told), vec![(lamp, Lamp::Lit)], "the next telling: lit, not for you");
+    told.receive(GateStatePacket { seq: 3, full: false, arches: vec![view(keystone, Lamp::Dark)], gone: vec![] });
+    assert!(gate_lamp::joined(&client, &told).is_empty(), "told dark: nothing drawn");
+}

@@ -389,6 +389,12 @@ pub struct PlayerGpuResources {
     /// through each armed/active beam path. Its own buffer like the others.
     pub beam_buffer: Option<wgpu::Buffer>,
     pub beam_vertex_count: u32,
+    /// Tier 3 S12a (D5, R-J3b2-3) — the Signal Lamps this player sees lit: a coloured glass over each lamp
+    /// block (`gate_lamp::colour`), per viewer, drawn on the wire pipeline. The lamps last set (to skip an
+    /// unchanged upload, and for tests); `Dark` ones are never kept.
+    pub gate_lamp_buffer: Option<wgpu::Buffer>,
+    pub gate_lamp_vertex_count: u32,
+    pub gate_lamps: Vec<(crate::gates::Cell, crate::gates::Lamp)>,
     /// Skin-painter precision aids (2026-09-06) — the texel GRID on the blown-up
     /// Workshop mannequin plus the hover FOOTPRINT box showing where the next
     /// click lands. Geometry comes from `skin_grid`; both sets share one buffer
@@ -1671,6 +1677,9 @@ impl Renderer {
                 trial_ghost_vertex_count: 0,
                 beam_buffer: None,
                 beam_vertex_count: 0,
+                gate_lamp_buffer: None,
+                gate_lamp_vertex_count: 0,
+                gate_lamps: Vec::new(),
                 paint_aid_buffer: None,
                 paint_aid_vertex_count: 0,
                 viewmodel_buffer: None,
@@ -1983,6 +1992,9 @@ impl Renderer {
             trial_ghost_vertex_count: 0,
             beam_buffer: None,
             beam_vertex_count: 0,
+            gate_lamp_buffer: None,
+            gate_lamp_vertex_count: 0,
+            gate_lamps: Vec::new(),
             paint_aid_buffer: None,
             paint_aid_vertex_count: 0,
             viewmodel_buffer: None,
@@ -2715,6 +2727,38 @@ impl Renderer {
             );
             gpu.spawn_marker_vertex_count = verts.len() as u32;
         }
+    }
+
+    /// Tier 3 S12a (D5, R-J3b2-3) — the Signal Lamps player `player_index` sees lit (`gate_lamp`): each drawn
+    /// as a glass a little larger than its block, coloured by its lamp; `Dark` draws nothing. Unchanged lamps
+    /// are not uploaded again.
+    pub fn set_gate_lamps(&mut self, player_index: usize, lamps: &[(crate::gates::Cell, crate::gates::Lamp)]) {
+        let (device, queue) = (&self.device, &self.queue);
+        let Some(gpu) = self.player_gpu.get_mut(player_index) else { return };
+        let lit: Vec<_> = lamps.iter().copied().filter(|(_, lamp)| crate::gate_lamp::colour(*lamp).is_some()).collect();
+        if lit == gpu.gate_lamps && (gpu.gate_lamp_buffer.is_some() || lit.is_empty()) {
+            return;
+        }
+        if lit.is_empty() {
+            gpu.gate_lamp_buffer = None;
+            gpu.gate_lamp_vertex_count = 0;
+            gpu.gate_lamps.clear();
+            return;
+        }
+        let mut verts: Vec<WireVertex> = Vec::with_capacity(lit.len() * 36);
+        for &((x, y, z), lamp) in &lit {
+            if let Some(colour) = crate::gate_lamp::colour(lamp) {
+                verts.extend(build_filled_box([x, y, z], colour, 0.03));
+            }
+        }
+        write_dynamic_vbuf(device, queue, &mut gpu.gate_lamp_buffer, "gate_lamp_buffer", bytemuck::cast_slice(&verts));
+        gpu.gate_lamp_vertex_count = verts.len() as u32;
+        gpu.gate_lamps = lit;
+    }
+
+    /// The Signal Lamps last set lit for player `player_index` ([`Self::set_gate_lamps`]).
+    pub fn gate_lamps(&self, player_index: usize) -> &[(crate::gates::Cell, crate::gates::Lamp)] {
+        self.player_gpu.get(player_index).map_or(&[], |gpu| gpu.gate_lamps.as_slice())
     }
 
     /// #9 — set the build-guide ghosts: per-cell wireframe cubes, each with its
@@ -4070,6 +4114,9 @@ impl Renderer {
                 trial_ghost_vertex_count: 0,
                 beam_buffer: None,
                 beam_vertex_count: 0,
+                gate_lamp_buffer: None,
+                gate_lamp_vertex_count: 0,
+                gate_lamps: Vec::new(),
                 paint_aid_buffer: None,
                 paint_aid_vertex_count: 0,
                 viewmodel_buffer: None,
@@ -5317,6 +5364,38 @@ fn render_world_viewport(
         pass.draw(0..gpu.build_guide_vertex_count, 0..1);
     }
 
+    // --- Tier 3 S12a (D5): the Signal Lamps' glass, per viewer ---
+    if let Some(lamp_buf) = gpu.gate_lamp_buffer.as_ref() {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("gate_lamp_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
+                view: target_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+
+        pass.set_viewport(vx, vy, vw, vh, 0.0, 1.0);
+        pass.set_scissor_rect(viewport.x, viewport.y, viewport.width, viewport.height);
+        pass.set_pipeline(wire_pipeline);
+        pass.set_bind_group(0, &gpu.camera_bind_group, &[]);
+        pass.set_vertex_buffer(0, lamp_buf.slice(..));
+        pass.draw(0..gpu.gate_lamp_vertex_count, 0..1);
+    }
+
     // --- Spec 48 Phase 2: visible IR beams (Beam Sensor) ---
     if let Some(beam_buf) = gpu.beam_buffer.as_ref() {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -5969,6 +6048,28 @@ fn build_crack_cube(pos: [i32; 3], tex_layer: u32) -> Vec<Vertex> {
     // -X (west)
     face([[x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1]], [-1.0, 0.0, 0.0]);
 
+    verts
+}
+
+/// A filled box over the block at `pos`, `inflate` larger on every side, in one colour: 6 faces, 36 vertices
+/// on the TriangleList wire pipeline (the Signal Lamp's glass).
+fn build_filled_box(pos: [i32; 3], c: [f32; 4], inflate: f32) -> Vec<WireVertex> {
+    let (x0, y0, z0) = (pos[0] as f32 - inflate, pos[1] as f32 - inflate, pos[2] as f32 - inflate);
+    let (x1, y1, z1) = (pos[0] as f32 + 1.0 + inflate, pos[1] as f32 + 1.0 + inflate, pos[2] as f32 + 1.0 + inflate);
+    let faces = [
+        [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
+        [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+        [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+        [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
+        [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
+        [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
+    ];
+    let mut verts = Vec::with_capacity(36);
+    for q in faces {
+        for i in [0, 1, 2, 0, 2, 3] {
+            verts.push(WireVertex { position: q[i], color: c });
+        }
+    }
     verts
 }
 

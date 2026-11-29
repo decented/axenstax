@@ -195,10 +195,18 @@ impl RemoteGates {
         }
     }
 
+    /// Every arch this client was told of with its lamp not `Dark`, by keystone: what its Signal Lamp draws
+    /// (R-J3b2-3).
+    pub fn lit(&self) -> impl Iterator<Item = (Cell, Lamp)> + '_ {
+        self.arches
+            .iter()
+            .filter_map(|(cell, (_, view))| view.as_ref().map(|v| (*cell, Lamp::from_wire(v.lamp))))
+            .filter(|(_, lamp)| *lamp != Lamp::Dark)
+    }
+
     /// The lamp and `has_line` this client was told for the arch at `cell`: `(Dark, false)` when it was told
     /// of no line there.
-    // BRIDGE: drawn by the lamp and the arch's hover line (J3b); remove the allow then.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn at(&self, cell: Cell) -> (Lamp, bool) {
         match self.arches.get(&cell) {
             Some((_, Some(v))) => (Lamp::from_wire(v.lamp), v.has_line),

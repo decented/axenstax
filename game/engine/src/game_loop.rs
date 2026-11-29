@@ -2229,6 +2229,20 @@ impl super::GameState {
     /// the world and upload its path as a faint red polyline. Throttled (the path
     /// only changes when blocks/mirrors move; the sensor's on/off doesn't move
     /// the line). Clears to nothing when there are no sensors.
+    /// Tier 3 S12a (D5, R-J3b2-3) — what each screen seat's Signal Lamps draw: on a joined client what the
+    /// authority told it (packet 83, per viewer), in a world this machine owns its own lines (the working
+    /// arch lit). Cheap (a world holds few lines; an unchanged set is not uploaded again), so every tick:
+    /// the first tick in a new world replaces the last world's lamps.
+    pub(crate) fn refresh_gate_lamps(&mut self) {
+        let lamps = match self.remote_client.as_ref() {
+            Some(client) => crate::gate_lamp::joined(&self.world, client.remote_gates()),
+            None => crate::gate_lamp::own_world(&self.world),
+        };
+        for pidx in 0..self.players.len() {
+            self.renderer.set_gate_lamps(pidx, &lamps);
+        }
+    }
+
     pub(crate) fn refresh_beam_overlay(&mut self) {
         if !self.tick_counter.is_multiple_of(4) {
             return; // keep the existing lines between throttled rescans
@@ -8810,6 +8824,9 @@ impl super::GameState {
 
         // Spec 48 Phase 2 — keep the visible IR beams in sync (throttled inside).
         self.refresh_beam_overlay();
+
+        // Tier 3 S12a (D5, R-J3b2-3) — each screen seat's Signal Lamps, lit per viewer.
+        self.refresh_gate_lamps();
 
         // #24 — accessibility narration: speak the hotbar selection on change
         // (opt-in; web-only TTS, no-op native). Throttled via the Narrator.

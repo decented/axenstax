@@ -2378,9 +2378,8 @@ impl RemoteClient {
         &self.region_people
     }
 
-    /// Tier 3 S12a (D5): the lamp and `has_line` per arch, as the authority told this client.
-    // BRIDGE: drawn by the lamp and the arch's hover line (J3b); remove the allow then.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Tier 3 S12a (D5): the lamp and `has_line` per arch, as the authority told this client (its Signal
+    /// Lamps draw it, `gate_lamp::joined`).
     pub fn remote_gates(&self) -> &crate::gates_wire::RemoteGates {
         &self.remote_gates
     }

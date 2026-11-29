@@ -414,6 +414,20 @@ pub fn working_layout(world: &World) -> Option<Layout> {
     working_arch(world).and_then(|(cell, _)| layout_of(world, cell))
 }
 
+/// R-J3b2-3 — the Signal Lamp block(s) of the arch at `keystone`: beside the run-up's first cell, either side
+/// across the track (`layout_of` accepts either). Empty when the layout is not valid (its lamp is dark).
+pub fn lamp_cells(world: &World, keystone: Cell) -> Vec<Cell> {
+    let Some(l) = layout_of(world, keystone) else { return Vec::new() };
+    let (b, (dx, dz)) = (l.buffer, l.out);
+    let first = (b.0 + dx * l.cells, b.1, b.2 + dz * l.cells);
+    let across = (dz, dx);
+    [1, -1]
+        .into_iter()
+        .map(|side| (first.0 + across.0 * side, first.1, first.2 + across.1 * side))
+        .filter(|c| world.get_block(c.0, c.1, c.2) == block::SIGNAL_LAMP)
+        .collect()
+}
+
 /// D4 — the world's one working arch: the line with the lowest ordinal (then y, z, x) whose cell holds a
 /// Gate Arch and whose layout is valid. `None` in a world that does not keep (a `--no-lend` host's: the Gate
 /// is off there), and when no line qualifies.
