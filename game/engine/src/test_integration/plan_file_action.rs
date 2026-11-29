@@ -401,3 +401,42 @@ fn a_latent_plans_file_opens_latent() {
         assert_eq!(plans(&s), vec![held]);
     }
 }
+
+/// Review m6 — `plans_from_outside` governs Plans coming in, never a Plan going out: with the policy at
+/// `Host` and the Plan's mark refused here, the same Plan opened by seat 1 (signed out; the machine limits
+/// allow it) is refused, while seat 1's "Save to file" is allowed at the press and its worker writes the file.
+#[test]
+fn export_is_never_gated_by_plans_from_outside() {
+    use crate::plans_from_outside::{Outside, PlansFromOutside, NOT_FROM_YOU};
+    let _worlds = WorldsRootGuard::new("pfa-export-outside");
+    let dir = root("pfa-export-outside");
+    let mut h = Rigged::new("s11-fix-export-outside");
+    let mut a = World::new();
+    let plan = named_capture(&mut a, 0, 2, "Barn", &dir, h.me());
+    let key = plan.mark.expect("a signed-in capture is marked");
+    let refused = crate::refused_marks::Refused::parse(&format!("{}\n", hex::encode(key.0)));
+    let strict = Outside { policy: PlansFromOutside::Host, refused };
+    let here = h.here();
+    let seen = watch(here);
+
+    // Coming in, seat 1 is refused by the policy (and the mark is refused here too).
+    let (_, bytes) = file_of(&plan, &a, &dir, "in.axeplan");
+    let mut b = World::new();
+    let mut s = PlayerSlot::new(1, glam::Vec3::ZERO, 1.0);
+    let table = table_by(&mut b, &s);
+    s.inventory.set_slot(0, Some(paper(2)));
+    let ask_in = here.ask(1, Way::In);
+    assert_eq!(ask_in.persona, None, "seat 1 plays as no persona");
+    let seat_1 = Seat { slot: &mut s, index: 1, mode: PlayMode::Survival, web: false };
+    let got = open_bytes(&mut b, seat_1, table, Ok(bytes), &ask_in, &here, h.rig.store.household(), &strict, &dir, Owner::SignedOut);
+    assert_eq!(got.map(|_| ()), Err(NOT_FROM_YOU), "coming in, the policy applies");
+    assert_eq!(paper_held(&s), 2, "nothing paid");
+
+    // Going out, the same seat and the same Plan: allowed at the press, written by the worker.
+    let ask_out = here.ask(1, Way::Out);
+    let target = dir.join("out.axeplan");
+    let (out, gate_out) = save_request(&plan, &a, ask_out, &here, h.rig.store.household(), seen, h.rig.paths.clone())
+        .expect("an export is never gated by plans_from_outside");
+    assert!(matches!(commit_plan(&target, &out, gate_out), FileDialogResult::PlanSaved(_)), "and written");
+    assert_eq!(std::fs::read(&target).unwrap(), out);
+}
