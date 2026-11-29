@@ -66,6 +66,8 @@ pub struct SavedGates {
 }
 
 /// Why a line was not set or cleared.
+// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineRefusal {
     /// The world does not keep lines (a `--no-lend` host's, or a joined client's).
@@ -117,6 +119,8 @@ impl Gates {
 /// D4, D13's core — set the line at `cell` to `destination`, returning its ordinal. The same persona again
 /// keeps the ordinal; a different persona, or an arch with none, takes a fresh one. Only in a world that
 /// keeps, and only on a Gate Arch. Who may set, and to whom, is the caller's rule (J1b's authority).
+// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn set_line(world: &mut World, cell: Cell, destination: Persona) -> Result<u64, LineRefusal> {
     if world.plan_keep.role() != KeepRole::Keeps {
         return Err(LineRefusal::NoGateHere);
@@ -137,6 +141,8 @@ pub fn set_line(world: &mut World, cell: Cell, destination: Persona) -> Result<u
 }
 
 /// D4 — clear the line at `cell`. Returns whether there was one. Only in a world that keeps.
+// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn clear_line(world: &mut World, cell: Cell) -> Result<bool, LineRefusal> {
     if world.plan_keep.role() != KeepRole::Keeps {
         return Err(LineRefusal::NoGateHere);
@@ -147,6 +153,7 @@ pub fn clear_line(world: &mut World, cell: Cell) -> Result<bool, LineRefusal> {
 /// D11's layout check for the arch at `cell`.
 // BRIDGE: always true — replace with D11's layout (arch frame over a TRACK terminus buffer, a run-up of at
 // least 16 straight level TRACK cells, the lamp beside its first cell) when J3a builds the trigger.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn layout_valid(_world: &World, _cell: Cell) -> bool {
     true
 }
@@ -154,11 +161,15 @@ pub fn layout_valid(_world: &World, _cell: Cell) -> bool {
 /// D4 — the world's one working arch: the line with the lowest ordinal (then y, z, x) whose cell holds a
 /// Gate Arch and whose layout is valid. `None` in a world that does not keep (a `--no-lend` host's: the Gate
 /// is off there), and when no line qualifies.
+// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn working_arch(world: &World) -> Option<(Cell, Line)> {
     working_arch_by(world, layout_valid)
 }
 
 /// [`working_arch`] with the layout check given (tests, and J3a's own check).
+// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn working_arch_by(world: &World, valid: impl Fn(&World, Cell) -> bool) -> Option<(Cell, Line)> {
     if world.plan_keep.role() != KeepRole::Keeps {
         return None;
