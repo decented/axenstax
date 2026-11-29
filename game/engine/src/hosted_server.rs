@@ -73,6 +73,8 @@ mod strict_door;
 mod feast; // Living world S3 — the authority's half of the Feast.
 mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
+#[cfg(not(target_arch = "wasm32"))]
+mod gate_join; // Tier 3 S12a (D6, D7) — the authority's half of a Gate join.
 mod site_board; // Living world Tier 2 S7 — the authority's half of the Site Board.
 mod strict_item;
 mod strict_drop;
@@ -5448,6 +5450,9 @@ impl HostedServer {
                         // economy specs are waiting on). `join_name` is what we
                         // broadcast in the Joined event. On WASM there are no
                         // remote joins, so we keep the asserted name.
+                        // Tier 3 S12a (D6) — the working arch a seated Gate join arrives at (D7).
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let mut gate_arch: Option<crate::gates::Cell> = None;
                         #[cfg(not(target_arch = "wasm32"))]
                         let (join_name, join_npub): (String, String) = {
                             let present: Vec<String> = self
@@ -5518,6 +5523,20 @@ impl HostedServer {
                                         log::info!("Slot {i}: join verified; waiting for the Keep's gate");
                                         self.keep_holds.insert(i, KeepHold { packet: packet.clone(), identity: id, admitted: false });
                                         break;
+                                    }
+                                    // Tier 3 S12a (D6) — a Gate join is seated only when the
+                                    // verified rider is a current Kin/Kith contact of this host
+                                    // and the working arch names them (the lamp's predicate). A
+                                    // guest, anyone else, or a world with the Gate off gets the
+                                    // one sentence, from this one call, before anything about
+                                    // the slot, a live twin or the rider's saved state changes.
+                                    if req.via_gate {
+                                        gate_arch = self.gate_line_for(id.pubkey.as_ref());
+                                        if gate_arch.is_none() {
+                                            log::warn!("Refusing slot {i}: a Gate join with no line here");
+                                            let _ = self.release_slot(i, Some(crate::gates::NO_LINE));
+                                            break;
+                                        }
                                     }
                                     // One seat per verified identity. Without
                                     // a channel binding (WS) a relayed
@@ -5718,6 +5737,21 @@ impl HostedServer {
                             sp.player.velocity = glam::Vec3::ZERO;
                             sp.player.reset_fall();
                             restored_at = Some(body_at);
+                        }
+                        // Tier 3 S12a (D7) — a seated Gate join stands under the arch
+                        // that named it, when a body can stand there: the body only
+                        // (its spawn point stays its own). A dead life is restored
+                        // dead where it would be, as for any join.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(keystone) = gate_arch
+                            && !saved_joiner.as_ref().is_some_and(|saved| saved.is_dead())
+                            && let Some(at) = self.gate_arrival(keystone)
+                        {
+                            let sp = &mut self.server.players[i];
+                            sp.player.pos = at;
+                            sp.player.velocity = glam::Vec3::ZERO;
+                            sp.player.reset_fall();
+                            restored_at = Some(at);
                         }
                         // Where this slot starts: a restored body's spot, else
                         // the spawn point it was created at (`join_spawn`) —
@@ -9748,6 +9782,7 @@ pub(crate) mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         }
     }
 
@@ -9808,6 +9843,7 @@ pub(crate) mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         let err = verify_join_signet_auth(0, &req, &mut chals, TEST_ORIGIN).unwrap_err();
         assert!(err.contains("missing auth_event"));
@@ -9917,6 +9953,7 @@ pub(crate) mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         let err = verify_join_signet_auth(0, &req, &mut chals, TEST_ORIGIN).unwrap_err();
         assert!(err.contains("signature length invalid"));
@@ -10035,6 +10072,7 @@ pub(crate) mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         let err = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new).unwrap_err();
         assert!(err.to_lowercase().contains("sign"), "got {err}");
@@ -10054,6 +10092,7 @@ pub(crate) mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         let id = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new)
             .expect("open server allows guests");
@@ -10111,6 +10150,7 @@ pub(crate) mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         // require_signin=false, but an allowlist forces sign-in.
         let allow = crate::access_policy::Allow::only([xonly_of([0x42; 32])]);
@@ -10360,6 +10400,7 @@ pub(crate) mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         let id = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new)
             .expect("open server allows guests");
@@ -10400,6 +10441,7 @@ pub(crate) mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         resolve_join_identity(0, &guest, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], loader)
             .expect("guest");
@@ -10857,6 +10899,11 @@ pub(crate) mod tests {
 
     /// Sign and send a join for `seckey` over a transport with `binding`.
     pub(crate) fn send_signed_join(client: &ChannelClientTransport, seckey: [u8; 32], binding: Option<[u8; 32]>) {
+        send_signed_join_via(client, seckey, binding, false);
+    }
+
+    /// [`send_signed_join`], saying whether the join is a ride through a Gate Arch (Tier 3 S12a, D6).
+    pub(crate) fn send_signed_join_via(client: &ChannelClientTransport, seckey: [u8; 32], binding: Option<[u8; 32]>, via_gate: bool) {
         use crate::transport::ClientTransport as _;
         let chal = loop {
             let pkt = client.try_recv_from_server().expect("challenge issued on attach");
@@ -10867,7 +10914,7 @@ pub(crate) mod tests {
         };
         let origin = crate::signet::join_origin(binding);
         let ev = signed_auth_event(seckey, &chal.nonce_hex, &origin, current_unix_ts());
-        let req = join_with_auth(ev, None);
+        let req = protocol::JoinRequestPacket { via_gate, ..join_with_auth(ev, None) };
         client.send_to_server(&protocol::serialize_packet(protocol::PacketType::JoinRequest, &req));
     }
 

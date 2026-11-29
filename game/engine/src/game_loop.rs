@@ -718,13 +718,19 @@ pub(crate) fn push_book_to_hosted_world_with(
     let Some(server) = server else {
         return;
     };
+    let blocks_known = matches!(blocked, crate::contacts::SignetBlocks::Known(_));
     let blocked = match blocked {
         crate::contacts::SignetBlocks::Known(blocked) => blocked.clone(),
         crate::contacts::SignetBlocks::Unreadable => server.blocklist().to_vec(),
     };
     // Tier 3 S12a (D5, D6): the host's current Kin/Kith list, read with the book every push, whichever
-    // way the world is hosted: who may see a line's lamp `LitForYou`.
-    server.set_line_contacts(crate::gates_host::line_contacts(book, &blocked, approvals));
+    // way the world is hosted: who may see a line's lamp `LitForYou`, and whose Gate join is seated.
+    // Signet blocks that cannot be read fail closed (R-J1b-2): nobody, until a push that reads them.
+    server.set_line_contacts(if blocks_known {
+        crate::gates_host::line_contacts(book, &blocked, approvals)
+    } else {
+        crate::gates::LineContacts::default()
+    });
     match host {
         None => server.set_blocklist(blocked),
         Some(host) => {

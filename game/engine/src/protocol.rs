@@ -297,9 +297,16 @@ pub struct JoinRequestPacket {
     /// know the world's generator, so the host looks up its world's here
     /// (`hosted_server::joiner_worldgen_fingerprint`); a generator missing
     /// from the list reads as a mismatch (the host pushes real chunks).
-    /// APPEND-ONLY: stays last.
     #[serde(default)]
     pub generator_fingerprints: Vec<GeneratorFingerprint>,
+    /// v109 (Tier 3 S12a, D6): this join is a ride through a Gate Arch. A claim only: the host
+    /// seats it only when the verified rider is one of its current Kin/Kith contacts and its
+    /// working arch names that rider (`gates::line_for_rider`); anything else, a guest included,
+    /// is refused with [`crate::gates::NO_LINE`], whatever the cause. A seated Gate join arrives
+    /// standing under the arch (D7). It carries nothing else: no items, no other persona.
+    /// `false` is a plain join, untouched. APPEND-ONLY: stays last.
+    #[serde(default)]
+    pub via_gate: bool,
 }
 
 /// One terrain generator's fingerprint a joiner announces
@@ -3278,7 +3285,10 @@ pub struct ServerAnnouncePacket {
 ///   (`Dark | Lit | LitForYou`, per viewer: `LitForYou` only to the viewer whose verified persona the
 ///   working arch names while it is a current Kin/Kith contact of the host) and a `has_line` bit. Never
 ///   a persona, a runtime key or a pet name. The first packet of a connection is the one full snapshot,
-///   then changed-only. A v108 peer is refused at join.
+///   then changed-only. `JoinRequestPacket` gains trailing `via_gate: bool` (D6): a Gate join, seated
+///   only when the verified rider is a current Kin/Kith contact of the host and its working arch names
+///   them, else refused with `gates::NO_LINE` (one sentence for every cause); seated, it arrives under
+///   the arch (D7). A v108 peer is refused at join.
 pub const PROTOCOL_VERSION: u32 = 109;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
@@ -5497,6 +5507,7 @@ mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         let bytes = serialize_packet(PacketType::JoinRequest, &req);
         let (ptype, payload) = deserialize_header(&bytes).unwrap();
@@ -5563,6 +5574,7 @@ mod tests {
             ws_host: "play.example.org:6767".to_string(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         let bytes = serialize_packet(PacketType::JoinRequest, &req);
         let (_ptype, payload) = deserialize_header(&bytes).unwrap();

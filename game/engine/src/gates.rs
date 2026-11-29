@@ -315,6 +315,32 @@ pub fn working_arch_by(world: &World, valid: impl Fn(&World, Cell) -> bool) -> O
         .min_by_key(|((x, y, z), line)| (line.ordinal, *y, *z, *x))
 }
 
+// ── A Gate join (D6, D7) ─────────────────────────────────────────────
+
+/// D6 — what a refused Gate join is told, whatever the cause (a guest, a rider who is not one of the host's
+/// current Kin/Kith contacts, no working arch naming the rider, the Gate off in this world): one sentence,
+/// so the refusal discloses no relationship.
+pub const NO_LINE: &str = "There's no line from them to you.";
+
+/// How far the keystone (the Gate Arch block, R-J1a-1) stands above the arch's buffer cell of track.
+pub const KEYSTONE_ABOVE_BUFFER: i32 = 3;
+
+/// The buffer cell under the arch whose keystone is at `keystone`: where a cart parks and an arrival stands
+/// (R-J1b-3).
+pub const fn buffer_of(keystone: Cell) -> Cell {
+    (keystone.0, keystone.1 - KEYSTONE_ABOVE_BUFFER, keystone.2)
+}
+
+/// D6 — the arch a Gate join by `rider` (its verified persona; `None` a guest) may arrive at: the world's
+/// working arch, when the lamp there is `LitForYou` for the rider (the same predicate the lamp uses,
+/// [`lamp_for`], R-J1b-1: the line names them and they are on the host's `contacts`). `None` refuses the
+/// join with [`NO_LINE`].
+pub fn line_for_rider(world: &World, rider: Option<&Persona>, contacts: &LineContacts) -> Option<Cell> {
+    let rider = rider?;
+    let (cell, line) = working_arch(world)?;
+    (lamp_for(Some(cell), cell, &line, Some(rider), contacts) == Lamp::LitForYou).then_some(cell)
+}
+
 // ── Save ─────────────────────────────────────────────────────────────
 
 /// Field 68 of a save of `world`: a keeping world writes its lines (`None` when it has never had one); a

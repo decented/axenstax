@@ -812,6 +812,11 @@ impl JoinerSave {
         sp.awaiting_reattach = true;
     }
 
+    /// Whether the life this record holds is over (it is restored dead, to its death screen).
+    pub(crate) fn is_dead(&self) -> bool {
+        self.health <= 0.0
+    }
+
     /// Restore the vitals onto joiner `sp`'s body, and the save's obligation
     /// history onto its session (`ServerPlayer::obligations`: an incomplete
     /// save makes the session incomplete, keeping a cause already there). Its
@@ -819,7 +824,7 @@ impl JoinerSave {
     pub fn restore_vitals(&self, sp: &mut crate::server::ServerPlayer, calendar_id: [u8; 16]) {
         sp.combat.health = self.health;
         sp.combat.hunger = self.hunger;
-        sp.combat.dead = self.health <= 0.0;
+        sp.combat.dead = self.is_dead();
         sp.death_handled = sp.combat.dead;
         sp.slept_night = (self.calendar_id == calendar_id)
             .then_some(self.slept_night)

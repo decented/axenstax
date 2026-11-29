@@ -776,6 +776,7 @@ pub fn build_join_request_guest(player_name: &str, skin_key: u64) -> protocol::J
         ws_host: String::new(),
         render_distance: join_render_distance(),
         generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+        via_gate: false,
     }
 }
 
@@ -825,6 +826,7 @@ pub fn build_join_request(
         ws_host: String::new(),
         render_distance: join_render_distance(),
         generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+        via_gate: false,
     }
 }
 

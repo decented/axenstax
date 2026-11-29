@@ -296,6 +296,7 @@ fn join_request_round_trips_bincode() {
         ws_host: String::new(),
         render_distance: 0,
         generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+        via_gate: false,
     };
     let pkt = protocol::serialize_packet(protocol::PacketType::JoinRequest, &req);
     let (ptype, payload) = protocol::deserialize_header(&pkt).unwrap();

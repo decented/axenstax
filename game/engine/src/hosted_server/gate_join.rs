@@ -1,0 +1,31 @@
+//! Tier 3 S12a (D6, D7) — the authority's half of a Gate join (`JoinRequestPacket::via_gate`).
+//!
+//! D6: a Gate join is seated only when the verified rider is one of this host's current Kin/Kith contacts
+//! and the world's working arch names them (`gates::line_for_rider`, the lamp's own predicate). The check
+//! runs in the join handshake after the doors verdict and the Keep hold and before the twin search, so a
+//! refusal ([`crate::gates::NO_LINE`], one sentence for every cause) changes nothing: no slot, no twin, no
+//! personal state, no sidecar. D7: a seated Gate join's body (and the position its `JoinAccept` carries)
+//! stands on the arch's buffer cell when a body can stand exactly there; else the ordinary restore or
+//! join spawn. Bed spawn, death, inventory and correction debt are restored as for any join.
+
+use super::HostedServer;
+use crate::gates::Cell;
+
+impl HostedServer {
+    /// D6 — the working arch a Gate join by `rider` (its verified persona; `None` a guest) may arrive at.
+    /// `None`: refuse with [`crate::gates::NO_LINE`].
+    pub(super) fn gate_line_for(&self, rider: Option<&[u8; 32]>) -> Option<Cell> {
+        crate::gates::line_for_rider(&self.server.world, rider, &self.line_contacts)
+    }
+
+    /// D7 — where a seated Gate join stands: the centre of the buffer cell under `keystone`, feet on the
+    /// block beneath the track, when a body can stand exactly there (its two cells free, ground under it;
+    /// an evicted column reads through, and an owning server loads the columns round it first, as a
+    /// restored pose is checked). `None`: blocked or not readable, so the ordinary position stands.
+    pub(super) fn gate_arrival(&mut self, keystone: Cell) -> Option<glam::Vec3> {
+        let (x, y, z) = crate::gates::buffer_of(keystone);
+        let at = glam::Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
+        let owns = !self.lends_host_world();
+        self.server.can_stand_exactly_loading(at, owns).then_some(at)
+    }
+}
