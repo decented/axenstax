@@ -793,6 +793,18 @@ pub(crate) fn prep_refused(
     }
 }
 
+/// Tier 3 S12a (D13) — the web taster has no Gate: Use on an arch is a plain block, and no window opens.
+#[cfg(target_arch = "wasm32")]
+impl super::GameState {
+    fn arch_window_opens(&self, _pidx: usize) -> bool {
+        false
+    }
+    fn open_arch_window(&mut self, _pidx: usize, _keystone: (i32, i32, i32)) {}
+    fn draw_arch_window(&mut self, pidx: usize, _keystone: (i32, i32, i32), _viewport: &crate::screen::ViewportRect) {
+        self.players[pidx].open_arch = None;
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl super::GameState {
     /// Epoch seconds. Every online payload is stamped in unix time (the relay
@@ -802,10 +814,13 @@ impl super::GameState {
     }
 
     fn online_toast(&mut self, msg: impl Into<String>, secs: u64) {
-        self.toast = Some((
-            msg.into(),
-            Instant::now() + std::time::Duration::from_secs(secs),
-        ));
+        let msg = msg.into();
+        // Tier 3 S12a (R-J3b1-4) — the lobby draws no toast: a crossing's reason goes to its Travelling screen
+        // (progress lines are not reasons).
+        if ![crate::online_prep::PREPARING, crate::online_prep::AWAITING_TAP].contains(&msg.as_str()) {
+            self.crossing_say(&msg);
+        }
+        self.toast = Some((msg, Instant::now() + std::time::Duration::from_secs(secs)));
     }
 
     /// The signed-in persona as raw x-only bytes. `None` for a guest.
@@ -945,6 +960,13 @@ impl super::GameState {
             OnlineIntent::Join { .. } => 0,
         };
         // Tier 3 S10a (review fix D-R4): the persona that started it; another one never commits it.
+        // Tests (J3b-2): the worker's result stood in for (no router or STUN asks).
+        #[cfg(test)]
+        if let Some(result) = self.test_prep.take() {
+            let _ = (port, mint_with);
+            self.online_prep = Some(crate::online_prep::PendingPrep::finished_for_test(intent, result).owned_by(owner, generation));
+            return;
+        }
         self.online_prep = Some(
             crate::online_prep::spawn(intent, port, identity.runtime_pubkey(), mint_with).owned_by(owner, generation),
         );
@@ -1219,14 +1241,22 @@ impl super::GameState {
         // settings are only the fallback for a contact call, which carries no
         // invite (see `online_prep::join_relays`).
         let relays = crate::online_prep::join_relays(&invite_relays, &settings.online_relays);
-        let relay = crate::rendezvous::relay_client::MultiRelay::start(relays);
+        // Tests (J3b-2): the relay stood in for (the settings' relays are never empty).
+        #[cfg(test)]
+        let relay: Box<dyn crate::rendezvous::relay_client::RendezvousRelay> = match self.test_relay.take() {
+            Some(relay) => relay,
+            None => Box::new(crate::rendezvous::relay_client::MultiRelay::start(relays)),
+        };
+        #[cfg(not(test))]
+        let relay: Box<dyn crate::rendezvous::relay_client::RendezvousRelay> =
+            Box::new(crate::rendezvous::relay_client::MultiRelay::start(relays));
         // Review fix D-R18: the offer is published only under the sign-in this join was checked
         // under (`checked`), compared under the sign-in publication lock.
         let checked = crate::signet::native_signer::Checked::at(generation);
         let started = crate::online_join::OnlineJoin::start_resolved(
             identity,
             persona,
-            Box::new(relay),
+            relay,
             prep.socket,
             prep.candidates,
             host_runtime,
@@ -1605,13 +1635,16 @@ impl super::GameState {
             }
         }
 
-        let mut client = crate::remote_client::RemoteClient::connect_authed_on_transport_as(
-            transport,
-            "Player",
-            native_join_sign_driver(session),
-            None,
-            via_gate,
-        );
+        // Tests (J3b-2): the challenge signed with a local key in place of the bunker, through the same seat
+        // check and send check (`join_sign_driver`).
+        #[cfg(test)]
+        let driver = match self.test_join_keys.clone() {
+            Some(keys) => crate::signet::native_signer::join_sign_driver(keys, session.seat(), &crate::signet::native_signer::NATIVE_OWNER, None),
+            None => native_join_sign_driver(session),
+        };
+        #[cfg(not(test))]
+        let driver = native_join_sign_driver(session);
+        let mut client = crate::remote_client::RemoteClient::connect_authed_on_transport_as(transport, "Player", driver, None, via_gate);
         // The world keeps the way in it was let in by (review fix D-R3), and the
         // sign-in it was checked under (D-R13).
         client.set_visit(visit, checked);
@@ -9254,6 +9287,7 @@ impl super::GameState {
                 || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
                 || p.open_sign.is_some()
                 || p.open_site_board.is_some()
+                || p.open_arch.is_some()
                 || p.open_hearth.is_some()
                 || p.explorer_state.is_some()
         })
@@ -9390,6 +9424,10 @@ impl super::GameState {
             p.open_site_board = None;
             return true;
         }
+        if p.open_arch.is_some() {
+            p.open_arch = None;
+            return true;
+        }
         if p.open_hearth.is_some() {
             p.open_hearth = None;
             // A joiner's view is closed with the server on the next frame (`close_hearth_window`
@@ -9483,6 +9521,8 @@ impl super::GameState {
         // never inside a tick (leaving tears the hosted server down).
         #[cfg(not(target_arch = "wasm32"))]
         self.act_on_gate_trigger();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_crossing();
         #[cfg(target_arch = "wasm32")]
         let _ = self.take_gate_trigger(); // the web taster rides nowhere
         // "Host Game" / "Join Game" over Fray: the code toast and a join in
@@ -10536,6 +10576,14 @@ impl super::GameState {
             menu_state.poll_handovers();
             #[allow(unused_mut)]
             let mut action = crate::menu::draw_main_menu(&self.renderer.egui.ctx, menu_state);
+            // Tier 3 S12a (D9) — the Travelling screen, over the world list while a crossing stands; its press
+            // is acted on at the next frame boundary (`poll_crossing`).
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(crossing) = self.crossing.as_ref()
+                && let Some(press) = crate::gate_travel_ui::draw_travelling(&self.renderer.egui.ctx, crossing)
+            {
+                self.travel_press = Some(press);
+            }
             #[cfg(test)]
             if let Some(a) = self.test_menu_action.take() {
                 action = a;
@@ -12874,6 +12922,7 @@ impl super::GameState {
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_site_board.is_some()
+                    || self.players[pidx].open_arch.is_some()
                 {
                     // No-op; the workstation UI's own 'E' handler
                     // already closed it this frame.
@@ -16785,6 +16834,13 @@ impl super::GameState {
                         // Living world Tier 2 S7 — a Site Board: open its job list.
                         // Anyone may use it, joined or not (`apply_site_board_op`).
                         self.players[pidx].open_site_board = Some((pos[0], pos[1], pos[2]));
+                        self.players[pidx].place_cooldown = 8;
+                        if pidx == 0 { self.release_cursor(); }
+                        continue;
+                    } else if target_blk == block::GATE_ARCH && self.arch_window_opens(pidx) {
+                        // Tier 3 S12a (D13) — the host's seat in its own world: the arch window (set or
+                        // clear the line). Anyone else's Use falls through, as on any plain block.
+                        self.open_arch_window(pidx, (pos[0], pos[1], pos[2]));
                         self.players[pidx].place_cooldown = 8;
                         if pidx == 0 { self.release_cursor(); }
                         continue;
@@ -21677,6 +21733,9 @@ impl super::GameState {
                         }
                     }
                 }
+            } else if let Some(keystone) = self.players[pidx].open_arch {
+                // Tier 3 S12a (D13) — the arch window (`gate_travel_ui`).
+                self.draw_arch_window(pidx, keystone, &screen.viewport);
             } else if let Some(hearth_cell) = self.players[pidx].open_hearth {
                 // Living world Tier 3 S1 — the Hearth window (`hearth_ui`): a local seat's body
                 // is built in place, a joiner's is the server's.

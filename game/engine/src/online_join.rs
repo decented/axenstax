@@ -304,6 +304,16 @@ impl OnlineJoin {
         self.via_gate
     }
 
+    /// Tests (Tier 3 S12a J3b-2): the host answered as `host_persona` and the connect race was won over
+    /// `transport` — the rendezvous and QUIC halves stood in for (`online_play.rs` and the punch tests cover
+    /// them); the next `poll` is `Ready`, as after a real race.
+    #[cfg(test)]
+    pub(crate) fn answered_for_test(&mut self, world_name: &str, host_persona: [u8; 32], transport: Box<dyn ClientTransport>) {
+        self.host_persona = Some(host_persona);
+        self.transport = Some(transport);
+        self.phase = Phase::Settled(JoinStep::Ready { world_name: world_name.to_string(), host_persona });
+    }
+
     /// The persona the join calls as (its preparation's, as checked).
     pub(crate) fn persona(&self) -> [u8; 32] {
         self.persona

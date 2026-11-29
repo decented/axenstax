@@ -1,0 +1,164 @@
+//! Tier 3 S12a (J3b-2) — the two windows of the Gate, drawn with egui; the rules are `gate_travel`'s and
+//! `gates`', the state `gate_travel_game`'s.
+//!
+//! **The Travelling screen** (D9, R-J3b1-4): in the lobby while a crossing stands. Under way it says where the
+//! line goes and offers Cancel; closed (refused, unanswered, cancelled) it says "The line closed. Your world is
+//! saved.", then why when something said why (the far host's "There's no line from them to you.", a host who
+//! did not answer, ...), and offers Go back (the world left, reopened locally, D8) and Close (the Transit goes).
+//!
+//! **The arch window** (D13): Use on a Gate Arch in the player's own world, from the host's seat. It shows the
+//! line's lamp (green, or the dark or red line that says why) and the line's far end by the host's own pet
+//! name, lists the host's Kin and Kith contacts under "Set a line", and offers "Clear the line". Pet names are
+//! drawn only here, on the host's own machine, from its own book (D5). A visitor's Use opens nothing (the
+//! arch is a plain block to them).
+#![cfg(not(target_arch = "wasm32"))]
+
+/// The Travelling screen's title while a crossing is under way.
+pub const TRAVELLING: &str = "Travelling…";
+/// Under way: where the line goes (`{}` is the far host's pet name here).
+pub const RIDING_TO: &str = "Riding the line to {}.";
+pub const CANCEL: &str = "Cancel";
+/// D9 — reopen the world left, locally.
+pub const GO_BACK: &str = "Go back";
+/// Close the closed screen and stay in the world list (the Transit goes).
+pub const CLOSE: &str = "Close";
+
+/// The arch window's title.
+pub const ARCH_TITLE: &str = "Gate Arch";
+/// D13 — the host's Kin and Kith contacts, one button each.
+pub const SET_A_LINE: &str = "Set a line";
+pub const CLEAR_THE_LINE: &str = "Clear the line";
+/// The arch has no line.
+pub const NO_LINE_SET: &str = "No line runs from this arch yet.";
+/// The line's far end (`{}` is the pet name).
+pub const LINE_TO: &str = "The line runs to {}.";
+/// A green lamp (D10: eligible to attempt, never a promise the far host answers).
+pub const LAMP_GREEN: &str = "The lamp is lit. Ride a cart through to travel.";
+/// Nobody in the book the line could run to.
+pub const NO_CONTACTS: &str = "Add a Kin or Kith contact first.";
+pub const DONE: &str = "Done";
+
+/// A press on the Travelling screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TravelPress {
+    Cancel,
+    GoBack,
+    Close,
+}
+
+/// Draw the Travelling screen for `crossing` (centred, over the lobby). Returns what was pressed.
+pub fn draw_travelling(ctx: &egui::Context, crossing: &crate::gate_travel::Crossing) -> Option<TravelPress> {
+    use crate::gate_travel::{Crossing, LINE_CLOSED};
+    let mut press = None;
+    egui::Window::new(TRAVELLING)
+        .id(egui::Id::new("gate_travelling"))
+        .collapsible(false)
+        .resizable(false)
+        .title_bar(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            ui.set_min_width(280.0);
+            match crossing {
+                Crossing::Underway { to, .. } => {
+                    ui.heading(TRAVELLING);
+                    ui.label(RIDING_TO.replace("{}", to));
+                    ui.add_space(8.0);
+                    if ui.button(CANCEL).clicked() {
+                        press = Some(TravelPress::Cancel);
+                    }
+                }
+                Crossing::Closed { why } => {
+                    ui.heading(LINE_CLOSED);
+                    if let Some(why) = why {
+                        ui.label(why.as_str());
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(GO_BACK).clicked() {
+                            press = Some(TravelPress::GoBack);
+                        }
+                        if ui.button(CLOSE).clicked() {
+                            press = Some(TravelPress::Close);
+                        }
+                    });
+                }
+            }
+        });
+    press
+}
+
+/// What the arch window shows, read when it opened and after each change (the lamp reads the household files
+/// and the book: never every frame).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchView {
+    /// The lamp: `None` green, else the dark or red line (D4, D10, D11, D1, D2, D9); no line set: `None` too.
+    pub lamp_line: Option<&'static str>,
+    /// The line's far end by pet name (or a short npub), `None` when no line runs.
+    pub line_to: Option<String>,
+    /// The host's Kin and Kith contacts a line may run to: (persona, pet name).
+    pub contacts: Vec<([u8; 32], String)>,
+}
+
+/// A press in the arch window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchPress {
+    Set([u8; 32]),
+    Clear,
+    Done,
+}
+
+/// Draw the arch window for `view` in the seat's `viewport`. Returns what was pressed.
+pub fn draw_arch_window(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    view: &ArchView,
+) -> Option<ArchPress> {
+    let mut press = None;
+    let (centre, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
+    let mut open = true;
+    egui::Window::new(ARCH_TITLE)
+        .id(egui::Id::new(("gate_arch_window", player_index)))
+        .open(&mut open)
+        .resizable(false)
+        .collapsible(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(centre)
+        .constrain_to(bounds)
+        .show(ctx, |ui| {
+            ui.set_min_width(280.0_f32.min(bounds.width()));
+            match &view.line_to {
+                Some(to) => {
+                    ui.label(LINE_TO.replace("{}", to));
+                    ui.label(view.lamp_line.unwrap_or(LAMP_GREEN));
+                }
+                None => {
+                    ui.label(NO_LINE_SET);
+                }
+            }
+            ui.separator();
+            ui.label(SET_A_LINE);
+            if view.contacts.is_empty() {
+                ui.label(NO_CONTACTS);
+            }
+            for (persona, name) in &view.contacts {
+                if ui.button(name.as_str()).clicked() {
+                    press = Some(ArchPress::Set(*persona));
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if view.line_to.is_some() && ui.button(CLEAR_THE_LINE).clicked() {
+                    press = Some(ArchPress::Clear);
+                }
+                if ui.button(DONE).clicked() {
+                    press = Some(ArchPress::Done);
+                }
+            });
+        });
+    if !open {
+        press = Some(ArchPress::Done);
+    }
+    press
+}

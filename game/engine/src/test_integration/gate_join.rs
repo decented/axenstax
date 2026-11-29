@@ -19,19 +19,19 @@ use crate::world::World;
 use glam::Vec3;
 
 /// The rider's secret key, and another contact's.
-pub(super) const RIDER: [u8; 32] = [0x5A; 32];
-pub(super) const OTHER: [u8; 32] = [0x5B; 32];
+pub(crate) const RIDER: [u8; 32] = [0x5A; 32];
+pub(crate) const OTHER: [u8; 32] = [0x5B; 32];
 const NOT_NEEDED: crate::online_admission::Approvals = crate::online_admission::Approvals::NotNeeded;
 /// The host's own seat (local seat 0 of the machine that owns the world).
 const HOST_SEAT: gates::Seat = gates::Seat { slot: 0, local_seats: 1 };
 /// The arch's buffer cell of track, high above any terrain.
 const BUFFER: Cell = (30, 120, -13);
 
-pub(super) fn persona_of(secret: [u8; 32]) -> [u8; 32] {
+pub(crate) fn persona_of(secret: [u8; 32]) -> [u8; 32] {
     nostr::Keys::new(nostr::SecretKey::from_slice(&secret).unwrap()).public_key().to_bytes()
 }
 
-pub(super) fn contact(secret: [u8; 32], tier: Tier) -> Contact {
+pub(crate) fn contact(secret: [u8; 32], tier: Tier) -> Contact {
     Contact {
         pubkey: persona_of(secret),
         display_name: Some("a pet name".into()),
@@ -45,17 +45,17 @@ pub(super) fn contact(secret: [u8; 32], tier: Tier) -> Contact {
 }
 
 /// The host's book reaches its server as the game loop pushes it.
-pub(super) fn push(hs: &mut HostedServer, book: &[Contact], blocks: SignetBlocks) {
+pub(crate) fn push(hs: &mut HostedServer, book: &[Contact], blocks: SignetBlocks) {
     crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &blocks, &NOT_NEEDED);
 }
 
-pub(super) fn known() -> SignetBlocks {
+pub(crate) fn known() -> SignetBlocks {
     SignetBlocks::Known(Vec::new())
 }
 
 /// A lending host (the shape a host has: an owning host with screen seats is the `--no-lend` bridge, where
 /// the Gate is off): its world lent to its server for every tick.
-pub(super) fn start_lent(name: &str) -> (HostedServer, OwnedSimParts) {
+pub(crate) fn start_lent(name: &str) -> (HostedServer, OwnedSimParts) {
     let (mut hs, host) = super::lent_world::start_prepared_lent(name);
     hs.server.difficulty = crate::survival::Difficulty::Peaceful;
     (hs, host)
@@ -65,7 +65,7 @@ pub(super) fn start_lent(name: &str) -> (HostedServer, OwnedSimParts) {
 /// track cells along -z into the buffer, two posts across the track, the keystone (the Gate Arch) at
 /// buffer + (0, 3, 0) with the two cells between clear, and the lamp beside the first run-up cell.
 /// Returns the keystone. J3a's layout check (`gates::layout_of`) accepts exactly this, with 16 run-up cells.
-pub(super) fn build_arch(w: &mut World, (x, y, z): Cell) -> Cell {
+pub(crate) fn build_arch(w: &mut World, (x, y, z): Cell) -> Cell {
     for dz in -18..=2 {
         for dx in -2..=2 {
             w.set_block(x + dx, y - 1, z + dz, crate::block::STONE);
@@ -89,7 +89,7 @@ pub(super) fn build_arch(w: &mut World, (x, y, z): Cell) -> Cell {
 }
 
 /// The host's seat sets the line at `keystone` to `secret`'s persona, through the one setter.
-pub(super) fn set_line(w: &mut World, keystone: Cell, secret: [u8; 32], book: &[Contact]) {
+pub(crate) fn set_line(w: &mut World, keystone: Cell, secret: [u8; 32], book: &[Contact]) {
     crate::gates_host::set_line_from_book(w, HOST_SEAT, keystone, &persona_of(secret), book, &[], &NOT_NEEDED)
         .expect("the host sets a line to a Kin contact");
 }

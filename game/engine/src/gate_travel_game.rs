@@ -7,7 +7,8 @@
 //! [`GameState::go_back_home`] (D9's "Go back": the same local reopen as the way home).
 #![cfg(not(target_arch = "wasm32"))]
 
-use crate::gate_travel::{self, Departure, HostSide, Refused};
+use crate::gate_travel::{self, Crossing, Departure, HostSide, Refused};
+use crate::gate_travel_ui::{ArchPress, ArchView, TravelPress};
 use crate::gates::{Cell, GateTrigger};
 use crate::world_exit::{ExitTo, SaveChoice, WorldKind};
 
@@ -89,13 +90,10 @@ impl crate::GameState {
             return;
         }
         self.transit = Some(departure.transit(home));
+        self.crossing = Some(Crossing::Underway { to: departure.display_name.clone(), said: None });
         self.start_online_prep(departure.intent(), Some(departure.generation));
-        if self.online_prep.is_none() {
-            // The preparation refused at once (its own toast says why): the line closed, the world is saved.
-            if let crate::GameMode::Menu(menu) = &mut self.mode {
-                menu.notice = Some(gate_travel::LINE_CLOSED.to_string());
-            }
-        }
+        // A preparation refused at once said why (`crossing_say`): the next frame's `poll_crossing` closes the
+        // crossing with that reason on the Travelling screen.
     }
 
     /// D8 — the far host's server said this joined client rode the arch whose line names it: home, when the
@@ -125,7 +123,6 @@ impl crate::GameState {
 
     /// D9's "Go back" (J3b-2's button, in the lobby after a crossing failed): reopen the world the Transit left,
     /// locally, when it is still there and the same rider is signed in. Returns whether it was queued.
-    #[cfg_attr(not(test), allow(dead_code))] // BRIDGE: J3b-2's Go back button is the caller; remove the allow then.
     pub(crate) fn go_back_home(&mut self) -> bool {
         let Some(transit) = self.transit.as_ref() else {
             return false;
@@ -145,6 +142,7 @@ impl crate::GameState {
     /// the Transit. Called only once its save is known to exist (a missing world is never created fresh).
     fn reopen_home(&mut self, home: String) {
         self.transit = None;
+        self.crossing = None;
         self.pending_menu_action = Some((
             crate::menu::MenuAction::LoadWorld(home, crate::spawn_pref::SpawnPref::default()),
             web_time::Instant::now(),
@@ -157,4 +155,164 @@ impl crate::GameState {
             web_time::Instant::now() + std::time::Duration::from_secs(8),
         ));
     }
+}
+
+impl crate::GameState {
+    /// D9, R-J3b1-4 — note why the crossing under way is failing (what a toast or the lobby notice says), so
+    /// the Travelling screen shows it. Every place a crossing's preparation or join stops calls this.
+    pub(crate) fn crossing_say(&mut self, why: &str) {
+        if let Some(crossing) = self.crossing.as_mut() {
+            crossing.say(why);
+        }
+    }
+
+    /// Whether a crossing's preparation, call or landing is still in flight.
+    fn crossing_in_flight(&self) -> bool {
+        let prep = self.online_prep.as_ref().is_some_and(|p| matches!(p.intent, crate::online_prep::OnlineIntent::Join { via_gate: true, .. }));
+        let join = self.online_join.as_ref().is_some_and(|(j, _)| j.via_gate());
+        prep || join || self.pending_online_world.is_some() || self.remote_client.is_some()
+    }
+
+    /// Once a frame, at the boundary: act on a Travelling-screen press, and move the screen on. A crossing whose
+    /// Transit went (a sign-in change, another join) goes with it; one that reached the far world is done; one
+    /// back in the lobby with nothing in flight has closed (with why, if something said why).
+    pub(crate) fn poll_crossing(&mut self) {
+        if let Some(press) = self.travel_press.take() {
+            match press {
+                TravelPress::Cancel => {
+                    // D8, D9 — the player stops it: nothing in flight is kept, and the screen offers Go back.
+                    self.stop_online();
+                    self.remote_client = None;
+                    self.crossing = self.crossing.as_ref().map(|_| Crossing::Closed { why: None });
+                }
+                TravelPress::GoBack => {
+                    if !self.go_back_home() {
+                        self.crossing = None;
+                        self.say_in_your_list();
+                    }
+                }
+                TravelPress::Close => {
+                    // D8 "cancel": the Transit goes, and the world stays in the list.
+                    self.transit = None;
+                    self.crossing = None;
+                }
+            }
+        }
+        let Some(crossing) = self.crossing.as_ref() else { return };
+        if self.transit.is_none() {
+            self.crossing = None;
+            return;
+        }
+        let in_lobby = matches!(self.mode, crate::GameMode::Menu(_));
+        if !in_lobby {
+            // In the far world (Loading, then Playing): the crossing arrived.
+            if self.remote_client.as_ref().is_some_and(|c| matches!(c.state, crate::remote_client::ConnectionState::Connected { .. })) {
+                self.crossing = None;
+            }
+            return;
+        }
+        if matches!(crossing, Crossing::Underway { .. }) && !self.crossing_in_flight() {
+            // Back in the lobby with nothing in flight: what the lobby says (a refusal the far world sent, a
+            // preparation's reason) is the crossing's reason when nothing else said why.
+            let notice = match &self.mode {
+                crate::GameMode::Menu(menu) => menu.notice.clone(),
+                _ => None,
+            }
+            .or_else(|| self.toast.as_ref().map(|(text, _)| text.clone()))
+            .filter(|why| ![crate::online_prep::PREPARING, crate::online_prep::AWAITING_TAP].contains(&why.as_str()));
+            if let Some(notice) = notice {
+                self.crossing_say(&notice);
+            }
+            self.crossing = self.crossing.as_ref().map(Crossing::closed);
+        }
+    }
+
+    /// D13 — whether Use on a Gate Arch opens its window: the host's seat in the player's own world.
+    pub(crate) fn arch_window_opens(&self, pidx: usize) -> bool {
+        pidx == 0 && self.live_world == Some(WorldKind::Local) && self.remote_client.is_none()
+    }
+
+    /// Open the arch window at `keystone` for seat `pidx`, its view read now.
+    pub(crate) fn open_arch_window(&mut self, pidx: usize, keystone: Cell) {
+        self.players[pidx].open_arch = Some(keystone);
+        self.arch_view = Some((keystone, self.arch_view_of(keystone), web_time::Instant::now()));
+    }
+
+    /// What the arch window shows: the lamp's line (`host_lamp`), the line's far end and the host's Kin and
+    /// Kith contacts by their pet names here (the book's full contact-join rule, minus blocks; unreadable
+    /// Signet blocks list nobody: fail closed).
+    fn arch_view_of(&self, keystone: Cell) -> ArchView {
+        let (book, blocks) = crate::contacts::load_local_book_with_blocks();
+        let contacts = match &blocks {
+            crate::contacts::SignetBlocks::Known(blocked) => {
+                let list = crate::gates_host::line_contacts(&book, blocked, &crate::persona_gate::approvals_now());
+                book.iter().filter(|c| list.holds(&c.pubkey)).map(|c| (c.pubkey, pet_name(&book, &c.pubkey))).collect()
+            }
+            crate::contacts::SignetBlocks::Unreadable => Vec::new(),
+        };
+        let line = self.world.gates.line_at(keystone);
+        let lamp_line = match (&line, self.host_lamp(keystone)) {
+            (None, _) | (Some(_), Ok(_) | Err(Refused::Off)) => None,
+            (Some(_), Err(Refused::Dark(why) | Refused::Red(why))) => Some(why),
+        };
+        ArchView { lamp_line, line_to: line.map(|l| pet_name(&book, &l.destination)), contacts }
+    }
+
+    /// Draw seat `pidx`'s arch window and act on its press: the change goes through the one setter both host
+    /// paths use (`gates_host::set_line_here`, `gates::clear_line_as`), as the host's seat.
+    pub(crate) fn draw_arch_window(&mut self, pidx: usize, keystone: Cell, viewport: &crate::screen::ViewportRect) {
+        if self.world.get_block(keystone.0, keystone.1, keystone.2) != crate::block::GATE_ARCH || !self.arch_window_opens(pidx) {
+            self.players[pidx].open_arch = None;
+            if pidx == 0 {
+                self.capture_cursor();
+            }
+            return;
+        }
+        let stale = self.arch_view.as_ref().is_none_or(|(at, _, read)| *at != keystone || read.elapsed() > std::time::Duration::from_secs(2));
+        if stale {
+            self.arch_view = Some((keystone, self.arch_view_of(keystone), web_time::Instant::now()));
+        }
+        let Some((_, view, _)) = self.arch_view.as_ref() else { return };
+        let press = crate::gate_travel_ui::draw_arch_window(&self.renderer.egui.ctx, viewport, pidx, view);
+        self.press_arch(pidx, keystone, press);
+    }
+
+    /// Act on a press in the arch window (the window's buttons, and tests).
+    pub(crate) fn press_arch(&mut self, pidx: usize, keystone: Cell, press: Option<ArchPress>) {
+        let seat = crate::gates::Seat { slot: pidx, local_seats: self.players.len() };
+        match press {
+            None => return,
+            Some(ArchPress::Done) => {
+                self.players[pidx].open_arch = None;
+                if pidx == 0 {
+                    self.capture_cursor();
+                }
+                return;
+            }
+            Some(ArchPress::Set(persona)) => {
+                if let Err(why) = crate::gates_host::set_line_here(&mut self.world, seat, keystone, &persona) {
+                    log::info!("gate: the line was not set: {why:?}");
+                }
+            }
+            Some(ArchPress::Clear) => {
+                if let Err(why) = crate::gates::clear_line_as(&mut self.world, seat, keystone) {
+                    log::info!("gate: the line was not cleared: {why:?}");
+                }
+            }
+        }
+        self.arch_view = Some((keystone, self.arch_view_of(keystone), web_time::Instant::now()));
+    }
+}
+
+/// What this machine calls `persona`: its book's pet name, else a short npub (drawn only here, D5).
+fn pet_name(book: &[crate::contacts::Contact], persona: &crate::gates::Persona) -> String {
+    crate::contacts::find(book, persona)
+        .and_then(|row| row.display_name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| {
+            nostr::PublicKey::from_slice(persona)
+                .ok()
+                .and_then(|pk| nostr::ToBech32::to_bech32(&pk).ok())
+                .map_or_else(String::new, |npub| crate::friends_ui::short_npub(&npub))
+        })
 }

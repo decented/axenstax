@@ -198,3 +198,32 @@ impl Transit {
         via_gate && named == Some(self.far_host)
     }
 }
+
+/// D9 (J3b-2) — what the Travelling screen shows while a Transit stands in the lobby.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Crossing {
+    /// The crossing's preparation or join is in flight (to the far host the line names, by its pet name here).
+    Underway { to: String, said: Option<String> },
+    /// It did not reach the far world (refused, unanswered, or cancelled): [`LINE_CLOSED`], with why when
+    /// something said why, and Go back.
+    Closed { why: Option<String> },
+}
+
+impl Crossing {
+    /// The crossing has failed or been stopped: what was last said for it (if anything) is the reason shown.
+    pub fn closed(&self) -> Crossing {
+        match self {
+            Crossing::Underway { said, .. } => Crossing::Closed { why: said.clone() },
+            closed @ Crossing::Closed { .. } => closed.clone(),
+        }
+    }
+
+    /// Note why the crossing is failing (the line a toast or the lobby notice would carry), while under way.
+    pub fn say(&mut self, why: &str) {
+        if let Crossing::Underway { said, .. } = self
+            && why != LINE_CLOSED
+        {
+            *said = Some(why.to_string());
+        }
+    }
+}

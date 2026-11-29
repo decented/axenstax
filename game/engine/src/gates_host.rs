@@ -26,7 +26,6 @@ pub fn line_contacts(book: &[Contact], blocked: &[[u8; 32]], approvals: &Approva
 /// one of the host's current Kin/Kith contacts ([`line_contacts`]); the line stores the row's persona key
 /// and nothing else of it (no runtime key, no pet name).
 // BRIDGE: the one production caller is the arch window (J3b); remove the allow then.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn set_line_from_book(
     world: &mut World,
     seat: Seat,
@@ -44,7 +43,6 @@ pub fn set_line_from_book(
 /// [`set_line_from_book`] with this machine's book, blocks and household now. Signet blocks that cannot be
 /// read refuse the line (a block exists and is not known: never the same as nobody).
 // BRIDGE: the one production caller is the arch window (J3b); remove the allow then.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn set_line_here(world: &mut World, seat: Seat, cell: Cell, destination: &Persona) -> Result<u64, LineRefusal> {
     let (book, blocks) = crate::contacts::load_local_book_with_blocks();
     let SignetBlocks::Known(blocked) = blocks else {

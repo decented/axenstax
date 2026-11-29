@@ -130,6 +130,7 @@ pub fn block_has_use(b: BlockId) -> bool {
                 | block::VILLAGE_BELL
                 | block::MARKET_BELL
                 | block::SITE_BOARD
+                | block::GATE_ARCH
                 | block::GRAVE
                 | block::COMMONS_STONE
                 | block::ARCHITECT_PLAQUE

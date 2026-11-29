@@ -1,0 +1,333 @@
+//! Tier 3 S12a step J3b-2 — the Gate through the real GameState: the arch window, the ride out of the
+//! player's own world (a cart rolled over the run-up by the real tick, the trigger taken at the frame
+//! boundary, the saving leave, the Transit), the Travelling screen with its reason and Go back, and the way
+//! home from a far host's arch (packet 84 from a real lending `HostedServer`).
+//!
+//! Stood in for (tests never reach the network): the preparation worker's router and STUN asks
+//! (`GameState::test_prep`), the rendezvous relay (`test_relay`: an in-memory hub, with nobody answering for
+//! the offline host), the rendezvous answer and the QUIC race (`OnlineJoin::answered_for_test`, a channel
+//! transport bound to the far server), and the bunker (`test_join_keys`: the rider's local key, through the
+//! real seat and send checks). Everything else is the game's own: the departure check, `leave_world`,
+//! `start_online_prep`, `start_online_join`, `poll_online`'s Ready landing, `crossing_at_ready`,
+//! `restore_signer`, the signed handshake, the far host's D6 check and D7 arrival, packet 84, `ride_home`
+//! and the lobby's own reopen. The owner's two-host test covers what is stood in for.
+//!
+//! Process-wide state (the signed-in owner, the household files): run one at a time (`--test-threads=1`).
+use super::*;
+use crate::comms::Tier;
+use crate::gate_travel::{self, Crossing};
+use crate::gate_travel_ui::{self as ui, ArchPress};
+use crate::gates::{self, Cell};
+use crate::test_integration::gate_join::{build_arch, contact, known, persona_of, push, set_line, start_lent, OTHER, RIDER};
+use nostr::Keys;
+use std::time::{Duration, Instant};
+
+fn rider_keys() -> Keys {
+    Keys::new(nostr::SecretKey::from_slice(&RIDER).unwrap())
+}
+
+fn clear_household() {
+    let profile = crate::data_dir::profile_dir();
+    for f in ["admin.json", "grants.json", "admin_session.json", "household.lock", "claim_question_asked"] {
+        let _ = std::fs::remove_file(profile.join(f));
+    }
+}
+
+/// Sign the rider in as a QR pairing leaves it (a play session on disk, the owner bound to it), and attest
+/// this install's runtime key with the rider's persona, so a preparation needs no phone.
+fn sign_in_and_attest(keys: &Keys) {
+    use crate::signet::native_signer as ns;
+    let session = signet_nip46_client::PersistedSession {
+        app_secret_key: Keys::generate().secret_key().to_secret_hex(),
+        bunker_uri: format!("bunker://{}?relay=wss%3A%2F%2Frelay.example", Keys::generate().public_key().to_hex()),
+        scope: Some(ns::play_scope()),
+    };
+    ns::save_owned_session_to(&ns::session_path(), &session, &keys.public_key().to_hex()).expect("write the session");
+    ns::bind_owner_for_test(&keys.public_key().to_hex());
+    let runtime = crate::runtime_identity::load_or_mint_runtime(&crate::runtime_identity::runtime_key_path()).unwrap();
+    let attestation = pollster::block_on(crate::runtime_identity::mint_player_attestation(
+        keys,
+        &runtime.public_key(),
+        nostr::Timestamp::now(),
+        1,
+    ))
+    .expect("an attestation");
+    crate::runtime_identity::store_attestation(&crate::runtime_identity::attestation_path(), &attestation).unwrap();
+}
+
+fn finish() {
+    crate::native_signin::reset();
+    crate::signet::native_signer::clear_owner();
+    let _ = std::fs::remove_file(crate::signet::native_signer::session_path());
+    let _ = std::fs::remove_file(crate::runtime_identity::attestation_path());
+    clear_household();
+}
+
+/// The rider at home: their own world, signed in and attested, the far host a Kin contact with a runtime
+/// key (pet name "a pet name"), an arch laid out above them, its line set through the arch window's press.
+struct Home {
+    hg: HeadlessGame,
+    keystone: Cell,
+    home: String,
+    _worlds: crate::save::WorldsRootGuard,
+}
+
+fn at_home(tag: &str) -> Home {
+    let worlds = crate::save::WorldsRootGuard::new(tag);
+    clear_household();
+    let home = format!("gate-home-{tag}");
+    let mut hg = HeadlessGame::boot_into_world(&home);
+    let keys = rider_keys();
+    sign_in_and_attest(&keys);
+    let mirror = crate::contacts::current_mirror_path().expect("a signed-in persona has a contacts mirror");
+    std::fs::create_dir_all(mirror.parent().unwrap()).unwrap();
+    crate::contacts::save_mirror(&mirror, &[contact(OTHER, Tier::Kin)]).expect("write the mirror");
+    let at = hg.state.players[0].player.pos;
+    let buffer = (at.x as i32 + 3, at.y as i32 + 30, at.z as i32);
+    let keystone = build_arch(&mut hg.state.world, buffer);
+    hg.state.press_arch(0, keystone, Some(ArchPress::Set(persona_of(OTHER))));
+    assert_eq!(hg.state.world.gates.line_at(keystone).map(|l| l.destination), Some(persona_of(OTHER)), "the line is set");
+    assert!(hg.state.host_lamp(keystone).is_ok(), "the lamp is green: {:?}", hg.state.host_lamp(keystone).err());
+    Home { hg, keystone, home, _worlds: worlds }
+}
+
+/// Seat the host's seat on a cart at the first run-up cell and send it towards the arch, in `world`/`ecs`.
+fn send_cart(ecs: &mut hecs::World, world: &mut crate::world::World, ride: &mut crate::riding::RideState, keystone: Cell) -> hecs::Entity {
+    let b = gates::buffer_of(keystone);
+    let start = (b.0, b.1, b.2 - 16);
+    let id = crate::cart::spawn_cart(ecs, start);
+    crate::riding::mount(ecs, id, ride);
+    assert_eq!(crate::cart::dispatch_cart(ecs, world, start, glam::Vec3::Z), Some(id), "the cart is sent");
+    id
+}
+
+/// Ride the home arch's run-up by the real tick, with the network edges stood in for, until the trigger is
+/// taken at a frame boundary (the ride out).
+fn ride_out(h: &mut Home, hub: &crate::rendezvous::relay_client::FakeRelayHub) {
+    let s = &mut h.hg.state;
+    let id = send_cart(&mut s.ecs, &mut s.world, &mut s.players[0].ride, h.keystone);
+    s.players[0].riding = Some(id);
+    s.test_prep = Some(Ok(finished_prep()));
+    s.test_relay = Some(Box::new(hub.client()));
+    for _ in 0..400 {
+        h.hg.ticks(1);
+        if h.hg.state.gate_trigger.is_some() {
+            break;
+        }
+    }
+    assert!(h.hg.state.gate_trigger.is_some(), "the ride over the run-up triggers the line");
+    h.hg.frames(1);
+}
+
+/// What an online preparation's worker hands back: a loopback socket and nothing else.
+fn finished_prep() -> crate::online_prep::OnlinePrep {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("a loopback socket");
+    let punch_socket = socket.try_clone().expect("its clone");
+    crate::online_prep::OnlinePrep { socket, punch_socket, candidates: Vec::new(), mapping: None, continuation: None, attestation: None }
+}
+
+fn texts(state: &crate::GameState) -> Vec<(String, egui::Rect)> {
+    fn walk(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::epaint::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+            egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    state.renderer.egui.last_shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out
+}
+
+/// Draw frames until every line in `want` is painted; the last frame's text.
+fn painted_until(state: &mut crate::GameState, want: &[&str]) -> Vec<String> {
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        state.harness_frame();
+        seen = texts(state).into_iter().map(|(t, _)| t).collect();
+        if want.iter().all(|w| seen.iter().any(|t| t.contains(w))) {
+            break;
+        }
+    }
+    seen
+}
+
+fn click(state: &mut crate::GameState, label: &str) {
+    let at = texts(state)
+        .into_iter()
+        .find(|(t, _)| t == label)
+        .map(|(_, r)| r.center())
+        .unwrap_or_else(|| panic!("{label:?} is painted: {:?}", texts(state)));
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
+    state.renderer.egui.headless_events.extend([egui::Event::PointerMoved(at), button(true)]);
+    state.harness_frame();
+    state.renderer.egui.headless_events.push(button(false));
+    state.harness_frame();
+}
+
+/// Frames (and, once in a world, ticks and input) until `done`, or 90 s.
+fn until(h: &mut Home, mut far: Option<(&mut crate::hosted_server::HostedServer, &mut crate::sim_lend::OwnedSimParts)>, why: &str, done: impl Fn(&crate::GameState) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !done(&h.hg.state) {
+        if let Some((hs, host)) = far.as_mut() {
+            host.lend_tick(hs);
+        }
+        h.hg.state.harness_frame();
+        if matches!(h.hg.state.mode, GameMode::Playing) && h.hg.state.remote_client.is_some() {
+            h.hg.ticks(1);
+            h.hg.state.network_send_input();
+        }
+        if Instant::now() >= deadline {
+            let s = &h.hg.state;
+            let notice = match &s.mode { GameMode::Menu(m) => m.notice.clone(), _ => None };
+            let remote = s.remote_client.as_ref().map(|c| match &c.state {
+                crate::remote_client::ConnectionState::Failed(w) => format!("failed: {w}"),
+                crate::remote_client::ConnectionState::Connecting => "connecting".into(),
+                crate::remote_client::ConnectionState::Connected { .. } => "connected".into(),
+                crate::remote_client::ConnectionState::Disconnected => "disconnected".into(),
+            });
+            panic!(
+                "{why}: never happened (mode {:?}; crossing {:?}; toast {:?}; notice {notice:?}; remote {remote:?}; join {}; prep {}; pending {:?})",
+                std::mem::discriminant(&s.mode), s.crossing, s.toast.as_ref().map(|t| &t.0), s.online_join.is_some(), s.online_prep.is_some(), s.pending_online_world
+            );
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn reopened_home_locally(h: &Home, why: &str) {
+    let s = &h.hg.state;
+    assert!(matches!(s.mode, GameMode::Playing), "{why}: playing");
+    assert_eq!(s.world_name, h.home, "{why}: in the world left");
+    assert!(s.remote_client.is_none(), "{why}: joined to nobody");
+    assert!(s.hosted_server.is_none() && s.online_host.is_none(), "{why}: no listener, no invite (O-3 reversed)");
+    assert!(s.transit.is_none() && s.crossing.is_none(), "{why}: the Transit is spent");
+    assert_eq!(s.world.gates.line_at(h.keystone).map(|l| l.destination), Some(persona_of(OTHER)), "{why}: the home line is kept");
+}
+
+/// D9, R-J3b1-4 — an eligible departure to a host who never answers: the cart rolled over the run-up, the
+/// world saved and left, the Travelling screen while the call is out, then the world list with "The line
+/// closed. Your world is saved." and the reason, on the Travelling screen (the lobby draws no toast), and
+/// Go back reopens the world left, locally.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_an_eligible_departure_to_an_offline_host_lands_in_the_list_with_a_way_back() {
+    let mut h = at_home("gate-offline");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    ride_out(&mut h, &hub);
+    {
+        let s = &h.hg.state;
+        assert!(matches!(s.mode, GameMode::Menu(_)), "the world was left");
+        assert!(crate::save::world_exists(&h.home), "and saved");
+        assert_eq!(s.transit.as_ref().map(|t| t.home_world.as_str()), Some(h.home.as_str()), "the Transit names the world left");
+        assert!(matches!(s.crossing, Some(Crossing::Underway { .. })), "under way");
+    }
+    let seen = painted_until(&mut h.hg.state, &[ui::TRAVELLING, "Riding the line to a pet name."]);
+    assert!(seen.iter().any(|t| t == ui::TRAVELLING), "the Travelling screen: {seen:?}");
+    until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
+    assert!(h.hg.state.online_join.as_ref().unwrap().0.via_gate(), "the call is a Gate crossing");
+    // Nobody answers on the hub: the answer's deadline, passed.
+    h.hg.state.online_join.as_mut().unwrap().1 = Instant::now() - crate::online_join::ANSWER_TIMEOUT - Duration::from_secs(1);
+    until(&mut h, None, "the crossing closes", |s| matches!(s.crossing, Some(Crossing::Closed { .. })));
+    let Some(Crossing::Closed { why: Some(why) }) = h.hg.state.crossing.clone() else {
+        panic!("closed with a reason: {:?}", h.hg.state.crossing)
+    };
+    let seen = painted_until(&mut h.hg.state, &[gate_travel::LINE_CLOSED, &why, ui::GO_BACK]);
+    for want in [gate_travel::LINE_CLOSED, why.as_str(), ui::GO_BACK, ui::CLOSE] {
+        assert!(seen.iter().any(|t| t.contains(want)), "the Travelling screen shows {want:?}: {seen:?}");
+    }
+    assert!(h.hg.state.transit.is_some(), "the Transit stands for Go back");
+    click(&mut h.hg.state, ui::GO_BACK);
+    until(&mut h, None, "Go back reopens the world left", |s| matches!(s.mode, GameMode::Playing));
+    reopened_home_locally(&h, "Go back");
+    finish();
+}
+
+/// D13 — the arch window from the host's seat: the host's Kin contact by pet name under "Set a line", a
+/// stranger and a Ken contact not listed; a press sets the line (the far end by pet name, the lamp's line),
+/// "Clear the line" clears it, Done closes the window.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_the_arch_window_sets_and_clears_a_line() {
+    let mut h = at_home("gate-window");
+    let mirror = crate::contacts::current_mirror_path().unwrap();
+    let mut ken = contact([0x5C; 32], Tier::Ken);
+    ken.display_name = Some("a Ken name".into());
+    crate::contacts::save_mirror(&mirror, &[contact(OTHER, Tier::Kin), ken]).unwrap();
+    let s = &mut h.hg.state;
+    s.press_arch(0, h.keystone, Some(ArchPress::Clear));
+    assert!(s.world.gates.line_at(h.keystone).is_none(), "cleared");
+    s.mode = GameMode::Playing;
+    s.open_arch_window(0, h.keystone);
+    let seen = painted_until(s, &[ui::ARCH_TITLE, ui::NO_LINE_SET, ui::SET_A_LINE, "a pet name"]);
+    for want in [ui::ARCH_TITLE, ui::NO_LINE_SET, ui::SET_A_LINE, "a pet name"] {
+        assert!(seen.iter().any(|t| t.contains(want)), "the window shows {want:?}: {seen:?}");
+    }
+    assert!(!seen.iter().any(|t| t.contains("a Ken name")), "a Ken contact is not offered: {seen:?}");
+    click(s, "a pet name");
+    assert_eq!(s.world.gates.line_at(h.keystone).map(|l| l.destination), Some(persona_of(OTHER)), "the press set the line");
+    let seen = painted_until(s, &["The line runs to a pet name.", ui::LAMP_GREEN, ui::CLEAR_THE_LINE]);
+    for want in ["The line runs to a pet name.", ui::LAMP_GREEN, ui::CLEAR_THE_LINE] {
+        assert!(seen.iter().any(|t| t.contains(want)), "the window shows {want:?}: {seen:?}");
+    }
+    click(s, ui::CLEAR_THE_LINE);
+    assert!(s.world.gates.line_at(h.keystone).is_none(), "the press cleared the line");
+    let _ = painted_until(s, &[ui::NO_LINE_SET]); // the window is laid out again without "Clear the line"
+    click(s, ui::DONE);
+    assert!(s.players[0].open_arch.is_none(), "Done closed the window");
+    finish();
+}
+
+/// D8, D9, D11, D1, D6, D7 — a real ride out and a real ride home: the rider's cart rolled over their own
+/// run-up leaves the world (saved) and joins the far host by the checked contact join as a Gate crossing (the
+/// far server seats them standing under its arch, which only a `via_gate` join is given); a cart left at the
+/// far run-up's start carries them back through the far arch, the far server tells their client (packet 84),
+/// and the world they left is reopened locally, the Transit spent.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_real_ride_out_and_a_real_ride_home() {
+    let mut h = at_home("gate-real");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let (mut hs, mut host) = start_lent("gate-real-far");
+    let book = [contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let far_buffer = (30, 120, -13);
+    let far_keystone = build_arch(&mut host.world, far_buffer);
+    set_line(&mut host.world, far_keystone, RIDER, &book);
+
+    ride_out(&mut h, &hub);
+    until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
+    h.hg.state.test_join_keys = Some(rider_keys());
+    let transport = hs.attach_test_remote_with_binding(Some([0x3C; 32]));
+    let (join, _) = h.hg.state.online_join.as_mut().unwrap();
+    assert!(join.via_gate(), "the call is a Gate crossing");
+    join.answered_for_test("Far world", persona_of(OTHER), Box::new(transport));
+    until(&mut h, Some((&mut hs, &mut host)), "the rider arrives in the far world", |s| {
+        matches!(s.mode, GameMode::Playing)
+            && s.remote_client.as_ref().is_some_and(|c| matches!(c.state, crate::remote_client::ConnectionState::Connected { .. }))
+    });
+    let rider = persona_of(RIDER);
+    let slot = hs.server.players.iter().position(|p| p.verified_pubkey == Some(rider)).expect("the far host verified the rider");
+    let at = hs.server.players[slot].player.pos;
+    assert_eq!(
+        (at.x.floor() as i32, at.y.round() as i32, at.z.floor() as i32),
+        far_buffer,
+        "seated under the far arch: a via_gate join, admitted by the line (D6, D7)"
+    );
+    for _ in 0..10 {
+        host.lend_tick(&mut hs);
+        h.hg.state.harness_frame();
+    }
+    assert!(h.hg.state.crossing.is_none(), "the crossing arrived: no Travelling screen");
+    assert!(h.hg.state.transit.is_some(), "the Transit waits for the way home");
+
+    // The way home: a cart left at the far run-up's start.
+    let sp = &mut hs.server.players[slot];
+    let id = send_cart(&mut host.ecs, &mut host.world, &mut sp.ride, far_keystone);
+    sp.riding = Some(id);
+    until(&mut h, Some((&mut hs, &mut host)), "the way home reopens the world left", |s| {
+        matches!(s.mode, GameMode::Playing) && s.remote_client.is_none() && s.world_name.starts_with("gate-home-")
+    });
+    reopened_home_locally(&h, "the way home");
+    finish();
+}

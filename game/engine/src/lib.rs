@@ -354,6 +354,7 @@ pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's li
 mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).
 mod gate_travel; // Tier 3 S12a J3b — riding a line out and home: the departure check (D1, D2, D9, D10) and the Transit (D8). Native only.
 mod gate_travel_game; // Tier 3 S12a J3b — the GameState side: the gate trigger acted on at the frame boundary. Native only.
+mod gate_travel_ui; // Tier 3 S12a J3b-2 — the Travelling screen and the arch window (egui). Native only.
 mod gates_host; // Tier 3 S12a — the host book glue: the current Kin/Kith list and the one setter (D5, D13). Native only.
 mod plan_tables; // Tier 3 S11 — WorldSave fields 66 and 67: who first drew each design here, and each mark's signed row (decisions 2, 3, 15; T2, T7, T9).
 mod plan_keep_save; // Tier 3 S6a — WorldSave field 65: the keep's saved types, capture, restore and the migration of older plaques (decisions 2 and 6).
@@ -1651,6 +1652,17 @@ pub(crate) struct GameState {
     /// (`gate_travel_game`); cleared by a sign-in change, a persona switch, any other join and a cancel.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) transit: Option<crate::gate_travel::Transit>,
+    /// Tier 3 S12a (D9, J3b-2) — the Travelling screen: a crossing under way or closed (with why), shown in the
+    /// lobby while the Transit stands; `None` once it arrives, goes back, or is closed (`gate_travel_game`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) crossing: Option<crate::gate_travel::Crossing>,
+    /// Tier 3 S12a (J3b-2) — a press on the Travelling screen, acted on at the next frame boundary.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) travel_press: Option<crate::gate_travel_ui::TravelPress>,
+    /// Tier 3 S12a (D13) — the open arch window's view: (keystone, view, when read). Read on open, after a
+    /// change and every two seconds (the lamp reads the household files and the book).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) arch_view: Option<(crate::gates::Cell, crate::gate_travel_ui::ArchView, web_time::Instant)>,
     /// Online play by contact — the host-side rendezvous, while hosting online.
     /// `Some` only between "Host online" succeeding and leaving the world.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1699,6 +1711,16 @@ pub(crate) struct GameState {
     /// Tests: one lobby action, in place of the egui pointer.
     #[cfg(test)]
     pub(crate) test_menu_action: Option<crate::menu::MenuAction>,
+    /// Tests (Tier 3 S12a J3b-2): the network edges of an online join, stood in for. `test_prep` is the result
+    /// the preparation worker hands back (in place of `bind_and_gather`'s router and STUN asks); `test_relay`
+    /// the rendezvous relay a join is started on (in place of the settings' relays); `test_join_keys` the key
+    /// a join's challenge is signed with (in place of the bunker), through the real seat checks.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_prep: Option<Result<crate::online_prep::OnlinePrep, String>>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_relay: Option<Box<dyn crate::rendezvous::relay_client::RendezvousRelay>>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_join_keys: Option<nostr::Keys>,
     /// Tests: one HUD dialog click, in place of the egui pointer.
     #[cfg(test)]
     pub(crate) test_hud_click: Option<crate::handover_game::TestHudClick>,
@@ -2515,6 +2537,12 @@ impl GameState {
             #[cfg(not(target_arch = "wasm32"))]
             transit: None,
             #[cfg(not(target_arch = "wasm32"))]
+            crossing: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            travel_press: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            arch_view: None,
+            #[cfg(not(target_arch = "wasm32"))]
             online_host: None,
             #[cfg(not(target_arch = "wasm32"))]
             online_join: None,
@@ -2542,6 +2570,12 @@ impl GameState {
             exit_calls: 0,
             #[cfg(test)]
             test_menu_action: None,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            test_prep: None,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            test_relay: None,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            test_join_keys: None,
             #[cfg(test)]
             test_hud_click: None,
             #[cfg(all(test, not(target_arch = "wasm32")))]
