@@ -1,6 +1,8 @@
 //! Tier 3 S12a step J1a — the lines (`World::gates`, `WorldSave` field 68): one working arch without a
 //! Station, ordinals across reload, refresh and replacement, the scrubs of every copy another owner can hold,
 //! a `--no-lend` host's Gate being off, and the field on the previous and current layouts (D4, D14, D15).
+//! Step J1b — who may set a line and to whom (D13), what each viewer is told of a line (D5, packet 83), and
+//! that a piston never moves an arch (R-J1a-2).
 
 use super::plan_keep_save::{fresh, open_as, reopen, saved, write_saved};
 use crate::block;
@@ -18,10 +20,47 @@ const BRAN: [u8; 32] = [0xA2; 32];
 const CERI: [u8; 32] = [0xA3; 32];
 /// A runtime-key marker: what a contact row would hold for ALICE. It must never be stored with a line.
 const ALICE_RUNTIME: [u8; 32] = [0xB7; 32];
+/// A pet-name marker: what the host's book calls ALICE. It never leaves the host's machine.
+const ALICE_PET: &str = "Quillon-the-pet-name-marker";
 
 fn holds(bytes: &[u8], marker: &[u8; 32]) -> bool {
-    bytes.windows(32).any(|w| w == marker)
+    holds_bytes(bytes, marker)
 }
+
+fn holds_bytes(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|w| w == needle)
+}
+
+/// A row of the host's book.
+fn row(pubkey: [u8; 32], tier: crate::comms::Tier, runtime: Option<[u8; 32]>, pet: Option<&str>) -> crate::contacts::Contact {
+    crate::contacts::Contact {
+        pubkey,
+        display_name: pet.map(str::to_string),
+        tier,
+        scope: crate::contacts::Scope::Own,
+        runtime_pubkey: runtime,
+        added_via: crate::contacts::AddedVia::Paste,
+        added_at: 1_700_000_000,
+        last_joined: None,
+    }
+}
+
+/// The host's book with ALICE as Kin, holding her runtime-key and pet-name markers (R-J1a-4).
+fn book_with_markers() -> Vec<crate::contacts::Contact> {
+    vec![row(ALICE, crate::comms::Tier::Kin, Some(ALICE_RUNTIME), Some(ALICE_PET))]
+}
+
+/// The host's own seat on a plain local world (one screen seat).
+const HOST_SEAT: gates::Seat = gates::Seat { slot: 0, local_seats: 1 };
+
+/// Set the line at `cell` to ALICE as the host's seat does, through the one setter, from the book that holds
+/// her runtime key and pet name.
+fn set_alice(w: &mut World, cell: Cell) -> u64 {
+    crate::gates_host::set_line_from_book(w, HOST_SEAT, cell, &ALICE, &book_with_markers(), &[], &NOT_NEEDED)
+        .expect("the host sets a line to a Kin contact")
+}
+
+const NOT_NEEDED: crate::online_admission::Approvals = crate::online_admission::Approvals::NotNeeded;
 
 /// A Gate Arch at `cell`, standing on a Track (the layout stand-in some tests use, below).
 fn arch(w: &mut World, cell: Cell) {
@@ -186,7 +225,7 @@ fn world_dat(name: &str) -> Vec<u8> {
 fn owned_world_with_a_line(name: &str) -> crate::save::WorldSave {
     let mut h = fresh(name);
     arch(&mut h.server.world, (4, Y, 4));
-    gates::set_line(&mut h.server.world, (4, Y, 4), ALICE).unwrap();
+    set_alice(&mut h.server.world, (4, Y, 4));
     h.server.try_save().unwrap();
     saved(name)
 }
@@ -208,7 +247,8 @@ fn lines_are_scrubbed_from_every_copy_another_owner_can_hold() {
     let save = owned_world_with_a_line("w");
     let own = world_dat("w");
     assert!(holds(&own, &ALICE), "the owner's own save keeps the persona (positive control)");
-    assert!(!holds(&own, &ALICE_RUNTIME), "and no runtime key");
+    assert!(!holds(&own, &ALICE_RUNTIME), "and no runtime key, though the row the line was set from holds one");
+    assert!(!holds_bytes(&own, ALICE_PET.as_bytes()), "and no pet name");
     let meta = WorldMeta::new("w");
 
     // The owner's own archive (the web store, the Stash blob) keeps it too.
@@ -258,7 +298,7 @@ fn lines_are_scrubbed_from_every_copy_another_owner_can_hold() {
     // A joiner's sidecar, on a server whose world holds the line.
     let mut hs = HostedServer::start(0, "sidecar".into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
     arch(&mut hs.server.world, (4, Y, 4));
-    gates::set_line(&mut hs.server.world, (4, Y, 4), ALICE).unwrap();
+    set_alice(&mut hs.server.world, (4, Y, 4));
     let client = hs.attach_test_remote_with_binding(Some([31; 32]));
     send_signed_join(&client, [66; 32], Some([31; 32]));
     hs.tick();
@@ -274,6 +314,7 @@ fn lines_are_scrubbed_from_every_copy_another_owner_can_hold() {
         for rel in ["world.dat", "autosave/world.dat"] {
             if let Ok(bytes) = std::fs::read(world_dir(name).join(rel)) {
                 assert!(!holds(&bytes, &ALICE_RUNTIME), "no runtime key in {name}/{rel}");
+                assert!(!holds_bytes(&bytes, ALICE_PET.as_bytes()), "no pet name in {name}/{rel}");
             }
         }
     }
@@ -388,4 +429,294 @@ fn the_live_digest_covers_the_lines() {
     assert_ne!(with_arch, with_line, "a line is state");
     gates::set_line(&mut s.world, (4, Y, 4), BRAN).unwrap();
     assert_ne!(with_line, s.sim_digest(), "and so is whom it names");
+}
+
+// ── Who sets a line (D13, step J1b) ─────────────────────────────────
+
+/// D13 [R1-4, R1-14] — only the host's own seat (local seat 0 of the machine that owns the world) sets or
+/// clears a line, and only to one of its current Kin/Kith contacts (the book's rule: household approval
+/// counts, a block beats the book). A second screen seat, a lending host's joiner, a dedicated server's
+/// first joiner (slot 0 there) and its operator are refused; so is a hear-only Ken row, a stranger's visit
+/// row, a blocked Kin and anyone not in the book. A joined client's world and a `--no-lend` host's have no
+/// Gate. The line takes the row's persona key alone: its runtime key and pet name are in no saved byte.
+#[test]
+fn only_the_host_seat_sets_a_line_and_only_to_a_kin_or_kith_contact() {
+    use crate::comms::Tier;
+    use crate::gates::Seat;
+    use crate::online_admission::Approvals;
+    const DAI: [u8; 32] = [0xA4; 32];
+    const EVE: [u8; 32] = [0xA5; 32];
+    const FAY: [u8; 32] = [0xA6; 32];
+    const GWEN: [u8; 32] = [0xA8; 32];
+    let book = vec![
+        row(ALICE, Tier::Kin, Some(ALICE_RUNTIME), Some(ALICE_PET)),
+        row(BRAN, Tier::Kith, None, Some("Bran")),
+        row(DAI, Tier::Ken, None, None),
+        row(EVE, Tier::Kin, None, None),
+        row(FAY, Tier::Stranger, None, None),
+    ];
+    let blocked = [EVE];
+    let set = |w: &mut World, seat: Seat, cell: Cell, who: &[u8; 32], approvals: &Approvals| {
+        crate::gates_host::set_line_from_book(w, seat, cell, who, &book, &blocked, approvals)
+    };
+    let mut w = World::new();
+    let (cell, other) = ((0, Y, 0), (8, Y, 0));
+    arch(&mut w, cell);
+    arch(&mut w, other);
+
+    let not_the_host = [
+        Seat { slot: 1, local_seats: 2 },
+        Seat { slot: 1, local_seats: 1 },
+        Seat { slot: 0, local_seats: 0 },
+        Seat { slot: 3, local_seats: 0 },
+    ];
+    for seat in not_the_host {
+        assert_eq!(set(&mut w, seat, cell, &ALICE, &NOT_NEEDED), Err(LineRefusal::NotTheHost), "{seat:?}");
+    }
+    assert!(w.gates.is_empty(), "no refusal leaves a line");
+    assert_eq!(set(&mut w, HOST_SEAT, cell, &ALICE, &NOT_NEEDED), Ok(0), "the host's seat, to a Kin contact");
+    assert_eq!(
+        set(&mut w, Seat { slot: 0, local_seats: 2 }, other, &BRAN, &NOT_NEEDED),
+        Ok(1),
+        "seat 0 with a second screen seat beside it, to a Kith contact"
+    );
+    for who in [DAI, EVE, FAY, GWEN] {
+        assert_eq!(set(&mut w, HOST_SEAT, cell, &who, &NOT_NEEDED), Err(LineRefusal::NotAContact), "{:02x}", who[0]);
+    }
+    assert_eq!(w.gates.line_at(cell).map(|l| (l.destination, l.ordinal)), Some((ALICE, 0)), "a refused set changes nothing");
+    let unapproved = Approvals::Needed { switch_on: true, approved: Vec::new() };
+    assert_eq!(set(&mut w, HOST_SEAT, other, &ALICE, &unapproved), Err(LineRefusal::NotAContact), "not yet approved");
+    let approved = Approvals::Needed { switch_on: true, approved: vec![ALICE] };
+    assert_eq!(set(&mut w, HOST_SEAT, other, &ALICE, &approved), Ok(2), "approved by an admin");
+    for seat in not_the_host {
+        assert_eq!(gates::clear_line_as(&mut w, seat, cell), Err(LineRefusal::NotTheHost), "{seat:?}");
+    }
+    assert_eq!(gates::clear_line_as(&mut w, HOST_SEAT, cell), Ok(true), "the host's seat clears");
+    let field = bincode::serialize(&gates::capture(&w)).unwrap();
+    assert!(holds(&field, &ALICE), "the line names the persona");
+    assert!(!holds(&field, &ALICE_RUNTIME), "and not the row's runtime key");
+    assert!(!holds_bytes(&field, ALICE_PET.as_bytes()), "nor its pet name");
+
+    for role in [KeepRole::Off, KeepRole::Asleep] {
+        let mut v = World::new();
+        arch(&mut v, cell);
+        v.plan_keep.set_role(role);
+        assert_eq!(set(&mut v, HOST_SEAT, cell, &ALICE, &NOT_NEEDED), Err(LineRefusal::NoGateHere), "{role:?}");
+        assert_eq!(gates::clear_line_as(&mut v, HOST_SEAT, cell), Err(LineRefusal::NoGateHere), "{role:?}");
+    }
+
+    // A real dedicated server: its first joiner sits at slot 0 of a server with no local seat, so the seat
+    // the server gives it is not the host's.
+    let _g = WorldsRootGuard::new("gates-setter");
+    let mut hs = HostedServer::start(0, "setter".into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
+    let client = hs.attach_test_remote_with_binding(Some([31; 32]));
+    send_signed_join(&client, [66; 32], Some([31; 32]));
+    hs.tick();
+    assert!(hs.server.players[0].verified_pubkey.is_some(), "the first joiner holds slot 0");
+    arch(&mut hs.server.world, cell);
+    let seat = hs.line_seat(0);
+    assert_eq!(set(&mut hs.server.world, seat, cell, &ALICE, &NOT_NEEDED), Err(LineRefusal::NotTheHost));
+    assert!(hs.server.world.gates.is_empty());
+}
+
+// ── What a viewer is told (D5, step J1b) ────────────────────────────
+
+/// A joiner over a bare channel, and every packet it has been sent since its join.
+struct Viewer {
+    client: crate::transport::ChannelClientTransport,
+    slot: usize,
+    persona: [u8; 32],
+    log: Vec<Vec<u8>>,
+}
+
+fn persona_of(secret: [u8; 32]) -> [u8; 32] {
+    nostr::Keys::new(nostr::SecretKey::from_slice(&secret).unwrap()).public_key().to_bytes()
+}
+
+fn viewer(hs: &mut HostedServer, secret: [u8; 32]) -> Viewer {
+    let client = hs.attach_test_remote_with_binding(Some([31; 32]));
+    send_signed_join(&client, secret, Some([31; 32]));
+    let persona = persona_of(secret);
+    let mut v = Viewer { client, slot: usize::MAX, persona, log: Vec::new() };
+    pump(hs, &mut [&mut v], 1);
+    v.slot = hs.server.players.iter().position(|p| p.verified_pubkey == Some(persona)).expect("joined, verified");
+    v
+}
+
+fn pump(hs: &mut HostedServer, viewers: &mut [&mut Viewer], ticks: u32) {
+    use crate::transport::ClientTransport as _;
+    for _ in 0..ticks {
+        hs.tick();
+        for v in viewers.iter_mut() {
+            while let Some(pkt) = v.client.try_recv_from_server() {
+                v.log.push(pkt);
+            }
+        }
+    }
+}
+
+/// The viewer's GateState packets, each with its raw bytes.
+fn gate_packets(v: &Viewer) -> Vec<(crate::gates_wire::GateStatePacket, &[u8])> {
+    v.log
+        .iter()
+        .filter_map(|pkt| match crate::protocol::deserialize_header(pkt) {
+            Some((crate::protocol::PacketType::GateState, payload)) => {
+                Some((crate::protocol::safe_deserialize(payload).expect("a GateState decodes"), pkt.as_slice()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the viewer was told of the arch at `cell`, by the client's own map rule.
+fn told(v: &Viewer, cell: Cell) -> (gates::Lamp, bool) {
+    let mut m = crate::gates_wire::RemoteGates::default();
+    for (p, _) in gate_packets(v) {
+        m.receive(p);
+    }
+    m.at(cell)
+}
+
+/// D5 [R1-4, R2-m2] — what two viewers and a reused slot are told of the lines, in the first full snapshot
+/// and in the changed-only packets after it: a lamp and a `has_line` bit per arch, never a persona, a
+/// runtime key or a pet name. Each book row holds its own runtime-key and pet-name markers (R-J1a-4), and the
+/// host's list is built from the book as every book push builds it (`gates_host::line_contacts`; the
+/// household is given, not read, so no other test's files can change it). `LitForYou` goes only to the viewer the working arch names while it is
+/// a current contact: demoted, it sees `Lit`; a new persona in its slot starts from a full snapshot of its
+/// own (`Lit`).
+#[test]
+fn no_viewer_receives_a_persona_key_or_pet_name() {
+    use crate::comms::Tier;
+    use crate::gates::Lamp;
+    let _g = WorldsRootGuard::new("gates-viewers");
+    let mut hs = HostedServer::start(0, "viewers".into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
+    let (s1, s2, s3) = ([66; 32], [67; 32], [68; 32]);
+    let (p1, p2, p3) = (persona_of(s1), persona_of(s2), persona_of(s3));
+    let runtime = |n: u8| [0xC0 | n; 32];
+    let pet = |n: u8| format!("pet-name-marker-{n}-Wrenfold");
+    let book_row = |pk: [u8; 32], n: u8| row(pk, Tier::Kin, Some(runtime(n)), Some(&pet(n)));
+    let full_book = vec![book_row(ALICE, 1), book_row(BRAN, 2), book_row(p1, 3), book_row(p2, 4), book_row(p3, 5)];
+    let push = |hs: &mut HostedServer, book: &[crate::contacts::Contact]| {
+        hs.set_line_contacts(crate::gates_host::line_contacts(book, &[], &NOT_NEEDED))
+    };
+    push(&mut hs, &full_book);
+    assert!(hs.line_contacts_for_test().holds(&p1) && hs.line_contacts_for_test().holds(&ALICE));
+
+    let mut v1 = viewer(&mut hs, s1);
+    pump(&mut hs, &mut [&mut v1], 3);
+    let first = gate_packets(&v1);
+    assert!(first.first().is_some_and(|(p, _)| p.full && p.seq == 1), "the connection's first GateState is its full snapshot");
+    // Two arches in the viewers' own spawn column (pushed first): the first set works, the other is dark.
+    let (cx, cz) = {
+        let at = hs.server.players[v1.slot].player.pos;
+        ((at.x.floor() as i32).div_euclid(16), (at.z.floor() as i32).div_euclid(16))
+    };
+    let (lit, dark) = ((cx * 16 + 2, 120, cz * 16 + 2), (cx * 16 + 12, 120, cz * 16 + 12));
+    arch(&mut hs.server.world, lit);
+    arch(&mut hs.server.world, dark);
+    gates::set_line(&mut hs.server.world, lit, ALICE).unwrap();
+    gates::set_line(&mut hs.server.world, dark, BRAN).unwrap();
+    pump(&mut hs, &mut [&mut v1], 25);
+    assert!(gate_packets(&v1).iter().any(|(p, _)| !p.full && p.arches.len() == 2), "an updated packet told V1 of both");
+    assert_eq!((told(&v1, lit), told(&v1, dark)), ((Lamp::Lit, true), (Lamp::Dark, true)));
+
+    // V2 joins after the lines: its full snapshot holds both.
+    let mut v2 = viewer(&mut hs, s2);
+    pump(&mut hs, &mut [&mut v1, &mut v2], 3);
+    let snap = gate_packets(&v2);
+    assert!(snap.first().is_some_and(|(p, _)| p.full && p.arches.len() == 2), "V2's snapshot holds both lines");
+    assert_eq!((told(&v2, lit), told(&v2, dark)), ((Lamp::Lit, true), (Lamp::Dark, true)));
+
+    // The line now names V1, and the old working line is cleared: V1 sees it lit for them, V2 lit.
+    gates::set_line(&mut hs.server.world, dark, p1).unwrap();
+    assert_eq!(gates::clear_line(&mut hs.server.world, lit), Ok(true));
+    pump(&mut hs, &mut [&mut v1, &mut v2], 25);
+    assert_eq!(told(&v1, dark), (Lamp::LitForYou, true), "the arch names V1, a current contact");
+    assert_eq!(told(&v2, dark), (Lamp::Lit, true), "and only V1");
+    assert_eq!((told(&v1, lit), told(&v2, lit)), ((Lamp::Dark, false), (Lamp::Dark, false)), "a cleared line is gone");
+
+    // V1 demoted (now Ken): no longer `LitForYou`.
+    let demoted: Vec<_> = full_book
+        .iter()
+        .map(|c| if c.pubkey == p1 { crate::contacts::Contact { tier: Tier::Ken, ..c.clone() } } else { c.clone() })
+        .collect();
+    push(&mut hs, &demoted);
+    pump(&mut hs, &mut [&mut v1, &mut v2], 25);
+    assert_eq!(told(&v1, dark), (Lamp::Lit, true), "a demoted contact sees the line lit, not for them");
+    push(&mut hs, &full_book);
+    pump(&mut hs, &mut [&mut v1, &mut v2], 25);
+    assert_eq!(told(&v1, dark), (Lamp::LitForYou, true), "and again once a contact");
+
+    // V1 leaves; V3, another persona, takes the same slot and is told afresh, as itself.
+    use crate::transport::ClientTransport as _;
+    v1.client.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::Disconnect, &()));
+    pump(&mut hs, &mut [&mut v1, &mut v2], 2);
+    let mut v3 = viewer(&mut hs, s3);
+    assert_eq!(v3.slot, v1.slot, "the freed slot is reused");
+    pump(&mut hs, &mut [&mut v2, &mut v3], 3);
+    let snap = gate_packets(&v3);
+    assert!(snap.first().is_some_and(|(p, _)| p.full && p.seq == 1), "the reused slot starts from a full snapshot");
+    assert_eq!(told(&v3, dark), (Lamp::Lit, true), "computed for the persona the slot holds now");
+    gates::set_line(&mut hs.server.world, dark, p3).unwrap();
+    pump(&mut hs, &mut [&mut v2, &mut v3], 25);
+    assert_eq!((told(&v3, dark), told(&v2, dark)), ((Lamp::LitForYou, true), (Lamp::Lit, true)));
+
+    // Not one byte sent to any viewer holds an absent line's persona, a runtime key or a pet name; and no
+    // GateState holds any persona at all (the roster may name the players present: that is not a line).
+    for v in [&v1, &v2, &v3] {
+        for pkt in &v.log {
+            for persona in [ALICE, BRAN] {
+                assert!(!holds(pkt, &persona), "a line's persona reached a viewer");
+            }
+            for n in 1..=5 {
+                assert!(!holds(pkt, &runtime(n)), "a runtime key reached a viewer");
+                assert!(!holds_bytes(pkt, pet(n).as_bytes()), "a pet name reached a viewer");
+            }
+        }
+        for (_, bytes) in gate_packets(v) {
+            for persona in [p1, p2, p3, v.persona] {
+                assert!(!holds(bytes, &persona), "a GateState carries no persona");
+            }
+        }
+    }
+    assert!(!gate_packets(&v2).is_empty() && !gate_packets(&v3).is_empty());
+}
+
+// ── Pistons (R-J1a-2, step J1b) ─────────────────────────────────────
+
+/// R-J1a-2 — a piston never moves a Gate Arch, pushing or (sticky) pulling: the arch stays, and so does its
+/// line. Stone in the same places moves (the rig's control).
+#[test]
+fn a_piston_does_not_move_an_arch() {
+    let mut w = World::new();
+    let east = 5; // the facing `piston::facing_delta` reads as +x
+    let piston = |w: &mut World, at: Cell| {
+        w.set_block(at.0, at.1, at.2, block::STICKY_PISTON);
+        w.set_meta(at, east);
+    };
+    // A push.
+    piston(&mut w, (0, Y, 0));
+    arch(&mut w, (1, Y, 0));
+    let ordinal = set_alice(&mut w, (1, Y, 0));
+    crate::piston::extend(&mut w, (0, Y, 0), east);
+    assert_eq!(w.get_block(1, Y, 0), block::GATE_ARCH, "the arch is not pushed");
+    assert_eq!(w.get_block(2, Y, 0), block::AIR, "nothing moved on");
+    assert_eq!(line(&w, (1, Y, 0)), Some((ALICE, ordinal)), "and its line stands");
+    // A sticky pull: the head against the arch retracts and leaves it.
+    piston(&mut w, (0, Y, 10));
+    w.set_block(1, Y, 10, block::PISTON_HEAD);
+    w.set_meta((1, Y, 10), east);
+    arch(&mut w, (2, Y, 10));
+    let ordinal = set_alice(&mut w, (2, Y, 10));
+    crate::piston::retract(&mut w, (0, Y, 10), east, true);
+    assert_eq!(w.get_block(2, Y, 10), block::GATE_ARCH, "the arch is not pulled");
+    assert_eq!(w.get_block(1, Y, 10), block::AIR, "the head went back alone");
+    assert_eq!(line(&w, (2, Y, 10)), Some((ALICE, ordinal)));
+    // The control: stone is pushed and pulled.
+    piston(&mut w, (0, Y, 20));
+    w.set_block(1, Y, 20, block::STONE);
+    crate::piston::extend(&mut w, (0, Y, 20), east);
+    assert_eq!(w.get_block(2, Y, 20), block::STONE, "stone is pushed");
+    crate::piston::retract(&mut w, (0, Y, 20), east, true);
+    assert_eq!(w.get_block(1, Y, 20), block::STONE, "and pulled back");
 }

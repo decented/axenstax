@@ -725,6 +725,16 @@ pub struct HostedServer {
     /// the connection's one full snapshot went, and what each key was last told as. Reset with
     /// the slot's chunk push, so every connection starts with a full snapshot.
     place_sent: Vec<crate::places_wire::PlaceSent>,
+    /// Per-slot lines state (Tier 3 S12a, `gates_wire`, packet 83, decision D5): the delivery `seq`,
+    /// whether the connection's one full snapshot went, and what each arch was last told as. Reset
+    /// wherever `place_sent` is, so a reused slot starts again with a full snapshot computed for the
+    /// persona it now holds.
+    gate_sent: Vec<crate::gates_wire::GateSent>,
+    /// Tier 3 S12a (D5, D6): the host's current Kin/Kith contacts that count (the book's rule, minus
+    /// every block), as the game loop last pushed them (`set_line_contacts`). Only these may see a
+    /// line's lamp `LitForYou`. Empty (the default, and a dedicated server's) means nobody: an
+    /// invite guest is never on it.
+    line_contacts: crate::gates::LineContacts,
     /// Per-slot Hearth window (Tier 3 S1, `hearth_wire`, packet 82): the one open view and the
     /// highest `Open` incarnation taken. Reset wherever `place_sent` is, so a new connection
     /// starts again from incarnation 1, and dropped with the slot (T §11.2, "Lifetime").
@@ -1331,6 +1341,8 @@ impl HostedServer {
                 .collect(),
             people_sent: (0..num_local_players).map(|_| Default::default()).collect(),
             place_sent: (0..num_local_players).map(|_| Default::default()).collect(),
+            gate_sent: (0..num_local_players).map(|_| Default::default()).collect(),
+            line_contacts: Default::default(),
             hearth_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
@@ -1904,6 +1916,7 @@ impl HostedServer {
         self.chunk_pushes.push(crate::chunk_push::ClientChunkPush::default());
         self.people_sent.push(Default::default());
         self.place_sent.push(Default::default());
+        self.gate_sent.push(Default::default());
         self.hearth_slots.push(Default::default());
         self.num_local_players += 1;
     }
@@ -2063,6 +2076,13 @@ impl HostedServer {
         self.allow = allow;
         self.blocklist = blocklist;
         self.enforce_access_policy();
+    }
+
+    /// Tier 3 S12a (D5, D6) — replace the host's current Kin/Kith contacts (`gates_host::line_contacts`:
+    /// the book's rule minus every block), pushed with every book push. Only a persona on it may see a
+    /// line's lamp `LitForYou`; the next beat tells each joiner its lamp under the new list.
+    pub fn set_line_contacts(&mut self, contacts: crate::gates::LineContacts) {
+        self.line_contacts = contacts;
     }
 
     /// Replace who is blocked, leaving the rest of the policy as it is. For a
@@ -2740,6 +2760,7 @@ impl HostedServer {
             self.chunk_pushes[i] = crate::chunk_push::ClientChunkPush::default();
             self.people_sent[i] = Default::default();
             self.place_sent[i] = Default::default();
+            self.gate_sent[i] = Default::default();
             self.hearth_slots[i] = Default::default();
         }
         log::info!("Slot {i} released");
@@ -5015,6 +5036,7 @@ impl HostedServer {
                 self.chunk_pushes[j] = crate::chunk_push::ClientChunkPush::default();
                 self.people_sent[j] = Default::default();
                 self.place_sent[j] = Default::default();
+                self.gate_sent[j] = Default::default();
                 self.hearth_slots[j] = Default::default();
                 j
             }
@@ -5031,6 +5053,7 @@ impl HostedServer {
                 self.chunk_pushes.push(crate::chunk_push::ClientChunkPush::default());
                 self.people_sent.push(Default::default());
                 self.place_sent.push(Default::default());
+                self.gate_sent.push(Default::default());
                 self.hearth_slots.push(Default::default());
                 self.transports.len() - 1
             }
@@ -5598,6 +5621,7 @@ impl HostedServer {
                             crate::chunk_push::ClientChunkPush::new(req.render_distance);
                         self.people_sent[i] = Default::default();
                         self.place_sent[i] = Default::default();
+                        self.gate_sent[i] = Default::default();
                         self.hearth_slots[i] = Default::default();
 
                         // Record the joining client's announced skin reference
@@ -8102,6 +8126,22 @@ impl HostedServer {
                     let pkt = protocol::serialize_packet(protocol::PacketType::PlaceState, &packet);
                     self.transports[i].send_to_client(&pkt);
                 }
+                // Tier 3 S12a (D5) — and the lines in its pushed columns: per arch the lamp as this
+                // joiner's verified persona sees it, and a `has_line` bit; never the persona a line
+                // names, a runtime key or a pet name (`gates_wire::GateSent::plan`; seq per connection).
+                // Local seats read the world's lines themselves and are sent none.
+                let viewer = self.server.players[i].verified_pubkey;
+                let planned = self.gate_sent[i].plan(
+                    self.server_tick,
+                    &self.server.world,
+                    self.chunk_pushes[i].sent_columns().map(|(cx, cz, _)| (cx, cz)),
+                    viewer.as_ref(),
+                    &self.line_contacts,
+                );
+                for packet in planned {
+                    let pkt = protocol::serialize_packet(protocol::PacketType::GateState, &packet);
+                    self.transports[i].send_to_client(&pkt);
+                }
                 // Tier 3 S1 (§11.3) — and its open Hearth view, if any: closed (`None`) when it can
                 // no longer look, else a fresh body when anything in it changed, once per 20 ticks.
                 self.tick_hearth_view(i);
@@ -8337,6 +8377,19 @@ impl HostedServer {
     #[cfg(test)]
     pub(crate) fn people_sent_for_test(&self, slot: usize) -> &crate::region_people::PeopleSent {
         &self.people_sent[slot]
+    }
+
+    /// Test-only: slot `slot` as the lines' setter sees it (Tier 3 S12a, D13): its index and how many of
+    /// this server's slots are local screen seats.
+    #[cfg(test)]
+    pub(crate) fn line_seat(&self, slot: usize) -> crate::gates::Seat {
+        crate::gates::Seat { slot, local_seats: self.num_local_players }
+    }
+
+    /// Test-only: the host's current Kin/Kith list as last pushed (Tier 3 S12a).
+    #[cfg(test)]
+    pub(crate) fn line_contacts_for_test(&self) -> &crate::gates::LineContacts {
+        &self.line_contacts
     }
 
     /// Test-only: what slot `slot` has been told of Places (Tier 3 S1).

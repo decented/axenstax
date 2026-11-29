@@ -705,6 +705,9 @@ pub(crate) fn push_book_to_hosted_world(
         crate::contacts::SignetBlocks::Known(blocked) => blocked.clone(),
         crate::contacts::SignetBlocks::Unreadable => server.blocklist().to_vec(),
     };
+    // Tier 3 S12a (D5, D6): the host's current Kin/Kith list, read with the book every push, whichever
+    // way the world is hosted: who may see a line's lamp `LitForYou`.
+    server.set_line_contacts(crate::gates_host::line_contacts(book, &blocked, &crate::persona_gate::approvals_now()));
     match host {
         None => server.set_blocklist(blocked),
         Some(host) => {
@@ -1054,6 +1057,8 @@ impl super::GameState {
             )),
             blocked.clone(),
         );
+        // Tier 3 S12a (D5, D6): and the host's current Kin/Kith list, from the same read.
+        server.set_line_contacts(crate::gates_host::line_contacts(&book, &blocked, &approvals));
         let host_relays = prep
             .continuation
             .as_ref()
@@ -10785,6 +10790,17 @@ impl super::GameState {
                                 .map(|room| decented_net::room::display_code(room.handle().code()))
                                 .unwrap_or_default();
                             log::info!("Hosting over Fray (room code {code})");
+                            let mut server = server;
+                            // Tier 3 S12a (D5, D6): the host's current Kin/Kith list, from a fresh
+                            // read of the book (later pushes keep it current).
+                            let (book, blocks) = crate::contacts::load_local_book_with_blocks();
+                            if let crate::contacts::SignetBlocks::Known(blocked) = &blocks {
+                                server.set_line_contacts(crate::gates_host::line_contacts(
+                                    &book,
+                                    blocked,
+                                    &crate::persona_gate::approvals_now(),
+                                ));
+                            }
                             self.hosted_server = Some(server);
                             self.fix_keep_role();
                             // Queued, not set: the world reset below clears

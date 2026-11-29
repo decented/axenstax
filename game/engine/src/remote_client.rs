@@ -519,6 +519,8 @@ pub struct RemoteClient {
     /// Tier 3 S1 (§11.3) — the Places this server has told this client of, by the pure map rule
     /// (`places_client`). It is part of the connection: a new connection starts it waiting.
     remote_places: crate::places_client::RemotePlaces<crate::places_wire::PlaceView>,
+    /// Tier 3 S12a (D5, packet 83): the lamp and `has_line` the authority told this client per arch.
+    remote_gates: crate::gates_wire::RemoteGates,
     /// Tier 3 S2 B5b (§7.4) — what this connection last saw of each Place for the player's own
     /// sign (`standing_show::SignMemory`). It is part of the connection: a reconnect starts it
     /// empty, so the first look at the first snapshot never toasts.
@@ -1025,6 +1027,7 @@ impl RemoteClient {
             keep_passes: Default::default(),
             region_people: Default::default(),
             remote_places: Default::default(),
+            remote_gates: Default::default(),
             standing_sign: Default::default(),
             own_handle: None,
             keyless: req_keyless,
@@ -1123,6 +1126,7 @@ impl RemoteClient {
             keep_passes: Default::default(),
             region_people: Default::default(),
             remote_places: Default::default(),
+            remote_gates: Default::default(),
             standing_sign: Default::default(),
             own_handle: None,
             keyless: false,
@@ -1802,6 +1806,13 @@ impl RemoteClient {
                             self.remote_places.receive(crate::places_wire::to_delivery(packet));
                         }
                     }
+                    // Tier 3 S12a (D5): the lines in this client's pushed columns, a lamp and a
+                    // `has_line` bit per arch. A packet that does not decode is dropped.
+                    PacketType::GateState => {
+                        if let Ok(packet) = protocol::safe_deserialize::<crate::gates_wire::GateStatePacket>(payload) {
+                            self.remote_gates.receive(packet);
+                        }
+                    }
                     // Tier 3 S1 (§11.3): the answer to this client's Hearth window request. Only a
                     // reply to the open view's own incarnation counts; any other is ignored.
                     PacketType::HearthView => {
@@ -2340,6 +2351,13 @@ impl RemoteClient {
     /// The people terms this server has told this client (living world Tier 2 S10).
     pub fn region_people(&self) -> &crate::region_people::RemotePeople {
         &self.region_people
+    }
+
+    /// Tier 3 S12a (D5): the lamp and `has_line` per arch, as the authority told this client.
+    // BRIDGE: drawn by the lamp and the arch's hover line (J3b); remove the allow then.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn remote_gates(&self) -> &crate::gates_wire::RemoteGates {
+        &self.remote_gates
     }
 
     /// The Places this server has told this client of (Tier 3 S1, §11.3).

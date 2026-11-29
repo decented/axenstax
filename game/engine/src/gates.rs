@@ -8,8 +8,9 @@
 //! different persona; setting the same persona again keeps it; clearing removes the record, and setting
 //! again allocates a new one. They only ever grow, so no two records share one. A line never outlives its
 //! arch block: `World::set_block` retires the cell ([`Gates::retire`]) whenever the arch leaves the cell
-//! or arrives at it (a break, a replacement, a blast, a piston, `/we`), and a load drops a record whose
-//! cell is not an arch ([`restore`]). A replaced arch therefore starts with no line.
+//! or arrives at it (a break, a replacement, a blast, `/we`), and a load drops a record whose cell is not
+//! an arch ([`restore`]). A replaced arch therefore starts with no line. A piston never moves an arch (it
+//! is not on `piston::is_pushable`'s list).
 //!
 //! **The working arch** (D4): one per world, the record with the lowest ordinal whose layout is valid,
 //! ordered by `(ordinal, y, z, x)` for safety ([`working_arch`]). Every other arch is dark. A Station (a
@@ -21,11 +22,24 @@
 //! back byte for byte, but sets, retires and honours nothing: the Gate is off there (lamp dark); `Off` (a
 //! joined client's world) holds none.
 //!
+//! **Who sets a line** (D13): only the host's own seat, local seat 0 of the machine that owns the world
+//! (a plain local world or a lending host), and only to one of the host's current Kin/Kith contacts
+//! ([`set_line_as`], [`clear_line_as`]; the book glue is `gates_host`). A joiner, a second screen seat,
+//! a dedicated server's operator and a joined client are refused; no packet sets a line.
+//!
+//! **What a viewer is told** (D5, `gates_wire`): per arch, a [`Lamp`] and a `has_line` bit, never the
+//! persona, a runtime key or a pet name. The lamp is per viewer: `LitForYou` goes only to the viewer whose
+//! verified persona the working arch names, while that persona is on the host's [`LineContacts`].
+//!
 //! **Names a person** (D14): kept in the owner's own save and autosave; dropped by a world export, an
 //! import from outside, a fork (and its recoverable autosave), and a handover's transfer copy, and refused
 //! at the handover checkpoint (`checkpoint::validate_neutral`). A joiner's sidecar never carries it.
 //!
 //! Nothing here reads a clock or the OS: the table steps on its own counter only (`tick_determinism_lint`).
+
+// The web taster hosts nobody: the lamp, the working arch and the viewer's list are read only by the native
+// authority's per-joiner send (`gates_wire`), so they are never called there.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use std::collections::BTreeMap;
 
@@ -66,7 +80,7 @@ pub struct SavedGates {
 }
 
 /// Why a line was not set or cleared.
-// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
+// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineRefusal {
@@ -74,6 +88,129 @@ pub enum LineRefusal {
     NoGateHere,
     /// The cell holds no Gate Arch.
     NotAnArch,
+    /// D13 — the asker is not the host's own seat (local seat 0 of the machine that owns the world): a
+    /// joiner, a second screen seat, or a dedicated server's operator (which has no local seat).
+    NotTheHost,
+    /// D13 — the destination is not one of the host's current Kin/Kith contacts.
+    NotAContact,
+}
+
+/// D13 — the seat asking to set or clear a line, as the authority holding the world sees it: its slot
+/// index, and how many of the authority's slots are local screen seats (a `HostedServer`'s
+/// `num_local_players`, a local world's player count; a dedicated server has none). Slots below
+/// `local_seats` are this machine's screen seats; every other slot is a joiner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seat {
+    pub slot: usize,
+    pub local_seats: usize,
+}
+
+impl Seat {
+    /// The host's own seat: local seat 0 of the machine that owns the world.
+    pub fn is_host(self) -> bool {
+        self.slot == 0 && self.local_seats > 0
+    }
+}
+
+/// D5, D6, D13 — the host's current Kin/Kith contacts that count (the book's play rule and household
+/// approval, minus every block), as x-only persona keys and nothing else: no runtime key and no pet name
+/// ever enters it. Built from the book on this machine (`gates_host::line_contacts`); empty is nobody.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LineContacts(Vec<Persona>);
+
+impl LineContacts {
+    /// The list from persona keys (sorted and deduplicated).
+    pub fn from_keys(mut keys: Vec<Persona>) -> LineContacts {
+        keys.sort_unstable();
+        keys.dedup();
+        LineContacts(keys)
+    }
+
+    /// Whether `persona` is on the list.
+    pub fn holds(&self, persona: &Persona) -> bool {
+        self.0.binary_search(persona).is_ok()
+    }
+}
+
+/// D13 — the authority's setter: `seat` sets the line at `cell` to `destination`. Only the host's own seat
+/// ([`Seat::is_host`]) may, only to a persona on the host's `contacts`, and only in a world that keeps, on a
+/// Gate Arch. Every refusal leaves the table as it was. Both host paths (a plain local world and a lending
+/// host) reach it through `gates_host::set_line_from_book`.
+// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn set_line_as(
+    world: &mut World,
+    seat: Seat,
+    cell: Cell,
+    destination: Persona,
+    contacts: &LineContacts,
+) -> Result<u64, LineRefusal> {
+    if world.plan_keep.role() != KeepRole::Keeps {
+        return Err(LineRefusal::NoGateHere);
+    }
+    if !seat.is_host() {
+        return Err(LineRefusal::NotTheHost);
+    }
+    if !contacts.holds(&destination) {
+        return Err(LineRefusal::NotAContact);
+    }
+    set_line(world, cell, destination)
+}
+
+/// D13 — the authority's clear: only the host's own seat, in a world that keeps.
+// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn clear_line_as(world: &mut World, seat: Seat, cell: Cell) -> Result<bool, LineRefusal> {
+    if world.plan_keep.role() != KeepRole::Keeps {
+        return Err(LineRefusal::NoGateHere);
+    }
+    if !seat.is_host() {
+        return Err(LineRefusal::NotTheHost);
+    }
+    clear_line(world, cell)
+}
+
+/// D5 — an arch's lamp for one viewer. On the wire as a byte ([`Lamp::to_wire`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lamp {
+    /// Not the working arch (or the Gate is off in this world).
+    Dark,
+    /// The working arch, for anyone it does not name.
+    Lit,
+    /// The working arch, for the viewer whose verified persona it names while that persona is one of the
+    /// host's current Kin/Kith contacts. Tells that viewer their own key and nothing else.
+    LitForYou,
+}
+
+impl Lamp {
+    pub const fn to_wire(self) -> u8 {
+        match self {
+            Lamp::Dark => 0,
+            Lamp::Lit => 1,
+            Lamp::LitForYou => 2,
+        }
+    }
+
+    /// A byte from the wire; an unknown value reads as `Dark` (it opens nothing).
+    pub const fn from_wire(b: u8) -> Lamp {
+        match b {
+            1 => Lamp::Lit,
+            2 => Lamp::LitForYou,
+            _ => Lamp::Dark,
+        }
+    }
+}
+
+/// D5 — the lamp of the line `line` at `cell` for `viewer` (its verified persona; `None` a guest), given
+/// the world's working arch `working` and the host's `contacts`.
+pub fn lamp_for(working: Option<Cell>, cell: Cell, line: &Line, viewer: Option<&Persona>, contacts: &LineContacts) -> Lamp {
+    if working != Some(cell) {
+        Lamp::Dark
+    } else if viewer.is_some_and(|v| *v == line.destination && contacts.holds(v)) {
+        Lamp::LitForYou
+    } else {
+        Lamp::Lit
+    }
 }
 
 /// The lines of a world, and (asleep) the field exactly as it was loaded.
@@ -118,8 +255,9 @@ impl Gates {
 
 /// D4, D13's core — set the line at `cell` to `destination`, returning its ordinal. The same persona again
 /// keeps the ordinal; a different persona, or an arch with none, takes a fresh one. Only in a world that
-/// keeps, and only on a Gate Arch. Who may set, and to whom, is the caller's rule (J1b's authority).
-// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
+/// keeps, and only on a Gate Arch. Who may set, and to whom, is [`set_line_as`]'s rule (D13): nothing else
+/// calls this outside tests.
+// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn set_line(world: &mut World, cell: Cell, destination: Persona) -> Result<u64, LineRefusal> {
     if world.plan_keep.role() != KeepRole::Keeps {
@@ -140,8 +278,9 @@ pub fn set_line(world: &mut World, cell: Cell, destination: Persona) -> Result<u
     Ok(ordinal)
 }
 
-/// D4 — clear the line at `cell`. Returns whether there was one. Only in a world that keeps.
-// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
+/// D4 — clear the line at `cell`. Returns whether there was one. Only in a world that keeps. Who may is
+/// [`clear_line_as`]'s rule.
+// BRIDGE: the setter's one production caller is the arch window (J3b); remove the allow then.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn clear_line(world: &mut World, cell: Cell) -> Result<bool, LineRefusal> {
     if world.plan_keep.role() != KeepRole::Keeps {
@@ -153,7 +292,6 @@ pub fn clear_line(world: &mut World, cell: Cell) -> Result<bool, LineRefusal> {
 /// D11's layout check for the arch at `cell`.
 // BRIDGE: always true — replace with D11's layout (arch frame over a TRACK terminus buffer, a run-up of at
 // least 16 straight level TRACK cells, the lamp beside its first cell) when J3a builds the trigger.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn layout_valid(_world: &World, _cell: Cell) -> bool {
     true
 }
@@ -161,15 +299,11 @@ pub fn layout_valid(_world: &World, _cell: Cell) -> bool {
 /// D4 — the world's one working arch: the line with the lowest ordinal (then y, z, x) whose cell holds a
 /// Gate Arch and whose layout is valid. `None` in a world that does not keep (a `--no-lend` host's: the Gate
 /// is off there), and when no line qualifies.
-// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn working_arch(world: &World) -> Option<(Cell, Line)> {
     working_arch_by(world, layout_valid)
 }
 
 /// [`working_arch`] with the layout check given (tests, and J3a's own check).
-// BRIDGE: no production caller until J1b (the setter's authority and the lamp) and J2 (D6); remove the allow then.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn working_arch_by(world: &World, valid: impl Fn(&World, Cell) -> bool) -> Option<(Cell, Line)> {
     if world.plan_keep.role() != KeepRole::Keeps {
         return None;

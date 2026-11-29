@@ -189,6 +189,12 @@ pub enum PacketType {
     /// (a body, or `None` for closed), sent to the player who opened it and to nobody else.
     /// Tag 81 is held for the Plan upload (Tier 3 S6).
     HearthView = 82,
+    /// Server → Client only (protocol v109, Tier 3 S12a): the lines in this joiner's pushed columns
+    /// (`gates_wire::GateStatePacket`), the lamp per viewer and a `has_line` bit only: never a persona,
+    /// a runtime key or a pet name (decision D5). The first packet of every connection is a full
+    /// snapshot, then changed-only views and `gone` entries, numbered with the joiner's own `seq`. A
+    /// server never acts on one a client sends.
+    GateState = 83,
 }
 
 /// The payload of [`PacketType::KeepPass`]: the Keep's runtime public key and the
@@ -3265,7 +3271,15 @@ pub struct ServerAnnouncePacket {
 ///   row's credit tag gains the values 2 and 3 (a mark follows). Every packet, pack and window
 ///   that carries an `Item::Plan` body can hold one, which a v107 peer cannot decode, so the bump
 ///   refuses it at join. A version-1 Plan and an unmarked plaque row encode exactly as in v107.
-pub const PROTOCOL_VERSION: u32 = 108;
+/// - v109 (2026-11-29, Tier 3 S12a, the Gate: S12a's one bump; its later steps extend it in place): blocks
+///   386 (`GATE_ARCH`) and 387 (`SIGNAL_LAMP`), which a v108 peer would read as unknown; and packet 83,
+///   `GateState`, server to client (`gates_wire::GateStatePacket { seq, full, arches, gone }`, at most 64
+///   of each list per packet): the lines in the joiner's pushed columns, each a cell, a lamp
+///   (`Dark | Lit | LitForYou`, per viewer: `LitForYou` only to the viewer whose verified persona the
+///   working arch names while it is a current Kin/Kith contact of the host) and a `has_line` bit. Never
+///   a persona, a runtime key or a pet name. The first packet of a connection is the one full snapshot,
+///   then changed-only. A v108 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 109;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3351,6 +3365,7 @@ pub fn deserialize_header(data: &[u8]) -> Option<(PacketType, &[u8])> {
         79 => PacketType::RegionPeople,
         80 => PacketType::PlaceState,
         82 => PacketType::HearthView,
+        83 => PacketType::GateState,
         _ => return None,
     };
     Some((tag, &data[1..]))
@@ -3485,7 +3500,8 @@ mod tests {
         // main v103 — 0.2.43: ToolType::Spyglass (tool byte 13), InputPacket.spyglass_raised, player_flags::SIGHTING (0x20).
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
-        assert_eq!(super::PROTOCOL_VERSION, 108);
+        // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packet 83 (GateState).
+        assert_eq!(super::PROTOCOL_VERSION, 109);
     }
 
     #[test]
@@ -4278,7 +4294,8 @@ mod tests {
         // main v103 (0.2.43): ToolType::Spyglass (tool byte 13), InputPacket.spyglass_raised, player_flags::SIGHTING (0x20).
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
-        assert_eq!(PROTOCOL_VERSION, 108);
+        // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packet 83 (GateState).
+        assert_eq!(PROTOCOL_VERSION, 109);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -5051,7 +5068,8 @@ mod tests {
         assert_eq!(deserialize_header(&[80, 0]).map(|(p, _)| p), Some(PacketType::PlaceState), "the Places (v102)");
         assert_eq!(deserialize_header(&[81, 0]), None, "tag 81 is held for the Plan upload");
         assert_eq!(deserialize_header(&[82, 0]).map(|(p, _)| p), Some(PacketType::HearthView), "the Hearth window (v102)");
-        assert_eq!(deserialize_header(&[83, 0]), None, "no tag after the Hearth window");
+        assert_eq!(deserialize_header(&[83, 0]).map(|(p, _)| p), Some(PacketType::GateState), "the lines (v109)");
+        assert_eq!(deserialize_header(&[84, 0]), None, "no tag after the lines");
     }
 
     /// The Keep's return pass (tag 78): 64 bytes after the tag, host key then secret, and
