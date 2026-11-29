@@ -496,4 +496,12 @@ mod tests {
         assert!(!fresh().stands(8, t0, no_look), "a new sign-in: read again at once");
         assert!(!fresh().stands(7, t0 + READ_AT_LEAST_EVERY, no_look), "a minute old: read again");
     }
+
+    /// m7 — the stamp carries the persona signed in when the files were looked at (fix-1 mutation 15).
+    #[test]
+    fn the_lamp_stamp_names_the_persona_signed_in() {
+        let as_p = |p: &str| crate::save::with_signed_in_persona(Some(p), || Stamp::of(&[]));
+        assert!(as_p("p").unchanged(&as_p("p")), "the same persona, no files: the same stamp");
+        assert!(!as_p("p").unchanged(&as_p("q")), "the stamp names the persona signed in");
+    }
 }
