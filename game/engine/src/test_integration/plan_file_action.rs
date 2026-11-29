@@ -371,3 +371,33 @@ fn an_opened_plan_file_with_no_table_at_hand_costs_nothing() {
     assert_eq!(paper_held(&s), 1, "one paper");
     assert_eq!(plans(&s), vec![held]);
 }
+
+/// Review m5 — saving a Latent Plan to a file and opening it does not skip developing: the file keeps the
+/// develop state (it is not text), so the Plan opened at a table is Latent with the exposure it had; a
+/// developed Plan's file opens developed. The design and the mark are the same either way.
+#[test]
+fn a_latent_plans_file_opens_latent() {
+    use crate::plan::DevelopState;
+    let _worlds = WorldsRootGuard::new("pfa-latent");
+    let dir = root("pfa-latent");
+    let mut h = Rigged::new("s11-fix-latent");
+    let me = h.me();
+    let mut a = World::new();
+    let plan = named_capture(&mut a, 0, 2, "Barn", &dir, me);
+    let here = h.here();
+    for (state, name) in [(DevelopState::Latent { exposure_ticks: 3 }, "latent.axeplan"), (DevelopState::Developed, "developed.axeplan")] {
+        let mut held_here = plan.clone();
+        held_here.develop_state = state;
+        let (_, bytes) = file_of(&held_here, &a, &dir, name);
+        assert_eq!(plan_file::decode(&bytes).unwrap().plan.develop_state, state, "{state:?}: the file keeps it");
+        let mut b = World::new();
+        let mut s = seat();
+        let table = table_by(&mut b, &s);
+        s.inventory.set_slot(0, Some(paper(2)));
+        let held = open_bytes(&mut b, survival(&mut s), table, Ok(bytes), &here.ask(0, Way::In), &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me)
+            .expect("opened");
+        assert_eq!(held.develop_state, state, "{state:?}: the Plan opened is as it was saved");
+        assert_eq!((design_hash(&held), held.mark), (design_hash(&plan), plan.mark));
+        assert_eq!(plans(&s), vec![held]);
+    }
+}

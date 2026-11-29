@@ -5,8 +5,8 @@
 //! ancestors are each generation's `Option<(design hash, mark)>`, oldest first, at most
 //! [`plan_tables::MAX_ANCESTORS`]. It holds blocks, sizes, hashes and marks, and no word anyone typed:
 //! - [`encode`] writes the Plan in its **file form** ([`file_form`]): every text field blank (the name, each
-//!   link's name, every author, `authored_in`), every `captured_at` zero, no licence, not a Master, developed,
-//!   and every link's `plan_hash` rebuilt from design hashes ([`rebuild_chain`]), never the content hash of a
+//!   link's name, every author, `authored_in`), every `captured_at` zero, no licence, not a Master, its develop
+//!   state kept (a Latent Plan's file opens Latent: `plan_file_action::open_bytes`), and every link's `plan_hash` rebuilt from design hashes ([`rebuild_chain`]), never the content hash of a
 //!   private title. The mark and its ancestors come from this world's `plan_marks` row for the item's mark
 //!   key, each checked first; with no good row the file is unmarked. The generated name is never written.
 //! - [`decode`] reads at most [`MAX_FILE_BYTES`] (checked before the read and on the stream,
@@ -31,7 +31,7 @@ use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::plan::{DevelopState, PlanData, PlanLicense, MARKED_PLAN_VERSION};
+use crate::plan::{PlanData, PlanLicense, MARKED_PLAN_VERSION};
 use crate::plan_keep::KeepRole;
 use crate::plan_mark::Mark;
 use crate::plan_tables::{DesignHash, MarkRow, PlanTables, MAX_ANCESTORS};
@@ -191,16 +191,16 @@ fn blank(plan: &mut PlanData) {
     }
 }
 
-/// The body a file holds for `plan` with `ancestors`: blank ([`blank`]), no licence, not a Master, developed,
-/// and the chain rebuilt ([`rebuild_chain`]). Two Plans of one design and one lineage have one file form
-/// whatever they were called.
+/// The body a file holds for `plan` with `ancestors`: blank ([`blank`]), no licence, not a Master, its develop
+/// state as it is (not text; review m5: saving a Latent Plan does not skip developing), and the chain rebuilt
+/// ([`rebuild_chain`]). Two Plans of one design, one lineage and one develop state have one file form whatever
+/// they were called.
 pub fn file_form(plan: &PlanData, ancestors: &[Ancestor]) -> PlanData {
     let mut body = plan.clone();
     blank(&mut body);
     body.marker = None;
     body.license = PlanLicense::default();
     body.is_master = false;
-    body.develop_state = DevelopState::Developed;
     for link in &mut body.derivation_chain {
         link.license = PlanLicense::default();
     }

@@ -206,6 +206,10 @@ pub fn open_bytes(
         return Err(NOT_AT_THE_TABLE);
     }
     let incoming = crate::plan_file::decode(&read.map_err(|r| r.words())?).map_err(|r| r.words())?;
-    let admitted = crate::plan_file::admit(incoming).map_err(|r| r.words())?;
+    // Review m5 — the file keeps its Plan's develop state (it is not text), and so does the Plan it opens: a
+    // Latent Plan saved to a file does not skip developing. Admission washes it, as a folio draw's.
+    let develop_state = incoming.plan.develop_state;
+    let mut admitted = crate::plan_file::admit(incoming).map_err(|r| r.words())?;
+    admitted.plan.develop_state = develop_state;
     crate::drafting::hold_admitted(world, seat, admitted, outside, root, owner).map_err(|r| r.words())
 }
