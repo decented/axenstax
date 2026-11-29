@@ -2757,6 +2757,7 @@ impl Renderer {
     }
 
     /// The Signal Lamps last set lit for player `player_index` ([`Self::set_gate_lamps`]).
+    #[cfg(test)]
     pub fn gate_lamps(&self, player_index: usize) -> &[(crate::gates::Cell, crate::gates::Lamp)] {
         self.player_gpu.get(player_index).map_or(&[], |gpu| gpu.gate_lamps.as_slice())
     }
