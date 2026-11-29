@@ -121,9 +121,10 @@ pub fn plans_in(household: &Household, me: Option<PublicKey>) -> Result<(), &'st
     if capability::allowed(household, &me, Limit::PlansIn) { Ok(()) } else { Err(NO_PLANS_IN) }
 }
 
-/// [`plans_in`] on this machine now, for local seat `seat` (seat 0 is the persona signed in).
-pub fn plans_in_now(seat: usize) -> Result<(), &'static str> {
-    let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
+/// [`plans_in`] for local seat `seat` (seat 0 is the persona signed in; another seat plays as none) against
+/// the household at `paths` as it is now (the `/import` command passes this machine's).
+pub fn plans_in_at(seat: usize, paths: &AdminPaths) -> Result<(), &'static str> {
+    let mut store = HouseholdStore::open(paths.clone());
     let me = if seat == 0 { signed_in_now() } else { None };
     plans_in(store.household(), me)
 }

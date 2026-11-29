@@ -45,11 +45,17 @@ impl Command for ImportSchemCommand {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            // Tier 3 S11 H3b-2 (decision 10) — "Bring Plans in" is asked first, for the seat that typed it.
-            let plans_in = crate::plan_file_action::plans_in_now(ctx.player_idx);
-            import_if(ctx, &path, plans_in)
+            import_at(ctx, &path, &crate::admin::AdminPaths::for_this_machine())
         }
     }
+}
+
+/// `/import <path>` against the household at `paths` (this machine's, from [`ImportSchemCommand::execute`]):
+/// Tier 3 S11 H3b-2 (decision 10) — "Bring Plans in" is asked first, for the seat that typed it.
+#[cfg(not(target_arch = "wasm32"))]
+fn import_at(ctx: &mut CommandContext, path: &str, paths: &crate::admin::AdminPaths) -> CommandResult {
+    let plans_in = crate::plan_file_action::plans_in_at(ctx.player_idx, paths);
+    import_if(ctx, path, plans_in)
 }
 
 /// `/import <path>` once "Bring Plans in" has answered `plans_in` for the seat that typed it (Tier 3 S11
@@ -205,35 +211,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Decision 10 — `/import` obeys "Bring Plans in", asked before it reads: with the limit off for the seat's
-    /// persona (or machine-wide, for a seat with none) the command is refused with the limit's own line, the
-    /// file is never opened (the read counter does not move) and nothing is added; "send Plans out" being off
-    /// does not stop it (the two are independent); allowed, the same file imports.
-    /// Ruling R-H3b2-3 — the real `/import` path: `execute` asks "Bring Plans in" for the seat that typed it
-    /// (`plan_file_action::plans_in_now`, this computer's household) before it reads. With an admin's record
-    /// turning it off machine-wide (seat 1 plays as no persona), the command is refused with the limit's words
-    /// and the file is never opened; with the household gone, the same command imports it. Writes this
-    /// process's machine household, so it runs alone (ignored; by name, single threaded).
+    /// Ruling R-H3b2-3, review M2 — the real `/import` path: the command asks "Bring Plans in" for the seat
+    /// that typed it (`import_at`, which `execute` calls with this machine's household; here a household on a
+    /// temporary root) before it reads. Seat 0 plays as the persona signed in, another seat as none: the limit
+    /// off for that persona refuses seat 0 and not seat 1; off machine-wide, it refuses seat 1 too; refused,
+    /// the command says the limit's words and the file is never opened. Lifted, seat 0 imports.
     #[test]
-    #[ignore = "writes this process's machine household; run alone by name, --test-threads=1"]
     fn the_import_command_is_refused_when_bring_plans_in_is_off() {
         use crate::admin::test_rig::Rig;
-        use crate::admin::{AdminPaths, Body};
+        use crate::admin::Body;
         use crate::capability::Limit;
         use crate::plan_file_action::NO_PLANS_IN;
-        let profile = crate::data_dir::profile_dir();
-        let clear = || {
-            for f in ["admin.json", "grants.json", "household.lock"] {
-                let _ = std::fs::remove_file(profile.join(f));
-            }
-        };
-        clear();
         let dir = std::env::temp_dir().join(format!("axenstax-import-execute-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let good = file(&dir, "shed.schem", &schem(2, 1, 1, 2));
         let reads = || crate::schematic::SCHEM_FILE_READS.with(|c| c.get());
         let mut world = World::new();
-        let typed = |world: &mut World| {
+        let mut rig = Rig::new("s11-import-execute");
+        let typed = |world: &mut World, seat: usize, name: &str, paths: &crate::admin::AdminPaths| {
+            let good = file(&dir, &format!("{name}.schem"), &schem(2, 1, 1, 2));
             let (mut t, mut st, mut creative) = (0u32, 4u32, false);
             let mut players = vec![
                 PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 0.5),
@@ -251,7 +246,7 @@ mod tests {
                 seed: 42,
                 world_name: "test",
                 players: &mut players,
-                player_idx: 1,
+                player_idx: seat,
                 op_level: OpLevel::None,
                 current_tick: 0,
                 log: &mut log,
@@ -260,28 +255,46 @@ mod tests {
                 ever_creative_marker: &mut ev,
                 pure_survival_broken_marker: &mut ps,
             };
-            let r = ImportSchemCommand.execute(&mut ctx, &[good.to_string_lossy().into_owned()]);
+            let r = super::import_at(&mut ctx, &good.to_string_lossy(), paths);
             (r, log.iter().map(|l| l.text.clone()).collect::<Vec<_>>())
         };
+        let refused = |world: &mut World, seat: usize, name: &str, paths: &crate::admin::AdminPaths, why: &str| {
+            let before = reads();
+            let (r, log) = typed(world, seat, name, paths);
+            assert!(matches!(r, CommandResult::Error(ref m) if m == NO_PLANS_IN), "{why}: {r:?}");
+            assert!(log.iter().any(|l| l == NO_PLANS_IN), "{why}: {log:?}");
+            assert_eq!(reads(), before, "{why}: refused before the file was read");
+            assert!(world.plan_registry.find_by_plan_name(name).is_none(), "{why}: nothing added");
+        };
+        let imported = |world: &mut World, seat: usize, name: &str, paths: &crate::admin::AdminPaths, why: &str| {
+            let before = reads();
+            let (r, log) = typed(world, seat, name, paths);
+            assert!(matches!(r, CommandResult::Success), "{why}: {r:?} {log:?}");
+            assert_eq!(reads(), before + 1, "{why}: the file is read once");
+            assert!(world.plan_registry.find_by_plan_name(name).is_some(), "{why}: imported");
+        };
 
-        let mut rig = Rig::over(AdminPaths::for_this_machine());
         let admin = nostr::Keys::generate();
         rig.claim(&admin).unwrap();
-        rig.add(&admin, Body::Limits { subject: None, off: [Limit::PlansIn].into(), guests: None }).unwrap();
-        let before = reads();
-        let (r, log) = typed(&mut world);
-        assert!(matches!(r, CommandResult::Error(ref m) if m == NO_PLANS_IN), "{r:?}");
-        assert!(log.iter().any(|l| l == NO_PLANS_IN), "{log:?}");
-        assert_eq!(reads(), before, "refused before the file was read");
-        assert!(world.plan_registry.find_by_plan_name("shed").is_none(), "nothing added");
-
-        clear();
-        let (r, _) = typed(&mut world);
-        assert!(matches!(r, CommandResult::Success), "with no household the same command imports: {r:?}");
-        assert_eq!(reads(), before + 1, "and reads the file once");
+        let child = nostr::Keys::generate().public_key();
+        crate::save::with_signed_in_persona(Some(&child.to_hex()), || {
+            let paths = rig.paths.clone();
+            rig.add(&admin, Body::Limits { subject: Some(child), off: [Limit::PlansIn].into(), guests: None }).unwrap();
+            refused(&mut world, 0, "shed0", &paths, "off for seat 0's persona");
+            imported(&mut world, 1, "shed1", &paths, "seat 1 plays as no persona, which the limit does not name");
+            rig.add(&admin, Body::Limits { subject: None, off: [Limit::PlansIn].into(), guests: None }).unwrap();
+            refused(&mut world, 1, "shed2", &paths, "off machine-wide");
+            rig.add(&admin, Body::Limits { subject: None, off: Default::default(), guests: None }).unwrap();
+            rig.add(&admin, Body::Limits { subject: Some(child), off: Default::default(), guests: None }).unwrap();
+            imported(&mut world, 0, "shed3", &paths, "lifted");
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Decision 10 — `/import` obeys "Bring Plans in", asked before it reads: with the limit off for the seat's
+    /// persona (or machine-wide, for a seat with none) the command is refused with the limit's own line, the
+    /// file is never opened (the read counter does not move) and nothing is added; "send Plans out" being off
+    /// does not stop it (the two are independent); allowed, the same file imports.
     #[test]
     fn the_import_command_obeys_bring_plans_in_and_reads_nothing_when_denied() {
         use crate::admin::test_rig::Rig;
