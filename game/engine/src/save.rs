@@ -7742,6 +7742,7 @@ mod tests {
                 breach: 17.0,
                 // Tier 3 S12a (D11) — the run-up count is ephemeral too: never saved.
                 run_up: 12,
+                was_ridden: true,
             },
         };
 
@@ -7842,6 +7843,7 @@ mod tests {
         // CA4 added NO bytes to the save format (no save break, no protocol bump).
         assert_eq!(back.carts[0].data.breach, 0.0);
         assert_eq!(back.carts[0].data.run_up, 0, "the Gate's run-up count is not saved");
+        assert!(!back.carts[0].data.was_ridden, "nor whether it was ridden");
     }
 
     #[test]

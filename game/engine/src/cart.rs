@@ -168,6 +168,11 @@ pub struct CartData {
     /// A ridden cart entering the buffer with at least `gates::RUN_UP_CELLS` is a ride through the Gate.
     #[serde(skip)]
     pub run_up: u32,
+    /// Tier 3 S12a (R-J3a-3) — whether the cart carried a rider at the end of its last tick. Ephemeral
+    /// (`#[serde(skip)]`): a cart that goes from empty to ridden starts its run-up count again, so a rider who
+    /// mounts a moving cart must ride the run-up themselves.
+    #[serde(skip)]
+    pub was_ridden: bool,
 }
 
 /// Tier 3 S12a (D11) — a ridden cart that has just entered the working arch's buffer, moving towards the
@@ -683,7 +688,9 @@ pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) -> Vec
             ecs.query_mut::<(&mut crate::entity::Position, &mut CartData, Option<&crate::entity::Ridden>)>()
         {
             let was_moving = cart.speed > 0.0;
-            let mut run_up = cart.run_up;
+            // R-J3a-3 — a cart that has just taken a rider starts counting again: the rider rides the run-up.
+            let occupied = ridden.is_some();
+            let mut run_up = if occupied && !cart.was_ridden { 0 } else { cart.run_up };
             let mut entered = None;
             let moved = advance_with(std::mem::take(cart), is_track, powered, |from, to| {
                 let Some(gate) = *layout.get_or_insert_with(|| crate::gates::working_layout(world)) else {
@@ -699,6 +706,7 @@ pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) -> Vec
             *cart = moved;
             // A stop starts the count again.
             cart.run_up = if cart.speed > 0.0 { run_up } else { 0 };
+            cart.was_ridden = occupied;
             if let (Some(keystone), Some(_)) = (entered, ridden) {
                 entries.push(GateEntry { cart: id, keystone });
             }

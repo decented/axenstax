@@ -1347,6 +1347,7 @@ fn cart_mid_line_survives_save_load_round_trip() {
         breach: 0.0,
         // Tier 3 S12a (D11) — the run-up count is ephemeral too.
         run_up: 0,
+        was_ridden: false,
     };
     src_ecs.spawn((
         crate::entity::Position(cart::cell_centre(original.cell)),

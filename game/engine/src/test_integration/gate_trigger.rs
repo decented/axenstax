@@ -409,3 +409,85 @@ fn a_joined_rider_hears_the_gate_only_when_the_line_names_them() {
     joiner_rides(&mut hs, &mut host, named_slot, buffer);
     assert!(gate_entered(&named).is_empty(), "a demoted contact hears nothing");
 }
+
+// ── J3b-1 rulings (R-J3a-3, and every direction) ─────────────────────
+
+/// R-J3a-3 — the run-up count starts again when a cart takes a rider: an EMPTY cart set off from the lamp's
+/// cell and mounted part-way (here after it has rolled 8 cells) reaches the buffer with less than a whole
+/// run-up ridden, and nothing is reported. The control: mounted before it sets off, it fires.
+#[test]
+fn mounting_a_moving_cart_starts_the_run_up_count_again() {
+    let (mut w, mut ecs, keystone) = rig();
+    let id = cart_at(&mut w, &mut ecs, run_up(16), false, TOWARDS_THE_ARCH);
+    let mut got = Vec::new();
+    for _ in 0..RIDE_TICKS {
+        got.extend(cart::tick_carts(&mut ecs, &mut w));
+        if data(&ecs, id).cell == run_up(8) && ecs.get::<&crate::entity::Ridden>(id).is_err() {
+            assert!(data(&ecs, id).run_up >= 8, "the empty cart has counted the cells it rolled");
+            ecs.insert_one(id, crate::entity::Ridden).unwrap();
+        }
+        if data(&ecs, id).speed <= 0.0 {
+            break;
+        }
+    }
+    assert!(ecs.get::<&crate::entity::Ridden>(id).is_ok(), "the rider got on part-way");
+    assert_eq!(data(&ecs, id).cell, BUFFER, "and rode it into the buffer");
+    assert!(got.is_empty(), "a rider who mounted a moving cart has not ridden the run-up");
+    // The control: the same cart, ridden from the lamp's cell.
+    assert!(send(&mut w, &mut ecs, id, AWAY).is_empty());
+    assert_eq!(send(&mut w, &mut ecs, id, TOWARDS_THE_ARCH), vec![GateEntry { cart: id, keystone }], "ridden all the way");
+}
+
+/// `build_arch` turned so the run-up leaves the buffer along `out` (`(dx, dz)`, one horizontal unit): posts
+/// across the track, keystone at buffer + (0, 3, 0), the lamp beside run-up cell 16. Returns the keystone.
+fn build_arch_facing(w: &mut World, (x, y, z): Cell, out: (i32, i32)) -> Cell {
+    let across = (out.1, out.0);
+    let at = |k: i32, s: i32| (x + out.0 * k + across.0 * s, z + out.1 * k + across.1 * s);
+    for k in -2..=18 {
+        for s in -2..=2 {
+            let (cx, cz) = at(k, s);
+            w.set_block(cx, y - 1, cz, block::STONE);
+            for dy in 0..=5 {
+                w.set_block(cx, y + dy, cz, block::AIR);
+            }
+        }
+    }
+    for k in 0..=16 {
+        let (cx, cz) = at(k, 0);
+        w.set_block(cx, y, cz, crate::rail::TRACK);
+    }
+    for s in [1, -1] {
+        let (cx, cz) = at(0, s);
+        for dy in 0..=3 {
+            w.set_block(cx, y + dy, cz, block::STONE);
+        }
+    }
+    w.set_block(x, y + 3, z, block::GATE_ARCH);
+    let (lx, lz) = at(16, 1);
+    w.set_block(lx, y, lz, block::SIGNAL_LAMP);
+    (x, y + 3, z)
+}
+
+/// D11 — the trigger is the same whichever way the run-up runs (J3a rode -z only): for each of the four
+/// horizontal directions the layout is valid, a ridden cart from the lamp's cell is reported once, and one set
+/// off from run-up cell 15 is not.
+#[test]
+fn the_trigger_fires_in_every_run_up_direction() {
+    for out in [(0, -1), (0, 1), (1, 0), (-1, 0)] {
+        let buffer = (0, 70, 0);
+        let cell = |k: i32| (buffer.0 + out.0 * k, buffer.1, buffer.2 + out.1 * k);
+        let inward = Vec3::new(-out.0 as f32, 0.0, -out.1 as f32);
+        let mut w = World::new();
+        let keystone = build_arch_facing(&mut w, buffer, out);
+        let layout = gates::layout_of(&w, keystone).unwrap_or_else(|| panic!("the arch facing {out:?} is laid out"));
+        assert_eq!((layout.out, layout.cells), (out, 16), "facing {out:?}");
+        gates::set_line(&mut w, keystone, NAMED).unwrap();
+        let mut ecs = hecs::World::new();
+        let id = cart_at(&mut w, &mut ecs, cell(16), true, inward);
+        assert_eq!(roll(&mut w, &mut ecs, RIDE_TICKS), vec![GateEntry { cart: id, keystone }], "a whole run-up facing {out:?}");
+        assert_eq!(data(&ecs, id).cell, buffer, "parked under the arch facing {out:?}");
+        let mut ecs = hecs::World::new();
+        cart_at(&mut w, &mut ecs, cell(15), true, inward);
+        assert!(roll(&mut w, &mut ecs, RIDE_TICKS).is_empty(), "from run-up cell 15 facing {out:?}");
+    }
+}
