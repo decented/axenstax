@@ -2611,6 +2611,9 @@ Joined players get no maker rows or plaque lines until S6b; a Plan's mark can be
 refusal is broad by design.
 
 ### S12. The Station and the Gate
+
+**Status (2026-11-29): S12a (the crafted arch and the Gate between two home hosts) is BUILT on branch `tier3-s12a`, independently reviewed once (0 blockers, 1 major, 9 minors) and fixed; what was built is B §5 "As built (S12a)" (blocks 386 and 387, `WorldSave` field 68, save layout revision 15, protocol 109, in place of the 392, 393 and 70 below). S12b, the Station, waits on S9.**
+
 - [ ] **Read first:** the join handshake, sidecar saves, contacts storage and visible-identity sections of the
       as-built identity survey were not read when this plan was written; S12 leans on all four. Re-survey
       `online_prep`, `online_join`, `online_admission`, `world_exit::leave_world`, `contacts.rs` and the sidecar

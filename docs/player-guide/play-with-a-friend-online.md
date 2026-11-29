@@ -56,6 +56,57 @@ Using one doesn't add anybody to your friends list.
 hosting. If the game says they haven't played online with you yet, join once with an
 invite link from them. After that, **Join** works with no link.
 
+## Ride a rail line to your friend's world
+
+Two friends who each host their own world can join the two with a **Gate**: an arch
+over a track. You ride a cart through your arch and arrive under your friend's. It
+is a quicker way to make the same join as **Join** in your friends list, and it
+needs the same things.
+
+**What you both need first**
+
+- Everything above: the desktop app, signed in, and both online with a world open.
+- Each of you is in the other's friends list at **Kin** or **Kith**.
+- Each of you has joined the other once already (an invite link counts, in either
+  direction), so your game knows how to reach them. If it doesn't, the lamp is red
+  and says "Visit them once by invite first, then the line opens."
+- If a grown-up runs your computer, railway travel has to be switched on for you.
+
+**Build your arch**
+
+1. Craft a **Gate Arch** at a workbench: cobblestone down both sides, an iron ingot
+   on top and a **Track** at the bottom (`C I C / C . C / C T C`). Craft a **Signal
+   Lamp** in your hand grid: glass over a torch.
+2. Lay **16 or more straight, flat Track** cells ending at a buffer cell of Track
+   with nothing beyond it. Put the Signal Lamp beside the first of the 16.
+3. Over the buffer cell, build a frame three blocks wide and four tall out of
+   full blocks. Keep the two cells above the buffer clear, and put the Gate Arch
+   at the top in the middle.
+4. Use the arch. **Set a line** lists your Kin and Kith friends; pick the one it
+   should run to. Your friend does the same in their world, pointing back at you.
+
+A world has **one working arch**. Any other arch stays dark, and says
+"One line runs from here. A Station lets a place hold more."
+
+**Riding the line**
+
+- Get in a cart at the lamp and ride the whole run-up into the arch. Walking
+  through does nothing.
+- Your lamp shows **green** when you can ride out now and **red** when you can't.
+  Green doesn't promise your friend is there. You can't ride out while other
+  players are in your world, or with a second player on your screen.
+- Your world is saved and you travel. You arrive standing under your friend's arch.
+  **Nothing from your inventory comes with you.** In their world you have what you
+  had there before, or a new player's start.
+- To come home, ride through the arch that points back at you. Your own world
+  opens again on your computer, not hosted. Press **Host online** if you want
+  friends back in.
+- If the line closes, the Travelling screen says why. **Go back** reopens your
+  world; **Close** leaves it in your world list. Your world is already saved.
+
+If your friend's arch doesn't point at you, or you aren't their Kin or Kith, you
+get "There's no line from them to you." and nothing else.
+
 ## Your address
 
 At the top of the Friends column is **your address** — an `npub`, with a QR code
