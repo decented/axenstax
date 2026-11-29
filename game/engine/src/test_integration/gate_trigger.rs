@@ -212,19 +212,21 @@ fn a_short_or_bent_run_up_does_nothing() {
 }
 
 /// D11 — the buffer must be a terminus under the arch: with the track running on through the arch the cart
-/// does not park there and nothing triggers (and the arch has no working line).
+/// does not park there and nothing triggers (and the arch has no working line). The far side is a whole
+/// run-up of its own (16 straight cells, a lamp beside the 16th), so only the terminus rule refuses it.
 #[test]
 fn a_through_track_does_not_park_or_trigger() {
     let (mut w, mut ecs, keystone) = rig();
     let (bx, by, bz) = BUFFER;
-    for dz in 1..=3 {
+    for dz in 1..=16 {
         w.set_block(bx, by, bz + dz, crate::rail::TRACK);
     }
+    w.set_block(bx + 1, by, bz + 16, block::SIGNAL_LAMP);
     assert_eq!(gates::layout_of(&w, keystone), None, "a through track is not a terminus");
     assert_eq!(gates::working_arch(&w), None);
     let id = cart_at(&mut w, &mut ecs, run_up(16), true, TOWARDS_THE_ARCH);
     assert!(roll(&mut w, &mut ecs, 2 * RIDE_TICKS).is_empty(), "nothing triggers");
-    assert_eq!(data(&ecs, id).cell, (bx, by, bz + 3), "the cart rolled on through the arch, to the end of the track");
+    assert_eq!(data(&ecs, id).cell, (bx, by, bz + 16), "the cart rolled on through the arch, to the end of the track");
 }
 
 /// D11, R-J1a-1 — the layout is checked as one unit: the rig is valid (with the lamp either side of cell 16),
