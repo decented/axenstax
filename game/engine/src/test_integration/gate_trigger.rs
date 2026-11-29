@@ -535,3 +535,39 @@ fn the_signal_lamp_draws_the_working_arch_or_what_the_host_told() {
     told.receive(GateStatePacket { seq: 3, full: false, arches: vec![view(keystone, Lamp::Dark)], gone: vec![] });
     assert!(gate_lamp::joined(&client, &told).is_empty(), "told dark: nothing drawn");
 }
+
+/// D3, D10 (m8) — on a lending host only the host's own seat (local seat 0) rides out: a second screen seat
+/// (local seat 1) riding the run-up into the working arch raises nothing in the outbox, and no joiner hears
+/// of it. The control: seat 0 on the same ride is reported once.
+#[test]
+fn a_second_screen_seat_rides_out_nowhere() {
+    let _g = WorldsRootGuard::new("gate-trigger-second-seat");
+    let (mut hs, mut host) = start_lent("gate-trigger-second-seat");
+    let buffer = (30, 120, -13);
+    let keystone = build_arch(&mut host.world, buffer);
+    let book = [contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let (named, out) = join(&mut hs, &mut host, RIDER, 1, false);
+    let _ = out.seated();
+    let _ = gate_entered(&named);
+    for (slot, want) in [(1, vec![]), (0, vec![(0, keystone)])] {
+        let start = up(buffer, 16);
+        let cart = cart::spawn_cart(&mut host.ecs, start);
+        let mut ride = crate::riding::RideState::default();
+        crate::riding::mount(&mut host.ecs, cart, &mut ride);
+        assert_eq!(cart::dispatch_cart(&mut host.ecs, &mut host.world, start, TOWARDS_THE_ARCH), Some(cart));
+        for _ in 0..RIDE_TICKS {
+            hs.server.lent_local_seats =
+                vec![crate::sim_mobs::LocalSeat { slot, mount: cart, input: Default::default(), ride, off: None }];
+            host.lend_tick(&mut hs);
+            if host.ecs.get::<&cart::CartData>(cart).unwrap().speed <= 0.0 {
+                break;
+            }
+        }
+        assert_eq!(host.ecs.get::<&cart::CartData>(cart).unwrap().cell, buffer, "seat {slot}: the cart parked under the arch");
+        assert_eq!(host_rides(&mut host), want, "seat {slot}: only the host's own seat rides out");
+        assert!(gate_entered(&named).is_empty(), "seat {slot}: no joiner hears of it");
+        host.ecs.despawn(cart).unwrap();
+    }
+}
