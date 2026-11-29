@@ -162,7 +162,21 @@ fn a_cart_started_inside_the_run_up_does_nothing() {
     }
     assert!(gates::layout_valid(&w, keystone), "a longer straight track with the lamp at cell 16 is valid");
     let id = cart_at(&mut w, &mut ecs, run_up(24), true, TOWARDS_THE_ARCH);
-    assert_eq!(roll(&mut w, &mut ecs, 2 * RIDE_TICKS), vec![GateEntry { cart: id, keystone }]);
+    let (mut entries, mut beyond) = (Vec::new(), 0);
+    for _ in 0..2 * RIDE_TICKS {
+        entries.extend(cart::tick_carts(&mut ecs, &mut w));
+        let c = data(&ecs, id);
+        if c.cell.2 <= run_up(16).2 && c.speed > 0.0 {
+            // J3a-10 — a hop that leaves a cell beyond the run-up counts nothing, even moving in.
+            beyond += 1;
+            assert_eq!(c.run_up, 0, "the cells beyond the run-up do not count (at {:?})", c.cell);
+        }
+        if c.speed <= 0.0 {
+            break;
+        }
+    }
+    assert!(beyond > 0, "the cart rolled the cells beyond the run-up");
+    assert_eq!(entries, vec![GateEntry { cart: id, keystone }]);
 }
 
 /// Rebuild the rig's run-up as `cells` (in order away from the buffer), the lamp beside the last of them, on
