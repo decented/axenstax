@@ -154,6 +154,17 @@ pub fn departure(
     Ok(Departure { destination: *destination, host_runtime, display_name, persona, generation: here.generation() })
 }
 
+/// D2, D10, spec B §5.3 (J4) — how the departing host's own Signal Lamp shows the [`departure`] check: green
+/// when the host may attempt the ride, red with a refusal (the line runs but the host may not leave now), and
+/// dark (nothing drawn) when the arch carries no line here (invalid layout, not the working arch, the Gate off).
+pub fn lamp_look(check: &Result<Departure, Refused>) -> Option<crate::gate_lamp::Look> {
+    match check {
+        Ok(_) => Some(crate::gate_lamp::Look::Green),
+        Err(Refused::Red(_)) => Some(crate::gate_lamp::Look::Red),
+        Err(Refused::Dark(_) | Refused::Off) => None,
+    }
+}
+
 /// D8 — kept in memory after a successful saving leave through a line, until the way home consumes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transit {

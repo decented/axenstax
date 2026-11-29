@@ -523,7 +523,9 @@ pub struct RemoteClient {
     remote_gates: crate::gates_wire::RemoteGates,
     /// Tier 3 S12a (D11, packet 84): the far host's server said this client's cart entered the buffer of
     /// the arch whose line names it (the keystone), not yet taken by the game loop (`take_gate_entered`).
-    /// The latest wins: a ride is acted on at the next frame boundary. Part of the connection.
+    /// The latest wins: a ride is acted on at the next frame boundary. Part of the connection. Native only:
+    /// the web taster joins nobody (J4).
+    #[cfg(not(target_arch = "wasm32"))]
     gate_entered: Option<crate::gates::Cell>,
     /// Tier 3 S2 B5b (§7.4) — what this connection last saw of each Place for the player's own
     /// sign (`standing_show::SignMemory`). It is part of the connection: a reconnect starts it
@@ -1044,6 +1046,7 @@ impl RemoteClient {
             region_people: Default::default(),
             remote_places: Default::default(),
             remote_gates: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             gate_entered: None,
             standing_sign: Default::default(),
             own_handle: None,
@@ -1144,6 +1147,7 @@ impl RemoteClient {
             region_people: Default::default(),
             remote_places: Default::default(),
             remote_gates: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             gate_entered: None,
             standing_sign: Default::default(),
             own_handle: None,
@@ -1833,6 +1837,8 @@ impl RemoteClient {
                     }
                     // Tier 3 S12a (D11): a ride through the arch whose line names this client, after a
                     // full run-up (sent only for `LitForYou`). Held for the game loop's frame boundary.
+                    // Native only (J4): a web build reads no gate message.
+                    #[cfg(not(target_arch = "wasm32"))]
                     PacketType::GateEntered => {
                         if let Ok(packet) = protocol::safe_deserialize::<crate::gates_wire::GateEnteredPacket>(payload) {
                             self.gate_entered = Some(packet.keystone());
@@ -2386,6 +2392,7 @@ impl RemoteClient {
 
     /// Tier 3 S12a (D11): the keystone of the arch the far server last said this client rode into (packet
     /// 84), taken once. `GameState::take_gate_trigger` reads it as `gates::GateTrigger::Far`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn take_gate_entered(&mut self) -> Option<crate::gates::Cell> {
         self.gate_entered.take()
     }

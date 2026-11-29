@@ -39,7 +39,46 @@ pub(crate) fn host_side_of(
     }
 }
 
+/// J4 — what the host's own Signal Lamp reads from files (`GameState::lamp_reads`): the household and
+/// persona (`Here`), the book and Signet's blocks, with when and under which sign-in they were read.
+pub(crate) struct LampReads {
+    here: crate::join_rules::Here,
+    book: Vec<crate::contacts::Contact>,
+    blocks: crate::contacts::SignetBlocks,
+    generation: u64,
+    read_at: web_time::Instant,
+}
+
+impl LampReads {
+    fn now() -> LampReads {
+        let generation = crate::signet::native_signer::generation();
+        let here = crate::join_rules::Here::now();
+        let (book, blocks) = crate::contacts::load_local_book_with_blocks();
+        LampReads { here, book, blocks, generation, read_at: web_time::Instant::now() }
+    }
+
+    /// Read again after two seconds, or at once when the sign-in changed.
+    fn fresh(&self, generation: u64) -> bool {
+        self.generation == generation && self.read_at.elapsed() < std::time::Duration::from_secs(2)
+    }
+}
+
 impl crate::GameState {
+    /// J4 (D2, D10, spec B §5.3) — how the working arch's lamp in this machine's own world is drawn: the
+    /// departure check ([`gate_travel::departure`], the one J3b-1 check) as [`gate_travel::lamp_look`], green
+    /// when eligible, red when not, `None` (dark) on no working arch. The world side is asked every call;
+    /// the files it reads come from [`LampReads`]. Never a promise the far host answers (D10).
+    pub(crate) fn own_lamp_look(&mut self) -> Option<crate::gate_lamp::Look> {
+        let (keystone, line) = crate::gates::working_arch(&self.world)?;
+        let side = self.host_side(keystone);
+        let generation = crate::signet::native_signer::generation();
+        if !self.lamp_reads.as_ref().is_some_and(|r| r.fresh(generation)) {
+            self.lamp_reads = Some(LampReads::now());
+        }
+        let r = self.lamp_reads.as_ref()?;
+        gate_travel::lamp_look(&gate_travel::departure(&side, &line.destination, &r.here, &r.book, &r.blocks))
+    }
+
     /// What this machine knows about its own world and the arch at `keystone`.
     fn host_side(&self, keystone: Cell) -> HostSide {
         host_side_of(

@@ -389,12 +389,12 @@ pub struct PlayerGpuResources {
     /// through each armed/active beam path. Its own buffer like the others.
     pub beam_buffer: Option<wgpu::Buffer>,
     pub beam_vertex_count: u32,
-    /// Tier 3 S12a (D5, R-J3b2-3) — the Signal Lamps this player sees lit: a coloured glass over each lamp
-    /// block (`gate_lamp::colour`), per viewer, drawn on the wire pipeline. The lamps last set (to skip an
-    /// unchanged upload, and for tests); `Dark` ones are never kept.
+    /// Tier 3 S12a (D5, R-J3b2-3, J4) — the Signal Lamps this player sees lit: a coloured glass over each
+    /// lamp block (`gate_lamp::colour` of its `Look`), per viewer, drawn on the wire pipeline. The lamps last
+    /// set (to skip an unchanged upload, and for tests); a dark lamp is never in the list.
     pub gate_lamp_buffer: Option<wgpu::Buffer>,
     pub gate_lamp_vertex_count: u32,
-    pub gate_lamps: Vec<(crate::gates::Cell, crate::gates::Lamp)>,
+    pub gate_lamps: Vec<(crate::gates::Cell, crate::gate_lamp::Look)>,
     /// Skin-painter precision aids (2026-09-06) — the texel GRID on the blown-up
     /// Workshop mannequin plus the hover FOOTPRINT box showing where the next
     /// click lands. Geometry comes from `skin_grid`; both sets share one buffer
@@ -2729,36 +2729,33 @@ impl Renderer {
         }
     }
 
-    /// Tier 3 S12a (D5, R-J3b2-3) — the Signal Lamps player `player_index` sees lit (`gate_lamp`): each drawn
-    /// as a glass a little larger than its block, coloured by its lamp; `Dark` draws nothing. Unchanged lamps
-    /// are not uploaded again.
-    pub fn set_gate_lamps(&mut self, player_index: usize, lamps: &[(crate::gates::Cell, crate::gates::Lamp)]) {
+    /// Tier 3 S12a (D5, R-J3b2-3, J4) — the Signal Lamps player `player_index` sees lit (`gate_lamp`): each
+    /// drawn as a glass a little larger than its block, coloured by its `Look`; a dark lamp is left out of
+    /// `lamps`. Unchanged lamps are not uploaded again.
+    pub fn set_gate_lamps(&mut self, player_index: usize, lamps: &[(crate::gates::Cell, crate::gate_lamp::Look)]) {
         let (device, queue) = (&self.device, &self.queue);
         let Some(gpu) = self.player_gpu.get_mut(player_index) else { return };
-        let lit: Vec<_> = lamps.iter().copied().filter(|(_, lamp)| crate::gate_lamp::colour(*lamp).is_some()).collect();
-        if lit == gpu.gate_lamps && (gpu.gate_lamp_buffer.is_some() || lit.is_empty()) {
+        if lamps == gpu.gate_lamps.as_slice() && (gpu.gate_lamp_buffer.is_some() || lamps.is_empty()) {
             return;
         }
-        if lit.is_empty() {
+        if lamps.is_empty() {
             gpu.gate_lamp_buffer = None;
             gpu.gate_lamp_vertex_count = 0;
             gpu.gate_lamps.clear();
             return;
         }
-        let mut verts: Vec<WireVertex> = Vec::with_capacity(lit.len() * 36);
-        for &((x, y, z), lamp) in &lit {
-            if let Some(colour) = crate::gate_lamp::colour(lamp) {
-                verts.extend(build_filled_box([x, y, z], colour, 0.03));
-            }
+        let mut verts: Vec<WireVertex> = Vec::with_capacity(lamps.len() * 36);
+        for &((x, y, z), look) in lamps {
+            verts.extend(build_filled_box([x, y, z], crate::gate_lamp::colour(look), 0.03));
         }
         write_dynamic_vbuf(device, queue, &mut gpu.gate_lamp_buffer, "gate_lamp_buffer", bytemuck::cast_slice(&verts));
         gpu.gate_lamp_vertex_count = verts.len() as u32;
-        gpu.gate_lamps = lit;
+        gpu.gate_lamps = lamps.to_vec();
     }
 
     /// The Signal Lamps last set lit for player `player_index` ([`Self::set_gate_lamps`]).
     #[cfg(test)]
-    pub fn gate_lamps(&self, player_index: usize) -> &[(crate::gates::Cell, crate::gates::Lamp)] {
+    pub fn gate_lamps(&self, player_index: usize) -> &[(crate::gates::Cell, crate::gate_lamp::Look)] {
         self.player_gpu.get(player_index).map_or(&[], |gpu| gpu.gate_lamps.as_slice())
     }
 

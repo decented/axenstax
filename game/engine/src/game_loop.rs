@@ -2225,24 +2225,40 @@ impl super::GameState {
         self.renderer.set_trial_ghost(0, &boxes);
     }
 
-    /// Spec 48 Phase 2 — refresh the visible IR beams: trace every Beam Sensor in
-    /// the world and upload its path as a faint red polyline. Throttled (the path
-    /// only changes when blocks/mirrors move; the sensor's on/off doesn't move
-    /// the line). Clears to nothing when there are no sensors.
-    /// Tier 3 S12a (D5, R-J3b2-3) — what each screen seat's Signal Lamps draw: on a joined client what the
-    /// authority told it (packet 83, per viewer), in a world this machine owns its own lines (the working
-    /// arch lit). Cheap (a world holds few lines; an unchanged set is not uploaded again), so every tick:
-    /// the first tick in a new world replaces the last world's lamps.
+    /// Tier 3 S12a (D5, R-J3b2-3, J4) — what each screen seat's Signal Lamps draw: on a joined client what
+    /// the authority told it (packet 83, per viewer: `Lit` amber, `LitForYou` green); in a world this machine
+    /// owns, the working arch's lamp green or red as the departing host's departure check says (D2, D10,
+    /// `own_lamp_look`), dark on no working arch. The web taster rides no line: its lamps are dark. Cheap (a
+    /// world holds few lines, the check's file reads are kept two seconds, an unchanged set is not uploaded
+    /// again), so every tick: the first tick in a new world replaces the last world's lamps.
     pub(crate) fn refresh_gate_lamps(&mut self) {
         let lamps = match self.remote_client.as_ref() {
             Some(client) => crate::gate_lamp::joined(&self.world, client.remote_gates()),
-            None => crate::gate_lamp::own_world(&self.world),
+            None => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let look = self.own_lamp_look();
+                #[cfg(target_arch = "wasm32")]
+                let look = None;
+                crate::gate_lamp::own_world(&self.world, look)
+            }
         };
         for pidx in 0..self.players.len() {
             self.renderer.set_gate_lamps(pidx, &lamps);
         }
     }
 
+    /// Tier 3 S12a (D5, J4) — the hover line at the Gate Arch `cell` for a joined client: "A line to another
+    /// world." when the authority told it the arch has a line that is not lit for it, else nothing. A world
+    /// this machine owns shows none (its line is the host's own, set in the arch window).
+    pub(crate) fn gate_hover_line(&self, cell: crate::gates::Cell) -> Option<&'static str> {
+        let (lamp, has_line) = self.remote_client.as_ref()?.remote_gates().at(cell);
+        crate::gate_lamp::hover_line(lamp, has_line)
+    }
+
+    /// Spec 48 Phase 2 — refresh the visible IR beams: trace every Beam Sensor in
+    /// the world and upload its path as a faint red polyline. Throttled (the path
+    /// only changes when blocks/mirrors move; the sensor's on/off doesn't move
+    /// the line). Clears to nothing when there are no sensors.
     pub(crate) fn refresh_beam_overlay(&mut self) {
         if !self.tick_counter.is_multiple_of(4) {
             return; // keep the existing lines between throttled rescans
@@ -6090,8 +6106,14 @@ impl super::GameState {
         if let Some(own) = self.gate_trigger.take() {
             return Some(own);
         }
-        let keystone = self.remote_client.as_mut()?.take_gate_entered()?;
-        Some(crate::gates::GateTrigger::Far { keystone })
+        // The web taster joins nobody, so it is never told of a far ride (J4).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let keystone = self.remote_client.as_mut()?.take_gate_entered()?;
+            Some(crate::gates::GateTrigger::Far { keystone })
+        }
+        #[cfg(target_arch = "wasm32")]
+        None
     }
 
     /// Local slots remain trusted: after landing this tick's effects and
@@ -23336,6 +23358,11 @@ impl super::GameState {
                             blk == block::CAMPFIRE,
                             &self.registry,
                         );
+                    } else if blk == block::GATE_ARCH {
+                        // Tier 3 S12a (D5, J4) — a visitor reads that the arch has a line, never to whom.
+                        if let Some(line) = self.gate_hover_line((tx, ty, tz)) {
+                            crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, line);
+                        }
                     } else if blk == block::BLOOMERY {
                         // Tier 3 S5 (decision 7) — the Bloomery's fixed line; a local seat also gets
                         // its powered reading, a joined seat (no power sweep, no Works records) not.

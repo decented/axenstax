@@ -273,3 +273,25 @@ fn a_joiner_cannot_ride_a_line_out() {
     assert_eq!(departure(&joined, &far, &here, &book, &known()), Err(Refused::Off));
     assert!(gates::line_for_rider(&crate::world::World::new(), Some(&far), &gates::LineContacts::default()).is_none());
 }
+
+/// J4 (D2, D10, spec B §5.3) — the host's own Signal Lamp shows the departure check: green when the host may
+/// attempt the ride, red with any refusal (a guest on this screen here), dark for a layout that carries no
+/// line and an arch that is not the working one, and nothing where the world is not the player's own.
+#[test]
+fn the_hosts_lamp_shows_the_departure_check() {
+    use crate::gate_lamp::Look;
+    let mut w = crate::world::World::new();
+    let keystone = build_arch(&mut w, BUFFER);
+    let far_row = contact(OTHER, Tier::Kin);
+    let far = far_row.pubkey;
+    gates::set_line(&mut w, keystone, far).unwrap();
+    let book = vec![far_row];
+    let here = open_here("gate-travel-look", me(), &book);
+    let look = |side: HostSide| gate_travel::lamp_look(&departure(&side, &far, &here, &book, &known()));
+    assert_eq!(look(host_side_of(&w, keystone, true, false, None, 1)), Some(Look::Green), "eligible: green");
+    assert_eq!(look(host_side_of(&w, keystone, true, false, None, 2)), Some(Look::Red), "a guest on this screen: red");
+    assert_eq!(look(host_side_of(&w, keystone, false, false, None, 1)), None, "not the player's own world: none");
+    assert_eq!(look(HostSide { working: false, ..host_side_of(&w, keystone, true, false, None, 1) }), None, "not the working arch: dark");
+    w.set_block(BUFFER.0, BUFFER.1, BUFFER.2, crate::block::STONE);
+    assert_eq!(look(host_side_of(&w, keystone, true, false, None, 1)), None, "the layout broken: dark");
+}

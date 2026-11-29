@@ -607,6 +607,18 @@ const OTHER_TEXT_FILES: &[&str] = &[
     // Tier 3 S6a: the keep's admission refusals and the copy's refusals.
     "plan_keep.rs",
     "plan_copy.rs",
+    // Tier 3 S12a (J4): the Gate's lines, outside `gate_travel_ui.rs`: the lamp's and the departure's
+    // refusals (D2, D4, D9 to D11), the crossing and the way home (D8, D9), the visitor's hover line (D5),
+    // the far host's refusal (D6), and the joins' and limits' lines the departure and the crossing show
+    // (S10a's, D1). Pinned by `every_gate_line_is_reached_by_the_lint`.
+    "gate_travel.rs",
+    "gate_travel_game.rs",
+    "gate_lamp.rs",
+    "gates.rs",
+    "join_rules.rs",
+    "online_prep.rs",
+    "capability.rs",
+    "persona_gate.rs",
 ];
 
 /// Tier 3 S1: every non-test file of `src/places/` (the Hearth's toasts and the like), scanned as
@@ -807,6 +819,68 @@ fn the_places_files_are_on_the_lint_list() {
         assert!(names.iter().any(|n| n == want), "{want} is not scanned by the money-word lint");
     }
     assert!(names.iter().all(|n| !n.starts_with("places/tests")), "test fixtures are not copy");
+}
+
+/// Tier 3 S12a (J4) — every line a player reads of the Gate is scanned by the money-word lint above: the
+/// lamp's lines (D2, D4, D9, D10, D11) and the departure's other refusals (the D1 joins and limits, signed
+/// in), the crossing's (D1 at `Ready`, D9) and the way home's (D8), the far host's refusal (D6), the Travelling
+/// screen and the arch window (D13), the visitor's hover line (D5), and the railway limit's words. Each is
+/// taken from its constant and must be the text of a literal the lint scanned (so a line moved to an unscanned
+/// file fails here); the two blocks' names, which live in the registry, are scanned here too.
+#[test]
+fn every_gate_line_is_reached_by_the_lint() {
+    use crate::{gate_travel as t, gate_travel_ui as ui, join_rules as j};
+    let scanned: HashSet<String> =
+        ui_source_files().iter().flat_map(|(name, text)| rust_string_literals(name, text)).map(|i| i.text).collect();
+    let lines = [
+        // The lamp and the departure (D2, D4, D9, D10, D11; D1's joins and limits; signed in).
+        t::NO_KEY_YET,
+        t::HOSTING_OTHERS,
+        t::SCREEN_GUESTS,
+        t::WORLD_MOVED,
+        t::NEEDS_RUN_UP,
+        t::ONE_LINE,
+        j::NO_RAILWAY,
+        j::HOST_NOT_A_FRIEND,
+        j::NEEDS_TURN_ON,
+        j::NO_PLAY_ELSEWHERE,
+        crate::persona_gate::CONTACT_NEEDS_YES,
+        crate::online_prep::NOT_SIGNED_IN,
+        // The crossing at `Ready` (D1 c), its failure and the way home (D8, D9).
+        j::SIGN_IN_CHANGED,
+        j::NOT_WHO_YOU_CALLED,
+        t::LINE_CLOSED,
+        t::IN_YOUR_LIST,
+        // The far host's refusal (D6) and the visitor's hover line (D5).
+        crate::gates::NO_LINE,
+        crate::gate_lamp::A_LINE_ELSEWHERE,
+        // The Travelling screen and the arch window (D9, D13).
+        ui::TRAVELLING,
+        ui::RIDING_TO,
+        ui::CANCEL,
+        ui::GO_BACK,
+        ui::CLOSE,
+        ui::ARCH_TITLE,
+        ui::SET_A_LINE,
+        ui::CLEAR_THE_LINE,
+        ui::NO_LINE_SET,
+        ui::LINE_TO,
+        ui::LAMP_GREEN,
+        ui::NO_CONTACTS,
+        ui::DONE,
+        // The limit's words in the Grown-up panel.
+        crate::capability::Limit::Railway.line(),
+    ];
+    for line in lines {
+        assert!(scanned.contains(line), "{line:?} is not reached by the money-word lint: add its file to OTHER_TEXT_FILES");
+    }
+    let reg = crate::block::BlockRegistry::new();
+    let names: Vec<Item> = [crate::block::GATE_ARCH, crate::block::SIGNAL_LAMP]
+        .into_iter()
+        .map(|id| item("block registry", &crate::item::Item::Block(id).name(&reg)))
+        .collect();
+    assert_eq!(names.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["Gate Arch", "Signal Lamp"]);
+    scan("Gate block names", &names, BANNED_MONEY_WORDS).unwrap_or_else(|e| panic!("{e}"));
 }
 
 // ─── The lint's own tests: it must bite ─────────────────────────────────

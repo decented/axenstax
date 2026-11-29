@@ -62,6 +62,9 @@ pub struct ArchGone {
 /// entered the buffer of the working arch whose keystone is here, after a full run-up, and the line there
 /// names it (its lamp is `LitForYou`, D3, D5). The keystone's cell alone: the joiner already knows the arch
 /// from its `GateState`. What its client does with it (the way home) is the client's (J3b, D8).
+///
+/// Native only (J4): the web taster joins nobody, so nothing there sends or reads it.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GateEnteredPacket {
     pub x: i32,
@@ -69,6 +72,7 @@ pub struct GateEnteredPacket {
     pub z: i32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl GateEnteredPacket {
     pub const fn keystone(&self) -> Cell {
         (self.x, self.y, self.z)
@@ -205,8 +209,7 @@ impl RemoteGates {
     }
 
     /// The lamp and `has_line` this client was told for the arch at `cell`: `(Dark, false)` when it was told
-    /// of no line there.
-    #[cfg(test)]
+    /// of no line there (the hover line reads it, `GameState::gate_hover_line`).
     pub fn at(&self, cell: Cell) -> (Lamp, bool) {
         match self.arches.get(&cell) {
             Some((_, Some(v))) => (Lamp::from_wire(v.lamp), v.has_line),

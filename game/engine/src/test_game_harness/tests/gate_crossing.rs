@@ -831,53 +831,73 @@ fn look_at_lamp(hg: &mut HeadlessGame, lamp: Cell) -> [f32; 3] {
     face
 }
 
-/// D5, R-J3b2-3 — the Signal Lamp is drawn per viewer, with no block light. In the host's own world the
-/// working arch's lamp is lit (a coloured glass drawn over the block: the pixel at its face changes, and
-/// changes back when the line is cleared); the lamp lights no block. Joined to the far host by the Gate,
-/// the rider's client draws what the far host tells that viewer: `LitForYou` while the line names the
-/// rider, `Lit` once it names somebody else, and nothing once it is cleared.
+/// D5, R-J3b2-3, J4 (D2, D10, spec B §5.3) — the Signal Lamp is drawn per viewer, with no block light. In the
+/// host's own world the working arch's lamp shows the departure check: GREEN while the host may ride out, RED
+/// once it refuses (the line's contact gone from the book), and dark once the line is cleared; a coloured
+/// glass over the block, told apart on screen (green over red, red over green, against the dark shot); the
+/// lamp lights no block. Joined to the far host by the Gate, the rider's client draws what the far host tells
+/// that viewer: `LitForYou` (green) while the line names the rider, `Lit` (amber) once it names somebody
+/// else, and nothing once it is cleared; the hover line "A line to another world." is read at the arch only
+/// while the line there is not the rider's.
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
 fn game_harness_the_signal_lamp_is_drawn_per_viewer() {
-    use crate::gates::Lamp;
+    use crate::gate_lamp::Look;
     let mut h = at_home("gate-lamp");
     let lamp = match gates::lamp_cells(&h.hg.state.world, h.keystone)[..] {
         [one] => one,
         ref many => panic!("one lamp beside the run-up: {many:?}"),
     };
     h.hg.ticks(1);
-    assert_eq!(h.hg.state.renderer.gate_lamps(0), &[(lamp, Lamp::Lit)][..], "the host's own world: the working arch's lamp is lit");
+    assert_eq!(h.hg.state.renderer.gate_lamps(0), &[(lamp, Look::Green)][..], "the host's own world, eligible: the lamp is green");
     assert_eq!(h.hg.state.world.block_light_at(lamp.0 + 1, lamp.1, lamp.2), 0, "and it lights no block (the air beside it)");
     h.hg.state.rebuild_chunks_for_lighting(lamp.0, lamp.1, lamp.2);
     super::torch_diag::settle(&mut h.hg);
     let face = look_at_lamp(&mut h.hg, lamp);
-    let lit = pixel_at(&mut h.hg, face, "lit");
+    let green = pixel_at(&mut h.hg, face, "green");
+    // The line's contact leaves the book: the departure check refuses, so the lamp turns red (the files are
+    // read again at once here; the game reads them every two seconds).
+    let mirror = crate::contacts::current_mirror_path().expect("the rider's contacts mirror");
+    crate::contacts::save_mirror(&mirror, &[]).expect("empty the mirror");
+    h.hg.state.lamp_reads = None;
+    assert!(matches!(h.hg.state.host_lamp(h.keystone), Err(gate_travel::Refused::Red(_))), "the departure check refuses");
+    h.hg.ticks(1);
+    assert_eq!(h.hg.state.renderer.gate_lamps(0), &[(lamp, Look::Red)][..], "refused: the lamp is red");
+    let face = look_at_lamp(&mut h.hg, lamp);
+    let red = pixel_at(&mut h.hg, face, "red");
     h.hg.state.press_arch(0, h.keystone, Some(ArchPress::Clear));
     h.hg.ticks(1);
     assert!(h.hg.state.renderer.gate_lamps(0).is_empty(), "the line cleared: the lamp is dark");
     let face = look_at_lamp(&mut h.hg, lamp);
     let dark = pixel_at(&mut h.hg, face, "dark");
-    let amber = |p: [u8; 4]| i32::from(p[0]) - i32::from(p[2]);
-    assert!(amber(lit) > amber(dark) + 20, "the lit lamp is drawn warmer than the dark one: lit {lit:?}, dark {dark:?}");
-    // Back to the line, and the ride out by it (posed in the air: stand on the floor again first).
+    let greener = |p: [u8; 4]| i32::from(p[1]) - i32::from(p[0]);
+    assert!(greener(green) > greener(dark) + 20, "the green lamp is drawn green: green {green:?}, dark {dark:?}");
+    assert!(-greener(red) > -greener(dark) + 20, "the red lamp is drawn red: red {red:?}, dark {dark:?}");
+    // Back to the book and the line, and the ride out by it (posed in the air: stand on the floor again).
+    crate::contacts::save_mirror(&mirror, &[contact(OTHER, Tier::Kin)]).expect("write the mirror");
+    h.hg.state.lamp_reads = None;
     h.hg.state.players[0].player.flying = false;
     h.hg.state.press_arch(0, h.keystone, Some(ArchPress::Set(persona_of(OTHER))));
     assert!(h.hg.state.host_lamp(h.keystone).is_ok(), "the line is set again");
+    assert_eq!(h.hg.state.gate_hover_line(h.keystone), None, "the host's own world shows no hover line");
 
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
     let (mut hs, mut host, far_keystone) = far_host("gate-lamp-far");
     let far_lamp = gates::lamp_cells(&host.world, far_keystone)[0];
     cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x40);
     until(&mut h, Some((&mut hs, &mut host)), "the far lamp is lit for the rider", |s| {
-        s.renderer.gate_lamps(0) == [(far_lamp, Lamp::LitForYou)]
+        s.renderer.gate_lamps(0) == [(far_lamp, Look::Green)]
     });
+    assert_eq!(h.hg.state.gate_hover_line(far_keystone), None, "the rider the line names is not told it runs elsewhere");
     let book = [contact(RIDER, Tier::Kin), contact(THIRD, Tier::Kin)];
     push(&mut hs, &book, known());
     set_line(&mut host.world, far_keystone, THIRD, &book);
     until(&mut h, Some((&mut hs, &mut host)), "the far lamp is lit, not for the rider", |s| {
-        s.renderer.gate_lamps(0) == [(far_lamp, Lamp::Lit)]
+        s.renderer.gate_lamps(0) == [(far_lamp, Look::Amber)]
     });
+    assert_eq!(h.hg.state.gate_hover_line(far_keystone), Some(crate::gate_lamp::A_LINE_ELSEWHERE), "a visitor reads that it runs elsewhere");
     gates::clear_line(&mut host.world, far_keystone).expect("the far host clears its line");
     until(&mut h, Some((&mut hs, &mut host)), "the far lamp is dark", |s| s.renderer.gate_lamps(0).is_empty());
+    assert_eq!(h.hg.state.gate_hover_line(far_keystone), None, "no line: no hover line");
     finish();
 }

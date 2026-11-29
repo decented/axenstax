@@ -1664,6 +1664,11 @@ pub(crate) struct GameState {
     /// change and every two seconds (the lamp reads the household files and the book).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) arch_view: Option<(crate::gates::Cell, crate::gate_travel_ui::ArchView, web_time::Instant)>,
+    /// Tier 3 S12a (J4) — the files the host's own Signal Lamp reads (the household, the book, Signet's
+    /// blocks), kept up to two seconds and while the sign-in is the same; the in-memory side (layout, working
+    /// arch, guests, screen seats) is asked every tick (`GameState::own_lamp_look`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) lamp_reads: Option<crate::gate_travel_game::LampReads>,
     /// Online play by contact — the host-side rendezvous, while hosting online.
     /// `Some` only between "Host online" succeeding and leaving the world.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2543,6 +2548,8 @@ impl GameState {
             travel_press: None,
             #[cfg(not(target_arch = "wasm32"))]
             arch_view: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            lamp_reads: None,
             #[cfg(not(target_arch = "wasm32"))]
             online_host: None,
             #[cfg(not(target_arch = "wasm32"))]

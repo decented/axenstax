@@ -12,6 +12,25 @@ use super::HostedServer;
 use crate::gates::Cell;
 
 impl HostedServer {
+    /// D3, D5, D11 — tell joiner `i` of its own rides this tick into the working arch's buffer after a full
+    /// run-up (packet 84), only while the line there names it: its verified persona is the destination and a
+    /// current Kin/Kith contact of the host (`gates::line_for_rider`, the lamp's own predicate). A rider the
+    /// line does not name, a guest and a local seat hear nothing.
+    pub(super) fn send_gate_rides(&mut self, i: usize, rides: &[crate::gates::GateRide]) {
+        if i < self.num_local_players {
+            return;
+        }
+        let rider = self.server.players.get(i).and_then(|sp| sp.verified_pubkey);
+        for ride in rides.iter().filter(|r| r.slot == i) {
+            if crate::gates::line_for_rider(&self.server.world, rider.as_ref(), &self.line_contacts) == Some(ride.keystone) {
+                let (x, y, z) = ride.keystone;
+                let packet = crate::gates_wire::GateEnteredPacket { x, y, z };
+                let pkt = crate::protocol::serialize_packet(crate::protocol::PacketType::GateEntered, &packet);
+                self.transports[i].send_to_client(&pkt);
+            }
+        }
+    }
+
     /// D6 — the working arch a Gate join by `rider` (its verified persona; `None` a guest) may arrive at.
     /// `None`: refuse with [`crate::gates::NO_LINE`].
     pub(super) fn gate_line_for(&self, rider: Option<&[u8; 32]>) -> Option<Cell> {
