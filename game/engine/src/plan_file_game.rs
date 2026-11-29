@@ -83,8 +83,10 @@ impl GameState {
         let owner = crate::plan_tables::seat_owner(ask.seat);
         let outside = self.outside_now();
         let Some(slot) = self.players.get_mut(ask.seat) else { return action::SOMEONE_ELSE_NOW.to_string() };
+        // Review m2 — the table the seat's window is open on, if it still is (checked before payment).
+        let table = slot.open_drafting.as_ref().map(|w| w.cell);
         let seat = Seat::local(slot, ask.seat, mode);
-        match action::open_bytes(&mut self.world, seat, read, &ask, &here, store.household(), &outside, &root, owner) {
+        match action::open_bytes(&mut self.world, seat, table, read, &ask, &here, store.household(), &outside, &root, owner) {
             Ok(_) => action::OPENED_FROM_FILE.to_string(),
             Err(why) => why.to_string(),
         }
@@ -107,9 +109,7 @@ impl GameState {
     /// the table is gone.
     pub(crate) fn sync_drafting_window(&mut self, pidx: usize) {
         let Some(cell) = self.players[pidx].open_drafting.as_ref().map(|w| w.cell) else { return };
-        let in_reach = crate::container_window::container_in_reach(self.players[pidx].player.eye_pos(), [cell.0, cell.1, cell.2]);
-        let stands = self.world.get_block(cell.0, cell.1, cell.2) == crate::block::DRAFTING_TABLE;
-        if self.players[pidx].is_dead() || !in_reach || !stands {
+        if !crate::drafting::table_at_hand(&self.world, &self.players[pidx], cell) {
             self.close_drafting_window(pidx);
         }
     }

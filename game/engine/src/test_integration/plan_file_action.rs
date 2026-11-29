@@ -19,7 +19,8 @@ use crate::plan::PlanData;
 use crate::plan_copy::Seat;
 use crate::plan_file::{self, link_hash};
 use crate::plan_file_action::{
-    gate, open_bytes, open_request, save_request, Ask, Here, Way, LEFT_THAT_WORLD, NO_PLANS_IN, SOMEONE_ELSE_NOW,
+    gate, open_bytes, open_request, save_request, Ask, Here, Way, LEFT_THAT_WORLD, NOT_AT_THE_TABLE, NO_PLANS_IN,
+    SOMEONE_ELSE_NOW,
 };
 use crate::plan_file_game::watch;
 use crate::plan_wash::{design_hash, name_of};
@@ -72,14 +73,32 @@ fn file_of(plan: &PlanData, w: &World, dir: &std::path::Path, name: &str) -> (st
     (path, bytes)
 }
 
-/// An opened file's bytes reaching the game under `here`, refused with `want`: nothing in the seat's window,
-/// the world's tables or the folio changed.
+/// A Drafting Table two blocks ahead of `s`'s eye in `w`: the table the seat's window is open on.
+fn table_by(w: &mut World, s: &PlayerSlot) -> Option<(i32, i32, i32)> {
+    let eye = s.player.eye_pos();
+    let cell = (eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32 - 2);
+    w.set_block(cell.0, cell.1, cell.2, block::DRAFTING_TABLE);
+    Some(cell)
+}
+
+/// An opened file's bytes reaching the game under `here`, at `table`, refused with `want`: nothing in the
+/// seat's window, the world's tables or the folio changed.
 #[allow(clippy::too_many_arguments)]
-fn open_refused(w: &mut World, s: &mut PlayerSlot, bytes: &[u8], ask: &Ask, here: &Here, h: &mut Rigged, dir: &std::path::Path, want: &str) {
+fn open_refused(
+    w: &mut World,
+    s: &mut PlayerSlot,
+    table: Option<(i32, i32, i32)>,
+    bytes: &[u8],
+    ask: &Ask,
+    here: &Here,
+    h: &mut Rigged,
+    dir: &std::path::Path,
+    want: &str,
+) {
     let pk = h.child.to_bytes();
     let (before, marks, makers, folio) = (window(s), w.plan_tables.marks.clone(), w.plan_tables.makers.clone(), folio_bytes(dir, &pk));
     let me = h.me();
-    let got = open_bytes(w, survival(s), Ok(bytes.to_vec()), ask, here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), dir, me);
+    let got = open_bytes(w, survival(s), table, Ok(bytes.to_vec()), ask, here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), dir, me);
     assert_eq!(got.map(|_| ()), Err(want), "{here:?}");
     assert_eq!(window(s), before, "{want}: nothing taken, nothing added");
     assert_eq!((&w.plan_tables.marks, &w.plan_tables.makers), (&marks, &makers), "{want}: no row");
@@ -116,10 +135,10 @@ fn a_denied_file_action_and_a_stale_picker_result_change_nothing() {
     assert_eq!(open_request(ask, &here, h.rig.store.household(), seen.clone(), h.rig.paths.clone()).err(), Some(NO_PLANS_IN), "denied at the press");
 
     let mut b = World::new();
-    b.set_block(0, 70, 0, block::DRAFTING_TABLE);
     let mut s = seat();
+    let table = table_by(&mut b, &s);
     s.inventory.set_slot(0, Some(paper(2)));
-    open_refused(&mut b, &mut s, &bytes, &ask, &here, &mut h, &dir, NO_PLANS_IN);
+    open_refused(&mut b, &mut s, table, &bytes, &ask, &here, &mut h, &dir, NO_PLANS_IN);
     h.limit(&[]);
 
     // Stale results: a new world visit, the lobby, another persona, signed out.
@@ -129,7 +148,7 @@ fn a_denied_file_action_and_a_stale_picker_result_change_nothing() {
         (Here { signed_in: Some(h.sibling), ..here }, SOMEONE_ELSE_NOW),
         (Here { signed_in: None, ..here }, SOMEONE_ELSE_NOW),
     ] {
-        open_refused(&mut b, &mut s, &bytes, &ask, &now, &mut h, &dir, want);
+        open_refused(&mut b, &mut s, table, &bytes, &ask, &now, &mut h, &dir, want);
         *seen.lock().unwrap() = now;
         assert!(matches!(read_plan(&path, gate(ask, seen.clone(), h.rig.paths.clone())), FileDialogResult::Refused(w) if w == want), "the worker: {want}");
     }
@@ -139,7 +158,7 @@ fn a_denied_file_action_and_a_stale_picker_result_change_nothing() {
     let FileDialogResult::PlanToOpen(read) = read_plan(&path, gate(ask, seen.clone(), h.rig.paths.clone())) else {
         panic!("control: the worker reads");
     };
-    let held = open_bytes(&mut b, survival(&mut s), read, &ask, &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me).expect("opened");
+    let held = open_bytes(&mut b, survival(&mut s), table, read, &ask, &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me).expect("opened");
     assert_eq!(paper_held(&s), 1, "one paper");
     assert_eq!(plans(&s), vec![held.clone()]);
     assert_eq!((held.name.clone(), design_hash(&held), held.mark), (name_of(&design_hash(&plan)), design_hash(&plan), plan.mark));
@@ -257,8 +276,9 @@ fn a_derivative_carries_its_parents_marks_through_file_and_folio() {
     let ask = here.ask(0, Way::In);
     let mut b = World::new();
     let mut s = seat();
+    let table = table_by(&mut b, &s);
     s.inventory.set_slot(0, Some(paper(4)));
-    let in_b = open_bytes(&mut b, survival(&mut s), Ok(bytes), &ask, &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me).expect("opened");
+    let in_b = open_bytes(&mut b, survival(&mut s), table, Ok(bytes), &ask, &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me).expect("opened");
     assert_eq!((design_hash(&in_b), in_b.mark), (d_child, child.mark));
     assert_eq!(checked_row(&b, &in_b).ancestors, lineage, "the parent's mark arrived with the file");
     assert!(crate::plan_mark::verify_mark(&parent_mark, &d_parent), "and verifies against the parent's design");
@@ -300,8 +320,9 @@ fn naming_a_copy_then_exporting_and_drawing_it() {
     let here = h.here();
     let mut b = World::new();
     let mut s = seat();
+    let table = table_by(&mut b, &s);
     s.inventory.set_slot(0, Some(paper(4)));
-    let in_b = open_bytes(&mut b, survival(&mut s), Ok(bytes), &here.ask(0, Way::In), &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me).expect("opened");
+    let in_b = open_bytes(&mut b, survival(&mut s), table, Ok(bytes), &here.ask(0, Way::In), &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me).expect("opened");
     assert_eq!((in_b.name.as_str(), design_hash(&in_b), in_b.mark), (generated.as_str(), design_hash(&plan), plan.mark));
 
     let folio_file = folio_bytes(&dir, &h.child.to_bytes());
@@ -311,4 +332,42 @@ fn naming_a_copy_then_exporting_and_drawing_it() {
     let in_c = crate::drafting::draw_from_folio(&mut c, survival(&mut s), &entry, &crate::plans_from_outside::Outside::open(), &dir, me).expect("drawn");
     assert_eq!(in_c.name, generated, "drawn by its generated name");
     assert!(!format!("{in_c:?}").contains("Secret Den"));
+}
+
+/// Review m2 — an opened Plan file reaching the game is held only while its seat is at the Drafting Table its
+/// window is open on, by the rule that closes the window (`drafting::table_at_hand`), asked before payment: with
+/// no window open, walked out of reach, the table gone or the seat dead, it is refused with nothing paid, held,
+/// recorded or entered in the folio. Control: back at the table, the same bytes open for one paper.
+#[test]
+fn an_opened_plan_file_with_no_table_at_hand_costs_nothing() {
+    let _worlds = WorldsRootGuard::new("pfa-reach");
+    let dir = root("pfa-reach");
+    let mut h = Rigged::new("s11-fix-reach");
+    let me = h.me();
+    let mut a = World::new();
+    let plan = named_capture(&mut a, 0, 2, "Barn", &dir, me);
+    let (_, bytes) = file_of(&plan, &a, &dir, "barn.axeplan");
+    let here = h.here();
+    let ask = here.ask(0, Way::In);
+    let mut b = World::new();
+    let mut s = seat();
+    let cell = table_by(&mut b, &s).expect("a table");
+    s.inventory.set_slot(0, Some(paper(2)));
+    let home = s.player.pos;
+
+    open_refused(&mut b, &mut s, None, &bytes, &ask, &here, &mut h, &dir, NOT_AT_THE_TABLE);
+    s.player.pos = home + glam::Vec3::new(0.0, 0.0, 12.0);
+    open_refused(&mut b, &mut s, Some(cell), &bytes, &ask, &here, &mut h, &dir, NOT_AT_THE_TABLE);
+    s.player.pos = home;
+    b.set_block(cell.0, cell.1, cell.2, block::AIR);
+    open_refused(&mut b, &mut s, Some(cell), &bytes, &ask, &here, &mut h, &dir, NOT_AT_THE_TABLE);
+    b.set_block(cell.0, cell.1, cell.2, block::DRAFTING_TABLE);
+    s.combat.dead = true;
+    open_refused(&mut b, &mut s, Some(cell), &bytes, &ask, &here, &mut h, &dir, NOT_AT_THE_TABLE);
+    s.combat.dead = false;
+
+    let held = open_bytes(&mut b, survival(&mut s), Some(cell), Ok(bytes), &ask, &here, h.rig.store.household(), &crate::plans_from_outside::Outside::open(), &dir, me)
+        .expect("control: at the table");
+    assert_eq!(paper_held(&s), 1, "one paper");
+    assert_eq!(plans(&s), vec![held]);
 }

@@ -161,7 +161,7 @@ mod tests {
         use crate::plan_file_action as a;
         for words in [
             DRAFTING_TABLE, COMMISSION_A_BUILD, DRAW, FOLIO_EMPTY, a::NO_PLANS_IN, a::LEFT_THAT_WORLD, a::SOMEONE_ELSE_NOW,
-            a::NOT_CHECKED, crate::plan_ui::SAVE_TO_FILE, a::OPEN_A_PLAN_FILE, a::SAVED_TO_FILE, a::OPENED_FROM_FILE,
+            a::NOT_CHECKED, crate::plan_ui::SAVE_TO_FILE, a::OPEN_A_PLAN_FILE, a::SAVED_TO_FILE, a::OPENED_FROM_FILE, a::NOT_AT_THE_TABLE,
         ] {
             assert!(banned_in(words, BANNED_MONEY_WORDS).is_empty(), "{words}");
         }

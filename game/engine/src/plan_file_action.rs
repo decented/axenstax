@@ -44,6 +44,9 @@ pub const OPEN_A_PLAN_FILE: &str = "Open a Plan file";
 pub const SAVED_TO_FILE: &str = "Saved to a Plan file.";
 /// Said once a Plan file is opened.
 pub const OPENED_FROM_FILE: &str = "Opened from a Plan file.";
+/// Said when an opened file's bytes reach the game and the seat is no longer at a Drafting Table (its window
+/// closed, it walked out of reach, or the table is gone): nothing is paid or held (review m2).
+pub const NOT_AT_THE_TABLE: &str = "You're not at the Drafting Table now, so nothing was done.";
 
 /// Which way a Plan crosses a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,12 +179,15 @@ pub fn open_request(ask: Ask, here: &Here, household: &Household, watch: Watch, 
 
 /// Decisions 9 and 10 — the picked file's `read` reaches the game: `ask` asked once more against `here` and
 /// `household` (a result that arrives after the world or the persona changed, or after the limit was turned
-/// off, changes nothing), then decoded and admitted (the one path), then held through the Drafting Table's
-/// tail for `seat`, whose stores are `owner` under `root`. Returns the Plan as held, or what to say.
+/// off, changes nothing), and refused unless the seat is still at `table` (the cell its Drafting Table window
+/// is open on, if any: `drafting::table_at_hand`, review m2), all before payment; then decoded and admitted
+/// (the one path), then held through the Drafting Table's tail for `seat`, whose stores are `owner` under
+/// `root`. Returns the Plan as held, or what to say.
 #[allow(clippy::too_many_arguments)]
 pub fn open_bytes(
     world: &mut World,
     seat: Seat<'_>,
+    table: Option<(i32, i32, i32)>,
     read: Result<Vec<u8>, crate::plan_file::FileRefusal>,
     ask: &Ask,
     here: &Here,
@@ -195,6 +201,10 @@ pub fn open_bytes(
         return Err(SOMEONE_ELSE_NOW);
     }
     still_holds(ask, here, household)?;
+    // Review m2 — the seat is still at the table its window is open on, by the rule that closes the window.
+    if !table.is_some_and(|cell| crate::drafting::table_at_hand(world, seat.slot, cell)) {
+        return Err(NOT_AT_THE_TABLE);
+    }
     let incoming = crate::plan_file::decode(&read.map_err(|r| r.words())?).map_err(|r| r.words())?;
     let admitted = crate::plan_file::admit(incoming).map_err(|r| r.words())?;
     crate::drafting::hold_admitted(world, seat, admitted, outside, root, owner).map_err(|r| r.words())

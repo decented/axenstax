@@ -67,6 +67,16 @@ impl DrawRefusal {
     }
 }
 
+/// Ruling R-H3b2-4, review m2 — is the Drafting Table at `cell` still at hand for `slot`: the seat alive, the
+/// table within the reach a container window uses (`container_window::container_in_reach`) and still standing.
+/// The rule that closes the table's window (`GameState::sync_drafting_window`), and an opened file's check
+/// before payment (`plan_file_action::open_bytes`).
+pub fn table_at_hand(world: &World, slot: &crate::player_slot::PlayerSlot, cell: (i32, i32, i32)) -> bool {
+    !slot.is_dead()
+        && crate::container_window::container_in_reach(slot.player.eye_pos(), [cell.0, cell.1, cell.2])
+        && world.get_block(cell.0, cell.1, cell.2) == crate::block::DRAFTING_TABLE
+}
+
 /// Decision 9 — `seat`, whose stores are `owner` under `root`, draws the folio entry `entry` at a Drafting
 /// Table: the entry's body from the Plan store, through the one admission path, then [`hold_admitted`] (which
 /// asks `outside`). The draw entry point. Returns the Plan as held.
