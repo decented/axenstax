@@ -1,7 +1,9 @@
 //! Tier 3 S12a step J2 — a Gate join (`JoinRequestPacket::via_gate`) at the far host: who is seated (D6),
 //! and where they arrive (D7). On a real lending host (`lent_world`): an owning host with screen seats is the
 //! `--no-lend` bridge, where the Gate is off (J1a's `a_no_lend_host_has_no_gate`), and a dedicated server
-//! has no host seat to set a line. The arch's column may be evicted, and is read through.
+//! has no host seat to set a line; both refuse every Gate join, even over a saved line naming the rider
+//! (`a_gate_join_to_a_dedicated_or_no_lend_server_is_refused`). The arch's column may be evicted, and is
+//! read through.
 //!
 //! The near end (the rider's own arch and lamp, the departure) is the rider's client's (J3b); the trigger is
 //! the cart's (J3a). These tests send the Gate join itself.
@@ -518,4 +520,106 @@ fn nothing_in_the_inventory_crosses_a_gate() {
     let (_c, out) = join(&mut hs, &mut host, OTHER, 92, false);
     let plain = out.seated();
     assert_eq!(gate.sync, plain.sync, "the same window a fresh plain joiner is given");
+}
+
+// ── A server that is not a lending home host (D6, D13) ──────────────
+
+/// A world on disk, `name`, holding a whole arch at `BUFFER` whose saved line names RIDER, saved by its owner.
+fn saved_world_naming_the_rider(name: &str, book: &[Contact]) -> Cell {
+    let mut h = super::plan_keep_save::fresh(name);
+    let keystone = build_arch(&mut h.server.world, BUFFER);
+    set_line(&mut h.server.world, keystone, RIDER, book);
+    h.server.try_save().unwrap();
+    keystone
+}
+
+/// A signed join by `secret` to an owning server (it ticks itself), through one tick; a seated join
+/// installs its personal state as a real client does.
+fn join_owned(hs: &mut HostedServer, secret: [u8; 32], binding: u8, via_gate: bool) -> (ChannelClientTransport, Outcome) {
+    let client = hs.attach_test_remote_with_binding(Some([binding; 32]));
+    send_signed_join_via(&client, secret, Some([binding; 32]), via_gate);
+    hs.tick();
+    let out = outcome(&client);
+    if let Outcome::Seated(s) = &out {
+        let initial = InitialPackets {
+            accept: s.accept.clone(),
+            sync: s.sync.clone().expect("the join's Sync1"),
+            personal: s.personal.clone().expect("the join's Personal2"),
+        };
+        crate::hosted_server::tests::install_initial_personal(hs, &client, &initial, |hs| hs.tick());
+    }
+    (client, out)
+}
+
+/// Every packet 84 (the Gate ride) `client` was sent.
+fn rides_told(client: &ChannelClientTransport) -> usize {
+    let mut n = 0;
+    while let Some(pkt) = client.try_recv_from_server() {
+        if matches!(protocol::deserialize_header(&pkt), Some((PacketType::GateEntered, _))) {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Seat joiner `slot` of an owning server on a fresh cart at the start of the run-up into `BUFFER`, set it
+/// off towards the arch (+z), and let the server roll it until it stops.
+fn ride_the_run_up(hs: &mut HostedServer, slot: usize) {
+    let start = (BUFFER.0, BUFFER.1, BUFFER.2 - 16);
+    let id = crate::cart::spawn_cart(&mut hs.server.ecs, start);
+    let server = &mut hs.server;
+    server.players[slot].riding = Some(id);
+    crate::riding::mount(&mut server.ecs, id, &mut server.players[slot].ride);
+    assert_eq!(crate::cart::dispatch_cart(&mut server.ecs, &mut server.world, start, Vec3::Z), Some(id));
+    for _ in 0..400 {
+        hs.tick();
+        if hs.server.ecs.get::<&crate::cart::CartData>(id).unwrap().speed <= 0.0 {
+            break;
+        }
+    }
+    assert_eq!(hs.server.ecs.get::<&crate::cart::CartData>(id).unwrap().cell, BUFFER, "the cart rolled the run-up to the arch");
+}
+
+/// D6, D13 (M1) — only a lending home host honours a line. A dedicated server (no host seat) and an owning
+/// `--no-lend` host (a BRIDGE), each opening a saved world whose working arch names the rider and given a
+/// book where the rider is Kin, refuse the rider's Gate join with the one sentence and seat nothing; a
+/// plain join by the same rider is seated, and its ride over the run-up into that arch is told nothing
+/// (no packet 84). The dedicated server's own world does keep the line (a working arch naming the rider,
+/// the lamp's predicate true), so the refusal is the explicit check, not an empty book or a sleeping world.
+#[test]
+fn a_gate_join_to_a_dedicated_or_no_lend_server_is_refused() {
+    let _g = WorldsRootGuard::new("gate-join-not-a-lending-host");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    for (local_seats, name) in [(0usize, "gate-dedicated"), (1, "gate-no-lend")] {
+        let keystone = saved_world_naming_the_rider(name, &book);
+        let mut hs = HostedServer::start(local_seats, name.into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
+        hs.server.difficulty = crate::survival::Difficulty::Peaceful;
+        assert!(!hs.lends_host_world(), "{name}: not a lending host");
+        push(&mut hs, &book, known());
+        if local_seats == 0 {
+            assert_eq!(gates::working_arch(&hs.server.world).map(|(c, _)| c), Some(keystone), "{name}: the saved line is kept");
+            assert_eq!(
+                gates::line_for_rider(&hs.server.world, Some(&persona_of(RIDER)), hs.line_contacts_for_test()),
+                Some(keystone),
+                "{name}: the line names a current Kin contact"
+            );
+        }
+
+        let (gate, out) = join_owned(&mut hs, RIDER, 0x71, true);
+        let (reason, packet) = out.refused();
+        assert_eq!(reason, gates::NO_LINE, "{name}: a Gate join is refused with the one sentence");
+        assert_eq!(shown(&packet), gates::NO_LINE, "{name}: and the rider's client shows it");
+        assert!(holds_persona(&hs, RIDER).iter().all(|&i| i < local_seats), "{name}: nobody is seated as the rider");
+        assert_eq!(rides_told(&gate), 0, "{name}: no packet 84 to the refused join");
+
+        let (plain, out) = join_owned(&mut hs, RIDER, 0x72, false);
+        let slot = out.seated().slot();
+        let _ = rides_told(&plain);
+        ride_the_run_up(&mut hs, slot);
+        for _ in 0..5 {
+            hs.tick();
+        }
+        assert_eq!(rides_told(&plain), 0, "{name}: a ride into an arch here is told nothing");
+        drop((gate, plain));
+    }
 }

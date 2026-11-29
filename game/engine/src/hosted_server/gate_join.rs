@@ -17,7 +17,7 @@ impl HostedServer {
     /// current Kin/Kith contact of the host (`gates::line_for_rider`, the lamp's own predicate). A rider the
     /// line does not name, a guest and a local seat hear nothing.
     pub(super) fn send_gate_rides(&mut self, i: usize, rides: &[crate::gates::GateRide]) {
-        if i < self.num_local_players {
+        if i < self.num_local_players || !self.honours_lines() {
             return;
         }
         let rider = self.server.players.get(i).and_then(|sp| sp.verified_pubkey);
@@ -29,6 +29,14 @@ impl HostedServer {
                 self.transports[i].send_to_client(&pkt);
             }
         }
+    }
+
+    /// D6, D13 — does this server honour a line at all? Only a lending home host does: the machine that owns
+    /// the world lends it to this server. A dedicated server (no host seat) and an owning `--no-lend` host
+    /// (a BRIDGE) never do, whatever lines their world holds and whatever book reaches them, so a Gate join
+    /// there is refused with [`crate::gates::NO_LINE`] and nobody riding their arches is told of it.
+    pub(super) fn honours_lines(&self) -> bool {
+        self.lends_host_world()
     }
 
     /// D6 — the working arch a Gate join by `rider` (its verified persona; `None` a guest) may arrive at.

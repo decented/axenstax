@@ -5541,8 +5541,10 @@ impl HostedServer {
                                     // guest, anyone else, or a world with the Gate off gets the
                                     // one sentence, from this one call, before anything about
                                     // the slot, a live twin or the rider's saved state changes.
+                                    // A server that is not a lending home host (a dedicated
+                                    // server, a `--no-lend` host) honours no line at all.
                                     if req.via_gate {
-                                        gate_arch = self.gate_line_for(id.pubkey.as_ref());
+                                        gate_arch = if self.honours_lines() { self.gate_line_for(id.pubkey.as_ref()) } else { None };
                                         if gate_arch.is_none() {
                                             log::warn!("Refusing slot {i}: a Gate join with no line here");
                                             let _ = self.release_slot(i, Some(crate::gates::NO_LINE));
