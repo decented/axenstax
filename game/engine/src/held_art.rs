@@ -201,13 +201,7 @@ fn surface_for(v: &Vertex, held: HeldItem) -> u32 {
 
 fn skin_parts(mesh: &mut [Vertex], held: HeldItem) {
     for face in mesh.chunks_exact_mut(6) {
-        let layer = if held.tool == Some(ToolType::Shield)
-            && face[0].tex_layer == crate::block::TEX_OAK_PLANKS
-        {
-            SHIELD_PLANK
-        } else {
-            SURFACE + surface_for(&face[0], held)
-        };
+        let layer = SURFACE + surface_for(&face[0], held);
         for (v, uv) in
             face.iter_mut()
                 .zip([[0., 1.], [1., 1.], [1., 0.], [0., 1.], [1., 0.], [0., 0.]])
@@ -216,6 +210,29 @@ fn skin_parts(mesh: &mut [Vertex], held: HeldItem) {
             v.uv = uv;
         }
     }
+}
+
+/// Outer boss towards +Z, leather handgrip behind the boards on −Z.
+fn shield() -> Vec<Vertex> {
+    let mut mesh = Vec::new();
+    let mut part = |centre: [f32; 3], size: [f32; 3], layer| {
+        item_model::push_cuboid(&mut mesh, centre.into(), size.into(), layer, layer, layer);
+    };
+    for y in [-0.2325, -0.0775, 0.0775, 0.2325] {
+        part([0., y, 0.], [0.46, 0.151, 0.06], SHIELD_PLANK);
+    }
+    for sign in [-1., 1.] {
+        part([0., sign * 0.31, 0.], [0.52, 0.04, 0.08], SURFACE + 2);
+        part([sign * 0.25, 0., 0.], [0.04, 0.58, 0.08], SURFACE + 2);
+        part(
+            [sign * 0.085, -0.16, -0.065],
+            [0.035, 0.055, 0.08],
+            SURFACE + 7,
+        );
+    }
+    part([0., 0., 0.052], [0.14, 0.14, 0.06], SURFACE + 2);
+    part([0., -0.16, -0.10], [0.20, 0.05, 0.035], SURFACE + 5);
+    mesh
 }
 
 /// Bevel an outline towards a narrower central face. Mirroring swaps the winding
@@ -311,15 +328,16 @@ fn working_tool(kind: ToolType, tier: u16, side: HandSide) -> Vec<Vertex> {
             [-0.06, 0.18],
         ],
         ToolType::Pickaxe => &[
-            [-0.26, 0.135],
-            [-0.19, 0.25],
+            [-0.19, 0.16],
+            [-0.18, 0.206],
+            [-0.12, 0.255],
             [-0.065, 0.295],
             [0.09, 0.285],
             [0.21, 0.22],
-            [0.255, 0.12],
+            [0.278, 0.099],
             [0.15, 0.195],
             [0., 0.23],
-            [-0.14, 0.213],
+            [-0.12, 0.198],
         ],
         ToolType::Hoe => &[
             [-0.04, 0.29],
@@ -365,10 +383,10 @@ fn working_tool(kind: ToolType, tier: u16, side: HandSide) -> Vec<Vertex> {
     bevel(&mut mesh, profile, 0.038, u32::from(tier.min(4)), side);
     // Both local camera and avatar face -Z. The bit leads the swing, with enough
     // cant left to see the cheek of the axe and the bevel along its edge.
-    let yaw = if kind == ToolType::Shovel {
-        23.0_f32
-    } else {
-        67.0_f32
+    let yaw: f32 = match kind {
+        ToolType::Pickaxe => 72.0,
+        ToolType::Shovel => 23.0,
+        _ => 67.0,
     };
     let rotation =
         Mat3::from_rotation_x(-0.16) * Mat3::from_rotation_y(side.sign() * yaw.to_radians());
@@ -481,6 +499,9 @@ pub(crate) fn mesh(
     side: HandSide,
     bites: usize,
 ) -> Vec<Vertex> {
+    if held.tool == Some(ToolType::Shield) {
+        return shield();
+    }
     if let (
         ItemRef::Tool(tier),
         Some(
@@ -544,6 +565,15 @@ pub(crate) fn mesh(
     };
     if held.tool.is_some() || held.armour.is_some() {
         skin_parts(&mut vertices, held);
+        if held.tool == Some(ToolType::Bow) {
+            // The stave faces the target and its string is behind the wrapped handle.
+            let grip = Vec3::new(0.06 * side.sign(), 0., 0.);
+            let turn = Mat3::from_rotation_y(side.sign() * 80_f32.to_radians());
+            for v in &mut vertices {
+                v.position = (turn * (Vec3::from(v.position) - grip)).to_array();
+                v.normal = (turn * Vec3::from(v.normal)).to_array();
+            }
+        }
     } else {
         for v in &mut vertices {
             v.tex_layer = (v.tex_layer & !0xffff) | FLAG | (BLOCK_START + (v.tex_layer & 0xffff));
@@ -576,20 +606,94 @@ mod tests {
     }
 
     #[test]
-    fn both_axes_present_their_cutting_edge_forward() {
+    fn striking_heads_lead_the_handle_in_either_hand() {
         for side in [HandSide::Right, HandSide::Left] {
-            let axe = working_tool(ToolType::Axe, 2, side);
-            let blade: Vec<Vec3> = axe
-                .iter()
-                .filter(|v| v.tex_layer == SURFACE + 2)
-                .map(|v| v.position.into())
-                .collect();
-            let tip = blade.iter().min_by(|a, b| a.z.total_cmp(&b.z)).unwrap();
+            for kind in [ToolType::Axe, ToolType::Pickaxe, ToolType::Hoe] {
+                let tool = working_tool(kind, 2, side);
+                let head = tool.iter().filter(|v| v.tex_layer == SURFACE + 2);
+                let tip = head
+                    .clone()
+                    .map(|v| Vec3::from(v.position))
+                    .min_by(|a, b| a.z.total_cmp(&b.z))
+                    .unwrap();
+                assert!(
+                    tip.z < -0.23 && tip.x.abs() < 0.14,
+                    "{side:?} {kind:?}: cutting end at {tip:?}"
+                );
+                if kind == ToolType::Pickaxe {
+                    let back = head.map(|v| v.position[2]).fold(f32::MIN, f32::max);
+                    assert!(
+                        -tip.z > back + 0.07,
+                        "{side:?}: pick and heel project equally far"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bow_string_sits_behind_the_gripped_stave_in_both_hands() {
+        let reg = BlockRegistry::new();
+        let item = crate::item::Item::Tool(crate::crafting::Tool::new(
+            ToolType::Bow,
+            crate::crafting::ToolMaterial::Wood,
+        ));
+        for side in [HandSide::Left, HandSide::Right] {
+            let bow = mesh(HeldItem::of(&item), &reg, side, 0);
+            let string: Vec<_> = bow.iter().filter(|v| v.tex_layer == LINE_SURFACE).collect();
+            let wrap: Vec<_> = bow.iter().filter(|v| v.tex_layer == SURFACE + 5).collect();
+            assert!(!wrap.is_empty() && !string.is_empty());
+            let centre =
+                wrap.iter().map(|v| Vec3::from(v.position)).sum::<Vec3>() / wrap.len() as f32;
+            assert!(centre.length() < 0.001, "{side:?}: handle at {centre:?}");
             assert!(
-                tip.z < -0.23 && tip.x.abs() < 0.14,
-                "{side:?}: cutting edge at {tip:?}"
+                string
+                    .iter()
+                    .all(|v| v.position[2] > 0.07 && v.position[0].abs() < 0.04)
             );
-            assert!(blade.iter().any(|p| p.y > 0.25));
+        }
+    }
+
+    #[test]
+    fn the_shield_handle_faces_the_holder_and_the_boss_faces_out() {
+        let reg = BlockRegistry::new();
+        let item = crate::item::Item::Tool(crate::crafting::Tool::new(
+            ToolType::Shield,
+            crate::crafting::ToolMaterial::Wood,
+        ));
+        let held = HeldItem::of(&item);
+        let depth = |v: &[Vertex], layer| {
+            let mut n = 0;
+            let z: f32 = v
+                .iter()
+                .filter(|v| v.tex_layer == layer)
+                .map(|v| {
+                    n += 1;
+                    v.position[2]
+                })
+                .sum();
+            assert!(n > 0);
+            z / n as f32
+        };
+        let local = shield();
+        assert!(depth(&local, SURFACE + 5) < depth(&local, SHIELD_PLANK) - 0.08);
+        assert!(
+            local
+                .iter()
+                .any(|v| v.tex_layer == SURFACE + 2 && v.position[2] > 0.075)
+        );
+        for side in [HandSide::Left, HandSide::Right] {
+            let (_, first) = crate::viewmodel::build_viewmodel_vertices(
+                side,
+                held,
+                0.,
+                0.,
+                0,
+                &reg,
+                crate::skin_uv::ArmModel::Classic,
+                16. / 9.,
+            );
+            assert!(depth(&first, SURFACE + 5) > depth(&first, SHIELD_PLANK) + 0.08);
         }
     }
 

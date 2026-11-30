@@ -2004,14 +2004,17 @@ pub fn build_player_avatar_vertices_framed(
             held_verts.extend(item_verts);
             continue;
         }
-        if pose == crate::hold_pose::HoldPose::WorkingTool {
-            // The grip crosses the palm. At rest the raised forearm carries the
-            // face forward of the wrist. Swing still turns the whole assembly.
+        // Centre the authored handle in the fist before angling the tool past the forearm.
+        // The line must leave the same transformed rod tip that the player sees.
+        let mut rod_tip_local = rod_out.then(|| crate::held_tool_model::rod_tip_local(side));
+        if let crate::hold_pose::HoldPose::WorkingTool { grip_y } = pose {
             let wrist = glam::Mat3::from_rotation_x(-0.98);
+            let grip = Vec3::Y * grip_y;
             for v in &mut item_verts {
-                v.position = (wrist * Vec3::from(v.position)).to_array();
+                v.position = (wrist * (Vec3::from(v.position) - grip)).to_array();
                 v.normal = (wrist * Vec3::from(v.normal)).to_array();
             }
+            rod_tip_local = rod_tip_local.map(|tip| wrist * (tip - grip));
         }
         for v in &mut item_verts {
             // Translate local-space item to the hand anchor, then swing it with the arm.
@@ -2022,9 +2025,9 @@ pub fn build_player_avatar_vertices_framed(
             let n = rot_y_about(rot_x_about(Vec3::from(v.normal), Vec3::ZERO, x_rot), Vec3::ZERO, x_yaw);
             v.normal = rotate_model_yaw(n, (sin_y, cos_y)).to_array();
         }
-        if rod_out {
+        if let Some(tip) = rod_tip_local {
             // The same transform as the mesh's, applied to the rod's tip.
-            let p = rot_y_about(rot_x_about(crate::held_tool_model::rod_tip_local(side) + hand_anchor, arm_pivot, x_rot), arm_pivot, x_yaw);
+            let p = rot_y_about(rot_x_about(tip + hand_anchor, arm_pivot, x_rot), arm_pivot, x_yaw);
             let p = rotate_model_yaw(p, (sin_y, cos_y));
             rod_tip = Some(p + foot_pos);
         }

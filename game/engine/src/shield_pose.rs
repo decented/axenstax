@@ -4,8 +4,8 @@
 //! model's X-Y plane with its boss on the +Z face, centred on the origin. Every
 //! view puts that one mesh where it belongs:
 //!
-//! * **First person, lowered:** the generic upright placement (`viewmodel`
-//!   `held_item_placement`): the board faces the camera in the hand.
+//! * **First person, lowered:** the handgrip placement (`viewmodel`
+//!   `held_item_placement`): the leather grip faces the hand and the boss faces forwards.
 //! * **First person, raised** ([`raise_first_person`]): the shield and the arm
 //!   that holds it come in toward the middle of the view and up, the board turned
 //!   a little toward the centre and leaning in, so it covers the lower-middle of

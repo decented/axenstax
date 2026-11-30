@@ -167,3 +167,91 @@ fn inventory_art_review_shots() {
         }
     }
 }
+
+/// One strip per inventory appearance. Columns show the right and left hands in
+/// first person, then the same hands from outside the avatar. Labels map to the
+/// stable artwork keys so different materials and Plan stages remain identifiable.
+#[test]
+#[ignore = "writes the handheld catalogue and needs a GPU adapter"]
+fn handheld_orientation_review_shots() {
+    use crate::{camera::CameraMode, inventory_art::item_key, item::Item, plan::DevelopState};
+    use std::io::Write;
+
+    isolate_saves();
+    let out = std::path::PathBuf::from(std::env::var_os("HAND_ORIENTATION_SHOTS").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let shot = out.join("scene.png");
+    let mut labels = std::fs::File::create(out.join("catalogue.tsv")).unwrap();
+    let mut hg = HeadlessGame::boot_into_world_sized(
+        "inventory-art-review",
+        800,
+        540,
+        crate::local_routing::LocalRouting::Standalone,
+    );
+    hg.state.set_play_mode(crate::play_mode::PlayMode::Survival);
+    let pos = hg.state.players[0].player.pos;
+    let ground = super::torch_diag::ground_y(
+        &hg,
+        pos.x.floor() as i32,
+        pos.z.floor() as i32,
+        pos.y as i32 + 14,
+    );
+    super::torch_diag::pose_eye(&mut hg, [pos.x, ground as f32 + 2.62, pos.z], 0., -0.18);
+    super::torch_diag::set_time(&mut hg, 12000);
+    hg.frames(3);
+
+    let mut items: Vec<_> = crate::inventory_explorer::enumerate_all_items(&hg.state.registry)
+        .into_iter()
+        .map(|entry| (entry.item, entry.label))
+        .collect();
+    for stage in 0..5 {
+        let mut plan = crate::satoshi::starter_hut_plan();
+        plan.develop_state = if stage == 4 {
+            DevelopState::Developed
+        } else {
+            DevelopState::Latent {
+                exposure_ticks: stage * crate::plan::DEVELOP_THRESHOLD_TICKS.div_ceil(4),
+            }
+        };
+        items.push((Item::Plan(plan), format!("Plan stage {stage}")));
+    }
+    // Capture directional equipment first so individual tools can be reviewed during the run.
+    items.sort_by_key(|(item, _)| (!matches!(item, Item::Tool(_)), item_key(item)));
+    for (item, name) in items {
+        let key = item_key(&item);
+        let stack = ItemStack { item, count: 1 };
+        let mut strip = image::RgbImage::new(4 * 260, 260);
+        for (column, (left, first)) in [(false, true), (true, true), (false, false), (true, false)]
+            .into_iter()
+            .enumerate()
+        {
+            let p = &mut hg.state.players[0];
+            p.hotbar_slot = 0;
+            p.inventory.set_slot(0, (!left).then(|| stack.clone()));
+            p.offhand = left.then(|| stack.clone());
+            p.camera.mode = if first {
+                CameraMode::FirstPerson
+            } else {
+                CameraMode::OrbitBehind
+            };
+            p.camera.orbit_yaw_offset = if left { -1.80 } else { 1.80 };
+            hg.frames(2);
+            hg.state
+                .renderer
+                .render_view_to_png(shot.to_str().unwrap(), 0, |_, _| {});
+            let (x, y) = if first {
+                (if left { 38 } else { 502 }, 250)
+            } else {
+                (270, 228)
+            };
+            let crop = image::open(&shot)
+                .unwrap()
+                .crop_imm(x, y, 260, 260)
+                .to_rgb8();
+            image::imageops::replace(&mut strip, &crop, column as i64 * 260, 0);
+        }
+        strip.save(out.join(format!("{key:05x}.png"))).unwrap();
+        writeln!(labels, "{key:05x}\t{name}").unwrap();
+    }
+    std::fs::remove_file(shot).unwrap();
+}
