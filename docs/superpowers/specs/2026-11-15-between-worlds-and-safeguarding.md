@@ -879,8 +879,8 @@ rendezvous; `Transit` is `{ persona, sign_in_generation, far_host, home_world }`
 - **A grave in the arch puts the line out of work** until the grave is emptied and broken.
 - **A second screen seat blocks the host** (the departure check is red), and a second seat's ride triggers nothing.
 - **Administered machines:** the Gate follows the contact-join rule; there is no separate Gate limit beyond Railway.
-- **A dedicated server's saved line shows Lit.** It honours none (above), but until it sends Dark and no line a viewer there
-  can see a saved line's lamp lit and the hover "A line to another world."
+- **A dedicated server shows every lamp dark.** It honours no line (above), so it sends every viewer Dark and no line for
+  each saved line. A viewer there can still tell which arch holds a saved line (it gets a view), never whose it is.
 - **Not proved by tests (the owner's two-host test):** the relay rendezvous between two real machines, the QUIC punch and the
   bunker signing. Tests stand in for the network edges. Only run-ups along -z are ridden end to end; the trigger is tested in
   all four directions.
