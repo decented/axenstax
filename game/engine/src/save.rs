@@ -471,6 +471,13 @@ pub struct WorldSave {
     /// empty. Never on the wire. APPEND LAST.
     #[serde(default)]
     pub plan_marks: Option<crate::plan_tables::SavedTable>,
+    /// Tier 3 S12a (D4, D14, D15): each Gate Arch's line, its destination persona and ordinal, and the next
+    /// ordinal (`gates`). Names a person: kept in the owner's own save and autosave; export, import, a fork
+    /// and a handover's copy drop it, and the handover checkpoint refuses it. Holds no runtime key. `None`
+    /// when the world never had a line; a sleeping world writes back what it loaded. Never on the wire.
+    /// APPEND LAST.
+    #[serde(default)]
+    pub gates: Option<crate::gates::SavedGates>,
 }
 
 impl WorldSave {
@@ -516,6 +523,8 @@ impl WorldSave {
             // as they were loaded, which are saved back byte for byte.
             plan_makers: _,
             plan_marks: _,
+            // Already canonical (`gates::capture` walks a BTreeMap), or a sleeping world's field as loaded.
+            gates: _,
         } = self;
         if let Some(ru) = region_use {
             ru.regions.sort_by_key(|(key, _)| *key);
@@ -1075,6 +1084,7 @@ impl LegacyWorldSave {
             plan_keep: None,
             plan_makers: None,
             plan_marks: None,
+            gates: None,
             // Legacy saves predate Spec 34 — no tip jars.
             tip_jars: Vec::new(),
             auctions: Vec::new(),
@@ -2516,6 +2526,7 @@ pub fn build_world_save(
         plan_keep: crate::plan_keep_save::capture(world),
         plan_makers: crate::plan_tables::capture_makers(world),
         plan_marks: crate::plan_tables::capture_marks(world),
+        gates: crate::gates::capture(world),
         block_authors: world.authors.to_saved(),
         region_use: world.use_record.to_saved(),
         plan_builds: world.plan_builds.to_saved(),
@@ -2785,6 +2796,7 @@ pub fn save_world(
         plan_keep: crate::plan_keep_save::capture(world),
         plan_makers: crate::plan_tables::capture_makers(world),
         plan_marks: crate::plan_tables::capture_marks(world),
+        gates: crate::gates::capture(world),
         block_authors: world.authors.to_saved(),
         region_use: world.use_record.to_saved(),
         plan_builds: world.plan_builds.to_saved(),
@@ -3116,6 +3128,7 @@ fn deserialize_world_save_tolerant_reporting(
         plan_keep: tail.field(&mut cur, "plan_keep"),
         plan_makers: tail.field(&mut cur, "plan_makers"),
         plan_marks: tail.field(&mut cur, "plan_marks"),
+        gates: tail.field(&mut cur, "gates"),
     };
     // The clock's `/weather clear` hold lives in the appended field; fold it
     // into the clock every reader looks at (one place on read, `save` builds
@@ -3152,6 +3165,7 @@ fn absent_tail_encoded_len(s: &WorldSave, read: u32) -> Option<usize> {
             65 => size(bincode::serialized_size(&s.plan_keep))?,
             66 => size(bincode::serialized_size(&s.plan_makers))?,
             67 => size(bincode::serialized_size(&s.plan_marks))?,
+            68 => size(bincode::serialized_size(&s.gates))?,
             _ => return None,
         };
         Some(total + n)
@@ -3752,6 +3766,8 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     crate::plan_keep_save::restore(world, save);
     // Tier 3 S11 — the two Plan tables (fields 66 and 67), by the keep's role.
     crate::plan_tables::restore(world, save);
+    // Tier 3 S12a — the lines (field 68), by the keep's role; a line whose arch is gone is dropped (D4).
+    crate::gates::restore(world, save);
     // Spec 37 Market Hubs — restore discovery zones (plain serde).
     world.market_hubs = save.market_hubs.clone();
     // Spec 33 Mob Bounty Board — restore the rotation + id allocator
@@ -4914,8 +4930,19 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // a forked copy is a new world, and duplicating them would breach H3. Nor the
     // authority's records (`authority/`): they bind the source's chunks and hold its
     // players' keys, and a fork's own first persist writes its own.
-    copy_dir_recursive(&source_dir, &dest_dir, &["handover", crate::authority_checkpoint::RECORDS_DIR])
-        .map_err(|e| format!("fork copy: {e}"))?;
+    // Tier 3 S12a (D14): a fork starts unowned, so another owner can claim it; the lines (field 68) name the
+    // source host's contacts and stay behind, in `world.dat` and in the recoverable autosave alike. So no
+    // save file is copied raw: the two the fork keeps are decoded and scrubbed into it, one that does not
+    // decode is left out, and so is every other copy of one (a quarantined `*.corrupt-*` copy, a stray
+    // `world.dat*.tmp`). A copy that cannot be scrubbed is removed, never left playable with the lines in it.
+    copy_dir_filtered(&source_dir, &dest_dir, &["handover", crate::authority_checkpoint::RECORDS_DIR], &|rel| {
+        fork_leaves_out(rel)
+    })
+    .map_err(|e| format!("fork copy: {e}"))?;
+    if let Err(e) = scrub_lines_into(&source_dir, &dest_dir) {
+        let _ = fs::remove_dir_all(&dest_dir);
+        return Err(format!("fork copy: {e}"));
+    }
 
     // Write new metadata for the fork
     let new_meta = WorldMeta {
@@ -4980,6 +5007,46 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
 
     log::info!("Forked world '{source_folder}' → '{new_folder}'");
     Ok(new_folder)
+}
+
+/// Tier 3 S12a (D14) — the two save files a fork carries: `world.dat` and the recoverable autosave.
+#[cfg(not(target_arch = "wasm32"))]
+const FORKED_SAVES: [&str; 2] = ["world.dat", "autosave/world.dat"];
+
+/// Tier 3 S12a (D14) — what a fork's raw copy leaves out (`rel` relative to the world folder): the two save
+/// files (they reach the fork only through [`scrub_lines_into`]), every quarantined copy (`*.corrupt-*`) and
+/// any other save file beside them (`world.dat*`, a stray `.tmp` of one), none of which is decoded and
+/// scrubbed.
+#[cfg(not(target_arch = "wasm32"))]
+fn fork_leaves_out(rel: &std::path::Path) -> bool {
+    let name = rel.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    name.contains(".corrupt-") || name.starts_with("world.dat")
+}
+
+/// Tier 3 S12a (D14) — write `src`'s `world.dat` and `autosave/world.dat` into the fork `dst` without the
+/// lines (field 68). A file that holds none goes over byte for byte; one that does not decode is left out
+/// (fail closed: its bytes might hold a line no scrub could reach).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn scrub_lines_into(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    for rel in FORKED_SAVES {
+        let Ok(bytes) = fs::read(src.join(rel)) else { continue };
+        let Ok(mut save) = read_world_save(&bytes) else {
+            log::warn!("fork: {rel} does not decode, so it is left out of the copy");
+            continue;
+        };
+        let path = dst.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        if save.gates.is_none() {
+            write_atomic(&path, &bytes)?;
+            continue;
+        }
+        crate::gates::scrub(&mut save.gates);
+        let out = crate::save_format::encode_world_save(&save)?;
+        write_atomic(&path, &out)?;
+    }
+    Ok(())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -5154,6 +5221,7 @@ pub(crate) fn autosave_world_with(
         plan_keep: crate::plan_keep_save::capture(world),
         plan_makers: crate::plan_tables::capture_makers(world),
         plan_marks: crate::plan_tables::capture_marks(world),
+        gates: crate::gates::capture(world),
         block_authors: world.authors.to_saved(),
         region_use: world.use_record.to_saved(),
         plan_builds: world.plan_builds.to_saved(),
@@ -5489,23 +5557,45 @@ fn dir_size(path: &std::path::Path) -> u64 {
     total
 }
 
-/// Recursively copy a directory.
-#[cfg(not(target_arch = "wasm32"))]
+/// Recursively copy a directory (test fixtures; a fork copies through [`copy_dir_filtered`]).
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path, skip_top: &[&str]) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        if skip_top.iter().any(|n| entry.file_name() == *n) {
-            continue;
+    copy_dir_filtered(src, dst, skip_top, &|_| false)
+}
+
+/// Recursively copy a directory, leaving out the top-level entries named in `skip_top` and every file whose
+/// path relative to `src` `leave_out` picks.
+#[cfg(not(target_arch = "wasm32"))]
+fn copy_dir_filtered(
+    src: &std::path::Path,
+    dst: &std::path::Path,
+    skip_top: &[&str],
+    leave_out: &dyn Fn(&std::path::Path) -> bool,
+) -> std::io::Result<()> {
+    fn walk(
+        src: &std::path::Path,
+        dst: &std::path::Path,
+        rel: &std::path::Path,
+        skip_top: &[&str],
+        leave_out: &dyn Fn(&std::path::Path) -> bool,
+    ) -> std::io::Result<()> {
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            if skip_top.iter().any(|n| entry.file_name() == *n) {
+                continue;
+            }
+            let rel = rel.join(entry.file_name());
+            let dest_path = dst.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                walk(&entry.path(), &dest_path, &rel, &[], leave_out)?;
+            } else if !leave_out(&rel) {
+                fs::copy(entry.path(), &dest_path)?;
+            }
         }
-        let dest_path = dst.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir_recursive(&entry.path(), &dest_path, &[])?;
-        } else {
-            fs::copy(entry.path(), &dest_path)?;
-        }
+        Ok(())
     }
-    Ok(())
+    walk(src, dst, std::path::Path::new(""), skip_top, leave_out)
 }
 
 /// Format current time as ISO 8601.
@@ -5624,23 +5714,33 @@ pub fn format_size(bytes: u64) -> String {
 /// accept.  Exposed `pub(crate)` so both `world_archive` and `native_world_io`
 /// can use it without duplicating the field list.
 /// Test fixtures: a `world.dat` body this build wrote, cut back to what a build before field 65
-/// (`plan_keep`) wrote, the same 64 fields, so it can be labelled with an older footer.
+/// (`plan_keep`) wrote (fields 65 to 68 cut), the same 64 fields, so it can be labelled with an older footer.
 #[cfg(test)]
 pub(crate) fn body_before_plan_keep(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.plan_keep, &save.plan_makers, &save.plan_marks)).expect("fields 65 to 67 encode");
-    assert!(body.ends_with(&fields), "fields 65 to 67 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates)).expect("fields 65 to 68 encode");
+    assert!(body.ends_with(&fields), "fields 65 to 68 are the last fields of the body");
     body[..body.len() - fields.len()].to_vec()
 }
 
 /// Test fixtures: a `world.dat` body this build wrote, cut back to what a build before fields 66 and 67
-/// (Tier 3 S11's `plan_makers` and `plan_marks`) wrote, the first 65 fields.
+/// (Tier 3 S11's `plan_makers` and `plan_marks`) wrote, the first 65 fields (S12a's field 68 goes too).
 #[cfg(test)]
 pub(crate) fn body_before_plan_tables(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.plan_makers, &save.plan_marks)).expect("fields 66 and 67 encode");
-    assert!(body.ends_with(&fields), "fields 66 and 67 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.plan_makers, &save.plan_marks, &save.gates)).expect("fields 66 to 68 encode");
+    assert!(body.ends_with(&fields), "fields 66 to 68 are the last fields of the body");
     body[..body.len() - fields.len()].to_vec()
+}
+
+/// Test fixtures: a `world.dat` body this build wrote, cut back to what a build before field 68 (Tier 3
+/// S12a's `gates`) wrote, the first 67 fields (footer 81).
+#[cfg(test)]
+pub(crate) fn body_before_gates(body: &[u8]) -> Vec<u8> {
+    let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
+    let field = bincode::serialize(&save.gates).expect("field 68 encodes");
+    assert!(body.ends_with(&field), "field 68 is the last field of the body");
+    body[..body.len() - field.len()].to_vec()
 }
 
 #[cfg(test)]
@@ -5713,6 +5813,7 @@ pub(crate) fn minimal_world_save_for_tests(seed: u32) -> WorldSave {
             plan_keep: None,
             plan_makers: None,
             plan_marks: None,
+            gates: None,
     }
 }
 
@@ -5955,6 +6056,7 @@ mod tests {
             plan_keep: None,
             plan_makers: None,
             plan_marks: None,
+            gates: None,
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -6480,6 +6582,7 @@ mod tests {
             plan_keep: None,
             plan_makers: None,
             plan_marks: None,
+            gates: None,
         };
         let mut bytes = bincode::serialize(&save).unwrap();
         bytes.extend_from_slice(&[0xFFu8; 16]); // pretend: a future field's bytes
@@ -6757,6 +6860,8 @@ mod tests {
             // Tier 3 S11's `plan_makers` and `plan_marks`.
             None::<crate::plan_tables::SavedTable>,
             None::<crate::plan_tables::SavedTable>,
+            // Tier 3 S12a's `gates`.
+            None::<crate::gates::SavedGates>,
         ))
         .unwrap() as usize;
         bytes.truncate(bytes.len() - (8 * 15 + 2 + satoshi_bytes + option_tail_bytes));
@@ -7441,6 +7546,7 @@ mod tests {
             plan_keep: None,
             plan_makers: None,
             plan_marks: None,
+            gates: None,
         };
         assert_eq!(save.face_overlays.len(), 1, "one wallpaper face");
         assert_eq!(save.face_blueprints.len(), 1, "one blueprint face");
@@ -7557,6 +7663,7 @@ mod tests {
             plan_keep: None,
             plan_makers: None,
             plan_marks: None,
+            gates: None,
         };
 
         // Encode, then decode through the REAL production path.
@@ -7680,6 +7787,9 @@ mod tests {
                 // back `0.0` (it's excluded from bincode entirely), proving the
                 // serialized layout is byte-for-byte unchanged by CA4.
                 breach: 17.0,
+                // Tier 3 S12a (D11) — the run-up count is ephemeral too: never saved.
+                run_up: 12,
+                was_ridden: true,
             },
         };
 
@@ -7749,6 +7859,7 @@ mod tests {
             plan_keep: None,
             plan_makers: None,
             plan_marks: None,
+            gates: None,
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -7778,6 +7889,8 @@ mod tests {
         // from the wire: we serialized it as 17.0 but it comes back 0.0, proving
         // CA4 added NO bytes to the save format (no save break, no protocol bump).
         assert_eq!(back.carts[0].data.breach, 0.0);
+        assert_eq!(back.carts[0].data.run_up, 0, "the Gate's run-up count is not saved");
+        assert!(!back.carts[0].data.was_ridden, "nor whether it was ridden");
     }
 
     #[test]
@@ -8386,10 +8499,10 @@ mod tests {
         let dir = world_dir("w");
         fs::create_dir_all(&dir).unwrap();
         save_world_meta("w", &WorldMeta::new("w")).unwrap();
-        // Cut `rig_clips` mid-length-prefix (the fifteen `Option`s after it are one
-        // byte each, so 16 lands one byte into its prefix).
+        // Cut `rig_clips` mid-length-prefix (the sixteen `Option`s after it are one
+        // byte each, so 17 lands one byte into its prefix).
         let mut bytes = bincode::serialize(&minimal_world_save_for_tests(9)).unwrap();
-        bytes.truncate(bytes.len() - 16);
+        bytes.truncate(bytes.len() - 17);
         fs::write(dir.join("world.dat"), &bytes).unwrap();
 
         let mut world = World::new();
@@ -8508,13 +8621,13 @@ mod tests {
         // Accepted c280f41f wrote 52 fields, layout revision 0, footer 52.
         // Its last field was rig_clips; the later optional positional fields are
         // local_personal, quest_world, worldgen_version, authority_clock, block_authors, region_use, plan_builds, plot_succession, site_boards, weather_clear_until, player_offhands, places, plan_keep, plan_makers and plan_marks. No new nested mob carrier enters this fixture.
-        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 67, "re-find the known 52-field fixture if another field appends");
+        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 68, "re-find the known 52-field fixture if another field appends");
         let mut save = minimal_world_save_for_tests(9);
         save.rig_clips = vec![crate::anim_set::AnimClip::Bounce];
         assert!(save.saved_mobs.is_empty());
         assert!(save.local_personal.is_none());
-        let appended_none = bincode::serialize(&(&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession, &save.site_boards, &save.weather_clear_until, &save.player_offhands, &save.places, &save.plan_keep, &save.plan_makers, &save.plan_marks)).unwrap();
-        assert_eq!(appended_none, [0; 15], "the fifteen appended optional fields each encode None as one byte");
+        let appended_none = bincode::serialize(&(&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession, &save.site_boards, &save.weather_clear_until, &save.player_offhands, &save.places, &save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates)).unwrap();
+        assert_eq!(appended_none, [0; 16], "the sixteen appended optional fields each encode None as one byte");
         let mut bytes = bincode::serialize(&save).unwrap();
         assert!(bytes.ends_with(&appended_none));
         bytes.truncate(bytes.len() - appended_none.len());
@@ -8617,6 +8730,10 @@ mod tests {
         });
         save.plan_makers = Some(crate::plan_tables::SavedTable { rows: vec![6, 6, 6] });
         save.plan_marks = Some(crate::plan_tables::SavedTable { rows: vec![7, 7] });
+        save.gates = Some(crate::gates::SavedGates {
+            lines: vec![crate::gates::SavedLine { x: 9, y: 64, z: 9, destination: [8; 32], ordinal: 2 }],
+            next_ordinal: 3,
+        });
         save
     }
 
@@ -8627,8 +8744,9 @@ mod tests {
         let save = save_with_populated_tail(seed);
         let mut expected = save_with_populated_tail(seed);
         let mut body = bincode::serialize(&save).unwrap();
-        for index in (n + 1..=67).rev() {
+        for index in (n + 1..=68).rev() {
             let len = match index {
+                68 => { expected.gates = None; bincode::serialize(&save.gates).unwrap().len() }
                 67 => { expected.plan_marks = None; bincode::serialize(&save.plan_marks).unwrap().len() }
                 66 => { expected.plan_makers = None; bincode::serialize(&save.plan_makers).unwrap().len() }
                 65 => { expected.plan_keep = None; bincode::serialize(&save.plan_keep).unwrap().len() }
@@ -8645,7 +8763,7 @@ mod tests {
                 54 => { expected.quest_world = None; bincode::serialize(&save.quest_world).unwrap().len() }
                 53 => { expected.local_personal = None; bincode::serialize(&save.local_personal).unwrap().len() }
                 52 => { expected.rig_clips = Vec::new(); bincode::serialize(&save.rig_clips).unwrap().len() }
-                other => panic!("fixture only knows fields 52..=67, not {other}"),
+                other => panic!("fixture only knows fields 52..=68, not {other}"),
             };
             body.truncate(body.len() - len);
         }
@@ -8684,7 +8802,7 @@ mod tests {
     /// none carries the new block id, so the older footers lose nothing.
     #[test]
     fn footer_72_71_and_70_saves_from_before_cobbled_deepslate_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 81, "the build under test writes footer 81");
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 83, "the build under test writes footer 83");
         // Footer 73 twice: main 0.2.42's (63 fields + revision 10) and Tier 3 S1's dev save
         // (64 fields + revision 9); both decode through the table's two counts.
         for (version, fields) in [(73u32, 63u32), (73, 64), (72, 63), (71, 63), (70, 62)] {
@@ -8756,7 +8874,9 @@ mod tests {
         save.plan_keep = None;
         save.plan_makers = None;
         save.plan_marks = None;
+        save.gates = None;
         let mut old = bincode::serialize(&save).unwrap();
+        assert_eq!(old.pop(), Some(0), "an absent field 68 is one None byte");
         assert_eq!(old.pop(), Some(0), "an absent field 67 is one None byte");
         assert_eq!(old.pop(), Some(0), "an absent field 66 is one None byte");
         assert_eq!(old.pop(), Some(0), "an absent field 65 is one None byte");

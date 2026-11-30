@@ -36,6 +36,10 @@ mod folio; // Tier 3 S11 H3b-1 — the folio (captures, gifts, plaque copies) an
 mod plan_file_action; // Tier 3 S11 H3b-2 — the Plan file actions checked when they happen: the picker's request, the worker's check, the two limits, a derivative through file and folio, a named copy.
 mod refused_marks; // Tier 3 S11 H4 — plans_from_outside and the refused marks at a folio draw, a file open and a plaque (decisions 11, 12).
 mod plan_file; // Tier 3 S11 H3a — the `.axeplan` file and the admission path: no text, no title hash, the bounds, marks dropped not refused, parents verified elsewhere.
+mod gates; // Tier 3 S12a J1a — the lines (field 68): one working arch, ordinals, the scrubs, a `--no-lend` host, both layouts.
+pub(crate) mod gate_join; // Tier 3 S12a J2 — a Gate join at the far host: who is seated (D6) and where they arrive (D7).
+mod gate_travel; // Tier 3 S12a J3b-1 — riding a line out and home: the departure check, the Transit, the crossing at Ready.
+mod gate_trigger; // Tier 3 S12a J3a — the arch's layout as one unit, and the trigger in the cart tick (D11).
 mod plan_tables; // Tier 3 S11 — the two Plan tables (fields 66, 67): capture's mark and maker row, Save As, the cap, asleep, digest, export, import, handover.
 mod main_merge_save; // main 0.2.42 merged into Tier 3 — main's footer-73 save (63 fields, Cobbled Deepslate) and Tier 3's dev 73 both open; format 78.
 mod plan_keep_export; // Tier 3 S6a — the keep at the export funnel: the author preflight, the rewrite, export and import.

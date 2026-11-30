@@ -189,6 +189,18 @@ pub enum PacketType {
     /// (a body, or `None` for closed), sent to the player who opened it and to nobody else.
     /// Tag 81 is held for the Plan upload (Tier 3 S6).
     HearthView = 82,
+    /// Server → Client only (protocol v109, Tier 3 S12a): the lines in this joiner's pushed columns
+    /// (`gates_wire::GateStatePacket`), the lamp per viewer and a `has_line` bit only: never a persona,
+    /// a runtime key or a pet name (decision D5). The first packet of every connection is a full
+    /// snapshot, then changed-only views and `gone` entries, numbered with the joiner's own `seq`. A
+    /// server never acts on one a client sends.
+    GateState = 83,
+    /// Server → Client only (protocol v109, Tier 3 S12a, D11): this joiner's cart entered the buffer of
+    /// the working arch whose line names it, after a full run-up (`gates_wire::GateEnteredPacket`, the
+    /// keystone's cell and nothing else). Sent only to the rider, and only while its lamp there is
+    /// `LitForYou` (D3, D5): a rider the line does not name hears nothing. A server never acts on one a
+    /// client sends.
+    GateEntered = 84,
 }
 
 /// The payload of [`PacketType::KeepPass`]: the Keep's runtime public key and the
@@ -291,9 +303,16 @@ pub struct JoinRequestPacket {
     /// know the world's generator, so the host looks up its world's here
     /// (`hosted_server::joiner_worldgen_fingerprint`); a generator missing
     /// from the list reads as a mismatch (the host pushes real chunks).
-    /// APPEND-ONLY: stays last.
     #[serde(default)]
     pub generator_fingerprints: Vec<GeneratorFingerprint>,
+    /// v109 (Tier 3 S12a, D6): this join is a ride through a Gate Arch. A claim only: the host
+    /// seats it only when the verified rider is one of its current Kin/Kith contacts and its
+    /// working arch names that rider (`gates::line_for_rider`); anything else, a guest included,
+    /// is refused with [`crate::gates::NO_LINE`], whatever the cause. A seated Gate join arrives
+    /// standing under the arch (D7). It carries nothing else: no items, no other persona.
+    /// `false` is a plain join, untouched. APPEND-ONLY: stays last.
+    #[serde(default)]
+    pub via_gate: bool,
 }
 
 /// One terrain generator's fingerprint a joiner announces
@@ -3265,7 +3284,21 @@ pub struct ServerAnnouncePacket {
 ///   row's credit tag gains the values 2 and 3 (a mark follows). Every packet, pack and window
 ///   that carries an `Item::Plan` body can hold one, which a v107 peer cannot decode, so the bump
 ///   refuses it at join. A version-1 Plan and an unmarked plaque row encode exactly as in v107.
-pub const PROTOCOL_VERSION: u32 = 108;
+/// - v109 (2026-11-29, Tier 3 S12a, the Gate: S12a's one bump; its later steps extend it in place): blocks
+///   386 (`GATE_ARCH`) and 387 (`SIGNAL_LAMP`), which a v108 peer would read as unknown; and packet 83,
+///   `GateState`, server to client (`gates_wire::GateStatePacket { seq, full, arches, gone }`, at most 64
+///   of each list per packet): the lines in the joiner's pushed columns, each a cell, a lamp
+///   (`Dark | Lit | LitForYou`, per viewer: `LitForYou` only to the viewer whose verified persona the
+///   working arch names while it is a current Kin/Kith contact of the host) and a `has_line` bit. Never
+///   a persona, a runtime key or a pet name. The first packet of a connection is the one full snapshot,
+///   then changed-only. `JoinRequestPacket` gains trailing `via_gate: bool` (D6): a Gate join, seated
+///   only when the verified rider is a current Kin/Kith contact of the host and its working arch names
+///   them, else refused with `gates::NO_LINE` (one sentence for every cause); seated, it arrives under
+///   the arch (D7). Packet 84, `GateEntered`, server to client (`gates_wire::GateEnteredPacket { x, y,
+///   z }`, the keystone): the joiner's cart entered the buffer of the working arch whose line names it
+///   after a full run-up (D11), sent to that rider only and only while its lamp is `LitForYou`. A v108
+///   peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 109;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3351,6 +3384,8 @@ pub fn deserialize_header(data: &[u8]) -> Option<(PacketType, &[u8])> {
         79 => PacketType::RegionPeople,
         80 => PacketType::PlaceState,
         82 => PacketType::HearthView,
+        83 => PacketType::GateState,
+        84 => PacketType::GateEntered,
         _ => return None,
     };
     Some((tag, &data[1..]))
@@ -3485,7 +3520,8 @@ mod tests {
         // main v103 — 0.2.43: ToolType::Spyglass (tool byte 13), InputPacket.spyglass_raised, player_flags::SIGHTING (0x20).
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
-        assert_eq!(super::PROTOCOL_VERSION, 108);
+        // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
+        assert_eq!(super::PROTOCOL_VERSION, 109);
     }
 
     #[test]
@@ -4278,7 +4314,8 @@ mod tests {
         // main v103 (0.2.43): ToolType::Spyglass (tool byte 13), InputPacket.spyglass_raised, player_flags::SIGHTING (0x20).
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
-        assert_eq!(PROTOCOL_VERSION, 108);
+        // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
+        assert_eq!(PROTOCOL_VERSION, 109);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -5051,7 +5088,9 @@ mod tests {
         assert_eq!(deserialize_header(&[80, 0]).map(|(p, _)| p), Some(PacketType::PlaceState), "the Places (v102)");
         assert_eq!(deserialize_header(&[81, 0]), None, "tag 81 is held for the Plan upload");
         assert_eq!(deserialize_header(&[82, 0]).map(|(p, _)| p), Some(PacketType::HearthView), "the Hearth window (v102)");
-        assert_eq!(deserialize_header(&[83, 0]), None, "no tag after the Hearth window");
+        assert_eq!(deserialize_header(&[83, 0]).map(|(p, _)| p), Some(PacketType::GateState), "the lines (v109)");
+        assert_eq!(deserialize_header(&[84, 0]).map(|(p, _)| p), Some(PacketType::GateEntered), "a ride through the Gate (v109)");
+        assert_eq!(deserialize_header(&[85, 0]), None, "no tag after the Gate");
     }
 
     /// The Keep's return pass (tag 78): 64 bytes after the tag, host key then secret, and
@@ -5479,6 +5518,7 @@ mod tests {
             ws_host: String::new(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         let bytes = serialize_packet(PacketType::JoinRequest, &req);
         let (ptype, payload) = deserialize_header(&bytes).unwrap();
@@ -5545,6 +5585,7 @@ mod tests {
             ws_host: "play.example.org:6767".to_string(),
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+            via_gate: false,
         };
         let bytes = serialize_packet(PacketType::JoinRequest, &req);
         let (_ptype, payload) = deserialize_header(&bytes).unwrap();

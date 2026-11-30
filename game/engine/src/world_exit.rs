@@ -593,6 +593,8 @@ impl crate::GameState {
             self.show_save_failed(&why);
             return false;
         }
+        // Tier 3 S12a (D11) — a gate event not acted on belongs to the world being left.
+        self.gate_trigger = None;
         // The crash-recovery copy: dropped only once a save superseded it or
         // the player chose to discard a session whose autosave nothing guards —
         // never by a close or a lost connection.

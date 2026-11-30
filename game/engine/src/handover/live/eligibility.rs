@@ -327,6 +327,10 @@ pub fn neutralise(save: &mut WorldSave, source_npub: &str) -> Result<(), Refusal
     // is never mapped to the source's npub (it proves nobody): a seat's first capture becomes anonymous and
     // a seat's claim goes. Field 67 (`plan_marks`) names nobody.
     crate::plan_tables::neutralise(&mut save.plan_makers);
+    // Tier 3 S12a field 68 (`gates`, D14): each line names the source host's contact. The transfer copy
+    // carries none (the receiver's checkpoint refuses a copy that still does). O-5: a moved world drops its
+    // lines.
+    crate::gates::scrub(&mut save.gates);
     // Tier 3 S6a field 65 (`plan_keep`, the keep): Plan bodies by marker and plaque bindings by cell. It
     // names no seat, so there is nothing to map here; but a load keeps its blobs unread, so a body may name
     // an author: the pack washes it before anything is written (`checkpoint::pack_snapshot`, review

@@ -51,6 +51,10 @@ pub enum Readiness {
 /// Not signed in — there is no persona to be attested by, and no identity to
 /// join as.
 pub const NOT_SIGNED_IN: &str = "Sign in with your Signet persona to play online.";
+
+/// The device could not make or load its runtime key for online play (a toast, the lobby notice, and a
+/// crossing's reason on the Travelling screen). A constant here so the money-word lint reaches it (m9).
+pub const NO_ONLINE_KEY: &str = "This device couldn't prepare its online key.";
 /// Signed in, but the stored bunker session could not be restored, so nothing
 /// can ask the phone for the one tap.
 pub const NO_SIGNER: &str =
@@ -418,6 +422,10 @@ pub enum OnlineIntent {
         /// Empty for a contact call, which carries no invite; see
         /// [`join_relays`].
         relays: Vec<String>,
+        /// Tier 3 S12a (D1, D6) — a Gate crossing: the host rode a line out of its own world. The join
+        /// request says so (`JoinRequestPacket::via_gate`), and `Ready` asks `join_rules::crossing_at_ready`
+        /// (railway travel too, never a handover). `false` for every other join.
+        via_gate: bool,
     },
 }
 
@@ -751,6 +759,7 @@ mod tests {
             invite: None,
             display_name: "Rowan".to_string(),
             relays: relays.clone(),
+            via_gate: false,
         };
         match intent {
             OnlineIntent::Join { relays: carried, .. } => assert_eq!(carried, relays),
@@ -869,6 +878,7 @@ mod tests {
                 invite: None,
                 display_name: "Rowan".to_string(),
                 relays: Vec::new(),
+                via_gate: false,
             },
             started: Instant::now(),
             rx,

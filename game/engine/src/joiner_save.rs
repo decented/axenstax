@@ -812,6 +812,11 @@ impl JoinerSave {
         sp.awaiting_reattach = true;
     }
 
+    /// Whether the life this record holds is over (it is restored dead, to its death screen).
+    pub(crate) fn is_dead(&self) -> bool {
+        self.health <= 0.0
+    }
+
     /// Restore the vitals onto joiner `sp`'s body, and the save's obligation
     /// history onto its session (`ServerPlayer::obligations`: an incomplete
     /// save makes the session incomplete, keeping a cause already there). Its
@@ -819,7 +824,7 @@ impl JoinerSave {
     pub fn restore_vitals(&self, sp: &mut crate::server::ServerPlayer, calendar_id: [u8; 16]) {
         sp.combat.health = self.health;
         sp.combat.hunger = self.hunger;
-        sp.combat.dead = self.health <= 0.0;
+        sp.combat.dead = self.is_dead();
         sp.death_handled = sp.combat.dead;
         sp.slept_night = (self.calendar_id == calendar_id)
             .then_some(self.slept_night)
@@ -2044,8 +2049,8 @@ mod quest_codec_tests {
         assert!(selected.quest_world.is_none());
         let mut body = bincode::serialize(&selected).unwrap();
         // A real footer-55 writer stopped at 53 fields (`local_personal`): none of
-        // `quest_world`, `worldgen_version`, `authority_clock`, `block_authors`, `region_use`, `plan_builds`, `plot_succession`, `site_boards`, `weather_clear_until`, `player_offhands`, `places`, `plan_keep`, `plan_makers` or `plan_marks`, one `None` byte each, was written.
-        let appended = bincode::serialize(&(&selected.quest_world, &selected.worldgen_version, &selected.authority_clock, &selected.block_authors, &selected.region_use, &selected.plan_builds, &selected.plot_succession, &selected.site_boards, &selected.weather_clear_until, &selected.player_offhands, &selected.places, &selected.plan_keep, &selected.plan_makers, &selected.plan_marks)).unwrap(); assert_eq!(appended, [0; 14]);
+        // `quest_world`, `worldgen_version`, `authority_clock`, `block_authors`, `region_use`, `plan_builds`, `plot_succession`, `site_boards`, `weather_clear_until`, `player_offhands`, `places`, `plan_keep`, `plan_makers`, `plan_marks` or `gates`, one `None` byte each, was written.
+        let appended = bincode::serialize(&(&selected.quest_world, &selected.worldgen_version, &selected.authority_clock, &selected.block_authors, &selected.region_use, &selected.plan_builds, &selected.plot_succession, &selected.site_boards, &selected.weather_clear_until, &selected.player_offhands, &selected.places, &selected.plan_keep, &selected.plan_makers, &selected.plan_marks, &selected.gates)).unwrap(); assert_eq!(appended, [0; 15]);
         assert!(body.ends_with(&appended)); body.truncate(body.len() - appended.len());
         body.extend_from_slice(&55u32.to_le_bytes()); body.extend_from_slice(&crate::save_format::SAVE_FOOTER_MAGIC);
         let (old, partial) = crate::save::read_world_save_reporting(&body).unwrap();

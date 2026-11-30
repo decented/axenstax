@@ -201,7 +201,7 @@ fn old_saves_and_unused_offhands_load_empty() {
     file.player_offhands = Some(vec![SavedSlot::Block { block_id: crate::block::TORCH, count: 5 }]);
     let mut bytes = bincode::serialize(&file).unwrap();
     let tail = bincode::serialize(&file.player_offhands).unwrap().len();
-    bytes.truncate(bytes.len() - tail - 4); // and the absent Places, keep and two Plan table fields, one None byte each
+    bytes.truncate(bytes.len() - tail - 5); // and the absent Places, keep, two Plan table and lines fields, one None byte each
     bytes.extend_from_slice(&crate::save_format::footer_bytes(70));
     let (old, ..) = crate::save::read_world_save_reporting(&bytes).expect("a footer-70 save opens");
     assert!(old.player_offhands.is_none());
@@ -285,6 +285,7 @@ fn legacy_single_player_save_synthesises_one_player_entry() {
         plan_keep: None,
         plan_makers: None,
         plan_marks: None,
+        gates: None,
     };
 
     // Round-trip via bincode to mimic the on-disk path. Defensive: a
@@ -916,14 +917,14 @@ fn flower_micro_model_survives_save_load() {
 /// before all three face tables. Encode the actual appended fields rather
 /// than guessing their size; nested fixed tuples add no bincode length prefix.
 fn pre_overlay_world_save_bytes(full: &WorldSave) -> Vec<u8> {
-    assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 67, "re-find the appended suffix if another world field is added");
+    assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 68, "re-find the appended suffix if another world field is added");
     assert!(full.face_overlays.is_empty() && full.face_blueprints.is_empty() && full.face_blueprint_blanks.is_empty());
     assert!(full.local_personal.is_none() && full.quest_world.is_none() && full.authority_clock.is_none() && full.block_authors.is_none() && full.region_use.is_none() && full.plan_builds.is_none() && full.plot_succession.is_none() && full.site_boards.is_none() && full.weather_clear_until.is_none() && full.player_offhands.is_none() && full.places.is_none() && full.plan_keep.is_none() && full.plan_makers.is_none() && full.plan_marks.is_none());
     let suffix = bincode::serialize(&(
         (&full.face_overlays, &full.face_blueprints, &full.face_blueprint_blanks, &full.workshop, &full.carts, &full.graves, &full.waypoints, &full.block_meta),
         (&full.power_devices, &full.signs, &full.item_frames, &full.locked_slots, &full.hostile_acts, &full.rigs, &full.exhibits, &full.composters),
         (&full.saved_mobs, &full.satoshi, &full.dispensers, &full.rig_clips, &full.local_personal, &full.quest_world, &full.worldgen_version, &full.authority_clock, &full.block_authors, &full.region_use, &full.plan_builds, &full.plot_succession, &full.site_boards, &full.weather_clear_until, &full.player_offhands, &full.places),
-        (&full.plan_keep, &full.plan_makers, &full.plan_marks),
+        (&full.plan_keep, &full.plan_makers, &full.plan_marks, &full.gates),
     )).expect("encode the actual appended suffix");
     let mut bytes = bincode::serialize(full).expect("serialize WorldSave");
     assert!(bytes.ends_with(&suffix), "the retained old fields must precede the exact appended suffix");
@@ -1344,6 +1345,9 @@ fn cart_mid_line_survives_save_load_round_trip() {
         // CA4 — transient breach accumulator (`#[serde(skip)]`); not persisted,
         // restores to 0.0 regardless. Fresh cart has none.
         breach: 0.0,
+        // Tier 3 S12a (D11) — the run-up count is ephemeral too.
+        run_up: 0,
+        was_ridden: false,
     };
     src_ecs.spawn((
         crate::entity::Position(cart::cell_centre(original.cell)),

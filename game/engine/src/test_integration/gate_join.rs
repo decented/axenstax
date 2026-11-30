@@ -1,0 +1,742 @@
+//! Tier 3 S12a step J2 — a Gate join (`JoinRequestPacket::via_gate`) at the far host: who is seated (D6),
+//! and where they arrive (D7). On a real lending host (`lent_world`): an owning host with screen seats is the
+//! `--no-lend` bridge, where the Gate is off (J1a's `a_no_lend_host_has_no_gate`), and a dedicated server
+//! has no host seat to set a line; both refuse every Gate join, even over a saved line naming the rider
+//! (`a_gate_join_to_a_dedicated_or_no_lend_server_is_refused`). The arch's column may be evicted, and is
+//! read through.
+//!
+//! The near end (the rider's own arch and lamp, the departure) is the rider's client's (J3b); the trigger is
+//! the cart's (J3a). These tests send the Gate join itself.
+
+use crate::comms::Tier;
+use crate::contacts::{Contact, SignetBlocks};
+use crate::gates::{self, Cell};
+use crate::hosted_server::tests::{send_signed_join_via, InitialPackets};
+use crate::hosted_server::{HostedServer, RemoteTransport};
+use crate::protocol::{self, PacketType};
+use crate::save::WorldsRootGuard;
+use crate::sim_lend::OwnedSimParts;
+use crate::transport::{ChannelClientTransport, ClientTransport as _, ServerTransport as _};
+use crate::world::World;
+use glam::Vec3;
+
+/// The rider's secret key, and another contact's.
+pub(crate) const RIDER: [u8; 32] = [0x5A; 32];
+pub(crate) const OTHER: [u8; 32] = [0x5B; 32];
+const NOT_NEEDED: crate::online_admission::Approvals = crate::online_admission::Approvals::NotNeeded;
+/// The host's own seat (local seat 0 of the machine that owns the world).
+const HOST_SEAT: gates::Seat = gates::Seat { slot: 0, local_seats: 1 };
+/// The arch's buffer cell of track, high above any terrain.
+const BUFFER: Cell = (30, 120, -13);
+
+pub(crate) fn persona_of(secret: [u8; 32]) -> [u8; 32] {
+    nostr::Keys::new(nostr::SecretKey::from_slice(&secret).unwrap()).public_key().to_bytes()
+}
+
+pub(crate) fn contact(secret: [u8; 32], tier: Tier) -> Contact {
+    Contact {
+        pubkey: persona_of(secret),
+        display_name: Some("a pet name".into()),
+        tier,
+        scope: crate::contacts::Scope::Own,
+        runtime_pubkey: Some([0xC7; 32]),
+        added_via: crate::contacts::AddedVia::Paste,
+        added_at: 1_700_000_000,
+        last_joined: None,
+    }
+}
+
+/// The host's book reaches its server as the game loop pushes it.
+pub(crate) fn push(hs: &mut HostedServer, book: &[Contact], blocks: SignetBlocks) {
+    crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &blocks, &NOT_NEEDED);
+}
+
+pub(crate) fn known() -> SignetBlocks {
+    SignetBlocks::Known(Vec::new())
+}
+
+/// A lending host (the shape a host has: an owning host with screen seats is the `--no-lend` bridge, where
+/// the Gate is off): its world lent to its server for every tick.
+pub(crate) fn start_lent(name: &str) -> (HostedServer, OwnedSimParts) {
+    let (mut hs, host) = super::lent_world::start_prepared_lent(name);
+    hs.server.difficulty = crate::survival::Difficulty::Peaceful;
+    (hs, host)
+}
+
+/// An arch as R-J1a-1 has it, with `buffer` its cell of track: a stone floor, a straight run-up of 16
+/// track cells along -z into the buffer, two posts across the track, the keystone (the Gate Arch) at
+/// buffer + (0, 3, 0) with the two cells between clear, and the lamp beside the first run-up cell.
+/// Returns the keystone. J3a's layout check (`gates::layout_of`) accepts exactly this, with 16 run-up cells.
+pub(crate) fn build_arch(w: &mut World, (x, y, z): Cell) -> Cell {
+    for dz in -18..=2 {
+        for dx in -2..=2 {
+            w.set_block(x + dx, y - 1, z + dz, crate::block::STONE);
+            for dy in 0..=5 {
+                w.set_block(x + dx, y + dy, z + dz, crate::block::AIR);
+            }
+        }
+    }
+    for dz in -16..=0 {
+        w.set_block(x, y, z + dz, crate::rail::TRACK);
+    }
+    for dy in 0..=3 {
+        w.set_block(x - 1, y + dy, z, crate::block::STONE);
+        w.set_block(x + 1, y + dy, z, crate::block::STONE);
+    }
+    w.set_block(x, y + 3, z, crate::block::GATE_ARCH);
+    w.set_block(x + 1, y, z - 16, crate::block::SIGNAL_LAMP);
+    let keystone = (x, y + 3, z);
+    assert_eq!(gates::buffer_of(keystone), (x, y, z));
+    keystone
+}
+
+/// The host's seat sets the line at `keystone` to `secret`'s persona, through the one setter.
+pub(crate) fn set_line(w: &mut World, keystone: Cell, secret: [u8; 32], book: &[Contact]) {
+    crate::gates_host::set_line_from_book(w, HOST_SEAT, keystone, &persona_of(secret), book, &[], &NOT_NEEDED)
+        .expect("the host sets a line to a Kin contact");
+}
+
+/// Where a body stands on the buffer under the arch.
+fn under_arch(buffer: Cell) -> Vec3 {
+    Vec3::new(buffer.0 as f32 + 0.5, buffer.1 as f32, buffer.2 as f32 + 0.5)
+}
+
+/// What a join came to: seated (its initial packets) or refused (the reason and the JoinReject's bytes).
+pub(crate) enum Outcome {
+    Seated(Box<Seated>),
+    Refused { reason: String, packet: Vec<u8> },
+}
+
+pub(crate) struct Seated {
+    accept: protocol::JoinAcceptPacket,
+    sync: Option<protocol::InventorySyncPacket>,
+    personal: Option<protocol::PersonalSnapshot>,
+}
+
+impl Seated {
+    pub(crate) fn slot(&self) -> usize {
+        self.accept.player_index as usize
+    }
+    pub(crate) fn spawn(&self) -> Vec3 {
+        Vec3::new(self.accept.spawn_x, self.accept.spawn_y, self.accept.spawn_z)
+    }
+}
+
+impl Outcome {
+    pub(crate) fn seated(self) -> Seated {
+        match self {
+            Outcome::Seated(s) => *s,
+            Outcome::Refused { reason, .. } => panic!("refused: {reason}"),
+        }
+    }
+    pub(crate) fn refused(self) -> (String, Vec<u8>) {
+        match self {
+            Outcome::Refused { reason, packet } => (reason, packet),
+            Outcome::Seated(s) => panic!("seated on slot {}", s.slot()),
+        }
+    }
+}
+
+pub(crate) fn outcome(client: &ChannelClientTransport) -> Outcome {
+    let (mut accept, mut sync, mut personal) = (None, None, None);
+    while let Some(pkt) = client.try_recv_from_server() {
+        match protocol::deserialize_header(&pkt) {
+            Some((PacketType::JoinReject, body)) => {
+                let reason = protocol::safe_deserialize::<protocol::JoinRejectPacket>(body).unwrap().reason;
+                return Outcome::Refused { reason, packet: pkt.to_vec() };
+            }
+            Some((PacketType::JoinAccept, body)) => accept = Some(protocol::safe_deserialize(body).unwrap()),
+            Some((PacketType::InventorySync, body)) if sync.is_none() => sync = Some(protocol::safe_deserialize(body).unwrap()),
+            Some((PacketType::PersonalSync, body)) => {
+                if let protocol::PersonalSyncPacket::Snapshot(s) = protocol::safe_deserialize(body).unwrap()
+                    && personal.is_none()
+                {
+                    personal = Some(s);
+                }
+            }
+            _ => {}
+        }
+    }
+    Outcome::Seated(Box::new(Seated { accept: accept.expect("neither JoinAccept nor JoinReject"), sync, personal }))
+}
+
+/// A signed join by `secret` over a bound transport (a twin could be replaced), through one lent tick; a
+/// seated join installs its personal state as a real client does.
+pub(super) fn join(
+    hs: &mut HostedServer,
+    host: &mut OwnedSimParts,
+    secret: [u8; 32],
+    binding: u8,
+    via_gate: bool,
+) -> (ChannelClientTransport, Outcome) {
+    let client = hs.attach_test_remote_with_binding(Some([binding; 32]));
+    send_signed_join_via(&client, secret, Some([binding; 32]), via_gate);
+    host.lend_tick(hs);
+    let out = outcome(&client);
+    if let Outcome::Seated(s) = &out {
+        let initial = InitialPackets {
+            accept: s.accept.clone(),
+            sync: s.sync.clone().expect("the join's Sync1"),
+            personal: s.personal.clone().expect("the join's Personal2"),
+        };
+        crate::hosted_server::tests::install_initial_personal(hs, &client, &initial, |hs| host.lend_tick(hs));
+    }
+    (client, out)
+}
+
+/// What the rider's client shows for a refusal's bytes: a real `RemoteClient` reading them.
+fn shown(packet: &[u8]) -> String {
+    let (srv, client) = crate::transport::channel_pair();
+    let mut rc = crate::remote_client::RemoteClient::from_transport(
+        Box::new(client),
+        crate::remote_client::build_join_request_guest("Rider", 0),
+        None,
+    );
+    srv.send_to_client(packet);
+    rc.poll();
+    match &rc.state {
+        crate::remote_client::ConnectionState::Failed(text) => text.clone(),
+        _ => panic!("the client did not fail"),
+    }
+}
+
+fn holds_persona(hs: &HostedServer, secret: [u8; 32]) -> Vec<usize> {
+    let p = persona_of(secret);
+    (0..hs.server.players.len()).filter(|&i| hs.server.players[i].verified_pubkey == Some(p)).collect()
+}
+
+// ── Who is seated (D6) ──────────────────────────────────────────────
+
+/// D6 — a Gate join is seated only at a host whose working arch names the rider: with no arch, with the
+/// working arch naming someone else, and once the arch naming the rider is broken, it is refused with the
+/// one sentence; while the arch names the rider, it is seated, under that arch. (The rider's own end, its
+/// arch and lamp at home, is the departure's: J3b.)
+#[test]
+fn a_line_needs_an_arch_at_both_ends() {
+    let _g = WorldsRootGuard::new("gate-join-both-ends");
+    let (mut hs, mut host) = start_lent("gate-both-ends");
+    let book = vec![contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kith)];
+    push(&mut hs, &book, known());
+
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 11, true);
+    assert_eq!(out.refused().0, gates::NO_LINE, "no arch in this world");
+
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, OTHER, &book);
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 12, true);
+    assert_eq!(out.refused().0, gates::NO_LINE, "the working arch names somebody else");
+
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let (c, out) = join(&mut hs, &mut host, RIDER, 13, true);
+    let seated = out.seated();
+    assert!(seated.spawn().distance(under_arch(BUFFER)) < 1e-4, "seated, under the arch: {}", seated.spawn());
+    drop(c);
+    host.lend_tick(&mut hs);
+    host.lend_tick(&mut hs);
+
+    host.world.set_block(keystone.0, keystone.1, keystone.2, crate::block::STONE);
+    assert!(gates::working_arch(&host.world).is_none(), "the line went with its arch");
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 14, true);
+    assert_eq!(out.refused().0, gates::NO_LINE, "the arch that named the rider is gone");
+}
+
+/// D6 [R2-m1, R-J1b-1, R-J1b-2] — whatever the cause, a refused Gate join gets the same bytes, and the
+/// rider's client shows the one sentence: the working arch naming somebody else (the control), the rider
+/// not in the host's book, a Ken contact, Signet blocks the host cannot read, and a guest. A refused rider
+/// is never seated as itself.
+#[test]
+fn a_gate_join_from_a_non_contact_gets_the_same_refusal() {
+    let _g = WorldsRootGuard::new("gate-join-same-refusal");
+    let (mut hs, mut host) = start_lent("gate-same-refusal");
+    let keystone = build_arch(&mut host.world, BUFFER);
+    let kin = vec![contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];
+    push(&mut hs, &kin, known());
+
+    let mut packets = Vec::new();
+    // The control: a Kin rider, but the line names OTHER.
+    set_line(&mut host.world, keystone, OTHER, &kin);
+    packets.push(("no arch names the rider", join(&mut hs, &mut host, RIDER, 21, true).1.refused()));
+    set_line(&mut host.world, keystone, RIDER, &kin);
+    assert!(gates::line_for_rider(&host.world, Some(&persona_of(RIDER)), hs.line_contacts_for_test()).is_some());
+
+    push(&mut hs, &[contact(OTHER, Tier::Kin)], known());
+    packets.push(("not in the book", join(&mut hs, &mut host, RIDER, 22, true).1.refused()));
+    push(&mut hs, &[contact(RIDER, Tier::Ken), contact(OTHER, Tier::Kin)], known());
+    packets.push(("a Ken contact", join(&mut hs, &mut host, RIDER, 23, true).1.refused()));
+    push(&mut hs, &kin, SignetBlocks::Unreadable);
+    packets.push(("blocks unreadable", join(&mut hs, &mut host, RIDER, 24, true).1.refused()));
+    push(&mut hs, &kin, known());
+
+    let guest = hs.attach_test_remote();
+    let req = protocol::JoinRequestPacket { via_gate: true, ..crate::remote_client::build_join_request_guest("Rider", 0) };
+    guest.send_to_server(&protocol::serialize_packet(PacketType::JoinRequest, &req));
+    host.lend_tick(&mut hs);
+    packets.push(("a guest", outcome(&guest).refused()));
+
+    let (_, first) = &packets[0];
+    for (cause, (reason, packet)) in &packets {
+        assert_eq!(reason, gates::NO_LINE, "{cause}");
+        assert_eq!(packet, &first.1, "{cause}: the same bytes as every other cause");
+        assert_eq!(shown(packet), gates::NO_LINE, "{cause}: the rider's client shows the one sentence");
+    }
+    assert!(holds_persona(&hs, RIDER).is_empty(), "no refused join was seated as the rider");
+
+    // And the same rider, a Kin contact again with the line naming them, is seated.
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 25, true);
+    let _ = out.seated();
+}
+
+/// D6 [R1-2, R2-m1] — a refused Gate join from a persona already live in the world (over a bound
+/// transport, where a plain join would replace it) leaves the live twin seated and sent nothing, its
+/// sidecar byte for byte, and gives the refused slot no identity. The control: a plain join from the same
+/// persona does replace the twin, so the rig would see a mutation.
+#[test]
+fn a_refused_gate_join_leaves_a_live_twin_and_its_sidecar_untouched() {
+    let _g = WorldsRootGuard::new("gate-join-twin");
+    let (mut hs, mut host) = start_lent("gate-twin");
+    let book = vec![contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, OTHER, &book);
+
+    let (twin_client, out) = join(&mut hs, &mut host, RIDER, 31, false);
+    let twin = out.seated().slot();
+    hs.server.players[twin].inventory.set_slot(7, Some(crate::item::ItemStack::new_block(crate::block::STONE, 5)));
+    hs.server.save_joiner(twin).unwrap();
+    let record = hs.server.joiner_path(persona_of(RIDER));
+    let before = std::fs::read(&record).expect("the twin's sidecar");
+    let (pos, health) = (hs.server.players[twin].player.pos, hs.server.players[twin].combat.health);
+    while twin_client.try_recv_from_server().is_some() {}
+
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 32, true);
+    assert_eq!(out.refused().0, gates::NO_LINE);
+    let refused_slot = hs.server.players.len() - 1;
+    assert_ne!(refused_slot, twin);
+    assert_eq!(holds_persona(&hs, RIDER), vec![twin], "only the twin holds the persona");
+    let sp = &hs.server.players[twin];
+    assert!(sp.connected && sp.is_in_world(), "the twin is still seated");
+    assert_eq!((sp.player.pos, sp.combat.health), (pos, health));
+    assert!(sp.inventory.slot(7).is_some_and(|s| s.count == 5), "its window as it was");
+    let told: Vec<_> = std::iter::from_fn(|| twin_client.try_recv_from_server())
+        .filter(|p| matches!(protocol::deserialize_header(p), Some((PacketType::JoinReject, _))))
+        .collect();
+    assert!(told.is_empty(), "the twin was sent no refusal");
+    assert_eq!(std::fs::read(&record).unwrap(), before, "the sidecar byte for byte");
+
+    // The control: a plain join replaces the twin (and saves its sidecar on the way).
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 33, false);
+    let fresh = out.seated().slot();
+    assert_ne!(fresh, twin);
+    let replaced: Vec<String> = std::iter::from_fn(|| twin_client.try_recv_from_server())
+        .filter_map(|p| match protocol::deserialize_header(&p) {
+            Some((PacketType::JoinReject, body)) => {
+                Some(protocol::safe_deserialize::<protocol::JoinRejectPacket>(body).unwrap().reason)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replaced, vec!["You joined this world again from another connection.".to_string()], "the rig sees a replacement");
+}
+
+/// D6 — a plain join (`via_gate: false`) is untouched: a rider the working arch names arrives where any
+/// join would (its join spawn), not under the arch, and a persona who is not a contact is seated as before.
+#[test]
+fn a_plain_join_is_unchanged() {
+    let _g = WorldsRootGuard::new("gate-join-plain");
+    let (mut hs, mut host) = start_lent("gate-plain");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 41, false);
+    let seated = out.seated();
+    let sp = &hs.server.players[seated.slot()];
+    assert_eq!(sp.player.pos, sp.spawn_pos, "at its join spawn");
+    assert_eq!(seated.spawn(), sp.spawn_pos, "and the client starts there");
+    assert!(seated.spawn().distance(under_arch(BUFFER)) > 2.0, "not under the arch");
+
+    let (_c, out) = join(&mut hs, &mut host, OTHER, 42, false);
+    let seated = out.seated();
+    assert_eq!(hs.server.players[seated.slot()].verified_pubkey, Some(persona_of(OTHER)), "a non-contact is seated as before");
+}
+
+// ── Where a Gate join arrives (D7) ──────────────────────────────────
+
+/// D7 [R2-7] — on a lending host, a seated Gate join's body and its client (the `JoinAccept` position)
+/// stand on the buffer under the arch; everything else is restored as for a plain join of the same record:
+/// the bed spawn, the health, the window (Sync1 equal) and the existing spawn protection. A rider whose
+/// saved life is dead gets no override: restored dead, where a plain join would be.
+#[test]
+fn an_arrival_stands_inside_the_arch_and_keeps_bed_death_and_inventory() {
+    let _g = WorldsRootGuard::new("gate-join-arrival");
+    let (mut hs, mut host) = start_lent("gate-arrival");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let (x, y, z) = BUFFER;
+    let bed = Vec3::new(x as f32 + 2.5, y as f32, z as f32 - 5.5);
+    let leave = |hs: &mut HostedServer, host: &mut OwnedSimParts, c: ChannelClientTransport| {
+        drop(c);
+        host.lend_tick(hs);
+        host.lend_tick(hs);
+    };
+
+    // The record: a window, a bed spawn, a hurt body.
+    let (c, out) = join(&mut hs, &mut host, RIDER, 51, false);
+    let i = out.seated().slot();
+    hs.server.players[i].inventory.set_slot(7, Some(crate::item::ItemStack::new_block(crate::block::STONE, 5)));
+    hs.server.players[i].spawn_pos = bed;
+    hs.server.players[i].combat.health = 8.0;
+    leave(&mut hs, &mut host, c);
+
+    // A plain join of it: the ordinary restore.
+    let (c, out) = join(&mut hs, &mut host, RIDER, 52, false);
+    let plain = out.seated();
+    let p = &hs.server.players[plain.slot()];
+    let (plain_protection, plain_sync) = (p.spawn_protection, plain.sync.clone().unwrap());
+    assert_eq!(p.spawn_pos, bed);
+    assert!(plain.spawn().distance(under_arch(BUFFER)) > 2.0, "a plain join is not put under the arch");
+    leave(&mut hs, &mut host, c);
+
+    // The Gate join of the same record.
+    let (c, out) = join(&mut hs, &mut host, RIDER, 53, true);
+    let gate = out.seated();
+    let sp = &hs.server.players[gate.slot()];
+    assert_eq!(sp.player.pos, under_arch(BUFFER), "the server's body stands on the buffer under the keystone");
+    assert_eq!(gate.spawn(), under_arch(BUFFER), "and so does the client, from its JoinAccept");
+    assert_eq!(sp.spawn_pos, bed, "the bed spawn is its own");
+    assert!((sp.combat.health - 8.0).abs() < 0.01 && !sp.combat.dead, "the health restored");
+    assert_eq!(gate.sync.clone().unwrap(), plain_sync, "the window restored as for a plain join");
+    assert!(sp.inventory.slot(7).is_some_and(|s| s.count == 5));
+    assert_eq!(sp.spawn_protection, plain_protection, "the existing protection, its existing length");
+    assert!(sp.spawn_protection + 3 >= crate::spawn_protection::PROTECTION_TICKS, "armed at the join");
+
+    // A dead life: restored dead, with no override.
+    let i = gate.slot();
+    // It dies at its bed, not under the arch: what a death leaves where the body is would fill the arch's
+    // clear cells, and an arch that is not laid out (J3a's `gates::layout_of`) carries no line.
+    hs.server.players[i].player.pos = bed;
+    hs.server.players[i].combat.health = 0.0;
+    hs.server.players[i].combat.dead = true;
+    host.lend_tick(&mut hs);
+    host.lend_tick(&mut hs);
+    leave(&mut hs, &mut host, c);
+    assert!(gates::layout_valid(&host.world, keystone), "the arch still stands laid out");
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 54, true);
+    let dead = out.seated();
+    let sp = &hs.server.players[dead.slot()];
+    assert!(sp.combat.dead, "restored dead");
+    assert!(dead.spawn().distance(under_arch(BUFFER)) > 2.0, "no override for a dead life: {}", dead.spawn());
+    assert_eq!(sp.spawn_pos, bed);
+}
+
+/// D7 [R2-7] — when no body can stand on the buffer (no ground under it), a seated Gate join arrives where a
+/// plain join would (a fresh rider: its join spawn). The head cell blocked is no longer an arrival case: the
+/// two cells over the buffer are part of the arch's layout (R-J1a-1, J3a's `gates::layout_of`), so a filled
+/// one takes the line out of work and the Gate join is refused like any other. On a lending host whose arch
+/// column the host has streamed out (evicted, read through), the arrival is still under the arch: "not
+/// readable" is not "not loaded".
+#[test]
+fn a_blocked_arrival_falls_back() {
+    let _g = WorldsRootGuard::new("gate-join-blocked");
+    let (mut hs, mut host) = start_lent("gate-blocked");
+    let riders: [[u8; 32]; 2] = [[0x61; 32], [0x62; 32]];
+    let book: Vec<Contact> = riders.iter().map(|s| contact(*s, Tier::Kin)).collect();
+    push(&mut hs, &book, known());
+    let (x, y, z) = BUFFER;
+    // The head cell blocked: the arch is not laid out, so there is no line to arrive by.
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, riders[0], &book);
+    host.world.set_block(x, y + 1, z, crate::block::STONE);
+    assert!(!gates::layout_valid(&host.world, keystone), "the head cell blocked: not laid out");
+    assert!(gates::working_arch(&host.world).is_none(), "the line is out of work");
+    let (_c, out) = join(&mut hs, &mut host, riders[0], 70 + riders[0][0], true);
+    assert_eq!(out.refused().0, gates::NO_LINE, "refused like any other Gate join with no line");
+    // No ground under the buffer: the line works, the body cannot stand there.
+    let what = "no ground under the buffer";
+    let secret = riders[1];
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, secret, &book);
+    host.world.set_block(x, y - 1, z, crate::block::AIR);
+    assert!(gates::working_arch(&host.world).is_some(), "{what}: the line still stands");
+    let (_c, out) = join(&mut hs, &mut host, secret, 70 + secret[0], true);
+    let seated = out.seated();
+    let sp = &hs.server.players[seated.slot()];
+    assert_eq!(sp.player.pos, sp.spawn_pos, "{what}: at its join spawn");
+    assert_eq!(seated.spawn(), sp.spawn_pos, "{what}: and the client starts there");
+    assert!(seated.spawn().distance(under_arch(BUFFER)) > 2.0, "{what}: not under the arch");
+
+    // A lending host, the arch's column streamed out: read through, the arrival stands.
+    drop((hs, host));
+    let (mut hs, mut host) = start_lent("gate-evicted");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
+    assert!(host.world.evict_column(cx, cz), "an edited column is kept when it streams out");
+    assert!(host.world.is_column_evicted(cx, cz));
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 81, true);
+    let seated = out.seated();
+    assert_eq!(seated.spawn(), under_arch(BUFFER), "an evicted column reads through");
+    assert_eq!(hs.server.players[seated.slot()].player.pos, under_arch(BUFFER));
+    assert!(host.world.is_column_evicted(cx, cz), "read through: the join brought nothing back");
+}
+
+/// D6, D7 — nothing in the inventory crosses a Gate: the join request has no field that could carry an
+/// item (its whole shape is pinned here), and a fresh rider arriving by the Gate is given what any fresh
+/// joiner of this world is given, no more.
+#[test]
+fn nothing_in_the_inventory_crosses_a_gate() {
+    let req = crate::remote_client::build_join_request_guest("Rider", 0);
+    // Every field a join request carries. A new one fails to compile here: decide whether it could carry
+    // anything across a Gate before adding it to this list.
+    let protocol::JoinRequestPacket {
+        protocol_version: _,
+        player_name: _,
+        auth_event: _,
+        handle_credential: _,
+        skin_key: _,
+        client_nonce_hex: _,
+        worldgen_version: _,
+        ws_host: _,
+        render_distance: _,
+        generator_fingerprints: _,
+        via_gate,
+    } = req;
+    assert!(!via_gate, "a plain join by default");
+
+    let _g = WorldsRootGuard::new("gate-join-nothing-crosses");
+    let (mut hs, mut host) = start_lent("gate-nothing-crosses");
+    let book = vec![contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 91, true);
+    let gate = out.seated();
+    assert_eq!(gate.spawn(), under_arch(BUFFER), "a Gate arrival");
+    let (_c, out) = join(&mut hs, &mut host, OTHER, 92, false);
+    let plain = out.seated();
+    assert_eq!(gate.sync, plain.sync, "the same window a fresh plain joiner is given");
+}
+
+// ── A server that is not a lending home host (D6, D13) ──────────────
+
+/// A world on disk, `name`, holding a whole arch at `BUFFER` whose saved line names RIDER, saved by its owner.
+fn saved_world_naming_the_rider(name: &str, book: &[Contact]) -> Cell {
+    let mut h = super::plan_keep_save::fresh(name);
+    let keystone = build_arch(&mut h.server.world, BUFFER);
+    set_line(&mut h.server.world, keystone, RIDER, book);
+    h.server.try_save().unwrap();
+    keystone
+}
+
+/// A signed join by `secret` to an owning server (it ticks itself), through one tick; a seated join
+/// installs its personal state as a real client does.
+fn join_owned(hs: &mut HostedServer, secret: [u8; 32], binding: u8, via_gate: bool) -> (ChannelClientTransport, Outcome) {
+    let client = hs.attach_test_remote_with_binding(Some([binding; 32]));
+    send_signed_join_via(&client, secret, Some([binding; 32]), via_gate);
+    hs.tick();
+    let out = outcome(&client);
+    if let Outcome::Seated(s) = &out {
+        let initial = InitialPackets {
+            accept: s.accept.clone(),
+            sync: s.sync.clone().expect("the join's Sync1"),
+            personal: s.personal.clone().expect("the join's Personal2"),
+        };
+        crate::hosted_server::tests::install_initial_personal(hs, &client, &initial, |hs| hs.tick());
+    }
+    (client, out)
+}
+
+/// Every packet 84 (the Gate ride) `client` was sent.
+fn rides_told(client: &ChannelClientTransport) -> usize {
+    let mut n = 0;
+    while let Some(pkt) = client.try_recv_from_server() {
+        if matches!(protocol::deserialize_header(&pkt), Some((PacketType::GateEntered, _))) {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Seat joiner `slot` of an owning server on a fresh cart at the start of the run-up into `BUFFER`, set it
+/// off towards the arch (+z), and let the server roll it until it stops.
+fn ride_the_run_up(hs: &mut HostedServer, slot: usize) {
+    let start = (BUFFER.0, BUFFER.1, BUFFER.2 - 16);
+    let id = crate::cart::spawn_cart(&mut hs.server.ecs, start);
+    let server = &mut hs.server;
+    server.players[slot].riding = Some(id);
+    crate::riding::mount(&mut server.ecs, id, &mut server.players[slot].ride);
+    assert_eq!(crate::cart::dispatch_cart(&mut server.ecs, &mut server.world, start, Vec3::Z), Some(id));
+    for _ in 0..400 {
+        hs.tick();
+        if hs.server.ecs.get::<&crate::cart::CartData>(id).unwrap().speed <= 0.0 {
+            break;
+        }
+    }
+    assert_eq!(hs.server.ecs.get::<&crate::cart::CartData>(id).unwrap().cell, BUFFER, "the cart rolled the run-up to the arch");
+}
+
+/// D6, D13 (M1) — only a lending home host honours a line. A dedicated server (no host seat) and an owning
+/// `--no-lend` host (a BRIDGE), each opening a saved world whose working arch names the rider and given a
+/// book where the rider is Kin, refuse the rider's Gate join with the one sentence and seat nothing; a
+/// plain join by the same rider is seated, and its ride over the run-up into that arch is told nothing
+/// (no packet 84). The dedicated server's own world does keep the line (a working arch naming the rider,
+/// the lamp's predicate true), so the refusal is the explicit check, not an empty book or a sleeping world.
+#[test]
+fn a_gate_join_to_a_dedicated_or_no_lend_server_is_refused() {
+    let _g = WorldsRootGuard::new("gate-join-not-a-lending-host");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    for (local_seats, name) in [(0usize, "gate-dedicated"), (1, "gate-no-lend")] {
+        let keystone = saved_world_naming_the_rider(name, &book);
+        let mut hs = HostedServer::start(local_seats, name.into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
+        hs.server.difficulty = crate::survival::Difficulty::Peaceful;
+        assert!(!hs.lends_host_world(), "{name}: not a lending host");
+        push(&mut hs, &book, known());
+        if local_seats == 0 {
+            assert_eq!(gates::working_arch(&hs.server.world).map(|(c, _)| c), Some(keystone), "{name}: the saved line is kept");
+            assert_eq!(
+                gates::line_for_rider(&hs.server.world, Some(&persona_of(RIDER)), hs.line_contacts_for_test()),
+                Some(keystone),
+                "{name}: the line names a current Kin contact"
+            );
+        }
+
+        let (gate, out) = join_owned(&mut hs, RIDER, 0x71, true);
+        let (reason, packet) = out.refused();
+        assert_eq!(reason, gates::NO_LINE, "{name}: a Gate join is refused with the one sentence");
+        assert_eq!(shown(&packet), gates::NO_LINE, "{name}: and the rider's client shows it");
+        assert!(holds_persona(&hs, RIDER).iter().all(|&i| i < local_seats), "{name}: nobody is seated as the rider");
+        assert_eq!(rides_told(&gate), 0, "{name}: no packet 84 to the refused join");
+
+        let (plain, out) = join_owned(&mut hs, RIDER, 0x72, false);
+        let slot = out.seated().slot();
+        let _ = rides_told(&plain);
+        ride_the_run_up(&mut hs, slot);
+        for _ in 0..5 {
+            hs.tick();
+        }
+        assert_eq!(rides_told(&plain), 0, "{name}: a ride into an arch here is told nothing");
+        drop((gate, plain));
+    }
+}
+
+/// A plain signed join to an owning server (it ticks itself), and every packet it is sent from then on.
+struct Watcher {
+    client: ChannelClientTransport,
+    slot: usize,
+    log: Vec<Vec<u8>>,
+}
+
+impl Watcher {
+    fn join(hs: &mut HostedServer, secret: [u8; 32], binding: u8) -> Watcher {
+        let client = hs.attach_test_remote_with_binding(Some([binding; 32]));
+        send_signed_join_via(&client, secret, Some([binding; 32]), false);
+        let mut w = Watcher { client, slot: usize::MAX, log: Vec::new() };
+        watch(hs, &mut [&mut w], 1);
+        let persona = persona_of(secret);
+        w.slot = hs.server.players.iter().position(|p| p.verified_pubkey == Some(persona)).expect("joined, verified");
+        w
+    }
+
+    /// Its GateState packets, in the order sent.
+    fn gate_states(&self) -> Vec<crate::gates_wire::GateStatePacket> {
+        self.log
+            .iter()
+            .filter_map(|pkt| match protocol::deserialize_header(pkt) {
+                Some((PacketType::GateState, body)) => Some(protocol::safe_deserialize(body).expect("a GateState decodes")),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn watch(hs: &mut HostedServer, watchers: &mut [&mut Watcher], ticks: u32) {
+    for _ in 0..ticks {
+        hs.tick();
+        for w in watchers.iter_mut() {
+            while let Some(pkt) = w.client.try_recv_from_server() {
+                w.log.push(pkt);
+            }
+        }
+    }
+}
+
+/// R-F1-2 (D5, D6, D13) — a server that honours no line tells every viewer each saved line's lamp dark and
+/// no line, in its first full snapshot and in the changed-only packets after it. A dedicated server whose
+/// saved working arch names the rider (a current Kin contact, so a lending host would tell it `LitForYou`)
+/// tells the rider and a second viewer, both standing under that arch, the arch with `Dark` and no line; a
+/// second line set after they joined reaches them in a later packet, dark and no line too. An owning
+/// `--no-lend` host (its world asleep, holding no line to honour) tells them nothing lit and no line either.
+#[test]
+fn a_server_that_honours_no_lines_shows_every_lamp_dark() {
+    use crate::gates::Lamp;
+    let _g = WorldsRootGuard::new("gate-join-honours-no-lines");
+    let book = vec![contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];
+    let second_buffer = (BUFFER.0 - 10, BUFFER.1, BUFFER.2);
+    for (local_seats, name) in [(0usize, "gate-dark-dedicated"), (1, "gate-dark-no-lend")] {
+        let keystone = saved_world_naming_the_rider(name, &book);
+        let mut hs = HostedServer::start(local_seats, name.into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
+        hs.server.difficulty = crate::survival::Difficulty::Peaceful;
+        assert!(!hs.honours_lines(), "{name}: honours no line");
+        push(&mut hs, &book, known());
+        let dedicated = local_seats == 0;
+        if dedicated {
+            assert_eq!(
+                gates::line_for_rider(&hs.server.world, Some(&persona_of(RIDER)), hs.line_contacts_for_test()),
+                Some(keystone),
+                "{name}: the world keeps a working line naming a current Kin contact"
+            );
+        }
+        let mut rider = Watcher::join(&mut hs, RIDER, 0x81);
+        let mut other = Watcher::join(&mut hs, OTHER, 0x82);
+        for w in [&rider, &other] {
+            hs.server.players[w.slot].player.pos = under_arch(BUFFER);
+        }
+        watch(&mut hs, &mut [&mut rider, &mut other], 30);
+        if dedicated {
+            let k2 = build_arch(&mut hs.server.world, second_buffer);
+            set_line(&mut hs.server.world, k2, OTHER, &book);
+            assert_eq!(hs.server.world.gates.lines().count(), 2, "{name}: two saved lines");
+            let before = (rider.gate_states().len(), other.gate_states().len());
+            watch(&mut hs, &mut [&mut rider, &mut other], 45);
+            for (w, n) in [(&rider, before.0), (&other, before.1)] {
+                let later: Vec<_> = w.gate_states().into_iter().skip(n).collect();
+                assert!(
+                    later.iter().any(|p| !p.full && p.arches.iter().any(|v| (v.x, v.y, v.z) == k2)),
+                    "{name}: the line set after the join reaches slot {} in a changed-only packet",
+                    w.slot
+                );
+            }
+        }
+        for w in [&rider, &other] {
+            let states = w.gate_states();
+            assert!(states.first().is_some_and(|p| p.full && p.seq == 1), "{name}: slot {} had its full snapshot", w.slot);
+            for p in &states {
+                for v in &p.arches {
+                    assert_eq!(
+                        (Lamp::from_wire(v.lamp), v.has_line),
+                        (Lamp::Dark, false),
+                        "{name}: slot {} is told every lamp dark and no line (seq {}, full {})",
+                        w.slot,
+                        p.seq,
+                        p.full
+                    );
+                }
+            }
+            if dedicated {
+                assert!(
+                    states.iter().any(|p| p.arches.iter().any(|v| (v.x, v.y, v.z) == keystone)),
+                    "{name}: slot {} holds the arch's column and is told of its line",
+                    w.slot
+                );
+            }
+            let mut told = crate::gates_wire::RemoteGates::default();
+            states.into_iter().for_each(|p| told.receive(p));
+            assert_eq!(told.at(keystone), (Lamp::Dark, false), "{name}: slot {} reads the arch dark, no line", w.slot);
+        }
+    }
+}

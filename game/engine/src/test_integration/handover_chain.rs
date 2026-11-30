@@ -180,6 +180,7 @@ fn admission(
         invite: Some(Box::new(original.clone())),
         display_name: original.world_name.clone(),
         relays: original.relays.clone(),
+        via_gate: false,
     };
     let prepared = prepare(&intent).unwrap();
     assert_eq!(prepared.admission().unwrap(), expected.admission().unwrap());

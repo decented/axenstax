@@ -307,6 +307,24 @@ pub fn load_local_book_with_blocks() -> (Vec<Contact>, SignetBlocks) {
     load_book_with_blocks(&crate::persona_store::Stores::current())
 }
 
+/// Tier 3 S12a (m7) — every file [`load_local_book_with_blocks`] reads (the Kenspeckle key and export, the
+/// contacts mirror, the Signet grant and snapshot, the machine-wide carried blocks), so a reader that keeps
+/// the book can tell cheaply whether any of them changed. Keep in step with [`book_for`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn book_inputs() -> Vec<std::path::PathBuf> {
+    let stores = crate::persona_store::Stores::current();
+    let mut out = Vec::new();
+    if let Some((key, blob)) = config_paths() {
+        out.extend([key, blob]);
+    }
+    out.extend(stores.contacts_mirror());
+    if let Some(signet) = stores.signet() {
+        out.extend([signet.grant, signet.snapshot]);
+    }
+    out.push(crate::persona_store::carried_path(&stores.root));
+    out
+}
+
 /// The book `stores` names (one persona's, the install's, or nobody's).
 pub fn load_book(stores: &crate::persona_store::Stores) -> Vec<Contact> {
     load_book_with_blocks(stores).0

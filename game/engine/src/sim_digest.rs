@@ -43,7 +43,7 @@
 //!   `lent_local_seats`.
 //! - Output, what is sent and not what is: `wire_tick_seed`, `pending_block_changes`,
 //!   `pending_item_grants`, `pending_kill_events`, `pending_bred_events`,
-//!   `released_joiners`, `released_mounts`, `sim_events`.
+//!   `released_joiners`, `released_mounts`, `sim_events`, `gate_rides`.
 //! - Join and handover event paths: `failed_joiner_reads`, `next_attach_gen`,
 //!   `tables_gone` (feeds a joiner's table verdict only),
 //!   `selected_local_personal`, `gameplay_preparation`.
@@ -386,6 +386,20 @@ impl GameServer {
             e.u8(u8::from(table.is_some()));
             e.bytes(&table.unwrap_or_default().rows);
         }
+        // Tier 3 S12a — the lines (field 68) as a save would write them: present or not, then each line (cell,
+        // destination, ordinal, sorted by cell) and the next ordinal.
+        let gates = crate::gates::capture(w);
+        e.u8(u8::from(gates.is_some()));
+        let gates = gates.unwrap_or_default();
+        e.u64(gates.lines.len() as u64);
+        for l in &gates.lines {
+            e.i32(l.x);
+            e.i32(l.y);
+            e.i32(l.z);
+            e.bytes(&l.destination);
+            e.u64(l.ordinal);
+        }
+        e.u64(gates.next_ordinal);
         // Free provenance (S3 fills it): a sorted map of 4,096-bit masks.
         e.u64(w.free_cells.len() as u64);
         for (cell, mask) in &w.free_cells {

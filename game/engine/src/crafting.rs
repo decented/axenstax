@@ -339,6 +339,10 @@ pub fn block_hardness(block_id: BlockId) -> f32 {
         block::SAWMILL | block::STONE_MILL | block::BLOOMERY => 2.0,
         // pt1124 — darker, rougher cobble, a little tougher (Minecraft: 3.5 vs 2).
         block::COBBLED_DEEPSLATE => 3.5,
+        // Tier 3 S12a — the Gate Arch is cobblestone round an iron keystone: it breaks like cobblestone.
+        // The Signal Lamp is glass over a torch: it breaks like glass.
+        block::GATE_ARCH => 2.0,
+        block::SIGNAL_LAMP => 0.3,
         // Every log (any species, the tapped rubber log too) takes oak's
         // owner-tuned 4.5 s by hand; one rule, not one entry per species.
         id if block::is_any_log_block(id) => 4.5,   // playtest-tuned: 4.5s
@@ -418,6 +422,7 @@ pub fn break_work(block_id: BlockId, harvestable: bool, was_player_placed: bool)
 pub fn best_tool_for(block_id: BlockId) -> Option<ToolType> {
     match block_id {
         block::STONE | block::COBBLESTONE | block::COBBLED_DEEPSLATE | block::SANDSTONE | block::COMMONS_STONE | block::HEARTH | block::STONE_MILL | block::BLOOMERY
+        | block::GATE_ARCH
         | block::COAL_ORE | block::IRON_ORE | block::DIAMOND_ORE
         | block::COAL_BLOCK | block::IRON_BLOCK | block::DIAMOND_BLOCK
         | block::DEEPSLATE_COAL_ORE
@@ -1122,6 +1127,10 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
             && bot == CraftSlot::Material(MaterialId::NostrichFeather)
         {
             return Some(ItemStack::new_material(MaterialId::PurpleBanner, 1));
+        }
+        // Tier 3 S12a — Signal Lamp: a glass pane of lamp over a torch → 1.
+        if top == CraftSlot::Block(block::GLASS) && bot == CraftSlot::Block(block::TORCH) {
+            return Some(ItemStack::new_block(block::SIGNAL_LAMP, 1));
         }
         // Coal on top + Stick below → 4 Torches (Wave 18)
         if top == CraftSlot::Material(MaterialId::Coal)
@@ -2321,6 +2330,24 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
                 && at(2, 0) == planks && at(2, 1) == stick && at(2, 2) == planks
             {
                 return Some(ItemStack::new_block(block::SAWMILL, 1));
+            }
+        }
+
+        // Tier 3 S12a — Gate Arch: 6 cobblestone, 1 iron ingot and 1 Track → 1.
+        //   C I C
+        //   C . C
+        //   C T C
+        // A cobblestone frame over a Track, with an iron keystone. The open centre and the Track at the
+        // bottom keep it apart from the furnace-like rings and every tool head. The pattern is its own mirror.
+        {
+            let cobble = CraftSlot::Block(block::COBBLESTONE);
+            let iron = CraftSlot::Material(MaterialId::IronIngot);
+            let track = CraftSlot::Block(crate::rail::TRACK);
+            let at = |r: usize, c: usize| grid[min_r + r][min_c + c];
+            if (0..3).all(|r| at(r, 0) == cobble && at(r, 2) == cobble)
+                && at(0, 1) == iron && at(1, 1) == CraftSlot::Empty && at(2, 1) == track
+            {
+                return Some(ItemStack::new_block(block::GATE_ARCH, 1));
             }
         }
 

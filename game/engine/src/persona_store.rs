@@ -238,7 +238,7 @@ struct CarriedFile {
     cleared_by: Option<String>,
 }
 
-fn carried_path(root: &Path) -> PathBuf {
+pub(crate) fn carried_path(root: &Path) -> PathBuf {
     root.join("profile").join(CARRIED_BLOCKS)
 }
 

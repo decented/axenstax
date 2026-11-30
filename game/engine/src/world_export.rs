@@ -135,6 +135,8 @@ fn scrub_save(save: &mut WorldSave) {
         // Tier 3 S11 field 66 names who drew each design here: dropped. Field 67 names nobody: kept, every
         // mark checked against its design hash and a bad one dropped (decisions 2 and 3).
         plan_makers, plan_marks,
+        // Tier 3 S12a field 68 names a person (each line's destination): dropped (D14).
+        gates,
     } = save;
 
     for plot in plots {
@@ -190,4 +192,5 @@ fn scrub_save(save: &mut WorldSave) {
     crate::places_save::scrub_for_export(places);
     crate::plan_keep_save::rewrite_for_export(plan_keep);
     crate::plan_tables::scrub_for_export(plan_makers, plan_marks);
+    crate::gates::scrub(gates);
 }

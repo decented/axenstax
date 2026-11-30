@@ -79,7 +79,7 @@ quick first-five-minutes summary.
 - **[Cheats & Op Commands](cheats.md)** — which commands count as cheats and the integrity ledger
 - **[Split-Screen (Couch Co-op)](split-screen.md)** — up to 4 players, controllers + keyboard
 - **[Multiplayer (LAN)](multiplayer-lan.md)** — host and join a game on your local network
-- **[Play with a friend online](play-with-a-friend-online.md)** — host a world at home and let a friend in another house join by invite
+- **[Play with a friend online](play-with-a-friend-online.md)** — host a world at home and let a friend in another house join by invite, or by a rail line between your two worlds
 - **[Minigames](minigames.md)** — Hash Dash & Satori Rush rules (with links to win them)
 - **[What's Coming](whats-coming.md)** — what's recently shipped, what's partial, what's still pending
 - **[Tips & Tricks](tips-and-tricks.md)** — small things that make a big difference

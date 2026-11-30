@@ -205,6 +205,9 @@ mod tests {
     #[path = "keep_join.rs"]
     mod keep_join;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "gate_crossing.rs"]
+    mod gate_crossing;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "launch_link.rs"]
     mod launch_link;
     #[cfg(not(target_arch = "wasm32"))]

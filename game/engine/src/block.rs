@@ -720,6 +720,18 @@ pub const BLOOMERY: BlockId = 384;
 /// cobblestone layer darkened by the shader (`mesh::DARK_FLAG`): the atlas has no
 /// free layer.
 pub const COBBLED_DEEPSLATE: BlockId = 385;
+// Tier 3 S12a (2026-11-29). Spec: docs/superpowers/specs/2026-11-15-between-worlds-and-safeguarding.md §5.1.
+/// The Gate Arch: a crafted cobblestone block with an iron keystone. One arch cell may hold a line to
+/// one of the host's contacts (`gates.rs`, `World::gates`, `WorldSave` field 68); a world honours one
+/// working arch (the lowest ordinal whose layout is valid). Cobblestone layers with an iron top (the
+/// atlas is full). Solid; not flammable, not a falling block. Drops itself. A line never outlives its
+/// arch block: `World::set_block` retires the cell's record whenever the arch leaves it or arrives.
+pub const GATE_ARCH: BlockId = 386;
+/// The Signal Lamp: glass over a torch, standing beside the start of a run-up. Its state (dark, lit,
+/// lit for you) is per viewer and presentation only, so it gives no block light (no `light_emission`):
+/// world lighting never depends on who is looking. The Electric Lamp's unlit layer (the atlas is
+/// full). Drops itself.
+pub const SIGNAL_LAMP: BlockId = 387;
 
 /// The stone-tier crafting material (Minecraft's `stone_crafting_materials`):
 /// cobblestone and cobbled deepslate. The recipe matcher's one stone rule
@@ -3655,6 +3667,21 @@ impl BlockRegistry {
             color: [0.24, 0.24, 0.27],
             tex_top: TEX_COBBLESTONE, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_COBBLESTONE,
         });
+        // Tier 3 S12a — the Gate Arch and the Signal Lamp, on existing layers (the atlas is full).
+        debug_assert_eq!(blocks.len(), GATE_ARCH as usize, "the Gate Arch follows Cobbled Deepslate");
+        blocks.push(BlockDef { // 386 GATE_ARCH
+            name: "genesis:gate_arch",
+            solid: true, transparent: false, gravity: false,
+            color: [0.50, 0.50, 0.52],
+            tex_top: TEX_IRON_BLOCK, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_COBBLESTONE,
+        });
+        debug_assert_eq!(blocks.len(), SIGNAL_LAMP as usize, "the Signal Lamp follows the Gate Arch");
+        blocks.push(BlockDef { // 387 SIGNAL_LAMP
+            name: "genesis:signal_lamp",
+            solid: true, transparent: false, gravity: false,
+            color: [0.85, 0.85, 0.60],
+            tex_top: TEX_ELECTRIC_LAMP, tex_bottom: TEX_ELECTRIC_LAMP, tex_side: TEX_ELECTRIC_LAMP,
+        });
 
         Self { blocks, leaves_fast: false }
     }
@@ -4294,7 +4321,7 @@ mod tests {
             assert_eq!(reg.mine_drop(works), crate::item::ItemStack::new_block(works, 1), "a Works block drops itself");
             assert!(is_power_block(works), "a Works block is a powered consumer");
         }
-        // pt1124: Cobbled Deepslate (385) follows Tier 3's Bloomery and is the last registered id.
+        // pt1124: Cobbled Deepslate (385) follows Tier 3's Bloomery.
         assert_eq!(BLOOMERY + 1, COBBLED_DEEPSLATE);
         assert!(reg.is_known(COBBLED_DEEPSLATE));
         assert_eq!(reg.get(COBBLED_DEEPSLATE).name, "genesis:cobbled_deepslate");
@@ -4302,7 +4329,20 @@ mod tests {
         assert!(reg.is_solid(COBBLED_DEEPSLATE) && !reg.is_transparent(COBBLED_DEEPSLATE));
         assert_eq!(reg.mine_drop(COBBLED_DEEPSLATE), crate::item::ItemStack::new_block(COBBLED_DEEPSLATE, 1), "it drops itself");
         assert!(!is_pure_deepslate_family(COBBLED_DEEPSLATE), "no Satori roll on cobbled deepslate");
-        assert!(!reg.is_known(COBBLED_DEEPSLATE + 1));
+        // Tier 3 S12a: the Gate Arch (386) and the Signal Lamp (387) follow it, the next free ids, and the
+        // lamp is the last registered id.
+        assert_eq!(COBBLED_DEEPSLATE + 1, GATE_ARCH);
+        assert_eq!(GATE_ARCH + 1, SIGNAL_LAMP);
+        for (id, name, shown) in [(GATE_ARCH, "genesis:gate_arch", "Gate Arch"), (SIGNAL_LAMP, "genesis:signal_lamp", "Signal Lamp")] {
+            assert!(reg.is_known(id));
+            assert_eq!(reg.get(id).name, name);
+            assert_eq!(crate::item::Item::Block(id).name(&reg), shown);
+            assert!(reg.is_solid(id) && !reg.is_transparent(id));
+            assert!(!flammable(id) && !reg.get(id).gravity, "neither burns nor falls");
+            assert_eq!(reg.mine_drop(id), crate::item::ItemStack::new_block(id, 1), "it drops itself");
+        }
+        assert_eq!(reg.light_emission(SIGNAL_LAMP), 0, "the lamp's state is per viewer: it lights no block");
+        assert!(!reg.is_known(SIGNAL_LAMP + 1));
         assert!(!reg.is_known(u16::MAX));
     }
 

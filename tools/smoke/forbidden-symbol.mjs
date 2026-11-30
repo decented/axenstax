@@ -111,6 +111,30 @@ const FORBIDDEN = [
   ["Open a Plan file", "the Drafting Table's file open is native only"],
   ["Refuse this mark", "refusing a mark is native only — the web reads no marks"],
   ["plans-from-outside", "the plans_from_outside policy gates native file opens and folio draws only"],
+  // Tier 3 S12a (J4): the web rides no line. The Gate's crossing and departure (gate_travel*, the D1
+  // check `join_rules::crossing_verdict`), the arch window, the host's setter (gates_host) and the per-client
+  // gate message (packet 84, `GateEnteredPacket`, its send and its read) compile out of wasm; these are their
+  // words and the message's type name. Pinned from the Rust side by `the_web_build_contains_no_gate_crossing_code`
+  // (plans_from_outside_tests.rs), which reads this list. NOT the blocks, the lines field, the layout, the
+  // lamp's state, packet 83 or "A line to another world.": a web world loads a save with arches in it and
+  // shows them dark.
+  ["Visit them once by invite first, then the line opens.", "the departure check (D2) is native only — the web rides no line"],
+  ["You're hosting. Others are here.", "the departure check (D10) is native only — the web rides no line"],
+  ["Your guests on this screen would be left behind.", "the departure check (D10) is native only — the web rides no line"],
+  ["This world has moved.", "the departure check (D9) is native only — the web rides no line"],
+  ["The line needs 16 straight track up to the arch, ending under it.", "the departure check (D11) is native only — the web rides no line"],
+  ["One line runs from here. A Station lets a place hold more.", "the departure check (D4) is native only — the web rides no line"],
+  ["The line closed. Your world is saved.", "the crossing (D9) is native only — the web rides no line"],
+  ["Your world is in your world list.", "the way home (D8) is native only — the web rides no line"],
+  ["Railway travel is switched off on this computer.", "the crossing's railway check (D1, crossing_verdict) is native only"],
+  ["Riding the line to {}.", "the Travelling screen is native only — the web rides no line"],
+  ["No line runs from this arch yet.", "the arch window (D13) is native only — the web sets no line"],
+  ["The line runs to {}.", "the arch window (D13) is native only — the web sets no line"],
+  ["The lamp is lit. Ride a cart through to travel.", "the arch window (D13) is native only — the web sets no line"],
+  ["Add a Kin or Kith contact first.", "the arch window (D13) is native only — the web sets no line"],
+  ["Set a line", "the arch window's setter (D13, gates_host) is native only — the web sets no line"],
+  ["Clear the line", "the arch window (D13) is native only — the web sets no line"],
+  ["GateEnteredPacket", "the per-client gate message (packet 84) is native only — the web joins nobody"],
   // The public skin-publish path (S0): the only code that would write a player's
   // key into a public post. Bundle only: the site's static cloud.js keeps a
   // throwing stub of this name on purpose (test_offline_taster.py), and the

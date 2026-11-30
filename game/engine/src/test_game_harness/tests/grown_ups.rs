@@ -594,6 +594,7 @@ fn game_harness_a_limit_cancels_an_online_join_still_preparing() {
             invite: None,
             display_name: "Ivy".to_string(),
             relays: Vec::new(),
+            via_gate: false,
         },
     ).owned_by(Some(child.to_bytes()), crate::signet::native_signer::generation()));
     settle_watch(&mut state);
@@ -972,7 +973,7 @@ fn game_harness_a_refusal_for_the_sign_in_gives_the_routers_port_back() {
     let host_released = released(&host_probe);
 
     let (prep, join_probe) = a_finished_prep_with_a_mapping();
-    let join = hg.state.start_online_join([7; 32], [8; 32], None, "Ivy".to_string(), Vec::new(), prep, (Some(me), stale));
+    let join = hg.state.start_online_join([7; 32], [8; 32], None, "Ivy".to_string(), Vec::new(), prep, (Some(me), stale), false);
     let join_released = released(&join_probe);
     finish();
     assert_eq!(host.err().as_deref(), Some(crate::join_rules::SIGN_IN_CHANGED), "the host is refused");
@@ -1099,6 +1100,7 @@ fn a_ready_join(me: [u8; 32], sam: [u8; 32]) -> (crate::game_loop::OnlineLanding
         host_runtime: [9; 32],
         continuation: None,
         transport: Some(Box::new(client)),
+        via_gate: false,
     };
     (landing, srv)
 }

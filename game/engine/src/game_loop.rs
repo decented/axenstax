@@ -257,6 +257,8 @@ pub(crate) struct OnlineLanding {
     pub host_runtime: [u8; 32],
     pub continuation: Option<crate::handover::live::continuation::Resolved>,
     pub transport: Option<Box<dyn crate::transport::ClientTransport>>,
+    /// Tier 3 S12a (D1, D6) — a Gate crossing.
+    pub via_gate: bool,
 }
 
 /// Give a router mapping back, off the frame (review fix D-R22: every refusal for the sign-in
@@ -698,18 +700,43 @@ pub(crate) fn push_book_to_hosted_world(
     book: &[crate::contacts::Contact],
     blocked: &crate::contacts::SignetBlocks,
 ) {
+    if server.is_none() {
+        return;
+    }
+    // The household's say (S10 decision 5) is read with the book, every push.
+    push_book_to_hosted_world_with(host, server, book, blocked, &crate::persona_gate::approvals_now());
+}
+
+/// [`push_book_to_hosted_world`] with the household's approvals given (one read per push; tests give
+/// them so no other test's household files can change the answer).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn push_book_to_hosted_world_with(
+    host: Option<&mut crate::online_host::OnlineHost>,
+    server: Option<&mut crate::hosted_server::HostedServer>,
+    book: &[crate::contacts::Contact],
+    blocked: &crate::contacts::SignetBlocks,
+    approvals: &crate::online_admission::Approvals,
+) {
     let Some(server) = server else {
         return;
     };
+    let blocks_known = matches!(blocked, crate::contacts::SignetBlocks::Known(_));
     let blocked = match blocked {
         crate::contacts::SignetBlocks::Known(blocked) => blocked.clone(),
         crate::contacts::SignetBlocks::Unreadable => server.blocklist().to_vec(),
     };
+    // Tier 3 S12a (D5, D6): the host's current Kin/Kith list, read with the book every push, whichever
+    // way the world is hosted: who may see a line's lamp `LitForYou`, and whose Gate join is seated.
+    // Signet blocks that cannot be read fail closed (R-J1b-2): nobody, until a push that reads them.
+    server.set_line_contacts(if blocks_known {
+        crate::gates_host::line_contacts(book, &blocked, approvals)
+    } else {
+        crate::gates::LineContacts::default()
+    });
     match host {
         None => server.set_blocklist(blocked),
         Some(host) => {
-            // The household's say (S10 decision 5) is read with the book, every push.
-            host.set_book(book.to_vec(), blocked, crate::persona_gate::approvals_now());
+            host.set_book(book.to_vec(), blocked, approvals.clone());
             let (list, blocklist) = host.access_policy();
             server.set_access_policy(true, list, blocklist);
         }
@@ -754,13 +781,27 @@ pub(crate) fn prep_refused(
     }
     let owner_left = owner_signed_out || prep.owner() != here.persona();
     match &prep.intent {
-        crate::online_prep::OnlineIntent::Join { chosen_host, .. } => crate::join_rules::visit_refused(
+        crate::online_prep::OnlineIntent::Join { chosen_host, via_gate, .. } => crate::join_rules::visit_refused(
             Some(crate::join_rules::Arm::OnlineHost { host: *chosen_host }),
             prep.generation(),
             owner_left,
             here,
-        ),
+        )
+        // Tier 3 S12a (D1): a Gate crossing still preparing is asked railway travel too.
+        .or_else(|| if *via_gate { crate::join_rules::crossing_verdict(chosen_host, here).err() } else { None }),
         crate::online_prep::OnlineIntent::Host { .. } => crate::join_rules::host_prep_refused(owner_left, here),
+    }
+}
+
+/// Tier 3 S12a (D13) — the web taster has no Gate: Use on an arch is a plain block, and no window opens.
+#[cfg(target_arch = "wasm32")]
+impl super::GameState {
+    fn arch_window_opens(&self, _pidx: usize) -> bool {
+        false
+    }
+    fn open_arch_window(&mut self, _pidx: usize, _keystone: (i32, i32, i32)) {}
+    fn draw_arch_window(&mut self, pidx: usize, _keystone: (i32, i32, i32), _viewport: &crate::screen::ViewportRect) {
+        self.players[pidx].open_arch = None;
     }
 }
 
@@ -773,10 +814,13 @@ impl super::GameState {
     }
 
     fn online_toast(&mut self, msg: impl Into<String>, secs: u64) {
-        self.toast = Some((
-            msg.into(),
-            Instant::now() + std::time::Duration::from_secs(secs),
-        ));
+        let msg = msg.into();
+        // Tier 3 S12a (R-J3b1-4) — the lobby draws no toast: a crossing's reason goes to its Travelling screen
+        // (progress lines are not reasons).
+        if ![crate::online_prep::PREPARING, crate::online_prep::AWAITING_TAP].contains(&msg.as_str()) {
+            self.crossing_say(&msg);
+        }
+        self.toast = Some((msg, Instant::now() + std::time::Duration::from_secs(secs)));
     }
 
     /// The signed-in persona as raw x-only bytes. `None` for a guest.
@@ -868,7 +912,7 @@ impl super::GameState {
             }
             Err(e) => {
                 log::error!("[online] runtime identity: {e}");
-                self.online_toast("This device couldn't prepare its online key.", 8);
+                self.online_toast(crate::online_prep::NO_ONLINE_KEY, 8);
                 return;
             }
         };
@@ -916,6 +960,13 @@ impl super::GameState {
             OnlineIntent::Join { .. } => 0,
         };
         // Tier 3 S10a (review fix D-R4): the persona that started it; another one never commits it.
+        // Tests (J3b-2): the worker's result stood in for (no router or STUN asks).
+        #[cfg(test)]
+        if let Some(result) = self.test_prep.take() {
+            let _ = (port, mint_with);
+            self.online_prep = Some(crate::online_prep::PendingPrep::finished_for_test(intent, result).owned_by(owner, generation));
+            return;
+        }
         self.online_prep = Some(
             crate::online_prep::spawn(intent, port, identity.runtime_pubkey(), mint_with).owned_by(owner, generation),
         );
@@ -974,7 +1025,7 @@ impl super::GameState {
             Ok(None) => Err("This device has nowhere to keep its online key.".to_string()),
             Err(e) => {
                 log::error!("[online] runtime identity: {e}");
-                Err("This device couldn't prepare its online key.".to_string())
+                Err(crate::online_prep::NO_ONLINE_KEY.to_string())
             }
         }
     }
@@ -1054,6 +1105,8 @@ impl super::GameState {
             )),
             blocked.clone(),
         );
+        // Tier 3 S12a (D5, D6): and the host's current Kin/Kith list, from the same read.
+        server.set_line_contacts(crate::gates_host::line_contacts(&book, &blocked, &approvals));
         let host_relays = prep
             .continuation
             .as_ref()
@@ -1149,6 +1202,7 @@ impl super::GameState {
         invite_relays: Vec<String>,
         prep: crate::online_prep::OnlinePrep,
         (owner, generation): (Option<[u8; 32]>, u64),
+        via_gate: bool,
     ) -> Result<(), String> {
         let mut prep = prep;
         // Review fix D-R22: a refusal for the sign-in gives the router's port back.
@@ -1187,14 +1241,22 @@ impl super::GameState {
         // settings are only the fallback for a contact call, which carries no
         // invite (see `online_prep::join_relays`).
         let relays = crate::online_prep::join_relays(&invite_relays, &settings.online_relays);
-        let relay = crate::rendezvous::relay_client::MultiRelay::start(relays);
+        // Tests (J3b-2): the relay stood in for (the settings' relays are never empty).
+        #[cfg(test)]
+        let relay: Box<dyn crate::rendezvous::relay_client::RendezvousRelay> = match self.test_relay.take() {
+            Some(relay) => relay,
+            None => Box::new(crate::rendezvous::relay_client::MultiRelay::start(relays)),
+        };
+        #[cfg(not(test))]
+        let relay: Box<dyn crate::rendezvous::relay_client::RendezvousRelay> =
+            Box::new(crate::rendezvous::relay_client::MultiRelay::start(relays));
         // Review fix D-R18: the offer is published only under the sign-in this join was checked
         // under (`checked`), compared under the sign-in publication lock.
         let checked = crate::signet::native_signer::Checked::at(generation);
         let started = crate::online_join::OnlineJoin::start_resolved(
             identity,
             persona,
-            Box::new(relay),
+            relay,
             prep.socket,
             prep.candidates,
             host_runtime,
@@ -1218,6 +1280,9 @@ impl super::GameState {
         };
         // Tier 3 S10a: the persona the player called, compared with the verified host at `Ready`.
         join.choose_host(chosen_host);
+        if via_gate {
+            join.cross_by_gate();
+        }
         crate::online_prep::retire(self.online_join.replace((join, Instant::now())));
         Ok(())
     }
@@ -1253,6 +1318,10 @@ impl super::GameState {
         // restore), which the household watch does not see; it is one integer to compare.
         let sign_in = crate::signet::native_signer::generation();
         let sign_in_changed = std::mem::replace(&mut self.seen_sign_in, sign_in) != sign_in;
+        // Tier 3 S12a (D8) — a sign-out, a persona switch or a new pairing ends the way home.
+        if self.transit.as_ref().is_some_and(|t| !t.survives(Self::owner_persona_bytes(), sign_in)) {
+            self.transit = None;
+        }
         if household.policy_changed || household.book_changed || household.signed_out.is_some() || sign_in_changed {
             self.after_household_change(household.signed_out.is_some());
         }
@@ -1324,7 +1393,7 @@ impl super::GameState {
                                 }
                                 crate::online_prep::KeepRefused::Io(e) => {
                                     log::error!("[online] could not keep the runtime attestation: {e}");
-                                    Err("This device couldn't prepare its online key.".to_string())
+                                    Err(crate::online_prep::NO_ONLINE_KEY.to_string())
                                 }
                             }
                         }
@@ -1347,6 +1416,7 @@ impl super::GameState {
                             display_name,
                             relays,
                             invite: _,
+                            via_gate,
                         } => self.start_online_join(
                             host_runtime,
                             chosen_host,
@@ -1355,6 +1425,7 @@ impl super::GameState {
                             relays,
                             prep,
                             checked,
+                            via_gate,
                         ),
                     };
                     if let Err(e) = outcome {
@@ -1434,6 +1505,7 @@ impl super::GameState {
                     host_runtime: join.host_runtime(),
                     continuation: join.continuation().cloned(),
                     transport: join.take_transport(),
+                    via_gate: join.via_gate(),
                 };
                 // Dropping an `OnlineJoin` drops its `MultiRelay`, whose `Drop`
                 // waits up to half a second for the relay worker to stop. That
@@ -1477,6 +1549,7 @@ impl super::GameState {
             host_runtime,
             continuation,
             transport,
+            via_gate,
         } = landing;
         let stop = |state: &mut Self, why: &str, transport: Option<Box<dyn crate::transport::ClientTransport>>| {
             if let Some(transport) = transport {
@@ -1487,11 +1560,22 @@ impl super::GameState {
             }
             state.online_toast(why.to_string(), 10);
         };
-        let ready = if crate::signet::native_signer::generation() != checked {
+        let ready = if via_gate {
+            // Tier 3 S12a (D1 c): a Gate crossing is asked its whole check again, railway travel too, and is
+            // never a handover; a refusal ends the crossing (the Transit stays, for Go back).
+            match chosen_host {
+                Some(named) => crate::join_rules::crossing_at_ready(checked, named, host_persona, &crate::join_rules::Here::now()),
+                None => Err(crate::join_rules::NOT_WHO_YOU_CALLED),
+            }
+        } else if crate::signet::native_signer::generation() != checked {
             Err(crate::join_rules::SIGN_IN_CHANGED)
         } else {
             crate::join_rules::ready_gate(chosen_host, host_persona, handed_over)
         };
+        // D8 — any join landing that is not this Transit's crossing is an unrelated visit: the Transit goes.
+        if self.transit.as_ref().is_some_and(|t| !t.kept_by_landing(via_gate, chosen_host)) {
+            self.transit = None;
+        }
         let visit = match ready {
             Ok(arm) => arm,
             Err(why) => return stop(self, why, transport),
@@ -1551,12 +1635,16 @@ impl super::GameState {
             }
         }
 
-        let mut client = crate::remote_client::RemoteClient::connect_authed_on_transport(
-            transport,
-            "Player",
-            native_join_sign_driver(session),
-            None,
-        );
+        // Tests (J3b-2): the challenge signed with a local key in place of the bunker, through the same seat
+        // check and send check (`join_sign_driver`).
+        #[cfg(test)]
+        let driver = match self.test_join_keys.clone() {
+            Some(keys) => crate::signet::native_signer::join_sign_driver(keys, session.seat(), &crate::signet::native_signer::NATIVE_OWNER, None),
+            None => native_join_sign_driver(session),
+        };
+        #[cfg(not(test))]
+        let driver = native_join_sign_driver(session);
+        let mut client = crate::remote_client::RemoteClient::connect_authed_on_transport_as(transport, "Player", driver, None, via_gate);
         // The world keeps the way in it was let in by (review fix D-R3), and the
         // sign-in it was checked under (D-R13).
         client.set_visit(visit, checked);
@@ -1566,11 +1654,10 @@ impl super::GameState {
         self.set_joined_host(host_persona, host_runtime);
         self.joined_continuation = continuation;
         // Tier 3 S10 decision 12: a host whose name looks like another contact's
-        // (under another key) is called out in the toast.
-        self.online_toast(
-            crate::friends_ui::joined_toast_for(&world_name, &host_name, &host_persona, &crate::contacts::load_local_book()),
-            6,
-        );
+        // (under another key) is called out in the toast. Set directly, not by
+        // `online_toast`: a join's success is never why a crossing closed (m4).
+        let joined = crate::friends_ui::joined_toast_for(&world_name, &host_name, &host_persona, &crate::contacts::load_local_book());
+        self.toast = Some((joined, Instant::now() + std::time::Duration::from_secs(6)));
         self.pending_online_world = Some("remote_game".to_string());
     }
 
@@ -1699,6 +1786,8 @@ impl super::GameState {
             },
         };
         client.set_visit(arm, checked);
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.transit = None; } // Tier 3 S12a (D8): an unrelated visit ends the way home.
         self.remote_client = Some(client);
         if let GameMode::Menu(ref mut menu_state) = self.mode {
             menu_state.notice = None;
@@ -2133,6 +2222,36 @@ impl super::GameState {
             }
         }
         self.renderer.set_trial_ghost(0, &boxes);
+    }
+
+    /// Tier 3 S12a (D5, R-J3b2-3, J4) — what each screen seat's Signal Lamps draw: on a joined client what
+    /// the authority told it (packet 83, per viewer: `Lit` amber, `LitForYou` green); in a world this machine
+    /// owns, the working arch's lamp green or red as the departing host's departure check says (D2, D10,
+    /// `own_lamp_look`), dark on no working arch. The web taster rides no line: its lamps are dark. Cheap (a
+    /// world holds few lines, the check's file reads are kept two seconds, an unchanged set is not uploaded
+    /// again), so every tick: the first tick in a new world replaces the last world's lamps.
+    pub(crate) fn refresh_gate_lamps(&mut self) {
+        let lamps = match self.remote_client.as_ref() {
+            Some(client) => crate::gate_lamp::joined(&self.world, client.remote_gates()),
+            None => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let look = self.own_lamp_look();
+                #[cfg(target_arch = "wasm32")]
+                let look = None;
+                crate::gate_lamp::own_world(&self.world, look)
+            }
+        };
+        for pidx in 0..self.players.len() {
+            self.renderer.set_gate_lamps(pidx, &lamps);
+        }
+    }
+
+    /// Tier 3 S12a (D5, J4) — the hover line at the Gate Arch `cell` for a joined client: "A line to another
+    /// world." when the authority told it the arch has a line that is not lit for it, else nothing. A world
+    /// this machine owns shows none (its line is the host's own, set in the arch window).
+    pub(crate) fn gate_hover_line(&self, cell: crate::gates::Cell) -> Option<&'static str> {
+        let (lamp, has_line) = self.remote_client.as_ref()?.remote_gates().at(cell);
+        crate::gate_lamp::hover_line(lamp, has_line)
     }
 
     /// Spec 48 Phase 2 — refresh the visible IR beams: trace every Beam Sensor in
@@ -5917,6 +6036,13 @@ impl super::GameState {
                     self.particles.puff(pos, glam::Vec3::Y, 6, self.tick_counter ^ (pet.to_bits().get() << 8));
                 }
                 SimEvent::Machines(batch) => self.apply_machine_batch(batch),
+                // Tier 3 S12a (D11) — the lending server saw the host's own seat ride into the working
+                // arch's buffer after a full run-up: held for the frame boundary (J3b's departure).
+                SimEvent::GateEntered { slot, keystone } => {
+                    if (crate::gates::Seat { slot, local_seats: self.players.len() }).is_host() {
+                        self.gate_trigger = Some(crate::gates::GateTrigger::Own { keystone });
+                    }
+                }
                 SimEvent::Deaths(batch) => {
                     for notice in batch.notices() {
                         match *notice {
@@ -5954,6 +6080,39 @@ impl super::GameState {
                 }
             }
         }
+    }
+
+    /// Tier 3 S12a (D3, D11) — a world this client rolls the carts of (a plain local world; a `--no-lend`
+    /// host's copy keeps no line, so its tick reports none): a cart from `cart::tick_carts`'s entries that
+    /// the host's own seat rides is held for the frame boundary as `GateTrigger::Own`. A second screen seat
+    /// is not the host and rides out nowhere.
+    fn note_gate_entries(&mut self, entries: &[crate::cart::GateEntry]) {
+        let local_seats = self.players.len();
+        for entry in entries {
+            if let Some(slot) = self.players.iter().position(|p| p.riding == Some(entry.cart))
+                && (crate::gates::Seat { slot, local_seats }).is_host()
+            {
+                self.gate_trigger = Some(crate::gates::GateTrigger::Own { keystone: entry.keystone });
+            }
+        }
+    }
+
+    /// Tier 3 S12a (D11) — the gate event for this frame boundary, taken once: the host's own seat's ride
+    /// out of its own world (`GateTrigger::Own`), else the far server's word that this joined client rode
+    /// into the arch whose line names it (`GateTrigger::Far`, packet 84). J3b acts on it here, outside the
+    /// tick (leaving a world tears its hosted server down).
+    pub(crate) fn take_gate_trigger(&mut self) -> Option<crate::gates::GateTrigger> {
+        if let Some(own) = self.gate_trigger.take() {
+            return Some(own);
+        }
+        // The web taster joins nobody, so it is never told of a far ride (J4).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let keystone = self.remote_client.as_mut()?.take_gate_entered()?;
+            Some(crate::gates::GateTrigger::Far { keystone })
+        }
+        #[cfg(target_arch = "wasm32")]
+        None
     }
 
     /// Local slots remain trusted: after landing this tick's effects and
@@ -8515,7 +8674,8 @@ impl super::GameState {
         // timed cell-to-cell travel + render position instead. The server's on
         // a lent world (D1); `tick_hosted_server` re-runs the ride-along after.
         if self.sim_runs(SimSystem::Carts) {
-            crate::cart::tick_carts(&mut self.ecs, &mut self.world);
+            let entries = crate::cart::tick_carts(&mut self.ecs, &mut self.world);
+            self.note_gate_entries(&entries);
         }
 
         // Ride-along — pin every rider to its seat now that entity physics
@@ -8685,6 +8845,9 @@ impl super::GameState {
 
         // Spec 48 Phase 2 — keep the visible IR beams in sync (throttled inside).
         self.refresh_beam_overlay();
+
+        // Tier 3 S12a (D5, R-J3b2-3) — each screen seat's Signal Lamps, lit per viewer.
+        self.refresh_gate_lamps();
 
         // #24 — accessibility narration: speak the hotbar selection on change
         // (opt-in; web-only TTS, no-op native). Throttled via the Narrator.
@@ -9162,6 +9325,7 @@ impl super::GameState {
                 || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
                 || p.open_sign.is_some()
                 || p.open_site_board.is_some()
+                || p.open_arch.is_some()
                 || p.open_hearth.is_some()
                 || p.explorer_state.is_some()
         })
@@ -9298,6 +9462,10 @@ impl super::GameState {
             p.open_site_board = None;
             return true;
         }
+        if p.open_arch.is_some() {
+            p.open_arch = None;
+            return true;
+        }
         if p.open_hearth.is_some() {
             p.open_hearth = None;
             // A joiner's view is closed with the server on the next frame (`close_hearth_window`
@@ -9387,6 +9555,14 @@ impl super::GameState {
         // in-game tick. Bounded and non-blocking (see `poll_online`).
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_online();
+        // Tier 3 S12a (D8, D9, D11) — a ride through a working arch, acted on here, at the frame boundary:
+        // never inside a tick (leaving tears the hosted server down).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.act_on_gate_trigger();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_crossing();
+        #[cfg(target_arch = "wasm32")]
+        let _ = self.take_gate_trigger(); // the web taster rides nowhere
         // "Host Game" / "Join Game" over Fray: the code toast and a join in
         // flight, every frame and in every mode (a join starts in the lobby).
         #[cfg(not(target_arch = "wasm32"))]
@@ -10438,6 +10614,14 @@ impl super::GameState {
             menu_state.poll_handovers();
             #[allow(unused_mut)]
             let mut action = crate::menu::draw_main_menu(&self.renderer.egui.ctx, menu_state);
+            // Tier 3 S12a (D9) — the Travelling screen, over the world list while a crossing stands; its press
+            // is acted on at the next frame boundary (`poll_crossing`).
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(crossing) = self.crossing.as_ref()
+                && let Some(press) = crate::gate_travel_ui::draw_travelling(&self.renderer.egui.ctx, crossing)
+            {
+                self.travel_press = Some(press);
+            }
             #[cfg(test)]
             if let Some(a) = self.test_menu_action.take() {
                 action = a;
@@ -10785,6 +10969,17 @@ impl super::GameState {
                                 .map(|room| decented_net::room::display_code(room.handle().code()))
                                 .unwrap_or_default();
                             log::info!("Hosting over Fray (room code {code})");
+                            let mut server = server;
+                            // Tier 3 S12a (D5, D6): the host's current Kin/Kith list, from a fresh
+                            // read of the book (later pushes keep it current).
+                            let (book, blocks) = crate::contacts::load_local_book_with_blocks();
+                            if let crate::contacts::SignetBlocks::Known(blocked) = &blocks {
+                                server.set_line_contacts(crate::gates_host::line_contacts(
+                                    &book,
+                                    blocked,
+                                    &crate::persona_gate::approvals_now(),
+                                ));
+                            }
                             self.hosted_server = Some(server);
                             self.fix_keep_role();
                             // Queued, not set: the world reset below clears
@@ -10951,6 +11146,8 @@ impl super::GameState {
                             // The world keeps the way in it was let in by (review fix D-R3), and
                             // the sign-in it was checked under (D-R13).
                             client.set_visit(arm, checked);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            { self.transit = None; } // Tier 3 S12a (D8): an unrelated visit ends the way home.
                             self.remote_client = Some(client);
                             // Terrain is regenerated from the seed in JoinAccept
                             // (G3 — the server now sends its REAL seed).
@@ -11255,6 +11452,7 @@ impl super::GameState {
                                     // No invite, so no relay list came with it —
                                     // this machine's configured set stands.
                                     relays: Vec::new(),
+                                    via_gate: false,
                                 }, gated.and_then(Result::ok));
                             }
                             None => {
@@ -11318,6 +11516,7 @@ impl super::GameState {
                                     // relay settings would lose the handshake
                                     // whenever the two players' differ.
                                     relays: inv.relays.clone(),
+                                    via_gate: false,
                                 }, Some(generation)),
                             }
                         }
@@ -12761,6 +12960,7 @@ impl super::GameState {
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_site_board.is_some()
+                    || self.players[pidx].open_arch.is_some()
                 {
                     // No-op; the workstation UI's own 'E' handler
                     // already closed it this frame.
@@ -16672,6 +16872,13 @@ impl super::GameState {
                         // Living world Tier 2 S7 — a Site Board: open its job list.
                         // Anyone may use it, joined or not (`apply_site_board_op`).
                         self.players[pidx].open_site_board = Some((pos[0], pos[1], pos[2]));
+                        self.players[pidx].place_cooldown = 8;
+                        if pidx == 0 { self.release_cursor(); }
+                        continue;
+                    } else if target_blk == block::GATE_ARCH && self.arch_window_opens(pidx) {
+                        // Tier 3 S12a (D13) — the host's seat in its own world: the arch window (set or
+                        // clear the line). Anyone else's Use falls through, as on any plain block.
+                        self.open_arch_window(pidx, (pos[0], pos[1], pos[2]));
                         self.players[pidx].place_cooldown = 8;
                         if pidx == 0 { self.release_cursor(); }
                         continue;
@@ -21564,6 +21771,9 @@ impl super::GameState {
                         }
                     }
                 }
+            } else if let Some(keystone) = self.players[pidx].open_arch {
+                // Tier 3 S12a (D13) — the arch window (`gate_travel_ui`).
+                self.draw_arch_window(pidx, keystone, &screen.viewport);
             } else if let Some(hearth_cell) = self.players[pidx].open_hearth {
                 // Living world Tier 3 S1 — the Hearth window (`hearth_ui`): a local seat's body
                 // is built in place, a joiner's is the server's.
@@ -23147,6 +23357,11 @@ impl super::GameState {
                             blk == block::CAMPFIRE,
                             &self.registry,
                         );
+                    } else if blk == block::GATE_ARCH {
+                        // Tier 3 S12a (D5, J4) — a visitor reads that the arch has a line, never to whom.
+                        if let Some(line) = self.gate_hover_line((tx, ty, tz)) {
+                            crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, line);
+                        }
                     } else if blk == block::BLOOMERY {
                         // Tier 3 S5 (decision 7) — the Bloomery's fixed line; a local seat also gets
                         // its powered reading, a joined seat (no power sweep, no Works records) not.

@@ -214,6 +214,9 @@ pub(super) static BLOCK_NAMES: &[(&[&str], BlockId)] = &[
     (&["stone_mill", "stonemill"], block::STONE_MILL),
     // Tier 3 S5.
     (&["bloomery"], block::BLOOMERY),
+    // Tier 3 S12a — the Gate Arch and the Signal Lamp.
+    (&["gate_arch", "arch"], block::GATE_ARCH),
+    (&["signal_lamp"], block::SIGNAL_LAMP),
     // Smelting + redstone-equivalent blocks — added so Trials challenge kits
     // (Smith / Engineer) can hand them out. The engine-managed PISTON_HEAD is
     // deliberately NOT giveable.

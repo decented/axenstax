@@ -73,6 +73,10 @@ fn validate_neutral(save: &WorldSave) -> Result<()> {
     if !save.waypoints.is_empty() || save.satoshi != Default::default() {
         return Err(Error::Invalid("source-local player state"));
     }
+    // Tier 3 S12a (D14): a line names a person (the source host's contact); a neutral copy carries none.
+    if save.gates.is_some() {
+        return Err(Error::Invalid("a line names a person"));
+    }
     if save.authority_clock.as_ref().is_some_and(|clock| !clock.is_valid()) {
         return Err(Error::Invalid("world clock out of range"));
     }

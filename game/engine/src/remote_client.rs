@@ -519,6 +519,14 @@ pub struct RemoteClient {
     /// Tier 3 S1 (§11.3) — the Places this server has told this client of, by the pure map rule
     /// (`places_client`). It is part of the connection: a new connection starts it waiting.
     remote_places: crate::places_client::RemotePlaces<crate::places_wire::PlaceView>,
+    /// Tier 3 S12a (D5, packet 83): the lamp and `has_line` the authority told this client per arch.
+    remote_gates: crate::gates_wire::RemoteGates,
+    /// Tier 3 S12a (D11, packet 84): the far host's server said this client's cart entered the buffer of
+    /// the arch whose line names it (the keystone), not yet taken by the game loop (`take_gate_entered`).
+    /// The latest wins: a ride is acted on at the next frame boundary. Part of the connection. Native only:
+    /// the web taster joins nobody (J4).
+    #[cfg(not(target_arch = "wasm32"))]
+    gate_entered: Option<crate::gates::Cell>,
     /// Tier 3 S2 B5b (§7.4) — what this connection last saw of each Place for the player's own
     /// sign (`standing_show::SignMemory`). It is part of the connection: a reconnect starts it
     /// empty, so the first look at the first snapshot never toasts.
@@ -774,6 +782,7 @@ pub fn build_join_request_guest(player_name: &str, skin_key: u64) -> protocol::J
         ws_host: String::new(),
         render_distance: join_render_distance(),
         generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+        via_gate: false,
     }
 }
 
@@ -823,6 +832,7 @@ pub fn build_join_request(
         ws_host: String::new(),
         render_distance: join_render_distance(),
         generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+        via_gate: false,
     }
 }
 
@@ -894,13 +904,23 @@ impl RemoteClient {
         driver: SignDriverFn,
         pinned_op_npub: Option<String>,
     ) -> Self {
+        Self::connect_authed_on_transport_as(transport, player_name, driver, pinned_op_npub, false)
+    }
+
+    /// [`Self::connect_authed_on_transport`], saying whether the join is a Gate crossing (Tier 3 S12a D1, D6:
+    /// `JoinRequestPacket::via_gate`, which the far host checks against its working arch).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn connect_authed_on_transport_as(
+        transport: Box<dyn ClientTransport>,
+        player_name: &str,
+        driver: SignDriverFn,
+        pinned_op_npub: Option<String>,
+        via_gate: bool,
+    ) -> Self {
         log::info!("Joining over an online transport (QUIC, authed)...");
-        Self::from_transport_authed(
-            transport,
-            build_join_request_guest(player_name, 0),
-            driver,
-            pinned_op_npub,
-        )
+        let mut request = build_join_request_guest(player_name, 0);
+        request.via_gate = via_gate;
+        Self::from_transport_authed(transport, request, driver, pinned_op_npub)
     }
 
     /// Connect to a dedicated server over WebSocket as a **guest** — the path a signed-out
@@ -1025,6 +1045,9 @@ impl RemoteClient {
             keep_passes: Default::default(),
             region_people: Default::default(),
             remote_places: Default::default(),
+            remote_gates: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            gate_entered: None,
             standing_sign: Default::default(),
             own_handle: None,
             keyless: req_keyless,
@@ -1123,6 +1146,9 @@ impl RemoteClient {
             keep_passes: Default::default(),
             region_people: Default::default(),
             remote_places: Default::default(),
+            remote_gates: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            gate_entered: None,
             standing_sign: Default::default(),
             own_handle: None,
             keyless: false,
@@ -1802,6 +1828,22 @@ impl RemoteClient {
                             self.remote_places.receive(crate::places_wire::to_delivery(packet));
                         }
                     }
+                    // Tier 3 S12a (D5): the lines in this client's pushed columns, a lamp and a
+                    // `has_line` bit per arch. A packet that does not decode is dropped.
+                    PacketType::GateState => {
+                        if let Ok(packet) = protocol::safe_deserialize::<crate::gates_wire::GateStatePacket>(payload) {
+                            self.remote_gates.receive(packet);
+                        }
+                    }
+                    // Tier 3 S12a (D11): a ride through the arch whose line names this client, after a
+                    // full run-up (sent only for `LitForYou`). Held for the game loop's frame boundary.
+                    // Native only (J4): a web build reads no gate message.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    PacketType::GateEntered => {
+                        if let Ok(packet) = protocol::safe_deserialize::<crate::gates_wire::GateEnteredPacket>(payload) {
+                            self.gate_entered = Some(packet.keystone());
+                        }
+                    }
                     // Tier 3 S1 (§11.3): the answer to this client's Hearth window request. Only a
                     // reply to the open view's own incarnation counts; any other is ignored.
                     PacketType::HearthView => {
@@ -2340,6 +2382,19 @@ impl RemoteClient {
     /// The people terms this server has told this client (living world Tier 2 S10).
     pub fn region_people(&self) -> &crate::region_people::RemotePeople {
         &self.region_people
+    }
+
+    /// Tier 3 S12a (D5): the lamp and `has_line` per arch, as the authority told this client (its Signal
+    /// Lamps draw it, `gate_lamp::joined`).
+    pub fn remote_gates(&self) -> &crate::gates_wire::RemoteGates {
+        &self.remote_gates
+    }
+
+    /// Tier 3 S12a (D11): the keystone of the arch the far server last said this client rode into (packet
+    /// 84), taken once. `GameState::take_gate_trigger` reads it as `gates::GateTrigger::Far`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_gate_entered(&mut self) -> Option<crate::gates::Cell> {
+        self.gate_entered.take()
     }
 
     /// The Places this server has told this client of (Tier 3 S1, §11.3).

@@ -67,3 +67,81 @@ fn the_web_build_contains_no_plan_file_or_gate_code() {
         assert!(line.trim_start().starts_with(NATIVE), "{item} is native only: {line}");
     }
 }
+
+/// Tier 3 S12a (J4, B §9) — the web build carries no Gate crossing code: the departure check and the crossing
+/// (`gate_travel*`, `join_rules::crossing_verdict`), the arch window and the host's setter (`gates_host`), and
+/// the per-client gate message (packet 84: its type, its send and its read). Every native-only line of theirs,
+/// taken from the constants themselves, and the message's type name are rows of the bundle gate
+/// `tools/smoke/forbidden-symbol.mjs`; every module that defines one compiles out of the web build, and so do
+/// the message's type and the shared modules' items that send or hold it. The shared parts (the blocks, the
+/// lines field, the layout, the lamp's state and its hover line, packet 83) are not listed: a web world loads
+/// a save with arches in it and shows them dark.
+#[test]
+fn the_web_build_contains_no_gate_crossing_code() {
+    use crate::{gate_travel as t, gate_travel_ui as ui};
+    let packet = std::any::type_name::<crate::gates_wire::GateEnteredPacket>().rsplit("::").next().unwrap();
+    let markers = [
+        t::NO_KEY_YET,
+        t::HOSTING_OTHERS,
+        t::SCREEN_GUESTS,
+        t::WORLD_MOVED,
+        t::NEEDS_RUN_UP,
+        t::ONE_LINE,
+        t::LINE_CLOSED,
+        t::IN_YOUR_LIST,
+        crate::join_rules::NO_RAILWAY,
+        ui::RIDING_TO,
+        ui::NO_LINE_SET,
+        ui::LINE_TO,
+        ui::LAMP_GREEN,
+        ui::NO_CONTACTS,
+        ui::SET_A_LINE,
+        ui::CLEAR_THE_LINE,
+        packet,
+    ];
+    let gate = crate::copy_lint::read_repo_file("tools/smoke/forbidden-symbol.mjs");
+    for m in markers {
+        // The gate reads the bundle as latin1: a marker with a non-ASCII character could never match.
+        assert!(m.is_ascii(), "{m:?} is plain ASCII, so the bundle gate can find it");
+        assert!(gate.contains(&format!("[\"{m}\", ")), "{m:?} is a forbidden row of the web bundle gate");
+    }
+    for shared in [crate::gate_lamp::A_LINE_ELSEWHERE, crate::gates::NO_LINE, ui::ARCH_TITLE, "GateStatePacket"] {
+        assert!(!gate.contains(&format!("[\"{shared}\"")), "{shared:?} is shared on purpose (or a block's name)");
+    }
+
+    const NATIVE: &str = "#[cfg(not(target_arch = \"wasm32\"))]";
+    const FILE_NATIVE: &str = "#![cfg(not(target_arch = \"wasm32\"))]";
+    let lib = crate::copy_lint::read_repo_file("game/engine/src/lib.rs");
+    for module in ["gate_travel", "gate_travel_game", "gate_travel_ui", "gates_host", "join_rules"] {
+        let decl = format!("mod {module};");
+        let at = lib.find(&decl).unwrap_or_else(|| panic!("{decl} in lib.rs"));
+        let before = lib[..at].trim_end().lines().last().unwrap_or("");
+        let file = crate::copy_lint::read_repo_file(&format!("game/engine/src/{module}.rs"));
+        assert!(before.trim() == NATIVE || file.contains(FILE_NATIVE), "{module} is native only");
+    }
+    // The D6/D7 half and packet 84's send live in `hosted_server/gate_join.rs`, declared native only.
+    let hosted = crate::copy_lint::read_repo_file("game/engine/src/hosted_server.rs");
+    let at = hosted.find("mod gate_join;").expect("mod gate_join; in hosted_server.rs");
+    assert_eq!(hosted[..at].trim_end().lines().last().map(str::trim), Some(NATIVE), "gate_join is native only");
+    assert!(crate::copy_lint::read_repo_file("game/engine/src/hosted_server/gate_join.rs").contains("fn send_gate_rides"));
+
+    // Each item of packet 84 in a shared file is native only: every occurrence, with its attributes and
+    // comments above it read until the cfg.
+    let native_at = |file: &str, item: &str, count: usize| {
+        let src = crate::copy_lint::read_repo_file(&format!("game/engine/src/{file}"));
+        let found: Vec<usize> = src.match_indices(item).map(|(i, _)| i).collect();
+        assert_eq!(found.len(), count, "{item:?} occurs {count} time(s) in {file}");
+        for at in found {
+            let mut above = src[..at].trim_end().lines().rev().map(str::trim);
+            let native = above.by_ref().take_while(|l| l.starts_with("#[") || l.starts_with("//")).any(|l| l == NATIVE);
+            assert!(native, "{item:?} in {file} is native only");
+        }
+    };
+    native_at("gates_wire.rs", "pub struct GateEnteredPacket", 1);
+    native_at("gates_wire.rs", "impl GateEnteredPacket", 1);
+    native_at("remote_client.rs", "gate_entered: Option<", 1);
+    native_at("remote_client.rs", "gate_entered: None,", 2);
+    native_at("remote_client.rs", "PacketType::GateEntered =>", 1);
+    native_at("remote_client.rs", "pub fn take_gate_entered", 1);
+    native_at("hosted_server.rs", "self.send_gate_rides(", 1);
+}

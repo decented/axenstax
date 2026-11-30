@@ -350,6 +350,13 @@ mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been buil
 mod plan_maker_game; // Tier 3 S11 H2 — the plaque and inspect windows' maker lines, "Show this is mine" and "Name your copy" for a local seat.
 mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
+pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).
+mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-J3b2-3): Dark, Lit, LitForYou; no block light.
+mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).
+mod gate_travel; // Tier 3 S12a J3b — riding a line out and home: the departure check (D1, D2, D9, D10) and the Transit (D8). Native only.
+mod gate_travel_game; // Tier 3 S12a J3b — the GameState side: the gate trigger acted on at the frame boundary. Native only.
+mod gate_travel_ui; // Tier 3 S12a J3b-2 — the Travelling screen and the arch window (egui). Native only.
+mod gates_host; // Tier 3 S12a — the host book glue: the current Kin/Kith list and the one setter (D5, D13). Native only.
 mod plan_tables; // Tier 3 S11 — WorldSave fields 66 and 67: who first drew each design here, and each mark's signed row (decisions 2, 3, 15; T2, T7, T9).
 mod plan_keep_save; // Tier 3 S6a — WorldSave field 65: the keep's saved types, capture, restore and the migration of older plaques (decisions 2 and 6).
 mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque, kept in world state (decisions 2 to 4).
@@ -1637,6 +1644,31 @@ pub(crate) struct GameState {
     /// Remote client (when this machine has JOINED a server). Cross-platform now
     /// — the browser joins the dedicated WebSocket server through this too.
     pub(crate) remote_client: Option<crate::remote_client::RemoteClient>,
+    /// Tier 3 S12a (D11) — the gate event this client holds for the frame boundary: the host's own seat rode
+    /// its own world's working arch (`GateTrigger::Own`: a plain local world's cart tick, or a lending host's
+    /// outbox), not yet taken (`take_gate_trigger`). A joined client's ride home stays on its
+    /// `RemoteClient` (packet 84) until taken. Cleared when the world is left.
+    pub(crate) gate_trigger: Option<crate::gates::GateTrigger>,
+    /// Tier 3 S12a (D8) — kept after a successful saving leave through a line, until the way home consumes it
+    /// (`gate_travel_game`); cleared by a sign-in change, a persona switch, any other join and a cancel.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) transit: Option<crate::gate_travel::Transit>,
+    /// Tier 3 S12a (D9, J3b-2) — the Travelling screen: a crossing under way or closed (with why), shown in the
+    /// lobby while the Transit stands; `None` once it arrives, goes back, or is closed (`gate_travel_game`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) crossing: Option<crate::gate_travel::Crossing>,
+    /// Tier 3 S12a (J3b-2) — a press on the Travelling screen, acted on at the next frame boundary.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) travel_press: Option<crate::gate_travel_ui::TravelPress>,
+    /// Tier 3 S12a (D13) — the open arch window's view: (keystone, view, when read). Read on open, after a
+    /// change and every two seconds (the lamp reads the household files and the book).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) arch_view: Option<(crate::gates::Cell, crate::gate_travel_ui::ArchView, web_time::Instant)>,
+    /// Tier 3 S12a (J4) — the files the host's own Signal Lamp reads (the household, the book, Signet's
+    /// blocks), kept up to two seconds and while the sign-in is the same; the in-memory side (layout, working
+    /// arch, guests, screen seats) is asked every tick (`GameState::own_lamp_look`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) lamp_reads: Option<crate::gate_travel_game::LampReads>,
     /// Online play by contact — the host-side rendezvous, while hosting online.
     /// `Some` only between "Host online" succeeding and leaving the world.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1685,6 +1717,16 @@ pub(crate) struct GameState {
     /// Tests: one lobby action, in place of the egui pointer.
     #[cfg(test)]
     pub(crate) test_menu_action: Option<crate::menu::MenuAction>,
+    /// Tests (Tier 3 S12a J3b-2): the network edges of an online join, stood in for. `test_prep` is the result
+    /// the preparation worker hands back (in place of `bind_and_gather`'s router and STUN asks); `test_relay`
+    /// the rendezvous relay a join is started on (in place of the settings' relays); `test_join_keys` the key
+    /// a join's challenge is signed with (in place of the bunker), through the real seat checks.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_prep: Option<Result<crate::online_prep::OnlinePrep, String>>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_relay: Option<Box<dyn crate::rendezvous::relay_client::RendezvousRelay>>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_join_keys: Option<nostr::Keys>,
     /// Tests: one HUD dialog click, in place of the egui pointer.
     #[cfg(test)]
     pub(crate) test_hud_click: Option<crate::handover_game::TestHudClick>,
@@ -2497,6 +2539,17 @@ impl GameState {
             #[cfg(not(target_arch = "wasm32"))]
             entry_toast: crate::lan_host::EntryToast::default(),
             remote_client: None,
+            gate_trigger: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            transit: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            crossing: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            travel_press: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            arch_view: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            lamp_reads: None,
             #[cfg(not(target_arch = "wasm32"))]
             online_host: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2525,6 +2578,12 @@ impl GameState {
             exit_calls: 0,
             #[cfg(test)]
             test_menu_action: None,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            test_prep: None,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            test_relay: None,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            test_join_keys: None,
             #[cfg(test)]
             test_hud_click: None,
             #[cfg(all(test, not(target_arch = "wasm32")))]

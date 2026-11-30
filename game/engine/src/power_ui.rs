@@ -203,6 +203,12 @@ pub fn draw_bloomery_hover_label(ctx: &egui::Context, viewport: &ViewportRect, p
     draw_hover_lines(ctx, viewport, player_index, text);
 }
 
+/// Draw a block's fixed hover `text` for one player (first line as the heading): the Gate Arch's line for a
+/// visitor (Tier 3 S12a D5, `GameState::gate_hover_line`).
+pub fn draw_hover_label(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, text: &str) {
+    draw_hover_lines(ctx, viewport, player_index, text);
+}
+
 /// Draw the power-device hover label for one player. Caller passes the
 /// current `target_block` (from raycast), the device data, and `fed` (is
 /// this cell currently driven by an adjacent source/cable — only Battery's

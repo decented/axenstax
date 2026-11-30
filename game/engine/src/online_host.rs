@@ -1268,6 +1268,35 @@ pub(crate) mod tests {
         });
     }
 
+    /// Tier 3 S12a (D6, call 4) — the relay half of a Gate ride, kept apart from the connected refusal
+    /// (`test_integration::gate_join`): the offer carries no Gate claim (its whole shape is pinned here, so
+    /// one cannot be added unnoticed), so a stranger, even one a line names, gets no answer at all. Only a
+    /// contact the host admits ever connects, and only then can a Gate join be refused, after connect.
+    #[test]
+    fn a_stranger_riding_a_line_still_gets_silence_from_the_relay() {
+        rt().block_on(async {
+            let hub = FakeRelayHub::new();
+            let caller = Caller::new();
+            let (mut host, host_runtime) = a_host(&hub, vec![]);
+            let joiner_relay = hub.client();
+            joiner_relay
+                .subscribe(KIND_JOIN_ANSWER, &caller.runtime.public_key().to_hex())
+                .unwrap();
+            let offer = caller.offer(None, crate::protocol::PROTOCOL_VERSION).await;
+            let Offer { v: _, session: _, persona: _, attestation: _, bearer: _, protocol: _, candidates: _, sent_at: _, handover } =
+                offer.clone();
+            assert!(handover.is_none(), "an offer to ride a line is an ordinary contact offer");
+            let ev = seal_offer(&caller.runtime, &host_runtime.public_key(), &offer)
+                .await
+                .unwrap();
+            joiner_relay.publish(&ev).unwrap();
+            let events = host.poll(NOW, 1, 5);
+            assert!(events.iter().any(|e| matches!(e, HostEvent::Dropped(_))), "{events:?}");
+            assert!(joiner_relay.try_recv().is_none(), "SILENCE — a line opens nothing at the relay");
+            assert!(host.allowlist().is_empty());
+        });
+    }
+
     #[test]
     fn a_ken_contact_is_refused_like_a_stranger() {
         rt().block_on(async {

@@ -279,7 +279,8 @@ fn protocol_version_is_the_pinned_value() {
     // v107 — main 0.2.43 merged into Tier 3 (0.3.1): main's v103 (ToolType::Spyglass, tool byte 13,
     // InputPacket.spyglass_raised, player_flags::SIGHTING 0x20) above Tier 3's 106.
     // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
-    assert_eq!(protocol::PROTOCOL_VERSION, 108);
+    // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packet 83 (GateState).
+    assert_eq!(protocol::PROTOCOL_VERSION, 109);
 }
 
 #[test]
@@ -295,6 +296,7 @@ fn join_request_round_trips_bincode() {
         ws_host: String::new(),
         render_distance: 0,
         generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
+        via_gate: false,
     };
     let pkt = protocol::serialize_packet(protocol::PacketType::JoinRequest, &req);
     let (ptype, payload) = protocol::deserialize_header(&pkt).unwrap();

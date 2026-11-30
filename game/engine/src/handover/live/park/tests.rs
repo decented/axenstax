@@ -101,14 +101,16 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // values exactly, gives the 107 fence and both messages. Protocol 108 (Tier 3 S11, the marked PlanData):
     // the same layouts recomputed in Python (`hashlib.sha256` over `park.rs`'s freeze and parked layouts,
     // from the authority and attachment digests above), which reproduced all three 107 values exactly
-    // (ca9131e5.., ece93ce8.., 9fb8c011..), give the 108 fence and both messages below.
+    // (ca9131e5.., ece93ce8.., 9fb8c011..), give the 108 fence and both messages. Protocol 109 (Tier 3 S12a,
+    // the Gate: blocks 386 and 387 and packet 83): the same Python, which reproduced all three 108 values
+    // exactly (35076e02.., 398825b6.., ae4d2747..), gives the 109 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "35076e0264c7e5b07f7526362bccd351674a5dcf197aaf92a0ed68951112b15a"
+        "66becf7178661d4cfce8250ecda60a6053148c3a221a9a51980c7c17e8310db3"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -116,7 +118,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "398825b69b2a392928cd59300665ea1aa3c524f78caa444e7593e9ae26a69a75"
+        "ca3b75c79d596fd80f6d7e5872b949304519cc779c915752e982623fa6419b8b"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -133,7 +135,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "ae4d274755cd858ec0588fb24fb6e4312be1fb3332cc823e58da14936a3bc89c"
+        "7da68ef3e622ab4ea5c7b72c7288fe445ab26f55629bff388dd119457b2962fd"
     );
 }
 

@@ -114,7 +114,8 @@ fn the_technical_blocks_are_not_given_and_the_list_says_why_each_is_there() {
 #[test]
 fn the_tier_3_blocks_at_381_to_384_are_given_by_their_registry_names() {
     let registry = BlockRegistry::new();
-    for id in [block::HEARTH, block::SAWMILL, block::STONE_MILL, block::BLOOMERY] {
+    // Tier 3 S12a's Gate Arch (386) and Signal Lamp (387) too.
+    for id in [block::HEARTH, block::SAWMILL, block::STONE_MILL, block::BLOOMERY, block::GATE_ARCH, block::SIGNAL_LAMP] {
         let name = registry.get(id).name;
         assert!(resolve_item(name, 1).is_ok_and(|s| s.item == Item::Block(id)), "{name} is giveable by its registry name");
     }

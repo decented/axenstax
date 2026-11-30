@@ -129,6 +129,8 @@ pub fn unpack_world_for_import(
     crate::plan_keep_save::wash_at_rest(&mut save.plan_keep);
     // Tier 3 S11 (decision 2, R1) — no incoming maker row, and only incoming marks that check out.
     crate::plan_tables::scrub_for_import(&mut save.plan_makers, &mut save.plan_marks);
+    // Tier 3 S12a (D14) — no incoming line: a hand-made file's destinations would become this world's lines.
+    crate::gates::scrub(&mut save.gates);
     Ok((meta, save, images))
 }
 
@@ -592,6 +594,7 @@ pub(crate) mod tests {
             plan_keep: None,
             plan_makers: None,
             plan_marks: None,
+            gates: None,
         }
     }
 

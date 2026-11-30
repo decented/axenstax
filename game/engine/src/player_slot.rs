@@ -312,6 +312,9 @@ pub struct PlayerSlot {
     /// player has open. None = no board window showing. Set on right-click;
     /// cleared on Done / Esc / the block going.
     pub open_site_board: Option<(i32, i32, i32)>,
+    /// Tier 3 S12a (D13) — the keystone of a Gate Arch whose window the host's seat has open (native only;
+    /// `gate_travel_ui`). Cleared on Done / Esc / the arch going.
+    pub open_arch: Option<(i32, i32, i32)>,
     /// Living world Tier 3 S1 — world-space position of the Hearth whose window the player has
     /// open (`hearth_ui`). None = no Hearth window showing. Set on Use of a Hearth that a standing
     /// Place names; cleared on Done / Esc / walking out of reach / death / the block going. A
@@ -459,6 +462,7 @@ impl PlayerSlot {
             || self.open_chest.is_some()
             || self.open_sign.is_some()
             || self.open_site_board.is_some()
+            || self.open_arch.is_some()
             || self.open_hearth.is_some()
             || self.open_bounty_board.is_some()
             || self.open_tip_jar.is_some()
@@ -507,6 +511,7 @@ impl PlayerSlot {
         self.open_chest = None;
         self.open_sign = None;
         self.open_site_board = None;
+        self.open_arch = None;
         self.open_hearth = None;
         self.open_bounty_board = None;
         self.open_tip_jar = None;
@@ -615,6 +620,7 @@ impl PlayerSlot {
             was_in_water: false,
             open_sign: None,
             open_site_board: None,
+            open_arch: None,
             open_hearth: None,
             hearth_break_tried: None,
             hearth_welcome: crate::hearth_ui::WelcomeState::default(),
@@ -666,6 +672,7 @@ impl PlayerSlot {
             || self.open_pack.is_some()
             || self.open_sign.is_some()
             || self.open_site_board.is_some()
+            || self.open_arch.is_some()
             || self.open_hearth.is_some()
             || self.explorer_state.is_some()
     }
