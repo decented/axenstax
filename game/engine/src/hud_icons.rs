@@ -16,6 +16,7 @@ pub(crate) fn heart(
     fill: Option<Color32>,
     half: bool,
 ) {
+    if crate::inventory_art::paint(painter, rect, crate::inventory_art::HUD + if fill.is_none() { 2 } else { u32::from(half) }) { return; }
     let left: Vec<_> = [
         (0.5, 0.32),
         (0.35, 0.14),
@@ -58,6 +59,7 @@ pub(crate) fn drumstick(
     fill: Option<Color32>,
     half: bool,
 ) {
+    if crate::inventory_art::paint(painter, rect, crate::inventory_art::HUD + 3 + if fill.is_none() { 2 } else { u32::from(half) }) { return; }
     let body: Vec<_> = [
         (0.10, 0.28),
         (0.28, 0.10),
@@ -281,6 +283,7 @@ pub(crate) fn paint_block_icon(
 /// base plate. Code-drawn from the model's own colours (black frame, grey cap,
 /// yellow core: `lantern::body`), so it needs no atlas layer and reads at hotbar size.
 pub(crate) fn lantern(painter: &Painter, rect: Rect) {
+    if crate::inventory_art::paint(painter, rect, u32::from(crate::block::LANTERN)) { return; }
     let frame = Color32::from_rgb(92, 86, 78);
     let frame_dark = Color32::from_rgb(40, 38, 36);
     let cap = Color32::from_rgb(150, 152, 160);
@@ -306,6 +309,7 @@ pub(crate) fn lantern(painter: &Painter, rect: Rect) {
 /// A small green leaf, tip up and to the right, with its midrib: the mark of a fed body (T §11.4),
 /// drawn after the hunger bar while the place the body stands in feeds it.
 pub(crate) fn leaf(painter: &Painter, rect: Rect) {
+    if crate::inventory_art::paint(painter, rect, crate::inventory_art::HUD + 6) { return; }
     let green = Color32::from_rgb(96, 172, 84);
     let dark = Color32::from_rgb(52, 112, 52);
     // A lens from the stalk (bottom left) to the tip (top right): out along one arc, back along the other.

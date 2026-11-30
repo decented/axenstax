@@ -17,8 +17,6 @@ use crate::screen::ViewportRect;
 /// Theme colours for the HUD.
 const SLOT_BG: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(13, 27, 30, 220);
 const SLOT_BORDER: egui::Color32 = crate::brand::BORDER;
-const SLOT_SELECTED_BG: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(39, 55, 52, 240);
-const SLOT_SELECTED_BORDER: egui::Color32 = crate::brand::LANTERN;
 const HEART_FULL: egui::Color32 = egui::Color32::from_rgb(220, 30, 30);
 const HEART_HALF: egui::Color32 = egui::Color32::from_rgb(160, 20, 20);
 const HEART_EMPTY: egui::Color32 = egui::Color32::from_rgba_premultiplied(50, 40, 40, 200);
@@ -1162,12 +1160,11 @@ fn draw_armour_readout(
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
-            ui.label(
-                egui::RichText::new(format!("🛡 {points}"))
-                    .size(14.0 * scale)
-                    .color(egui::Color32::from_rgb(180, 180, 200))
-                    .strong(),
-            );
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0 * scale), egui::Sense::hover());
+                crate::inventory_art::paint(ui.painter(), rect, crate::inventory_art::HUD + 7);
+                ui.label(egui::RichText::new(points.to_string()).size(14.0 * scale).strong());
+            });
         });
 }
 
@@ -1240,20 +1237,12 @@ fn draw_hotbar(
                 ui.spacing_mut().item_spacing = egui::vec2(gap, 0.0);
                 for i in 0..9 {
                     let is_selected = i == selected;
-                    let (bg, border) = if is_selected {
-                        (SLOT_SELECTED_BG, SLOT_SELECTED_BORDER)
-                    } else {
-                        (SLOT_BG, SLOT_BORDER)
-                    };
-
                     let (rect, _response) = ui.allocate_exact_size(
                         egui::vec2(slot_size, slot_size),
                         egui::Sense::hover(),
                     );
 
-                    // Slot background
-                    ui.painter().rect_filled(rect, 3.0, bg);
-                    ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(if is_selected { 2.0_f32 } else { 1.0_f32 }, border), egui::StrokeKind::Inside);
+                    crate::inventory_art::frame(ui.painter(), rect, is_selected, false);
 
                     // Item icon
                     if let Some(stack) = inventory.hotbar_slot(i) {
@@ -1272,8 +1261,7 @@ fn draw_hotbar(
             .interactable(false)
             .show(ctx, |ui| {
                 let (rect, _response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 3.0, SLOT_BG);
-                ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.0_f32, SLOT_BORDER), egui::StrokeKind::Inside);
+                crate::inventory_art::frame(ui.painter(), rect, false, true);
                 match offhand {
                     OffhandBox::Holding(stack) => {
                         draw_stack_in_slot(ui, rect, stack, registry, egui_integration, vp.width);
@@ -1357,11 +1345,15 @@ pub fn draw_spyglass_lens(ctx: &egui::Context, viewport: &ViewportRect, player_i
 }
 
 pub(crate) fn paint_shield_icon(painter: &egui::Painter, icon_rect: egui::Rect, egui_integration: &EguiIntegration) {
+    paint_shield_board(painter, icon_rect, egui_integration.block_texture(crate::block::TEX_OAK_PLANKS));
+}
+
+pub(crate) fn paint_shield_board(painter: &egui::Painter, icon_rect: egui::Rect, plank: Option<egui::TextureId>) {
     // A shield is taller than wide: a board in the middle of the slot.
     let h = icon_rect.height();
     let board = egui::Rect::from_center_size(icon_rect.center(), egui::vec2(h * 0.78, h));
     let iron = egui::Color32::from_rgb(170, 172, 178);
-    match egui_integration.block_texture(crate::block::TEX_OAK_PLANKS) {
+    match plank {
         Some(tex_id) => {
             painter.image(
                 tex_id,

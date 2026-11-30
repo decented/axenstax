@@ -6,7 +6,7 @@
 //! same layout mirrored in x; an empty off-hand draws nothing on the left). This
 //! is the player seeing their own tool in hand — the counterpart to the
 //! remote-player avatars (Phase 6), which reuse the same `player_model()` arms
-//! and the same `item_model::held_item_mesh` so the in-hand item always agrees
+//! and the same `held_art::mesh` so the in-hand item always agrees
 //! with what other players see.
 //!
 //! Geometry is assembled in the right arm's LOCAL/model space, then
@@ -345,10 +345,8 @@ fn build_hand(
         // A bitten food is its own mesh (the icon minus the bites), in the same
         // frame as the plain held mesh; every other item, and a food not yet
         // bitten, is the plain held mesh.
-        let mut item_verts = match eat {
-            Some(look) if look.bites > 0 => crate::eating::eaten_item_mesh(held, registry, mesh_side, look.bites),
-            _ => item_model::held_item_mesh(held, registry, mesh_side),
-        };
+        let bites = eat.map_or(0, |look| look.bites);
+        let mut item_verts = crate::held_art::mesh(held, registry, mesh_side, bites);
         for v in &mut item_verts {
             let p = Vec3::from(v.position);
             v.position = placement.transform_point3(p).to_array();
@@ -641,14 +639,13 @@ mod layout_tests {
     fn the_first_person_rod_tip_is_where_its_line_hangs_from_in_every_pose() {
         let reg = BlockRegistry::new();
         let rod = HeldItem::of(&crate::item::Item::Tool(Tool::new(ToolType::FishingRod, ToolMaterial::Wood)));
-        let string = crate::held_tool_model::centre_paint(crate::entity_model::TEX_ITEM_STRING);
         for side in SIDES {
             for aspect in ASPECTS {
                 for (bob, swing) in [(0.0, 0.0), (0.02, 0.0), (0.0, 0.5), (-0.02, 0.7)] {
                     let (_, held) = build_viewmodel_vertices(side, rod, bob, swing, 0, &reg, ArmModel::Classic, aspect);
                     let line: Vec<Vec3> = held
                         .iter()
-                        .filter(|v| v.tex_layer == string.layer && v.uv == string.uv())
+                        .filter(|v| v.tex_layer == crate::held_art::LINE_SURFACE)
                         .map(|v| Vec3::from(v.position))
                         .collect();
                     assert!(!line.is_empty());
@@ -657,7 +654,7 @@ mod layout_tests {
                     assert!(near < 0.02, "{side:?} @{aspect} bob {bob} swing {swing}: the tip is {near} from its baked line");
                     // And the rod drawn bare has no line of its own to double it.
                     let (_, bare) = build_viewmodel_vertices(side, rod.with_line_out(true), bob, swing, 0, &reg, ArmModel::Classic, aspect);
-                    assert!(bare.iter().all(|v| !(v.tex_layer == string.layer && v.uv == string.uv())));
+                    assert!(bare.iter().all(|v| v.tex_layer != crate::held_art::LINE_SURFACE));
                     assert_eq!(held.len() - bare.len(), 3 * 36);
                     // At rest the tip is on screen at the layout's aspects (the line has somewhere to start from).
                     if bob == 0.0 && swing == 0.0 {

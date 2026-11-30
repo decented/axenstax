@@ -296,6 +296,9 @@ mod tests {
     #[path = "item_render.rs"]
     mod item_render;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "inventory_art_shots.rs"]
+    mod inventory_art_shots;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "viewmodel_shots.rs"]
     mod viewmodel_shots;
     #[cfg(not(target_arch = "wasm32"))]

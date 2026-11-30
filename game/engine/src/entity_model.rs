@@ -1925,11 +1925,11 @@ pub fn build_player_avatar_vertices_framed(
         // grip are cached per food and bite stage: not rebuilt every frame).
         let (mut item_verts, whole_y) = match eating {
             Some(e) if e.look.bites > 0 => (
-                crate::eating::eaten_item_mesh(held, registry, side, e.look.bites),
+                crate::held_art::mesh(held, registry, side, e.look.bites),
                 crate::eating::grip_bounds(held, registry, side),
             ),
             _ => {
-                let whole = crate::item_model::held_item_mesh(held, registry, side);
+                let whole = crate::held_art::mesh(held, registry, side, 0);
                 let y = whole
                     .iter()
                     .fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.position[1]), a.1.max(v.position[1])));
@@ -1970,6 +1970,7 @@ pub fn build_player_avatar_vertices_framed(
             for v in &mut item_verts {
                 let p = rotate_model_yaw(Vec3::from(v.position), (sin_y, cos_y));
                 v.position = [p.x + foot_pos.x, p.y + foot_pos.y, p.z + foot_pos.z];
+                v.normal = rotate_model_yaw(Vec3::from(v.normal), (sin_y, cos_y)).to_array();
             }
             held_verts.extend(item_verts);
             continue;
@@ -1982,6 +1983,7 @@ pub fn build_player_avatar_vertices_framed(
             for v in &mut item_verts {
                 let p = rotate_model_yaw(Vec3::from(v.position) + fist, (sin_y, cos_y));
                 v.position = [p.x + foot_pos.x, p.y + foot_pos.y, p.z + foot_pos.z];
+                v.normal = rotate_model_yaw(Vec3::from(v.normal), (sin_y, cos_y)).to_array();
             }
             held_verts.extend(item_verts);
             continue;
@@ -1997,9 +1999,19 @@ pub fn build_player_avatar_vertices_framed(
             for v in &mut item_verts {
                 let p = rotate_model_yaw(Vec3::from(v.position) + fist + grip, (sin_y, cos_y));
                 v.position = [p.x + foot_pos.x, p.y + foot_pos.y, p.z + foot_pos.z];
+                v.normal = rotate_model_yaw(Vec3::from(v.normal), (sin_y, cos_y)).to_array();
             }
             held_verts.extend(item_verts);
             continue;
+        }
+        if pose == crate::hold_pose::HoldPose::WorkingTool {
+            // The grip crosses the palm. At rest the raised forearm carries the
+            // face forward of the wrist. Swing still turns the whole assembly.
+            let wrist = glam::Mat3::from_rotation_x(-0.98);
+            for v in &mut item_verts {
+                v.position = (wrist * Vec3::from(v.position)).to_array();
+                v.normal = (wrist * Vec3::from(v.normal)).to_array();
+            }
         }
         for v in &mut item_verts {
             // Translate local-space item to the hand anchor, then swing it with the arm.
@@ -2007,6 +2019,8 @@ pub fn build_player_avatar_vertices_framed(
             // Yaw about Y, then translate to foot position.
             let p = rotate_model_yaw(p, (sin_y, cos_y));
             v.position = [p.x + foot_pos.x, p.y + foot_pos.y, p.z + foot_pos.z];
+            let n = rot_y_about(rot_x_about(Vec3::from(v.normal), Vec3::ZERO, x_rot), Vec3::ZERO, x_yaw);
+            v.normal = rotate_model_yaw(n, (sin_y, cos_y)).to_array();
         }
         if rod_out {
             // The same transform as the mesh's, applied to the rod's tip.
@@ -4861,9 +4875,8 @@ mod tests {
         use crate::viewmodel::HandSide;
         let reg = crate::block::BlockRegistry::new();
         let rod = HeldWire::of(Some(&crate::item::Item::Tool(Tool::new(ToolType::FishingRod, ToolMaterial::Wood))));
-        let string = crate::held_tool_model::centre_paint(TEX_ITEM_STRING);
         let on_line = |v: &[Vertex]| -> Vec<Vec3> {
-            v.iter().filter(|q| q.tex_layer == string.layer && q.uv == string.uv()).map(|q| Vec3::from(q.position)).collect()
+            v.iter().filter(|q| q.tex_layer == crate::held_art::LINE_SURFACE).map(|q| Vec3::from(q.position)).collect()
         };
         for (side, main, off) in [(HandSide::Right, rod, HeldWire::EMPTY), (HandSide::Left, HeldWire::EMPTY, rod)] {
             // Idle, mid-walk, and a swing, the pose the arm is in.
@@ -5612,7 +5625,7 @@ mod tests {
     }
 
     fn shield_verts(held: &[Vertex]) -> Vec<[f32; 3]> {
-        held.iter().filter(|v| v.tex_layer == crate::block::TEX_OAK_PLANKS).map(|v| v.position).collect()
+        held.iter().filter(|v| v.tex_layer == crate::held_art::SHIELD_PLANK).map(|v| v.position).collect()
     }
 
     #[test]

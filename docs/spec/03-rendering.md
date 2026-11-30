@@ -1129,6 +1129,21 @@ native-only); a sub-rAF software cap on web is a later refinement.
 
 ---
 
+### 5.10 Inventory icons
+
+Inventory slots use original studio-lit artwork. Blocks show a three-quarter view with light from the upper left, a cool shadow on the right and a visible identifying face. A tool's cutting end, a garment's opening and a material's outline must read at 28 points on a small screen. Keep the shield's board, rim and boss visible. Wood species, tool tiers, armour materials, log seasoning and the five stages of a captured Plan each have distinct artwork.
+
+The catalogue contains 384 blocks, 169 materials, 34 tool combinations, 21 armour combinations and five Plan appearances. The eight HUD marks are the three health states, three hunger states, the fed leaf and the armour badge. The lantern uses its block artwork. Slot frames use charcoal teal, with a brass rim and pointer for selection and a short brass line for the off-hand. Counts, focus rings, durability and armour points are drawn over the art.
+
+**Authoring and regeneration**
+
+1. Register the gameplay item and expose it to the inventory explorer. For a block or material add its stable numeric key and source name to `game/textures/icons-src/catalogue.txt`. Tools and armour use their type, slot and material discriminants. The Plan exposure comes from the instance.
+2. Add an original SVG drawing recipe in `blocks.py`, `goods.py` or `motifs.py`, or a Blender model in `study/render_models.py`. The committed transparent model masters in `masters/` are the raster inputs. To refresh them, run Blender in background mode with `--python game/textures/icons-src/study/render_models.py -- <output-directory>` and copy the changed PNGs into `masters/`.
+3. From the repository root run `python3 game/textures/icons-src/generate.py` with Pillow and CairoSVG installed. Commit the sources and the generated files in `game/engine/assets/icons/` together. The script packs 88-pixel drawings into 96-pixel cells with transparent gutters, writes the sorted key index and exports the separate 32-texel hand artwork.
+4. Run the regression gate. `every_inventory_entry_and_hud_state_has_art` compares the registered explorer entries with the key index and checks every Plan and HUD state. The real GPU review fixture is `inventory_art_review_shots` and writes PNGs into `HUD_ART_SHOTS`.
+
+The WebP pages are embedded in the executable. `inventory_art` premultiplies each page, uploads four mip levels and registers a linear minification, magnification and mip sampler with egui. `item_icon::paint_item_icon` draws the matching UV rectangle. Unknown keys and contexts without uploaded pages use the legacy painter. The chest and pack use the crafting slot painter, including the count and durability overlays. The world texture array retains its own sampler and layer budget.
+
 ## 6. Sky & Atmosphere
 
 **As built — in-world polish (2026-10-13):** the opaque world pass first draws
@@ -1411,7 +1426,7 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   peaking at ~`0.58·SWING_PEAK`), overriding the walk cycle on the right arm.
 - **Held item attached to the hand** — the avatar's equipped item (block, tool,
   or material from `PlayerState.held_kind`/`held_id`) is meshed by the shared
-  `item_model::held_item_mesh` and anchored at the right hand, so other
+  `held_art::mesh` and anchored at the right hand, so other
   players see the correct item in hand.
   **The item follows its arm's effective angle:** each arm's X rotation is worked out
   once (the walk cycle, the airborne lift, the attack swing on the right arm, or
@@ -1422,10 +1437,7 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   `shield_pose::avatar_transform`, which already includes the guard angle, so it
   is not turned again.
 
-`item_model::held_item_mesh` (§7.5a) is the **single source of truth** for the
-in-hand item mesh: it is reused by both the avatar hand here and the
-first-person viewmodel (§7.5), and it reuses the authoritative
-`tool_texture` / `material_texture` mappings rather than re-deriving UVs.
+`held_art::mesh` (§7.5a) supplies both avatar hands and the first-person viewmodel. It resolves local items and wire appearances through `item_model::HeldItem`.
 
 **Deferred / known gaps:**
 - **A peer's fishing line and bobber are not drawn.** The water point of a cast and a
@@ -1449,7 +1461,7 @@ first-person viewmodel (§7.5), and it reuses the authoritative
   local player sees their **right arm + the equipped 3D item model**, in the
   lower right of the screen (`viewmodel.rs`). This is *not* a flat textured
   quad — it is the same `player_model()` right-arm part plus the shared
-  `item_model::held_item_mesh` (§7.4a, §7.5a), assembled in the arm's local space
+  `held_art::mesh` (§7.4a, §7.5a), assembled in the arm's local space
   and transformed straight into VIEW space by `viewmodel::arm_transform`. It is
   rendered in a **depth-cleared pass drawn after the wire passes** (so the
   world's depth survives for the block-highlight outline) using an identity view
@@ -1526,49 +1538,15 @@ first-person viewmodel (§7.5), and it reuses the authoritative
 
 ### 7.5a The item model, the cutout bit and the grey blight (as built, 2026-11-12)
 
-One module, `item_model.rs` (grown out of `held_item_model.rs`), says how an
-item looks in an item frame, in the hand (the first-person viewmodel and the
-third-person avatar hand) and on the ground (local and server-broadcast drops).
+`item_model::block_look` classifies blocks for frames and drops using the chunk mesher's render class. Cross billboards, flat rails and torches use the stock cutout. Full tiles and solid blocks use their world faces. The hand uses the same item identity with its own geometry and textures.
 
-- **The rule is the mesher's.** `mesh::render_class(id, registry)` is the
-  branch `emit_non_solid_blocks` takes for a block (`None` for air and water,
-  `Cube` for the greedy passes, `Shaped`, `Flat` rails and cables, `Torch`,
-  `Smoke`, `Cross` for the plant billboard), and `item_model::block_look` maps
-  it with an exhaustive match: `Cross`, `Flat` and `Torch` are a **sprite**
-  (except the four full-tile billboards below);
-  every other class keeps the **small cube** with the block's top, side and
-  bottom layers on full UVs (held 0.4, dropped 0.2, framed the 0.5 x 0.5 x
-  0.1875 box off the plate). So a block can't look one way in the world and
-  another as an item. A placed micro-model draws its shell in the world; its
-  item follows the block's class. Plans and armour keep their cubes, and so does a
-  dropped or framed material; a tool in the hand is its own model (below) and a
-  material in the hand is a flat sprite (below).
-- **Held tools (as built, 2026-11-13).** A tool held in the hand is no longer
-  one grey slab: each `ToolType` is its own small box model
-  (`held_tool_model.rs`: pickaxe, axe, sword, shovel, hoe, bow, flint and steel,
-  shears, fishing rod, slingshot, eraser, drafting stamp), the tier's colour on
-  the head or blade and a stick handle, about 0.6 tall with the grip at the
-  origin. It is boxes and not Minecraft's extruded icon because a tool has no
-  per-type icon layer: the tier layer (`tool_texture`) is one generic tile for
-  every type, and the web build's texture array is exactly full (512), so no
-  layer was added. Each box face carries ONE texel (the same uv on all four
-  corners, so mip level 0 and a flat colour): the tier's head colour is the wedge
-  texel (11, 5) of its tier tile (Satori: the middle of the gem icon), the
-  handle the stick's ground, the rest string, flint, leather and wool texels; a
-  test pins every texel opaque. The mesh takes a `HandSide` and mirrors a
-  one-sided feature (an axe's blade) to that hand's own side; first person builds
-  it for the opposite hand so the blade points in toward the screen centre. The
-  hand's item is an `item_model::HeldItem { item: ItemRef, tool: Option<ToolType> }`:
-  the local player builds it from the real `Item`; a remote avatar from the
-  `HeldWire { kind, id, tool }` of the avatar wire (`tool_type()`); an unknown or
-  missing tool byte (a newer peer, a non-tool) draws the plain tier slab, never a
-  guess. `held_tool_model::parts` is an exhaustive `match` with no wildcard, so a new
-  tool type fails to compile there until it has a shape (the shield has one, below).
+- **Carried items.** The first-person viewmodel and third-person avatars draw through `held_art::mesh`. The shader reads a separate 2D sheet at one texel per pixel-art step, with 32 × 32 texels per tile. Shaped blocks use their render cuboids. Full block faces take their colouring from the active resource pack, with finer grain and softened material boundaries at the stock resolution. The Hearth, Sawmill, Stone Mill, Bloomery, Gate Arch and Signal Lamp have individual miniature models. Materials, foliage and prints extrude the contour of their 32-texel artwork, including inner holes. A local Plan shows its development stage. The avatar wire identifies the Plan and uses the developed design.
+- **Working tools.** The axe, pickaxe, hoe, sword and shovel have bevelled cutting profiles, timber shafts and wrapped grips. The axe and pick rotate 67 degrees around the shaft and lean forward. In either hand the working edge points towards the target along local −Z. The shovel turns 23 degrees to show the scoop. In third person the forearm lifts 0.42 radians and the shaft crosses the palm, clearing the arm during a swing. Utility equipment, armour and shield boards use UV-mapped hand surfaces for wood, grain, binding, leather, glass or metal. Rod cast, spyglass sight and shield guard use their existing grip and pose anchors. A remote tool without a type retains its tier-marker shape.
 - **The Works blocks' textures (Tier 3 S3, step C1).** The Sawmill (382) and the Stone Mill (383) draw from existing
   layers only (the oak log's top and side with the oak planks underneath; the iron block's top with cobblestone
   round the sides), so `texture_count()` stays 512. Both are plain solid cubes with no model path.
 - **The shield's look and poses (off-hand plan slice 5).** `ToolType::Shield` is a board of four
-  planks (the oak planks tile's light and dark texels, flat colour like every held tool box) with an
+  planks with a grain texture with an
   iron rim round it and an iron boss on its +Z face, about 0.5 wide and 0.62 tall, centred on the
   origin: existing layers only, `texture_count()` stays 512 (a test pins it). The board lies in the
   model's X-Y plane and is symmetric, so both hands hold the same mesh; `shield_pose.rs` puts it
@@ -1593,24 +1571,7 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
     (`shield_pose::GUARD_ARM_ANGLE`, over a swing) and the board stands in front of the hand,
     boss forward, at chest height, a little toward the body's centre line. The flag with no shield
     in either hand lifts nothing.
-  - *Inventory icons (pt1124): one painter.* `item_icon::paint_item_icon` is the only function a slot calls (the
-    inventory grid, chests, the crafting grid and book, the hotbar, the off-hand box, the cursor stack and the equipment
-    column); the four copies of the flat-square-and-letter fallback are gone. A **tool** is the held model's own shape
-    flattened (`held_tool_model::icon_quads`: each box's front face, flat colour from its paint texel, so the head or
-    blade is the material's colour and the handle the stick's), turned 45 degrees and fitted to the slot; the 32 tool
-    combinations are therefore 12 distinct shapes by 5 materials. **Armour** is a procedural silhouette per slot
-    (`item_icon::armour_pieces`: a helmet with a visor, a chestplate with sleeves, leggings, a pair of boots) in the
-    material's colour with a darker accent. A **Plan** is a rolled blueprint in its develop stage's colour. A **material**
-    draws its own texture layer (`entity_model::material_texture`, many are shared stand-ins; a material that borrows
-    another's layer, the first in id order that maps to it, is multiplied by its own `Item::color`:
-    `item_icon::borrowed_layer_tint`, so the water and lava buckets and the copper, tin and bronze ingots stay
-    apart); only an un-uploaded layer (a headless pass) falls back to the flat colour. No texture layer was added (the array is full). The shield keeps
-    its board:
-    `hud_ui::paint_shield_icon`
-    lays the oak planks layer in a board a little taller than wide with an iron-grey rim and a
-    round boss; the hotbar, the off-hand box and the inventory screen's slots share it (the two
-    places that draw a tool as its tier colour and a letter: the "Sd" letter arm is only the
-    exhaustive match's fallback).
+  - The shield in a slot uses the artwork described in §5.10.
 - **The spyglass's look (pt1124, 0.2.43).** `ToolType::Spyglass` is a short brass telescope
   built like every tool (`held_tool_model`, boxes in flat colours, **no texture layer added**):
   standing along +Y, a dark eyepiece band at the bottom (`SPYGLASS_EYEPIECE_Y` = -0.305), a
@@ -1619,9 +1580,7 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   position (`spyglass_paints`: the nearest opaque texel to a target colour over the copper
   chest and copper cable tiles for the brass and the trim, the leather tile too for the band,
   the glass tile for the lens). The one model draws everywhere:
-  - **In the hand**, first person and third person (the default tool pose), and in the
-    **inventory icon** through the tool icon path (`item_icon::paint_tool_icon`, the boxes'
-    fronts turned 45 degrees: no special painter).
+  - **In the hand**, the telescope uses the shared brass, trim, band and glass hand surfaces. Its slot uses the separate studio artwork in §5.10.
   - **On the ground**: `ItemLook::Spyglass` (`item_model::item_look`, local and full-payload
     server drops alike), the model at half size laid on its side, bobbing and spinning like
     the drop cube (`entity_model::push_item_drop_spyglass`).
@@ -1638,20 +1597,7 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
     outside a centred circle whose diameter is 0.84 of the viewport's shorter side, a soft
     shadow inside the rim, a 4 px brass rim with a thin dark outer line. The zoom is the
     camera's existing Zoom FOV (Spec 05 §3.4b). Third person draws no lens and no zoom.
-- **Held materials and the polished sword and rod (2026-11-13).** A material in
-  the hand (bread, a stick, an ingot, ...) is the flat cut-out sprite of its icon,
-  the path a held torch takes (`item_model::held_item_mesh`, `HELD_MATERIAL_WIDTH` 0.45
-  against the torch's 0.6; `item_model::held_is_sprite` picks `HoldPose::Sprite`, below, in third person
-  and stands it upright in first), when its icon has a transparent
-  background to cut away (`icon_has_clear_background`); an icon with none keeps
-  the small cube. Before, a held material was always a cube, and a bread icon's
-  transparent texels drew black. A test walks every material and pins that either
-  the mesh is a cut-out sprite (every vertex carries the cutout bit, every edge
-  strip samples an opaque texel) or the icon is fully opaque. The sword is longer
-  and narrower (about 0.54 of blade against 0.41, a quarter as wide again as a
-  stick at the foot and tapering in three steps to a point), with a crossguard
-  wider than the blade and a short grip; the whole sword still fits the hand
-  envelope (y -0.34 .. 0.35), which caps how long the blade can be. The fishing rod
+- **Held materials and fishing gear.** Each material is an extruded 32-texel cutout 0.45 units wide. A carried torch is 0.6 units wide. The avatar grips these items by their foot. The fishing rod
   has a line hanging from its tip with a small red float and a hook below it, from
   the string, red-dye and iron tiles; with a line cast out (pt1124) the rod in hand
   is drawn bare (`tool_model_with(.., line_out)`, `HeldItem::line_out`, local only)
@@ -1726,7 +1672,7 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   (broken pieces are not drawn) for the local self-avatar (F5) and every local split-screen body. **Held:** a
   hand-sized model of the piece (`armour_model::held_mesh`, about 0.4 across, its open side toward the viewer) in
   first person, on the third-person hand of the own body and of every peer, through the ordinary hand placement
-  (`HeldItem.armour`; a Plan is drawn as its parchment cube the same way, `HeldItem.plan`). **Dropped:** the same model
+  (`HeldItem.armour`; a Plan is drawn as its extruded scroll, `HeldItem.plan`). **Dropped:** the same model
   at 0.7 scale (`ItemLook::Armour`, `armour_model::drop_mesh`, built once per slot and material and kept:
   `armour_model::with_drop_mesh`, whose vertices are appended turned and lifted straight into the viewport's
   buffer), bobbing and spinning like the drop cube; the old
@@ -1738,7 +1684,7 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   swing-about-the-pivot, yaw and translate; the left arm does not swing (a remote
   peer's off-hand use is not on the wire). The own F5 avatar and every remote
   avatar share the builder, so both show both hands.
-- **The sprite** (Minecraft's item look) is the block's inventory icon
+- **The dropped or framed sprite** is the block's world texture
   (`tex_top`) as a flat picture 1/16 of its width thick (`SPRITE_DEPTH`). The
   front and back show the whole icon. Each edge is one quad per run of opaque
   texels whose neighbour across that edge is transparent, and it samples that
@@ -1750,14 +1696,7 @@ third-person avatar hand) and on the ground (local and server-broadcast drops).
   the hand; the pose (`HoldPose::Sprite`, §5.10) grips it by the foot in the fist so a torch's art clears the
   forearm instead of hiding its flame in it; a held cube stays centred on the hand.
 - **Eating (as built, pt1124; Spec 05 §6.4.2).** A food being eaten is drawn from its icon's texels minus the bitten
-  ones, so a bite is a real notch, not a scale: `eating::bitten_mask` takes three bites off the icon's opaque-texel
-  mask (28%, 27% and 25% of the ORIGINAL texels, each the texels nearest the opaque texel nearest an aim point on
-  the icon's top edge, which leaves a half-disc notch), and `item_model::sprite_quads_of` rebuilds the sprite with the
-  front and back as one quad per row-run of masked texels (the whole-icon quads of the stock sprite cannot be
-  masked). An icon with a clear background keeps its held sprite frame (0.45 wide, centred on the hand like the held sprite); an icon that
-  fills its tile, which the held item draws as a 0.3 cube, is drawn as a 0.3 square-by-0.3-deep block of texel
-  columns centred on the hand, so a bite can cut into it (its sides sample 1-texel strips of the icon rather than
-  the whole tile). Crumbs are `ParticleSystem::burst_crumbs`, the colours read from the removed texels of the stock
+  texels. The hand mesh removes 28%, 27% and 25% of the original 32 × 32 mask on successive bites, starting at the top of the food and keeping the nearest texels to each bite together. Each remaining row run has a front and back, with a rim around the bitten contour. Crumbs are `ParticleSystem::burst_crumbs`, the colours read from the removed texels of the stock
   texture (`item_model::texel_colour`). First person the arm and item are moved together in view space
   (`eating::view_offset`); third person the avatar's eating arm angle is `eating::avatar_arm_angle` and its swing in
   across the body `eating::avatar_arm_yaw` (`SkinRenderOpts.eating`; Spec 05 §6.4.2), and the bitten mesh and the
@@ -1891,7 +1830,7 @@ The UI should feel like it belongs in the Axe'n'Stax world without being pixelat
 - **Typography**: Anti-aliased, variable-width fonts. Default: egui's built-in proportional font (or a custom font loaded from resource pack). No bitmap fonts for UI text.
 - **Panels**: Rounded corners (2-4px radius), subtle shadows, semi-transparent backgrounds (`rgba(0,0,0,0.85)` for overlays).
 - **Buttons**: Clear hover/active states with colour shifts, not just border changes. Accessible contrast ratios.
-- **Block textures in UI**: Item icons in inventory slots display block textures using egui managed textures (uploaded from the atlas). The pixel-art texture is displayed at its natural resolution within a clean, modern slot frame.
+- **Inventory art.** Slots display the embedded, linearly filtered image pages in §5.10.
 - **Moddability**: All UI colours, fonts, and layout spacing are defined as theme constants that resource packs can override. This is a first-class requirement, not a future enhancement.
 
 ### 8.1 Framework Choice: Immediate Mode (egui)
@@ -1953,7 +1892,7 @@ for id in &full_output.textures_delta.free {
 }
 ```
 
-The `egui-wgpu` renderer handles font atlas management internally. Block textures for inventory icons are uploaded as managed textures.
+The `egui-wgpu` renderer handles font atlas management internally. Inventory and HUD artwork is registered as mipmapped native egui textures (§5.10).
 
 **Crosshair exception:** The crosshair overlay continues to use the dedicated GPU crosshair pipeline (2px lines at screen centre). It is rendered before the egui pass. This avoids pulling a simple 12-vertex draw into egui's tessellation/texture pipeline.
 
@@ -2042,9 +1981,7 @@ These developer previews do not simulate play or prove input behaviour.
 The optional HUD registers the live block atlas and settles egui's initial
 invisible Area sizing pass with capture-only fades disabled before saving.
 
-The survival HUD paints health as two convex heart halves and hunger as outlined
-drumsticks with separate bones, inside its existing scaled icon bounds. Full,
-half and empty states retain the existing red/brown gameplay colours. Hotbar
+The survival HUD draws separate full, half and empty hearts and drumsticks from the artwork in §5.10. Hotbar
 counts get a dark backplate, and the held-item name is centred from measured
 text rather than an approximate character width. The free-slot/arrow label is
 positioned from measured text widths/heights inside the viewport; shrink-to-fit

@@ -28,6 +28,8 @@ use crate::protocol::ItemRef;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HoldPose {
     Default,
+    /// A working tool carried forward of the forearm, with the shaft across the palm.
+    WorkingTool,
     Shield,
     /// Hung from a handle: `handle` is how far the grip sits above the item
     /// mesh's own origin, so the caller puts the grip at the fist by moving the
@@ -66,6 +68,10 @@ pub fn hold_pose(held: HeldItem, registry: &crate::block::BlockRegistry) -> Hold
     if held.tool == Some(crate::crafting::ToolType::Shield) {
         return HoldPose::Shield;
     }
+    use crate::crafting::ToolType::{Axe, Hoe, Pickaxe, Shovel, Sword};
+    if matches!(held.tool, Some(Axe | Hoe | Pickaxe | Shovel | Sword)) {
+        return HoldPose::WorkingTool;
+    }
     match held.item {
         ItemRef::Block(id) if id == crate::block::LANTERN => HoldPose::Hanging { handle: crate::lantern::HANDLE_HEIGHT },
         item if crate::item_model::held_is_sprite(item, registry) => HoldPose::Sprite,
@@ -79,6 +85,7 @@ impl HoldPose {
         match self {
             HoldPose::Hanging { .. } => HANGING_ARM_RAISE,
             HoldPose::Sprite => SPRITE_ARM_RAISE,
+            HoldPose::WorkingTool => 0.42,
             HoldPose::Default | HoldPose::Shield => 0.0,
         }
     }
@@ -87,7 +94,7 @@ impl HoldPose {
     pub fn fist_raise_ndc(self) -> f32 {
         match self {
             HoldPose::Hanging { .. } => HANGING_FIST_RAISE_NDC,
-            HoldPose::Default | HoldPose::Shield | HoldPose::Sprite => 0.0,
+            HoldPose::Default | HoldPose::Shield | HoldPose::Sprite | HoldPose::WorkingTool => 0.0,
         }
     }
 }
@@ -110,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hook_hangs_the_lantern_grips_sprites_and_leaves_every_other_item_alone() {
+    fn the_hook_selects_the_grip_for_each_family() {
         let reg = BlockRegistry::new();
         assert!(matches!(hold_pose(lantern(), &reg), HoldPose::Hanging { handle } if handle > 0.1 && handle < 0.3));
         assert_eq!(hold_pose(ItemRef::Block(block::TORCH).into(), &reg), HoldPose::Sprite);
@@ -120,7 +127,7 @@ mod tests {
         let bread = crate::item::Item::Material(crate::item::MaterialId::Bread);
         assert_eq!(hold_pose(HeldItem::of(&bread), &reg), HoldPose::Sprite);
         let sword = crate::item::Item::Tool(Tool::new(ToolType::Sword, ToolMaterial::Iron));
-        assert_eq!(hold_pose(HeldItem::of(&sword), &reg), HoldPose::Default);
+        assert_eq!(hold_pose(HeldItem::of(&sword), &reg), HoldPose::WorkingTool);
         let shield = crate::item::Item::Tool(Tool::new(ToolType::Shield, ToolMaterial::Wood));
         assert_eq!(hold_pose(HeldItem::of(&shield), &reg), HoldPose::Shield);
         // The wire form (a peer's avatar) says the same as the local item.
@@ -181,6 +188,19 @@ mod tests {
         }
         let reg = BlockRegistry::new();
         entity_model::build_player_avatar_vertices(&ps, swing, ticks, 0, 1.0, &reg, ArmModel::Classic).1
+    }
+
+    #[test]
+    fn the_carried_axe_head_clears_either_wrist() {
+        let axe = crate::item::Item::Tool(Tool::new(ToolType::Axe, ToolMaterial::Iron));
+        for side in [HandSide::Left, HandSide::Right] {
+            let anchor = avatar_hand_anchor(side, ArmModel::Classic);
+            let arm = &player_model_for(ArmModel::Classic)[side.arm_index()];
+            let wrist = rot_x(anchor, arm.pivot, HoldPose::WorkingTool.arm_raise());
+            let mesh = held_verts(side, axe.clone(), 0, 0, 0.0);
+            let front = mesh.iter().map(|v| v.position[2]).fold(f32::INFINITY, f32::min);
+            assert!(front < wrist.z - 0.20, "{side:?}: axe {front}, wrist {}", wrist.z);
+        }
     }
 
     #[test]

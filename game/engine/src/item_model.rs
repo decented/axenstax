@@ -64,6 +64,8 @@ pub struct HeldItem {
     pub armour: Option<(ArmourSlot, ArmourMaterial)>,
     /// A Plan is held (`item_kind::PLAN`): drawn as its parchment cube.
     pub plan: bool,
+    /// The local print exposure. The avatar wire only identifies a carried Plan.
+    pub plan_stage: u8,
     /// A Fishing Rod with its line cast out: drawn bare, the cast draws the
     /// line, float and hook (`fishing_view`). A local drawing choice, never on
     /// the wire; false for every other item.
@@ -72,7 +74,7 @@ pub struct HeldItem {
 
 impl HeldItem {
     /// An empty hand.
-    pub const EMPTY: HeldItem = HeldItem { item: ItemRef::Empty, tool: None, armour: None, plan: false, line_out: false };
+    pub const EMPTY: HeldItem = HeldItem { item: ItemRef::Empty, tool: None, armour: None, plan: false, plan_stage: 4, line_out: false };
 
     /// A hand that holds `item`: the local player's, which knows the real type.
     pub fn of(item: &Item) -> Self {
@@ -87,6 +89,7 @@ impl HeldItem {
                 _ => None,
             },
             plan: matches!(item, Item::Plan(_)),
+            plan_stage: match item { Item::Plan(p) => crate::inventory_art::plan_stage(p.develop_state), _ => 4 },
             line_out: false,
         }
     }
@@ -99,7 +102,7 @@ impl HeldItem {
     /// A hand as a peer's avatar wire says it. `tool` is `None` for anything
     /// but a tool, and for a tool byte this build doesn't know (a newer peer).
     pub fn from_wire(w: HeldWire) -> Self {
-        HeldItem { item: ItemRef::from_wire(w.kind, w.id), tool: w.tool_type(), armour: w.armour(), plan: w.is_plan(), line_out: false }
+        HeldItem { item: ItemRef::from_wire(w.kind, w.id), tool: w.tool_type(), armour: w.armour(), plan: w.is_plan(), plan_stage: 4, line_out: false }
     }
 
     pub fn is_empty(self) -> bool {
@@ -110,7 +113,7 @@ impl HeldItem {
 /// A bare `ItemRef` is a hand without a known tool type.
 impl From<ItemRef> for HeldItem {
     fn from(item: ItemRef) -> Self {
-        HeldItem { item, tool: None, armour: None, plan: false, line_out: false }
+        HeldItem { item, tool: None, armour: None, plan: false, plan_stage: 4, line_out: false }
     }
 }
 
@@ -339,7 +342,7 @@ pub fn held_item_mesh(held: HeldItem, registry: &BlockRegistry, side: HandSide) 
 /// `tex_side`, `tex_bottom` are the texture array layers for the +Y face,
 /// the four side faces, and the -Y face respectively. Faces are wound to
 /// match the entity pass (`push_textured_quad`). Always emits 36 vertices.
-fn push_cuboid(
+pub(crate) fn push_cuboid(
     verts: &mut Vec<Vertex>,
     centre: Vec3,
     size: Vec3,
@@ -460,10 +463,7 @@ pub(crate) fn layer_mask(layer: u32) -> Mask {
 pub fn held_is_sprite(held: ItemRef, registry: &BlockRegistry) -> bool {
     match held {
         ItemRef::Block(id) => matches!(block_look(id, registry), ItemLook::Sprite { .. }),
-        ItemRef::Material(id) => {
-            let tex = MaterialId::try_from(id).ok().map(material_texture).unwrap_or(TEX_ITEM_STICK);
-            icon_has_clear_background(tex)
-        }
+        ItemRef::Material(id) => MaterialId::try_from(id).is_ok(),
         _ => false,
     }
 }
@@ -479,11 +479,11 @@ fn opaque(mask: &Mask, x: i32, y: i32) -> bool {
 }
 
 /// The runs `[start, end)` of consecutive `i` in `0..ICON` for which `on(i)`.
-fn runs(on: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
+fn runs(size: usize, on: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = None;
-    for i in 0..=ICON {
-        match (i < ICON && on(i), start) {
+    for i in 0..=size {
+        match (i < size && on(i), start) {
             (true, None) => start = Some(i),
             (false, Some(s)) => {
                 out.push((s, i));
@@ -522,7 +522,12 @@ pub fn sprite_quads(layer: u32, width: f32) -> Vec<SpriteQuad> {
 /// stock sprite); without it they are one quad per run of masked texels, so
 /// texels the mask removed are not drawn at all.
 pub(crate) fn sprite_quads_of(mask: Mask, width: f32, depth: f32, whole_faces: bool) -> Vec<SpriteQuad> {
-    let n = ICON as f32;
+    outline_quads(ICON, |x,y| opaque(&mask,x,y), width, depth, whole_faces)
+}
+
+/// Extrude a square texel mask with a shared, outward-wound front, back and rim.
+pub(crate) fn outline_quads(size: usize, opaque: impl Fn(i32,i32)->bool, width: f32, depth: f32, whole_faces: bool) -> Vec<SpriteQuad> {
+    let n = size as f32;
     let t = width / n; // one texel
     let h = width * 0.5;
     let d = width * depth * 0.5;
@@ -547,8 +552,8 @@ pub(crate) fn sprite_quads_of(mask: Mask, width: f32, depth: f32, whole_faces: b
         ));
     } else {
         // One front and one back quad per row-run of masked texels.
-        for y in 0..ICON {
-            for (x0, x1) in runs(|x| opaque(&mask, x as i32, y as i32)) {
+        for y in 0..size {
+            for (x0, x1) in runs(size, |x| opaque(x as i32, y as i32)) {
                 let (xl, xr, yt, yb) = (xe(x0), xe(x1), ye(y), ye(y + 1));
                 let (ul, ur) = (x0 as f32 / n, x1 as f32 / n);
                 let (vt, vb) = (y as f32 / n, (y + 1) as f32 / n);
@@ -565,12 +570,12 @@ pub(crate) fn sprite_quads_of(mask: Mask, width: f32, depth: f32, whole_faces: b
             }
         }
     }
-    for x in 0..ICON {
+    for x in 0..size {
         let xi = x as i32;
         let (u0, u1) = span(x, x + 1);
         // Left edges (-X) of column x, then right edges (+X).
         for (dir, side_x) in [(-1, xe(x)), (1, xe(x + 1))] {
-            for (y0, y1) in runs(|y| opaque(&mask, xi, y as i32) && !opaque(&mask, xi + dir, y as i32)) {
+            for (y0, y1) in runs(size, |y| opaque(xi, y as i32) && !opaque(xi + dir, y as i32)) {
                 let (vt, vb) = span(y0, y1);
                 let (yt, yb) = (ye(y0), ye(y1));
                 quads.push(quad(
@@ -581,12 +586,12 @@ pub(crate) fn sprite_quads_of(mask: Mask, width: f32, depth: f32, whole_faces: b
             }
         }
     }
-    for y in 0..ICON {
+    for y in 0..size {
         let yi = y as i32;
         let (v0, v1) = span(y, y + 1);
         // Top edges (+Y) of row y, then bottom edges (-Y).
         for (dir, side_y) in [(-1, ye(y)), (1, ye(y + 1))] {
-            for (x0, x1) in runs(|x| opaque(&mask, x as i32, yi) && !opaque(&mask, x as i32, yi + dir)) {
+            for (x0, x1) in runs(size, |x| opaque(x as i32, yi) && !opaque(x as i32, yi + dir)) {
                 let (ul, ur) = span(x0, x1);
                 let (xl, xr) = (xe(x0), xe(x1));
                 quads.push(quad(
@@ -1049,7 +1054,7 @@ mod tests {
     fn the_local_players_tool_knows_its_type() {
         let sword = Item::Tool(crate::crafting::Tool::new(ToolType::Sword, ToolMaterial::Iron));
         let held = HeldItem::of(&sword);
-        assert_eq!(held, HeldItem { item: ItemRef::Tool(2), tool: Some(ToolType::Sword), armour: None, plan: false, line_out: false });
+        assert_eq!(held, HeldItem { item: ItemRef::Tool(2), tool: Some(ToolType::Sword), armour: None, plan: false, plan_stage: 4, line_out: false });
         let wire = HeldWire::of(Some(&sword));
         assert_eq!(HeldItem::from_wire(wire), held, "the local item and its wire form draw the same");
     }

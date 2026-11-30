@@ -3581,7 +3581,8 @@ impl super::GameState {
                     .interactable(false)
                     .show(&self.renderer.egui.ctx, |ui| {
                         egui::Frame::new()
-                            .fill(egui::Color32::from_rgba_premultiplied(20, 24, 32, 220))
+                            .fill(egui::Color32::from_rgba_unmultiplied(20, 37, 40, 240))
+                            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(180, 135, 85)))
                             .corner_radius(egui::CornerRadius::same(8))
                             .inner_margin(egui::Margin::symmetric(14, 8))
                             .show(ui, |ui| {
@@ -3590,7 +3591,7 @@ impl super::GameState {
                                     egui::Label::new(
                                         egui::RichText::new(msg.as_str())
                                             .size(16.0)
-                                            .color(egui::Color32::from_rgb(100, 220, 100)),
+                                            .color(egui::Color32::from_rgb(246, 233, 206)),
                                     )
                                     .wrap(),
                                 );
