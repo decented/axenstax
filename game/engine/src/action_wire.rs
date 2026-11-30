@@ -322,8 +322,10 @@ mod tests {
         assert_eq!(deserialize_header(&[79]).map(|(t, _)| t), Some(PacketType::RegionPeople), "the people terms (v100) keep tag 79");
         assert_eq!(deserialize_header(&[80]).map(|(t, _)| t), Some(PacketType::PlaceState), "the Places (v102) keep tag 80");
         assert!(deserialize_header(&[81]).is_none(), "tag 81 is held for the Plan upload");
-        assert_eq!(deserialize_header(&[82]).map(|(t, _)| t), Some(PacketType::HearthView), "the Hearth window (v102) is the last tag");
-        assert!(deserialize_header(&[83]).is_none(), "no tag past the Hearth window");
+        assert_eq!(deserialize_header(&[82]).map(|(t, _)| t), Some(PacketType::HearthView), "the Hearth window (v102) keeps tag 82");
+        assert_eq!(deserialize_header(&[83]).map(|(t, _)| t), Some(PacketType::GateState), "the Gate's lamps (v109) keep tag 83");
+        assert_eq!(deserialize_header(&[84]).map(|(t, _)| t), Some(PacketType::GateEntered), "the Gate's ride (v109) is the last tag");
+        assert!(deserialize_header(&[85]).is_none(), "no tag past the Gate's ride");
     }
 
     /// C3d run 19 — the `ToggleBlock` layout with its appended
