@@ -51,8 +51,12 @@ def bake(images, keys, dest):
             continue  # Fully modelled equipment and HUD marks use no cutout.
         icon = images[k].resize((32, 32), Image.Resampling.LANCZOS)
         mask = icon.getchannel("A").point(lambda a: 255 if a >= 128 else 0)
+        bounds = mask.getbbox()
+        # Short young shoots sit near the ground in the inventory drawing.
+        # Place those silhouettes above the knuckles in the independent hand tile.
+        lift = max(0, (bounds[1] + bounds[3]) // 2 - 16) if bounds and bounds[1] >= 13 else 0
         icon.putalpha(255)
-        page.paste(icon, (i % cols * 32, i // cols * 32), mask)
+        page.paste(icon, (i % cols * 32, i // cols * 32 - lift), mask)
     for i, (name, c) in enumerate(SURFACES, len(keys)):
         page.paste(surface(name, c), (i % cols * 32, i // cols * 32))
     page.save(dest / "held-32.webp", quality=72, method=6, exact=True)

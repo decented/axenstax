@@ -493,6 +493,53 @@ fn station(id: crate::block::BlockId) -> Option<Vec<Vertex>> {
     Some(model)
 }
 
+/// A held fitting has no supporting wall or neighbours. Use its own centre,
+/// and present panels as a piece of material that can be held in the palm.
+fn shaped_block(
+    id: crate::block::BlockId,
+    registry: &BlockRegistry,
+    side: HandSide,
+) -> Vec<Vertex> {
+    use crate::block_shape::{self, BlockShape::*};
+    let shape = block_shape::shape_of(id);
+    let meta = match shape {
+        Pane | Wall => block_shape::CONN_W | block_shape::CONN_E,
+        Door | Button | Lever | Sign | ItemFrame => {
+            crate::meta::with_facing(0, crate::meta::Facing::South)
+        }
+        _ => 0,
+    };
+    let boxes = block_shape::render_cuboids(shape, meta);
+    let (lo, hi) = boxes.iter().fold((Vec3::ONE, Vec3::ZERO), |(lo, hi), b| {
+        (lo.min(b.min.into()), hi.max(b.max.into()))
+    });
+    let centre = (lo + hi) * 0.5;
+    let scale = 0.4 / (hi - lo).max_element().clamp(0.55, 1.0);
+    let pitch = match shape {
+        PressurePlate | SnowLayer | Trapdoor => -0.72,
+        _ => 0.0,
+    };
+    let turn = Mat3::from_rotation_y(side.sign() * 0.25) * Mat3::from_rotation_x(pitch);
+    let def = registry.get(id);
+    let mut vertices = Vec::new();
+    for b in boxes {
+        let (min, max) = (Vec3::from(b.min), Vec3::from(b.max));
+        item_model::push_cuboid(
+            &mut vertices,
+            ((min + max) * 0.5 - centre) * scale,
+            (max - min) * scale,
+            def.tex_top,
+            def.tex_side,
+            def.tex_bottom,
+        );
+    }
+    for v in &mut vertices {
+        v.position = (turn * Vec3::from(v.position)).to_array();
+        v.normal = (turn * Vec3::from(v.normal)).to_array();
+    }
+    vertices
+}
+
 pub(crate) fn mesh(
     held: HeldItem,
     registry: &BlockRegistry,
@@ -544,20 +591,7 @@ pub(crate) fn mesh(
     let mut vertices = if let ItemRef::Block(id) = held.item
         && crate::block_shape::is_shaped(id)
     {
-        let b = registry.get(id);
-        let mut mesh = Vec::new();
-        for bounds in crate::block_shape::render_cuboids(crate::block_shape::shape_of(id), 0) {
-            let (lo, hi) = (Vec3::from(bounds.min), Vec3::from(bounds.max));
-            item_model::push_cuboid(
-                &mut mesh,
-                ((lo + hi) * 0.5 - Vec3::splat(0.5)) * 0.4,
-                (hi - lo) * 0.4,
-                b.tex_top,
-                b.tex_side,
-                b.tex_bottom,
-            );
-        }
-        mesh
+        shaped_block(id, registry, side)
     } else if bites > 0 {
         crate::eating::eaten_item_mesh(held, registry, side, bites)
     } else {
@@ -651,6 +685,31 @@ mod tests {
                     .iter()
                     .all(|v| v.position[2] > 0.07 && v.position[0].abs() < 0.04)
             );
+        }
+    }
+
+    #[test]
+    fn held_fittings_are_centred_and_present_their_working_face() {
+        use crate::block::{BUTTON, GLASS_PANE, ITEM_FRAME, PRESSURE_PLATE};
+        let reg = BlockRegistry::new();
+        for id in [BUTTON, GLASS_PANE, ITEM_FRAME, PRESSURE_PLATE] {
+            for side in [HandSide::Left, HandSide::Right] {
+                let mesh = shaped_block(id, &reg, side);
+                let (lo, hi) = mesh.iter().fold((Vec3::ONE, -Vec3::ONE), |(lo, hi), v| {
+                    let p = Vec3::from(v.position);
+                    (lo.min(p), hi.max(p))
+                });
+                assert!(
+                    (hi + lo).length() < 0.002,
+                    "{id}: held at its mounting offset"
+                );
+                if id != BUTTON {
+                    assert!(
+                        hi.x - lo.x > 0.20 && hi.y - lo.y > 0.15,
+                        "{id}: edge-on in the palm"
+                    );
+                }
+            }
         }
     }
 
