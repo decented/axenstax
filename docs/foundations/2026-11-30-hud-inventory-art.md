@@ -54,5 +54,6 @@ The approved inventory and HUD artwork covers 613 inventory appearances and eigh
 
 - [Survival HUD, hotbar, inventory, crafting and chest](art/hud-inventory/hud-and-inventory-comparison.png)
 - [First- and third-person axe in each hand](art/hud-inventory/handheld-axe-comparison.png)
+- [Torch, iron sword, stone and oak sapling in first person](art/hud-inventory/handheld-items-comparison.png)
 
 The production sources, atlas format, fallback and instructions for adding art are in [Spec 03 §5.10](../spec/03-rendering.md#510-inventory-icons).
