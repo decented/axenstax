@@ -47,3 +47,12 @@ The brief gives a 5.26 MiB brotli baseline and 5 MiB advisory target. Aim for an
 The sheet pairs 25 subjects at both pixel densities on both backgrounds. The four extra half-full and empty examples complete the two vital-state sets. Each hotbar has the same off-hand lantern, nine items, selected iron pickaxe, quantities and durability. The baseline uses the Tier 3 painters and procedural textures with nearest filtering. The proposal uses the same slot layout, count badges and durability code in an isolated preview. Outputs are desktop headless GPU renders.
 
 Eleven models have editable Blender construction and reverse-angle checks. Fourteen vector subjects have editable SVG exports, plus four partial/depleted variants. The original source scripts are in `game/textures/icons-src/study/`. The private review directory `AxeNStax-internal/work/hud-art/` holds the sheet, sources exported from those scripts and the raw comparison captures. Gameplay integration, atlas and package measurements follow art approval.
+
+## Implemented after approval
+
+The approved inventory and HUD artwork covers 613 inventory appearances and eight HUD marks. The owner subsequently extended the work to 32-texel handheld art and corrected axe grips. The paired captures show the same Survival inventory and daylight on both revisions. Each axe view uses the same camera and occupied hand across its pair.
+
+- [Survival HUD, hotbar, inventory, crafting and chest](art/hud-inventory/hud-and-inventory-comparison.png)
+- [First- and third-person axe in each hand](art/hud-inventory/handheld-axe-comparison.png)
+
+The production sources, atlas format, fallback and instructions for adding art are in [Spec 03 §5.10](../spec/03-rendering.md#510-inventory-icons).
