@@ -50,10 +50,12 @@ Eleven models have editable Blender construction and reverse-angle checks. Fourt
 
 ## Implemented after approval
 
-The approved inventory and HUD artwork covers 613 inventory appearances and eight HUD marks. The owner subsequently extended the work to 32-texel handheld art and corrected axe grips. The paired captures show the same Survival inventory and daylight on both revisions. Each axe view uses the same camera and occupied hand across its pair.
+The approved inventory and HUD artwork covers 613 inventory appearances and eight HUD marks. The owner extended the review to all 32-texel handhelds. Each of the 613 appearances has four review views, covering first and third person with the item in each hand. The pickaxe presents its long point along the swing. The bow string sits behind the grip, the drafting stamp hangs die-down and the shield presents its boss to the world. Held seedlings and wall fittings have their own grip positions. The paired Survival captures use the same inventory and daylight on both revisions.
 
 - [Survival HUD, hotbar, inventory, crafting and chest](art/hud-inventory/hud-and-inventory-comparison.png)
 - [First- and third-person axe in each hand](art/hud-inventory/handheld-axe-comparison.png)
+- [Iron pickaxe before and after in each hand](art/hud-inventory/handheld-pickaxe-comparison.png)
+- [Four views of all 14 tool families](art/hud-inventory/handheld-tool-orientations.png)
 - [Torch, iron sword, stone and oak sapling in first person](art/hud-inventory/handheld-items-comparison.png)
 
 The production sources, atlas format, fallback and instructions for adding art are in [Spec 03 §5.10](../spec/03-rendering.md#510-inventory-icons).
