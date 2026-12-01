@@ -12,11 +12,13 @@ Eight cobblestone in a ring round one **campfire**, in a crafting grid. It is in
 
 Placing a Hearth in open land **founds a place**: the **9 x 9 chunk columns** round the Hearth's own column, 144 blocks across, at every height. You become its **founder**.
 
-- If the land is **claimed**, that is, the 9 x 9 columns round the new Hearth would overlap another place, the Hearth is refused: "This land is claimed."
+- If the land is **claimed**, that is, the 9 x 9 columns round the new Hearth would overlap another place, the message names the village or Hearth whose footprint overlaps.
 - If it stands inside a **village**, it does not found anything. It becomes that village's hearth. If the village already has one: "This place has a hearth."
 - If the world holds as many places as it can: "This world can't hold another place."
 - On a joined game, you need to be **signed in** to found a place: "Sign in to found a place." Nothing is taken from you when it is refused.
 - If you put a Hearth back in the same chunk column as one that was taken down within the last few days, the old place **comes back** as it was.
+
+You can walk out of one place and still be too close to found another. On open land, a second Hearth exactly **144 blocks due east, west, north or south** of the first clears its claim. A village claims land even before it has a Hearth. If the new square would overlap the edge of a village, try another direction from your first Hearth.
 
 You can build, plant and keep animals inside a place exactly as you did before. The Hearth only adds what a place gives.
 
@@ -32,7 +34,7 @@ It shows:
 - **People of this place**: the names of those who belong to it, in alphabetical order, with no numbers. That is the one who founded it and everyone who has become of it since (a name the world has never seen reads "a traveller"). Guests are not on this list.
 - **Guests here**: the people standing in the place who are not of it. If you are of the place, each has a **Welcome** button, which makes it one deed easier for them to become of the place. See **[Guests and People of a Place](guests-and-people-of-a-place.md)**.
 
-There is no bar and no number anywhere in it. In split-screen each player has a window of their own.
+Food requests explain the crop, kitchen and animal requirements. In split-screen each player has a window of their own.
 
 ## Breaking it
 

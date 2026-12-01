@@ -12,8 +12,9 @@ use super::state::{Cell, FoundRefusal, Place, PlaceKey, PlaceKind, Places, MAX_P
 
 /// "This place has a hearth." (a village that already has one).
 pub const TOAST_HAS_HEARTH: &str = "This place has a hearth.";
-/// "This land is claimed." (the existing Commons toast, one text).
-pub const TOAST_CLAIMED: &str = crate::commons::CLAIMED_TOAST;
+/// Overlap notes name the place that blocks the proposed footprint.
+pub const TOAST_CLAIMED: &str = "This land is claimed. Another Hearth overlaps here. Allow 144 blocks east, west, north or south from its centre.";
+pub const TOAST_VILLAGE: &str = "This land is claimed by a village. Allow 144 blocks east, west, north or south from its centre.";
 /// "This world can't hold another place."
 pub const TOAST_FULL: &str = "This world can't hold another place.";
 /// What a joiner with no verified key is told when it tries to found a place (its own client; S1 step 5).
@@ -43,6 +44,7 @@ pub enum Placement {
 pub enum Refusal {
     HasHearth,
     Claimed,
+    VillageOverlap,
     Full,
     /// A founding or restore needs a standing key and the placer has none.
     NoKey,
@@ -57,6 +59,7 @@ impl Refusal {
         match self {
             Refusal::HasHearth => TOAST_HAS_HEARTH,
             Refusal::Claimed => TOAST_CLAIMED,
+            Refusal::VillageOverlap => TOAST_VILLAGE,
             Refusal::Full => TOAST_FULL,
             Refusal::NoKey => TOAST_SIGN_IN,
             Refusal::Belongs => TOAST_BELONGS,
@@ -68,7 +71,7 @@ impl Refusal {
     /// A placement refusal a joiner's edit reports as `EditRefusal::Claimed`; the rest are
     /// `EditRefusal::NotOfThisPlace`.
     pub const fn is_claim(self) -> bool {
-        matches!(self, Refusal::HasHearth | Refusal::Claimed | Refusal::Full)
+        matches!(self, Refusal::HasHearth | Refusal::Claimed | Refusal::VillageOverlap | Refusal::Full)
     }
 }
 
@@ -130,8 +133,8 @@ pub fn judge_placement(
     let reach = (super::state::FOOTPRINT - 1) as i32;
     let lo = PlaceKey::new(at.cx.saturating_sub(reach), i32::MIN);
     let hi = PlaceKey::new(at.cx.saturating_add(reach), i32::MAX);
-    if places.places.range(lo..=hi).any(|(k, p)| at.overlaps(*k) && live(&p)) {
-        return Err(Refusal::Claimed);
+    if let Some((_, place)) = places.places.range(lo..=hi).find(|(k, p)| at.overlaps(**k) && live(p)) {
+        return Err(if place.kind == PlaceKind::Village { Refusal::VillageOverlap } else { Refusal::Claimed });
     }
     let held = places.places.values().filter(|p| live(p)).count();
     if held >= MAX_PLACES || places.next_incarnation == u32::MAX {

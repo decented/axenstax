@@ -179,7 +179,7 @@ fn a_village_becomes_a_place_and_a_hearth_cannot_overlap_it() {
     let v = &w.places.places[&KEY];
     assert_eq!((v.kind, v.incarnation, v.hearth, v.founder.clone()), (PlaceKind::Village, 1, None, None));
     // A Hearth whose footprint only overlaps the village is refused; one standing inside it becomes its hearth.
-    assert_eq!(place_hearth(&mut h.server.world, (130, 64, 40), &FOUNDER), Err(Refusal::Claimed));
+    assert_eq!(place_hearth(&mut h.server.world, (130, 64, 40), &FOUNDER), Err(Refusal::VillageOverlap));
     assert_eq!(h.get_block(130, 64, 40), block::AIR);
     assert_eq!(
         place_hearth(&mut h.server.world, (60, 64, 40), &FOUNDER),

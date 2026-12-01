@@ -337,8 +337,8 @@ pub fn hearth_placement_refusal(
         };
     }
     let at = PlaceKey::new(cx, cz);
-    if places.live().any(|(k, _, _)| at.overlaps(k)) {
-        return Some(TOAST_CLAIMED);
+    if let Some((_, _, place)) = places.live().find(|(k, _, _)| at.overlaps(*k)) {
+        return Some(if place.village { crate::places::hearth::TOAST_VILLAGE } else { TOAST_CLAIMED });
     }
     keyless.then_some(TOAST_SIGN_IN)
 }

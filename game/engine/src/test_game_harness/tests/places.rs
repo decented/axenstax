@@ -471,6 +471,39 @@ fn game_harness_mountain_farm_leads_a_goat_ties_it_and_sleeps() {
     }
 }
 
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_second_hearth_at_the_claim_boundary() {
+    let (mut hg, feet) = boot("hearth-boundary", LocalRouting::Standalone);
+    hg.state.world.pace = 1;
+    hold(&mut hg, 0, hearth_stack(2));
+    let first = [feet[0], feet[1], feet[2] - 3];
+    place_hearth_by_click(&mut hg, 0, first);
+    assert_eq!(block_at(&hg, first), block::HEARTH);
+    assert_eq!(held_count(&hg, 0), Some(1));
+
+    // Walk-out distance and founding distance differ. At +128 on both axes
+    // the Hearths are 181 blocks apart, yet their claims share a corner.
+    for (dx, dz) in [(128, 0), (128, 128), (144, 0)] {
+        let target = [first[0] + dx, first[1], first[2] + dz];
+        stand_on_pad(&mut hg, 0, [target[0], target[1], target[2] + 3]);
+        hg.frames(2);
+        hg.state.toast = None;
+        place_hearth_by_click(&mut hg, 0, target);
+        if dx == 128 {
+            assert_eq!(toast(&hg).as_deref(), Some(TOAST_CLAIMED), "offset ({dx}, {dz})");
+            assert_eq!(block_at(&hg, target), block::AIR);
+            assert_eq!(held_count(&hg, 0), Some(1));
+            assert!(place_of(&hg, target).is_none());
+        } else {
+            assert_eq!(block_at(&hg, target), block::HEARTH, "clear land at {target:?}, message {:?}", toast(&hg));
+            assert_eq!(place_of(&hg, target).and_then(|p| p.hearth), Some((target[0], target[1], target[2])));
+            assert_eq!(held_count(&hg, 0), None);
+        }
+    }
+    assert_eq!(block_at(&hg, first), block::HEARTH);
+}
+
 fn hearth_rules(routing: LocalRouting, tag: &str) {
     let (mut hg, feet) = boot(tag, routing);
     add_seat_1(&mut hg);
