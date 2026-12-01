@@ -2402,18 +2402,20 @@ mod shield_block_tests {
     /// with (the one who hit it).
     #[test]
     fn a_bear_hurts_only_the_player_it_is_angry_with() {
-        let mut ecs = hecs::World::new();
-        let bear = entity::spawn_mob(&mut ecs, MobType::Bear, Vec3::new(0.0, 64.0, 1.2));
-        let mut slot = crate::player_slot::PlayerSlot::new(0, Vec3::new(0.0, 64.0, 0.0), 1.0);
-        let hp = slot.combat.health;
-        tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
-        assert_eq!(slot.combat.health, hp, "an unprovoked bear beside the player does no harm");
-        crate::bear_ai::on_hit_by_player(&mut ecs.get::<&mut crate::bear_ai::BearData>(bear).unwrap(), 1);
-        tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
-        assert_eq!(slot.combat.health, hp, "a bear angry with player 1 leaves player 0 alone");
-        crate::bear_ai::on_hit_by_player(&mut ecs.get::<&mut crate::bear_ai::BearData>(bear).unwrap(), 0);
-        tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
-        assert!(slot.combat.health < hp, "a bear angry with this player hits it");
+        for kind in [MobType::Bear, MobType::PolarBear] {
+            let mut ecs = hecs::World::new();
+            let bear = entity::spawn_mob(&mut ecs, kind, Vec3::new(0.0, 64.0, 1.2));
+            let mut slot = crate::player_slot::PlayerSlot::new(0, Vec3::new(0.0, 64.0, 0.0), 1.0);
+            let hp = slot.combat.health;
+            tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
+            assert_eq!(slot.combat.health, hp, "an unprovoked {kind:?} beside the player does no harm");
+            notify_hit_bear_or_hyena(&mut ecs, bear, 1);
+            tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
+            assert_eq!(slot.combat.health, hp, "a {kind:?} angry with player 1 leaves player 0 alone");
+            notify_hit_bear_or_hyena(&mut ecs, bear, 0);
+            tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
+            assert!(slot.combat.health < hp, "a {kind:?} angry with this player hits it");
+        }
     }
 
     #[test]

@@ -804,10 +804,12 @@ pub const CUB_GUARD_RADIUS: f32 = 6.0;
 const CUB_WATCH_RADIUS: f32 = 16.0;
 
 /// The player slot a grown bear at `bear` fights for its cub: the nearest
-/// player within [`CUB_GUARD_RADIUS`] of a cub within [`CUB_WATCH_RADIUS`].
-fn cub_threat(bear: Vec3, cubs: &[Vec3], players: &[Vec3]) -> Option<usize> {
+/// player within [`CUB_GUARD_RADIUS`] of a cub of its own `kind` within
+/// [`CUB_WATCH_RADIUS`].
+fn cub_threat(bear: Vec3, kind: MobType, cubs: &[(Vec3, MobType)], players: &[Vec3]) -> Option<usize> {
     cubs.iter()
-        .filter(|c| c.distance(bear) <= CUB_WATCH_RADIUS)
+        .filter(|(c, k)| *k == kind && c.distance(bear) <= CUB_WATCH_RADIUS)
+        .map(|(c, _)| c)
         .flat_map(|c| {
             players
                 .iter()
@@ -835,32 +837,32 @@ pub fn dispatch_bears(
 ) -> Vec<BearWorldEffect> {
     use crate::bear_ai::{self, BearAiState, BearData, BearTickEffect};
 
-    let mut bears: Vec<(hecs::Entity, Vec3)> = Vec::new();
+    let mut bears: Vec<(hecs::Entity, Vec3, MobType)> = Vec::new();
     for (id, (pos, kind, _data)) in ecs.query::<(&Position, &MobKind, &BearData)>().iter() {
         if crate::combat::entity_is_dead(ecs, id) { continue; }
-        if kind.0 == MobType::Bear {
-            bears.push((id, pos.0));
+        if matches!(kind.0, MobType::Bear | MobType::PolarBear) {
+            bears.push((id, pos.0, kind.0));
         }
     }
     let mut effects = Vec::new();
     if bears.is_empty() {
         return effects;
     }
-    let speed = mob::mob_def(MobType::Bear).speed / 20.0;
     // Playtest 12-01 (owner) — the cubs (a bear with `Baby`; none are born
-    // yet) each grown bear defends.
-    let cubs: Vec<Vec3> = bears
+    // yet) each grown bear of its own kind defends.
+    let cubs: Vec<(Vec3, MobType)> = bears
         .iter()
-        .filter(|(id, _)| ecs.get::<&crate::breeding::Baby>(*id).is_ok())
-        .map(|(_, p)| *p)
+        .filter(|(id, _, _)| ecs.get::<&crate::breeding::Baby>(*id).is_ok())
+        .map(|(_, p, k)| (*p, *k))
         .collect();
-    for (id, pos) in bears {
+    for (id, pos, bear_kind) in bears {
+        let speed = mob::mob_def(bear_kind).speed / 20.0;
         if crate::combat::entity_is_dead(ecs, id) { continue; }
         // A grown bear turns on a player within `CUB_GUARD_RADIUS` of a cub
         // near it (its own: no parent link is kept), as if that player had
         // hit it; a cub picks no fight.
         if !cubs.is_empty() && ecs.get::<&crate::breeding::Baby>(id).is_err()
-            && let Some(slot) = cub_threat(pos, &cubs, player_positions)
+            && let Some(slot) = cub_threat(pos, bear_kind, &cubs, player_positions)
             && let Ok(mut d) = ecs.get::<&mut BearData>(id)
             && !matches!(d.state, BearAiState::Aggro { .. })
         {
@@ -869,6 +871,11 @@ pub fn dispatch_bears(
         let ipos = (pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
         let effect = {
             let Ok(mut d) = ecs.get::<&mut BearData>(id) else { continue };
+            // A polar bear keeps only its hit memory: no food scan (a polar
+            // bear raids no crops or chests).
+            if bear_kind == MobType::PolarBear && !matches!(d.state, BearAiState::Aggro { .. }) {
+                continue;
+            }
             bear_ai::tick(&mut d, world, ipos, tick)
         };
         let state = ecs.get::<&BearData>(id).ok().map(|d| d.state);
@@ -898,7 +905,7 @@ pub fn dispatch_bears(
             Some(BearAiState::Aggro { attacker_pidx, .. }) => {
                 match player_positions.get(attacker_pidx).filter(|p| **p != ABSENT_PLAYER) {
                     Some(&t) => {
-                        let (vel, dir) = close_on(ecs, id, MobType::Bear, pos, t, speed);
+                        let (vel, dir) = close_on(ecs, id, bear_kind, pos, t, speed);
                         if let Ok(mut v) = ecs.get::<&mut Velocity>(id) {
                             v.0.x = vel.x;
                             v.0.z = vel.z;
@@ -1336,15 +1343,17 @@ mod tests {
     #[test]
     fn an_angry_bear_whose_attacker_has_gone_does_not_turn_on_another_player() {
         use crate::bear_ai::{BearAiState, BearData};
-        let mut ecs = hecs::World::new();
-        let world = crate::world::World::new();
-        let mut data = BearData::new();
-        data.state = BearAiState::Aggro { ticks_remaining: 100, attacker_pidx: 1 };
-        let id = ecs.spawn((Position(Vec3::new(0.0, 64.0, 0.0)), Velocity(Vec3::ZERO), MobKind(MobType::Bear), data));
-        let players = vec![Vec3::new(4.0, 64.0, 0.0), ABSENT_PLAYER];
-        let _ = dispatch_bears(&mut ecs, &world, &players, 1);
-        let v = ecs.get::<&Velocity>(id).unwrap().0;
-        assert_eq!(v.x, 0.0, "the bear went for player 0, who never hit it");
+        for kind in [MobType::Bear, MobType::PolarBear] {
+            let mut ecs = hecs::World::new();
+            let world = crate::world::World::new();
+            let mut data = BearData::new();
+            data.state = BearAiState::Aggro { ticks_remaining: 100, attacker_pidx: 1 };
+            let id = ecs.spawn((Position(Vec3::new(0.0, 64.0, 0.0)), Velocity(Vec3::ZERO), MobKind(kind), data));
+            let players = vec![Vec3::new(4.0, 64.0, 0.0), ABSENT_PLAYER];
+            let _ = dispatch_bears(&mut ecs, &world, &players, 1);
+            let v = ecs.get::<&Velocity>(id).unwrap().0;
+            assert_eq!(v.x, 0.0, "the {kind:?} went for player 0, who never hit it");
+        }
     }
 
     /// Playtest 12-01 (owner): a bear also fights a player within 6 blocks of
@@ -1352,52 +1361,72 @@ mod tests {
     #[test]
     fn a_bear_defends_its_cub_from_a_player_within_six_blocks() {
         use crate::bear_ai::{BearAiState, BearData};
-        for (dist, angry) in [(5.0_f32, true), (7.0, false)] {
-            let mut ecs = hecs::World::new();
-            let world = crate::world::World::new();
-            let bear = ecs.spawn((Position(Vec3::new(0.0, 64.0, 0.0)), Velocity(Vec3::ZERO), MobKind(MobType::Bear), BearData::new()));
-            let cub_at = Vec3::new(4.0, 64.0, 0.0);
-            let cub = ecs.spawn((
-                Position(cub_at),
-                Velocity(Vec3::ZERO),
-                MobKind(MobType::Bear),
-                BearData::new(),
-                crate::breeding::Baby { adult_at_tick: u64::MAX },
-            ));
-            let players = vec![cub_at + Vec3::new(dist, 0.0, 0.0)];
-            let _ = dispatch_bears(&mut ecs, &world, &players, 1);
-            let state = ecs.get::<&BearData>(bear).unwrap().state;
-            assert_eq!(
-                matches!(state, BearAiState::Aggro { attacker_pidx: 0, .. }),
-                angry,
-                "a player {dist} blocks from the cub: bear {state:?}",
-            );
-            assert!(
-                !matches!(ecs.get::<&BearData>(cub).unwrap().state, BearAiState::Aggro { .. }),
-                "the cub itself picks no fight",
-            );
+        for kind in [MobType::Bear, MobType::PolarBear] {
+            for (dist, angry) in [(5.0_f32, true), (7.0, false)] {
+                let mut ecs = hecs::World::new();
+                let world = crate::world::World::new();
+                let bear = ecs.spawn((Position(Vec3::new(0.0, 64.0, 0.0)), Velocity(Vec3::ZERO), MobKind(kind), BearData::new()));
+                let cub_at = Vec3::new(4.0, 64.0, 0.0);
+                let cub = ecs.spawn((
+                    Position(cub_at),
+                    Velocity(Vec3::ZERO),
+                    MobKind(kind),
+                    BearData::new(),
+                    crate::breeding::Baby { adult_at_tick: u64::MAX },
+                ));
+                let players = vec![cub_at + Vec3::new(dist, 0.0, 0.0)];
+                let _ = dispatch_bears(&mut ecs, &world, &players, 1);
+                let state = ecs.get::<&BearData>(bear).unwrap().state;
+                assert_eq!(
+                    matches!(state, BearAiState::Aggro { attacker_pidx: 0, .. }),
+                    angry,
+                    "a player {dist} blocks from the {kind:?} cub: bear {state:?}",
+                );
+                assert!(
+                    !matches!(ecs.get::<&BearData>(cub).unwrap().state, BearAiState::Aggro { .. }),
+                    "the cub itself picks no fight",
+                );
+            }
+        }
+    }
+
+    /// Playtest 12-01 (owner, after P2): a polar bear has no appetite for crops
+    /// or chests (it keeps to its hit memory), so a ripe crop at its feet is left.
+    #[test]
+    fn a_polar_bear_does_not_raid_crops() {
+        let mut ecs = hecs::World::new();
+        let mut world = crate::world::World::new();
+        world.set_block(0, 64, 0, crate::block::WHEAT_STAGE_3);
+        let _polar = crate::entity::spawn_mob(&mut ecs, MobType::PolarBear, Vec3::new(0.5, 64.0, 0.5));
+        for t in 0..300 {
+            for eff in dispatch_bears(&mut ecs, &world, &[], t) {
+                assert!(!matches!(eff, BearWorldEffect::ConsumeCrop { .. }), "a polar bear ate a crop");
+            }
         }
     }
 
     #[test]
     fn dispatch_bears_aggro_charges_the_attacker() {
         // Task 13 — a bear hit by a player must charge them, not sit idle
-        // (no food nearby to smell, so before this fix it did nothing).
+        // (no food nearby to smell, so before this fix it did nothing). A
+        // polar bear too (owner, after P2).
         use crate::bear_ai::{BearAiState, BearData};
-        let mut ecs = hecs::World::new();
-        let world = crate::world::World::new();
-        let mut data = BearData::new();
-        data.state = BearAiState::Aggro { ticks_remaining: 100, attacker_pidx: 0 };
-        let id = ecs.spawn((
-            Position(Vec3::new(0.0, 64.0, 0.0)),
-            Velocity(Vec3::ZERO),
-            MobKind(MobType::Bear),
-            data,
-        ));
-        let players = vec![Vec3::new(8.0, 64.0, 0.0)];
-        let _ = dispatch_bears(&mut ecs, &world, &players, 1);
-        let v = ecs.get::<&Velocity>(id).unwrap().0;
-        assert!(v.x > 0.0, "aggro'd bear should charge toward the attacker, got vx={}", v.x);
+        for kind in [MobType::Bear, MobType::PolarBear] {
+            let mut ecs = hecs::World::new();
+            let world = crate::world::World::new();
+            let mut data = BearData::new();
+            data.state = BearAiState::Aggro { ticks_remaining: 100, attacker_pidx: 0 };
+            let id = ecs.spawn((
+                Position(Vec3::new(0.0, 64.0, 0.0)),
+                Velocity(Vec3::ZERO),
+                MobKind(kind),
+                data,
+            ));
+            let players = vec![Vec3::new(8.0, 64.0, 0.0)];
+            let _ = dispatch_bears(&mut ecs, &world, &players, 1);
+            let v = ecs.get::<&Velocity>(id).unwrap().0;
+            assert!(v.x > 0.0, "aggro'd {kind:?} should charge toward the attacker, got vx={}", v.x);
+        }
     }
 
     #[test]
@@ -1764,12 +1793,14 @@ mod tests {
     #[test]
     fn a_provoked_bear_stops_at_the_players_box() {
         use crate::bear_ai::{BearAiState, BearData};
-        chase_then_shove(MobType::Bear, false, &|ecs, world, players, t| {
-            for (_, d) in ecs.query_mut::<&mut BearData>() {
-                d.state = BearAiState::Aggro { ticks_remaining: 1_000, attacker_pidx: 0 };
-            }
-            let _ = dispatch_bears(ecs, world, players, t);
-        });
+        for kind in [MobType::Bear, MobType::PolarBear] {
+            chase_then_shove(kind, false, &|ecs, world, players, t| {
+                for (_, d) in ecs.query_mut::<&mut BearData>() {
+                    d.state = BearAiState::Aggro { ticks_remaining: 1_000, attacker_pidx: 0 };
+                }
+                let _ = dispatch_bears(ecs, world, players, t);
+            });
+        }
     }
 
     #[test]

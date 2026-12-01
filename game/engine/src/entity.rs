@@ -484,7 +484,9 @@ pub fn spawn_mob(ecs: &mut hecs::World, kind: MobType, position: Vec3) -> hecs::
     if crate::companion::is_companion_species(kind) {
         let _ = ecs.insert_one(id, crate::companion::CompanionData::untamed());
     }
-    if kind == MobType::Bear {
+    // A polar bear carries it for the hit memory alone (`species_ai::dispatch_bears`
+    // never sends it after crops or chests).
+    if matches!(kind, MobType::Bear | MobType::PolarBear) {
         let _ = ecs.insert_one(id, crate::bear_ai::BearData::new());
     }
     if kind == MobType::Hyena {

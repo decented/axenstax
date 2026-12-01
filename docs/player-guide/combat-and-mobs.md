@@ -62,7 +62,7 @@ There are **30 mobs** in Axe'n'Stax. Here's an honest thing worth knowing: almos
 Mobs come in two kinds under the hood: **passive** (won't start a fight) and **hostile** (will). Right now:
 
 - **Passive** mobs wander and idle. Most of them **flee** when you hit them — Cow, Chicken, Pig, Sheep, Horse, Rabbit, Goat, Squid, Nostrich, Fish, Glow Squid, Fox, Reindeer, Donkey, Mule, and Crab all bolt on the first hit. The exceptions that stand their ground are Wolf, Bee, Villager, Peddler, Knight, Cat, and Parrot.
-- **Hostile** mobs wander, then **chase** you when you get within their detection range. The **Bear** is the exception: it only fights back (see below).
+- **Hostile** mobs wander, then **chase** you when you get within their detection range. The **Bear** and the **Polar Bear** are the exception: they only fight back (see below).
 
 Where mobs come from:
 
@@ -145,7 +145,7 @@ Wild predators. These **chase you for real** when you get close enough.
 
 **Hyenas** spawn in **packs of 2–4** (the pack spawning is live), and they're **very** fast. A single one is weak, but a pack can swarm you. Put your back to a wall and thin them out one at a time. Hyenas also run a real **lazy-day / hunting-night cycle** — lazy and low-threat by day, actively hunting once night falls.
 
-**Polar Bears** are the tundra's answer to the Bear — similar toughness and drops, further north in **Snowy Tundra**. **Sharks** are the ocean's apex predator: they hunt Fish and wounded prey in deep water, and drip a Shark Tooth when they land a hit on prey (not only on a kill) — telegraphed and avoidable if you stay out of deep water.
+**Polar Bears** are the tundra's answer to the Bear — similar toughness and drops, further north in **Snowy Tundra**. Like a Bear, a Polar Bear **only fights back**: leave it alone and it leaves you alone, hit it and it comes for you (and only you) for about 30 seconds. **Sharks** are the ocean's apex predator: they hunt Fish and wounded prey in deep water, and drip a Shark Tooth when they land a hit on prey (not only on a kill) — telegraphed and avoidable if you stay out of deep water.
 
 > **Coming soon:** the **Hyena**'s pack damage boost — a pack of 3+ still swarms you, it just doesn't hit any harder yet.
 
@@ -161,7 +161,7 @@ Bandits. They spawn at **night** and from **Brigand Hideout** structures, and th
 | **Marauder** | grey | 28 | 24 blocks | Chases **only at night**; **never flees** | 1–2 **Iron Ingot**, 0–1 **Bread**, 0–1 **Leather**, ~10% a random **Chainmail** piece |
 | **Berserker** | dark red | 45 | 32 blocks | **Always aggressive — day AND night**; never flees | 2–3 **Iron Ingot**, 1 **Brigand Chieftain Trophy** (always), 0–1 **Leather** |
 
-All three chase a little faster than you walk, so a walking player gets caught, but **sprinting** pulls you clearly away. A **Brigand** or **Marauder** hits for **2** (on Normal); a **Berserker** hits harder, for 3.
+None of the three outruns a sprinting player. A **Marauder** and a **Berserker** chase a little faster than you walk, so a walking player gets caught, but a **Brigand** is a touch slower than your walk. **Sprinting** pulls you clearly away from all three. A **Brigand** or **Marauder** hits for **2** (on Normal); a **Berserker** hits harder, for 3.
 
 The **Brigand** is the common raider — rush a lone one. The **Marauder** is the **only** source of **Chainmail** armour in the whole game (about a 1-in-10 chance of a single random piece per kill), so grind a few to kit out a set you can't craft any other way. The **Berserker** is boss-tier: it lives in a rare hideout, so you have to go hunt it out, and it'll come for you in broad daylight. Back off, pick your moment, and bring a good sword. Its **Brigand Chieftain Trophy** is guaranteed.
 
