@@ -6,7 +6,9 @@
 //!   records that face; a torch placed before it records none and keeps the old
 //!   rule, any solid neighbour), a standing lantern the cell below, a hanging
 //!   lantern the cell above (a solid block or another lantern, so a lantern can
-//!   hang under a lantern). Every other block stands on its own.
+//!   hang under a lantern), a hand-placed ladder the wall it was placed on
+//!   ([`ladder_meta`]; a ladder that recorded none stands on its own). Every
+//!   other block stands on its own.
 //! * **The queue.** Every block change outside world-gen passes
 //!   `World::set_block`, which logs the cell (`World::take_support_cells`). A
 //!   player's break, a blast, a piston, a falling block, fire, a fluid and a
@@ -81,6 +83,22 @@ pub fn torch_meta(face: [i32; 3]) -> Option<u8> {
 pub fn torch_support_dir(meta: u8) -> Option<(i32, i32, i32)> {
     (crate::meta::state(meta) == TORCH_ORIENTED_STATE && crate::meta::aux(meta) == TORCH_ORIENTED_AUX)
         .then(|| crate::meta::facing(meta).offset())
+}
+
+/// Playtest 12-01 (owner: a ladder "sticks to the wall") — the meta a ladder
+/// placed on the side face `face` stamps: the torch's recorded-face signature
+/// ([`torch_meta`]), so a ladder's wall is known only when a hand placed it.
+/// `None` for a top or bottom face (a ladder goes on a wall only) or a face
+/// that is not one of the six.
+pub fn ladder_meta(face: [i32; 3]) -> Option<u8> {
+    (face[1] == 0).then(|| torch_meta(face)).flatten()
+}
+
+/// The direction of the wall a ladder with meta `meta` was placed on, or
+/// `None` for a ladder that recorded none (world-gen, a structure, a save from
+/// before): those stand on their own, as every ladder did before.
+pub fn ladder_wall_dir(meta: u8) -> Option<(i32, i32, i32)> {
+    torch_support_dir(meta).filter(|d| d.1 == 0)
 }
 
 const SIDES: [(i32, i32, i32); 6] = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];
@@ -161,7 +179,7 @@ pub fn tick_support(world: &mut World, registry: &BlockRegistry) -> Vec<Dropped>
         for x in sx * cs - 1..=sx * cs + cs {
             for y in sy * cs - 1..=sy * cs + cs {
                 for z in sz * cs - 1..=sz * cs + cs {
-                    if registry.attachment(world.get_block(x, y, z), 0).is_some() {
+                    if registry.attachment(world.get_block(x, y, z), world.meta_at(x, y, z)).is_some() {
                         candidates.insert((x, y, z));
                     }
                 }
@@ -172,10 +190,11 @@ pub fn tick_support(world: &mut World, registry: &BlockRegistry) -> Vec<Dropped>
     let mut doomed: std::collections::BTreeSet<(i32, i32, i32)> = std::collections::BTreeSet::new();
     for c in candidates {
         let id = world.get_block(c.0, c.1, c.2);
-        if registry.attachment(id, 0).is_none() {
+        // The real meta: a ladder holds by its wall only when it recorded one.
+        let meta = world.meta_at(c.0, c.1, c.2);
+        if registry.attachment(id, meta).is_none() {
             continue;
         }
-        let meta = world.meta_at(c.0, c.1, c.2);
         if !is_supported(world, registry, c, id, meta) {
             doomed.insert(c);
         }
@@ -413,5 +432,29 @@ mod tests {
         assert_eq!(w.support_log_len(), crate::world::MAX_SUPPORT_LOG);
         let _ = tick_support(&mut w, &reg);
         assert_eq!(w.support_log_len(), crate::world::MAX_SUPPORT_LOG - MAX_CELLS_PER_PASS);
+    }
+
+    /// Playtest 12-01 (owner): a ladder placed on a wall drops (as a ladder)
+    /// when that wall goes; a ladder from before (meta 0) stays, as it always did.
+    #[test]
+    fn a_ladder_drops_when_its_wall_goes_and_a_ladder_from_before_stays() {
+        use crate::block::LADDER;
+        let reg = BlockRegistry::new();
+        let mut w = world();
+        let north = glam::Vec3::new(0.0, 0.0, -1.0);
+        w.set_block(1, HIGH, 0, STONE);
+        w.set_block(0, HIGH, 0, LADDER);
+        w.set_meta((0, HIGH, 0), crate::placement_meta::placement_meta(LADDER, [-1, 0, 0], north).expect("stamps"));
+        w.set_block(1, HIGH, 3, STONE);
+        w.set_block(0, HIGH, 3, LADDER);
+        w.set_meta((0, HIGH, 3), 0);
+        assert!(settle(&mut w, &reg).is_empty(), "both ladders hold while their walls stand");
+        w.set_block(1, HIGH, 0, AIR);
+        w.set_block(1, HIGH, 3, AIR);
+        let dropped = settle(&mut w, &reg);
+        assert_eq!(dropped.len(), 1, "the placed ladder drops, the old one stays: {dropped:?}");
+        assert_eq!(dropped[0].cell, (0, HIGH, 0));
+        assert_eq!(dropped[0].item.item, crate::item::Item::Block(LADDER), "it drops as a ladder");
+        assert_eq!(w.get_block(0, HIGH, 3), LADDER);
     }
 }

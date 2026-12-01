@@ -18338,6 +18338,12 @@ impl super::GameState {
                                     {
                                         Some(("No room for the door — needs 2 blocks of height.", 2))
                                     }
+                                    // Playtest 12-01 (owner) — a ladder goes on the side of a solid block.
+                                    Some(block::LADDER)
+                                        if crate::placement_meta::ladder_refusal(&self.world, &self.registry, [place_x, place_y, place_z], face).is_some() =>
+                                    {
+                                        Some((crate::placement_meta::LADDER_NEEDS_A_WALL, 2))
+                                    }
                                     Some(block::PLOT_MARKER)
                                         if crate::plot::claim_would_conflict(
                                             &self.world.plots,

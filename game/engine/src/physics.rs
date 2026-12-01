@@ -2572,6 +2572,40 @@ mod mode_tests {
         (world, registry)
     }
 
+    /// Playtest 12-01 (P2): a ladder placed on one wall of a 1 x 1 vertical
+    /// shaft is climbed by holding jump while walking into that wall, and the
+    /// body is never put inside a wall on the way (the P1 collision rules).
+    /// A pin: climbing is by the cell, which the wall facing does not change.
+    #[test]
+    fn a_ladder_on_a_shaft_wall_climbs_with_the_body_never_in_a_wall() {
+        let mut world = World::new();
+        let registry = BlockRegistry::new();
+        let north = Vec3::new(0.0, 0.0, -1.0);
+        let meta = crate::placement_meta::placement_meta(block::LADDER, [1, 0, 0], north).expect("stamps");
+        for x in -2..=2 {
+            for z in -2..=2 {
+                world.set_block(x, 63, z, block::STONE);
+                if (x, z) != (0, 0) {
+                    for y in 64..=80 {
+                        world.set_block(x, y, z, block::STONE);
+                    }
+                }
+            }
+        }
+        for y in 64..=79 {
+            world.set_block(0, y, 0, block::LADDER);
+            world.set_meta((0, y, 0), meta);
+        }
+        let cam = level_cam();
+        let input = PlayerIntent { jump_held: true, ..walk_toward(-1.0, 0.0) };
+        let mut p = Player::new(Vec3::new(0.5, 64.0, 0.5));
+        for tick in 0..120 {
+            p.tick(&input, &cam, &world, &registry, PlayMode::Survival);
+            assert!(!hitbox_in_solid(&p, &world, &registry), "tick {tick}: inside a wall at {:?}", p.pos);
+        }
+        assert!(p.pos.y >= 72.0, "climbed only to {}", p.pos.y);
+    }
+
     #[test]
     fn walking_along_a_shaft_wall_while_leaning_on_it_slides_and_never_snaps_back() {
         // Playtest 2026-12-01: in a 1-wide shaft, a walk a few degrees off the

@@ -81,6 +81,16 @@ Lantern (1×3 → ×1)
 I = Iron Ingot   To = Torch
 ```
 
+```
+Ladder (3×3 → ×3)
+[S][ ][S]
+[S][S][S]
+[S][ ][S]
+S = Stick
+```
+
+A ladder goes on the **side** of a solid block: click the wall you want it on. It won't go on top of a block, under one, or against something that isn't solid (another ladder, a torch). It sticks to that wall, and if the wall is broken the ladder drops so you can pick it up. Stand in it and hold **Jump** to climb, **Sneak** to go down.
+
 ## Tools
 
 Most tools share a pattern: a **head material** sits on a **stick handle**. Swap the head material for a higher tier — the shape stays the same.

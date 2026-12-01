@@ -541,6 +541,22 @@ pub fn build_chunk_meshes(
     ChunkMeshes { opaque, water, transparent, cutout, plants, decals, micro_instances, micro_billboards }
 }
 
+/// A ladder panel's thickness (blocks).
+const LADDER_THICK: f32 = 0.12;
+
+/// Playtest 12-01 (owner) — a ladder's thin full-height panel, against the
+/// wall its meta records (`support::ladder_wall_dir`); a ladder that recorded
+/// none (world-gen, from before) keeps the old panel on the north side.
+pub(crate) fn ladder_box(meta: u8) -> ([f32; 3], [f32; 3]) {
+    let t = LADDER_THICK;
+    match crate::support::ladder_wall_dir(meta) {
+        Some((-1, _, _)) => ([0.0, 0.0, 0.0], [t, 1.0, 1.0]),
+        Some((1, _, _)) => ([1.0 - t, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        Some((_, _, 1)) => ([0.0, 0.0, 1.0 - t], [1.0, 1.0, 1.0]),
+        _ => ([0.0, 0.0, 0.0], [1.0, 1.0, t]),
+    }
+}
+
 /// Spec 30 Phase A — returns the per-block min/max offsets (each in
 /// 0.0..=1.0 inside the block) for non-solid transparent blocks that
 /// need bespoke geometry. Returns `None` for blocks that don't get
@@ -576,10 +592,10 @@ fn non_solid_shape_for(block_id: BlockId) -> Option<([f32; 3], [f32; 3])> {
         // Fire (2026-07-04) — full-footprint flame, tongues reach ~0.7 high so
         // it reads as a fire on the block, not a burning cube.
         block::FIRE => Some(([0.0, 0.0, 0.0], [1.0, 0.7, 1.0])),
-        // #30 — Ladder. A thin full-height back-panel against the +Z face. Per-
-        // wall orientation waits on the block-state foundation; a centred-rear
-        // panel is the sensible default for now.
-        block::LADDER => Some(([0.0, 0.0, 0.0], [1.0, 1.0, 0.12])),
+        // #30 — Ladder. A thin full-height panel; this is the one with no
+        // recorded wall (the north side). The small-cube pass draws a placed
+        // ladder against its wall by its meta (`ladder_box`, playtest 12-01).
+        block::LADDER => Some(ladder_box(0)),
         // #30 — Carpet. Full XZ footprint, a thin (~1/16) decorative top layer
         // sitting at the floor; you walk on the block beneath it.
         block::CARPET => Some(([0.0, 0.0, 0.0], [1.0, 0.0625, 1.0])),
@@ -873,7 +889,12 @@ fn emit_non_solid_blocks(
                 if matches!(class, RenderClass::None | RenderClass::Cube) {
                     continue;
                 }
-                let (min_off, max_off) = match non_solid_shape_for(block_id) {
+                let shape = if block_id == block::LADDER {
+                    Some(ladder_box(world.meta_at(origin_x + x as i32, origin_y + y as i32, origin_z + z as i32)))
+                } else {
+                    non_solid_shape_for(block_id)
+                };
+                let (min_off, max_off) = match shape {
                     Some(t) => t,
                     None => continue,
                 };
@@ -2318,6 +2339,28 @@ fn emit_side_strip(
 
 #[cfg(test)]
 mod tests {
+    /// Playtest 12-01 (owner): a ladder's panel stands against the wall it was
+    /// placed on; a ladder from before (meta 0) keeps the old north panel.
+    #[test]
+    fn a_ladder_panel_stands_against_its_wall() {
+        let north = glam::Vec3::new(0.0, 0.0, -1.0);
+        let stamp = |face: [i32; 3]| crate::placement_meta::placement_meta(crate::block::LADDER, face, north).expect("stamps");
+        // Clicked the east face of a wall to the west: the panel is on x 0.
+        let (mn, mx) = super::ladder_box(stamp([1, 0, 0]));
+        assert!(mn[0] == 0.0 && mx[0] <= 0.15 && mn[2] == 0.0 && mx[2] == 1.0, "west wall: {mn:?} {mx:?}");
+        let (mn, mx) = super::ladder_box(stamp([-1, 0, 0]));
+        assert!(mn[0] >= 0.85 && mx[0] == 1.0 && mn[2] == 0.0 && mx[2] == 1.0, "east wall: {mn:?} {mx:?}");
+        let (mn, mx) = super::ladder_box(stamp([0, 0, 1]));
+        assert!(mn[2] == 0.0 && mx[2] <= 0.15 && mn[0] == 0.0 && mx[0] == 1.0, "north wall: {mn:?} {mx:?}");
+        let (mn, mx) = super::ladder_box(stamp([0, 0, -1]));
+        assert!(mn[2] >= 0.85 && mx[2] == 1.0 && mn[0] == 0.0 && mx[0] == 1.0, "south wall: {mn:?} {mx:?}");
+        assert_eq!(super::ladder_box(0), ([0.0, 0.0, 0.0], [1.0, 1.0, 0.12]), "a ladder from before");
+        for m in [0, stamp([1, 0, 0])] {
+            let (mn, mx) = super::ladder_box(m);
+            assert!(mn[1] == 0.0 && mx[1] == 1.0, "full height");
+        }
+    }
+
     use super::*;
     use crate::block::{self, BlockRegistry};
     use crate::world::World;

@@ -161,10 +161,12 @@ drop as their item when it goes. The table is `BlockRegistry::attachment(id, met
 | Torch (23), no face recorded (meta not that mark: every torch placed before pt1124 review 11, a structure's, a `/we` write's, one put against a non-solid block) | any solid neighbour, on any of the six sides |
 | Lantern (380), standing | the cell below solid |
 | Lantern (380), hanging (state bit 0) | the cell above solid, or a lantern (a lantern hangs under a lantern) |
+| Ladder (261), placed on a wall (playtest 2026-12-01) | the solid block it was placed on: the torch's mark (state 0b11, aux 0b101) with facing = the direction of that wall, always North, South, West or East (`support::ladder_meta`, stamped by `placement_meta`; read by `support::ladder_wall_dir`). The panel is drawn against that wall (`mesh::ladder_box`) |
+| Ladder (261), no wall recorded (meta not that mark, or a mark facing up or down: world-gen and structure ladders, every ladder from before) | nothing: it stands on its own, drawn as the old panel on the cell's north side |
 
-Everything else stands on its own (paper lanterns are solid cubes; signs, ladders, rails, levers, buttons,
+Everything else stands on its own (paper lanterns are solid cubes; signs, rails, levers, buttons,
 crops and flowers are not in the table yet). *Solid* is `BlockDef.solid`, so glass, leaves, slabs, fences,
-walls and fence posts all hold. The rule runs in one place, `support::tick_support`: every block change
+walls and fence posts all hold. The rule runs in one place, `support::tick_support` (which judges each cell by its real meta, so a ladder with no recorded wall is never a candidate): every block change
 outside world-gen passes `World::set_block`, which logs the cell (at most `MAX_SUPPORT_LOG` 8192 between
 passes, runtime only; past that the change marks its 16-cube section instead, and a pass that has drained the
 cell log below `MAX_CELLS_PER_PASS` rescans up to `MAX_SECTIONS_PER_PASS` (4) such sections, each with a one-cell

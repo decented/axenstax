@@ -780,10 +780,11 @@ pub fn can_ask_bedrock_break(wasm: bool, strict: bool) -> bool {
 }
 
 /// The blocks that can need a support (`BlockRegistry::attachment` is `Some`
-/// for them at some meta): the torch and the lantern. A loaded section holding
-/// one is rescanned by the support pass (`World::note_loaded_for_support`).
+/// for them at some meta): the torch, the lantern and (playtest 12-01) the
+/// ladder. A loaded section holding one is rescanned by the support pass
+/// (`World::note_loaded_for_support`).
 pub fn may_attach(id: BlockId) -> bool {
-    id == TORCH || id == LANTERN
+    id == TORCH || id == LANTERN || id == LADDER
 }
 
 /// What an attached block must have next to it to stay (`BlockRegistry::attachment`,
@@ -4073,6 +4074,8 @@ impl BlockRegistry {
             }),
             LANTERN if crate::lantern::is_hanging(meta) => Some(Attachment::Above),
             LANTERN => Some(Attachment::Below),
+            // Playtest 12-01 — a hand-placed ladder holds by its wall.
+            LADDER => crate::support::ladder_wall_dir(meta).map(Attachment::Toward),
             _ => None,
         }
     }
@@ -4909,6 +4912,9 @@ mod tests {
         assert_eq!(reg.attachment(LANTERN, hanging), Some(Attachment::Above));
         let attached: Vec<BlockId> = (0..reg.len() as BlockId).filter(|&id| reg.attachment(id, 0).is_some()).collect();
         assert_eq!(attached, vec![TORCH, LANTERN], "the paper lanterns are solid cubes and stand alone");
+        // Playtest 12-01 — a ladder holds by a wall only when it recorded one.
+        assert_eq!(reg.attachment(LADDER, 0), None);
+        assert!(reg.attachment(LADDER, crate::support::ladder_meta([1, 0, 0]).unwrap()).is_some());
         // `may_attach` names exactly the blocks with an attachment at any meta.
         for id in 0..reg.len() as BlockId {
             let any = (0..=u8::MAX).any(|m| reg.attachment(id, m).is_some());

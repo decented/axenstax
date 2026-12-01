@@ -30,6 +30,13 @@ pub fn placement_meta(placed: BlockId, face: [i32; 3], fwd: glam::Vec3) -> Optio
     if placed == block::TORCH {
         stamped = Some(crate::support::torch_meta(face).unwrap_or(0));
     }
+    // Playtest 12-01 (owner) — a ladder records the wall it was placed on
+    // (`support::ladder_meta`), drawn against it and dropped when it goes; a
+    // top or bottom face, which `ladder_refusal` refuses, stamps 0 (no wall),
+    // never a stale byte.
+    if placed == block::LADDER {
+        stamped = Some(crate::support::ladder_meta(face).unwrap_or(0));
+    }
     // F1 — shaped-block orientation (slab half / stair facing) from the
     // clicked face + camera, so it renders + collides correctly.
     if crate::block_shape::is_shaped(placed) {
@@ -155,6 +162,20 @@ pub fn placement_meta_in(
     placement_meta(placed, face, fwd)
 }
 
+/// The toast a refused ladder placement shows.
+pub const LADDER_NEEDS_A_WALL: &str = "A ladder goes on the side of a solid block.";
+
+/// Playtest 12-01 (owner) — why a ladder may not go into `cell` from a click
+/// on `face` (the clicked face's outward normal: the clicked block is at
+/// `cell - face`), or `None` when it may: only on the side of a solid block,
+/// never a floor, a ceiling, air or a non-solid block. Judged before the item
+/// is taken; the authority's support pass drops one whose wall is gone.
+pub fn ladder_refusal(world: &crate::world::World, registry: &block::BlockRegistry, cell: [i32; 3], face: [i32; 3]) -> Option<&'static str> {
+    let on_a_side = crate::support::ladder_meta(face).is_some();
+    let wall = world.get_block(cell[0] - face[0], cell[1] - face[1], cell[2] - face[2]);
+    (!on_a_side || !registry.is_solid(wall)).then_some(LADDER_NEEDS_A_WALL)
+}
+
 /// A directional power device's facing: the dominant horizontal axis of `fwd`.
 pub fn device_facing(fwd: glam::Vec3) -> crate::meta::Facing {
     if fwd.x.abs() > fwd.z.abs() {
@@ -208,5 +229,35 @@ mod tests {
         assert_eq!(crate::support::torch_support_dir(solid), Some((0, -1, 0)));
         w.set_block(0, 64, 0, block::TORCH);
         assert_eq!(placement_meta_in(&w, &reg, block::TORCH, [0, 65, 0], [0, 1, 0], north), Some(0));
+    }
+
+    /// Playtest 12-01 (owner): a ladder fixes to the wall it was placed on,
+    /// the block behind the clicked side face, and holds by it. A ladder from
+    /// before (meta 0: world-gen, a save) records no wall and holds on its own.
+    #[test]
+    fn a_ladder_takes_the_wall_it_was_placed_on() {
+        let reg = block::BlockRegistry::new();
+        let north = glam::Vec3::new(0.0, 0.0, -1.0);
+        for (face, wall) in [([1, 0, 0], (-1, 0, 0)), ([-1, 0, 0], (1, 0, 0)), ([0, 0, 1], (0, 0, -1)), ([0, 0, -1], (0, 0, 1))] {
+            let m = placement_meta(block::LADDER, face, north).expect("a ladder always stamps");
+            assert_eq!(reg.attachment(block::LADDER, m), Some(block::Attachment::Toward(wall)), "clicked face {face:?}");
+        }
+        assert_eq!(reg.attachment(block::LADDER, 0), None, "a ladder from before holds on its own");
+    }
+
+    /// Playtest 12-01 (owner): a ladder goes only on the side of a solid block:
+    /// not on a floor or a ceiling, not on air, not on a non-solid block.
+    #[test]
+    fn a_ladder_is_refused_on_a_floor_a_ceiling_air_or_a_non_solid_face() {
+        let reg = block::BlockRegistry::new();
+        let mut w = crate::world::World::new();
+        w.set_block(0, 64, 0, block::STONE);
+        w.set_block(5, 64, 0, block::LADDER);
+        assert_eq!(ladder_refusal(&w, &reg, [1, 64, 0], [1, 0, 0]), None, "the side of stone takes a ladder");
+        assert_eq!(ladder_refusal(&w, &reg, [0, 64, 1], [0, 0, 1]), None, "any side");
+        assert!(ladder_refusal(&w, &reg, [0, 65, 0], [0, 1, 0]).is_some(), "not on top of a block");
+        assert!(ladder_refusal(&w, &reg, [0, 63, 0], [0, -1, 0]).is_some(), "not under one");
+        assert!(ladder_refusal(&w, &reg, [3, 64, 0], [1, 0, 0]).is_some(), "not against air");
+        assert!(ladder_refusal(&w, &reg, [6, 64, 0], [1, 0, 0]).is_some(), "not against a non-solid block (a ladder)");
     }
 }

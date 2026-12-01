@@ -2265,6 +2265,20 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
             return Some(ItemStack::new_block(block::ITEM_FRAME, 1));
         }
 
+        // Playtest 12-01 (owner) — Ladder: seven sticks in an H (two rails and
+        // a rung) → 3 ladders (Minecraft pattern).
+        //   S . S
+        //   S S S
+        //   S . S
+        let empty = CraftSlot::Empty;
+        let h_sticks = (0..3).all(|r| grid[min_r + r][min_c] == stick && grid[min_r + r][min_c + 2] == stick)
+            && grid[min_r][min_c + 1] == empty
+            && grid[min_r + 1][min_c + 1] == stick
+            && grid[min_r + 2][min_c + 1] == empty;
+        if h_sticks {
+            return Some(ItemStack::new_block(block::LADDER, 3));
+        }
+
         // Off-hand release (slice 5) — the Shield, Minecraft's Y at the workbench:
         //   planks  iron  planks
         //   planks planks planks
@@ -4282,6 +4296,25 @@ mod tests {
             _ => panic!("expected oak sign block"),
         }
         assert_eq!(out.count, 3);
+    }
+
+    /// Playtest 12-01 (owner) — the ladder: seven sticks in an H (S.S / SSS / S.S)
+    /// make three, the familiar shape. Any column of the 3 x 3 grid it fits.
+    #[test]
+    fn seven_sticks_in_an_h_make_three_ladders() {
+        let s = CraftSlot::Material(MaterialId::Stick);
+        let mut g = empty_grid();
+        for r in 0..3 {
+            g[r][0] = s;
+            g[r][2] = s;
+        }
+        g[1][1] = s;
+        let out = match_recipe(&g).expect("seven sticks in an H make ladders");
+        assert_eq!(out.item, Item::Block(block::LADDER), "the H makes ladders");
+        assert_eq!(out.count, 3);
+        // Six sticks (the rung missing) is no ladder.
+        g[1][1] = CraftSlot::Empty;
+        assert_ne!(match_recipe(&g).map(|o| o.item), Some(Item::Block(block::LADDER)));
     }
 
     #[test]

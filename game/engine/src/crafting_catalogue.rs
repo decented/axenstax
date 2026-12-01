@@ -1317,6 +1317,19 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Decoration,
     ));
 
+    // Playtest 12-01 — Ladder: seven sticks in an H → 3 ladders.
+    out.push(card(
+        "Ladder",
+        ItemStack::new_block(block::LADDER, 3),
+        vec![mat(M::Stick, 7)],
+        grid(&[
+            (0, 0, STICK), (0, 2, STICK),
+            (1, 0, STICK), (1, 1, STICK), (1, 2, STICK),
+            (2, 0, STICK), (2, 2, STICK),
+        ]),
+        RecipeCategory::Building,
+    ));
+
     // Living world S3 — Feast Table: three planks over two sticks with a
     // loaf between them → 1 table. Any plank species.
     out.push(card(
@@ -1809,7 +1822,8 @@ mod tests {
         // 358 as of Tier 3 S5: + the Bloomery.
         // 359 after main 0.2.43 merged in: + the Spyglass.
         // 361 as of Tier 3 S12a: + the Gate Arch and the Signal Lamp.
-        assert_eq!(all_cards().len(), 361, "catalogue size changed to {}", all_cards().len());
+        // 362 as of playtest 12-01 (P2): + the Ladder.
+        assert_eq!(all_cards().len(), 362, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't
@@ -1897,6 +1911,14 @@ mod tests {
             })
             .count();
         assert_eq!(dye_cards, 80, "expected 5×16 dye-décor cards, got {dye_cards}");
+    }
+
+    /// Playtest 12-01 — the ladder has its card in the recipe book.
+    #[test]
+    fn the_recipe_book_has_a_ladder_card() {
+        let i = recipe_index_for_output(&Item::Block(block::LADDER)).expect("a ladder card");
+        assert_eq!(all_cards()[i].name, "Ladder");
+        assert_eq!(all_cards()[i].output.count, 3);
     }
 
     #[test]
