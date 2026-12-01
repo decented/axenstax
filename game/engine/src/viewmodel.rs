@@ -6,7 +6,7 @@
 //! same layout mirrored in x; an empty off-hand draws nothing on the left). This
 //! is the player seeing their own tool in hand — the counterpart to the
 //! remote-player avatars (Phase 6), which reuse the same `player_model()` arms
-//! and the same `item_model::held_item_mesh` so the in-hand item always agrees
+//! and the same `held_art::mesh` so the in-hand item always agrees
 //! with what other players see.
 //!
 //! Geometry is assembled in the right arm's LOCAL/model space, then
@@ -224,19 +224,31 @@ fn item_lift(held: ItemRef, registry: &BlockRegistry) -> f32 {
 /// the centre by [`ITEM_LEAN_DEG`], with [`item_lift`] above the fist. A
 /// first-person-only adjustment: `item_model` and the third-person hand are
 /// untouched.
-fn held_item_placement(held: ItemRef, registry: &BlockRegistry, side: HandSide) -> Mat4 {
+fn held_item_placement(held: HeldItem, registry: &BlockRegistry, side: HandSide) -> Mat4 {
     let hand_anchor = Vec3::new(0.0, -arm_half_length(), 0.0);
     let upright = arm_rotation(side).inverse();
     // A hanging item (the hand lantern) hangs from the fist by its handle: upright,
     // no lean, the grip at the hand end (`hold_pose`).
-    if let HoldPose::Hanging { handle } = hold_pose(held.into(), registry) {
+    let pose = hold_pose(held, registry);
+    if let HoldPose::Hanging { handle } = pose {
         return Mat4::from_translation(hand_anchor) * upright * Mat4::from_translation(Vec3::new(0.0, -handle, 0.0));
     }
+    if pose == HoldPose::Shield {
+        // The palm meets the inside handle; the iron boss faces away from the player.
+        return Mat4::from_translation(hand_anchor) * upright
+            * Mat4::from_rotation_z(side.sign() * ITEM_LEAN_DEG.to_radians())
+            * Mat4::from_rotation_y(std::f32::consts::PI)
+            * Mat4::from_translation(Vec3::new(0., 0.16, 0.10));
+    }
+    let lift = match pose {
+        HoldPose::WorkingTool { grip_y } => -grip_y,
+        _ => item_lift(held.item, registry),
+    };
     let lean = Mat4::from_rotation_z(side.sign() * ITEM_LEAN_DEG.to_radians());
     Mat4::from_translation(hand_anchor)
         * upright
         * lean
-        * Mat4::from_translation(Vec3::new(0.0, item_lift(held, registry), 0.0))
+        * Mat4::from_translation(Vec3::new(0.0, lift, 0.0))
 }
 
 /// Where the tip of a Fishing Rod held in the hand `side` is in the first-person
@@ -245,7 +257,7 @@ fn held_item_placement(held: ItemRef, registry: &BlockRegistry, side: HandSide) 
 /// (`fishing_view`). The rod mesh is built for the opposite hand (its one-sided
 /// features point in toward the centre), so its tip is that hand's.
 pub fn rod_tip_view(held: HeldItem, registry: &BlockRegistry, side: HandSide, bob: f32, swing: f32, aspect: f32) -> Vec3 {
-    let placement = held_item_placement(held.item, registry, side);
+    let placement = held_item_placement(held, registry, side);
     let tip = crate::held_tool_model::rod_tip_local(side.opposite());
     arm_transform(aspect, side, bob, swing).transform_point3(placement.transform_point3(tip))
 }
@@ -336,7 +348,7 @@ fn build_hand(
     // pipeline, not the skin one.
     let mut held_verts = Vec::new();
     if !held.is_empty() {
-        let placement = held_item_placement(held.item, registry, side);
+        let placement = held_item_placement(held, registry, side);
         // A one-sided tool reaches out to its hand's own side, so it is built for
         // the OTHER hand so its feature points in toward the centre of the screen.
         // A sprite is centred on the hand (third person grips it by its foot,
@@ -345,10 +357,8 @@ fn build_hand(
         // A bitten food is its own mesh (the icon minus the bites), in the same
         // frame as the plain held mesh; every other item, and a food not yet
         // bitten, is the plain held mesh.
-        let mut item_verts = match eat {
-            Some(look) if look.bites > 0 => crate::eating::eaten_item_mesh(held, registry, mesh_side, look.bites),
-            _ => item_model::held_item_mesh(held, registry, mesh_side),
-        };
+        let bites = eat.map_or(0, |look| look.bites);
+        let mut item_verts = crate::held_art::mesh(held, registry, mesh_side, bites);
         for v in &mut item_verts {
             let p = Vec3::from(v.position);
             v.position = placement.transform_point3(p).to_array();
@@ -497,7 +507,7 @@ mod tests {
                 assert!((a - Vec3::new(-b.x, b.y, b.z)).length() < 1e-4, "{p:?}: {a:?} vs {b:?}");
             }
             for held in [ItemRef::Tool(2), ItemRef::Block(crate::block::TORCH)] {
-                let (pr, pl) = (held_item_placement(held, &reg, HandSide::Right), held_item_placement(held, &reg, HandSide::Left));
+                let (pr, pl) = (held_item_placement(held.into(), &reg, HandSide::Right), held_item_placement(held.into(), &reg, HandSide::Left));
                 let p = Vec3::new(0.15, 0.2, 0.03);
                 let (a, b) = (pr.transform_point3(p), pl.transform_point3(Vec3::new(-p.x, p.y, p.z)));
                 assert!((a - Vec3::new(-b.x, b.y, b.z)).length() < 1e-4, "{held:?}: {a:?} vs {b:?}");
@@ -641,14 +651,13 @@ mod layout_tests {
     fn the_first_person_rod_tip_is_where_its_line_hangs_from_in_every_pose() {
         let reg = BlockRegistry::new();
         let rod = HeldItem::of(&crate::item::Item::Tool(Tool::new(ToolType::FishingRod, ToolMaterial::Wood)));
-        let string = crate::held_tool_model::centre_paint(crate::entity_model::TEX_ITEM_STRING);
         for side in SIDES {
             for aspect in ASPECTS {
                 for (bob, swing) in [(0.0, 0.0), (0.02, 0.0), (0.0, 0.5), (-0.02, 0.7)] {
                     let (_, held) = build_viewmodel_vertices(side, rod, bob, swing, 0, &reg, ArmModel::Classic, aspect);
                     let line: Vec<Vec3> = held
                         .iter()
-                        .filter(|v| v.tex_layer == string.layer && v.uv == string.uv())
+                        .filter(|v| v.tex_layer == crate::held_art::LINE_SURFACE)
                         .map(|v| Vec3::from(v.position))
                         .collect();
                     assert!(!line.is_empty());
@@ -657,7 +666,7 @@ mod layout_tests {
                     assert!(near < 0.02, "{side:?} @{aspect} bob {bob} swing {swing}: the tip is {near} from its baked line");
                     // And the rod drawn bare has no line of its own to double it.
                     let (_, bare) = build_viewmodel_vertices(side, rod.with_line_out(true), bob, swing, 0, &reg, ArmModel::Classic, aspect);
-                    assert!(bare.iter().all(|v| !(v.tex_layer == string.layer && v.uv == string.uv())));
+                    assert!(bare.iter().all(|v| v.tex_layer != crate::held_art::LINE_SURFACE));
                     assert_eq!(held.len() - bare.len(), 3 * 36);
                     // At rest the tip is on screen at the layout's aspects (the line has somewhere to start from).
                     if bob == 0.0 && swing == 0.0 {

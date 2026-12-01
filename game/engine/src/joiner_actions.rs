@@ -495,7 +495,7 @@ pub struct Applied {
 
 /// How many of the held item a request asking for `kind` uses when accepted
 /// (the server's `consume_held` for it): breeding food, taming food, a
-/// bucket, a Lead on a mob or a post, an eaten food. Shearing, taking a Lead
+/// bucket, a Lead on a mob, an eaten food. Tying to a post, shearing, taking a Lead
 /// off, a pet command, a swing and a sleep use none.
 pub fn uses(kind: Asked) -> u8 {
     match kind {
@@ -503,15 +503,14 @@ pub fn uses(kind: Asked) -> u8 {
             InteractKind::Feed
             | InteractKind::Tame
             | InteractKind::Milk
-            | InteractKind::LeadAttach
-            | InteractKind::LeadToPost { .. },
+            | InteractKind::LeadAttach,
         )
         | Asked::Eat
         | Asked::Shoot { .. }
         | Asked::PlaceCart { .. }
         | Asked::Attach { .. } => 1,
         Asked::Interact(
-            InteractKind::Shear | InteractKind::LeadDetach | InteractKind::SitToggle | InteractKind::Mount,
+            InteractKind::Shear | InteractKind::LeadDetach | InteractKind::SitToggle | InteractKind::Mount | InteractKind::LeadToPost { .. },
         )
         | Asked::Swing
         | Asked::Sleep { .. }

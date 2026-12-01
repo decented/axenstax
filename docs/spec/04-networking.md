@@ -1373,7 +1373,7 @@ fastens anchors to `TetherTarget::Player(slot)`; `who` is its
 | `LeadAttach` | a Lead on a passive mob → `Tethered` to the joiner | consume 1 |
 | `LeadDetach` | anything but a Lead on a tethered mob (anyone's) | consume 0 + an `InventoryGrant` of the Lead |
 | `SitToggle` | empty hand on the joiner's **own** pet: wolf / Nostrich sit ↔ follow, a companion's command cycle | consume 0; someone else's pet: refused, "That's not your pet." |
-| `LeadToPost { post }` (review D2b B3) | a Lead on the fence post at `post` (`mob_interact::lead_to_post`, single-player's Path B): the joiner's own leashed mob (`Tethered { Player(slot) }`) nearest the post, within `POST_TRANSFER_RADIUS` (4) blocks horizontally, is tied to the post. Names no entity (`entity` is ignored): validated as a block — the post within the block-edit reach of the server body's eye (`block_change_within_reach`, no item bonus), and a fence post in the server's world | consume 1 (as single-player); no mob of the joiner's near the post: refused, nothing taken |
+| `LeadToPost { post }` (review D2b B3) | a Lead on the fence post at `post` (`mob_interact::lead_to_post`, single-player's Path B): the joiner's own leashed mob (`Tethered { Player(slot) }`) nearest the post, within `POST_TRANSFER_RADIUS` (4) blocks horizontally, is tied to the post. Names no entity (`entity` is ignored): validated as a block — the post within the block-edit reach of the server body's eye (`block_change_within_reach`, no item bonus), and a fence post in the server's world | move the existing Lead at zero cost, with an empty hand or a Lead selected. With no leashed mob of the joiner near the post the attempt is refused |
 
 **What the server doesn't simulate is refused (review D2b MEDIUM-2; D4
 slice 3).** Breeding, Leads and pets following, sitting and perching are the
@@ -1693,7 +1693,7 @@ single-player break arm runs (`break_drops::break_yield`), on its own world
 as it stood before the edit:
 
 - a harvested crop (`growth::crop_break`): its drops, the cell left as its
-  replacement (tilled soil, a papyrus root);
+  replacement (air above the original soil for field crops, a regrowing root for mature papyrus);
 - otherwise, when the tool's tier allows (`crafting::can_harvest`), the mine
   drop (`BlockRegistry::mine_drop_with_seed`) plus any bonus stack;
 - a Satori (Spec 06 §2.2c), rolled on the WORLD's Proof-of-Play secret

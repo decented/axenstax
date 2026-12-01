@@ -340,7 +340,7 @@ fn bitten_icon_mesh(layer: u32, bites: usize) -> Vec<Vertex> {
 /// fist as its bites come off): cached for a food drawn from an icon.
 pub fn grip_bounds(held: HeldItem, registry: &BlockRegistry, side: HandSide) -> (f32, f32) {
     let measure = || {
-        item_model::held_item_mesh(held, registry, side)
+        crate::held_art::mesh(held, registry, side, 0)
             .iter()
             .fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.position[1]), a.1.max(v.position[1])))
     };
@@ -790,7 +790,7 @@ mod tests {
         eaten_item_mesh(beef(), &reg, HandSide::Left, 3);
         assert_eq!(builds(), 2);
         // The grip is measured once per food and hand and is the whole item's.
-        let whole = item_model::held_item_mesh(beef(), &reg, HandSide::Right);
+        let whole = crate::held_art::mesh(beef(), &reg, HandSide::Right, 0);
         let want = whole.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.position[1]), a.1.max(v.position[1])));
         assert_eq!(grip_bounds(beef(), &reg, HandSide::Right), want);
         assert_eq!(grip_bounds(beef(), &reg, HandSide::Right), want);

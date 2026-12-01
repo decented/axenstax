@@ -1,18 +1,4 @@
-//! The one inventory icon painter: what any slot (inventory grid, chest, crafting
-//! grid, hotbar, off-hand box, cursor stack, recipe card, equipment column) draws for
-//! an [`Item`] (Spec 03 §5.10 "Inventory icons").
-//!
-//! * a block: its atlas layer, or its shape cut from that layer (`hud_icons`);
-//! * a tool: the held model's own shape, flattened ([`crate::held_tool_model::icon_quads`])
-//!   and tinted by the material's head colour; the shield keeps its drawn board;
-//! * armour: a silhouette per slot ([`armour_pieces`]) tinted by the material;
-//! * a Plan: a rolled blueprint in the colour of its develop stage;
-//! * a material: its own texture layer (the log materials, the tinted log).
-//!
-//! Everything is painted from existing layers and egui shapes: no texture layer is
-//! added (the block array is full). Four painters used to carry their own copy of the
-//! tool, material, Plan and armour fallback (a flat square and a letter); they all
-//! call [`paint_item_icon`] now.
+//! Inventory slot painter and legacy fallbacks (Spec 03 §5.10).
 
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
 
@@ -113,6 +99,7 @@ const OUTLINE: Color32 = Color32::from_rgb(24, 24, 30);
 /// Paint an armour piece of `material` in `slot`: the silhouette, a dark outline round
 /// it, an accent shade on its straps and bands.
 pub(crate) fn paint_armour_icon(painter: &Painter, rect: Rect, slot: ArmourSlot, material: ArmourMaterial) {
+    if crate::inventory_art::paint(painter, rect, 0x30000 + ((slot as u32) << 8) + material as u32) { return; }
     let base = armour_material_color(material);
     let shade = |k: f32| to_color([base[0] * k, base[1] * k, base[2] * k]);
     let (main, dark) = (shade(1.0), shade(0.62));
@@ -213,6 +200,7 @@ pub(crate) fn paint_item_icon(
     registry: &BlockRegistry,
     icons: &dyn IconSource,
 ) {
+    if crate::inventory_art::paint(painter, rect, crate::inventory_art::item_key(item)) { return; }
     match item {
         Item::Block(id) => {
             crate::hud_icons::paint_block_icon(painter, rect, *id, registry, |layer| icons.block_texture(layer));

@@ -628,7 +628,7 @@ pub const SATOSHI_CREATIVE_GREETING: &str =
 
 /// Said as he hands over the welcome food (Survival) — framed as a kindness.
 pub const SATOSHI_GIFT_LINE: &str =
-    "Take this. A small kindness for the road ahead.";
+    "Take this bread. When you are ready to settle, surround a campfire with eight cobblestone at a crafting table. Place your Hearth and use it to see what your land needs.";
 
 /// Said as he hands over the starter schematic (both modes).
 pub const SATOSHI_SCHEMATIC_LINE: &str =

@@ -111,7 +111,7 @@ Dropped items become a small floating cube that other players can walk into to p
 
 Drops despawn after 5 minutes.
 
-In ordinary Survival, your bag and off-hand go to a grave when you die. If you die in a lively Hamlet or above, you keep both and usually wake at the Hearth. [Quiet nights](quiet-nights.md)
+In ordinary Survival, your bag and off-hand go to a grave when you die. Worn armour stays equipped. A stack you picked up with the inventory cursor is still on the cursor after you respawn. If you die in a lively Hamlet or above, you keep both and usually wake at the Hearth. [Quiet nights](quiet-nights.md)
 
 ## When the bag is full
 

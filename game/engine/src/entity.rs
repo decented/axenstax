@@ -198,6 +198,23 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
             }
         }
 
+        // Check the leading face before the ground resolver can lift a walking animal
+        // onto the pen. Ordinary ledges still use the usual one-block step.
+        let half = hitbox.width * 0.5;
+        let foot = (pos.0.y + 0.001).floor() as i32;
+        let blocks_pen = |x, z| world.pen_boundary(x, foot, z);
+        if vel.0.x != 0.0 {
+            let edge = (pos.0.x + vel.0.x + half * vel.0.x.signum()).floor() as i32;
+            if ((pos.0.z - half + 0.001).floor() as i32..=(pos.0.z + half - 0.001).floor() as i32)
+                .any(|z| blocks_pen(edge, z)) { vel.0.x = 0.0; }
+        }
+        if vel.0.z != 0.0 {
+            let edge = (pos.0.z + vel.0.z + half * vel.0.z.signum()).floor() as i32;
+            let x = pos.0.x + vel.0.x;
+            if ((x - half + 0.001).floor() as i32..=(x + half - 0.001).floor() as i32)
+                .any(|x| blocks_pen(x, edge)) { vel.0.z = 0.0; }
+        }
+
         // Move
         pos.0 += vel.0;
 
@@ -215,7 +232,7 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
             if vel.0.y <= 0.0 {
                 for bx in min_x..=max_x {
                     for bz in min_z..=max_z {
-                        if world.is_solid(bx, foot_y, bz, registry) {
+                        if world.mob_solid(bx, foot_y, bz, registry) {
                             let block_top = foot_y as f32 + 1.0;
                             if pos.0.y < block_top {
                                 pos.0.y = block_top;
@@ -243,7 +260,7 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
             let mut blocked = false;
             for by in foot_y..=head_y {
                 for bz in min_z..=max_z {
-                    if world.is_solid(edge_x, by, bz, registry) {
+                    if world.mob_solid(edge_x, by, bz, registry) {
                         blocked = true;
                         break;
                     }
@@ -256,7 +273,7 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
                     let mut clear = true;
                     for by in (foot_y + 1)..=(head_y + 1) {
                         for bz in min_z..=max_z {
-                            if world.is_solid(edge_x, by, bz, registry) {
+                            if world.mob_solid(edge_x, by, bz, registry) {
                                 clear = false;
                                 break;
                             }
@@ -265,7 +282,7 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
                     clear
                 };
 
-                if step_clear && world.is_solid(edge_x, foot_y, min_z, registry) {
+                if step_clear && world.mob_solid(edge_x, foot_y, min_z, registry) {
                     // Step up
                     pos.0.y = foot_y as f32 + 1.0;
                     on_ground.0 = true;
@@ -296,7 +313,7 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
             let mut blocked = false;
             for by in foot_y..=head_y {
                 for bx in min_x..=max_x {
-                    if world.is_solid(bx, by, edge_z, registry) {
+                    if world.mob_solid(bx, by, edge_z, registry) {
                         blocked = true;
                         break;
                     }
@@ -308,7 +325,7 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
                     let mut clear = true;
                     for by in (foot_y + 1)..=(head_y + 1) {
                         for bx in min_x..=max_x {
-                            if world.is_solid(bx, by, edge_z, registry) {
+                            if world.mob_solid(bx, by, edge_z, registry) {
                                 clear = false;
                                 break;
                             }
@@ -317,7 +334,7 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
                     clear
                 };
 
-                if step_clear && world.is_solid(min_x, foot_y, edge_z, registry) {
+                if step_clear && world.mob_solid(min_x, foot_y, edge_z, registry) {
                     pos.0.y = foot_y as f32 + 1.0;
                     on_ground.0 = true;
                 } else {
@@ -552,6 +569,7 @@ pub fn despawn_mobs_in_column(ecs: &mut hecs::World, cx: i32, cz: i32) -> usize 
     };
     let mut ids: Vec<hecs::Entity> = ecs
         .query::<(&Position, &Scattered)>()
+        .without::<&crate::tether::Tethered>()
         .iter()
         .filter(|(id, _)| !crate::combat::entity_is_dead(ecs, *id))
         .filter(|(_, (pos, _))| in_column(pos))
@@ -1214,6 +1232,30 @@ mod tests {
 
     fn one_bone_stack() -> ItemStack {
         ItemStack::new_material(MaterialId::Bone, 2)
+    }
+
+    #[test]
+    fn goat_cannot_step_onto_an_acacia_fence_but_can_leave_through_an_open_gate() {
+        let mut world = World::new();
+        let reg = BlockRegistry::new();
+        for x in 0..7 {
+            for z in 0..5 { world.set_block(x, 62, z, crate::block::STONE); }
+        }
+        for z in 0..5 { world.set_block(3, 63, z, crate::block::ACACIA_FENCE_POST); }
+        let mut ecs = hecs::World::new();
+        let goat = spawn_mob(&mut ecs, MobType::Goat, Vec3::new(1.5, 63.0, 2.5));
+        for open in [false, true] {
+            if open {
+                world.set_block(3, 63, 2, crate::block::OAK_FENCE_GATE);
+                world.set_meta((3, 63, 2), crate::block_shape::toggled_open(0));
+            }
+            for _ in 0..30 {
+                ecs.get::<&mut Velocity>(goat).unwrap().0.x = 0.12;
+                tick_entities(&mut ecs, &world, &reg);
+            }
+            let pos = ecs.get::<&Position>(goat).unwrap().0;
+            if open { assert!(pos.x > 3.5, "{pos:?}"); } else { assert!(pos.x < 3.0 && pos.y < 63.1, "{pos:?}"); }
+        }
     }
 
     #[test]

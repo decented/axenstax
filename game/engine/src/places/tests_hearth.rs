@@ -75,7 +75,7 @@ fn two_hearths_cannot_claim_the_same_land() {
     }
     // Nine away is free.
     assert!(matches!(judge_placement(&t, 2, cell_in(9, 0), Some(&ME), 1, t.creative), Ok(Some(Placement::Found(_)))));
-    assert_eq!(Refusal::Claimed.toast(), "This land is claimed.");
+    assert!(Refusal::Claimed.toast().contains("144 blocks"));
     assert!(Refusal::Claimed.is_claim() && Refusal::Full.is_claim() && Refusal::HasHearth.is_claim());
     assert!(!Refusal::NoKey.is_claim() && !Refusal::Guest.is_claim());
 }
@@ -179,7 +179,7 @@ fn a_hearth_inside_a_village_place_becomes_its_hearth_or_is_refused() {
     assert_eq!(judge_placement(&t, 2, cell_in(1, 1), Some(&ME), 1, t.creative), Err(Refusal::HasHearth));
     assert_eq!(Refusal::HasHearth.toast(), "This place has a hearth.");
     // A Hearth whose footprint only overlaps the village (its column outside it) is refused as claimed.
-    assert_eq!(judge_placement(&t, 2, cell_in(5, 0), Some(&ME), 1, t.creative), Err(Refusal::Claimed));
+    assert_eq!(judge_placement(&t, 2, cell_in(5, 0), Some(&ME), 1, t.creative), Err(Refusal::VillageOverlap));
     assert_eq!(judge_placement(&t, 2, cell_in(4, -4), Some(&ME), 1, t.creative), Err(Refusal::HasHearth), "the far corner is still inside");
 }
 

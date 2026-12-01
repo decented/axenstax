@@ -754,8 +754,10 @@ fn can_walk_to(
         let bx = cx.floor() as i32;
         let bz = cz.floor() as i32;
 
+        if world.pen_boundary(bx, foot_y, bz) { return false; }
+
         // Check for solid ground below feet
-        if world.is_solid(bx, foot_y, bz, registry) {
+        if world.mob_solid(bx, foot_y, bz, registry) {
             has_ground = true;
         }
 
@@ -763,7 +765,7 @@ fn can_walk_to(
         let feet_y = foot_y + 1;
         let head_y = (pos.y + hitbox.height).floor() as i32;
         for y in feet_y..=head_y {
-            if world.is_solid(bx, y, bz, registry) {
+            if world.mob_solid(bx, y, bz, registry) {
                 return false; // Wall in the way
             }
             // Refuse to wade in: water is non-solid so it slips past the

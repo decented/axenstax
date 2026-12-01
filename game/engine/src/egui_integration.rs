@@ -122,6 +122,7 @@ impl EguiIntegration {
         textures: &[Vec<u8>],
         tex_size: u32,
     ) {
+        crate::inventory_art::upload(&self.ctx, &mut self.renderer, device, queue);
         // Free old textures
         for id in self.block_texture_ids.drain(..) {
             self.renderer.free_texture(&id);

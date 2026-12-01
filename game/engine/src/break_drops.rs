@@ -179,10 +179,7 @@ pub fn break_yield(
     let (x, y, z) = cell;
     let seed = drop_seed(tick, x, y, z);
     let harvestable = crate::crafting::can_harvest(blk, tool);
-    // #16 — a wild flower on grass breaks to AIR; a farmed one on tilled soil
-    // resets the soil.
-    let on_tilled = world.get_block(x, y - 1, z) == crate::block::TILLED_SOIL;
-    let crop = crate::growth::crop_break(blk, seed, on_tilled);
+    let crop = crate::growth::crop_break(blk, seed);
     // Spec 06 §2.2 — a player-placed block yields no hash-driven drop (no
     // place→break farming).
     let gem = if world.is_placed(x, y, z) {
@@ -322,8 +319,8 @@ mod tests {
         w.set_block(3, 41, 3, block::WHEAT_STAGE_3);
         let y = break_yield(&w, &reg, block::WHEAT_STAGE_3, (3, 41, 3), None, 99, &keys(&SECRET), false);
         assert!(y.crop);
-        assert_eq!(y.replacement, block::TILLED_SOIL);
-        let expected = crate::growth::crop_break(block::WHEAT_STAGE_3, drop_seed(99, 3, 41, 3), true).unwrap();
+        assert_eq!(y.replacement, block::AIR);
+        let expected = crate::growth::crop_break(block::WHEAT_STAGE_3, drop_seed(99, 3, 41, 3)).unwrap();
         assert_eq!(y.drops, expected.drops, "the crop rule, seeded by tick and cell");
     }
 

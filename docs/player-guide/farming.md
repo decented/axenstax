@@ -6,13 +6,13 @@ This page explains **how growing works** and **what you can grow today**. If you
 
 ## How crops grow
 
-Field crops need **Tilled Soil** to grow in.
+Break **tall grass** for wheat seeds, corn seeds, carrots or potatoes. Some tufts give grass. Sow any of these four starters on **Tilled Soil**.
 
 1. Use a **Hoe** on the **top face** of **Dirt** or **Grass**. It turns into **Tilled Soil** and uses up 1 point of hoe durability.
 2. **Right-click** the tilled soil with a **seed** to plant it.
 3. The crop grows in the air block **above** the soil, through 4 stages (0 → 3). **Stage 3** is mature and ready to harvest.
 
-Crops do **not** re-seed themselves. When you harvest, the soil goes back to plain Tilled Soil and you replant from the seeds you collected.
+Crops do **not** re-seed themselves. When you harvest, the crop cell clears above the original Tilled Soil and you replant from the seeds you collected.
 
 ### Light
 
@@ -43,7 +43,7 @@ There's a stronger accelerant too: **Bonemeal** uses the same right-click slot b
 
 **Break the mature crop block** to harvest it. There's no right-click harvest in the live game — you have to break it.
 
-A mature crop drops its food (and usually some seeds). The soil resets to **Tilled Soil**, ready to replant.
+A mature crop drops its food (and usually some seeds). The plant disappears, leaving the original **Tilled Soil** ready to replant at the same height.
 
 ## Live crops
 

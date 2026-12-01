@@ -16,7 +16,7 @@
 //!   angle stays upright through every arm pose ([`sprite_grip_shift`]). First
 //!   person has its own placement (`viewmodel::held_item_placement`) and is unchanged.
 //!
-//! Only the lantern hangs today; another hanging item (a pail, a bell) joins by
+//! The lantern and drafting stamp hang below their handles. Another hanging item joins by
 //! returning `Hanging { handle }` from [`hold_pose`], with its own handle height.
 //! The pose is keyed off the held item already on the avatar wire, so it needs no
 //! new field, packet or save layout.
@@ -28,6 +28,8 @@ use crate::protocol::ItemRef;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HoldPose {
     Default,
+    /// A working tool carried forward of the forearm, with the shaft across the palm.
+    WorkingTool { grip_y: f32 },
     Shield,
     /// Hung from a handle: `handle` is how far the grip sits above the item
     /// mesh's own origin, so the caller puts the grip at the fist by moving the
@@ -40,7 +42,7 @@ pub enum HoldPose {
 /// Third person: how much further the arm of a held sprite lifts forward about the
 /// shoulder (radians, on top of idle, walk, jump or swing), so the item stands out in
 /// front of the forearm and its flame is not hidden inside it.
-pub const SPRITE_ARM_RAISE: f32 = 0.95;
+pub const SPRITE_ARM_RAISE: f32 = 1.06;
 
 /// How much of a held sprite's height sits below the fist: the foot of a torch's
 /// stick pokes out under the hand, the rest stands above it.
@@ -63,8 +65,22 @@ pub const HANGING_FIST_RAISE_NDC: f32 = 0.30;
 
 /// How the item in a hand is carried.
 pub fn hold_pose(held: HeldItem, registry: &crate::block::BlockRegistry) -> HoldPose {
-    if held.tool == Some(crate::crafting::ToolType::Shield) {
-        return HoldPose::Shield;
+    use crate::crafting::ToolType::*;
+    if let Some(tool) = held.tool {
+        return match tool {
+            Shield => HoldPose::Shield,
+            DraftingStamp => HoldPose::Hanging { handle: 0.21 },
+            // Heights are measured at the grip on the authored model.
+            Bow => HoldPose::WorkingTool { grip_y: 0.0 },
+            Eraser => HoldPose::WorkingTool { grip_y: -0.10 },
+            Slingshot | FlintAndSteel => HoldPose::WorkingTool { grip_y: -0.14 },
+            Shears => HoldPose::WorkingTool { grip_y: -0.25 },
+            Axe | Pickaxe | Hoe | Shovel | Sword | FishingRod | Spyglass =>
+                HoldPose::WorkingTool { grip_y: -0.20 },
+        };
+    }
+    if held.plan {
+        return HoldPose::Sprite;
     }
     match held.item {
         ItemRef::Block(id) if id == crate::block::LANTERN => HoldPose::Hanging { handle: crate::lantern::HANDLE_HEIGHT },
@@ -79,6 +95,7 @@ impl HoldPose {
         match self {
             HoldPose::Hanging { .. } => HANGING_ARM_RAISE,
             HoldPose::Sprite => SPRITE_ARM_RAISE,
+            HoldPose::WorkingTool { .. } => 0.42,
             HoldPose::Default | HoldPose::Shield => 0.0,
         }
     }
@@ -87,6 +104,8 @@ impl HoldPose {
     pub fn fist_raise_ndc(self) -> f32 {
         match self {
             HoldPose::Hanging { .. } => HANGING_FIST_RAISE_NDC,
+            // Raise a centre-gripped tool slightly to keep its lower limb in view.
+            HoldPose::WorkingTool { grip_y } => (0.10 + grip_y).max(0.0),
             HoldPose::Default | HoldPose::Shield | HoldPose::Sprite => 0.0,
         }
     }
@@ -110,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hook_hangs_the_lantern_grips_sprites_and_leaves_every_other_item_alone() {
+    fn the_hook_selects_the_grip_for_each_family() {
         let reg = BlockRegistry::new();
         assert!(matches!(hold_pose(lantern(), &reg), HoldPose::Hanging { handle } if handle > 0.1 && handle < 0.3));
         assert_eq!(hold_pose(ItemRef::Block(block::TORCH).into(), &reg), HoldPose::Sprite);
@@ -120,7 +139,7 @@ mod tests {
         let bread = crate::item::Item::Material(crate::item::MaterialId::Bread);
         assert_eq!(hold_pose(HeldItem::of(&bread), &reg), HoldPose::Sprite);
         let sword = crate::item::Item::Tool(Tool::new(ToolType::Sword, ToolMaterial::Iron));
-        assert_eq!(hold_pose(HeldItem::of(&sword), &reg), HoldPose::Default);
+        assert_eq!(hold_pose(HeldItem::of(&sword), &reg), HoldPose::WorkingTool { grip_y: -0.20 });
         let shield = crate::item::Item::Tool(Tool::new(ToolType::Shield, ToolMaterial::Wood));
         assert_eq!(hold_pose(HeldItem::of(&shield), &reg), HoldPose::Shield);
         // The wire form (a peer's avatar) says the same as the local item.
@@ -181,6 +200,29 @@ mod tests {
         }
         let reg = BlockRegistry::new();
         entity_model::build_player_avatar_vertices(&ps, swing, ticks, 0, 1.0, &reg, ArmModel::Classic).1
+    }
+
+    #[test]
+    fn held_striking_heads_lead_the_actual_fist_in_both_camera_views() {
+        let reg = BlockRegistry::new();
+        for side in [HandSide::Left, HandSide::Right] {
+            for kind in [ToolType::Axe, ToolType::Pickaxe, ToolType::Hoe] {
+                let item = crate::item::Item::Tool(Tool::new(kind, ToolMaterial::Iron));
+                let held = HeldItem::of(&item);
+                let anchor = avatar_hand_anchor(side, ArmModel::Classic);
+                let arm = &player_model_for(ArmModel::Classic)[side.arm_index()];
+                let wrist = rot_x(anchor, arm.pivot, hold_pose(held, &reg).arm_raise());
+                let avatar = held_verts(side, item, 0, 0, 0.0);
+                let (_, first) = viewmodel::build_viewmodel_vertices(side, held, 0., 0., 0, &reg, ArmModel::Classic, 16./9.);
+                let fist = viewmodel::arm_slot(16./9., side, 0.)
+                    .transform_point3(Vec3::new(0., -arm.size.y * 0.5, 0.));
+                for (mesh, hand) in [(avatar, wrist), (first, fist)] {
+                    let tip = mesh.iter().map(|v| Vec3::from(v.position))
+                        .min_by(|a, b| a.z.total_cmp(&b.z)).unwrap() - hand;
+                    assert!(tip.z < -0.20 && -tip.z > tip.x.abs(), "{side:?} {kind:?}: tip from fist {tip:?}");
+                }
+            }
+        }
     }
 
     #[test]

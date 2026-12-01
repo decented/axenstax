@@ -192,8 +192,8 @@ fn c3d_client_strict_lead_to_post_is_served_with_no_teardown() {
     let action = interact(&mut j, 0, None, 0, InteractKind::LeadToPost { post });
     j.pump();
     assert_eq!(j.hs.server.ecs.get::<&Tethered>(cow).map(|t| t.target).ok(), Some(TetherTarget::Post(post)), "tied to the post");
-    assert_served(&mut j, action, before, 1, "lead to a post");
-    assert_eq!(j.held(&Item::Material(MaterialId::Lead)), 1);
+    assert_served(&mut j, action, before, 0, "lead to a post");
+    assert_eq!(j.held(&Item::Material(MaterialId::Lead)), 2);
 }
 
 /// The client's slot says food, the server copy's holds a carrot there (the

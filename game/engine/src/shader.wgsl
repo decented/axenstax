@@ -244,6 +244,8 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(apply_user_brightness(colour), 1.0);
 }
 
+@group(1) @binding(2) var held_art: texture_2d<f32>;
+
 @group(1) @binding(0)
 var block_textures: texture_2d_array<f32>;
 
@@ -549,7 +551,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 // first, in uniform control flow.
 @fragment
 fn fs_main_cutout(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex_sample = sample_block(in);
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
+    if ((in.tex_layer & 0x100000u) != 0u) {
+        let tile = in.tex_layer & 0xffffu;
+        let origin = vec2<u32>(tile % 32u, tile / 32u) * 32u;
+        let pixel = vec2<u32>(clamp(in.uv * 32.0, vec2<f32>(0.0), vec2<f32>(31.0)));
+        let texel = textureLoad(held_art, vec2<i32>(origin + pixel), 0);
+        if ((in.tex_layer & CUTOUT_FLAG) != 0u && texel.a < 0.5) { discard; }
+        return shade_block(in, texel);
+    }
+    let tex_sample = textureSampleGrad(block_textures, block_sampler, in.uv, i32(in.tex_layer & LEAF_LAYER_MASK), dx, dy);
     if ((in.tex_layer & CUTOUT_FLAG) != 0u
         && textureSampleLevel(block_textures, block_sampler, in.uv, i32(in.tex_layer & LEAF_LAYER_MASK), 0.0).a < 0.5) {
         discard;

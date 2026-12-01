@@ -1249,10 +1249,21 @@ impl Renderer {
 
         let block_sampler = create_block_sampler(&device, block_mipmaps);
 
+        let held_view = crate::held_art::texture_view(&device, &queue, textures, &[]);
         let texture_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("texture_bind_group_layout"),
                 entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -1279,6 +1290,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&block_texture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&held_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -3468,6 +3483,7 @@ impl Renderer {
 
         // The view keeps the GPU texture alive (wgpu ref-counts internally), so the
         // local `block_texture` handle can drop — same pattern as the constructors.
+        let held_view = crate::held_art::texture_view(&self.device, &self.queue, &base_textures, &appended);
         self.texture_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("texture_bind_group"),
             layout: &self.texture_bind_group_layout,
@@ -3475,6 +3491,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&block_texture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&held_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -3690,10 +3710,21 @@ impl Renderer {
 
         let block_sampler = create_block_sampler(&device, block_mipmaps);
 
+        let held_view = crate::held_art::texture_view(&device, &queue, textures, &[]);
         let texture_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("texture_bind_group_layout"),
                 entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -3720,6 +3751,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&block_texture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&held_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,

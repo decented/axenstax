@@ -615,16 +615,20 @@ pub fn draw_inventory_explorer(
                             let row = format!("{cat_tag} {label}");
                             // Creative: clickable button that gives one of the item.
                             // Survival: read-only label (count already shown inline).
-                            if is_creative {
-                                let resp = ui.button(row);
-                                if resp.clicked() {
-                                    outcome = ExplorerOutcome::GiveToInventory(stack_for(
-                                        &entry.item,
-                                    ));
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::hover());
+                                crate::inventory_art::paint(ui.painter(), rect, crate::inventory_art::item_key(&entry.item));
+                                if is_creative {
+                                    let resp = ui.button(row);
+                                    if resp.clicked() {
+                                        outcome = ExplorerOutcome::GiveToInventory(stack_for(
+                                            &entry.item,
+                                        ));
+                                    }
+                                } else {
+                                    ui.label(row);
                                 }
-                            } else {
-                                ui.label(row);
-                            }
+                            });
                         }
                     });
 

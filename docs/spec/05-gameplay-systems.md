@@ -992,7 +992,7 @@ The full armour set provides **20 total armour points** with **12 toughness** �
 
 > **Status (2026-05-18):** Tier 1 DELIVERED on main, foundation `docs/foundations/2026-05-14-farming-system.md` Phases 2-9. Tier 2 (animal-drawn plough + breeding + fences) is sketched in the foundation doc and needs its own spec post-T1 playtest.
 
-Tier 1 farming is the Minecraft-baseline loop: till → plant → grow → harvest → bake bread → eat. Three crop families to start (wheat, carrot, potato — the canonical Minecraft trio); growth is time-based with a water-adjacency boost; harvest resets to tilled soil so the player can immediately replant.
+Tier 1 farming is the Minecraft-baseline loop: till → plant → grow → harvest → bake bread → eat. Three crop families to start (wheat, carrot, potato — the canonical Minecraft trio); growth is time-based with a water-adjacency boost; harvest clears the plant cell above tilled soil so the player can immediately replant.
 
 **Blocks (ids 30, 31..=42):**
 
@@ -1007,7 +1007,7 @@ Tier 1 farming is the Minecraft-baseline loop: till → plant → grow → harve
 
 | Item | Food value (HP) | Role |
 |---|---:|---|
-| Wheat Seeds | — | Plant on tilled soil. Drop from breaking grass (existing) + 1-3 per mature wheat harvest. |
+| Wheat Seeds | — | Plant on tilled soil. Found by breaking tufts of tall grass. Mature wheat also gives 1–3 seeds. |
 | Wheat | — (bake first) | Harvest output of mature wheat. Craft into bread. |
 | Bread | **5** | 3 wheat horizontal → 1 bread. Staple food, kid-friendly survival arc. |
 | Carrot | 3 | Dual-purpose: plant directly on tilled soil and/or eat raw. |
@@ -1027,13 +1027,13 @@ Tier 1 farming is the Minecraft-baseline loop: till → plant → grow → harve
 - Carrot: 1-4 carrots.
 - Potato: 1-4 potatoes.
 
-Mature crops break to **tilled soil**, not air — so the player can immediately re-plant without re-tilling. Immature crops (stages 0-2) drop nothing and break to air.
+Mature crops leave air above the existing tilled soil, ready for replanting at the same height. Immature crops also leave air and drop nothing.
 
 **Light gate:** **active as of Spec 30 (2026-05-21).** Crops require `world.effective_light_at(pos) >= 9` to advance. Sky-light is 15 at noon and decays to 4 at midnight, with a −4 offset baked into `effective_light_at`, so a sky-lit crop's effective light stays well above 9 round the clock and grows naturally outdoors. Indoors/under-roof crops need a torch (block-light 14) within range to keep advancing.
 
 **No Bitcoin economy hook:** Tier 1 farming does not interact with Proof-of-Play. You don't "mine" dirt with a hoe in a way that should yield Bitcoin. Tier 2's plough-on-tilled-soil is a future open question.
 
-**Papyrus Reed — Spec 23 (wild plant; not a tilled-soil crop).** Foundation A of Build Schematics. 4-stage water-adjacent plant (`PAPYRUS_STAGE_0..3` = ids 52..=55). Placed by right-clicking `dirt`, `grass`, or `sand` with a `PapyrusReed` material in hand, provided `block::WATER` is within 1 block (4-orthogonal neighbours + cell-below). Same 200-tick-per-stage growth as the field crops, with the water-adjacency fast-fire kicking in by default (papyrus is water-adjacent at placement). Harvest is **sugarcane-style**: mining a mature stage drops 1-2 reeds and replaces with `PAPYRUS_STAGE_0` (the root keeps growing — distinct from the field crops which break to tilled soil and require explicit replant). Recipe: `3 reeds horizontal → 3 Papyrus Sheets` (first paper material; Plan Tile in Spec 24 consumes it via the new `crafting::is_paperish_slot` predicate). See foundation `docs/foundations/2026-05-19-papyrus-reed.md`.
+**Papyrus Reed — Spec 23 (wild plant; not a tilled-soil crop).** Foundation A of Build Schematics. 4-stage water-adjacent plant (`PAPYRUS_STAGE_0..3` = ids 52..=55). Placed by right-clicking `dirt`, `grass`, or `sand` with a `PapyrusReed` material in hand, provided `block::WATER` is within 1 block (4-orthogonal neighbours + cell-below). Same 200-tick-per-stage growth as the field crops, with the water-adjacency fast-fire kicking in by default (papyrus is water-adjacent at placement). Harvest is **sugarcane-style**: mining a mature stage drops 1-2 reeds and replaces with `PAPYRUS_STAGE_0` (the root keeps growing — distinct from field crops, which leave air above their original soil and require replanting). Recipe: `3 reeds horizontal → 3 Papyrus Sheets` (first paper material; Plan Tile in Spec 24 consumes it via the new `crafting::is_paperish_slot` predicate). See foundation `docs/foundations/2026-05-19-papyrus-reed.md`.
 
 ### 3.10 Campfire
 
@@ -5317,6 +5317,15 @@ totals (designs built, builds) for the S9 panel's "ideas" line.
 
 
 ## 16. Living World (act two)
+
+### Early Survival and animal handling (0.3.2)
+
+The first controls card and Pause → Controls offer the Survival field guide. Satoshi's Survival gift explains crafting a Hearth. An overlap refusal identifies a village or another Hearth and gives cardinal spacing. Hearth requests explain what to plant, which pairs of animals count and how to stock a kitchen.
+
+Breaking tall grass rolls one primary drop per tuft. Two outcomes in eight give wheat seeds, one each gives corn seeds, a carrot or a potato, and the other three give tall grass. Harvesting a mature field crop or flower clears its cell above the original soil. Papyrus keeps its regrowing root.
+
+Wooden fence posts connect across wood species, to gates and to solid faces. Ground animals cannot automatically step onto a fence or shut gate. An open gate allows passage. A tethered goat cannot begin or finish a ram. A held Use press cannot attach then release the same Lead. Above three blocks the animal quickens its pace towards its anchor. Past eight horizontal blocks the Lead snaps and drops. A player with a tethered animal within four blocks of a fence post can transfer its existing Lead there with an empty hand or another Lead at zero inventory cost. A local observer sees the rope between the animal and its handler or post.
+
 
 The game is a two-act world. Act one is survival (§1 to §13). Act two is making places come alive: planting, building together, feasting, sharing and tending. This section is the rules-at-a-glance for act two. Each subsection names its module and the tier-spec section that carries the design and the full as-built notes. Tier 1 shipped as v0.2.30 and Tier 2 as v0.2.31. Tier 3 S1 to S5 build Places, standing, the Works and the Bloomery, and S6a lets a local seat take a copy of a Plan from a plaque (§16.13). The engine uses protocol 105 and save format 77 with 65 `WorldSave` fields and layout revision 12. The last block id is 384 and `SimSystem::COUNT` is 30. The Tier specs are `docs/superpowers/specs/2026-11-08-living-world-tier1.md` (T1) and `docs/superpowers/specs/2026-11-09-living-world-tier2.md` (T2). The longer as-built prose is §14 (bloom) and §15 (everything else). The Grey Quarry, the one act-two trial, is §8b.3a.
 

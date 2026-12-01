@@ -166,6 +166,8 @@ mod menu;
 mod friends_ui;
 mod hud_ui;
 mod hud_icons;
+mod held_art;
+mod inventory_art;
 mod item_icon;
 mod minimap;
 mod map_ui;

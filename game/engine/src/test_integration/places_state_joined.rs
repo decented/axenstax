@@ -583,7 +583,7 @@ fn a_joiner_with_no_key_founds_no_place_but_sets_a_village_hearth() {
     run(&mut hs, &mut [&mut j], 30);
     let p = |dx: i32| refusal(true, 2, j.rc.remote_places(), x + dx * 16, z);
     assert_eq!(p(4), Some(crate::places::hearth::TOAST_HAS_HEARTH));
-    assert_eq!(p(5), Some(crate::places::hearth::TOAST_CLAIMED));
+    assert_eq!(p(5), Some(crate::places::hearth::TOAST_VILLAGE));
     assert_eq!(p(9), Some(TOAST_SIGN_IN));
 }
 

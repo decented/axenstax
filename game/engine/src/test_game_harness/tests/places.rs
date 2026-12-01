@@ -408,6 +408,102 @@ fn edge_toasts() {
 
 // ─── 3. Breaking and placing a Hearth ─────────────────────────────────────────────────────
 
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_mountain_farm_leads_a_goat_ties_it_and_sleeps() {
+    use crate::tether::{Tethered, TetherTarget};
+
+    let (mut hg, [x, y, z]) = boot("mountain-farm", LocalRouting::Standalone);
+    let post = [x + 2, y, z - 2];
+    let bed = [x - 2, y, z];
+    for dx in 0..=1 {
+        hg.state.world.set_block(post[0] + dx, y, post[2], block::ACACIA_FENCE_POST);
+    }
+    hg.state.world.set_block(bed[0], y, bed[2], block::BED);
+    let pos = Vec3::new(x as f32 + 0.5, y as f32, z as f32 - 2.0);
+    let goat = crate::entity::spawn_mob(&mut hg.state.ecs, crate::mob::MobType::Goat, pos);
+    hold(&mut hg, 0, ItemStack::new_material(MaterialId::Lead, 1));
+    aim_seat(&mut hg, 0, pos + Vec3::Y * 0.55);
+    use_press(&mut hg, 0);
+    let anchor = |hg: &HeadlessGame| hg.state.ecs.get::<&Tethered>(goat).ok().map(|t| t.target);
+    assert_eq!(anchor(&hg), Some(TetherTarget::Player(0)));
+    assert_eq!(held_count(&hg, 0), None);
+
+    // Keep Use down past the cooldown. The newly empty hand cannot detach the Lead.
+    hg.state.input.right_held = true;
+    for _ in 0..12 {
+        hg.state.tick_accumulator = crate::TICK_DURATION;
+        hg.frames(1);
+    }
+    assert_eq!(anchor(&hg), Some(TetherTarget::Player(0)));
+    hg.state.input.right_held = false;
+    hg.frames(1);
+    aim_block(&mut hg, 0, post);
+    use_press(&mut hg, 0);
+    assert_eq!(anchor(&hg), Some(TetherTarget::Post(post)));
+    hg.frames(1);
+
+    hg.state.write_clock(0, 0);
+    hg.state.players[0].player.pos = Vec3::new(bed[0] as f32 + 0.5, y as f32, bed[2] as f32 + 2.5);
+    aim_block(&mut hg, 0, bed);
+    hg.frames(1);
+    assert_eq!(hg.state.players[0].target_block, Some(bed), "looking at the bed");
+    assert!(crate::item_actions::is_night(&hg.state.world, hg.state.world_time));
+    use_press(&mut hg, 0);
+    assert_eq!(hg.state.players[0].spawn_pos, crate::item_actions::bed_spawn(bed), "bed use at {:?}: {:?}", hg.state.players[0].target_block, toast(&hg));
+    assert_eq!(anchor(&hg), Some(TetherTarget::Post(post)), "still tied after sleeping");
+    if let Ok(path) = std::env::var("AXENSTAX_MOUNTAIN_FARM_SHOT") {
+        hg.state.write_clock(12_000, 0);
+        hg.state.players[0].player.pos = Vec3::new(x as f32 + 1.5, y as f32, z as f32 + 2.4);
+        let animal = hg.state.ecs.get::<&crate::entity::Position>(goat).unwrap().0;
+        let post_centre = Vec3::new(post[0] as f32 + 0.5, y as f32 + 0.7, post[2] as f32 + 0.5);
+        aim_seat(&mut hg, 0, (animal + Vec3::Y * 0.6 + post_centre) * 0.5);
+        // The cleared test pad spans four columns and crosses the height of a chunk.
+        for px in [x - 4, x + 4] {
+            for pz in [z - 4, z + 4] {
+                for py in [y - 1, y + 3] {
+                    hg.state.rebuild_chunk_at(px, py, pz);
+                }
+            }
+        }
+        hg.frames(4);
+        hg.state.renderer.render_view_to_png(&path, 0, |_, _| {});
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_second_hearth_at_the_claim_boundary() {
+    let (mut hg, feet) = boot("hearth-boundary", LocalRouting::Standalone);
+    hg.state.world.pace = 1;
+    hold(&mut hg, 0, hearth_stack(2));
+    let first = [feet[0], feet[1], feet[2] - 3];
+    place_hearth_by_click(&mut hg, 0, first);
+    assert_eq!(block_at(&hg, first), block::HEARTH);
+    assert_eq!(held_count(&hg, 0), Some(1));
+
+    // Walk-out distance and founding distance differ. At +128 on both axes
+    // the Hearths are 181 blocks apart, yet their claims share a corner.
+    for (dx, dz) in [(128, 0), (128, 128), (144, 0)] {
+        let target = [first[0] + dx, first[1], first[2] + dz];
+        stand_on_pad(&mut hg, 0, [target[0], target[1], target[2] + 3]);
+        hg.frames(2);
+        hg.state.toast = None;
+        place_hearth_by_click(&mut hg, 0, target);
+        if dx == 128 {
+            assert_eq!(toast(&hg).as_deref(), Some(TOAST_CLAIMED), "offset ({dx}, {dz})");
+            assert_eq!(block_at(&hg, target), block::AIR);
+            assert_eq!(held_count(&hg, 0), Some(1));
+            assert!(place_of(&hg, target).is_none());
+        } else {
+            assert_eq!(block_at(&hg, target), block::HEARTH, "clear land at {target:?}, message {:?}", toast(&hg));
+            assert_eq!(place_of(&hg, target).and_then(|p| p.hearth), Some((target[0], target[1], target[2])));
+            assert_eq!(held_count(&hg, 0), None);
+        }
+    }
+    assert_eq!(block_at(&hg, first), block::HEARTH);
+}
+
 fn hearth_rules(routing: LocalRouting, tag: &str) {
     let (mut hg, feet) = boot(tag, routing);
     add_seat_1(&mut hg);

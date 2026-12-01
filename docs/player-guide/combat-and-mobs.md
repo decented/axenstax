@@ -45,7 +45,7 @@ See [Food & Cooking](food-and-cooking.md) for what to eat and how much it heals.
 When your hearts hit zero, the death screen stays up until you choose **Respawn**.
 
 - In a lively place at **Hamlet or above**, you keep your bag and off-hand, leave no grave and usually wake at its Hearth. [Quiet nights](quiet-nights.md)
-- In ordinary Survival, your bag and off-hand go into a **Grave** near where you died. Your armour stays on. Anyone can open the grave, and it stays until emptied or broken.
+- In ordinary Survival, your bag and off-hand go into a **Grave** near where you died. Your armour stays equipped. If you were moving a stack with the mouse when you died, it stays on the inventory cursor after respawn. Anyone can open the grave, and it stays until emptied or broken.
 - If there is no clear cell for a grave, your items scatter where you fell and expire after **five minutes**. In a joined world, a map marker appears at a grave the server reports. For a local seat, an ordinary death marks where you fell.
 - If you aren’t returning to a Hearth, you wake at your bed or the world’s spawn.
 
@@ -104,7 +104,10 @@ These all **spawn and roam their home biomes right now**, and most of them have 
 
 **Riding is live and needs no saddle** — there is no saddle item in the game. Right-click any rideable mob (**Horse**, **Donkey**, **Mule**) to mount it instantly. Your **first mount is what tames/keeps** that animal as yours. **Breeding is live too**: feed two adults while sneaking (the sneak-gate keeps breed-feeding and mounting from colliding), and a **Horse × Donkey** pair can produce a **Mule**.
 
-The **Rabbit** hops and flees, dispatched every tick — it's genuinely skittish now, not just decorative. The **Goat** charges: get too close and it rams you for **1.0 HP damage** plus real knockback. The **Bee** actually flies, returns to its hive, and produces honey from nearby flowers (proximity-based today, not a full pollinate-and-return loop) — and it stings back for real, dying after landing the hit (Minecraft-parity — a bee only gets one sting). **Cat**, **Parrot**, and **Fox** are tameable companions built on the same framework as Wolves (Cat via **Raw Fish** or a guaranteed-tame **Cat Treat**, Parrot via **Wheat Seeds**, Fox via **Berries**) — right-click one with an empty hand once tamed to cycle its command through **Follow / Stay / Wander** (Parrot also gets **Perch**, hopping to your shoulder).
+The **Rabbit** hops and flees, dispatched every tick — it's genuinely skittish now, not just decorative. An untethered **Goat** charges: get too close and it rams you for **1.0 HP damage** plus real knockback. The **Bee** actually flies, returns to its hive, and produces honey from nearby flowers (proximity-based today, not a full pollinate-and-return loop) — and it stings back for real, dying after landing the hit (Minecraft-parity — a bee only gets one sting). **Cat**, **Parrot**, and **Fox** are tameable companions built on the same framework as Wolves (Cat via **Raw Fish** or a guaranteed-tame **Cat Treat**, Parrot via **Wheat Seeds**, Fox via **Berries**) — right-click one with an empty hand once tamed to cycle its command through **Follow / Stay / Wander** (Parrot also gets **Perch**, hopping to your shoulder).
+
+Use a Lead on an animal and walk alongside it. A tethered goat stops charging. To tie the animal, bring it within four horizontal blocks of a fence post and use the post with an empty hand or a Lead. This moves the existing rope to the post. Use an empty hand on the animal to retrieve the Lead. If the ends move more than eight blocks apart horizontally the Lead drops beside the animal.
+
 
 The **Rabbit** is the most widespread mob in the whole game — you'll find one in nearly every biome, including the **Desert** where almost nothing else lives.
 

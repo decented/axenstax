@@ -11,12 +11,12 @@
 //! pure functions below), on the real chest or on a joiner's mirror of the
 //! server's.
 
-use egui::{Color32, RichText};
+use egui::RichText;
 
 use crate::chest::ChestData;
 use crate::container_window::ContainerClick;
 use crate::inventory::Inventory;
-use crate::item::{Item, ItemStack};
+use crate::item::ItemStack;
 
 const SLOT_SIZE: f32 = 36.0;
 
@@ -98,6 +98,9 @@ pub fn show_pack_dialog(ctx: &egui::Context, title: &str, chest: &ChestData, inv
 fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestData, inventory: &Inventory, window_title: String, id: egui::Id, show_remove_pack: bool, enabled: bool) -> ChestUiResult {
     let mut result = ChestUiResult::default();
     let mut window_open = true;
+    static REGISTRY: std::sync::OnceLock<crate::block::BlockRegistry> = std::sync::OnceLock::new();
+    let registry = REGISTRY.get_or_init(crate::block::BlockRegistry::new);
+    let icons = ChestIcons(crate::egui_integration::block_texture_handles(ctx));
     let tier_name = title;
     let tier_rows = chest.slots.len().div_ceil(9);
 
@@ -109,20 +112,18 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
         .show(ctx, |ui| {
             if !enabled { ui.label("Waiting for the host…"); }
             ui.add_enabled_ui(enabled, |ui| {
-            ui.label(RichText::new(tier_name).size(16.0).strong());
-            ui.add_space(4.0);
-            ui.label("Click moves one. Shift-click moves the whole stack. Scroll over a slot to transfer.");
+            ui.label("Click an item to move one, or Shift-click for its whole stack.");
             ui.add_space(8.0);
 
-            ui.label(RichText::new(format!("{tier_name} — {} slots", chest.slots.len())).strong());
+            ui.label(RichText::new(format!("{tier_name} — take from here ({} slots)", chest.slots.len())).strong());
             for row in 0..tier_rows {
                 ui.horizontal(|ui| {
                     for col in 0..9 {
                         let idx = row * 9 + col;
                         if idx >= chest.slots.len() { continue; }
-                        let label = slot_label(chest.slots.get(idx).and_then(|s| s.as_ref()));
+                        let stack = &chest.slots[idx];
                         let shift = ui.input(|i| i.modifiers.shift);
-                        let resp = ui.add_sized([SLOT_SIZE, SLOT_SIZE], egui::Button::new(label));
+                        let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, SLOT_SIZE, false, false, false);
                         if resp.clicked() {
                             result.clicks.push(ContainerClick::Withdraw { slot: idx, all: shift });
                         }
@@ -138,15 +139,15 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
             }
 
             ui.add_space(8.0);
-            ui.label(RichText::new("Inventory").strong());
+            ui.label(RichText::new("Your inventory — put items in from here").strong());
             for row in 0..4 {
                 ui.horizontal(|ui| {
                     for col in 0..9 {
                         let idx = row * 9 + col;
                         if idx >= 36 { continue; }
-                        let label = slot_label(inventory.slot(idx));
+                        let stack = &inventory.raw_slots()[idx];
                         let shift = ui.input(|i| i.modifiers.shift);
-                        let resp = ui.add_sized([SLOT_SIZE, SLOT_SIZE], egui::Button::new(label));
+                        let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, SLOT_SIZE, false, false, false);
                         if resp.clicked() {
                             result.clicks.push(ContainerClick::Deposit { slot: idx, all: shift });
                         }
@@ -415,45 +416,22 @@ fn split_for_click(stack: ItemStack, shift: bool) -> (ItemStack, Option<ItemStac
     (one, Some(rest))
 }
 
-fn slot_label(stack: Option<&ItemStack>) -> RichText {
-    match stack {
-        None => RichText::new(" ").color(Color32::DARK_GRAY),
-        Some(s) => {
-            let name = match &s.item {
-                Item::Block(_) => "blk",
-                Item::Material(m) => material_short(*m),
-                Item::Tool(_) => "tool",
-                Item::Plan(_) => "plan",
-                Item::Armour(_) => "arm",
-            };
-            RichText::new(format!("{name}\nx{}", s.count)).size(10.0)
-        }
-    }
-}
+struct ChestIcons(std::sync::Arc<Vec<egui::TextureId>>);
 
-fn material_short(m: crate::item::MaterialId) -> &'static str {
-    use crate::item::MaterialId as M;
-    match m {
-        M::Bread => "brd",
-        M::Wheat => "wht",
-        M::Carrot => "crt",
-        M::Potato => "pot",
-        M::RawBeef => "bef",
-        M::RawPorkchop => "pig",
-        M::RawChicken => "chk",
-        M::RawMutton => "mtn",
-        M::Bone => "bne",
-        M::Leather => "lth",
-        M::String => "str",
-        M::IronIngot => "iro",
-        _ => "mat",
+impl crate::craft_ui::IconSource for ChestIcons {
+    fn block_texture(&self, layer: u32) -> Option<egui::TextureId> {
+        self.0.get(layer as usize).copied()
+    }
+
+    fn paint_shield(&self, painter: &egui::Painter, rect: egui::Rect) {
+        crate::hud_ui::paint_shield_board(painter, rect, self.block_texture(crate::block::TEX_OAK_PLANKS));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item::{ItemStack, MaterialId};
+    use crate::item::{Item, ItemStack, MaterialId};
 
     #[test]
     fn shift_click_takes_full_stack() {

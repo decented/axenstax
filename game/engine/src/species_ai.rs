@@ -230,9 +230,17 @@ pub fn dispatch_goats(
         return impacts;
     }
     let speed = mob::mob_def(MobType::Goat).speed / 20.0;
-    for (id, pos, data) in goats {
+    for (id, pos, mut data) in goats {
         if crate::combat::entity_is_dead(ecs, id) { continue; }
-        let target = nearest_player_indexed(pos, player_positions);
+        let target = if ecs.get::<&crate::tether::Tethered>(id).is_ok() {
+            if matches!(data.state, goat_ai::GoatAiState::Charge { .. }) {
+                data.state = goat_ai::GoatAiState::Idle;
+                if let Ok(mut vel) = ecs.get::<&mut Velocity>(id) { vel.0.x = 0.0; vel.0.z = 0.0; }
+            }
+            None
+        } else {
+            nearest_player_indexed(pos, player_positions)
+        };
         let (next, action) = goat_ai::tick_goat(&data, (pos.x, pos.y, pos.z), target, tick);
         if let Ok(mut d) = ecs.get::<&mut GoatData>(id) {
             *d = next;
@@ -971,6 +979,18 @@ mod tests {
         let impacts = dispatch_goats(&mut ecs, &players, 50);
         assert_eq!(impacts.len(), 1);
         assert_eq!(impacts[0].target_slot, 0);
+    }
+
+    #[test]
+    fn tether_stops_a_charge_before_impact() {
+        let mut ecs = hecs::World::new();
+        let data = GoatData { state: GoatAiState::Charge { target_id: 0, until_tick: 50 }, ..Default::default() };
+        let goat = spawn_goat(&mut ecs, Vec3::ZERO, data);
+        ecs.insert_one(goat, crate::tether::Tethered { target: crate::tether::TetherTarget::Player(0) }).unwrap();
+        for tick in 50..400 {
+            assert!(dispatch_goats(&mut ecs, &[Vec3::X], tick).is_empty());
+            assert!(!matches!(ecs.get::<&GoatData>(goat).unwrap().state, GoatAiState::Charge { .. }));
+        }
     }
 
     #[test]

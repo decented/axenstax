@@ -409,8 +409,10 @@ pub fn species(
 /// Phase 7 — Spec 36 Lead tethers, after the species AI so the pull wins on a
 /// tethered mob (a slack one keeps its AI velocity). A snapped tether drops a
 /// Lead item at the snap site and comes off the mob.
-pub fn tethers(ecs: &mut hecs::World, bodies: &MobBodies) {
-    for (mob_entity, drop_pos) in crate::tether::tick_tethers(ecs, &bodies.positions) {
+pub fn tethers(ecs: &mut hecs::World, bodies: &MobBodies) -> bool {
+    let snapped = crate::tether::tick_tethers(ecs, &bodies.positions);
+    let any = !snapped.is_empty();
+    for (mob_entity, drop_pos) in snapped {
         let _ = ecs.remove_one::<crate::tether::Tethered>(mob_entity);
         crate::entity::spawn_item(
             ecs,
@@ -419,6 +421,7 @@ pub fn tethers(ecs: &mut hecs::World, bodies: &MobBodies) {
             (drop_pos.x as i32 * 31 + drop_pos.z as i32 * 17) as u32,
         );
     }
+    any
 }
 
 /// Phase 8 — MP-D2c-1: each local seat steers its mount one tick

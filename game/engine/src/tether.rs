@@ -99,7 +99,8 @@ pub fn step_for(mob_pos: Vec3, anchor: Vec3) -> TetherStepOutcome {
     }
     // Pull toward anchor at TETHER_PULL_SPEED b/s, converted to b/tick.
     let dir_xz = Vec3::new(dx, 0.0, dz).normalize_or_zero();
-    let speed_per_tick = TETHER_PULL_SPEED / 20.0;
+    // Catch up progressively, including at a normal walking player's top speed.
+    let speed_per_tick = (TETHER_PULL_SPEED + horiz_dist - TETHER_SLACK_DISTANCE) / 20.0;
     TetherStepOutcome::Pull { velocity: dir_xz * speed_per_tick }
 }
 
@@ -186,7 +187,7 @@ mod tests {
             TetherStepOutcome::Pull { velocity } => {
                 // Direction should be +x; magnitude = PULL_SPEED / 20.
                 assert!(velocity.x > 0.0);
-                assert!((velocity.x - TETHER_PULL_SPEED / 20.0).abs() < 1e-3);
+                assert!((velocity.x - (TETHER_PULL_SPEED + 2.0) / 20.0).abs() < 1e-3);
                 assert!(velocity.z.abs() < 1e-3);
             }
             other => panic!("expected Pull, got {other:?}"),

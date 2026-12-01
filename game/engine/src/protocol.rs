@@ -1331,7 +1331,7 @@ pub enum InteractKind {
     SitToggle,
     /// A Lead on the fence post at `post` (review D2b B3): the player's own
     /// leashed mob nearest the post (within 4 blocks) is tied to it instead,
-    /// and a Lead is used, as in single-player. Names no entity — the
+    /// using the already attached Lead. Names no entity — the
     /// request's `entity` is ignored; the server picks the mob.
     LeadToPost { post: [i32; 3] },
     /// v85 (MP-D2c-1) — ride the request's `entity`: a rideable mob

@@ -17,9 +17,7 @@ Wander the grass and look for little wild plants:
 
 Break a couple of hemp plants to get a little handful of seeds.
 
-> **Heads up:** food crops (wheat, carrot, potato, corn) grow exactly the same way,
-> but their seeds don't turn up in the wild just yet — so start with hemp, cotton, or
-> flowers, which you *can* find.
+For a food field, break tufts of tall grass. They can give wheat seeds, corn seeds, carrots or potatoes. Plant any of these on tilled soil.
 
 ## Make a hoe and till the soil
 
@@ -49,7 +47,7 @@ stage each time you right-click it.
 
 When a plant reaches its **full-grown** look, **break it** (left-click). It drops the
 crop — **Hemp Fibre** — plus **a seed or two**, so you can plant straight back. The
-soil resets, ready for the next one.
+original soil stays, ready for the next one.
 
 Hemp Fibre twists into **Rope** (3 fibre) and **Canvas** (4 fibre). Cotton makes
 **String** and **Cloth.** Flowers make **dyes.**

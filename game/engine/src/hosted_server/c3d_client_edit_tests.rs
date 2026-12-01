@@ -237,7 +237,7 @@ impl Joined {
     }
 
     /// Run 11 (run-9b review LOW-3) — a typed mined break whose cell keeps a
-    /// block (a harvested crop's tilled soil, a papyrus top's stage 0), as
+    /// block (a papyrus top's stage 0), as
     /// `GameState::break_route` makes it: the replacement from the client's
     /// own `break_yield`, the cell's meta carried, the replacement predicted
     /// in the client's world. Returns the change sent.
@@ -484,7 +484,7 @@ fn c3d_client_shaped_placement_meta_is_the_servers() {
 }
 
 /// Run 11 (run-9b review LOW-3) — typed breaks whose cell keeps a block: a
-/// mature wheat on tilled soil goes to TILLED_SOIL, a papyrus top to its
+/// mature wheat above tilled soil clears to AIR, a papyrus top to its
 /// STAGE_0. The edit carries the replacement and the cell's meta; the
 /// server's `joiner_break_yield` accepts that replacement, applies the
 /// carried meta, leaves the cell natural, and the yield lands in both
@@ -501,7 +501,7 @@ fn c3d_client_typed_break_with_a_block_left_behind() {
         w.set_block(papyrus[0], papyrus[1], papyrus[2], PAPYRUS_STAGE_3);
         w.set_meta((papyrus[0], papyrus[1], papyrus[2]), 6);
     }
-    for (what, cell, left, meta) in [("a mature wheat", wheat, TILLED_SOIL, 5u8), ("a papyrus top", papyrus, PAPYRUS_STAGE_0, 6)] {
+    for (what, cell, left, meta) in [("a mature wheat", wheat, AIR, 0u8), ("a papyrus top", papyrus, PAPYRUS_STAGE_0, 6)] {
         let change = j.harvest(cell, 0);
         assert_eq!((change.new_block, change.meta), (left, meta), "{what}: the edit carries the replacement and the cell's meta");
         j.hs.tick();
@@ -603,20 +603,20 @@ fn c3d_client_drift_is_exact_and_corrects_the_cell() {
 /// it: Spec 05).
 #[test]
 fn c3d_client_strict_crop_harvest_writes_the_servers_meta() {
-    use crate::block::{TILLED_SOIL, WHEAT_STAGE_3};
+    use crate::block::{TILLED_SOIL, PAPYRUS_STAGE_3};
     let cell = CELLS[0];
     let mut j = joined("crop-meta", &[], true);
     for w in [&mut j.world, &mut j.hs.server.world] {
         w.set_block(cell[0], cell[1] - 1, cell[2], TILLED_SOIL);
-        w.set_block(cell[0], cell[1], cell[2], WHEAT_STAGE_3);
+        w.set_block(cell[0], cell[1], cell[2], PAPYRUS_STAGE_3);
     }
     j.hs.server.world.set_meta((cell[0], cell[1], cell[2]), 2);
     let keys = crate::break_drops::PopKeys { secret: &[0; 32], world_seed: 0, epoch: 0 };
-    let replacement = crate::break_drops::break_yield(&j.world, &j.reg, WHEAT_STAGE_3, (cell[0], cell[1], cell[2]), None, 0, &keys, false).replacement;
+    let replacement = crate::break_drops::break_yield(&j.world, &j.reg, PAPYRUS_STAGE_3, (cell[0], cell[1], cell[2]), None, 0, &keys, false).replacement;
     assert_ne!(replacement, AIR, "a harvest that leaves a block");
     // A modified client: its change claims meta 9.
     let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: replacement, meta: 9 };
-    let routed = route_break(Some(&mut j.rc), &mut j.ui, &mut j.inv, &mut j.armour, &mut None, 1, change, (WHEAT_STAGE_3, 0), &j.reg).expect("reserved and sent");
+    let routed = route_break(Some(&mut j.rc), &mut j.ui, &mut j.inv, &mut j.armour, &mut None, 1, change, (PAPYRUS_STAGE_3, 0), &j.reg).expect("reserved and sent");
     assert!(matches!(routed, Routed::Typed(_)), "a harvest goes typed");
     let action = j.newest_header();
     j.hs.tick();

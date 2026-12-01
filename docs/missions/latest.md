@@ -1,23 +1,50 @@
-# Axe'n'Stax test missions: build 0.3.1
+# Axe'n'Stax playtest missions for build 0.3.2
 
-This is the test guide for the current build. A tester, or a chat assistant co-hosting their session, reads it for what to type, exact numbers, what success looks like, and why something might not work.
+## The mountain settlement
 
-Build 0.3.1 is build 0.3.0 plus **the spyglass** from 0.2.43 (see Mission 0b). Build 0.3.0 was build 0.2.42 (the fixes from the last playtest) **plus the first part of "the turn"**: places with a Hearth, people of a place, Sawmills and Stone Mills, quiet nights, the Bloomery and the Village stage, the Site Board's asks, and taking a copy of a Plan from its plaque. The new parts are checked against the game's code. They were also checked by automated tests, including runs of the real game window with one and two players on one computer. **No person has played them on a device yet**, so treat anything odd as a finding, not a mistake of yours.
+**While AxoLittle gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.3.2** at the foot of **Esc → Settings** and open the original **30 November Sprint Survival world** with the mountain Hearth, furnace and food chest. Use this episode brief for the recording. The numbered missions further down are your reference when a player wants help or when you write up what happened. Keep the original world in natural Survival.
 
-Everything new in this file was checked against the game's code for this build. The 0.2.42 re-checks in Mission 0 come from the 0.2.42 guide, which was checked the same way. If the game and this guide disagree, that is worth reporting.
+**AxoLittle’s on-camera handoff** can sound like this. “Hey, I’m AxoLittle, and I’m here with my co-adventurer, Chatty. We’re exploring the world of AxeNStax. Chatty, what have you got in store for us today?”
 
-- **Build:** 0.3.1 (desktop app, Linux). There is no phone build of 0.3.1: the phone app stays where it was, so phone testing waits for a later build.
-- **Co-host: tell the tester to use 0.3.1 from now on, not 0.3.0.** 0.3.1 opens worlds saved in 0.3.0, so carry on in the same test world. Never open a world that has a spyglass in it in 0.2.42 or 0.3.0: the older build sets the newer save aside and falls back to an earlier one, so recent progress would seem lost.
-- **Playing with a friend:** this build changes the network protocol again. A 0.3.0, 0.2.43 or older player cannot join a 0.3.1 world, and a 0.3.1 player cannot join an older one: the join is refused. Both players must be on 0.3.1.
-- **Your old worlds:** a world made before this build has **no turn**. In it a Hearth is an ordinary block and nothing about places happens. Every mission below that needs places uses a **new world made at the Sprint pace** (see "Before every mission"). Do not take a world you saved in 0.3.1 back to 0.3.0 or 0.2.42.
-- **First session:** first the "Ask first" questions, then **Mission 0** (the short 0.2.42 re-checks) and **Mission 0b** (the spyglass, a few minutes), then start **Mission 1** and **Mission 2** early, because places change slowly and you do other missions while you wait. The whole turn (Camp, Hamlet, Village) is roughly **an hour of play or more at Sprint** (each step takes minutes, one after the other), with the Hearth read from time to time. You can stop and carry on another day: see "Taking your time, or stopping and coming back" below.
-- **Coming next:** a joiner taking copies of Plans, and the later steps of the turn
+**Chatty**, take that handoff in whatever words AxoLittle uses. Answer straight away. Start with the opening for the first unfinished episode, then give the player a moment to act. Introduce the goal as a fresh adventure. Use what AxoLittle describes in the world today. Bring in a player report only when the sheet documents it and it helps the story. Match the wording to the build and the evidence. Keep chat history out of the commentary.
+
+### Episode 1 — Will the goat still be here in the morning?
+
+**Opening line.** “AxoLittle, we’re bringing a mountain goat home before sundown. The real question is who’ll be looking back at us over the fence in the morning. Let’s find a good spot for the gate.”
+
+Let the player show you the ground. If there’s a pen, let them pick the best way in. If they need to build one, look for a level patch together. Once there’s a way in and a way to close it, there’s a reason to go looking for the goat.
+
+On the walk home, give the player room to bring it through the gate. If they ask how to secure it, one Lead does the whole job. Bring the goat within four blocks of a fence post and use an empty hand on the post. Once the player says it’s tied, a good question is “What’s the other end of the rope attached to now?” Let their answer stand. If it gets loose, find out where it went. That chase can be the episode. If there’s no goat in sight but they find a sheep, bring the sheep home and call it a sheep in the recap.
+
+Back home, there’s supper to put in the kitchen chest or time to lay out tomorrow’s field. When night comes, sleep nearby. In the morning give the player the reveal. **“Go on then. Who’s in the pen?”** A goat still tied to the post is a complete ending. An empty pen is an ending too. Ask what they would change before bringing home another animal.
+
+### Episode 2 — What can we grow for dinner?
+
+**Opening line.** “Tonight’s dinner starts with a handful of seeds. Let’s head down from the kitchen and see what we can find in the tall grass.”
+
+Let the player choose where to forage and where their first food patch will go.
+
+If they’re stumped, the recipe book can point them towards seeds. Tall grass can yield wheat seeds, corn seeds, a carrot or a potato. Follow whichever they find first. Plant it beside the mountain kitchen. When it ripens, let the player harvest one, replant on the same patch and put some of the harvest away. Ask what they’re saving for seed. Leave the rest of the field standing for the Hearth to count. One harvest and a replanted row give this episode an ending of its own.
+
+### Episode 3 — Can this mountain feed a Camp?
+
+**Opening line.** “Today we’re turning this mountain into a Camp. Let’s see what the Hearth is still hungry for.”
+
+Let the request the player reads decide the outing. If it asks for more kinds of crop, take the player’s pick of the missing food plants and grow at least 16 of each kind they want counted. If it asks for animals, a pair of cows, sheep, pigs or chickens counts. If it asks for a kitchen, look for a food chest beside the furnace.
+
+Come back to the Hearth when the work is done. Give it time to count while the player does something they care about nearby. If it reads **Hearth: Camp**, let them discover what’s different about eating there. If it still reads **Wild**, close on what they’ve built and the next specific thing the Hearth asks for. When Camp is established, the next episode can start with what the player wants to build with the first planks from their own sawmill.
+
+**In Chatty’s notebook.** Jot down what the player describes as it happens. The pen shows the acacia rails, rope, ram, gate and overnight tether. Dinner shows seed discovery, soil height, replanting and chest use. The Camp outing shows whether the Hearth explains itself. If the player grabs a spyglass to find livestock, follow that moment. Save any unused checks for another day. After the spoken sign-off, use the Feedback section for the written report. Count only what happened on this build.
+
+**What was settled on 0.3.1.** The grave appeared and emptied correctly. On an ordinary Survival death the bag and off-hand go to the grave. Equipped armour stays on and a stack on the inventory cursor stays on the cursor. The Settings list scrolled and Back stayed visible. All pause options fitted on the tester's screen. Keep those results under the previous session unless the tester sees something different.
+
+**Which world to open.** Use the original mountain settlement. If the tester wants to try command shortcuts later, create a separate Survival world at Sprint pace with Commands ON. An exported copy keeps the places but clears founder and membership records, so use the original for founder-only checks. Use 0.3.2 on both computers for joined play. If you want to keep playing a world on the previous build, save a copy before opening it in 0.3.2.
 
 ---
 
 ## Taking your time, or stopping and coming back
 
-**Co-host:** tell the tester this at the start.
+**Chatty’s reference for breaks and returning episodes.** Use these details when the player wants to stop or asks how long something takes.
 
 Do it all in one go if you like, or stop whenever you want and carry on another day. There is no set number of sessions.
 
@@ -33,27 +60,24 @@ Each material starts only once the one before it is Plentiful. So start the next
 - Save and quit as normal: press **Esc**, then **Save and Quit**. Places, and how far each has turned, are saved with the world.
 - Next time, **load the same Sprint world**. A new world starts from Wild again.
 - A place turns only while someone is in it. While you are away it simply waits; nothing slips back.
-- **Carry on in this same chat.** Tell the co-host "carrying on" and it picks up where you left off.
 
-**Co-host, when the tester stops:** write down which mission they reached, and what the Hearth said: the title, and each row's word. When they come back in the same chat, read it back, remind them to load the same world, and carry on from there.
+**Co-host, when the tester stops:** write down which mission they reached, and what the Hearth said: the title, and each row's word. Keep those details in the playtest report. Open each recording on the adventure ahead.
 
 ---
 
 ## Ask first
 
-**Co-host:** ask these at the start of the session, before Mission 0, and put the answers in your report under Re-checks.
-
-1. **Do you ever play with a game controller** (an Xbox or PlayStation pad), or always with the keyboard and mouse? Just the answer is enough. It was not answered last time. This build adds two things that use a second controller: a second player on one screen (Missions 10 and 11), and a second player's button on a Plan's plaque.
-2. **Is there a second person you can play with today?** Either a friend on 0.3.1, or a second controller on this computer. Missions 10 and 11 need one of those. Without one, skip them.
-3. **If your things ever disappear again, stop and tell us straight away**, before doing anything else. (Nothing disappeared last session.) Could you fly (Creative) at that moment? Was any message or red screen on screen? What was near you?
+During setup, check who is playing and which controls they’re using today. If they mention a missing item, ask what they were doing and what the screen showed.
 
 ---
 
-## New in 0.3.0 and 0.3.1
+## What you can try
 
 | What | Where to try it |
 |---|---|
-| **The spyglass** (new in 0.3.1): **C** zooms only while you hold one; hold right-click or C to look through it | Mission 0b |
+| **Redrawn HUD, inventory icons and tools held in either hand** | Mission 0a |
+| **Shield movement** on ladders and in water | Mission 0a |
+| **The spyglass** (introduced in 0.3.1): **C** zooms only while you hold one; hold right-click or C to look through it | Mission 0b |
 | **A world now has a pace** (Sprint, Steady or Saga) chosen when you make it, and a **place** can turn: first Food, then Wood, Stone and Iron become **Plentiful** | Before every mission, then Missions 1 to 3 and 6 |
 | **The Hearth**: put one down and the land round it becomes a place. Open it to read how the place is doing | Mission 1 |
 | **A Camp** (Food Plentiful) gives everyone standing in it freedom from hunger | Mission 2 |
@@ -68,12 +92,12 @@ Each material starts only once the one before it is Plentiful. So start the next
 
 ---
 
-## Before every mission (do this once)
+## Setting up a world for the command shortcuts
 
 1. **Make a new Survival world just for testing, at the Sprint pace.** In the Create dialog pick **Survival** (not Creative, not a flat world: those have no turn), leave commands on, and under **PACE** press **Sprint** ("An evening. Things change fast."). It says "Chosen now; it cannot be changed later." Call it something like "turn test". The missions use chat commands, and commands mark a world as "cheats used". Keep them out of your real world.
 2. **Press T** (or /) to open chat and type a command. Press **Tab** to finish a command or an item name.
 3. **Type `/gm s`.** The game must reply **"Switched to survival"** (or "already in survival"). **Stay in Survival for the whole turn.** In Creative every place stands still: nothing turns and nothing slips. If you can still fly, you are in Creative.
-4. **Check the build number** at the bottom of the Settings menu (**Esc**, **Settings**, scroll to the end). It should say **AxeNStax v0.3.1**. Use that number in the feedback.
+4. **Check the build number** at the bottom of the Settings menu (**Esc**, **Settings**, scroll to the end). It should say **AxeNStax v0.3.2**. Use that number in the feedback.
 5. **Find open land, away from any village**, and stay near it. A village is already a place of its own (see Mission 9).
 
 **Good to know:**
@@ -87,10 +111,10 @@ Each material starts only once the one before it is Plentiful. So start the next
 
 ## Mission 0: Re-checks for 0.2.42
 
-**What it tests:** the 0.2.42 fixes that are in this build too. These come from the last playtest. Do them quickly, in a throwaway world or the new one, and say pass or fail for each, quoting any text the game showed.
+**Chatty:** use this as the backlog. Settings scrolling and grave visibility passed on 0.3.1. The pause menu fitted on screen and the relays window was untested. Pick any remaining checks the tester wants to try. Record only the ones actually attempted today.
 
-1. **Settings, the pause menu and the relays window scroll.** **Esc**, **Settings**, mouse wheel over the list. Pass: you can reach the last line (**AxeNStax v0.3.1**), and **Back** stays on screen. The pause menu scrolls too, down to **Switch to Creative** in Survival.
-2. **The grave is visible.** `/give dirt 4`, `/kill`, **Respawn**, walk back. Pass: a weathered stone slab on an earth mound stands where you died, drawn at once. Right-click it to get your things back: it disappears at once. (This one uses `/kill`, so do it when your bag holds only test items. In a Hamlet or bigger place there is no grave: see Mission 5.)
+1. **Settings, the pause menu and the relays window scroll.** **Esc**, **Settings**, mouse wheel over the list. Pass: you can reach the last line (**AxeNStax v0.3.2**), and **Back** stays on screen. The pause menu scrolls too, down to **Switch to Creative** in Survival.
+2. **The grave is visible.** `/give dirt 4`, `/kill`, **Respawn**, walk back. Pass: a weathered stone slab on an earth mound stands where you died, drawn at once. Right-click it to recover the dirt. The empty grave disappears at once. Your bag and off-hand go into the grave. Worn armour stays equipped, and a stack on the inventory cursor stays on the cursor after respawn. (This one uses `/kill`, so do it when your bag holds only test items. In a Hamlet or bigger place there is no grave: see Mission 5.)
 3. **`/give` by name.** `/give spruce planks`, `/give deepslate`, `/give cobbled deepslate`, `/give granite`, `/give birch log`. Press **Tab** after a few letters. Pass: each gives that item. Deepslate drops **Cobbled Deepslate** when broken (a stone pickaxe or better), and Cobbled Deepslate makes stone tools.
 4. **The furnace screen.** `/give furnace`, `/give raw_iron 8`, `/give spruce planks 8`, `/give coal 2`. Place it, right-click it. Pass: click raw iron (goes into **Input**), click planks (go into **Fuel**), after 10 seconds **Output** shows **Iron Ingot**. Shift-click moves a whole stack. A wrong move says why in orange text for about 3 seconds. A full bag says **"Your inventory is full"**.
 5. **The shield stops a brigand without pushing you back.** `/give shield`, `/spawn brigand` on open ground with nothing behind you, hold **right-click** facing it for about 10 seconds. Pass: you hear a **clack** per blocked hit, take no damage, and are not pushed back. Turn so it is behind you: the hits hurt.
@@ -109,31 +133,42 @@ Each material starts only once the one before it is Plentiful. So start the next
 16. **Respawn:** with no bed, `/kill` and respawn: you stand on dry land. With a bed slept in once: you come back inside the room.
 17. **Chat completion:** `/gi` then **Tab** gives `/give`. `/give tor` then **Tab** gives `/give torch`.
 
-**If it does not work:** anything that looks like the old build means the build number at the bottom of Settings is not **v0.3.1**. Tab only completes lines that start with `/`. The furnace smelts only raw iron, raw copper and tin.
+**If something looks wrong:** read the version at the bottom of Settings, then record the item, view and what appeared. Tab only completes lines that start with `/`. The furnace smelts only raw iron, raw copper and tin.
 
 ---
 
-## Mission 0b: The spyglass (new in 0.3.1)
+## Mission 0a — Read the hotbar and try the new tools
+
+1. **Read the hotbar.** In Survival, move between the axe and pickaxe. Ask, “Which slot is selected, and how can you tell?” Look for a brass rim and pointer on that slot. Ask the tester to spot the off-hand shield, health hearts, food icons and, if wearing armour, the armour badge. When Food turns Plentiful in Mission 2, check whether they notice the fed leaf.
+2. **Identify an item before hovering.** Open the inventory with **E**. Choose two similar-looking items the tester owns. Ask what they think each one is, then hover to check its name. Move a stack between the bag and hotbar. Check whether the quantity and the wear bar on a used tool are readable. If an icon is hard to recognise, record the two item names that looked alike.
+3. **Try each grip.** Swing the axe at a log and the pickaxe at stone. Look in first person, then use **F5** to see the swings from outside. Use **F** (or the bound hand-swap key) to inspect the same item in the other hand. Look for the handle sitting in the palm, the axe blade or pickaxe point leading the swing in the main hand, and the shield face pointing out. Try a torch if one is handy. For a problem, record the item, hand, camera view and action.
+4. **Try the shield movement fix.** Put the shield in the main hand, empty the off-hand and hold Use to raise it. Compare moving sideways on a ladder with the shield lowered and raised. Repeat in water if there is a safe spot. While guarding, sideways movement slows and sprinting stops. Climbing up and down still works. Mission 0 item 5 is the separate brigand knockback check.
+
+Ask, “Was anything hard to recognise or hold?” Record the tester's words and move on to the unfinished spyglass checks.
+
+---
+
+## Mission 0b: The spyglass (introduced in 0.3.1)
 
 **What it tests:** the tester asked for "a spyglass or binoculars instead of the zoom key". It takes a few minutes, in any world.
 
-- **What changed:** the **C** key no longer zooms on its own. It zooms only while you hold a **spyglass** in either hand. With no spyglass, C does nothing. (One exception: in the skin painter, C still zooms as before.)
+- **Which key to use:** the steps below say **C**, the default. Use **G** if the tester kept their binding. The Zoom key no longer zooms on its own. It zooms only while you hold a **spyglass** in either hand. With no spyglass, C does nothing. (One exception: in the skin painter, C still zooms as before.)
 - **Make one:** at a **workbench**, put **glass on top of two copper ingots** in one column (one wide, three tall, any column). It makes 1 spyglass. The recipe book has its card under Tools. Quick way to get the parts: `/give glass`, `/give copper_ingot 2`. Or skip crafting: `/give spyglass` (`/give telescope` works too).
 - **Steps:**
   1. Hold the spyglass in your hand. **Hold right-click** to look through it. Then let go.
   2. Hold **C** instead of right-click. Then put the spyglass in the off-hand (**F**) with a pickaxe in the main hand, and hold C again.
-  3. While looking, walk around, and try to mine or place a block.
-  4. While looking, press **F**, change the hotbar slot, open the inventory and press Escape. Each time, keep the button held.
+  3. While looking, walk around and try to mine. To check placement, put a dirt block in the main hand and the spyglass in the off-hand. Aim at bare ground, hold your Zoom key and press Use. Check that the lens stays up and the dirt stays in your hand.
+  4. Start a fresh look for each check. Keep the Zoom key held as you swap hands, change hotbar slot, open the inventory or pause with Escape. For the inventory and pause checks, close the screen while still holding Zoom.
   5. Press **F5** (third person) and hold right-click.
   6. Put the spyglass away (empty hand) and press C.
 - **Pass:**
   1. The view zooms in behind a **round lens**: dark outside a circle, with a thin rim. Your hand disappears. Letting go ends it at once.
   2. C does the same, from either hand.
   3. You walk slowly (like sneaking, no sprinting), also on ladders, swimming and flying in Creative. Nothing is mined or placed.
-  4. Each of those ends the look. It stays off until you **let go and press again**.
+  4. Swapping hands or changing slots ends the look. It takes a **release and a fresh press** to zoom again, even with the spyglass still in your off-hand. Opening the inventory or pausing also ends the look. When you return to play, a Zoom key still held counts as a fresh press.
   5. In third person your character **raises the spyglass to its eye**. The view does not zoom in third person.
   6. Nothing happens.
-- **How far it zooms:** Settings has a **"Spyglass zoom (hold C)"** slider. That is the old zoom slider, and it sets how far the spyglass zooms.
+- **How far it zooms:** Settings has a **"Spyglass zoom (hold C)"** slider. It sets the magnification. To check the earlier wheel observation, hold Zoom with the spyglass in the off-hand and scroll one notch. Watch the selected hotbar slot and the round lens. The selection should move one slot and the lens should disappear. If the lens stays up and the view changes magnification, record which slot and hand held the spyglass.
 - **It never wears out** and stacks one per slot.
 - **With a friend:** your friend sees you holding it and raising it to your eye.
 - **Important, old builds:** a world that has a spyglass in it **cannot be opened by an older build** (0.2.42 or 0.3.0). The older build falls back to an earlier save of that world and sets the newer save aside, so you would lose recent progress until you open it in this build again. **Don't open spyglass worlds in an old build.**
@@ -144,6 +179,8 @@ Each material starts only once the one before it is Plentiful. So start the next
 
 ## Mission 1: Found a Hearth
 
+**Private test notes from build 0.3.1.** the window and material rows already passed. On a copy of **Sprint Survival**, the first Hearth stood at **X −5, Y 129, Z 269**. The game refused a second Hearth 128 blocks east. At **X 139, Y 88, Z 269**, 144 blocks east, it placed and opened as **Hearth: Wild**. “Leaving Wild” appeared during the check. A separate attempt about 191 blocks northwest was correctly refused because the new place would overlap a village. The tester's earlier click location is unknown. These were developer checks on a copy. In the original world, crafting a Hearth and breaking and replacing the first one are still optional player checks. Otherwise go straight to Mission 2.
+
 **What it tests:** a Hearth turns the land round it into a place, and its window tells you how the place is doing.
 
 **Set up:** `/give campfire`, `/give cobblestone 8`. On a crafting table put **8 cobblestone in a ring round one campfire** (the campfire in the middle). It is in the recipe book. (`/give hearth` also works, but make one by hand once.)
@@ -153,22 +190,22 @@ Each material starts only once the one before it is Plentiful. So start the next
 2. **Right-click** the Hearth (whatever your Use button is). A window opens for you alone.
 3. Read it. Press **Done**.
 4. Wait about **a minute**, then open it again. The first scan of the whole place takes about **27 seconds** and the counting is about once a minute.
-5. Place a **second Hearth** about 20 blocks from the first.
-6. Walk straight away from the Hearth for about **70 to 80 blocks**, then back.
-7. Break your Hearth (Survival, with a pickaxe), then put it back in the **same spot**.
+5. Get a second Hearth with `/give hearth`. Turn on **F3**, aim at your first Hearth and write down the X and Z from **Target**. Choose open ground to the east, away from villages and other places. Walk due east, keeping Z fixed. After at least a minute since the last edge message, cross the boundary and watch for **“Leaving Wild”**. Stay outside for a minute before walking back across to check **“Entering Wild”**.
+6. Test the second Hearth along that same line. Aim at the **top** of a ground block and use the F3 **Target** X and Z to choose each spot. Try the first Hearth’s **X + 128** at the same Z, then **X + 144** at the same Z. For example, from X 32, Z 10, try X 160 and then X 176, both at Z 10. If either result differs from the one below, record the original and attempted coordinates and the exact message.
+7. Return to the **original** Hearth. Break it in Survival with a pickaxe, then put it back in the **same spot**.
 
 **Look for:**
 - The window title **"Hearth: Wild"**. Five rows: **Food, Wood, Stone, Iron, Air**, each **Short** at first. Later a row can show a step in words: **just begun**, **under way**, **well on**, **nearly there**, then **Plentiful**. There is never a bar or a number.
 - Under **"This place is short of"**, up to three lines such as **"More kinds of crop"**, **"A kitchen"**, **"Animals"** (they appear after the first count).
 - **"People of this place"** with your name (a name the game has no handle for reads **"a traveller"**). Under it, a line in small italics: "Open this again with <your Use button> on the Hearth."
-- The second Hearth is refused: **"This land is claimed."** and it **stays in your hand**.
+- At **X + 128** you are already outside the first place, but the two places would share a strip one chunk wide. Expect **“This land is claimed.”** and the Hearth to stay in your hand. At **X + 144** the footprints sit side by side. On otherwise unclaimed ground the Hearth should place and open as **“Hearth: Wild”**.
 - Crossing the edge shows a short toast, two words: **"Leaving Wild"**, then **"Entering Wild"** on the way back. It shows at most once a minute.
 - Putting the Hearth back in the same chunk column brings the old place back **as it was**.
 
 **The rules behind it:**
 - A place covers **9 x 9 chunk columns** round the Hearth's own column: **144 blocks across, at every height** (the edge is about 64 to 80 blocks from the Hearth, depending on where in its chunk it stands). There is no line drawn on the ground.
 - The Hearth is placed by hand only: a Plan never lays one.
-- Places cannot overlap, and a world can only hold so many ("This world can't hold another place.").
+- Places cannot overlap, and a world can only hold so many ("This world can't hold another place."). A diagonal map distance can be misleading. A spot 128 blocks east and 128 south is about 181 blocks away, yet the two square claims would still share one corner column.
 - On a joined game you must be signed in to found a place: "Sign in to found a place."
 - **Breaking it:** in Survival the founder can take it down, and so can anyone who has been of the place for 3 days of play, and only while the place is **Wild or Camp**. Anyone else is told **"Only people of this place can change that."**, someone who joined recently **"Not yet. New people of a place wait three days."**, and for a bigger place **"This hearth belongs to the place now."** Creative can always break it.
 - Taking a Hearth down does not delete the place. It is set aside for a few days of play, so a Hearth put back restores it.
@@ -186,6 +223,15 @@ Each material starts only once the one before it is Plentiful. So start the next
 ## Mission 2: Make a Camp, and feel the freedom from hunger
 
 **What it tests:** Food is the first thing a place turns. A place whose Food is **Plentiful** is a **Camp**, and everyone in it eats better.
+
+### Continue at the mountain Hearth without commands
+
+- **Find the instructions.** Open **Pause → Controls → Survival field guide**. If the tester starts another world, see whether the first controls card or Satoshi helps them reach their first Hearth. If the beach refuses one, read the whole message. It now names the overlapping village or Hearth. An exact position is optional.
+- **Inspect the pen on level ground.** Put two acacia fence posts side by side. Look for orange-toned wood, a narrow upright and two rails meeting the next post. Close every gap, including the gate. Observe an animal from outside, then open the gate and lead it through. If it escapes, note the side, any raised ground and whether the gate was open.
+- **Walk and tie one animal.** Use one Lead on the goat. Look for a rope, walk at ordinary speed, and check whether it still rams. Bring it within four blocks of a fence post, aim at the post and use an empty hand. Walk away and look for the rope ending at the post. Sleep nearby and check again before touching the animal. A Lead stretched beyond eight horizontal blocks snaps and drops beside the animal. If it disappears earlier, record what happened just before.
+- **Bring animals that count.** A pair of **cows, sheep, pigs or chickens** counts towards Food. A goat is a handling check. The saved kitchen already worked. If the kitchen request returns, put food in the chest beside the furnace. Click the food in the lower inventory grid to deposit one, or Shift-click for the stack.
+- **Forage and plant.** Search the recipe book for **wheat seeds**. Break tufts of tall grass for wheat seeds, corn seeds, carrots or potatoes. Some tufts drop grass. Hoe dirt or grass and sow the crop on top. Break a ripe plant, check the crop cell clears and replant on the same soil at the same height. Try it twice with hemp or cotton too. Those fibres make Leads. Only wheat, carrots, potatoes and corn count as food crops.
+- **Continue towards Camp.** Grow at least 16 plants of each food kind you use. Leave them standing through a Hearth recount (about a minute). Read the Food row and the requests again. Record the last actual reading, even if it is still Wild. The faster setup below is for a separate world.
 
 **Set up** (inside the place, within about 40 blocks of the Hearth, on flat grass):
 1. **Three crop fields.** Stand at a corner: `/we pos1`. Walk **4 blocks along and 4 across** (so the box is 5 by 5): `/we pos2`. Then `/we set wheat_stage_3`. Do the same in a new spot with `/we set carrot_stage_3`, and again with `/we set potato_stage_3`. Each kind needs **16 or more** plants to count.
@@ -210,7 +256,7 @@ Each material starts only once the one before it is Plentiful. So start the next
 **How Food counts:** each crop kind with **16 or more** plants counts 2 (at most four kinds), each animal kind with a pair or more counts 1 (at most three kinds), a kitchen counts 2 and a Feast counts 2. How much the place needs depends on its land (plains and savanna a little less, mountains a little more) and eases the longer the world has been lived in. The Hearth's "short of" lines tell you what to add.
 
 **If it does not work:**
-- Check you are in Survival (`/gm s`) and inside the place.
+- Check the world is in Survival and stand near the mountain Hearth.
 - The Hearth words do not move for ages: read "This place is short of" and add what it names. The crops must be plain food crops (wheat, carrots, potatoes or corn). A field of 64 or more plants of one kind in one 16 by 16 square can **blight** (see the bloom notes), so keep each field small.
 - A place that has gone grey and still, stripped bare or walled in, goes **quiet**: the Hearth says **"This place has gone quiet."** A quiet place cannot turn anything and gives nothing, whatever colour you see.
 
@@ -506,7 +552,7 @@ It is in the recipe book under Stations. (`/give copper_ingot 6`, `/give furnace
 
 # With a second player
 
-You need either a friend on 0.3.1 (signed in), or a second controller on this computer. For split-screen: the host plays on keyboard and mouse, the second player picks up a controller and presses **A** (Xbox) or **X** (PlayStation). **Player 1 always has the keyboard and mouse**, and each player has their own window. In split-screen the second player is called **"Player 2"** in the Hearth.
+You need either a friend on 0.3.2 (signed in), or a second controller on this computer. For split-screen: the host plays on keyboard and mouse, the second player picks up a controller and presses **A** (Xbox) or **X** (PlayStation). **Player 1 always has the keyboard and mouse**, and each player has their own window. In split-screen the second player is called **"Player 2"** in the Hearth.
 
 ## Mission 10: Guests, deeds and Welcome
 
@@ -566,7 +612,7 @@ You need either a friend on 0.3.1 (signed in), or a second controller on this co
 
 ## Not worth testing yet
 
-- **A phone or tablet.** There is no phone build.
+- **Phone and tablet checks** are outside this Linux desktop session.
 - **The browser.** This build is a desktop test.
 - **A raid turning back** and **a world over 12 MiB of designs**: hard to reach on purpose. Report them if they happen.
 - **Town.** It is not reachable in this build.
@@ -599,8 +645,8 @@ You need either a friend on 0.3.1 (signed in), or a second controller on this co
 - A hand-made world file can carry a Plan author's name at rest; the game never shows, copies or hands it over, and drops it at the next save.
 - Not yet checked by a person: putting a **copy** in a Vendor Block set to Master (the game's own check refuses it).
 
-**The spyglass (0.3.1)**
-- A 0.3.0 player and a 0.3.1 player cannot play together (the join is refused).
+**Spyglass compatibility**
+- Use matching 0.3.2 builds on both computers when trying a joined mission.
 - 0.2.42 and 0.3.0 cannot open a world with a spyglass in it (see Mission 0b).
 
 **Carried over from 0.2.42**
@@ -677,14 +723,16 @@ You need either a friend on 0.3.1 (signed in), or a second controller on this co
 
 ## Feedback
 
-At the end, write a short list like this, one line per mission, and hand it to the grown-up who looks after the game. A co-host writes its report in the shape its instructions give instead.
+At wrap-up, Chatty records the build and missions, findings, unprompted observations and re-checks. Mark each check passed, failed, partly checked or untested. Attribute earlier tester results and developer follow-ups to their own sessions. For an artwork finding, include the item name, hand, camera view and what the tester saw.
 
 ```
 Build (bottom of Settings):
-Ask first: controller or keyboard and mouse? / second player today? / anything disappear?:
+Input and Zoom binding today / solo or second player / anything disappear?:
 Mission 0 (0.2.42 re-checks, pass / fail each): scroll / grave / /give names / furnace / shield / torch in F5 / icons / armour 24-15-24 / fishing / eating / drops / bedrock / log speeds / delete world / controls / respawn / Tab:
-Mission 0b Spyglass (round lens, C from either hand, slow walk and no mining, each interruption ends it until pressed again, raised to the eye in F5, C does nothing without one): worked / didn't. What happened:
+Mission 0a Artwork (slot selection, icon names, counts and wear, axe and pickaxe grips, shield and torch in each hand and view) / shield movement: tried / result / not attempted:
+Mission 0b Spyglass (round lens, C from either hand, slow walk and no mining, hand and slot swaps need a fresh press, inventory and pause end the look, raised to the eye in F5, C does nothing without one): worked / didn't. What happened:
 Mission 1 Found a Hearth (title Hearth: Wild, five rows, "This land is claimed." with Hearth kept, edge toast, place comes back): worked / didn't. What happened:
+Mountain-world rechecks (post colour and rails, closed pen/open gate, rope and tie with one Lead, ram and sleep, seed search and drops, harvest/replant height, chest deposit and kitchen hint):
 Mission 2 Camp (field and kitchen and animals, Food words, Hearth: Camp, leaf, Satoshi lines, Entering/Leaving Camp, hunger every 60 s): worked / didn't. Minutes it took:
 Mission 3 Mills (Sawmill needs 4 in reach, planks 4 per log, sapling left; Stone Mill 1 per 5 s, "This needs natural stone under it."; Hamlet): worked / didn't. What happened:
 Mission 4 Free materials (stack unchanged, note text, no drop, outside takes one, iron bars take one): worked / didn't. What happened:
@@ -703,6 +751,5 @@ Anything broken:
 
 ## Links
 
-- This guide: https://github.com/decented/axenstax/blob/main/docs/missions/latest.md
-- Plain text of this guide: https://raw.githubusercontent.com/decented/axenstax/main/docs/missions/latest.md
+- This mission text covers build 0.3.2. The public missions page can be on a different build.
 - Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide

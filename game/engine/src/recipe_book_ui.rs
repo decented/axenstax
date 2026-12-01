@@ -203,6 +203,10 @@ pub fn draw_recipe_book(
                     .max_height(viewport.height as f32 - 220.0)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        let query = ui_state.book_search.trim().to_lowercase();
+                        if ["seed", "wheat", "corn", "carrot", "potato", "crop", "farm"].iter().any(|word| query.contains(word)) {
+                            ui.label("Forage in tall grass for wheat seeds, corn seeds, carrots and potatoes. Sow them on tilled soil. Harvest ripe plants and sow again in the same soil.");
+                        }
                         if visible.is_empty() {
                             ui.add_space(12.0);
                             ui.label(

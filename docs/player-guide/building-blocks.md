@@ -63,6 +63,7 @@ of the result, and it looks like those planks.
 - A **trapdoor** is a thin flap. Shut, it's a lid on the floor (or the ceiling,
   depending how you place it); open, it swings flat against the wall. Great for
   hatches, hidden holes, and chicken coops.
+- **Fence posts** show their own wood, including acacia. Adjacent posts grow two connecting rails. On level ground, a closed pen contains walking animals. Lead them through an open gate.
 - A **fence gate** is the doorway in a fence. Shut, it blocks the way like a
   fence; open, you walk straight through. (Plain fence posts are in
   **[Blocks & Mining](blocks-and-mining.md)** — the gate is the bit that moves.)
