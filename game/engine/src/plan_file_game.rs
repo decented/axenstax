@@ -94,10 +94,11 @@ impl GameState {
     /// Seat `pidx` right-clicked the Drafting Table at `cell` (not joined): its window opens, with the folio of
     /// the persona it plays as, and `builder` (a Builder villager that has claimed the table) adds its commission.
     pub(crate) fn open_drafting_window(&mut self, pidx: usize, cell: (i32, i32, i32), builder: Option<hecs::Entity>) {
+        let sign_in = crate::signet::native_signer::generation();
         let owner = crate::plan_tables::seat_owner(pidx);
         let signed_in = matches!(owner, crate::persona_store::Owner::Persona(_));
         let folio = crate::folio::load(&crate::data_dir::data_root(), owner);
-        self.players[pidx].open_drafting = Some(TableWindow { cell, folio, signed_in, builder, line: None });
+        self.players[pidx].open_drafting = Some(TableWindow { cell, folio, signed_in, owner, sign_in, builder, line: None });
         if pidx == 0 {
             self.release_cursor();
         }
@@ -105,12 +106,20 @@ impl GameState {
 
     /// Ruling R-H3b2-4 — once a frame per seat: the Drafting Table window closes when its seat died, walked out
     /// of the reach a container window uses (`container_window::container_in_reach`, as the Hearth window's), or
-    /// the table is gone.
+    /// the table is gone. S11b (S11-04): and when the seat is no longer the persona it was opened for.
     pub(crate) fn sync_drafting_window(&mut self, pidx: usize) {
         let Some(cell) = self.players[pidx].open_drafting.as_ref().map(|w| w.cell) else { return };
-        if !crate::drafting::table_at_hand(&self.world, &self.players[pidx], cell) {
+        if !self.drafting_window_is_current(pidx) || !crate::drafting::table_at_hand(&self.world, &self.players[pidx], cell) {
             self.close_drafting_window(pidx);
         }
+    }
+
+    /// S11b (S11-04) — seat `pidx`'s table window is still the one it opened: the seat plays as the persona
+    /// whose folio it lists, and (seat 0, the seat that signs in) nobody has signed in or out since.
+    fn drafting_window_is_current(&self, pidx: usize) -> bool {
+        self.players[pidx].open_drafting.as_ref().is_some_and(|w| {
+            w.owner == crate::plan_tables::seat_owner(pidx) && (pidx != 0 || w.sign_in == crate::signet::native_signer::generation())
+        })
     }
 
     pub(crate) fn close_drafting_window(&mut self, pidx: usize) {
@@ -160,10 +169,15 @@ impl GameState {
         if self.joined() {
             return "";
         }
-        let Some(entry) = self.players[pidx].open_drafting.as_ref().and_then(|w| w.folio.entries().get(index).cloned()) else {
+        // S11b (S11-04) — a window opened for another persona (or before a sign-in or sign-out) draws nothing.
+        if self.players[pidx].open_drafting.is_some() && !self.drafting_window_is_current(pidx) {
+            return action::SOMEONE_ELSE_NOW;
+        }
+        let Some((entry, owner)) =
+            self.players[pidx].open_drafting.as_ref().and_then(|w| Some((w.folio.entries().get(index).cloned()?, w.owner)))
+        else {
             return "";
         };
-        let owner = crate::plan_tables::seat_owner(pidx);
         let root = crate::data_dir::data_root();
         let mode = self.play_mode;
         let outside = self.outside_now();

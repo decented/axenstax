@@ -63,3 +63,57 @@ fn game_harness_the_drafting_table_draws_from_the_folio_without_a_builder() {
         assert!(hg.state.players[0].open_drafting.is_none(), "closed");
     });
 }
+
+/// S11b (S11-04) — a Drafting Table window belongs to the persona it was opened for. Persona A opens it (A's
+/// folio listed); the computer then switches to persona B. A Draw pressed before the next frame takes nothing
+/// (no paper, no Plan, no folio for B), and the next frame closes the window. Opened again by A, then signed
+/// out: the next frame closes it too. Control: A's own window stays open and draws.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_table_window_left_open_across_a_sign_in_change_draws_nothing() {
+    let a = nostr::Keys::generate().public_key().to_bytes();
+    let b = nostr::Keys::generate().public_key().to_bytes();
+    crate::save::with_signed_in_persona(Some(&hex::encode(a)), || {
+        let mut hg = boot("drafting-switch", LocalRouting::Standalone);
+        let slot = capture_at_seat_0(&mut hg, 400);
+        hg.state.players[0].inventory.set_slot(slot, None);
+        hg.state.players[0].inventory.set_slot(20, Some(paper(2)));
+        let eye = hg.state.players[0].player.eye_pos();
+        let cell = (eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32 - 2);
+        hg.state.world.set_block(cell.0, cell.1, cell.2 + 1, block::AIR);
+        hg.state.world.set_block(cell.0, cell.1, cell.2, block::DRAFTING_TABLE);
+        let plans = |hg: &HeadlessGame| {
+            (0..36).filter(|i| matches!(hg.state.players[0].inventory.slot(*i).map(|s| &s.item), Some(Item::Plan(_)))).count()
+        };
+        let open = |hg: &mut HeadlessGame| {
+            hg.state.open_drafting_window(0, cell, None);
+            hg.frames(2);
+            let listed = hg.state.players[0].open_drafting.as_ref().map(|w| w.folio.entries().len());
+            assert_eq!(listed, Some(1), "A's window, A's folio");
+        };
+        let b_folio = crate::folio::path(&crate::data_dir::data_root(), &b);
+
+        open(&mut hg);
+        crate::save::with_signed_in_persona(Some(&hex::encode(b)), || {
+            assert_eq!(hg.state.draw_folio_entry(0, 0), crate::plan_file_action::SOMEONE_ELSE_NOW, "B draws nothing from A's window");
+            assert_eq!((paper_count(&hg, 0), plans(&hg)), (2, 0), "nothing paid, nothing drawn");
+            assert!(!b_folio.exists(), "nothing in B's folio");
+            hg.frames(2);
+            assert!(hg.state.players[0].open_drafting.is_none(), "the window closed at the switch");
+        });
+
+        open(&mut hg);
+        crate::save::with_signed_in_persona(None, || {
+            assert_eq!(hg.state.draw_folio_entry(0, 0), crate::plan_file_action::SOMEONE_ELSE_NOW, "signed out: nothing");
+            hg.frames(2);
+            assert!(hg.state.players[0].open_drafting.is_none(), "the window closed at the sign-out");
+        });
+        assert_eq!((paper_count(&hg, 0), plans(&hg)), (2, 0));
+
+        open(&mut hg);
+        hg.frames(2);
+        assert!(hg.state.players[0].open_drafting.is_some(), "control: A's own window stays open");
+        assert_eq!(hg.state.draw_folio_entry(0, 0), crate::drafting::DRAWN, "control: and draws");
+        assert_eq!((paper_count(&hg, 0), plans(&hg)), (1, 1));
+    });
+}

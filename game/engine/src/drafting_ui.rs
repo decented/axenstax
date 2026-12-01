@@ -18,11 +18,17 @@ pub const DRAW: &str = "Draw";
 pub const FOLIO_EMPTY: &str = "Your folio is empty. Every Plan you hold is kept in it.";
 
 /// What one seat's open table window holds: the cell, the folio as loaded when it opened (signed out: empty),
-/// whether the seat is signed in, the Builder that has claimed the table, and the last thing said.
+/// whether the seat is signed in, whose folio it is, the Builder that has claimed the table, and the last
+/// thing said.
 pub struct TableWindow {
     pub cell: (i32, i32, i32),
     pub folio: Folio,
     pub signed_in: bool,
+    /// S11b (S11-04) — the persona the seat played as when the window opened (whose folio is listed), and the
+    /// sign-in generation then: a change of either closes the window (`GameState::sync_drafting_window`) and
+    /// draws nothing (`GameState::draw_folio_entry`).
+    pub owner: crate::persona_store::Owner,
+    pub sign_in: u64,
     pub builder: Option<hecs::Entity>,
     pub line: Option<String>,
 }
