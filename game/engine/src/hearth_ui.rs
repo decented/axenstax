@@ -376,12 +376,19 @@ fn draw_hearth_ui_measured(
                 ui.label(words);
             }
 
-            let asks: Vec<&str> = body.asks.iter().filter_map(|&id| ask_words(id)).collect();
+            let asks: Vec<_> = body.asks.iter().filter_map(|&id| Some((id, ask_words(id)?))).collect();
             if !asks.is_empty() {
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new(SHORT_OF_HEADING).strong());
-                for ask in asks {
+                for (id, ask) in asks {
                     ui.label(ask);
+                    let hint = match id {
+                        4 => "Break tall grass for wheat seeds, corn seeds, carrots and potatoes. Plant at least 16 of each kind you grow.",
+                        5 => "Place a furnace, oven or campfire within eight blocks of a chest containing food.",
+                        6 => "Bring pairs of cows, sheep, pigs or chickens inside the place.",
+                        _ => "",
+                    };
+                    if !hint.is_empty() { ui.small(hint); }
                 }
             }
 

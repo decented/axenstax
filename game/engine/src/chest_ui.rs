@@ -112,12 +112,10 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
         .show(ctx, |ui| {
             if !enabled { ui.label("Waiting for the host…"); }
             ui.add_enabled_ui(enabled, |ui| {
-            ui.label(RichText::new(tier_name).size(16.0).strong());
-            ui.add_space(4.0);
-            ui.label("Click moves one. Shift-click moves the whole stack. Scroll over a slot to transfer.");
+            ui.label("Click an item to move one, or Shift-click for its whole stack.");
             ui.add_space(8.0);
 
-            ui.label(RichText::new(format!("{tier_name} — {} slots", chest.slots.len())).strong());
+            ui.label(RichText::new(format!("{tier_name} — take from here ({} slots)", chest.slots.len())).strong());
             for row in 0..tier_rows {
                 ui.horizontal(|ui| {
                     for col in 0..9 {
@@ -141,7 +139,7 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
             }
 
             ui.add_space(8.0);
-            ui.label(RichText::new("Inventory").strong());
+            ui.label(RichText::new("Your inventory — put items in from here").strong());
             for row in 0..4 {
                 ui.horizontal(|ui| {
                     for col in 0..9 {

@@ -307,6 +307,14 @@ pub fn show_controls_card(ctx: &egui::Context, layout: ControlsLayout, bindings:
                 .max_height(max_h)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+                    egui::CollapsingHeader::new("Survival field guide").default_open(false).show(ui, |ui| {
+                        ui.label("Gather wood, make a crafting table and tools, then find stone and food.");
+                        ui.label("In a Survival world with a pace, craft a Hearth from a campfire surrounded by eight cobblestone. Place it away from other Hearths and villages. Use it to read what your place needs.");
+                        ui.label("Break tall grass for food crops. Hoe dirt or grass, sow on top and harvest when ripe. The soil underneath is ready to sow again.");
+                        ui.label("For a kitchen, put food in a chest beside a furnace, oven or campfire. Bring pairs of cows, sheep, pigs or chickens to help turn Wild into Camp.");
+                        ui.label("Walk an animal on a Lead. With the animal close, use an empty hand on a fence post to tie it, or on the animal to release it.");
+                        ui.label("Check the Hearth as your settlement grows. Food comes first, followed by Wood, Stone and Iron.");
+                    });
                     for (si, section) in sections(layout).iter().enumerate() {
                         ui.add_space(6.0);
                         ui.label(RichText::new(section.title).size(14.0).strong().color(gold));

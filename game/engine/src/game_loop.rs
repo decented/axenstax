@@ -10331,6 +10331,12 @@ impl super::GameState {
                 self.entry_toast.deliver(&mut self.toast, Instant::now());
                 // First spawn on this device: show the controls card once. It is
                 // a modal (frees the cursor, freezes movement) until "Got it".
+                if self.toast.is_none() && self.world.total_ticks == 0 && self.world.pace != 0
+                    && self.play_mode == crate::play_mode::PlayMode::Survival && !self.joined()
+                    && self.pending_scenario_launch.is_none() && self.scenario.is_none()
+                {
+                    self.toast = Some(("Start a settlement with a Hearth. Find the Survival field guide under Pause → Controls.".into(), Instant::now() + Duration::from_secs(8)));
+                }
                 if !self.graphics.controls_card_seen {
                     self.controls_card_open = true;
                     self.release_cursor();
