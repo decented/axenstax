@@ -2,7 +2,7 @@
 //! through the path `confirm_capture` takes, its inspect window shows the mark as two words and "Drawn here
 //! by", "Show this is mine" is pressed with the frame's real egui pointer input and the claim lands, and the
 //! plaque built from it shows the same lines. Rigs from `plaque_window` (S6a F3b).
-use super::plaque_window::{boot, click_words, open_seat_0, painted, plaque_ahead, shown_at};
+use super::plaque_window::{boot, click_point, click_words, open_seat_0, painted, plaque_ahead, shown_at};
 use super::*;
 use crate::block;
 use crate::item::Item;
@@ -123,5 +123,60 @@ fn game_harness_drawn_here_by_shows_on_the_plaque_and_the_inspect_window() {
         hg.frames(2);
         assert!(shown_at(&hg, holds).is_some());
         assert_eq!(hg.state.world.plan_tables.makers[&hash].holds.len(), 2, "each mark its own claim");
+    });
+}
+
+/// S11b (S11-05) — an unsent "Name your copy" draft belongs to one opening of the inspect window, by one persona.
+/// Persona A types into the field (the draft is painted), closes without pressing; the computer switches to
+/// persona B, who opens the same Plan: the field shows the Plan's own name, and undo in the field does not
+/// bring A's text back. Then B types, closes and opens again: B's own unsent draft is gone too.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_name_draft_is_not_shown_after_the_window_closes() {
+    let a = nostr::Keys::generate().public_key().to_bytes();
+    let b = nostr::Keys::generate().public_key().to_bytes();
+    let name = "Amber Heron";
+    let drafted = |hg: &HeadlessGame, typed: &str| painted(hg).iter().any(|(t, _, _)| t.contains(typed));
+    let type_in = |hg: &mut HeadlessGame, typed: &str| {
+        let field = shown_at(hg, name).unwrap_or_else(|| panic!("the field: {:?}", painted(hg).iter().map(|p| &p.0).collect::<Vec<_>>()));
+        click_point(hg, field.center());
+        hg.state.renderer.egui.headless_events = vec![egui::Event::Text(typed.to_string())];
+        hg.frames(2);
+        assert!(drafted(hg, typed), "typed: {:?}", painted(hg).iter().map(|p| &p.0).collect::<Vec<_>>());
+    };
+    let reopen = |hg: &mut HeadlessGame, slot: usize| {
+        hg.state.players[0].pending_inspect = None;
+        hg.frames(2);
+        hg.state.players[0].pending_inspect = Some(slot);
+        hg.frames(3);
+    };
+    let (mut hg, slot) = crate::save::with_signed_in_persona(Some(&hex::encode(a)), || {
+        let mut hg = boot("name-draft", LocalRouting::Standalone);
+        let slot = capture_at_seat_0(&mut hg, 400);
+        assert!(hg.state.name_held_copy(0, slot, name));
+        hg.state.players[0].pending_inspect = Some(slot);
+        hg.frames(4);
+        type_in(&mut hg, "Secret Den");
+        hg.state.players[0].pending_inspect = None;
+        hg.frames(2);
+        (hg, slot)
+    });
+    crate::save::with_signed_in_persona(Some(&hex::encode(b)), || {
+        hg.state.players[0].pending_inspect = Some(slot);
+        hg.frames(3);
+        assert!(!drafted(&hg, "Secret Den"), "A's draft is not shown to B");
+        assert!(shown_at(&hg, name).is_some(), "the field shows the Plan's own name");
+        let field = shown_at(&hg, name).unwrap();
+        click_point(&mut hg, field.center());
+        let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        let key = |pressed| egui::Event::Key { key: egui::Key::Z, physical_key: Some(egui::Key::Z), pressed, repeat: false, modifiers: ctrl };
+        hg.state.renderer.egui.headless_events = vec![key(true), key(false)];
+        hg.frames(2);
+        assert!(!drafted(&hg, "Secret Den"), "undo does not bring A's draft back");
+
+        type_in(&mut hg, "Hidden Barn");
+        reopen(&mut hg, slot);
+        assert!(!drafted(&hg, "Hidden Barn"), "closed and opened again: the unsent draft is gone");
+        assert!(shown_at(&hg, name).is_some());
     });
 }

@@ -320,6 +320,29 @@ pub enum InspectDialogOutcome {
     Closed,
 }
 
+/// Tier 3 S11b (S11-05) — the "Name your copy" field's unsent text. The seat keeps it
+/// (`PlayerSlot::name_draft`) for one opening of its inspect window, by one persona, on one bag slot: the game
+/// drops it every frame the window is shut, and [`NameDraft::for_window`] starts afresh for another persona or
+/// slot. Never in egui's memory, which outlives worlds and sign-ins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameDraft {
+    for_whom: (Option<String>, usize),
+    seeded: Option<String>,
+    buffer: String,
+}
+
+impl NameDraft {
+    /// The draft of `persona` (hex; `None` signed out) inspecting bag slot `slot`, kept in `held`: the one held
+    /// when it is theirs for that slot, else a fresh one.
+    pub fn for_window(held: &mut Option<NameDraft>, persona: Option<String>, slot: usize) -> &mut NameDraft {
+        let for_whom = (persona, slot);
+        if !matches!(held, Some(d) if d.for_whom == for_whom) {
+            *held = Some(NameDraft { for_whom, seeded: None, buffer: String::new() });
+        }
+        held.as_mut().expect("just kept")
+    }
+}
+
 /// Tier 3 S11 H3b-2 — the inspect window's file button (native, not Android: `plan_file_game`).
 pub const SAVE_TO_FILE: &str = "Save to file";
 
@@ -352,6 +375,7 @@ pub fn show_inspect_dialog(
     is_creative: bool,
     registry: &BlockRegistry,
     maker: &InspectMaker,
+    draft: &mut NameDraft,
 ) -> InspectDialogOutcome {
     let overlay_rect = egui::Rect::from_min_size(
         egui::pos2(viewport.x as f32, viewport.y as f32),
@@ -453,24 +477,28 @@ pub fn show_inspect_dialog(
                 ui.add_space(12.0);
             });
             if maker.naming {
-                // Decision 10 — the holder names their copy; the text is kept by egui for this seat's window
-                // until it is pressed (seeded again whenever the Plan's own name changes).
+                // Decision 10 — the holder names their copy; the text is the seat's `draft` until it is
+                // pressed (seeded again whenever the Plan's own name changes). S11b (S11-05).
                 let id = egui::Id::new(("plan_name_copy", player_index));
-                let (mut seeded, mut buffer) = ui
-                    .data_mut(|d| d.get_temp::<(String, String)>(id))
-                    .unwrap_or_default();
-                if seeded != plan.name {
-                    seeded = plan.name.clone();
-                    buffer = plan.name.clone();
+                if draft.seeded.as_deref() != Some(plan.name.as_str()) {
+                    draft.seeded = Some(plan.name.clone());
+                    draft.buffer = plan.name.clone();
+                    // The field keeps its own undo history in egui's memory, apart from the draft: a fresh
+                    // draft starts with none, so undo cannot bring back text typed before it.
+                    egui::text_edit::TextEditState::default().store(ui.ctx(), id);
                 }
                 ui.horizontal(|ui| {
                     ui.add_space(20.0);
-                    ui.add(egui::TextEdit::singleline(&mut buffer).char_limit(crate::plan_claim::PLAN_NAME_CHARS).desired_width(300.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut draft.buffer)
+                            .id(id)
+                            .char_limit(crate::plan_claim::PLAN_NAME_CHARS)
+                            .desired_width(300.0),
+                    );
                     if ui.button(egui::RichText::new(crate::plan_claim::NAME_YOUR_COPY).size(13.0)).clicked() {
-                        outcome = InspectDialogOutcome::Rename(buffer.clone());
+                        outcome = InspectDialogOutcome::Rename(draft.buffer.clone());
                     }
                 });
-                ui.data_mut(|d| d.insert_temp(id, (seeded, buffer)));
                 ui.add_space(8.0);
             }
             // Tier 3 S11 H3b-2 (B §3.3) — "Save to file": the file carries no name, no key and no world.

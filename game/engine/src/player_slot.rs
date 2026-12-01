@@ -225,6 +225,9 @@ pub struct PlayerSlot {
     /// Plan item; the dialog renders + mutates this. None = no
     /// Inspect dialog open.
     pub pending_inspect: Option<usize>,
+    /// Tier 3 S11b (S11-05) — the inspect window's unsent "Name your copy" text, for this opening only
+    /// (dropped each frame the window is shut). Transient — not persisted.
+    pub name_draft: Option<crate::plan_ui::NameDraft>,
     /// Spec 24 Phase 12 — world-space position of an Architect's
     /// Plaque currently being read. Set when the player right-clicks
     /// the plaque block; dialog reads from `world.architect_plaques`
@@ -601,6 +604,7 @@ impl PlayerSlot {
             pending_capture: None,
             last_chosen_license: None,
             pending_inspect: None,
+            name_draft: None,
             pending_plaque: None,
             #[cfg(not(target_arch = "wasm32"))]
             open_drafting: None,

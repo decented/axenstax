@@ -20018,6 +20018,10 @@ impl super::GameState {
             // Tier 3 S11 H4 (ruling R-H3b2-4) — and the Drafting Table window, by the same reach rule.
             #[cfg(not(target_arch = "wasm32"))]
             self.sync_drafting_window(pidx);
+            // Tier 3 S11b (S11-05) — an unsent "Name your copy" draft lasts one opening of the inspect window.
+            if self.players[pidx].pending_inspect.is_none() {
+                self.players[pidx].name_draft = None;
+            }
             // Audit 2026-09-27 / review W4 S4 — the sats-only economy dialogs
             // open only while sats are on for this server AND player (never
             // on web). Closed here, before any dialog draws.
@@ -22595,15 +22599,20 @@ impl super::GameState {
                 if let Some(plan) = plan_data {
                     // Tier 3 S11 H2 — the maker lines, the claim and "Name your copy" (`plan_maker_game`).
                     let (maker, claim) = self.inspect_maker(pidx, &plan);
+                    // S11b (S11-05) — the field's draft is this persona's, for this slot, this opening only.
+                    let persona = if pidx == 0 { crate::save::current_owner_pubkey() } else { None };
+                    let seat = &mut self.players[pidx];
+                    let draft = crate::plan_ui::NameDraft::for_window(&mut seat.name_draft, persona, inspect_slot);
                     let outcome = crate::plan_ui::show_inspect_dialog(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
                         pidx,
                         &plan,
-                        &self.players[pidx].inventory,
+                        &seat.inventory,
                         self.is_creative,
                         &self.registry,
                         &maker,
+                        draft,
                     );
                     match outcome {
                         crate::plan_ui::InspectDialogOutcome::InProgress => {}
