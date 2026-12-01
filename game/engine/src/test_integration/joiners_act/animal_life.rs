@@ -387,3 +387,28 @@ fn a_lent_world_hands_a_local_bodys_hostile_contacts_to_its_client() {
     assert!(contacts.iter().any(|c| c.mob == mob && c.kind == MobType::Berserker));
     assert_eq!(health, 20.0, "the server lands nothing on the local slot's copy");
 }
+
+/// Playtest 12-01 (P2b, a pin: green on arrival) — the dawn departure runs in the
+/// server on both kinds of world: a night spawn is gone within 30 s of sunrise on
+/// a dedicated server and on a lent world, and the lent world's host is handed
+/// its puff through the outbox (a dedicated server has no screen of its own).
+#[test]
+fn a_night_spawn_leaves_at_dawn_on_a_dedicated_server_and_a_lent_world() {
+    let sunrise = (0..12_000u32).find(|&t| !crate::brigand::is_night_at(t)).expect("a sunrise");
+    for (lent, mut rig) in [(false, Rig::new("dawn-dedicated", 1)), (true, Rig::new_lent("dawn-lent", 1))] {
+        rig.world_mut().mobs_enabled = false; // no fresh night spawns muddle the count
+        let at = rig.at + 10.0 * Vec3::X;
+        let mob = crate::entity::spawn_mob(rig.ecs_mut(), MobType::Brigand, at);
+        rig.ecs_mut().insert_one(mob, crate::entity::NightSpawn).unwrap();
+        // The server's clock is the world's (a lent server adopted its host's once).
+        rig.hs.server.world_time = sunrise - 5;
+        rig.tick(4);
+        assert!(rig.ecs().contains(mob), "lent {lent}: still there before sunrise");
+        rig.tick(crate::spawning::DAWN_STAGGER_TICKS + 10);
+        assert!(!rig.ecs().contains(mob), "lent {lent}: gone within 30 s of sunrise");
+        if let Some(host) = rig.host.as_mut() {
+            let puffs = host.events.iter().filter(|e| matches!(e, crate::sim_mobs::SimEvent::Departed { .. })).count();
+            assert_eq!(puffs, 1, "the host is handed one puff");
+        }
+    }
+}
