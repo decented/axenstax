@@ -179,7 +179,7 @@ Ask, “Was anything hard to recognise or hold?” Record the tester's words and
 
 ## Mission 1: Found a Hearth
 
-**Private test notes from build 0.3.1.** the window and material rows already passed. On a copy of **Sprint Survial**, the first Hearth stood at **X −5, Y 129, Z 269**. The game refused a second Hearth 128 blocks east. At **X 139, Y 88, Z 269**, 144 blocks east, it placed and opened as **Hearth: Wild**. “Leaving Wild” appeared during the check. A separate attempt about 191 blocks northwest was correctly refused because the new place would overlap a village. The tester's earlier click location is unknown. These were developer checks on a copy. In the original world, crafting a Hearth and breaking and replacing the first one are still optional player checks. Otherwise go straight to Mission 2.
+**Private test notes from build 0.3.1.** the window and material rows already passed. On a copy of **Sprint Survival**, the first Hearth stood at **X −5, Y 129, Z 269**. The game refused a second Hearth 128 blocks east. At **X 139, Y 88, Z 269**, 144 blocks east, it placed and opened as **Hearth: Wild**. “Leaving Wild” appeared during the check. A separate attempt about 191 blocks northwest was correctly refused because the new place would overlap a village. The tester's earlier click location is unknown. These were developer checks on a copy. In the original world, crafting a Hearth and breaking and replacing the first one are still optional player checks. Otherwise go straight to Mission 2.
 
 **What it tests:** a Hearth turns the land round it into a place, and its window tells you how the place is doing.
 
