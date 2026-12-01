@@ -305,11 +305,20 @@ const CHESTPLATE_BOXES: [WornBox; 6] = [
     worn(RIGHT_ARM, [0.0, 0.82, 0.0], FULL_HI, [CHEST + 0.02; 3], Tone::Dark),
 ];
 
-/// Both legs from the knee up and a belt round the hips.
-const LEGGINGS_BOXES: [WornBox; 3] = [
-    worn(LEFT_LEG, [0.0, 0.3, 0.0], FULL_HI, [LEGGING; 3], Tone::Base),
-    worn(RIGHT_LEG, [0.0, 0.3, 0.0], FULL_HI, [LEGGING; 3], Tone::Base),
-    worn(BODY, FULL_LO, [1.0, 0.2, 1.0], [0.06; 3], Tone::Dark),
+/// Both legs from the knee up, a darker band at each knee, and a belt round the
+/// hips. Playtest 2026-12-01 ("a long skirt"): a plate grows on every face, so
+/// each leg's plate (and knee band) stops short of the middle (the left leg is
+/// on -x, so its inner face is its high x): the inner faces stay 0.02 off the
+/// centre line and the two legs keep a seam. The belt stands 0.02 proud of the
+/// plates (it flared 0.03 before), and 0.01 off the chestplate (0.04), so no two
+/// faces share a plane. The knee band sits above the boots' cuff, so it never
+/// shares a plane with a boot (both grow 0.045).
+const LEGGINGS_BOXES: [WornBox; 5] = [
+    worn(LEFT_LEG, [0.0, 0.3, 0.0], [0.8, 1.0, 1.0], [LEGGING; 3], Tone::Base),
+    worn(RIGHT_LEG, [0.2, 0.3, 0.0], FULL_HI, [LEGGING; 3], Tone::Base),
+    worn(LEFT_LEG, [0.0, 0.4, 0.0], [0.74, 0.48, 1.0], [LEGGING + 0.015; 3], Tone::Dark),
+    worn(RIGHT_LEG, [0.26, 0.4, 0.0], [1.0, 0.48, 1.0], [LEGGING + 0.015; 3], Tone::Dark),
+    worn(BODY, FULL_LO, [1.0, 0.2, 1.0], [0.05; 3], Tone::Dark),
 ];
 
 /// Both feet and ankles, with a toe cap and a cuff. The sole stays a hair above the
@@ -709,6 +718,29 @@ mod tests {
             let before = boots.len();
             push_worn_part(&mut boots, i, &parts[i], &set, 0.0, 0.0, 0.0, Vec3::ZERO);
             assert_eq!(boots.len() > before, i == LEFT_LEG || i == RIGHT_LEG, "part {i}");
+        }
+    }
+
+    /// Playtest 2026-12-01: chainmail leggings read as one long skirt. Each leg
+    /// box grew on its inner face too, so the two overlapped across the middle
+    /// and the seam between the legs was gone, and the belt flared out past
+    /// them. The legs keep a gap; the belt stays close to the leg plates.
+    #[test]
+    fn worn_leggings_leave_a_gap_between_the_legs() {
+        let set: WornArmour = [None, None, Some(ArmourMaterial::Chainmail), None];
+        for arm in [ArmModel::Classic, ArmModel::Slim] {
+            let extents = worn_extents(&set, arm);
+            let of = |part: usize| extents.iter().filter(move |e| e.0 == part);
+            // The left leg is on -x, so its inner face is its max x.
+            let left_inner = of(LEFT_LEG).map(|e| e.2.x).fold(f32::NEG_INFINITY, f32::max);
+            let right_inner = of(RIGHT_LEG).map(|e| e.1.x).fold(f32::INFINITY, f32::min);
+            assert!(
+                right_inner - left_inner >= 0.02,
+                "{arm:?}: the leg plates meet in the middle (left inner {left_inner}, right inner {right_inner})"
+            );
+            let leg_outer = of(LEFT_LEG).chain(of(RIGHT_LEG)).map(|e| e.1.x.abs().max(e.2.x.abs())).fold(0.0, f32::max);
+            let belt = of(BODY).map(|e| e.1.x.abs().max(e.2.x.abs())).fold(0.0, f32::max);
+            assert!(belt - leg_outer <= 0.025, "{arm:?}: the belt flares {} past the legs", belt - leg_outer);
         }
     }
 }

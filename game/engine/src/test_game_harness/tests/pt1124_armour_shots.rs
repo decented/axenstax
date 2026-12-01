@@ -4,7 +4,8 @@
 //! `pt1124_armour_shots` stands the player on a marble pad and shoots:
 //! - third person (F5), from behind and from the front, idle and mid-walk, in a
 //!   full diamond set and in a mixed set (leather helmet, iron chestplate,
-//!   diamond leggings, satori boots);
+//!   diamond leggings, satori boots), and in a full chainmail set (playtest
+//!   2026-12-01: the leggings must read as two legs, not a skirt);
 //! - first person holding a diamond chestplate;
 //! - third person holding an iron helmet, from behind and from the front;
 //! - four dropped pieces on the ground (helmet, chestplate, leggings, boots).
@@ -181,9 +182,11 @@ fn pt1124_armour_shots() {
         Some(ArmourMaterial::Satori),
     ];
 
-    // Worn: a full diamond set and a mixed set, behind and in front, idle and walking.
+    // Worn: a full diamond set, a mixed set and a full chainmail set, behind and in front, idle and walking.
     hold(&mut hg, None);
-    for (set_name, set) in [("diamond", full_diamond), ("mixed", mixed)] {
+    // Playtest 2026-12-01: chainmail leggings read as a skirt; the chainmail set shows the legs' seam.
+    let full_chainmail: Worn = [Some(ArmourMaterial::Chainmail); 4];
+    for (set_name, set) in [("diamond", full_diamond), ("mixed", mixed), ("chainmail", full_chainmail)] {
         wear(&mut hg, set);
         for (view, view_yaw) in [("rear", 0.0), ("front", std::f32::consts::PI)] {
             for (mname, motion) in [("idle", Motion::Idle), ("walk", Motion::Walk)] {

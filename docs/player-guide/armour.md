@@ -13,6 +13,8 @@ Your inventory has **four dedicated armour slots** — one per piece. Open your 
 - **Leggings** — legs
 - **Boots** — feet
 
+You can see what you wear in third person (F5): leggings show as two plated legs, each with a darker band above the knee, and a belt at the hips.
+
 Each piece can be made of:
 
 - **Leather** — cheap starter armour

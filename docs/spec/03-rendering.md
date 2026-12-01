@@ -1666,7 +1666,14 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   elsewhere, and a test pins that no plate face is within 0.01 of an overlay face, so nothing z-fights; fractions of the
   part, so the slim arm fits the same table). The helmet is a cap, back plate, cheek plates, brow and nose guard (the
   face stays open); the chestplate covers the torso and the upper arms with a shoulder cap each; the leggings both legs
-  from the knee up and a belt round the hips; the boots the feet and ankles. Each box rides the part's own angle
+  from the knee up, a darker band at each knee and a belt round the hips; the boots the feet and ankles. **Leggings
+  read as two legs (playtest 2026-12-01, "chainmail leggings look like a long skirt"):** a box grows on every face, so
+  each leg's plate and knee band stop short of the middle by a fraction of the leg (left leg `hi.x` 0.8 and 0.74,
+  right leg `lo.x` 0.2 and 0.26), leaving their inner faces 0.02 off the centre line and a seam between the legs
+  (before, both plates grew 0.03 across the centre and overlapped, and in one flat tone read as one tube); the belt
+  grows 0.05 (it was 0.06, flaring past the plates: now 0.02 proud of them and 0.01 off the chestplate's 0.04, so no
+  two faces share a plane), and the knee band (0.045) sits above the boots' cuff so it never shares a plane with a
+  boot (`worn_leggings_leave_a_gap_between_the_legs`). Each box rides the part's own angle
   (`part_xrot`: the walk swing, the airborne lift, the attack swing, the guard, and the head's look pitch), then yaw,
   then the part's position, the transform the skin part is built with, so armour never lags a limb. It is emitted at
   the end of `build_player_avatar_vertices_travelling` into the held-item (entity pipeline) mesh, which is never
