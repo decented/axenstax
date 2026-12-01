@@ -46,7 +46,7 @@ fn game_harness_a_refusal_added_while_the_plaque_window_is_open_applies() {
     assert!(shown_at(&hg, REFUSED_HERE).is_some(), "the window says why: {:?}", words(&hg));
     assert!(shown_at(&hg, TAKE_A_COPY).is_none(), "and offers no copy");
     assert!(shown_at(&hg, REFUSE_THIS_MARK).is_none(), "nor the button for a mark already refused");
-    let shown = crate::plan_copy::Shown { marker: crate::plan::marker(&award), free: false };
+    let shown = crate::plan_copy::Shown { marker: crate::plan::marker(&award), mark: Some(key), free: false };
     assert_eq!(hg.state.take_plaque_copy(0, cell, shown), Err(crate::plan_copy::CopyRefusal::RefusedMark));
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (3, 0));
 

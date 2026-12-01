@@ -179,7 +179,7 @@ fn game_harness_the_plaque_window_takes_a_copy_on_each_routing() {
         assert!(!hg.state.input.cursor_captured, "{routing:?}: the window freed the pointer");
         assert!(shown_at(&hg, crate::plan_copy::COSTS_ONE_PAPER).is_some(), "{routing:?}: the price line");
         click_words(&mut hg, TAKE_A_COPY, 0);
-        assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award.clone()]), "{routing:?}: one paper for one Plan");
+        assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "{routing:?}: one paper for one Plan");
         assert_eq!(hg.state.players[0].pending_plaque, Some(cell), "{routing:?}: the window stays open");
         // No paper: the button is disabled with its reason, and a press does nothing.
         hg.state.players[0].inventory.set_slot(5, None);
@@ -247,11 +247,11 @@ fn game_harness_a_pointer_press_takes_a_copy_only_in_seat_zeros_window() {
     let left = |v: Vec<egui::Rect>| v.into_iter().max_by(|a, b| (a.center().x - seat1_x).abs().total_cmp(&(b.center().x - seat1_x).abs())).unwrap();
     let at = left(shown_all(&hg, TAKE_A_COPY)).center();
     click_point(&mut hg, at);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (2, vec![award0.clone()]), "seat 0's button buys for seat 0");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (2, vec![crate::plan_copy::handed_unmarked(&award0)]), "seat 0's button buys for seat 0");
     assert_eq!(copies(&hg, 1).len(), 0);
     // Seat 1's own pad (pad 0: seat 0 is the keyboard).
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (2, vec![award1]), "seat 1's A buys for seat 1");
+    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (2, vec![crate::plan_copy::handed_unmarked(&award1)]), "seat 1's A buys for seat 1");
     tap_b(&mut hg, 0);
     assert_eq!(hg.state.players[1].pending_plaque, None, "seat 1's B closes its window");
     assert!(!hg.state.players[1].crafting_ui.open, "and opens no crafting");
@@ -274,7 +274,7 @@ fn game_harness_a_held_across_frames_buys_one_copy() {
     hg.frames(3);
     hg.state.gamepad.press_a_for_test(0);
     hg.frames(8);
-    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![award.clone()]), "held for eight frames: one copy");
+    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "held for eight frames: one copy");
     hg.state.gamepad.release_a_for_test(0);
     hg.frames(2);
     tap_a(&mut hg, 0);
@@ -306,7 +306,7 @@ fn game_harness_seat_two_takes_a_copy_with_its_own_controller_while_seat_one_pla
         hg.state.players[0].crafting_ui.open = false;
     }
     tap_a(&mut hg, 1);
-    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![award]), "seat 1's A buys for seat 1");
+    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "seat 1's A buys for seat 1");
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "and seat 0 alone is untouched");
     tap_b(&mut hg, 1);
     assert_eq!(hg.state.players[1].pending_plaque, None, "seat 1's B closes it");
@@ -327,7 +327,7 @@ fn game_harness_a_on_the_first_pad_takes_a_copy_for_a_solo_keyboard_seat_and_mak
         open_seat_0(&mut hg, cell);
         tap_a(&mut hg, 0);
         assert_eq!(hg.state.players.len(), 1, "{routing:?}: no second seat");
-        assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "{routing:?}: one copy");
+        assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "{routing:?}: one copy");
     }
 }
 
@@ -377,7 +377,7 @@ fn game_harness_one_pad_shared_by_two_seats_after_a_seat_is_removed_acts_for_the
     hg.state.players[1].pending_plaque = Some(cell1);
     hg.frames(3);
     tap_a(&mut hg, 1);
-    assert_eq!(copies(&hg, 0), vec![award0], "one A buys for the lower seat");
+    assert_eq!(copies(&hg, 0), vec![crate::plan_copy::handed_unmarked(&award0)], "one A buys for the lower seat");
     assert_eq!((paper_count(&hg, 1), copies(&hg, 1).len()), (2, 0), "and not the higher");
     tap_b(&mut hg, 1);
     assert_eq!(hg.state.players[0].pending_plaque, None, "one B closes the lower seat's window");
@@ -413,7 +413,7 @@ fn game_harness_a_click_begun_on_one_quote_and_released_on_another_buys_nothing(
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (3, 0), "shown free, now paid: nothing taken");
     assert!(shown_at(&hg, crate::plan_copy::COSTS_ONE_PAPER).is_some(), "the line redraws");
     click_point(&mut hg, at);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (2, vec![award]), "a fresh click pays one");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (2, vec![crate::plan_copy::handed_unmarked(&award)]), "a fresh click pays one");
 
     // Design B over the plaque at the same price.
     let b = design("Across B", 5);
@@ -425,7 +425,7 @@ fn game_harness_a_click_begun_on_one_quote_and_released_on_another_buys_nothing(
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 1), "another design: nothing taken");
     click_point(&mut hg, at);
     assert_eq!(paper_count(&hg, 0), 1);
-    assert_eq!(copies(&hg, 0).last(), Some(&crate::plan_wash::washed(&b)), "the fresh click buys B");
+    assert_eq!(copies(&hg, 0).last(), Some(&crate::plan_copy::handed_unmarked(&crate::plan_wash::washed(&b))), "the fresh click buys B");
 }
 
 /// Decision 1 (commit 70a94767) — `a_copy_is_not_a_master`'s capture-dialog leg, through the real driver:

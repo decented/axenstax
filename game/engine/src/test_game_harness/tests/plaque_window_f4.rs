@@ -81,11 +81,11 @@ fn game_harness_a_seat_shown_one_design_is_not_sold_another_built_over_the_plaqu
     hg.frames(2);
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "pointer: shown A, built B: nothing taken");
     // Read off the bag and the redrawn offer, never the toast, whose life is wall-clock (review 3 of S6a).
-    assert_eq!(hg.state.players[0].plaque_drawn.map(|(_, s)| s), Some(crate::plan_copy::Shown { marker: crate::plan::marker(&wb), free: false }), "pointer: B is drawn now");
+    assert_eq!(hg.state.players[0].plaque_drawn.map(|(_, s)| s), Some(crate::plan_copy::Shown { marker: crate::plan::marker(&wb), mark: None, free: false }), "pointer: B is drawn now");
     assert_eq!(shown_at(&hg, TAKE_A_COPY).map(|r| r.center()), Some(at), "the button where it was");
     assert_eq!(drawn_words(&hg), words_a, "B's lineage reads as A's did");
     click_point(&mut hg, at);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![wb.clone()]), "pointer: the next click buys B");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&wb)]), "pointer: the next click buys B");
 
     // The controller leg (seat 1, its own pad).
     let (mut hg, cell, _) = seat_one_window("a-swap", &a);
@@ -95,9 +95,9 @@ fn game_harness_a_seat_shown_one_design_is_not_sold_another_built_over_the_plaqu
     // The purchase's outcome is read off the bag (nothing debited, nothing taken), not off the toast, whose
     // life is wall-clock (review 2 of S6a).
     assert_eq!((paper_count(&hg, 1), copies(&hg, 1).len()), (2, 0), "shown A, built B: nothing taken");
-    assert_eq!(hg.state.players[1].plaque_drawn.map(|(_, s)| s), Some(crate::plan_copy::Shown { marker: crate::plan::marker(&wb), free: false }), "B is drawn now");
+    assert_eq!(hg.state.players[1].plaque_drawn.map(|(_, s)| s), Some(crate::plan_copy::Shown { marker: crate::plan::marker(&wb), mark: None, free: false }), "B is drawn now");
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_wash::washed(&b)]), "the next press buys B");
+    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_copy::handed_unmarked(&crate::plan_wash::washed(&b))]), "the next press buys B");
 }
 
 /// Decision 9, the controller leg (review finding 1) — seat 1's window shows "Free here" (a Creative world);
@@ -122,7 +122,7 @@ fn game_harness_a_seat_shown_free_is_not_charged_when_the_price_rises_before_its
     assert_eq!((paper_count(&hg, 1), copies(&hg, 1).len()), (2, 0), "shown free, now paid: nothing taken");
     assert!(shown_at(&hg, crate::plan_copy::COSTS_ONE_PAPER).is_some(), "the line redraws");
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![award]), "the next press pays one");
+    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "the next press pays one");
 }
 
 /// Decision 10 (review finding 8) — a quick click whose down and up reach egui in one frame buys one copy
@@ -141,5 +141,5 @@ fn game_harness_a_click_whose_down_and_up_come_in_one_frame_buys_one_copy() {
     hg.state.renderer.egui.headless_events = vec![egui::Event::PointerMoved(at), button(true), button(false)];
     hg.frames(1);
     hg.frames(1);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "one paper for one Plan");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "one paper for one Plan");
 }

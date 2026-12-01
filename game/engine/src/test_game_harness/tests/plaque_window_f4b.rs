@@ -109,14 +109,14 @@ fn game_harness_a_seat_with_no_paper_anywhere_takes_a_free_copy() {
     open_seat_0(&mut hg, cell);
     assert!(shown_at(&hg, FREE_HERE).is_some(), "Creative: free");
     super::plaque_window::click_words(&mut hg, TAKE_A_COPY, 0);
-    assert_eq!(copies(&hg, 0), vec![award], "Creative: one Plan with no paper");
+    assert_eq!(copies(&hg, 0), vec![crate::plan_copy::handed_unmarked(&award)], "Creative: one Plan with no paper");
 
     let (mut hg, cell, award) = free_world("no-paper-wood", "No Paper Wood");
     no_paper_anywhere(&mut hg, 0);
     open_seat_0(&mut hg, cell);
     assert!(shown_at(&hg, FREE_HERE).is_some(), "free Wood: free");
     super::plaque_window::click_words(&mut hg, TAKE_A_COPY, 0);
-    assert_eq!(copies(&hg, 0), vec![award], "free Wood: one Plan with no paper");
+    assert_eq!(copies(&hg, 0), vec![crate::plan_copy::handed_unmarked(&award)], "free Wood: one Plan with no paper");
 
     // Outside the free area: the Place stands 200 blocks east, Wood free there and not at the plaque.
     let mut hg = boot("no-paper-outside", LocalRouting::Standalone);
@@ -129,7 +129,7 @@ fn game_harness_a_seat_with_no_paper_anywhere_takes_a_free_copy() {
     open_seat_0(&mut hg, cell);
     assert!(shown_at(&hg, crate::plan_copy::CopyRefusal::NoPaper.words()).is_some(), "outside: the line asks for paper");
     assert!(shown_at(&hg, FREE_HERE).is_none(), "and does not read free");
-    let shown = crate::plan_copy::Shown { marker: hg.state.world.plan_keep.binding(cell).expect("bound").marker, free: false };
+    let shown = crate::plan_copy::Shown { marker: hg.state.world.plan_keep.binding(cell).expect("bound").marker, mark: None, free: false };
     assert_eq!(hg.state.take_plaque_copy(0, cell, shown), Err(crate::plan_copy::CopyRefusal::NoPaper), "outside: no paper, no copy");
     assert!(copies(&hg, 0).is_empty(), "nothing given");
 }
@@ -157,7 +157,7 @@ fn game_harness_a_seat_shown_free_here_is_not_charged_when_wood_stops_being_free
     assert_eq!(hg.state.players[0].plaque_drawn.map(|(_, s)| s.free), Some(false), "pointer: the paid offer is drawn now");
     assert!(shown_at(&hg, COSTS_ONE_PAPER).is_some(), "pointer: the line redraws");
     super::plaque_window::click_point(&mut hg, at);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "pointer: the next press pays one");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "pointer: the next press pays one");
 
     let (mut hg, _, _) = free_world("wood-ends-pad", "Wood Ends Pad");
     second_seat(&mut hg);
@@ -172,7 +172,7 @@ fn game_harness_a_seat_shown_free_here_is_not_charged_when_wood_stops_being_free
     assert_eq!((paper_count(&hg, 1), copies(&hg, 1).len()), (2, 0), "controller: shown free, Wood ended: nothing taken");
     assert!(shown_at(&hg, COSTS_ONE_PAPER).is_some(), "controller: the line redraws");
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![award]), "controller: the next press pays one");
+    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "controller: the next press pays one");
 }
 
 /// Decision 8 — a guest who may not edit there still takes a copy (split-screen): seat 0's plaque stands in
@@ -201,7 +201,7 @@ fn game_harness_a_guest_who_may_not_edit_there_still_takes_a_copy() {
     hg.frames(3);
     assert!(shown_at(&hg, COSTS_ONE_PAPER).is_some(), "seat 1's window: one paper");
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![award]), "seat 1 paid one paper and holds the award");
+    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "seat 1 paid one paper and holds the award");
 }
 
 /// Decision 10 — the GPU form of `the_plaque_window_lies_inside_an_offset_seat_at_half_and_double_scale`: in
@@ -250,7 +250,7 @@ fn game_harness_a_one_frame_click_shown_free_here_is_not_charged_when_wood_ends_
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "shown free, Wood ended in the click's frame: nothing taken");
     assert!(shown_at(&hg, COSTS_ONE_PAPER).is_some(), "the line redraws");
     click_point(&mut hg, at);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "the next click pays one");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "the next click pays one");
 }
 
 /// Review 2 of S6a — every way the window closes clears what it last drew: Escape (`close_topmost_ui_panel`,
@@ -275,7 +275,7 @@ fn game_harness_an_a_press_in_a_window_reopened_after_escape_buys_nothing_before
     hg.frames(2);
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "A on the reopened window's first frame buys nothing");
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "once drawn, A buys one");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "once drawn, A buys one");
 }
 
 /// Review 3 of S6a (finding 4) — a seat's first-ever plaque window on a fresh game: its first frame is egui's
@@ -312,7 +312,7 @@ fn game_harness_a_seats_first_ever_plaque_window_sells_nothing_before_it_is_pain
     assert!(shown_at(&hg, TAKE_A_COPY).is_some(), "the window is painted now");
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "A on the first painted frame buys nothing");
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "once painted, A buys one");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "once painted, A buys one");
 
     // The pointer: where an identical game's new window paints its button on its second frame.
     let at = {
@@ -335,7 +335,7 @@ fn game_harness_a_seats_first_ever_plaque_window_sells_nothing_before_it_is_pain
     assert_eq!((paper_count(&hg, 0), copies(&hg, 0).len()), (2, 0), "clicks before and on the first painted frame buy nothing");
     let at = shown_at(&hg, TAKE_A_COPY).expect("the button").center();
     click_point(&mut hg, at);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "once painted, a click buys one");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "once painted, a click buys one");
 }
 
 /// Review of F6 (finding 2) — the GPU form of `a_window_whose_price_is_clipped_records_no_offer_and_sells_nothing`:
@@ -365,5 +365,5 @@ fn game_harness_a_plaque_window_clipped_by_a_short_viewport_sells_nothing_to_a()
     assert!(shown_at(&hg, COSTS_ONE_PAPER).is_some(), "the full seat paints the price");
     assert!(hg.state.players[0].plaque_drawn.is_some(), "and records the offer");
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "now A buys one");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "now A buys one");
 }

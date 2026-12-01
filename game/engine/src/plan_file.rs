@@ -29,7 +29,6 @@ use std::io::Read;
 
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::plan::{PlanData, PlanLicense, MARKED_PLAN_VERSION};
 use crate::plan_keep::KeepRole;
@@ -45,12 +44,9 @@ pub const FILE_VERSION: u8 = 1;
 pub const MAX_FILE_BYTES: u64 = 512 * 1024;
 /// The file name extension.
 pub const FILE_EXT: &str = "axeplan";
-/// The domain of a rebuilt chain link's hash (T3).
-pub(crate) const LINK_DOMAIN: &[u8] = b"AxeNStax/plan-file-link/v1";
 
-/// One generation of a Plan's lineage: the design hash its mark signed and that mark, or `None` (unmarked, or
-/// a mark that did not check out).
-pub type Ancestor = Option<(DesignHash, Mark)>;
+/// One generation of a Plan's lineage (`plan_wash::Ancestor`).
+pub use crate::plan_wash::Ancestor;
 
 /// Why a file or an incoming body was not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,56 +120,11 @@ pub struct Admitted {
 
 // ── Chain links ──────────────────────────────────────────────────────
 
-/// T3, ruling R-H3a-1 — a rebuilt link's hash wherever its design hash is known (the ancestor's, where its
-/// (design hash, mark) is carried, and the Plan's own link's): `SHA-256("AxeNStax/plan-file-link/v1" || design
-/// hash)`. So a parent's own link and a derivative's link to it meet, in any world both arrive in.
-pub fn link_hash(design: &DesignHash) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(LINK_DOMAIN);
-    h.update(design);
-    h.finalize().into()
-}
-
-/// T3 — a rebuilt earlier link's hash where no pair is carried: `SHA-256("AxeNStax/plan-file-link/v1" || child's
-/// design hash || link index as a little-endian u32)`.
-pub fn unpaired_link_hash(child: &DesignHash, index: u32) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(LINK_DOMAIN);
-    h.update(child);
-    h.update(index.to_le_bytes());
-    h.finalize().into()
-}
-
-/// T3, T4, ruling R-H3a-1 — give every link of `plan`'s chain a hash built from design hashes only. The Plan's
-/// own (last) link is [`link_hash`] of its own design hash. The ancestors are in chain order, oldest first, and
-/// stand for the links before it, aligned at the end (a carried list may have lost its oldest generations, or
-/// name more than the chain does); an earlier link with no carried pair is [`unpaired_link_hash`]. An empty
-/// chain gets one link, the Plan's own.
-pub fn rebuild_chain(plan: &mut PlanData, ancestors: &[Ancestor]) {
-    if plan.derivation_chain.is_empty() {
-        plan.derivation_chain.push(crate::plan::DerivationLink {
-            author_npub: String::new(),
-            plan_name: String::new(),
-            license: PlanLicense::default(),
-            captured_at: 0,
-            plan_hash: [0; 32],
-        });
-    }
-    let child = crate::plan_wash::design_hash(plan);
-    let own = plan.derivation_chain.len() - 1;
-    for (i, link) in plan.derivation_chain.iter_mut().enumerate() {
-        // Ancestor `j` stands for link `i` when `own - i == ancestors.len() - j`.
-        let pair = (i < own)
-            .then(|| (ancestors.len() + i).checked_sub(own))
-            .flatten()
-            .and_then(|j| ancestors.get(j).copied().flatten());
-        link.plan_hash = match pair {
-            Some((design, _)) => link_hash(&design),
-            None if i == own => link_hash(&child),
-            None => unpaired_link_hash(&child, u32::try_from(i).unwrap_or(u32::MAX)),
-        };
-    }
-}
+// The chain-link rule lives in `plan_wash` (compiled for the web as well), because a plaque copy is rebuilt by
+// it there too (S11b, S11-03). Re-exported here under its old paths.
+pub use crate::plan_wash::rebuild_chain;
+#[cfg(test)]
+pub(crate) use crate::plan_wash::{link_hash, unpaired_link_hash, LINK_DOMAIN};
 
 // ── The file form ────────────────────────────────────────────────────
 

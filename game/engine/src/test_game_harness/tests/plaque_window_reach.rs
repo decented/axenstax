@@ -38,7 +38,7 @@ fn game_harness_a_seat_that_has_turned_away_takes_nothing_until_it_looks_back() 
     look_at(&mut hg, 1, cell);
     hg.frames(2);
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![award]), "looked back: one press, one copy");
+    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "looked back: one press, one copy");
 }
 
 /// `a_wall_placed_between_the_seat_and_the_plaque_stops_the_copy_until_it_is_removed` — stone is put on
@@ -67,7 +67,7 @@ fn game_harness_a_wall_placed_between_the_seat_and_the_plaque_stops_the_copy_unt
     hg.state.world.set_block(wall.0, wall.1, wall.2, block::AIR);
     hg.frames(2);
     tap_a(&mut hg, 0);
-    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![award]), "the wall gone: one press buys");
+    assert_eq!((paper_count(&hg, 1), copies(&hg, 1)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "the wall gone: one press buys");
 }
 
 /// `a_seat_holding_a_reach_claw_copies_from_the_plaque_it_could_open_and_not_after_putting_the_claw_away` —
@@ -108,7 +108,7 @@ fn game_harness_a_seat_holding_a_reach_claw_copies_from_the_plaque_it_could_open
     open_seat_0(&mut hg, cell);
     let at = shown_at(&hg, TAKE_A_COPY).expect("the button").center();
     click_point(&mut hg, at);
-    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "holding the claw: one copy");
+    assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "holding the claw: one copy");
     hg.state.players[0].hotbar_slot = 7;
     hg.frames(2);
     let before = bag(&hg, 0);
@@ -151,9 +151,9 @@ fn game_harness_the_copy_button_is_reachable_under_a_thirty_two_link_lineage_on_
     let seat1 = shown_at(&hg, PRESS_A).expect("seat 1's window").center().x;
     assert!(buttons[0].max.x < buttons[1].min.x && seat1 > buttons[0].max.x, "one in each seat, seat 1's on the right: {buttons:?}");
     click_point(&mut hg, buttons[0].center());
-    assert_eq!(copies(&hg, 0), vec![award0], "seat 0's button buys");
+    assert_eq!(copies(&hg, 0), vec![crate::plan_copy::handed_unmarked(&award0)], "seat 0's button buys");
     tap_a(&mut hg, 0);
-    assert_eq!(copies(&hg, 1), vec![award1], "seat 1's A buys");
+    assert_eq!(copies(&hg, 1), vec![crate::plan_copy::handed_unmarked(&award1)], "seat 1's A buys");
 }
 
 /// `a_pointer_press_takes_a_copy_only_in_seat_zeros_window`'s tip-control leg — on a legacy plaque with a

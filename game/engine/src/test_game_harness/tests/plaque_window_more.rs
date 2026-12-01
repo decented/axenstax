@@ -370,7 +370,7 @@ fn game_harness_the_plaque_window_takes_a_copy_on_each_routing_on_a_hosting_mach
         assert!(shown_at(&hg, JOINED_KEPT_ON_HOST).is_none(), "{what}: not the joined seat's small window");
         if lend {
             click_words(&mut hg, TAKE_A_COPY, 0);
-            assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![award]), "{what}: one paper for one Plan");
+            assert_eq!((paper_count(&hg, 0), copies(&hg, 0)), (1, vec![crate::plan_copy::handed_unmarked(&award)]), "{what}: one paper for one Plan");
         } else {
             assert!(shown_at(&hg, crate::plan_copy::CopyRefusal::Asleep.words()).is_some(), "{what}: the asleep line");
             assert!(shown_at(&hg, TAKE_A_COPY).is_none(), "{what}: no button");
@@ -406,6 +406,6 @@ fn game_harness_a_spectators_plaque_window_has_no_button_and_an_adventure_seats_
     hg.frames(3);
     let at = shown_at(&hg, TAKE_A_COPY).expect("an Adventure seat gets the button").center();
     click_point(&mut hg, at);
-    assert_eq!(copies(&hg, 0), vec![award], "and its click buys one");
+    assert_eq!(copies(&hg, 0), vec![crate::plan_copy::handed_unmarked(&award)], "and its click buys one");
     assert_eq!(paper_count(&hg, 0), 1, "for one paper");
 }

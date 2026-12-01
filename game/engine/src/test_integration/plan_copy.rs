@@ -15,6 +15,7 @@ use crate::block;
 use crate::item::{Item, ItemStack, MaterialId};
 use crate::plan::{marker, PlanData};
 use crate::plan_copy::{offered, quote, take_local, CopyRefusal, PaperAt, Quote, Seat, Shown, FREE_HERE};
+use crate::plan_copy::handed_unmarked as handed;
 use crate::plan_wash::washed;
 use crate::play_mode::PlayMode;
 use crate::player_slot::PlayerSlot;
@@ -144,9 +145,10 @@ fn paid_plaque(name: &str) -> (TestHost, Cell, PlanData) {
     (h, cell, award)
 }
 
-/// After one copy: exactly one Plan, the award, and `window` as asserted by the caller.
+/// After one copy: exactly one Plan, the award as a plaque hands it out (S11-03, `handed`), and `window` as
+/// asserted by the caller.
 fn assert_one_copy(s: &PlayerSlot, award: &PlanData, what: &str) {
-    assert_eq!(plans(s), vec![award.clone()], "{what}: one Plan, the award");
+    assert_eq!(plans(s), vec![handed(award)], "{what}: one Plan, the award");
 }
 
 /// A seat with two paper standing just outside `cell`'s first open face (an air neighbour), looking at it: the
@@ -169,6 +171,7 @@ pub(super) fn try_copy(world: &mut crate::world::World, cell: Cell) -> (Result<(
     let before = window(&s);
     let shown = Shown {
         marker: world.plan_keep.binding(cell).map_or([0; 32], |b| b.marker),
+        mark: world.architect_plaques.get(&cell).and_then(|p| p.mark),
         free: crate::places::copy_is_free(world, cell.0, cell.2),
     };
     let registry = crate::block::BlockRegistry::new();
@@ -265,7 +268,7 @@ fn a_local_seat_takes_a_copy_and_pays_one_paper() {
     assert_eq!(buy(&mut h, &mut s, cell).1, Ok(()));
     assert_eq!(s.offhand, None, "then the off-hand");
     assert_eq!((s.crafting_ui.grid.clone(), s.crafting_ui.result.clone()), (grid, result), "the grid untouched");
-    assert_eq!(plans(&s), vec![award.clone(), award.clone()], "two copies");
+    assert_eq!(plans(&s), vec![handed(&award), handed(&award)], "two copies");
 
     // A restored zero-count stack in the selected slot and nothing else: no paper.
     let mut s = seat_at(cell);
@@ -368,7 +371,7 @@ fn a_finished_plaque_with_no_lineage_row_offers_no_copy() {
     assert_eq!(h.server.world.plan_keep.binding(cell).map(|b| b.marker), Some(marker(&award)), "the binding survives");
     assert_eq!(quote_of(&mut h, &mut s, PlayMode::Survival, cell), Err(CopyRefusal::NotKept), "the not-kept line");
     let before = window(&s);
-    assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, Shown { marker: marker(&award), free: false }), Err(CopyRefusal::NotKept));
+    assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, Shown { marker: marker(&award), mark: None, free: false }), Err(CopyRefusal::NotKept));
     assert_eq!(window(&s), before, "nothing taken");
 }
 
@@ -381,7 +384,7 @@ fn a_copy_changes_nothing_unless_every_check_passes() {
         s.inventory.set_slot(4, Some(paper(2)));
         s
     };
-    let shown = Shown { marker: marker(&award), free: false };
+    let shown = Shown { marker: marker(&award), mark: None, free: false };
     let refused = |h: &mut TestHost, s: &mut PlayerSlot, mode: PlayMode, shown: Shown, want: CopyRefusal| {
         let before = window(s);
         assert_eq!(press(h, s, mode, cell, shown), Err(want), "{want:?}");
@@ -400,7 +403,7 @@ fn a_copy_changes_nothing_unless_every_check_passes() {
     stand(&mut s, centre(cell) + Vec3::new(0.0, 0.0, 9.0), cell);
     refused(&mut h, &mut s, PlayMode::Survival, shown, CopyRefusal::OutOfReach);
     // Another design shown.
-    refused(&mut h, &mut fresh(), PlayMode::Survival, Shown { marker: [7; 32], free: false }, CopyRefusal::LookAgain);
+    refused(&mut h, &mut fresh(), PlayMode::Survival, Shown { marker: [7; 32], mark: None, free: false }, CopyRefusal::LookAgain);
     // No room, after the quote was drawn.
     let mut s = fresh();
     for i in (0..36).filter(|&i| i != 4) {
@@ -443,7 +446,8 @@ fn a_copy_whose_store_write_fails_takes_nothing_and_the_retry_takes_one_paper_fo
     assert_eq!(buy(&mut h, &mut s, cell).1, Ok(()), "the retry");
     assert_eq!(s.inventory.slot(0).cloned(), Some(paper(1)), "one paper");
     assert_one_copy(&s, &award, "the retry");
-    assert_eq!(crate::plan_store::resolve(marker(&award)).as_ref(), Some(&award), "stored");
+    let copy = handed(&award);
+    assert_eq!(crate::plan_store::resolve(marker(&copy)).as_ref(), Some(&copy), "stored");
     // A host's personal save with a bound personal record goes through (review of S6a, finding 11 row 3): the
     // seat bound as `prepare_local_gameplay` binds a hosting seat, its Plans remembered by the save's own
     // preflight, the record staged into a real `world.dat` encoding, read back, selected and installed as a
@@ -459,7 +463,7 @@ fn a_copy_whose_store_write_fails_takes_nothing_and_the_retry_takes_one_paper_fo
     let selected = crate::gameplay_attachment::selected_world_local(record, Some(scope), Some(key), Some(0)).expect("selected");
     let held = selected.window().expect("its window").inv;
     let in_record: Vec<_> = (0..36).filter_map(|i| held.slot(i)).filter_map(|st| match &st.item { Item::Plan(p) => Some(p.clone()), _ => None }).collect();
-    assert!(in_record.len() == 1 && in_record[0].marker == Some(marker(&award)), "the record holds the copy as its marker: {in_record:?}");
+    assert!(in_record.len() == 1 && in_record[0].marker == Some(marker(&copy)), "the record holds the copy as its marker: {in_record:?}");
     let mut reopened = PlayerSlot::new(0, Vec3::ZERO, 1.0);
     crate::handover::live::personal_adapter::install(&selected, &mut reopened).expect("the record reopens");
     assert_one_copy(&reopened, &award, "the reopened record");
@@ -519,7 +523,7 @@ fn the_reach_is_the_seats_targeting_ray_with_what_it_holds() {
     s.inventory.set_slot(1, Some(paper(2)));
     let shown = quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap().shown();
     assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, shown), Ok(()), "the claw reaches the face");
-    assert_eq!(plans(&s), vec![award.clone()]);
+    assert_eq!(plans(&s), vec![handed(&award)]);
     s.hotbar_slot = 2;
     let before = window(&s);
     assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, shown), Err(CopyRefusal::OutOfReach), "the claw put away");
@@ -546,7 +550,7 @@ fn a_press_under_another_design_or_a_risen_price_takes_nothing_and_the_next_pres
     assert_eq!(window(&s), before, "nothing taken");
     let (q, got) = buy(&mut h, &mut s, cell);
     assert_eq!((q.marker, got), (marker(&b), Ok(())), "the next press, under what is shown, buys B");
-    assert_eq!(plans(&s), vec![b]);
+    assert_eq!(plans(&s), vec![handed(&b)]);
     // Shown "Free here", and the price is one paper at the press.
     h.server.world.places.creative = true;
     let free = quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap();
@@ -571,7 +575,7 @@ fn a_seat_shown_one_paper_takes_the_copy_free_at_the_first_press_when_the_price_
     h.server.world.places.creative = true;
     assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, shown), Ok(()), "no refusal");
     assert_eq!(s.inventory.slot(0).cloned(), Some(paper(1)), "no debit");
-    assert_eq!(plans(&s), vec![award]);
+    assert_eq!(plans(&s), vec![handed(&award)]);
 }
 
 fn web(s: &mut PlayerSlot, index: usize) -> Seat<'_> {
@@ -592,14 +596,14 @@ fn a_second_seat_in_the_web_build_is_not_offered_a_copy() {
     let registry = crate::block::BlockRegistry::new();
     let mut s = seat_at(cell);
     s.inventory.set_slot(0, Some(paper(2)));
-    let shown = Shown { marker: marker(&award), free: false };
+    let shown = Shown { marker: marker(&award), mark: None, free: false };
     let before = window(&s);
     assert_eq!(quote(&mut h.server.world, &web(&mut s, 1), cell), Err(CopyRefusal::NotNow), "no button");
     let got = take_local(&mut h.server.world, &registry, web(&mut s, 1), cell, shown);
     assert_eq!(got, Err(CopyRefusal::NotNow), "the refusal is in the action");
     assert_eq!(window(&s), before, "with paper, room and a bound plaque in reach, nothing taken");
     assert_eq!(take_local(&mut h.server.world, &registry, web(&mut s, 0), cell, shown), Ok(()), "the first seat");
-    assert_eq!(plans(&s), vec![award]);
+    assert_eq!(plans(&s), vec![handed(&award)]);
 }
 
 /// The window's "no button" for a Spectator is F3b's to draw; here the quote offers none and the action refuses.
@@ -612,13 +616,13 @@ fn a_spectator_sees_the_lineage_and_cannot_take_a_copy_and_an_adventure_seat_can
     s.inventory.set_slot(0, Some(paper(2)));
     let before = window(&s);
     assert_eq!(quote_of(&mut h, &mut s, PlayMode::Spectator, cell), Err(CopyRefusal::NotNow), "no button");
-    let shown = Shown { marker: marker(&award), free: true };
+    let shown = Shown { marker: marker(&award), mark: None, free: true };
     assert_eq!(press(&mut h, &mut s, PlayMode::Spectator, cell, shown), Err(CopyRefusal::NotNow));
     assert_eq!(window(&s), before, "the Spectator's inventory as it was");
     h.server.world.places.creative = false;
     let q = quote_of(&mut h, &mut s, PlayMode::Adventure, cell).unwrap();
     assert_eq!(press(&mut h, &mut s, PlayMode::Adventure, cell, q.shown()), Ok(()), "Adventure takes one");
-    assert_eq!((plans(&s), s.inventory.slot(0).cloned()), (vec![award], Some(paper(1))));
+    assert_eq!((plans(&s), s.inventory.slot(0).cloned()), (vec![handed(&award)], Some(paper(1))));
 }
 
 /// The rule legs: a copy from a Master-built and a Licence-built player plaque and from a village plaque
@@ -904,4 +908,47 @@ fn two_plaques_sharing_a_damaged_body_opened_by_window_only_are_both_unbound_aft
     }
     assert!(again.server.world.plan_keep.stored(&m).is_none(), "the body is gone: the share is freed");
     assert!(saved("dmg").plan_keep.unwrap().bodies.iter().all(|b| b.marker != m), "and the save holds none of it");
+}
+
+// ── S11b (S11-03, S11-15) ────────────────────────────────────────────
+
+/// S11b, S11-03 — a plaque copy carries no hash of the title its design was captured under: the copy's links
+/// are rebuilt from design hashes, so two builds of the same cells under two titles hand out byte-identical
+/// copies, and no link of either is the content hash (title included) of the titled original. The copy is
+/// what a seat then holds in a chest, a bag or a joiner's window sync, where no plaque row stands beside it.
+#[test]
+fn a_plaque_copy_of_two_builds_with_different_titles_is_byte_identical() {
+    let _root = WorldsRootGuard::new("s11b-title-hash");
+    let mut h = host();
+    let (secret, plain) = (design("Mia's secret den", 3), design("Plain shed", 3));
+    let (c1, c2) = ((8, Y, 8), (8, Y, 24));
+    plaque(&mut h, &secret, c1);
+    plaque(&mut h, &plain, c2);
+    let one = copy_taken(&mut h.server.world, c1, "the secret den's copy");
+    let two = copy_taken(&mut h.server.world, c2, "the shed's copy");
+    for (copy, titled) in [(&one, &secret), (&two, &plain)] {
+        for link in &copy.derivation_chain {
+            assert_ne!(link.plan_hash, crate::plan::content_hash(titled), "{}: no link hashes the title", titled.name);
+            assert!(!link.plan_name.contains(titled.name.as_str()), "{}: no link names it", titled.name);
+        }
+    }
+    assert_eq!(bincode::serialize(&one).unwrap(), bincode::serialize(&two).unwrap(), "one design, one copy, whatever it was called");
+}
+
+/// S11b, S11-15 — the plaque's mark is part of what a press was shown: a mark changed on the plaque's row
+/// between the quote and the press asks the seat to look again and takes nothing; the next press, under the
+/// quote drawn now, buys.
+#[test]
+fn a_plaque_mark_changed_between_press_and_release_asks_to_look_again() {
+    let _root = WorldsRootGuard::new("s11b-mark-look-again");
+    let (mut h, cell, _award) = paid_plaque("Marked shed");
+    let mut s = seat_at(cell);
+    s.inventory.set_slot(0, Some(paper(3)));
+    let shown = quote_of(&mut h, &mut s, PlayMode::Survival, cell).unwrap().shown();
+    h.server.world.architect_plaques.get_mut(&cell).unwrap().mark = Some(crate::plan_mark::MarkKey([0x33; 32]));
+    let before = window(&s);
+    assert_eq!(press(&mut h, &mut s, PlayMode::Survival, cell, shown), Err(CopyRefusal::LookAgain), "another mark than the one shown");
+    assert_eq!(window(&s), before, "nothing taken");
+    let (_, got) = buy(&mut h, &mut s, cell);
+    assert_eq!((got, plans(&s).len()), (Ok(()), 1), "the next press, under what is shown, buys");
 }

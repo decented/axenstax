@@ -11,6 +11,7 @@
 use crate::block::{self, BlockRegistry};
 use crate::item::{Item, ItemStack};
 use crate::plan::PlanData;
+use crate::plan_mark::MarkKey;
 use crate::play_mode::PlayMode;
 use crate::player_slot::PlayerSlot;
 use crate::world::World;
@@ -96,19 +97,23 @@ impl<'a> Seat<'a> {
     }
 }
 
-/// What a seat was shown when its press began (decision 9): the bound body's marker and whether the price line
-/// read "Free here". Taken at pointer-down (egui reports a click on release) or on the frame of the A press.
+/// What a seat was shown when its press began (decision 9): the bound body's marker, the plaque row's mark (the
+/// maker lines' two words; S11b, S11-15) and whether the price line read "Free here". Taken at pointer-down
+/// (egui reports a click on release) or on the frame of the A press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub marker: [u8; 32],
+    pub mark: Option<MarkKey>,
     pub free: bool,
 }
 
-/// What the plaque window draws for a seat (decision 10): the bound body's marker, the price, and why the
-/// button is disabled (`NoRoom` or `NoPaper`), if it is. Reads only: it never stores a Plan or takes anything.
+/// What the plaque window draws for a seat (decision 10): the bound body's marker, the plaque row's mark, the
+/// price, and why the button is disabled (`NoRoom` or `NoPaper`), if it is. Reads only: it never stores a Plan
+/// or takes anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quote {
     pub marker: [u8; 32],
+    pub mark: Option<MarkKey>,
     pub free: bool,
     pub blocked: Option<CopyRefusal>,
 }
@@ -116,7 +121,7 @@ pub struct Quote {
 impl Quote {
     /// What the press made under this quote was shown.
     pub fn shown(&self) -> Shown {
-        Shown { marker: self.marker, free: self.free }
+        Shown { marker: self.marker, mark: self.mark, free: self.free }
     }
 
     /// The line under the button.
@@ -137,9 +142,10 @@ pub fn quote(world: &mut World, seat: &Seat<'_>, cell: (i32, i32, i32)) -> Resul
         return Err(CopyRefusal::NotNow);
     }
     let marker = bound_marker(world, cell)?;
-    if !world.architect_plaques.contains_key(&cell) {
+    let Some(row) = world.architect_plaques.get(&cell) else {
         return Err(CopyRefusal::NotKept);
-    }
+    };
+    let mark = row.mark;
     if !world.plan_keep.is_verified(&marker) {
         if world.plan_keep.stored(&marker).and_then(|blob| checked(blob, marker)).is_none() {
             world.plan_keep.drop_body(&marker);
@@ -155,7 +161,7 @@ pub fn quote(world: &mut World, seat: &Seat<'_>, cell: (i32, i32, i32)) -> Resul
     } else {
         None
     };
-    Ok(Quote { marker, free, blocked })
+    Ok(Quote { marker, mark, free, blocked })
 }
 
 /// The marker the keep binds at `cell`, by role (decision 6): asleep, off or unbound refuse.
@@ -235,7 +241,7 @@ pub(crate) fn debit(slot: &mut PlayerSlot, at: PaperAt) {
 /// Decision 9 — `seat` takes a copy of the Plan bound to the plaque at `cell`, under what it was `shown` when
 /// its press began. In order: the seat may take one (`NotNow`); its own targeting ray, cast again along its view
 /// with what it holds, reaches the cell first (`OutOfReach`); the cell is still a plaque (`NotThatBlock`) with
-/// its lineage row (`NotKept`); the kept body ([`body_for`]); it is the one shown (`LookAgain`); room for one more Plan (`NoRoom`); the price, where
+/// its lineage row (`NotKept`); the kept body ([`body_for`]); it and the row's mark are the ones shown (`LookAgain`); room for one more Plan (`NoRoom`); the price, where
 /// "Free here" shown and one paper now is `LookAgain` and a price that fell is taken free; the paper
 /// (`NoPaper`). Then the body is stored in the Plan store (`NotSaved` on failure), and only then is the paper
 /// taken and the Plan put in the bag. Nothing changes unless every step passes.
@@ -264,7 +270,10 @@ pub fn take_local(
         return Err(CopyRefusal::NotKept);
     }
     let body = body_for(world, cell)?;
-    if crate::plan::marker(&body) != shown.marker {
+    // S11b, S11-15 — the mark the window showed is part of the offer: another mark on the row since the press
+    // began is another copy, so the seat looks again before anything is paid.
+    let mark = world.architect_plaques.get(&cell).and_then(|p| p.mark);
+    if crate::plan::marker(&body) != shown.marker || mark != shown.mark {
         return Err(CopyRefusal::LookAgain);
     }
     // Tier 3 S11 (T1, ruling R-H3b1-2) — the mark rides the item: the copy carries the plaque row's mark key.
@@ -292,14 +301,44 @@ pub fn take_local(
 /// Tier 3 S11 (T1, T2; ruling R-H3b1-2) — a copy of the plaque at `cell`, `body` being the keep's (washed,
 /// unmarked) body, as the seat holds it: carrying the plaque row's mark key when this world's `plan_marks` row
 /// for that key signed this body's design (setting the key keeps the design hash: the keep's body is already
-/// at the marked version; a version-1 body would change its design, so it stays unmarked). Otherwise as it is.
+/// at the marked version; a version-1 body would change its design, so it stays unmarked). Otherwise unmarked.
+///
+/// S11b, S11-03 — a washed body's chain is rebuilt from design hashes as a file's is (`plan_wash::rebuild_chain`,
+/// T3): the keep's links can hold the content hash of a typed title, which a copy outlives its plaque with (a
+/// chest, a joiner's window, a later export). The ancestors paired are the ones this world vouches for on the
+/// mark the copy carries (native: `plan_file::vouched_for`; the web reads no marks); an unmarked copy carries
+/// none. A shipped award (a village's) holds no typed title and is handed out as it is kept.
 pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanData) -> PlanData {
-    let Some(key) = world.architect_plaques.get(&cell).and_then(|p| p.mark) else { return body };
-    let mut marked = body.clone();
-    marked.set_mark(key);
-    let design = crate::plan_wash::design_hash(&marked);
-    let signed = world.plan_tables.marks.get(&key).is_some_and(|row| row.design_hash == design);
-    if signed && design == crate::plan_wash::design_hash(&body) { marked } else { body }
+    let design = crate::plan_wash::design_hash(&body);
+    let key = world.architect_plaques.get(&cell).and_then(|p| p.mark).filter(|&key| {
+        let mut marked = body.clone();
+        marked.set_mark(key);
+        let marked_design = crate::plan_wash::design_hash(&marked);
+        marked_design == design && world.plan_tables.marks.get(&key).is_some_and(|row| row.design_hash == design)
+    });
+    let mut out = body;
+    if crate::plan_wash::is_washed(&out) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let ancestors = crate::plan_file::vouched_for(&design, key, &world.plan_tables).1;
+        #[cfg(target_arch = "wasm32")]
+        let ancestors: Vec<crate::plan_wash::Ancestor> = Vec::new();
+        crate::plan_wash::rebuild_chain(&mut out, &ancestors);
+        out = crate::plan_wash::washed(&out);
+    }
+    if let Some(key) = key {
+        out.set_mark(key);
+    }
+    out
+}
+
+/// Test only — what an unmarked plaque whose kept award is `award` (a player's washed body) hands a seat (S11b,
+/// S11-03): the award's chain rebuilt from design hashes with no ancestor paired, then washed again. Built
+/// from the chain rule and the wash, not from [`with_plaque_mark`].
+#[cfg(test)]
+pub(crate) fn handed_unmarked(award: &PlanData) -> PlanData {
+    let mut copy = award.clone();
+    crate::plan_wash::rebuild_chain(&mut copy, &[]);
+    crate::plan_wash::washed(&copy)
 }
 
 /// Decision 6 — the body bound to the plaque at `cell`, inflated and checked (decision 2): it must inflate

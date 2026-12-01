@@ -1313,7 +1313,7 @@ mod tests {
     }
 
     fn quote(marker: u8, free: bool) -> Quote {
-        Quote { marker: [marker; 32], free, blocked: None }
+        Quote { marker: [marker; 32], mark: None, free, blocked: None }
     }
 
     /// One plaque window frame in a bare egui context of a 1280 x 720 pixel screen at `ppp` points per

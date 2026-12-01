@@ -1062,8 +1062,11 @@ fn a_long_lineage_body_just_inside_one_mib_is_built_saved_reopened_cold_and_copi
     // whole long lineage reaches the seat's bag and the store, twice.
     for what in ["a copy taken after the cold reopen", "and a second"] {
         let copy = super::plan_copy::copy_taken(&mut back.server.world, cell, what);
-        assert_eq!(copy, washed(&p), "{what}: the whole lineage");
-        assert_eq!(crate::plan_store::resolve(marker(&washed(&p))).as_ref(), Some(&washed(&p)), "{what}: stored");
+        // S11b, S11-03: the copy's links are rebuilt from design hashes; the lineage keeps its length.
+        let handed = crate::plan_copy::handed_unmarked(&washed(&p));
+        assert_eq!(handed.derivation_chain.len(), washed(&p).derivation_chain.len());
+        assert_eq!(copy, handed, "{what}: the whole lineage");
+        assert_eq!(crate::plan_store::resolve(marker(&handed)).as_ref(), Some(&handed), "{what}: stored");
     }
 }
 

@@ -162,7 +162,7 @@ fn an_exported_world_keeps_its_plans_and_a_copy_works_after_import() {
         let name = import_world_native(&archive).expect("imports");
         let mut back = reopen(&name);
         assert_eq!(body_for(&mut back.server.world, ca), Ok(washed(&a)), "{way}: a copy after import");
-        assert_eq!(super::plan_copy::copy_taken(&mut back.server.world, ca, way), washed(&a), "{way}: taken after import");
+        assert_eq!(super::plan_copy::copy_taken(&mut back.server.world, ca, way), crate::plan_copy::handed_unmarked(&washed(&a)), "{way}: taken after import");
         assert_eq!(body_for(&mut back.server.world, cb), Ok(washed(&b)), "{way}: and the other");
     }
 }
