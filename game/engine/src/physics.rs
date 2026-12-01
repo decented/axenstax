@@ -582,6 +582,12 @@ impl Player {
         // and the step blocks never wall an on-axis climber. Side-on approaches
         // are rejected inside and fall through to normal wall collision below.
         self.apply_ramp_ride(world);
+        // Playtest 2026-12-01 — a stuck box the body has a shallow sideways way
+        // out of (it leans into a wall rather than being buried in it) is never
+        // ground or ceiling; the body is stepped out sideways instead, after
+        // the Y pass. `prev` is the pre-move position moved by that step, so
+        // the X and Z passes below start from where the body really is.
+        let mut side_exit = Vec3::ZERO;
         {
             // The Y pass takes its horizontal footprint from the position
             // BEFORE this sub-move (`prev_pos`), not after — i.e. it behaves as
@@ -627,11 +633,16 @@ impl Player {
                             // old unconditional push-out to the box top.
                             if overlap_xz(px0, px1, pz0, pz1, &b)
                                 && self.pos.y < b.max[1]
-                                && (prev_pos.y >= b.max[1] - LAND_EPS
-                                    || hitbox_intersects(prev_pos, &b))
                                 && b.max[1] > best_top
                             {
-                                best_top = b.max[1];
+                                if prev_pos.y >= b.max[1] - LAND_EPS {
+                                    best_top = b.max[1];
+                                } else if hitbox_intersects(prev_pos, &b) {
+                                    match sideways_exit(prev_pos, &b, world, registry) {
+                                        Some(step) => side_exit = merge_exit(side_exit, step),
+                                        None => best_top = b.max[1],
+                                    }
+                                }
                             }
                         }
                     }
@@ -654,11 +665,16 @@ impl Player {
                             // before this sub-move — same stuck-case exception.
                             if overlap_xz(px0, px1, pz0, pz1, &b)
                                 && self.pos.y + PLAYER_HEIGHT > b.min[1]
-                                && (prev_pos.y + PLAYER_HEIGHT <= b.min[1] + LAND_EPS
-                                    || hitbox_intersects(prev_pos, &b))
                                 && b.min[1] < best_bottom
                             {
-                                best_bottom = b.min[1];
+                                if prev_pos.y + PLAYER_HEIGHT <= b.min[1] + LAND_EPS {
+                                    best_bottom = b.min[1];
+                                } else if hitbox_intersects(prev_pos, &b) {
+                                    match sideways_exit(prev_pos, &b, world, registry) {
+                                        Some(step) => side_exit = merge_exit(side_exit, step),
+                                        None => best_bottom = b.min[1],
+                                    }
+                                }
                             }
                         }
                     }
@@ -670,16 +686,30 @@ impl Player {
             }
         }
 
-        // X-axis resolution (F1 — per-block boxes).
+        // The sideways step out of a wall the body leaned into (see above).
+        self.pos.x += side_exit.x;
+        self.pos.z += side_exit.z;
+        let prev = prev_pos + side_exit;
+
+        // X-axis resolution (F1 — per-block boxes). Playtest 2026-12-01: the
+        // z extent is the PRE-move one (`prev.z`), as if X were moved and
+        // resolved before Z (Spec 05 §1.4: one axis at a time, Y, X, Z). The
+        // post-move z of a body leaning into a side wall is a few millimetres
+        // inside that wall, which the Z pass is about to undo; read here, the
+        // side wall's next block looked like a wall ahead and the body was
+        // snapped back by up to 0.9 of a block (pinned in a 1-wide shaft, or
+        // put inside the step behind on a 1-wide staircase). Inset by
+        // `FOOT_INSET` so a body flush on a face (`face + 0.3 - 0.3` can land a
+        // float ulp inside it) never overlaps it either.
         {
             let min_y = self.pos.y.floor() as i32;
             let max_y = (self.pos.y + PLAYER_HEIGHT - 0.01).floor() as i32;
-            let min_z = (self.pos.z - half_w).floor() as i32;
-            let max_z = (self.pos.z + half_w).floor() as i32;
+            let pz0 = prev.z - half_w + FOOT_INSET;
+            let pz1 = prev.z + half_w - FOOT_INSET;
+            let min_z = pz0.floor() as i32;
+            let max_z = pz1.floor() as i32;
             let py0 = self.pos.y;
             let py1 = self.pos.y + PLAYER_HEIGHT - 0.01;
-            let pz0 = self.pos.z - half_w;
-            let pz1 = self.pos.z + half_w;
 
             if self.velocity.x > 0.0 {
                 let edge_x = (self.pos.x + half_w).floor() as i32;
@@ -697,7 +727,10 @@ impl Player {
                     }
                 }
                 if best_left.is_finite() {
-                    self.pos.x = best_left - half_w;
+                    // Never behind where the sub-move started: a box the body
+                    // already overlapped holds it there, it does not throw it
+                    // back (into whatever is behind).
+                    self.pos.x = (best_left - half_w).max(prev.x);
                     self.velocity.x = 0.0;
                 }
             } else if self.velocity.x < 0.0 {
@@ -716,20 +749,21 @@ impl Player {
                     }
                 }
                 if best_right.is_finite() {
-                    self.pos.x = best_right + half_w;
+                    self.pos.x = (best_right + half_w).min(prev.x);
                     self.velocity.x = 0.0;
                 }
             }
         }
 
-        // Z-axis resolution (F1 — per-block boxes).
+        // Z-axis resolution (F1 — per-block boxes). The x extent is the
+        // resolved one (X is done), inset by `FOOT_INSET` like the X pass's z.
         {
             let min_y = self.pos.y.floor() as i32;
             let max_y = (self.pos.y + PLAYER_HEIGHT - 0.01).floor() as i32;
-            let min_x = (self.pos.x - half_w).floor() as i32;
-            let max_x = (self.pos.x + half_w).floor() as i32;
-            let px0 = self.pos.x - half_w;
-            let px1 = self.pos.x + half_w;
+            let px0 = self.pos.x - half_w + FOOT_INSET;
+            let px1 = self.pos.x + half_w - FOOT_INSET;
+            let min_x = px0.floor() as i32;
+            let max_x = px1.floor() as i32;
             let py0 = self.pos.y;
             let py1 = self.pos.y + PLAYER_HEIGHT - 0.01;
 
@@ -749,7 +783,7 @@ impl Player {
                     }
                 }
                 if best_front.is_finite() {
-                    self.pos.z = best_front - half_w;
+                    self.pos.z = (best_front - half_w).max(prev.z);
                     self.velocity.z = 0.0;
                 }
             } else if self.velocity.z < 0.0 {
@@ -768,7 +802,7 @@ impl Player {
                     }
                 }
                 if best_back.is_finite() {
-                    self.pos.z = best_back + half_w;
+                    self.pos.z = (best_back + half_w).min(prev.z);
                     self.velocity.z = 0.0;
                 }
             }
@@ -906,6 +940,95 @@ fn hitbox_intersects(foot: Vec3, b: &crate::block_shape::Aabb) -> bool {
         && foot.y < b.max[1]
         && foot.z + half_w > b.min[2]
         && foot.z - half_w < b.max[2]
+}
+
+/// Playtest 2026-12-01 — the shallow sideways step (x or z, less than half the
+/// body's width) that takes a hitbox with its foot at `foot`, which intersects
+/// `b`, clear of `b` into free space; the shortest such step, or `None` when
+/// there is none, i.e. the body is BURIED in `b` (spawned in it, a block placed
+/// on it, a teleport) rather than leaning into it from the side. Only a buried
+/// body is lifted onto a box's top by the Y pass's stuck rule: lifting one that
+/// leans into a wall column climbed the wall one block per jump.
+fn sideways_exit(foot: Vec3, b: &crate::block_shape::Aabb, world: &World, registry: &BlockRegistry) -> Option<Vec3> {
+    let half_w = PLAYER_WIDTH / 2.0;
+    [
+        Vec3::new(b.min[0] - (foot.x + half_w), 0.0, 0.0),
+        Vec3::new(b.max[0] - (foot.x - half_w), 0.0, 0.0),
+        Vec3::new(0.0, 0.0, b.min[2] - (foot.z + half_w)),
+        Vec3::new(0.0, 0.0, b.max[2] - (foot.z - half_w)),
+    ]
+    .into_iter()
+    .filter(|step| step.length() < half_w && hitbox_clear(foot + *step, world, registry))
+    .min_by(|a, b| a.length().total_cmp(&b.length()))
+}
+
+/// Combine two sideways steps: per axis, the larger one.
+fn merge_exit(a: Vec3, b: Vec3) -> Vec3 {
+    let pick = |p: f32, q: f32| if q.abs() > p.abs() { q } else { p };
+    Vec3::new(pick(a.x, b.x), 0.0, pick(a.z, b.z))
+}
+
+/// Whether a hitbox with its foot at `foot` overlaps no collision box, with a
+/// `FOOT_INSET` of slack on every face so touching a face does not count.
+pub(crate) fn hitbox_clear(foot: Vec3, world: &World, registry: &BlockRegistry) -> bool {
+    let half_w = PLAYER_WIDTH / 2.0;
+    let e = FOOT_INSET;
+    let (x0, x1) = (foot.x - half_w + e, foot.x + half_w - e);
+    let (y0, y1) = (foot.y + e, foot.y + PLAYER_HEIGHT - e);
+    let (z0, z1) = (foot.z - half_w + e, foot.z + half_w - e);
+    for bx in x0.floor() as i32..=x1.floor() as i32 {
+        for by in y0.floor() as i32..=y1.floor() as i32 {
+            for bz in z0.floor() as i32..=z1.floor() as i32 {
+                for b in world.collision_boxes_at(bx, by, bz, registry) {
+                    if x1 > b.min[0] && x0 < b.max[0] && y1 > b.min[1] && y0 < b.max[1] && z1 > b.min[2] && z0 < b.max[2] {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Playtest 2026-12-01 — how far of a horizontal push of `amount` along `axis`
+/// (0 = x, 2 = z) a player hitbox with its foot at `foot` can take before it
+/// meets a collision box: `amount` itself, or less (never past zero, never the
+/// other way). A box the hitbox already touches or overlaps on that side allows
+/// none. The perpendicular and vertical extents carry the X/Z passes' insets.
+pub(crate) fn clear_push(foot: Vec3, axis: usize, amount: f32, world: &World, registry: &BlockRegistry) -> f32 {
+    if amount == 0.0 || !amount.is_finite() {
+        return 0.0;
+    }
+    let half_w = PLAYER_WIDTH / 2.0;
+    let other = 2 - axis;
+    let (c0, c1) = (foot[other] - half_w + FOOT_INSET, foot[other] + half_w - FOOT_INSET);
+    let (y0, y1) = (foot.y, foot.y + PLAYER_HEIGHT - 0.01);
+    let sign = amount.signum();
+    let edge = foot[axis] + sign * half_w;
+    let target = edge + amount;
+    let (lo, hi) = if sign > 0.0 { (edge, target) } else { (target, edge) };
+    let mut allowed = amount.abs();
+    for a in lo.floor() as i32 - 1..=hi.floor() as i32 + 1 {
+        for by in y0.floor() as i32..=y1.floor() as i32 {
+            for c in c0.floor() as i32..=c1.floor() as i32 {
+                let (bx, bz) = if axis == 0 { (a, c) } else { (c, a) };
+                for b in world.collision_boxes_at(bx, by, bz, registry) {
+                    if !(y1 > b.min[1] && y0 < b.max[1] && c1 > b.min[other] && c0 < b.max[other]) {
+                        continue;
+                    }
+                    // The box's span along the push axis, measured from the
+                    // leading edge forward (a box wholly behind is skipped).
+                    let (near, far) =
+                        if sign > 0.0 { (b.min[axis] - edge, b.max[axis] - edge) } else { (edge - b.max[axis], edge - b.min[axis]) };
+                    if far <= 0.0 {
+                        continue;
+                    }
+                    allowed = allowed.min(near.max(0.0));
+                }
+            }
+        }
+    }
+    sign * allowed
 }
 
 #[cfg(test)]
@@ -2400,5 +2523,169 @@ mod mode_tests {
         p.tick(&PlayerIntent::default(), &cam, &world, &registry, PlayMode::Spectator);
         assert!(p.flying, "spectator must always fly");
     }
-}
 
+    // ── Playtest 2026-12-01: walls in narrow shafts ─────────────────────────
+
+    /// A level camera: forward is -Z, right is +X.
+    fn level_cam() -> Camera {
+        let mut c = Camera::new(Vec3::new(0.0, 64.0, 0.0), 1.0);
+        c.yaw = 0.0;
+        c
+    }
+
+    /// Walk input whose world direction is `(dx, dz)` under [`level_cam`].
+    fn walk_toward(dx: f32, dz: f32) -> PlayerIntent {
+        PlayerIntent { move_right: dx, move_forward: -dz, ..Default::default() }
+    }
+
+    /// A 1-wide, 3-high shaft on a floor at y=63, running along X (`along_x`)
+    /// or along Z through cross-axis cell 0, from -8 to 24.
+    fn shaft_setup(along_x: bool) -> (World, BlockRegistry) {
+        let mut world = World::new();
+        let registry = BlockRegistry::new();
+        for a in -8..=24 {
+            for c in -2..=2 {
+                let (x, z) = if along_x { (a, c) } else { (c, a) };
+                world.set_block(x, 63, z, block::STONE);
+                if c != 0 {
+                    for y in 64..=66 {
+                        world.set_block(x, y, z, block::STONE);
+                    }
+                }
+            }
+        }
+        (world, registry)
+    }
+
+    #[test]
+    fn walking_along_a_shaft_wall_while_leaning_on_it_slides_and_never_snaps_back() {
+        // Playtest 2026-12-01: in a 1-wide shaft, a walk a few degrees off the
+        // shaft's axis leans on a side wall. The X pass read the side wall the
+        // body had just leaned into (before the Z pass took it back out) as a
+        // wall ahead, and snapped the body back by up to 0.9 of a block. Both
+        // shaft directions, both ways along each, leaning on either wall.
+        let cam = level_cam();
+        for along_x in [true, false] {
+            for sign in [1.0_f32, -1.0] {
+                for lean in [1.0_f32, -1.0] {
+                    let (world, registry) = shaft_setup(along_x);
+                    let start = if along_x { Vec3::new(8.5, 64.0, 0.5) } else { Vec3::new(0.5, 64.0, 8.5) };
+                    let input = if along_x { walk_toward(sign, 0.18 * lean) } else { walk_toward(0.18 * lean, sign) };
+                    let along = |p: &Player| sign * if along_x { p.pos.x } else { p.pos.z };
+                    let mut p = Player::new(start);
+                    let first = along(&p);
+                    let mut last = first;
+                    for tick in 0..40 {
+                        p.tick(&input, &cam, &world, &registry, PlayMode::Survival);
+                        let now = along(&p);
+                        let case = format!("along_x {along_x} sign {sign} lean {lean} tick {tick}");
+                        assert!(now >= last - 1e-4, "{case}: snapped back from {last} to {now}, pos {:?}", p.pos);
+                        assert!(!hitbox_in_solid(&p, &world, &registry), "{case}: inside a wall at {:?}", p.pos);
+                        last = now;
+                    }
+                    assert!(last - first > 1.0, "along_x {along_x} sign {sign} lean {lean}: pinned, moved {}", last - first);
+                }
+            }
+        }
+    }
+
+    /// A 1-wide staircase along X through z=0: the floor top is 64 up to x=0,
+    /// then one higher per block to 72 at x=8, then flat; air is 3 high above
+    /// each step, with walls either side and a ceiling over it.
+    fn staircase_setup() -> (World, BlockRegistry) {
+        let mut world = World::new();
+        let registry = BlockRegistry::new();
+        for x in -8..=18 {
+            let f = 64 + x.clamp(0, 8);
+            for z in -2..=2 {
+                for y in 60..f {
+                    world.set_block(x, y, z, block::STONE);
+                }
+                let air_top = if z == 0 { f + 3 } else { f };
+                for y in air_top..f + 5 {
+                    world.set_block(x, y, z, block::STONE);
+                }
+            }
+        }
+        (world, registry)
+    }
+
+    #[test]
+    fn a_one_wide_staircase_never_puts_the_body_inside_a_step() {
+        // Playtest 2026-12-01: up or down a 1-wide staircase, leaning on a side
+        // wall and holding jump, the backward snap put the body inside the
+        // step (or the ceiling) behind it.
+        let cam = level_cam();
+        for (start_x, sign) in [(-4.5_f32, 1.0_f32), (14.5, -1.0)] {
+            for lean in [1.0_f32, -1.0] {
+                let (world, registry) = staircase_setup();
+                let f = 64.0 + (start_x.floor() as i32).clamp(0, 8) as f32;
+                let mut p = Player::new(Vec3::new(start_x, f, 0.5));
+                let input = PlayerIntent { jump_held: true, ..walk_toward(sign, 0.18 * lean) };
+                let mut last_x = p.pos.x * sign;
+                for tick in 0..120 {
+                    p.tick(&input, &cam, &world, &registry, PlayMode::Survival);
+                    let case = format!("sign {sign} lean {lean} tick {tick}");
+                    assert!(!hitbox_in_solid(&p, &world, &registry), "{case}: inside a step at {:?}", p.pos);
+                    assert!(p.pos.x * sign >= last_x - 1e-4, "{case}: snapped back from {last_x} to {:?}", p.pos);
+                    last_x = p.pos.x * sign;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_diagonal_knockback_into_a_shaft_wall_never_snaps_the_body_back() {
+        // Knockback is velocity (0.4 across, 0.3 up). Diagonal, into a side
+        // wall of a 1-wide shaft, it is the walking fault on a larger scale.
+        let cam = level_cam();
+        for along_x in [true, false] {
+            for sign in [1.0_f32, -1.0] {
+                for lean in [1.0_f32, -1.0] {
+                    let (world, registry) = shaft_setup(along_x);
+                    let start = if along_x { Vec3::new(8.5, 64.0, 0.5) } else { Vec3::new(0.5, 64.0, 8.5) };
+                    let mut p = Player::new(start);
+                    let idle = PlayerIntent::default();
+                    p.tick(&idle, &cam, &world, &registry, PlayMode::Survival);
+                    let (a, c) = (0.4 * 0.8 * sign, 0.4 * 0.6 * lean);
+                    p.velocity = if along_x { Vec3::new(a, 0.3, c) } else { Vec3::new(c, 0.3, a) };
+                    let along = |p: &Player| sign * if along_x { p.pos.x } else { p.pos.z };
+                    let first = along(&p);
+                    let mut last = first;
+                    for tick in 0..30 {
+                        p.tick(&idle, &cam, &world, &registry, PlayMode::Survival);
+                        let now = along(&p);
+                        let case = format!("along_x {along_x} sign {sign} lean {lean} tick {tick}");
+                        assert!(now >= last - 1e-4, "{case}: snapped back from {last} to {now}");
+                        assert!(!hitbox_in_solid(&p, &world, &registry), "{case}: inside a wall at {:?}", p.pos);
+                        last = now;
+                    }
+                    assert!(last - first > 0.5, "along_x {along_x} sign {sign} lean {lean}: the knockback carried {}", last - first);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn holding_jump_against_a_shaft_wall_never_climbs_it() {
+        // Playtest 2026-12-01: a body that ended up a little inside a wall
+        // column climbed it, one block per jump: the Y pass's "already stuck"
+        // rescue read the wall beside it as ground. Only a buried body is
+        // lifted; one with a shallow way out sideways is not.
+        let cam = level_cam();
+        for along_x in [true, false] {
+            let (world, registry) = shaft_setup(along_x);
+            // The side wall's face is at cross = 0.0; start 0.1 inside it.
+            let start = if along_x { Vec3::new(8.5, 64.0, 0.2) } else { Vec3::new(0.2, 64.0, 8.5) };
+            let mut p = Player::new(start);
+            assert!(hitbox_in_solid(&p, &world, &registry), "precondition: 0.1 inside the wall");
+            let jump = PlayerIntent { jump_held: true, jump_pressed: true, ..Default::default() };
+            let mut highest = p.pos.y;
+            for _ in 0..60 {
+                p.tick(&jump, &cam, &world, &registry, PlayMode::Survival);
+                highest = highest.max(p.pos.y);
+            }
+            assert!(highest <= 65.4, "along_x {along_x}: climbed the wall to {highest} (a jump tops out at 65.32), at {:?}", p.pos);
+        }
+    }
+}

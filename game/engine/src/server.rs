@@ -2891,6 +2891,8 @@ impl GameServer {
                 let player = &mut self.players[i].player;
                 crate::entity::push_player_from_entities(
                     &self.ecs,
+                    &self.world,
+                    &self.registry,
                     &mut player.pos,
                     &mut player.velocity,
                 );

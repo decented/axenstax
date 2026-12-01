@@ -1631,7 +1631,7 @@ mod tests {
                 crate::mob_ai::tick_mob_ai(&mut ecs, &world, &reg, &[ppos]);
                 dispatch(&mut ecs, &world, &[ppos], t);
                 crate::entity::tick_entities(&mut ecs, &world, &reg);
-                crate::entity::push_player_from_entities(&ecs, &mut ppos, &mut pvel);
+                crate::entity::push_player_from_entities(&ecs, &world, &reg, &mut ppos, &mut pvel);
             }
             let moved = Vec3::new(ppos.x - start.x, 0.0, ppos.z - start.z).length();
             assert!(moved <= 1e-4, "{kind:?} {label}: the player was shoved {moved} blocks");

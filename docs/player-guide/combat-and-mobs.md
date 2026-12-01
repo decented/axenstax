@@ -27,6 +27,8 @@ If you swing **while in the air** (after a jump), the hit is a **critical** — 
 
 Every hit pushes the mob slightly away. Sprinting + attack = bigger knockback. Useful for keeping distance from a charging **Brigand**.
 
+Hits push you back too, and a mob standing against you shoves you out of its way. Neither ever pushes you inside a block, even in a one-wide tunnel or on a narrow staircase: against a wall, you just stay where you are. Walking along a tunnel wall slides you along it, and holding jump against a wall never climbs it.
+
 ### Cooldown
 
 After each swing you have a brief cooldown (~0.5 s) before the next swing lands. Spam-clicking doesn't help — wait for the swing to land before the next click.

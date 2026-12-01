@@ -1346,7 +1346,7 @@ mod tests {
                 for _ in 0..100 {
                     tick_mob_ai(&mut ecs, &world, &reg, &[ppos]);
                     entity::tick_entities(&mut ecs, &world, &reg);
-                    entity::push_player_from_entities(&ecs, &mut ppos, &mut pvel);
+                    entity::push_player_from_entities(&ecs, &world, &reg, &mut ppos, &mut pvel);
                 }
                 let moved = Vec3::new(ppos.x - start.x, 0.0, ppos.z - start.z).length();
                 assert!(moved <= 1e-4, "{kind:?} {label}: the player was shoved {moved} blocks");
@@ -1420,7 +1420,7 @@ mod tests {
             for _ in 0..100 {
                 tick_mob_ai(&mut ecs, &world, &reg, &[ppos]);
                 entity::tick_entities(&mut ecs, &world, &reg);
-                entity::push_player_from_entities(&ecs, &mut ppos, &mut pvel);
+                entity::push_player_from_entities(&ecs, &world, &reg, &mut ppos, &mut pvel);
             }
             let at = ecs.get::<&entity::Position>(mob).unwrap().0;
             let reach: Vec<hecs::Entity> =
@@ -1435,7 +1435,7 @@ mod tests {
             for _ in 0..40 {
                 tick_mob_ai(&mut ecs, &world, &reg, &[ppos]);
                 entity::tick_entities(&mut ecs, &world, &reg);
-                entity::push_player_from_entities(&ecs, &mut ppos, &mut pvel);
+                entity::push_player_from_entities(&ecs, &world, &reg, &mut ppos, &mut pvel);
             }
             let moved = Vec3::new(ppos.x - down.x, 0.0, ppos.z - down.z).length();
             assert!(moved <= 1e-4, "{:?}: once down it still shoved the player {moved} blocks", def.mob_type);

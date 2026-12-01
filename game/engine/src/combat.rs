@@ -2590,7 +2590,7 @@ mod shield_block_tests {
             for _ in 0..100 {
                 crate::mob_ai::tick_mob_ai(&mut ecs, &world, &reg, &[slot.player.pos]);
                 entity::tick_entities(&mut ecs, &world, &reg);
-                entity::push_player_from_entities(&ecs, &mut slot.player.pos, &mut slot.player.velocity);
+                entity::push_player_from_entities(&ecs, &world, &reg, &mut slot.player.pos, &mut slot.player.velocity);
                 assert!(tick_mob_attacks(&ecs, &mut slot, NORMAL).is_empty(), "{label}: a hit landed");
                 clacks += u32::from(slot.take_shield_clacks());
                 slot.combat.tick_timers();

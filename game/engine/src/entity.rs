@@ -359,8 +359,15 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
 // --- Player-entity collision ---
 
 /// Push player out of entity hitboxes. Call after player physics each tick.
+///
+/// Playtest 2026-12-01: the push is clamped against the world
+/// (`physics::clear_push`), so a mob beside a player who stands on a wall (a bear
+/// pushes up to a whole block) never puts the player inside the wall. Where the
+/// wall leaves no room the player stays overlapping the mob's box.
 pub fn push_player_from_entities(
     ecs: &hecs::World,
+    world: &World,
+    registry: &BlockRegistry,
     player_pos: &mut Vec3,
     player_vel: &mut Vec3,
 ) {
@@ -389,11 +396,11 @@ pub fn push_player_from_entities(
             // Push apart on the axis with least overlap
             if overlap_x < overlap_z {
                 let sign = if dx > 0.0 { 1.0 } else { -1.0 };
-                player_pos.x += sign * overlap_x;
+                player_pos.x += crate::physics::clear_push(*player_pos, 0, sign * overlap_x, world, registry);
                 player_vel.x = 0.0;
             } else {
                 let sign = if dz > 0.0 { 1.0 } else { -1.0 };
-                player_pos.z += sign * overlap_z;
+                player_pos.z += crate::physics::clear_push(*player_pos, 2, sign * overlap_z, world, registry);
                 player_vel.z = 0.0;
             }
         }
@@ -2260,9 +2267,53 @@ mod tests {
         let mob = spawn_mob(&mut ecs, MobType::Brigand, mob_at);
         let mut ppos = Vec3::new(0.0, 64.0, 0.4); // boxes overlap by 0.2 on z
         let mut pvel = Vec3::new(0.0, 0.0, -0.1);
-        push_player_from_entities(&ecs, &mut ppos, &mut pvel);
+        let (world, reg) = (World::new(), BlockRegistry::new());
+        push_player_from_entities(&ecs, &world, &reg, &mut ppos, &mut pvel);
         assert!((ppos.z - 0.6).abs() < 1e-5, "pushed out to touching, at {ppos:?}");
         assert_eq!(pvel.z, 0.0, "the velocity into the mob is stopped");
         assert_eq!(ecs.get::<&Position>(mob).unwrap().0, mob_at, "the mob is not moved");
+    }
+    /// Whether the player's hitbox (foot at `p`) overlaps a solid cell, with a
+    /// millimetre of slack so touching a face does not count.
+    fn player_in_solid(p: Vec3, world: &World, reg: &BlockRegistry) -> bool {
+        let e = 1e-3;
+        let cells = |lo: f32, hi: f32| (lo + e).floor() as i32..=(hi - e).floor() as i32;
+        cells(p.x - 0.3, p.x + 0.3).any(|x| {
+            cells(p.y, p.y + 1.8).any(|y| cells(p.z - 0.3, p.z + 0.3).any(|z| world.is_solid(x, y, z, reg)))
+        })
+    }
+
+    /// Playtest 2026-12-01: a mob beside a player who stands flush on a wall
+    /// pushed the player straight into the wall (the push moved the position
+    /// with no look at the world). A bear's push is up to a whole block, so the
+    /// second case crosses two cells.
+    #[test]
+    fn a_mob_beside_a_player_flush_on_a_wall_never_pushes_it_into_the_wall() {
+        let reg = BlockRegistry::new();
+        let mut world = World::new();
+        for x in -4..=4 {
+            for z in -4..=4 {
+                world.set_block(x, 63, z, crate::block::STONE);
+                if x >= 1 {
+                    for y in 64..=66 {
+                        world.set_block(x, y, z, crate::block::STONE);
+                    }
+                }
+            }
+        }
+        // Flush on the wall face at x = 1 (foot x 0.7), bear on the open side.
+        for (player_x, bear_x) in [(0.7_f32, 0.2_f32), (0.7, -0.25), (0.4, -0.5)] {
+            let mut ecs = hecs::World::new();
+            spawn_mob(&mut ecs, MobType::Bear, Vec3::new(bear_x, 64.0, 0.5));
+            let mut ppos = Vec3::new(player_x, 64.0, 0.5);
+            let mut pvel = Vec3::ZERO;
+            assert!(!player_in_solid(ppos, &world, &reg), "precondition");
+            push_player_from_entities(&ecs, &world, &reg, &mut ppos, &mut pvel);
+            assert!(
+                !player_in_solid(ppos, &world, &reg),
+                "player at {player_x}, bear at {bear_x}: pushed into the wall, at {ppos:?}"
+            );
+            assert!(ppos.x >= player_x - 1e-5, "and never pulled back towards the bear: {ppos:?}");
+        }
     }
 }
