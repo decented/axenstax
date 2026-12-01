@@ -135,6 +135,34 @@ pub fn maker_lines_for(
     lines
 }
 
+/// The line a verified ancestor's mark shows as on a plaque (B §3.2): its two words, never hex.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn after_design_line(mark: &MarkKey) -> String {
+    format!("After a design by {}", crate::plan_mark::two_words(mark))
+}
+
+/// S11b, S11-16 (ruling R2; B §3.2, "so 'after a design by Amber Heron' survives washing") — one line, "After a
+/// design by <two words>", for each verified ancestor mark the row of `mark` carries, oldest first, each mark
+/// once. Only when this world vouches for the row itself (it signed `design` and its mark checks out,
+/// `plan_file::vouched_for`), and only ancestors whose own mark checks out against the design it carries.
+/// Never a key, an npub or a name. Native only: the web reads no marks.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn after_design_lines(tables: &PlanTables, design: Option<&DesignHash>, mark: Option<MarkKey>) -> Vec<String> {
+    let Some(design) = design else { return Vec::new() };
+    let (vouched, ancestors) = crate::plan_file::vouched_for(design, mark, tables);
+    if vouched.is_none() {
+        return Vec::new();
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for (_, ancestor) in ancestors.into_iter().flatten() {
+        let line = after_design_line(&ancestor.key);
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 /// Does `holder` already hold `mark` of `design` here?
 pub fn holds(tables: &PlanTables, design: &DesignHash, mark: &MarkKey, holder: &AuthorKey) -> bool {
     tables.makers.get(design).and_then(|r| r.holds.get(mark)) == Some(holder)
@@ -159,6 +187,9 @@ pub fn name_copy(plan: &mut PlanData, name: &str) -> bool {
 pub struct SeatCache {
     pub secret: Option<([u8; 32], MarkKey, bool)>,
     pub kept_design: Option<([u8; 32], DesignHash)>,
+    /// S11b, S11-16 — the "After a design by" lines worked out for a mark's row as it stood (each ancestor's
+    /// signature is checked once per row, not once per frame).
+    pub after_design: Option<(MarkKey, crate::plan_tables::MarkRow, Vec<String>)>,
 }
 
 // ── "Show this is mine" ─────────────────────────────────────────────

@@ -275,6 +275,11 @@ fn a_derivative_carries_its_parents_marks_through_file_and_folio() {
     let parent_mark = checked_row(&a, &parent).mark(parent.mark.unwrap());
     let lineage = vec![Some((d_parent, parent_mark))];
     assert_eq!(checked_row(&a, &child).ancestors, lineage, "Save As carried the parent's mark");
+    // S11b, S11-16 (ruling R2) — the plaque shows the verified parent's two words, never its key.
+    let after = vec![format!("After a design by {}", crate::plan_mark::two_words(&parent.mark.unwrap()))];
+    let after_lines = |w: &World, d: &crate::plan_tables::DesignHash, m| crate::plan_claim::after_design_lines(&w.plan_tables, Some(d), m);
+    assert_eq!(after_lines(&a, &d_child, child.mark), after, "the derivative's plaque names its parent's mark");
+    assert!(!after[0].contains(&hex::encode(parent.mark.unwrap().0)), "two words, never hex");
 
     // The file, opened at a table in world b.
     let (_, bytes) = file_of(&child, &a, &dir, "annexe.axeplan");
@@ -289,6 +294,7 @@ fn a_derivative_carries_its_parents_marks_through_file_and_folio() {
     assert_eq!(checked_row(&b, &in_b).ancestors, lineage, "the parent's mark arrived with the file");
     assert!(crate::plan_mark::verify_mark(&parent_mark, &d_parent), "and verifies against the parent's design");
     assert_eq!(in_b.derivation_chain[0].plan_hash, link_hash(&d_parent), "the parent named by its design");
+    assert_eq!(after_lines(&b, &d_child, in_b.mark), after, "and so does one opened from the file");
 
     // The folio entry the open wrote, drawn in world c.
     let entry = folio::load(&dir, me).entries().iter().rev().find(|e| e.design_hash == d_child).cloned().expect("the entry");
@@ -298,7 +304,39 @@ fn a_derivative_carries_its_parents_marks_through_file_and_folio() {
     assert_eq!((design_hash(&in_c), in_c.mark), (d_child, child.mark));
     assert_eq!(checked_row(&c, &in_c).ancestors, lineage, "the parent's mark arrived with the draw");
     assert_eq!(in_c.derivation_chain[0].plan_hash, link_hash(&d_parent));
+    assert_eq!(after_lines(&c, &d_child, in_c.mark), after, "and one drawn from the folio");
     assert_eq!(paper_held(&s), 2, "one paper each");
+}
+
+/// S11b, S11-16 (ruling R2) — only a verified ancestor mark is named: an ancestor whose signature does not check
+/// out against the design it carries, or a row whose own mark does not, shows no "After a design by" line.
+#[test]
+fn an_ancestor_mark_that_does_not_verify_shows_no_after_a_design_by_line() {
+    let _worlds = WorldsRootGuard::new("pfa-after-unverified");
+    let dir = root("pfa-after-unverified");
+    let h = Rigged::new("s11b-after-unverified");
+    let me = h.me();
+    let mut a = World::new();
+    let parent = named_capture(&mut a, 0, 2, "Barn", &dir, me);
+    let mut pending = lay(&mut a, 10, 3, block::OAK_PLANKS);
+    pending.mark_as_derivative = true;
+    let child = commit(&mut a, &mut Inventory::new(), pending, Some(&parent), &dir, me).committed_plan;
+    let (d_child, key) = (design_hash(&child), child.mark.unwrap());
+    let lines = |w: &World| crate::plan_claim::after_design_lines(&w.plan_tables, Some(&d_child), Some(key));
+    assert_eq!(lines(&a).len(), 1, "the verified parent is named");
+    let good = a.plan_tables.marks.get(&key).unwrap().clone();
+    let mut row = good.clone();
+    if let Some(Some((_, m))) = row.ancestors.first_mut() {
+        m.sig[0] ^= 1;
+    }
+    a.plan_tables.marks.insert(key, row);
+    assert_eq!(lines(&a), Vec::<String>::new(), "an ancestor signature that fails names nobody");
+    let mut row = good.clone();
+    row.sig[0] ^= 1;
+    a.plan_tables.marks.insert(key, row);
+    assert_eq!(lines(&a), Vec::<String>::new(), "nor does a row whose own mark fails");
+    a.plan_tables.marks.insert(key, good);
+    assert_eq!(crate::plan_claim::after_design_lines(&a.plan_tables, Some(&[9; 32]), Some(key)), Vec::<String>::new(), "nor a row for another design");
 }
 
 /// Decision 10, B §3.5 — naming a copy, then saving it to a file and drawing it: the typed name lives in this

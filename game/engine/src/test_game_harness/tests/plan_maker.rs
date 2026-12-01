@@ -180,3 +180,26 @@ fn game_harness_a_name_draft_is_not_shown_after_the_window_closes() {
         assert!(shown_at(&hg, name).is_some());
     });
 }
+
+/// S11b, S11-16 (ruling R2) — a derivative's plaque window shows "After a design by <two words>" for the verified
+/// parent mark its row carries, through the seat's real maker view and the drawn window; never the key's hex.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_derivative_plaque_shows_after_a_design_by_its_parent() {
+    let mut hg = boot("after-a-design", LocalRouting::Standalone);
+    let plan = super::plaque_window::design("Annexe", 3);
+    let (cell, _) = plaque_ahead(&mut hg, 0, &plan);
+    let sign = |design: &[u8; 32]| crate::plan_mark::sign_mark(&crate::plan_mark::fresh_secret().unwrap(), design).unwrap();
+    let (d_parent, d_child) = ([0x21; 32], crate::plan_wash::design_hash(&plan));
+    let (parent, child) = (sign(&d_parent), sign(&d_child));
+    let row = crate::plan_tables::MarkRow { design_hash: d_child, sig: child.sig, ancestors: vec![None, Some((d_parent, parent))] };
+    hg.state.world.plan_tables.marks.insert(child.key, row);
+    hg.state.world.architect_plaques.get_mut(&cell).unwrap().mark = Some(child.key);
+    let line = format!("After a design by {}", crate::plan_mark::two_words(&parent.key));
+    let lines = hg.state.plaque_maker(0, cell).lines;
+    assert_eq!(lines.iter().filter(|l| l.starts_with("After a design by")).collect::<Vec<_>>(), vec![&line], "one line, the verified parent's: {lines:?}");
+    open_seat_0(&mut hg, cell);
+    assert!(shown_at(&hg, &line).is_some(), "drawn in the plaque window: {:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>());
+    let hex = hex::encode(parent.key.0);
+    assert!(painted(&hg).iter().all(|(t, _, _)| !t.contains(&hex)), "never the key's hex");
+}

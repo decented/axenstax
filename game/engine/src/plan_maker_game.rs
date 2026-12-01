@@ -115,7 +115,35 @@ impl crate::GameState {
             Some(row) => Some(row.design_hash),
             None => self.kept_design(pidx, cell),
         };
-        self.maker_view(pidx, design, mark)
+        #[allow(unused_mut)] // the web adds no lines
+        let mut view = self.maker_view(pidx, design, mark);
+        // S11b, S11-16 (ruling R2) — "After a design by <two words>" for each verified ancestor mark the row
+        // carries, under the plaque's own mark line.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let after = self.after_design(pidx, mark);
+            let at = usize::from(mark.is_some()).min(view.lines.len());
+            view.lines.splice(at..at, after);
+        }
+        view
+    }
+
+    /// The "After a design by" lines for the row of `mark` (`plan_claim::after_design_lines`), worked out once
+    /// per row as it stands for seat `pidx`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn after_design(&mut self, pidx: usize, mark: Option<MarkKey>) -> Vec<String> {
+        let Some(key) = mark else { return Vec::new() };
+        let Some(row) = self.world.plan_tables.marks.get(&key) else { return Vec::new() };
+        let cache = &mut self.players[pidx].maker_cache.after_design;
+        if let Some((k, r, lines)) = cache.as_ref()
+            && *k == key
+            && r == row
+        {
+            return lines.clone();
+        }
+        let lines = plan_claim::after_design_lines(&self.world.plan_tables, Some(&row.design_hash), mark);
+        *cache = Some((key, row.clone(), lines.clone()));
+        lines
     }
 
     /// The design hash of the body the keep binds at `cell`, looked up once per body for seat `pidx`.
