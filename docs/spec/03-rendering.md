@@ -158,6 +158,9 @@ wgpu surface built on it becomes invalid. Desktop and web never revoke a window.
 
 ## 2. Chunk Meshing
 
+Wooden fence posts draw a quarter-block upright in their own plank texture, with two rails per connected side. Adjacent fence posts and gates connect across wood species. The open space between rails leaves neighbouring faces visible. The local animal Lead uses lit rope segments from the handler or post to the animal.
+
+
 ### 2.1 Mesh Scope
 
 A chunk is 16x16x16 blocks. Chunk columns are 16x256x16 (sixteen vertically stacked sub-chunks). Each sub-chunk has its own mesh. The term "chunk" in this section means a single 16x16x16 sub-chunk.

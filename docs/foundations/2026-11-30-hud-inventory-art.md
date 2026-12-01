@@ -59,3 +59,19 @@ The approved inventory and HUD artwork covers 613 inventory appearances and eigh
 - [Torch, iron sword, stone and oak sapling in first person](art/hud-inventory/handheld-items-comparison.png)
 
 The production sources, atlas format, fallback and instructions for adding art are in [Spec 03 §5.10](../spec/03-rendering.md#510-inventory-icons).
+
+## Playtest evidence from 28 November 2026
+
+The tester reported game and guide version 0.3.1, playing solo with keyboard and mouse. The report predates the 30 November artwork handoff at `88897a43` and gives no commit identifier. Inventory icons, armour appearance and the third-person torch grip still need an artwork re-check.
+
+- The grave was visible and its contents could be recovered. Equipped armour stayed on the player, including with the inventory closed, and reclaiming the grave did not duplicate it. A helmet and then a grass block each survived death on the mouse cursor. Both observations match the [death inventory rule](../../game/engine/src/death.rs). The tester expected both items in the grave and found the guide unclear on those cases.
+- The attempted spyglass checks passed, including off-hand use, cancelling via the wheel and custom hotbar keys, and the third-person pose with an unzoomed view. Placing while zoomed, opening the inventory, pressing Escape, swapping hands and releasing and pressing again after interruption still need checking. The tester separately recalled the wheel changing zoom on an earlier run.
+- The Hearth opened and updated its requirements in the new world. The original world's pace is unknown. The distant placement refusal remains open because the tester estimated distance from the map. In a paced Survival world on clear land, record both Hearth block coordinates and try the same Z at X offsets of 128 and 144 blocks. The first pair of 9 × 9 footprints overlaps by one column and the second pair clears it. Check the exit message separately, allowing a minute since the previous edge message. See the [placement cases](../../game/engine/src/places/tests_hearth.rs) and [edge message timing](../../game/engine/src/places_edge.rs).
+
+Missions 0 and 1 were partial. Missions 2–9 were unattempted and missions 10–11 were skipped for solo play.
+
+Follow-up on the handoff revision: 49 automated checks and four GPU game-harness tests passed. The GPU tests covered the grave mesh, Hearth placement refusals and restoration, Place edge messages, and spyglass inputs including hand swap, inventory, pause and attempted block placement while zoomed. The original distant Hearth refusal still needs coordinates from the affected world. A diagonal offset of 128 blocks on each axis would put the Hearths about 181 blocks apart with one chunk column of overlap.
+
+A subsequent [single-player placement test](../../game/engine/src/test_game_harness/tests/places.rs) reproduced both expected refusals through right-click in a Sprint Survival world, at offsets (+128, 0) and (+128, +128). Each refusal kept the Hearth in hand and left the target empty. At (+144, 0) the click placed the second Hearth, consumed one item and registered the new Place. The original Hearth still stood. The distant refusal on clear land was not reproduced.
+
+A second check used the supplied Sprint Survival export in the desktop game. The copy held a Hearth-founded Place and a village Place. The game refused the second Hearth 128 blocks east, accepted it 144 blocks east and opened its Wild window. It also showed “Leaving Wild”. On open grass about 191 blocks northwest of the first Hearth, placement was refused because the proposed Place would overlap the village. The exact spot from the session is unknown. Commands were enabled on the disposable copy to move between sites and supply test Hearths. The export was left intact.
