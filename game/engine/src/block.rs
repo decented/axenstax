@@ -3852,6 +3852,17 @@ impl BlockRegistry {
     /// in growth.rs).
     pub fn mine_drop_with_seed(&self, id: BlockId, rng_seed: u64) -> crate::item::ItemStack {
         use crate::item::{ItemStack, MaterialId};
+        // A forage drop replaces the tuft, so replanting a picked tuft never duplicates food.
+        if id == TALL_GRASS {
+            let food = match rng_seed % 8 {
+                0 | 1 => Some(MaterialId::WheatSeeds),
+                2 => Some(MaterialId::CornSeeds),
+                3 => Some(MaterialId::Carrot),
+                4 => Some(MaterialId::Potato),
+                _ => None,
+            };
+            if let Some(food) = food { return ItemStack::new_material(food, 1); }
+        }
         // Gravel → Flint at 15% (Wave 27 — campfire ignition material).
         // Falls through to mine_drop otherwise.
         if id == GRAVEL {
@@ -4999,6 +5010,17 @@ mod tests {
         // ±5 percentage points is a generous tolerance for the sample size.
         assert!(rate > 0.25 && rate < 0.35,
             "SALT_PATH bonus rate should be ~30 %, got {:.3}", rate);
+    }
+
+    #[test]
+    fn tall_grass_supplies_every_food_crop_for_a_new_survival_farm() {
+        use crate::item::{Item, MaterialId};
+        let reg = BlockRegistry::new();
+        let forage: Vec<_> = (0..8).map(|seed| reg.mine_drop_with_seed(TALL_GRASS, seed).item).collect();
+        for kind in [MaterialId::WheatSeeds, MaterialId::CornSeeds, MaterialId::Carrot, MaterialId::Potato] {
+            assert!(forage.contains(&Item::Material(kind)));
+        }
+        assert!(forage.contains(&Item::Block(TALL_GRASS)));
     }
 
     #[test]

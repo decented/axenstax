@@ -184,14 +184,14 @@ fn a_true_claim_on_a_break_or_a_use_is_ignored() {
         y: sp.player.pos.y,
         z: sp.player.pos.z,
         health: 20.0,
-        block_changes: vec![BlockChange::with_meta(x, y, z, block::TILLED_SOIL, 0)],
+        block_changes: vec![BlockChange::with_meta(x, y, z, block::AIR, 0)],
         mined: vec![MinedBlock { x, y, z, tool: WireItem::None }],
         edit_free: vec![true],
         ..Default::default()
     };
     harvest.c.transport.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::ClientInput, &packet));
     harvest.tick();
-    assert_eq!(harvest.block(ABOVE), block::TILLED_SOIL);
+    assert_eq!(harvest.block(ABOVE), block::AIR);
     assert!(harvest.c.inv.slots_iter().flatten().any(|stack| stack.item == mat(MaterialId::Wheat)));
 
     let mut rig = rig("claim-ignored-till");

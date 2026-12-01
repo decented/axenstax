@@ -283,17 +283,17 @@ fn a_joiners_crop_harvest_yields_by_the_shared_rules() {
     rig.world().set_block(FLOOR.0, FLOOR.1, FLOOR.2, block::TILLED_SOIL);
     rig.world().set_block(ABOVE.0, ABOVE.1, ABOVE.2, block::WHEAT_STAGE_3);
     let clock = rig.clock();
-    rig.mine(ABOVE, block::TILLED_SOIL, None);
+    rig.mine(ABOVE, block::AIR, None);
     let expected = crate::growth::crop_break(
         block::WHEAT_STAGE_3,
         crate::break_drops::drop_seed(clock, ABOVE.0, ABOVE.1, ABOVE.2),
-        true,
     )
     .unwrap();
     for stack in &expected.drops {
         assert_eq!(rig.granted(&stack.item), u32::from(stack.count), "{:?}", stack.item);
     }
-    assert_eq!(rig.world().get_block(ABOVE.0, ABOVE.1, ABOVE.2), block::TILLED_SOIL);
+    assert_eq!(rig.world().get_block(ABOVE.0, ABOVE.1, ABOVE.2), block::AIR);
+    assert_eq!(rig.world().get_block(FLOOR.0, FLOOR.1, FLOOR.2), block::TILLED_SOIL);
 }
 
 /// A vein origin (its own member) for `secret` at Satori depth.

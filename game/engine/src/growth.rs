@@ -253,36 +253,14 @@ where
     changes
 }
 
-/// What a broken crop block leaves behind + drops. Used by the
-/// survival break path (`game_loop.rs`).
-///
-/// Per Spec 16 / Phase 7:
-/// - Mature wheat (`WHEAT_STAGE_3`): 1 wheat + 1-3 seeds; reset to
-///   tilled soil so the player can re-plant immediately.
-/// - Mature carrot (`CARROT_STAGE_3`): 1-4 carrots (no separate seed —
-///   the carrot doubles as both); reset to tilled soil.
-/// - Mature potato (`POTATO_STAGE_3`): 1-4 potatoes; reset to tilled soil.
-/// - Immature crop (stages 0..=2): no drops; block becomes air (no
-///   tilled-soil revert — player must till again, mirroring Minecraft
-///   "wasted-crop" feel).
-/// - Anything else: returns `None` (caller falls through to the
-///   standard break path).
-///
-/// `rng_seed` is mixed into the drop-count roll so the same crop at the
-/// same position with the same world-secret produces a deterministic
-/// drop on every replay. Use the player's current tick + position as a
-/// per-call seed.
+/// The plant cell clears above its soil, except for regrowing papyrus.
 pub struct CropBreakResult {
     pub replacement: BlockId,
     pub drops: Vec<crate::item::ItemStack>,
 }
 
-/// `on_tilled` — whether the block beneath the crop is TILLED_SOIL. Wild flowers
-/// growing on grass and farmed flowers planted on tilled soil share the same
-/// mature block id, so the caller derives this from the world (the block at
-/// `y-1`). Field crops (wheat/carrot/…) always reset to tilled soil regardless;
-/// only the wild-or-farmed flowers branch on it (#16).
-pub fn crop_break(blk: BlockId, rng_seed: u64, on_tilled: bool) -> Option<CropBreakResult> {
+/// The player's tick and the cell position seed the harvest count.
+pub fn crop_break(blk: BlockId, rng_seed: u64) -> Option<CropBreakResult> {
     use crate::item::{ItemStack, MaterialId};
     // Drop-count roll. Range is inclusive on both ends.
     fn roll(seed: u64, min: u8, max: u8) -> u8 {
@@ -293,25 +271,25 @@ pub fn crop_break(blk: BlockId, rng_seed: u64, on_tilled: bool) -> Option<CropBr
 
     match blk {
         WHEAT_STAGE_3 => Some(CropBreakResult {
-            replacement: block::TILLED_SOIL,
+            replacement: block::AIR,
             drops: vec![
                 ItemStack::new_material(MaterialId::Wheat, 1),
                 ItemStack::new_material(MaterialId::WheatSeeds, roll(rng_seed, 1, 3)),
             ],
         }),
         CARROT_STAGE_3 => Some(CropBreakResult {
-            replacement: block::TILLED_SOIL,
+            replacement: block::AIR,
             drops: vec![ItemStack::new_material(MaterialId::Carrot, roll(rng_seed, 1, 4))],
         }),
         POTATO_STAGE_3 => Some(CropBreakResult {
-            replacement: block::TILLED_SOIL,
+            replacement: block::AIR,
             drops: vec![ItemStack::new_material(MaterialId::Potato, roll(rng_seed, 1, 4))],
         }),
         // Corn (Wave 28) — mature drops 1 ear + 1-3 seeds (wheat-style
         // seed-on-harvest so the player can replant without grinding for
         // seeds the same way they would for wheat).
         CORN_STAGE_3 => Some(CropBreakResult {
-            replacement: block::TILLED_SOIL,
+            replacement: block::AIR,
             drops: vec![
                 ItemStack::new_material(MaterialId::Corn, 1),
                 ItemStack::new_material(MaterialId::CornSeeds, roll(rng_seed, 1, 3)),
@@ -319,7 +297,7 @@ pub fn crop_break(blk: BlockId, rng_seed: u64, on_tilled: bool) -> Option<CropBr
         }),
         // Spec 23 — Papyrus Reed. Sugarcane-style auto-regrow: the root
         // stays planted, the top resets to stage 0. Drops 1-2 reeds.
-        // Distinct from the field crops (which break to TILLED_SOIL +
+        // Distinct from the field crops (which clear to air and
         // require explicit replanting) — papyrus is "wild" so the
         // riverbank-harvest loop feels loose. See spec §"Why
         // sugarcane-style regrowth".
@@ -328,45 +306,38 @@ pub fn crop_break(blk: BlockId, rng_seed: u64, on_tilled: bool) -> Option<CropBr
             drops: vec![ItemStack::new_material(MaterialId::PapyrusReed, roll(rng_seed, 1, 2))],
         }),
         // Spec 36 Phase 2 — mature fibre crops drop fibre + 1-2 seeds
-        // (wheat-style self-sustaining), reset to tilled soil.
+        // (wheat-style self-sustaining), clear the plant cell.
         COTTON_STAGE_3 => Some(CropBreakResult {
-            replacement: block::TILLED_SOIL,
+            replacement: block::AIR,
             drops: vec![
                 ItemStack::new_material(MaterialId::Cotton, 1),
                 ItemStack::new_material(MaterialId::CottonSeeds, roll(rng_seed, 1, 2)),
             ],
         }),
         HEMP_STAGE_3 => Some(CropBreakResult {
-            replacement: block::TILLED_SOIL,
+            replacement: block::AIR,
             drops: vec![
                 ItemStack::new_material(MaterialId::HempFibre, 1),
                 ItemStack::new_material(MaterialId::HempSeeds, roll(rng_seed, 1, 2)),
             ],
         }),
-        // Spec 35 farmable-flower follow-on (2026-05-28) — a mature flower
-        // drops the flower-block itself + 1-2 matching seeds. Wild flowers and
-        // farmed flowers share the same mature block id, so we branch on
-        // `on_tilled` (the block beneath): farmed (on tilled soil) resets to
-        // TILLED_SOIL for immediate replant; a wild flower on grass leaves AIR
-        // so the grass underneath stays a clean meadow instead of a stray
-        // tilled-soil scar (#16). `place_vegetation` refuses to place over
-        // tilled soil, so the farmed reset never gets re-flowered by world-gen.
+        // Harvesting a flower leaves the ground below intact.
         CORNFLOWER => Some(CropBreakResult {
-            replacement: if on_tilled { block::TILLED_SOIL } else { block::AIR },
+            replacement: block::AIR,
             drops: vec![
                 ItemStack::new_block(block::CORNFLOWER, 1),
                 ItemStack::new_material(MaterialId::CornflowerSeeds, roll(rng_seed, 1, 2)),
             ],
         }),
         FIELD_POPPY => Some(CropBreakResult {
-            replacement: if on_tilled { block::TILLED_SOIL } else { block::AIR },
+            replacement: block::AIR,
             drops: vec![
                 ItemStack::new_block(block::FIELD_POPPY, 1),
                 ItemStack::new_material(MaterialId::FieldPoppySeeds, roll(rng_seed, 1, 2)),
             ],
         }),
         BUTTERCUP => Some(CropBreakResult {
-            replacement: if on_tilled { block::TILLED_SOIL } else { block::AIR },
+            replacement: block::AIR,
             drops: vec![
                 ItemStack::new_block(block::BUTTERCUP, 1),
                 ItemStack::new_material(MaterialId::ButtercupSeeds, roll(rng_seed, 1, 2)),
@@ -1048,9 +1019,9 @@ mod tests {
     }
 
     #[test]
-    fn mature_wheat_breaks_to_tilled_soil_with_wheat_and_seeds() {
-        let result = crop_break(WHEAT_STAGE_3, 1234, true).expect("mature wheat must break");
-        assert_eq!(result.replacement, block::TILLED_SOIL);
+    fn mature_wheat_clears_the_plant_cell_with_wheat_and_seeds() {
+        let result = crop_break(WHEAT_STAGE_3, 1234).expect("mature wheat must break");
+        assert_eq!(result.replacement, block::AIR);
         assert_eq!(result.drops.len(), 2);
         match &result.drops[0].item {
             crate::item::Item::Material(m) => {
@@ -1071,8 +1042,8 @@ mod tests {
 
     #[test]
     fn mature_carrot_drops_carrots_only() {
-        let result = crop_break(CARROT_STAGE_3, 42, true).expect("mature carrot must break");
-        assert_eq!(result.replacement, block::TILLED_SOIL);
+        let result = crop_break(CARROT_STAGE_3, 42).expect("mature carrot must break");
+        assert_eq!(result.replacement, block::AIR);
         assert_eq!(result.drops.len(), 1);
         match &result.drops[0].item {
             crate::item::Item::Material(m) => {
@@ -1086,8 +1057,8 @@ mod tests {
 
     #[test]
     fn mature_potato_drops_potatoes_only() {
-        let result = crop_break(POTATO_STAGE_3, 7, true).expect("mature potato must break");
-        assert_eq!(result.replacement, block::TILLED_SOIL);
+        let result = crop_break(POTATO_STAGE_3, 7).expect("mature potato must break");
+        assert_eq!(result.replacement, block::AIR);
         assert_eq!(result.drops.len(), 1);
         let n = result.drops[0].count;
         assert!((1..=4).contains(&n));
@@ -1100,7 +1071,7 @@ mod tests {
             CARROT_STAGE_0, CARROT_STAGE_1, CARROT_STAGE_2,
             POTATO_STAGE_0, POTATO_STAGE_1, POTATO_STAGE_2,
         ] {
-            let result = crop_break(stage, 0, true).expect("immature crop must break");
+            let result = crop_break(stage, 0).expect("immature crop must break");
             assert_eq!(result.replacement, block::AIR);
             assert!(result.drops.is_empty(), "stage {stage} should drop nothing");
         }
@@ -1111,7 +1082,7 @@ mod tests {
         // Spec 23: sugarcane-style auto-regrow. The mature block
         // resets to PAPYRUS_STAGE_0 (root keeps growing) and drops
         // 1-2 reed materials.
-        let result = crop_break(PAPYRUS_STAGE_3, 99, true).expect("mature papyrus must break");
+        let result = crop_break(PAPYRUS_STAGE_3, 99).expect("mature papyrus must break");
         assert_eq!(result.replacement, PAPYRUS_STAGE_0);
         assert_eq!(result.drops.len(), 1);
         match &result.drops[0].item {
@@ -1124,8 +1095,8 @@ mod tests {
 
     #[test]
     fn papyrus_drop_count_is_deterministic_for_same_seed() {
-        let a = crop_break(PAPYRUS_STAGE_3, 555, true).unwrap();
-        let b = crop_break(PAPYRUS_STAGE_3, 555, true).unwrap();
+        let a = crop_break(PAPYRUS_STAGE_3, 555).unwrap();
+        let b = crop_break(PAPYRUS_STAGE_3, 555).unwrap();
         assert_eq!(a.drops[0].count, b.drops[0].count);
     }
 
@@ -1134,7 +1105,7 @@ mod tests {
         // Same penalty as the other field crops — clear-cutting an
         // immature reed costs the root.
         for stage in [PAPYRUS_STAGE_0, PAPYRUS_STAGE_1, PAPYRUS_STAGE_2] {
-            let result = crop_break(stage, 0, true).expect("immature papyrus must break");
+            let result = crop_break(stage, 0).expect("immature papyrus must break");
             assert_eq!(result.replacement, block::AIR);
             assert!(result.drops.is_empty(), "papyrus stage {stage} should drop nothing");
         }
@@ -1143,15 +1114,15 @@ mod tests {
     #[test]
     fn crop_break_returns_none_for_non_crops() {
         for blk in [block::AIR, block::DIRT, block::TILLED_SOIL, block::STONE] {
-            assert!(crop_break(blk, 0, true).is_none(), "non-crop {blk} should be None");
+            assert!(crop_break(blk, 0).is_none(), "non-crop {blk} should be None");
         }
     }
 
     #[test]
     fn crop_break_drop_count_is_deterministic_for_same_seed() {
         // Re-running with the same seed must produce the same drop count.
-        let a = crop_break(CARROT_STAGE_3, 555, true).unwrap();
-        let b = crop_break(CARROT_STAGE_3, 555, true).unwrap();
+        let a = crop_break(CARROT_STAGE_3, 555).unwrap();
+        let b = crop_break(CARROT_STAGE_3, 555).unwrap();
         assert_eq!(a.drops[0].count, b.drops[0].count);
     }
 
@@ -1180,13 +1151,13 @@ mod tests {
         assert_eq!(next_stage(COTTON_STAGE_2), Some(COTTON_STAGE_3));
         assert_eq!(next_stage(COTTON_STAGE_3), None);
         assert!(is_crop(HEMP_STAGE_2));
-        let r = crop_break(COTTON_STAGE_3, 7, true).expect("mature cotton breaks");
-        assert_eq!(r.replacement, block::TILLED_SOIL);
+        let r = crop_break(COTTON_STAGE_3, 7).expect("mature cotton breaks");
+        assert_eq!(r.replacement, block::AIR);
         assert!(r.drops.iter().any(|s| matches!(s.item,
             crate::item::Item::Material(crate::item::MaterialId::Cotton))));
         assert!(r.drops.iter().any(|s| matches!(s.item,
             crate::item::Item::Material(crate::item::MaterialId::CottonSeeds))));
-        let h = crop_break(HEMP_STAGE_3, 9, true).expect("mature hemp breaks");
+        let h = crop_break(HEMP_STAGE_3, 9).expect("mature hemp breaks");
         assert!(h.drops.iter().any(|s| matches!(s.item,
             crate::item::Item::Material(crate::item::MaterialId::HempFibre))));
     }
@@ -1216,40 +1187,25 @@ mod tests {
     #[test]
     fn mature_flower_drops_block_and_seeds() {
         // Mature cornflower → 1 CORNFLOWER block + 1-2 CornflowerSeeds +
-        // resets to TILLED_SOIL. Same shape as wheat.
-        let r = crop_break(CORNFLOWER, 7, true).expect("mature cornflower breaks");
-        assert_eq!(r.replacement, block::TILLED_SOIL);
+        // clears the plant cell, as wheat does.
+        let r = crop_break(CORNFLOWER, 7).expect("mature cornflower breaks");
+        assert_eq!(r.replacement, block::AIR);
         assert!(r.drops.iter().any(|s| matches!(&s.item,
             crate::item::Item::Block(b) if *b == CORNFLOWER)));
         assert!(r.drops.iter().any(|s| matches!(s.item,
             crate::item::Item::Material(crate::item::MaterialId::CornflowerSeeds))));
-        let p = crop_break(FIELD_POPPY, 11, true).expect("mature field poppy breaks");
+        let p = crop_break(FIELD_POPPY, 11).expect("mature field poppy breaks");
         assert!(p.drops.iter().any(|s| matches!(s.item,
             crate::item::Item::Material(crate::item::MaterialId::FieldPoppySeeds))));
-        let b = crop_break(BUTTERCUP, 13, true).expect("mature buttercup breaks");
+        let b = crop_break(BUTTERCUP, 13).expect("mature buttercup breaks");
         assert!(b.drops.iter().any(|s| matches!(s.item,
             crate::item::Item::Material(crate::item::MaterialId::ButtercupSeeds))));
     }
 
     #[test]
-    fn wild_flower_breaks_to_air_farmed_resets_to_soil() {
-        // #16 — wild + farmed flowers share a block id, so the substrate
-        // (`on_tilled`) decides the replacement. A wild flower mined out of a
-        // grass meadow must leave AIR (clean grass), not a stray tilled-soil
-        // scar; a farmed flower on tilled soil resets to soil for replanting.
-        for f in [CORNFLOWER, FIELD_POPPY, BUTTERCUP] {
-            let wild = crop_break(f, 7, false).expect("flower breaks");
-            assert_eq!(
-                wild.replacement, block::AIR,
-                "wild flower {f} on grass must break to AIR"
-            );
-            let farmed = crop_break(f, 7, true).expect("flower breaks");
-            assert_eq!(
-                farmed.replacement, block::TILLED_SOIL,
-                "farmed flower {f} on tilled soil resets to soil"
-            );
-            // Same drops either way — only the replacement block differs.
-            assert_eq!(wild.drops.len(), farmed.drops.len());
+    fn flower_harvest_leaves_air_for_replanting() {
+        for flower in [CORNFLOWER, FIELD_POPPY, BUTTERCUP] {
+            assert_eq!(crop_break(flower, 7).unwrap().replacement, block::AIR);
         }
     }
 
@@ -1264,7 +1220,7 @@ mod tests {
             FIELD_POPPY_STAGE_0, FIELD_POPPY_STAGE_1, FIELD_POPPY_STAGE_2,
             BUTTERCUP_STAGE_0, BUTTERCUP_STAGE_1, BUTTERCUP_STAGE_2,
         ] {
-            let r = crop_break(s, 1, true).expect("immature flower breaks");
+            let r = crop_break(s, 1).expect("immature flower breaks");
             assert!(r.drops.is_empty(), "stage {s} dropped {:?}", r.drops);
             assert_eq!(r.replacement, block::AIR);
         }
@@ -1276,8 +1232,8 @@ mod tests {
         // — Cornflower seeds must not equal Field Poppy seeds via the
         // MaterialId comparison, even though `crop_break` returns the
         // same shape for all three.
-        let c = crop_break(CORNFLOWER, 1, true).unwrap();
-        let p = crop_break(FIELD_POPPY, 1, true).unwrap();
+        let c = crop_break(CORNFLOWER, 1).unwrap();
+        let p = crop_break(FIELD_POPPY, 1).unwrap();
         let any_cornflower_seed = c.drops.iter().any(|s| matches!(s.item,
             crate::item::Item::Material(crate::item::MaterialId::CornflowerSeeds)));
         let any_poppy_seed = p.drops.iter().any(|s| matches!(s.item,
