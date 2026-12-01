@@ -77,7 +77,7 @@ If you swing a **wooden pickaxe** at **Iron Ore**, the ore breaks but **nothing 
 | **Water** | Oceans, caves, village wells, up to **Y 62**. You can swim and you can drown. | — | Non-solid — you swim through it |
 | **Tall Grass** | Wispy grass on grassland. | Any tool / fist | Itself |
 | **Glass** | See-through solid. Made by smelting sand. | Pickaxe | (see [Smelting](smelting.md)) |
-| **Torch** | A placed light source (light level 14). | Any | (see [Crafting](crafting.md)) |
+| **Torch** | A placed light source (light level 14). Its light reaches into a space you open beside it straight away, and a block you place in its way shades what is behind. | Any | (see [Crafting](crafting.md)) |
 | **Bed** | Right-click at **night** to sleep, skip to morning, and set your spawn. | Any | (3 wool + 3 planks — see [Crafting](crafting.md)) |
 
 > ⚠️ Watch your head under gravel and sand — break the bottom of a tall column and the whole thing drops on you.

@@ -357,8 +357,14 @@ pub fn relight_stamped(world: &mut World, registry: &BlockRegistry, changes: &[C
 }
 
 /// Spec 30 Phase F — apply lighting updates for a block place/break.
-/// Call after the world's block state has been mutated. Handles:
+/// Call after the world's block state has been mutated (`World::set_block`
+/// leaves the cell's light as it was). Handles, in this order:
 ///   * block-light removal if `prev_block` was an emitter,
+///   * block-light through the cell when its absorption changed (playtest
+///     2026-12-01): a cell that now lets more light through takes the light of
+///     its six neighbours (a stone broken beside a torch); one that lets less
+///     through is darkened and refilled, so light no longer leaks past a new
+///     wall,
 ///   * block-light propagation if `new_block` is an emitter,
 ///   * sky-light re-pass for the column if the block's opacity flipped.
 pub fn update_for_block_change(
@@ -368,10 +374,31 @@ pub fn update_for_block_change(
     new_block: BlockId,
     registry: &BlockRegistry,
 ) {
+    let old_level = world.block_light_at(pos.0, pos.1, pos.2);
     // Block-light: remove old emitter if any.
     let prev_emission = registry.light_emission(prev_block);
     if prev_emission > 0 {
         remove_block_light_at(world, pos, prev_emission, registry);
+    }
+    // Block-light through the cell itself.
+    let prev_absorption = registry.light_absorption(prev_block);
+    let new_absorption = registry.light_absorption(new_block);
+    if new_absorption < prev_absorption {
+        // Opened: the neighbours' light flows in and on, across chunk borders
+        // (the BFS is in world cells).
+        let mut queue: VecDeque<((i32, i32, i32), u8)> = VecDeque::new();
+        for &(dx, dy, dz) in &NEIGHBOURS {
+            let n = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+            let level = world.block_light_at(n.0, n.1, n.2);
+            if level > 1 {
+                queue.push_back((n, level));
+            }
+        }
+        bfs_propagate(world, &mut queue, registry, /* block_light */ true);
+    } else if new_absorption > prev_absorption && prev_emission == 0 && old_level > 0 {
+        // Closed: what reached the far side through this cell goes dark, and
+        // any other path refills it.
+        remove_block_light_at(world, pos, old_level, registry);
     }
     // Block-light: add new emitter if any.
     let new_emission = registry.light_emission(new_block);
@@ -408,8 +435,10 @@ pub fn update_for_block_change(
 /// pt1124 review 12 — relight a cell that a change from elsewhere rewrote (a
 /// joined client's received `BlockChange`, a joiner's edit on a lent world)
 /// when the old or the new block gives light: a torch another player broke, or
-/// one the server dropped, takes its light with it there too. Returns whether
-/// it relit, so the caller remeshes the sections the light reaches.
+/// one the server dropped, takes its light with it there too. Playtest
+/// 2026-12-01: also when the cell lets more or less light through than before
+/// (a stone another player broke beside a torch). Returns whether it relit, so
+/// the caller remeshes the sections the light reaches.
 pub fn relight_received_change(
     world: &mut World,
     pos: (i32, i32, i32),
@@ -417,7 +446,9 @@ pub fn relight_received_change(
     new_block: BlockId,
     registry: &BlockRegistry,
 ) -> bool {
-    if old_block == new_block || (registry.light_emission(old_block) == 0 && registry.light_emission(new_block) == 0) {
+    let emits = registry.light_emission(old_block) > 0 || registry.light_emission(new_block) > 0;
+    let absorption_changed = registry.light_absorption(old_block) != registry.light_absorption(new_block);
+    if old_block == new_block || !(emits || absorption_changed) {
         return false;
     }
     update_for_block_change(world, pos, old_block, new_block, registry);
@@ -553,7 +584,11 @@ mod tests {
         assert_eq!(w.block_light_at(6, 5, 5), 13, "the block alone leaves the light behind");
         assert!(relight_received_change(&mut w, (5, 5, 5), block::TORCH, block::AIR, &r));
         assert_eq!(w.block_light_at(6, 5, 5), 0, "relit: no light where the torch was");
-        assert!(!relight_received_change(&mut w, (9, 5, 5), block::AIR, block::STONE, &r), "no emitter, no relight");
+        // Playtest 2026-12-01: a received change that opens or closes a cell
+        // relights too (the light beside it flows in, or is cut off).
+        assert!(!relight_received_change(&mut w, (9, 5, 5), block::STONE, block::COBBLESTONE, &r), "opaque for opaque: nothing to relight");
+        w.set_block(9, 5, 5, block::STONE);
+        assert!(relight_received_change(&mut w, (9, 5, 5), block::AIR, block::STONE, &r), "a cell closed relights");
         // And a received torch lights.
         w.set_block(5, 5, 5, block::TORCH); // the change lands first, as the callers do
         assert!(relight_received_change(&mut w, (5, 5, 5), block::AIR, block::TORCH, &r));
@@ -723,5 +758,48 @@ mod tests {
         w.set_block_light_at(0, 5, 0, 0);
         w.set_sky_light_at(0, 5, 0, 4);
         assert_eq!(w.effective_light_at(0, 5, 0), 0);
+    }
+
+    /// Playtest 2026-12-01: breaking a plain block beside a torch left the cell
+    /// it opened dark (block light was touched only when an emitter came or
+    /// went). The second case breaks across a chunk border (x 15 | 16).
+    #[test]
+    fn breaking_a_block_beside_a_torch_lets_its_light_in() {
+        for x in [5, 15] {
+            let (mut w, r) = fresh();
+            w.set_block(x, 5, 5, block::TORCH);
+            w.set_block(x + 1, 5, 5, block::STONE);
+            propagate_block_light_from(&mut w, [(x, 5, 5)], &r);
+            assert_eq!(w.block_light_at(x + 1, 5, 5), 0, "precondition: the stone holds no light");
+            w.set_block(x + 1, 5, 5, block::AIR);
+            update_for_block_change(&mut w, (x + 1, 5, 5), block::STONE, block::AIR, &r);
+            assert_eq!(w.block_light_at(x + 1, 5, 5), 13, "torch at x {x}: the opened cell is lit");
+            assert_eq!(w.block_light_at(x + 2, 5, 5), 12, "torch at x {x}: and the light goes on through it");
+        }
+    }
+
+    /// The mirror: a stone placed in a lit 1x1 tunnel cuts the light off behind
+    /// it (it leaked through the new wall before). Also across a chunk border.
+    #[test]
+    fn placing_stone_in_a_lit_corridor_darkens_the_far_side() {
+        for t in [3, 14] {
+            let (mut w, r) = fresh();
+            for x in t - 1..=t + 10 {
+                for (dy, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    w.set_block(x, 5 + dy, 5 + dz, block::STONE);
+                }
+            }
+            w.set_block(t - 1, 5, 5, block::STONE);
+            w.set_block(t, 5, 5, block::TORCH);
+            propagate_block_light_from(&mut w, [(t, 5, 5)], &r);
+            assert_eq!(w.block_light_at(t + 3, 5, 5), 11, "precondition: the tunnel is lit");
+            w.set_block(t + 1, 5, 5, block::STONE);
+            update_for_block_change(&mut w, (t + 1, 5, 5), block::AIR, block::STONE, &r);
+            assert_eq!(w.block_light_at(t + 1, 5, 5), 0, "torch at x {t}: the new stone holds no light");
+            for x in t + 2..=t + 6 {
+                assert_eq!(w.block_light_at(x, 5, 5), 0, "torch at x {t}: light leaked past the new wall to x {x}");
+            }
+            assert_eq!(w.block_light_at(t, 5, 5), 14, "the torch itself stays lit");
+        }
     }
 }
