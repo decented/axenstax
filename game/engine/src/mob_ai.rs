@@ -14,6 +14,28 @@ use crate::world::World;
 
 /// Detection range for hostile mobs to notice the player.
 const DETECT_RANGE: f32 = 16.0;
+/// Playtest 12-01 (owner: "max a little faster than walk, so will catch if
+/// walking, but can easily sprint away") — a humanoid hostile chases at this
+/// many times the player's walk...
+const CHASE_OVER_WALK: f32 = 1.15;
+
+/// ...and never faster than halfway between the player's walk and sprint:
+/// the ground speed (b/s, after `entity::DRAG`) a Brigand, Marauder or
+/// Berserker chases at. It catches a walker and a sprinter pulls away.
+pub(crate) fn humanoid_chase_speed() -> f32 {
+    use crate::physics::{SPRINT_SPEED, WALK_SPEED};
+    (CHASE_OVER_WALK * WALK_SPEED).min((WALK_SPEED + SPRINT_SPEED) / 2.0)
+}
+
+/// Playtest 12-01 (owner: "bears only fight back") — a neutral hostile never
+/// picks a player of its own accord in the generic AI: its species AI decides
+/// whom it fights (`species_ai::dispatch_bears`: the player who hit it, or one
+/// near its cub), and only that player takes its contact hits
+/// (`combat::hostiles_in_reach`). Polar bears stay plainly hostile (no
+/// provocation memory of their own).
+pub(crate) fn is_neutral(kind: MobType) -> bool {
+    kind == MobType::Bear
+}
 /// Distance at which hostile mobs give up chasing.
 const LOSE_RANGE: f32 = 32.0;
 /// How close to target before considering "arrived".
@@ -234,7 +256,19 @@ pub fn tick_mob_ai_with_targets(
         }
         ai.ticks = ai.ticks.wrapping_add(1);
         let def = mob::mob_def(kind.0);
-        let speed_per_tick = def.speed / 20.0;
+        let mut speed_per_tick = def.speed / 20.0;
+        // Playtest 12-01 — a humanoid hostile chases at `humanoid_chase_speed`
+        // over the ground (the velocity set here loses `entity::DRAG` before
+        // the move) and never walks faster than it chases.
+        let chase_per_tick = if crate::brigand::Tier::from_mob_type(kind.0).is_some() {
+            let chase = humanoid_chase_speed() / 20.0 / crate::entity::DRAG;
+            speed_per_tick = speed_per_tick.min(chase);
+            chase
+        } else {
+            speed_per_tick
+        };
+        // A neutral hostile (a bear) seeks no player here (`is_neutral`).
+        let seeks_players = def.category == MobCategory::Hostile && !is_neutral(kind.0);
 
         // Swim-to-shore override. can_walk_to now refuses to step into
         // water, so a mob is only ever submerged via combat knockback or a
@@ -328,7 +362,7 @@ pub fn tick_mob_ai_with_targets(
 
                 if *timer == 0 {
                     // Hostile mobs: check for nearest player
-                    if def.category == MobCategory::Hostile {
+                    if seeks_players {
                         let (_, dist) = nearest_player(pos.0, &targets);
                         if dist < DETECT_RANGE {
                             updates.push((id, AiState::Chase, Vec3::ZERO));
@@ -404,7 +438,7 @@ pub fn tick_mob_ai_with_targets(
                 }
 
                 // Hostile mobs: periodically check for nearest player while wandering
-                if def.category == MobCategory::Hostile && ai.ticks % SCAN_INTERVAL == 0 {
+                if seeks_players && ai.ticks % SCAN_INTERVAL == 0 {
                     let (_, dist) = nearest_player(pos.0, &targets);
                     if dist < DETECT_RANGE {
                         updates.push((id, AiState::Chase, Vec3::ZERO));
@@ -413,6 +447,14 @@ pub fn tick_mob_ai_with_targets(
             }
 
             AiState::Chase => {
+                // A neutral mob left in Chase (an old state) calms down: its
+                // species AI does its fighting.
+                if is_neutral(kind.0) {
+                    vel.0.x = 0.0;
+                    vel.0.z = 0.0;
+                    updates.push((id, AiState::Idle { timer: 40 }, Vec3::ZERO));
+                    continue;
+                }
                 let (target_pos, dist) = nearest_player(pos.0, &targets);
                 let to_player = target_pos - pos.0;
 
@@ -430,7 +472,7 @@ pub fn tick_mob_ai_with_targets(
                 // melee reach and never walks the player backwards
                 // (`melee_approach_step`).
                 let dir = Vec3::new(to_player.x, 0.0, to_player.z).normalize_or_zero();
-                let step = melee_approach_step(pos.0, hitbox.width / 2.0, target_pos, speed_per_tick);
+                let step = melee_approach_step(pos.0, hitbox.width / 2.0, target_pos, chase_per_tick);
                 let new_vel = dir * step;
 
                 let next_pos = pos.0 + new_vel;
@@ -526,7 +568,7 @@ pub fn tick_mob_ai_with_targets(
                 // Hostile-mob priority: if a player is closer than the
                 // campfire (and within DETECT_RANGE), switch to Chase.
                 // Beacon held them in the area; the prey is the reward.
-                if def.category == MobCategory::Hostile {
+                if seeks_players {
                     let (_, player_dist) = nearest_player(pos.0, &targets);
                     if player_dist < DETECT_RANGE && player_dist < dist {
                         updates.push((id, AiState::Chase, Vec3::ZERO));
@@ -1310,12 +1352,12 @@ mod tests {
             ai.state = AiState::Chase;
         }
         tick_mob_ai(&mut ecs, &world, &reg, &[Vec3::new(3.0, 5.0, 0.0)]);
-        let ai = ecs.get::<&MobAi>(bear).unwrap();
-        assert!(matches!(ai.state, AiState::Chase),
-            "Bear must keep chasing through the ward, got {:?}", ai.state);
+        // Playtest 12-01 — a bear no longer chases in the generic AI (it is
+        // neutral: its species AI charges only a player who hit it), so what
+        // is left to pin is that it never flees the cat (+x).
         let vel = ecs.get::<&Velocity>(bear).unwrap();
-        assert!(vel.0.x < 0.0,
-            "Bear should still close in on the (warded) player at -x, got vx={}", vel.0.x);
+        assert!(vel.0.x <= 0.0,
+            "Bear must not flee the cat's ward, got vx={}", vel.0.x);
     }
 
     /// Playtest 2026-11-24 — every hostile chasing a player stops at the
@@ -1329,7 +1371,9 @@ mod tests {
         let reg = BlockRegistry::new();
         let hostiles: Vec<MobType> = crate::mob::MOBS
             .iter()
-            .filter(|d| d.category == MobCategory::Hostile)
+            // A neutral bear's charge is its species AI's (`species_ai`
+            // close_on, the same stop): the generic chase is not its.
+            .filter(|d| d.category == MobCategory::Hostile && !is_neutral(d.mob_type))
             .map(|d| d.mob_type)
             .collect();
         assert!(hostiles.len() >= 5, "the hostile roster: {hostiles:?}");
@@ -1351,7 +1395,7 @@ mod tests {
                 let moved = Vec3::new(ppos.x - start.x, 0.0, ppos.z - start.z).length();
                 assert!(moved <= 1e-4, "{kind:?} {label}: the player was shoved {moved} blocks");
                 let reach: Vec<hecs::Entity> =
-                    crate::combat::hostiles_in_reach(&ecs, ppos).iter().map(|c| c.mob).collect();
+                    crate::combat::hostiles_in_reach(&ecs, ppos, 0).iter().map(|c| c.mob).collect();
                 let at = ecs.get::<&entity::Position>(mob).unwrap().0;
                 assert!(reach.contains(&mob), "{kind:?} {label}: stopped out of melee reach at {at:?}");
             }
@@ -1402,7 +1446,7 @@ mod tests {
     #[test]
     fn a_hostile_on_a_ledge_above_still_comes_down_and_reaches_the_player() {
         let reg = BlockRegistry::new();
-        for def in crate::mob::MOBS.iter().filter(|d| d.category == MobCategory::Hostile) {
+        for def in crate::mob::MOBS.iter().filter(|d| d.category == MobCategory::Hostile && !is_neutral(d.mob_type)) {
             let mut world = World::new();
             stone_floor(&mut world, 4);
             // The ledge: one block up for every z < 0; its face is at z = 0.
@@ -1424,7 +1468,7 @@ mod tests {
             }
             let at = ecs.get::<&entity::Position>(mob).unwrap().0;
             let reach: Vec<hecs::Entity> =
-                crate::combat::hostiles_in_reach(&ecs, ppos).iter().map(|c| c.mob).collect();
+                crate::combat::hostiles_in_reach(&ecs, ppos, 0).iter().map(|c| c.mob).collect();
             let shoved = Vec3::new(ppos.x - start.x, 0.0, ppos.z - start.z).length();
             eprintln!("{:?}: shoved {shoved} blocks coming down", def.mob_type);
             assert!(reach.contains(&mob), "{:?} stayed out of reach at {at:?} (player {ppos:?})", def.mob_type);
@@ -1440,10 +1484,133 @@ mod tests {
             let moved = Vec3::new(ppos.x - down.x, 0.0, ppos.z - down.z).length();
             assert!(moved <= 1e-4, "{:?}: once down it still shoved the player {moved} blocks", def.mob_type);
             assert!(
-                crate::combat::hostiles_in_reach(&ecs, ppos).iter().any(|c| c.mob == mob),
+                crate::combat::hostiles_in_reach(&ecs, ppos, 0).iter().any(|c| c.mob == mob),
                 "{:?}: and stays in reach",
                 def.mob_type,
             );
         }
+    }
+
+    // ── Playtest 2026-12-01 (P2): chase speed, neutral bears ────────────────
+
+    /// A stone strip along +x (top at y 5), long enough for a chase.
+    fn chase_strip() -> World {
+        let mut w = World::new();
+        for x in -10..=220 {
+            for z in -3..=3 {
+                w.set_block(x, 4, z, STONE);
+            }
+        }
+        w
+    }
+
+    /// `ticks` of the shared mob phases (`sim_mobs::pre_pass`, `mob_ai`,
+    /// `physics`) at midnight: a `kind` chasing from x 0.5, one player `gap`
+    /// blocks ahead moving along +x at `player_speed` b/s. The mob's and the
+    /// player's x after each tick.
+    fn run_chase(kind: MobType, gap: f32, player_speed: f32, ticks: usize) -> (Vec<f32>, Vec<f32>) {
+        let world = chase_strip();
+        let reg = BlockRegistry::new();
+        let mut ecs = hecs::World::new();
+        let mob = entity::spawn_mob(&mut ecs, kind, Vec3::new(0.5, 5.0, 0.5));
+        ecs.get::<&mut MobAi>(mob).unwrap().state = AiState::Chase;
+        let mut p = Vec3::new(0.5 + gap, 5.0, 0.5);
+        let (mut mx, mut px) = (Vec::new(), Vec::new());
+        for _ in 0..ticks {
+            p.x += player_speed / 20.0;
+            crate::sim_mobs::pre_pass(&mut ecs, &[p], 0);
+            crate::sim_mobs::mob_ai(&mut ecs, &world, &reg, &[p], &[p]);
+            crate::sim_mobs::physics(&mut ecs, &world, &reg);
+            mx.push(ecs.get::<&entity::Position>(mob).unwrap().0.x);
+            px.push(p.x);
+        }
+        (mx, px)
+    }
+
+    const HUMANOID_HOSTILES: [MobType; 3] = [MobType::Brigand, MobType::Marauder, MobType::Berserker];
+
+    /// Playtest 12-01 (owner): brigands, marauders and berserkers chase at about
+    /// 1.15 x the player's walk, never more than halfway between walk and sprint.
+    /// Measured on the ground through the shared phases (drag included), with
+    /// the player kept well ahead.
+    #[test]
+    fn a_humanoid_hostile_chases_at_about_one_point_one_five_walk_never_past_halfway_to_sprint() {
+        let walk = crate::physics::WALK_SPEED;
+        let sprint = crate::physics::SPRINT_SPEED;
+        for kind in HUMANOID_HOSTILES {
+            let (mx, _) = run_chase(kind, 6.0, sprint, 120);
+            let speed = (mx[119] - mx[19]) / 5.0;
+            assert!(
+                speed >= 1.1 * walk && speed <= (walk + sprint) / 2.0 + 1e-3,
+                "{kind:?} chases at {speed} b/s (walk {walk}, sprint {sprint}, halfway {})",
+                (walk + sprint) / 2.0,
+            );
+        }
+    }
+
+    /// Playtest 12-01 (owner): "will catch if walking" — from 6 blocks behind a
+    /// walking player, every humanoid hostile reaches melee range within 20 s.
+    #[test]
+    fn a_walking_player_is_caught_by_every_humanoid_hostile() {
+        for kind in HUMANOID_HOSTILES {
+            let (mx, px) = run_chase(kind, 6.0, crate::physics::WALK_SPEED, 400);
+            let caught = mx.iter().zip(&px).position(|(m, p)| p - m < crate::combat::HOSTILE_MELEE_RANGE);
+            assert!(caught.is_some(), "{kind:?} never caught a walking player: gap {} after 20 s", px[399] - mx[399]);
+        }
+    }
+
+    /// Playtest 12-01 (owner): "can easily sprint away" — from 3 blocks ahead a
+    /// sprinting player gains at least half a block a second on every humanoid
+    /// hostile.
+    #[test]
+    fn a_sprinting_player_pulls_clearly_away_from_every_humanoid_hostile() {
+        for kind in HUMANOID_HOSTILES {
+            let (mx, px) = run_chase(kind, 3.0, crate::physics::SPRINT_SPEED, 100);
+            let gained = (px[99] - mx[99]) - 3.0;
+            assert!(gained >= 2.5, "{kind:?}: a sprinter gained only {gained} blocks in 5 s");
+        }
+    }
+
+    /// Playtest 12-01 (owner): bears only fight back. An idle or wandering bear
+    /// never starts a chase on its own, however close the player.
+    #[test]
+    fn a_bear_never_starts_a_chase_on_its_own() {
+        let mut world = World::new();
+        stone_floor(&mut world, 4);
+        let reg = BlockRegistry::new();
+        let mut ecs = hecs::World::new();
+        let bear = entity::spawn_mob(&mut ecs, MobType::Bear, Vec3::new(0.5, 5.0, 0.5));
+        ecs.get::<&mut MobAi>(bear).unwrap().state = AiState::Idle { timer: 0 };
+        for tick in 0..200 {
+            tick_mob_ai(&mut ecs, &world, &reg, &[Vec3::new(4.5, 5.0, 0.5)]);
+            let ai = ecs.get::<&MobAi>(bear).unwrap();
+            assert!(!matches!(ai.state, AiState::Chase), "tick {tick}: an unprovoked bear chases the player");
+        }
+    }
+
+    /// Playtest 12-01 (tester: a bear by the grave). A player back at their
+    /// grave 7 blocks from a bear is neither chased nor hit by it, over 30 s
+    /// of the generic AI, the species AI and physics.
+    #[test]
+    fn a_bear_leaves_a_player_at_their_grave_alone() {
+        let mut world = World::new();
+        stone_floor(&mut world, 4);
+        world.set_block(8, 5, 0, crate::block::GRAVE);
+        let reg = BlockRegistry::new();
+        let mut ecs = hecs::World::new();
+        let bear = entity::spawn_mob(&mut ecs, MobType::Bear, Vec3::new(0.5, 5.0, 0.5));
+        let player = Vec3::new(7.5, 5.0, 0.5);
+        let mut slot = crate::player_slot::PlayerSlot::new(0, player, 1.0);
+        let hp = slot.combat.health;
+        for tick in 0..600u64 {
+            tick_mob_ai(&mut ecs, &world, &reg, &[player]);
+            crate::species_ai::dispatch_bears(&mut ecs, &world, &[player], tick);
+            entity::tick_entities(&mut ecs, &world, &reg);
+            slot.player.pos = player;
+            crate::combat::tick_mob_attacks(&ecs, 0, &mut slot, crate::survival::Difficulty::Normal);
+            let ai = ecs.get::<&MobAi>(bear).unwrap();
+            assert!(!matches!(ai.state, AiState::Chase), "tick {tick}: the bear went for the player at the grave");
+        }
+        assert_eq!(slot.combat.health, hp, "the bear hurt the player at the grave");
     }
 }

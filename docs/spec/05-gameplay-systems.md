@@ -3191,11 +3191,13 @@ Hierarchical state machine per mob, ticked at 20 TPS:
 - **Idle**: Stand still for 60-160 ticks (3-8 seconds), then pick wander target.
 - **Wander**: Walk in a straight line toward a random point within 8 blocks. Return to Idle on arrival or if stuck (wall, cliff edge).
 - **Chase** (hostile only): Walk directly toward player. Triggered when player is within 16 blocks. Give up at 32 blocks.
+  - **Chase speed of the human raiders (playtest 2026-12-01, owner: "max a little faster than walk, so will catch if walking, but can easily sprint away").** A Brigand, Marauder or Berserker chases at `mob_ai::humanoid_chase_speed()` = min(1.15 x walk, halfway between walk and sprint) = **4.9645 b/s over the ground** (walk 4.317, sprint 5.612), and never wanders faster than it chases. The ground speed is what counts: the AI sets the velocity each tick and `entity::DRAG` (0.91) takes its share before the move, so the velocity set is that speed / 20 / 0.91. **Before:** the toml `speed` drove both wander and chase, so the ground speeds were Brigand 4.5 x 0.91 = **4.095** (below walk: it could never catch a walking player), Marauder **4.55**, Berserker **5.46** (a sprinter gained only 0.76 blocks in 5 s). So the Brigand and Marauder are now *faster* and the Berserker slower; a walker is caught by all three within 20 s from 6 blocks, a sprinter gains at least half a block a second (test-pinned in `mob_ai::tests`, through the shared `sim_mobs` phases). Other hostiles keep their toml speed.
+  - **Bears are neutral (playtest 2026-12-01, owner: "bears only fight back").** `mob_ai::is_neutral` (the Bear) never acquires a player in the generic AI (Idle, Wander or a campfire visit) and drops a Chase it is in. See §9.2 for whom it fights.
   - **Stops at the player's box (playtest 2026-11-24).** A chaser steps toward the player only until its box is `mob_ai::MELEE_CONTACT_GAP` (0.02 blocks) short of the player's, then holds there (still facing the player) while it is in melee reach, and steps again as soon as the player moves off. The step is `mob_ai::melee_approach_step`: the boxes are axis-aligned, so the stop line is the larger horizontal axis offset reaching the sum of the half-widths, and the last step is clamped to land on it (a diagonal approach stops on the box, not on a circle). It holds only where the mob could hit from: the player's feet level with the mob's or up to 1.8 above (`combat::in_melee_height`, the band `hostiles_in_reach` lands hits in). A mob on a ledge above the player keeps stepping, drops and attacks (while it is still above, its box overhanging the ledge, it can push the player 1.5 to 2.3 blocks across the drop, as before the fix; once down it holds: test-pinned, `a_hostile_on_a_ledge_above_still_comes_down_and_reaches_the_player`), and a player two or more blocks up is walked under as before. The shark's stop (`mob_ai::approach_step_to_box`) is not height-gated, as its bite ignores height. **What was wrong:** the chase walked on into the player at full speed every tick, and `entity::push_player_from_entities` (which moves only the player, out of any mob box it overlaps) carried the player backwards at the mob's speed. An unshielded player barely noticed, as each landed hit's knockback parted them; behind a raised shield (no knockback) the tester was walked back until something stopped them, though every frontal hit was blocked. The rule covers every mover that closes on a player: the generic Chase (every `MobCategory::Hostile` species), the hyena's Hunt and Aggro, the bear's Aggro and the shark's hunt (its horizontal advance; it still dives), in the one `sim_mobs` pass that standalone, lending and dedicated worlds all run. Every hostile stopped on the diagonal is still inside the 1.5-block hostile melee reach (the widest, the bear: (0.3 + 0.7 + 0.02) x sqrt 2 = 1.44; test-pinned). The shove itself is unchanged: a player who walks into a standing mob is still pushed out and the mob stays put. The goat's charge is a deliberate ram that knocks back and is not changed.
 
 Movement is direct-line (no A* pathfinding). Mobs follow terrain with 1-block step-up. Passive mobs avoid edges; hostile mobs drop up to 3 blocks.
 
-Speeds: Cow 0.7 b/s, Brigand 1.1 b/s, Chicken 0.5 b/s. (Tuned down for better feel.)
+Speeds: Cow 0.7 b/s, Brigand 1.1 b/s, Chicken 0.5 b/s. (Tuned down for better feel.) *As built the speeds are the `data/mobs/*.toml` values less drag (x 0.91 over the ground); the human raiders' chase is set by the rule above.*
 
 Scan interval: Hostile mobs check for player every 10 ticks (0.5s).
 
@@ -3230,7 +3232,7 @@ Entity hide distance: Entities within 0.5 blocks of camera are not rendered (pre
 
 **Entity health:** Health component (current, max, flash_timer, invincible_timer). Damage flash: all vertex normals overridden to [0,1,0] for 6 ticks (bright white flash). Invincibility: 10 ticks after being hit.
 
-**Hostile contact damage:** 3.0 damage when player within 1.5 blocks horizontally and overlapping vertically. Uses same invincibility/knockback system.
+**Hostile contact damage:** 3.0 damage when player within 1.5 blocks horizontally and overlapping vertically. Uses same invincibility/knockback system. **Playtest 2026-12-01 (owner, "lower early damage"):** a Brigand or Marauder hits for **2** (`combat::RAIDER_MELEE_DAMAGE`, per contact through `combat::hostile_melee_damage`; the shield's wear follows the same figure); every other hostile keeps the baseline 3 (Berserker, Bear, Polar Bear, Hyena share it, unchanged). After the difficulty table: Easy min(d/2 + 1, d) = 2 (was 2.5), Normal 2 (was 3), Hard 3 (was 4.5). A neutral bear is in reach only of the player it is angry with (`combat::hostiles_in_reach` takes the body's player slot).
 
 **Death & respawn:** Player dies at 0 HP → 40-tick delay (2 seconds) → auto-respawn at world spawn with full health. Dead entities despawned from ECS. *(Superseded: no timer, the player chooses Respawn, and the spot is the one rule of §6.7 item 5.)*
 
@@ -3722,6 +3724,22 @@ tension — they were already capable of chasing/hitting players on sight via th
 hostile AI before this fix; this wave's change is specifically "hitting one makes it
 beeline *you*," not "it was previously harmless.")
 
+**Bears only fight back (playtest 2026-12-01, owner).** A Bear stays `MobCategory::Hostile`
+(the night cap, knights, parrot alarms and the spawn mix are unchanged) but is **neutral**
+(`mob_ai::is_neutral`): the generic AI never sends it after a player, and its contact
+hits land only on the player it is angry with (`combat::hostiles_in_reach`, keyed by the
+body's player slot, on a standalone client, a lent world's local bodies and a joiner's
+server body alike). It is angry with (its `Aggro` state, `bear_ai::AGGRO_DURATION_TICKS`
+600 = 30 s, refreshed by each hit): **the player who hit it** (melee or a shot), and **a
+player within 6 blocks (`species_ai::CUB_GUARD_RADIUS`) of a bear cub within 16 blocks of
+it** (a Bear with `breeding::Baby`; no parent link is kept, and a cub picks no fight).
+*Nothing makes a bear cub yet, so the cub rule waits on cubs.* A bear whose attacker is
+not there (left, died, spawn-protected) is **not** turned on the nearest player: it holds
+still for what is left of its 30 s (the Hyena keeps the nearest-player fallback). No AI targets a grave; the tester's "bear
+by the grave" was the old generic chase plus a night bear that never left (it now leaves
+at dawn, §9.4). The **Polar Bear** has no provocation memory and stays plainly hostile
+(open question for the owner).
+
 ### 9.3 Pathfinding
 
 Pathfinding uses **A\* on the voxel grid** with modifications for the 3D block world:
@@ -3774,6 +3792,22 @@ Pathfinding uses **A\* on the voxel grid** with modifications for the 3D block w
 > until the column streams back in. Before this, such entities fell through the
 > missing terrain and were put back at y=80 in a loop, still ticked and
 > broadcast, and far hostiles filled the cap.
+>
+> **Dawn (playtest 2026-12-01, owner: "night mobs leave at dawn").** By day (the
+> effective day clock, `brigand::is_night_at` false) every living night spawn leaves
+> once its own delay after sunrise has passed: a fixed 0 to 599 ticks from its entity
+> id (`spawning::dawn_departures`, `DAWN_STAGGER_TICKS` 600), so they go one by one over
+> about 30 s, each with a puff of smoke where it stood (`sim_mobs::SimEvent::Departed`).
+> It is a plain despawn: no drops, no kill credit. Stateless, so a bed or `/time`
+> that moves the clock sends whoever's time has come. Only `NightSpawn` mobs go:
+> hideout brigands, raid and quest spawns carry no marker and stay, and a leashed
+> (`tether::Tethered`) or ridden night spawn stays. No night hostile can be named,
+> tamed or carry a player's item today (there is no name tag or mob pick-up), so those
+> exclusions have nothing to act on yet. `sim_mobs::dawn` runs every tick wherever the
+> night spawner runs (`SimSystem::MobSpawning`): a standalone game, a lent world's
+> server (the puffs reach the host's screen through the outbox), a dedicated server.
+> **Gap:** a joiner sees the mob vanish with no puff (the entity diff carries a bare
+> despawn; a puff for joiners needs a wire field).
 
 ### 9.5 Loot Tables
 

@@ -181,6 +181,54 @@ fn spawn_night_mob(ecs: &mut hecs::World, kind: MobType, pos: Vec3) {
     let _ = ecs.insert_one(id, entity::NightSpawn);
 }
 
+/// Playtest 12-01 (owner) — the span after sunrise (ticks) over which the
+/// night's hostiles leave: about 30 s.
+pub const DAWN_STAGGER_TICKS: u32 = 600;
+
+/// The first tick of the day (`brigand::is_night_at` turns false), the day
+/// clock's sunrise.
+fn sunrise_tick() -> u32 {
+    static SUNRISE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SUNRISE.get_or_init(|| (0..12_000u32).find(|&t| !crate::brigand::is_night_at(t)).unwrap_or(6_000))
+}
+
+/// When after sunrise (ticks, `0..DAWN_STAGGER_TICKS`) the night spawn `id`
+/// leaves: a fixed spread from its entity id, so they go one by one.
+fn dawn_delay(id: hecs::Entity) -> u32 {
+    let mut z = id.to_bits().get().wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) % u64::from(DAWN_STAGGER_TICKS)) as u32
+}
+
+/// Playtest 12-01 (owner: "night mobs leave at dawn") — by day (the
+/// effective day clock `world_time`, `brigand::is_night_at` false) every
+/// living night spawn ([`entity::NightSpawn`]) leaves once its own delay
+/// after sunrise has passed, spread over [`DAWN_STAGGER_TICKS`]. Stateless:
+/// a clock moved on by a bed or `/time` sends whoever's time has come. A
+/// leashed or ridden one stays; hideout and raid mobs carry no `NightSpawn`.
+/// (No night hostile can be named, tamed or pick up a player's item today.)
+/// Returns where each one stood, for its puff of smoke.
+pub fn dawn_departures(ecs: &mut hecs::World, world_time: u32) -> Vec<Vec3> {
+    if crate::brigand::is_night_at(world_time) {
+        return Vec::new();
+    }
+    let since = world_time.wrapping_sub(sunrise_tick());
+    let leaving: Vec<(hecs::Entity, Vec3)> = ecs
+        .query::<(&entity::Position, &entity::NightSpawn)>()
+        .without::<&crate::tether::Tethered>()
+        .without::<&entity::Ridden>()
+        .iter()
+        .filter(|(id, _)| !crate::combat::entity_is_dead(ecs, *id))
+        .filter(|(id, _)| since >= dawn_delay(*id))
+        .map(|(id, (p, _))| (id, p.0))
+        .collect();
+    for (id, _) in &leaving {
+        let _ = ecs.despawn(*id);
+    }
+    leaving.into_iter().map(|(_, p)| p).collect()
+}
+
 // Hotbar icon rendering moved to hud_ui.rs (egui-based).
 
 #[cfg(test)]
@@ -400,6 +448,47 @@ mod tests {
                 kind.0,
                 MobType::Brigand | MobType::Marauder | MobType::Bear | MobType::Hyena
             ), "night spawn produced unexpected mob {:?} post-cutover", kind.0);
+        }
+    }
+
+    /// Playtest 12-01 (owner): night spawns leave at sunrise, staggered over
+    /// about 30 s; a hideout brigand (no `NightSpawn`), a leashed night spawn
+    /// and a ridden one stay. Nobody leaves during the night.
+    #[test]
+    fn night_spawns_leave_at_sunrise_over_about_thirty_seconds_and_the_others_stay() {
+        let mut ecs = hecs::World::new();
+        let night: Vec<hecs::Entity> = (0..24)
+            .map(|i| {
+                let kind = if i % 3 == 0 { MobType::Bear } else { MobType::Brigand };
+                let id = entity::spawn_mob(&mut ecs, kind, Vec3::new(i as f32 * 2.0, 6.0, 0.5));
+                ecs.insert_one(id, entity::NightSpawn).unwrap();
+                id
+            })
+            .collect();
+        let hideout = entity::spawn_mob(&mut ecs, MobType::Brigand, Vec3::new(-4.0, 6.0, 0.5));
+        let leashed = entity::spawn_mob(&mut ecs, MobType::Brigand, Vec3::new(-8.0, 6.0, 0.5));
+        ecs.insert(leashed, (entity::NightSpawn, crate::tether::Tethered { target: crate::tether::TetherTarget::Post([0, 5, 0]) })).unwrap();
+        let ridden = entity::spawn_mob(&mut ecs, MobType::Bear, Vec3::new(-12.0, 6.0, 0.5));
+        ecs.insert(ridden, (entity::NightSpawn, entity::Ridden)).unwrap();
+        let sunrise = (0..12_000u32).find(|&t| !crate::brigand::is_night_at(t)).expect("a sunrise");
+        for t in (18_000..24_000).chain(0..sunrise) {
+            assert!(dawn_departures(&mut ecs, t).is_empty(), "a night spawn left at night (t {t})");
+        }
+        let mut left_by: Vec<(u32, usize)> = Vec::new();
+        let mut gone = 0;
+        for t in sunrise..sunrise + 700 {
+            let puffs = dawn_departures(&mut ecs, t);
+            gone += puffs.len();
+            left_by.push((t, gone));
+        }
+        assert!(night.iter().all(|&id| !ecs.contains(id)), "every night spawn left by 35 s after sunrise");
+        assert_eq!(gone, night.len(), "one puff for each that left");
+        let by = |dt: u32| left_by.iter().find(|(t, _)| *t == sunrise + dt).unwrap().1;
+        assert!(by(150) < night.len() / 2, "not all at once: {} gone 7.5 s after sunrise", by(150));
+        assert!(by(400) > 0 && by(400) < night.len(), "staggered: {} gone at 20 s", by(400));
+        assert_eq!(by(600), night.len(), "all gone by 30 s");
+        for (id, what) in [(hideout, "the hideout brigand"), (leashed, "the leashed one"), (ridden, "the ridden one")] {
+            assert!(ecs.contains(id), "{what} stayed");
         }
     }
 }

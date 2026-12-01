@@ -293,7 +293,7 @@ fn a_hostile_next_to_a_joiner_hurts_it_server_side_and_its_health_follows() {
         rig.at + Vec3::new(0.6, 0.0, 0.0);
     rig.tick(1);
     let raw = crate::survival::scale_mob_damage(
-        crate::combat::HOSTILE_MELEE_DAMAGE,
+        crate::combat::hostile_melee_damage(crate::mob::MobType::Brigand),
         rig.hs.server.difficulty,
     );
     let soaked = crate::armour::damage_after_armour(raw, 20);

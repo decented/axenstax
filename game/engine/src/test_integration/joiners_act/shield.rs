@@ -84,7 +84,8 @@ fn a_raised_joiner_shield_blocks_a_hostile_in_front_and_wears_through_the_server
     bite(&mut rig, brigand, true);
     assert_eq!(health(&rig), hp, "no damage from the front");
     assert_eq!(rig.hs.server.players[slot].combat.invincible_timer, 0, "and no i-frame window");
-    let raw = crate::survival::scale_mob_damage(crate::combat::HOSTILE_MELEE_DAMAGE, NORMAL);
+    // Playtest 12-01 — a brigand's hit is 2 (wear 3).
+    let raw = crate::survival::scale_mob_damage(crate::combat::hostile_melee_damage(MobType::Brigand), NORMAL);
     let wear = crate::shield::wear_for(raw);
     assert_eq!(shield_worn(&rig), vec![(crate::hands::Hand::Main, wear)], "one wearing block: 1 + floor(damage)");
     // The joiner's client says it wore its own; the server wears its copy.

@@ -34,6 +34,18 @@ const SWEEP_DAMAGE_FRACTION: f32 = 0.4;
 const SWING_MIN_DOT: f32 = 0.5;
 /// Baseline hostile-mob contact damage per hit.
 pub(crate) const HOSTILE_MELEE_DAMAGE: f32 = 3.0;
+/// Playtest 12-01 (owner, "lower early damage") — a Brigand's or Marauder's
+/// contact hit, the night raiders a new player meets first.
+pub(crate) const RAIDER_MELEE_DAMAGE: f32 = 2.0;
+
+/// A hostile's contact damage per hit before difficulty and armour: 2 for a
+/// Brigand or Marauder, the baseline 3 for every other hostile.
+pub(crate) fn hostile_melee_damage(kind: crate::mob::MobType) -> f32 {
+    match kind {
+        crate::mob::MobType::Brigand | crate::mob::MobType::Marauder => RAIDER_MELEE_DAMAGE,
+        _ => HOSTILE_MELEE_DAMAGE,
+    }
+}
 /// Baseline hostile-mob attack cooldown (1 second).
 #[allow(dead_code)]
 const HOSTILE_MELEE_COOLDOWN: u32 = 20;
@@ -1141,8 +1153,10 @@ pub(crate) fn despawn_one_dead(ecs: &mut hecs::World, entity: hecs::Entity) -> O
 /// `GameServer::tick` runs it on every joiner's server-held body, with the
 /// armour points the joiner's input reports. Returns the mobs whose hit
 /// LANDED (not merely in reach — the i-frame window can refuse one).
+#[allow(clippy::too_many_arguments)]
 pub fn hostile_melee_tick(
     ecs: &hecs::World,
+    slot: usize,
     player_pos: Vec3,
     player_vel: &mut Vec3,
     combat: &mut PlayerCombat,
@@ -1153,7 +1167,7 @@ pub fn hostile_melee_tick(
     if combat.dead {
         return Vec::new();
     }
-    let contacts = hostiles_in_reach(ecs, player_pos);
+    let contacts = hostiles_in_reach(ecs, player_pos, slot);
     land_hostile_contacts(&contacts, player_vel, combat, armour_points, difficulty, shield)
 }
 
@@ -1172,11 +1186,18 @@ pub struct MeleeContact {
 /// the mobs. On a lent world the server finds a local body's contacts after
 /// its entity physics and the host client lands them on its `PlayerSlot`
 /// (`sim_mobs::SimEvent::HostileContacts`).
-pub fn hostiles_in_reach(ecs: &hecs::World, player_pos: Vec3) -> Vec<MeleeContact> {
+///
+/// `slot` is the body's player slot: a neutral hostile (a bear,
+/// `mob_ai::is_neutral`) is in reach only of the player it is angry with
+/// (playtest 12-01, "bears only fight back").
+pub fn hostiles_in_reach(ecs: &hecs::World, player_pos: Vec3, slot: usize) -> Vec<MeleeContact> {
     let mut out = Vec::new();
     for (id, (pos, kind, _hitbox)) in ecs.query::<(&Position, &MobKind, &Hitbox)>().iter() {
         if entity_is_dead(ecs, id) { continue; }
         if mob::mob_def(kind.0).category != MobCategory::Hostile {
+            continue;
+        }
+        if crate::mob_ai::is_neutral(kind.0) && !angry_with(ecs, id, slot) {
             continue;
         }
         let to_player = player_pos - pos.0;
@@ -1186,6 +1207,14 @@ pub fn hostiles_in_reach(ecs: &hecs::World, player_pos: Vec3) -> Vec<MeleeContac
         }
     }
     out
+}
+
+/// Whether the neutral mob `id` is angry with the player in `slot` (a bear in
+/// its `Aggro` state for that player).
+fn angry_with(ecs: &hecs::World, id: hecs::Entity, slot: usize) -> bool {
+    ecs.get::<&crate::bear_ai::BearData>(id).is_ok_and(|d| {
+        matches!(d.state, crate::bear_ai::BearAiState::Aggro { attacker_pidx, .. } if attacker_pidx == slot)
+    })
 }
 
 /// The height band hostile melee reaches, `rise` being the player's feet above
@@ -1215,9 +1244,9 @@ pub fn land_hostile_contacts(
     if combat.dead {
         return landed;
     }
-    let raw = crate::survival::scale_mob_damage(HOSTILE_MELEE_DAMAGE, difficulty);
-    let damage = crate::armour::damage_after_armour(raw, armour_points);
     for c in contacts {
+        let raw = crate::survival::scale_mob_damage(hostile_melee_damage(c.kind), difficulty);
+        let damage = crate::armour::damage_after_armour(raw, armour_points);
         // The attacker's position is the body's less the offset the contact
         // carries (`to_player = player_pos - mob_pos`).
         if let Some(guard) = shield.guard
@@ -1245,13 +1274,14 @@ pub fn land_hostile_contacts(
 /// this to rally the player's tamed wolves into their revenge pivot.
 pub fn tick_mob_attacks(
     ecs: &hecs::World,
+    index: usize,
     slot: &mut crate::player_slot::PlayerSlot,
     difficulty: crate::survival::Difficulty,
 ) -> Vec<hecs::Entity> {
     if slot.combat.dead {
         return Vec::new();
     }
-    let contacts = hostiles_in_reach(ecs, slot.player.pos);
+    let contacts = hostiles_in_reach(ecs, slot.player.pos, index);
     land_mob_attacks(&contacts, slot, difficulty)
 }
 
@@ -2219,7 +2249,7 @@ mod tests {
         );
         slot.combat.dead = true;
         let start_health = slot.combat.health;
-        let landed = tick_mob_attacks(&ecs, &mut slot, crate::survival::Difficulty::Normal);
+        let landed = tick_mob_attacks(&ecs, 0, &mut slot, crate::survival::Difficulty::Normal);
         assert_eq!(slot.combat.health, start_health, "dead players take no damage");
         assert_eq!(slot.player.velocity, Vec3::ZERO);
         assert!(landed.is_empty(), "no attackers reported against a dead player");
@@ -2239,11 +2269,11 @@ mod tests {
             0, Vec3::new(0.0, 64.0, 0.0), 1.0,
         );
         let start_health = slot.combat.health;
-        let landed = tick_mob_attacks(&ecs, &mut slot, crate::survival::Difficulty::Normal);
+        let landed = tick_mob_attacks(&ecs, 0, &mut slot, crate::survival::Difficulty::Normal);
         assert!(slot.combat.health < start_health, "the near brigand's hit lands");
         assert_eq!(landed, vec![near], "only the mob that landed damage is reported");
         // Immediately again: i-frames block the hit → nothing reported.
-        let landed_again = tick_mob_attacks(&ecs, &mut slot, crate::survival::Difficulty::Normal);
+        let landed_again = tick_mob_attacks(&ecs, 0, &mut slot, crate::survival::Difficulty::Normal);
         assert!(landed_again.is_empty(), "i-frame-blocked hits are not reported");
     }
 
@@ -2353,17 +2383,50 @@ mod shield_block_tests {
         (ecs, e)
     }
 
+    /// Playtest 12-01 (owner) — brigands and marauders hit for 2 (was 3); every
+    /// other hostile keeps the baseline 3.
+    #[test]
+    fn brigands_and_marauders_hit_for_two_and_the_other_hostiles_for_three() {
+        for (kind, want) in [(MobType::Brigand, 2.0), (MobType::Marauder, 2.0), (MobType::Berserker, 3.0), (MobType::Hyena, 3.0)] {
+            let mut ecs = hecs::World::new();
+            entity::spawn_mob(&mut ecs, kind, Vec3::new(0.0, 64.0, 1.0));
+            let mut slot = crate::player_slot::PlayerSlot::new(0, Vec3::new(0.0, 64.0, 0.0), 1.0);
+            let hp = slot.combat.health;
+            tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
+            assert_eq!(hp - slot.combat.health, want, "{kind:?} at Normal");
+        }
+    }
+
+    /// Playtest 12-01 (owner) — a bear only fights back: beside a player it has
+    /// no quarrel with it does no harm, and it hurts only the player it is angry
+    /// with (the one who hit it).
+    #[test]
+    fn a_bear_hurts_only_the_player_it_is_angry_with() {
+        let mut ecs = hecs::World::new();
+        let bear = entity::spawn_mob(&mut ecs, MobType::Bear, Vec3::new(0.0, 64.0, 1.2));
+        let mut slot = crate::player_slot::PlayerSlot::new(0, Vec3::new(0.0, 64.0, 0.0), 1.0);
+        let hp = slot.combat.health;
+        tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
+        assert_eq!(slot.combat.health, hp, "an unprovoked bear beside the player does no harm");
+        crate::bear_ai::on_hit_by_player(&mut ecs.get::<&mut crate::bear_ai::BearData>(bear).unwrap(), 1);
+        tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
+        assert_eq!(slot.combat.health, hp, "a bear angry with player 1 leaves player 0 alone");
+        crate::bear_ai::on_hit_by_player(&mut ecs.get::<&mut crate::bear_ai::BearData>(bear).unwrap(), 0);
+        tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
+        assert!(slot.combat.health < hp, "a bear angry with this player hits it");
+    }
+
     #[test]
     fn a_hostile_in_front_is_blocked_with_no_damage_no_knockback_and_wear() {
         let (ecs, _) = brigand(true);
         let mut slot = guarded(RAISE_TICKS);
         let hp = slot.combat.health;
-        let landed = tick_mob_attacks(&ecs, &mut slot, NORMAL);
+        let landed = tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
         assert!(landed.is_empty(), "the mob landed nothing");
         assert_eq!(slot.combat.health, hp, "no damage");
         assert_eq!(slot.player.velocity, Vec3::ZERO, "no knockback");
         assert_eq!(slot.combat.invincible_timer, 0, "a block starts no i-frame window");
-        let raw = crate::survival::scale_mob_damage(HOSTILE_MELEE_DAMAGE, NORMAL);
+        let raw = crate::survival::scale_mob_damage(hostile_melee_damage(MobType::Brigand), NORMAL);
         assert_eq!(
             shield_durability(&slot),
             Some(crate::crafting::SHIELD_DURABILITY - crate::shield::wear_for(raw)),
@@ -2378,7 +2441,7 @@ mod shield_block_tests {
         let (ecs, mob) = brigand(false);
         let mut slot = guarded(RAISE_TICKS);
         let hp = slot.combat.health;
-        let landed = tick_mob_attacks(&ecs, &mut slot, NORMAL);
+        let landed = tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
         assert_eq!(landed, vec![mob]);
         assert!(slot.combat.health < hp);
         assert!(slot.player.velocity.length() > 0.0, "knocked back");
@@ -2391,11 +2454,11 @@ mod shield_block_tests {
         let (ecs, _) = brigand(true);
         let mut early = guarded(RAISE_TICKS - 1);
         let hp = early.combat.health;
-        tick_mob_attacks(&ecs, &mut early, NORMAL);
+        tick_mob_attacks(&ecs, 0, &mut early, NORMAL);
         assert!(early.combat.health < hp, "4 ticks: the hit lands");
         let mut ready = guarded(RAISE_TICKS);
         let hp = ready.combat.health;
-        tick_mob_attacks(&ecs, &mut ready, NORMAL);
+        tick_mob_attacks(&ecs, 0, &mut ready, NORMAL);
         assert_eq!(ready.combat.health, hp, "5 ticks: blocked");
     }
 
@@ -2404,12 +2467,12 @@ mod shield_block_tests {
         let (ecs, _) = brigand(true);
         let mut lowered = guarded(0);
         let hp = lowered.combat.health;
-        tick_mob_attacks(&ecs, &mut lowered, NORMAL);
+        tick_mob_attacks(&ecs, 0, &mut lowered, NORMAL);
         assert!(lowered.combat.health < hp, "a shield not raised protects nothing");
         let mut none = crate::player_slot::PlayerSlot::new(0, Vec3::new(0.0, 64.0, 0.0), 1.0);
         none.shield_ticks = 20;
         let hp = none.combat.health;
-        tick_mob_attacks(&ecs, &mut none, NORMAL);
+        tick_mob_attacks(&ecs, 0, &mut none, NORMAL);
         assert!(none.combat.health < hp, "no shield in either hand protects nothing");
     }
 
@@ -2420,7 +2483,7 @@ mod shield_block_tests {
         slot.offhand = Some(shield_item());
         slot.shield_ticks = RAISE_TICKS;
         let hp = slot.combat.health;
-        tick_mob_attacks(&ecs, &mut slot, NORMAL);
+        tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
         assert_eq!(slot.combat.health, hp);
         match slot.offhand.as_ref().map(|s| &s.item) {
             Some(crate::item::Item::Tool(t)) => assert!(t.durability < crate::crafting::SHIELD_DURABILITY, "the off-hand shield wore"),
@@ -2435,10 +2498,10 @@ mod shield_block_tests {
         let (ecs, _) = brigand(true);
         let mut slot = guarded(RAISE_TICKS);
         let hp = slot.combat.health;
-        let raw = crate::survival::scale_mob_damage(HOSTILE_MELEE_DAMAGE, NORMAL);
+        let raw = crate::survival::scale_mob_damage(hostile_melee_damage(MobType::Brigand), NORMAL);
         let mut clacks = 0;
         for _ in 0..40 {
-            tick_mob_attacks(&ecs, &mut slot, NORMAL);
+            tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
             slot.combat.tick_timers();
             clacks += slot.take_shield_clacks();
         }
@@ -2457,7 +2520,7 @@ mod shield_block_tests {
         let (ecs, _) = brigand(true);
         let mut slot = guarded(RAISE_TICKS);
         slot.inventory.set_slot(0, Some(ItemStack::new_tool(Tool { durability: 3, ..Tool::new(ToolType::Shield, ToolMaterial::Wood) })));
-        tick_mob_attacks(&ecs, &mut slot, NORMAL);
+        tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
         assert!(slot.inventory.slot(0).is_none(), "worn to nothing and gone");
         // With the shield gone the next hit lands.
         slot.combat.tick_timers();
@@ -2465,7 +2528,7 @@ mod shield_block_tests {
         for _ in 0..crate::shield::BLOCK_WINDOW_TICKS {
             slot.combat.tick_timers();
         }
-        tick_mob_attacks(&ecs, &mut slot, NORMAL);
+        tick_mob_attacks(&ecs, 0, &mut slot, NORMAL);
         assert!(slot.combat.health < hp, "no shield, no protection");
     }
 
@@ -2552,10 +2615,10 @@ mod shield_block_tests {
         let mut slot = guarded(RAISE_TICKS);
         slot.inventory.set_slot(0, Some(ItemStack::new_tool(Tool { durability: 1, ..Tool::new(ToolType::Shield, ToolMaterial::Wood) })));
         let hp = slot.combat.health;
-        assert!(tick_mob_attacks(&ecs, &mut slot, NORMAL).is_empty(), "blocked");
+        assert!(tick_mob_attacks(&ecs, 0, &mut slot, NORMAL).is_empty(), "blocked");
         assert!(slot.inventory.slot(0).is_none(), "and broken");
         assert_eq!(slot.combat.health, hp);
-        assert!(!tick_mob_attacks(&ecs, &mut slot, NORMAL).is_empty(), "the next hit lands");
+        assert!(!tick_mob_attacks(&ecs, 0, &mut slot, NORMAL).is_empty(), "the next hit lands");
         assert!(slot.combat.health < hp);
     }
 
@@ -2591,7 +2654,7 @@ mod shield_block_tests {
                 crate::mob_ai::tick_mob_ai(&mut ecs, &world, &reg, &[slot.player.pos]);
                 entity::tick_entities(&mut ecs, &world, &reg);
                 entity::push_player_from_entities(&ecs, &world, &reg, &mut slot.player.pos, &mut slot.player.velocity);
-                assert!(tick_mob_attacks(&ecs, &mut slot, NORMAL).is_empty(), "{label}: a hit landed");
+                assert!(tick_mob_attacks(&ecs, 0, &mut slot, NORMAL).is_empty(), "{label}: a hit landed");
                 clacks += u32::from(slot.take_shield_clacks());
                 slot.combat.tick_timers();
             }
@@ -2601,7 +2664,7 @@ mod shield_block_tests {
             assert_eq!(slot.combat.health, hp, "{label}: no damage");
             assert_eq!(slot.player.velocity, Vec3::ZERO, "{label}: no knockback");
             assert!(clacks >= 3, "{label}: the brigand kept attacking and the shield kept blocking ({clacks} blocks)");
-            let raw = crate::survival::scale_mob_damage(HOSTILE_MELEE_DAMAGE, NORMAL);
+            let raw = crate::survival::scale_mob_damage(hostile_melee_damage(MobType::Brigand), NORMAL);
             assert_eq!(
                 shield_durability(&slot),
                 Some(crate::crafting::SHIELD_DURABILITY - clacks as u16 * crate::shield::wear_for(raw)),

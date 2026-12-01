@@ -106,6 +106,9 @@ pub enum SimEvent {
     BabyBorn(crate::breeding::Born),
     /// A tamed parrot squawked an alarm (its cooldown is already set).
     ParrotAlarm { pet: hecs::Entity, pos: Vec3 },
+    /// Playtest 12-01 — a night hostile left at dawn from here (`dawn`): a
+    /// puff of smoke where it stood.
+    Departed { pos: Vec3 },
     /// A cell the mobs changed (a bear ate a crop): `block` is what is there now.
     CellChanged { x: i32, y: i32, z: i32, block: crate::block::BlockId },
     /// A local seat, steered.
@@ -403,6 +406,16 @@ pub fn species(
                 }
             }
         }
+    }
+}
+
+/// Playtest 12-01 (owner) — the night's hostiles leave at sunrise, one by one
+/// over about 30 s (`spawning::dawn_departures`), each as a
+/// [`SimEvent::Departed`]. Run every tick by whichever side runs the night
+/// spawner (`SimSystem::MobSpawning`), on the same effective day clock.
+pub fn dawn(ecs: &mut hecs::World, eff_world_time: u32, out: &mut SimEvents) {
+    for pos in crate::spawning::dawn_departures(ecs, eff_world_time) {
+        out.push(SimEvent::Departed { pos });
     }
 }
 

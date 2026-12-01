@@ -11,7 +11,7 @@ use crate::world::World;
 
 // Spec 05 Section 1.1 — speeds in blocks/second, converted to blocks/tick at 20 TPS
 pub(crate) const WALK_SPEED: f32 = 4.317;
-const SPRINT_SPEED: f32 = 5.612;
+pub(crate) const SPRINT_SPEED: f32 = 5.612;
 const SNEAK_SPEED: f32 = 1.295;
 const FLY_SPEED: f32 = 10.89;
 const FLY_SPRINT_SPEED: f32 = 21.78;

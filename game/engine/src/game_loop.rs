@@ -6059,6 +6059,10 @@ impl super::GameState {
                     }
                 }
                 SimEvent::CellChanged { x, y, z, .. } => self.rebuild_chunk_at(x, y, z),
+                SimEvent::Departed { pos } => {
+                    let seed = crate::death_drops::death_seed(pos, self.world_time) as u64;
+                    self.particles.burst_smoke(pos + glam::Vec3::Y, 6, seed);
+                }
                 SimEvent::Seat(seat) => {
                     let Some(p) = self.players.get_mut(seat.slot) else { continue };
                     // The seat it was steered as (a ride that ended since
@@ -7641,6 +7645,13 @@ impl super::GameState {
                 &player_positions,
             );
         }
+        // Playtest 12-01 — the night's hostiles leave at sunrise, a puff each
+        // (`sim_mobs::dawn`; a lent world's server runs it and sends the puffs).
+        if !joined && self.sim_runs(SimSystem::MobSpawning) {
+            let mut events = crate::sim_mobs::SimEvents::default();
+            crate::sim_mobs::dawn(&mut self.ecs, eff_world_time, &mut events);
+            self.apply_sim_events(events.take());
+        }
 
         // Spec 19 phase 4 — once-per-second sweep that spawns the initial
         // villager cohort for any village whose blocks are now loaded but
@@ -8787,7 +8798,7 @@ impl super::GameState {
                 if crate::places::boons::protects_body(&self.world.places, self.world.pace, seat.player.pos, self.tick_counter, seat.struck_hostile_tick) {
                     continue;
                 }
-                let attackers = crate::combat::tick_mob_attacks(&self.ecs, seat, difficulty);
+                let attackers = crate::combat::tick_mob_attacks(&self.ecs, i, seat, difficulty);
                 self.after_mob_attacks(i, attackers);
             }
         }

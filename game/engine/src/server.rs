@@ -2351,6 +2351,12 @@ impl GameServer {
                 &spawn_anchors,
             );
         }
+        // Playtest 12-01 — the night's hostiles leave at sunrise (`sim_mobs::dawn`).
+        if self.runs(SimSystem::MobSpawning) {
+            let mut dawn = crate::sim_mobs::SimEvents::default();
+            crate::sim_mobs::dawn(&mut self.ecs, eff_world_time, &mut dawn);
+            self.route_mob_events(dawn);
+        }
         let player_positions: Vec<Vec3> = self.players.iter().map(|sp| sp.player.pos).collect();
 
         // Falling blocks + water/leaf decay (every 4th tick = 5 Hz).
@@ -3437,7 +3443,7 @@ impl GameServer {
                     let meta = self.world.meta_at(x, y, z);
                     self.pending_block_changes.push(crate::protocol::BlockChange::with_meta(x, y, z, block, meta));
                 }
-                other @ (SimEvent::ParrotAlarm { .. } | SimEvent::Seat(_) | SimEvent::HostileContacts { .. } | SimEvent::Deaths(_) | SimEvent::Machines(_) | SimEvent::GateEntered { .. }) => {
+                other @ (SimEvent::ParrotAlarm { .. } | SimEvent::Departed { .. } | SimEvent::Seat(_) | SimEvent::HostileContacts { .. } | SimEvent::Deaths(_) | SimEvent::Machines(_) | SimEvent::GateEntered { .. }) => {
                     if self.lent {
                         self.sim_events.push(other);
                     }
@@ -3467,7 +3473,7 @@ impl GameServer {
                 {
                     continue;
                 }
-                let contacts = crate::combat::hostiles_in_reach(&self.ecs, sp.player.pos);
+                let contacts = crate::combat::hostiles_in_reach(&self.ecs, sp.player.pos, slot);
                 if !contacts.is_empty() {
                     self.sim_events.push(crate::sim_mobs::SimEvent::HostileContacts { slot, contacts });
                 }
@@ -3477,7 +3483,7 @@ impl GameServer {
             return;
         }
         let hostiles_attack = self.difficulty.rules().hostiles_attack;
-        for sp in &mut self.players {
+        for (slot, sp) in self.players.iter_mut().enumerate() {
             if !sp.server_simulated || !sp.is_present_and_alive() {
                 continue;
             }
@@ -3491,6 +3497,7 @@ impl GameServer {
                 let mut shield = sp.shield_ctx();
                 let landed = crate::combat::hostile_melee_tick(
                     &self.ecs,
+                    slot,
                     pos,
                     &mut sp.player.velocity,
                     &mut sp.combat,

@@ -62,12 +62,12 @@ There are **30 mobs** in Axe'n'Stax. Here's an honest thing worth knowing: almos
 Mobs come in two kinds under the hood: **passive** (won't start a fight) and **hostile** (will). Right now:
 
 - **Passive** mobs wander and idle. Most of them **flee** when you hit them — Cow, Chicken, Pig, Sheep, Horse, Rabbit, Goat, Squid, Nostrich, Fish, Glow Squid, Fox, Reindeer, Donkey, Mule, and Crab all bolt on the first hit. The exceptions that stand their ground are Wolf, Bee, Villager, Peddler, Knight, Cat, and Parrot.
-- **Hostile** mobs wander, then **chase** you when you get within their detection range.
+- **Hostile** mobs wander, then **chase** you when you get within their detection range. The **Bear** is the exception: it only fights back (see below).
 
 Where mobs come from:
 
 - **Daytime scatter** — passive livestock and wild animals appear as the world generates, weighted by biome.
-- **Night spawner** — needs night + darkness, and only ever produces **Brigand**, **Marauder**, **Bear**, and **Hyena**.
+- **Night spawner** — needs night + darkness, and only ever produces **Brigand**, **Marauder**, **Bear**, and **Hyena**. They **leave at dawn**: after sunrise they go one by one over about 30 seconds, each in a puff of smoke (no drops). Hideout brigands, raiders, and anything on a Lead stay.
 - **Structure spawns** — **Villagers**, **Knights**, and **Peddlers** come from villages; **Brigands**, **Marauders**, and **Berserkers** come from Brigand Hideouts.
 
 ---
@@ -141,7 +141,7 @@ Wild predators. These **chase you for real** when you get close enough.
 | **Polar Bear** | white | 35 (tanky) | **Snowy Tundra** | 1–3 **Bone**, 0–1 **Leather** |
 | **Shark** | slate grey | 30 | Deep **Ocean** (rare apex predator) | 1–2 **Shark Tooth** |
 
-**Bears** are slow to kill and hit hard — keep your distance and use knockback, or shoot from range. A **Bear** drops good bone and the odd hide of leather. Bears can genuinely **smell food**: a hungry Bear will walk to a nearby mature crop and eat it (reverting the block back to tilled soil), or break into an unguarded chest and steal a single food item. Keep your farm and stores out of Bear range, or fence them.
+**Bears only fight back.** A Bear leaves you alone unless you hit it (then it comes for you, and only you, for about 30 seconds) or you get within 6 blocks of a bear cub. Bears are slow to kill and hit hard, so if you do pick a fight, keep your distance and use knockback, or shoot from range. A **Bear** drops good bone and the odd hide of leather. Bears can genuinely **smell food**: a hungry Bear will walk to a nearby mature crop and eat it (reverting the block back to tilled soil), or break into an unguarded chest and steal a single food item. Keep your farm and stores out of Bear range, or fence them.
 
 **Hyenas** spawn in **packs of 2–4** (the pack spawning is live), and they're **very** fast. A single one is weak, but a pack can swarm you. Put your back to a wall and thin them out one at a time. Hyenas also run a real **lazy-day / hunting-night cycle** — lazy and low-threat by day, actively hunting once night falls.
 
@@ -160,6 +160,8 @@ Bandits. They spawn at **night** and from **Brigand Hideout** structures, and th
 | **Brigand** | brown | 16 | 16 blocks | Chases **only at night**; flees toward its hideout below 25% HP | 0–1 each of **Wool** / **Bread** / **Iron Ingot** |
 | **Marauder** | grey | 28 | 24 blocks | Chases **only at night**; **never flees** | 1–2 **Iron Ingot**, 0–1 **Bread**, 0–1 **Leather**, ~10% a random **Chainmail** piece |
 | **Berserker** | dark red | 45 | 32 blocks | **Always aggressive — day AND night**; never flees | 2–3 **Iron Ingot**, 1 **Brigand Chieftain Trophy** (always), 0–1 **Leather** |
+
+All three chase a little faster than you walk, so a walking player gets caught, but **sprinting** pulls you clearly away. A **Brigand** or **Marauder** hits for **2** (on Normal); a **Berserker** hits harder, for 3.
 
 The **Brigand** is the common raider — rush a lone one. The **Marauder** is the **only** source of **Chainmail** armour in the whole game (about a 1-in-10 chance of a single random piece per kill), so grind a few to kit out a set you can't craft any other way. The **Berserker** is boss-tier: it lives in a rare hideout, so you have to go hunt it out, and it'll come for you in broad daylight. Back off, pick your moment, and bring a good sword. Its **Brigand Chieftain Trophy** is guaranteed.
 
