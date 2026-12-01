@@ -192,7 +192,7 @@ palisade-corner torches do stand on blocks world-gen put beside them; world-gen 
 (rescanning whole loaded sections) would have dropped those plan torches at the first load of any saved village
 column. A pushed chunk is a joined client's, which runs no support pass. So a player's torch already floating in an
 old saved world falls at its next load; a world-gen one stays until something beside it changes. **Light on other machines** (review 12): a joined client relights a received change
-when the old or new block gives light, or the two let different amounts of light through
+when the old or new block gives light, or the two let different amounts of light through (§6.2.2 has the exact rule)
 (`lighting::relight_received_change`; the second since playtest 2026-12-01, §6.2.2) and redraws the sections round it; a
 lending host does the same for a joiner's edit and queues the sections round a dropped torch for redraw. Before,
 any torch another player broke (not only a support drop) left its light on a joined client.
@@ -1567,8 +1567,10 @@ held, then the refill, so light no longer leaks past a new wall; then the new em
 spreads (6.2.1). `World::set_block` leaves a cell's light as it was, which is what lets the
 closing case read the level the cell held. The callers already redraw the 3x3x3 chunks round the
 change. A received change (a joined client's, or a joiner's edit on a lent world) relights when
-the old or new block gives light **or** the two absorb differently
-(`lighting::relight_received_change`). Not changed: the sky-light re-pass on an opacity flip
+the old or new block gives light, **or** the change flips opacity (the sky re-pass, as a local
+edit), **or** the two absorb differently and the cell or a neighbour holds block light
+(`lighting::relight_received_change`; so water flowing through the dark is not relit or redrawn
+on every cell it fills). Not changed: the sky-light re-pass on an opacity flip
 still covers only the changed cell's own chunk column (6.2.3's re-pass, not the block-light
 rule above), so sky light that reached a cell from the neighbouring column is not restored by
 it, and sky light that passed through a newly closed cell into the next column stays there.

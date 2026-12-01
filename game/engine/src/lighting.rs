@@ -447,8 +447,17 @@ pub fn relight_received_change(
     registry: &BlockRegistry,
 ) -> bool {
     let emits = registry.light_emission(old_block) > 0 || registry.light_emission(new_block) > 0;
-    let absorption_changed = registry.light_absorption(old_block) != registry.light_absorption(new_block);
-    if old_block == new_block || !(emits || absorption_changed) {
+    let (old_abs, new_abs) = (registry.light_absorption(old_block), registry.light_absorption(new_block));
+    // An opacity flip re-runs the sky pass, as a local edit does. A smaller
+    // change (water coming or going: absorption 1 against air's 0) relights
+    // only where block light is: flowing water in the dark is not redrawn.
+    let opacity_flipped = (old_abs >= 15) != (new_abs >= 15);
+    let lit_here = || {
+        std::iter::once(&(0, 0, 0))
+            .chain(NEIGHBOURS.iter())
+            .any(|&(dx, dy, dz)| world.block_light_at(pos.0 + dx, pos.1 + dy, pos.2 + dz) > 0)
+    };
+    if old_block == new_block || !(emits || opacity_flipped || (old_abs != new_abs && lit_here())) {
         return false;
     }
     update_for_block_change(world, pos, old_block, new_block, registry);
@@ -589,6 +598,9 @@ mod tests {
         assert!(!relight_received_change(&mut w, (9, 5, 5), block::STONE, block::COBBLESTONE, &r), "opaque for opaque: nothing to relight");
         w.set_block(9, 5, 5, block::STONE);
         assert!(relight_received_change(&mut w, (9, 5, 5), block::AIR, block::STONE, &r), "a cell closed relights");
+        // Water flowing into a dark cell has nothing to relight (no redraw).
+        w.set_block(30, 5, 5, block::WATER);
+        assert!(!relight_received_change(&mut w, (30, 5, 5), block::AIR, block::WATER, &r), "dark water: no relight");
         // And a received torch lights.
         w.set_block(5, 5, 5, block::TORCH); // the change lands first, as the callers do
         assert!(relight_received_change(&mut w, (5, 5, 5), block::AIR, block::TORCH, &r));
