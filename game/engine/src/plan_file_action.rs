@@ -138,7 +138,7 @@ pub fn signed_in_now() -> Option<PublicKey> {
 }
 
 /// Decision 10 — the question a picker's worker asks immediately before its I/O: `ask` against what `watch`
-/// says now and the household at `paths` as it is then, under the household writers' lock, which it holds
+/// says now, the persona signed in now ([`signed_in_now`], S11b S11-06) and the household at `paths` as it is then, under the household writers' lock, which it holds
 /// while the I/O runs (a household change is ordered before or after it, never between). No lock, no I/O.
 pub fn gate(ask: Ask, watch: Watch, paths: AdminPaths) -> PlanGate {
     Box::new(move |io| {
@@ -146,7 +146,10 @@ pub fn gate(ask: Ask, watch: Watch, paths: AdminPaths) -> PlanGate {
         store
             .under_writers_lock(|store| {
                 let here = *watch.lock().unwrap_or_else(|e| e.into_inner());
-                still_holds(&ask, &here, store.household()).map(|()| io())
+                still_holds(&ask, &here, store.household())?;
+                // S11b (S11-06) — and the persona signed in now, not only as the game last published it: a
+                // sign-out or a sign-in since that frame stops the I/O.
+                still_holds(&ask, &Here { signed_in: signed_in_now(), ..here }, store.household()).map(|()| io())
             })
             .unwrap_or(Err(NOT_CHECKED))
     })
@@ -212,4 +215,22 @@ pub fn open_bytes(
     let mut admitted = crate::plan_file::admit(incoming).map_err(|r| r.words())?;
     admitted.plan.develop_state = develop_state;
     crate::drafting::hold_admitted(world, seat, admitted, outside, root, owner).map_err(|r| r.words())
+}
+
+/// S11b (S11-07) — the picked file's `read` reaches the game for local seat `ask.seat`: [`open_bytes`], kept in
+/// the stores (the folio) of the persona `here` says the seat plays as, the one just checked.
+#[allow(clippy::too_many_arguments)]
+pub fn open_picked(
+    world: &mut World,
+    seat: Seat<'_>,
+    table: Option<(i32, i32, i32)>,
+    read: Result<Vec<u8>, crate::plan_file::FileRefusal>,
+    ask: &Ask,
+    here: &Here,
+    household: &Household,
+    outside: &crate::plans_from_outside::Outside,
+    root: &Path,
+) -> Result<PlanData, &'static str> {
+    let owner = here.persona(ask.seat).map_or(Owner::SignedOut, |pk| Owner::Persona(pk.to_bytes()));
+    open_bytes(world, seat, table, read, ask, here, household, outside, root, owner)
 }

@@ -75,6 +75,25 @@ pub(crate) fn with_signed_in_persona<T>(persona: Option<&str>, f: impl FnOnce() 
     out
 }
 
+/// [`with_signed_in_persona`] for the rest of a scope: while the guard lives, this thread's reads answer
+/// with `persona`; dropped, the thread's previous answer is back.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn signed_in_as(persona: Option<&str>) -> SignedInAs {
+    SignedInAs(OWNER_PERSONA_OVERRIDE.with(|o| o.replace(Some(persona.map(str::to_string)))))
+}
+
+/// The guard [`signed_in_as`] returns.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) struct SignedInAs(Option<Option<String>>);
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl Drop for SignedInAs {
+    fn drop(&mut self) {
+        let prev = self.0.take();
+        OWNER_PERSONA_OVERRIDE.with(|o| *o.borrow_mut() = prev);
+    }
+}
+
 /// Map an optional persona pubkey to the **local-world storage namespace**.
 ///
 /// `None` or empty → the guest `"local"` bucket; otherwise the pubkey itself.

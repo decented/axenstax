@@ -80,13 +80,12 @@ impl GameState {
         let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
         let mode = self.play_mode;
         let root = crate::data_dir::data_root();
-        let owner = crate::plan_tables::seat_owner(ask.seat);
         let outside = self.outside_now();
         let Some(slot) = self.players.get_mut(ask.seat) else { return action::SOMEONE_ELSE_NOW.to_string() };
         // Review m2 — the table the seat's window is open on, if it still is (checked before payment).
         let table = slot.open_drafting.as_ref().map(|w| w.cell);
         let seat = Seat::local(slot, ask.seat, mode);
-        match action::open_bytes(&mut self.world, seat, table, read, &ask, &here, store.household(), &outside, &root, owner) {
+        match action::open_picked(&mut self.world, seat, table, read, &ask, &here, store.household(), &outside, &root) {
             Ok(_) => action::OPENED_FROM_FILE.to_string(),
             Err(why) => why.to_string(),
         }

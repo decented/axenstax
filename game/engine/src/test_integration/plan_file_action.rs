@@ -19,7 +19,7 @@ use crate::plan::PlanData;
 use crate::plan_copy::Seat;
 use crate::plan_file::{self, link_hash};
 use crate::plan_file_action::{
-    gate, open_bytes, open_request, save_request, Ask, Here, Way, LEFT_THAT_WORLD, NOT_AT_THE_TABLE, NO_PLANS_IN,
+    gate, open_bytes, open_picked, open_request, save_request, Ask, Here, Way, LEFT_THAT_WORLD, NOT_AT_THE_TABLE, NO_PLANS_IN,
     SOMEONE_ELSE_NOW,
 };
 use crate::plan_file_game::watch;
@@ -116,6 +116,8 @@ fn a_denied_file_action_and_a_stale_picker_result_change_nothing() {
     let _worlds = WorldsRootGuard::new("pfa-denied");
     let dir = root("pfa-denied");
     let mut h = Rigged::new("h3b2-denied");
+    // S11b (S11-06): the worker also asks who is signed in now; the child is, on this thread.
+    let _live = crate::save::signed_in_as(Some(&h.child.to_hex()));
     let me = h.me();
     let mut a = World::new();
     let plan = named_capture(&mut a, 0, 2, "Barn", &dir, me);
@@ -175,6 +177,8 @@ fn a_stale_export_writes_no_file() {
     let _worlds = WorldsRootGuard::new("pfa-stale-export");
     let dir = root("pfa-stale-export");
     let mut h = Rigged::new("h3b2-stale-export");
+    // S11b (S11-06): the worker also asks who is signed in now; the child is, on this thread.
+    let _live = crate::save::signed_in_as(Some(&h.child.to_hex()));
     let mut a = World::new();
     let plan = named_capture(&mut a, 0, 2, "Barn", &dir, h.me());
     let out = dir.join("out");
@@ -222,6 +226,8 @@ fn an_export_is_allowed_when_imports_are_restricted() {
     let _worlds = WorldsRootGuard::new("pfa-independent");
     let dir = root("pfa-independent");
     let mut h = Rigged::new("h3b2-independent");
+    // S11b (S11-06): the worker also asks who is signed in now; the child is, on this thread.
+    let _live = crate::save::signed_in_as(Some(&h.child.to_hex()));
     let mut a = World::new();
     let plan = named_capture(&mut a, 0, 2, "Barn", &dir, h.me());
     let (path, _) = file_of(&plan, &a, &dir, "in.axeplan");
@@ -439,4 +445,62 @@ fn export_is_never_gated_by_plans_from_outside() {
         .expect("an export is never gated by plans_from_outside");
     assert!(matches!(commit_plan(&target, &out, gate_out), FileDialogResult::PlanSaved(_)), "and written");
     assert_eq!(std::fs::read(&target).unwrap(), out);
+}
+
+/// S11b (S11-06) — the worker asks who is signed in now, not the game's last publish: the watch still says the
+/// child (the frame published it), but since then the child signed out, or the sibling signed in. The write
+/// is refused (no file created) and the read reads nothing. Control: still the child, the file is written.
+#[test]
+fn a_sign_out_after_the_frame_publish_stops_the_write() {
+    let _worlds = WorldsRootGuard::new("pfa-live-persona");
+    let dir = root("pfa-live-persona");
+    let mut h = Rigged::new("s11b-live-persona");
+    let mut a = World::new();
+    let plan = named_capture(&mut a, 0, 2, "Barn", &dir, h.me());
+    let (path, _) = file_of(&plan, &a, &dir, "in.axeplan");
+    let here = h.here();
+    let (ask_out, ask_in) = (here.ask(0, Way::Out), here.ask(0, Way::In));
+    let (child, sibling) = (h.child.to_hex(), h.sibling.to_hex());
+    let target = dir.join("out.axeplan");
+    let (bytes, _) = save_request(&plan, &a, ask_out, &here, h.rig.store.household(), watch(here), h.rig.paths.clone())
+        .expect("allowed at the press");
+    for now in [None, Some(sibling.as_str())] {
+        let seen = watch(here);
+        let _live = crate::save::signed_in_as(now);
+        let wrote = commit_plan(&target, &bytes, gate(ask_out, seen.clone(), h.rig.paths.clone()));
+        assert!(matches!(wrote, FileDialogResult::Refused(SOMEONE_ELSE_NOW)), "{now:?}: the write is refused");
+        assert!(!target.exists(), "{now:?}: no file written");
+        let read = read_plan(&path, gate(ask_in, seen, h.rig.paths.clone()));
+        assert!(matches!(read, FileDialogResult::Refused(SOMEONE_ELSE_NOW)), "{now:?}: nothing read");
+    }
+    let _live = crate::save::signed_in_as(Some(&child));
+    assert!(matches!(commit_plan(&target, &bytes, gate(ask_out, watch(here), h.rig.paths.clone())), FileDialogResult::PlanSaved(_)), "control");
+    assert!(target.exists());
+}
+
+/// S11b (S11-07) — an opened file is kept for the persona it was checked for: the game checked it signed out
+/// (the `Here` it read), and a sign-in published since says the child. The Plan is held as signed out, and the
+/// child's folio gains nothing.
+#[test]
+fn an_opened_file_is_kept_for_the_persona_it_was_checked_for() {
+    let _worlds = WorldsRootGuard::new("pfa-open-owner");
+    let dir = root("pfa-open-owner");
+    let mut h = Rigged::new("s11b-open-owner");
+    let mut a = World::new();
+    let plan = named_capture(&mut a, 0, 2, "Barn", &dir, h.me());
+    let (_, bytes) = file_of(&plan, &a, &dir, "barn.axeplan");
+    let here = Here { signed_in: None, ..h.here() };
+    let ask = here.ask(0, Way::In);
+    let mut b = World::new();
+    let mut s = seat();
+    let table = table_by(&mut b, &s);
+    s.inventory.set_slot(0, Some(paper(2)));
+    let pk = h.child.to_bytes();
+    let before = folio_bytes(&dir, &pk);
+    let _live = crate::save::signed_in_as(Some(&h.child.to_hex()));
+    let outside = crate::plans_from_outside::Outside::open();
+    let held = open_picked(&mut b, survival(&mut s), table, Ok(bytes), &ask, &here, h.rig.store.household(), &outside, &dir)
+        .expect("opened as checked: signed out");
+    assert_eq!(plans(&s), vec![held]);
+    assert_eq!(folio_bytes(&dir, &pk), before, "the child's folio gains nothing");
 }
