@@ -2923,13 +2923,10 @@ impl BlockRegistry {
         blocks.push(crop_flower("genesis:buttercup_stage_1", [0.78, 0.74, 0.36], TEX_BUTTERCUP_STAGE_1));
         blocks.push(crop_flower("genesis:buttercup_stage_2", [0.92, 0.84, 0.22], TEX_BUTTERCUP_STAGE_2));
 
-        // 171 — Spec 36 Fences mini-spec. Solid + opaque cube using
-        // TEX_OAK_PLANKS so it slots in next to plank buildings without
-        // a custom texture. v2 specs can subclass / re-texture per
-        // wood species; for the alpha there's one post.
+        // 171 — oak fence post. The openings let adjacent faces and light through.
         blocks.push(BlockDef {
             name: "genesis:fence_post",
-            solid: true, transparent: false, gravity: false,
+            solid: true, transparent: true, gravity: false,
             color: [0.62, 0.50, 0.32],
             tex_top: TEX_OAK_PLANKS,
             tex_bottom: TEX_OAK_PLANKS,
@@ -3073,25 +3070,18 @@ impl BlockRegistry {
         blocks.push(sail("genesis:sail_cyan", [0.22, 0.72, 0.78], TEX_SAIL_CYAN)); // 251
         blocks.push(sail("genesis:sail_magenta", [0.82, 0.27, 0.65], TEX_SAIL_MAGENTA)); // 252
 
-        // 253-258 — Per-wood-species fence posts (Fences v2 species
-        // slice, 2026-05-28). Same constructor as the canonical
-        // FENCE_POST = 171 (oak) but tinted with the species' colour.
-        // All reuse TEX_OAK_PLANKS for the face — the tint reads as
-        // the species without needing per-species plank textures.
-        // Texture pack work that diversifies plank textures is its
-        // own future polish; the recipe + species partition are the
-        // gameplay-level slice today.
-        let species_fence = |name: &'static str, color: [f32; 3]| BlockDef {
+        // 253–258 share their respective plank textures.
+        let species_fence = |name: &'static str, color: [f32; 3], texture| BlockDef {
             name,
-            solid: true, transparent: false, gravity: false,
-            color, tex_top: TEX_OAK_PLANKS, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_OAK_PLANKS,
+            solid: true, transparent: true, gravity: false,
+            color, tex_top: texture, tex_bottom: texture, tex_side: texture,
         };
-        blocks.push(species_fence("genesis:birch_fence_post", [0.92, 0.88, 0.72])); // 253
-        blocks.push(species_fence("genesis:spruce_fence_post", [0.55, 0.38, 0.22])); // 254
-        blocks.push(species_fence("genesis:jungle_fence_post", [0.72, 0.52, 0.30])); // 255
-        blocks.push(species_fence("genesis:acacia_fence_post", [0.85, 0.55, 0.20])); // 256
-        blocks.push(species_fence("genesis:dark_oak_fence_post", [0.35, 0.22, 0.12])); // 257
-        blocks.push(species_fence("genesis:rubber_fence_post", [0.46, 0.36, 0.28])); // 258
+        blocks.push(species_fence("genesis:birch_fence_post", [0.92, 0.88, 0.72], TEX_BIRCH_PLANKS)); // 253
+        blocks.push(species_fence("genesis:spruce_fence_post", [0.55, 0.38, 0.22], TEX_SPRUCE_PLANKS)); // 254
+        blocks.push(species_fence("genesis:jungle_fence_post", [0.72, 0.52, 0.30], TEX_JUNGLE_PLANKS)); // 255
+        blocks.push(species_fence("genesis:acacia_fence_post", [0.85, 0.55, 0.20], TEX_ACACIA_PLANKS)); // 256
+        blocks.push(species_fence("genesis:dark_oak_fence_post", [0.35, 0.22, 0.12], TEX_DARK_OAK_PLANKS)); // 257
+        blocks.push(species_fence("genesis:rubber_fence_post", [0.46, 0.36, 0.28], TEX_RUBBER_PLANKS)); // 258
 
         // 259 — Tent (2026-05-28). Solid + opaque canvas-dome cube;
         // first multi-block-décor primitive (v1 is single-cube; the

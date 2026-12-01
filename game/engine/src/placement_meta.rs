@@ -79,6 +79,7 @@ pub fn placement_meta(placed: BlockId, face: [i32; 3], fwd: glam::Vec3) -> Optio
             // geometry from live neighbours, so
             // they store no orientation meta.
             crate::block_shape::BlockShape::Pane
+            | crate::block_shape::BlockShape::Fence
             | crate::block_shape::BlockShape::Wall => 0,
             crate::block_shape::BlockShape::Door => {
                 // Bottom half: faces the player,

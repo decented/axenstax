@@ -503,7 +503,7 @@ fn shaped_block(
     use crate::block_shape::{self, BlockShape::*};
     let shape = block_shape::shape_of(id);
     let meta = match shape {
-        Pane | Wall => block_shape::CONN_W | block_shape::CONN_E,
+        Pane | Wall | Fence => block_shape::CONN_W | block_shape::CONN_E,
         Door | Button | Lever | Sign | ItemFrame => {
             crate::meta::with_facing(0, crate::meta::Facing::South)
         }

@@ -183,7 +183,7 @@ fn push_box(verts: &mut Vec<Vertex>, centre: Vec3, frame: Mat3, size: Vec3, pain
 }
 
 /// A box along the segment `a` to `b`, `LINE_THICKNESS` square.
-fn push_segment(verts: &mut Vec<Vertex>, a: Vec3, b: Vec3, paint: Paint) {
+fn push_segment(verts: &mut Vec<Vertex>, a: Vec3, b: Vec3, paint: Paint, thickness: f32) {
     let along = b - a;
     let len = along.length();
     if len < 1e-5 {
@@ -193,7 +193,18 @@ fn push_segment(verts: &mut Vec<Vertex>, a: Vec3, b: Vec3, paint: Paint) {
     let helper = if y.y.abs() > 0.95 { Vec3::X } else { Vec3::Y };
     let x = helper.cross(y).normalize();
     let z = x.cross(y);
-    push_box(verts, (a + b) * 0.5, Mat3::from_cols(x, y, z), Vec3::new(LINE_THICKNESS, len, LINE_THICKNESS), paint);
+    push_box(verts, (a + b) * 0.5, Mat3::from_cols(x, y, z), Vec3::new(thickness, len, thickness), paint);
+}
+
+/// A hemp Lead hangs slack near its anchor and draws taut as the animal follows.
+pub fn lead_vertices(start: Vec3, end: Vec3) -> Vec<Vertex> {
+    let mut verts = Vec::with_capacity(8 * 36);
+    let sag = (0.35 - start.distance(end) * 0.035).clamp(0.04, 0.35);
+    let paint = Paint { layer: crate::block::TEX_OAK_PLANKS, texel: (8, 8) };
+    for pair in line_points(start, end, sag, 8).windows(2) {
+        push_segment(&mut verts, pair[0], pair[1], paint, 0.055);
+    }
+    verts
 }
 
 /// The line from `tip` to the bobber and the bobber, as entity-pipeline vertices
@@ -205,7 +216,7 @@ pub fn build_vertices(tip: Vec3, view: &CastView) -> Vec<Vertex> {
     let string = centre_paint(crate::entity_model::TEX_ITEM_STRING);
     let points = line_points(tip, end, sag(tip.distance(end), view.hooked), LINE_SEGMENTS);
     for pair in points.windows(2) {
-        push_segment(&mut verts, pair[0], pair[1], string);
+        push_segment(&mut verts, pair[0], pair[1], string, LINE_THICKNESS);
     }
     let white = centre_paint(crate::entity_model::TEX_ITEM_WOOL);
     let red = centre_paint(crate::entity_model::TEX_ITEM_RED_DYE);

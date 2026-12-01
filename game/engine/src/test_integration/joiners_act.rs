@@ -1108,7 +1108,7 @@ fn a_joiners_lead_on_a_fence_post_ties_its_leashed_mob_there() {
     rig.tick(crate::hosted_server::INTERACT_COOLDOWN_TICKS);
     let out = rig.joiners[0].inbox.outcome(s);
     assert!(out.accepted, "tied to the post");
-    assert_eq!(out.consume_held, 1, "a Lead is used, as in single-player");
+    assert_eq!(out.consume_held, 0, "the attached Lead moves to the post");
     assert_eq!(out.kind, Some(InteractKind::LeadToPost { post }));
     assert_eq!(
         rig.ecs().get::<&crate::tether::Tethered>(cow).unwrap().target,

@@ -3240,6 +3240,19 @@ impl World {
         registry.is_solid(self.get_block(x, y, z))
     }
 
+    /// A shut pen boundary stops a walking animal, including its automatic step-up.
+    pub fn pen_boundary(&self, x: i32, y: i32, z: i32) -> bool {
+        let id = self.get_block(x, y, z);
+        crate::block::is_fence_post(id) || (crate::block_shape::shape_of(id) == crate::block_shape::BlockShape::FenceGate
+            && !crate::block_shape::is_open(self.meta_at(x, y, z)))
+    }
+
+    pub fn mob_solid(&self, x: i32, y: i32, z: i32, registry: &crate::block::BlockRegistry) -> bool {
+        let id = self.get_block(x, y, z);
+        registry.is_solid(id) && (crate::block_shape::shape_of(id) != crate::block_shape::BlockShape::FenceGate
+            || !crate::block_shape::is_open(self.meta_at(x, y, z)))
+    }
+
     /// F1 — the world-space solid collision boxes at a cell.
     ///
     /// - non-solid / AIR → empty (no collision);

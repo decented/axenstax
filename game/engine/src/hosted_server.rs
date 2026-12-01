@@ -4702,7 +4702,7 @@ impl HostedServer {
             return None;
         }
         sp.interact_cooldown = INTERACT_COOLDOWN_TICKS;
-        // BRIDGE (Mirror): the Lead in hand is the client's word (see
+        // BRIDGE (Mirror): the selected hand is the client's word (see
         // `run_joiner_interaction`).
         let actor = crate::mob_interact::Actor {
             owner_key: None,

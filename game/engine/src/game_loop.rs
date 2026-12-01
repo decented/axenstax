@@ -8588,7 +8588,10 @@ impl super::GameState {
         // Spec 36 Lead tether — runs AFTER the species AI so the override
         // wins on tethered mobs (slack ones keep their AI velocity).
         if self.sim_runs(SimSystem::Tethers) {
-            crate::sim_mobs::tethers(&mut self.ecs, &bodies);
+            let snapped = crate::sim_mobs::tethers(&mut self.ecs, &bodies);
+            if snapped {
+                self.toast = Some(("Lead snapped. Pick it up beside the animal.".into(), Instant::now() + Duration::from_secs(4)));
+            }
         }
 
         // Spec 26 — Builder NPC commission lifecycle. Drives pathfind +
@@ -15223,6 +15226,7 @@ impl super::GameState {
             // what is under the crosshair now (that is the press frame's question).
             // The press frame still runs the chain (a shield has no arm to take the
             // click), so raising is a latch the tick turns into `guarding`.
+            let fresh_use = !self.shield_press.contains_key(&pidx);
             let (hold, press) = self.shield_hold(pidx, intent);
             if press == crate::hands::Press::Idle {
                 self.shield_press.remove(&pidx);
@@ -15262,8 +15266,8 @@ impl super::GameState {
             // passive mob attaches it to the player (the mob now follows);
             // targeting a FENCE_POST transfers any of the player's
             // tethered mobs that's within reach of the post to a
-            // post-anchor (the mob now stays near the post). Both paths
-            // consume the Lead from inventory. Runs BEFORE the
+            // post-anchor (the mob now stays near the post). Only the initial
+            // attachment consumes a Lead. Runs BEFORE the
             // villager-dialogue branch so the Lead wins over the
             // talk-to-villager interaction when held.
             // MP-D2b — a right-click ON a mirrored mob (the crosshair is on
@@ -15289,6 +15293,7 @@ impl super::GameState {
             {
                 match click {
                     crate::remote_mobs::MirrorClick::Interact(kind) => {
+                        if matches!(kind, crate::protocol::InteractKind::LeadAttach | crate::protocol::InteractKind::LeadDetach) && !fresh_use { continue; }
                         self.players[pidx].place_cooldown = 8;
                         self.send_entity_interact(pidx, mob, kind, intent.sneak, hand);
                     }
@@ -15307,16 +15312,16 @@ impl super::GameState {
 
             // Review D2b B3 — a Lead on a fence post while joined: the mob it
             // holds lives in the server's world, under our server slot, so the
-            // transfer is the server's (`InteractKind::LeadToPost`); the Lead
-            // comes out of the hand only when it accepts.
+            // server transfers the attached Lead without spending another.
             if intent.place_block
                 && intent.cursor_captured
                 && self.players[pidx].place_cooldown == 0
                 && self.joined()
                 && let Some(pos) = self.players[pidx].target_block
                 && crate::block::is_fence_post(self.world.get_block(pos[0], pos[1], pos[2]))
+                && fresh_use
                 && self.players[pidx].held_for_use(hand)
-                    .is_some_and(|s| {
+                    .is_none_or(|s| {
                         s.item == crate::item::Item::Material(crate::item::MaterialId::Lead)
                     })
             {
@@ -15325,73 +15330,38 @@ impl super::GameState {
                 continue;
             }
 
-            let mut lead_consumed = false;
-            if intent.place_block
-                && intent.cursor_captured
-                && self.players[pidx].place_cooldown == 0
-            {
-                let holding_lead = self.players[pidx].held_for_use(hand)
-                    .map(|s| matches!(
-                        &s.item,
-                        crate::item::Item::Material(crate::item::MaterialId::Lead)
-                    ))
-                    .unwrap_or(false);
-                if holding_lead {
-                    let look_dir = self.players[pidx].camera.forward();
-                    let eye = self.players[pidx].player.eye_pos();
-                    // Path A — targeting a passive mob → attach
-                    // (`mob_interact::lead_attach`, shared with a joiner's
-                    // `EntityInteract` on the server, MP-D2b).
-                    let held = self.players[pidx].held_for_use(hand).map(|s| s.item.clone());
-                    let key = crate::tameable::local_owner_key(pidx);
-                    let actor = crate::mob_interact::Actor {
-                        owner_key: Some(&key),
-                        tether: crate::tether::TetherTarget::Player(pidx),
-                        who: crate::combat::Attacker::Local(pidx),
-                    };
-                    if let Some((target, Some(kind))) =
-                        crate::combat::find_attack_target(&self.ecs, eye, look_dir)
-                        && crate::mob_interact::lead_attach(
-                            &mut self.ecs,
-                            target,
-                            kind,
-                            held.as_ref(),
-                            &actor,
-                        )
-                        .is_some()
-                        {
-                            let _ = self.players[pidx].take_one_for(hand);
-                            self.audio.play_place();
-                            self.players[pidx].place_cooldown = 8;
-                            lead_consumed = true;
-                        }
-                    // Path B — targeting a FENCE_POST → transfer the closest
-                    // player-tethered mob (within reach) to a post anchor
-                    // (`mob_interact::lead_to_post`, shared with a joiner's
-                    // `LeadToPost` on the server, review D2b B3).
-                    if !lead_consumed
-                        && let Some(pos) = self.players[pidx].target_block
-                        && crate::mob_interact::lead_to_post(
-                            &mut self.ecs,
-                            &self.world,
-                            [pos[0], pos[1], pos[2]],
-                            held.as_ref(),
-                            &actor,
-                        )
-                        .is_some()
-                    {
-                        let _ = self.players[pidx].take_one_for(hand);
-                        self.audio.play_place();
-                        self.players[pidx].place_cooldown = 8;
-                        lead_consumed = true;
-                    }
+            if fresh_use && intent.place_block && intent.cursor_captured && self.players[pidx].place_cooldown == 0 && !self.joined() {
+                let slot = &self.players[pidx];
+                let held = slot.held_for_use(hand).map(|s| s.item.clone());
+                let lead = held == Some(crate::item::Item::Material(crate::item::MaterialId::Lead));
+                let actor = crate::mob_interact::Actor {
+                    owner_key: None,
+                    tether: crate::tether::TetherTarget::Player(pidx),
+                    who: crate::combat::Attacker::Local(pidx),
+                };
+                if let Some(post) = slot.target_block
+                    && crate::mob_interact::lead_to_post(&mut self.ecs, &self.world, post, held.as_ref(), &actor).is_some()
+                {
+                    self.audio.play_place();
+                    self.players[pidx].place_cooldown = 8;
+                    self.toast = Some(("Lead tied to the fence post.".into(), Instant::now() + Duration::from_secs(3)));
+                    continue;
+                }
+                if held.is_none() && slot.target_block.is_some_and(|[x, y, z]| crate::block::is_fence_post(self.world.get_block(x, y, z))) {
+                    self.toast = Some(("Walk your animal within four blocks, then use the post to tie its Lead.".into(), Instant::now() + Duration::from_secs(4)));
+                    self.players[pidx].place_cooldown = 8;
+                    continue;
+                }
+                if lead && let Some((target, Some(kind))) = crate::combat::find_attack_target(&self.ecs, slot.player.eye_pos(), slot.camera.forward())
+                    && crate::mob_interact::lead_attach(&mut self.ecs, target, kind, held.as_ref(), &actor).is_some()
+                {
+                    let _ = self.players[pidx].take_one_for(hand);
+                    self.audio.play_place();
+                    self.players[pidx].place_cooldown = 8;
+                    self.toast = Some(("Lead attached. Walk together, then use a fence post with an empty hand.".into(), Instant::now() + Duration::from_secs(5)));
+                    continue;
                 }
             }
-            if lead_consumed {
-                // Skip downstream right-click handlers — the Lead action ate this click.
-                continue;
-            }
-
             // P5 — feed an adult its breeding food to enter love mode. Two
             // in-love same-species adults nearby pair into a baby on the
             // breeding tick. Runs before the Lead-detach path so feeding wheat
@@ -15814,7 +15784,7 @@ impl super::GameState {
             // item also detaches so the player doesn't have to swap
             // hotbar slots first.
             let mut detached = false;
-            if intent.place_block
+            if fresh_use && intent.place_block
                 && intent.cursor_captured
                 && self.players[pidx].place_cooldown == 0
                 && !mob_refused
@@ -19846,6 +19816,21 @@ impl super::GameState {
                 let ch = light_at(crate::fishing_view::bobber_centre(tip, &c));
                 crate::entity_model::apply_light_channels(&mut line_v, ch);
                 entity_verts.extend(line_v);
+            }
+            for (_, (pos, tether, hitbox)) in self.ecs.query::<(&crate::entity::Position, &crate::tether::Tethered, &crate::entity::Hitbox)>().iter() {
+                let end = pos.0 + glam::Vec3::Y * (hitbox.height * 0.7);
+                if eye.distance_squared(end) > 96.0 * 96.0 { continue; }
+                let start = match tether.target {
+                    crate::tether::TetherTarget::Post([x, y, z]) =>
+                        glam::Vec3::new(x as f32 + 0.5, y as f32 + 0.8, z as f32 + 0.5),
+                    crate::tether::TetherTarget::Player(i) => {
+                        let Some(slot) = self.players.get(i) else { continue; };
+                        slot.player.eye_pos() + slot.camera.right() * 0.32 + slot.camera.forward() * 0.43 - glam::Vec3::Y * 0.42
+                    }
+                };
+                let mut rope = crate::fishing_view::lead_vertices(start, end);
+                crate::entity_model::apply_light_channels(&mut rope, light_at(end));
+                entity_verts.extend(rope);
             }
             self.renderer.upload_entity_vertices(pidx, &entity_verts);
         }
@@ -24761,8 +24746,7 @@ impl super::GameState {
     }
 
     /// Review D2b B3 — ask the server to tie our leashed mob nearest the fence
-    /// post at `post` to it (`InteractKind::LeadToPost`, a joiner); the Lead
-    /// comes out of the hand only on an accepted outcome.
+    /// post at `post` to it, moving the existing Lead.
     fn send_lead_to_post(&mut self, pidx: usize, post: [i32; 3], sneak: bool, hand: crate::hands::Hand) {
         self.send_interaction(pidx, None, 0, crate::protocol::InteractKind::LeadToPost { post }, sneak, hand);
     }

@@ -533,6 +533,7 @@ pub fn lead_attach(
     if held_material(held) != Some(MaterialId::Lead) || !crate::mob_uses::lead_attaches(kind) {
         return None;
     }
+    if ecs.get::<&Tethered>(target).is_ok_and(|t| t.target == actor.tether) { return None; }
     let _ = ecs.remove_one::<Tethered>(target);
     let _ = ecs.insert_one(target, Tethered { target: actor.tether });
     Some(Interaction::done(1, InteractNote::None))
@@ -556,8 +557,8 @@ pub fn lead_detach(
 
 /// Spec 36 — a Lead on a fence post: the actor's leashed mob nearest the
 /// post (within [`POST_TRANSFER_RADIUS`] blocks, horizontally) is tied to
-/// the post instead, and the Lead is used. `None` when `post` isn't a fence
-/// post, the hand holds no Lead, or no mob of the actor's is near enough.
+/// the post instead using the attached Lead. `None` when `post` is not a fence
+/// post, the hand holds another kind of item, or the actor has no animal nearby.
 /// Single-player's right-click and a joiner's `LeadToPost` (review D2b B3).
 pub fn lead_to_post(
     ecs: &mut hecs::World,
@@ -566,7 +567,7 @@ pub fn lead_to_post(
     held: Option<&Item>,
     actor: &Actor,
 ) -> Option<Interaction> {
-    if held_material(held) != Some(MaterialId::Lead)
+    if held.is_some() && held_material(held) != Some(MaterialId::Lead)
         || !crate::block::is_fence_post(world.get_block(post[0], post[1], post[2]))
     {
         return None;
@@ -584,7 +585,7 @@ pub fn lead_to_post(
     }
     let (mob, _) = best?;
     let _ = ecs.insert_one(mob, Tethered { target: TetherTarget::Post(post) });
-    Some(Interaction::done(1, InteractNote::None))
+    Some(Interaction::done(0, InteractNote::None))
 }
 
 /// How far (horizontally, in blocks) from a fence post a leashed mob may be
@@ -621,11 +622,11 @@ pub fn needs_animal_life(action: InteractKind) -> bool {
 pub fn accepted_cost(action: InteractKind) -> (u8, Vec<ItemStack>) {
     match action {
         // A tame takes the food whether the roll lands or not (`TameWary`).
-        InteractKind::Feed | InteractKind::Tame | InteractKind::LeadAttach | InteractKind::LeadToPost { .. } => (1, Vec::new()),
+        InteractKind::Feed | InteractKind::Tame | InteractKind::LeadAttach => (1, Vec::new()),
         InteractKind::Milk => (1, vec![ItemStack::new_material(MaterialId::MilkBucket, 1)]),
         InteractKind::LeadDetach => (0, vec![ItemStack::new_material(MaterialId::Lead, 1)]),
         // Shorn wool drops at the sheep as a world item; shears don't wear.
-        InteractKind::Shear | InteractKind::SitToggle | InteractKind::Mount => (0, Vec::new()),
+        InteractKind::Shear | InteractKind::SitToggle | InteractKind::Mount | InteractKind::LeadToPost { .. } => (0, Vec::new()),
     }
 }
 
@@ -709,7 +710,7 @@ mod tests {
 
     /// Review D2b B3 — the fence-post transfer (single-player's Path B and
     /// a joiner's `LeadToPost`): the actor's OWN leashed mob nearest the post
-    /// within 4 blocks is tied to it, a Lead used; someone else's leashed mob
+    /// within 4 blocks is tied to it for no extra Lead; someone else's leashed mob
     /// and a mob too far off are left alone; no post, no Lead: nothing.
     #[test]
     fn a_lead_on_a_fence_post_ties_the_actors_nearest_leashed_mob() {
@@ -728,10 +729,10 @@ mod tests {
         }
         assert!(lead_to_post(&mut ecs, &world, post, Some(&lead), &me).is_none(), "no post there yet");
         world.set_block(post[0], post[1], post[2], crate::block::OAK_FENCE_POST);
-        assert!(lead_to_post(&mut ecs, &world, post, None, &me).is_none(), "no Lead in hand");
-        let r = lead_to_post(&mut ecs, &world, post, Some(&lead), &me).expect("tied");
+        assert!(lead_to_post(&mut ecs, &world, post, Some(&mat(MaterialId::Bread)), &me).is_none());
+        let r = lead_to_post(&mut ecs, &world, post, None, &me).expect("tie the attached Lead with an empty hand");
         assert!(r.done);
-        assert_eq!(r.consume, 1);
+        assert_eq!(r.consume, 0);
         assert_eq!(ecs.get::<&Tethered>(near).unwrap().target, TetherTarget::Post(post));
         assert_eq!(ecs.get::<&Tethered>(nearer_but_theirs).unwrap().target, TetherTarget::Player(1));
         assert_eq!(ecs.get::<&Tethered>(far).unwrap().target, TetherTarget::Player(0));

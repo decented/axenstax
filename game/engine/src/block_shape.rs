@@ -76,6 +76,8 @@ pub enum BlockShape {
     /// only). `meta.facing` = the blocked axis (N/S vs E/W); `meta.state` bit 0
     /// = open. Right-click toggles open.
     FenceGate,
+    /// A timber post with two rails along each connected side.
+    Fence,
     /// Trapdoor: a thin panel. Closed → a flat lid at the bottom (or top, if
     /// `meta.state` bit 1 set) of the cell; open → a thin vertical flap against
     /// the `meta.facing` wall. `meta.state` bit 0 = open. Right-click toggles.
@@ -147,6 +149,7 @@ pub fn shape_of(id: BlockId) -> BlockShape {
         block::SNOW_LAYER => BlockShape::SnowLayer,
         block::STONE_SLAB => BlockShape::Slab,
         block::STONE_STAIRS => BlockShape::Stairs,
+        id if block::is_fence_post(id) => BlockShape::Fence,
         block::OAK_FENCE_GATE => BlockShape::FenceGate,
         block::OAK_TRAPDOOR => BlockShape::Trapdoor,
         block::GLASS_PANE | block::IRON_BARS => BlockShape::Pane,
@@ -187,7 +190,7 @@ pub fn is_signal_input(id: BlockId) -> bool {
 /// handed to `collision_aabbs`/`render_cuboids` is a `CONN_*` mask, not stored
 /// meta). The world + mesh layers branch on this to compute the mask.
 pub fn is_connecting(shape: BlockShape) -> bool {
-    matches!(shape, BlockShape::Wall | BlockShape::Pane)
+    matches!(shape, BlockShape::Wall | BlockShape::Pane | BlockShape::Fence)
 }
 
 /// Does a connecting block of `shape` join to the neighbour block `neighbour`?
@@ -200,6 +203,7 @@ pub fn connects(shape: BlockShape, neighbour: BlockId, registry: &block::BlockRe
     }
     let nshape = shape_of(neighbour);
     let same_family = match shape {
+        BlockShape::Fence => matches!(nshape, BlockShape::Fence | BlockShape::FenceGate),
         BlockShape::Wall => nshape == BlockShape::Wall,
         BlockShape::Pane => nshape == BlockShape::Pane,
         _ => false,
@@ -376,6 +380,27 @@ fn pane_cuboids(conn: u8) -> Vec<Aabb> {
         v.push(Aabb::new([0.5, 0.0, lo], [1.0, 1.0, hi]));
     }
     v
+}
+
+/// Posts carry two rails on each connected side. Animals cannot climb a pen.
+fn fence_cuboids(conn: u8, collision: bool) -> Vec<Aabb> {
+    let mut boxes = vec![Aabb::new([0.375, 0.0, 0.375], [0.625, 1.0, 0.625])];
+    for (bit, x0, z0, x1, z1) in [
+        (CONN_N, 0.4375, 0.0, 0.5625, 0.375),
+        (CONN_S, 0.4375, 0.625, 0.5625, 1.0),
+        (CONN_W, 0.0, 0.4375, 0.375, 0.5625),
+        (CONN_E, 0.625, 0.4375, 1.0, 0.5625),
+    ] {
+        if conn & bit == 0 { continue; }
+        if collision {
+            boxes.push(Aabb::new([x0, 0.0, z0], [x1, 1.0, z1]));
+        } else {
+            for y in [0.375, 0.75] {
+                boxes.push(Aabb::new([x0, y, z0], [x1, y + 0.125, z1]));
+            }
+        }
+    }
+    boxes
 }
 
 /// Wall geometry for a connection mask: a 0.5-wide central post (full height)
@@ -594,6 +619,7 @@ pub fn collision_aabbs(shape: BlockShape, m: u8) -> Vec<Aabb> {
         }
         // Connecting shapes: `m` is a CONN_* mask, not stored meta.
         BlockShape::Pane => pane_cuboids(m),
+        BlockShape::Fence => fence_cuboids(m, true),
         BlockShape::Wall => wall_cuboids(m),
         BlockShape::Door => {
             vec![door_box(meta::facing(m), is_open(m), door_hinge_right(m))]
@@ -629,6 +655,7 @@ pub fn render_cuboids(shape: BlockShape, m: u8) -> Vec<Aabb> {
         }
         // Connecting shapes: `m` is a CONN_* mask, not stored meta.
         BlockShape::Pane => pane_cuboids(m),
+        BlockShape::Fence => fence_cuboids(m, false),
         BlockShape::Wall => wall_cuboids(m),
         BlockShape::Door => {
             vec![door_box(meta::facing(m), is_open(m), door_hinge_right(m))]
@@ -734,6 +761,20 @@ mod tests {
             "render matches collision"
         );
         assert_eq!(shape_of(block::SNOW_LAYER), BlockShape::SnowLayer);
+    }
+
+    #[test]
+    fn all_woods_draw_two_rails_to_a_neighbour_and_use_their_plank_texture() {
+        let reg = block::BlockRegistry::new();
+        for &wood in block::ALL_WOOD_SPECIES {
+            let id = block::fence_post_for_species(wood);
+            assert_eq!(reg.tex_side(id), reg.tex_side(block::planks_block_for(wood)));
+            assert_eq!(shape_of(id), BlockShape::Fence);
+            assert!(connects(BlockShape::Fence, id, &reg));
+            assert!(connects(BlockShape::Fence, block::OAK_FENCE_GATE, &reg));
+            assert_eq!(render_cuboids(shape_of(id), 0).len(), 1);
+            assert_eq!(render_cuboids(shape_of(id), CONN_W | CONN_N).len(), 5);
+        }
     }
 
     #[test]
