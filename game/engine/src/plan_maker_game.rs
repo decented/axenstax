@@ -56,6 +56,8 @@ impl crate::GameState {
         if self.joined() {
             return MakerView::default();
         }
+        // S11b, S11-02 — a mark with no row here that signed this design is not shown (nor claimed).
+        let mark = plan_claim::shown_mark(&self.world.plan_tables, design.as_ref(), mark);
         let viewer = self.viewer_key(pidx);
         let lines = plan_claim::maker_lines_for(
             &self.world.plan_tables,

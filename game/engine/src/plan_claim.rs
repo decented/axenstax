@@ -85,6 +85,16 @@ pub fn mark_line(mark: &MarkKey) -> String {
     format!("Made by the hand of {}", crate::plan_mark::two_words(mark))
 }
 
+/// S11b, S11-02 (T8) — the mark an item or plaque of design `design` that carries `mark` is shown with: only a
+/// mark this world has a row for, signed over that same design (a row is checked as it arrives: a capture
+/// signs it, an import or a Plan file keeps only rows that check out). A key with no row behind it (a native
+/// world that passed through the web, which keeps no marks; a hand-edited save) shows as unmarked: no "Made by
+/// the hand of" line, no holder line and no claim. The key itself stays on the item: it is part of the item's
+/// identity (`plan::marker`), and it names nobody.
+pub fn shown_mark(tables: &PlanTables, design: Option<&DesignHash>, mark: Option<MarkKey>) -> Option<MarkKey> {
+    mark.filter(|key| tables.marks.get(key).is_some_and(|row| design == Some(&row.design_hash)))
+}
+
 /// Decision 2 — the maker lines for an item or plaque whose body has design hash `design` and which carries
 /// `mark`: the mark's two words, "Drawn here by <name>" when this world knows who first drew the design, and
 /// "<name> holds this mark" when someone has shown that mark is theirs. A design first drawn signed out shows

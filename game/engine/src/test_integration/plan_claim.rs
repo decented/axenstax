@@ -247,3 +247,55 @@ fn a_claim_of_a_mark_with_no_row_lands_under_the_bodys_design() {
     assert_eq!(w.plan_tables.makers[&hash].holds[&mark], npub_of(&pk));
     assert!(w.plan_tables.marks.is_empty(), "a claim writes no mark row");
 }
+
+/// S11b, S11-02 (T8) — a native world that passes through the web loses its marks: the web keeps no mark
+/// table (its import and export drop field 67), so back on native no row stands behind the key a Plan item
+/// or a plaque row still carries, and neither is shown with a mark (the maker lines, the holder line and the
+/// claim all read `plan_claim::shown_mark`). Controls: the same world exported natively keeps its row and
+/// shows the mark; a row signed over another design shows nothing.
+#[test]
+fn a_native_world_through_the_web_loses_its_item_and_plaque_marks() {
+    let _g = WorldsRootGuard::new("plan-claim-through-the-web");
+    let dir = root("through-the-web");
+    let pk = persona();
+    let mut h = fresh("a");
+    let a = capture(&mut h.server.world, 0, block::STONE, &dir, Owner::Persona(pk));
+    let key = a.mark.expect("marked");
+    let design = design_hash(&a);
+    let plaque = (40, 70, 40);
+    let mut row = crate::plan::ArchitectPlaqueData::from_plan(&a);
+    row.mark = Some(key);
+    h.server.world.architect_plaques.insert(plaque, row);
+    h.server.try_save().unwrap();
+    // The Plan in the saved bag (the rig's capture lands in a bag of its own).
+    let with_item = || {
+        let mut s = saved("a");
+        s.inventory = vec![crate::save::SavedSlot::Plan { data: a.clone() }];
+        s
+    };
+    let native = |save: crate::save::WorldSave| {
+        let bytes = crate::world_archive::pack_world_for_export(&WorldMeta::new("a"), save, &World::new(), &[]).unwrap();
+        let (_, incoming, _) = crate::world_archive::unpack_world_for_import(&bytes, &mut World::new()).unwrap();
+        let mut b = World::new();
+        plan_tables::restore(&mut b, &incoming);
+        (b, incoming)
+    };
+    // Control: native to native, the row comes too and the mark shows.
+    let (kept, _) = native(with_item());
+    assert_eq!(plan_claim::shown_mark(&kept.plan_tables, Some(&design), Some(key)), Some(key), "a native copy shows the mark");
+    assert_eq!(plan_claim::shown_mark(&kept.plan_tables, Some(&[9; 32]), Some(key)), None, "not on another design");
+    // Through the web: its import (and so its export) carries no mark table (`plan_tables::scrub_marks` on wasm).
+    let mut web = with_item();
+    web.plan_marks = None;
+    let (b, incoming) = native(web);
+    assert!(b.plan_tables.marks.is_empty(), "no row came back");
+    let item = match &incoming.inventory[..] {
+        [crate::save::SavedSlot::Plan { data }, ..] => data.clone(),
+        _ => panic!("the bag holds the Plan"),
+    };
+    assert_eq!(item.mark, Some(key), "the item still carries the key (it is part of its marker)");
+    assert_eq!(plan_claim::shown_mark(&b.plan_tables, Some(&design_hash(&item)), item.mark), None, "the item shows no mark");
+    let plaque_mark = incoming.architect_plaques.iter().find(|p| (p.x, p.y, p.z) == plaque).and_then(|p| p.chain.mark);
+    assert_eq!(plaque_mark, Some(key), "the plaque row still carries the key");
+    assert_eq!(plan_claim::shown_mark(&b.plan_tables, Some(&design), plaque_mark), None, "the plaque shows no mark");
+}
