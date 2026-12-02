@@ -188,7 +188,7 @@ pub async fn sign_admin_command<S: NostrSigner>(
         return Err(format!("unrecognised admin command: '{verb} {arg}'"));
     }
     let tag = Tag::parse(["cmd", verb, arg]).map_err(|e| e.to_string())?;
-    let server_npub = server.to_bech32().map_err(|e| e.to_string())?;
+    let Ok(server_npub) = server.to_bech32();
     let audience = Tag::parse(["server", &server_npub]).map_err(|e| e.to_string())?;
     EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), "")
         .tags([tag, audience])

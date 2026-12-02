@@ -707,8 +707,8 @@ impl JoinerSave {
             cursor: None,
             grid: Default::default(),
         };
-        for at in 0..36 {
-            w.inv.set_slot(at, self.slots[at].restore()?);
+        for (at, slot) in self.slots.iter().enumerate().take(36) {
+            w.inv.set_slot(at, slot.restore()?);
         }
         w.cursor = self.slots[36].restore()?;
         for r in 0..3 {

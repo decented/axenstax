@@ -210,7 +210,7 @@ pub fn encode_png(rgba: &[u8], w: u32, h: u32, posterize_bits: u8) -> Option<Vec
     }
     let bits = posterize_bits.clamp(1, 8);
     let mask: u8 = !((1u16 << (8 - bits)) as u8).wrapping_sub(1);
-    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0] & mask, p[1] & mask, p[2] & mask]).collect();
+    let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0] & mask, p[1] & mask, p[2] & mask]).collect();
     let img = image::RgbImage::from_raw(w, h, rgb)?;
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;

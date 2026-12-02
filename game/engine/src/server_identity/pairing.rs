@@ -143,7 +143,8 @@ async fn mint_and_store(
     let persisted = session.persist().await.map_err(|e| e.to_string())?;
     save_session(dir, &persisted)?;
     session.shutdown().await;
-    operator.to_bech32().map_err(|e| e.to_string())
+    let Ok(npub) = operator.to_bech32();
+    Ok(npub)
 }
 
 /// Interactive first-time pairing: generate a runtime key (if needed), show a

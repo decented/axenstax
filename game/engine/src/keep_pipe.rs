@@ -418,7 +418,7 @@ impl OutQueue {
         // One step: no sender can slip a frame in between the check and the add.
         let taken = self
             .queued
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |queued| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |queued| {
                 queued.checked_add(len).filter(|total| *total <= self.cap)
             })
             .is_ok();

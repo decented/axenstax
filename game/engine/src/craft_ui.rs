@@ -1548,9 +1548,8 @@ fn draw_placement_guide(
                             egui::vec2(3.0 * cell + 2.0 * gap, 3.0 * cell + 2.0 * gap),
                             egui::Sense::hover(),
                         );
-                        for r in 0..3 {
-                            for c in 0..3 {
-                                let slot = card.example_grid[r][c];
+                        for (r, row) in card.example_grid.iter().enumerate() {
+                            for (c, &slot) in row.iter().enumerate() {
                                 let cell_rect = egui::Rect::from_min_size(
                                     grid_rect.min + egui::vec2(c as f32 * (cell + gap), r as f32 * (cell + gap)),
                                     egui::vec2(cell, cell),

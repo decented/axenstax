@@ -3745,7 +3745,7 @@ fn gen_tall_grass() -> Vec<u8> {
     // (`item_model`) show just the blades; vertical bright-green strands are
     // the grass blades.
     fill_color(&mut px, 32, 60, 24);
-    for texel in px.chunks_exact_mut(4) {
+    for texel in px.as_chunks_mut::<4>().0 {
         texel[3] = 0;
     }
     // Vertical strands at x = 3, 7, 11 of varying height.
@@ -3887,7 +3887,7 @@ fn gen_torch() -> Vec<u8> {
     // `fs_main_cutout`) and the inventory icon (egui blends alpha) show just the
     // torch.
     fill_color(&mut px, 18, 14, 10);
-    for texel in px.chunks_exact_mut(4) {
+    for texel in px.as_chunks_mut::<4>().0 {
         texel[3] = 0;
     }
     // Wooden handle column (centre 2 pixels wide, lower 8 rows)

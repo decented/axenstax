@@ -200,7 +200,7 @@ fn surface_for(v: &Vertex, held: HeldItem) -> u32 {
 }
 
 fn skin_parts(mesh: &mut [Vertex], held: HeldItem) {
-    for face in mesh.chunks_exact_mut(6) {
+    for face in mesh.as_chunks_mut::<6>().0 {
         let layer = SURFACE + surface_for(&face[0], held);
         for (v, uv) in
             face.iter_mut()

@@ -488,14 +488,14 @@ impl Chunk {
     pub(crate) fn feed_wire_bytes(&self, mut sink: impl FnMut(&[u8])) {
         let mut buf = [0u8; 1024];
         for blocks in self.blocks.chunks(buf.len() / 2) {
-            for (out, block) in buf.chunks_exact_mut(2).zip(blocks) {
-                out.copy_from_slice(&block.to_le_bytes());
+            for (out, block) in buf.as_chunks_mut::<2>().0.iter_mut().zip(blocks) {
+                *out = block.to_le_bytes();
             }
             sink(&buf[..blocks.len() * 2]);
         }
         for words in self.placed.chunks(buf.len() / 8) {
-            for (out, word) in buf.chunks_exact_mut(8).zip(words) {
-                out.copy_from_slice(&word.to_le_bytes());
+            for (out, word) in buf.as_chunks_mut::<8>().0.iter_mut().zip(words) {
+                *out = word.to_le_bytes();
             }
             sink(&buf[..words.len() * 8]);
         }

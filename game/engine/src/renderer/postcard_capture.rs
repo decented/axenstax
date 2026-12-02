@@ -208,11 +208,11 @@ pub fn unpad_rows(data: &[u8], width: u32, height: u32, bytes_per_row: u32, bgra
         let start = y * bytes_per_row as usize;
         let Some(src) = data.get(start..start + row) else { break };
         if bgra {
-            for p in src.chunks_exact(4) {
+            for p in src.as_chunks::<4>().0 {
                 out.extend_from_slice(&[p[2], p[1], p[0], 255]);
             }
         } else {
-            for p in src.chunks_exact(4) {
+            for p in src.as_chunks::<4>().0 {
                 out.extend_from_slice(&[p[0], p[1], p[2], 255]);
             }
         }
