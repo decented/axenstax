@@ -129,8 +129,13 @@ pub fn may_mount(ecs: &hecs::World, mount: hecs::Entity) -> Result<(), MountRefu
 }
 
 /// Seat a rider on `mount` (checked with [`may_mount`]): it carries
-/// [`Ridden`], and the ride starts from a standstill.
+/// [`Ridden`], and the ride starts from a standstill. A cart's Gate run-up
+/// count starts again here (R-J3a-3), so a rider who gets on in the same tick
+/// another got off never inherits that rider's run-up (S11b, S12a-12).
 pub fn mount(ecs: &mut hecs::World, mount: hecs::Entity, ride: &mut RideState) {
+    if let Ok(mut cart) = ecs.get::<&mut crate::cart::CartData>(mount) {
+        cart.run_up = 0;
+    }
     let _ = ecs.insert_one(mount, Ridden);
     *ride = RideState::default();
 }

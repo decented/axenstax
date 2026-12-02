@@ -283,10 +283,6 @@ pub fn clear_line(world: &mut World, cell: Cell) -> Result<bool, LineRefusal> {
 /// rolled over, moving in towards the arch, when it enters the buffer for the ride to count.
 pub const RUN_UP_CELLS: u32 = 16;
 
-/// How far from the buffer the run-up is followed looking for its lamp. A run-up may be longer than
-/// [`RUN_UP_CELLS`]; its first cell is the one the Signal Lamp stands beside.
-pub const RUN_UP_SCAN: i32 = 64;
-
 /// D11 as one unit (R-J1a-1): the arch whose keystone is at `keystone`, laid out to carry a line. Made only by
 /// [`layout_of`]; the trigger (`cart::tick_carts`) reads the same value, so the lamp and the ride cannot
 /// disagree about where the run-up is.
@@ -359,8 +355,9 @@ pub fn layout_of(world: &World, keystone: Cell) -> Option<Layout> {
     if at(buffer) != crate::rail::TRACK {
         return None;
     }
-    let solids = crate::plan_wash::blocks();
-    if (1..KEYSTONE_ABOVE_BUFFER).any(|dy| solids.is_solid(at((bx, by + dy, bz)))) {
+    // R-J3a-2 — ANYTHING in the two interior cells (water, a torch, not only a solid block) takes the line
+    // out of work (S11b, S12a-10).
+    if (1..KEYSTONE_ABOVE_BUFFER).any(|dy| at((bx, by + dy, bz)) != block::AIR) {
         return None;
     }
     // The terminus: exactly one link, a flat one, which names the run-up's side.
@@ -381,7 +378,10 @@ pub fn layout_of(world: &World, keystone: Cell) -> Option<Layout> {
     let lamp_beside = |c: Cell| {
         [1, -1].into_iter().any(|side| at((c.0 + across.0 * side, c.1, c.2 + across.1 * side)) == block::SIGNAL_LAMP)
     };
-    for k in 1..=RUN_UP_SCAN {
+    // D11 sets a least length only (S11b, S12a-11): the run-up is followed, however long, until its lamp or
+    // until it stops being straight track (the first cell that is not track ends it, and the world's track is
+    // finite, so the walk ends).
+    for k in 1.. {
         let here = cell(k);
         if at(here) != crate::rail::TRACK {
             return None;

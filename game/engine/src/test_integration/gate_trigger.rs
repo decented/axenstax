@@ -452,6 +452,68 @@ fn mounting_a_moving_cart_starts_the_run_up_count_again() {
     assert_eq!(send(&mut w, &mut ecs, id, TOWARDS_THE_ARCH), vec![GateEntry { cart: id, keystone }], "ridden all the way");
 }
 
+/// S11b, S12a-12 — R-J3a-3: a dismount and a mount in one tick (no cart tick sees the cart empty) still start
+/// the count again. A ridden cart set off from the lamp's cell has counted 15 cells at run-up cell 1; its
+/// rider gets off and another gets on before the next tick, and the cart rolls on into the buffer: nothing
+/// is reported (the new rider has not ridden the run-up). The control: the same ride with no remount fires.
+#[test]
+fn a_remount_in_one_tick_starts_the_run_up_count_again() {
+    for remount in [true, false] {
+        let (mut w, mut ecs, keystone) = rig();
+        let id = cart_at(&mut w, &mut ecs, run_up(16), false, TOWARDS_THE_ARCH);
+        let mut ride = crate::riding::RideState::default();
+        crate::riding::mount(&mut ecs, id, &mut ride);
+        let mut got = Vec::new();
+        let mut swapped = false;
+        for _ in 0..RIDE_TICKS {
+            got.extend(cart::tick_carts(&mut ecs, &mut w));
+            if !swapped && data(&ecs, id).cell == run_up(1) {
+                swapped = true;
+                assert!(data(&ecs, id).run_up >= 15, "the first rider has counted the run-up");
+                if remount {
+                    crate::riding::unmount(&mut ecs, id, &mut ride);
+                    let mut next = crate::riding::RideState::default();
+                    crate::riding::mount(&mut ecs, id, &mut next);
+                }
+            }
+            if data(&ecs, id).speed <= 0.0 {
+                break;
+            }
+        }
+        assert!(swapped, "the cart reached run-up cell 1");
+        assert_eq!(data(&ecs, id).cell, BUFFER, "the cart rolled into the buffer (remount {remount})");
+        if remount {
+            assert!(got.is_empty(), "a rider who got on at run-up cell 1 has not ridden the run-up");
+        } else {
+            assert_eq!(got, vec![GateEntry { cart: id, keystone }], "the control: ridden all the way, it fires");
+        }
+    }
+}
+
+/// S11b, S12a-11 — D11 sets a run-up's least length, not a greatest: a straight run-up of 70 cells, the lamp
+/// beside its 70th (no lamp at 16), is a valid layout of 70 cells, and a ridden cart from the lamp's cell
+/// fires once.
+#[test]
+fn a_long_run_up_works() {
+    let (mut w, mut ecs, keystone) = rig();
+    let (bx, by, bz) = BUFFER;
+    w.set_block(bx + 1, by, bz - 16, block::AIR);
+    for k in 17..=70 {
+        let (x, y, z) = run_up(k);
+        w.set_block(x, y, z, crate::rail::TRACK);
+    }
+    w.set_block(bx + 1, by, bz - 70, block::SIGNAL_LAMP);
+    assert_eq!(
+        gates::layout_of(&w, keystone),
+        Some(gates::Layout { keystone, buffer: BUFFER, out: (0, -1), cells: 70 }),
+        "a 70-cell run-up, its lamp beside the 70th"
+    );
+    assert_eq!(gates::lamp_cells(&w, keystone), vec![(bx + 1, by, bz - 70)], "the lamp is drawn there");
+    let id = cart_at(&mut w, &mut ecs, run_up(70), true, TOWARDS_THE_ARCH);
+    assert_eq!(roll(&mut w, &mut ecs, 8 * RIDE_TICKS), vec![GateEntry { cart: id, keystone }], "the long ride fires once");
+    assert_eq!(data(&ecs, id).cell, BUFFER);
+}
+
 /// `build_arch` turned so the run-up leaves the buffer along `out` (`(dx, dz)`, one horizontal unit): posts
 /// across the track, keystone at buffer + (0, 3, 0), the lamp beside run-up cell 16. Returns the keystone.
 fn build_arch_facing(w: &mut World, (x, y, z): Cell, out: (i32, i32)) -> Cell {

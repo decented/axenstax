@@ -1980,6 +1980,44 @@ pub(crate) fn a_checkpoint_member_carries_no_line(lines: crate::gates::SavedGate
     assert!(!member.windows(32).any(|w| w == persona), "nor the persona's bytes");
 }
 
+/// S11b, S12a-15 — the receiver's own check, not only the packer's: an otherwise valid signed checkpoint whose
+/// `world.dat` member was crafted with a populated lines field (field 68, under the current footer, the
+/// manifest's member hashes matching) is refused by the importer (`bounded_decode::world` runs
+/// `validate_neutral`), and the same member with the field empty is admitted (the control).
+#[test]
+fn a_crafted_member_with_a_line_is_refused_by_the_receiver() {
+    let lines = crate::gates::SavedGates {
+        lines: vec![crate::gates::SavedLine { x: 30, y: 123, z: -13, destination: [0xA7; 32], ordinal: 1 }],
+        next_ordinal: 2,
+    };
+    for populated in [true, false] {
+        let (t, f) = (Temp::new(), Fixture::new());
+        let packed = simple_pack(&f, &t.0);
+        let (file, manifest) = altered_archive(
+            &packed,
+            |rows| {
+                let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+                let mut save = neutral_save(42);
+                save.gates = populated.then(|| lines.clone());
+                rows[at].bytes = crate::save_format::encode_world_save(&save).unwrap();
+            },
+            true,
+        );
+        let mut importer = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+        feed(&mut importer, &file);
+        let got = importer.complete(0, &mut import::NoFault);
+        if populated {
+            assert!(
+                matches!(got, Err(Error::Invalid("a line names a person"))),
+                "the receiver refuses a member naming a line: {:?}",
+                got.as_ref().err()
+            );
+        } else {
+            assert!(got.is_ok(), "the same member with no line is admitted: {:?}", got.as_ref().err());
+        }
+    }
+}
+
 /// The share filled with full-size Plans (awards just under 1 MiB whose lineage hashes do not compress)
 /// travels through a handover: packed, then admitted by the importer's bounded decoder, which charges a
 /// sequence 128 bytes and more an element and a byte blob twice its length, so only the blob shape fits.

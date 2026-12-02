@@ -1182,3 +1182,25 @@ fn game_harness_a_guest_who_joins_after_the_lamp_keeps_the_host_home() {
     drop(guest);
     finish();
 }
+
+/// S11b, S12a-14 (R19) — the occupancy glue for screen seats: a second screen seat seated in the home world
+/// after the lamp was drawn green turns the ride out red at the frame boundary (`GameState::host_side` reads
+/// the live seat count): "Your guests on this screen would be left behind.", and the rider stays home (no
+/// leave, no Transit, no crossing, no call).
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_screen_seat_that_joins_after_the_lamp_keeps_the_rider_home() {
+    let mut h = at_home("gate-seat-late");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    assert!(h.hg.state.host_lamp(h.keystone).is_ok(), "the lamp is green with one seat");
+    let p0 = h.hg.state.players[0].player.pos;
+    assert_eq!(h.hg.state.add_local_seat(p0 + glam::Vec3::new(2.0, 0.0, 0.0)), 1, "a second seat joins");
+    ride_out(&mut h, &hub);
+    let s = &h.hg.state;
+    assert_eq!(s.toast.as_ref().map(|t| t.0.as_str()), Some(gate_travel::SCREEN_GUESTS), "the ride says why");
+    assert!(matches!(s.mode, GameMode::Playing) && s.world_name == h.home, "the rider stays home");
+    assert_eq!(s.players.len(), 2, "with the seat beside them");
+    assert!(s.transit.is_none() && s.crossing.is_none(), "no Transit and no crossing");
+    assert!(s.online_prep.is_none() && s.online_join.is_none(), "no call");
+    finish();
+}
