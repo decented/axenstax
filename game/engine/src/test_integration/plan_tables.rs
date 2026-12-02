@@ -287,6 +287,66 @@ fn a_capture_past_the_table_cap_is_unmarked_and_the_world_still_reopens() {
     checked_row(&h.server.world, &q);
 }
 
+/// S11b, S11-11 (T9) — a mark table of one valid row whose ancestors (each one a valid mark too) take it past
+/// the 2 MiB cap: the world `w` it was captured in, the captured Plan, and the over-cap table as a save holds it.
+fn over_cap_marks(tag: &str) -> (crate::test_harness::TestHost, PlanData, SavedTable) {
+    let dir = root(tag);
+    let mut h = fresh("w");
+    let p = capture(&mut h.server.world, 0, block::STONE, &dir, Owner::Persona(persona()));
+    let key = p.mark.expect("marked");
+    let mut table = h.server.world.plan_tables.marks.clone();
+    let row = table.get_mut(&key).unwrap();
+    let ancestor = Some((row.design_hash, row.mark(key)));
+    let per = bincode::serialized_size(&ancestor).unwrap();
+    row.ancestors = vec![ancestor; (MAX_TABLE_BYTES / per + 1) as usize];
+    let saved = SavedTable { rows: bincode::serialize(&table).unwrap() };
+    assert!(saved.rows.len() as u64 > MAX_TABLE_BYTES, "past the cap");
+    (h, p, saved)
+}
+
+/// S11b, S11-11 (T9) — an archive arriving from outside whose mark table is past the 2 MiB cap brings no mark
+/// table: it is dropped whole before it is decoded or a mark is checked. Control: the same row with its
+/// ancestors within bounds arrives, checked.
+#[test]
+fn an_over_cap_table_in_an_archive_is_dropped_on_import() {
+    let _g = WorldsRootGuard::new("plan-tables-over-cap-import");
+    let (h, p, over) = over_cap_marks("over-cap-import");
+    h.server.try_save().unwrap();
+    let meta = WorldMeta::new("w");
+    let import = |marks: SavedTable| {
+        let mut s = saved("w");
+        s.plan_marks = Some(marks);
+        let archive = crate::world_archive::pack_world(&meta, &s, &World::new(), &[]).unwrap();
+        crate::world_archive::unpack_world_for_import(&archive, &mut World::new()).unwrap().1.plan_marks
+    };
+    let own = saved("w").plan_marks.expect("the world's own table");
+    assert_eq!(import(own.clone()), Some(own), "control: a table within the cap arrives, checked");
+    assert_eq!(import(over), None, "a table past the cap is dropped whole");
+    assert!(p.mark.is_some());
+}
+
+/// S11b, S11-11 (T9) — the checkpoint twin: a save whose tables are past the cap together (a handover's
+/// checkpoint member is restored by the same load) opens with both tables empty, and a capture there is
+/// marked again. Control: the world's own table, within the cap, reopens with its row.
+#[test]
+fn an_over_cap_table_in_a_save_is_dropped_on_load() {
+    let _g = WorldsRootGuard::new("plan-tables-over-cap-load");
+    let (h, p, over) = over_cap_marks("over-cap-load");
+    h.server.try_save().unwrap();
+    drop(h);
+    let back = reopen("w");
+    checked_row(&back.server.world, &p);
+    drop(back);
+    let mut s = saved("w");
+    s.plan_marks = Some(over);
+    write_saved("w", &s);
+    let mut back = reopen("w");
+    assert!(back.server.world.plan_tables.marks.is_empty(), "the over-cap mark table is dropped");
+    assert!(back.server.world.plan_tables.makers.is_empty(), "and the maker table with it");
+    let q = capture(&mut back.server.world, 10, block::STONE, &root("over-cap-load-2"), Owner::Persona(persona()));
+    checked_row(&back.server.world, &q);
+}
+
 // ── Saving ──────────────────────────────────────────────────────────
 
 /// Decision 15 — a sleeping world saves both fields back exactly as it loaded them, even rows a keeping world

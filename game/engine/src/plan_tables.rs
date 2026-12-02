@@ -193,10 +193,31 @@ fn to_saved<T: Serialize>(map: &T, empty: bool) -> Option<SavedTable> {
     (!empty).then(|| SavedTable { rows: bincode::serialize(map).expect("a plan table encodes") })
 }
 
+/// T9 — a saved table decoded with the cap as its limit (the plain `bincode::deserialize` layout).
+fn decode_table<T: for<'de> Deserialize<'de>>(rows: &[u8]) -> bincode::Result<T> {
+    use bincode::Options;
+    bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .allow_trailing_bytes()
+        .with_limit(MAX_TABLE_BYTES)
+        .deserialize(rows)
+}
+
+/// S11b, S11-11 (T9) — both tables' encoded size as a save holds them, measured as
+/// [`PlanTables::encoded_bytes`] measures the tables in play (an absent table is an empty map), so a world
+/// this build kept within the cap is never over it on the way back in.
+fn saved_bytes(makers: &Option<SavedTable>, marks: &Option<SavedTable>) -> u64 {
+    let len = |t: &Option<SavedTable>| match t {
+        Some(t) => t.rows.len() as u64,
+        None => encoded_len(&BTreeMap::<DesignHash, MakerRow>::new()),
+    };
+    len(makers).saturating_add(len(marks))
+}
+
 fn from_saved<T: for<'de> Deserialize<'de> + Default>(saved: &Option<SavedTable>, what: &str) -> T {
     match saved {
         None => T::default(),
-        Some(t) => bincode::deserialize(&t.rows).unwrap_or_else(|e| {
+        Some(t) => decode_table(&t.rows).unwrap_or_else(|e| {
             log::warn!("plan tables: the saved {what} could not be read ({e}); it starts empty");
             T::default()
         }),
@@ -227,6 +248,12 @@ pub fn capture_marks(world: &World) -> Option<SavedTable> {
 /// Put a save's tables back on `world`, by its keep role (fixed when the world was entered).
 pub fn restore(world: &mut World, save: &crate::save::WorldSave) {
     world.plan_tables.clear();
+    // S11b, S11-11 (T9) — tables past the cap together (a hand-made save, or a checkpoint member, which this
+    // same load restores) are not read: the world starts with none, as a world whose tables were cleared.
+    if saved_bytes(&save.plan_makers, &save.plan_marks) > MAX_TABLE_BYTES {
+        log::warn!("plan tables: the saved tables are past the {MAX_TABLE_BYTES}-byte cap; they start empty");
+        return;
+    }
     match world.plan_keep.role() {
         KeepRole::Off => {}
         KeepRole::Asleep => world.plan_tables.carried = Some((save.plan_makers.clone(), save.plan_marks.clone())),
@@ -251,7 +278,14 @@ pub fn scrub_marks(marks: &mut Option<SavedTable>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let Some(saved) = marks.as_ref() else { return };
-        let Ok(mut table) = bincode::deserialize::<BTreeMap<MarkKey, MarkRow>>(&saved.rows) else {
+        // S11b, S11-11 (T9) — past the cap (with the maker table, which every caller has dropped by now), the
+        // table goes whole, before it is decoded or a mark is checked.
+        if saved_bytes(&None, marks) > MAX_TABLE_BYTES {
+            log::warn!("plan tables: a mark table past the {MAX_TABLE_BYTES}-byte cap was dropped");
+            *marks = None;
+            return;
+        }
+        let Ok(mut table) = decode_table::<BTreeMap<MarkKey, MarkRow>>(&saved.rows) else {
             log::warn!("plan tables: a mark table that cannot be read was dropped");
             *marks = None;
             return;
@@ -260,14 +294,15 @@ pub fn scrub_marks(marks: &mut Option<SavedTable>) {
         table.retain(|key, row| crate::plan_mark::verify_mark(&row.mark(*key), &row.design_hash));
         let mut bad = before - table.len();
         for row in table.values_mut() {
+            // T9 — the oldest past 32 go before any is checked.
+            let extra = row.ancestors.len().saturating_sub(MAX_ANCESTORS);
+            row.ancestors.drain(..extra);
             for a in &mut row.ancestors {
                 if a.as_ref().is_some_and(|(hash, mark)| !crate::plan_mark::verify_mark(mark, hash)) {
                     *a = None;
                     bad += 1;
                 }
             }
-            let extra = row.ancestors.len().saturating_sub(MAX_ANCESTORS);
-            row.ancestors.drain(..extra);
         }
         if bad > 0 {
             log::warn!("plan tables: {bad} mark(s) that did not check out were dropped");
