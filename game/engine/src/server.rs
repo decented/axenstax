@@ -2343,7 +2343,10 @@ impl GameServer {
         // Blank-canvas time-lock: use the effective time so locked-day worlds
         // never trigger night-mob spawns and locked-night worlds always do.
         let eff_world_time = self.world.effective_world_time(self.world_time);
-        if self.world_time.is_multiple_of(400) && self.runs(SimSystem::MobSpawning) {
+        // One ask per tick: `runs` counts each ask in the lent tick's tally (S11b: asked twice here, every
+        // 400th tick tripped the D1 tally on a lending host).
+        let spawning = self.runs(SimSystem::MobSpawning);
+        if self.world_time.is_multiple_of(400) && spawning {
             crate::spawning::tick_mob_spawning(
                 &mut self.ecs,
                 &self.world,
@@ -2352,7 +2355,7 @@ impl GameServer {
             );
         }
         // Playtest 12-01 — the night's hostiles leave at sunrise (`sim_mobs::dawn`).
-        if self.runs(SimSystem::MobSpawning) {
+        if spawning {
             let mut dawn = crate::sim_mobs::SimEvents::default();
             crate::sim_mobs::dawn(&mut self.ecs, eff_world_time, &mut dawn);
             self.route_mob_events(dawn);
