@@ -988,10 +988,18 @@ impl super::GameState {
     fn start_online_host(
         &mut self,
         folder: String,
-        prep: crate::online_prep::OnlinePrep,
+        mut prep: crate::online_prep::OnlinePrep,
         owner: Option<[u8; 32]>,
         generation: u64,
     ) -> Result<(), String> {
+        // S11b (R19(1)) — a Host preparation belongs to the lobby it was started from: it never starts hosting
+        // over a world being played (`let_go_of_lobby_host` lets it go first; this is the last guard, as
+        // `land_online_join` has). The router's port goes back; no player-facing line.
+        if !matches!(self.mode, GameMode::Menu(_)) {
+            log::info!("[online] a host prepared after another world was opened is let go");
+            release_mapping(prep.mapping.take());
+            return Ok(());
+        }
         if let Some(why) = crate::save::world_open_refusal(&folder) {
             return Err(why);
         }
@@ -1001,6 +1009,9 @@ impl super::GameState {
         let (book, blocked) = crate::contacts::load_local_book_with_blocks();
         let blocked = blocked.for_new_host()?;
         let approvals = crate::persona_gate::approvals_now();
+        // Tests: the relay stood in for (the settings' relays are never empty), as for a join.
+        #[cfg(test)]
+        let test_relay = self.test_relay.take();
         self.start_online_host_with(
             folder,
             prep,
@@ -1013,7 +1024,13 @@ impl super::GameState {
                 approvals,
                 generation,
             },
-            |relays| Box::new(crate::rendezvous::relay_client::MultiRelay::start(relays)),
+            |relays| {
+                #[cfg(test)]
+                if let Some(relay) = test_relay {
+                    return relay;
+                }
+                Box::new(crate::rendezvous::relay_client::MultiRelay::start(relays))
+            },
         )
     }
 
@@ -1351,6 +1368,8 @@ impl super::GameState {
         // Paused) one still under way is let go before it can land there.
         if !matches!(self.mode, GameMode::Menu(_)) {
             self.let_go_of_lobby_join(false);
+            // S11b (R19(1)) — and so does a Host preparation.
+            self.let_go_of_lobby_host(None);
         }
 
         // 1 — the worker, if it has finished.
@@ -1921,6 +1940,36 @@ impl super::GameState {
         if let Some(lease) = self.upnp_lease.take() {
             lease.release();
         }
+    }
+
+    /// S11b (R19(1)) — a Host preparation the lobby started belongs to that lobby, as a join does
+    /// ([`Self::let_go_of_lobby_join`]): once the player goes into a world it is let go (a result already
+    /// waiting gives its router port back), so it never reaches [`Self::start_online_host`] under the world
+    /// being played. `opened`: the world the lobby opens now; an online host a preparation started for another
+    /// world in this same frame is let go too (its server, relay and router port), before that world opens.
+    /// A world being hosted is never touched: the lobby's own hosted world opens under its own folder name.
+    /// Returns whether anything was let go.
+    pub(crate) fn let_go_of_lobby_host(&mut self, opened: Option<&str>) -> bool {
+        use crate::online_prep::OnlineIntent;
+        let mut let_go = false;
+        if let Some(mut prep) = self.online_prep.take_if(|p| matches!(p.intent, OnlineIntent::Host { .. })) {
+            if let Some(Ok(mut ready)) = prep.take_ready() {
+                release_mapping(ready.mapping.take());
+            }
+            let_go = true;
+        }
+        if let Some(opened) = opened
+            && self.online_host.is_some()
+            && self.world_name != opened
+        {
+            self.hosted_server = None;
+            self.stop_online();
+            let_go = true;
+        }
+        if let_go {
+            log::info!("[online] another world was opened, so the host under way was let go");
+        }
+        let_go
     }
 
     /// The same, on the way out of the process.
@@ -11725,6 +11774,10 @@ impl super::GameState {
                 if folder_name != "remote_game" {
                     self.let_go_of_lobby_join(true);
                 }
+                // S11b (R19(1)) — likewise a Host preparation still under way, and an online host one started in
+                // this same frame for another world (the player's press wins).
+                #[cfg(not(target_arch = "wasm32"))]
+                self.let_go_of_lobby_host(Some(&folder_name));
                 // World-bleed fix (2026-05-19): clear the previous session's
                 // per-world state BEFORE the new world's data is read in.
                 // Without this, `chunk_stream::stream_chunks` would see a

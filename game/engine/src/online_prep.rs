@@ -476,6 +476,14 @@ impl PendingPrep {
         PendingPrep { intent, owner: None, generation: 0, started: Instant::now(), rx, _cancel: CancelPrep::default() }
     }
 
+    /// Test builds: a preparation for `intent` still running until the test sends its result on the
+    /// sender returned (S11b, R19(1)).
+    #[cfg(test)]
+    pub(crate) fn finishing_later_for_test(intent: OnlineIntent) -> (PendingPrep, std::sync::mpsc::Sender<Result<OnlinePrep, String>>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (PendingPrep { intent, owner: None, generation: 0, started: Instant::now(), rx, _cancel: CancelPrep::default() }, tx)
+    }
+
     /// Test builds: a preparation for `intent` that has already finished with `result`.
     #[cfg(test)]
     pub(crate) fn finished_for_test(intent: OnlineIntent, result: Result<OnlinePrep, String>) -> PendingPrep {

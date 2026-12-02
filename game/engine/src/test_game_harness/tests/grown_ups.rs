@@ -648,21 +648,22 @@ fn game_harness_withdrawing_may_play_here_ends_the_visit_whatever_the_computer_a
 fn game_harness_turning_hosting_off_cancels_an_online_host_still_preparing() {
     isolate_saves();
     clear_household();
-    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-prep-{:?}", std::thread::current().id()));
+    // S11b (R19(1)): a Host preparation is the lobby's (one in a world is let go), so the lobby.
+    let mut state = lobby();
     let child = sign_in_a_child();
     let mut g = Grownup::claims_this_computer();
     g.approve(child);
-    let folder = hg.state.world_name.clone();
-    hg.state.online_prep = Some(
+    let folder = format!("grown-ups-prep-{:?}", std::thread::current().id());
+    state.online_prep = Some(
         crate::online_prep::PendingPrep::still_running_for_test(crate::online_prep::OnlineIntent::Host { folder })
             .owned_by(Some(child.to_bytes()), crate::signet::native_signer::generation()),
     );
-    settle_watch(&mut hg.state);
-    assert!(hg.state.online_prep.is_some(), "control: the host is still preparing");
+    settle_watch(&mut state);
+    assert!(state.online_prep.is_some(), "control: the host is still preparing");
 
     g.toggle_limit(child, Limit::HostForOthers);
-    let stopped = frames_for(&mut hg.state, 5, |s| s.online_prep.is_none());
-    let said = toast(&hg.state);
+    let stopped = frames_for(&mut state, 5, |s| s.online_prep.is_none());
+    let said = toast(&state);
     finish();
     assert!(stopped, "turning hosting off cancels the preparation");
     assert_eq!(said.as_deref(), Some(crate::join_rules::NO_HOSTING), "with the verdict's line");
@@ -689,19 +690,20 @@ fn a_finished_prep() -> crate::online_prep::OnlinePrep {
 fn game_harness_a_prepared_host_is_asked_again_when_it_is_committed() {
     isolate_saves();
     clear_household();
-    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-commit-{:?}", std::thread::current().id()));
+    // S11b (R19(1)): a Host preparation is the lobby's (one in a world is let go), so the lobby.
+    let mut state = lobby();
     let child = sign_in_a_child();
     let mut g = Grownup::claims_this_computer();
     g.approve(child);
     g.toggle_limit(child, Limit::HostForOthers);
-    settle_watch(&mut hg.state);
-    let folder = hg.state.world_name.clone();
-    hg.state.online_prep = Some(
+    settle_watch(&mut state);
+    let folder = format!("grown-ups-commit-{:?}", std::thread::current().id());
+    state.online_prep = Some(
         crate::online_prep::PendingPrep::finished_for_test(crate::online_prep::OnlineIntent::Host { folder }, Ok(a_finished_prep()))
             .owned_by(Some(child.to_bytes()), crate::signet::native_signer::generation()),
     );
-    let taken = frames_for(&mut hg.state, 5, |s| s.online_prep.is_none());
-    let (host, said) = (hg.state.online_host.is_some(), toast(&hg.state));
+    let taken = frames_for(&mut state, 5, |s| s.online_prep.is_none());
+    let (host, said) = (state.online_host.is_some(), toast(&state));
     finish();
     assert!(taken, "the finished preparation is taken");
     assert!(!host, "no online host starts");
@@ -1171,24 +1173,25 @@ fn game_harness_an_attestation_another_persona_signed_is_not_kept() {
     use crate::signet::native_signer as ns;
     isolate_saves();
     clear_household();
-    let mut hg = HeadlessGame::boot_into_world(&format!("grown-ups-wrong-signer-{:?}", std::thread::current().id()));
+    // S11b (R19(1)): a Host preparation is the lobby's (one in a world is let go), so the lobby.
+    let mut state = lobby();
     let me = Keys::generate().public_key();
     a_legacy_session_bound_to(&me);
-    settle_watch(&mut hg.state);
+    settle_watch(&mut state);
     assert_eq!(crate::save::current_owner_pubkey(), Some(me.to_hex()), "control: the legacy session restored");
     let theirs = Keys::generate();
     let ev = nostr::EventBuilder::new(nostr::Kind::Custom(30420), "").sign_with_keys(&theirs).unwrap();
     let mut prep = a_finished_prep();
     prep.attestation = Some(ev.clone());
-    let folder = hg.state.world_name.clone();
-    hg.state.online_prep = Some(
+    let folder = format!("grown-ups-wrong-signer-{:?}", std::thread::current().id());
+    state.online_prep = Some(
         crate::online_prep::PendingPrep::finished_for_test(crate::online_prep::OnlineIntent::Host { folder }, Ok(prep))
             .owned_by(Some(me.to_bytes()), ns::generation()),
     );
-    let taken = frames_for(&mut hg.state, 5, |s| s.online_prep.is_none());
+    let taken = frames_for(&mut state, 5, |s| s.online_prep.is_none());
     let kept = std::fs::read_to_string(crate::runtime_identity::attestation_path()).is_ok_and(|s| s.contains(&ev.id.to_hex()));
     let (session_left, owner, host, said) =
-        (ns::session_path().exists(), crate::save::current_owner_pubkey(), hg.state.online_host.is_some(), toast(&hg.state));
+        (ns::session_path().exists(), crate::save::current_owner_pubkey(), state.online_host.is_some(), toast(&state));
     finish();
     assert!(taken, "the finished preparation is taken");
     assert!(!kept, "no attestation is written");
