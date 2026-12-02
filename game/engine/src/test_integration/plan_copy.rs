@@ -983,3 +983,26 @@ fn a_build_from_a_plaque_copy_counts_for_the_original_plaques_design() {
     let kept = crate::plan_copy::checked(h.server.world.plan_keep.stored(&kept).unwrap(), kept).expect("a sound body");
     assert!(kept.derivation_chain.iter().all(|l| l.plan_hash != title_hash), "nor does the body its plaque keeps");
 }
+
+/// S11b G1, S11-03 / R12 — the count follows the design, not which plaques stand: an original and a copy of it
+/// built (two builds), then the original plaque broken, the copy's plaque still reads two.
+#[test]
+fn a_copys_plaque_keeps_the_designs_count_after_the_original_plaque_is_broken() {
+    let _root = WorldsRootGuard::new("s11b-g1-count-follows-design");
+    let mut h = host();
+    let titled = design("Mia's secret den", 3);
+    let at = (8, Y, 8);
+    clear(&mut h, (at.0 - 2, at.1, at.2 - 2), (at.0 + 6, at.1 + 6, at.2 + 6));
+    let original = build(&mut h, &titled, at);
+    let copy = copy_taken(&mut h.server.world, original, "the original's copy");
+    let there = (60, Y, 40);
+    clear(&mut h, (there.0 - 2, there.1, there.2 - 2), (there.0 + 12, there.1 + 12, there.2 + 12));
+    started_and_built(&mut h, &copy, there, "the copy");
+    let second = super::plan_keep::plaque_of(&h.server.world, &copy, there).expect("the copy's plaque");
+    let built = |h: &TestHost, cell: Cell| crate::plan_keep::plaque_counts(&h.server.world, cell).map(|c| c.built);
+    assert_eq!((built(&h, original), built(&h, second)), (Some(2), Some(2)), "both plaques read two builds");
+    h.set_block(original.0, original.1, original.2, block::AIR);
+    assert_eq!(h.server.world.plan_keep.binding(original), None, "the original plaque is gone");
+    assert_eq!(built(&h, second), Some(2), "the copy's plaque still reads the design's two builds");
+    assert_eq!(h.server.world.plan_builds.ideas_total(), (1, 2), "one design, built twice");
+}

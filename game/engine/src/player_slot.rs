@@ -497,7 +497,7 @@ impl PlayerSlot {
         self.plaque_press = None;
         self.plaque_drawn = None;
         // S11b, ruling R12 — worked out again at the next opening (an original plaque built or broken since).
-        self.maker_cache.count_key = None;
+        self.maker_cache.count_keys = None;
     }
 
     /// World handover (M-A): close every HUD dialog that holds only a

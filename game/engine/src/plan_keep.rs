@@ -256,6 +256,82 @@ pub fn plaque_count_key(world: &World, cell: Cell) -> Option<PlanHash> {
     Some(counted.unwrap_or(own))
 }
 
+/// S11b G1 (S11-03 / R12) — every key the plaque window at `cell` reads counts under, added together: its
+/// [`plaque_count_key`], and, when the keep binds there the row's own body, the key of that body's design
+/// (`plan_wash::link_hash` of its design hash), which a design's counts move to when the last plaque of a
+/// titled original leaves ([`fold_counts_on_retire`]). Each key once.
+pub fn plaque_count_keys(world: &World, cell: Cell) -> Vec<PlanHash> {
+    let Some(first) = plaque_count_key(world, cell) else { return Vec::new() };
+    let mut keys = vec![first];
+    if let Some(body) = bound_own_body(world, cell) {
+        for key in [crate::plan_builds::build_key(&body), design_key(&body)] {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
+/// The counts the plaque window at `cell` shows: those under each of its [`plaque_count_keys`], added (the
+/// window itself caches the keys: `GameState::plaque_count_keys`).
+#[cfg(test)]
+pub fn plaque_counts(world: &World, cell: Cell) -> Option<crate::plan_builds::PlanCounts> {
+    counts_under(world, &plaque_count_keys(world, cell))
+}
+
+/// The counts under `keys`, added (`None` for no key).
+pub fn counts_under(world: &World, keys: &[PlanHash]) -> Option<crate::plan_builds::PlanCounts> {
+    (!keys.is_empty()).then(|| {
+        keys.iter().fold(crate::plan_builds::PlanCounts::default(), |sum, key| {
+            let c = world.plan_builds.counts(key);
+            crate::plan_builds::PlanCounts { built: sum.built.saturating_add(c.built), built_from: sum.built_from.saturating_add(c.built_from) }
+        })
+    })
+}
+
+/// The key a design's counts are kept under once no plaque of its titled original stands: the link its design
+/// hash rebuilds to (a plaque copy's own key).
+fn design_key(body: &PlanData) -> PlanHash {
+    crate::plan_wash::link_hash(&crate::plan_wash::design_hash(body))
+}
+
+/// The body the keep binds at `cell`, checked, when it is the lineage row's own Plan there.
+fn bound_own_body(world: &World, cell: Cell) -> Option<PlanData> {
+    if !world.plan_keep.keeps() {
+        return None;
+    }
+    let own = world.architect_plaques.get(&cell)?.chain.last()?.plan_hash;
+    let b = world.plan_keep.binding(cell)?;
+    let body = crate::plan_copy::checked(world.plan_keep.stored(&b.marker)?, b.marker)?;
+    (crate::plan_builds::build_key(&body) == own).then_some(body)
+}
+
+/// S11b G1 (S11-03 / R12) — the plaque at `cell` is leaving: when it is the last standing plaque whose kept body
+/// counts under a titled original's own key (a key other than its design's), that key's counts move to the
+/// design's key, so a copy's plaque (which reads the design's key) keeps the design's whole count however many
+/// originals stand. Nothing is counted twice: a plaque reads both keys, and the moved row is gone.
+fn fold_counts_on_retire(world: &mut World, cell: Cell) {
+    let Some(body) = bound_own_body(world, cell) else { return };
+    let (own, design) = (crate::plan_builds::build_key(&body), design_key(&body));
+    if own == design {
+        return;
+    }
+    let Some(marker) = world.plan_keep.binding(cell).map(|b| b.marker) else { return };
+    let another = world.plan_keep.bindings().any(|(c, p)| {
+        c != cell
+            && (p.marker == marker
+                || world
+                    .plan_keep
+                    .stored(&p.marker)
+                    .and_then(|b| crate::plan_copy::checked(b, p.marker))
+                    .is_some_and(|b| crate::plan_builds::build_key(&b) == own))
+    });
+    if !another {
+        world.plan_builds.fold(own, design);
+    }
+}
+
 /// The store encoding of a body: bincode, as `plan_store` writes it.
 pub fn encode(body: &PlanData) -> Vec<u8> {
     bincode::serialize(body).expect("PlanData bincode")
@@ -554,6 +630,7 @@ pub fn install_village(world: &mut World, cell: Cell, plan: &PlanData) {
 /// generated flag go (an unshared body with them). Called from `World::set_block` (and by [`sweep`]) in a
 /// keep whose role is [`KeepRole::Keeps`] only.
 pub fn retire_cell(world: &mut World, cell: Cell) {
+    fold_counts_on_retire(world, cell);
     world.plan_keep.unbind(cell);
     world.architect_plaques.remove(&cell);
     world.procgen_plaque_sources.remove(&cell);
