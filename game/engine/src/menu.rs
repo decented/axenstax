@@ -5410,6 +5410,34 @@ pub fn draw_settings_panel(
                 changed = true;
             }
 
+            // Display (native desktop only): how the window is shown. Applied at once
+            // by the game loop and remembered with the window's size and place.
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new(crate::window_plan::DISPLAY_LABEL)
+                            .size(13.0 * ts)
+                            .color(TEXT_COLOR),
+                    );
+                    for mode in crate::graphics_settings::WindowMode::ALL {
+                        let selected = gfx.window_mode == mode;
+                        if ui.selectable_label(selected, mode.label()).clicked() && !selected {
+                            gfx.set_window_mode(mode);
+                            changed = true;
+                        }
+                    }
+                });
+                if gfx.window_mode == crate::graphics_settings::WindowMode::Frameless {
+                    ui.label(
+                        egui::RichText::new(crate::window_plan::FRAMELESS_HINT)
+                            .size(11.0 * ts)
+                            .color(SUBTITLE_COLOR),
+                    );
+                }
+            }
+
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Frame limit").size(13.0 * ts).color(TEXT_COLOR));

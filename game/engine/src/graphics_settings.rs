@@ -114,6 +114,47 @@ pub enum ParticleLevel {
     Full,
 }
 
+/// How the native game's window is shown (Settings, Display). Native desktop
+/// only: the web build and Android ignore the stored value and hide the row.
+/// `Fullscreen` is the shipped behaviour (borderless on the current monitor), so
+/// an old settings file with no key keeps it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WindowMode {
+    #[default]
+    Fullscreen,
+    /// A normal decorated, resizable window.
+    Window,
+    /// A resizable window with no title bar or border.
+    Frameless,
+}
+
+impl WindowMode {
+    /// The three choices, in the order the Settings row lists them.
+    pub const ALL: [WindowMode; 3] = [WindowMode::Fullscreen, WindowMode::Window, WindowMode::Frameless];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowMode::Fullscreen => "Fullscreen",
+            WindowMode::Window => "Window",
+            WindowMode::Frameless => "Window without frame",
+        }
+    }
+
+    /// True for the two windowed modes (the ones F11 can return to).
+    pub fn is_windowed(self) -> bool {
+        !matches!(self, WindowMode::Fullscreen)
+    }
+}
+
+/// Smallest remembered window, in physical pixels. A saved size below this (a
+/// hand-edited or corrupt file) is raised to it.
+pub const WINDOW_MIN_WIDTH: i32 = 640;
+pub const WINDOW_MIN_HEIGHT: i32 = 360;
+/// Largest remembered window edge. Startup also caps it to the biggest monitor.
+pub const WINDOW_MAX_DIM: i32 = 16384;
+/// A remembered window position is pulled into +/- this many pixels on load.
+pub const WINDOW_POS_LIMIT: i32 = 65536;
+
 // ---------------------------------------------------------------------------
 // Tunable ranges (clamped on load + by the UI sliders)
 // ---------------------------------------------------------------------------
@@ -487,6 +528,23 @@ pub struct GraphicsSettings {
     /// localStorage); never part of a preset.
     #[serde(default)]
     pub key_bindings: std::collections::BTreeMap<String, String>,
+    /// Settings, Display (native desktop only): how the window is shown. An old
+    /// file with no key loads `Fullscreen`, today's behaviour. A device setting,
+    /// never part of a world save or a preset.
+    pub window_mode: WindowMode,
+    /// The windowed mode F11 returns to from fullscreen: `Window` or
+    /// `Frameless`, whichever the player last used. Kept by
+    /// [`GraphicsSettings::set_window_mode`]; `Fullscreen` is repaired to
+    /// `Window` on load.
+    pub last_windowed_mode: WindowMode,
+    /// The last windowed inner size in physical pixels (width, height), saved
+    /// while the window is not fullscreen. `None` = never windowed (the
+    /// 1280 x 720 default). Signed so a bad file clamps instead of failing to
+    /// parse; clamped to `WINDOW_MIN_*..=WINDOW_MAX_DIM` on load.
+    pub window_size: Option<(i32, i32)>,
+    /// The last windowed outer position (x, y) in physical pixels, where the
+    /// platform reports one (not Wayland). `None` = let the system place it.
+    pub window_pos: Option<(i32, i32)>,
 }
 
 /// The shipped relay set for the rendezvous handshake: public third-party
@@ -653,6 +711,10 @@ impl GraphicsSettings {
             controls_card_seen: false,
             grownup_panel: false,
             key_bindings: std::collections::BTreeMap::new(),
+            window_mode: WindowMode::Fullscreen,
+            last_windowed_mode: WindowMode::Window,
+            window_size: None,
+            window_pos: None,
         }
     }
 
@@ -669,6 +731,15 @@ impl GraphicsSettings {
         self.particles = p.particles;
         self.pixel_budget = p.pixel_budget;
         self.leaves_fast = p.leaves_fast;
+    }
+
+    /// Choose how the window is shown. A windowed choice is also remembered as
+    /// the one F11 returns to from fullscreen.
+    pub fn set_window_mode(&mut self, mode: WindowMode) {
+        self.window_mode = mode;
+        if mode.is_windowed() {
+            self.last_windowed_mode = mode;
+        }
     }
 
     /// Derive the preset label from the **quality** dials. Returns `Custom` when
@@ -701,6 +772,23 @@ impl GraphicsSettings {
     /// Clamp every dial into its valid range. Run on load so a hand-edited or
     /// corrupt settings file can never push the engine into a bad state.
     pub fn clamp(&mut self) {
+        // Display: the F11 target is always a windowed mode; a remembered size and
+        // position are pulled into sane ranges.
+        if !self.last_windowed_mode.is_windowed() {
+            self.last_windowed_mode = WindowMode::Window;
+        }
+        self.window_size = self.window_size.map(|(w, h)| {
+            (
+                w.clamp(WINDOW_MIN_WIDTH, WINDOW_MAX_DIM),
+                h.clamp(WINDOW_MIN_HEIGHT, WINDOW_MAX_DIM),
+            )
+        });
+        self.window_pos = self.window_pos.map(|(x, y)| {
+            (
+                x.clamp(-WINDOW_POS_LIMIT, WINDOW_POS_LIMIT),
+                y.clamp(-WINDOW_POS_LIMIT, WINDOW_POS_LIMIT),
+            )
+        });
         self.render_distance = self
             .render_distance
             .clamp(RENDER_DISTANCE_MIN, RENDER_DISTANCE_MAX);
@@ -1862,5 +1950,63 @@ mod tests {
         for p in GraphicsPreset::ALL {
             assert!(!GraphicsSettings::from_preset(p).auto_quality);
         }
+    }
+
+    // ----- Display (window mode) -----
+
+    #[test]
+    fn an_old_file_without_window_keys_loads_fullscreen() {
+        let s = load_json(r#"{ "render_distance": 8, "fov_y": 80.0 }"#);
+        assert_eq!(s.window_mode, WindowMode::Fullscreen);
+        assert_eq!(s.last_windowed_mode, WindowMode::Window);
+        assert_eq!(s.window_size, None);
+        assert_eq!(s.window_pos, None);
+        assert_eq!(GraphicsSettings::default().window_mode, WindowMode::Fullscreen);
+    }
+
+    #[test]
+    fn each_window_mode_round_trips_with_size_and_place() {
+        for mode in WindowMode::ALL {
+            let mut s = GraphicsSettings::default();
+            s.set_window_mode(mode);
+            s.window_size = Some((1920, 1080));
+            s.window_pos = Some((-300, 40));
+            let json = serde_json::to_string_pretty(&s).unwrap();
+            let back = load_json(&json);
+            assert_eq!(back.window_mode, mode);
+            assert_eq!(back.last_windowed_mode, s.last_windowed_mode);
+            assert_eq!(back.window_size, Some((1920, 1080)));
+            assert_eq!(back.window_pos, Some((-300, 40)), "negative positions (a left-hand monitor) survive");
+        }
+    }
+
+    #[test]
+    fn a_windowed_choice_is_the_one_f11_returns_to() {
+        let mut s = GraphicsSettings::default();
+        s.set_window_mode(WindowMode::Frameless);
+        s.set_window_mode(WindowMode::Fullscreen);
+        assert_eq!(s.window_mode, WindowMode::Fullscreen);
+        assert_eq!(s.last_windowed_mode, WindowMode::Frameless);
+    }
+
+    #[test]
+    fn out_of_range_sizes_and_positions_are_clamped() {
+        let s = load_json(
+            r#"{ "window_size": [10, 99999999], "window_pos": [-9999999, 9999999],
+                 "last_windowed_mode": "Fullscreen" }"#,
+        );
+        assert_eq!(s.window_size, Some((WINDOW_MIN_WIDTH, WINDOW_MAX_DIM)));
+        assert_eq!(s.window_pos, Some((-WINDOW_POS_LIMIT, WINDOW_POS_LIMIT)));
+        assert_eq!(s.last_windowed_mode, WindowMode::Window, "F11 target is never fullscreen");
+        let neg = load_json(r#"{ "window_size": [-5, -5] }"#);
+        assert_eq!(neg.window_size, Some((WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)));
+    }
+
+    #[test]
+    fn the_window_mode_never_flips_the_preset() {
+        let mut s = GraphicsSettings::default();
+        let before = s.preset();
+        s.set_window_mode(WindowMode::Frameless);
+        assert_eq!(s.preset(), before);
     }
 }

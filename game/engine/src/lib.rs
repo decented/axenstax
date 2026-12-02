@@ -136,6 +136,8 @@ mod combat;
 mod survival;
 mod death_drops;
 mod game_window;
+// Display setting: the pure launch / F11 / save-debounce rules (native desktop).
+mod window_plan;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_game_harness;
 mod crafting;
@@ -2782,6 +2784,9 @@ struct App {
     standing_deeds: u8,
     #[cfg(target_arch = "wasm32")]
     pending_state: std::rc::Rc<std::cell::RefCell<Option<GameState>>>,
+    /// Display: the windowed size and place waiting to be remembered (debounced).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    geom: window_plan::GeomSaver,
 }
 
 impl App {
@@ -2792,6 +2797,8 @@ impl App {
             standing_deeds,
             #[cfg(target_arch = "wasm32")]
             pending_state: std::rc::Rc::new(std::cell::RefCell::new(None)),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            geom: window_plan::GeomSaver::default(),
         }
     }
 }
@@ -2829,9 +2836,43 @@ impl ApplicationHandler for App {
         // decorations to remove — the Activity already owns the whole screen and
         // the requested inner size is ignored. Borderless(None) there is at best
         // a no-op and at worst a panic in the monitor lookup.
+        //
+        // Display setting: the saved mode (Fullscreen by default, so an old settings
+        // file launches as before) and the last windowed size and place decide the
+        // window; `window_plan::window_attributes_for` makes the choice.
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-        let window_attrs =
-            window_attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+        let window_attrs = {
+            #[cfg(target_os = "linux")]
+            let can_position = {
+                use winit::platform::wayland::ActiveEventLoopExtWayland;
+                // Wayland does not let a client place its window: skip the position.
+                !event_loop.is_wayland()
+            };
+            #[cfg(not(target_os = "linux"))]
+            let can_position = true;
+            let monitors: Vec<window_plan::MonitorRect> = event_loop
+                .available_monitors()
+                .map(|m| {
+                    let (p, s) = (m.position(), m.size());
+                    window_plan::MonitorRect { x: p.x, y: p.y, w: s.width, h: s.height }
+                })
+                .collect();
+            let plan = window_plan::window_attributes_for(
+                &crate::graphics_settings::GraphicsSettings::load(),
+                &monitors,
+                can_position,
+            );
+            let mut attrs = window_attrs
+                .with_inner_size(PhysicalSize::new(plan.size.0, plan.size.1))
+                .with_decorations(plan.decorations);
+            if let Some((x, y)) = plan.position {
+                attrs = attrs.with_position(winit::dpi::PhysicalPosition::new(x, y));
+            }
+            if plan.fullscreen {
+                attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            }
+            attrs
+        };
 
         let window = Arc::new(event_loop.create_window(window_attrs).unwrap());
 
@@ -2928,6 +2969,13 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         #[cfg(not(target_arch = "wasm32"))]
         crate::admin::end_once_grants();
+        // Display: write a window size / place that was still waiting out its delay.
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if let (Some(state), Some(taken)) = (&mut self.state, self.geom.take_now())
+            && window_plan::record_geometry(&mut state.graphics, taken)
+        {
+            state.graphics.save();
+        }
     }
 
     /// Android destroys the native window (and therefore the wgpu surface)
@@ -3088,7 +3136,20 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
 
+            // Display: remember where a windowed (not fullscreen, not maximised)
+            // window was put. Wayland sends no move events; the size still works.
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            WindowEvent::Moved(pos) => {
+                if state.window.fullscreen().is_none() && !state.window.is_maximized() {
+                    self.geom.note_pos((pos.x, pos.y), std::time::Instant::now());
+                }
+            }
+
             WindowEvent::Resized(size) => {
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                if state.window.fullscreen().is_none() && !state.window.is_maximized() {
+                    self.geom.note_size((size.width, size.height), std::time::Instant::now());
+                }
                 #[cfg(target_arch = "wasm32")]
                 {
                     use winit::platform::web::WindowExtWebSys;
@@ -3425,7 +3486,17 @@ impl ApplicationHandler for App {
                         }
                         // F11 toggles borderless fullscreen (native only; the
                         // browser owns fullscreen on WASM).
-                        #[cfg(not(target_arch = "wasm32"))]
+                        // Native desktop: between fullscreen and the player's windowed
+                        // choice (Window or Frameless); the saved mode follows, so the
+                        // game reopens as it was left.
+                        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                        KeyCode::F11 => {
+                            let next = window_plan::f11_target(&state.graphics, state.window.fullscreen().is_some());
+                            state.graphics.set_window_mode(next);
+                            GameState::apply_window_mode(&state.window, next);
+                            state.graphics.save();
+                        }
+                        #[cfg(target_os = "android")]
                         KeyCode::F11 => {
                             let next = if state.window.fullscreen().is_some() {
                                 None
@@ -3628,6 +3699,12 @@ impl ApplicationHandler for App {
     /// `about_to_wait` guarantees frames keep flowing; frame pacing in
     /// `update_and_render` (native) and `requestAnimationFrame` (web) cap the rate.
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if let (Some(state), Some(taken)) = (&mut self.state, self.geom.take_due(std::time::Instant::now()))
+            && window_plan::record_geometry(&mut state.graphics, taken)
+        {
+            state.graphics.save();
+        }
         if let Some(state) = &self.state {
             state.window.request_redraw();
         }

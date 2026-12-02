@@ -2586,6 +2586,28 @@ impl super::GameState {
         }
     }
 
+    /// Display (native desktop): make the window match `graphics.window_mode`.
+    /// Does nothing when it already does, so every settings change can call it.
+    /// Fullscreen leaves the decorations as they are, so F11 back to a window
+    /// has its frame (or not) from the windowed choice made next.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(crate) fn apply_window_mode(window: &crate::game_window::GameWindow, want: crate::graphics_settings::WindowMode) {
+        use crate::graphics_settings::WindowMode;
+        let now = crate::window_plan::current_mode(window.fullscreen().is_some(), window.is_decorated());
+        if want == now {
+            return;
+        }
+        match want {
+            WindowMode::Fullscreen => {
+                window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            }
+            WindowMode::Window | WindowMode::Frameless => {
+                window.set_fullscreen(None);
+                window.set_decorations(want == WindowMode::Window);
+            }
+        }
+    }
+
     /// Apply the current `graphics` settings to live engine state (Spec 39) and
     /// persist them per-device. Called whenever the settings panel moves a dial,
     /// so changes take effect with no reload.
@@ -10771,6 +10793,8 @@ impl super::GameState {
                     self.audio.set_master(self.graphics.master_volume, self.graphics.audio_muted);
                 }
                 if plan.apply_display {
+                    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                    Self::apply_window_mode(&self.window, self.graphics.window_mode);
                     // A lobby change is the player's own: drop any governor offset.
                     // (Field-wise: `menu_state` borrows `self.mode`.)
                     self.governor.rebase(&self.graphics);
@@ -12085,6 +12109,8 @@ impl super::GameState {
                 match crate::menu::draw_settings_panel(&ctx, &mut self.settings_panel, &mut self.graphics) {
                     crate::menu::SettingsPanelAction::Changed => {
                         self.apply_graphics_settings();
+                        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                        Self::apply_window_mode(&self.window, self.graphics.window_mode);
                         // #44 — reflect the debug-overlay checkbox live so ticking
                         // it in the pause menu shows the overlay immediately.
                         self.show_debug = self.graphics.show_debug_hud;

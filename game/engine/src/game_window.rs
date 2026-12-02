@@ -137,4 +137,30 @@ impl GameWindow {
             w.set_fullscreen(fullscreen);
         }
     }
+
+    /// Whether the window has its title bar and border (native; a headless
+    /// stand-in always does).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_decorated(&self) -> bool {
+        match self {
+            Self::Real(w) => w.is_decorated(),
+            Self::Headless { .. } => true,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_decorations(&self, decorations: bool) {
+        if let Self::Real(w) = self {
+            w.set_decorations(decorations);
+        }
+    }
+
+    /// Maximised windows are left out of the remembered size.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_maximized(&self) -> bool {
+        match self {
+            Self::Real(w) => w.is_maximized(),
+            Self::Headless { .. } => false,
+        }
+    }
 }
