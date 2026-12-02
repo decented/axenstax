@@ -195,15 +195,9 @@ fn to_saved<T: Serialize>(map: &T, empty: bool) -> Option<SavedTable> {
 
 /// T9 — a saved table decoded with the cap as its limit (the plain `bincode::deserialize` layout: fixed-width
 /// integers, little endian, trailing bytes allowed, as `bincode::serialize` writes it). S11b G1 (S11-11):
-/// through the options' reader (`deserialize_from`), because bincode 1.3's slice `deserialize` replaces a
-/// configured limit with none.
-pub(crate) fn decode_table<T: for<'de> Deserialize<'de>>(rows: &[u8]) -> bincode::Result<T> {
-    use bincode::Options;
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .allow_trailing_bytes()
-        .with_limit(MAX_TABLE_BYTES)
-        .deserialize_from(rows)
+/// through `bounded::decode`, because bincode 1.3's slice `deserialize` replaces a configured limit with none.
+pub(crate) fn decode_table<T: serde::de::DeserializeOwned>(rows: &[u8]) -> bincode::Result<T> {
+    crate::bounded::decode(rows, MAX_TABLE_BYTES, crate::bounded::Trailing::Allow)
 }
 
 /// S11b G1 (S11-11, T9) — a save's two tables past the cap together, dropped (both), as an archive import and
