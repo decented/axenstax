@@ -36,9 +36,11 @@ thread_local! {
 }
 
 /// How many palette indices a packed varint stream holds (each ends at a byte with the high bit clear), with
-/// no allocation: what [`decode_varints`] would return the length of.
+/// no allocation. S11b G1 (S11-12): an index the stream ends inside (its last byte has the high bit set) counts
+/// as one more, so the declared count followed by an unterminated index never matches the volume.
 pub fn count_varints(bytes: &[i8]) -> usize {
-    bytes.iter().filter(|&&b| (b as u8) & 0x80 == 0).count()
+    let ended = bytes.iter().filter(|&&b| (b as u8) & 0x80 == 0).count();
+    ended + usize::from(bytes.last().is_some_and(|&b| (b as u8) & 0x80 != 0))
 }
 
 // Tier 3 S11 H3b-2 — how many times this thread reached `read_schem_file` (a refused `/import` reads nothing).
@@ -360,13 +362,16 @@ impl<'a> Preflight<'a> {
     fn count_array(&mut self) -> std::io::Result<usize> {
         let mut left = self.array_len()?;
         let mut count = 0;
+        let mut open = false;
         while left > 0 {
             let n = left.min(self.buf.len() as u64) as usize;
             self.exact(n)?;
             count += self.buf[..n].iter().filter(|&&b| b & 0x80 == 0).count();
+            open = self.buf[n - 1] & 0x80 != 0;
             left -= n as u64;
         }
-        Ok(count)
+        // S11b G1 (S11-12) — an index the array ends inside counts as one more, as `count_varints` counts it.
+        Ok(count + usize::from(open))
     }
 
     fn compound(&mut self, at: At, depth: u32) -> std::io::Result<()> {
