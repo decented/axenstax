@@ -834,6 +834,10 @@ fn a_fork_leaves_out_a_save_damaged_inside_the_lines() {
     let (read, damaged) = save::read_world_save_reporting(&cut).expect("a footerless cut body still reads");
     assert!(damaged && read.gates.is_none(), "with damage, and no line");
     std::fs::write(world_dir("w").join("world.dat"), &cut).unwrap();
+    // A sound autosave beside it, so the fork carries a save (one whose only save is left out fails: R18(3)).
+    let autosave = world_dir("w").join("autosave");
+    std::fs::create_dir_all(&autosave).unwrap();
+    std::fs::write(autosave.join("world.dat"), crate::save_format::encode_world_save(&s).unwrap()).unwrap();
     save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
     let fork = save::fork_world("w", "W").expect("the world forks");
     let files = every_file(&world_dir(&fork));
@@ -842,6 +846,33 @@ fn a_fork_leaves_out_a_save_damaged_inside_the_lines() {
         assert!(!holds(bytes, &ALICE), "no persona in the fork's {}", path.display());
     }
     assert!(!world_dir(&fork).join("world.dat").exists(), "the damaged save is left out");
+    assert!(world_dir(&fork).join("autosave/world.dat").exists(), "the sound autosave goes over, scrubbed");
+}
+
+/// S11b, ruling R18(3) (S12a-02) — a fork whose only save is left out (it decodes only with damage) fails, and
+/// is rolled back as a fork that cannot be scrubbed is: no folder is left behind (it would open as a new
+/// world under the fork's name), and the source is untouched.
+#[test]
+fn a_fork_whose_only_save_is_left_out_fails_and_leaves_no_copy() {
+    let _g = WorldsRootGuard::new("gates-fork-only-save-left-out");
+    let s = owned_world_with_a_line("w");
+    let mut cut = bincode::serialize(&s).unwrap();
+    cut.truncate(cut.len() - 4);
+    std::fs::write(world_dir("w").join("world.dat"), &cut).unwrap();
+    save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
+    let folders = || {
+        let mut v: Vec<_> = std::fs::read_dir(world_dir("w").parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        v.sort();
+        v
+    };
+    let before = folders();
+    let refused = save::fork_world("w", "W");
+    assert!(refused.is_err(), "a fork that carries no save fails: {refused:?}");
+    assert_eq!(folders(), before, "the fork is rolled back: no folder is left");
+    assert_eq!(world_dat("w"), cut, "the source is untouched");
 }
 
 /// S11b, S12a-13 (ruling R4) — a fork opens the save its source would: with an autosave older than

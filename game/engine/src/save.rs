@@ -5071,9 +5071,12 @@ fn fork_leaves_out(rel: &std::path::Path) -> bool {
 /// does not decode, or decodes only with damage (a body cut inside a field, whose tail reads as defaults
 /// while its bytes still hold what was cut), is left out (fail closed: its bytes might hold what no scrub
 /// could reach). Each copy keeps its source's modification time, so the fork opens the save the source
-/// would (`world_open` prefers the autosave only when it is the newer).
+/// would (`world_open` prefers the autosave only when it is the newer). A source whose every save was left
+/// out fails the fork (ruling R18(3)): the copy would open as a new world under the fork's name. A source
+/// with no save at all (never saved) still forks.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    let (mut carried, mut left_out) = (0, 0);
     for rel in FORKED_SAVES {
         let from = src.join(rel);
         let Ok(bytes) = fs::read(&from) else { continue };
@@ -5081,13 +5084,16 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
             Ok((save, false)) => save,
             Ok((_, true)) => {
                 log::warn!("fork: {rel} decodes only with damage, so it is left out of the copy");
+                left_out += 1;
                 continue;
             }
             Err(_) => {
                 log::warn!("fork: {rel} does not decode, so it is left out of the copy");
+                left_out += 1;
                 continue;
             }
         };
+        carried += 1;
         let path = dst.join(rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -5106,6 +5112,9 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
             .open(&path)
             .and_then(|f| f.set_modified(modified))
             .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    if carried == 0 && left_out > 0 {
+        return Err("the world's save is damaged, so it was not copied".to_string());
     }
     Ok(())
 }
