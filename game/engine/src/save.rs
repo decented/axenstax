@@ -1579,24 +1579,13 @@ pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), S
 /// S11b, S11-09 — an exclusive advisory lock (the standard library's `File::lock`: `flock` on Unix) on the hidden
 /// file `.<name>.lock` beside `path`, held until the returned file is dropped. A store that two processes read,
 /// change and replace (a persona's mark secrets and folio, a world's refused marks) is held by it across the
-/// whole of that, so neither loses the other's change.
+/// whole of that, so neither loses the other's change. Through the one lock helper (`file_lock`, S11b G1).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn lock_beside(path: &std::path::Path) -> std::io::Result<fs::File> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).ok_or_else(|| std::io::Error::other("no folder"))?;
     let name = path.file_name().ok_or_else(|| std::io::Error::other("no file name"))?.to_string_lossy();
     fs::create_dir_all(dir)?;
-    // S11b G1 (S11-09) — read and write, never truncated: `File::lock` on Windows (`LockFileEx`) needs write
-    // access, which an append-only handle does not have.
-    let mut options = fs::OpenOptions::new();
-    options.create(true).read(true).write(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let file = options.open(dir.join(format!(".{name}.lock")))?;
-    file.lock()?;
-    Ok(file)
+    crate::file_lock::lock_exclusive(&dir.join(format!(".{name}.lock")), 0o600, false)
 }
 
 /// [`write_atomic`] through a temp name no other writer uses: `<path>.<pid>.<n>.tmp`.

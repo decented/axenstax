@@ -45,24 +45,11 @@ pub struct PolicyLock(#[allow(dead_code)] std::fs::File);
 pub fn lock(dir: &Path) -> Result<PolicyLock, String> {
     let path = dir.join(LOCK_FILE);
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        // Whoever creates it, the other process (another user, in another
-        // container) must be able to open it.
-        options.mode(0o666);
-    }
-    let file = match options.open(&path) {
-        Ok(file) => file,
-        // Made by the other side under a mode we can't write: a read-only handle
-        // locks just as well.
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => std::fs::File::open(&path)
-            .map_err(|e| format!("{}: can't be opened for locking: {e}", path.display()))?,
-        Err(e) => return Err(format!("{}: can't be opened for locking: {e}", path.display())),
-    };
-    file.lock().map_err(|e| format!("{}: can't be locked: {e}", path.display()))?;
+    // S11b G1 (S11-09, hazard H1) — through the one lock helper: read + write, never append only (which
+    // cannot lock on Windows). Mode 0666 so the other process (another user, in another container) can open
+    // it; a lock file made by the other side under a mode we can't write is locked through a read-only handle.
+    let file = crate::file_lock::lock_exclusive(&path, 0o666, true)
+        .map_err(|e| format!("{}: can't be opened for locking: {e}", path.display()))?;
     Ok(PolicyLock(file))
 }
 
@@ -236,6 +223,20 @@ mod tests {
         fn load(&self) -> Result<PolicyFiles, String> {
             PolicyFiles::load(&self.0, true, None)
         }
+    }
+
+    /// S11b G1 (S11-09, hazard H1) — the policy lock file is opened for reading and writing (created, never
+    /// truncated), not append only: `File::lock` on Windows needs write access, so the admin policy commands
+    /// would fail there. A read through the held handle is what an append-only handle refuses.
+    #[test]
+    fn the_policy_lock_is_opened_for_reading_and_writing() {
+        use std::io::Read as _;
+        let d = Dir::new("lock_rw");
+        d.write(LOCK_FILE, "kept");
+        let mut held = lock(&d.0).expect("the lock is taken");
+        let mut text = String::new();
+        held.0.read_to_string(&mut text).expect("the lock file reads through the held handle");
+        assert_eq!(text, "kept", "not truncated");
     }
 
     impl Drop for Dir {

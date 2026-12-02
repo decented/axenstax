@@ -570,6 +570,9 @@ mod save_fence;
 // CP15 (CP14 review HIGH-1): re-syncs of existing files and directories.
 #[cfg(not(target_arch = "wasm32"))]
 mod fsync;
+// S11b G1 (hazard H1): the one exclusive file lock. Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod file_lock;
 mod save_format;
 mod world_open;
 mod data_dir;
