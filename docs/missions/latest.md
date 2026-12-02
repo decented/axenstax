@@ -135,6 +135,16 @@ If the tester plays with a friend: use **0.3.3 on both computers**. A 0.3.2 play
 - If you hit one, it comes for you, and only you, for about **30 seconds**.
 - Bears still walk to ripe crops and food chests (a Bear eats a ripe crop; a Polar Bear does not). That has not changed.
 
+
+### 8. Play in a window (new, optional)
+
+**Try it:** **Esc → Settings → Display** offers **Fullscreen**, **Window** and **Window without frame**. Pick **Window**, drag it to a screen corner, then quit and start the game again. **F11** still switches between fullscreen and the window choice.
+
+**Pass:**
+- Each choice changes the window straight away.
+- The game reopens in the choice you left it in, at the same size (and on X11 in the same place).
+- **Window without frame** has no title bar; **Super + arrow keys** move it into a half or corner.
+
 ---
 
 ## Not worth testing yet
@@ -195,6 +205,7 @@ Keep commands off in the real world. Use them only in a separate test world made
 | **F** | Swap what is in your hand with your off-hand |
 | **F5** | Cycles first person, over the shoulder, behind you |
 | **F3** | Debug overlay, including **FPS** |
+| **F11** | Fullscreen on or off (Settings → Display picks the window kind) |
 | **E** | Inventory |
 | **Esc** | Pause menu (Settings is in it) |
 
