@@ -1585,8 +1585,10 @@ pub(crate) fn lock_beside(path: &std::path::Path) -> std::io::Result<fs::File> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).ok_or_else(|| std::io::Error::other("no folder"))?;
     let name = path.file_name().ok_or_else(|| std::io::Error::other("no file name"))?.to_string_lossy();
     fs::create_dir_all(dir)?;
+    // S11b G1 (S11-09) — read and write, never truncated: `File::lock` on Windows (`LockFileEx`) needs write
+    // access, which an append-only handle does not have.
     let mut options = fs::OpenOptions::new();
-    options.create(true).append(true);
+    options.create(true).read(true).write(true).truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
