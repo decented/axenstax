@@ -107,9 +107,11 @@ fn game_harness_use_press_a_release_behind_the_inventory_ends_the_press() {
     );
 }
 
-/// Wheat main (it goes to the grave), shield off (it stays on the body): killed with the
-/// button held, released and pressed again on the death screen, respawned with it held and
-/// aimed at open sky. A new press: the off-hand shield rises.
+/// Wheat main, shield off: killed with the button held, released and pressed again on the
+/// death screen, respawned with it held. Both hands go to the grave (since 0.2.41 the
+/// off-hand is buried with the bag, 9d7d9856); the grave is reclaimed by its own rule
+/// (`GraveData::restore_to_player`, as a click on it does) and the body aims at open sky.
+/// A new press: the off-hand shield rises.
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
 fn game_harness_use_press_a_release_while_dead_ends_the_press() {
@@ -125,7 +127,15 @@ fn game_harness_use_press_a_release_while_dead_ends_the_press() {
     assert!(hg.state.players[0].combat.request_respawn());
     hg.ticks(2);
     assert!(!hg.state.players[0].combat.dead, "respawned");
-    assert_eq!(hg.state.players[0].offhand, Some(shield()), "the shield stayed on the body");
+    assert_eq!(hg.state.players[0].offhand, None, "the off-hand went to the grave");
+    let at = hg.state.players[0].last_grave.expect("the death made a grave");
+    let key = (at[0], at[1], at[2]);
+    let mut grave = hg.state.world.grave_at(key).cloned().expect("the grave holds the hands");
+    assert!(grave.remaining().contains(&shield()), "the shield is in the grave");
+    let p = &mut hg.state.players[0];
+    assert!(grave.restore_to_player(&mut p.inventory, &mut p.offhand), "the grave empties");
+    hg.state.world.insert_grave(key, grave);
+    assert_eq!(hg.state.players[0].offhand, Some(shield()), "the shield is back in the off-hand");
     hg.state.capture_cursor();
     let eye = hg.state.players[0].player.eye_pos();
     aim_at(&mut hg, eye + glam::Vec3::new(0.0, 5.0, -1.0));
