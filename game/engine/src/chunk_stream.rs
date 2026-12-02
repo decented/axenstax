@@ -268,6 +268,10 @@ impl super::GameState {
         // another server's inventory, position and chunks into this one.
         #[cfg(not(target_arch = "wasm32"))]
         let mut selected_personal_directory = crate::save::world_dir(&self.world_name);
+        // S11b (S12a-09) — the way home's reopen must find its save: taken at every load, so it never reaches a
+        // later one.
+        #[cfg(not(target_arch = "wasm32"))]
+        let must_exist = self.load_must_exist.take().is_some_and(|home| home == self.world_name);
         let mut load_result = if !self.persists_locally() {
             None
         } else {
@@ -276,6 +280,17 @@ impl super::GameState {
                 &mut self.world,
                 crate::world_open::AutosavePolicy::Prefer,
             ) {
+                // The world the way home queued went after its check (S12a-09): nothing is made, nothing is
+                // written, and the lobby says where the world would be.
+                #[cfg(not(target_arch = "wasm32"))]
+                Ok(crate::world_open::OpenedWorld::New) if must_exist => {
+                    log::warn!("world '{}' went before the way home could reopen it", self.world_name);
+                    self.leave_world_with_notice(
+                        crate::world_exit::SaveChoice::Abandon,
+                        crate::gate_travel::IN_YOUR_LIST.to_string(),
+                    );
+                    return false;
+                }
                 Ok(crate::world_open::OpenedWorld::New) => None,
                 Ok(crate::world_open::OpenedWorld::Loaded { save, chunks, from }) => {
                     #[cfg(not(target_arch = "wasm32"))]

@@ -1347,6 +1347,12 @@ impl super::GameState {
             self.online_toast(crate::signet_contacts::ui::HOST_LOST_SIGNET_FRIENDS, 12);
         }
 
+        // S11b (S12a-08) — a join belongs to the lobby it was started from: in any world (Loading, Playing,
+        // Paused) one still under way is let go before it can land there.
+        if !matches!(self.mode, GameMode::Menu(_)) {
+            self.let_go_of_lobby_join(false);
+        }
+
         // 1 — the worker, if it has finished.
         let finished = self.online_prep.as_mut().and_then(|p| p.take_ready());
         if let Some(result) = finished {
@@ -1551,6 +1557,19 @@ impl super::GameState {
             transport,
             via_gate,
         } = landing;
+        // S11b (S12a-08) — a join lands only in the lobby it was started from, never over a world being played.
+        if !matches!(self.mode, GameMode::Menu(_)) {
+            log::info!("[online] a join answered after another world was opened is let go");
+            if let Some(transport) = transport {
+                crate::online_prep::retire(transport);
+            }
+            if self.online_host.is_none()
+                && let Some(lease) = self.upnp_lease.take()
+            {
+                lease.release();
+            }
+            return;
+        }
         let stop = |state: &mut Self, why: &str, transport: Option<Box<dyn crate::transport::ClientTransport>>| {
             if let Some(transport) = transport {
                 crate::online_prep::retire(transport);
@@ -10832,9 +10851,19 @@ impl super::GameState {
                         }
                     }
                     QueuedLaunch::Wait => {}
-                    QueuedLaunch::Supersede => self.pending_menu_action = None,
+                    QueuedLaunch::Supersede => {
+                        self.pending_menu_action = None;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            self.load_must_exist = None;
+                        }
+                    }
                     QueuedLaunch::TimedOut => {
                         self.pending_menu_action = None;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            self.load_must_exist = None;
+                        }
                         menu_state.notice =
                             Some(crate::world_exit::QUEUED_LAUNCH_TIMED_OUT.to_string());
                     }
@@ -11666,6 +11695,12 @@ impl super::GameState {
             // Transition to playing after render (drops the menu_state borrow)
             if let Some(folder_name) = load_world {
                 log::info!("Loading world: {folder_name}");
+                // S11b (S12a-08) — the player's own press opened a world of theirs: a join under way, or one that
+                // landed in this same frame (its world staged, then superseded by the press), is let go first.
+                #[cfg(not(target_arch = "wasm32"))]
+                if folder_name != "remote_game" {
+                    self.let_go_of_lobby_join(true);
+                }
                 // World-bleed fix (2026-05-19): clear the previous session's
                 // per-world state BEFORE the new world's data is read in.
                 // Without this, `chunk_stream::stream_chunks` would see a

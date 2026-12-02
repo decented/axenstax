@@ -1017,3 +1017,168 @@ fn game_harness_a_line_closed_at_the_far_end_says_so_on_the_travelling_screen() 
     reopened_home_locally(&h, "Go back");
     finish();
 }
+
+// ── S11b batch D: the client crossing (S12a-08, S12a-09, S12a-14) ──
+
+/// Open `name` from the world list (the lobby's own Play: a queued `MenuAction::LoadWorld`) while a crossing
+/// is under way, and pump frames until Playing. A far host that is slow to answer is not gone: a call still
+/// out is kept inside its answer deadline meanwhile, so it can still be answered late.
+fn open_from_the_list(h: &mut Home, name: &str) {
+    assert!(matches!(h.hg.state.mode, GameMode::Menu(_)), "opened from the lobby");
+    h.hg.state.pending_menu_action =
+        Some((crate::menu::MenuAction::LoadWorld(name.to_string(), crate::spawn_pref::SpawnPref::Default), web_time::Instant::now()));
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !matches!(h.hg.state.mode, GameMode::Playing) {
+        if let Some((_, at)) = h.hg.state.online_join.as_mut() {
+            *at = Instant::now();
+        }
+        h.hg.state.harness_frame();
+        assert!(Instant::now() < deadline, "{name} never opened");
+    }
+}
+
+/// The far host answers the crossing's call, if the call is still out: the rider's key stands in for the
+/// bunker, and the answer comes over a channel bound with `binding` to the far server. Whether it was out.
+fn answer_if_still_out(h: &mut Home, hs: &mut crate::hosted_server::HostedServer, binding: u8) -> bool {
+    h.hg.state.test_join_keys = Some(rider_keys());
+    let Some((join, at)) = h.hg.state.online_join.as_mut() else { return false };
+    *at = Instant::now();
+    let transport = BoundClient { inner: hs.attach_test_remote_with_binding(Some([binding; 32])), binding: [binding; 32] };
+    join.answered_for_test("Far world", persona_of(OTHER), Box::new(transport));
+    true
+}
+
+/// A block placed above seat 0 in the world being played (air before). Returns its cell.
+fn build_above(h: &mut Home) -> (i32, i32, i32) {
+    let at = h.hg.state.players[0].player.pos;
+    let cell = (at.x.floor() as i32 + 2, at.y.floor() as i32 + 3, at.z.floor() as i32 + 2);
+    assert_eq!(h.hg.state.world.get_block(cell.0, cell.1, cell.2), crate::block::AIR, "air there first");
+    h.hg.state.world.set_block(cell.0, cell.1, cell.2, crate::block::STONE);
+    cell
+}
+
+/// The world opened from the list is still the player's own: a saving leave writes it, and reopened it holds
+/// what was built; no remote client was ever attached, and the crossing ended with its Transit.
+fn the_world_opened_is_kept(h: &mut Home, name: &str, cell: (i32, i32, i32)) {
+    assert!(h.hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby), "the leave saves");
+    h.hg.reopen_world(name);
+    assert_eq!(
+        h.hg.state.world.get_block(cell.0, cell.1, cell.2),
+        crate::block::STONE,
+        "the world opened from the list kept what was built in it"
+    );
+    let s = &h.hg.state;
+    assert!(s.remote_client.is_none() && s.online_join.is_none(), "no call and no remote client");
+    assert!(s.crossing.is_none() && s.transit.is_none(), "the crossing ended with its Transit");
+}
+
+/// S11b, S12a-08 — a crossing answered late never lands in a world the player opened from the list under the
+/// Travelling screen: opening it lets the call go (a join belongs to the lobby it was started from), so the
+/// far host's late answer attaches nothing, and the world opened is saved on its saving leave.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_late_crossing_never_lands_in_another_world() {
+    let mut h = at_home("gate-late");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let (mut hs, mut host, _) = far_host("gate-late-far");
+    ride_out(&mut h, &hub);
+    until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
+    let other = "gate-late-other";
+    open_from_the_list(&mut h, other);
+    let answered = answer_if_still_out(&mut h, &mut hs, 0x61);
+    for _ in 0..120 {
+        step(&mut h, Some((&mut hs, &mut host)));
+    }
+    let cell = build_above(&mut h);
+    the_world_opened_is_kept(&mut h, other, cell);
+    assert!(!answered, "the call went when the world was opened");
+    finish();
+}
+
+/// S11b, S12a-08 — the far host's answer lands in the very frame the player opens a world from the list: the
+/// player's press wins, and the client the landing attached is let go before the world opens.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_crossing_landing_as_a_world_is_opened_is_let_go() {
+    let mut h = at_home("gate-same-frame");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let (mut hs, mut host, _) = far_host("gate-same-frame-far");
+    ride_out(&mut h, &hub);
+    until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
+    let other = "gate-same-frame-other";
+    assert!(answer_if_still_out(&mut h, &mut hs, 0x62), "the call is out");
+    h.hg.state.test_menu_action = Some(crate::menu::MenuAction::LoadWorld(other.to_string(), crate::spawn_pref::SpawnPref::Default));
+    h.hg.state.harness_frame();
+    assert!(h.hg.state.online_join.is_none(), "the answer was taken in that frame");
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !matches!(h.hg.state.mode, GameMode::Playing) {
+        h.hg.state.harness_frame();
+        assert!(Instant::now() < deadline, "{other} never opened");
+    }
+    assert_eq!(h.hg.state.world_name, other, "the world the player opened");
+    for _ in 0..120 {
+        step(&mut h, Some((&mut hs, &mut host)));
+    }
+    let cell = build_above(&mut h);
+    the_world_opened_is_kept(&mut h, other, cell);
+    finish();
+}
+
+/// S11b, S12a-09 — the way home never makes a world, even when the world left goes after its check: Go back
+/// is queued (the save is there), the folder is removed before the queued open runs, and the open is refused
+/// with "Your world is in your world list." in the lobby: no live world, and no folder made again.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_the_way_home_never_makes_a_world_that_went_after_its_check() {
+    let mut h = at_home("gate-vanish");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    ride_out(&mut h, &hub);
+    until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
+    h.hg.state.travel_press = Some(ui::TravelPress::Cancel);
+    h.hg.frames(1);
+    assert!(h.hg.state.go_back_home(), "Go back is queued: the world is there at its check");
+    let dir = crate::save::world_dir(&h.home);
+    std::fs::remove_dir_all(&dir).expect("the world goes");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        h.hg.state.harness_frame();
+        let s = &h.hg.state;
+        let notice = match &s.mode {
+            GameMode::Menu(m) => m.notice.clone(),
+            _ => None,
+        };
+        if matches!(s.mode, GameMode::Playing) || notice.as_deref() == Some(gate_travel::IN_YOUR_LIST) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the queued open never settled");
+    }
+    let s = &h.hg.state;
+    assert!(s.live_world.is_none(), "no world is made");
+    assert!(matches!(s.mode, GameMode::Menu(_)), "still in the lobby");
+    assert!(!dir.exists(), "no folder made again");
+    finish();
+}
+
+/// S11b, S12a-14 — the occupancy glue: a guest who joins the hosted home after the lamp was drawn green turns
+/// the ride out red at the frame boundary (`GameState::host_side` reads the live hosted world's connections):
+/// "You're hosting. Others are here.", and the host stays home (no leave, no Transit, no crossing, no call).
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_guest_who_joins_after_the_lamp_keeps_the_host_home() {
+    let mut h = at_home("gate-guest-late");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    host_home_online(&mut h, &hub);
+    let guest = h.hg.state.hosted_server.as_mut().unwrap().attach_test_remote_with_binding(Some([0x63; 32]));
+    crate::hosted_server::tests::send_signed_join_via(&guest, OTHER, Some([0x63; 32]), false);
+    h.hg.hosted_ticks(1);
+    let _seated = crate::test_integration::gate_join::outcome(&guest).seated();
+    assert_eq!(h.hg.state.hosted_server.as_ref().unwrap().remote_connections(), 1, "a guest is here");
+    ride_out(&mut h, &hub);
+    let s = &h.hg.state;
+    assert_eq!(s.toast.as_ref().map(|t| t.0.as_str()), Some(gate_travel::HOSTING_OTHERS), "the ride says why");
+    assert!(matches!(s.mode, GameMode::Playing) && s.world_name == h.home, "the host stays home");
+    assert!(s.transit.is_none() && s.crossing.is_none(), "no Transit and no crossing");
+    assert!(s.online_prep.is_none() && s.online_join.is_none(), "no call");
+    drop(guest);
+    finish();
+}

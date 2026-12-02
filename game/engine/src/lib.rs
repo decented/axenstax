@@ -1662,6 +1662,10 @@ pub(crate) struct GameState {
     /// Tier 3 S12a (J3b-2) — a press on the Travelling screen, acted on at the next frame boundary.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) travel_press: Option<crate::gate_travel_ui::TravelPress>,
+    /// Tier 3 S12a (D8), S11b (S12a-09) — the world the way home (or Go back) queued to reopen: its open must
+    /// find a save there, never make a fresh world (`begin_load` takes it at every load).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) load_must_exist: Option<String>,
     /// Tier 3 S12a (D13) — the open arch window's view: (keystone, view, when read). Read on open, after a
     /// change and every two seconds (the lamp reads the household files and the book).
     #[cfg(not(target_arch = "wasm32"))]
@@ -2548,6 +2552,8 @@ impl GameState {
             crossing: None,
             #[cfg(not(target_arch = "wasm32"))]
             travel_press: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            load_must_exist: None,
             #[cfg(not(target_arch = "wasm32"))]
             arch_view: None,
             #[cfg(not(target_arch = "wasm32"))]

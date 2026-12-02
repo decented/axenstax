@@ -275,6 +275,8 @@ impl crate::GameState {
     fn reopen_home(&mut self, home: String) {
         self.transit = None;
         self.crossing = None;
+        // S12a-09: the save was there at the check; if it has gone by the open, nothing is made.
+        self.load_must_exist = Some(home.clone());
         self.pending_menu_action = Some((
             crate::menu::MenuAction::LoadWorld(home, crate::spawn_pref::SpawnPref::default()),
             web_time::Instant::now(),
@@ -302,6 +304,44 @@ impl crate::GameState {
         if let Some(crossing) = self.crossing.as_mut() {
             crossing.say(why);
         }
+    }
+
+    /// S11b (S12a-08) — a join the lobby started (a contact join or a Gate crossing) belongs to that lobby, as a
+    /// Fray join does (`poll_fray`): once the player goes into another world (one opened from the list under
+    /// the Travelling screen), its preparation and its call in flight are let go, and so is a landing staged
+    /// in the same frame (`landed`: the client it attached, never entered). Then a late answer attaches
+    /// nothing to the world being played, whose saves go on. A crossing under way ends with its Transit (the
+    /// world it left is in the list). A Host preparation and a hosted world are not touched. Returns whether
+    /// anything was let go.
+    pub(crate) fn let_go_of_lobby_join(&mut self, landed: bool) -> bool {
+        let prep = self.online_prep.as_ref().is_some_and(|p| matches!(p.intent, crate::online_prep::OnlineIntent::Join { .. }));
+        if prep {
+            self.online_prep = None;
+        }
+        let join = self.online_join.take();
+        let called = join.is_some();
+        crate::online_prep::retire(join);
+        let client = if landed { self.remote_client.take() } else { None };
+        let attached = client.is_some();
+        drop(client);
+        if attached {
+            self.joined_host = None;
+            self.joined_continuation = None;
+        }
+        if !(prep || called || attached) {
+            return false;
+        }
+        // The router port the call asked for (a hosted world's own lease is never this one).
+        if (called || attached)
+            && self.online_host.is_none()
+            && let Some(lease) = self.upnp_lease.take()
+        {
+            lease.release();
+        }
+        log::info!("[online] another world was opened, so the join under way was let go");
+        self.transit = None;
+        self.crossing = None;
+        true
     }
 
     /// Whether a crossing's preparation, call or landing is still in flight.
