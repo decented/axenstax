@@ -160,12 +160,14 @@ pub const SAVE_FORMAT_VERSION: u32 = WORLD_SAVE_FIELD_COUNT + SAVE_LAYOUT_REVISI
 /// | 76     | 64     | 12       | Tier 3 S5, the Bloomery, block 384                | `places`          |
 /// | 77     | 65     | 12       | Tier 3 S6a, the keep                              | `plan_keep`       |
 /// | 78     | 65     | 13       | main 0.2.42 merged into Tier 3                    | `plan_keep`       |
+/// | 79     | 65     | 14       | Tier 3 S11 H1a only, the mark key on a Plan and a plaque | `plan_keep` |
 /// | 81     | 67     | 14       | Tier 3 S11, the mark key on a Plan and a plaque, the two Plan tables | `plan_marks` |
 /// | 83     | 68     | 15       | Tier 3 S12a, the Gate Arch and Signal Lamp (blocks 386, 387), the lines (this build) | `gates` |
 ///
 /// (No commit wrote footer 63: S3 moved the field count and the layout revision together. Footer 79, 65
-/// fields and revision 14, was written only by S11's own unreleased first step, and footer 80 by none: S11's
-/// two tables, fields 66 and 67, joined the same unreleased revision. Footer 82 was written by none: S12a's
+/// fields and revision 14, was written only by S11's own unreleased first step (H1a, 11c12531); it is kept,
+/// as every footer a commit wrote is (S11b, S11-10, ruling R8). Footer 80 was written by none: S11's two
+/// tables, fields 66 and 67, joined the same unreleased revision. Footer 82 was written by none: S12a's
 /// field 68 and revision 15 moved together.)
 ///
 /// Footers 52 and below are not strictly checked. Sorted by footer, ascending.
@@ -198,6 +200,7 @@ pub const FOOTER_FIELD_COUNTS: &[(u32, &[u32])] = &[
     (76, &[64]),
     (77, &[65]),
     (78, &[65]),
+    (79, &[65]),
     (81, &[67]),
     (83, &[68]),
 ];

@@ -142,6 +142,33 @@ fn an_old_save_and_an_old_plan_file_load_with_no_mark() {
     assert_eq!((admitted.plan.version, admitted.plan.mark, admitted.mark), (1, None, None));
 }
 
+/// S11b, S11-10 (ruling R8) — a world saved by S11's first step (H1a, commit 11c12531: the mark key on a Plan and
+/// a plaque row, before the two Plan tables) still opens: footer 79, the first 65 fields at layout revision
+/// 14. The Plan and plaque codec has not changed since H1a, so its body is this build's cut before field 66;
+/// the marked Plan in the bag and the marked plaque row come back with their keys.
+#[test]
+fn a_footer_79_save_from_s11_h1a_still_loads() {
+    let key = MarkKey([0x79; 32]);
+    let mut plan = old_plan();
+    plan.set_mark(key);
+    let mut plaque = old_plaque();
+    plaque.mark = Some(key);
+    let mut save = crate::save::minimal_world_save_for_tests(79);
+    save.inventory = vec![crate::save::SavedSlot::Plan { data: plan.clone() }];
+    save.architect_plaques = vec![crate::save::SavedArchitectPlaque { x: 1, y: 2, z: 3, chain: plaque }];
+    let mut file = crate::save::body_before_plan_tables(&bincode::serialize(&save).unwrap());
+    file.extend_from_slice(&crate::save_format::footer_bytes(79));
+    let (back, damaged) = crate::save::read_world_save_reporting(&file).expect("a footer-79 world opens");
+    assert!(!damaged, "no damage reported");
+    match &back.inventory[..] {
+        [crate::save::SavedSlot::Plan { data }] => assert_eq!(data, &plan, "the marked Plan, key and all"),
+        _ => panic!("the bag holds the one Plan"),
+    }
+    assert_eq!(back.architect_plaques[0].chain.mark, Some(key), "the plaque row keeps its key");
+    assert_eq!((back.plan_makers.is_none(), back.plan_marks.is_none(), back.gates.is_none()), (true, true, true));
+    assert_eq!(crate::save_format::allowed_field_counts(79), &[65], "the table keeps footer 79's row");
+}
+
 /// A marked Plan carries the key as its last 33 bytes (`Some` tag, then the key) and round-trips; clearing
 /// the mark keeps the version (and so the design hash) and leaves a `None` tag.
 #[test]
