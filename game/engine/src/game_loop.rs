@@ -1564,7 +1564,7 @@ impl super::GameState {
             // Tier 3 S12a (D1 c): a Gate crossing is asked its whole check again, railway travel too, and is
             // never a handover; a refusal ends the crossing (the Transit stays, for Go back).
             match chosen_host {
-                Some(named) => crate::join_rules::crossing_at_ready(checked, named, host_persona, &crate::join_rules::Here::now()),
+                Some(named) => crate::join_rules::crossing_at_ready_now(checked, named, host_persona),
                 None => Err(crate::join_rules::NOT_WHO_YOU_CALLED),
             }
         } else if crate::signet::native_signer::generation() != checked {

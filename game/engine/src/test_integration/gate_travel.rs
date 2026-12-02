@@ -149,9 +149,9 @@ fn a_crossing_ends_when_approval_railway_or_signer_changes() {
     let at_departure = here(&mut rig, 4);
     let left = departure(&clear_side(), &far, &at_departure, &book, &known()).expect("the crossing starts");
     assert_eq!(left.generation, 4, "it keeps the sign-in it was checked under");
-    assert_eq!(join_rules::crossing_at_ready(4, far, far, &here(&mut rig, 4)), Ok(join_rules::Arm::OnlineHost { host: far }));
+    assert_eq!(join_rules::crossing_at_ready(4, far, far, &here(&mut rig, 4), &known()), Ok(join_rules::Arm::OnlineHost { host: far }));
     assert_eq!(
-        join_rules::crossing_at_ready(4, far, far, &here(&mut rig, 5)),
+        join_rules::crossing_at_ready(4, far, far, &here(&mut rig, 5), &known()),
         Err(join_rules::SIGN_IN_CHANGED),
         "a signer changed since departure"
     );
@@ -161,7 +161,7 @@ fn a_crossing_ends_when_approval_railway_or_signer_changes() {
     rig.add(&admin, Body::Limits { subject: Some(child), off, guests: None }).unwrap();
     let railway_off = here(&mut rig, 4);
     assert_eq!(departure(&clear_side(), &far, &railway_off, &book, &known()), Err(Refused::Red(join_rules::NO_RAILWAY)));
-    assert_eq!(join_rules::crossing_at_ready(4, far, far, &railway_off), Err(join_rules::NO_RAILWAY), "at Ready");
+    assert_eq!(join_rules::crossing_at_ready(4, far, far, &railway_off, &known()), Err(join_rules::NO_RAILWAY), "at Ready");
     assert_eq!(join_rules::NO_RAILWAY, "Railway travel is switched off on this computer.");
     assert_eq!(
         join_rules::visit_refused(Some(join_rules::Arm::OnlineHost { host: far }), 4, false, &railway_off),
@@ -184,7 +184,7 @@ fn a_crossing_ends_when_approval_railway_or_signer_changes() {
         Err(Refused::Red(crate::persona_gate::CONTACT_NEEDS_YES)),
         "at departure"
     );
-    assert_eq!(join_rules::crossing_at_ready(4, far, far, &revoked), Err(crate::persona_gate::CONTACT_NEEDS_YES), "at Ready");
+    assert_eq!(join_rules::crossing_at_ready(4, far, far, &revoked, &known()), Err(crate::persona_gate::CONTACT_NEEDS_YES), "at Ready");
     let _ = approval_id;
 }
 
@@ -198,9 +198,9 @@ fn a_crossing_refused_when_the_answering_host_is_not_the_one_named() {
     let sibling = persona_of(RIDER);
     let book = vec![contact(OTHER, Tier::Kith), contact(RIDER, Tier::Kin)];
     let here = open_here("gate-travel-sibling", me(), &book);
-    assert_eq!(join_rules::crossing_at_ready(0, far, sibling, &here), Err(join_rules::NOT_WHO_YOU_CALLED));
+    assert_eq!(join_rules::crossing_at_ready(0, far, sibling, &here, &known()), Err(join_rules::NOT_WHO_YOU_CALLED));
     assert_eq!(join_rules::at_ready(Some(far), sibling, true, &here), Ok(()), "a handover lets an ordinary join through");
-    assert_eq!(join_rules::crossing_at_ready(0, far, far, &here), Ok(join_rules::Arm::OnlineHost { host: far }), "control");
+    assert_eq!(join_rules::crossing_at_ready(0, far, far, &here, &known()), Ok(join_rules::Arm::OnlineHost { host: far }), "control");
 
     let left = departure(&clear_side(), &far, &here, &book, &known()).unwrap();
     match left.intent() {
@@ -311,4 +311,28 @@ fn a_crossing_never_takes_the_line_closed_as_its_reason() {
     let mut shut = c.closed();
     shut.say(join_rules::SIGN_IN_CHANGED);
     assert_eq!(shut, Crossing::Closed { why: Some(gates::NO_LINE.to_string()) }, "a closed crossing takes nothing more");
+}
+
+/// S11b, S12a-05 — at `Ready` the crossing asks Signet's blocks as departure does (R-J1b-2: unreadable blocks
+/// fail closed everywhere in S12a): with the far host's row only in the mirror (a visited host), unreadable
+/// blocks or a block naming the far host refuse the crossing with the departure's line. The control: readable
+/// blocks naming somebody else let it through.
+#[test]
+fn a_crossing_at_ready_asks_signet_blocks_as_departure_does() {
+    let far = persona_of(OTHER);
+    let book = vec![contact(OTHER, Tier::Kin)];
+    let here = open_here("gate-travel-ready-blocks", me(), &book);
+    let at_ready = |blocks: &SignetBlocks| join_rules::crossing_at_ready(0, far, far, &here, blocks);
+    assert_eq!(at_ready(&SignetBlocks::Unreadable), Err(join_rules::HOST_NOT_A_FRIEND), "unreadable blocks fail closed");
+    assert_eq!(at_ready(&SignetBlocks::Known(vec![far])), Err(join_rules::HOST_NOT_A_FRIEND), "the far host blocked");
+    assert_eq!(
+        departure(&clear_side(), &far, &here, &book, &SignetBlocks::Unreadable),
+        Err(Refused::Red(join_rules::HOST_NOT_A_FRIEND)),
+        "the same line as departure"
+    );
+    assert_eq!(
+        at_ready(&SignetBlocks::Known(vec![persona_of(RIDER)])),
+        Ok(join_rules::Arm::OnlineHost { host: far }),
+        "control: readable blocks naming somebody else"
+    );
 }

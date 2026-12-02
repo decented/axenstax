@@ -137,13 +137,7 @@ pub fn departure(
     }
     let persona = here.persona().ok_or(Refused::Red(crate::online_prep::NOT_SIGNED_IN))?;
     join_rules::crossing_verdict(destination, here).map_err(Refused::Red)?;
-    let blocked = match blocks {
-        SignetBlocks::Known(list) => list.contains(destination),
-        SignetBlocks::Unreadable => true,
-    };
-    if blocked {
-        return Err(Refused::Red(join_rules::HOST_NOT_A_FRIEND));
-    }
+    join_rules::signet_lets_through(blocks, destination).map_err(Refused::Red)?;
     let row = crate::contacts::find(book, destination).ok_or(Refused::Red(join_rules::HOST_NOT_A_FRIEND))?;
     let host_runtime = row.runtime_pubkey.ok_or(Refused::Red(NO_KEY_YET))?;
     let display_name = row.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| {

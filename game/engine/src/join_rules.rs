@@ -370,15 +370,47 @@ pub fn crossing_verdict(host: &[u8; 32], here: &Here) -> Result<(), &'static str
 /// Tier 3 S12a (D1 c) — a Gate crossing at `Ready`, read again from the files then: the sign-in it was
 /// checked under (`checked`) must still be the one here, the host the answer verified must be the persona the
 /// line names (a crossing is never a handover, so there is no continued-host exception), and
-/// [`crossing_verdict`] must hold for it.
-pub fn crossing_at_ready(checked: u64, named: [u8; 32], verified: [u8; 32], here: &Here) -> Result<Arm, &'static str> {
+/// [`crossing_verdict`] must hold for it, with Signet's blocks as departure reads them
+/// ([`signet_lets_through`]; S11b, S12a-05).
+pub fn crossing_at_ready(
+    checked: u64,
+    named: [u8; 32],
+    verified: [u8; 32],
+    here: &Here,
+    blocks: &crate::contacts::SignetBlocks,
+) -> Result<Arm, &'static str> {
     if checked != here.generation {
         return Err(SIGN_IN_CHANGED);
     }
     if named != verified {
         return Err(NOT_WHO_YOU_CALLED);
     }
-    crossing_verdict(&verified, here).map(|()| Arm::OnlineHost { host: verified })
+    crossing_verdict(&verified, here)?;
+    signet_lets_through(blocks, &verified)?;
+    Ok(Arm::OnlineHost { host: verified })
+}
+
+/// Tier 3 S12a (R-J1b-2) — Signet's blocks for a crossing to `host`, at departure and at `Ready` alike: a
+/// block naming `host` refuses, and so do unreadable blocks (fail closed: a row only in the mirror, a visited
+/// host, must not pass while Signet cannot be read). The line is the book's own refusal.
+pub fn signet_lets_through(blocks: &crate::contacts::SignetBlocks, host: &[u8; 32]) -> Result<(), &'static str> {
+    let blocked = match blocks {
+        crate::contacts::SignetBlocks::Known(list) => list.contains(host),
+        crate::contacts::SignetBlocks::Unreadable => true,
+    };
+    if blocked {
+        Err(HOST_NOT_A_FRIEND)
+    } else {
+        Ok(())
+    }
+}
+
+/// [`crossing_at_ready`] on this machine now: the sign-in generation read first, then the book and Signet's
+/// blocks together (`contacts::load_local_book_with_blocks`), as the departing host's lamp reads them.
+pub fn crossing_at_ready_now(checked: u64, named: [u8; 32], verified: [u8; 32]) -> Result<Arm, &'static str> {
+    let generation = crate::signet::native_signer::generation();
+    let (book, blocks) = crate::contacts::load_local_book_with_blocks();
+    crossing_at_ready(checked, named, verified, &Here::now_with_book(generation, book), &blocks)
 }
 
 // ─── Live revocation (D-G2b-5, Tier 3 S10a G3b-1) ───────────────────────────
