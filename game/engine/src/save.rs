@@ -4971,15 +4971,16 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // authority's records (`authority/`): they bind the source's chunks and hold its
     // players' keys, and a fork's own first persist writes its own.
     // Tier 3 S12a (D14): a fork starts unowned, so another owner can claim it; the lines (field 68) name the
-    // source host's contacts and stay behind, in `world.dat` and in the recoverable autosave alike. So no
-    // save file is copied raw: the two the fork keeps are decoded and scrubbed into it, one that does not
-    // decode is left out, and so is every other copy of one (a quarantined `*.corrupt-*` copy, a stray
+    // source host's contacts and stay behind, in `world.dat` and in the recoverable autosave alike, and so do
+    // the maker rows (field 66, npubs; S11b, S11-01). So no save file is copied raw: the two the fork keeps
+    // are decoded and scrubbed into it ([`scrub_for_fork`]), one that does not decode cleanly is left out,
+    // and so is every other copy of one (a quarantined `*.corrupt-*` copy, a stray
     // `world.dat*.tmp`). A copy that cannot be scrubbed is removed, never left playable with the lines in it.
     copy_dir_filtered(&source_dir, &dest_dir, &["handover", crate::authority_checkpoint::RECORDS_DIR], &|rel| {
         fork_leaves_out(rel)
     })
     .map_err(|e| format!("fork copy: {e}"))?;
-    if let Err(e) = scrub_lines_into(&source_dir, &dest_dir) {
+    if let Err(e) = scrub_for_fork(&source_dir, &dest_dir) {
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(format!("fork copy: {e}"));
     }
@@ -5054,7 +5055,7 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
 const FORKED_SAVES: [&str; 2] = ["world.dat", "autosave/world.dat"];
 
 /// Tier 3 S12a (D14) — what a fork's raw copy leaves out (`rel` relative to the world folder): the two save
-/// files (they reach the fork only through [`scrub_lines_into`]), every quarantined copy (`*.corrupt-*`) and
+/// files (they reach the fork only through [`scrub_for_fork`]), every quarantined copy (`*.corrupt-*`) and
 /// any other save file beside them (`world.dat*`, a stray `.tmp` of one), none of which is decoded and
 /// scrubbed.
 #[cfg(not(target_arch = "wasm32"))]
@@ -5063,28 +5064,48 @@ fn fork_leaves_out(rel: &std::path::Path) -> bool {
     name.contains(".corrupt-") || name.starts_with("world.dat")
 }
 
-/// Tier 3 S12a (D14) — write `src`'s `world.dat` and `autosave/world.dat` into the fork `dst` without the
-/// lines (field 68). A file that holds none goes over byte for byte; one that does not decode is left out
-/// (fail closed: its bytes might hold a line no scrub could reach).
+/// Tier 3 S12a (D14), S11b (S11-01, S12a-02, S12a-13; ruling R4) — the one fork scrub: write `src`'s
+/// `world.dat` and `autosave/world.dat` into the fork `dst` as another owner may hold them. No line (field 68,
+/// the source host's contacts) and no maker row (field 66, the npubs that drew a design or hold a mark) goes
+/// over; the marks (field 67) name nobody and stay. A file holding neither goes over byte for byte; one that
+/// does not decode, or decodes only with damage (a body cut inside a field, whose tail reads as defaults
+/// while its bytes still hold what was cut), is left out (fail closed: its bytes might hold what no scrub
+/// could reach). Each copy keeps its source's modification time, so the fork opens the save the source
+/// would (`world_open` prefers the autosave only when it is the newer).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn scrub_lines_into(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
     for rel in FORKED_SAVES {
-        let Ok(bytes) = fs::read(src.join(rel)) else { continue };
-        let Ok(mut save) = read_world_save(&bytes) else {
-            log::warn!("fork: {rel} does not decode, so it is left out of the copy");
-            continue;
+        let from = src.join(rel);
+        let Ok(bytes) = fs::read(&from) else { continue };
+        let mut save = match read_world_save_reporting(&bytes) {
+            Ok((save, false)) => save,
+            Ok((_, true)) => {
+                log::warn!("fork: {rel} decodes only with damage, so it is left out of the copy");
+                continue;
+            }
+            Err(_) => {
+                log::warn!("fork: {rel} does not decode, so it is left out of the copy");
+                continue;
+            }
         };
         let path = dst.join(rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        if save.gates.is_none() {
+        if save.gates.is_none() && save.plan_makers.is_none() {
             write_atomic(&path, &bytes)?;
-            continue;
+        } else {
+            crate::gates::scrub(&mut save.gates);
+            save.plan_makers = None;
+            let out = crate::save_format::encode_world_save(&save)?;
+            write_atomic(&path, &out)?;
         }
-        crate::gates::scrub(&mut save.gates);
-        let out = crate::save_format::encode_world_save(&save)?;
-        write_atomic(&path, &out)?;
+        let modified = fs::metadata(&from).and_then(|m| m.modified()).map_err(|e| format!("{}: {e}", from.display()))?;
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_modified(modified))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(())
 }

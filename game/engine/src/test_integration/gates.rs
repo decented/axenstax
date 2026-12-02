@@ -782,3 +782,101 @@ fn a_piston_does_not_move_an_arch() {
     crate::piston::retract(&mut w, (0, Y, 20), east, true);
     assert_eq!(w.get_block(1, Y, 20), block::STONE, "and pulled back");
 }
+
+// ── The fork scrub (S11b: S11-01, S12a-02, S12a-13; ruling R4) ───────
+
+/// `name`'s save file `rel` with its modification time set to `at`.
+fn written_at(name: &str, rel: &str, at: std::time::SystemTime) {
+    std::fs::File::options().write(true).open(world_dir(name).join(rel)).unwrap().set_modified(at).unwrap();
+}
+
+/// S11b, S11-01 (rulings R3, R4) — a fork, which another persona can claim, carries no maker row (field 66
+/// names who drew a design and who holds a mark, by npub) in `world.dat` or in its recoverable autosave; the
+/// marks (field 67, fresh keys that name nobody) stay. The source keeps its rows.
+#[test]
+fn a_fork_carries_no_maker_rows() {
+    let _g = WorldsRootGuard::new("gates-fork-makers");
+    let dir = super::plan_tables::root("fork-makers");
+    let pk = super::plan_tables::persona();
+    let npub = crate::hosted_server::verified_npub(Some(pk)).unwrap();
+    let mut h = fresh("w");
+    let p = super::plan_tables::capture(&mut h.server.world, 0, block::STONE, &dir, crate::persona_store::Owner::Persona(pk));
+    assert!(p.mark.is_some(), "a marked capture");
+    h.server.try_save().unwrap();
+    drop(h);
+    let own = world_dat("w");
+    assert!(holds_bytes(&own, npub.as_bytes()), "the owner's own save names the drawer (positive control)");
+    let autosave = world_dir("w").join("autosave");
+    std::fs::create_dir_all(&autosave).unwrap();
+    std::fs::write(autosave.join("world.dat"), &own).unwrap();
+    save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
+    let fork = save::fork_world("w", "W").expect("the world forks");
+    for rel in ["world.dat", "autosave/world.dat"] {
+        let bytes = std::fs::read(world_dir(&fork).join(rel)).unwrap_or_else(|e| panic!("the fork's {rel}: {e}"));
+        assert!(!holds_bytes(&bytes, npub.as_bytes()), "no npub in the fork's {rel}");
+        let s = save::read_world_save(&bytes).unwrap();
+        assert_eq!(s.plan_makers, None, "no maker row in the fork's {rel}");
+        assert_eq!(s.plan_marks, saved("w").plan_marks, "the marks stay in the fork's {rel}");
+    }
+    assert_eq!(world_dat("w"), own, "the source is untouched");
+}
+
+/// S11b, S12a-02 (ruling R4) — a save that decodes only with damage is left out of a fork: a footerless
+/// `world.dat` cut inside field 68 reads with the lines defaulted to none, while its bytes still hold the
+/// destination. No file of the fork holds the persona.
+#[test]
+fn a_fork_leaves_out_a_save_damaged_inside_the_lines() {
+    let _g = WorldsRootGuard::new("gates-fork-damaged");
+    let s = owned_world_with_a_line("w");
+    let mut cut = bincode::serialize(&s).unwrap();
+    cut.truncate(cut.len() - 4);
+    assert!(holds(&cut, &ALICE), "the cut body still holds the destination");
+    let (read, damaged) = save::read_world_save_reporting(&cut).expect("a footerless cut body still reads");
+    assert!(damaged && read.gates.is_none(), "with damage, and no line");
+    std::fs::write(world_dir("w").join("world.dat"), &cut).unwrap();
+    save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
+    let fork = save::fork_world("w", "W").expect("the world forks");
+    let files = every_file(&world_dir(&fork));
+    assert!(files.iter().any(|(p, _)| p.ends_with("world_meta.json")), "the fork was made: {files:?}");
+    for (path, bytes) in &files {
+        assert!(!holds(bytes, &ALICE), "no persona in the fork's {}", path.display());
+    }
+    assert!(!world_dir(&fork).join("world.dat").exists(), "the damaged save is left out");
+}
+
+/// S11b, S12a-13 (ruling R4) — a fork opens the save its source would: with an autosave older than
+/// `world.dat` (a failed clear left it) the source opens `world.dat`, and so does the fork; with the autosave
+/// newer, both open the autosave.
+#[test]
+fn a_fork_opens_the_save_its_source_would() {
+    let _g = WorldsRootGuard::new("gates-fork-autosave-age");
+    owned_world_with_a_line("w");
+    let mut older = saved("w");
+    older.player_x = 1234.0;
+    let autosave = world_dir("w").join("autosave");
+    std::fs::create_dir_all(&autosave).unwrap();
+    std::fs::write(autosave.join("world.dat"), crate::save_format::encode_world_save(&older).unwrap()).unwrap();
+    save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
+    let now = std::time::SystemTime::now();
+    let hour = std::time::Duration::from_secs(3600);
+    let opened = |name: &str| {
+        let mut w = World::new();
+        match crate::world_open::open_world(name, &mut w, crate::world_open::AutosavePolicy::Prefer).expect("it opens") {
+            crate::world_open::OpenedWorld::Loaded { save, from, .. } => (from, save.player_x),
+            crate::world_open::OpenedWorld::New => panic!("{name}: a saved world loads"),
+        }
+    };
+    for (autosave_at, expected) in [
+        (now - 2 * hour, (crate::world_open::OpenedFrom::LastSave, saved("w").player_x)),
+        (now + hour, (crate::world_open::OpenedFrom::Autosave, 1234.0)),
+    ] {
+        written_at("w", "world.dat", now - hour);
+        written_at("w", "autosave/world.dat", autosave_at);
+        let fork = save::fork_world("w", "W").expect("the world forks");
+        assert_eq!(opened(&fork), expected, "the fork opens what its source would");
+        assert!(std::fs::remove_dir_all(world_dir(&fork)).is_ok());
+    }
+    written_at("w", "world.dat", now - hour);
+    written_at("w", "autosave/world.dat", now - 2 * hour);
+    assert_eq!(opened("w").0, crate::world_open::OpenedFrom::LastSave, "control: the source itself opens world.dat");
+}
