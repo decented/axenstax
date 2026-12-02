@@ -223,7 +223,7 @@ fn game_harness_d2c3_native_time_commands_and_sleep_do_not_invent_reputation_day
 
 #[test]
 #[ignore = "needs actual save refusal, successful leave and queued native menu LoadWorld"]
-fn game_harness_d2c3_native_real_menu_reopen_resets_only_the_partial_day() {
+fn game_harness_d2c3_native_real_menu_reopen_keeps_the_partial_day() {
     let mut rig = DayRig::new("d2c3-day-native-menu");
     rig.start_host(HostWorld::Lent);
     rig.kill_native();
@@ -261,6 +261,9 @@ fn game_harness_d2c3_native_real_menu_reopen_resets_only_the_partial_day() {
     assert_eq!(rig.game.state.reputation_day.remainder(), remainder + 64);
     let saved_record = rig.native();
     let saved_total = rig.game.state.world.total_ticks;
+    let saved_tick = rig.game.state.tick_counter;
+    let saved_time = rig.game.state.world_time;
+    let saved_remainder = u64::from(rig.game.state.reputation_day.remainder());
     let name = rig.game.state.world_name.clone();
     assert!(rig.game.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
     assert!(matches!(rig.game.state.mode, GameMode::Menu(_)));
@@ -281,19 +284,23 @@ fn game_harness_d2c3_native_real_menu_reopen_resets_only_the_partial_day() {
     assert_ne!(s.reputation_day.owner(), owner, "OWN: actual menu reset creates a fresh runtime owner");
     assert!(s.pending_menu_action.is_none());
     assert_eq!(s.world_time_step, 1);
-    assert!(s.tick_counter < 100);
-    assert_eq!(s.world.total_ticks, saved_total + s.tick_counter, "actual metadata ActiveTicks restored");
-    assert_eq!(s.world_time, 7500 + s.tick_counter as u32);
+    // Since the saved authority clock (format 60, Keep slice 2a, 4c5a75c6) a reopen carries
+    // on from the saved tick, day clock and day progress (Spec 02): only the owner is new.
+    assert!(s.tick_counter >= saved_tick, "the saved tick carries on");
+    let elapsed = s.tick_counter - saved_tick;
+    assert!(elapsed < 100);
+    assert_eq!(s.world.total_ticks, saved_total + elapsed, "actual metadata ActiveTicks restored");
+    assert_eq!(s.world_time, (saved_time + elapsed as u32) % 24_000, "the saved day clock carries on");
     rig.units = u64::from(s.reputation_day.remainder());
-    assert_eq!(rig.units, s.tick_counter, "OWN: saved phase and partial units were not reconstructed");
+    assert_eq!(rig.units, saved_remainder + elapsed, "OWN: the saved partial day carries on under the new owner");
     assert_eq!(score(&rig.native()), score(&saved_record));
     assert_eq!(rig.native().context, saved_record.context);
     assert_eq!(
         rig.native().quests.penalty_left,
-        saved_record.quests.penalty_left.saturating_sub(s.tick_counter as u32)
+        saved_record.quests.penalty_left.saturating_sub(elapsed as u32)
     );
     fast_to(&mut rig, 23_999);
-    assert_eq!(score(&rig.native()), score(&saved_record), "OWN: even the old partial-period threshold gives no event");
+    assert_eq!(score(&rig.native()), score(&saved_record), "OWN: no event before the carried day completes");
     rig.step();
     assert_eq!(score(&rig.native()), score(&saved_record) + 1);
     rig.start_host(HostWorld::Lent);
