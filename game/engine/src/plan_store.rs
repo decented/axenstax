@@ -109,11 +109,13 @@ fn persist(marker: [u8; 32], bytes: &[u8]) -> Result<(), String> {
     // build a Windows target): the file is fsynced and renamed, with no
     // directory sync (a directory handle can't be flushed without
     // `GENERIC_WRITE`; NTFS journals the rename).
+    // S11b, S11-13 — a temp name of this writer's own, removed when the write fails: a failed write leaves no
+    // `<marker>….tmp`, and two processes storing one body never share a temp.
     #[cfg(windows)]
-    { crate::save::write_atomic(&dir.join(hex::encode(marker)), bytes) }
+    { crate::save::write_atomic_unique_tmp(&dir.join(hex::encode(marker)), bytes) }
     #[cfg(not(windows))]
     {
-        crate::save::write_atomic(&dir.join(hex::encode(marker)), bytes)?;
+        crate::save::write_atomic_unique_tmp(&dir.join(hex::encode(marker)), bytes)?;
         sync_checked_dir(&dir)
     }
 }
@@ -174,6 +176,31 @@ fn load(marker: [u8; 32]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// S11b, S11-13 — a failed body write leaves no temp file in the store: the rename onto `<marker>` fails (a
+    /// folder stands there), nothing named `<marker>…tmp` is left beside it, what stood there is as it was,
+    /// and the body is not remembered as stored.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_plan_body_write_leaves_no_temp_file() {
+        let _g = crate::save::WorldsRootGuard::new("s11b-plan-store-tmp");
+        let mut body = PlanData::debug_3x3_stone();
+        body.name = "A body whose write fails".into();
+        let marker = crate::plan::marker(&body);
+        let name = hex::encode(marker);
+        let in_the_way = root().join(&name).join("kept");
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        assert!(remember_checked(&body, 0).is_err(), "the rename onto a folder fails");
+        let left: Vec<String> = std::fs::read_dir(root())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(&name) && n.ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "no temp file is left: {left:?}");
+        assert!(in_the_way.is_dir(), "what stood there is as it was");
+        assert!(!REMEMBERED.with(|set| set.borrow().contains(&cache_key(marker))), "not remembered as stored");
+    }
     // Unix (Android included) only: Windows has no directory sync to fail.
     #[cfg(unix)]
     #[test]
