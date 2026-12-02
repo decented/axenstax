@@ -153,7 +153,7 @@ pub fn after_design_line(mark: &MarkKey) -> String {
 
 /// S11b, S11-16 (ruling R2; B §3.2, "so 'after a design by Amber Heron' survives washing") — one line, "After a
 /// design by <two words>", for each verified ancestor mark the row of `mark` carries, oldest first, each mark
-/// once. Only when this world vouches for the row itself (it signed `design` and its mark checks out,
+/// once (by its key, not its words). Only when this world vouches for the row itself (it signed `design` and its mark checks out,
 /// `plan_file::vouched_for`), and only ancestors whose own mark checks out against the design it carries.
 /// Never a key, an npub or a name. Native only: the web reads no marks.
 #[cfg(not(target_arch = "wasm32"))]
@@ -163,11 +163,13 @@ pub fn after_design_lines(tables: &PlanTables, design: Option<&DesignHash>, mark
     if vouched.is_none() {
         return Vec::new();
     }
+    // S11b G1 (S11-16) — once per verified mark, by its key: two marks showing the same two words are two lines.
+    let mut seen: Vec<MarkKey> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
     for (_, ancestor) in ancestors.into_iter().flatten() {
-        let line = after_design_line(&ancestor.key);
-        if !lines.contains(&line) {
-            lines.push(line);
+        if !seen.contains(&ancestor.key) {
+            seen.push(ancestor.key);
+            lines.push(after_design_line(&ancestor.key));
         }
     }
     lines
