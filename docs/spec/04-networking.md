@@ -7278,11 +7278,14 @@ admission and departure run before the server applies the event. Real current
 Personal snapshots and physical/Applied frontiers still settle each mutation.
 Offline holders receive neither events nor catch-up.
 
-Partial-day remainder and event provenance are runtime-only: temporary hosting,
-lending and failed leave preserve them; true world reopen or dedicated restart
-starts a fresh partial day and runtime owner while saved scores and honest
-remaining gameplay timers restore. No cyclic phase or partial-day persistence,
-new record/protocol/save schema, or dedicated persisted clock parity is claimed.
+Event provenance is runtime-only. Temporary hosting, lending and failed leave
+preserve the partial day. A true world reopen carries it on too: the authority
+clock (tick, day clock and the partial reputation day) has been saved with the
+world since format 60, so only the runtime owner is new, and saved scores and
+honest remaining gameplay timers restore (corrected 2026-12-02; this text said
+"a fresh partial day" until the `d2c3` reopen test was brought up to date). A
+dedicated restart was not re-checked against this rule. No cyclic phase, new
+record/protocol/save schema, or dedicated persisted clock parity is claimed.
 No-lend keeps its existing owning-server+1 natural advance even when native
 accelerated phase is mirrored; matching accelerated host/server clock ownership
 remains D4. These source changes await reviewed exact runtime controls and do

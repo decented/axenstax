@@ -748,11 +748,13 @@ never depends on who is looking.
 cells above the buffer. The rest of the frame is ordinary building, and `gates::layout_of` checks the whole unit (one
 function, used by the lamp, the window, the trigger and the join):
 - **Frame.** Under the keystone: the **buffer**, a `TRACK` cell that is a terminus (exactly one linked neighbour, flat, which
-  names the run-up's side), and two cells above it that are not solid. On each side of the buffer across the track, a post of
+  names the run-up's side), and two cells above it that are empty (air only: water, a torch, snow, a flower or a grave fills
+  them as much as a block does; S11b, S12a-10). On each side of the buffer across the track, a post of
   full solid blocks (not slabs or stairs) from the buffer's level to the top row, which includes the two ends of the top row.
 - **Run-up.** At least **16** straight, level `TRACK` cells leading into the buffer from that one side, each but the first
   linked only to the cells before and after it (no bend, slope or branch), with a **Signal Lamp** beside the first of the
-  16 (either side). The railway may join at that first cell.
+  16 (either side). The railway may join at that first cell. There is no upper limit: the check follows the straight track
+  out to the lamp, however long (S11b, S12a-11; the 64-cell scan cap is gone).
 - Anything that breaks the layout (a bent or short run-up, a through track, a filled clear cell) leaves the arch's lamp dark
   with "The line needs 16 straight track up to the arch, ending under it."
 - **A grave in the arch.** A death on the buffer puts the grave in the cell above it, which fills a clear cell, so the line is
@@ -790,7 +792,8 @@ host may not (with the reason on a ride), dark on an invalid layout or no workin
 *The ride out.* The trigger is in the shared `cart::tick_carts` seam: an **occupied** cart hops from the
 run-up cell next to the buffer into the buffer with a **run-up count of at least 16**. The count is per cart, ephemeral (not saved), adds one for
 each hop that leaves a run-up cell moving inward, and starts again on any other hop, on a stop, and when the cart goes from
-empty to occupied (a rider who mounts a moving cart must ride the run-up). A walker, an empty cart, a cart started inside the
+empty to occupied, including a mount in the same tick as another rider's dismount (a rider who mounts a moving cart must
+ride the run-up; S11b, S12a-12). A walker, an empty cart, a cart started inside the
 run-up and a short or bent run-up do nothing; it fires once per arrival, in all four run-up directions. It is detected on
 whichever side runs the carts (the standalone client, the `sim_events` outbox of a lending host) and acted on **at the frame
 boundary**, never inside `HostedServer::tick`. Only seat 0 triggers a ride out. Then `GameState::ride_out` asks the one
