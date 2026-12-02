@@ -24,6 +24,7 @@
 //! binding names is dropped at once.
 
 use crate::plan::PlanData;
+use crate::plan_builds::PlanHash;
 use crate::world::World;
 use std::collections::BTreeMap;
 
@@ -205,6 +206,54 @@ impl PlanKeep {
         self.verified.remove(marker);
         self.plaques.retain(|_, p| p.marker != *marker);
     }
+}
+
+/// S11b, ruling R12 (S6a: a build from a copy counts for the same design) — the key a finished build of `plan`
+/// counts under, and the ancestors it credits (`plan_builds::note_completed`, from `plan::complete_build`).
+///
+/// A Plan whose own link was rebuilt from its design hash (`plan_wash::rebuild_chain`: a plaque copy since
+/// S11-03, or a Plan from a file) counts for a design this world keeps behind a plaque whose own link was not
+/// rebuilt (the original's): that body's key and its ancestors, as the copy carried them before its chain was
+/// rebuilt. The first such body by plaque cell is taken. With none, the Plan's own key and ancestors. Nothing
+/// is written into the Plan: its links stay design hashes. Reads every kept body once, so it is asked only
+/// when a build finishes (and, cached, by the plaque window).
+pub fn counted_as(world: &World, plan: &PlanData) -> (PlanHash, Vec<PlanHash>) {
+    let own = (crate::plan_builds::build_key(plan), crate::plan_builds::ancestors_of(plan));
+    let design = crate::plan_wash::design_hash(plan);
+    let rebuilt = crate::plan_wash::link_hash(&design);
+    if own.0 != rebuilt || !world.plan_keep.keeps() {
+        return own;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (_, binding) in world.plan_keep.bindings() {
+        if !seen.insert(binding.marker) {
+            continue;
+        }
+        let Some(body) = world.plan_keep.stored(&binding.marker).and_then(|b| crate::plan_copy::checked(b, binding.marker)) else {
+            continue;
+        };
+        let key = crate::plan_builds::build_key(&body);
+        if key != rebuilt && crate::plan_wash::design_hash(&body) == design {
+            return (key, crate::plan_builds::ancestors_of(&body));
+        }
+    }
+    own
+}
+
+/// Living world Tier 2 S4; S11b, ruling R12 — the key the build counts on the plaque at `cell` are read under
+/// (the plaque window's "built N times"): its lineage row's own (last) link; or, when the body the keep binds
+/// there is that row's own Plan, the key a build of it counts under ([`counted_as`]), so the plaque a copy's
+/// build left reads the same count as the original plaque.
+pub fn plaque_count_key(world: &World, cell: Cell) -> Option<PlanHash> {
+    let own = world.architect_plaques.get(&cell)?.chain.last()?.plan_hash;
+    let counted = world
+        .plan_keep
+        .binding(cell)
+        .filter(|_| world.plan_keep.keeps())
+        .and_then(|b| world.plan_keep.stored(&b.marker).and_then(|blob| crate::plan_copy::checked(blob, b.marker)))
+        .filter(|body| crate::plan_builds::build_key(body) == own)
+        .map(|body| counted_as(world, &body).0);
+    Some(counted.unwrap_or(own))
 }
 
 /// The store encoding of a body: bincode, as `plan_store` writes it.

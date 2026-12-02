@@ -4,8 +4,9 @@
 //! [`washed`] keeps the design (the sizes, the cells in stored order, the kind) and every hash of its
 //! lineage, and drops every piece of text a player typed: the title and each link's name become two words
 //! drawn from a hash (`feast::two_words`), authors are emptied, licences and timestamps reset, and the copy is
-//! never a Master. So `plan_builds::build_key(washed(p)) == build_key(p)` and a build from a copy counts for
-//! the same design and for each ancestor. A shipped Plan (bundled or built in) has its own awarded form,
+//! never a Master. So `plan_builds::build_key(washed(p)) == build_key(p)`. A plaque copy's chain is then
+//! rebuilt from design hashes (S11b, S11-03), and a build from it counts for the same design and for each
+//! ancestor through the keep's original body (`plan_keep::counted_as`, ruling R12). A shipped Plan (bundled or built in) has its own awarded form,
 //! [`award_shipped`], which keeps the name we gave it. An **award** is either ([`is_award`]); the keep takes
 //! in awards only and gives out awards only.
 //!

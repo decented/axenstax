@@ -952,3 +952,34 @@ fn a_plaque_mark_changed_between_press_and_release_asks_to_look_again() {
     let (_, got) = buy(&mut h, &mut s, cell);
     assert_eq!((got, plans(&s).len()), (Ok(()), 1), "the next press, under what is shown, buys");
 }
+
+/// S11b, ruling R12 (S6a) — a build from a plaque copy counts for the same design as the original plaque, as it
+/// did before a copy's chain was rebuilt from design hashes (S11-03): the original plaque's "built" count (read
+/// through the window's own key, `plan_keep::plaque_count_key`) rises, the plaque the copy's build leaves reads
+/// the same count, the world counts one design, and the copy still carries no link of the titled original.
+#[test]
+fn a_build_from_a_plaque_copy_counts_for_the_original_plaques_design() {
+    let _root = WorldsRootGuard::new("s11b-r12-copy-counts");
+    let mut h = host();
+    let titled = design("Mia's secret den", 3);
+    let at = (8, Y, 8);
+    clear(&mut h, (at.0 - 2, at.1, at.2 - 2), (at.0 + 6, at.1 + 6, at.2 + 6));
+    let original = build(&mut h, &titled, at);
+    let built = |h: &TestHost, cell: Cell| {
+        crate::plan_keep::plaque_count_key(&h.server.world, cell).map(|key| h.server.world.plan_builds.counts(&key).built)
+    };
+    assert_eq!(built(&h, original), Some(1), "the original, built once");
+    let copy = copy_taken(&mut h.server.world, original, "the original's copy");
+    let title_hash = crate::plan::content_hash(&titled);
+    assert!(copy.derivation_chain.iter().all(|l| l.plan_hash != title_hash), "the copy carries no link of the title");
+    let there = (60, Y, 40);
+    clear(&mut h, (there.0 - 2, there.1, there.2 - 2), (there.0 + 12, there.1 + 12, there.2 + 12));
+    started_and_built(&mut h, &copy, there, "the copy");
+    assert_eq!(built(&h, original), Some(2), "the copy's build counts for the original plaque's design");
+    let second = super::plan_keep::plaque_of(&h.server.world, &copy, there).expect("the copy's plaque");
+    assert_eq!(built(&h, second), Some(2), "the plaque the copy's build left reads the same count");
+    assert_eq!(h.server.world.plan_builds.ideas_total(), (1, 2), "one design, built twice");
+    let kept = h.server.world.plan_keep.binding(second).map(|b| b.marker).expect("the copy's plaque keeps its body");
+    let kept = crate::plan_copy::checked(h.server.world.plan_keep.stored(&kept).unwrap(), kept).expect("a sound body");
+    assert!(kept.derivation_chain.iter().all(|l| l.plan_hash != title_hash), "nor does the body its plaque keeps");
+}

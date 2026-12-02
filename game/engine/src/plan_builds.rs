@@ -59,7 +59,10 @@ pub struct PlanBuilds {
 /// reads. `content_hash` is not that key for a licence copy (`vendor.rs` clears
 /// `is_master`, which the hash covers), so counting under the recomputed hash
 /// would put a copy's builds on a row nothing shows. A Plan with no chain falls
-/// back to the recomputed hash.
+/// back to the recomputed hash. A Plan whose own link was rebuilt from its design
+/// hash (a plaque copy, a Plan from a file) is counted through
+/// `plan_keep::counted_as`, which maps it to the original plaque's key in a
+/// world that keeps that body (S11b, ruling R12).
 pub fn build_key(plan: &PlanData) -> PlanHash {
     plan.derivation_chain
         .last()

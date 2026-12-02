@@ -190,6 +190,10 @@ pub struct SeatCache {
     /// S11b, S11-16 — the "After a design by" lines worked out for a mark's row as it stood (each ancestor's
     /// signature is checked once per row, not once per frame).
     pub after_design: Option<(MarkKey, crate::plan_tables::MarkRow, Vec<String>)>,
+    /// S11b, ruling R12 — the key the plaque window reads build counts under (`plan_keep::plaque_count_key`),
+    /// for a (cell, row key, bound body).
+    #[allow(clippy::type_complexity)]
+    pub count_key: Option<(((i32, i32, i32), [u8; 32], Option<[u8; 32]>), [u8; 32])>,
 }
 
 // ── "Show this is mine" ─────────────────────────────────────────────

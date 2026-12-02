@@ -2259,9 +2259,9 @@ pub fn complete_build(
     if data.plan.cells.is_empty()
         || rotate_cells(&data.plan.cells, data.rotations, data.plan.width, data.plan.depth).iter().any(stands)
     {
-        world
-            .plan_builds
-            .note_completed(crate::plan_builds::build_key(&data.plan), &crate::plan_builds::ancestors_of(&data.plan));
+        // S11b, ruling R12 — a copy's build counts for the original plaque's design (`plan_keep::counted_as`).
+        let (key, ancestors) = crate::plan_keep::counted_as(world, &data.plan);
+        world.plan_builds.note_completed(key, &ancestors);
     }
     let starter = world.authors.starter(anchor_pos).cloned();
     world.authors.clear_starter(anchor_pos);
