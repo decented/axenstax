@@ -14,6 +14,7 @@ use crate::block::BlockId;
 use crate::nbt::{self, Nbt};
 use crate::plan::{CapturedCell, PlanData};
 use std::collections::HashMap;
+use std::io::Read as _;
 
 /// Ceiling on a `.schem`'s decompressed NBT. Tier 3 S11 (T10): 16 MiB (was 256 MiB, `nbt::MAX_ALLOC_BYTES`):
 /// a schematic within the Plan bounds holds at most 32,768 blocks, whose block data is at most 160 KiB.
@@ -164,8 +165,6 @@ pub fn schem_to_plan(root: &Nbt, name: String) -> Result<PlanData, String> {
     if count != volume {
         return Err(format!("block data holds {count} blocks for a {w} x {h} x {l} schematic"));
     }
-    #[cfg(test)]
-    BODY_ALLOCATIONS.with(|c| c.set(c.get() + 1));
 
     // Invert: palette index → blockstate string.
     let mut by_index: HashMap<u32, &str> = HashMap::new();
@@ -212,12 +211,253 @@ pub fn parse_schem(gzipped: &[u8], name: String) -> Result<PlanData, String> {
 }
 
 fn parse_schem_capped(gzipped: &[u8], name: String, cap: u64) -> Result<PlanData, String> {
+    // T10 (S11b, S11-12) — the header's promise checked on the stream first, holding neither the inflated
+    // document nor its tree: the sizes within the Plan bounds, one index per declared cell.
+    Preflight::new(flate2::read::GzDecoder::new(gzipped).take(cap.saturating_add(1))).run(cap)?;
+    // T10: the body is the inflated document and the tree built from it.
+    #[cfg(test)]
+    BODY_ALLOCATIONS.with(|c| c.set(c.get() + 1));
     // Bounded gunzip: a small gzip bomb must fail, not OOM (audit 2026-09-27).
     let decoder = flate2::read::GzDecoder::new(gzipped);
     let buf = crate::save::read_bounded(decoder, cap)
         .map_err(|e| format!("gunzip failed: {e}"))?;
     let (_root_name, root) = nbt::parse(&buf).map_err(|e| format!("NBT parse failed: {e:?}"))?;
     schem_to_plan(&root, name)
+}
+
+// ── T10 preflight (S11b, S11-12) ─────────────────────────────────────
+
+/// What one level of a `.schem` (its root compound, or the `Schematic` compound inside it) promises, as
+/// [`schem_to_plan`] reads it: the three sizes (`None` when missing or not a short), the v2 `BlockData`'s
+/// index count, and whether a `Blocks` compound is there, with its `Data`'s count. A data entry is
+/// `Some(None)` when it is there but not a byte array. A repeated name: the last one counts, as in the tree.
+#[derive(Default)]
+struct Level {
+    width: Option<i16>,
+    height: Option<i16>,
+    length: Option<i16>,
+    block_data: Option<Option<usize>>,
+    blocks: bool,
+    blocks_data: Option<Option<usize>>,
+}
+
+/// Where a compound being walked sits.
+#[derive(Clone, Copy)]
+enum At {
+    /// Of no interest: skipped.
+    Elsewhere,
+    /// Level 0 (the root) or 1 (`Schematic`).
+    Level(usize),
+    /// The `Blocks` compound of level 0 or 1.
+    Blocks(usize),
+}
+
+/// T10 — reads a `.schem`'s NBT as a stream: each payload skipped or, for a block data array, its varint
+/// ends counted through one fixed buffer, so a refused schematic allocates nothing past its header.
+struct Preflight<'a> {
+    r: std::io::Take<flate2::read::GzDecoder<&'a [u8]>>,
+    buf: [u8; 8192],
+    levels: [Level; 2],
+    schematic: bool,
+}
+
+impl<'a> Preflight<'a> {
+    fn new(r: std::io::Take<flate2::read::GzDecoder<&'a [u8]>>) -> Self {
+        Preflight { r, buf: [0; 8192], levels: [Level::default(), Level::default()], schematic: false }
+    }
+
+    /// Walk the document, then check what [`schem_to_plan`] checks before it allocates, in its words. The
+    /// rest of the stream is read through (into nothing) first, so a document past `cap` (the reader reads at
+    /// most one byte more) or a damaged stream is refused as the bounded inflate refused it.
+    fn run(mut self, cap: u64) -> Result<(), String> {
+        let walked = self.walk();
+        let drained = std::io::copy(&mut self.r, &mut std::io::sink());
+        if self.r.limit() == 0 {
+            return Err(format!("gunzip failed: import exceeds {cap}-byte decompression limit (possible bomb)"));
+        }
+        drained.map_err(|e| format!("gunzip failed: {e}"))?;
+        walked.map_err(|e| match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => "NBT parse failed: the document ends early".to_string(),
+            std::io::ErrorKind::InvalidData => format!("NBT parse failed: {e}"),
+            _ => format!("gunzip failed: {e}"),
+        })?;
+        let c = &self.levels[usize::from(self.schematic)];
+        let w = i32::from(c.width.ok_or("missing Width")?);
+        let h = i32::from(c.height.ok_or("missing Height")?);
+        let l = i32::from(c.length.ok_or("missing Length")?);
+        if w <= 0 || h <= 0 || l <= 0 {
+            return Err("non-positive dimensions".to_string());
+        }
+        if w > MAX_AXIS || h > MAX_AXIS || l > MAX_AXIS {
+            return Err(format!("schematic too large (max {MAX_AXIS} per axis)"));
+        }
+        let data = if c.blocks { c.blocks_data.ok_or("missing Blocks.Data")? } else { c.block_data.ok_or("missing BlockData")? };
+        let count = data.ok_or("block data is not a byte array")?;
+        let volume = (w * h * l) as usize;
+        if count != volume {
+            return Err(format!("block data holds {count} blocks for a {w} x {h} x {l} schematic"));
+        }
+        Ok(())
+    }
+
+    /// The root: a compound's levels read; any other root holds no level (refused as missing Width).
+    fn walk(&mut self) -> std::io::Result<()> {
+        if self.byte()? == 10 {
+            self.name()?;
+            self.compound(At::Level(0), 1)?;
+        }
+        Ok(())
+    }
+
+    fn bad(why: &str) -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_string())
+    }
+
+    fn exact(&mut self, n: usize) -> std::io::Result<()> {
+        let Self { r, buf, .. } = self;
+        r.read_exact(&mut buf[..n])
+    }
+
+    fn byte(&mut self) -> std::io::Result<u8> {
+        self.exact(1)?;
+        Ok(self.buf[0])
+    }
+
+    fn short(&mut self) -> std::io::Result<i16> {
+        self.exact(2)?;
+        Ok(i16::from_be_bytes([self.buf[0], self.buf[1]]))
+    }
+
+    fn array_len(&mut self) -> std::io::Result<u64> {
+        self.exact(4)?;
+        let n = i32::from_be_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]);
+        u64::try_from(n).map_err(|_| Self::bad("a negative length"))
+    }
+
+    /// A tag's name: the bytes when they could be one of the names looked for (16 or fewer), else skipped.
+    fn name(&mut self) -> std::io::Result<([u8; 16], usize)> {
+        self.exact(2)?;
+        let n = usize::from(u16::from_be_bytes([self.buf[0], self.buf[1]]));
+        let mut out = [0u8; 16];
+        if n <= out.len() {
+            self.r.read_exact(&mut out[..n])?;
+            Ok((out, n))
+        } else {
+            self.skip(n as u64)?;
+            Ok((out, usize::MAX))
+        }
+    }
+
+    fn skip(&mut self, n: u64) -> std::io::Result<()> {
+        let copied = std::io::copy(&mut std::io::Read::take(&mut self.r, n), &mut std::io::sink())?;
+        if copied < n {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(())
+    }
+
+    /// A byte array's payload, its varint ends counted ([`count_varints`]) a buffer at a time.
+    fn count_array(&mut self) -> std::io::Result<usize> {
+        let mut left = self.array_len()?;
+        let mut count = 0;
+        while left > 0 {
+            let n = left.min(self.buf.len() as u64) as usize;
+            self.exact(n)?;
+            count += self.buf[..n].iter().filter(|&&b| b & 0x80 == 0).count();
+            left -= n as u64;
+        }
+        Ok(count)
+    }
+
+    fn compound(&mut self, at: At, depth: u32) -> std::io::Result<()> {
+        if depth > crate::nbt::MAX_DEPTH {
+            return Err(Self::bad("nested too deep"));
+        }
+        loop {
+            let tag = self.byte()?;
+            if tag == 0 {
+                return Ok(());
+            }
+            let (raw, n) = self.name()?;
+            let name: &[u8] = raw.get(..n).unwrap_or(&[]);
+            match (at, name) {
+                (At::Level(i), b"Width" | b"Height" | b"Length") => {
+                    let value = if tag == 2 { Some(self.short()?) } else { self.payload(tag, depth)?; None };
+                    let level = &mut self.levels[i];
+                    *match name {
+                        b"Width" => &mut level.width,
+                        b"Height" => &mut level.height,
+                        _ => &mut level.length,
+                    } = value;
+                }
+                (At::Level(i), b"BlockData") => {
+                    let count = if tag == 7 { Some(self.count_array()?) } else { self.payload(tag, depth)?; None };
+                    self.levels[i].block_data = Some(count);
+                }
+                (At::Level(0), b"Schematic") => {
+                    self.schematic = true;
+                    self.levels[1] = Level::default();
+                    if tag == 10 { self.compound(At::Level(1), depth + 1)? } else { self.payload(tag, depth)? }
+                }
+                (At::Level(i), b"Blocks") => {
+                    self.levels[i].blocks = true;
+                    self.levels[i].blocks_data = None;
+                    if tag == 10 { self.compound(At::Blocks(i), depth + 1)? } else { self.payload(tag, depth)? }
+                }
+                (At::Blocks(i), b"Data") => {
+                    let count = if tag == 7 { Some(self.count_array()?) } else { self.payload(tag, depth)?; None };
+                    self.levels[i].blocks_data = Some(count);
+                }
+                _ => self.payload(tag, depth)?,
+            }
+        }
+    }
+
+    /// Skip one payload of `tag`.
+    fn payload(&mut self, tag: u8, depth: u32) -> std::io::Result<()> {
+        let fixed = |tag: u8| match tag {
+            1 => Some(1u64),
+            2 => Some(2),
+            3 | 5 => Some(4),
+            4 | 6 => Some(8),
+            _ => None,
+        };
+        match tag {
+            1..=6 => self.skip(fixed(tag).unwrap_or(0)),
+            7 => {
+                let n = self.array_len()?;
+                self.skip(n)
+            }
+            8 => {
+                self.exact(2)?;
+                let n = u64::from(u16::from_be_bytes([self.buf[0], self.buf[1]]));
+                self.skip(n)
+            }
+            9 => {
+                let element = self.byte()?;
+                let n = self.array_len()?;
+                if depth >= crate::nbt::MAX_DEPTH {
+                    return Err(Self::bad("nested too deep"));
+                }
+                match (element, fixed(element)) {
+                    (_, Some(size)) => self.skip(n.saturating_mul(size)),
+                    (0, _) if n == 0 => Ok(()),
+                    (7..=12, _) => (0..n).try_for_each(|_| self.payload(element, depth + 1)),
+                    _ => Err(Self::bad("a list of an unknown tag")),
+                }
+            }
+            10 => self.compound(At::Elsewhere, depth + 1),
+            11 => {
+                let n = self.array_len()?;
+                self.skip(n.saturating_mul(4))
+            }
+            12 => {
+                let n = self.array_len()?;
+                self.skip(n.saturating_mul(8))
+            }
+            _ => Err(Self::bad("an unknown tag")),
+        }
+    }
 }
 
 #[cfg(test)]
