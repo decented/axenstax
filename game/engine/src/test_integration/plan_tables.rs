@@ -564,3 +564,27 @@ fn both_capture_sites_mark_and_record() {
     let add = art.find(".add_item(plan_stack).is_none()").expect("the bag insert");
     assert!(art[add..].contains("self.world.plan_tables.record(prepared)"), "and recorded once it is held");
 }
+
+/// S11b G1, S11-11 (T9) — a saved table is decoded under the cap as its limit (bincode's options-based reader,
+/// since its slice decode ignores a configured limit): an encoding past the cap is refused, and one within it
+/// decodes to what was saved, byte for byte the layout `bincode::serialize` writes.
+#[test]
+fn a_saved_table_past_the_cap_is_refused_by_the_limited_decode() {
+    use crate::plan_tables::{decode_table, Drew, MakerRow, MAX_TABLE_BYTES};
+    use std::collections::BTreeMap;
+    let mut rows: BTreeMap<[u8; 32], MakerRow> = BTreeMap::new();
+    let mut i = 0u32;
+    while bincode::serialized_size(&rows).unwrap() <= MAX_TABLE_BYTES {
+        let mut design = [0u8; 32];
+        design[..4].copy_from_slice(&i.to_le_bytes());
+        rows.insert(design, MakerRow { drew: Some(Drew::Anonymous), holds: BTreeMap::new() });
+        i += 1;
+    }
+    let past = bincode::serialize(&rows).unwrap();
+    assert!(decode_table::<BTreeMap<[u8; 32], MakerRow>>(&past).is_err(), "past the cap: refused");
+    let last = *rows.keys().next_back().unwrap();
+    rows.remove(&last);
+    let within = bincode::serialize(&rows).unwrap();
+    assert!(within.len() as u64 <= MAX_TABLE_BYTES);
+    assert_eq!(decode_table::<BTreeMap<[u8; 32], MakerRow>>(&within).expect("within the cap"), rows, "round trip");
+}
