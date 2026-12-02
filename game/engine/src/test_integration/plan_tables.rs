@@ -74,7 +74,7 @@ pub(super) fn commit(
 /// A capture of a fresh shape at `x0`, by `owner`.
 pub(super) fn capture(w: &mut World, x0: i32, top: block::BlockId, root: &std::path::Path, owner: Owner) -> PlanData {
     let pending = lay(w, x0, 2, top);
-    commit(w, &mut crate::inventory::Inventory::new(), pending, None, root, owner).committed_plan
+    commit(w, &mut crate::inventory::Inventory::new_client(), pending, None, root, owner).committed_plan
 }
 
 /// The mark row of `plan`'s mark, and that it checks out against the Plan's own design hash.

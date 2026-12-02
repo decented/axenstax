@@ -269,7 +269,7 @@ fn a_derivative_carries_its_parents_marks_through_file_and_folio() {
     let mut pending = lay(&mut a, 10, 3, block::OAK_PLANKS);
     pending.candidate.data.name = "Barn Annexe".into();
     pending.mark_as_derivative = true;
-    let child = commit(&mut a, &mut Inventory::new(), pending, Some(&parent), &dir, me).committed_plan;
+    let child = commit(&mut a, &mut Inventory::new_client(), pending, Some(&parent), &dir, me).committed_plan;
     crate::plan_store::remember(&child);
     let (d_parent, d_child) = (design_hash(&parent), design_hash(&child));
     let parent_mark = checked_row(&a, &parent).mark(parent.mark.unwrap());
@@ -320,7 +320,7 @@ fn an_ancestor_mark_that_does_not_verify_shows_no_after_a_design_by_line() {
     let parent = named_capture(&mut a, 0, 2, "Barn", &dir, me);
     let mut pending = lay(&mut a, 10, 3, block::OAK_PLANKS);
     pending.mark_as_derivative = true;
-    let child = commit(&mut a, &mut Inventory::new(), pending, Some(&parent), &dir, me).committed_plan;
+    let child = commit(&mut a, &mut Inventory::new_client(), pending, Some(&parent), &dir, me).committed_plan;
     let (d_child, key) = (design_hash(&child), child.mark.unwrap());
     let lines = |w: &World| crate::plan_claim::after_design_lines(&w.plan_tables, Some(&d_child), Some(key));
     assert_eq!(lines(&a).len(), 1, "the verified parent is named");

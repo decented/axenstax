@@ -56,7 +56,7 @@ fn parent_and_child(a: &mut World, dir: &std::path::Path, me: Owner) -> (PlanDat
     let mut pending = lay(a, 10, 3, block::OAK_PLANKS);
     pending.candidate.data.name = "Old Mill Annexe".into();
     pending.mark_as_derivative = true;
-    let child = commit(a, &mut Inventory::new(), pending, Some(&parent), dir, me).committed_plan;
+    let child = commit(a, &mut Inventory::new_client(), pending, Some(&parent), dir, me).committed_plan;
     crate::plan_store::remember(&child);
     let entry = folio::load(dir, me).entries().iter().find(|e| e.design_hash == design_hash(&child)).expect("the child's entry").clone();
     assert_eq!(entry.ancestors.len(), 1, "the parent's mark rides the child's entry");

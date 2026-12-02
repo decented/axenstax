@@ -26,6 +26,18 @@ fn entry(design: u8, mark_byte: Option<u8>, marker: u8) -> FolioEntry {
     }
 }
 
+/// S11b, S11-14 (ruling R15) — `entry`, naming a body this computer holds: `record` keeps only an entry whose
+/// body the Plan store resolves, so a test that records stores a real body first (under the test's own
+/// worlds root, `save::WorldsRootGuard`, so no other test's store is touched).
+fn kept(design: u8, mark_byte: Option<u8>, marker: u8) -> FolioEntry {
+    let mut body = crate::plan::PlanData::debug_3x3_stone();
+    body.name = format!("Folio test body {marker}");
+    crate::plan_store::remember(&body);
+    let stored = crate::plan::marker(&body);
+    assert!(crate::plan_store::resolve(stored).is_some(), "the body is stored");
+    FolioEntry { marker: stored, ..entry(design, mark_byte, marker) }
+}
+
 /// Decision 8 — at most 1,024 entries, the oldest dropped; and the largest a full folio can be (every entry
 /// with 32 marked ancestors) is within the read bound, so a folio the game wrote is always read back.
 #[test]
@@ -71,13 +83,14 @@ fn one_entry_per_design_and_mark_the_newest_kept() {
 /// written anywhere. A persona's is written private (0600) in its own folder and read back.
 #[test]
 fn a_signed_out_seat_keeps_no_folio_and_a_personas_is_private() {
+    let _worlds = crate::save::WorldsRootGuard::new("folio-owners");
     let root = temp_root("owners");
     assert!(!record(&root, Owner::SignedOut, entry(1, None, 1)));
     assert!(!record(&root, Owner::Install, entry(1, None, 1)));
     assert!(std::fs::read_dir(&root).unwrap().next().is_none(), "nothing written signed out");
     assert!(load(&root, Owner::SignedOut).entries().is_empty());
     let pk = [7; 32];
-    assert!(record(&root, Owner::Persona(pk), entry(1, Some(3), 1)));
+    assert!(record(&root, Owner::Persona(pk), kept(1, Some(3), 1)));
     let p = path(&root, &pk);
     assert_eq!(p, crate::persona_store::persona_dir(&root, &pk).join("folio.json"));
     #[cfg(unix)]
@@ -85,7 +98,7 @@ fn a_signed_out_seat_keeps_no_folio_and_a_personas_is_private() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600, "private");
     }
-    assert_eq!(load(&root, Owner::Persona(pk)).entries(), &[entry(1, Some(3), 1)]);
+    assert_eq!(load(&root, Owner::Persona(pk)).entries(), &[kept(1, Some(3), 1)]);
     assert!(load(&root, Owner::Persona([8; 32])).entries().is_empty(), "another persona's folio is its own");
 }
 
@@ -94,6 +107,7 @@ fn a_signed_out_seat_keeps_no_folio_and_a_personas_is_private() {
 /// more than 32 ancestors is dropped.
 #[test]
 fn the_folio_read_is_bounded_and_believes_no_name() {
+    let _worlds = crate::save::WorldsRootGuard::new("folio-bounded");
     let root = temp_root("bounded");
     let pk = [9; 32];
     let p = path(&root, &pk);
@@ -110,7 +124,7 @@ fn the_folio_read_is_bounded_and_believes_no_name() {
     assert!(Folio::read(&p).is_err(), "corrupt is not understood");
     assert!(load(&root, Owner::Persona(pk)).entries().is_empty(), "and shows as empty");
     std::fs::remove_file(&p).unwrap();
-    assert!(record(&root, Owner::Persona(pk), entry(1, None, 1)), "missing: the first record writes it");
+    assert!(record(&root, Owner::Persona(pk), kept(1, None, 1)), "missing: the first record writes it");
 
     let mut f = Folio::default();
     f.insert(entry(4, None, 4));
@@ -135,6 +149,7 @@ fn the_folio_read_is_bounded_and_believes_no_name() {
 /// byte, and the folio shows as empty. Control: with the file gone the same record writes.
 #[test]
 fn a_folio_file_this_build_cannot_read_survives_a_record() {
+    let _worlds = crate::save::WorldsRootGuard::new("folio-not-understood");
     let root = temp_root("not-understood");
     let pk = [0x3C; 32];
     let p = path(&root, &pk);
@@ -153,6 +168,6 @@ fn a_folio_file_this_build_cannot_read_survives_a_record() {
         assert!(load(&root, Owner::Persona(pk)).entries().is_empty(), "{shape}: shown as empty");
     }
     std::fs::remove_file(&p).unwrap();
-    assert!(record(&root, Owner::Persona(pk), entry(1, None, 1)), "control: missing, the record writes");
+    assert!(record(&root, Owner::Persona(pk), kept(1, None, 1)), "control: missing, the record writes");
     let _ = std::fs::remove_dir_all(&root);
 }

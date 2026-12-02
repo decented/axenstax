@@ -34,7 +34,7 @@ pub(super) fn contains(hay: &[u8], needle: &[u8]) -> bool {
 pub(super) fn named_capture(w: &mut World, x0: i32, n: i32, name: &str, dir: &std::path::Path, owner: Owner) -> PlanData {
     let mut pending = lay(w, x0, n, block::STONE);
     pending.candidate.data.name = name.to_string();
-    let plan = commit(w, &mut Inventory::new(), pending, None, dir, owner).committed_plan;
+    let plan = commit(w, &mut Inventory::new_client(), pending, None, dir, owner).committed_plan;
     crate::plan_store::remember(&plan);
     plan
 }
@@ -168,7 +168,7 @@ fn a_folio_draw_carries_no_private_title_hash() {
     let mut pending = lay(&mut a, 10, 3, block::OAK_PLANKS);
     pending.candidate.data.name = "Moonlit Barn Annexe".into();
     pending.mark_as_derivative = true;
-    let child = commit(&mut a, &mut Inventory::new(), pending, Some(&parent), &dir, me).committed_plan;
+    let child = commit(&mut a, &mut Inventory::new_client(), pending, Some(&parent), &dir, me).committed_plan;
     crate::plan_store::remember(&child);
     let titles: Vec<[u8; 32]> = [&parent, &child]
         .iter()
@@ -410,4 +410,28 @@ fn two_writers_of_one_secrets_file_both_land() {
     assert!(kept.secret_for(&their_key).is_some(), "theirs is kept");
     assert!(kept.secret_for(&ours_key).is_some(), "ours is kept");
     assert!(kept.secret_for(&seed.mark.unwrap()).is_some() && kept.len() == 3, "and the first");
+}
+
+/// S11b, S11-14 (ruling R15) — a capture whose body could not be stored adds no folio entry (the draw would
+/// refuse it as "no longer on this computer"); with the store back, the next capture is recorded. The bag is
+/// a seat's real one (`Inventory::new_client`), which stores the body as it goes in, before the record.
+#[test]
+fn a_capture_whose_body_could_not_be_stored_adds_no_folio_entry() {
+    let _worlds = WorldsRootGuard::new("s11b-folio-unstored");
+    let dir = root("folio-unstored");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let store = crate::plan_store::root_for_test();
+    let _ = std::fs::remove_dir_all(&store);
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, b"a file where the store's folder goes").unwrap();
+    let mut a = World::new();
+    let mut pending = lay(&mut a, 0, 2, block::STONE);
+    pending.candidate.data.name = "Unstored".into();
+    let plan = commit(&mut a, &mut Inventory::new_client(), pending, None, &dir, me).committed_plan;
+    assert_eq!(crate::plan_store::resolve(marker(&plan)), None, "the body was not stored");
+    assert!(folio::load(&dir, me).entries().is_empty(), "no entry for a body this computer does not hold");
+    std::fs::remove_file(&store).unwrap();
+    named_capture(&mut a, 10, 3, "Stored", &dir, me);
+    assert_eq!(folio::load(&dir, me).entries().len(), 1, "with the store back, a capture is recorded");
 }

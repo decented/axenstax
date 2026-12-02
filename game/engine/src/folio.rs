@@ -74,9 +74,17 @@ pub fn entry_for(plan: &PlanData, mark: Option<MarkKey>, tables: &PlanTables) ->
 /// Decision 8 — record `entry` in the folio of the seat whose stores are `owner` under `root`: a signed-in
 /// persona's folio gains it as its newest entry (replacing one of the same design and mark key); a signed-out
 /// seat, or a process with no interactive sign-in, records nothing and writes nothing. `false` when nothing was
-/// recorded (signed out, or the file could not be locked, read or written: the Plan is still held).
+/// recorded (signed out, the body not in the Plan store, or the file could not be locked, read or written: the
+/// Plan is still held).
 pub fn record(root: &Path, owner: Owner, entry: FolioEntry) -> bool {
     let Owner::Persona(persona) = owner else { return false };
+    // S11b, S11-14 (ruling R15) — an entry whose body this computer does not hold (its store write failed)
+    // would only be refused at the draw ("no longer on this computer"): it is not written. The Plan itself is
+    // still held, and its next store write is retried as it moves.
+    if crate::plan_store::resolve(entry.marker).is_none() {
+        log::warn!("folio: a Plan whose body is not stored on this computer was not added");
+        return false;
+    }
     let path = path(root, &persona);
     // S11b, S11-09 — held across the reread, the insert and the replace (another copy of the game, the same
     // persona).
