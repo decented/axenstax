@@ -124,7 +124,7 @@ pub struct Admitted {
 // it there too (S11b, S11-03). Re-exported here under its old paths.
 pub use crate::plan_wash::rebuild_chain;
 #[cfg(test)]
-pub(crate) use crate::plan_wash::{link_hash, unpaired_link_hash, LINK_DOMAIN};
+pub(crate) use crate::plan_wash::{link_hash, unpaired_link_hash};
 
 // ── The file form ────────────────────────────────────────────────────
 

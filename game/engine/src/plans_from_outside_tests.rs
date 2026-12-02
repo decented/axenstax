@@ -20,19 +20,20 @@ fn members_are_kin_kith_and_local_seats_never_ken() {
     }
 }
 
-/// Decision 13 (B §9) — the web build carries no plan-file or mark code: every native-only S11 marker (the mark,
-/// claim and file-link domains, the native files, the file's extension, the Drafting Table's and the host's
-/// native-only words, the policy's flag), taken from the constants themselves, is a row of the bundle gate
+/// Decision 13 (B §9) — the web build carries no plan-file or mark code: every native-only S11 marker (the mark
+/// and claim domains, the Plan file's refusal words, the native files, the file's extension, the Drafting
+/// Table's and the host's native-only words, the policy's flag), taken from the constants themselves, is a row
+/// of the bundle gate
 /// `tools/smoke/forbidden-symbol.mjs` (which `check.sh` runs over the trunk build), and every module that
-/// defines one compiles out of the web build. The design-hash domain, which the web shares on purpose, is not
-/// listed.
+/// defines one compiles out of the web build. The design-hash and chain-link domains (`plan_wash`), which the web
+/// shares on purpose, are not listed.
 #[test]
 fn the_web_build_contains_no_plan_file_or_gate_code() {
     let text = |b: &[u8]| std::str::from_utf8(b).unwrap().to_string();
     let markers = [
         text(crate::plan_mark::MARK_DOMAIN),
         text(crate::plan_mark::CLAIM_DOMAIN),
-        text(crate::plan_file::LINK_DOMAIN),
+        crate::plan_file::FileRefusal::Malformed.words().to_string(),
         crate::plan_mark::SECRETS_FILE.to_string(),
         crate::folio::FOLIO_FILE.to_string(),
         crate::refused_marks::FILE_NAME.to_string(),
@@ -47,6 +48,8 @@ fn the_web_build_contains_no_plan_file_or_gate_code() {
         assert!(gate.contains(&format!("[\"{m}\", ")), "{m:?} is a forbidden row of the web bundle gate");
     }
     assert!(!gate.contains("[\"AxeNStax/plan-design/v1\""), "the design hash compiles on both targets on purpose");
+    let link = text(crate::plan_wash::LINK_DOMAIN);
+    assert!(!gate.contains(&format!("[\"{link}\", ")), "the chain-link rule compiles on both targets on purpose (S11b R14)");
 
     // Each defining module is compiled out of wasm: by its declaration in lib.rs, or a file-level cfg.
     let lib = crate::copy_lint::read_repo_file("game/engine/src/lib.rs");
