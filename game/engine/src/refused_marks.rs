@@ -239,6 +239,10 @@ impl Kept {
 /// that cannot be read, or is past its bound, is never written over. Returns what to tell the host.
 pub fn add(kept: &mut Kept, path: &Path, refusal: Refusal) -> Result<&'static str, &'static str> {
     const NOT_WRITTEN: &str = "The refused marks file couldn't be written, so nothing changed.";
+    // S11b, S11-09 — held across the reread and the replace (a hand edit or another process adding a line at
+    // the same time). The fence is asked first: a frozen world's folder gains no lock file either.
+    crate::save_fence::check(path).map_err(|_| NOT_WRITTEN)?;
+    let _held = crate::save::lock_beside(path).map_err(|_| NOT_WRITTEN)?;
     let mut text = read_text(path).map_err(|_| NOT_WRITTEN)?;
     if !Refused::parse(&text).lines.contains(&refusal) {
         if !text.is_empty() && !text.ends_with('\n') {

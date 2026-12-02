@@ -318,3 +318,96 @@ fn a_plaque_copy_item_carries_its_mark_key() {
     h.server.world.architect_plaques.get_mut(&cell3).unwrap().mark = None;
     assert_eq!(copy_at(&mut h, cell3).mark, None);
 }
+
+/// S11b, S11-09 — another process (another copy of the game, signed in as the same persona) reading, changing
+/// and replacing `file` while `ours` runs: it holds the advisory lock beside the file (`.<name>.lock`, what
+/// `save::lock_beside` takes), reads the file, gives `ours` (on its own thread) a second to land, then writes
+/// what it read with its own change, and lets go. With every writer taking that lock, `ours` waits, reads the
+/// other's change and keeps it.
+pub(super) fn race_another_process<S>(
+    file: &std::path::Path,
+    ours: impl FnOnce() + Send + 'static,
+    read: impl FnOnce(&std::path::Path) -> S,
+    write: impl FnOnce(&std::path::Path, S),
+) {
+    let dir = file.parent().expect("a folder");
+    std::fs::create_dir_all(dir).unwrap();
+    let name = file.file_name().expect("a name").to_string_lossy().into_owned();
+    let held = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(format!(".{name}.lock"))).unwrap();
+    held.lock().unwrap();
+    let theirs = read(file);
+    let (done, landed) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        ours();
+        let _ = done.send(());
+    });
+    let _ = landed.recv_timeout(std::time::Duration::from_secs(1));
+    write(file, theirs);
+    drop(held);
+    worker.join().expect("ours ran to the end");
+}
+
+/// S11b, S11-09 — two processes recording into one persona's folio from the same starting file both land.
+#[test]
+fn two_writers_from_one_starting_file_both_land() {
+    let _worlds = WorldsRootGuard::new("s11b-two-folio-writers");
+    let dir = root("two-folio-writers");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let mut a = World::new();
+    let first = named_capture(&mut a, 0, 2, "First", &dir, me);
+    let ours = named_capture(&mut a, 10, 3, "Ours", &dir, Owner::SignedOut);
+    let theirs = named_capture(&mut a, 20, 4, "Theirs", &dir, Owner::SignedOut);
+    let [first, ours, theirs] = [&first, &ours, &theirs].map(|p| folio::entry_for(p, p.mark, &a.plan_tables));
+    let path = folio::path(&dir, &pk);
+    let (worlds, d, e) = (crate::save::worlds_root(), dir.clone(), ours.clone());
+    let theirs_now = theirs.clone();
+    race_another_process(
+        &path,
+        move || assert!(crate::save::with_worlds_root(&worlds, || folio::record(&d, me, e)), "ours is recorded"),
+        |p| folio::Folio::read(p).expect("the folio reads"),
+        |p, mut f| {
+            f.insert(theirs_now);
+            f.save(p).expect("theirs is written");
+        },
+    );
+    let entries = folio::load(&dir, me).entries().to_vec();
+    for (what, e) in [("the first", first), ("ours", ours), ("theirs", theirs)] {
+        assert!(entries.iter().any(|x| x.design_hash == e.design_hash), "{what} is kept: {entries:?}");
+    }
+}
+
+/// S11b, S11-09 — two processes keeping a new mark's secret in one persona's secrets file from the same
+/// starting file both land.
+#[test]
+fn two_writers_of_one_secrets_file_both_land() {
+    use crate::plan_mark::{fresh_secret, mark_plan, secrets_path, MarkSecrets};
+    let dir = root("two-secret-writers");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let path = secrets_path(&dir, &pk);
+    let mut seed = PlanData::debug_3x3_stone();
+    assert!(mark_plan(&mut seed, &dir, me).expect("a mark").kept, "the file starts with one secret");
+    let theirs = fresh_secret().expect("a secret");
+    let their_key = theirs.key().expect("a key");
+    let ours_key = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (d, slot) = (dir.clone(), ours_key.clone());
+    race_another_process(
+        &path,
+        move || {
+            let mut plan = PlanData::debug_3x3_stone();
+            assert!(mark_plan(&mut plan, &d, me).expect("a mark").kept, "ours is kept");
+            *slot.lock().unwrap() = plan.mark;
+        },
+        |p| MarkSecrets::read(p).expect("the file reads"),
+        |p, mut s| {
+            s.insert(their_key, theirs);
+            s.save(p).expect("theirs is written");
+        },
+    );
+    let kept = MarkSecrets::load(&path);
+    let ours_key = ours_key.lock().unwrap().expect("ours was minted");
+    assert!(kept.secret_for(&their_key).is_some(), "theirs is kept");
+    assert!(kept.secret_for(&ours_key).is_some(), "ours is kept");
+    assert!(kept.secret_for(&seed.mark.unwrap()).is_some() && kept.len() == 3, "and the first");
+}

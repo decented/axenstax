@@ -271,7 +271,7 @@ fn a_capture_past_the_table_cap_is_unmarked_and_the_world_still_reopens() {
     // H3b-1 (decision 8): the Plan is held, so it is in the persona's folio, unmarked.
     let folio = crate::folio::load(&dir, Owner::Persona(pk));
     assert_eq!(folio.entries().iter().map(|e| e.mark).collect::<Vec<_>>(), vec![None], "in the folio, unmarked");
-    assert_eq!(files_under(&dir), 1, "the folio only");
+    assert_eq!(files_under(&dir), 2, "the folio only, and its lock file (S11b, S11-09)");
     assert_eq!(h.server.world.plan_tables.makers, before.0, "no maker row");
     assert_eq!(h.server.world.plan_tables.marks, before.1, "no mark row");
     h.server.try_save().unwrap();

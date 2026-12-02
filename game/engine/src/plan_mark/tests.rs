@@ -148,7 +148,12 @@ fn a_signed_in_capture_is_marked_and_its_secret_kept_privately() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
-    assert_eq!(files_under(&root), vec![path], "no temporary file is left behind");
+    // S11b, S11-09 — the advisory lock file beside it (`save::lock_beside`) stays; nothing else does.
+    let lock = path.with_file_name(".plan_marks.json.lock");
+    let (mut got, mut want) = (files_under(&root), vec![lock, path]);
+    got.sort();
+    want.sort();
+    assert_eq!(got, want, "no temporary file is left behind");
     let _ = std::fs::remove_dir_all(&root);
 }
 

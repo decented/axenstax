@@ -262,6 +262,15 @@ mod native {
     }
 
     fn keep(path: &Path, key: MarkKey, secret: MarkSecret) -> bool {
+        // S11b, S11-09 — held across the reread, the insert and the replace: another copy of the game keeping a
+        // secret in this file at the same time waits, and neither secret is lost.
+        let _held = match crate::save::lock_beside(path) {
+            Ok(held) => held,
+            Err(e) => {
+                log::warn!("plan marks: {} could not be locked ({e}); the new mark's secret was not kept", path.display());
+                return false;
+            },
+        };
         // A file that is there but cannot be read now, or is not one this build understands (bad JSON, another
         // version, past its bound), is left as it is: writing over it would erase every secret it holds, so
         // this mark goes unkept instead (the capture still works; its mark just cannot be claimed later).
