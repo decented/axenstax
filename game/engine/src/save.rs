@@ -1601,11 +1601,7 @@ pub(crate) fn write_atomic_unique_tmp(path: &std::path::Path, bytes: &[u8]) -> R
         t.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         PathBuf::from(t)
     };
-    let written = write_atomic_via(path, bytes, &tmp, true);
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    written
+    write_atomic_via(path, bytes, &tmp, true)
 }
 
 /// Write `bytes` to `tmp`, fsync, give it the mode of the file it is about to
@@ -1621,16 +1617,24 @@ fn write_atomic_via(
     use std::io::Write as _;
     // Handover late-save fence: nothing is written into a frozen world.
     crate::save_fence::check(path)?;
-    {
-        let mut f = crate::fsync::open_written(fs::OpenOptions::new().create(true).truncate(true), tmp)
-            .map_err(|e| format!("create {}: {e}", tmp.display()))?;
-        f.write_all(bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        crate::fsync::sync_written(&f).map_err(|e| format!("fsync {}: {e}", tmp.display()))?;
+    let written = (|| {
+        {
+            let mut f = crate::fsync::open_written(fs::OpenOptions::new().create(true).truncate(true), tmp)
+                .map_err(|e| format!("create {}: {e}", tmp.display()))?;
+            f.write_all(bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+            crate::fsync::sync_written(&f).map_err(|e| format!("fsync {}: {e}", tmp.display()))?;
+        }
+        if let Ok(replaced) = fs::metadata(path) {
+            keep_mode(tmp, &replaced.permissions(), strict_mode)?;
+        }
+        commit_rename(tmp, path)
+    })();
+    // S11b G1 (hazard H2) — a write that fails after the fence leaves no temp file behind, for every caller
+    // (S11-13 added this for the Plan bodies' unique temp names only).
+    if written.is_err() {
+        let _ = fs::remove_file(tmp);
     }
-    if let Ok(replaced) = fs::metadata(path) {
-        keep_mode(tmp, &replaced.permissions(), strict_mode)?;
-    }
-    commit_rename(tmp, path)
+    written
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
@@ -5929,6 +5933,20 @@ mod tests {
     use super::*;
     use crate::crafting::{Tool, ToolMaterial, ToolType};
     use crate::item::{ItemStack, MaterialId};
+
+    /// S11b G1 (hazard H2) — an atomic write that fails after its temp file was made (here the rename: the
+    /// target is a folder) leaves no `.tmp` behind, for every caller of `write_atomic`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_failed_atomic_write_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("axenstax-atomic-cleanup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("world.dat");
+        fs::create_dir_all(target.join("in-the-way")).unwrap();
+        assert!(write_atomic(&target, b"bytes").is_err(), "a folder stands where the file goes");
+        assert!(!dir.join("world.dat.tmp").exists(), "the temp file is removed");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     /// Local-world storage namespace: a guest (no / empty pubkey) maps to the
     /// constant `"local"` bucket, so the WASM save/load/list/delete path is never

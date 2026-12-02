@@ -820,24 +820,12 @@ fn trials_path() -> std::path::PathBuf {
 fn load_raw() -> Option<String> {
     std::fs::read_to_string(trials_path()).ok()
 }
-/// Write `contents` to `path` without ever leaving a half-written file there:
-/// to a temp file in the same directory, flushed, then renamed into place.
+/// Write `contents` to `path` without ever leaving a half-written file there. S11b G1 (hazard H2): through the
+/// save module's writer with a temp name no other writer uses (`save::write_atomic_unique_tmp`: the game, the
+/// lobby gallery and a profile import each save this file), removed on failure.
 #[cfg(not(target_arch = "wasm32"))]
 fn write_atomic(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
-    let tmp = {
-        let mut name = path.file_name().unwrap_or_default().to_os_string();
-        name.push(".tmp");
-        path.with_file_name(name)
-    };
-    let result = (|| {
-        std::fs::write(&tmp, contents)?;
-        crate::fsync::sync_file(&tmp)?;
-        std::fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
+    crate::save::write_atomic_unique_tmp(path, contents.as_bytes()).map_err(std::io::Error::other)
 }
 /// Copy an unreadable store next to the real one as `<name>.bad-<ms>`.
 #[cfg(not(target_arch = "wasm32"))]
