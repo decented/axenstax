@@ -495,13 +495,13 @@ impl crate::GameState {
         if self.world.authors.is_empty() {
             return false;
         }
-        // Tier 3 S2 (review of B3) — a door's two halves go together (the break clears the other
-        // half, `clear_door_pair`), so both cells are asked before either is cleared: a refused
+        // Tier 3 S2 (review of B3) — a door's (and a bed's) two halves go together (the break clears
+        // the other half, `clear_pair`), so both cells are asked before either is cleared: a refused
         // companion refuses the whole break.
         if self.local_cell_protected(pidx, cell, transform) {
             return true;
         }
-        if let Some(other) = self.door_companion_of(cell)
+        if let Some(other) = self.pair_companion_of(cell)
             && self.local_cell_protected(pidx, other, transform)
         {
             return true;
@@ -509,18 +509,11 @@ impl crate::GameState {
         false
     }
 
-    /// The other half of the door at `cell` (what a break there clears together with it,
-    /// `clear_door_pair`'s rule), if the cell holds a door and its matching half stands.
-    pub(crate) fn door_companion_of(&self, cell: [i32; 3]) -> Option<[i32; 3]> {
-        let [x, y, z] = cell;
-        if !crate::block_shape::is_door(self.world.get_block(x, y, z)) {
-            return None;
-        }
-        let top = crate::block_shape::door_is_top(self.world.meta_at(x, y, z));
-        let oy = if top { y - 1 } else { y + 1 };
-        (crate::block_shape::is_door(self.world.get_block(x, oy, z))
-            && crate::block_shape::door_is_top(self.world.meta_at(x, oy, z)) != top)
-            .then_some([x, oy, z])
+    /// The other half of the two-cell block at `cell` (a door's, or since playtest 12-01 P3 a
+    /// bed's: what a break there clears together with it, `two_cell::companion`, the rule the
+    /// server's `clear_pair` uses), if its matching half stands.
+    pub(crate) fn pair_companion_of(&self, cell: [i32; 3]) -> Option<[i32; 3]> {
+        crate::two_cell::companion(&self.world, cell)
     }
 
     /// The Commons rule and the guest rule (T §7.5) for one cell, with the toast of the refusal.
@@ -580,6 +573,21 @@ impl crate::GameState {
     pub(crate) fn hearth_placement_refusal(&self, x: i32, z: i32) -> Option<&'static str> {
         self.remote_client.as_ref().and_then(|rc| {
             crate::places_client::hearth_placement_refusal(rc.is_keyless(), self.world.pace, rc.remote_places(), x, z)
+        })
+    }
+
+    /// Playtest 12-01 (P3) — why seat `pidx` may not put a bed's foot into `foot` (pointing the
+    /// way its camera looks), asked before the bed is taken: no room for the head
+    /// (`bed::placement_refusal`: AIR on solid ground), or, outside Creative, the head would stand
+    /// in another player's plot (the authority refuses a joiner's head the same way,
+    /// `HostedServer::cell_permitted`).
+    pub(crate) fn bed_placement_refusal(&self, pidx: usize, foot: [i32; 3]) -> Option<&'static str> {
+        let fwd = self.players[pidx].camera.forward();
+        let f = crate::block_shape::facing_from_forward(fwd.x, fwd.z);
+        crate::bed::placement_refusal(&self.world, &self.registry, foot, f).or_else(|| {
+            let head = crate::bed::placed_head(foot, crate::bed::foot_meta(f))?;
+            (!self.is_creative && crate::plot::is_in_foreign_plot(&self.world.plots, head[0], head[2], pidx))
+                .then_some(crate::bed::NO_ROOM_TOAST)
         })
     }
 

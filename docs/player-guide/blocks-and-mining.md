@@ -78,7 +78,7 @@ If you swing a **wooden pickaxe** at **Iron Ore**, the ore breaks but **nothing 
 | **Tall Grass** | Wispy grass on grassland. | Any tool / fist | Itself |
 | **Glass** | See-through solid. Made by smelting sand. | Pickaxe | (see [Smelting](smelting.md)) |
 | **Torch** | A placed light source (light level 14). Its light reaches into a space you open beside it straight away, and a block you place in its way shades what is behind. | Any | (see [Crafting](crafting.md)) |
-| **Bed** | Right-click at **night** to sleep, skip to morning, and set your spawn. | Any | (3 wool + 3 planks — see [Crafting](crafting.md)) |
+| **Bed** | Two blocks long. Look the way you want it to point and place it: the end you click is the foot and the pillow goes one block further away. It needs two free blocks side by side on solid ground. Right-click either half at **night** to sleep, skip to morning, and set your spawn. Breaking either half picks up the whole bed. Beds from older worlds stay one block and still work. | Any | (3 wool + 3 planks — see [Crafting](crafting.md)) |
 
 > ⚠️ Watch your head under gravel and sand — break the bottom of a tall column and the whole thing drops on you.
 

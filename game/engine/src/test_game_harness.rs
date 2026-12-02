@@ -323,6 +323,9 @@ mod tests {
     #[path = "places.rs"]
     mod places;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "bed.rs"]
+    mod bed;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "strike_joined.rs"]
     mod strike_joined;
     #[path = "pt1124_armour_shots.rs"]

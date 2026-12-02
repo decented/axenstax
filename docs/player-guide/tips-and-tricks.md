@@ -51,7 +51,7 @@ The toast warns you at 10%. By the time you see it, you have maybe 5 more swings
 
 ## Build a sleeping spot near every cave
 
-A 3×3 cobble box with a **bed** in the back corner keeps you safe overnight. Put one near every interesting cave entrance — when night falls you're 10 seconds from safety, and right-clicking the bed at night skips to morning + restores full health + sets your respawn point. See **[Crafting](crafting.md)** for the bed recipe (3 wool + 3 planks).
+A 3×3 cobble box with a **bed** (two blocks long) along the back wall keeps you safe overnight. Put one near every interesting cave entrance — when night falls you're 10 seconds from safety, and right-clicking the bed at night skips to morning + restores full health + sets your respawn point. See **[Crafting](crafting.md)** for the bed recipe (3 wool + 3 planks).
 
 If you die in a mine under a lively Hamlet or above, your bag and off-hand stay with you and you usually wake at its Hearth. An ordinary Survival death leaves a grave near where you fell. [Quiet nights](quiet-nights.md)
 

@@ -771,7 +771,7 @@ fn emit_non_solid_blocks(
                             oby + cuboid.max[1],
                             obz + cuboid.max[2],
                         ];
-                        let uvs = shaped_cuboid_uvs(shape, index, cuboid, mn, mx);
+                        let uvs = shaped_cuboid_uvs(shape, index, cuboid, mn, mx, m);
                         emit_cuboid(mn, mx, tex, &uvs, light_f, sky_f, vertices, indices);
                     }
                     // Wave 2c — a filled Item Frame draws its framed *block* item
@@ -1152,6 +1152,10 @@ struct CubeUvs {
     bottom: UvRect,
     x_sides: UvRect,
     z_sides: UvRect,
+    /// Playtest 12-01 (P3) — quarter turns of the top face's texture, counted
+    /// as the bed's facing (`bed_top_turns`: North 0, East 1, South 2, West 3);
+    /// 0 keeps "u with +X, v with +Z".
+    top_turns: u8,
 }
 
 impl CubeUvs {
@@ -1161,7 +1165,7 @@ impl CubeUvs {
 
     /// The same window on every face.
     const fn uniform(r: UvRect) -> CubeUvs {
-        CubeUvs { top: r, bottom: r, x_sides: r, z_sides: r }
+        CubeUvs { top: r, bottom: r, x_sides: r, z_sides: r, top_turns: 0 }
     }
 
     /// Each face shows the texture from its (0, 0) corner, one texture per
@@ -1180,6 +1184,7 @@ impl CubeUvs {
             bottom: flat,
             x_sides: UvRect { u0: 0.0, v0: 0.0, u1: dz, v1: dy },
             z_sides: UvRect { u0: 0.0, v0: 0.0, u1: dx, v1: dy },
+            top_turns: 0,
         }
     }
 
@@ -1196,6 +1201,7 @@ impl CubeUvs {
             bottom: flat,
             x_sides: UvRect { u0: min[2], v0: 1.0 - max[1], u1: max[2], v1: 1.0 - min[1] },
             z_sides: UvRect { u0: min[0], v0: 1.0 - max[1], u1: max[0], v1: 1.0 - min[1] },
+            top_turns: 0,
         }
     }
 }
@@ -1211,6 +1217,7 @@ const TORCH_UVS: CubeUvs = CubeUvs {
     bottom: UvRect::texels(7.0, 14.0, 9.0, 16.0),
     x_sides: UvRect::texels(7.0, 3.0, 9.0, 16.0),
     z_sides: UvRect::texels(7.0, 3.0, 9.0, 16.0),
+    top_turns: 0,
 };
 
 /// The lever's handle stub (box 1 of its `render_cuboids`) shows the middle
@@ -1226,9 +1233,11 @@ fn shaped_cuboid_uvs(
     local: crate::block_shape::Aabb,
     min: [f32; 3],
     max: [f32; 3],
+    m: u8,
 ) -> CubeUvs {
     use crate::block_shape::BlockShape;
     match (shape, index) {
+        (BlockShape::Bed, _) => bed_uvs(m),
         // Art drawn as a whole block face: each face shows the part under it.
         (BlockShape::Button | BlockShape::PressurePlate, _) => {
             CubeUvs::anchored(local.min, local.max)
@@ -1237,6 +1246,34 @@ fn shaped_cuboid_uvs(
         // Tiling material textures (slabs, stairs, walls, doors, the lever's
         // base, the item frame's plate, ...).
         _ => CubeUvs::corner(min, max),
+    }
+}
+
+/// Playtest 12-01 (P3) — a bed cell's texture windows. The bed top tile (pillow
+/// on rows 0..6, quilt, foot board on row 15) spans the whole two-cell bed: the
+/// HEAD shows its upper half and the FOOT its lower half, both turned so the
+/// tile's top edge (v = 0) lies at the head's outer end (`bed_top_turns`). The
+/// sides show the whole side tile squashed to the mattress. A single bed shows
+/// every tile whole, unturned: the old full-cube look.
+fn bed_uvs(m: u8) -> CubeUvs {
+    use crate::bed::BedPart;
+    let (top, f) = match crate::bed::part(m) {
+        BedPart::Single => return CubeUvs::WHOLE,
+        BedPart::Head(f) => (UvRect { u0: 0.0, v0: 0.0, u1: 1.0, v1: 0.5 }, f),
+        BedPart::Foot(f) => (UvRect { u0: 0.0, v0: 0.5, u1: 1.0, v1: 1.0 }, f),
+    };
+    CubeUvs { top, top_turns: bed_top_turns(f), ..CubeUvs::WHOLE }
+}
+
+/// The quarter turns of a bed top pointing `f` (`CubeUvs::top_turns`): North
+/// needs none (v grows with +Z, away from a head on the north), East 1, South
+/// 2, West 3.
+fn bed_top_turns(f: crate::meta::Facing) -> u8 {
+    match f {
+        crate::meta::Facing::East => 1,
+        crate::meta::Facing::South => 2,
+        crate::meta::Facing::West => 3,
+        _ => 0,
     }
 }
 
@@ -1281,11 +1318,14 @@ fn emit_cuboid(
             indices.push(base + 3);
         };
 
-    // Top (+Y)
+    // Top (+Y). A turned top (a bed's) hands each corner the UV `top_turns`
+    // corners further round, a proper rotation of the texture (never a mirror).
     let r = uvs.top;
+    let top = [[r.u0, r.v0], [r.u0, r.v1], [r.u1, r.v1], [r.u1, r.v0]];
+    let k = usize::from(uvs.top_turns % 4);
     emit_face(
         [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
-        [[r.u0, r.v0], [r.u0, r.v1], [r.u1, r.v1], [r.u1, r.v0]],
+        [top[k], top[(k + 1) % 4], top[(k + 2) % 4], top[(k + 3) % 4]],
         [0.0, 1.0, 0.0],
         tex_top,
     );
@@ -2364,6 +2404,48 @@ mod tests {
     use super::*;
     use crate::block::{self, BlockRegistry};
     use crate::world::World;
+
+    /// Playtest 12-01 (P3) — a two-cell bed is a 9/16 mattress whose top tile
+    /// runs from the head's outer end (v = 0, the pillow) to the foot's (v = 1),
+    /// whichever way it points; a part-less bed keeps its full cube, unturned.
+    #[test]
+    fn a_bed_top_runs_from_its_head_whichever_way_it_points() {
+        use crate::meta::Facing;
+        let reg = BlockRegistry::new();
+        for f in [Facing::North, Facing::South, Facing::West, Facing::East] {
+            let mut w = World::new();
+            let foot = [8, 4, 8];
+            let head = crate::bed::placed_head(foot, crate::bed::foot_meta(f)).unwrap();
+            w.set_block(foot[0], foot[1], foot[2], block::BED);
+            w.set_meta((foot[0], foot[1], foot[2]), crate::bed::foot_meta(f));
+            w.set_block(head[0], head[1], head[2], block::BED);
+            w.set_meta((head[0], head[1], head[2]), crate::bed::head_meta(f));
+            let m = build_chunk_meshes(0, 0, 0, &w, &reg);
+            let tops: Vec<_> = m.opaque.vertices.iter()
+                .filter(|v| v.tex_layer == block::TEX_BED_TOP && v.normal == [0.0, 1.0, 0.0])
+                .collect();
+            assert_eq!(tops.len(), 8, "{f:?}: two top faces");
+            let (dx, _, dz) = f.offset();
+            // The head's outer end along the bed's axis, in world units.
+            let end = (head[0] as f32 + 0.5 + dx as f32 * 0.5) * dx as f32 + (head[2] as f32 + 0.5 + dz as f32 * 0.5) * dz as f32;
+            for v in tops {
+                assert!((v.position[1] - (4.0 + crate::block_shape::BED_HEIGHT)).abs() < 1e-5, "{f:?}: a 9/16 mattress");
+                let along = end - (v.position[0] * dx as f32 + v.position[2] * dz as f32);
+                assert!((v.uv[1] - along / 2.0).abs() < 1e-5, "{f:?}: v {} at {:?}, {along} from the head's end", v.uv[1], v.position);
+                assert!(v.uv[0] == 0.0 || v.uv[0] == 1.0, "{f:?}: the tile's width across the bed");
+            }
+        }
+        // A bed from before (meta 0): a full cube, the whole tile, as before.
+        let mut w = World::new();
+        w.set_block(8, 4, 8, block::BED);
+        let m = build_chunk_meshes(0, 0, 0, &w, &reg);
+        let tops: Vec<_> = m.opaque.vertices.iter().filter(|v| v.tex_layer == block::TEX_BED_TOP).collect();
+        assert_eq!(tops.len(), 4);
+        for v in tops {
+            assert_eq!(v.position[1], 5.0, "a full cube");
+            assert_eq!([v.uv[0], v.uv[1]], [v.position[0] - 8.0, v.position[2] - 8.0], "u with +X, v with +Z: unturned");
+        }
+    }
 
     /// pt1124 — Cobbled Deepslate draws the cobblestone layer with DARK_FLAG on
     /// every face (the shader darkens it); cobblestone beside it is unflagged,

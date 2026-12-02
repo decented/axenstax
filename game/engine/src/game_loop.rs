@@ -13907,9 +13907,9 @@ impl super::GameState {
                         // Living world S2 (Tier 2 §2.1) — Commons protection: in a
                         // Commons a block can be broken only by its author. A block
                         // with no recorded author is free; creative bypasses.
-                        // A door's two halves break together (`clear_door_pair`): the other
+                        // A door's two halves break together (`clear_pair`): the other
                         // half is asked too (Tier 3 S2, review of B3).
-                        let door_other = self.door_companion_of([pos[0], pos[1], pos[2]]);
+                        let door_other = self.pair_companion_of([pos[0], pos[1], pos[2]]);
                         let commons_break_blocked = !self.is_creative && {
                             let who = self.author_for_seat(pidx);
                             self.world.commons_protects(pos[0], pos[1], pos[2], who.as_ref())
@@ -14121,36 +14121,37 @@ impl super::GameState {
                                     self.world.set_meta((pos[0], pos[1], pos[2]), 0);
                                 }
                                 // F1 Wave 2 — breaking one door half removes the
-                                // other (no dupe / no orphan).
-                                if crate::block_shape::is_door(_prev) {
+                                // other (no dupe / no orphan). Playtest 12-01 (P3) — a
+                                // bed's two halves too (`two_cell`).
+                                if crate::two_cell::is_two_cell(_prev) {
                                     self.world.set_meta((pos[0], pos[1], pos[2]), 0);
                                     // Tier 3 S2 (review of B4a) — only the companion the preflight
                                     // derived (`door_other`, read before the cell changed): a
                                     // neighbouring door that is no companion (a stamped pair with
                                     // equal half bits) is not this break's to clear, here as in
-                                    // Survival and as Mirror's and Strict's `clear_door_pair` do.
-                                    if let Some([_, cy, _]) = door_other {
-                                        self.world.set_block(pos[0], cy, pos[2], block::AIR);
-                                        self.world.set_meta((pos[0], cy, pos[2]), 0);
+                                    // Survival and as Mirror's and Strict's `clear_pair` do.
+                                    if let Some([cx, cy, cz]) = door_other {
+                                        self.world.set_block(cx, cy, cz, block::AIR);
+                                        self.world.set_meta((cx, cy, cz), 0);
                                         // Living world S2 — the pair half goes with its
                                         // placed bit (and so its author), as the server's
-                                        // `clear_door_pair` does.
-                                        self.world.set_placed(pos[0], cy, pos[2], false);
+                                        // `clear_pair` does.
+                                        self.world.set_placed(cx, cy, cz, false);
                                         // Joined authority derives the matching half from
                                         // the selected primary. Host/local broadcasts
                                         // still carry their already-applied pair.
                                         #[cfg(not(target_arch = "wasm32"))]
                                         if !self.joined() {
-                                            self.pending_block_changes.push(broadcast_change(&self.world, pos[0], cy, pos[2], block::AIR));
+                                            self.pending_block_changes.push(broadcast_change(&self.world, cx, cy, cz, block::AIR));
                                         }
                                         crate::lighting::update_for_block_change(
                                             &mut self.world,
-                                            (pos[0], cy, pos[2]),
+                                            (cx, cy, cz),
                                             _prev,
                                             block::AIR,
                                             &self.registry,
                                         );
-                                        self.rebuild_chunks_for_lighting(pos[0], cy, pos[2]);
+                                        self.rebuild_chunks_for_lighting(cx, cy, cz);
                                     }
                                 }
                                 // Spec 06 §2.2 — clear the player-placed flag on
@@ -14535,7 +14536,7 @@ impl super::GameState {
                                     let replacement = break_yield.replacement;
                                     // Tier 3 S2 (second review of B3) — the other half is the one
                                     // companion the guest rule was asked about before the break
-                                    // (`door_companion_of`, the rule Mirror and Strict derive
+                                    // (`pair_companion_of`, the rule Mirror and Strict derive
                                     // too, read by the preflight as `door_other`, before the cell changes): a neighbouring door
                                     // that is not that companion (a stamped pair with equal half
                                     // bits) is not this break's to clear.
@@ -14548,31 +14549,32 @@ impl super::GameState {
                                     }
                                     self.world.set_block(pos[0], pos[1], pos[2], replacement);
                                     // F1 Wave 2 — breaking one door half removes the
-                                    // other (no dupe / no orphan).
-                                    if crate::block_shape::is_door(blk) {
+                                    // other (no dupe / no orphan). Playtest 12-01 (P3) — a
+                                    // bed's two halves too (`two_cell`).
+                                    if crate::two_cell::is_two_cell(blk) {
                                         self.world.set_meta((pos[0], pos[1], pos[2]), 0);
-                                        if let Some([_, cy, _]) = door_companion
+                                        if let Some([cx, cy, cz]) = door_companion
                                         {
-                                            self.world.set_block(pos[0], cy, pos[2], block::AIR);
-                                            self.world.set_meta((pos[0], cy, pos[2]), 0);
+                                            self.world.set_block(cx, cy, cz, block::AIR);
+                                            self.world.set_meta((cx, cy, cz), 0);
                                             // Living world S2 — the pair half goes with its
                                             // placed bit (and so its author).
-                                            self.world.set_placed(pos[0], cy, pos[2], false);
+                                            self.world.set_placed(cx, cy, cz, false);
                                             // Joined authority derives the matching half;
                                             // only the primary carries the mined tag.
                                             // Host/local broadcasts still carry the pair.
                                             #[cfg(not(target_arch = "wasm32"))]
                                             if !self.joined() {
-                                            self.pending_block_changes.push(broadcast_change(&self.world, pos[0], cy, pos[2], block::AIR));
+                                            self.pending_block_changes.push(broadcast_change(&self.world, cx, cy, cz, block::AIR));
                                         }
                                             crate::lighting::update_for_block_change(
                                                 &mut self.world,
-                                                (pos[0], cy, pos[2]),
+                                                (cx, cy, cz),
                                                 blk,
                                                 block::AIR,
                                                 &self.registry,
                                             );
-                                            self.rebuild_chunks_for_lighting(pos[0], cy, pos[2]);
+                                            self.rebuild_chunks_for_lighting(cx, cy, cz);
                                         }
                                     }
                                     // Spec 06 §2.2 — the cell is now natural again
@@ -18399,6 +18401,14 @@ impl super::GameState {
                                     {
                                         Some(("No room for the door — needs 2 blocks of height.", 2))
                                     }
+                                    // Playtest 12-01 (P3) — a bed is two cells: its head goes one cell the
+                                    // way the player looks, into AIR on solid ground, and not into another
+                                    // player's plot (the authority refuses a joiner's the same way).
+                                    Some(block::BED)
+                                        if self.bed_placement_refusal(pidx, [place_x, place_y, place_z]).is_some() =>
+                                    {
+                                        Some((crate::bed::NO_ROOM_TOAST, 2))
+                                    }
                                     // Playtest 12-01 (owner) — a ladder goes on the side of a solid block.
                                     Some(block::LADDER)
                                         if crate::placement_meta::ladder_refusal(&self.world, &self.registry, [place_x, place_y, place_z], face).is_some() =>
@@ -18629,6 +18639,23 @@ impl super::GameState {
                                             &self.registry,
                                         );
                                         self.rebuild_chunks_for_lighting(ax, ay, az);
+                                    }
+                                    // Playtest 12-01 (P3) — a bed is two cells: the generic place put the
+                                    // FOOT here (its meta stamped above, pointing the way the player
+                                    // looks); the HEAD goes one cell that way, with the foot's author,
+                                    // placed and free bits (the door top's pattern). The room was
+                                    // checked before the bed was taken (`bed_placement_refusal`).
+                                    let bed_head = (block_to_place == block::BED)
+                                        .then(|| crate::bed::placed_head([place_x, place_y, place_z], self.world.meta_at(place_x, place_y, place_z)))
+                                        .flatten()
+                                        .filter(|h| self.world.get_block(h[0], h[1], h[2]) == block::AIR);
+                                    if let Some([hx, hy, hz]) = bed_head {
+                                        let f = crate::meta::facing(self.world.meta_at(place_x, place_y, place_z));
+                                        self.world.place_player_block_as_deciding(hx, hy, hz, block::BED, author.as_ref(), free_place && !self.joined());
+                                        self.note_local_author(pidx, [hx, hy, hz], free_place);
+                                        self.world.set_meta((hx, hy, hz), crate::bed::head_meta(f));
+                                        crate::lighting::update_for_block_change(&mut self.world, (hx, hy, hz), block::AIR, block::BED, &self.registry);
+                                        self.rebuild_chunks_for_lighting(hx, hy, hz);
                                     }
                                     // Wave 2c — a freshly placed Sign gets an empty
                                     // text entity and opens its editor straight away
@@ -18946,6 +18973,13 @@ impl super::GameState {
                                     if let Some(top) = door_top.filter(|_| !typed_place) {
                                         let tag = crate::use_edits::tag(crate::use_edits::UseKind::DoorUpper, top, hotbar, crate::hands::Hand::Main, None);
                                         self.push_use_edit(top, block_to_place, tag, None, 0);
+                                    }
+                                    // Playtest 12-01 (P3) — a host's (or a local seat's) bed head is
+                                    // broadcast after its foot; a joined client sends only the foot
+                                    // and its server derives the head (`HostedServer::derived_bed_head`, written by `apply_edit_world`).
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    if let Some([hx, hy, hz]) = bed_head.filter(|_| !self.joined()) {
+                                        self.pending_block_changes.push(broadcast_change(&self.world, hx, hy, hz, block::BED));
                                     }
                                     self.rebuild_chunk_at(place_x, place_y, place_z);
                                     self.audio.play_place();

@@ -64,6 +64,8 @@ mod chunk;
 mod chunk_record;
 mod meta;
 mod block_shape;
+mod bed; // Playtest 12-01 (P3) — the two-cell bed: head and foot halves.
+mod two_cell; // Playtest 12-01 (P3) — one companion rule for doors and beds.
 mod building_variants;
 mod block_update;
 mod power;

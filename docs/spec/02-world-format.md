@@ -199,6 +199,26 @@ when the old or new block gives light, or the two let different amounts of light
 lending host does the same for a joiner's edit and queues the sections round a dropped torch for redraw. Before,
 any torch another player broke (not only a support drop) left its light on a joined client.
 
+**Two-cell blocks (playtest 2026-12-01, P3).** A door and a bed stand in two cells of the same block id; the meta
+byte says which half a cell is, and ONE companion rule (`two_cell::companion`) finds the other half for every
+seat's break arm, the server's joiner break (`HostedServer::clear_pair`), the Commons / guest / plot preflight
+of the other half and a refused edit's send-back:
+
+| Block | Halves | Meta |
+|---|---|---|
+| Door (`block_shape::is_door`) | bottom, top (the cell above) | facing = the wall it closes on; state bit 1 = top half; state bit 0 open; aux bit 0 hinge (`block_shape`) |
+| Bed (15) | FOOT (the clicked cell), HEAD (one cell toward the facing) | facing = N/S/W/E, the direction from foot to head (the way the player looked); state bit 0 (0b0000_1000) = FOOT, clear = HEAD (`bed::part`, `bed::foot_meta`, `bed::head_meta`) |
+| Bed (15), facing Down or Up (meta 0: every bed placed before 2026-12-01, and every BED written without meta: worldedit, a Plan build, a village) | one cell, a **single** bed | none: it keeps the old full-cube look and works as a bed; nothing is migrated (no save change) |
+
+The other half must be the matching one (a door: any door with the other top bit; a bed: a bed with the same
+facing and the other part); a half with no matching companion (a lone bed half a blast left, a stamped door) breaks
+alone and drops its own item. Breaking either half of a pair removes both and yields what the broken half yields
+(one door, one bed); the companion is cleared with its meta and placed bit and drops nothing. Plans
+(`CapturedCell` carries no meta), worldedit and schematics copy no meta, so a bed (like a door's facing) comes
+out of them as single beds, one bed item per cell. A bed half is a 9/16-tall mattress box for collision and
+render (`BlockShape::Bed`), a single bed a full cube; BED is `transparent: true` like every shaped solid, so its
+neighbours keep their faces.
+
 ### 1.4 Block States
 
 Beyond the static type, individual block instances can have **state**. Block state is
