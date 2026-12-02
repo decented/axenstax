@@ -485,6 +485,36 @@ fn a_blocked_arrival_falls_back() {
     assert!(host.world.is_column_evicted(cx, cz), "read through: the join brought nothing back");
 }
 
+/// S11b, S12a-10 — R-J3a-2: ANYTHING in the arch's two interior cells (buffer + (0,1,0), (0,2,0)) takes the
+/// line out of work, not only a solid block: water at buffer+1, or a torch at buffer+2, and the arch is not laid
+/// out, its line is out of work, and a Gate join by the Kin rider the line names is refused with `NO_LINE`.
+/// The control: the cells cleared to air, a rider the line names is seated.
+#[test]
+fn a_non_solid_block_in_the_arch_leaves_no_line() {
+    let _g = WorldsRootGuard::new("gate-join-non-solid");
+    let (mut hs, mut host) = start_lent("gate-non-solid");
+    let riders: [[u8; 32]; 3] = [[0x64; 32], [0x65; 32], [0x66; 32]];
+    let book: Vec<Contact> = riders.iter().map(|s| contact(*s, Tier::Kin)).collect();
+    push(&mut hs, &book, known());
+    let (x, y, z) = BUFFER;
+    for (secret, (dy, what, name)) in riders.iter().zip([(1, crate::block::WATER, "water"), (2, crate::block::TORCH, "a torch")]) {
+        let keystone = build_arch(&mut host.world, BUFFER);
+        set_line(&mut host.world, keystone, *secret, &book);
+        host.world.set_block(x, y + dy, z, what);
+        assert!(!gates::layout_valid(&host.world, keystone), "{name} at buffer+{dy}: not laid out");
+        assert!(gates::working_arch(&host.world).is_none(), "{name} at buffer+{dy}: the line is out of work");
+        let (_c, out) = join(&mut hs, &mut host, *secret, 70 + secret[0], true);
+        assert_eq!(out.refused().0, gates::NO_LINE, "{name} at buffer+{dy}: refused with no line");
+    }
+    // The control: the interior cleared, the line works and its rider is seated.
+    let secret = riders[2];
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, secret, &book);
+    assert!(gates::working_arch(&host.world).is_some(), "the cleared arch works");
+    let (_c, out) = join(&mut hs, &mut host, secret, 70 + secret[0], true);
+    let _seated = out.seated();
+}
+
 /// D6, D7 — nothing in the inventory crosses a Gate: the join request has no field that could carry an
 /// item (its whole shape is pinned here), and a fresh rider arriving by the Gate is given what any fresh
 /// joiner of this world is given, no more.
