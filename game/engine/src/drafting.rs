@@ -111,7 +111,8 @@ pub fn draw_from_folio(
 /// The gates (ruling R-H3b2-1, two separate ones): "Bring Plans in" is asked before an opened file reaches here
 /// (`plan_file_action::open_bytes`), and never of a folio draw. Here, first, before room, paper or the store:
 /// `outside` (H4) — `plans_from_outside` for this local seat (decision 11) and the refused marks as they are
-/// now (decision 12), on the marks that passed admission (its own and every carried ancestor's).
+/// now (decision 12), on the marks that passed admission (its own and every carried ancestor's) and, where the
+/// held Plan will be bound to this world's row for its mark, that row's ancestors (S11b, S11-08).
 pub fn hold_admitted(
     world: &mut World,
     seat: Seat<'_>,
@@ -123,7 +124,8 @@ pub fn hold_admitted(
     if !seat.may_take() {
         return Err(DrawRefusal::NotNow);
     }
-    outside.check(Who::local(seat.index), &admitted).map_err(DrawRefusal::Outside)?;
+    let row = crate::plan_file::row_ancestors(world, &admitted);
+    outside.check(Who::local(seat.index), &admitted, row).map_err(DrawRefusal::Outside)?;
     let slot = seat.slot;
     if slot.inventory.free_slot_count() == 0 {
         return Err(DrawRefusal::NoRoom);

@@ -332,6 +332,20 @@ pub fn record(world: &mut World, admitted: Admitted) -> PlanData {
     plan
 }
 
+/// S11b, S11-08 — the ancestors of this world's row for `admitted`'s mark when [`held_plan`] binds the held Plan
+/// to that row (a keeping world that already holds the row for the same design; [`record`] keeps it); none
+/// otherwise. The refused-marks check reads them beside the carried ones.
+pub fn row_ancestors<'w>(world: &'w World, admitted: &Admitted) -> &'w [Ancestor] {
+    let Some(m) = admitted.mark else { return &[] };
+    if world.plan_keep.role() != KeepRole::Keeps {
+        return &[];
+    }
+    match world.plan_tables.marks.get(&m.key) {
+        Some(row) if row.design_hash == crate::plan_wash::design_hash(&admitted.plan) => &row.ancestors,
+        _ => &[],
+    }
+}
+
 /// The Plan [`record`] will hold for `admitted` in `world`, changing nothing: its mark key kept only in a
 /// keeping world where the mark's row is already there for the same design, or fits under the table cap.
 /// A Drafting Table action stores exactly this body before it takes payment (`drafting::hold_admitted`).

@@ -208,3 +208,44 @@ fn a_refused_mark_blocks_its_descendants() {
     w.architect_plaques.get_mut(&cell).unwrap().mark = None;
     assert!(!Refused::parse(&hex_of(&pkey)).refuses_plaque(&w, cell), "an unmarked Plan escapes (T6)");
 }
+
+/// S11b, S11-08 — the refusal is judged on the lineage the held Plan will carry: a world that already holds the
+/// row for a mark (here the child's, whose row names its parent) binds a Plan of that mark and design to that
+/// row, so a file of the child with its ancestry stripped is refused for the parent's mark, before payment, as
+/// the plaque route (`refuses_plaque`, which reads the row) refuses it.
+#[test]
+fn a_stripped_file_of_a_known_refused_descendant_is_refused() {
+    let _worlds = WorldsRootGuard::new("refused-stripped");
+    let dir = root("refused-stripped");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let mut a = World::new();
+    let (parent, child, _) = parent_and_child(&mut a, &dir, me);
+    let (pkey, ckey) = (parent.mark.expect("marked"), child.mark.expect("marked"));
+    let bytes = crate::plan_file::encode(&child, &a.plan_tables).expect("a file");
+
+    let mut b = World::new();
+    let mut s = seat();
+    s.inventory.set_slot(0, Some(paper(2)));
+    let open = |b: &mut World, s: &mut PlayerSlot, gate: &Outside, strip: bool| {
+        let mut incoming = crate::plan_file::decode(&bytes).expect("decodes");
+        if strip {
+            incoming.ancestors.clear();
+        }
+        let admitted = crate::plan_file::admit(incoming).expect("admitted");
+        let seat = Seat { slot: s, index: 0, mode: PlayMode::Survival, web: false };
+        drafting::hold_admitted(b, seat, admitted, gate, &dir, me).map(|_| ())
+    };
+    assert_eq!(open(&mut b, &mut s, &outside(PlansFromOutside::Anyone, ""), false), Ok(()), "the whole file first");
+    let row = b.plan_tables.marks.get(&ckey).expect("world b holds the child's row");
+    assert_eq!(row.ancestors.iter().flatten().map(|(_, m)| m.key).collect::<Vec<_>>(), vec![pkey], "naming the parent");
+
+    let gate = outside(PlansFromOutside::Anyone, &hex_of(&pkey));
+    let was = before(&b, &s, &dir, &pk);
+    assert_eq!(
+        open(&mut b, &mut s, &gate, true),
+        Err(DrawRefusal::Outside(OutsideRefusal::RefusedMark)),
+        "the stripped file would be bound to the row that names the refused parent"
+    );
+    unchanged(&b, &s, &dir, &pk, &was, "stripped file");
+}

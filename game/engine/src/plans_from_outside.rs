@@ -20,7 +20,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use crate::comms::Tier;
-use crate::plan_file::Admitted;
+use crate::plan_file::{Admitted, Ancestor};
 use crate::refused_marks::Refused;
 
 /// The dedicated server's flag.
@@ -154,12 +154,14 @@ impl Outside {
     }
 
     /// Decisions 10, 11, 12 — may `who` bring in `admitted` (a file open or a folio draw, after admission:
-    /// its marks are the ones that checked out)? Asked before any payment.
-    pub fn check(&self, who: Who, admitted: &Admitted) -> Result<(), OutsideRefusal> {
+    /// its marks are the ones that checked out)? Asked before any payment. `row` (S11b, S11-08) is the
+    /// lineage of this world's row the held Plan will be bound to (`plan_file::row_ancestors`), judged with
+    /// the carried one, as the plaque route judges a row.
+    pub fn check(&self, who: Who, admitted: &Admitted, row: &[Ancestor]) -> Result<(), OutsideRefusal> {
         if !self.policy.admits(who) {
             return Err(OutsideRefusal::NotFromYou);
         }
-        let ancestors = admitted.ancestors.iter().flatten().map(|(_, m)| &m.key);
+        let ancestors = admitted.ancestors.iter().chain(row).flatten().map(|(_, m)| &m.key);
         if self.refused.refuses(admitted.mark.as_ref().map(|m| &m.key), ancestors) {
             return Err(OutsideRefusal::RefusedMark);
         }
