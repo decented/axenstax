@@ -4979,7 +4979,7 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // and so is every other copy of one (a quarantined `*.corrupt-*` copy, a stray
     // `world.dat*.tmp`). A copy that cannot be scrubbed is removed, never left playable with the lines in it.
     copy_dir_filtered(&source_dir, &dest_dir, &["handover", crate::authority_checkpoint::RECORDS_DIR], &|rel| {
-        fork_leaves_out(rel)
+        fork_leaves_out(&source_dir, rel)
     })
     .map_err(|e| format!("fork copy: {e}"))?;
     if let Err(e) = scrub_for_fork(&source_dir, &dest_dir) {
@@ -5056,14 +5056,20 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
 #[cfg(not(target_arch = "wasm32"))]
 const FORKED_SAVES: [&str; 2] = ["world.dat", "autosave/world.dat"];
 
-/// Tier 3 S12a (D14) — what a fork's raw copy leaves out (`rel` relative to the world folder): the two save
-/// files (they reach the fork only through [`scrub_for_fork`]), every quarantined copy (`*.corrupt-*`) and
+/// Tier 3 S12a (D14) — what a fork's raw copy leaves out (`rel` relative to the world folder `src`): the two
+/// save files (they reach the fork only through [`scrub_for_fork`]), every quarantined copy (`*.corrupt-*`) and
 /// any other save file beside them (`world.dat*`, a stray `.tmp` of one), none of which is decoded and
-/// scrubbed.
+/// scrubbed. S11b G1 (S12a-02): nor any other `.dat` but a joiner's record (`joiners/npub1….dat`), and no file
+/// whatever its name that ends in a world save's footer: a renamed backup of a save (`previous-save.dat`) could
+/// hold a line's destination.
 #[cfg(not(target_arch = "wasm32"))]
-fn fork_leaves_out(rel: &std::path::Path) -> bool {
+fn fork_leaves_out(src: &std::path::Path, rel: &std::path::Path) -> bool {
     let name = rel.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-    name.contains(".corrupt-") || name.starts_with("world.dat")
+    let joiner_record = rel.parent() == Some(std::path::Path::new("joiners")) && name.starts_with("npub1") && name.ends_with(".dat");
+    name.contains(".corrupt-")
+        || name.starts_with("world.dat")
+        || (name.ends_with(".dat") && !joiner_record)
+        || !matches!(crate::save_format::file_footer_version(&src.join(rel)), Ok(None))
 }
 
 /// Tier 3 S12a (D14), S11b (S11-01, S12a-02, S12a-13; ruling R4) — the one fork scrub: write `src`'s

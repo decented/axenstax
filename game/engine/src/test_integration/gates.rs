@@ -911,3 +911,38 @@ fn a_fork_opens_the_save_its_source_would() {
     written_at("w", "autosave/world.dat", now - 2 * hour);
     assert_eq!(opened("w").0, crate::world_open::OpenedFrom::LastSave, "control: the source itself opens world.dat");
 }
+
+/// S11b G1, S12a-02 — a renamed backup of a save beside the world's own (`previous-save.dat`, a hand-kept
+/// `backup.bak` of one, a `.dat` in a subfolder) is never copied raw into a fork: it could carry a line's
+/// destination, and only the two recognised saves are decoded and scrubbed. The world's chunks and its
+/// joiners' records still go over.
+#[test]
+fn a_fork_leaves_out_a_renamed_backup_of_a_save() {
+    let _g = WorldsRootGuard::new("gates-fork-renamed-backup");
+    let s = owned_world_with_a_line("w");
+    let lined = crate::save_format::encode_world_save(&s).unwrap();
+    assert!(holds(&lined, &ALICE), "the backup holds the destination (positive control)");
+    let dir = world_dir("w");
+    std::fs::write(dir.join("previous-save.dat"), &lined).unwrap();
+    std::fs::write(dir.join("backup.bak"), &lined).unwrap();
+    std::fs::create_dir_all(dir.join("old")).unwrap();
+    std::fs::write(dir.join("old").join("save.dat"), &lined).unwrap();
+    std::fs::create_dir_all(dir.join("chunks")).unwrap();
+    std::fs::write(dir.join("chunks").join("0_4_0.chunk"), b"chunk").unwrap();
+    std::fs::create_dir_all(dir.join("joiners")).unwrap();
+    let joiner = format!("{}.dat", crate::hosted_server::pubkey_to_npub(&[7; 32]));
+    std::fs::write(dir.join("joiners").join(&joiner), b"joiner").unwrap();
+    save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
+    let fork = save::fork_world("w", "W").expect("the world forks");
+    for (path, bytes) in &every_file(&world_dir(&fork)) {
+        assert!(!holds(bytes, &ALICE), "no persona in the fork's {}", path.display());
+    }
+    let fd = world_dir(&fork);
+    for rel in ["previous-save.dat", "backup.bak", "old/save.dat"] {
+        assert!(!fd.join(rel).exists(), "{rel} is left out");
+    }
+    assert!(fd.join("world.dat").exists(), "the world's own save goes over, scrubbed");
+    assert!(fd.join("chunks/0_4_0.chunk").exists(), "its chunks go over");
+    assert!(fd.join("joiners").join(&joiner).exists(), "and its joiners' records");
+}
+
