@@ -9489,6 +9489,9 @@ impl super::GameState {
         }
         if p.pending_inspect.is_some() {
             p.pending_inspect = None;
+            // S11b G1 (S11-05) — the closing ends the draft, so a Use reopening the slot in this same frame
+            // starts a fresh one.
+            p.name_draft = None;
             return true;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -16263,6 +16266,8 @@ impl super::GameState {
                                 // Default — open the Inspect dialog
                                 // (Spec 24 path).
                                 self.players[pidx].pending_inspect = Some(hot);
+                                // S11b G1 (S11-05) — an opening starts with no draft.
+                                self.players[pidx].name_draft = None;
                                 if pidx == 0 { self.release_cursor(); }
                                 self.players[pidx].place_cooldown = 8;
                                 continue;
