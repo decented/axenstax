@@ -33,8 +33,20 @@ impl HostedServer {
 
     /// D6 — the working arch a Gate join by `rider` (its verified persona; `None` a guest) may arrive at.
     /// `None`: refuse with [`crate::gates::NO_LINE`].
+    ///
+    /// S11b (S12a-04): the line must name the rider on the list the game loop last pushed AND on the host's
+    /// files read now (`line_reader`: the book, the Signet blocks and the household's approvals), so an
+    /// approval revoked, a row dropped or a block added since the last push refuses the join at once.
     pub(super) fn gate_line_for(&self, rider: Option<&[u8; 32]>) -> Option<Cell> {
-        crate::gates::line_for_rider(&self.server.world, rider, &self.line_contacts)
+        let line = crate::gates::line_for_rider(&self.server.world, rider, &self.line_contacts)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let now = (self.line_reader)(&self.book_source);
+            if crate::gates::line_for_rider(&self.server.world, rider, &now) != Some(line) {
+                return None;
+            }
+        }
+        Some(line)
     }
 
     /// D7 — where a seated Gate join stands: the centre of the buffer cell under `keystone`, feet on the

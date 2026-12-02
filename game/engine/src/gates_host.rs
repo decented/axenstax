@@ -22,6 +22,17 @@ pub fn line_contacts(book: &[Contact], blocked: &[[u8; 32]], approvals: &Approva
     )
 }
 
+/// S11b (S12a-04) — the host's current Kin/Kith list read now from this machine's files, as a book push
+/// makes it (`game_loop::push_book_to_hosted_world`): the book `source` names with its Signet blocks, and
+/// the household's approvals for the persona signed in. Signet blocks that cannot be read count nobody
+/// (R-J1b-2), as a push does. D6 reads it at a Gate join (`HostedServer::gate_line_for`).
+pub fn read_line_contacts(source: &crate::persona_store::BookSource) -> LineContacts {
+    match crate::contacts::load_book_with_blocks(&source.stores()) {
+        (book, SignetBlocks::Known(blocked)) => line_contacts(&book, &blocked, &crate::persona_gate::approvals_now()),
+        (_, SignetBlocks::Unreadable) => LineContacts::default(),
+    }
+}
+
 /// D13 — set the line at `cell` to the contact row of `destination` in `book`, for `seat`. The row must be
 /// one of the host's current Kin/Kith contacts ([`line_contacts`]); the line stores the row's persona key
 /// and nothing else of it (no runtime key, no pet name).

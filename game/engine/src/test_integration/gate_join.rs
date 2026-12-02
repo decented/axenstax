@@ -47,8 +47,12 @@ pub(crate) fn contact(secret: [u8; 32], tier: Tier) -> Contact {
 }
 
 /// The host's book reaches its server as the game loop pushes it.
+/// S11b (S12a-04): a push is made from the host's files, so they say the same; D6 reads them again at a Gate
+/// join (`HostedServer::set_line_reader_for_test`, never this process's own files).
 pub(crate) fn push(hs: &mut HostedServer, book: &[Contact], blocks: SignetBlocks) {
     crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &blocks, &NOT_NEEDED);
+    let files = hs.line_contacts_for_test().clone();
+    hs.set_line_reader_for_test(Box::new(move |_| files.clone()));
 }
 
 pub(crate) fn known() -> SignetBlocks {
@@ -862,4 +866,33 @@ fn a_contact_join_tells_others_no_pet_name() {
     assert_eq!(joined.len(), 1, "OTHER is told of the join once: {joined:?}");
     assert!(!holds_marker(&packets), "no packet to another player holds the host's pet name: {joined:?}");
     assert!(joined[0].starts_with(TYPED_TAGGED), "the name the rider's client typed, tagged: {joined:?}");
+}
+
+// ── Admission on the host's current book (S11b, S12a-04) ────────────
+
+/// S11b (S12a-04) — D6 asks the host's files again at the Gate join, not only the last push: the household
+/// revokes the approval for the rider after the push (approvals switched on, nobody approved), with no push
+/// since, and the Gate join is refused with the one sentence. The control: with the files as pushed, the
+/// same rider is seated.
+#[test]
+fn a_gate_join_after_a_revoke_not_yet_pushed_is_refused() {
+    let _g = WorldsRootGuard::new("gate-join-revoked");
+    let (mut hs, mut host) = start_lent("gate-revoked");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+
+    let revoked = crate::online_admission::Approvals::Needed { switch_on: true, approved: Vec::new() };
+    let files = crate::gates_host::line_contacts(&book, &[], &revoked);
+    assert!(!files.holds(&persona_of(RIDER)), "control: the household's files no longer count the rider");
+    hs.set_line_reader_for_test(Box::new(move |_| files.clone()));
+    assert!(hs.line_contacts_for_test().holds(&persona_of(RIDER)), "the last push still does");
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 0x94, true);
+    assert_eq!(out.refused().0, gates::NO_LINE, "refused on the files as they are now");
+    assert!(holds_persona(&hs, RIDER).is_empty(), "and not seated");
+
+    push(&mut hs, &book, known());
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 0x95, true);
+    let _ = out.seated();
 }

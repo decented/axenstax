@@ -740,6 +740,13 @@ pub struct HostedServer {
     /// invite guest is never on it.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     line_contacts: crate::gates::LineContacts,
+    /// S11b (S12a-04): reads the host's current Kin/Kith list afresh from this machine's files (its book
+    /// from `book_source`, the Signet blocks and the household's approvals), as a book push makes it
+    /// (`gates_host::read_line_contacts`). D6 seats a Gate join only when this read and the last push
+    /// both name the rider, so an approval revoked or a row dropped since the last push refuses it at
+    /// once. A test sets it ([`Self::set_line_reader_for_test`]) so no other test's files count.
+    #[cfg(not(target_arch = "wasm32"))]
+    line_reader: LineReader,
     /// Per-slot Hearth window (Tier 3 S1, `hearth_wire`, packet 82): the one open view and the
     /// highest `Open` incarnation taken. Reset wherever `place_sent` is, so a new connection
     /// starts again from incarnation 1, and dropped with the slot (T §11.2, "Lifetime").
@@ -1348,6 +1355,8 @@ impl HostedServer {
             place_sent: (0..num_local_players).map(|_| Default::default()).collect(),
             gate_sent: (0..num_local_players).map(|_| Default::default()).collect(),
             line_contacts: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            line_reader: Box::new(crate::gates_host::read_line_contacts),
             hearth_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
@@ -8454,6 +8463,12 @@ impl HostedServer {
         &self.line_contacts
     }
 
+    /// Test-only (S11b, S12a-04): what the host's files say its current Kin/Kith list is, for D6's read.
+    #[cfg(test)]
+    pub(crate) fn set_line_reader_for_test(&mut self, reader: LineReader) {
+        self.line_reader = reader;
+    }
+
     /// Test-only: what slot `slot` has been told of Places (Tier 3 S1).
     #[cfg(test)]
     pub(crate) fn place_sent_for_test(&self, slot: usize) -> &crate::places_wire::PlaceSent {
@@ -9188,6 +9203,11 @@ fn host_seat_chat(
     let approvals = crate::persona_gate::approvals_for(household, Some(&pk));
     sp.contacts = crate::chat_rules::chat_tiers(book, &approvals);
 }
+
+/// S11b (S12a-04): how a server reads its host's current Kin/Kith list from this machine's files
+/// (`HostedServer::line_reader`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type LineReader = Box<dyn Fn(&crate::persona_store::BookSource) -> crate::gates::LineContacts + Send + Sync>;
 
 /// The identity decision for a joining client.
 #[cfg(not(target_arch = "wasm32"))]
