@@ -946,3 +946,32 @@ fn a_fork_leaves_out_a_renamed_backup_of_a_save() {
     assert!(fd.join("joiners").join(&joiner).exists(), "and its joiners' records");
 }
 
+/// S11b G1, S12a-13 — a fork's copy of a save takes its modification time from the same open file its bytes
+/// were read from: an autosave that replaces the source's `world.dat` between the read and the time lookup
+/// does not lend the older copied bytes its newer time.
+#[test]
+fn a_fork_copy_keeps_the_time_of_the_bytes_it_copied() {
+    let _g = WorldsRootGuard::new("gates-fork-same-open");
+    owned_world_with_a_line("w");
+    save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
+    let hour = std::time::Duration::from_secs(3600);
+    let then = std::time::SystemTime::now() - 2 * hour;
+    written_at("w", "world.dat", then);
+    let copied = world_dat("w");
+    let mut newer = saved("w");
+    newer.player_x = 4321.0;
+    let replacement = crate::save_format::encode_world_save(&newer).unwrap();
+    let source = world_dir("w").join("world.dat");
+    let fork = save::with_fork_read_hook(
+        Box::new(move |read: &std::path::Path| {
+            if read == source.as_path() {
+                save::write_atomic(read, &replacement).unwrap();
+            }
+        }),
+        || save::fork_world("w", "W").expect("the world forks"),
+    );
+    let fd = world_dir(&fork).join("world.dat");
+    assert_eq!(save::read_world_save(&std::fs::read(&fd).unwrap()).unwrap().player_x, save::read_world_save(&copied).unwrap().player_x, "the bytes read before the replacement");
+    let at = std::fs::metadata(&fd).unwrap().modified().unwrap();
+    assert_eq!(at, then, "and their own time, not the replacement's");
+}

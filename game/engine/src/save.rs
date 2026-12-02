@@ -5087,7 +5087,11 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
     let (mut carried, mut left_out) = (0, 0);
     for rel in FORKED_SAVES {
         let from = src.join(rel);
-        let Ok(bytes) = fs::read(&from) else { continue };
+        // S11b G1 (S12a-13) — the bytes and their modification time from one open file: an autosave replacing
+        // the source between two opens cannot lend the older bytes its newer time.
+        let Ok((bytes, modified)) = read_with_time(&from) else { continue };
+        #[cfg(test)]
+        fork_read_hook(&from);
         let mut save = match read_world_save_reporting(&bytes) {
             Ok((save, false)) => save,
             Ok((_, true)) => {
@@ -5114,7 +5118,7 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
             let out = crate::save_format::encode_world_save(&save)?;
             write_atomic(&path, &out)?;
         }
-        let modified = fs::metadata(&from).and_then(|m| m.modified()).map_err(|e| format!("{}: {e}", from.display()))?;
+        let modified = modified.map_err(|e| format!("{}: {e}", from.display()))?;
         fs::File::options()
             .write(true)
             .open(&path)
@@ -5125,6 +5129,42 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
         return Err("the world's save is damaged, so it was not copied".to_string());
     }
     Ok(())
+}
+
+/// S11b G1 (S12a-13) — a file's bytes and its modification time, both from the one open handle.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_with_time(path: &std::path::Path) -> std::io::Result<(Vec<u8>, std::io::Result<std::time::SystemTime>)> {
+    use std::io::Read as _;
+    let mut f = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes)?;
+    let modified = f.metadata().and_then(|m| m.modified());
+    Ok((bytes, modified))
+}
+
+// S11b G1 (S12a-13) — a test's stand-in for another writer acting on a fork's source between the read of a save
+// and the rest of its copy (an autosave replacing it).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    static FORK_READ_HOOK: std::cell::RefCell<Option<Box<dyn FnMut(&std::path::Path)>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn fork_read_hook(path: &std::path::Path) {
+    FORK_READ_HOOK.with(|h| {
+        if let Some(f) = h.borrow_mut().as_mut() {
+            f(path);
+        }
+    });
+}
+
+/// Run `body` with `hook` called after each save a fork reads (tests).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn with_fork_read_hook<T>(hook: Box<dyn FnMut(&std::path::Path)>, body: impl FnOnce() -> T) -> T {
+    FORK_READ_HOOK.with(|h| *h.borrow_mut() = Some(hook));
+    let out = body();
+    FORK_READ_HOOK.with(|h| *h.borrow_mut() = None);
+    out
 }
 
 #[cfg(target_arch = "wasm32")]
