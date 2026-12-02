@@ -249,3 +249,40 @@ fn a_stripped_file_of_a_known_refused_descendant_is_refused() {
     );
     unchanged(&b, &s, &dir, &pk, &was, "stripped file");
 }
+
+/// S11b G1, R17 (S11-08 in reverse order) — a world that first holds a mark's row from a file whose ancestry
+/// was stripped, then admits the whole file, extends that row to the fuller lineage: a later plaque copy of
+/// the child is refused for the parent's mark, as it is when the whole file arrives first.
+#[test]
+fn a_fuller_lineage_arriving_after_a_stripped_one_extends_the_row() {
+    let _worlds = WorldsRootGuard::new("refused-reverse");
+    let dir = root("refused-reverse");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let mut a = World::new();
+    let (parent, child, _) = parent_and_child(&mut a, &dir, me);
+    let (pkey, ckey) = (parent.mark.expect("marked"), child.mark.expect("marked"));
+    let bytes = crate::plan_file::encode(&child, &a.plan_tables).expect("a file");
+
+    let mut b = World::new();
+    let mut s = seat();
+    s.inventory.set_slot(0, Some(paper(2)));
+    let open = |b: &mut World, s: &mut PlayerSlot, strip: bool| {
+        let mut incoming = crate::plan_file::decode(&bytes).expect("decodes");
+        if strip {
+            incoming.ancestors.clear();
+        }
+        let admitted = crate::plan_file::admit(incoming).expect("admitted");
+        let seat = Seat { slot: s, index: 0, mode: PlayMode::Survival, web: false };
+        drafting::hold_admitted(b, seat, admitted, &outside(PlansFromOutside::Anyone, ""), &dir, me).map(|_| ())
+    };
+    assert_eq!(open(&mut b, &mut s, true), Ok(()), "the stripped file first");
+    assert!(b.plan_tables.marks.get(&ckey).expect("the child's row").ancestors.is_empty(), "a row naming no parent");
+    assert_eq!(open(&mut b, &mut s, false), Ok(()), "then the whole file");
+    let row = b.plan_tables.marks.get(&ckey).expect("the child's row");
+    assert_eq!(row.ancestors.iter().flatten().map(|(_, m)| m.key).collect::<Vec<_>>(), vec![pkey], "the row now names the parent");
+
+    let cell = (4, 70, 4);
+    b.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(&child));
+    assert!(Refused::parse(&hex_of(&pkey)).refuses_plaque(&b, cell), "a later plaque copy is refused for the parent's mark");
+}
