@@ -89,8 +89,9 @@ mod tests {
     #[test]
     fn the_anchors_are_the_ones_the_website_page_has() {
         let page = include_str!("../../../tools/sites/marketing/app.py");
-        // The page's ids are `name.lower().replace(" ", "-")`.
-        assert!(page.contains(r#"slug=g["name"].lower().replace(" ", "-")"#));
+        // The page's ids come from `_slug`: `name.lower().replace(" ", "-")`.
+        assert!(page.contains(r#"slug=_slug(g)"#));
+        assert!(page.contains(r#"return game["name"].lower().replace(" ", "-")"#));
         for g in &MORE_GAMES {
             assert_eq!(g.anchor, g.name.to_lowercase().replace(' ', "-"));
         }
