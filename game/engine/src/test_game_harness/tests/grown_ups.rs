@@ -1213,6 +1213,9 @@ fn game_harness_a_session_that_never_named_its_persona_records_no_visit() {
     let (landing, _srv) = a_ready_join(me.to_bytes(), sam);
     state.land_online_join(landing);
     let legacy = (last_joined(&me, &sam), state.remote_client.take().is_some());
+    // The join is dropped before its world is entered: the world it staged goes with it (a landing is taken only
+    // in the lobby it was started from, S12a-08).
+    state.pending_online_world = None;
 
     sign_in_as(&me);
     settle_watch(&mut state);
