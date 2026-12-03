@@ -437,7 +437,7 @@ fn game_harness_handover_original_link_full_transfer_handback_and_later_epoch() 
         let checked_continuation = joined.continuation().cloned();
         // Local channel injection follows production Answer verification. The
         // same signed channel challenge and live JoinAccept still run below.
-        crate::online_prep::retire(joined);
+        crate::online_prep::retire(Some(joined));
         let client = source
             .state
             .hosted_server

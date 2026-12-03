@@ -925,7 +925,7 @@ fn game_harness_a_host_re_paired_while_it_was_built_is_torn_down() {
         );
         outcomes.push((re_pair, out.err(), hg.state.hosted_server.is_some(), hg.state.online_host.is_some(), released(&probe)));
         if let Some(host) = hg.state.online_host.take() {
-            crate::online_prep::retire(host);
+            crate::online_prep::retire(Some(host));
         }
         hg.state.hosted_server = None;
         if let Some(lease) = hg.state.upnp_lease.take() {

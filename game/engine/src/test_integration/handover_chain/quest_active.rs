@@ -31,7 +31,7 @@ fn game_harness_d2c3_original_chain_preserves_current_active_participant_quests_
     let checked_host = joined.host_contact().unwrap().pubkey;
     let checked_runtime = joined.host_runtime();
     let checked_continuation = joined.continuation().cloned();
-    crate::online_prep::retire(joined);
+    crate::online_prep::retire(Some(joined));
     let client = source.state.hosted_server.as_mut().unwrap().attach_test_remote_with_binding(Some(BINDING));
     let (_seat, observation) =
         activity::attach(&mut source, &mut peer, client, [b.persona; 32], checked_host, checked_runtime);
@@ -155,7 +155,7 @@ fn game_harness_d2c3_original_chain_preserves_current_active_participant_quests_
         let checked_host = joined.host_contact().unwrap().pubkey;
         let checked_runtime = joined.host_runtime();
         let continuation = joined.continuation().cloned();
-        crate::online_prep::retire(joined);
+        crate::online_prep::retire(Some(joined));
         let client = source.state.hosted_server.as_mut().unwrap().attach_test_remote_with_binding(Some(BINDING));
         recipient_fixture(&mut peer, next_peer, crate::data_dir::data_root().join("handover").join("imports"));
         let before_join = source.state.tick_counter;

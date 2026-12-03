@@ -56,7 +56,7 @@ fn current_carry(delayed: bool) {
     let checked_host = joined.host_contact().unwrap().pubkey;
     let checked_runtime = joined.host_runtime();
     let checked_continuation = joined.continuation().cloned();
-    crate::online_prep::retire(joined);
+    crate::online_prep::retire(Some(joined));
     let client = source
         .state
         .hosted_server

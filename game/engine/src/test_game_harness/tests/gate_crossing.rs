@@ -1124,6 +1124,70 @@ fn game_harness_a_crossing_landing_as_a_world_is_opened_is_let_go() {
     finish();
 }
 
+/// S11b G2, S12a-08 (thread churn) — a world frame with no join, crossing or host under way lets nothing go, so
+/// it starts no thread (`online_prep::retire` is never handed nothing), playing or paused.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_world_frame_with_nothing_in_flight_starts_no_thread() {
+    let mut h = at_home("gate-no-churn");
+    assert!(matches!(h.hg.state.mode, GameMode::Playing), "in the world");
+    let before = crate::online_prep::retire_spawns();
+    h.hg.frames(30);
+    assert_eq!(crate::online_prep::retire_spawns(), before, "a playing frame started a thread to let go of nothing");
+    h.hg.state.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
+    h.hg.frames(30);
+    assert_eq!(crate::online_prep::retire_spawns(), before, "a paused frame started a thread to let go of nothing");
+    finish();
+}
+
+/// Copy a world folder whole (a legacy save under another folder name).
+fn copy_world(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_world(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// S11b G2, S12a-08 (the legacy folder) — a listed world folder named "remote_game" (a save written by a build
+/// before 2026-09-28) is the player's own: opened from the list in the very frame a crossing lands, the press
+/// wins and the landed client is let go, exactly as for any other name. The join is told by where the load
+/// came from, never by its folder name.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_crossing_landing_as_a_legacy_remote_game_save_is_opened_is_let_go() {
+    let mut h = at_home("gate-legacy");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let (mut hs, mut host, _) = far_host("gate-legacy-far");
+    ride_out(&mut h, &hub);
+    until(&mut h, None, "the call goes out", |s| s.online_join.is_some());
+    let legacy = crate::remote_client::JOINED_WORLD_FOLDER;
+    copy_world(&crate::save::world_dir(&h.home), &crate::save::world_dir(legacy));
+    assert!(crate::save::list_world_entries().iter().any(|w| w.folder_name == legacy), "the legacy save is listed");
+    assert!(answer_if_still_out(&mut h, &mut hs, 0x64), "the call is out");
+    h.hg.state.test_menu_action = Some(crate::menu::MenuAction::LoadWorld(legacy.to_string(), crate::spawn_pref::SpawnPref::Default));
+    h.hg.state.harness_frame();
+    assert!(h.hg.state.online_join.is_none(), "the answer was taken in that frame");
+    assert!(h.hg.state.remote_client.is_none(), "the client the landing attached was let go");
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !matches!(h.hg.state.mode, GameMode::Playing) {
+        h.hg.state.harness_frame();
+        assert!(Instant::now() < deadline, "{legacy} never opened");
+    }
+    assert_eq!(h.hg.state.world_name, legacy, "the world the player opened");
+    assert!(h.hg.state.remote_client.is_none() && h.hg.state.persists_locally(), "opened as the player's own save");
+    for _ in 0..120 {
+        step(&mut h, Some((&mut hs, &mut host)));
+    }
+    let cell = build_above(&mut h);
+    the_world_opened_is_kept(&mut h, legacy, cell);
+    finish();
+}
+
 /// S11b, S12a-09 — the way home never makes a world, even when the world left goes after its check: Go back
 /// is queued (the save is there), the folder is removed before the queued open runs, and the open is refused
 /// with "Your world is in your world list." in the lobby: no live world, and no folder made again.

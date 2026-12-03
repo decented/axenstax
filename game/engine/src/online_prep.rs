@@ -245,8 +245,26 @@ pub(crate) fn keep_attestation(prep: &mut OnlinePrep, checked: crate::signet::na
 /// longer than a frame can afford. Dropping an `OnlineHost` or an `OnlineJoin`
 /// on the tick path therefore goes through here: the value is moved off the
 /// game loop and let go on a detached thread, which waits on nobody.
-pub fn retire<T: Send + 'static>(value: T) {
+///
+/// S11b G2 (S12a-08): it takes an `Option`, and nothing (`None`) starts no thread. Callers on the frame path
+/// pass their slot's `take()` every frame; a thread per idle frame was the churn.
+pub fn retire<T: Send + 'static>(value: Option<T>) {
+    let Some(value) = value else { return };
+    #[cfg(test)]
+    RETIRE_SPAWNS.with(|n| n.set(n.get() + 1));
     std::thread::spawn(move || drop(value));
+}
+
+// Test seam (S11b G2, S12a-08): the threads [`retire`] started on this thread.
+#[cfg(test)]
+thread_local! {
+    static RETIRE_SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many threads [`retire`] has started from the calling thread (tests only).
+#[cfg(test)]
+pub(crate) fn retire_spawns() -> usize {
+    RETIRE_SPAWNS.with(|n| n.get())
 }
 
 /// How soon a failed renewal is tried again. Short next to the two-hour lease,
@@ -644,6 +662,17 @@ fn mint_attestation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// S11b G2 (S12a-08, thread churn): nothing to let go starts no thread; something to let go is let go on
+    /// one.
+    #[test]
+    fn retiring_nothing_starts_no_thread() {
+        let before = retire_spawns();
+        retire(None::<Vec<u8>>);
+        assert_eq!(retire_spawns(), before, "retiring nothing started a thread");
+        retire(Some(vec![1u8]));
+        assert_eq!(retire_spawns(), before + 1, "something to let go is let go on a thread");
+    }
 
     /// Review fix D-R14: the player cancels while the phone is being asked to sign. The answer
     /// that arrives afterwards is lost with the preparation: nothing is written to this install's

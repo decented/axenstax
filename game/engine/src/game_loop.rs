@@ -1145,7 +1145,7 @@ impl super::GameState {
         // here would stall this frame for up to half a second; it goes off the
         // loop like every other one.
         .map_err(|(e, relay)| {
-            crate::online_prep::retire(relay);
+            crate::online_prep::retire(Some(relay));
             e
         })?;
         // Seed the Signet blocks before the first poll, so a blocked persona
@@ -1172,7 +1172,7 @@ impl super::GameState {
         });
         if let Err(changed) = committed {
             if let Some((server, host)) = built.take() {
-                crate::online_prep::retire(host);
+                crate::online_prep::retire(Some(host));
                 drop(server);
             }
             release_mapping(prep.mapping.take());
@@ -1286,7 +1286,7 @@ impl super::GameState {
         let mut join = match started {
             Ok(join) => join,
             Err((e, relay)) => {
-                crate::online_prep::retire(relay);
+                crate::online_prep::retire(Some(relay));
                 // The call never started: the port it asked the router for goes back now (D-R22
                 // for a sign-in refusal at the offer; any other failure the same way).
                 if let Some(lease) = self.upnp_lease.take() {
@@ -1580,7 +1580,7 @@ impl super::GameState {
         if !matches!(self.mode, GameMode::Menu(_)) {
             log::info!("[online] a join answered after another world was opened is let go");
             if let Some(transport) = transport {
-                crate::online_prep::retire(transport);
+                crate::online_prep::retire(Some(transport));
             }
             if self.online_host.is_none()
                 && let Some(lease) = self.upnp_lease.take()
@@ -1591,7 +1591,7 @@ impl super::GameState {
         }
         let stop = |state: &mut Self, why: &str, transport: Option<Box<dyn crate::transport::ClientTransport>>| {
             if let Some(transport) = transport {
-                crate::online_prep::retire(transport);
+                crate::online_prep::retire(Some(transport));
             }
             if let Some(lease) = state.upnp_lease.take() {
                 lease.release();
@@ -10973,10 +10973,15 @@ impl super::GameState {
             // A host that has just started, or a call that has just landed,
             // stages the world it wants entered — `poll_online` runs outside
             // this borrow and cannot drive the transition itself.
+            //
+            // S11b G2 (S12a-08) — held apart from `load_world` until the press is known: whether the world
+            // entered is a join's is told by where the load came from (this landing, unless a press below
+            // replaces it, or this frame's own Join Game), never by its folder name, because a listed legacy
+            // "remote_game" save is the player's own world.
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(w) = self.pending_online_world.take() {
-                load_world = Some(w);
-            }
+            let staged_landing = self.pending_online_world.take();
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut joined_by_press = false;
 
             // Spec 40 — "Reset Workshop" enters the Workshop exactly like the normal
             // button, but flags a one-shot room-wipe applied once the world loads.
@@ -11280,6 +11285,7 @@ impl super::GameState {
                             // Terrain is regenerated from the seed in JoinAccept
                             // (G3 — the server now sends its REAL seed).
                             load_world = Some("remote_game".to_string());
+                            joined_by_press = true;
                         }
                         Err(e) => {
                             log::error!("Failed to connect: {e}");
@@ -11728,6 +11734,15 @@ impl super::GameState {
                 crate::menu::MenuAction::None => {}
             }
 
+            // S11b G2 (S12a-08) — a press that opened a world wins over a landing staged this frame; with no
+            // such press the landing is entered, as a join.
+            #[cfg(not(target_arch = "wasm32"))]
+            let entering_a_join = joined_by_press || (load_world.is_none() && staged_landing.is_some());
+            #[cfg(not(target_arch = "wasm32"))]
+            if load_world.is_none() {
+                load_world = staged_landing;
+            }
+
             // A world saved by a newer build is never entered, whichever lobby path
             // asked for it (Workshop, a Trial arena, an online host): stay here and
             // say why (Spec 02 §8.4). A joined session reads no local save.
@@ -11774,7 +11789,7 @@ impl super::GameState {
                 // S11b (S12a-08) — the player's own press opened a world of theirs: a join under way, or one that
                 // landed in this same frame (its world staged, then superseded by the press), is let go first.
                 #[cfg(not(target_arch = "wasm32"))]
-                if folder_name != "remote_game" {
+                if !entering_a_join {
                     self.let_go_of_lobby_join(true);
                 }
                 // S11b (R19(1)) — likewise a Host preparation still under way, and an online host one started in
