@@ -2772,6 +2772,10 @@ impl GameState {
         if let Some(p) = self.players.first_mut() {
             p.grapple_edge = None;
         }
+        // And a press not yet latched (Codex S8g-1 recheck 2): G or the touch button pressed
+        // since the last frame, before a pause and resume that both come before the next frame.
+        self.input.grapple = false;
+        self.touch.grapple_pressed = false;
     }
 
     /// Pause play: free the cursor, show the pause buttons (never a stale "Your look" panel)

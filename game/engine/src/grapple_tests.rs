@@ -1355,14 +1355,19 @@ fn fall_worth_is_the_engines_own_free_fall() {
 #[test]
 fn a_rope_catch_leaves_the_fall_the_speed_is_worth() {
     use crate::physics::{fall_worth, rope_catch};
-    assert_eq!(rope_catch(40.0, -0.68), None, "the recheck's glancing pull: worth {}", fall_worth(0.68));
-    assert_eq!(rope_catch(40.0, -TERMINAL), None);
-    let safe = rope_catch(40.0, -0.64).expect("0.64 b/step is a safe landing");
-    assert!((safe - 2.88).abs() < 1e-4, "{safe}");
-    assert_eq!(rope_catch(40.0, 0.0), Some(0.0), "held still: the fall is gone");
-    assert_eq!(rope_catch(40.0, 0.3), Some(0.0), "moving up: the fall is gone");
-    assert_eq!(rope_catch(0.2, -0.6), Some(0.2), "never more than the fall so far");
-    assert!(fall_worth(0.653) < crate::survival::SAFE_FALL_BLOCKS && fall_worth(0.655) > crate::survival::SAFE_FALL_BLOCKS);
+    // Recheck 2: an arrest is near rest, at most the pay-out speed plus a step of gravity (0.28).
+    assert_eq!(rope_catch(40.0, -0.68, false), None, "the recheck's glancing pull");
+    assert_eq!(rope_catch(40.0, -0.646, false), None, "recheck 2's closer one");
+    assert_eq!(rope_catch(40.0, -TERMINAL, false), None);
+    assert_eq!(rope_catch(40.0, -0.3, false), None, "still falling faster than the rope pays out");
+    let lowered = rope_catch(40.0, -0.2, false).expect("a Shift lowering's speed is an arrest");
+    assert!((lowered - fall_worth(0.2)).abs() < 1e-6 && lowered < 0.4, "{lowered}");
+    assert!(fall_worth(0.28) < 0.7, "an arrest never leaves a damaging fall");
+    assert_eq!(rope_catch(40.0, -0.2, true), None, "never on a step that lands");
+    assert_eq!(rope_catch(40.0, 0.0, true), None, "never on a step that lands, however slow");
+    assert_eq!(rope_catch(40.0, 0.0, false), Some(0.0), "held still: the fall is gone");
+    assert_eq!(rope_catch(40.0, 0.3, false), Some(0.0), "moving up: the fall is gone");
+    assert_eq!(rope_catch(0.2, -0.2, false), Some(0.2), "never more than the fall so far");
 }
 
 // ── Fix round 3 (Codex S8g-1 recheck 2) ─────────────────────────────────────
