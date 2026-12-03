@@ -579,7 +579,7 @@ and the Place's saved state [P]:
 | 9 | "A grove for the mill" | Wood | the grove term (§5.2) is below 3 (from S3) |
 | 10 | "A working stone mill" | Stone | fewer than 3 working Stone Mills (from S3) |
 | 11 | "A working bloomery" | Iron | fewer than 3 working Bloomeries (from S5) |
-| 12 | "Working gas works" | Air | fewer than 2 working Gas Works (from S8) |
+| 12 | "Working gas works" | Air | fewer than 2 working Gas Works (from S8a) |
 
 Priority: while the place is quiet, its Life asks come first, in id order (a quiet place cannot rise whatever it
 builds). Then the asks of the current rung, the lowest rung that is not Plentiful, in id order, and only while that
@@ -637,7 +637,7 @@ cell (E5: [O] for blasts and fire, owner, 2026-11-16; [D] for pistons); inside a
 member of 3 lived days may break it (§7.5). Rates below are per Works block.
 
 **One predicate for "keyed by its cell".** `places::protect::is_cell_keyed(id)` is true for the Hearth, `SAWMILL` and
-`STONE_MILL`, `BLOOMERY` (later the Gas Works). Blast resistance (`explosion::blast_resistance`), the piston's
+`STONE_MILL`, `BLOOMERY` and `GAS_WORKS` (S8a). Blast resistance (`explosion::blast_resistance`), the piston's
 pushable check (`piston::is_pushable`) and fire (never ignited, never fuel) read it, and the Works blocks are not
 `block::flammable`, which a test pins. `places::protect::is_place_block` stays "the Hearth only", because the Plan skip
 (a Hearth cell is never stamped, §7.5) reads it [D] (S3 spec check, 2026-11-18).
@@ -811,8 +811,18 @@ blocks on each axis; there is no cap on heat sources. A Feast Marker sets the Fe
 **As built (S5).** Block 384 is a power consumer and never an active source; it is mined with a pickaxe (hardness 2.0), drops itself and has one block id. Its recipe uses cobblestone, not `STONE`, because mining stone drops cobblestone, the Stone Mill puts cobblestone out and nothing in Survival turns it back into stone: a `STONE` recipe could not be crafted in a fresh ordinary Survival world (the Test Lab's kit does grant stone). The ore feed is a Stone Mill block standing in a loaded column, at most 16 blocks away on every axis and at a straight-line distance of at most 16. It need not be powered, but it must have its machine record (a Stone Mill a joiner placed in a `--no-lend` world feeds nothing while the host lacks that record; §15). Nobody fuels a Bloomery by hand, on any seat: it takes one unit of the first fuel in the chest directly above it (a chest of any tier except a Commons Shelf, which would read as looting) each time its burning unit runs out, and keeps only that unit's remaining burn time, in its saved power device. The chest must be a chest block that has been opened or filled at least once. Players, joined or not, fill it as they fill any chest through the container window; a hopper fills it by the ordinary hopper rule, and a Sawmill standing on it fills it with planks (240 burn ticks each), so the two machines chain. One ingot takes 400 ticks (20 seconds) of burning: 20 leaves (20 ticks each) make one, ten planks make six, two logs make three and one coal (4,800) makes twelve. There is no charcoal item. The Bloomery takes fuel, burns and advances its 400-tick timer only while it is powered, fed and its destination has room for one ingot; otherwise the chest, the burn time and the timer all hold. Output goes to the chest below, or the chest below one hopper; a Commons Shelf below counts. Breaking it spills nothing and loses at most the unit that was burning, together with the ingot in progress: a Bloomery placed again starts its 400-tick timer at zero. A blast does not harm it or its burn time. It has no lit look. Its hover text is "Fuel goes in the chest above. Ingots come out below. Needs a Stone Mill within 16 blocks." under a first line: a local seat reads "Bloomery — powered" or "Bloomery — unpowered", and a joined seat, which runs no power sweep and holds no machine records, reads "Bloomery" alone and says neither. A machine counts as working for 24,000 ticks after its last ingot (§5.6). Site Boards show the place's current asks above their jobs. An ask whose own condition has stopped holding at a recount is shown ticked until the next recount; the tick is not saved (§4.7). Joined seats read the asks from the authority's Place view (packet 80).
 
 ### 5.5 Air (rung 4), `need = 6`
-- **Block 386, `GAS_WORKS`** (moved up by one at the main 0.2.42 merge: 385 is Cobbled Deepslate). Specified in the companion spec with the blimp. Capacity `+3` per working Gas Works
-  (W §1 says what its output is), cap 2.
+- **Block 388, `GAS_WORKS`** (386 and 387 are S12a's Gate Arch and Signal Lamp). Specified in the companion spec (W §1).
+  Capacity `+3` per working Gas Works (W §1 says what its output is), cap 2, so **two working Gas Works meet the base
+  Air need**.
+
+**As built (S8a, 2026-12-03).** Fuel comes by the Bloomery's chest-above rule (§5.4: the first fuel slot of a chest
+block directly above, any tier but a Commons Shelf, with its storage); no feed and no destination. It rests while full:
+no draw and no burn at a beat while its last charge is under 12,000 ticks old on `tick_counter`; otherwise each beat
+burns at most 4 ticks and a charge is 2,000 burn ticks, so a fresh machine stamps 1,996 ticks after its first beat and
+again at age 13,996 from rest. Stamps read `tick_counter`, never the day clock. `PowerDeviceKind::GasWorks` is bincode
+tag 18; record kind 3; the restore clamps its timer to 1,999 and the burn of a Gas Works or Bloomery device to 4,800,
+and clears a Gas Works stamp ahead of the restored counter. Layout revision 16 (footer 84), protocol 110. `count_reads`
+counts working Gas Works into `CountReads.gas_works` and ask 12 is live. The blimp's lift is S8b's.
 
 ### 5.6 Counting
 `places::capacity::count(columns, reads) -> ([u16; 5], Gaps)` is pure over the saved columns and a `CountReads`, and
@@ -856,7 +866,7 @@ inside a Place marks that Place's recount due (§4.2).
 **As built (S1).** `places::capacity::count(columns, reads) -> ([u16; 5], Gaps)` is pure over the saved columns and a
 `CountReads` (the animal kinds counted, whether a Commons Stone stands in the footprint, whether any Shelf is filled, and the
 working machine count per rung). The world-backed `CountReads` is built by `places_reads::WorldReads::count_reads`, which in S1
-passes no machine counts, so Wood, Stone, Iron and Air capacities are 0 and those rungs stay Short (S3 counted the mills and S5 the Bloomeries; Air waits for S8). The machine record, the
+passes no machine counts, so Wood, Stone, Iron and Air capacities are 0 and those rungs stay Short (S3 counted the mills and S5 the Bloomeries; Air waits for S8a). The machine record, the
 working rule and the machine sweeps of this section are S3's; field 64 already carries the empty `machines` list (§11.2).
 `places/hooks.rs`'s BRIDGE `cell_is_free` (it returns false today) is replaced in S3 by a read of `World::free_cells`
 (§6.2).
@@ -1490,7 +1500,8 @@ A successful respawn consumes the choice and stamps the anti-loop clock only for
 `ServerPlayer::enter_world` clear the choice and clock. The cached death decision and return fields are left out of the authority checkpoint.
 
 ### 6.4 To build big (`crews` at Village, `air` at Town)
-`crews` is §8. `air` (the blimp) and the Great Work are the companion spec.
+`crews` is §8. `air` (the blimp) and the Great Work are the companion spec. Until S8b or S9 reads it, `air` at Town
+is a flag only: S8a makes Town reachable (two working Gas Works) but nothing yet acts on it.
 
 ### 6.5 Guests and the freedoms
 A guest has the first three freedoms in full (J15). `crews` and `air` are for people of the place (§7).
@@ -3087,6 +3098,35 @@ mill fed player-built logs, a free rubber log tapped, cooled and broken); machin
 and a Shelf day closed after an empty spell; and safe death with debt owed and grants pending, across a restart.
 
 ## 15. Known limits at this tier
+- **Machine timing across a restore (S8a, inherited).** A reopen, a live-handover restore or an autosave may shift a
+  powered machine's next output (a Gas Works charge, a Bloomery ingot, a mill beat) later, never earlier, and an output
+  is never lost or doubled, its timer never reset and its working window never restarted. A machine powered by an
+  adjacent source is late by at most two beats: an autosave can save the clock before a beat's machine phase
+  (`a_reopen_shifts_a_charge_by_at_most_two_beats_and_never_loses_one`). A **cable-fed** machine is dark until the
+  power rebuild reaches its grid: the restore clears the energised map and queues every power device and its six
+  neighbours in cell order (`power::reseed_on_load`), and the power sweep drains `POWER_BUDGET` = 1,024 queued cells a
+  tick, after the machine phase. So its output can be late by the rebuild's ticks (at most `ceil(queued / 1,024)`
+  plus one), rounded up to a beat, plus two beats: unbounded in the number of power devices that sort before it, about
+  one tick per 146 of them (fix round of the S8a diff review;
+  `a_cable_fed_reopen_delays_a_charge_by_the_power_rebuild_and_never_loses_one`, 3,600 Levers ahead of the rig: an
+  ordinary save, an autosave on the tick before the charge and a resting save). The runner authority checkpoint
+  restores the energised map and is exact, tick for tick, for a cable-fed machine too
+  (`an_authority_checkpoint_restores_a_gas_works_to_the_same_charge_tick`).
+- **The Gas Works on a `--no-lend` host (S8a, BRIDGE).** The host's copy runs the machine and the Places; the server
+  copy runs neither. The outcomes, stated for the Gas Works itself (fix round of the S8a diff review): it is **Mirror
+  only** (Strict cannot be selected on an owning host with local players), and no Strict or conserving test counts as
+  covering it. (1) The host-to-server mirror can erase a joiner's paid deposit into the fuel chest, or put fuel a
+  joiner withdrew back into it. (2) A Gas Works a joiner places gets its record only in the server copy, where the
+  machine phase is off; the host's copy gets the block and the device but no record, so it never charges until the
+  world is reopened (the restore makes the missing record). (3) The host's Place can reach Town (or lose Air) while
+  the joiner's `PlaceView`, from the server copy, says otherwise. Deleted with `--no-lend`.
+- **A lent withdrawal can land after the same beat's draw (S8a).** On a lent host a joiner's take from the fuel chest is
+  applied at its inbound slot; if the machine phase drew that slot first in the same tick, the joiner's take finds one
+  unit fewer. No unit is made or lost (conservation tests in `shared_containers/gas_works_fuel.rs`).
+- **A Gas Works burns whoever's chest stands on it (S8a).** As with a Bloomery, the chest above is not checked for its
+  owner: a Gas Works placed under another player's chest burns its fuel.
+- **Future stamps of the mills and Bloomery (follow-up).** The restore clears a Gas Works stamp that is ahead of the
+  restored counter, but not a Sawmill's, Stone Mill's or Bloomery's.
 - S4 keeps inventory for all deaths in a qualifying Place, including `/kill` and client-reported death. A dead body
   restored after restart, Keep restore or handover returns to its bed, since the Hearth and anti-loop fields are
   runtime only. The joined death screen may use a momentarily stale Place view. [D] (S4 spec check, 2026-11-18)

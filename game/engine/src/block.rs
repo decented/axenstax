@@ -732,6 +732,14 @@ pub const GATE_ARCH: BlockId = 386;
 /// world lighting never depends on who is looking. The Electric Lamp's unlit layer (the atlas is
 /// full). Drops itself.
 pub const SIGNAL_LAMP: BlockId = 387;
+// Tier 3 S8a (2026-12-03). Spec: docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md §5.5.
+/// The Gas Works (a Works block, Tier 3 S8a): a powered consumer that burns fuel from the chest above it,
+/// as the Bloomery does, and makes no item: every 2,000 burn ticks it charges (its record is stamped),
+/// and a charge keeps it working, for the place's Air, for 24,000 ticks. It rests while its last charge
+/// is under 12,000 ticks old. Iron-block, furnace-top and cobblestone layers (the atlas is full), one
+/// block id (no lit variant); not flammable, not a falling block, blast-proof and never moved by a
+/// piston. Drops itself. A right-click on it has no use of its own.
+pub const GAS_WORKS: BlockId = 388;
 
 /// The stone-tier crafting material (Minecraft's `stone_crafting_materials`):
 /// cobblestone and cobbled deepslate. The recipe matcher's one stone rule
@@ -1032,6 +1040,8 @@ pub fn is_power_block(id: BlockId) -> bool {
             | SAWMILL
             | STONE_MILL
             | BLOOMERY
+            // Tier 3 S8a — the Gas Works.
+            | GAS_WORKS
     )
 }
 
@@ -3676,6 +3686,14 @@ impl BlockRegistry {
             color: [0.85, 0.85, 0.60],
             tex_top: TEX_ELECTRIC_LAMP, tex_bottom: TEX_ELECTRIC_LAMP, tex_side: TEX_ELECTRIC_LAMP,
         });
+        // Tier 3 S8a — the Gas Works, on existing layers (the atlas is full).
+        debug_assert_eq!(blocks.len(), GAS_WORKS as usize, "the Gas Works follows the Signal Lamp");
+        blocks.push(BlockDef { // 388 GAS_WORKS
+            name: "genesis:gas_works",
+            solid: true, transparent: false, gravity: false,
+            color: [0.60, 0.62, 0.66],
+            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_IRON_BLOCK,
+        });
 
         Self { blocks, leaves_fast: false }
     }
@@ -4349,7 +4367,16 @@ mod tests {
             assert_eq!(reg.mine_drop(id), crate::item::ItemStack::new_block(id, 1), "it drops itself");
         }
         assert_eq!(reg.light_emission(SIGNAL_LAMP), 0, "the lamp's state is per viewer: it lights no block");
-        assert!(!reg.is_known(SIGNAL_LAMP + 1));
+        // Tier 3 S8a: the Gas Works (388) follows the Signal Lamp and is the last registered id.
+        assert_eq!(SIGNAL_LAMP + 1, GAS_WORKS);
+        assert_eq!(reg.get(GAS_WORKS).name, "genesis:gas_works");
+        assert_eq!(crate::item::Item::Block(GAS_WORKS).name(&reg), "Gas Works");
+        assert!(reg.is_known(GAS_WORKS) && reg.is_solid(GAS_WORKS) && !reg.is_transparent(GAS_WORKS));
+        assert!(!flammable(GAS_WORKS) && !reg.get(GAS_WORKS).gravity, "a Works block neither burns nor falls");
+        assert_eq!(reg.mine_drop(GAS_WORKS), crate::item::ItemStack::new_block(GAS_WORKS, 1), "a Works block drops itself");
+        assert!(is_power_block(GAS_WORKS), "a Works block is a powered consumer");
+        assert_eq!(reg.light_emission(GAS_WORKS), 0, "no lit look");
+        assert!(!reg.is_known(GAS_WORKS + 1));
         assert!(!reg.is_known(u16::MAX));
     }
 

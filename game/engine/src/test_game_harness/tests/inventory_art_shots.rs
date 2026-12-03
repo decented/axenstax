@@ -48,6 +48,7 @@ fn inventory_art_review_shots() {
         ItemStack::new_material(MaterialId::MilkBucket, 1),
         ItemStack::new_block(block::BLOOMERY, 1),
         ItemStack::new_block(block::SIGNAL_LAMP, 1),
+        ItemStack::new_block(block::GAS_WORKS, 1),
         ItemStack::new_material(MaterialId::GreenLog, 8),
         ItemStack::new_material(MaterialId::IronIngot, 12),
         ItemStack::new_block(block::STONE_MILL, 1),
@@ -165,6 +166,23 @@ fn inventory_art_review_shots() {
                 .renderer
                 .render_view_to_png(path.to_str().unwrap(), 0, |_, _| {});
         }
+    }
+    // Tier 3 S8a: the held Gas Works (the station body with its glass dome and iron bands).
+    let gas_works = ItemStack::new_block(block::GAS_WORKS, 1);
+    for (view, mode, yaw) in [
+        ("first", crate::camera::CameraMode::FirstPerson, 2.55),
+        ("profile", crate::camera::CameraMode::OrbitBehind, 1.75),
+    ] {
+        let p = &mut hg.state.players[0];
+        p.inventory.set_slot(0, Some(gas_works.clone()));
+        p.offhand = None;
+        p.camera.mode = mode;
+        p.camera.orbit_yaw_offset = yaw;
+        hg.frames(3);
+        let path = out.join(format!("gas-works-held-{view}.png"));
+        hg.state
+            .renderer
+            .render_view_to_png(path.to_str().unwrap(), 0, |_, _| {});
     }
 }
 

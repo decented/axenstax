@@ -28,6 +28,15 @@ pub const STONE_MILL_PERIOD: u32 = 100;
 pub const BLOOMERY_PERIOD: u32 = 400;
 /// A Works block counts towards capacity for this many ticks after its last output (T §5.6).
 pub const WORKING_TICKS: u64 = 24_000;
+/// `Machine::kind` of a Gas Works (Tier 3 S8a; kind 3 was admitted by the saved table from S1).
+pub const GAS_WORKS_KIND: u8 = 3;
+/// A Gas Works's charge, in burn ticks: one charge (a stamp, no item) per 2,000 (T §5.5). A restored
+/// record's timer is clamped below it ([`restore`]).
+pub const GAS_WORKS_PERIOD: u32 = 2_000;
+/// A Gas Works rests while its last charge is younger than this many ticks of `tick_counter`: it neither
+/// draws nor burns (T §5.5, owner call 1, "rest while full"). Half of [`WORKING_TICKS`], so a powered,
+/// fuelled Gas Works charges again (at age 13,996) long before it stops counting (24,000).
+pub const GAS_WORKS_REST: u64 = 12_000;
 
 /// The longest burn one unit of fuel gives a Bloomery: one coal's, from the furnace's fuel table (T §5.4,
 /// decision 3). A restored Bloomery's burn time left is clamped to it ([`restore`]).
@@ -41,17 +50,19 @@ pub const fn kind_of_block(id: BlockId) -> Option<u8> {
         block::SAWMILL => Some(SAWMILL_KIND),
         block::STONE_MILL => Some(STONE_MILL_KIND),
         block::BLOOMERY => Some(BLOOMERY_KIND),
+        block::GAS_WORKS => Some(GAS_WORKS_KIND),
         _ => None,
     }
 }
 
-/// The block a record of `kind` stands for, `None` for a kind this build has no block for yet (the
-/// Gas Works): such a record never matches a block, so a sweep drops it.
+/// The block a record of `kind` stands for, `None` for a kind this build has no block for (none of the
+/// saved kinds 0 to 3 since S8a): such a record never matches a block, so a sweep drops it.
 pub const fn block_of_kind(kind: u8) -> Option<BlockId> {
     match kind {
         SAWMILL_KIND => Some(block::SAWMILL),
         STONE_MILL_KIND => Some(block::STONE_MILL),
         BLOOMERY_KIND => Some(block::BLOOMERY),
+        GAS_WORKS_KIND => Some(block::GAS_WORKS),
         _ => None,
     }
 }
@@ -67,6 +78,7 @@ pub const fn period_of(kind: u8) -> Option<u32> {
         SAWMILL_KIND => Some(SAWMILL_PERIOD),
         STONE_MILL_KIND => Some(STONE_MILL_PERIOD),
         BLOOMERY_KIND => Some(BLOOMERY_PERIOD),
+        GAS_WORKS_KIND => Some(GAS_WORKS_PERIOD),
         _ => None,
     }
 }
@@ -172,8 +184,11 @@ pub fn sweep(world: &mut World) -> usize {
 /// then every Bloomery record's timer is clamped to at most `BLOOMERY_PERIOD - 1` (after the fresh
 /// records, so a Bloomery whose saved record was missing or of another kind is clamped too) and every
 /// Bloomery power device's burn time left, standing or not, to [`longest_unit_burn_ticks`] (Tier 3 S5). A cell whose column is not in memory has no chunk file and regenerates from worldgen, which
-/// places no Works block, so it counts as missing. Returns `(records dropped, records made)`.
-pub fn restore(world: &mut World) -> (usize, usize) {
+/// places no Works block, so it counts as missing. Tier 3 S8a: the Gas Works gets the same two clamps
+/// (timer at most `GAS_WORKS_PERIOD - 1`, burn on `GasWorks` devices only), and a Gas Works stamp AHEAD of
+/// the restored `tick_counter` is cleared (`None`, logged): a damaged save whose clock fell back cannot
+/// bring back a charge later. A past stamp is kept. Returns `(records dropped, records made)`.
+pub fn restore(world: &mut World, tick_counter: u64) -> (usize, usize) {
     let (dropped, _made) = crate::power::reconcile_devices_with_blocks(world);
     // The restore's one power seed, from the devices that survived the check [D] (S3, review of C2,
     // 2026-11-18): nothing seeds power before this, so a device the check dropped was never enqueued;
@@ -191,7 +206,12 @@ pub fn restore(world: &mut World) -> (usize, usize) {
         log::warn!("places: dropped a machine record at {c:?}: no Works block of its kind stands there");
     }
     let mut missing: Vec<(Cell, u8)> = Vec::new();
-    for (id, kind) in [(block::SAWMILL, SAWMILL_KIND), (block::STONE_MILL, STONE_MILL_KIND), (block::BLOOMERY, BLOOMERY_KIND)] {
+    for (id, kind) in [
+        (block::SAWMILL, SAWMILL_KIND),
+        (block::STONE_MILL, STONE_MILL_KIND),
+        (block::BLOOMERY, BLOOMERY_KIND),
+        (block::GAS_WORKS, GAS_WORKS_KIND),
+    ] {
         for (chunk, c) in world.persistable_chunks() {
             let cs = crate::chunk::CHUNK_SIZE as i32;
             let origin = (chunk.0 * cs, chunk.1 * cs, chunk.2 * cs);
@@ -220,10 +240,30 @@ pub fn restore(world: &mut World) -> (usize, usize) {
     for m in world.places.machines.values_mut().filter(|m| m.kind == BLOOMERY_KIND) {
         m.timer = m.timer.min(BLOOMERY_PERIOD - 1);
     }
+    // Tier 3 S8a: a Gas Works's timer likewise (one charge per step at most), and its stamp is never ahead
+    // of the restored authority counter (Major 5 of the S8a plan review): the clock is restored before the
+    // Places; `tick_counter` is the save's own (`WorldSave::clock`, 0 for an absent or invalid clock,
+    // which is where the world's clock starts afresh).
+    // The Place standing over a cleared stamp has its recount made due (fix round of the S8a diff review, 1): its
+    // capacity cached at the last recount may have counted that charge, and a recount tick before the restored
+    // counter is still in date, so without this a nearly Plentiful Place could rise on Air no machine supplies.
+    let now = tick_counter;
+    let mut cleared = Vec::new();
+    for (cell, m) in world.places.machines.iter_mut().filter(|(_, m)| m.kind == GAS_WORKS_KIND) {
+        m.timer = m.timer.min(GAS_WORKS_PERIOD - 1);
+        if m.last_output_tick.is_some_and(|t| t > now) {
+            log::warn!("places: cleared a Gas Works charge at {cell:?} stamped ahead of the restored clock ({:?} > {now})", m.last_output_tick);
+            m.last_output_tick = None;
+            cleared.push(*cell);
+        }
+    }
+    for cell in cleared {
+        mark_recount_due(world, cell);
+    }
     let longest = longest_unit_burn_ticks();
     for entity in world.block_entities.values_mut() {
         if let crate::world::BlockEntityData::PowerDevice(d) = entity
-            && d.kind == crate::power::PowerDeviceKind::Bloomery
+            && matches!(d.kind, crate::power::PowerDeviceKind::Bloomery | crate::power::PowerDeviceKind::GasWorks)
             && let Some(fuel) = d.fuel.as_mut()
         {
             fuel.fuel_ticks_remaining = fuel.fuel_ticks_remaining.min(longest);
@@ -280,3 +320,73 @@ pub fn strict_refusal_line(world: &World, target: [i32; 3]) -> Option<&'static s
 
 /// The line a Stone Mill placed over anything but natural stone is refused with, on every path.
 pub const TOAST_NEEDS_NATURAL_STONE: &str = "This needs natural stone under it.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tier 3 S8a: block 388 and record kind 3 map both ways, the kind has its period, and the block is a Works
+    /// block in every list that reads `is_works_block` (blast-proof, never pushed, never burnt) and a powered
+    /// consumer with its own device kind; it is never fuel.
+    #[test]
+    fn gas_works_kind_maps_both_ways_and_is_a_works_block() {
+        assert_eq!(block::GAS_WORKS, 388);
+        assert_eq!(GAS_WORKS_KIND, 3);
+        assert_eq!(kind_of_block(block::GAS_WORKS), Some(GAS_WORKS_KIND));
+        assert_eq!(block_of_kind(GAS_WORKS_KIND), Some(block::GAS_WORKS));
+        assert_eq!(period_of(GAS_WORKS_KIND), Some(2_000));
+        assert_eq!(GAS_WORKS_REST, 12_000);
+        assert!(is_works_block(block::GAS_WORKS));
+        assert_eq!(fresh(GAS_WORKS_KIND), Machine { kind: 3, last_output_tick: None, timer: 0, grove: 0 });
+        // No other kind maps to the block, and kind 4 is still nothing.
+        for kind in [SAWMILL_KIND, STONE_MILL_KIND, BLOOMERY_KIND] {
+            assert_ne!(block_of_kind(kind), Some(block::GAS_WORKS));
+        }
+        assert_eq!(block_of_kind(4), None);
+        assert_eq!(period_of(4), None);
+        // The power and device maps.
+        assert!(block::is_power_block(block::GAS_WORKS));
+        assert_eq!(crate::power::device_kind_for_block(block::GAS_WORKS), Some(crate::power::PowerDeviceKind::GasWorks));
+        let d = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::GasWorks, crate::meta::Facing::North);
+        assert!(!crate::power::is_active_source(&d), "a consumer, never a source");
+        // The cell-keyed behaviour: a sink of the blast, never pushed, never burnt, and never fuel.
+        assert!(crate::places::protect::is_cell_keyed(block::GAS_WORKS));
+        assert_eq!(crate::explosion::blast_resistance(block::GAS_WORKS), crate::explosion::IMMUNE);
+        assert!(!crate::piston::is_pushable(block::GAS_WORKS));
+        assert!(!block::flammable(block::GAS_WORKS));
+        assert_eq!(crate::furnace::fuel_value(None, Some(block::GAS_WORKS)), None, "never fuel");
+        assert_eq!(crate::places::materials::left_out(block::GAS_WORKS), Some("works"));
+    }
+
+    /// Tier 3 S8a (Major 5 of the plan review): the restore clamps a Gas Works's timer and burn, and clears a
+    /// stamp ahead of the restored counter while keeping a past one and the counter's own tick.
+    #[test]
+    fn restore_clamps_a_gas_works_and_clears_only_a_future_stamp() {
+        use crate::power::{PowerDeviceData, PowerDeviceKind};
+        let mut w = World::new();
+        let cells = [(1, 70, 1), (5, 70, 1), (9, 70, 1), (13, 70, 1)];
+        for (i, &c) in cells.iter().enumerate() {
+            w.set_block(c.0, c.1, c.2, block::GAS_WORKS);
+            let mut d = PowerDeviceData::new(PowerDeviceKind::GasWorks, crate::meta::Facing::North);
+            d.fuel.get_or_insert_with(Default::default).fuel_ticks_remaining = 48_000;
+            w.insert_power_device(c, d);
+            let stamp = [Some(999), Some(1_000), Some(1_001), None][i];
+            w.places.machines.insert(c, Machine { kind: GAS_WORKS_KIND, last_output_tick: stamp, timer: 5_000, grove: 0 });
+        }
+        restore(&mut w, 1_000);
+        let stamps: Vec<_> = cells.iter().map(|c| w.places.machines[c].last_output_tick).collect();
+        assert_eq!(stamps, [Some(999), Some(1_000), None, None], "a past stamp and the counter's own kept, a future one cleared");
+        for c in cells {
+            assert_eq!(w.places.machines[&c].timer, GAS_WORKS_PERIOD - 1, "timer clamped");
+            let burn = w.power_device_at(c).and_then(|d| d.fuel.as_ref()).map(|f| f.fuel_ticks_remaining);
+            assert_eq!(burn, Some(longest_unit_burn_ticks()), "burn clamped to one coal's");
+        }
+        // The future-stamp clear is the Gas Works's only: a Bloomery's stamp ahead of the counter stays.
+        let b = (17, 70, 1);
+        w.set_block(b.0, b.1, b.2, block::BLOOMERY);
+        w.insert_power_device(b, PowerDeviceData::new(PowerDeviceKind::Bloomery, crate::meta::Facing::North));
+        w.places.machines.insert(b, Machine { kind: BLOOMERY_KIND, last_output_tick: Some(5_000), timer: 0, grove: 0 });
+        restore(&mut w, 1_000);
+        assert_eq!(w.places.machines[&b].last_output_tick, Some(5_000), "the mills and the Bloomery are a noted follow-up");
+    }
+}

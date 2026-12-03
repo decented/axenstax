@@ -396,13 +396,13 @@ fn a_crew_row_survives_every_writer_and_the_bad_rows_are_dropped() {
         assert!(warned[0].starts_with("places: dropped 2 crew rows"), "{site:?}: {warned:?}");
         assert_eq!(one_beat(&mut back), (4, true), "{site:?}: the next beat is the crew's");
     }
-    // The web build's own writer: its record builder (`save::wasm_world_record`, what the wasm32 `save_world`
-    // packs), packed as it packs it, unpacked to play, its meta's rules applied as a world entry applies them
-    // (the pace is the meta's, never forced here).
+    // The web build's own writer: its record builder (`save::try_build_world_save`, the one builder every writer
+    // uses and what the wasm32 `save_world` packs), packed as it packs it, unpacked to play, its meta's rules
+    // applied as a world entry applies them (the pace is the meta's, never forced here).
     let mut w = World::new();
     three_rows(&mut w);
     let slot = crate::player_slot::PlayerSlot::new(0, Vec3::new(0.0, 70.0, 0.0), 1.0);
-    let saved = save::wasm_world_record(&w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let saved = save::try_build_world_save(&w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
     assert_eq!(saved.places.as_ref().map(|p| p.crews.len()), Some(3), "the web record carries field 64 as it stands");
     let mut meta = WorldMeta::new("w");
     meta.pace = 2;

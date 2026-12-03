@@ -792,3 +792,116 @@ fn a_strict_click_on_another_slot_of_the_fuel_chest_succeeds_while_the_update_is
     assert_eq!(held, 6, "the stone is in the bag");
     assert_eq!((chest_units(&hs, above(b), &coal), chest_units(&hs, above(b), &stone.item)), (3, 0), "the chest: the machine's draw and the take");
 }
+
+// ── Tier 3 S8a — the Gas Works's fuel chest for a Strict joiner ─────────────────────────────────────
+
+/// A Gas Works one block beside the joiner's feet, its Lever east of it (latched `on`) and a chest above
+/// holding `fuel`. Returns its cell.
+fn strict_gas_works(hs: &mut HostedServer, i: usize, fuel: &[(usize, ItemStack)], on: bool) -> [i32; 3] {
+    use crate::power::{PowerDeviceData, PowerDeviceKind};
+    let eye = hs.server.players[i].player.eye_pos();
+    let g = [eye.x.floor() as i32 + 1, eye.y.floor() as i32 - 1, eye.z.floor() as i32];
+    let w = &mut hs.server.world;
+    let at = (g[0], g[1], g[2]);
+    w.set_block(at.0, at.1, at.2, crate::block::GAS_WORKS);
+    w.insert_power_device(at, PowerDeviceData::new(PowerDeviceKind::GasWorks, crate::meta::Facing::North));
+    crate::places::works::follow_block(w, at, crate::block::AIR, crate::block::GAS_WORKS);
+    let lever = (g[0] + 1, g[1], g[2]);
+    w.set_block(lever.0, lever.1, lever.2, crate::block::LEVER);
+    let mut dev = PowerDeviceData::new(PowerDeviceKind::Lever, crate::meta::Facing::North);
+    dev.on = on;
+    w.insert_power_device(lever, dev);
+    let mut chest = crate::chest::ChestData::new();
+    for (slot, stack) in fuel {
+        chest.slots[*slot] = Some(stack.clone());
+    }
+    w.set_block(g[0], g[1] + 1, g[2], crate::block::CHEST);
+    w.insert_chest((g[0], g[1] + 1, g[2]), chest);
+    g
+}
+
+/// The Gas Works's burn time left, its timer and its stamp.
+fn gas_works_state(hs: &HostedServer, g: [i32; 3]) -> (u32, u32, Option<u64>) {
+    let at = (g[0], g[1], g[2]);
+    let burn = hs.server.world.power_device_at(at).and_then(|d| d.fuel.as_ref()).map_or(0, |f| f.fuel_ticks_remaining);
+    let m = &hs.server.world.places.machines[&at];
+    (burn, m.timer, m.last_output_tick)
+}
+
+/// The Strict half (the Mirror half is in `test_integration/shared_containers/gas_works_fuel.rs`): a Strict
+/// joiner deposits nine planks through the typed container op: Accepted, the chest holds them, the server's
+/// copy of the bag gave them, nothing believed; the Gas Works burns them into one charge while the session
+/// stays.
+#[test]
+fn a_joiner_fuels_the_chest_mirror_and_strict_and_the_charge_follows() {
+    let _g = crate::save::WorldsRootGuard::new("c3d-gas-works-fuel");
+    let (mut hs, mut j) = strict_room("c3d-gas-works-fuel");
+    hs.server.players[j.i].inventory.set_slot(9, Some(ItemStack::new_block(crate::block::OAK_PLANKS, 9)));
+    let g = strict_gas_works(&mut hs, j.i, &[], false);
+    strict_open(&mut hs, &mut j, above(g));
+    let deposit = j.click(&mut hs, ContainerClick::Deposit { slot: 9, all: true });
+    let (heard, _) = heard_with_opens(&j.client);
+    assert!(heard.rejects.is_empty(), "{:?}", heard.rejects);
+    assert_eq!(heard.receipts.last().map(|r| (r.action, r.fate)), Some((deposit, ActionFate::Accepted)));
+    let plank = Item::Block(crate::block::OAK_PLANKS);
+    assert_eq!(chest_units(&hs, above(g), &plank), 9, "the chest holds the nine");
+    assert!(hs.server.players[j.i].inventory.slot(9).is_none(), "the server's copy of the bag gave them");
+    assert_eq!(hs.server.players[j.i].possession.container_believed, 0, "nothing believed");
+    j.apply_all(&mut hs);
+    bloomery_lever(&mut hs, g, true);
+    for _ in 0..2_010 {
+        hs.tick();
+        j.apply_all(&mut hs);
+    }
+    assert_eq!(chest_units(&hs, above(g), &plank), 0);
+    let (burn, timer, stamp) = gas_works_state(&hs, g);
+    assert_eq!((burn, timer), (160, 0), "nine planks: one charge, 160 burn ticks left");
+    assert!(stamp.is_some(), "charged");
+    let (heard, _) = heard_with_opens(&j.client);
+    assert!(heard.rejects.is_empty() && !hs.slot_is_free(j.i), "the session stays: {:?}", heard.rejects);
+}
+
+/// The Strict half of the contest: with the machine's draw of one coal still in flight, a withdrawal of the
+/// four the joiner saw commits nothing (`NormalisedAcceptedNoop`) and closes the session; the server's copy
+/// of the bag is unchanged, the chest lost exactly the unit the machine drew and that unit is burning. A take
+/// of another slot (stone) in the same window is Accepted. No unit made or lost.
+#[test]
+fn a_contested_fuel_slot_conserves_every_unit_mirror_and_strict() {
+    let coal = Item::Material(crate::item::MaterialId::Coal);
+    {
+        let _g = crate::save::WorldsRootGuard::new("c3d-gas-works-contest");
+        let (mut hs, mut j) = strict_room("c3d-gas-works-contest");
+        hs.server.players[j.i].inventory.set_slot(9, Some(ItemStack::new_block(crate::block::STONE, 10)));
+        let g = strict_gas_works(&mut hs, j.i, &[(0, s5_coal(4))], false);
+        strict_open(&mut hs, &mut j, above(g));
+        let _ = hear(&j.client);
+        let window = server_places(&hs.server.players[j.i]);
+        bloomery_lever(&mut hs, g, true);
+        strict_hold_until_drawn(&mut hs, g, &coal, 4);
+        let take = j.click(&mut hs, ContainerClick::Withdraw { slot: 0, all: true });
+        let (heard, _) = heard_with_opens(&j.client);
+        assert_eq!(j.row(&mut hs, take), Some((take, ActionFate::NormalisedAcceptedNoop)), "the contested click's typed fate");
+        assert!(heard.rejects.iter().any(|m| m == StrictTeardown::Unconfirmed.reason()), "{:?}", heard.rejects);
+        assert_eq!(server_places(&hs.server.players[j.i]), window, "the server's copy of the bag: zero effect");
+        assert_eq!(chest_units(&hs, above(g), &coal), 3, "the chest lost exactly the one unit the machine drew");
+        let (burn, timer, _) = gas_works_state(&hs, g);
+        assert_eq!(burn + timer, 4_800, "that unit is burning");
+    }
+    {
+        let _g = crate::save::WorldsRootGuard::new("c3d-gas-works-other-slot");
+        let (mut hs, mut j) = strict_room("c3d-gas-works-other-slot");
+        let stone = ItemStack::new_block(crate::block::STONE, 6);
+        let g = strict_gas_works(&mut hs, j.i, &[(0, s5_coal(4)), (1, stone.clone())], false);
+        strict_open(&mut hs, &mut j, above(g));
+        let _ = hear(&j.client);
+        bloomery_lever(&mut hs, g, true);
+        strict_hold_until_drawn(&mut hs, g, &coal, 4);
+        let take = j.click(&mut hs, ContainerClick::Withdraw { slot: 1, all: true });
+        let (heard, _) = heard_with_opens(&j.client);
+        assert!(heard.rejects.is_empty(), "the session stays: {:?}", heard.rejects);
+        assert_eq!(heard.receipts.last().map(|r| (r.action, r.fate)), Some((take, ActionFate::Accepted)));
+        assert_eq!((chest_units(&hs, above(g), &coal), chest_units(&hs, above(g), &stone.item)), (3, 0));
+        let (burn, timer, _) = gas_works_state(&hs, g);
+        assert_eq!(burn + timer, 4_800);
+    }
+}

@@ -16,11 +16,15 @@
 //!
 //! A Bloomery (Tier 3 S5, T §5.4) runs on burn ticks, not on the stride: see [`bloomery_step`]. It
 //! is the one kind whose step can change nothing at all (no fuel, no burn, no timer) while it is
-//! powered, and the one kind that keeps a remainder past its period.
+//! powered, and the one kind that keeps a remainder past its period. A Gas Works (Tier 3 S8a, T §5.5)
+//! burns the same way from the same chest-above draw and makes no item: see [`gas_works_step`].
 
 use super::grove::{self, Tree};
 use super::state::Cell;
-use super::works::{self, period_of, BLOOMERY_KIND, BLOOMERY_PERIOD, SAWMILL_KIND, STONE_MILL_KIND};
+use super::works::{
+    self, period_of, BLOOMERY_KIND, BLOOMERY_PERIOD, GAS_WORKS_KIND, GAS_WORKS_PERIOD, GAS_WORKS_REST, SAWMILL_KIND,
+    STONE_MILL_KIND,
+};
 use crate::block;
 use crate::chest::{ChestData, ChestTier};
 use crate::item::{Item, MaterialId};
@@ -216,6 +220,10 @@ pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>
             bloomery_step(world, &mut memo, cell, timer, tick_counter);
             continue;
         }
+        if kind == GAS_WORKS_KIND {
+            gas_works_step(world, cell, timer, tick_counter);
+            continue;
+        }
         let timer = timer.saturating_add(MACHINE_BEAT as u32);
         if let Some(m) = world.places.machines.get_mut(&cell) {
             m.timer = if timer >= period { 0 } else { timer };
@@ -254,29 +262,9 @@ fn bloomery_step(world: &mut World, memo: &mut FeedMemo, cell: Cell, timer: u32,
     if !is_fed(world, memo, cell) || !has_room(world, cell) {
         return;
     }
-    let mut burn = burn_time(world, cell);
-    let mut drawn: Option<ChestData> = None;
-    let mut burnt = 0u32;
-    for _ in 0..MACHINE_BEAT {
-        if burn == 0 {
-            match draw_fuel(world, cell, &mut drawn) {
-                Some(ticks) => burn = ticks,
-                None => break,
-            }
-        }
-        burn -= 1;
-        burnt += 1;
-    }
+    let burnt = burn_a_beat(world, cell, PowerDeviceKind::Bloomery);
     if burnt == 0 {
         return;
-    }
-    if let Some(chest) = drawn {
-        world.insert_chest(fuel_chest_cell(cell), chest);
-    }
-    // A burn tick ran, so a `Bloomery` device stands here: its burn time was read from it, or a
-    // unit was drawn, which needs it.
-    if let Some(device) = world.power_device_at_mut(cell).filter(|d| d.kind == PowerDeviceKind::Bloomery) {
-        device.fuel.get_or_insert_with(Default::default).fuel_ticks_remaining = burn;
     }
     let mut timer = timer.saturating_add(burnt);
     if timer >= BLOOMERY_PERIOD {
@@ -287,6 +275,73 @@ fn bloomery_step(world: &mut World, memo: &mut FeedMemo, cell: Cell, timer: u32,
             stamp(world, cell, tick_counter);
             timer -= BLOOMERY_PERIOD;
         }
+    }
+    if let Some(m) = world.places.machines.get_mut(&cell) {
+        m.timer = timer;
+    }
+}
+
+/// Up to [`MACHINE_BEAT`] burn ticks of the `kind` device at `cell` (a Bloomery's or a Gas Works's): when
+/// the burn time is 0, one unit of the first fuel in the chest directly above is drawn and the burn time
+/// set to its value ([`draw_fuel`]), or the beat stops if there is none; each burn tick takes one from the
+/// burn time. A chest that gave a unit is written back once (`insert_chest`), and the device's burn time
+/// is written when any burn tick ran. Returns the burn ticks run (0: nothing changed at all).
+fn burn_a_beat(world: &mut World, cell: Cell, kind: PowerDeviceKind) -> u32 {
+    let mut burn = burn_time(world, cell, kind);
+    let mut drawn: Option<ChestData> = None;
+    let mut burnt = 0u32;
+    for _ in 0..MACHINE_BEAT {
+        if burn == 0 {
+            match draw_fuel(world, cell, kind, &mut drawn) {
+                Some(ticks) => burn = ticks,
+                None => break,
+            }
+        }
+        burn -= 1;
+        burnt += 1;
+    }
+    if burnt == 0 {
+        return 0;
+    }
+    if let Some(chest) = drawn {
+        world.insert_chest(fuel_chest_cell(cell), chest);
+    }
+    // A burn tick ran, so a `kind` device stands here: its burn time was read from it, or a unit was
+    // drawn, which needs it.
+    if let Some(device) = world.power_device_at_mut(cell).filter(|d| d.kind == kind) {
+        device.fuel.get_or_insert_with(Default::default).fuel_ticks_remaining = burn;
+    }
+    burnt
+}
+
+/// Is a Gas Works record resting (T §5.5, owner call 1): its last charge is under [`GAS_WORKS_REST`] ticks
+/// old on the authority's `tick_counter`, the counter its stamp was written with. No stamp, or a stamp
+/// ahead of the counter (`checked_sub` is `None`), is not resting.
+pub fn gas_works_resting(m: &super::state::Machine, tick_counter: u64) -> bool {
+    m.last_output_tick
+        .and_then(|t| tick_counter.checked_sub(t))
+        .is_some_and(|age| age < GAS_WORKS_REST)
+}
+
+/// A powered Gas Works's step (Tier 3 S8a, T §5.5), after its column was found present and its block
+/// powered. At the beat's entry, a resting record ([`gas_works_resting`]) does nothing at all: no fuel is
+/// drawn and no burn time falls. Otherwise up to [`MACHINE_BEAT`] burn ticks, exactly the Bloomery's
+/// ([`burn_a_beat`]: the chest directly above, the first fuel slot, the furnace's values), each adding one
+/// to the record's timer. On the step the timer reaches [`GAS_WORKS_PERIOD`], and only then, the record is
+/// stamped with `tick_counter` (a charge: no item, no destination) and the remainder (`timer - 2000`) kept.
+/// It needs no feed and no room. A charge counts as working for `works::WORKING_TICKS` (the one rule).
+fn gas_works_step(world: &mut World, cell: Cell, timer: u32, tick_counter: u64) {
+    if world.places.machines.get(&cell).is_some_and(|m| gas_works_resting(m, tick_counter)) {
+        return;
+    }
+    let burnt = burn_a_beat(world, cell, PowerDeviceKind::GasWorks);
+    if burnt == 0 {
+        return;
+    }
+    let mut timer = timer.saturating_add(burnt);
+    if timer >= GAS_WORKS_PERIOD {
+        stamp(world, cell, tick_counter);
+        timer -= GAS_WORKS_PERIOD;
     }
     if let Some(m) = world.places.machines.get_mut(&cell) {
         m.timer = timer;
@@ -394,17 +449,17 @@ fn has_room(world: &World, cell: Cell) -> bool {
     world.chest_at(dest).is_none_or(|chest| crate::hopper::dest_slot(chest, &iron_ingot()).is_some())
 }
 
-/// The Bloomery's fuel chest: the cell directly above it.
+/// The fuel chest of a Bloomery or a Gas Works: the cell directly above it.
 fn fuel_chest_cell(cell: Cell) -> Cell {
     (cell.0, cell.1 + 1, cell.2)
 }
 
-/// The burn time left of the unit burning: the `Bloomery` device's `fuel_ticks_remaining`, 0 when the
-/// cell holds no such device or the device has no fuel state yet.
-fn burn_time(world: &World, cell: Cell) -> u32 {
+/// The burn time left of the unit burning: the `kind` device's `fuel_ticks_remaining`, 0 when the cell
+/// holds no such device or the device has no fuel state yet.
+fn burn_time(world: &World, cell: Cell, kind: PowerDeviceKind) -> u32 {
     world
         .power_device_at(cell)
-        .filter(|d| d.kind == PowerDeviceKind::Bloomery)
+        .filter(|d| d.kind == kind)
         .and_then(|d| d.fuel.as_ref())
         .map_or(0, |f| f.fuel_ticks_remaining)
 }
@@ -419,15 +474,15 @@ fn fuel_ticks(item: &Item) -> Option<u32> {
     ticks.filter(|&t| t > 0)
 }
 
-/// Decision 6: take one unit of fuel for the Bloomery at `cell`, and give its burn ticks. Only when the
-/// cell holds a `Bloomery` power device (to keep the burn time in) and the cell directly above holds a
+/// Decision 6: take one unit of fuel for the Bloomery (or, from Tier 3 S8a, the Gas Works) at `cell`, and
+/// give its burn ticks. Only when the cell holds a power device of that `kind` (to keep the burn time in) and the cell directly above holds a
 /// live chest BLOCK of any tier but the Commons Shelf with its `ChestData` (the block decides, never the
 /// stored tier: a cut save can leave stocked `ChestData` under another block). The first slot in index
 /// order holding at least one unit of a fuel gives it; other items stay. The live chest is read without
 /// copying; it is copied into `drawn` only when a unit is taken, and later draws in the same step take
 /// from that copy, which the caller writes back once.
-fn draw_fuel(world: &World, cell: Cell, drawn: &mut Option<ChestData>) -> Option<u32> {
-    if !world.power_device_at(cell).is_some_and(|d| d.kind == PowerDeviceKind::Bloomery) {
+fn draw_fuel(world: &World, cell: Cell, kind: PowerDeviceKind, drawn: &mut Option<ChestData>) -> Option<u32> {
+    if !world.power_device_at(cell).is_some_and(|d| d.kind == kind) {
         return None;
     }
     let above = fuel_chest_cell(cell);

@@ -158,6 +158,8 @@ mod works_mill; // Tier 3 S3 C2 — the Works machine: records, cycle, output, f
 mod bloomery; // Tier 3 S5 E1 — the Bloomery in the registry, its recipe from Survival, and footer 76.
 mod bloomery_step; // Tier 3 S5 E2 — the Bloomery's machine step: fuel from the chest above, the feed, room, burn ticks.
 pub(crate) mod bloomery_village; // Tier 3 S5 E3 — working Bloomeries count towards Iron; a played Hamlet becomes a Village; free iron.
+mod gas_works; // Tier 3 S8a — the Gas Works: its step on the chest-above fuel, rest while full, the Air count, ask 12 and the Town.
+mod gas_works_save; // Tier 3 S8a — the Gas Works through the save: footer 84, every writer, restore clamps, reopen and checkpoint.
 mod place_asks; // Tier 3 S5 E3 — the closed asks on the authority (decision 8).
 mod site_board_rows; // Tier 3 S5 E3 — a Site Board's ask rows: the board's Place, joined and local.
 mod places_welcome; // Tier 3 S2 B5a — the Welcome: the one guest rule, the one decision, local seats and a lending host.

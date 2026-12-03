@@ -77,6 +77,8 @@ is never renumbered or reused, because a saved chunk stores the bare `u16`. Toda
 | `373..=380` | Living world blocks (Feast Table 373 to Site Board 379) and the hand Lantern 380 |
 | `381..=384` | **Held for the Tier 3 branch** (Hearth 381, Sawmill 382, Stone Mill 383, Bloomery 384), registered as plain stone-looking stand-ins (`genesis:reserved_381` to `_384`) so 385 can follow; `block::is_reserved` keeps them out of the creative list, the pick, the recipes and a joiner's edits (refused as malformed). Replaced by the real blocks when the branches merge |
 | `385` | `COBBLED_DEEPSLATE` (pt1124): what mining pure deepslate drops. Drawn with the cobblestone layer darkened by the shader (`mesh::DARK_FLAG`, Spec 03), because the 512-layer atlas is full |
+| `386`, `387` | `GATE_ARCH` and `SIGNAL_LAMP` (Tier 3 S12a, layout revision 15) |
+| `388` | `GAS_WORKS` (Tier 3 S8a, layout revision 16): the Works block of the Air rung, existing atlas layers (iron-block sides, furnace top, cobblestone bottom) |
 
 The variants table is **append-only**: a variant's id is its position, so a new material
 is a new row at the END of the table (new ids after 372), and a new shape for a family is
@@ -2482,7 +2484,7 @@ against the slice before allocating.
       2026-11-24: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
       `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68) +
-      `SAVE_LAYOUT_REVISION` (15 today, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 83. The current `SAVE_FORMAT_VERSION` is `83` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `SAVE_LAYOUT_REVISION` (16 today, Tier 3 S8a's Gas Works, block 388, with `PowerDeviceKind::GasWorks` appended as tag 18 and no new field, above 15, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 84. The current `SAVE_FORMAT_VERSION` is `84` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
@@ -2809,6 +2811,24 @@ against the slice before allocating.
       Main 0.2.43 (the Spyglass) merged in for 0.3.1 at protocol 107 and changes no layout: the Spyglass is
       `ToolType`'s appended variant 13 inside the nested item save, so a 0.2.43 save (footer 73, 63 fields) holding one
       loads with it intact (`a_main_0_2_43_save_holding_a_spyglass_loads_on_the_merged_build`).
+    - **Layout revision 16 and the Gas Works (format 84, Tier 3 S8a, 2026-12-03).** Block id 388, `GAS_WORKS`
+      (`genesis:gas_works`; solid, not transparent, existing atlas layers because the atlas is full; not flammable, not
+      falling; hardness 2.0, mined with a pickaxe; drops itself; one block id and no lit look; crafted from 4 iron blocks,
+      2 glass, 2 copper ingots and a Bloomery, shaped `I G I / K B K / I G I`, the one data line
+      `crafting::GAS_WORKS_PATTERN`), follows the Signal Lamp at 387, so the revision moves to 16 (an older build would
+      read the id as AIR and save a hole). No `WorldSave` field was added: a Gas Works's record rides in field 64
+      (`SavedPlaces.machines`, `kind` 3, which the saved table admitted from S1), and `PowerDeviceKind::GasWorks` is
+      appended at the end (bincode tag 18). Nothing new is saved: the burn time of the unit now burning is
+      `fuel_ticks_remaining` in the device's existing `fuel` (field 41), and the charge timer and the stamp are the machine
+      record's. `works::restore` clamps a Gas Works record's timer to at most 1,999 and its device's burn time left to one
+      coal's 4,800 (the burn clamp only for `GasWorks` and `Bloomery` devices), and clears (to `None`, logged) a Gas Works
+      stamp that is AHEAD of the restored `tick_counter` (the save's valid clock, or 0 when it has none): a damaged save
+      whose clock fell back cannot bring Air back later with no new charge. A past stamp is kept. (The mills' and the
+      Bloomery's stamps are not cleared this way; a known follow-up, Tier 3 spec §15.) Footer arithmetic: field count 68 +
+      revision 16 = 84; `FOOTER_FIELD_COUNTS` gains `(84, [68])` and keeps `(83, [68])`. A footer-83 save still loads; a
+      footer-85 save is refused as one from a newer build. A live handover's checkpoint takes the exact current footer only
+      (`handover::checkpoint::bounded_decode::world`), so a footer-83 live archive is refused after the bump, as every bump
+      before it. Protocol 110 (Spec 04). See the Tier 3 spec §5.5.
     - **The off-hand slot and field 63 (format 71, 2026-11-13).** A local player's off-hand item
       (`PlayerSlot.offhand: Option<ItemStack>`, beside the armour, not slot 36 of the inventory) is saved as the
       appended field 63, `WorldSave.player_offhands: Option<Vec<SavedSlot>>`, element `i` = local player `i`'s

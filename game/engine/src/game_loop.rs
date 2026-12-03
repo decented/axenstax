@@ -23607,6 +23607,10 @@ impl super::GameState {
                         // its powered reading, a joined seat (no power sweep, no Works records) not.
                         let text = crate::power_ui::bloomery_hover(&self.world, (tx, ty, tz), self.joined());
                         crate::power_ui::draw_bloomery_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
+                    } else if blk == block::GAS_WORKS {
+                        // Tier 3 S8a — the Gas Works's fixed line, the Bloomery's way: power only for a local seat.
+                        let text = crate::power_ui::gas_works_hover(&self.world, (tx, ty, tz), self.joined());
+                        crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
                     } else if block::is_power_block(blk) {
                         // Spec 48 polish — generalised crosshair hover label
                         // for every Electricity device (the deferred

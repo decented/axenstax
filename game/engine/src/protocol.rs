@@ -3297,7 +3297,11 @@ pub struct ServerAnnouncePacket {
 ///   z }`, the keystone): the joiner's cart entered the buffer of the working arch whose line names it
 ///   after a full run-up (D11), sent to that rider only and only while its lamp is `LitForYou`. A v108
 ///   peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 109;
+/// - v110 (2026-12-03, Tier 3 S8a, the Gas Works): block 388 (`GAS_WORKS`) and `PowerDeviceKind::GasWorks`
+///   (bincode tag 18), which a v109 peer would read as unknown. No packet, field or `ItemAction` changes:
+///   a joiner's Gas Works device is rebuilt from the block id (`chunk_intake`), and ask 12 and the Town
+///   ride the existing `PlaceView` (packet 80, `asks`, `closed_asks` bit 12). A v109 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 110;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3519,7 +3523,8 @@ mod tests {
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
-        assert_eq!(super::PROTOCOL_VERSION, 109);
+        // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
+        assert_eq!(super::PROTOCOL_VERSION, 110);
     }
 
     #[test]
@@ -4328,7 +4333,8 @@ mod tests {
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
-        assert_eq!(PROTOCOL_VERSION, 109);
+        // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
+        assert_eq!(PROTOCOL_VERSION, 110);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
