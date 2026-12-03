@@ -1197,7 +1197,10 @@ mod session {
         let mut refusal = None;
         // CP21: a wall-clock bound, not a pump count (on a slow disk the
         // source's pack outlasted 10,000 spins and the loop ended first).
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        // 300 s, not 60: alone the pack takes about a minute on this machine
+        // and longer under a full parallel test load; the loop ends at the
+        // refusal, so a passing run never waits for the bound.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
         while std::time::Instant::now() < deadline {
             let _ = p.dst.as_mut().unwrap().pump(now());
             std::thread::sleep(std::time::Duration::from_millis(1));
