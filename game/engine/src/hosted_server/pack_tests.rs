@@ -2,12 +2,13 @@
 use super::*;
 use crate::{block, action_identity::{ActionHeader, InventoryMode}, action_wire::{ActionIntent, ActionPacket, AppliedActionAck}, container_window::{ContainerClick, ContainerTarget}, item::{Item, ItemStack}, pack_wire::{PackNote, PackOperation, PackRequest, PackResult}, transport::ClientTransport as _};
 
-struct Joiner { i: usize, client: ChannelClientTransport, accept: protocol::JoinAcceptPacket, sequence: u64, applied: u32 }
+pub(in crate::hosted_server) struct Joiner { pub(in crate::hosted_server) i: usize, pub(in crate::hosted_server) client: ChannelClientTransport, pub(in crate::hosted_server) accept: protocol::JoinAcceptPacket, pub(in crate::hosted_server) sequence: u64, pub(in crate::hosted_server) applied: u32 }
 mod races;
+pub(in crate::hosted_server) mod carrier;
 mod keeping;
-struct Rig { _root: crate::save::WorldsRootGuard, hs: HostedServer, joiner: Joiner, entity: hecs::Entity, target: ContainerTarget }
+pub(in crate::hosted_server) struct Rig { _root: crate::save::WorldsRootGuard, pub(in crate::hosted_server) hs: HostedServer, pub(in crate::hosted_server) joiner: Joiner, pub(in crate::hosted_server) entity: hecs::Entity, pub(in crate::hosted_server) target: ContainerTarget }
 impl Rig {
-    fn new(tag: &str, mode: InventoryMode) -> Self {
+    pub(in crate::hosted_server) fn new(tag: &str, mode: InventoryMode) -> Self {
         let root = crate::save::WorldsRootGuard::new(&format!("d2c2-pack-{tag}-{mode:?}"));
         let mut hs = super::tests::start_room_test_server(&format!("d2c2-pack-{tag}-{mode:?}"), 0);
         hs.select_inventory_mode(mode).unwrap();
@@ -59,17 +60,17 @@ impl Rig {
         }
         result.expect("bounded state wait reached a real PackResult")
     }
-    fn apply(&mut self, result: &PackResult) {
+    pub(in crate::hosted_server) fn apply(&mut self, result: &PackResult) {
         self.joiner.applied = self.joiner.applied.max(result.window_event);
         self.joiner.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::AppliedActionAck, &AppliedActionAck { session: result.action.session, epoch: result.action.epoch, life: result.action.life, through: result.action.seq, included_events: result.window_event }));
         self.hs.tick();
         assert!(self.hs.server.players[self.joiner.i].pack_flight.is_none(), "the real validated applied metadata releases the flight");
     }
     fn contents(&self) -> crate::chest::ChestData { self.hs.server.ecs.get::<&crate::horse_ai::HorseData>(self.entity).unwrap().pack.clone().expect("live pack") }
-    fn session(&self) -> crate::pack_state::PackSession { self.hs.server.players[self.joiner.i].pack_session.expect("real opened session") }
+    pub(in crate::hosted_server) fn session(&self) -> crate::pack_state::PackSession { self.hs.server.players[self.joiner.i].pack_session.expect("real opened session") }
     fn bag(&self, block: u16) -> u32 { count(&crate::window_events::effective_window(&self.hs.server.players[self.joiner.i]).inv, block) }
 }
-fn count(inv: &crate::inventory::Inventory, block: u16) -> u32 { inv.slots_iter().flatten().filter(|stack| stack.item == Item::Block(block)).map(|stack| u32::from(stack.count)).sum() }
+pub(in crate::hosted_server) fn count(inv: &crate::inventory::Inventory, block: u16) -> u32 { inv.slots_iter().flatten().filter(|stack| stack.item == Item::Block(block)).map(|stack| u32::from(stack.count)).sum() }
 
 #[test]
 fn d2c2_real_joined_equip_open_deposit_withdraw_remove_conserves_both_modes() {

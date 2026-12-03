@@ -139,3 +139,14 @@ fn a_canonical_window_installs_the_off_hand_and_moves_its_plan_body() {
         assert_eq!(bincode::serialize(back).unwrap(), encoded);
     }
 }
+
+/// Carrier narrow fix (notes 19, 20a): Strict installs every current-life
+/// result; Mirror installs only an accepted one.
+#[test]
+fn carrier_install_decision_matrix() {
+    use crate::action_identity::ActionFate::*;
+    for fate in [Accepted, Refused, NormalisedAcceptedNoop, CancelledNoop, Superseded] {
+        assert!(installs_canonical(InventoryMode::Strict, fate), "Strict installs {fate:?}");
+        assert_eq!(installs_canonical(InventoryMode::Mirror, fate), fate == Accepted, "Mirror and {fate:?}");
+    }
+}

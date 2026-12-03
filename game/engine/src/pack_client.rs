@@ -11,6 +11,12 @@ fn remember_window(view: &WindowMut, uses: &crate::use_edits::SentUses) -> Resul
     Ok(())
 }
 
+/// Does a current-life pack or quest result with `fate` replace the joiner's
+/// window with the canonical window it carries? Today: every one does.
+pub(crate) fn installs_canonical(_mode: crate::action_identity::InventoryMode, _fate: crate::action_identity::ActionFate) -> bool {
+    true
+}
+
 /// Validate and retain every private body before replacing one physical place.
 /// Real bodies already held are moved, not cloned. SentUses/history is untouched.
 pub(crate) fn apply_canonical_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, registry: &crate::block::BlockRegistry, uses: &crate::use_edits::SentUses, debt: &mut crate::container_window::CorrectionDebt, mode: crate::action_identity::InventoryMode) -> Result<(), String> {

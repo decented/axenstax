@@ -145,6 +145,13 @@ impl LoggedOp {
     }
 }
 
+/// Carrier note 22 — the auto-refill value the joiner's window uses now,
+/// given whether a pack or quest action is in flight, the window's current
+/// value and the settings panel's. Today: the setting applies at once.
+pub fn refill_now(_carrier_in_flight: bool, _window: bool, setting: bool) -> bool {
+    setting
+}
+
 /// A client's window ops waiting to be sent, oldest first, each with the
 /// window's digest after it.
 #[derive(Debug, Default)]
@@ -1449,6 +1456,23 @@ pub fn note_served(sp: &mut ServerPlayer, pkt: &WindowOpPacket, served: &Served,
 
 #[cfg(test)]
 mod tests {
+    /// Carrier note 22: a refill change made while a carrier flies is held
+    /// locally and on the wire; at retirement it takes effect and its
+    /// `SetAutoRefill` is the first thing sent.
+    #[test]
+    fn take_defers_the_refill_change_while_a_carrier_flies() {
+        let mut log = OpLog::default();
+        assert_eq!(log.take(false, 1).len(), 1, "the session starts by sending its setting");
+        let window = refill_now(true, false, true);
+        assert!(!window, "the window keeps the value the flying action was pressed with");
+        assert!(log.take(window, 2).is_empty(), "nothing goes on the wire during the flight");
+        let window = refill_now(false, window, true);
+        assert!(window, "at retirement the held value takes effect");
+        let sent: Vec<_> = log.take(window, 3).into_iter().map(|l| l.op).collect();
+        assert_eq!(sent, vec![WireWindowOp::SetAutoRefill { on: true }]);
+        assert!(!refill_now(false, true, false) && refill_now(true, true, false), "both directions");
+    }
+
     use super::*;
 
     #[test]
