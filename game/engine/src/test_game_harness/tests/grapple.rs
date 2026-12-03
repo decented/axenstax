@@ -370,8 +370,13 @@ fn game_harness_grapple_a_death_after_physics_lets_go_in_that_tick() {
     let p = &mut hg.state.players[0];
     p.player.pos = glam::Vec3::new(x as f32 + 0.5, feet[1] as f32 + 40.0, z as f32 + 0.5);
     p.player.velocity = glam::Vec3::ZERO;
+    // An anchor halfway down, 2.5 to the side: the hand stays within 22 of it from the top
+    // (feet + 41.2) to the floor (feet + 1.2), so the 26 rope never pulls.
+    let anchor = glam::IVec3::new(feet[0] + 3, feet[1] + 21, feet[2]);
+    hg.state.world.set_block(anchor.x, anchor.y, anchor.z, block::STONE);
+    let p = &mut hg.state.players[0];
     p.player.rope = Some(crate::grapple::Rope {
-        cell: glam::IVec3::new(feet[0] + 3, feet[1] + 11, feet[2]),
+        cell: anchor,
         face: 1,
         length: crate::grapple::MAX_LEN,
         taut: false,
