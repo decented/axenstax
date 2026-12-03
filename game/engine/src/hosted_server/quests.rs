@@ -131,6 +131,7 @@ impl HostedServer {
             actor_respawns: request.actor_respawns,
             window: window.window,
             debt: window.debt,
+            installs: crate::pack_client::installs_canonical(sp.inventory_mode, fate),
         });
         let mut followups = Vec::with_capacity(rewards.len() + 1);
         for (at, stack) in rewards.into_iter().enumerate() {

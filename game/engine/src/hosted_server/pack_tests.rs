@@ -2,12 +2,13 @@
 use super::*;
 use crate::{block, action_identity::{ActionHeader, InventoryMode}, action_wire::{ActionIntent, ActionPacket, AppliedActionAck}, container_window::{ContainerClick, ContainerTarget}, item::{Item, ItemStack}, pack_wire::{PackNote, PackOperation, PackRequest, PackResult}, transport::ClientTransport as _};
 
-struct Joiner { i: usize, client: ChannelClientTransport, accept: protocol::JoinAcceptPacket, sequence: u64, applied: u32 }
+pub(in crate::hosted_server) struct Joiner { pub(in crate::hosted_server) i: usize, pub(in crate::hosted_server) client: ChannelClientTransport, pub(in crate::hosted_server) accept: protocol::JoinAcceptPacket, pub(in crate::hosted_server) sequence: u64, pub(in crate::hosted_server) applied: u32 }
 mod races;
+pub(in crate::hosted_server) mod carrier;
 mod keeping;
-struct Rig { _root: crate::save::WorldsRootGuard, hs: HostedServer, joiner: Joiner, entity: hecs::Entity, target: ContainerTarget }
+pub(in crate::hosted_server) struct Rig { _root: crate::save::WorldsRootGuard, pub(in crate::hosted_server) hs: HostedServer, pub(in crate::hosted_server) joiner: Joiner, pub(in crate::hosted_server) entity: hecs::Entity, pub(in crate::hosted_server) target: ContainerTarget }
 impl Rig {
-    fn new(tag: &str, mode: InventoryMode) -> Self {
+    pub(in crate::hosted_server) fn new(tag: &str, mode: InventoryMode) -> Self {
         let root = crate::save::WorldsRootGuard::new(&format!("d2c2-pack-{tag}-{mode:?}"));
         let mut hs = super::tests::start_room_test_server(&format!("d2c2-pack-{tag}-{mode:?}"), 0);
         hs.select_inventory_mode(mode).unwrap();
@@ -59,17 +60,17 @@ impl Rig {
         }
         result.expect("bounded state wait reached a real PackResult")
     }
-    fn apply(&mut self, result: &PackResult) {
+    pub(in crate::hosted_server) fn apply(&mut self, result: &PackResult) {
         self.joiner.applied = self.joiner.applied.max(result.window_event);
         self.joiner.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::AppliedActionAck, &AppliedActionAck { session: result.action.session, epoch: result.action.epoch, life: result.action.life, through: result.action.seq, included_events: result.window_event }));
         self.hs.tick();
         assert!(self.hs.server.players[self.joiner.i].pack_flight.is_none(), "the real validated applied metadata releases the flight");
     }
     fn contents(&self) -> crate::chest::ChestData { self.hs.server.ecs.get::<&crate::horse_ai::HorseData>(self.entity).unwrap().pack.clone().expect("live pack") }
-    fn session(&self) -> crate::pack_state::PackSession { self.hs.server.players[self.joiner.i].pack_session.expect("real opened session") }
+    pub(in crate::hosted_server) fn session(&self) -> crate::pack_state::PackSession { self.hs.server.players[self.joiner.i].pack_session.expect("real opened session") }
     fn bag(&self, block: u16) -> u32 { count(&crate::window_events::effective_window(&self.hs.server.players[self.joiner.i]).inv, block) }
 }
-fn count(inv: &crate::inventory::Inventory, block: u16) -> u32 { inv.slots_iter().flatten().filter(|stack| stack.item == Item::Block(block)).map(|stack| u32::from(stack.count)).sum() }
+pub(in crate::hosted_server) fn count(inv: &crate::inventory::Inventory, block: u16) -> u32 { inv.slots_iter().flatten().filter(|stack| stack.item == Item::Block(block)).map(|stack| u32::from(stack.count)).sum() }
 
 #[test]
 fn d2c2_real_joined_equip_open_deposit_withdraw_remove_conserves_both_modes() {
@@ -413,15 +414,20 @@ fn d2c2_earlier_grant_feedback_waits_for_canonical_ack_and_returns_once_in_both_
             let floor = |rig: &Rig| rig.hs.server.ecs.query::<&crate::entity::ItemEntity>().iter().filter(|(_, drop)| drop.stack.item == Item::Block(block::STONE)).map(|(_, drop)| u32::from(drop.stack.count)).sum::<u32>();
             assert_eq!(floor(&rig), 0, "return waits until canonical custody installs");
             rig.apply(&opened);
-            assert_eq!(rig.bag(block::STONE), 0, "a pending canonical snapshot cannot resurrect a returned grant");
-            assert_eq!(floor(&rig), 1, "the existing ledger returns exactly one backed unit");
+            // Carrier narrow fix (note 19): with room on the server's copy the
+            // grant landed there, and the accepted canonical window numbered
+            // after it gave that unit to the client; the report then returns
+            // only overflow it never landed (none). Full: the overflow returns.
+            let (bag, ground) = if full { (0, 1) } else { (1, 0) };
+            assert_eq!(rig.bag(block::STONE), bag, "a pending canonical snapshot cannot resurrect a returned grant");
+            assert_eq!(floor(&rig), ground, "exactly one stone, in the bag or on the floor");
             assert!(rig.hs.server.players[rig.joiner.i].pack_unfit_feedback.is_empty());
             let repeat = protocol::ItemActionPacket { events_applied: opened.window_event, ..feedback };
             rig.joiner.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ItemAction, &repeat));
             rig.hs.tick();
             assert!(!rig.hs.disconnected[rig.joiner.i]);
-            assert_eq!(floor(&rig), 1, "repeated feedback cannot return the grant twice");
-            assert_eq!(rig.bag(block::STONE), 0);
+            assert_eq!(floor(&rig), ground, "repeated feedback cannot return the grant twice");
+            assert_eq!(rig.bag(block::STONE), bag);
         }
     }
 }

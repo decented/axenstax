@@ -107,10 +107,12 @@ fn the_image_is_one_size_whatever_the_world_holds() {
         h.server.ecs.get::<&mut crate::combat::Health>(cow).unwrap().current = 0.0;
     }
     h.server.write_bound_records().expect("the records write");
-    let bytes = h.server.checkpoint().expect("checkpoints");
+    // Joined seats holding Plans: an image a build before the carrier gate
+    // wrote (a fresh capture is refused, note 21).
+    let bytes = h.server.canonical_form().expect("an older build's image");
     assert_eq!(bytes.len(), small, "the image grew");
     let back = restore(&h, &bytes).unwrap_or_else(|e| panic!("restores: {e:?}"));
-    assert_eq!(back.checkpoint().expect("again"), bytes);
+    assert_eq!(back.canonical_form().expect("again"), bytes);
     assert!(crate::authority_checkpoint::bound_record_files(&h.server).unwrap().iter().all(|(_, record)| record.len() <= MAX_RECORD_BYTES));
 }
 

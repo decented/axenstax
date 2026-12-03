@@ -50,6 +50,8 @@ mod quest_live_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod quest_live_fixture;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod quest_carrier_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod quest_lifecycle_actor;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod quest_lifecycle_actions;
@@ -4311,7 +4313,14 @@ impl HostedServer {
         }
         crate::window_events::apply_through(sp, pkt.events_applied, now);
         sp.window_events.note_op_seq(pkt.op_seq);
-        if sp.window_events.death_replace.is_some() {
+        // Carrier narrow fix (note 20b) — while the death sync waits, every
+        // holding op is still discarded, but the two configuration ops (a lock
+        // toggle, the refill setting) are served: a Mirror copy keeps its own
+        // locks and refill across the `Replace` on both sides, so a dropped
+        // one left the digests apart and every later pack or quest press
+        // answered `Updated`.
+        let config_op = matches!(pkt.op, protocol::WireWindowOp::Click(crate::window::WindowClick::ToggleLock { .. }) | protocol::WireWindowOp::SetAutoRefill { .. });
+        if sp.window_events.death_replace.is_some() && !config_op {
             sp.possession.window_refused = sp.possession.window_refused.saturating_add(1);
             return;
         }

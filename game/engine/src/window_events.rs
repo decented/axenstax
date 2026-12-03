@@ -124,6 +124,11 @@ pub enum WindowEvent {
         actor_respawns: u32,
         window: Box<EffectiveWindow>,
         debt: crate::container_window::CorrectionDebt,
+        /// Carrier narrow fix — does the client install it
+        /// (`pack_client::installs_canonical`, decided where the result is
+        /// built)? One that isn't installed changes no holding on either copy
+        /// and is no fence. In memory only: never encoded.
+        installs: bool,
     },
     /// A numbered entity cargo view; it changes no personal holding.
     PackView,
@@ -235,6 +240,17 @@ pub struct WindowEvents {
     last_sent: u32,
     last_applied: u32,
     last_replace: u32,
+    /// Carrier narrow fix (note 19) — the number of the last current-life
+    /// `PackCanonical` the client installed and the server's copy applied: a
+    /// grant numbered before it reached the client through that window, so a
+    /// later `GrantUnfit` for it returns only overflow it never landed
+    /// ([`return_unfit`]).
+    last_canonical: u32,
+    /// Carrier fix (Codex Major 3) — the highest boundary the client has
+    /// reported applying (`apply_through`, the personal fold). The valve can
+    /// apply events past it to the server's copy (`last_applied`); the client
+    /// still owes those ([`Self::has_unapplied`]). In memory only.
+    client_through: u32,
     /// Refuse requests until the client acknowledges its death replacement.
     pub death_replace: Option<u32>,
     /// Grave origins for waiting and recent grants, bounded by their combined limits.
@@ -341,6 +357,7 @@ impl WindowEvents {
         // event, correction, timeout or gameplay callback runs in this fold.
         self.waiting.pop_front();
         self.last_applied = ack.window_event;
+        self.client_through = self.client_through.max(ack.window_event);
         true
     }
 
@@ -386,6 +403,21 @@ impl WindowEvents {
             && self.debt.is_empty()
             && self.death_replace.is_none()
             && self.retired_overflow.is_empty()
+    }
+
+    /// Carrier narrow fix (note 21) — is anything here its client hasn't
+    /// applied yet: events waiting, events the valve applied to the server's
+    /// copy that the client has not reported applying, forced corrections not
+    /// confirmed, a death `Replace` pending or retired overflow still to
+    /// deliver? Unlike
+    /// [`is_quiescent`](Self::is_quiescent) it ignores the correction debt,
+    /// which the joiner's sidecar carries.
+    pub fn has_unapplied(&self) -> bool {
+        !self.waiting.is_empty()
+            || self.client_through < self.last_applied
+            || !self.forced_corrections.is_empty()
+            || self.death_replace.is_some()
+            || !self.retired_overflow.is_empty()
     }
 
     /// The number of the last event sent (0 before the first).
@@ -468,6 +500,8 @@ enum Effect {
 /// client's own rule.
 fn apply_to(parts: &mut Parts, debt: &mut crate::container_window::CorrectionDebt, event: &WindowEvent) -> Effect {
     match event {
+        // Not installed on the client, so not on its copy either.
+        WindowEvent::PackCanonical { installs: false, .. } => Effect::Viewed,
         WindowEvent::Replace { window: w, debt: carried, .. }
         | WindowEvent::PackCanonical { window: w, debt: carried, .. } => {
             for i in 0..36 {
@@ -542,8 +576,13 @@ pub fn queue(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
 
 /// Apply every event joiner `sp`'s client says it has applied (`acked`:
 /// a packet's `events_applied`), oldest first, before that packet is
-/// processed. A number past the last sent applies all of them.
+/// processed. A number past the last sent applies all of them, and counts as
+/// the last sent: no event after it has been issued, so the client cannot
+/// have applied one (Codex carrier recheck: an unbounded report let
+/// `client_through` cover a grant issued and valve-forced later).
 pub fn apply_through(sp: &mut ServerPlayer, acked: u32, now: u64) {
+    let acked = acked.min(sp.window_events.last_sent);
+    sp.window_events.client_through = sp.window_events.client_through.max(acked);
     while sp.window_events.waiting.front().is_some_and(|w| w.seq <= acked) {
         apply_front(sp, now, false);
     }
@@ -633,6 +672,9 @@ fn apply_front(sp: &mut ServerPlayer, now: u64, forced: bool) {
     // holdings or debt from a body which has already respawned.
     if matches!(&w.event, WindowEvent::PackCanonical { actor_respawns, .. } if *actor_respawns != sp.respawns) {
         return;
+    }
+    if matches!(&w.event, WindowEvent::PackCanonical { installs: true, .. }) {
+        sp.window_events.last_canonical = w.seq;
     }
     // C3d run 10 (run-8 review LOW-D) — a Mirror copy keeps its own lock mask
     // across a `Replace`, as its client does (run 7) and as `bdd4fe87` did; a
@@ -993,7 +1035,11 @@ pub fn return_unfit(sp: &mut ServerPlayer, event: u32, count: u8, now: u64) -> O
         return None;
     }
     let kept = g.stack.count - n;
-    let give_back = g.landed.saturating_sub(kept);
+    // Carrier narrow fix (note 19) — an installed canonical window numbered
+    // after this grant gave the client the units the server's copy landed:
+    // only the overflow that never landed anywhere comes back.
+    let fenced = event < ev.last_canonical;
+    let give_back = if fenced { 0 } else { g.landed.saturating_sub(kept) };
     let overflow = g.stack.count - g.landed;
     let item = g.stack.item.clone();
     sp.possession.grant_overflow = sp.possession.grant_overflow.saturating_sub(u32::from(overflow.min(n)));
@@ -1618,7 +1664,7 @@ mod tests {
                 EffectiveWindow { inv: Inventory::new(), armour: [None; 4], offhand: None, cursor: None, grid: Default::default() };
             let event = queue(
                 &mut sp,
-                WindowEvent::PackCanonical { actor_respawns: 1, window: Box::new(old), debt: Default::default() },
+                WindowEvent::PackCanonical { actor_respawns: 1, window: Box::new(old), debt: Default::default(), installs: true },
                 0,
             );
             apply_through(&mut sp, event, 1);
@@ -1680,6 +1726,77 @@ mod tests {
 
     fn bread(n: u8) -> ItemStack {
         ItemStack::new_material(MaterialId::Bread, n)
+    }
+
+    /// Codex diff review minor: the canonical fence's boundary. A grant
+    /// numbered before an installed canonical window gives back nothing
+    /// landed; one numbered after it (the next number) gives back what landed
+    /// as before; a canonical window that was not installed is no fence.
+    #[test]
+    fn the_canonical_fence_covers_only_grants_numbered_before_an_installed_window() {
+        let canonical = |installs| WindowEvent::PackCanonical {
+            actor_respawns: 0,
+            window: Box::new(EffectiveWindow { inv: Inventory::new(), armour: [None; 4], offhand: None, cursor: None, grid: Default::default() }),
+            debt: Default::default(),
+            installs,
+        };
+        // Before an installed window (canonical - 1): fenced.
+        let mut sp = joiner();
+        let before = queue(&mut sp, WindowEvent::Grant(bread(4)), 0);
+        let fence = queue(&mut sp, canonical(true), 0);
+        let after = queue(&mut sp, WindowEvent::Grant(bread(3)), 0);
+        assert_eq!((before + 1, fence + 1), (fence, after), "consecutive numbers");
+        apply_through(&mut sp, after, 0);
+        assert_eq!(sp.inventory.slot(0), Some(&bread(3)), "the empty window replaced the first grant, the later one landed");
+        assert_eq!(return_unfit(&mut sp, before, 4, 0), None, "fenced: the installed window carried it");
+        // After it (canonical + 1): not fenced, the landed units come back.
+        assert_eq!(return_unfit(&mut sp, after, 3, 0), Some(bread(3)), "numbered after the fence");
+        assert!(sp.inventory.slot(0).is_none());
+        // A canonical window that was not installed is no fence.
+        let mut sp = joiner();
+        let grant = queue(&mut sp, WindowEvent::Grant(bread(4)), 0);
+        let skipped = queue(&mut sp, canonical(false), 0);
+        apply_through(&mut sp, skipped, 0);
+        assert_eq!(sp.inventory.slot(0), Some(&bread(4)), "not installed: the copy keeps the grant");
+        assert_eq!(return_unfit(&mut sp, grant, 4, 0), Some(bread(4)), "no fence");
+    }
+
+    /// Codex diff review Major 3: the safety valve applies an overdue grant to
+    /// the server's copy without the client's word. The client still owes its
+    /// application, so `has_unapplied` stays true until the client reports a
+    /// boundary at or past it.
+    #[test]
+    fn a_valve_forced_grant_stays_unapplied_until_its_client_reports_it() {
+        let mut sp = joiner();
+        let seq = queue(&mut sp, WindowEvent::Grant(bread(4)), 0);
+        assert!(sp.window_events.has_unapplied(), "sent and waiting");
+        apply_overdue(&mut sp, EVENT_ACK_TIMEOUT_TICKS);
+        assert_eq!((sp.window_events.waiting(), sp.window_events.tally.forced), (0, 1), "the valve applied it");
+        assert_eq!(sp.inventory.slot(0), Some(&bread(4)), "the grant landed on the server's copy");
+        assert!(sp.window_events.has_unapplied(), "the client has not applied it yet");
+        apply_through(&mut sp, seq - 1, EVENT_ACK_TIMEOUT_TICKS + 1);
+        assert!(sp.window_events.has_unapplied(), "a boundary before it is not its application");
+        apply_through(&mut sp, seq, EVENT_ACK_TIMEOUT_TICKS + 2);
+        assert!(!sp.window_events.has_unapplied(), "the client reported it applied");
+    }
+
+    /// Codex carrier recheck (new issue): a reported boundary past the last
+    /// event sent applies everything sent, but records no more than that. A
+    /// grant sent afterwards and forced by the valve is still owed.
+    #[test]
+    fn a_report_past_the_last_sent_does_not_record_events_not_yet_issued() {
+        let mut sp = joiner();
+        queue(&mut sp, WindowEvent::Grant(bread(1)), 0);
+        queue(&mut sp, WindowEvent::Grant(bread(1)), 0);
+        apply_through(&mut sp, 99, 1);
+        assert_eq!(sp.window_events.waiting(), 0, "a number past the last applies them all");
+        assert_eq!(sp.window_events.client_through, sp.window_events.last_sent(), "bounded to the events issued");
+        let seq = queue(&mut sp, WindowEvent::Grant(bread(1)), 2);
+        apply_overdue(&mut sp, 2 + EVENT_ACK_TIMEOUT_TICKS);
+        assert_eq!(sp.window_events.waiting(), 0, "the valve applied it");
+        assert!(sp.window_events.has_unapplied(), "the earlier future report does not cover a later grant");
+        apply_through(&mut sp, seq, 3 + EVENT_ACK_TIMEOUT_TICKS);
+        assert!(!sp.window_events.has_unapplied(), "a valid report covers it");
     }
 
     #[test]

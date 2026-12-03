@@ -20,8 +20,13 @@ pub(super) struct Rig {
     pub(super) entity: hecs::Entity,
     pub(super) target: u32,
     pub(super) accepted: protocol::JoinAcceptPacket,
+    /// Ordinary grants heard outside `send` and not yet applied: the next
+    /// `send` returns them first, as the client hears them.
+    pub(super) pending_grants: Vec<protocol::InventoryGrantPacket>,
 }
 pub(super) struct Reply {
+    /// Grants numbered BEFORE the result (not rewards): heard first.
+    pub(super) before: Vec<protocol::InventoryGrantPacket>,
     pub(super) result: QuestResult,
     pub(super) grants: Vec<protocol::InventoryGrantPacket>,
     pub(super) personal: protocol::PersonalSnapshot,
@@ -126,6 +131,7 @@ impl Rig {
             entity,
             target,
             accepted: accept.clone(),
+            pending_grants: Vec::new(),
         }
     }
     pub(super) fn packet(&mut self, incarnation: u64, operation: QuestOperation) -> ActionPacket {
@@ -134,8 +140,8 @@ impl Rig {
         let raw = crate::staged_window::MarkerWindow::try_capture_parts(
             &self.actor.inventory,
             &self.actor.armour_slots,
+            &self.actor.offhand,
             &self.actor.crafting_ui.cursor_item,
-            &None,
             &self.actor.crafting_ui.grid,
             &self.host.server.registry,
         )
@@ -161,6 +167,7 @@ impl Rig {
             packet,
         ));
         let mut result = None;
+        let mut before = self.pending_grants.drain(..).collect::<Vec<_>>();
         let mut grants = Vec::new();
         let mut personal = None;
         let mut receipt = false;
@@ -176,15 +183,19 @@ impl Rig {
                         }
                     }
                     Some((protocol::PacketType::InventoryGrant, body)) => {
-                        assert!(
-                            result.is_some(),
-                            "cost-only canonical carrier precedes every genuine reward"
-                        );
+                        let grant: protocol::InventoryGrantPacket =
+                            protocol::safe_deserialize(body).unwrap();
+                        if result.is_none() {
+                            // An earlier ordinary grant, numbered before
+                            // the cost-only canonical carrier.
+                            before.push(grant);
+                            continue;
+                        }
                         assert!(
                             personal.is_none(),
                             "rewards precede the LAST progression fence"
                         );
-                        grants.push(protocol::safe_deserialize(body).unwrap());
+                        grants.push(grant);
                     }
                     Some((protocol::PacketType::PersonalSync, body)) => {
                         if let protocol::PersonalSyncPacket::Snapshot(value) =
@@ -216,15 +227,26 @@ impl Rig {
             }
         }
         assert!(receipt, "real terminal receipt arrived");
+        for grant in &before {
+            assert!(
+                grant.window_event < result.as_ref().expect("real quest result").window_event,
+                "an ordinary grant heard before the result is numbered before it"
+            );
+        }
         Reply {
+            before,
             result: result.expect("real quest result"),
             grants,
             personal: personal.expect("LAST actual snapshot"),
         }
     }
     pub(super) fn apply(&mut self, reply: &Reply) {
+        for grant in &reply.before {
+            self.client_grant(grant);
+        }
+        let mode = self.host.server.players[self.i].inventory_mode;
         let p = &mut self.actor;
-        crate::pack_client::apply_canonical_window(
+        crate::pack_client::install_result_window(
             &mut crate::window::WindowMut {
                 inv: &mut p.inventory,
                 armour: &mut p.armour_slots, offhand: &mut p.offhand,
@@ -233,10 +255,11 @@ impl Rig {
                 container: None,
             },
             &reply.result.window,
+            reply.result.fate,
             &self.host.server.registry,
             &Default::default(),
             &mut Default::default(),
-            self.host.server.players[self.i].inventory_mode,
+            mode,
         )
         .unwrap();
         for grant in &reply.grants {
@@ -301,6 +324,42 @@ impl Rig {
             .unwrap()
             .record()
             .unwrap()
+    }
+    /// The client applies one ordinary grant through the production grant
+    /// function and reports any unfit part, as the game loop does.
+    pub(super) fn client_grant(&mut self, grant: &protocol::InventoryGrantPacket) {
+        let unfit = crate::remote_entities::apply_inventory_grant(
+            &mut self.actor.inventory,
+            grant,
+            &self.host.server.registry,
+        )
+        .unwrap();
+        if unfit > 0 {
+            self.client.send_to_server(&protocol::serialize_packet(
+                protocol::PacketType::ItemAction,
+                &protocol::ItemActionPacket {
+                    seq: 1,
+                    action: protocol::ItemAction::GrantUnfit {
+                        event: grant.window_event,
+                        count: unfit,
+                    },
+                    events_applied: grant.window_event,
+                    hand: crate::hands::Hand::Main,
+                },
+            ));
+        }
+    }
+    /// Grant on the host and keep the packets as heard but NOT applied by
+    /// the client yet (the next `send` returns them before its result).
+    pub(super) fn grant_unheard(&mut self, stacks: Vec<ItemStack>) {
+        self.host.grant_to_joiner(self.i, stacks);
+        while let Some(bytes) = self.client.try_recv_from_server() {
+            if let Some((protocol::PacketType::InventoryGrant, body)) =
+                protocol::deserialize_header(&bytes)
+            {
+                self.pending_grants.push(protocol::safe_deserialize(body).unwrap());
+            }
+        }
     }
     pub(super) fn grant(&mut self, stacks: Vec<ItemStack>) {
         self.host.grant_to_joiner(self.i, stacks);

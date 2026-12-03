@@ -1,5 +1,5 @@
 //! Joined pack entry points and checked canonical window application.
-use crate::{container_window::{ContainerTarget, SharedContainer}, item::{Item, ItemStack}, pack_wire::{PackOperation, PackResult, PackView, PackViewPush}, window::WindowMut};
+use crate::{container_window::{ContainerTarget, SharedContainer}, item::{Item, ItemStack}, pack_wire::{PackNote, PackOperation, PackResult, PackView, PackViewPush}, window::WindowMut};
 #[cfg(test)]
 mod tests;
 
@@ -9,6 +9,43 @@ fn remember_window(view: &WindowMut, uses: &crate::use_edits::SentUses) -> Resul
     }
     for body in uses.private_plans() { crate::plan_store::remember_checked(body, 0)?; }
     Ok(())
+}
+
+/// Carrier narrow fix (notes 19, 20a) — does a current-life pack or quest
+/// result with `fate` replace the joiner's window with the canonical window it
+/// carries? Strict installs every one (its copies never drift). Mirror installs
+/// only an `Accepted` one: a refusal (`Refused`, `Superseded`, a drifted
+/// Close's `NormalisedAcceptedNoop`) moved nothing, and the client's believed
+/// bag stays its own. The server records the same decision on the queued
+/// `WindowEvent::PackCanonical` (`installs`), so both copies agree.
+pub(crate) fn installs_canonical(mode: crate::action_identity::InventoryMode, fate: crate::action_identity::ActionFate) -> bool {
+    mode == crate::action_identity::InventoryMode::Strict || fate == crate::action_identity::ActionFate::Accepted
+}
+
+/// The toast a pack or quest result shows. A Mirror refusal for a changed
+/// window now keeps the client's own bag, so its "try again" would repeat
+/// while the copies differ: Mirror says so instead (until rejoin or death).
+pub(crate) fn refusal_message(mode: crate::action_identity::InventoryMode, installed: bool, updated: bool, plain: &'static str) -> &'static str {
+    if updated && !installed && mode == crate::action_identity::InventoryMode::Mirror {
+        "Your bag and the host's don't match. If this keeps happening, rejoin."
+    } else {
+        plain
+    }
+}
+
+/// The one client step for a current-life pack or quest result's window:
+/// install it when [`installs_canonical`] says so, else only check that it
+/// decodes (a malformed carrier fails the same either way). Returns whether
+/// it installed. The game's result paths and the two-sided test rigs all go
+/// through here, so the rule is tested where it runs.
+pub(crate) fn install_result_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, fate: crate::action_identity::ActionFate, registry: &crate::block::BlockRegistry, uses: &crate::use_edits::SentUses, debt: &mut crate::container_window::CorrectionDebt, mode: crate::action_identity::InventoryMode) -> Result<bool, String> {
+    if installs_canonical(mode, fate) {
+        apply_canonical_window(view, packet, registry, uses, debt, mode)?;
+        Ok(true)
+    } else {
+        packet.decode_window(registry)?;
+        Ok(false)
+    }
 }
 
 /// Validate and retain every private body before replacing one physical place.
@@ -90,6 +127,8 @@ impl crate::GameState {
 
     pub(crate) fn request_pack_action(&mut self, pidx: usize, target: ContainerTarget, operation: PackOperation) -> bool {
         if pidx != 0 || self.players.is_empty() || self.players[pidx].is_dead() || self.pack_window_frozen(pidx) { return false; }
+        // A refill change held through an earlier flight goes first (note 22).
+        self.settle_held_auto_refill();
         let Some(remote) = self.remote_client.as_ref().filter(|remote| remote.is_connected()) else { return false };
         let actor_respawns = remote.applied_actor_respawns();
         let external = remote.pack_retained_usage();
@@ -141,10 +180,10 @@ impl crate::GameState {
         if let Some(view) = &packet.view { view.decode_contents(&self.registry)?; }
         let mode = remote.inventory_mode;
         let p = &mut self.players[0];
-        apply_canonical_window(&mut WindowMut { inv: &mut p.inventory, armour: &mut p.armour_slots, offhand: &mut p.offhand, cursor: &mut p.crafting_ui.cursor_item, grid: &mut p.crafting_ui.grid, container: None }, &packet.window, &self.registry, &self.sent_uses, &mut self.window_inbox.debt, mode)?;
-        p.crafting_ui.update_result();
+        let installs = install_result_window(&mut WindowMut { inv: &mut p.inventory, armour: &mut p.armour_slots, offhand: &mut p.offhand, cursor: &mut p.crafting_ui.cursor_item, grid: &mut p.crafting_ui.grid, container: None }, &packet.window, packet.fate, &self.registry, &self.sent_uses, &mut self.window_inbox.debt, mode)?;
+        if installs { p.crafting_ui.update_result(); }
         self.install_pack_view(packet.view.clone(), packet.actor_respawns)?;
-        let message = packet.note.message();
+        let message = refusal_message(mode, installs, packet.note == PackNote::Updated, packet.note.message());
         if !message.is_empty() { self.toast = Some((message.into(), web_time::Instant::now() + web_time::Duration::from_secs(2))); }
         Ok(())
     }

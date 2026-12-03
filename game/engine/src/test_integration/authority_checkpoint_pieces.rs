@@ -309,9 +309,13 @@ fn world_of_long_records(name: &str) -> (TestHost, Vec<u8>) {
         h.server.ecs.get::<&mut crate::combat::Health>(cow).unwrap().current = 0.0;
     }
     h.server.write_bound_records().expect("the records write");
-    let bytes = h.server.checkpoint().expect("checkpoints");
+    // A joined seat holding a Plan: a fresh capture refuses it (carrier
+    // narrow fix, note 21), and an image a build before that gate wrote
+    // still restores and re-encodes byte for byte.
+    assert!(matches!(h.server.checkpoint(), Err(crate::authority_checkpoint::CheckpointError::Unrestorable(_))), "a fresh capture is refused");
+    let bytes = h.server.canonical_form().expect("an older build's image");
     let back = restore(&h, &bytes).unwrap_or_else(|e| panic!("untouched, it restores: {e:?}"));
-    assert_eq!(back.checkpoint().expect("again"), bytes);
+    assert_eq!(back.canonical_form().expect("again"), bytes);
     (h, bytes)
 }
 

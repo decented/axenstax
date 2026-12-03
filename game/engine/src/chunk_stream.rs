@@ -851,7 +851,23 @@ impl super::GameState {
     /// this client doesn't hold is dropped (Phase B1 review): applying it
     /// would conjure a stray chunk that its own generation later skips — the
     /// push brings such columns whole.
+    /// Carrier fix (Codex Major 1) — a pack or quest flight can retire in
+    /// here, so a refill change held through it is settled at once, before
+    /// any later tick spends from the window or any press reads its digest
+    /// (`settle_held_auto_refill`).
     pub(crate) fn apply_world_deltas(
+        &mut self,
+        chunks: Vec<(usize, crate::chunk_intake::StreamItem)>,
+        changes: &[crate::protocol::BlockChange],
+        relight_budget: usize,
+        check_budget: usize,
+        forced_checks: usize,
+    ) {
+        self.apply_world_deltas_now(chunks, changes, relight_budget, check_budget, forced_checks);
+        self.settle_held_auto_refill();
+    }
+
+    fn apply_world_deltas_now(
         &mut self,
         chunks: Vec<(usize, crate::chunk_intake::StreamItem)>,
         changes: &[crate::protocol::BlockChange],
