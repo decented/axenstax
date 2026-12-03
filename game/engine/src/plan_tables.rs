@@ -203,13 +203,20 @@ pub(crate) fn decode_table<T: serde::de::DeserializeOwned>(rows: &[u8]) -> binco
 /// S11b G1 (S11-11, T9) — a save's two tables past the cap together, dropped (both), as an archive import and
 /// a load leave them; `true` when they were. The checkpoint receiver runs it before anything is written.
 pub fn drop_over_cap(makers: &mut Option<SavedTable>, marks: &mut Option<SavedTable>) -> bool {
-    if saved_bytes(makers, marks) <= MAX_TABLE_BYTES {
+    if !over_cap(makers, marks) {
         return false;
     }
     log::warn!("plan tables: tables past the {MAX_TABLE_BYTES}-byte cap were dropped");
     *makers = None;
     *marks = None;
     true
+}
+
+/// S11b G3b (S11-11, T9) — are both tables, together, past [`MAX_TABLE_BYTES`] as a save holds them (so
+/// [`drop_over_cap`] drops them)? Measured without decoding either table: a check that would decode one
+/// (`names_a_seat`) asks this first.
+pub fn over_cap(makers: &Option<SavedTable>, marks: &Option<SavedTable>) -> bool {
+    saved_bytes(makers, marks) > MAX_TABLE_BYTES
 }
 
 /// S11b, S11-11 (T9) — both tables' encoded size as a save holds them, measured as

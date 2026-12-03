@@ -2339,9 +2339,23 @@ fn a_checkpoint_member_with_plan_tables_past_the_cap_arrives_without_them() {
     }
     let seat_table = SavedTable { rows: bincode::serialize(&seat_rows).unwrap() };
     let small = SavedTable { rows: bincode::serialize(&std::collections::BTreeMap::<[u8; 32], MakerRow>::new()).unwrap() };
-    let cases: [(&str, Option<SavedTable>, Option<SavedTable>, bool); 3] = [
+    // S11b G3b (S11-11) — a seat-naming maker table within the cap on its own, with a marks table that takes the
+    // two past it together: dropped together, never decoded for the seat check.
+    let mut half_rows = std::collections::BTreeMap::new();
+    let mut i = 0u32;
+    while bincode::serialized_size(&half_rows).unwrap() <= MAX_TABLE_BYTES / 2 {
+        let mut design = [0u8; 32];
+        design[..4].copy_from_slice(&i.to_le_bytes());
+        half_rows.insert(design, MakerRow { drew: Some(Drew::Key(crate::authorship::AuthorKey::Local(0))), holds: Default::default() });
+        i += 1;
+    }
+    let half_seat_table = SavedTable { rows: bincode::serialize(&half_rows).unwrap() };
+    let half_marks = SavedTable { rows: vec![0u8; MAX_TABLE_BYTES as usize / 2] };
+    assert!(half_seat_table.rows.len() as u64 <= MAX_TABLE_BYTES && half_marks.rows.len() as u64 <= MAX_TABLE_BYTES);
+    let cases: [(&str, Option<SavedTable>, Option<SavedTable>, bool); 4] = [
         ("marks past the cap", None, Some(over), false),
         ("a seat-naming maker table past the cap", Some(seat_table), None, false),
+        ("a seat-naming maker table within the cap, past it with the marks", Some(half_seat_table), Some(half_marks), false),
         ("within the cap", Some(small.clone()), Some(small), true),
     ];
     for (what, makers, marks, kept) in cases {
