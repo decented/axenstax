@@ -26020,7 +26020,6 @@ impl super::GameState {
     /// every queued request is discarded and its claim released. C3b-fix-e
     /// (L7) — both decisions are `JoinerActions::settle`'s (unit-tested).
     fn flush_window_ops(&mut self) {
-        self.settle_held_auto_refill();
         let connected = self.remote_client.as_ref().is_some_and(|c| c.is_connected());
         for (pidx, p) in self.players.iter_mut().enumerate() {
             if pidx == 0
@@ -26074,9 +26073,11 @@ impl super::GameState {
     /// window keeps the value the action was pressed with (on both copies,
     /// since nothing goes on the wire). At retirement the held value is
     /// written, and a joined Mirror client logs its `SetAutoRefill` and sends
-    /// it at once, ahead of any request built after it in the same frame
-    /// (each carrier press calls this before it reads the digest). One bool
-    /// compare when nothing changed.
+    /// it at once, ahead of any request built after it in the same frame.
+    /// Called at every boundary a flight can retire at (world-delta intake,
+    /// the window and personal inboxes), so the value is in effect before the
+    /// next tick; each carrier press calls it again before it reads the
+    /// digest. One bool compare when nothing changed.
     pub(crate) fn settle_held_auto_refill(&mut self) {
         let flying = self.remote_client.as_ref().is_some_and(|remote| remote.pack_request_pending());
         let Some(p) = self.players.first_mut() else { return };
@@ -26238,7 +26239,16 @@ impl super::GameState {
         crate::hearth_game::show_refused_stone_mills_from(self.remote_client.as_mut(), &mut self.toast, &self.world);
     }
 
+    /// Carrier fix (Codex Major 1) — a pack or quest flight can retire in
+    /// here, so a refill change held through it is settled at once, before
+    /// any later tick spends from the window or any press reads its digest
+    /// (`settle_held_auto_refill`).
     pub(crate) fn apply_window_inbox(&mut self) {
+        self.apply_window_inbox_now();
+        self.settle_held_auto_refill();
+    }
+
+    fn apply_window_inbox_now(&mut self) {
         self.release_retired_requests();
         if self.remote_client.as_ref().is_some_and(|remote| remote.pack_window_inbox_held()
             || remote.quest_window_inbox_held(&self.window_inbox)

@@ -171,7 +171,16 @@ impl Inbox {
 }
 
 impl crate::GameState {
+    /// Carrier fix (Codex Major 1) — a pack or quest flight can retire in
+    /// here, so a refill change held through it is settled at once, before
+    /// any later tick spends from the window or any press reads its digest
+    /// (`settle_held_auto_refill`).
     pub(crate) fn apply_personal_inbox(&mut self) {
+        self.apply_personal_inbox_now();
+        self.settle_held_auto_refill();
+    }
+
+    fn apply_personal_inbox_now(&mut self) {
         // Socket receipt cannot acknowledge progression through a held pack
         // window. Its own numbered fence must first reach actual application.
         if self.remote_client.as_ref().is_some_and(|client| {
