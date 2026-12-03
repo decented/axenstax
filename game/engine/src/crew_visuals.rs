@@ -73,9 +73,11 @@ mod tests {
         let a = (0, 64, 0);
         let b = (100, 64, 0);
         let near_a: Vec<Vec3> = (1..=6).map(|i| Vec3::new(0.5 + i as f32, 64.5, 0.5)).collect();
-        let mut all = near_a.clone();
-        all.push(Vec3::new(30.5, 64.5, 0.5)); // out of reach of both
-        all.push(Vec3::new(102.5, 64.5, 0.5));
+        // The ECS hands villagers in no particular order: listed farthest first here, so only the sort
+        // puts the four nearest first.
+        let mut all: Vec<Vec3> = near_a.iter().rev().copied().collect();
+        all.insert(2, Vec3::new(30.5, 64.5, 0.5)); // out of reach of both
+        all.insert(0, Vec3::new(102.5, 64.5, 0.5));
         let v = villagers(&all);
         let visuals = [
             CrewVisual { anchor: a, cell: (3, 65, 0) },

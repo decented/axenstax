@@ -396,26 +396,32 @@ fn a_crew_row_survives_every_writer_and_the_bad_rows_are_dropped() {
         assert!(warned[0].starts_with("places: dropped 2 crew rows"), "{site:?}: {warned:?}");
         assert_eq!(one_beat(&mut back), (4, true), "{site:?}: the next beat is the crew's");
     }
-    // The web build's archive: packed, unpacked to play, applied.
+    // The web build's own writer: its record builder (`save::wasm_world_record`, what the wasm32 `save_world`
+    // packs), packed as it packs it, unpacked to play, its meta's rules applied as a world entry applies them
+    // (the pace is the meta's, never forced here).
     let mut w = World::new();
     three_rows(&mut w);
     let slot = crate::player_slot::PlayerSlot::new(0, Vec3::new(0.0, 70.0, 0.0), 1.0);
-    let saved = save::build_world_save(&w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let saved = save::wasm_world_record(&w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    assert_eq!(saved.places.as_ref().map(|p| p.crews.len()), Some(3), "the web record carries field 64 as it stands");
     let mut meta = WorldMeta::new("w");
     meta.pace = 2;
     let bytes = crate::world_archive::pack_world(&meta, &saved, &w, &[]).unwrap();
     let mut back = World::new();
-    let (_, unpacked, _) = crate::world_archive::unpack_world_to_play(&bytes, &mut back).unwrap();
+    let (meta_back, unpacked, _) = crate::world_archive::unpack_world_to_play(&bytes, &mut back).unwrap();
     save::apply_world_save_state(&mut back, &unpacked);
-    back.pace = 2;
-    assert_eq!(back.places.crews.iter().copied().collect::<Vec<_>>(), vec![AT], "archive: only the valid row");
-    assert_eq!(one_beat(&mut back), (4, true), "archive: the next beat is the crew's");
+    back.apply_meta_rules(&meta_back);
+    assert_eq!(back.pace, 2, "web: the meta's pace");
+    assert_eq!(back.places.crews.iter().copied().collect::<Vec<_>>(), vec![AT], "web: only the valid row");
+    assert_eq!(one_beat(&mut back), (4, true), "web: the next beat is the crew's");
 }
 
 // ── T7a: a checkpoint and a handover ─────────────────────────────────
 
 /// T7a — a bound authority checkpoint (a Keep's restore) resumes the crew's build at four a beat; a
-/// handover's pack and import, opened by the successor, does too (`handover::checkpoint::tests`).
+/// handover's pack and import, opened by the successor, does too (`handover::checkpoint::tests`). Neither
+/// forces the pace or calls the stamp directly: the world's meta holds pace 2, the restored server takes it
+/// from there as any open does, and its first beat is its own machine tick.
 #[test]
 fn a_checkpoint_and_a_handover_resume_a_crew_at_its_pace() {
     crate::handover::checkpoint::tests::a_handed_over_crew_resumes_at_its_pace();
@@ -427,20 +433,22 @@ fn a_checkpoint_and_a_handover_resume_a_crew_at_its_pace() {
     let at = (cx * 16 + 1, 120, cz * 16 + 1);
     let plan = row("Kept row", 8);
     {
+        let mut meta = save::load_world_meta(&a.server.world_name);
+        meta.pace = 2;
+        save::save_world_meta(&a.server.world_name, &meta).expect("the meta holds pace 2");
         let w = &mut a.server.world;
         w.pace = 2;
         w.set_block(at.0, at.1, at.2, block::DIRT);
-        w.construction_anchors.insert(at, survival_anchor(plan, at));
+        w.construction_anchors.insert(at, survival_anchor(plan.clone(), at));
         w.places.crews.insert(at);
     }
     let bytes = super::authority_checkpoint::persist_and_checkpoint(&mut a);
     let b = super::authority_checkpoint::restore(&a, &bytes).expect("the checkpoint restores");
-    let mut w = b.world;
-    assert!(w.places.crews.contains(&at), "the row came back");
-    w.pace = 2;
-    let step = plan::tick_build_reporting(&mut w, at);
-    assert!(step.crew, "the resumed build is the crew's");
-    assert_eq!(w.construction_anchors[&at].placed_index, 4, "four cells on its first beat");
+    assert!(b.world.places.crews.contains(&at), "the row came back");
+    assert_eq!(b.world.pace, 2, "the restored world runs at its meta's pace");
+    let mut b = TestHost::adopt(b);
+    assert_eq!(next_beat(&mut b, at), CREW_CELLS_PER_BEAT, "the resumed build's first beat is the crew's");
+    assert_eq!(cursor(&b, at), Some(4));
 }
 
 // ── T7b: the restore's bounds ────────────────────────────────────────
@@ -471,8 +479,11 @@ fn save_with_marker_crew() -> (Vec<u8>, usize) {
 
 /// T7b — what a world file can hand the crew filter is bounded at every intake. A crew list claiming a
 /// huge length, or cut off part-way, is refused (or, with no footer, the tolerant reader drops the
-/// damaged field) before anything is sized from it: the native and autosave reads, the archive and the
-/// handover's bounded decode. A legitimately encoded list of thousands of orphans restores to no more rows
+/// damaged field) at the native and autosave reads, the archive and the handover's bounded decode; at the
+/// record decode the refusal is the remaining-bytes decode limit's own (`SizeLimit`), not a plain end of
+/// input. The handover's 64 MiB `world.dat` cap is pinned at its boundary here. The archive's decompressed
+/// cap (`MAX_IMPORT_DECOMPRESSED_BYTES`, 512 MiB, too large to build here) is pinned by `save`'s
+/// `read_bounded_*` tests. A legitimately encoded list of thousands of orphans restores to no more rows
 /// than there are anchors, with one warning line naming at most four cells.
 #[test]
 fn oversized_and_truncated_crew_input_is_bounded_at_every_intake() {
@@ -481,23 +492,35 @@ fn oversized_and_truncated_crew_input_is_bounded_at_every_intake() {
     let footer = crate::save_format::footer_bytes(crate::save_format::SAVE_FORMAT_VERSION);
     let has_footer = bytes.ends_with(&footer);
     let payload_end = if has_footer { bytes.len() - footer.len() } else { bytes.len() };
+    // The decode limit's own refusal, told apart from a plain end of input (which would also reject these
+    // short bodies were the limit gone): `places` fails with bincode's `SizeLimit`.
+    let size_limited = |label: &str| {
+        let failed = save::TAIL_FAILURES.with(|f| std::mem::take(&mut *f.borrow_mut()));
+        assert!(
+            failed.iter().any(|(name, kind)| *name == "places" && kind == "SizeLimit"),
+            "{label}: field 64's place record is refused by the decode limit, not by running out: {failed:?}"
+        );
+    };
     for len in [1u64 << 40, 1u64 << 63, u64::MAX] {
         let mut huge = bytes.clone();
         huge[at - 8..at].copy_from_slice(&len.to_le_bytes());
-        let start = std::time::Instant::now();
+        save::TAIL_FAILURES.with(|f| f.borrow_mut().clear());
         assert!(save::read_world_save(&huge).is_err(), "{len}: a current file is refused whole");
+        size_limited(&format!("{len} with a footer"));
         let (tolerant, damaged) = save::read_world_save_reporting(&huge[..payload_end]).expect("the tolerant read");
         assert!(damaged && tolerant.places.is_none(), "{len}: no footer: the damaged field is dropped");
+        size_limited(&format!("{len} with no footer"));
         assert!(crate::handover::checkpoint::tests::bounded_world_decode_refuses(&huge), "{len}: the handover's bounded decode");
-        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{len}: nothing was sized from it");
         for (i, intake) in ["folder", "autosave", "archive"].into_iter().enumerate() {
             assert!(load_crafted(&format!("s7-huge-{i}-{len}"), intake, &huge).is_err(), "{intake} {len}: refused");
         }
     }
     // Cut off after the marker row's first coordinate.
     let mut cut = bytes[..at + 4].to_vec();
+    save::TAIL_FAILURES.with(|f| f.borrow_mut().clear());
     let (tolerant, damaged) = save::read_world_save_reporting(&cut).expect("the tolerant read");
     assert!(damaged && tolerant.places.is_none(), "a field cut part-way is dropped");
+    size_limited("cut");
     cut.extend_from_slice(&footer);
     assert!(save::read_world_save(&cut).is_err(), "with a footer: refused");
     assert!(crate::handover::checkpoint::tests::bounded_world_decode_refuses(&cut));
@@ -525,6 +548,13 @@ fn oversized_and_truncated_crew_input_is_bounded_at_every_intake() {
         assert!(warned[0].starts_with("places: dropped 5005 crew rows"), "{intake}: {warned:?}");
         assert!(warned[0].matches('(').count() <= 1 + crews::MAX_WARNED_EXAMPLES, "{intake}: at most four examples: {warned:?}");
     }
+    // The handover's whole-file byte cap, at its boundary: one byte over is refused by the cap itself; at
+    // the cap the file gets past it (and is refused later, for its content).
+    let cap = crate::handover::checkpoint::WORLD_DATA_BYTES;
+    let over = crate::handover::checkpoint::tests::bounded_world_decode(&vec![0u8; cap + 1]).err().expect("over the cap");
+    assert_eq!(format!("{over:?}"), r#"Limit("world.dat bytes")"#, "one byte over: the byte cap");
+    let at_cap = crate::handover::checkpoint::tests::bounded_world_decode(&vec![0u8; cap]).err().expect("not a save");
+    assert_ne!(format!("{at_cap:?}"), r#"Limit("world.dat bytes")"#, "at the cap: past the byte cap");
     let mut many: Vec<Cell> = (0..10_000).map(|i| (i, 1, i)).collect();
     let dropped = crews::filter_restored(&mut many, &Default::default());
     assert!(many.is_empty());
@@ -609,17 +639,61 @@ fn a_running_crew_keeps_its_pace_when_the_place_slips() {
 
 // ── T8: the dedicated path, beat by beat ─────────────────────────────
 
-/// T8 (dedicated) — a world moved to a dedicated server with a crew's build under way: through the owned
-/// machine tick, exactly four ordered cells on a due beat and none on the three ticks either side, the same
-/// stamps, lock and completion as the build at the ordinary pace in twice the beats.
+/// A row of `n` Glass cells: Glass has no material class, so it is never free in a Place and every cell is
+/// paid from the lock.
+fn glass_row(name: &str, n: u8) -> PlanData {
+    let mut p = row(name, n);
+    for c in &mut p.cells {
+        c.block_id = block::GLASS;
+    }
+    p.derivation_chain[0].plan_hash = plan::content_hash(&p);
+    p
+}
+
+/// Glass units still locked at `at` (0 once the build is gone).
+fn glass_locked(h: &TestHost, at: Cell) -> u32 {
+    h.server.world.construction_anchors.get(&at).map_or(0, |d| {
+        d.locked_materials.iter().filter(|s| s.item == crate::item::Item::Block(block::GLASS)).map(|s| u32::from(s.count)).sum()
+    })
+}
+
+/// Glass lying on the ground (what a completion spills).
+fn glass_on_ground(h: &TestHost) -> u32 {
+    h.server
+        .ecs
+        .query::<&crate::entity::ItemEntity>()
+        .iter()
+        .filter(|(_, it)| it.stack.item == crate::item::Item::Block(block::GLASS))
+        .map(|(_, it)| u32::from(it.stack.count))
+        .sum()
+}
+
+/// Every beat lands exactly `gap` ticks after the one before, with nothing on the ticks between (not only
+/// round the first beat), and nothing after the last.
+fn assert_cadence(steps: &[usize], gap: usize, label: &str) {
+    let beats: Vec<usize> = steps.iter().enumerate().filter(|(_, s)| **s > 0).map(|(i, _)| i).collect();
+    assert!(beats.len() >= 2, "{label}: {steps:?}");
+    for w in beats.windows(2) {
+        assert_eq!(w[1] - w[0], gap, "{label}: a beat every {gap} ticks: {steps:?}");
+    }
+}
+
+/// T8 (dedicated) — a world moved to a dedicated server with a crew's build of paid cells (Glass, every one
+/// locked from the bag) under way: through the owned machine tick, exactly four cells on each due beat, every
+/// beat four ticks after the last and none between, the lock spent four units a beat (one per paid stamp),
+/// and the same stamps, plaque and empty lock as the build at the ordinary pace in twice the beats, with
+/// nothing spilled.
 #[test]
 fn a_dedicated_server_runs_a_moved_crew_four_cells_a_beat() {
     let _root = WorldsRootGuard::new("s7-dedicated");
     let name = "s7-dedicated-world".to_string();
-    let plan = row("Moved row", 10);
-    let run = |crew: bool| -> (Vec<usize>, Vec<block::BlockId>) {
+    let plan = glass_row("Moved row", 10);
+    let run = |crew: bool| -> (Vec<usize>, Vec<u32>, Vec<(block::BlockId, bool)>) {
         let mut h = free_world();
-        assert!(auto_free(&mut h, 0, &plan, AT));
+        let mut bag = Inventory::new();
+        assert!(bag.add_item(ItemStack::new_block(block::GLASS, 10)).is_none());
+        assert!(auto(&mut h, 0, &plan, AT, &mut bag).expect("the start"));
+        assert_eq!((glass_locked(&h, AT), plan::inventory_block_count(&bag, block::GLASS)), (10, 0), "every cell paid at the start");
         if !crew {
             crews::scrub(&mut h.server.world, AT);
         }
@@ -631,30 +705,41 @@ fn a_dedicated_server_runs_a_moved_crew_four_cells_a_beat() {
         let mut d = TestHost::adopt(server);
         d.server.world.pace = 2;
         assert_eq!(d.server.world.places.crews.contains(&AT), crew);
+        assert_eq!(glass_locked(&d, AT), 10, "the lock moved with the world");
         let mut steps = Vec::new();
+        let mut locks = Vec::new();
         let mut last = cursor(&d, AT).unwrap();
         for _ in 0..40 {
             d.tick(1);
             let now = cursor(&d, AT).unwrap_or(plan.cells.len());
+            if now != last {
+                locks.push(glass_locked(&d, AT));
+            }
             steps.push(now - last);
             last = now;
         }
         assert!(cursor(&d, AT).is_none(), "completed");
         assert!(d.server.world.places.crews.is_empty(), "completion took the row");
-        let blocks = (0..12).map(|x| d.get_block(AT.0 + x, Y, AT.2)).collect();
-        (steps, blocks)
+        assert_eq!(glass_on_ground(&d), 0, "nothing left over to spill");
+        let cells = (0..12).map(|x| (d.get_block(AT.0 + x, Y, AT.2), d.server.world.is_free_cell(AT.0 + x, Y, AT.2))).collect();
+        (steps, locks, cells)
     };
-    let (crew_steps, crew_blocks) = run(true);
-    let (plain_steps, plain_blocks) = run(false);
-    let beats: Vec<usize> = crew_steps.iter().copied().filter(|&s| s > 0).collect();
-    assert_eq!(beats, vec![4, 4, 2], "four a beat, the last beat what is left");
+    crate::block_machines::DEDICATED_CREW_RECORDS.with(|c| c.set(0));
+    let (crew_steps, crew_locks, crew_cells) = run(true);
+    // T10 (the dedicated route): the production owned machine phase stamped a crew's cells and its own batch
+    // carried no crew record (no local client to show them to).
+    assert_eq!(crate::block_machines::DEDICATED_CREW_RECORDS.with(|c| c.get()), 0, "the dedicated batch holds no crew record");
+    let (plain_steps, plain_locks, plain_cells) = run(false);
+    assert_eq!(crew_steps.iter().copied().filter(|&s| s > 0).collect::<Vec<_>>(), vec![4, 4, 2], "four a beat, the last beat what is left");
+    assert_cadence(&crew_steps, 4, "crew");
     let first = crew_steps.iter().position(|&s| s > 0).unwrap();
-    assert_eq!(&crew_steps[first + 1..first + 4], &[0, 0, 0], "nothing on the ticks between beats");
-    if first >= 3 {
-        assert_eq!(&crew_steps[first - 3..first], &[0, 0, 0]);
-    }
+    assert_eq!(crew_steps[..first].iter().sum::<usize>(), 0);
+    assert_eq!(crew_locks, vec![6, 2, 0], "one locked unit per paid stamp, four a beat");
     assert_eq!(plain_steps.iter().copied().filter(|&s| s > 0).collect::<Vec<_>>(), vec![2, 2, 2, 2, 2]);
-    assert_eq!(crew_blocks, plain_blocks, "the same stamps and the same plaque");
+    assert_cadence(&plain_steps, 4, "plain");
+    assert_eq!(plain_locks, vec![8, 6, 4, 2, 0]);
+    assert!(crew_cells[..10].iter().filter(|c| **c != (block::ARCHITECT_PLAQUE, false)).all(|c| *c == (block::GLASS, false)), "paid Glass, never free: {crew_cells:?}");
+    assert_eq!(crew_cells, plain_cells, "the same stamps, bits and plaque");
 }
 
 // ── T11: the accepted downgrade limit ────────────────────────────────

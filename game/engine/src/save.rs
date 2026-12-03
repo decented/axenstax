@@ -2695,9 +2695,11 @@ fn save_world_at(
     Ok(())
 }
 
-#[cfg(target_arch = "wasm32")]
-pub fn save_world(
-    name: &str,
+/// The web build's own `WorldSave` record (its writer, `save_world` on wasm32, packs exactly this). Kept
+/// apart from the native `build_world_save` because the two writers are separate code, and compiled for
+/// native tests too, so a field the web writer drops is caught by a native round trip (Tier 3 S7, F9).
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn wasm_world_record(
     world: &World,
     players: &[crate::player_slot::PlayerSlot],
     seed: u32,
@@ -2705,7 +2707,7 @@ pub fn save_world(
     saved_mobs: &[SavedTamedPet],
     quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
     authority_clock: Option<&crate::sim_clock::SavedClock>,
-) -> Result<(), String> {
+) -> Result<WorldSave, String> {
     crate::quest_npcs::check_capture(world.quest_scope, quest_world)?;
     if players.is_empty() {
         return Err("save_world: no players to save".to_string());
@@ -2889,6 +2891,21 @@ pub fn save_world(
     };
     // [D] (S3, review of C3r, 2026-11-19) — the canonical row order (see `build_world_save`).
     save_data.sort_unordered_rows();
+    Ok(save_data)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_world(
+    name: &str,
+    world: &World,
+    players: &[crate::player_slot::PlayerSlot],
+    seed: u32,
+    carts: &[SavedCart],
+    saved_mobs: &[SavedTamedPet],
+    quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
+    authority_clock: Option<&crate::sim_clock::SavedClock>,
+) -> Result<(), String> {
+    let save_data = wasm_world_record(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
 
     // Bump version in cached meta (native increments via save_world_meta; WASM
     // does the same via the thread_local so reloading the world comes up to date).
@@ -2973,6 +2990,13 @@ fn read_tail<T: serde::de::DeserializeOwned + Default>(
     decode_bounded(cur)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam (Tier 3 S7, T7b): each tail field that failed to decode on this thread, with its bincode
+    /// `ErrorKind` (Debug), so a test can tell the decode limit's refusal from a plain end of input.
+    pub(crate) static TAIL_FAILURES: std::cell::RefCell<Vec<(&'static str, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Decoder state for the swallow-on-error part of the `WorldSave` tail (from
 /// `carts` on). bincode is positional, so once one field fails part-way through,
 /// the cursor sits somewhere inside that field and every later read would decode
@@ -3023,6 +3047,8 @@ impl TailReader {
                     "world.dat: tail field `{name}` failed to decode ({e}); it and every \
                      later field load as empty"
                 );
+                #[cfg(test)]
+                TAIL_FAILURES.with(|f| f.borrow_mut().push((name, format!("{:?}", *e))));
                 self.failed_at = Some(name);
                 T::default()
             }

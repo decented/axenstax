@@ -1867,8 +1867,8 @@ pub(crate) fn a_handed_over_plan_is_presettled_by_the_successor() {
 // ── Tier 3 S7: a crew's build through a handover, and the bounded decode of field 64 ──
 
 /// Tier 3 S7 (T §8, test T7a) — a crew's build under way is packed with its crew row (field 64) and the
-/// successor's working copy, loaded the way a world is loaded, keeps the row and resumes the build at four
-/// cells a beat. Called by `test_integration::crews::a_checkpoint_and_a_handover_resume_a_crew_at_its_pace`.
+/// successor's working copy, opened the way a server opens a world folder (its meta's pace applied, nothing
+/// forced), keeps the row and its first machine beat stamps four cells. Called by `test_integration::crews::a_checkpoint_and_a_handover_resume_a_crew_at_its_pace`.
 pub(crate) fn a_handed_over_crew_resumes_at_its_pace() {
     use crate::block::STONE;
     use crate::plan::{CapturedCell, ConstructionAnchorData, PlanData};
@@ -1902,7 +1902,10 @@ pub(crate) fn a_handed_over_crew_resumes_at_its_pace() {
     save.construction_anchors = record.construction_anchors;
     save.places = record.places;
     assert_eq!(save.places.as_ref().map(|p| p.crews.clone()), Some(vec![anchor]), "the pack carries the row");
-    let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    let mut source_meta = WorldMeta::new("source");
+    source_meta.pace = 2;
+    let meta = transfer_metadata(&source_meta).unwrap();
+    assert_eq!(meta.pace, 2, "the handover's metadata carries the pace");
     let packed = pack(
         CheckpointSource { meta: &meta, save: &save, world: &world, disk_chunks: None, exhibit_dir: None, participants: &[] },
         f.binding(vec![]),
@@ -1926,14 +1929,24 @@ pub(crate) fn a_handed_over_crew_resumes_at_its_pace() {
         }
     }
     copy_tree(&receipt.working_world(), &crate::save::world_dir("s7-successor"));
-    let mut back = World::new();
-    crate::save::load_world_writing_nothing("s7-successor", &mut back).expect("the working copy loads");
-    // The pace is the world meta's; the successor runs this world at the source's pace.
-    back.pace = 2;
-    assert!(back.places.crews.contains(&anchor), "the successor keeps the crew row");
-    let step = crate::plan::tick_build_reporting(&mut back, anchor);
-    assert!(step.crew, "the successor's first beat is the crew's");
-    assert_eq!(back.construction_anchors[&anchor].placed_index, 4, "four cells on it");
+    // The successor opens the working copy as a server opens a world folder: its meta's rules (the pace)
+    // applied by the open, nothing forced; its first beat is its own machine tick.
+    let mut server = crate::server::GameServer::new(0, "s7-successor".into(), 42);
+    server.initial_load_generating(false).expect("the working copy opens");
+    assert_eq!(server.world.pace, 2, "the successor runs at the source's pace, from the handed-over meta");
+    assert!(server.world.places.crews.contains(&anchor), "the successor keeps the crew row");
+    server.simulates_block_machines = true;
+    let mut h = crate::test_harness::TestHost::adopt(server);
+    let mut moved = None;
+    for _ in 0..4 {
+        h.tick(1);
+        let now = h.server.world.construction_anchors.get(&anchor).map(|d| d.placed_index);
+        if now != Some(0) {
+            moved = now;
+            break;
+        }
+    }
+    assert_eq!(moved, Some(4), "the successor's first beat stamps four cells");
 }
 
 /// Tier 3 S7 (test T7b) — the handover's bounded `world.dat` decode (`bounded_decode::world`), for a test outside

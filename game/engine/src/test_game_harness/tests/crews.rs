@@ -23,9 +23,14 @@ fn unique(tag: &str) -> String {
 
 /// A row of `n` stone cells along x, its own self link in its chain (as a capture makes it).
 fn design(name: &str, n: u8) -> PlanData {
+    design_of(name, n, block::STONE)
+}
+
+/// A row of `n` cells of `block` along x (Glass has no material class: never free, every cell paid).
+fn design_of(name: &str, n: u8, block_id: block::BlockId) -> PlanData {
     let mut p = PlanData::debug_3x3_stone();
     p.name = name.into();
-    p.cells = (0..n).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
+    p.cells = (0..n).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id }).collect();
     (p.width, p.depth, p.height) = (n, 1, 1);
     p.derivation_chain = vec![crate::plan::DerivationLink {
         author_npub: String::new(),
@@ -59,7 +64,7 @@ fn boot(tag: &str, routing: LocalRouting) -> (HeadlessGame, [i32; 3], PlaceKey) 
 }
 
 /// The Place alive with its first `run` rungs plentiful (4: Village).
-fn pin(hg: &mut HeadlessGame, key: PlaceKey, run: usize) {
+pub(super) fn pin(hg: &mut HeadlessGame, key: PlaceKey, run: usize) {
     let p = hg.state.world.places.places.get_mut(&key).expect("the Place stands");
     p.life = 800;
     p.life_rem = 0;
@@ -116,6 +121,41 @@ fn steps(hg: &mut HeadlessGame, key: PlaceKey, anchor: [i32; 3], len: usize, n: 
     out
 }
 
+/// How many times `words` was painted on the last frame (every seat's screen).
+fn drawn(hg: &HeadlessGame, words: &str) -> usize {
+    super::plaque_window::painted(hg).iter().filter(|(t, _, _)| t == words).count()
+}
+
+/// Draw three real frames, the Place re-pinned at `run` rungs before each (an egui panel is laid out unseen
+/// on the frame it first appears, so the last frame's paint is the panel as it stands).
+fn draw(hg: &mut HeadlessGame, key: PlaceKey, run: usize) {
+    for _ in 0..3 {
+        pin(hg, key, run);
+        hg.ui_frames(1);
+    }
+}
+
+/// `n` of `block` in seat `seat`'s bag, nothing else.
+fn stock(hg: &mut HeadlessGame, seat: usize, block_id: block::BlockId, n: u8) {
+    let inv = &mut hg.state.players[seat].inventory;
+    *inv = crate::inventory::Inventory::new();
+    assert!(inv.add_item(crate::item::ItemStack::new_block(block_id, n)).is_none());
+}
+
+fn held(hg: &HeadlessGame, seat: usize, block_id: block::BlockId) -> u32 {
+    crate::plan::inventory_block_count(&hg.state.players[seat].inventory, block_id)
+}
+
+/// Every beat lands exactly `gap` ticks after the one before, none between: the whole run, not only round
+/// the first beat.
+fn assert_cadence(steps: &[usize], gap: usize, label: &str) {
+    let beats: Vec<usize> = steps.iter().enumerate().filter(|(_, s)| **s > 0).map(|(i, _)| i).collect();
+    assert!(beats.len() >= 2, "{label}: {steps:?}");
+    for w in beats.windows(2) {
+        assert_eq!(w[1] - w[0], gap, "{label}: a beat every {gap} ticks: {steps:?}");
+    }
+}
+
 /// T1a, T8, T10 through the game: the founder's Auto start in a Village shows the member line, starts with
 /// the crew toast and row, stamps exactly four cells on each due beat and none on the ticks between, shows
 /// dust and hammer motes on a crew beat (two villagers stand by), and ends with the row gone and the plaque
@@ -151,7 +191,8 @@ fn member_build(routing: LocalRouting, tag: &str) -> (Vec<usize>, Vec<block::Blo
     assert!(hg.state.world.places.crews.is_empty(), "{routing:?}: completion took the row");
     let first = all.iter().position(|&s| s > 0).unwrap();
     assert_eq!(all.iter().copied().filter(|&s| s > 0).collect::<Vec<_>>(), vec![4, 4, 4], "{routing:?}");
-    assert_eq!(&all[first + 1..first + 4], &[0, 0, 0], "{routing:?}: nothing on the ticks between beats");
+    assert_eq!(all[..first].iter().sum::<usize>(), 0, "{routing:?}");
+    assert_cadence(&all, 4, &format!("{routing:?}"));
     let blocks = (0..12).map(|x| hg.state.world.get_block(anchor[0] + x, anchor[1] + 1, anchor[2])).collect();
     (all, blocks)
 }
@@ -161,8 +202,13 @@ fn member_build(routing: LocalRouting, tag: &str) -> (Vec<usize>, Vec<block::Blo
 fn game_harness_crews_a_members_auto_start_is_raised_four_a_beat_standalone_and_lent() {
     let (solo_steps, solo_blocks) = member_build(LocalRouting::Standalone, "member-solo");
     let (lent_steps, lent_blocks) = member_build(LocalRouting::SoloHosted, "member-lent");
-    let beats = |s: &[usize]| s.iter().copied().filter(|&d| d > 0).collect::<Vec<_>>();
-    assert_eq!(beats(&solo_steps), beats(&lent_steps), "the same beats");
+    // Tick for tick from each route's first beat, zero entries included: the same sizes on the same ticks.
+    let from_first = |s: &[usize]| {
+        let f = s.iter().position(|&d| d > 0).expect("a beat");
+        s[f..f + 9].to_vec()
+    };
+    assert_eq!(from_first(&solo_steps), vec![4, 0, 0, 0, 4, 0, 0, 0, 4]);
+    assert_eq!(from_first(&solo_steps), from_first(&lent_steps), "the same beats on the same ticks");
     assert_eq!(solo_blocks, lent_blocks, "the same stamps and plaque");
     assert!(solo_blocks.contains(&block::ARCHITECT_PLAQUE));
 }
@@ -186,6 +232,21 @@ fn game_harness_crews_a_guest_seat_with_a_members_name_gets_no_crew() {
     let guest_at = site(&mut hg, feet, &plan, 8);
     assert_eq!(hg.state.build_choice_crew_line(1, guest_at), Some(crews::GUEST_LINE));
     assert_eq!(hg.state.build_choice_crew_line(0, guest_at), Some(crews::MEMBER_LINE));
+    // The rendered split-screen panel, each seat's own: what the draw call actually paints for that seat.
+    let quote = crate::plan::quote_rows(&crate::places::paid_cells(&hg.state.world, &plan, cell(guest_at), 0));
+    let choice = (plan.clone(), guest_at, 0, quote);
+    hg.state.players[1].pending_build_choice = Some(choice.clone());
+    draw(&mut hg, key, 4);
+    assert_eq!((drawn(&hg, crews::GUEST_LINE), drawn(&hg, crews::MEMBER_LINE)), (1, 0), "seat 1's panel: the guest line");
+    hg.state.players[1].pending_build_choice = None;
+    hg.state.players[0].pending_build_choice = Some(choice.clone());
+    draw(&mut hg, key, 4);
+    assert_eq!((drawn(&hg, crews::GUEST_LINE), drawn(&hg, crews::MEMBER_LINE)), (0, 1), "seat 0's panel: the member line");
+    hg.state.players[1].pending_build_choice = Some(choice);
+    draw(&mut hg, key, 4);
+    assert_eq!((drawn(&hg, crews::GUEST_LINE), drawn(&hg, crews::MEMBER_LINE)), (1, 1), "both panels open, each its own line");
+    hg.state.players[0].pending_build_choice = None;
+    hg.state.players[1].pending_build_choice = None;
     hg.state.toast = None;
     press_auto(&mut hg, 1, &plan, guest_at);
     assert!(cursor(&hg, guest_at).is_some(), "the guest's build started");
@@ -198,9 +259,14 @@ fn game_harness_crews_a_guest_seat_with_a_members_name_gets_no_crew() {
     assert_eq!(hg.state.world.places.crews.iter().copied().collect::<Vec<_>>(), vec![cell(member_at)]);
 }
 
-/// T3 through the game: a start refused for its placement writes no row and leaves another anchor's row
-/// alone; the panel opens eligible, the Place drops to Hamlet before Auto, the line goes and the quote is
-/// unchanged, and the start goes ahead at the ordinary pace with today's toast.
+/// T3 through the game:
+/// - a start refused for its placement writes no row and leaves another anchor's row alone;
+/// - a member's Auto at a guest's RUNNING anchor (refused: a build is under way there) grants that build no
+///   crew, keeps its starter and its lock, takes nothing from the member's bag, and the guest's build goes on
+///   at the ordinary pace;
+/// - the real panel is open (rendered) while the Place is a Village and shows the member line; the Place drops
+///   to Hamlet with the panel still open, and the next frame shows no crew line and the same price line;
+///   Auto from that panel starts at the ordinary pace with today's toast.
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
 fn game_harness_crews_the_start_rechecks_and_a_refused_start_touches_no_row() {
@@ -216,13 +282,45 @@ fn game_harness_crews_the_start_rechecks_and_a_refused_start_touches_no_row() {
     assert_eq!(toast_text(&hg).as_deref(), Some("Couldn't build that here."));
     assert_eq!(hg.state.world.places.crews.iter().copied().collect::<Vec<_>>(), vec![cell(kept)], "the other row is untouched");
 
+    // A member's Auto at a guest's running anchor.
+    let p0 = hg.state.players[0].player.pos;
+    assert_eq!(hg.state.add_local_seat(p0 + Vec3::new(2.0, 0.0, 0.0)), 1);
+    let glass = design_of("Glass row", 8, block::GLASS);
+    let occupied = site(&mut hg, feet, &glass, 17);
+    stock(&mut hg, 1, block::GLASS, 8);
+    press_auto(&mut hg, 1, &glass, occupied);
+    assert_eq!(cursor(&hg, occupied), Some(0), "the guest's build is under way");
+    assert!(!hg.state.world.places.crews.contains(&cell(occupied)), "with no crew");
+    let lock = hg.state.world.construction_anchors[&cell(occupied)].locked_materials.clone();
+    assert_eq!(lock, vec![crate::item::ItemStack::new_block(block::GLASS, 8)], "the guest paid every cell");
+    assert_eq!(hg.state.world.authors.starter(cell(occupied)), Some(&AuthorKey::Local(1)));
+    stock(&mut hg, 0, block::GLASS, 8);
+    assert_eq!(hg.state.build_choice_crew_line(0, occupied), Some(crews::MEMBER_LINE), "the member would have a crew here");
+    press_auto(&mut hg, 0, &glass, occupied);
+    assert_eq!(toast_text(&hg).as_deref(), Some("Couldn't build that here."), "refused: a build is under way");
+    assert!(!hg.state.world.places.crews.contains(&cell(occupied)), "the refused start grants the running build no crew");
+    assert_eq!(hg.state.world.authors.starter(cell(occupied)), Some(&AuthorKey::Local(1)), "its starter is still the guest");
+    assert_eq!(hg.state.world.construction_anchors[&cell(occupied)].locked_materials, lock, "its lock is untouched");
+    assert_eq!(cursor(&hg, occupied), Some(0));
+    assert_eq!(held(&hg, 0, block::GLASS), 8, "nothing taken from the member's bag");
+    let s = steps(&mut hg, key, occupied, glass.cells.len(), 8);
+    assert_eq!(s.iter().copied().filter(|&d| d > 0).collect::<Vec<_>>(), vec![2, 2], "the guest's build at the ordinary pace");
+
+    // The rendered panel across the stage change.
     let at = site(&mut hg, feet, &plan, 8);
-    assert_eq!(hg.state.build_choice_crew_line(0, at), Some(crews::MEMBER_LINE), "the panel opens eligible");
     let quote = crate::plan::quote_rows(&crate::places::paid_cells(&hg.state.world, &plan, cell(at), 0));
-    pin(&mut hg, key, 3);
-    assert_eq!(hg.state.build_choice_crew_line(0, at), None, "drawn again at Hamlet: no line");
-    assert_eq!(crate::plan::quote_rows(&crate::places::paid_cells(&hg.state.world, &plan, cell(at), 0)), quote, "the quote is unchanged");
-    hg.state.players[0].pending_build_choice = Some((plan.clone(), at, 0, quote));
+    let price = crate::plan_ui::ghost_price_line(&quote, &hg.state.registry);
+    hg.state.players[0].pending_build_choice = Some((plan.clone(), at, 0, quote.clone()));
+    draw(&mut hg, key, 4);
+    assert_eq!((drawn(&hg, crews::MEMBER_LINE), drawn(&hg, &price)), (1, 1), "the panel opens eligible, with its price");
+    draw(&mut hg, key, 3);
+    assert_eq!(
+        (drawn(&hg, crews::MEMBER_LINE), drawn(&hg, crews::GUEST_LINE), drawn(&hg, &price)),
+        (0, 0, 1),
+        "drawn again at Hamlet: no crew line, the same price"
+    );
+    assert_eq!(hg.state.players[0].pending_build_choice.as_ref().map(|c| c.3.clone()), Some(quote.clone()), "the panel's quote is unchanged");
+    assert_eq!(crate::plan::quote_rows(&crate::places::paid_cells(&hg.state.world, &plan, cell(at), 0)), quote, "and so is the price now");
     hg.state.choose_auto_build(0, &plan, at, 0);
     assert!(cursor(&hg, at).is_some(), "it starts");
     assert!(!hg.state.world.places.crews.contains(&cell(at)), "with no crew");

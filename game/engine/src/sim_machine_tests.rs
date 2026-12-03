@@ -484,16 +484,19 @@ fn the_dedicated_route_carries_no_crew_record_and_a_full_outbox_never_holds_a_st
     step_world(&mut world, &mut dedicated);
     assert_eq!(world.construction_anchors[&pos].placed_index, 4, "real stamps at the crew's pace");
     assert!(dedicated.crew_visuals.is_empty() && dedicated.crew_visuals.capacity() == 0, "no local delivery, no record");
-    // More crews than the outbox holds: the first MAX_VISUALS in cell order are shown, every build advances.
+    // The production dedicated caller's own batch is pinned through its real tick in
+    // `test_integration::crews::a_dedicated_server_runs_a_moved_crew_four_cells_a_beat` (`DEDICATED_CREW_RECORDS`).
+    // More crews than the outbox holds: the first eight in cell order are shown (the cap is eight, T §8 as
+    // built; pinned as a number, not read back from the constant), every build advances.
     let mut world = World::new();
-    let sites: Vec<Cell> = (0..MAX_VISUALS as i32 + 3).map(|i| (20 * i, 64, 0)).collect();
+    let sites: Vec<Cell> = (0..11).map(|i| (20 * i, 64, 0)).collect();
     for &s in &sites {
         crew_site(&mut world, s);
     }
     let mut batch = MachineBatch::reserve(true).unwrap();
     step_world(&mut world, &mut batch);
-    assert_eq!(batch.crew_visuals.len(), MAX_VISUALS, "full");
-    assert_eq!(batch.crew_visuals.iter().map(|v| v.anchor).collect::<Vec<_>>(), sites[..MAX_VISUALS].to_vec());
+    assert_eq!(batch.crew_visuals.len(), 8, "full at eight");
+    assert_eq!(batch.crew_visuals.iter().map(|v| v.anchor).collect::<Vec<_>>(), sites[..8].to_vec());
     assert!(sites.iter().all(|s| world.construction_anchors[s].placed_index == 4), "the world still advances");
     assert!(batch.owned_bytes() <= MAX_MACHINE_BYTES);
 }
