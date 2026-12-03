@@ -2760,6 +2760,10 @@ pillow always lay on the cell's north edge (nothing ever stamped a facing for it
 - **Mixed builds.** No protocol bump: an older server running beside this client keeps a joiner's bed as one cell
   (its predicted head is corrected by the next resend of that column), and an older client draws this server's
   halves as two cubes.
+- **Known gaps (accepted, not fixed; S11b G3 re-check, 2026-12-03).** (1) **Downgrade:** a world saved with a
+  two-cell bed and opened in an older build (same save format) reads each half as a whole single bed, so mining both
+  there yields two beds. (2) **Single-bed writers:** Plans, the Drafting Stamp, `/we` and village houses still write
+  meta-0 single beds (above). (3) **The bed item's icon** is still the old cube.
 
 **Sleeping**: If all players in a world (or a configurable percentage, e.g., 50%) sleep in beds, the night is skipped and time advances to dawn. Beds also set the player's spawn point. *(As built: a single player's night-time bed click skips to morning, sets their spawn and heals them to full. A joiner in someone else's world asks the server (C2a, Spec 04 §4.2f): at night, once a night, a bed in reach sets its server spawn point and heals it to full, but never skips the night — the clock is the host's until D4.)* Sleeping in a dimension without a day/night cycle (any future AxeNStax-native dimension where day/night is suspended) causes the bed to explode — a classic loot-pinata gag carried forward for the amusement of veteran block-game players.
 
@@ -5482,6 +5486,7 @@ Module `blight.rs`. Block `BLIGHTED_CROP` 377. T2 §8.
 
 Modules `plan_builds.rs`, `plan_ui.rs`, `succession.rs`. T2 §4 and §5; Spec 02 "Plan build counts" and "Last seen and passed-on Plots".
 - Per Plan design the world counts builds and builds descended from it (`WorldSave.plan_builds`, field 59), on the owning machine, with no identities. The Plan's plaque shows its lineage ("From a Plan by npub1..., after ...") and, on the owning machine, "Built 3 times in this world." It never names who built. The counts feed the "ideas" figure.
+- Known gap (accepted, not fixed; S11b G3 re-check, 2026-12-03): since S11b G1 (S11-03 / R12) the counts kept under a titled original's own key move to the design's key when the last plaque of that original leaves (`plan_keep::retire_cell`), so a copy's plaque keeps the design's count. A world whose original plaque was broken before that build keeps its old count stranded under the original's key: nothing migrates it (it would need a save scan). An open copy window re-reads its count keys whenever the keep's bindings change (`plan_keep::cached_count_keys`, S11b G3b), so it follows a change of original.
 - A verified joiner's Plot passes on to the village after `GONE_SECS` = 60 real days (wall clock) without the owner: the marker becomes a Commons Stone, the Plot is released and the owner's authorship inside it is cleared. A seat's Plot never passes on. Last-seen times are never shown or sent.
 
 ### 16.8 The Commons Shelf
