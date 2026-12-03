@@ -172,6 +172,10 @@ impl ServerTransport for QuicServerTransport {
         // Acquire pairs with the bridge's Release: closed ⇒ its last frame is in `rx` (FU4a, L3).
         self.closed.load(Ordering::Acquire)
     }
+
+    fn queued_bytes(&self) -> Option<usize> {
+        Some(self.queued.load(Ordering::Relaxed))
+    }
 }
 
 // --- Client-side QUIC transport ---

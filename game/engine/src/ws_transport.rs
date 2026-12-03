@@ -43,11 +43,21 @@ pub struct WebSocketServerTransport {
     inbound: mpsc::Receiver<Packet>,
     /// Set by the reader task once the socket is gone.
     closed: Arc<AtomicBool>,
+    /// Tier 3 S6b-1 — bytes queued for the writer and not yet taken by it (as QUIC's `queued`): added at
+    /// enqueue, taken off when the writer dequeues the frame. Paces Plan bodies only; closes nothing.
+    queued: Arc<AtomicUsize>,
 }
 
 impl ServerTransport for WebSocketServerTransport {
     fn send_to_client(&self, data: &[u8]) {
-        let _ = self.outbound.send(data.to_vec());
+        self.queued.fetch_add(data.len(), Ordering::Relaxed);
+        if self.outbound.send(data.to_vec()).is_err() {
+            // The writer is gone: nothing was queued.
+            self.queued.fetch_sub(data.len(), Ordering::Relaxed);
+        }
+    }
+    fn queued_bytes(&self) -> Option<usize> {
+        Some(self.queued.load(Ordering::Relaxed))
     }
     fn try_recv_from_client(&self) -> Option<Packet> {
         self.inbound.try_recv().ok()
@@ -109,11 +119,14 @@ where
     let (mut sink, mut stream) = ws.split();
     let closed = Arc::new(AtomicBool::new(false));
     let closed_reader = closed.clone();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let queued_writer = queued.clone();
 
     // Writer: drain the outbound queue onto the socket. When the game side
     // drops the transport (slot freed), flush and send a Close frame.
     tokio::spawn(async move {
         while let Some(data) = out_rx.recv().await {
+            queued_writer.fetch_sub(data.len(), Ordering::Relaxed);
             // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
             if sink.send(Message::Binary(data.into())).await.is_err() {
                 return;
@@ -143,7 +156,7 @@ where
         let _ = in_tx.send(dc);
     });
 
-    WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed }
+    WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed, queued }
 }
 
 /// The accept-side WebSocket limits: one message (and one frame) is at most
