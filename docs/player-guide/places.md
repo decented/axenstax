@@ -32,7 +32,7 @@ A place keeps a list of five **materials**: Food, Wood, Stone, Iron and Air. Eac
 - **Turning.** The place is on its way. You see how far in words, never a bar: **just begun**, **under way**, **well on**, **nearly there**.
 - **Plentiful.** The place has turned it. It stays Plentiful until it slips well back.
 
-Each material can only start turning once the one above it on the list is Plentiful, so Food comes first. Working [mills](sawmill-and-stone-mill.md) help Wood and Stone turn, and working Bloomeries help Iron turn (see below). Air stays Short in this build.
+Each material can only start turning once the one above it on the list is Plentiful, so Food comes first. Working [mills](sawmill-and-stone-mill.md) help Wood and Stone turn, and working Bloomeries help Iron turn, and working Gas Works help Air turn (see below).
 
 ### What Food needs
 
@@ -74,6 +74,20 @@ Hover over it to see: "Fuel goes in the chest above. Ingots come out below. Need
 
 **Hearth and Site Board.** What the place is short of also shows on every **[Site Board](site-board.md)** in it, as rows above the jobs: an ask that still stands has an empty box, and one that has just been met stays ticked until the next count. You cannot tick these yourself. The game does it.
 
+## Air and the Gas Works
+
+Air turns when the place has working **Gas Works**. A Gas Works makes no item: it keeps the place's air.
+
+**Make one.** On a workbench: an **iron block** in each corner (four), **glass** in the middle of the top and bottom rows, and in the middle row a **copper ingot**, a **Bloomery** and a second copper ingot.
+
+**Set it up.** It needs **power**, as the mills do, and **fuel in a chest on top**, just like a Bloomery: an ordinary chest directly above it, any size (not a Commons Shelf). It takes one item at a time from the first slot that holds fuel. Nothing goes below it.
+
+Hover over it to see: "Fuel goes in the chest above. It keeps the place's air." In a game you play alone or host, the first line also says "powered" or "unpowered".
+
+**How fast.** After about **100 seconds** of powered, fuelled work it is charged. Then it rests for about **ten minutes**, burning nothing, and starts again. One coal lasts about two and a half charges, nine planks make one charge. If the power goes off or the chest runs dry it waits, keeping what it has.
+
+**What it gives the place.** A Gas Works counts as working for one world day after its last charge, so a powered, fuelled one never stops counting. Each working Gas Works adds three to the place's Air, and **two count at most**, so six: **two working Gas Works meet the base Air need**. With Food, Wood, Stone, Iron and Air all Plentiful, the place becomes a **Town**. Breaking a Gas Works loses its charge, even if you put it straight back.
+
 ## Life: a place has to be alive
 
 A place only gives while it is **alive**. A place that has gone grey and still, stripped bare or walled in, goes **quiet**: it cannot turn anything, and what it already gave is held back until it comes alive again. The Hearth says "This place has gone quiet." only after the place has been alive and then fell.
@@ -98,7 +112,7 @@ A place whose Food is Plentiful is a **Camp**. While a place is a Camp and alive
 
 Starving, poison and the size of your bars do not change. The freedom is the place's. Walk out of it and it stays behind: you are back to normal hunger at once. Nothing can be carried out, traded or turned into anything.
 
-The stages, from the bottom: **Wild** (nothing plentiful), **Camp** (Food plentiful), then **Hamlet** (Food, Wood and Stone plentiful) and **Village** (Iron plentiful as well). Town, which needs Air, this build cannot reach yet.
+The stages, from the bottom: **Wild** (nothing plentiful), **Camp** (Food plentiful), then **Hamlet** (Food, Wood and Stone plentiful) **Village** (Iron plentiful as well) and **Town** (Air plentiful too: two working Gas Works).
 
 ## What you see
 

@@ -32,13 +32,46 @@ stages, standing, `Boons`, the calls J1 to J23). Not built. Tags as there: **[O]
 
 ## 1. The Gas Works (rung 4, Air)
 
-- **Block 386, `GAS_WORKS`** (385 is main 0.2.42's Cobbled Deepslate, so every planned id here moved up by one at the merge, 2026-11-26). Recipe: 4 iron blocks, 1 Bloomery, 2 copper ingots, 2 glass. A `PowerDevice` consumer.
+- **Block 388, `GAS_WORKS`** (385 is main 0.2.42's Cobbled Deepslate and 386/387 are S12a's Gate Arch and Signal Lamp,
+  so the id planned here moved to 388 at S8a, 2026-12-03). Recipe: 4 iron blocks, 1 Bloomery, 2 copper ingots, 2 glass
+  (owner, 2026-12-03: kept as one data line, `crafting::GAS_WORKS_PATTERN`; 4 iron ingots instead is a one-line switch).
+  A `PowerDevice` consumer.
   When powered and fuelled (any furnace fuel) it holds gas. Capacity for the Air rung: `+3` per working Gas Works,
-  cap 2 (`need = 6`).
-- It makes no item. Its output is the place's Air rung and the lift of the place's blimps. For the one "working"
-  rule of T §5.6 a charge of gas stands in for an item: each time it completes 2,000 powered and fuelled ticks (its
-  machine record's `timer`, T §11.2), it stamps `last_output_tick` with `Some(tick_counter)`, and it counts for
-  24,000 ticks of the world tick counter after that [P]. Having no item, it needs no destination below it.
+  cap 2 (`need = 6`): **two working Gas Works meet the base Air need.**
+- It makes no item. Its output is the place's Air rung (the lift of the place's blimps is S8b's). For the one
+  "working" rule of T §5.6 a charge of gas stands in for an item: each time it completes 2,000 powered and fuelled
+  burn ticks (its machine record's `timer`, T §11.2), it stamps `last_output_tick` with `Some(tick_counter)`, and it
+  counts for 24,000 ticks of the world tick counter after that [P]. Having no item, it needs no destination below it.
+
+**As built (S8a, 2026-12-03).** Block 388 `genesis:gas_works` ("Gas Works"): solid, a pickaxe's (hardness 2.0), drops
+itself, never flammable or gravity-bound, light 0, iron-block sides, a furnace top and a cobblestone bottom (existing
+layers, no lit look, no sound). `PowerDeviceKind::GasWorks` is appended as bincode tag 18 (after the Bloomery's 17), a
+consumer that is never an active source; machine record kind 3 (`places::works::GAS_WORKS_KIND`), cell-keyed like every
+Works block (blast-immune, not pushable, never fuel). The recipe card sits in Stations.
+- **Fuel.** The Bloomery's rule, shared code (`places::mill::burn_a_beat`): nobody fuels it by hand; it takes one unit
+  of the *first fuel slot* of the chest block directly above it (any tier but a Commons Shelf, and only a chest that
+  has its storage, i.e. was opened or filled once) each time its burning unit runs out, at the furnace's values (coal
+  4,800 burn ticks, a log 600, planks 240, leaves 20), and keeps only that unit's remaining burn time in its saved
+  device. A hopper or a Sawmill standing on the chest feeds it as they feed a Bloomery's.
+- **Rest while full** (owner call 1, default taken). At each machine beat (`MACHINE_BEAT` = 4 ticks, so at most 4 burn
+  ticks a beat) it first asks whether its last charge is under 12,000 ticks old on `tick_counter`
+  (`GAS_WORKS_REST`, `places::mill::gas_works_resting`): if so it draws nothing and burns nothing. A stamp ahead of the
+  counter is not resting. So a powered, fuelled Gas Works charges 1,996 ticks after its first four-burn beat, rests,
+  resumes at age 12,000 and charges again at age 13,996: always well inside the 24,000-tick working window, using one
+  coal per 2.4 charges (about one coal per 28 minutes).
+- **Unpowered or out of fuel** it holds its chest, its burn time and its timer; a timer past 2,000 keeps its remainder.
+- **Clock.** Stamps, rests and the working window read `tick_counter` only, never the day clock: `/time set`,
+  `/time speed` and the night skip do not move a charge.
+- **Break and replace.** A real break (seat or operator, even `GAS_WORKS -> AIR -> GAS_WORKS` in one tick) drops the
+  device and the record, so the burn and the charge are lost and it stops counting; a same-kind overwrite (placement,
+  operator write, a Plan's settle, the restore) keeps both (`works::follow_block`). The fuel chest above spills nothing.
+- **Restore.** `works::restore(world, tick_counter)` (counter from the save's valid clock, else 0) clamps a Gas Works's
+  timer to at most 1,999, clamps the burn of a Gas Works or Bloomery device to one coal's 4,800, and clears a Gas Works
+  stamp greater than the restored counter (logged). The mills' and Bloomery's future stamps are not cleared (T §15).
+- **Hover.** A local seat reads "Gas Works — powered" or "Gas Works — unpowered"; a joined seat (no power sweep)
+  reads "Gas Works" alone; under it, "Fuel goes in the chest above. It keeps the place's air."
+- **Numbers.** Layout revision 16 (footer 84, still 68 `WorldSave` fields), protocol 110. No new packet, field or
+  `ItemAction`.
 
 ## 2. The blimp
 

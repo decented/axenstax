@@ -382,6 +382,7 @@
 00181 cobbled_deepslate
 00182 gate_arch
 00183 signal_lamp
+00184 gas_works
 10000 Stick
 10001 Leather
 10002 Feather

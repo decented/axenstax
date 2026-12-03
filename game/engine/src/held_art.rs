@@ -399,10 +399,10 @@ fn working_tool(kind: ToolType, tier: u16, side: HandSide) -> Vec<Vertex> {
 
 /// Pocket-size models of the Works. Their silhouette carries the job of each station.
 fn station(id: crate::block::BlockId) -> Option<Vec<Vertex>> {
-    use crate::block::{BLOOMERY, GATE_ARCH, HEARTH, SAWMILL, SIGNAL_LAMP, STONE_MILL};
+    use crate::block::{BLOOMERY, GAS_WORKS, GATE_ARCH, HEARTH, SAWMILL, SIGNAL_LAMP, STONE_MILL};
     if !matches!(
         id,
-        BLOOMERY | GATE_ARCH | HEARTH | SAWMILL | SIGNAL_LAMP | STONE_MILL
+        BLOOMERY | GAS_WORKS | GATE_ARCH | HEARTH | SAWMILL | SIGNAL_LAMP | STONE_MILL
     ) {
         return None;
     }
@@ -412,7 +412,7 @@ fn station(id: crate::block::BlockId) -> Option<Vec<Vertex>> {
         item_model::push_cuboid(&mut model, centre.into(), size.into(), layer, layer, layer);
     };
     match id {
-        HEARTH | BLOOMERY => {
+        HEARTH | BLOOMERY | GAS_WORKS => {
             part([0., -0.13, 0.], [0.38, 0.10, 0.34], 1);
             for x in [-0.14, 0.14] {
                 part([x, 0., 0.], [0.08, 0.20, 0.34], 1);
@@ -423,6 +423,18 @@ fn station(id: crate::block::BlockId) -> Option<Vec<Vertex>> {
             if id == BLOOMERY {
                 part([0., 0.17, 0.045], [0.18, 0.12, 0.16], 13);
                 part([0., 0.235, 0.045], [0.20, 0.035, 0.18], 8);
+            }
+            // Tier 3 S8a — the Gas Works: the Bloomery's station under a stepped glass dome held by iron
+            // bands, so the silhouette reads "a furnace that keeps something in".
+            if id == GAS_WORKS {
+                part([0., 0.17, 0.], [0.30, 0.10, 0.27], 9);
+                part([0., 0.245, 0.], [0.22, 0.06, 0.20], 9);
+                part([0., 0.29, 0.], [0.12, 0.035, 0.11], 9);
+                part([0., 0.17, 0.], [0.32, 0.025, 0.29], 7);
+                for x in [-0.075, 0.075] {
+                    part([x, 0.215, 0.], [0.022, 0.13, 0.23], 7);
+                }
+                part([0., 0.318, 0.], [0.05, 0.03, 0.05], 7);
             }
         }
         SAWMILL | STONE_MILL => {

@@ -2103,3 +2103,4 @@ fn a_joiner_cannot_forge_a_shelfs_byte() {
 
 mod shelf_deeds; // Tier 3 S2 B4b — the Shelf hook for a Mirror joiner.
 mod bloomery_fuel; // Tier 3 S5 E2 — the Bloomery's fuel chest for Mirror joiners, dedicated, lent and --no-lend.
+mod gas_works_fuel; // Tier 3 S8a — the Gas Works's fuel chest for Mirror joiners and its charge, dedicated and lent.

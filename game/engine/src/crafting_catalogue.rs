@@ -1439,6 +1439,16 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Stations,
     ));
 
+    // Tier 3 S8a — Gas Works: 4 iron blocks, 2 glass, 2 copper ingots and 1 Bloomery, shaped → 1. The grid
+    // is the matcher's own data line (`crafting::GAS_WORKS_PATTERN`), so the card cannot drift from it.
+    out.push(card(
+        "Gas Works",
+        ItemStack::new_block(block::GAS_WORKS, 1),
+        vec![blk(block::IRON_BLOCK, 4), blk(block::GLASS, 2), mat(M::CopperIngot, 2), blk(block::BLOOMERY, 1)],
+        crate::crafting::GAS_WORKS_PATTERN,
+        RecipeCategory::Stations,
+    ));
+
     // Tier 3 S12a — Gate Arch: 6 cobblestone, 1 iron ingot and 1 Track, shaped → 1 (a workbench recipe).
     out.push(card(
         "Gate Arch",
@@ -1823,7 +1833,8 @@ mod tests {
         // 359 after main 0.2.43 merged in: + the Spyglass.
         // 361 as of Tier 3 S12a: + the Gate Arch and the Signal Lamp.
         // 362 as of playtest 12-01 (P2): + the Ladder.
-        assert_eq!(all_cards().len(), 362, "catalogue size changed to {}", all_cards().len());
+        // 363 as of Tier 3 S8a: + the Gas Works.
+        assert_eq!(all_cards().len(), 363, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't

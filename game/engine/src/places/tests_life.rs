@@ -308,16 +308,25 @@ fn no_ask_names_a_block_the_build_does_not_have() {
         for plentiful in 0..=5 {
             let given = asks(quiet, &g, &rungs_with(plentiful), [0; 5], [10; 5]);
             for id in given.into_iter().filter(|&id| id != 0) {
-                assert!((1..=11).contains(&id), "ask {id} names a block that is not built yet");
+                assert!((1..=12).contains(&id), "ask {id} names a block that is not built yet");
             }
         }
     }
-    // Wood, Stone and Iron ask for their Works.
+    // Wood, Stone, Iron and (from Tier 3 S8a) Air ask for their Works.
     assert_eq!(asks(false, &g, &rungs_with(1), [0; 5], [10; 5]), [8, 9, 0]);
     assert_eq!(asks(false, &g, &rungs_with(2), [0; 5], [10; 5]), [10, 0, 0]);
     assert_eq!(asks(false, &g, &rungs_with(3), [0; 5], [10; 5]), [11, 0, 0]);
-    assert_eq!(asks(false, &g, &rungs_with(4), [0; 5], [10; 5]), [0, 0, 0]);
-    assert_eq!(ASK_IN_BUILD.iter().filter(|b| **b).count(), 11);
+    assert_eq!(asks(false, &g, &rungs_with(4), [0; 5], [10; 5]), [12, 0, 0]);
+    assert_eq!(asks(false, &g, &rungs_with(5), [0; 5], [10; 5]), [0, 0, 0], "every rung Plentiful: no Works ask");
+    assert_eq!(ASK_IN_BUILD.iter().filter(|b| **b).count(), 12, "every ask is in the build");
+    // Ask 12 holds while fewer than two Gas Works work (T §4.7): the boundary.
+    for (n, held) in [(0u8, true), (1, true), (2, false), (3, false)] {
+        let mut working = [0u8; 5];
+        working[super::state::Rung::Air.index()] = n;
+        let gaps = Gaps { working, ..g };
+        let want = if held { [12, 0, 0] } else { [0, 0, 0] };
+        assert_eq!(asks(false, &gaps, &rungs_with(4), [0; 5], [10; 5]), want, "{n} working Gas Works");
+    }
     // The need and the supply at tide zero feed the same decision.
     let ne = need_effs(None, 1, 0);
     let s = supplies(&[0; 5], &ne);
