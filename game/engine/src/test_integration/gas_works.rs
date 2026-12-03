@@ -618,12 +618,9 @@ fn a_gas_works_stops_counting_24000_ticks_after_its_last_charge() {
     assert_eq!(stamp(&h, at), Some(s), "with no charge since (160 burn ticks were all it had)");
 }
 
-/// An early-Steady Village (its lower four rungs seeded Plentiful, Air seeded just short of turning, Life
-/// alive, a body in the footprint): Air's need is 6, so one Gas Works (3) leaves it short and asks 12 at a
-/// real recount, and Air holds; the second (6) meets it, ask 12 closes at the next recount and Air turns: a
-/// Town.
-#[test]
-fn one_gas_works_leaves_an_early_steady_village_short_and_two_make_a_town() {
+/// `plain()` grassed over, its lower four rungs seeded Plentiful, Air seeded just short of turning (one step of
+/// the rise with Air met) and Life alive: an early-Steady Village.
+fn early_steady_village() -> TestHost {
     let mut h = plain();
     for x in 24..60 {
         for z in 24..60 {
@@ -637,13 +634,21 @@ fn one_gas_works_leaves_an_early_steady_village_short_and_two_make_a_town() {
         for r in 0..4 {
             p.rungs[r] = RungState { progress: FULL, plentiful: true };
         }
-        // Just short of turning: one step of the rise with Air met.
         p.rungs[AIR] = RungState { progress: FULL - 50_000, plentiful: false };
         p.life = 1_000;
         p.life_known = true;
         p.was_alive = true;
     }
     assert_eq!(place(&h).stage(), Stage::Village);
+    h
+}
+
+/// An early-Steady Village (seeded as above) with a body in it: Air's need is 6, so one Gas Works (3) leaves it short and asks 12 at a
+/// real recount, and Air holds; the second (6) meets it, ask 12 closes at the next recount and Air turns: a
+/// Town.
+#[test]
+fn one_gas_works_leaves_an_early_steady_village_short_and_two_make_a_town() {
+    let mut h = early_steady_village();
     let need = |h: &TestHost| crate::places::step::need_effs(place(h).land, 2, h.server.world.places.lived_ticks)[AIR];
     let a = (38, Y, 36);
     gas_works_at(&mut h, a, vec![coal(4)]);
@@ -691,6 +696,74 @@ fn one_gas_works_leaves_an_early_steady_village_short_and_two_make_a_town() {
     );
     real_recount(&mut h);
     assert_eq!(place(&h).closed_asks & (1 << 12), 0, "the closed tick lasts one recount");
+}
+
+// ── A save whose clock fell back (S8a diff review, 1) ────────────────
+
+/// A save whose clock fell back between the Place's last recount and a later charge of both its Gas Works: the
+/// two stamps stand ahead of the saved counter, and both machines are unpowered. The restore clears both stamps
+/// AND the Place's recount, so the six Air cached at that recount is not carried into the reopened world: the
+/// first Places step after the real reopen recounts (Air 0, ask 12 shown again), and the Village, Air just short
+/// of turning, stays a Village. The folder opener the other native paths share (`save::load_world`, the same
+/// `places_save::restore`) leaves the recount due too.
+#[test]
+fn a_cleared_future_stamp_supplies_no_air_after_a_reopen() {
+    let _root = crate::save::WorldsRootGuard::new("gas-works-stale-air");
+    let mut h = early_steady_village();
+    let (a, b) = ((38, Y, 36), (42, Y, 36));
+    for c in [a, b] {
+        gas_works_at(&mut h, c, vec![coal(4)]);
+        until_charged(&mut h, c);
+    }
+    real_recount(&mut h);
+    assert_eq!(place(&h).capacity[AIR], 6, "two working Gas Works counted");
+    let counted = place(&h).counted_tick.expect("a recount");
+    // The damaged save: both charges stamped ahead of the clock it carries, the power off, Air just short.
+    let clock = h.server.tick_counter;
+    assert!(clock - counted < crate::places::step::RECOUNT_TICKS, "the cached count is still in date at the saved clock");
+    for c in [a, b] {
+        switch(&mut h, c);
+        set_stamp(&mut h, c, Some(clock + 5_000));
+    }
+    {
+        let p = h.server.world.places.places.get_mut(&KEY).expect("the Place");
+        p.rungs[AIR] = RungState { progress: FULL - 50_000, plentiful: false };
+        p.life = 1_000;
+        p.life_known = true;
+        p.was_alive = true;
+    }
+    h.server.try_save().expect("the world saves");
+    let name = h.server.world_name.clone();
+    let mut meta = crate::save::WorldMeta::new(&name);
+    meta.pace = 2;
+    meta.seed = 42;
+    meta.worldgen_version = h.server.world.generator.version();
+    crate::save::save_world_meta(&name, &meta).expect("the meta");
+
+    let mut back = TestHost::start_with(crate::test_harness::TestConfig { world_name: name.clone(), do_initial_load: true, ..Default::default() });
+    back.server.simulates_block_machines = true;
+    back.teleport_player(0, HOME);
+    assert_eq!((back.server.world.pace, back.server.tick_counter), (2, clock), "the pace and the saved clock");
+    for c in [a, b] {
+        assert_eq!(stamp(&back, c), None, "the future stamp at {c:?} cleared");
+        assert!(!crate::power::is_block_powered(&back.server.world, c), "and it stays unpowered");
+    }
+    assert_eq!(place(&back).counted_tick, None, "the restore made the Place's recount due");
+    real_step(&mut back);
+    let p = place(&back);
+    assert!(p.counted_tick.is_some_and(|t| t >= clock), "recounted at the first step after the reopen");
+    assert_eq!(p.capacity[AIR], 0, "no working Gas Works: no Air");
+    assert!(p.asks.contains(&12), "ask 12 is shown again: {:?}", p.asks);
+    for _ in 0..10 {
+        real_step(&mut back);
+    }
+    assert_eq!(place(&back).stage(), Stage::Village, "Air never turned on the stale count: {:?}", place(&back).rungs[AIR]);
+    assert!(!place(&back).rungs[AIR].plentiful);
+
+    let mut w = crate::world::World::new();
+    crate::save::load_world(&name, &mut w).expect("the folder opener");
+    assert_eq!(w.places.places[&KEY].counted_tick, None, "the folder opener: the recount is due");
+    assert_eq!(w.places.machines[&a].last_output_tick, None);
 }
 
 // ── A joiner's view (packet 80) ──────────────────────────────────────

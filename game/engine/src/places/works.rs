@@ -244,13 +244,21 @@ pub fn restore(world: &mut World, tick_counter: u64) -> (usize, usize) {
     // of the restored authority counter (Major 5 of the S8a plan review): the clock is restored before the
     // Places; `tick_counter` is the save's own (`WorldSave::clock`, 0 for an absent or invalid clock,
     // which is where the world's clock starts afresh).
+    // The Place standing over a cleared stamp has its recount made due (fix round of the S8a diff review, 1): its
+    // capacity cached at the last recount may have counted that charge, and a recount tick before the restored
+    // counter is still in date, so without this a nearly Plentiful Place could rise on Air no machine supplies.
     let now = tick_counter;
+    let mut cleared = Vec::new();
     for (cell, m) in world.places.machines.iter_mut().filter(|(_, m)| m.kind == GAS_WORKS_KIND) {
         m.timer = m.timer.min(GAS_WORKS_PERIOD - 1);
         if m.last_output_tick.is_some_and(|t| t > now) {
             log::warn!("places: cleared a Gas Works charge at {cell:?} stamped ahead of the restored clock ({:?} > {now})", m.last_output_tick);
             m.last_output_tick = None;
+            cleared.push(*cell);
         }
+    }
+    for cell in cleared {
+        mark_recount_due(world, cell);
     }
     let longest = longest_unit_burn_ticks();
     for entity in world.block_entities.values_mut() {

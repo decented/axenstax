@@ -67,7 +67,13 @@ Works block (blast-immune, not pushable, never fuel). The recipe card sits in St
   operator write, a Plan's settle, the restore) keeps both (`works::follow_block`). The fuel chest above spills nothing.
 - **Restore.** `works::restore(world, tick_counter)` (counter from the save's valid clock, else 0) clamps a Gas Works's
   timer to at most 1,999, clamps the burn of a Gas Works or Bloomery device to one coal's 4,800, and clears a Gas Works
-  stamp greater than the restored counter (logged). The mills' and Bloomery's future stamps are not cleared (T §15).
+  stamp greater than the restored counter (logged). Clearing a stamp also makes the recount of the Place standing over
+  it due (its `counted_tick` becomes `None`, as an edit of a Works block does): the capacity that Place cached at its
+  last recount may have counted that charge, and is not carried into the restored world (fix round of the S8a diff
+  review, 1; `a_cleared_future_stamp_supplies_no_air_after_a_reopen`). Every restore path runs this one function
+  (`places_save::restore`): the native open, the autosave, a server's open, the web archive and a handover. The mills'
+  and Bloomery's future stamps are not cleared (T §15). After a restore a cable-fed Gas Works may charge later than it
+  would have: the bound is T §15's.
 - **Hover.** A local seat reads "Gas Works — powered" or "Gas Works — unpowered"; a joined seat (no power sweep)
   reads "Gas Works" alone; under it, "Fuel goes in the chest above. It keeps the place's air."
 - **Numbers.** Layout revision 16 (footer 84, still 68 `WorldSave` fields), protocol 110. No new packet, field or
