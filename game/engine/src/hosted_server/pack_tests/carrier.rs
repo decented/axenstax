@@ -335,6 +335,40 @@ fn checkpoint_refuses_a_seat_with_an_open_carrier() {
     rig.apply(&deposited);
 }
 
+/// Codex carrier recheck (new issue), through the real legacy ingress: a
+/// window op reporting a boundary past every event sent must not let a later
+/// valve-forced grant pass the checkpoint before the client reports it. (Kept
+/// here, not in `test_integration/authority_checkpoint_carrier.rs`, because
+/// that file's `TestHost` has no hosted packet ingress.)
+#[test]
+fn checkpoint_refuses_a_forced_grant_after_a_future_window_op_report() {
+    let mut rig = Rig::new("carrier-ckpt-future", InventoryMode::Mirror);
+    let mut model = ClientModel::of(&rig, InventoryMode::Mirror);
+    let i = rig.joiner.i;
+    let on = rig.hs.server.players[i].inventory.auto_refill;
+    let op = |op_seq: u32, events_applied: u32, digest: u32| protocol::WindowOpPacket { op_seq, op: protocol::WireWindowOp::SetAutoRefill { on }, digest, events_applied, touched: Vec::new(), claims: Vec::new(), client_ok: true };
+    let future = rig.hs.server.players[i].window_events.last_number() + 50;
+    let packet = op(1, future, model.digest(&rig.hs.server.registry));
+    rig.joiner.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::WindowOp, &packet));
+    rig.hs.tick();
+    let now = rig.hs.server.tick_counter;
+    let seq = crate::window_events::queue(&mut rig.hs.server.players[i], crate::window_events::WindowEvent::Grant(ItemStack::new_block(block::STONE, 1)), now);
+    assert!(seq < future, "the grant is numbered below the earlier report");
+    crate::window_events::apply_overdue(&mut rig.hs.server.players[i], now + crate::window_events::EVENT_ACK_TIMEOUT_TICKS);
+    assert_eq!(rig.hs.server.players[i].window_events.waiting(), 0, "the valve applied it to the server's copy");
+    let _ = rig.hs.server.persist_authority();
+    match rig.hs.server.checkpoint() {
+        Err(crate::authority_checkpoint::CheckpointError::Unrestorable(why)) => assert!(why.contains("window events"), "{why}"),
+        other => panic!("the client still owes the forced grant, got {:?}", other.map(|b| b.len())),
+    }
+    assert!(model.w.inv.add_item(ItemStack::new_block(block::STONE, 1)).is_none(), "the client applies the grant");
+    let ack = op(2, seq, model.digest(&rig.hs.server.registry));
+    rig.joiner.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::WindowOp, &ack));
+    rig.hs.tick();
+    let _ = rig.hs.server.persist_authority();
+    rig.hs.server.checkpoint().expect("once the client reports it, the seat checkpoints");
+}
+
 /// Note 22 contract (server side): the client's held refill change, flushed
 /// at retirement BEFORE a press built in the same frame, is served first, so
 /// the press's digest (which covers the setting) matches: `Done`.

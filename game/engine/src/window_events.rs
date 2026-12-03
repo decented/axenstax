@@ -1776,6 +1776,25 @@ mod tests {
         assert!(!sp.window_events.has_unapplied(), "the client reported it applied");
     }
 
+    /// Codex carrier recheck (new issue): a reported boundary past the last
+    /// event sent applies everything sent, but records no more than that. A
+    /// grant sent afterwards and forced by the valve is still owed.
+    #[test]
+    fn a_report_past_the_last_sent_does_not_record_events_not_yet_issued() {
+        let mut sp = joiner();
+        queue(&mut sp, WindowEvent::Grant(bread(1)), 0);
+        queue(&mut sp, WindowEvent::Grant(bread(1)), 0);
+        apply_through(&mut sp, 99, 1);
+        assert_eq!(sp.window_events.waiting(), 0, "a number past the last applies them all");
+        assert_eq!(sp.window_events.client_through, sp.window_events.last_sent(), "bounded to the events issued");
+        let seq = queue(&mut sp, WindowEvent::Grant(bread(1)), 2);
+        apply_overdue(&mut sp, 2 + EVENT_ACK_TIMEOUT_TICKS);
+        assert_eq!(sp.window_events.waiting(), 0, "the valve applied it");
+        assert!(sp.window_events.has_unapplied(), "the earlier future report does not cover a later grant");
+        apply_through(&mut sp, seq, 3 + EVENT_ACK_TIMEOUT_TICKS);
+        assert!(!sp.window_events.has_unapplied(), "a valid report covers it");
+    }
+
     #[test]
     fn an_event_waits_until_the_client_says_it_applied_it() {
         let mut sp = joiner();
