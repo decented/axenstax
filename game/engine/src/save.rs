@@ -4971,11 +4971,10 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // are decoded and scrubbed into it ([`scrub_for_fork`]), one that does not decode cleanly is left out,
     // and so is every other copy of one (a quarantined `*.corrupt-*` copy, a stray
     // `world.dat*.tmp`). A copy that cannot be scrubbed is removed, never left playable with the lines in it.
-    copy_dir_filtered(&source_dir, &dest_dir, &["handover", crate::authority_checkpoint::RECORDS_DIR], &|rel| {
-        fork_leaves_out(&source_dir, rel)
-    })
-    .map_err(|e| format!("fork copy: {e}"))?;
-    if let Err(e) = scrub_for_fork(&source_dir, &dest_dir) {
+    // S11b G3a (S12a-02, fail closed): nothing else is copied raw. Only the files the fork recognises go over,
+    // each checked as what its name says ([`copy_recognised_for_fork`]); anything else is left out whatever its
+    // name or footer (a damaged, renamed backup of a save could hold a line's destination).
+    if let Err(e) = copy_recognised_for_fork(&source_dir, &dest_dir).and_then(|()| scrub_for_fork(&source_dir, &dest_dir)) {
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(format!("fork copy: {e}"));
     }
@@ -5049,20 +5048,85 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
 #[cfg(not(target_arch = "wasm32"))]
 const FORKED_SAVES: [&str; 2] = ["world.dat", "autosave/world.dat"];
 
-/// Tier 3 S12a (D14) — what a fork's raw copy leaves out (`rel` relative to the world folder `src`): the two
-/// save files (they reach the fork only through [`scrub_for_fork`]), every quarantined copy (`*.corrupt-*`) and
-/// any other save file beside them (`world.dat*`, a stray `.tmp` of one), none of which is decoded and
-/// scrubbed. S11b G1 (S12a-02): nor any other `.dat` but a joiner's record (`joiners/npub1….dat`), and no file
-/// whatever its name that ends in a world save's footer: a renamed backup of a save (`previous-save.dat`) could
-/// hold a line's destination.
+/// S11b G3a (S12a-02, fail closed) — the allow-list of a fork's raw copy: the files of the world folder `src`
+/// copied into the fork `dst` besides the two saves ([`scrub_for_fork`]) and `world_meta.json` (written new).
+/// Each is read once, bounded, and checked as what its name says before its bytes are written:
+/// - a chunk record `<cx>_<cy>_<cz>.chunk` in `chunks/`, `chunks.new/` (a first save cut short) or
+///   `autosave/chunks/` that decodes as one (`chunk_record::decode`);
+/// - a joiner's record `joiners/npub1….dat` that decodes as one (`JoinerSave::decode`);
+/// - `refused-marks.txt`, rewritten as the marks it lists (its comments stay behind).
+///
+/// Anything else is left out, whatever its name and whatever its footer: a renamed or damaged backup of a
+/// save, a quarantined copy, a stray temp file, a staged joiner record, the handover and authority records,
+/// a lock, a file this build does not know.
 #[cfg(not(target_arch = "wasm32"))]
-fn fork_leaves_out(src: &std::path::Path, rel: &std::path::Path) -> bool {
-    let name = rel.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-    let joiner_record = rel.parent() == Some(std::path::Path::new("joiners")) && name.starts_with("npub1") && name.ends_with(".dat");
-    name.contains(".corrupt-")
-        || name.starts_with("world.dat")
-        || (name.ends_with(".dat") && !joiner_record)
-        || !matches!(crate::save_format::file_footer_version(&src.join(rel)), Ok(None))
+fn copy_recognised_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    let is_chunk_name = |name: &str| {
+        name.strip_suffix(".chunk").is_some_and(|stem| {
+            let parts: Vec<&str> = stem.split('_').collect();
+            parts.len() == 3 && parts.iter().all(|p| p.parse::<i32>().is_ok())
+        })
+    };
+    for dir in ["chunks", STAGED_CHUNKS, "autosave/chunks"] {
+        for (name, bytes) in fork_files_in(&src.join(dir), crate::chunk_record::FREE_LEN as u64)? {
+            if is_chunk_name(&name) && crate::chunk_record::decode(&bytes).is_some() {
+                fork_write(&dst.join(dir).join(&name), &bytes)?;
+            } else {
+                log::warn!("fork: {dir}/{name} is not a chunk record, so it is left out of the copy");
+            }
+        }
+    }
+    for (name, bytes) in fork_files_in(&src.join("joiners"), crate::joiner_save::MAX_JOINER_SAVE_BYTES)? {
+        if name.starts_with("npub1") && name.ends_with(".dat") && crate::joiner_save::JoinerSave::decode(&bytes).is_ok() {
+            fork_write(&dst.join("joiners").join(&name), &bytes)?;
+        } else {
+            log::warn!("fork: joiners/{name} is not a joiner's record, so it is left out of the copy");
+        }
+    }
+    let refused = crate::refused_marks::path(src);
+    if refused.is_file() {
+        match crate::refused_marks::read(&refused) {
+            Ok(list) => fork_write(&crate::refused_marks::path(dst), list.to_text().as_bytes())?,
+            Err(why) => log::warn!("fork: {} can't be read ({why:?}), so it is left out of the copy", crate::refused_marks::FILE_NAME),
+        }
+    }
+    Ok(())
+}
+
+/// The plain files directly in `dir` (none if it is absent), each with its bytes; a file larger than `max` is
+/// read as no more than `max + 1` bytes (so it fails its check). Folders and links are skipped.
+#[cfg(not(target_arch = "wasm32"))]
+fn fork_files_in(dir: &std::path::Path, max: u64) -> Result<Vec<(String, Vec<u8>)>, String> {
+    use std::io::Read as _;
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        if !entry.file_type().map_err(|e| format!("{}: {e}", entry.path().display()))?.is_file() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+        let mut bytes = Vec::new();
+        fs::File::open(entry.path())
+            .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
+            .map_err(|e| format!("{}: {e}", entry.path().display()))?;
+        out.push((name, bytes));
+    }
+    Ok(out)
+}
+
+/// Write `bytes` at `path` in the fork, making its folder.
+#[cfg(not(target_arch = "wasm32"))]
+fn fork_write(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    write_atomic_nosync(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Tier 3 S12a (D14), S11b (S11-01, S12a-02, S12a-13; ruling R4) — the one fork scrub: write `src`'s

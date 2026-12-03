@@ -927,11 +927,7 @@ fn a_fork_leaves_out_a_renamed_backup_of_a_save() {
     std::fs::write(dir.join("backup.bak"), &lined).unwrap();
     std::fs::create_dir_all(dir.join("old")).unwrap();
     std::fs::write(dir.join("old").join("save.dat"), &lined).unwrap();
-    std::fs::create_dir_all(dir.join("chunks")).unwrap();
-    std::fs::write(dir.join("chunks").join("0_4_0.chunk"), b"chunk").unwrap();
-    std::fs::create_dir_all(dir.join("joiners")).unwrap();
-    let joiner = format!("{}.dat", crate::hosted_server::pubkey_to_npub(&[7; 32]));
-    std::fs::write(dir.join("joiners").join(&joiner), b"joiner").unwrap();
+    let joiner = recognised_world_files(&dir);
     save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
     let fork = save::fork_world("w", "W").expect("the world forks");
     for (path, bytes) in &every_file(&world_dir(&fork)) {
@@ -949,6 +945,65 @@ fn a_fork_leaves_out_a_renamed_backup_of_a_save() {
 /// S11b G1, S12a-13 — a fork's copy of a save takes its modification time from the same open file its bytes
 /// were read from: an autosave that replaces the source's `world.dat` between the read and the time lookup
 /// does not lend the older copied bytes its newer time.
+/// A real chunk record, a real joiner record and a refused-marks list beside the world's save in `dir` (the
+/// files a fork recognises and carries); returns the joiner record's file name.
+fn recognised_world_files(dir: &std::path::Path) -> String {
+    let mut chunk = crate::chunk::Chunk::new();
+    chunk.set(1, 1, 1, block::STONE);
+    std::fs::create_dir_all(dir.join("chunks")).unwrap();
+    std::fs::write(dir.join("chunks").join("0_4_0.chunk"), crate::chunk_record::encode(&chunk, None)).unwrap();
+    let mut s = crate::server::GameServer::new(1, "fork-joiner".into(), 42);
+    s.players[0].server_simulated = true;
+    s.players[0].verified_pubkey = Some([7; 32]);
+    s.players[0].enter_world();
+    let record = crate::joiner_save::JoinerSave::capture(&s.players[0], [1; 16]).encode().unwrap();
+    std::fs::create_dir_all(dir.join("joiners")).unwrap();
+    let joiner = format!("{}.dat", crate::hosted_server::pubkey_to_npub(&[7; 32]));
+    std::fs::write(dir.join("joiners").join(&joiner), record).unwrap();
+    let mark = format!("{}\n", hex::encode([0x5A; 32]));
+    std::fs::write(crate::refused_marks::path(dir), format!("# a note the host wrote\n{mark}")).unwrap();
+    joiner
+}
+
+/// S11b G3a, S12a-02 (fail closed) — a fork copies only the world files it recognises, each checked as what its
+/// name says (a chunk record, a joiner's record, the refused-marks list); anything else is left out whatever its
+/// name and whatever its footer: a damaged renamed backup of a save with no footer (`backup.bak`, cut inside its
+/// body, still holding a line's destination), the same bytes as a text file, under a chunk's name and under a
+/// joiner record's name. The recognised files still go over, and the refused-marks list keeps its marks only.
+#[test]
+fn a_fork_leaves_out_a_damaged_renamed_backup_with_no_footer() {
+    let _g = WorldsRootGuard::new("gates-fork-allow-list");
+    let s = owned_world_with_a_line("w");
+    let mut cut = bincode::serialize(&s).unwrap();
+    cut.truncate(cut.len() - 4);
+    assert!(holds(&cut, &ALICE), "the damaged backup holds the destination (positive control)");
+    assert_eq!(crate::save_format::split_save_footer(&cut).1, None, "and has no footer");
+    let dir = world_dir("w");
+    let joiner = recognised_world_files(&dir);
+    std::fs::write(dir.join("backup.bak"), &cut).unwrap();
+    std::fs::write(dir.join("notes.txt"), &cut).unwrap();
+    std::fs::write(dir.join("chunks").join("9_4_9.chunk"), &cut).unwrap();
+    std::fs::create_dir_all(dir.join("autosave").join("chunks")).unwrap();
+    std::fs::write(dir.join("autosave").join("chunks").join("bak.chunk"), &cut).unwrap();
+    let fake = format!("{}.dat", crate::hosted_server::pubkey_to_npub(&[8; 32]));
+    std::fs::write(dir.join("joiners").join(&fake), &cut).unwrap();
+    save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
+    let fork = save::fork_world("w", "W").expect("the world forks");
+    let fd = world_dir(&fork);
+    for (path, bytes) in &every_file(&fd) {
+        assert!(!holds(bytes, &ALICE), "no persona in the fork's {}", path.display());
+    }
+    for rel in ["backup.bak", "notes.txt", "chunks/9_4_9.chunk", "autosave/chunks/bak.chunk"] {
+        assert!(!fd.join(rel).exists(), "{rel} is left out");
+    }
+    assert!(!fd.join("joiners").join(&fake).exists(), "a joiner's name over other bytes is left out");
+    assert!(fd.join("world.dat").exists(), "the world's own save goes over, scrubbed");
+    assert!(fd.join("chunks/0_4_0.chunk").exists(), "its chunks go over");
+    assert!(fd.join("joiners").join(&joiner).exists(), "and its joiners' records");
+    let refused = std::fs::read_to_string(crate::refused_marks::path(&fd)).expect("the refused marks go over");
+    assert_eq!(refused.trim(), hex::encode([0x5A; 32]), "as the marks alone");
+}
+
 #[test]
 fn a_fork_copy_keeps_the_time_of_the_bytes_it_copied() {
     let _g = WorldsRootGuard::new("gates-fork-same-open");

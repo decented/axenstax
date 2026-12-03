@@ -123,6 +123,11 @@ impl Refused {
         Refused { lines }
     }
 
+    /// The list as the file holds it: one line per refusal, in order (no comment, no unread line).
+    pub fn to_text(&self) -> String {
+        self.lines.iter().map(|r| r.line() + "\n").collect()
+    }
+
     /// The lines, in the file's order.
     pub fn lines(&self) -> &[Refusal] {
         &self.lines
