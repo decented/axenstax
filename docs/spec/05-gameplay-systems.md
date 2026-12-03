@@ -292,7 +292,7 @@ Movement is **predicted on the client and validated on the server**.
 
 **One table** (`keybindings.rs`) is the only source of truth for what a key or mouse button does:
 
-- **`Action`**: one per control, 61 in all (50 rebindable). Each has a stable string id (`"drop"`, `"hotbar_1"`), a name for the Settings list, one **context**, a default binding and a fixed flag. Persistence uses the id, never the enum's position.
+- **`Action`**: one per control, 62 in all (51 rebindable; the 62nd, `grapple` on G, Tier 3 S8g). Each has a stable string id (`"drop"`, `"hotbar_1"`), a name for the Settings list, one **context**, a default binding and a fixed flag. Persistence uses the id, never the enum's position.
 - **`Binding`**: a **physical** key (`KeyCode`, the key's position: a binding captured on AZERTY is the key the player pressed) or one of five mouse buttons (Left, Right, Middle, Back = "Mouse 4", Forward = "Mouse 5"). A key outside the table's named set (`KEY_TABLE`: letters, digits, punctuation, Space, Tab, Enter, Backspace, Caps Lock, both Shifts, Ctrls and Alts, arrows, the edit block and the numpad) can't be bound. Labels are the US-layout names of the key positions ("Q", "Left Shift", "Mouse 4").
 - **`Bindings`**: the defaults with the player's overrides applied, answering `action_for(context, binding)` and `binding_for(action)`.
 
@@ -316,6 +316,68 @@ Movement is **predicted on the client and validated on the server**.
 
 **Shown keys follow the bindings.** The controls card and the H help sheet (`controls.rs`) show each row's static text while its actions have their defaults (the shipped card is unchanged) and build the text from the live labels once one is rebound. Short hints use the plain modifier names ("Shift", "Ctrl", "Alt" for the left-hand keys). The in-game hints that name a rebindable key read it live: the plan ghost line, both Workshop edit hints, the skin paint panel's key labels, the objective panel and Satoshi's intro card ("Press H…"), the Trial-start and Satoshi toasts, the Wardrobe adoption line, the furnace ("Press E or Esc to close"; the inventory key closes the furnace whatever it is bound to), the Rig Studio and Challenges panels, and the Settings zoom and free-look labels. Still static: the trial briefings in `scenario.rs`, the loading-screen tips (`assets/loading_tips.json`, also read by the website's loading screen), the `/scenario` chat reply, and the inventory screen's fixed chords (Shift-click, Alt-click lock, U for uses).
 
+
+### 1.10 The Grappling Hook (Tier 3 S8g-1, local; 2026-12-03)
+
+**Why (owner).** "The creativity and flexibility of flying and building in Creative, while being bound by physics." A
+rope, not a rod and not a jetpack: it can only hang you from something solid, and every speed it allows is capped.
+Design record: internal `work/tier3/s8b/design-session.md`; plan `s8g-plan-draft2.md`. Owner calls (binding): off-hand
+only; never wears; a taut catch saves you from fall damage; G fires and lets go, Space reels in, Shift reels out;
+damage keeps you on the rope.
+
+**The item.** `ToolType::GrapplingHook` (appended, variant 14, tool wire byte 14 `GRAPPLING_HOOK_WIRE`), "Grappling
+Hook", one tier (`ToolMaterial::Wood` by convention), stack 1, durability 1 that never wears (`Tool::use_tool` returns
+early, as for the Spyglass). Workbench column: Iron Ingot / Rope / Copper Ingot. `/give grappling_hook` (alias
+`grapple`). In the main hand it is a bare hand (no use, no raise; `hands::non_mob_use` false) and G answers "Hold it in
+your off-hand (F)".
+
+**Controls.** `Action::Grapple` (id `grapple`, default G, Gameplay, rebindable). G stays the Workshop's Pick colour:
+in the Workshop (and an avatar paint session, the Director, any screen, chat or the pause) a grapple press is dropped.
+Touch: a Grapple button above Zoom, shown and hit-tested only while a hook is in the off-hand. Gamepad: D-pad up in
+play (menus keep D-pad navigation). Space reels in and Shift reels out while hanging; they keep their own meaning on
+the ground, on a ladder, in water and in flight.
+
+**Firing (`grapple::fire`).** From the eye along the look, at most `RANGE` = 24 blocks (exactly 24 holds). The ray
+passes every non-solid block (air, water, smoke, torches, flowers, crops, rails, ladders) and stops at the first solid
+block id (metadata ignored: doors hook open or shut; glass and leaves hook). Entities are never tested. A cell in an
+unloaded column stops it as a miss, and so does a ray that starts inside a solid block (no face). The rope stores the
+cell and face; the anchor is derived, the middle of the struck face (`cell + 0.5 + 0.5 * normal`). The length is the
+hand-to-anchor distance (`HAND` = 1.2 above the feet), clamped to `MIN_LEN` 1 ..= `MAX_LEN` 26.
+
+**The step (`Player::tick`, in this order).** 1. Edges: a release lets go, then a fire hooks fresh (a fire with a rope
+out lets go and refires). Noclip (Spectator) holds no rope. 2. The anchor holds while its column is loaded and its cell
+solid (sampled each step: a break and a re-place in one tick keeps the rope). 3. Reel, on the air path only (not on the
+ground, not flying, not in water, not on a ladder): Space alone `REEL_IN` 0.15/step (3 b/s), Shift alone `REEL_OUT`
+0.2/step, both or neither nothing; clamped 1..=26. The jump step from the ground does not reel. 4. The movement path,
+unchanged (its caps for guard, sighting and sprint stand). 5. The constraint (`grapple::constrain`): if moving would take
+the hand beyond the length, only the outward radial part of the velocity is removed (the tangent is kept exactly); in
+the air a stretched rope pulls back `min(stretch, PULL_MAX 0.25)` per step; on the ground it is a leash only (no pull, so
+it never drags a sneaking player over an edge), and the outward part is taken across the floor only (the horizontal
+direction from the anchor), so gravity along a slanted rope never slides a standing body toward the anchor; an attached airborne body moves at most `ROPE_CAP` 0.9 b/step (18 b/s,
+scaled uniformly). The sneak ledge guard runs again after the constraint (a deviation from the plan, which had the
+radial removal able to undo it). 6. Integrate. 7. The rope breaks when the hand ends more than `CUT_SLACK` 2.0 past the
+length (exactly 2.0 holds). 8. Fall: a step whose rope was taut zeroes `fall_distance` before the landing check, so a
+taut catch saves you (owner call 3); a slack rope saves nothing, and a fall after a release counts from the release.
+
+**Local authorisation.** A press is latched per seat by the frame path (`PlayerSlot::grapple_edge`) only in play, and
+taken by the first fixed step after it (kept over a zero-step frame, once in a catch-up frame). The step resolves it
+(`grapple::resolve_edge`): with a rope out it lets go; with none it fires if the seat may (hook in the off-hand, not
+seated, not dead, not Spectator, not joined). A rope on a seat that may not hold one is let go at the step and at every
+frame, so the hook leaving the off-hand and coming back between two steps stays cut. Also let go: death, respawn, mount,
+a night in bed, `/tp`, waypoints (command and map), trial and island moves, the Place-trial rewind, Spectator, world
+load / entry / start and handover adopt (`Player::cut_rope` beside each `reset_fall`). Q (the main item), damage and
+opening a screen keep it (owner call 5).
+
+**Disabled when joined (S8g-1).** A joined client never latches: a press shows "The grappling hook works in your own
+worlds for now." Nothing is on the wire: `PlayerIntent::from_input_packet` sets both edges false, so a joiner's server
+body and its prediction never hold a rope. A host's own local seats (LAN host, `--solo-hosted`, split-screen) are
+trusted local bodies and can grapple; their joiners see the body move but no rope (known gap until S8g-2, which adds
+the input bits, echo, peer ropes, reach contract and checkpoint record).
+
+**Survival bounds (measured, `grapple_tests::route_*`).** Flat ground and open sky: no anchor, no gain. A cliff: the
+climb is at most 3 b/s with no step faster than the cap, and a release at the top rises at most 6.3 above the anchor.
+A line of trunks: peak speed at most the cap, height at most the trunks' tops + 6.3. The loaded edge: nothing hooks
+across it, and a rope to a column that leaves lets go.
 ---
 
 ## 2. Block Interaction

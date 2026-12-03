@@ -160,6 +160,8 @@ wgpu surface built on it becomes invalid. Desktop and web never revoke a window.
 
 Wooden fence posts draw a quarter-block upright in their own plank texture, with two rails per connected side. Adjacent fence posts and gates connect across wood species. The open space between rails leaves neighbouring faces visible. The local animal Lead uses lit rope segments from the handler or post to the animal.
 
+**Grappling rope (Tier 3 S8g-1).** Every local seat with a rope out draws one in every local viewport's entity pass (`fishing_view::grapple_vertices`): twelve rope-textured segments (`TEX_ITEM_ROPE`, 0.05 thick) from the off-hand point (`eye - right * 0.32 + forward * 0.43 - 0.42 Y`, the Lead's hand point on the left) to the anchor, with a small iron box for the hook at the end, lit at the anchor. Taut it is straight; slack it sags by half the spare rope (at most 3). For the 4 ticks after a fire (`grapple::FLIGHT_TICKS`, `PlayerSlot::grapple_flight`) the rope reaches only part way, interpolated by the tick fraction: presentation only, the rope exists on the firing step. Peers' ropes are not drawn yet (S8g-2). The held hook (`held_tool_model`, `ToolType::GrapplingHook`) is a brass reel and trim with a rope coil, a steel shank and prongs; a dropped hook draws as the tier cube.
+
 
 ### 2.1 Mesh Scope
 
