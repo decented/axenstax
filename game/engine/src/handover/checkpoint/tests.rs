@@ -1864,6 +1864,94 @@ pub(crate) fn a_handed_over_plan_is_presettled_by_the_successor() {
     assert!(done.leftovers.is_empty(), "nothing is returned: {:?}", done.leftovers);
 }
 
+// ── Tier 3 S7: a crew's build through a handover, and the bounded decode of field 64 ──
+
+/// Tier 3 S7 (T §8, test T7a) — a crew's build under way is packed with its crew row (field 64) and the
+/// successor's working copy, loaded the way a world is loaded, keeps the row and resumes the build at four
+/// cells a beat. Called by `test_integration::crews::a_checkpoint_and_a_handover_resume_a_crew_at_its_pace`.
+pub(crate) fn a_handed_over_crew_resumes_at_its_pace() {
+    use crate::block::STONE;
+    use crate::plan::{CapturedCell, ConstructionAnchorData, PlanData};
+    let t = Temp::new();
+    let f = Fixture::new();
+    let anchor = (400, 63, 420);
+    let mut design = PlanData::debug_3x3_stone();
+    (design.width, design.depth, design.height) = (10, 1, 1);
+    design.cells = (0..10u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: STONE }).collect();
+    let mut world = World::new();
+    world.pace = 2;
+    world.set_block(anchor.0, anchor.1, anchor.2, crate::block::DIRT);
+    world.construction_anchors.insert(
+        anchor,
+        ConstructionAnchorData {
+            plan: design,
+            rotations: 0,
+            anchor,
+            placed_index: 0,
+            locked_materials: vec![crate::item::ItemStack::new_block(STONE, 10)],
+            is_creative_build: false,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    );
+    world.places.crews.insert(anchor);
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0);
+    let record = crate::save::build_world_save(&world, std::slice::from_ref(&slot), 42, &[], &[], None, None).expect("the handover's record");
+    let mut save = neutral_save(42);
+    save.construction_anchors = record.construction_anchors;
+    save.places = record.places;
+    assert_eq!(save.places.as_ref().map(|p| p.crews.clone()), Some(vec![anchor]), "the pack carries the row");
+    let meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    let packed = pack(
+        CheckpointSource { meta: &meta, save: &save, world: &world, disk_chunks: None, exhibit_dir: None, participants: &[] },
+        f.binding(vec![]),
+        &t.0,
+    )
+    .unwrap();
+    let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+    feed(&mut import, packed.archive());
+    let receipt = import.complete(0, &mut import::NoFault).unwrap();
+    let _root = crate::save::WorldsRootGuard::new("s7-handover-crew");
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+    copy_tree(&receipt.working_world(), &crate::save::world_dir("s7-successor"));
+    let mut back = World::new();
+    crate::save::load_world_writing_nothing("s7-successor", &mut back).expect("the working copy loads");
+    // The pace is the world meta's; the successor runs this world at the source's pace.
+    back.pace = 2;
+    assert!(back.places.crews.contains(&anchor), "the successor keeps the crew row");
+    let step = crate::plan::tick_build_reporting(&mut back, anchor);
+    assert!(step.crew, "the successor's first beat is the crew's");
+    assert_eq!(back.construction_anchors[&anchor].placed_index, 4, "four cells on it");
+}
+
+/// Tier 3 S7 (test T7b) — the handover's bounded `world.dat` decode (`bounded_decode::world`), for a test outside
+/// this module.
+pub(crate) fn bounded_world_decode(bytes: &[u8]) -> Result<WorldSave> {
+    super::bounded_decode::world(bytes)
+}
+
+/// Does the handover's bounded decode refuse `bytes`?
+pub(crate) fn bounded_world_decode_refuses(bytes: &[u8]) -> bool {
+    bounded_world_decode(bytes).is_err()
+}
+
+/// The neutral `WorldSave` a handover's pack holds, for a test outside this module.
+pub(crate) fn neutral_save_for_tests(seed: u32) -> WorldSave {
+    neutral_save(seed)
+}
+
 // ── Tier 3 S6a F2b: the keep (WorldSave field 65) through the packer and the importer ──
 
 /// The `i`th full-size kept body: an award just under 1 MiB whose lineage hashes do not compress.

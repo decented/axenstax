@@ -876,3 +876,159 @@ fn a_piston_displaced_paid_plank_and_a_cut_save_make_two_from_one_known_limit() 
     assert_eq!(in_row, 2, "the replay stamped both paid cells");
     assert_eq!(total, 3, "KNOWN LIMIT: three paid planks from the two units locked (two from one)");
 }
+
+// ── Tier 3 S7 (T §8, test T12): the cut matrix's rows at the crew's pace ──
+
+/// The Place's founder, who has a member row: the crew rows' starter.
+const FOUNDER: AuthorKey = AuthorKey::Local(0);
+
+/// A start by the founder, granted the place's crew, as a seat's Auto start makes it (`plan::start_build`, the
+/// starter key, `places::crews::grant_after_start`), with `bag` to lock from.
+fn start_crewed(h: &mut TestHost, design: PlanData, anchor: Cell, bag: &[ItemStack]) -> Inventory {
+    let mut inv = Inventory::new();
+    for s in bag {
+        assert!(inv.add_item(s.clone()).is_none());
+    }
+    let reg = crate::block::BlockRegistry::new();
+    plan::start_build(&mut h.server.world, &reg, "survival", design, 0, anchor, &mut inv, &ELSEWHERE).expect("the start locks the paid cells");
+    h.server.world.authors.set_starter(anchor, Some(&FOUNDER));
+    assert!(crate::places::crews::grant_after_start(&mut h.server.world, anchor, Some(&FOUNDER)), "the founder's build has a crew");
+    inv
+}
+
+/// One machine beat of the production phase (`GameServer::tick`): ticks until the build's cursor moves; the
+/// cursor after it (the plan's length once completed).
+fn crew_beat(h: &mut TestHost, anchor: Cell, len: usize) -> usize {
+    h.server.simulates_block_machines = true;
+    let at = |h: &TestHost| h.server.world.construction_anchors.get(&anchor).map_or(len, |d| d.placed_index);
+    let before = at(h);
+    for _ in 0..4 {
+        h.tick(1);
+        if at(h) != before {
+            return at(h);
+        }
+    }
+    panic!("no beat in four ticks");
+}
+
+fn hearths_on_ground(h: &TestHost) -> u32 {
+    h.server
+        .ecs
+        .query::<&ItemEntity>()
+        .iter()
+        .filter_map(|(_, it)| matches!(it.stack.item, Item::Block(b) if b == block::HEARTH).then_some(u32::from(it.stack.count)))
+        .sum()
+}
+
+/// T12a — a crew's beat across the Place's edge, mixed free and paid: the two-paid row (three free inside, two
+/// paid outside) stamps four cells on its first beat, the three free ones free and the first paid one with a
+/// locked unit; the last beat the second. Two paid planks from the two units, nothing on the ground or in the
+/// bag, no free bit on a paid cell.
+#[test]
+fn a_crews_mixed_beat_across_a_place_edge_conserves_every_unit() {
+    let _root = WorldsRootGuard::new("s7-cut-mixed");
+    let row = Row::TwoPaid;
+    let mut h = free_world();
+    let e = edge(&h);
+    let anchor = prepare(&mut h, e - row.free(), row.len());
+    let cells: Vec<Cell> = (0..row.len()).map(|dx| (anchor.0 + dx, Y, Z)).collect();
+    let bag = start_crewed(&mut h, row.plan(), anchor, &[ItemStack::new_block(PLANK, 2)]);
+    assert_eq!((locked(&h.server.world, anchor), planks_in(&bag)), (2, 0));
+    assert_eq!(crew_beat(&mut h, anchor, cells.len()), 4, "four cursor entries on the first beat");
+    let states: Vec<_> = cells.iter().map(|c| state(&h.server.world, *c)).collect();
+    assert_eq!(states, vec![(PLANK, true), (PLANK, true), (PLANK, true), (PLANK, false), (block::AIR, false)]);
+    assert_eq!(locked(&h.server.world, anchor), 1, "one unit for the one paid cell");
+    run_to_completion(&mut h, anchor, "mixed").expect("completes");
+    assert_eq!((paid_standing(&h.server.world, &cells), ground(&h), bag_of(&h)), (2, 0, 0), "no double debit, no double spill");
+}
+
+fn bag_of(h: &TestHost) -> u32 {
+    planks_in(&h.server.players[0].inventory)
+}
+
+/// T12b — a protected skip in a crew's beat: a Plan's Hearth cell is never stamped (T §7.5), costs nothing and
+/// comes back with the leftovers; the rest of the beat is stamped as usual.
+#[test]
+fn a_crews_beat_skips_a_protected_cell_at_no_cost() {
+    let _root = WorldsRootGuard::new("s7-cut-skip");
+    let mut h = free_world();
+    let e = edge(&h);
+    let len = 5;
+    let anchor = prepare(&mut h, e - 3, len);
+    let cells: Vec<Cell> = (0..len).map(|dx| (anchor.0 + dx, Y, Z)).collect();
+    let mut design = Row::TwoPaid.plan();
+    design.cells[1].block_id = block::HEARTH;
+    let _bag = start_crewed(&mut h, design, anchor, &[ItemStack::new_block(PLANK, 2), ItemStack::new_block(block::HEARTH, 1)]);
+    let hearth_locked = |h: &TestHost| {
+        h.server.world.construction_anchors.get(&anchor).map_or(0, |d| {
+            d.locked_materials.iter().filter(|s| matches!(s.item, Item::Block(b) if b == block::HEARTH)).map(|s| u32::from(s.count)).sum::<u32>()
+        })
+    };
+    assert_eq!((locked(&h.server.world, anchor), hearth_locked(&h)), (2, 1));
+    assert_eq!(crew_beat(&mut h, anchor, len as usize), 4);
+    let states: Vec<_> = cells.iter().map(|c| state(&h.server.world, *c)).collect();
+    assert_eq!(states, vec![(PLANK, true), (block::AIR, false), (PLANK, true), (PLANK, false), (block::AIR, false)], "the Hearth cell is skipped");
+    assert_eq!((locked(&h.server.world, anchor), hearth_locked(&h)), (1, 1), "the skip took nothing");
+    run_to_completion(&mut h, anchor, "skip").expect("completes");
+    assert_eq!((paid_standing(&h.server.world, &cells), ground(&h), hearths_on_ground(&h)), (2, 0, 1), "two planks stand, the Hearth comes back once");
+}
+
+/// T12c — a cut and a reload with a crew's paid cell already standing: the session's first beat stamped the
+/// first paid plank (one unit left), the next save is cut after the chunk files, so the reload has the old
+/// record (both units locked, the crew row). The restore presettles the standing paid plank (one unit), the
+/// crew row comes back, and the build ends at the crew's pace with two paid planks from two units.
+#[test]
+fn a_cut_save_mid_crew_presettles_the_standing_paid_cell_once() {
+    let _root = WorldsRootGuard::new("s7-cut-reload");
+    let row = Row::TwoPaid;
+    let mut h = free_world();
+    let e = edge(&h);
+    let anchor = prepare(&mut h, e - row.free(), row.len());
+    let cells: Vec<Cell> = (0..row.len()).map(|dx| (anchor.0 + dx, Y, Z)).collect();
+    let _bag = start_crewed(&mut h, row.plan(), anchor, &[ItemStack::new_block(PLANK, 2)]);
+    let name = h.server.world_name.clone();
+    save_whole(&mut h, "crew cut");
+    assert_eq!(crew_beat(&mut h, anchor, cells.len()), 4);
+    assert_eq!(state(&h.server.world, cells[3]), (PLANK, false), "the first paid plank stands");
+    save_cut(&mut h, "crew cut");
+    drop(h);
+    let mut h = reload(&name, Mode::Normal, "crew cut");
+    assert!(h.server.world.places.crews.contains(&anchor), "the crew row came back with the old record");
+    assert_eq!(h.server.world.construction_anchors[&anchor].placed_index, 0, "the old record's cursor");
+    assert_eq!(locked(&h.server.world, anchor), 1, "the restore presettled the standing paid plank's unit");
+    assert_eq!(crew_beat(&mut h, anchor, cells.len()), 4, "the crew's pace after the reload");
+    assert_eq!(locked(&h.server.world, anchor), 1, "the presettled cells took nothing more");
+    run_to_completion(&mut h, anchor, "crew cut").expect("completes");
+    let states: Vec<_> = cells.iter().map(|c| state(&h.server.world, *c)).collect();
+    assert_eq!(
+        states,
+        vec![(PLANK, true), (PLANK, true), (block::ARCHITECT_PLAQUE, false), (PLANK, false), (PLANK, false)],
+        "the free cells free, the plaque on the centre cell, the paid cells paid"
+    );
+    assert_eq!((paid_standing(&h.server.world, &cells), ground(&h), bag_of(&h)), (2, 0, 0), "two from two");
+}
+
+/// T12d — slip: a crew's build of four free cells and nothing locked, its Place no longer plentiful before the
+/// first beat. The crew keeps four a beat; every formerly free destination is now paid with no locked unit,
+/// so it is skipped and costs nothing: four cursor entries, no block, no debit, nothing on the ground.
+#[test]
+fn a_slipped_crews_beat_skips_formerly_free_cells_with_no_unit() {
+    let _root = WorldsRootGuard::new("s7-cut-slip");
+    let mut h = free_world();
+    let e = edge(&h);
+    let len = 6;
+    let anchor = prepare(&mut h, e - 10, len);
+    let cells: Vec<Cell> = (0..len).map(|dx| (anchor.0 + dx, Y, Z)).collect();
+    let mut design = Row::OnePaid.plan();
+    design.width = len as u8;
+    design.cells = (0..len as u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK }).collect();
+    let _bag = start_crewed(&mut h, design, anchor, &[]);
+    assert_eq!(locked(&h.server.world, anchor), 0, "every cell was free at the start");
+    rungs(&mut h, false);
+    assert!(!free_here(&h.server.world, cells[0], PLANK), "slipped: nothing is free now");
+    assert_eq!(crew_beat(&mut h, anchor, cells.len()), 4, "the crew keeps four cursor entries");
+    assert!(cells[..4].iter().all(|c| state(&h.server.world, *c) == (block::AIR, false)), "all four skipped");
+    assert_eq!(locked(&h.server.world, anchor), 0);
+    run_to_completion(&mut h, anchor, "slip").expect("completes");
+    assert_eq!((paid_standing(&h.server.world, &cells), ground(&h), bag_of(&h)), (0, 0, 0));
+}

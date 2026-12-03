@@ -5392,13 +5392,20 @@ impl super::GameState {
         }
         // Living world S2 — whoever starts a build is its author: the key is kept
         // beside the anchor, so a reload mid-build still credits them.
+        let mut crewed = false;
         if res.is_ok() {
             let starter = self.author_for_seat(pidx);
             self.world.authors.set_starter((anchor[0], anchor[1], anchor[2]), starter.as_ref());
+            // Tier 3 S7 (T §8) — the place's crew, decided here on the committed start (the panel's line
+            // was advisory), in the same call and world.
+            crewed = crate::places::crews::grant_after_start(&mut self.world, (anchor[0], anchor[1], anchor[2]), starter.as_ref());
         }
         if pidx == 0 {
             self.toast = Some((
                 match res {
+                    Ok(_) if crewed => {
+                        format!("Building «{}» with the place's crew…", crate::display_text::sanitise_line(&plan.name))
+                    }
                     Ok(_) => format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)),
                     Err(e) => e.keep_words().unwrap_or("Couldn't build that here.").to_string(),
                 },
@@ -5409,6 +5416,15 @@ impl super::GameState {
         if pidx == 0 {
             self.capture_cursor();
         }
+    }
+
+    /// Tier 3 S7 (T §8) — the Plan Build panel's crew line for seat `pidx` at `anchor` (none while joined:
+    /// joined Crews wait for S6b).
+    pub(crate) fn build_choice_crew_line(&self, pidx: usize, anchor: [i32; 3]) -> Option<&'static str> {
+        if self.joined() {
+            return None;
+        }
+        crate::places::crews::panel_line(&self.world, (anchor[0], anchor[1], anchor[2]), self.author_for_seat(pidx).as_ref())
     }
 
     /// C3b-2-fix (M1) — may player `pidx`'s `hand` spend one of what it holds
@@ -20622,12 +20638,15 @@ impl super::GameState {
             } else if let Some((plan, anchor, rot, quote)) = pending_build.clone() {
                 // Guided build-along — "how do you want this built?" choice.
                 let quote_line = (!self.is_creative).then(|| crate::plan_ui::ghost_price_line(&quote, &self.registry));
+                // Tier 3 S7 (T §8) — the crew line, read now for this seat at the destination anchor.
+                let crew_line = self.build_choice_crew_line(pidx, anchor);
                 let choice = crate::hud_ui::draw_build_choice(
                     &self.renderer.egui.ctx,
                     &screen.viewport,
                     pidx,
                     &plan.name,
                     quote_line.as_deref(),
+                    crew_line,
                 );
                 match choice {
                     crate::hud_ui::BuildChoice::Auto => {
