@@ -1345,8 +1345,9 @@ capability boundary, as in the world-chat foundation doc §3.3.
 - **Chat.** `ChatAnyone` exists as a capability and verifier but has no admin line or request, because the server caps
   every remote seat at `Approved` until grants travel on the wire. A modified build ignores all of this.
 
-**Not built here:** the whole-computer record's writer, travelled grants and guests (S15), and the railway, Plans-in and
-guest limits' readers (S11, S12, S15; the limits are only stored).
+**Not built here:** the whole-computer record's writer, travelled grants and guests (S15), and the guest limit's reader (S15; that
+limit is only stored). The railway limit is read since S12a (`join_rules.rs`) and the Plans-in limit since S11
+(`plan_file_action.rs`).
 
 ---
 

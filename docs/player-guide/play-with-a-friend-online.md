@@ -73,7 +73,7 @@ needs the same things.
 - Your "Your relays" lists (Settings → Online) share at least one relay.
 - Each of you leaves an **empty cart** at the start of your own run-up. You arrive
   on foot with no cart, so that cart is how you ride home.
-- If a grown-up runs your computer, railway travel has to be switched on for you.
+- If a grown-up runs your computer, they must have said yes to this friend, and must not have turned railway travel off.
 
 **Build your arch**
 
