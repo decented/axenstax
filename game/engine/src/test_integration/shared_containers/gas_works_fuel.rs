@@ -180,6 +180,87 @@ fn standalone_lent_and_dedicated_each_charge_once_per_cycle_on_their_own_order()
         }
         assert_eq!((stamp(rig.world_ref(), g), timer(rig.world_ref(), g), burn(rig.world_ref(), g)), (Some(charged), 0, 160), "{why}: resting");
         rig.assert_lockstep(0, &format!("{why}: after the charge"));
+        // The second cycle (S8a diff review, 3): nine more planks while it rests; it resumes on the step at age
+        // 12,000 and charges again at age 13,996, once, on this execution's own order.
+        rig.world().chest_at_mut(cell(up(g))).expect("the fuel chest").slots[0] = Some(planks(9));
+        let (from, from_tick) = (phases(&rig), rig.hs.server.tick_counter);
+        let mut again = None;
+        for _ in 0..14_100 {
+            rig.tick();
+            if stamp(rig.world_ref(), g) != Some(charged) {
+                again = stamp(rig.world_ref(), g);
+                break;
+            }
+        }
+        let again = again.unwrap_or_else(|| panic!("{why}: a second charge"));
+        assert_eq!(again, charged + 12_000 + 1_996, "{why}: the second charge at age 13,996");
+        assert_eq!(rig.hs.server.tick_counter, again, "{why}: stamped on the tick it charged");
+        if let (Some(a), Some(b)) = (from, phases(&rig)) {
+            assert_eq!(b - a, (again - from_tick) / MACHINE_BEAT, "{why}: one machine phase a step through the rest");
+        }
+        let left = burn(rig.world_ref(), g) + 240 * units(rig.world_ref(), up(g), &plank());
+        assert_eq!((timer(rig.world_ref(), g), left), (0, 160 + 9 * 240 - 2_000), "{why}: the second 2,000 burn ticks");
+        rig.assert_lockstep(0, &format!("{why}: after the second charge"));
+    }
+}
+
+/// The tick of the first draw after the Lever is thrown, counted on a fresh rig of the kind `make` builds (fresh
+/// rigs of one kind run alike), with one coal in the chest and nothing burning.
+fn ticks_to_first_draw(make: impl Fn() -> Rig) -> usize {
+    let mut rig = make();
+    let g = gas_works_cell(&rig);
+    gas_works_in(rig.world(), g, &[coal(1)], false);
+    rig.open(0, up(g));
+    lever(rig.world(), g, true);
+    for n in 1..=2 * MACHINE_BEAT as usize {
+        rig.tick();
+        if units(rig.world_ref(), up(g), &coal_item()) == 0 {
+            return n;
+        }
+    }
+    panic!("no draw within two machine steps");
+}
+
+/// Same-beat order (S8a diff review, 3), the Mirror half; the Strict half on a real client is in
+/// `hosted_server/c3d_bloomery_client_tests.rs`. The chest holds the last coal and nothing burns; the joiner's
+/// take of it is sent so it lands in the very tick whose machine step draws it. A dedicated server runs inbound
+/// clicks before the machine: the take wins, the coal is in the joiner's bag on both copies and nothing burns. A
+/// lending host runs the early machine phase before the inbound pass: the draw wins, the coal is in the burn
+/// bank, and the take is corrected to nothing. One coal either way, never two and never none.
+#[test]
+fn a_take_of_the_last_coal_on_the_draw_beat_follows_each_executions_order() {
+    let kinds: [(&str, fn() -> Rig, fn() -> Rig); 2] = [
+        ("dedicated", || Rig::dedicated("gas-works-last-probe", 1), || Rig::dedicated("gas-works-last", 1)),
+        ("lent", || Rig::lent("gas-works-last-probe"), || Rig::lent("gas-works-last")),
+    ];
+    for (why, probe, make) in kinds {
+        let n = ticks_to_first_draw(probe);
+        let mut rig = make();
+        let g = gas_works_cell(&rig);
+        gas_works_in(rig.world(), g, &[coal(1)], false);
+        rig.open(0, up(g));
+        lever(rig.world(), g, true);
+        for _ in 1..n {
+            rig.tick();
+        }
+        assert_eq!((units(rig.world_ref(), up(g), &coal_item()), bought(rig.world_ref(), g)), (1, 0), "{why}: the draw is the next tick's");
+        assert_eq!(mirror_slot(&rig, 0, 0), Some(coal(1)), "{why}: the joiner sees the last coal");
+        let eye = rig.eye(0);
+        assert_eq!(rig.cs[0].click(ContainerClick::Withdraw { slot: 0, all: true }, eye), ClickResult::Done);
+        rig.cs[0].flush();
+        rig.tick();
+        rig.tick();
+        rig.report(0);
+        let w = rig.world_ref();
+        assert_eq!(units(w, up(g), &coal_item()), 0, "{why}: the chest is empty");
+        let (bag, copy) = (rig.cs[0].count(&coal_item()), server_units(&rig, 0, &coal_item()));
+        if why == "dedicated" {
+            assert_eq!((bag, copy, bought(w, g)), (1, 1, 0), "{why}: the take was first; nothing burns");
+        } else {
+            assert_eq!((bag, copy, bought(w, g)), (0, 0, 4_800), "{why}: the draw was first; the coal is in the burn bank");
+        }
+        assert_eq!(mirror_slot(&rig, 0, 0), None, "{why}: the joiner's view of the chest");
+        assert_eq!(rig.world_total(&coal_item(), up(g)), (bag, bag), "{why}: the client and the server agree");
     }
 }
 

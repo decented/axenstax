@@ -2922,6 +2922,80 @@ fn game_harness_a_gas_works_charges_once_per_cycle_through_the_client_in_both_ro
         assert_eq!((chest_units(&hg, fuel, &plank), gas_works_state(&hg, at)), (0, (160, 0, Some(stamp))), "{why}: nine planks, 160 left");
         hg.logical_ticks(400);
         assert_eq!(gas_works_state(&hg, at), (160, 0, Some(stamp)), "{why}: resting");
+        // The second cycle (S8a diff review, 3): nine more planks while it rests; it charges again at age 13,996.
+        hg.state.world.chest_at_mut(fuel).expect("the fuel chest").slots[0] = Some(ItemStack::new_block(block::OAK_PLANKS, 9));
+        let mut again = None;
+        for _ in 0..14_000 {
+            hg.logical_ticks(1);
+            if gas_works_state(&hg, at).2 != Some(stamp) {
+                again = gas_works_state(&hg, at).2;
+                break;
+            }
+        }
+        let again = again.unwrap_or_else(|| panic!("{why}: a second charge"));
+        assert_eq!(again, stamp + 12_000 + 1_996, "{why}: the second charge at age 13,996");
+        let (burn, timer, _) = gas_works_state(&hg, at);
+        assert_eq!((timer, burn + 240 * chest_units(&hg, fuel, &plank)), (0, 160 + 9 * 240 - 2_000), "{why}: the second 2,000 burn ticks");
+    }
+}
+
+/// When a charge lands on a recount tick, each local execution counts it on its own order (S8a diff review, 3):
+/// standalone (and the web build, which runs the same client tick) recounts the Places BEFORE the machine phase,
+/// so that recount still reads Air 0 and the charge first counts at the following recount; `--solo-hosted` runs
+/// the machine at the authority's early boundary and the Places later in its window, so the same recount reads
+/// Air 3. Seat 0 stands in a founded Place; the Gas Works inside it is unpowered with its timer at 1,999 and coal
+/// burning, its Lever thrown just before the step tick, and the Place's recount made due on that step.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_charge_on_a_recount_tick_counts_on_each_executions_order() {
+    use crate::places::state::Rung;
+    let air = Rung::Air.index();
+    for routing in both_routings() {
+        let why = format!("{routing:?}");
+        let (mut hg, feet) = boot(&format!("gas-works-recount-{routing:?}").to_lowercase(), routing);
+        let hearth = [feet[0], feet[1], feet[2] - 3];
+        hold(&mut hg, 0, hearth_stack(1));
+        place_hearth_by_click(&mut hg, 0, hearth);
+        let key = key_of(hearth);
+        assert!(place_of(&hg, hearth).is_some(), "{why}: a Place was founded");
+        let cell = [feet[0] + 2, feet[1], feet[2] - 2];
+        let at = (cell[0], cell[1], cell[2]);
+        stocked_gas_works_in(&mut hg.state.world, cell, None);
+        let lever = (at.0 + 1, at.1, at.2);
+        hg.state.world.power_device_at_mut(lever).expect("the Lever").on = false;
+        {
+            let w = &mut hg.state.world;
+            w.places.machines.get_mut(&at).expect("its record").timer = crate::places::works::GAS_WORKS_PERIOD - 1;
+            w.power_device_at_mut(at).expect("its device").fuel = Some(crate::furnace::FurnaceData { fuel_ticks_remaining: 4_800, ..Default::default() });
+        }
+        // Two ticks before a step tick (no machine beat falls between: beats are every 4 ticks, steps every 20).
+        while hg.state.tick_counter % 20 != 18 {
+            hg.logical_ticks(1);
+        }
+        assert_eq!(gas_works_state(&hg, at).2, None, "{why}: unpowered, no charge yet");
+        hg.state.world.power_device_at_mut(lever).expect("the Lever").on = true;
+        hg.state.world.places.places.get_mut(&key).expect("the Place").counted_tick = None;
+        let mut on = None;
+        for _ in 0..3 {
+            hg.logical_ticks(1);
+            if let Some(s) = gas_works_state(&hg, at).2 {
+                on = Some(s);
+                break;
+            }
+        }
+        let s = on.unwrap_or_else(|| panic!("{why}: the charge on the step tick"));
+        let p = place_of(&hg, hearth).expect("the Place");
+        assert_eq!(p.counted_tick, Some(s), "{why}: the recount and the charge fell on one tick");
+        let want = if routing == LocalRouting::Standalone { 0 } else { 3 };
+        assert_eq!(p.capacity[air], want, "{why}: the recount on the charge tick reads Air {want}");
+        // The following recount counts it on both.
+        let recount = s + crate::places::step::RECOUNT_TICKS;
+        while hg.state.tick_counter < recount + 20 {
+            hg.logical_ticks(1);
+        }
+        let p = place_of(&hg, hearth).expect("the Place");
+        assert!(p.counted_tick.is_some_and(|t| t >= recount), "{why}: recounted again");
+        assert_eq!(p.capacity[air], 3, "{why}: the following recount counts the charge");
     }
 }
 
