@@ -334,6 +334,8 @@ pub fn all_tool_combos() -> Vec<(ToolType, ToolMaterial)> {
     out.push((ToolType::Shield, ToolMaterial::Wood));
     // pt1124 (0.2.43) — the Spyglass.
     out.push((ToolType::Spyglass, ToolMaterial::Wood));
+    // Tier 3 S8g — the Grappling Hook.
+    out.push((ToolType::GrapplingHook, ToolMaterial::Wood));
     out
 }
 
@@ -862,6 +864,7 @@ mod tests {
             ToolType::Slingshot,
             ToolType::DraftingStamp,
             ToolType::Spyglass,
+            ToolType::GrapplingHook,
         ] {
             assert!(
                 entries
@@ -880,7 +883,8 @@ mod tests {
         // (Wood) = 32 (2026-06-18: +3 single-tier utility tools).
         // 33 as of the off-hand release (slice 5): + Shield(Wood).
         // 34 as of pt1124 (0.2.43): + Spyglass(Wood).
-        assert_eq!(combos.len(), 34);
+        // 35 as of Tier 3 S8g: + GrapplingHook(Wood).
+        assert_eq!(combos.len(), 35);
         assert!(combos.contains(&(ToolType::Pickaxe, ToolMaterial::Satori)));
         assert!(combos.contains(&(ToolType::Bow, ToolMaterial::Wood)));
         assert!(combos.contains(&(ToolType::FlintAndSteel, ToolMaterial::Iron)));

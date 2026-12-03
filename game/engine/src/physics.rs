@@ -151,6 +151,11 @@ pub struct Player {
     /// W2 — the landing produced this tick, if any; taken by
     /// `survival::tick_player_survival`.
     pub pending_landing: Option<Landing>,
+    /// Tier 3 S8g — the grappling hook's rope, when one is out (`grapple.rs`). Body state:
+    /// never saved (a load starts with none), let go by [`Self::cut_rope`] at every transition
+    /// that ends the hang (death, respawn, a seat, a teleport, Spectator, the hook leaving the
+    /// off-hand, a world change). S8g-1: only a local seat's body ever holds one.
+    pub rope: Option<crate::grapple::Rope>,
 }
 
 impl Player {
@@ -164,7 +169,14 @@ impl Player {
             sprint_boots_mult: 1.0,
             fall_distance: 0.0,
             pending_landing: None,
+            rope: None,
         }
+    }
+
+    /// Tier 3 S8g — let go of the rope, if any (plan §4: called at each transition's commit).
+    /// The fall is left alone: it counts on from the last taut step.
+    pub fn cut_rope(&mut self) {
+        self.rope = None;
     }
 
     /// W2 — forget any fall in progress (respawn, mounting a cart, a
@@ -206,16 +218,56 @@ impl Player {
             }
         }
 
+        // Tier 3 S8g (plan §3) — the grappling hook. Step 1, the edges (authorised by the
+        // caller): let go first, then a fire drops any rope and hooks fresh. Spectator
+        // passes through blocks and holds no rope.
+        if input.grapple_release || mode.noclip() {
+            self.rope = None;
+        }
+        if input.grapple_fire && !mode.noclip() {
+            self.rope = None;
+            self.rope = crate::grapple::fire(self.eye_pos(), camera.forward(), self.pos, world, registry);
+        }
+        // Step 2, the anchor: an unloaded or no longer solid anchor lets go.
+        if self.rope.is_some_and(|r| !crate::grapple::anchor_holds(&r, world, registry)) {
+            self.rope = None;
+        }
+        // Step 3, the reel: only on the air path (not standing, swimming, climbing or flying).
+        if let Some(rope) = self.rope.as_mut() {
+            let (fx, fy, fz) = (self.pos.x.floor() as i32, self.pos.y.floor() as i32, self.pos.z.floor() as i32);
+            let air_path = !self.on_ground
+                && !self.flying
+                && !world.is_water(fx, fy, fz)
+                && !world.is_climbable(fx, fy, fz);
+            if air_path {
+                rope.length = crate::grapple::reel(rope.length, input.jump_held, input.sneak);
+            }
+        }
+
         // W2 — foot height before this tick's move, for fall tracking.
         let pre_y = self.pos.y;
 
         // The movement paths below compute `self.velocity` ONLY — they never
         // write `self.pos`. Integration is done once, below, in collision-safe
         // sub-steps (see `integrate_substepped`).
+        // S8g step 4: the movement path runs unchanged, with every existing cap.
         if self.flying {
             self.tick_flying(input, camera);
         } else {
             self.tick_survival(input, camera, world, registry);
+        }
+
+        // S8g step 5, the constraint: a rope, not a rod. On the ground the sneak ledge guard
+        // runs again after it, so the rope never undoes it.
+        let mut taut = false;
+        if let Some(rope) = self.rope.as_mut() {
+            let (v, t) = crate::grapple::constrain(self.pos, self.velocity, rope, self.on_ground);
+            self.velocity = v;
+            rope.taut = t;
+            taut = t;
+            if input.sneak && self.on_ground && !self.flying && !self.in_water {
+                self.ledge_guard(world, registry);
+            }
         }
 
         // Spectator noclip: skip collision so the player passes through blocks
@@ -227,14 +279,26 @@ impl Player {
             self.integrate_substepped(world, registry);
         }
 
-        self.track_fall(pre_y, world, mode);
+        // S8g step 7: pushed more than CUT_SLACK past its length (a shove, a teleport), the
+        // rope breaks. Movement and gravity alone never stretch it.
+        if self.rope.is_some_and(|r| crate::grapple::breaks(crate::grapple::stretch(self.pos, &r))) {
+            self.rope = None;
+        }
+
+        // S8g step 8: a rope still out that pulled this step arrests the fall (owner call 3).
+        let caught = taut && self.rope.is_some();
+        self.track_fall(pre_y, world, mode, caught);
     }
 
     /// W2 — fall-distance bookkeeping (Spec 05 §1.5). Flight, noclip,
     /// swimming and ladders reset the fall; downward motion while airborne
     /// accumulates; touching ground (or splashing into water) emits a
     /// [`Landing`] and resets. The damage itself is `survival::fall_damage`.
-    fn track_fall(&mut self, pre_y: f32, world: &World, mode: crate::play_mode::PlayMode) {
+    ///
+    /// Tier 3 S8g — `caught`: a taut rope held the body this step, so the fall so far is
+    /// forgotten before the landing check (a catch arrests a fall at any speed). A slack rope
+    /// is no catch.
+    fn track_fall(&mut self, pre_y: f32, world: &World, mode: crate::play_mode::PlayMode, caught: bool) {
         if self.flying || mode.noclip() || self.in_water {
             self.fall_distance = 0.0;
             return;
@@ -259,6 +323,9 @@ impl Player {
         let dy = pre_y - self.pos.y;
         if dy > 0.0 {
             self.fall_distance += dy;
+        }
+        if caught {
+            self.fall_distance = 0.0;
         }
         if world.is_water(fx, fy, fz) {
             self.emit_landing(crate::block::WATER);
@@ -508,28 +575,34 @@ impl Player {
         // below the feet — reliable because Y-collision snaps pos.y to the block
         // top each tick.
         if input.sneak && self.on_ground {
-            let half_w = PLAYER_WIDTH / 2.0;
-            let support_y = self.pos.y.floor() as i32 - 1;
-            let has_support = |x: f32, z: f32| {
-                let min_x = (x - half_w).floor() as i32;
-                let max_x = (x + half_w).floor() as i32;
-                let min_z = (z - half_w).floor() as i32;
-                let max_z = (z + half_w).floor() as i32;
-                (min_x..=max_x)
-                    .any(|bx| (min_z..=max_z).any(|bz| world.is_solid(bx, support_y, bz, registry)))
-            };
-            let new_x = self.pos.x + self.velocity.x;
-            let new_z = self.pos.z + self.velocity.z;
-            if !has_support(new_x, self.pos.z) {
-                self.velocity.x = 0.0;
-            }
-            if !has_support(self.pos.x, new_z) {
-                self.velocity.z = 0.0;
-            }
+            self.ledge_guard(world, registry);
         }
 
         // No `pos` write: `tick` integrates the velocity in collision-safe
         // sub-steps (`integrate_substepped`).
+    }
+
+    /// #2 — the sneak ledge guard: zero each horizontal velocity component that would carry the
+    /// whole hitbox off every supporting block (per axis, so you can still slide along an edge).
+    fn ledge_guard(&mut self, world: &World, registry: &BlockRegistry) {
+        let half_w = PLAYER_WIDTH / 2.0;
+        let support_y = self.pos.y.floor() as i32 - 1;
+        let has_support = |x: f32, z: f32| {
+            let min_x = (x - half_w).floor() as i32;
+            let max_x = (x + half_w).floor() as i32;
+            let min_z = (z - half_w).floor() as i32;
+            let max_z = (z + half_w).floor() as i32;
+            (min_x..=max_x)
+                .any(|bx| (min_z..=max_z).any(|bz| world.is_solid(bx, support_y, bz, registry)))
+        };
+        let new_x = self.pos.x + self.velocity.x;
+        let new_z = self.pos.z + self.velocity.z;
+        if !has_support(new_x, self.pos.z) {
+            self.velocity.x = 0.0;
+        }
+        if !has_support(self.pos.x, new_z) {
+            self.velocity.z = 0.0;
+        }
     }
 
     fn tick_flying(&mut self, input: &PlayerIntent, camera: &Camera) {

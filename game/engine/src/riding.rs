@@ -287,6 +287,7 @@ pub fn pin(mount_pos: Vec3, body: &mut Player) -> Vec3 {
     body.on_ground = false;
     // A ride is not a fall: getting off must not land one begun before.
     body.reset_fall();
+    body.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
     eye
 }
 

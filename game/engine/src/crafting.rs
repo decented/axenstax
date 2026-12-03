@@ -81,6 +81,12 @@ pub enum ToolType {
     /// at sneak speed (`spyglass.rs`). It never wears ([`Tool::use_tool`]).
     /// APPEND ONLY: saves store the variant index (wire tool byte 13).
     Spyglass,
+    /// Tier 3 S8g — the Grappling Hook. Single-tier (`ToolMaterial::Wood` by convention).
+    /// Held in the OFF-hand, G fires it into a solid block and you hang on the rope; Space
+    /// reels in, Shift reels out, G lets go (`grapple.rs`). In the main hand it never fires
+    /// and works as a bare hand. It never wears ([`Tool::use_tool`]).
+    /// APPEND ONLY: saves store the variant index (wire tool byte 14).
+    GrapplingHook,
 }
 
 /// Off-hand release (slice 5) — Shield durability. 336 uses, Minecraft's
@@ -92,6 +98,10 @@ pub const SHIELD_DURABILITY: u16 = 336;
 /// ([`Tool::use_tool`] leaves it alone, on every copy), so this only gives it
 /// a value to serialise like any tool, and no durability bar ever shows.
 pub const SPYGLASS_DURABILITY: u16 = 1;
+
+/// Tier 3 S8g — the Grappling Hook's durability. It never wears (owner call 2: from any use,
+/// [`Tool::use_tool`] leaves it alone), so this only gives it a value to serialise.
+pub const GRAPPLING_HOOK_DURABILITY: u16 = 1;
 
 /// Single-tier durability for `FlintAndSteel`. Mirrors Minecraft's 65
 /// uses; lives separate from `max_durability` so the per-tier ladder
@@ -145,6 +155,7 @@ impl Tool {
             ToolType::DraftingStamp => DRAFTING_STAMP_DURABILITY,
             ToolType::Shield => SHIELD_DURABILITY,
             ToolType::Spyglass => SPYGLASS_DURABILITY,
+            ToolType::GrapplingHook => GRAPPLING_HOOK_DURABILITY,
             _ => max_durability(material),
         };
         Self { tool_type, material, durability }
@@ -167,15 +178,16 @@ impl Tool {
             ToolType::DraftingStamp => DRAFTING_STAMP_DURABILITY,
             ToolType::Shield => SHIELD_DURABILITY,
             ToolType::Spyglass => SPYGLASS_DURABILITY,
+            ToolType::GrapplingHook => GRAPPLING_HOOK_DURABILITY,
             _ => max_durability(self.material),
         }
     }
 
-    /// Wear the tool by one use. A Spyglass never wears (mining or hitting
-    /// with one costs it nothing); every copy (client, server, the joiner
+    /// Wear the tool by one use. A Spyglass and a Grappling Hook never wear (mining,
+    /// hitting or firing with one costs it nothing); every copy (client, server, the joiner
     /// shadow) wears through here or `inventory::use_tool_cell`, which calls it.
     pub fn use_tool(&mut self) -> bool {
-        if self.tool_type == ToolType::Spyglass {
+        if matches!(self.tool_type, ToolType::Spyglass | ToolType::GrapplingHook) {
             return false;
         }
         if self.durability > 0 {
@@ -299,6 +311,8 @@ impl Tool {
             (_, ToolType::Shield) => "Shield",
             // pt1124 (0.2.43) — the Spyglass, single-tier.
             (_, ToolType::Spyglass) => "Spyglass",
+            // Tier 3 S8g — the Grappling Hook, single-tier.
+            (_, ToolType::GrapplingHook) => "Grappling Hook",
         }
     }
 
@@ -2607,6 +2621,11 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
         if col == [CraftSlot::Block(block::GLASS), copper, copper] {
             return Some(ItemStack::new_tool(Tool::new(ToolType::Spyglass, ToolMaterial::Wood)));
         }
+        // Tier 3 S8g — the Grappling Hook: an iron hook on top, a rope, a copper reel at the
+        // bottom, a column at the workbench → 1 hook. Any column of the grid.
+        if col == [iron, CraftSlot::Material(MaterialId::Rope), copper] {
+            return Some(ItemStack::new_tool(Tool::new(ToolType::GrapplingHook, ToolMaterial::Wood)));
+        }
         // Spec 37 Market Bell: iron / iron / plank column. Distinct
         // from Village Bell (stick middle) — the double-iron reads as
         // a heftier "market" bell.
@@ -4560,6 +4579,74 @@ mod tests {
         assert_eq!(card.output.count, 1);
         assert!(is_spyglass(match_recipe(&card.example_grid)));
         assert!(card.usage.is_some_and(|u| u.contains("right-click")), "the card says how to use it");
+    }
+
+    /// Tier 3 S8g — the Grappling Hook: an iron ingot over rope over a copper ingot, one
+    /// column at the workbench, in any column; the recipes that share those cells still make
+    /// what they made.
+    fn is_hook(s: Option<ItemStack>) -> bool {
+        matches!(s, Some(ItemStack { item: Item::Tool(t), count: 1 }) if t.tool_type == ToolType::GrapplingHook && t.durability == GRAPPLING_HOOK_DURABILITY)
+    }
+
+    #[test]
+    fn recipe_crafts_and_consumes_and_existing_recipes_kept() {
+        let iron = CraftSlot::Material(MaterialId::IronIngot);
+        let rope = CraftSlot::Material(MaterialId::Rope);
+        let copper = CraftSlot::Material(MaterialId::CopperIngot);
+        let string = CraftSlot::Material(MaterialId::String);
+        let stick = CraftSlot::Material(MaterialId::Stick);
+        let plank = CraftSlot::Block(block::OAK_PLANKS);
+        for col in 0..3 {
+            assert!(is_hook(match_recipe(&spyglass_column(col, [iron, rope, copper]))), "column {col}");
+        }
+        assert!(!is_hook(match_recipe(&spyglass_column(1, [copper, rope, iron]))), "the iron hook goes on top");
+        assert!(!is_hook(match_recipe(&spyglass_column(1, [iron, string, copper]))), "rope, not string");
+        let mut row = empty_grid();
+        row[1] = [iron, rope, copper];
+        assert!(!is_hook(match_recipe(&row)), "a row is not a column");
+        // Neighbours kept: the Lead, the Village Bell, the Spyglass.
+        assert_eq!(match_recipe(&spyglass_column(0, [rope, string, string])).map(|s| s.item), Some(Item::Material(MaterialId::Lead)));
+        assert_eq!(match_recipe(&spyglass_column(2, [iron, stick, plank])).map(|s| s.item), Some(Item::Block(block::VILLAGE_BELL)));
+        assert!(is_spyglass(match_recipe(&spyglass_column(1, [CraftSlot::Block(block::GLASS), copper, copper]))));
+        // The card crafts it at the workbench and consumes one of each.
+        let cards = crate::crafting_catalogue::all_cards();
+        let card = cards
+            .iter()
+            .find(|c| matches!(&c.output.item, Item::Tool(t) if t.tool_type == ToolType::GrapplingHook))
+            .expect("a grappling hook card");
+        assert_eq!(card.station, crate::crafting_catalogue::CraftStation::Workbench, "three tall");
+        assert!(is_hook(match_recipe(&card.example_grid)));
+        let mut need: Vec<(Item, u8)> = card.ingredients.iter().map(|s| (s.item.clone(), s.count)).collect();
+        need.sort_by_key(|(i, _)| format!("{i:?}"));
+        let mut want = vec![(Item::Material(MaterialId::CopperIngot), 1), (Item::Material(MaterialId::IronIngot), 1), (Item::Material(MaterialId::Rope), 1)];
+        want.sort_by_key(|(i, _)| format!("{i:?}"));
+        assert_eq!(need, want, "one iron ingot, one rope, one copper ingot");
+        assert!(card.usage.is_some_and(|u| u.contains("off-hand") && u.contains('G')), "the card says how to use it");
+    }
+
+    /// Owner call 2 — the hook never wears, from any use: mining or hitting with it in the
+    /// main hand goes through `use_tool` like any tool and costs nothing; firing touches no
+    /// item at all (the step reads the off-hand, never wears it).
+    #[test]
+    fn never_wears_from_melee_mining_firing() {
+        let mut t = Tool::new(ToolType::GrapplingHook, ToolMaterial::Wood);
+        assert_eq!(Item::Tool(t).max_stack(), 1);
+        assert_eq!(t.max_durability(), GRAPPLING_HOOK_DURABILITY);
+        assert_eq!(t.name(), "Grappling Hook");
+        for _ in 0..500 {
+            assert!(!t.use_tool());
+        }
+        assert_eq!(t.durability, GRAPPLING_HOOK_DURABILITY);
+        let mut cell = Some(ItemStack::new_tool(t));
+        let _ = crate::inventory::use_tool_cell(&mut cell);
+        assert_eq!(cell, Some(ItemStack::new_tool(t)), "the cell rule keeps it whole");
+        // In the main hand it digs and hits as a bare hand: no block calls it its tool, and
+        // its melee is the fist's.
+        for b in [block::STONE, block::DIRT, block::OAK_LOG, block::GRAVEL] {
+            assert_eq!(break_time_ticks(b, Some(&t)), break_time_ticks(b, None), "block {b}");
+        }
+        assert_eq!(t.attack_damage(), Tool::new(ToolType::Shears, ToolMaterial::Wood).attack_damage());
+        assert_eq!(t.attack_damage(), 1.0);
     }
 
     #[test]

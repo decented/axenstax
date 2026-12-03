@@ -342,6 +342,7 @@ impl crate::GameState {
         self.players[0].player.pos = spawn;
         self.players[0].player.velocity = glam::Vec3::ZERO;
         self.players[0].player.reset_fall();
+        self.players[0].player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
     }
 
     /// Per tick, while a scenario with `Place` leaves runs (see [`step`]).

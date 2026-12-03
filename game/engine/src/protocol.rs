@@ -5795,13 +5795,15 @@ mod oc_wire_tests {
                 T::DraftingStamp => 11,
                 T::Shield => 12,
                 T::Spyglass => 13,
+                T::GrapplingHook => 14,
             }
         }
         let all = [
             T::Pickaxe, T::Axe, T::Sword, T::Shovel, T::Bow, T::Hoe, T::FlintAndSteel,
             T::Shears, T::FishingRod, T::Slingshot, T::Eraser, T::DraftingStamp, T::Shield, T::Spyglass,
+            T::GrapplingHook,
         ];
-        let mut seen = [false; 14];
+        let mut seen = [false; 15];
         let mut bytes = std::collections::HashSet::new();
         for t in all {
             seen[place(t)] = true;
@@ -5824,7 +5826,7 @@ mod oc_wire_tests {
             }
         }
         assert!(seen.iter().all(|s| *s), "every tool type is listed");
-        assert_eq!(bytes.len(), 14, "one byte per type, whatever the material");
+        assert_eq!(bytes.len(), 15, "one byte per type, whatever the material");
         // Not a tool: no tool byte. An empty hand: the empty pair.
         for item in [crate::item::Item::Block(crate::block::TORCH), crate::item::Item::Material(crate::item::MaterialId::Stick)] {
             let wire = HeldWire::of(Some(&item));

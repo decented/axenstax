@@ -136,6 +136,7 @@ impl Command for WaypointCommand {
                     slot.player.velocity = Vec3::ZERO;
                     // W2 — a teleport is not a fall.
                     slot.player.reset_fall();
+                    slot.player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
                     ctx.success(format!("Teleported to '{name}'"));
                     CommandResult::Success
                 } else {

@@ -1,0 +1,828 @@
+//! Tier 3 S8g-1 — the grappling hook's rules, pure and through the real step
+//! (`Player::tick`). Names follow plan `s8g-plan-draft2.md` §14.
+
+use super::*;
+use crate::block::{self, BlockRegistry};
+use crate::camera::Camera;
+use crate::physics::Player;
+use crate::play_mode::PlayMode;
+use crate::player_intent::PlayerIntent;
+use crate::world::World;
+use glam::{IVec3, Vec3};
+
+/// A stone floor at y=63 over x -40..=56, z -8..=8 (columns -3..=3 by -1..=0 all loaded).
+fn floored() -> (World, BlockRegistry) {
+    let mut world = World::new();
+    for x in -40..=56 {
+        for z in -8..=8 {
+            world.set_block(x, 63, z, block::STONE);
+        }
+    }
+    (world, BlockRegistry::new())
+}
+
+fn cam(yaw: f32, pitch: f32) -> Camera {
+    let mut c = Camera::new(Vec3::ZERO, 1.0);
+    c.yaw = yaw;
+    c.pitch = pitch;
+    c
+}
+
+/// A camera looking along `dir` (`camera::forward_from` inverted).
+fn cam_along(dir: Vec3) -> Camera {
+    let d = dir.normalize();
+    cam((-d.x).atan2(-d.z), d.y.asin())
+}
+
+fn step(p: &mut Player, i: &PlayerIntent, c: &Camera, w: &World, r: &BlockRegistry) {
+    p.tick(i, c, w, r, PlayMode::Survival);
+}
+
+fn idle() -> PlayerIntent {
+    PlayerIntent::default()
+}
+
+fn fire_in() -> PlayerIntent {
+    PlayerIntent { grapple_fire: true, ..Default::default() }
+}
+
+/// A rope to the bottom face of `cell`, its length the current hand distance (`slack` added).
+fn rope_down(p: &Player, cell: IVec3, slack: f32) -> Rope {
+    let mut r = Rope { cell, face: 3, length: 0.0, taut: false };
+    r.length = (p.pos + HAND - r.anchor()).length() + slack;
+    r
+}
+
+/// A body hanging still, taut, 8 blocks under the bottom face of (0, 90, 0).
+fn hanging() -> (World, BlockRegistry, Player) {
+    let (mut w, r) = floored();
+    w.set_block(0, 90, 0, block::STONE);
+    let mut p = Player::new(Vec3::new(0.5, 90.0 - 8.0 - HAND.y, 0.5));
+    p.rope = Some(rope_down(&p, IVec3::new(0, 90, 0), 0.0));
+    for _ in 0..3 {
+        step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    }
+    (w, r, p)
+}
+
+// ── Firing (plan §2) ────────────────────────────────────────────────────────
+
+#[test]
+fn fire_hooks_exact_cell_face_length() {
+    let (mut w, r) = floored();
+    let east = Vec3::X;
+    // A hit at exactly 24.0 from the eye holds: eye x = 0.0, cell x = 24's west face.
+    w.set_block(24, 70, 0, block::STONE);
+    let eye = Vec3::new(0.0, 70.5, 0.5);
+    let foot = eye - Vec3::new(0.0, 1.62, 0.0);
+    let rope = fire(eye, east, foot, &w, &r).expect("24.0 holds");
+    assert_eq!((rope.cell, rope.face, rope.taut), (IVec3::new(24, 70, 0), 1, false));
+    assert_eq!(rope.anchor(), Vec3::new(24.0, 70.5, 0.5));
+    assert_eq!(rope.length, (rope.anchor() - (foot + HAND)).length());
+    // 24.01 misses.
+    let eye_far = Vec3::new(-0.01, 70.5, 0.5);
+    assert_eq!(fire(eye_far, east, eye_far - Vec3::Y * 1.62, &w, &r), None, "24.01 misses");
+    // The nearer of two solids takes the hook; the farther alone too.
+    w.set_block(10, 70, 0, block::OAK_LOG);
+    assert_eq!(fire(eye, east, foot, &w, &r).map(|r| r.cell), Some(IVec3::new(10, 70, 0)));
+    w.set_block(10, 70, 0, block::AIR);
+    w.set_block(24, 70, 0, block::AIR);
+    w.set_block(20, 70, 0, block::STONE);
+    assert_eq!(fire(eye, east, foot, &w, &r).map(|r| r.cell), Some(IVec3::new(20, 70, 0)));
+    // Looking down at the floor: the top face.
+    let down = fire(Vec3::new(0.5, 66.0, 0.5), -Vec3::Y, Vec3::new(0.5, 64.38, 0.5), &w, &r).unwrap();
+    assert_eq!((down.cell, down.face), (IVec3::new(0, 63, 0), 2));
+    assert_eq!(down.anchor(), Vec3::new(0.5, 64.0, 0.5));
+}
+
+#[test]
+fn fire_passes_each_nonsolid_separately() {
+    for b in [block::WATER, block::TORCH, block::CORNFLOWER, block::WHEAT_STAGE_3, crate::rail::TRACK, block::CAMPFIRE_SMOKE, block::TALL_GRASS] {
+        let (mut w, r) = floored();
+        assert!(!r.is_solid(b), "{b} is not solid");
+        w.set_block(5, 70, 0, b);
+        w.set_block(10, 70, 0, block::STONE);
+        let eye = Vec3::new(0.5, 70.5, 0.5);
+        let rope = fire(eye, Vec3::X, eye - Vec3::Y * 1.62, &w, &r);
+        assert_eq!(rope.map(|r| r.cell), Some(IVec3::new(10, 70, 0)), "the hook passes block {b} to the stone");
+    }
+    // A solid that is see-through still takes it (glass, leaves), and a door open or shut.
+    for b in [block::GLASS, block::OAK_LEAVES, block::OAK_DOOR] {
+        let (mut w, r) = floored();
+        w.set_block(5, 70, 0, b);
+        w.set_block(10, 70, 0, block::STONE);
+        let eye = Vec3::new(0.5, 70.5, 0.5);
+        assert_eq!(fire(eye, Vec3::X, eye - Vec3::Y * 1.62, &w, &r).map(|r| r.cell), Some(IVec3::new(5, 70, 0)), "block {b}");
+    }
+}
+
+#[test]
+fn fire_ignores_live_entity_in_front() {
+    // The ray reads blocks only: `fire` takes no entity world, so a mob standing between
+    // the eye and the stone cannot take the hook. A mob in an ECS beside the world changes
+    // nothing.
+    let (mut w, r) = floored();
+    w.set_block(10, 70, 0, block::STONE);
+    let mut ecs = hecs::World::new();
+    ecs.spawn((crate::entity::Position(Vec3::new(5.5, 70.0, 0.5)),));
+    let eye = Vec3::new(0.5, 70.5, 0.5);
+    assert_eq!(fire(eye, Vec3::X, eye - Vec3::Y * 1.62, &w, &r).map(|r| r.cell), Some(IVec3::new(10, 70, 0)));
+}
+
+#[test]
+fn fire_misses_from_inside_solid() {
+    let (mut w, r) = floored();
+    w.set_block(0, 70, 0, block::STONE);
+    w.set_block(5, 70, 0, block::STONE);
+    let eye = Vec3::new(0.5, 70.5, 0.5);
+    assert_eq!(fire(eye, Vec3::X, eye - Vec3::Y * 1.62, &w, &r), None, "no face: a miss");
+}
+
+#[test]
+fn fire_misses_at_unloaded_column() {
+    // Column x 16..31 holds nothing (unloaded); stone stands beyond it, within range.
+    let mut w = World::new();
+    let r = BlockRegistry::new();
+    for z in -2..=2 {
+        for x in 0..=15 {
+            w.set_block(x, 63, z, block::STONE);
+        }
+        for x in 32..=40 {
+            w.set_block(x, 63, z, block::STONE);
+        }
+    }
+    w.set_block(35, 70, 0, block::STONE);
+    assert!(!column_loaded(&w, 20, 0) && column_loaded(&w, 35, 0));
+    let eye = Vec3::new(15.5, 70.5, 0.5);
+    assert_eq!(fire(eye, Vec3::X, eye - Vec3::Y * 1.62, &w, &r), None, "an unloaded column stops the ray as a miss");
+    // Control: once the column is there, the same shot hooks the stone.
+    w.set_block(20, 63, 0, block::STONE);
+    assert_eq!(fire(eye, Vec3::X, eye - Vec3::Y * 1.62, &w, &r).map(|r| r.cell), Some(IVec3::new(35, 70, 0)));
+}
+
+#[test]
+fn initial_length_bounds_1_and_26_including_straight_up_24() {
+    let (mut w, r) = floored();
+    // Straight up, the bottom face exactly 24 above the eye.
+    w.set_block(0, 94, 0, block::STONE);
+    let eye = Vec3::new(0.5, 70.0, 0.5);
+    let foot = eye - Vec3::Y * 1.62;
+    let up = fire(eye, Vec3::Y, foot, &w, &r).expect("straight up 24 holds");
+    assert_eq!((up.cell, up.face), (IVec3::new(0, 94, 0), 3));
+    assert!((up.length - 24.42).abs() < 1e-4, "{}", up.length);
+    assert!(up.length <= MAX_LEN);
+    // A hit right beside the hand clamps up to MIN_LEN and starts slack.
+    w.set_block(1, 70, 0, block::STONE);
+    let near = fire(Vec3::new(0.5, 70.5, 0.5), Vec3::X, Vec3::new(0.5, 68.88, 0.5), &w, &r).unwrap();
+    assert!((near.anchor() - Vec3::new(0.5, 68.88, 0.5) - HAND).length() < MIN_LEN);
+    assert_eq!(near.length, MIN_LEN);
+    // The bound: every legal hit gives a legal length.
+    assert!(RANGE + 0.5_f32.sqrt() + (1.62 - HAND.y) < MAX_LEN);
+}
+
+// ── Gates (plan §6, local) ─────────────────────────────────────────────────
+
+#[test]
+fn edge_not_latched_in_modal_chat_workshop() {
+    // A press while a screen, chat, the pause, the Workshop or the Director owns the seat is
+    // not a gameplay press, with a hook or a rope or not.
+    for (joined, rope, off, main) in [(false, false, true, false), (false, true, true, false), (true, false, true, false), (false, false, false, true)] {
+        assert_eq!(press_answer(false, joined, rope, off, main), PressAnswer::Ignore);
+    }
+    assert_eq!(press_answer(true, false, false, true, false), PressAnswer::Latch, "control: in play it latches");
+}
+
+#[test]
+fn joined_client_refuses_fire_with_message() {
+    for (rope, off, main) in [(false, true, false), (true, true, false), (false, true, true), (false, false, true)] {
+        assert_eq!(press_answer(true, true, rope, off, main), PressAnswer::RefuseJoined);
+    }
+    assert!(JOINED_TOAST.contains("own worlds"));
+    // And a joined seat may hold no rope: the step lets go of one and fires none.
+    let gate = SeatGate { off_hook: true, joined: true, ..Default::default() };
+    assert_eq!(resolve_edge(true, false, gate), (false, false));
+    assert_eq!(resolve_edge(false, true, gate), (false, true));
+}
+
+#[test]
+fn main_hand_hook_never_fires_and_hits_as_bare_hand() {
+    // Only in the main hand: the press says where it goes and nothing is latched.
+    assert_eq!(press_answer(true, false, false, false, true), PressAnswer::OffHandHint);
+    assert!(OFF_HAND_HINT.contains("off-hand"));
+    // Even a latched edge never fires without the hook in the off-hand.
+    assert_eq!(resolve_edge(true, false, SeatGate::default()), (false, false));
+    // No hook at all: nothing.
+    assert_eq!(press_answer(true, false, false, false, false), PressAnswer::Ignore);
+    // (Its bare-hand digging and hitting: `crafting::tests::never_wears_from_melee_mining_firing`.)
+}
+
+#[test]
+fn fire_refused_seated_dead_spectator() {
+    let ok = SeatGate { off_hook: true, ..Default::default() };
+    assert_eq!(resolve_edge(true, false, ok), (true, false), "positive control fires");
+    assert_eq!(resolve_edge(true, true, ok), (false, true), "with a rope out the edge lets go");
+    assert_eq!(resolve_edge(false, true, ok), (false, false), "no edge, rope kept");
+    for (name, gate) in [
+        ("seated", SeatGate { seated: true, ..ok }),
+        ("dead", SeatGate { dead: true, ..ok }),
+        ("spectator", SeatGate { spectator: true, ..ok }),
+        ("no hook in the off-hand", SeatGate { off_hook: false, ..ok }),
+    ] {
+        assert_eq!(resolve_edge(true, false, gate), (false, false), "{name}: no fire");
+        assert_eq!(resolve_edge(false, true, gate), (false, true), "{name}: a rope out is let go");
+    }
+    // Spectator in the step itself: noclip holds no rope, and fires none.
+    let (w, r, mut p) = hanging();
+    p.tick(&fire_in(), &cam(0.0, 1.5), &w, &r, PlayMode::Spectator);
+    assert_eq!(p.rope, None);
+}
+
+// ── The constraint (plan §3 step 5) ────────────────────────────────────────
+
+#[test]
+fn slack_rope_moves_as_untethered_control() {
+    let (mut w, r) = floored();
+    w.set_block(0, 90, 0, block::STONE);
+    // Walking on the ground under a long slack rope, then falling under one: bit for bit
+    // the untethered body.
+    for (start, input) in [
+        (Vec3::new(0.5, 64.0, 0.5), PlayerIntent { move_forward: 1.0, ..Default::default() }),
+        (Vec3::new(0.5, 80.0, 0.5), idle()),
+    ] {
+        let mut tied = Player::new(start);
+        let mut free = Player::new(start);
+        tied.rope = Some(Rope { cell: IVec3::new(0, 90, 0), face: 3, length: MAX_LEN, taut: false });
+        let c = cam(-std::f32::consts::FRAC_PI_2, 0.0);
+        for i in 0..12 {
+            step(&mut tied, &input, &c, &w, &r);
+            step(&mut free, &input, &c, &w, &r);
+            assert_eq!(tied.pos, free.pos, "step {i}");
+            assert_eq!(tied.velocity, free.velocity, "step {i}");
+            assert_eq!(tied.fall_distance, free.fall_distance, "step {i}");
+            assert!(!tied.rope.unwrap().taut);
+        }
+    }
+}
+
+#[test]
+fn taut_removes_outward_keeps_tangent_exact() {
+    // 8.001, a hair over the 8-block hand distance, so no pull adds to what is checked.
+    let rope = Rope { cell: IVec3::new(0, 90, 0), face: 3, length: 8.001, taut: false };
+    let foot = rope.anchor() - Vec3::new(0.0, 8.0, 0.0) - HAND;
+    // Outward (down) is removed; the sideways part is kept exactly.
+    let (v, taut) = constrain(foot, Vec3::new(0.3, -0.1, 0.2), &rope, false);
+    assert_eq!(v, Vec3::new(0.3, 0.0, 0.2));
+    assert!(taut);
+    // Inward motion is untouched.
+    let (v, taut) = constrain(foot, Vec3::new(0.3, 0.1, 0.2), &rope, false);
+    assert_eq!(v, Vec3::new(0.3, 0.1, 0.2));
+    assert!(!taut);
+    // Tangent alone, moving the hand beyond the length (a circle's chord): no change.
+    let (v, _) = constrain(foot, Vec3::new(0.4, 0.0, 0.0), &rope, false);
+    assert_eq!(v, Vec3::new(0.4, 0.0, 0.0), "a tangent has no outward part to remove");
+    // Oblique: the change is along the rope only, and leaves no outward speed.
+    let oblique = rope.anchor() + Vec3::new(3.0, -4.0, 0.0) * (8.0 / 5.0) - HAND;
+    let v0 = Vec3::new(-0.2, -0.3, 0.1);
+    let (v, taut) = constrain(oblique, v0, &rope, false);
+    let n = (oblique + HAND - rope.anchor()).normalize();
+    assert!(taut);
+    assert!(v.dot(n).abs() < 1e-6, "no outward part left");
+    assert!((v - v0).cross(n).length() < 1e-6, "changed along the rope only");
+    assert!((v.z - v0.z).abs() < 1e-7, "the perpendicular tangent is exact");
+}
+
+#[test]
+fn neutral_swing_swings_and_decays() {
+    let (mut w, r) = floored();
+    w.set_block(0, 90, 0, block::STONE);
+    let anchor = Vec3::new(0.5, 90.0, 0.5);
+    let len = 8.0;
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    let mut p = Player::new(anchor + Vec3::new(s * len, -s * len, 0.0) - HAND);
+    p.rope = Some(Rope { cell: IVec3::new(0, 90, 0), face: 3, length: len, taut: false });
+    let c = cam(0.0, 0.0);
+    let mut crossed = false;
+    let mut first_amp = 0.0_f32;
+    let mut late_amp = 0.0_f32;
+    for i in 0..400 {
+        step(&mut p, &idle(), &c, &w, &r);
+        let dx = p.pos.x - anchor.x;
+        if dx < -0.5 {
+            crossed = true;
+        }
+        if i < 60 {
+            first_amp = first_amp.max(dx.abs());
+        }
+        if i >= 340 {
+            late_amp = late_amp.max(dx.abs());
+        }
+        assert!(p.rope.is_some(), "it hangs on, step {i}");
+        assert!((p.pos + HAND - anchor).length() <= len + PULL_MAX + 1e-3);
+    }
+    assert!(crossed, "it swings through to the other side");
+    assert!(late_amp < first_amp * 0.5, "the swing decays: {first_amp} then {late_amp}");
+    assert_eq!(p.fall_distance, 0.0, "a taut swing banks no fall");
+}
+
+#[test]
+fn rope_cap_0_9_with_under_cap_control() {
+    let rope = Rope { cell: IVec3::new(0, 90, 0), face: 3, length: 8.0, taut: false };
+    let foot = rope.anchor() - Vec3::new(0.0, 5.0, 0.0) - HAND;
+    let (v, _) = constrain(foot, Vec3::new(2.0, 0.0, 0.0), &rope, false);
+    assert!((v.length() - ROPE_CAP).abs() < 1e-6 && v.y == 0.0 && v.z == 0.0, "{v}");
+    let (v, _) = constrain(foot, Vec3::new(0.5, 0.0, 0.0), &rope, false);
+    assert_eq!(v, Vec3::new(0.5, 0.0, 0.0), "under the cap: unchanged");
+    let (v, _) = constrain(foot, Vec3::new(2.0, 0.0, 0.0), &rope, true);
+    assert_eq!(v, Vec3::new(2.0, 0.0, 0.0), "on the ground the cap is not the rope's");
+    // Through the real step: a hard shove on a hanging body moves it at most the cap.
+    let (w, r, mut p) = hanging();
+    let before = p.pos;
+    p.velocity = Vec3::new(3.0, 0.0, 0.0);
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    assert!((p.pos - before).length() <= ROPE_CAP + 1e-5, "{}", (p.pos - before).length());
+    // Control: untethered, the same shove carries far further.
+    let (w, r, mut free) = hanging();
+    free.rope = None;
+    let before = free.pos;
+    free.velocity = Vec3::new(3.0, 0.0, 0.0);
+    step(&mut free, &idle(), &cam(0.0, 0.0), &w, &r);
+    assert!((free.pos - before).length() > 2.0);
+}
+
+#[test]
+fn wall_blocked_pull_holds_stretch_constant() {
+    // A ceiling between the body and its anchor: the pull is up, the ceiling stops it.
+    let (mut w, r) = floored();
+    w.set_block(0, 90, 0, block::STONE);
+    for x in -2..=2 {
+        for z in -2..=2 {
+            w.set_block(x, 83, z, block::STONE);
+        }
+    }
+    let mut p = Player::new(Vec3::new(0.5, 83.0 - 1.8, 0.5));
+    p.rope = Some(rope_down(&p, IVec3::new(0, 90, 0), -1.6));
+    let s0 = stretch(p.pos, &p.rope.unwrap());
+    assert!((s0 - 1.6).abs() < 1e-4);
+    for i in 0..20 {
+        step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+        let rope = p.rope.expect("held");
+        assert!((stretch(p.pos, &rope) - s0).abs() < 1e-5, "step {i}");
+        assert!(rope.taut);
+    }
+    assert_eq!(p.fall_distance, 0.0);
+}
+
+#[test]
+fn grounded_leash_no_pull_and_ledge_guard_kept() {
+    // On the east edge of the floor (x -40..=56: edge at x = 57), sneaking east toward the
+    // drop with a stretched rope (one block short). Compared with an untethered control
+    // body making the same steps (the sneak guard's own behaviour is the reference).
+    let (mut w, r) = floored();
+    let sneak_east = PlayerIntent { move_forward: 1.0, sneak: true, ..Default::default() };
+    let c = cam(-std::f32::consts::FRAC_PI_2, 0.0);
+    // Anchors out over the drop (up and down: walking east is inward) and behind, up the
+    // slope (walking east is outward, so the radial removal works on the ground).
+    for (anchor_cell, face) in [(IVec3::new(64, 75, 0), 3), (IVec3::new(64, 50, 0), 2), (IVec3::new(40, 75, 0), 3)] {
+        w.set_block(anchor_cell.x, anchor_cell.y, anchor_cell.z, block::STONE);
+        let start = Vec3::new(56.65, 64.0, 0.5);
+        let mut p = Player::new(start);
+        let mut free = Player::new(start);
+        p.on_ground = true;
+        free.on_ground = true;
+        let mut rope = Rope { cell: anchor_cell, face, length: 0.0, taut: false };
+        rope.length = (p.pos + HAND - rope.anchor()).length() - 1.0;
+        p.rope = Some(rope);
+        let outward = anchor_cell.x < 56;
+        let mut removed = false;
+        let mut grounded_steps = 0;
+        for i in 0..60 {
+            step(&mut p, &sneak_east, &c, &w, &r);
+            step(&mut free, &sneak_east, &c, &w, &r);
+            if !free.on_ground {
+                // The sneak guard's own sub-millimetre overhang (pre-existing, rope or no rope):
+                // the control slips off here; from now on both are airborne and the rope pulls.
+                break;
+            }
+            grounded_steps += 1;
+            removed |= p.rope.is_some_and(|r| r.taut);
+            if outward {
+                // The rope only takes motion away: never further east, never off the
+                // ground while the control is on it, never lifted.
+                assert!(p.pos.x <= free.pos.x + 1e-6, "{anchor_cell} step {i}: {} vs {}", p.pos.x, free.pos.x);
+                assert!(!free.on_ground || p.on_ground, "{anchor_cell} step {i}: left the floor");
+                assert!(p.pos.y <= 64.0, "{anchor_cell} step {i}: no pull up on the ground");
+            } else {
+                assert_eq!((p.pos, p.on_ground), (free.pos, free.on_ground), "{anchor_cell} step {i}: the guard is the control's");
+            }
+            assert!(p.rope.is_some());
+        }
+        assert!(grounded_steps >= 15, "{anchor_cell}: the walk reached the edge on the floor ({grounded_steps})");
+        assert_eq!(removed, outward, "{anchor_cell}: the radial removal works only walking outward");
+        // No pull on the ground: standing still, the stretched rope never moves the body.
+        let mut p = Player::new(Vec3::new(52.5, 64.0, 0.5));
+        step(&mut p, &idle(), &c, &w, &r);
+        let mut rope = Rope { cell: anchor_cell, face, length: 0.0, taut: false };
+        rope.length = (p.pos + HAND - rope.anchor()).length() - 1.0;
+        p.rope = Some(rope);
+        let at = p.pos;
+        for _ in 0..10 {
+            step(&mut p, &idle(), &c, &w, &r);
+        }
+        assert_eq!(p.pos, at, "{anchor_cell}: the leash does not drag");
+        w.set_block(anchor_cell.x, anchor_cell.y, anchor_cell.z, block::AIR);
+    }
+}
+
+#[test]
+fn movement_caps_unchanged_with_rope() {
+    let (mut w, r) = floored();
+    w.set_block(0, 90, 0, block::STONE);
+    for (name, input) in [
+        ("guard", PlayerIntent { move_forward: 1.0, sprint: true, guarding: true, ..Default::default() }),
+        ("sighting", PlayerIntent { move_forward: 1.0, sprint: true, sighting: true, ..Default::default() }),
+        ("sprint", PlayerIntent { move_forward: 1.0, sprint: true, ..Default::default() }),
+    ] {
+        let mut tied = Player::new(Vec3::new(0.5, 64.0, 0.5));
+        let mut free = Player::new(Vec3::new(0.5, 64.0, 0.5));
+        tied.rope = Some(Rope { cell: IVec3::new(0, 90, 0), face: 3, length: MAX_LEN, taut: false });
+        let c = cam(-std::f32::consts::FRAC_PI_2, 0.0);
+        for _ in 0..20 {
+            step(&mut tied, &input, &c, &w, &r);
+            step(&mut free, &input, &c, &w, &r);
+        }
+        assert_eq!(tied.pos, free.pos, "{name}: the rope adds nothing to the walk");
+    }
+}
+
+// ── Reel and cut (plan §3 steps 2, 3, 7) ───────────────────────────────────
+
+#[test]
+fn reel_rates_saturate_at_1_and_26() {
+    assert_eq!(reel(5.0, true, false), 5.0 - REEL_IN);
+    assert_eq!(reel(5.0, false, true), 5.0 + REEL_OUT);
+    assert_eq!(reel(1.1, true, false), MIN_LEN);
+    assert_eq!(reel(MIN_LEN, true, false), MIN_LEN);
+    assert_eq!(reel(25.9, false, true), MAX_LEN);
+    assert_eq!(reel(MAX_LEN, false, true), MAX_LEN);
+    // Through the step: Space alone in the air reels in by exactly REEL_IN a step.
+    let (w, r, mut p) = hanging();
+    let l0 = p.rope.unwrap().length;
+    let space = PlayerIntent { jump_held: true, ..Default::default() };
+    for k in 1..=5 {
+        step(&mut p, &space, &cam(0.0, 0.0), &w, &r);
+        assert!((p.rope.unwrap().length - (l0 - REEL_IN * k as f32)).abs() < 1e-5);
+    }
+    let shift = PlayerIntent { sneak: true, ..Default::default() };
+    let l1 = p.rope.unwrap().length;
+    step(&mut p, &shift, &cam(0.0, 0.0), &w, &r);
+    assert!((p.rope.unwrap().length - (l1 + REEL_OUT)).abs() < 1e-5);
+}
+
+#[test]
+fn both_keys_no_reel() {
+    assert_eq!(reel(5.0, true, true), 5.0);
+    assert_eq!(reel(5.0, false, false), 5.0);
+    let (w, r, mut p) = hanging();
+    let l0 = p.rope.unwrap().length;
+    step(&mut p, &PlayerIntent { jump_held: true, sneak: true, ..Default::default() }, &cam(0.0, 0.0), &w, &r);
+    assert_eq!(p.rope.unwrap().length, l0);
+}
+
+#[test]
+fn jump_step_from_ground_does_not_reel() {
+    let (mut w, r) = floored();
+    w.set_block(0, 75, 0, block::STONE);
+    let mut p = Player::new(Vec3::new(0.5, 64.0, 0.5));
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    assert!(p.on_ground);
+    p.rope = Some(Rope { cell: IVec3::new(0, 75, 0), face: 3, length: 12.0, taut: false });
+    let space = PlayerIntent { jump_held: true, ..Default::default() };
+    step(&mut p, &space, &cam(0.0, 0.0), &w, &r);
+    assert!(!p.on_ground, "it jumped");
+    assert_eq!(p.rope.unwrap().length, 12.0, "the jump step does not reel");
+    step(&mut p, &space, &cam(0.0, 0.0), &w, &r);
+    assert_eq!(p.rope.unwrap().length, 12.0 - REEL_IN, "the next airborne step does");
+}
+
+#[test]
+fn no_reel_on_ladder_water_flight() {
+    let space = PlayerIntent { jump_held: true, ..Default::default() };
+    for (name, b) in [("ladder", block::LADDER), ("water", block::WATER)] {
+        let (mut w, r) = floored();
+        w.set_block(0, 90, 0, block::STONE);
+        for y in 70..=72 {
+            w.set_block(0, y, 0, b);
+        }
+        let mut p = Player::new(Vec3::new(0.5, 71.0, 0.5));
+        p.rope = Some(Rope { cell: IVec3::new(0, 90, 0), face: 3, length: 20.0, taut: false });
+        for _ in 0..4 {
+            step(&mut p, &space, &cam(0.0, 0.0), &w, &r);
+            assert_eq!(p.rope.unwrap().length, 20.0, "{name}: Space keeps its meaning");
+        }
+    }
+    let (mut w, r) = floored();
+    w.set_block(0, 90, 0, block::STONE);
+    let mut p = Player::new(Vec3::new(0.5, 75.0, 0.5));
+    p.flying = true;
+    p.rope = Some(Rope { cell: IVec3::new(0, 90, 0), face: 3, length: 20.0, taut: false });
+    for _ in 0..4 {
+        p.tick(&space, &cam(0.0, 0.0), &w, &r, PlayMode::Creative);
+        assert_eq!(p.rope.unwrap().length, 20.0, "flight: Space rises");
+    }
+}
+
+#[test]
+fn anchor_broken_between_steps_cuts() {
+    let (mut w, r, mut p) = hanging();
+    w.set_block(0, 90, 0, block::AIR);
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    assert_eq!(p.rope, None);
+    assert!(!anchor_holds(&Rope { cell: IVec3::new(20, 70, 0), face: 0, length: 5.0, taut: false }, &World::new(), &r), "unloaded");
+}
+
+#[test]
+fn anchor_break_replace_same_tick_keeps_same_rope() {
+    let (mut w, r, mut p) = hanging();
+    let before = p.rope.unwrap();
+    w.set_block(0, 90, 0, block::AIR);
+    w.set_block(0, 90, 0, block::OAK_LOG);
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    let after = p.rope.expect("still hanging");
+    assert_eq!((after.cell, after.face, after.length), (before.cell, before.face, before.length), "the same rope, not a refire");
+}
+
+#[test]
+fn stretch_2_0_holds_2_01_cuts() {
+    assert!(!breaks(CUT_SLACK));
+    assert!(!breaks(1.99));
+    assert!(breaks(2.01));
+    // Through the step: a body put 2.01 past its length (a shove or a teleport) lets go
+    // at the end of the step; 1.9 holds.
+    for (extra, held) in [(1.9_f32, true), (2.3, false)] {
+        let (mut w, r) = floored();
+        w.set_block(0, 80, 0, block::STONE);
+        let mut p = Player::new(Vec3::new(0.5, 64.0, 0.5));
+        step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+        p.rope = Some(rope_down(&p, IVec3::new(0, 80, 0), -extra));
+        step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+        assert_eq!(p.rope.is_some(), held, "{extra} past the length");
+    }
+}
+
+// ── Release and fall (plan §3 step 8) ──────────────────────────────────────
+
+#[test]
+fn release_matches_untethered_control_same_velocity() {
+    let (mut w, r) = floored();
+    w.set_block(0, 90, 0, block::STONE);
+    let anchor = Vec3::new(0.5, 90.0, 0.5);
+    let mut p = Player::new(anchor + Vec3::new(5.0, -5.0, 0.0) - HAND);
+    p.rope = Some(Rope { cell: IVec3::new(0, 90, 0), face: 3, length: 50.0_f32.sqrt(), taut: false });
+    let c = cam(0.0, 0.0);
+    for _ in 0..12 {
+        step(&mut p, &idle(), &c, &w, &r);
+    }
+    let mut free = Player::new(p.pos);
+    free.velocity = p.velocity;
+    free.fall_distance = p.fall_distance;
+    step(&mut p, &PlayerIntent { grapple_release: true, ..Default::default() }, &c, &w, &r);
+    step(&mut free, &idle(), &c, &w, &r);
+    assert_eq!(p.rope, None);
+    for i in 0..20 {
+        assert_eq!((p.pos, p.velocity, p.fall_distance), (free.pos, free.velocity, free.fall_distance), "step {i}");
+        step(&mut p, &idle(), &c, &w, &r);
+        step(&mut free, &idle(), &c, &w, &r);
+    }
+}
+
+#[test]
+fn release_then_fire_same_step_gives_new_length() {
+    let (mut w, r, mut p) = hanging();
+    for _ in 0..10 {
+        step(&mut p, &PlayerIntent { jump_held: true, ..Default::default() }, &cam(0.0, 0.0), &w, &r);
+    }
+    let old = p.rope.unwrap();
+    w.set_block(6, 92, 0, block::STONE);
+    let eye = p.eye_pos();
+    let c = cam_along(Vec3::new(6.5, 92.0, 0.5) - eye);
+    step(&mut p, &PlayerIntent { grapple_release: true, grapple_fire: true, ..Default::default() }, &c, &w, &r);
+    let new = p.rope.expect("hooked fresh");
+    assert_eq!(new.cell, IVec3::new(6, 92, 0));
+    assert_ne!(new.length, old.length);
+    // A fire alone with a rope out is also "let go, then hook fresh".
+    w.set_block(-6, 92, 0, block::STONE);
+    let c = cam_along(Vec3::new(-5.5, 92.0, 0.5) - p.eye_pos());
+    step(&mut p, &fire_in(), &c, &w, &r);
+    assert_eq!(p.rope.map(|r| r.cell), Some(IVec3::new(-6, 92, 0)));
+}
+
+fn landing_damage(p: &mut Player) -> u32 {
+    p.pending_landing
+        .take()
+        .map_or(0, |l| crate::survival::fall_damage(l.fall_distance, l.landing_block, crate::survival::FallFlags::default()))
+}
+
+#[test]
+fn catch_arrests_without_damage() {
+    // Falling from foot 110 past an anchor at (3, 85, 0); caught near it after ~25 blocks,
+    // then reeled out to the floor: the landing deals nothing. Untethered, the same fall hurts.
+    let (mut w, r) = floored();
+    w.set_block(3, 85, 0, block::STONE);
+    let mut p = Player::new(Vec3::new(0.5, 110.0, 0.5));
+    let mut free = Player::new(Vec3::new(0.5, 110.0, 0.5));
+    let c = cam(0.0, 0.0);
+    while p.pos.y > 85.0 {
+        step(&mut p, &idle(), &c, &w, &r);
+        step(&mut free, &idle(), &c, &w, &r);
+    }
+    assert!(p.fall_distance > 20.0, "{}", p.fall_distance);
+    p.rope = Some(rope_down(&p, IVec3::new(3, 85, 0), 0.0));
+    let shift = PlayerIntent { sneak: true, ..Default::default() };
+    let mut landed = None;
+    for _ in 0..400 {
+        step(&mut p, &shift, &c, &w, &r);
+        if p.pending_landing.is_some() || p.on_ground {
+            landed = Some(landing_damage(&mut p));
+            break;
+        }
+    }
+    assert_eq!(landed, Some(0), "lowered to the floor unhurt");
+    while !free.on_ground {
+        step(&mut free, &idle(), &c, &w, &r);
+    }
+    assert!(landing_damage(&mut free) > 10, "the control fall hurts");
+}
+
+#[test]
+fn slack_landing_takes_damage() {
+    let (mut w, r) = floored();
+    w.set_block(3, 85, 0, block::STONE);
+    let mut p = Player::new(Vec3::new(0.5, 80.0, 0.5));
+    let mut free = Player::new(Vec3::new(0.5, 80.0, 0.5));
+    p.rope = Some(Rope { cell: IVec3::new(3, 85, 0), face: 3, length: MAX_LEN, taut: false });
+    let c = cam(0.0, 0.0);
+    while !free.on_ground {
+        step(&mut p, &idle(), &c, &w, &r);
+        step(&mut free, &idle(), &c, &w, &r);
+    }
+    assert!(p.rope.is_some_and(|r| !r.taut), "slack all the way down");
+    let (a, b) = (landing_damage(&mut p), landing_damage(&mut free));
+    assert!(a > 0 && a == b, "a slack rope saves nothing: {a} vs {b}");
+}
+
+#[test]
+fn drop_30_after_release_damages() {
+    let (mut w, r) = floored();
+    w.set_block(0, 120, 0, block::STONE);
+    let mut p = Player::new(Vec3::new(0.5, 120.0 - 6.0 - HAND.y, 0.5));
+    p.rope = Some(rope_down(&p, IVec3::new(0, 120, 0), 0.0));
+    let c = cam(0.0, 0.0);
+    for _ in 0..5 {
+        step(&mut p, &idle(), &c, &w, &r);
+    }
+    assert_eq!(p.fall_distance, 0.0, "taut: no fall banked");
+    let release_y = p.pos.y;
+    step(&mut p, &PlayerIntent { grapple_release: true, ..Default::default() }, &c, &w, &r);
+    while !p.on_ground {
+        step(&mut p, &idle(), &c, &w, &r);
+    }
+    let l = p.pending_landing.expect("a landing");
+    assert!((l.fall_distance - (release_y - 64.0)).abs() < 0.5, "counted from the release point: {} vs {}", l.fall_distance, release_y - 64.0);
+    assert!(landing_damage(&mut p) > 20);
+}
+
+#[test]
+fn real_nonlethal_hit_lands_and_rope_stays() {
+    // A hit's knockback on a hanging body: the rope holds it (owner call 5).
+    let (w, r, mut p) = hanging();
+    p.velocity += Vec3::new(0.4, 0.36, 0.0);
+    for _ in 0..10 {
+        step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+        assert!(p.rope.is_some(), "the rope stays on through the knock");
+    }
+}
+
+// ── Survival bounds, measured (plan §8 evidence) ───────────────────────────
+
+#[test]
+fn route_flat_sky_no_gain() {
+    // Flat ground, open sky: no anchor in reach, so no rope and no height gained.
+    let (w, r) = floored();
+    let mut p = Player::new(Vec3::new(0.5, 64.0, 0.5));
+    let mut top = p.pos.y;
+    for i in 0..200 {
+        let input = PlayerIntent { jump_held: true, grapple_fire: i % 3 == 0, ..Default::default() };
+        step(&mut p, &input, &cam(0.0, 1.55), &w, &r);
+        assert_eq!(p.rope, None);
+        top = top.max(p.pos.y);
+    }
+    assert!(top < 64.0 + 1.5, "a plain jump is all: {top}");
+}
+
+/// The cliff route: a 30-block wall; hook its face high up and reel in.
+#[test]
+fn route_cliff_climb_le_3() {
+    let (mut w, r) = floored();
+    for y in 64..94 {
+        for z in -3..=3 {
+            w.set_block(3, y, z, block::STONE);
+        }
+    }
+    let mut p = Player::new(Vec3::new(1.5, 64.0, 0.5));
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    let target = Vec3::new(3.0, 85.5, 0.5);
+    let c = cam_along(target - p.eye_pos());
+    step(&mut p, &fire_in(), &c, &w, &r);
+    let rope = p.rope.expect("hooked the wall");
+    assert_eq!(rope.cell.x, 3);
+    let space = PlayerIntent { jump_held: true, ..Default::default() };
+    let y0 = p.pos.y;
+    let mut peak = 0.0_f32;
+    let mut steps = 0;
+    let mut prev = p.pos;
+    while p.rope.is_some_and(|r| r.length > MIN_LEN) && steps < 400 {
+        step(&mut p, &space, &c, &w, &r);
+        peak = peak.max((p.pos - prev).length());
+        prev = p.pos;
+        steps += 1;
+    }
+    let climbed = p.pos.y - y0;
+    let rate = climbed / steps as f32 * 20.0;
+    assert!(climbed > 15.0, "it climbs: {climbed}");
+    assert!(rate <= 3.0 + 0.05, "climb {rate} b/s");
+    assert!(peak <= ROPE_CAP + 1e-4, "peak {peak}");
+    assert!(p.pos.y + HAND.y <= rope.anchor().y + MIN_LEN + 1e-3);
+    // Let go at the top: the apex stays under anchor + 1.2 + 5.1.
+    step(&mut p, &PlayerIntent { grapple_release: true, jump_held: true, ..Default::default() }, &c, &w, &r);
+    let mut apex = p.pos.y;
+    for _ in 0..60 {
+        step(&mut p, &idle(), &c, &w, &r);
+        apex = apex.max(p.pos.y);
+    }
+    assert!(apex <= rope.anchor().y + 1.2 + 5.1, "apex {apex}");
+}
+
+/// The forest route: a line of trunks; swing from one, let go, hook the next. Peak speed
+/// stays under the cap and no height is gained beyond the trunks' tops + 6.3.
+#[test]
+fn route_forest_chain_bounds() {
+    let (mut w, r) = floored();
+    let trunks = [8, 18, 28, 38, 48];
+    for &x in &trunks {
+        for y in 64..78 {
+            w.set_block(x, y, 0, block::OAK_LOG);
+        }
+    }
+    let mut p = Player::new(Vec3::new(0.5, 64.0, 0.5));
+    let mut peak_speed = 0.0_f32;
+    let mut top = p.pos.y;
+    let mut hooks = 0;
+    for &x in &trunks {
+        let target = Vec3::new(x as f32, 76.5, 0.5);
+        let c = cam_along(target - p.eye_pos());
+        step(&mut p, &fire_in(), &c, &w, &r);
+        if p.rope.is_some() {
+            hooks += 1;
+        }
+        let forward = PlayerIntent { move_forward: 1.0, jump_held: true, ..Default::default() };
+        let east = cam(-std::f32::consts::FRAC_PI_2, 0.0);
+        for _ in 0..40 {
+            let before = p.pos;
+            step(&mut p, &forward, &east, &w, &r);
+            if p.rope.is_some() {
+                peak_speed = peak_speed.max((p.pos - before).length());
+            }
+            top = top.max(p.pos.y);
+        }
+        step(&mut p, &PlayerIntent { grapple_release: true, ..Default::default() }, &east, &w, &r);
+        for _ in 0..6 {
+            step(&mut p, &idle(), &east, &w, &r);
+            top = top.max(p.pos.y);
+        }
+    }
+    assert!(hooks >= 3, "the chain hooks trunks: {hooks}");
+    assert!(peak_speed <= ROPE_CAP + 1e-4, "peak {peak_speed}");
+    assert!(top <= 78.0 + 6.3, "top {top}");
+}
+
+/// The frontier route: anchors in a column that leaves (unloaded) let go; nothing is hooked
+/// beyond the loaded edge.
+#[test]
+fn route_frontier_backstop() {
+    let mut w = World::new();
+    let r = BlockRegistry::new();
+    for x in 0..=15 {
+        for z in -2..=2 {
+            w.set_block(x, 63, z, block::STONE);
+        }
+    }
+    let mut p = Player::new(Vec3::new(14.5, 64.0, 0.5));
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    // Nothing to hook across the edge.
+    step(&mut p, &fire_in(), &cam(-std::f32::consts::FRAC_PI_2, 0.3), &w, &r);
+    assert_eq!(p.rope, None);
+    // A rope to a cell in an unloaded column (a column that left) lets go on the next step.
+    p.rope = Some(Rope { cell: IVec3::new(20, 70, 0), face: 1, length: 8.0, taut: false });
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    assert_eq!(p.rope, None);
+}

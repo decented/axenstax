@@ -71,6 +71,7 @@ mod block_update;
 mod power;
 mod beam;
 mod graphics_settings;
+mod grapple;
 mod quality_governor;
 mod draw_order;
 mod input;
@@ -2240,6 +2241,10 @@ impl GameState {
                 p.combat.keep_creative_whole();
             } else {
                 p.combat.leave_creative();
+            }
+            // Tier 3 S8g — Spectator holds no grapple rope.
+            if mode == crate::play_mode::PlayMode::Spectator {
+                p.player.cut_rope();
             }
         }
     }

@@ -99,8 +99,14 @@ fn tool_type_to_wire(t: crate::crafting::ToolType) -> u8 {
         T::Shield => 12,
         // pt1124 (0.2.43): appended, wire byte 13.
         T::Spyglass => 13,
+        // Tier 3 S8g: appended, wire byte 14 (rides S8a's protocol 110 in the same release;
+        // renumber at merge if another slice took 14 first).
+        T::GrapplingHook => GRAPPLING_HOOK_WIRE,
     }
 }
+
+/// Tier 3 S8g — the Grappling Hook's tool byte, one constant so a renumber at merge is one edit.
+pub(crate) const GRAPPLING_HOOK_WIRE: u8 = 14;
 
 /// v101 (off-hand plan, slice 2) — the avatar wire's tool byte for a held
 /// item (`protocol::HeldWire::tool`): [`tool_type_to_wire`] for a tool,
@@ -151,6 +157,7 @@ fn tool_type_from_wire(b: u8) -> Option<crate::crafting::ToolType> {
         11 => T::DraftingStamp,
         12 => T::Shield,
         13 => T::Spyglass,
+        GRAPPLING_HOOK_WIRE => T::GrapplingHook,
         _ => return None,
     })
 }
@@ -1453,6 +1460,7 @@ mod tests {
             ToolType::DraftingStamp,
             ToolType::Shield,
             ToolType::Spyglass,
+            ToolType::GrapplingHook,
         ];
         let mats = [
             ToolMaterial::Wood,
@@ -1630,5 +1638,26 @@ mod tests {
             durability: 10
         })
         .is_none());
+    }
+
+    /// Tier 3 S8g — the Grappling Hook's two contracts are separate: the save stores the
+    /// `ToolType` variant index (appended last, 14, after the Spyglass's 13), and the item and
+    /// avatar wires its tool byte (14, from the append-only table). Its neighbours keep theirs.
+    #[test]
+    fn tool_enum_index_and_wire_byte_separate_with_neighbours() {
+        use crate::crafting::{Tool, ToolMaterial, ToolType};
+        assert_eq!(ToolType::Spyglass as usize, 13);
+        assert_eq!(ToolType::GrapplingHook as usize, 14, "appended last");
+        let bytes = bincode::serialize(&ToolType::GrapplingHook).unwrap();
+        assert_eq!(bincode::deserialize::<u32>(&bytes).unwrap(), 14, "the save stores the variant index");
+        assert_eq!(super::tool_type_to_wire(ToolType::GrapplingHook), super::GRAPPLING_HOOK_WIRE);
+        assert_eq!(super::GRAPPLING_HOOK_WIRE, 14);
+        assert_eq!(super::tool_type_to_wire(ToolType::Spyglass), 13);
+        assert_eq!(super::tool_type_from_wire(13), Some(ToolType::Spyglass));
+        assert_eq!(super::tool_type_from_wire(14), Some(ToolType::GrapplingHook));
+        assert_eq!(super::tool_type_from_wire(15), None, "a newer peer's byte refuses the item");
+        let hook = crate::item::Item::Tool(Tool::new(ToolType::GrapplingHook, ToolMaterial::Wood));
+        assert_eq!(super::held_tool_to_wire(&hook), 14);
+        assert_eq!(super::item_from_wire_full(&super::item_to_wire_full(&hook)), Some(hook));
     }
 }

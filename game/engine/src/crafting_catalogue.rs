@@ -1114,6 +1114,12 @@ fn push_more_literal_cards(out: &mut Vec<RecipeCard>) {
         grid(&[(0, 0, CraftSlot::Block(block::GLASS)), (1, 0, CraftSlot::Material(M::CopperIngot)), (2, 0, CraftSlot::Material(M::CopperIngot))]),
         RecipeCategory::Tools)
         .with_usage("Hold right-click (or the use button) to look through it and see far. C does it too. You walk slowly while looking."));
+    // Tier 3 S8g — the Grappling Hook: iron over rope over copper, at the workbench.
+    out.push(tool_card("Grappling Hook", Tool::new(ToolType::GrapplingHook, ToolMaterial::Wood),
+        vec![mat(M::IronIngot, 1), mat(M::Rope, 1), mat(M::CopperIngot, 1)],
+        grid(&[(0, 0, CraftSlot::Material(M::IronIngot)), (1, 0, CraftSlot::Material(M::Rope)), (2, 0, CraftSlot::Material(M::CopperIngot))]),
+        RecipeCategory::Tools)
+        .with_usage("Hold it in your off-hand (F) and press G to fire it into a block, then hang on the rope. Space reels in, Shift reels out, G lets go."));
     out.push(card("Market Bell", ItemStack::new_material(M::MarketBellItem, 1),
         vec![mat(M::IronIngot, 2), blk(block::OAK_PLANKS, 1)],
         grid(&[(0, 0, iron), (1, 0, iron), (2, 0, p)]), RecipeCategory::Stations));
@@ -1823,7 +1829,8 @@ mod tests {
         // 359 after main 0.2.43 merged in: + the Spyglass.
         // 361 as of Tier 3 S12a: + the Gate Arch and the Signal Lamp.
         // 362 as of playtest 12-01 (P2): + the Ladder.
-        assert_eq!(all_cards().len(), 362, "catalogue size changed to {}", all_cards().len());
+        // 363 as of Tier 3 S8g-1: + the Grappling Hook (S8a adds its own: recount at merge).
+        assert_eq!(all_cards().len(), 363, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't

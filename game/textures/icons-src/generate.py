@@ -31,6 +31,7 @@ TOOLS = [
     "drafting_stamp",
     "shield",
     "spyglass",
+    "grappling_hook",
 ]
 SINGLE_MATERIAL = {
     "bow": 0,
@@ -42,6 +43,7 @@ SINGLE_MATERIAL = {
     "drafting_stamp": 0,
     "shield": 0,
     "spyglass": 0,
+    "grappling_hook": 0,
 }
 ARMOUR = ["#a67952", "#a8b4b7", "#52c7c0", "#e2a24b", "#839297", "#70574a"]
 

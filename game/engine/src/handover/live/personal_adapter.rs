@@ -608,6 +608,7 @@ pub(crate) fn install(
     slot.spawn_pos = glam::Vec3::from_array(save.spawn);
     slot.player.velocity = glam::Vec3::ZERO;
     slot.player.reset_fall();
+    slot.player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
     slot.player.pos = record
         .local
         .map_or(slot.spawn_pos, |l| glam::Vec3::from_array(l.pos));

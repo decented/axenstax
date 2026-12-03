@@ -388,6 +388,14 @@ pub struct PlayerSlot {
     /// lens, the first-person hand hides, the avatar raises it and the tick walks
     /// the body at sneak speed. Runtime only.
     pub sighting: bool,
+    /// Tier 3 S8g — a grapple press (G, the touch button, D-pad up) latched by the
+    /// frame path in play, waiting for the next fixed step to fire or let go
+    /// (`grapple::resolve_edge`). Discarded at death, a screen, a world change.
+    /// Runtime only.
+    pub grapple_edge: bool,
+    /// Tier 3 S8g — steps left in the drawn hook's flight out
+    /// (`grapple::FLIGHT_TICKS` on a fire, presentation only). Runtime only.
+    pub grapple_flight: u32,
     /// Spec 26 — Builder villager entity whose Commission dialog is
     /// currently open for this player. `Some` while the dialog is
     /// visible (including during the Pick-build-site sub-flow, in which
@@ -435,6 +443,9 @@ impl PlayerSlot {
         self.player.pos = pos;
         self.player.velocity = Vec3::ZERO;
         self.player.reset_fall();
+        self.player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
+        self.grapple_edge = false;
+        self.grapple_flight = 0;
         self.spawn_pos = pos;
     }
 
@@ -643,6 +654,8 @@ impl PlayerSlot {
             shield_ticks: 0,
             shield_clacks: 0,
             sighting: false,
+            grapple_edge: false,
+            grapple_flight: 0,
             open_commission_villager: None,
             pending_commission: None,
             riding: None,

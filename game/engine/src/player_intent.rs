@@ -158,6 +158,18 @@ pub struct PlayerIntent {
     /// clicks / creative give the inventory screen already sends, so there
     /// is no wire field. Keyboard + mouse only (gamepad parked, no touch).
     pub pick_block: bool,
+
+    /// Tier 3 S8g — the grapple key was pressed this frame (G, the touch Grapple button, or
+    /// D-pad up in play). A frame edge: the frame path latches it per seat
+    /// (`PlayerSlot::grapple_edge`), and the step turns the latch into
+    /// [`Self::grapple_fire`] or [`Self::grapple_release`]. Client-local, never on the wire.
+    pub grapple: bool,
+    /// Tier 3 S8g — fire the hook on this step (authorised by the caller: a hook in the
+    /// off-hand, not seated, dead or Spectator). S8g-1: local seats only; a wire intent never
+    /// carries it ([`Self::from_input_packet`]).
+    pub grapple_fire: bool,
+    /// Tier 3 S8g — let go of the rope on this step. S8g-1: local seats only.
+    pub grapple_release: bool,
 }
 
 impl PlayerIntent {
@@ -222,6 +234,11 @@ impl PlayerIntent {
             camera_cycle: false,
             // Pick block is purely client-local (see the field doc).
             pick_block: false,
+            // Tier 3 S8g-1 — the grappling hook is local only: no wire intent fires or lets
+            // go, so a joiner's server body and its own prediction never hold a rope.
+            grapple: false,
+            grapple_fire: false,
+            grapple_release: false,
         }
     }
 
@@ -267,6 +284,7 @@ impl PlayerIntent {
         self.shift_down = self.shift_down || other.shift_down;
         self.camera_cycle = self.camera_cycle || other.camera_cycle;
         self.pick_block = self.pick_block || other.pick_block;
+        self.grapple = self.grapple || other.grapple;
         if other.hotbar_select.is_some() {
             self.hotbar_select = other.hotbar_select;
         }
@@ -354,5 +372,29 @@ mod tests {
         // held flag — otherwise double-tap detection would misfire every tick.
         assert!(intent.jump_held);
         assert!(!intent.jump_pressed);
+    }
+
+    /// Tier 3 S8g-1 — no wire intent fires or lets go of a grappling hook, whatever the packet
+    /// says, so a joiner's server body never holds a rope.
+    #[test]
+    fn a_wire_intent_never_fires_or_lets_go_of_a_grapple() {
+        let mut p = base();
+        p.jump = true;
+        p.sneak = true;
+        p.break_block = true;
+        p.place_block = true;
+        let intent = PlayerIntent::from_input_packet(&p);
+        assert!(!intent.grapple && !intent.grapple_fire && !intent.grapple_release);
+    }
+
+    /// Tier 3 S8g — the touch or pad press merges into the keyboard's.
+    #[test]
+    fn a_grapple_press_merges_from_either_source() {
+        let mut kb = PlayerIntent::default();
+        kb.merge(&PlayerIntent { grapple: true, ..Default::default() });
+        assert!(kb.grapple);
+        let mut kb = PlayerIntent { grapple: true, ..Default::default() };
+        kb.merge(&PlayerIntent::default());
+        assert!(kb.grapple);
     }
 }

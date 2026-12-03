@@ -191,6 +191,7 @@ impl crate::GameState {
         p.player.pos = glam::Vec3::from(pos);
         p.player.velocity = glam::Vec3::ZERO;
         p.player.reset_fall();
+        p.player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
         p.camera.yaw = yaw;
         p.camera.pitch = 0.0;
     }

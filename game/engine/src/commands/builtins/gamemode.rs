@@ -83,6 +83,12 @@ impl Command for GamemodeCommand {
         if let Some(slot) = ctx.players.get_mut(ctx.player_idx) {
             slot.player.flying = mode.flies();
         }
+        // Tier 3 S8g — Spectator holds no grapple rope (the noclip step lets go too).
+        if mode == PlayMode::Spectator {
+            for slot in ctx.players.iter_mut() {
+                slot.player.cut_rope();
+            }
+        }
         // Ledger: entering Creative is a one-way "ever creative" / breaks
         // "pure survival". Adventure/Spectator do NOT trip the ledger.
         if mode.is_creative() {
