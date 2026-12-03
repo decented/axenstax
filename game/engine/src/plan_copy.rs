@@ -337,8 +337,8 @@ pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanD
 /// washed. Never marked and never a Master. Every link hash is a function of the body's own design hash and its
 /// index (`plan_wash::link_hash`, `unpaired_link_hash`): nothing from a plaque row, a mark table, a file or the
 /// joiner enters it, so the joiner can recompute it ([`is_canonical_copy`]). Idempotent.
-// The server reads it from B3 and the joined client from B5 (dead on the web, which joins nothing).
-#[cfg_attr(any(target_arch = "wasm32", not(test)), allow(dead_code))]
+// The host's read (`hosted_server::plan_body`) and the client's check; dead on the web, which joins nothing.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn canonical_copy(kept: &PlanData) -> PlanData {
     let mut copy = kept.clone();
     copy.mark = None;

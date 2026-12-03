@@ -235,8 +235,6 @@ pub trait ServerTransport: MaybeSend {
     /// transport that counts them (QUIC, WebSocket); `None` for one that cannot tell (an in-process channel,
     /// Fray, a Keep's pipe). Read only to pace Plan bodies (packet 81, `hosted_server::plan_body`): a frame
     /// of one goes only while the count with it stays within the headroom. No transport disconnects on it.
-    // BRIDGE: read by the Plan body's pacing from B3 (`hosted_server::plan_body`) — remove the allowance there.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn queued_bytes(&self) -> Option<usize> {
         None
     }
