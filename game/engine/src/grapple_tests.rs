@@ -1244,3 +1244,90 @@ fn an_evicted_edited_column_holds_no_anchor_and_takes_no_shot() {
     assert_eq!(p.rope, None, "an anchor in a streamed-out column lets go");
     assert_eq!(fire(eye, Vec3::X, eye - Vec3::Y * 1.62, &w, &r), None, "a streamed-out column takes no shot");
 }
+
+// ── Fix round 2 (Codex S8g-1 recheck) ───────────────────────────────────────
+
+/// Recheck N1, the review's exact case: at terminal speed, feet at (0.5, 64.2, 0.5) over the
+/// stone top at Y 64, fire and reel at the west face of (3, 65, 0) (anchor (3, 65.5, 0.5)).
+/// The mostly sideways pull trims the downward speed a little, and the floor still does the
+/// stopping: the lethal fall lands in full. Also one step earlier (the trim in the air, the
+/// floor on the next step).
+#[test]
+fn a_side_wall_pull_never_erases_a_lethal_fall() {
+    let (mut w, r) = floored();
+    w.set_block(3, 65, 0, block::STONE);
+    let anchor = Vec3::new(3.0, 65.5, 0.5);
+    let fire_and_reel = PlayerIntent { grapple_fire: true, jump_held: true, ..Default::default() };
+    let reel = PlayerIntent { jump_held: true, ..Default::default() };
+    for (name, above) in [("fire and reel on the landing step", 0.2_f32), ("fire and reel a step before", 0.2 + TERMINAL)] {
+        let mut p = falling_onto_the_floor(above, 40.0);
+        let mut free = falling_onto_the_floor(above, 40.0);
+        let mut input = fire_and_reel.clone();
+        for i in 0..6 {
+            let c = cam_along(anchor - p.eye_pos());
+            step(&mut p, &input, &c, &w, &r);
+            step(&mut free, &idle(), &c, &w, &r);
+            if i == 0 {
+                let rope = p.rope.expect("the hook takes the wall");
+                assert_eq!((rope.cell, rope.face), (IVec3::new(3, 65, 0), 1), "{name}: the west face");
+            }
+            input = reel.clone();
+            if free.on_ground {
+                break;
+            }
+        }
+        assert!(free.on_ground && p.on_ground, "{name}: both landed");
+        let (a, b) = (landing_damage(&mut p), landing_damage(&mut free));
+        assert!(b >= 20, "{name}: the control fall is lethal ({b})");
+        assert_eq!(a, b, "{name}: a glancing pull the floor still stops saves nothing");
+    }
+}
+
+/// Recheck N1, the other side: a genuine overhead arrest. Falling at terminal speed with 40
+/// banked, the rope (12 long, to the bottom face of (0, 80, 0)) comes taut well above the
+/// floor and holds the body; lowered to the floor by reeling out, it lands unhurt with the
+/// rope still on. Untethered, the same fall is lethal.
+#[test]
+fn a_genuine_overhead_arrest_takes_no_damage_with_the_rope_on() {
+    let (mut w, r) = floored();
+    w.set_block(0, 80, 0, block::STONE);
+    let c = cam(0.0, 0.0);
+    let mut p = falling_onto_the_floor(6.0, 40.0);
+    let mut free = falling_onto_the_floor(6.0, 40.0);
+    p.rope = Some(Rope { cell: IVec3::new(0, 80, 0), face: 3, length: 12.0, taut: false });
+    for _ in 0..40 {
+        step(&mut p, &idle(), &c, &w, &r);
+    }
+    assert!(!p.on_ground && p.rope.is_some(), "held in the air: {}", p.pos);
+    assert!(p.velocity.y.abs() < 0.05, "hanging still: {}", p.velocity);
+    assert!(p.fall_distance < crate::survival::SAFE_FALL_BLOCKS, "the arrest cleared the fall: {}", p.fall_distance);
+    let shift = PlayerIntent { sneak: true, ..Default::default() };
+    let mut landed = None;
+    for _ in 0..400 {
+        step(&mut p, &shift, &c, &w, &r);
+        if p.on_ground {
+            landed = Some(landing_damage(&mut p));
+            break;
+        }
+    }
+    assert_eq!(landed, Some(0), "lowered to the floor unhurt");
+    assert!(p.rope.is_some(), "the rope is still on at the landing");
+    while !free.on_ground {
+        step(&mut free, &idle(), &c, &w, &r);
+    }
+    assert!(landing_damage(&mut free) >= 20, "the control fall is lethal");
+}
+
+/// Recheck N1: a catch forgets the fall in progress, never a landing already queued (the
+/// survival pass takes it later in the tick).
+#[test]
+fn a_catch_keeps_an_already_queued_landing() {
+    let (w, r, mut p) = hanging();
+    let queued = crate::physics::Landing { fall_distance: 20.0, landing_block: block::STONE };
+    p.pending_landing = Some(queued);
+    p.fall_distance = 10.0;
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    assert!(p.rope.is_some_and(|r| r.taut), "held taut");
+    assert!(p.fall_distance < 0.01, "the catch cleared the fall in progress: {}", p.fall_distance);
+    assert_eq!(p.pending_landing, Some(queued), "the queued landing survives the catch");
+}

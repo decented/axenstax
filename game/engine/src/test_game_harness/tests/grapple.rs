@@ -404,3 +404,113 @@ fn game_harness_grapple_world_exit_lets_go() {
     assert_eq!(hg.state.players[0].player.rope, None, "the exit let go");
     assert!(!latched(&hg), "the exit dropped the press");
 }
+
+// ── Codex S8g-1 recheck (2026-12-03): presses across brief UI transitions ──────────────────
+
+/// Recheck N3: G and E on a zero-step frame, then Esc closes the inventory before the next
+/// frame (the real close, `esc_crafting`). The press was made as the inventory opened: it is
+/// dropped, and no later step fires it.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_inventory_opened_and_closed_before_a_step_never_fires() {
+    let (mut hg, _) = rigged("harness-grapple-inv-close", PlayMode::Survival);
+    aim_up(&mut hg);
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.input.key_pressed(KeyCode::KeyE);
+    zero_step_frame(&mut hg);
+    hg.state.input.key_released(KeyCode::KeyG);
+    hg.state.input.key_released(KeyCode::KeyE);
+    assert!(hg.state.players[0].crafting_ui.open, "the inventory opened");
+    hg.state.esc_crafting();
+    assert!(!hg.state.players[0].crafting_ui.open, "Esc closed it before the next frame");
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert_eq!(hg.state.players[0].player.rope, None, "the hook fired after an inventory opened and closed");
+    assert!(!latched(&hg));
+}
+
+/// Recheck N3: a press latched on a zero-step frame, then Esc pauses and Esc resumes before
+/// the next frame (the Pause and Resume arms of the key handler, no paused frame between).
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_pause_and_resume_within_a_frame_drop_the_press() {
+    let (mut hg, _) = rigged("harness-grapple-pause-blink", PlayMode::Survival);
+    aim_up(&mut hg);
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    zero_step_frame(&mut hg);
+    hg.state.input.key_released(KeyCode::KeyG);
+    assert!(latched(&hg), "the press is latched");
+    // Esc: the Pause arm (release the cursor, hide the look panel, pause).
+    hg.state.release_cursor();
+    hg.state.skin_panel.open = false;
+    hg.state.mode = crate::GameMode::Paused { confirm_quit: false, confirm_creative: false };
+    // Esc again: the Resume arm.
+    hg.state.mode = crate::GameMode::Playing;
+    hg.state.capture_cursor();
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert_eq!(hg.state.players[0].player.rope, None, "a press from before the pause fired after it");
+    assert!(!latched(&hg));
+}
+
+/// Recheck N3 (and review major 4's open half): a pending fire, with no rope out, and the
+/// hook swapped out of the off-hand and back through the window path before the next step.
+/// The hook left the off-hand, so the press goes with it.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_pending_fire_goes_when_the_hook_leaves_the_off_hand() {
+    let (mut hg, _) = rigged("harness-grapple-swap-pending", PlayMode::Survival);
+    aim_up(&mut hg);
+    latch_fire(&mut hg);
+    let swap = crate::window::WindowClick::SwapHands { slot: 0 };
+    assert_eq!(hg.state.apply_window_click(0, &swap), crate::window::ClickResult::Done);
+    assert_eq!(hg.state.apply_window_click(0, &swap), crate::window::ClickResult::Done);
+    assert!(crate::grapple::is_hook(hg.state.players[0].hands_items().1), "the hook is back in the off-hand");
+    assert!(!latched(&hg), "the swap dropped the press");
+    hg.ticks(2);
+    assert_eq!(hg.state.players[0].player.rope, None, "the press fired after the hook came back");
+}
+
+/// Recheck N3: a second seat's per-seat windows (its dispenser among them) take the grapple
+/// out of play, though a controller seat's cursor always reads as captured. A latched press
+/// meets the step with the window open and is dropped; with it shut, the same press fires.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_a_second_seats_windows_hold_its_press() {
+    let (mut hg, feet) = rigged("harness-grapple-seat1-window", PlayMode::Survival);
+    let p0 = hg.state.players[0].player.pos;
+    assert_eq!(hg.state.add_local_seat(p0 + glam::Vec3::new(2.0, 0.0, 0.0)), 1);
+    let s1 = hg.state.players[1].player.pos;
+    let (x, z) = (s1.x.floor() as i32, s1.z.floor() as i32);
+    hg.state.world.set_block(x, feet[1] + 9, z, block::STONE);
+    let seat = &mut hg.state.players[1];
+    seat.player.flying = false;
+    seat.offhand = hook();
+    seat.camera.pitch = 1.55;
+    let cell = (feet[0], feet[1] - 1, feet[2]);
+    type Open = fn(&mut crate::player_slot::PlayerSlot, Option<(i32, i32, i32)>);
+    let windows: [(&str, Open); 8] = [
+        ("dispenser", |s, c| s.open_dispenser = c),
+        ("tip jar", |s, c| s.open_tip_jar = c),
+        ("bounty board", |s, c| s.open_bounty_board = c),
+        ("repair bench", |s, c| s.open_repair_bench = c),
+        ("market hub", |s, c| s.open_market_hub = c),
+        ("auction", |s, c| s.open_auction = c),
+        ("bazaar", |s, c| s.open_bazaar = c),
+        ("village bell", |s, c| s.pending_bell = c),
+    ];
+    for (name, open) in windows {
+        open(&mut hg.state.players[1], Some(cell));
+        assert!(!hg.state.grapple_in_play(1, true), "{name}: the window takes seat 1 out of play");
+        hg.state.players[1].grapple_edge = Some(crate::grapple::Edge::Fire);
+        hg.ticks(1);
+        assert_eq!(hg.state.players[1].player.rope, None, "{name}: fired behind the window");
+        assert_eq!(hg.state.players[1].grapple_edge, None, "{name}: the press is dropped");
+        open(&mut hg.state.players[1], None);
+    }
+    // Control: with no window, the same press fires.
+    assert!(hg.state.grapple_in_play(1, true));
+    hg.state.players[1].grapple_edge = Some(crate::grapple::Edge::Fire);
+    hg.ticks(1);
+    assert!(hg.state.players[1].player.rope.is_some(), "the control press fires");
+}

@@ -1545,7 +1545,7 @@ mod tests {
     /// west, four diagonal steps (each a solid block + a linking TRACK) climbing
     /// to feet-68, then a flat top platform. Spans z∈[-3,3] so the 0.6-wide
     /// player stays on it.
-    fn ramp_world_east() -> (World, BlockRegistry, Camera) {
+    pub(super) fn ramp_world_east() -> (World, BlockRegistry, Camera) {
         let mut world = World::new();
         let registry = BlockRegistry::new();
         // Base ground the player walks in from (top = 65).
@@ -2315,6 +2315,76 @@ mod mode_tests {
             p.tick(&diag, &cam, &world, &registry, PlayMode::Survival);
             assert!(p.on_ground && p.pos.y == 64.0, "step {i}: dropped off the corner at {}", p.pos);
         }
+    }
+
+    /// Codex S8g-1 recheck N2: sneaking up and down a rail ramp travels. The track has no
+    /// collision box and the ramp holds the feet up to a block above the step, so support taken
+    /// from collision boxes alone found none and the guard zeroed the walk.
+    #[test]
+    fn sneaking_up_and_down_a_rail_ramp_travels() {
+        let (world, registry, cam) = super::tests::ramp_world_east();
+        let idle = PlayerIntent::default();
+        let up = PlayerIntent { move_right: 1.0, sneak: true, ..Default::default() };
+        let mut p = Player::new(Vec3::new(-2.0, 65.0, 0.0));
+        for _ in 0..5 {
+            p.tick(&idle, &cam, &world, &registry, PlayMode::Survival);
+        }
+        for _ in 0..400 {
+            p.tick(&up, &cam, &world, &registry, PlayMode::Survival);
+        }
+        assert!(p.pos.x > 4.5 && (p.pos.y - 68.0).abs() < 0.25, "sneaked up the ramp to the top: {}", p.pos);
+        let down = PlayerIntent { move_right: -1.0, sneak: true, ..Default::default() };
+        let mut p = Player::new(Vec3::new(5.0, 68.0, 0.0));
+        for _ in 0..5 {
+            p.tick(&idle, &cam, &world, &registry, PlayMode::Survival);
+        }
+        for _ in 0..400 {
+            p.tick(&down, &cam, &world, &registry, PlayMode::Survival);
+        }
+        assert!(p.pos.x < -0.5 && (p.pos.y - 65.0).abs() < 0.3, "sneaked down the ramp to the base: {}", p.pos);
+    }
+
+    /// Codex S8g-1 recheck N2: sneaking diagonally off a bottom slab onto the corner of a lower
+    /// trapdoor (a half-block step down, allowed). The guard passes the step that leaves the
+    /// slab (the trapdoor's corner is under the feet), and it must keep checking through the
+    /// short descent, or the walk carries the feet past the trapdoor before they reach it and
+    /// the body falls to the floor nine blocks below.
+    #[test]
+    fn sneaking_off_a_slab_onto_a_narrow_lower_foothold_never_misses_it() {
+        use crate::meta::{self, Facing};
+        let registry = BlockRegistry::new();
+        let mut world = World::new();
+        for x in -4..=5 {
+            for z in -5..=4 {
+                world.set_block(x, 55, z, block::STONE);
+            }
+        }
+        world.set_block(0, 64, 0, block::STONE_SLAB);
+        world.set_meta((0, 64, 0), meta::with_facing(0, Facing::Down));
+        // A closed bottom trapdoor (top 64.1875), diagonally off the slab's (+X, -Z) corner.
+        world.set_block(1, 64, -1, block::OAK_TRAPDOOR);
+        assert!(
+            world.collision_boxes_at(1, 64, -1, &registry).iter().any(|b| (b.max[1] - 64.1875).abs() < 1e-4),
+            "a closed bottom trapdoor"
+        );
+        let mut cam = Camera::new(Vec3::ZERO, 1.0);
+        let d = Vec3::new(1.0, 0.0, 1.0).normalize();
+        cam.yaw = (-d.x).atan2(-d.z);
+        let diag = PlayerIntent { move_forward: 1.0, sneak: true, ..Default::default() };
+        let mut tried = 0;
+        for i in 0..12 {
+            for j in 0..12 {
+                let start = Vec3::new(1.10 + 0.015 * i as f32, 64.5, 0.024 * j as f32);
+                let mut p = Player::new(start);
+                p.on_ground = true;
+                for k in 0..120 {
+                    p.tick(&diag, &cam, &world, &registry, PlayMode::Survival);
+                    assert!(p.pos.y > 64.1, "from {start}, step {k}: missed the foothold, at {}", p.pos);
+                }
+                tried += 1;
+            }
+        }
+        assert_eq!(tried, 144);
     }
 
     #[test]
