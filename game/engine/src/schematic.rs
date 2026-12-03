@@ -35,6 +35,9 @@ thread_local! {
     pub(crate) static BODY_ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// S11b G3b (S11-12) — block data whose last index is unfinished (its last byte has the high bit set).
+const ENDS_INSIDE: &str = "block data ends inside a block";
+
 /// How many palette indices a packed varint stream holds (each ends at a byte with the high bit clear), with
 /// no allocation. S11b G1 (S11-12): an index the stream ends inside (its last byte has the high bit set) counts
 /// as one more, so the declared count followed by an unterminated index never matches the volume.
@@ -163,6 +166,10 @@ pub fn schem_to_plan(root: &Nbt, name: String) -> Result<PlanData, String> {
     // Tier 3 S11 (T10) — the header's promise checked before the body is allocated: one index per cell of
     // the declared volume, no more and no fewer.
     let volume = (w * h * l) as usize;
+    // S11b G3b (S11-12) — an unfinished last index is refused, as the preflight refuses it.
+    if data.last().is_some_and(|&b| (b as u8) & 0x80 != 0) {
+        return Err(ENDS_INSIDE.to_string());
+    }
     let count = count_varints(data);
     if count != volume {
         return Err(format!("block data holds {count} blocks for a {w} x {h} x {l} schematic"));
@@ -370,8 +377,12 @@ impl<'a> Preflight<'a> {
             open = self.buf[n - 1] & 0x80 != 0;
             left -= n as u64;
         }
-        // S11b G1 (S11-12) — an index the array ends inside counts as one more, as `count_varints` counts it.
-        Ok(count + usize::from(open))
+        // S11b G3b (S11-12) — an index the array ends inside is refused, whatever the count (seven whole
+        // indices and an unfinished eighth would otherwise match an eight-cell volume and import seven).
+        if open {
+            return Err(Self::bad(ENDS_INSIDE));
+        }
+        Ok(count)
     }
 
     fn compound(&mut self, at: At, depth: u32) -> std::io::Result<()> {

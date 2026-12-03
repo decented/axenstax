@@ -229,12 +229,32 @@ mod tests {
         data.extend(std::iter::repeat_n(0x80u8, 200_000));
         let before = allocations();
         let (r, log) = run(&mut world, &file(&dir, "tail.schem", &schem_with(2, 2, 2, &data)));
-        assert!(matches!(r, CommandResult::Error(ref m) if m.contains("holds 9 blocks")), "{r:?} {log:?}");
+        // S11b G3b (S11-12): refused as unfinished, before any count.
+        assert!(matches!(r, CommandResult::Error(ref m) if m.contains("ends inside a block")), "{r:?} {log:?}");
         assert_eq!(allocations(), before, "refused on the stream, before the body was allocated");
         assert!(world.plan_registry.find_by_plan_name("tail").is_none(), "nothing added");
         // The same count, every index ended: imported.
         let (r, log) = run(&mut world, &file(&dir, "ended.schem", &schem_with(2, 2, 2, &[0u8; 8])));
         assert!(matches!(r, CommandResult::Success), "{r:?} {log:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// S11b G3b (S11-12) — seven whole indices and an eighth the block data ends inside, for an eight-cell
+    /// schematic: the count matches the volume, but the last index is unfinished, so the import is refused on
+    /// the stream, before the body is allocated (it was imported with seven blocks).
+    #[test]
+    fn the_import_command_refuses_an_unfinished_index_that_brings_the_count_to_the_volume() {
+        let dir = std::env::temp_dir().join(format!("axenstax-import-t10-short-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut world = World::new();
+        let allocations = || crate::schematic::BODY_ALLOCATIONS.with(|c| c.get());
+        let mut data = vec![0u8; 7];
+        data.push(0x80);
+        let before = allocations();
+        let (r, log) = run(&mut world, &file(&dir, "short.schem", &schem_with(2, 2, 2, &data)));
+        assert!(matches!(r, CommandResult::Error(ref m) if m.contains("ends inside a block")), "{r:?} {log:?}");
+        assert_eq!(allocations(), before, "refused on the stream, before the body was allocated");
+        assert!(world.plan_registry.find_by_plan_name("short").is_none(), "nothing added");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
