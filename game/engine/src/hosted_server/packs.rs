@@ -64,8 +64,15 @@ impl HostedServer {
         if sp.window_events.accepts_boundary(action.events_applied) && !sp.window_events.predates_replace(action.events_applied) {
             crate::window_events::apply_through(sp, action.events_applied, self.server.tick_counter);
         }
+        // Carrier narrow fix — a Close moves no holding, so it skips the
+        // digest (a drifted Mirror bag stays drifted now). A drifted one is
+        // answered `NormalisedAcceptedNoop`: it closes the session and, in
+        // Mirror, installs nothing (`pack_client::installs_canonical`).
+        let drifted_close = matches!(request.operation, crate::pack_wire::PackOperation::Close { .. })
+            && crate::window_events::pack_raw_marker(&self.server.players[i], &self.server.registry).map_or(true, |raw| raw.digest_with(self.server.players[i].station, None) != request.before);
         let attempted = self.prepare_pack_attempt(i, action, request);
         let (attempt, note, fate) = match attempted {
+            Ok(attempt) if drifted_close => (attempt, PackNote::Done, ActionFate::NormalisedAcceptedNoop),
             Ok(attempt) => (attempt, PackNote::Done, ActionFate::Accepted),
             Err(note) => {
                 let sp = &self.server.players[i];
@@ -84,8 +91,9 @@ impl HostedServer {
             Ok(carried) => carried,
             Err(error) => { log::warn!("Pack window cannot be carried: {error}"); return false; }
         };
-        let event = WindowEvent::PackCanonical { actor_respawns: request.actor_respawns, window: window.window, debt: window.debt };
         let sp = &mut self.server.players[i];
+        let installs = crate::pack_client::installs_canonical(sp.inventory_mode, fate);
+        let event = WindowEvent::PackCanonical { actor_respawns: request.actor_respawns, window: window.window, debt: window.debt, installs };
         let Ok(prepared_events) = crate::window_events::prepare_pack_events(sp, Box::new([event])) else { return false };
         let included_events = prepared_events.last_number();
         let result = PackResult { actor_respawns: request.actor_respawns, action, fate, note, window_event: included_events, window: carried, view };

@@ -115,7 +115,13 @@ impl crate::GameState {
             }
         }
         let mode = remote.inventory_mode;
+        let installs = crate::pack_client::installs_canonical(mode, packet.fate);
+        if !installs {
+            // Not installed, still checked: a malformed carrier fails the same.
+            packet.window.decode_window(&self.registry)?;
+        }
         let slot = &mut self.players[0];
+        if installs {
         crate::pack_client::apply_canonical_window(
             &mut WindowMut {
                 inv: &mut slot.inventory,
@@ -131,6 +137,7 @@ impl crate::GameState {
             mode,
         )?;
         slot.crafting_ui.update_result();
+        }
         let open = packet.view.is_some();
         let remote = self.remote_client.as_mut().expect("connected client");
         remote.quest_view = packet.view.clone();
@@ -140,7 +147,7 @@ impl crate::GameState {
         } else {
             self.capture_cursor();
         }
-        let message = packet.note.message();
+        let message = crate::pack_client::refusal_message(mode, installs, packet.note == crate::quest_wire::QuestNote::Updated, packet.note.message());
         if !message.is_empty() {
             self.toast = Some((
                 message.into(),

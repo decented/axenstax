@@ -124,6 +124,11 @@ pub enum WindowEvent {
         actor_respawns: u32,
         window: Box<EffectiveWindow>,
         debt: crate::container_window::CorrectionDebt,
+        /// Carrier narrow fix — does the client install it
+        /// (`pack_client::installs_canonical`, decided where the result is
+        /// built)? One that isn't installed changes no holding on either copy
+        /// and is no fence. In memory only: never encoded.
+        installs: bool,
     },
     /// A numbered entity cargo view; it changes no personal holding.
     PackView,
@@ -235,6 +240,12 @@ pub struct WindowEvents {
     last_sent: u32,
     last_applied: u32,
     last_replace: u32,
+    /// Carrier narrow fix (note 19) — the number of the last current-life
+    /// `PackCanonical` the client installed and the server's copy applied: a
+    /// grant numbered before it reached the client through that window, so a
+    /// later `GrantUnfit` for it returns only overflow it never landed
+    /// ([`return_unfit`]).
+    last_canonical: u32,
     /// Refuse requests until the client acknowledges its death replacement.
     pub death_replace: Option<u32>,
     /// Grave origins for waiting and recent grants, bounded by their combined limits.
@@ -468,6 +479,8 @@ enum Effect {
 /// client's own rule.
 fn apply_to(parts: &mut Parts, debt: &mut crate::container_window::CorrectionDebt, event: &WindowEvent) -> Effect {
     match event {
+        // Not installed on the client, so not on its copy either.
+        WindowEvent::PackCanonical { installs: false, .. } => Effect::Viewed,
         WindowEvent::Replace { window: w, debt: carried, .. }
         | WindowEvent::PackCanonical { window: w, debt: carried, .. } => {
             for i in 0..36 {
@@ -633,6 +646,9 @@ fn apply_front(sp: &mut ServerPlayer, now: u64, forced: bool) {
     // holdings or debt from a body which has already respawned.
     if matches!(&w.event, WindowEvent::PackCanonical { actor_respawns, .. } if *actor_respawns != sp.respawns) {
         return;
+    }
+    if matches!(&w.event, WindowEvent::PackCanonical { installs: true, .. }) {
+        sp.window_events.last_canonical = w.seq;
     }
     // C3d run 10 (run-8 review LOW-D) — a Mirror copy keeps its own lock mask
     // across a `Replace`, as its client does (run 7) and as `bdd4fe87` did; a
@@ -993,7 +1009,11 @@ pub fn return_unfit(sp: &mut ServerPlayer, event: u32, count: u8, now: u64) -> O
         return None;
     }
     let kept = g.stack.count - n;
-    let give_back = g.landed.saturating_sub(kept);
+    // Carrier narrow fix (note 19) — an installed canonical window numbered
+    // after this grant gave the client the units the server's copy landed:
+    // only the overflow that never landed anywhere comes back.
+    let fenced = event < ev.last_canonical;
+    let give_back = if fenced { 0 } else { g.landed.saturating_sub(kept) };
     let overflow = g.stack.count - g.landed;
     let item = g.stack.item.clone();
     sp.possession.grant_overflow = sp.possession.grant_overflow.saturating_sub(u32::from(overflow.min(n)));
@@ -1618,7 +1638,7 @@ mod tests {
                 EffectiveWindow { inv: Inventory::new(), armour: [None; 4], offhand: None, cursor: None, grid: Default::default() };
             let event = queue(
                 &mut sp,
-                WindowEvent::PackCanonical { actor_respawns: 1, window: Box::new(old), debt: Default::default() },
+                WindowEvent::PackCanonical { actor_respawns: 1, window: Box::new(old), debt: Default::default(), installs: true },
                 0,
             );
             apply_through(&mut sp, event, 1);

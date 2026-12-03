@@ -123,6 +123,7 @@ pub fn pack_canonical_window(sp: &ServerPlayer, registry: &crate::block::BlockRe
     for waiting in &sp.window_events.waiting {
         if matches!(&waiting.event, WindowEvent::PackCanonical { actor_respawns, .. } if *actor_respawns != sp.respawns) { continue; }
         match &waiting.event {
+            WindowEvent::PackCanonical { installs: false, .. } => {}
             WindowEvent::Replace { window: replaced, debt: carried, .. }
             | WindowEvent::PackCanonical { window: replaced, debt: carried, .. } => {
                 let prefs = window.view().inv;
@@ -280,7 +281,7 @@ mod tests {
         let bread = Item::Material(crate::item::MaterialId::Bread);
         sp.window_events.debt = CorrectionDebt::from_entries(vec![(bread.clone(), 2)]).unwrap();
         let snapshot = pack_canonical_window(&sp, &registry).unwrap();
-        let prepared = prepare_pack_events(&mut sp, vec![WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt }].into_boxed_slice()).unwrap();
+        let prepared = prepare_pack_events(&mut sp, vec![WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt, installs: true }].into_boxed_slice()).unwrap();
         prepared.commit(&mut sp, 0);
         apply_front(&mut sp, 0, true);
         assert_eq!(sp.window_events.forced_corrections.len(), 1, "pack application cannot erase unrelated forced correction history");
@@ -297,7 +298,7 @@ mod tests {
         let mut sp = player(InventoryMode::Mirror);
         queue(&mut sp, correction(ItemDelta { take: Vec::new(), give: vec![ItemStack::new_block(crate::block::STONE, 1)] }), 0);
         let snapshot = pack_canonical_window(&sp, &registry).unwrap();
-        let prepared = prepare_pack_events(&mut sp, vec![WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt }].into_boxed_slice()).unwrap();
+        let prepared = prepare_pack_events(&mut sp, vec![WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt, installs: true }].into_boxed_slice()).unwrap();
         assert_eq!(prepared.last_number(), 2);
         prepared.abandon(&mut sp);
         assert_eq!(sp.window_events.waiting(), 1);
@@ -319,7 +320,7 @@ mod tests {
             let staged = crate::staged_window::stage_container(&raw, &mut cargo, &ContainerClick::Deposit { slot: 0, all: false }, &ctx());
             let admitted = admit_pack_staged(&sp, &registry, &raw, &staged).unwrap();
             assert_eq!(admitted.window.inv.slot(0).unwrap().count, 2, "progression cannot consume or fabricate a deposit source");
-            let event = WindowEvent::PackCanonical { actor_respawns: 0, window: admitted.window, debt: admitted.debt };
+            let event = WindowEvent::PackCanonical { actor_respawns: 0, window: admitted.window, debt: admitted.debt, installs: true };
             let prepared = prepare_pack_events(&mut sp, Box::new([event])).unwrap();
             assert_eq!(prepared.last_number(), 2, "the personal snapshot occupies its real preceding number");
             prepared.abandon(&mut sp);

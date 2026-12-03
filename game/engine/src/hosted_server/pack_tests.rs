@@ -414,15 +414,20 @@ fn d2c2_earlier_grant_feedback_waits_for_canonical_ack_and_returns_once_in_both_
             let floor = |rig: &Rig| rig.hs.server.ecs.query::<&crate::entity::ItemEntity>().iter().filter(|(_, drop)| drop.stack.item == Item::Block(block::STONE)).map(|(_, drop)| u32::from(drop.stack.count)).sum::<u32>();
             assert_eq!(floor(&rig), 0, "return waits until canonical custody installs");
             rig.apply(&opened);
-            assert_eq!(rig.bag(block::STONE), 0, "a pending canonical snapshot cannot resurrect a returned grant");
-            assert_eq!(floor(&rig), 1, "the existing ledger returns exactly one backed unit");
+            // Carrier narrow fix (note 19): with room on the server's copy the
+            // grant landed there, and the accepted canonical window numbered
+            // after it gave that unit to the client; the report then returns
+            // only overflow it never landed (none). Full: the overflow returns.
+            let (bag, ground) = if full { (0, 1) } else { (1, 0) };
+            assert_eq!(rig.bag(block::STONE), bag, "a pending canonical snapshot cannot resurrect a returned grant");
+            assert_eq!(floor(&rig), ground, "exactly one stone, in the bag or on the floor");
             assert!(rig.hs.server.players[rig.joiner.i].pack_unfit_feedback.is_empty());
             let repeat = protocol::ItemActionPacket { events_applied: opened.window_event, ..feedback };
             rig.joiner.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ItemAction, &repeat));
             rig.hs.tick();
             assert!(!rig.hs.disconnected[rig.joiner.i]);
-            assert_eq!(floor(&rig), 1, "repeated feedback cannot return the grant twice");
-            assert_eq!(rig.bag(block::STONE), 0);
+            assert_eq!(floor(&rig), ground, "repeated feedback cannot return the grant twice");
+            assert_eq!(rig.bag(block::STONE), bag);
         }
     }
 }
