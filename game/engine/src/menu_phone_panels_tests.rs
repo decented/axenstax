@@ -591,10 +591,11 @@ fn a_drag_that_starts_on_a_pause_button_scrolls_and_does_not_press_it() {
         rig.play(touch_events::drag(from, from - egui::vec2(0.0, 60.0), 8));
         assert_eq!(rig.difficulty, "normal", "the drag pressed Hard at {size:?}");
         assert_eq!(rig.clicked, -1, "the drag pressed a button at {size:?}");
-        // A short phone has more controls than room, so the drag must have moved them.
+        // A short phone has more controls than room, so the drag must have moved them. (Since the pause menu
+        // lost its Stash row, S11b G2, a landscape Pixel has only a few points to scroll: any movement counts.)
         if size.y < 520.0 {
             let after = placed(&rig.output, "Hard").map(|(r, _)| r.top());
-            assert!(after.is_none_or(|top| top < before - 20.0), "the drag did not scroll the controls at {size:?}: Hard was at {before}, now {after:?}");
+            assert!(after.is_none_or(|top| top < before - 4.0), "the drag did not scroll the controls at {size:?}: Hard was at {before}, now {after:?}");
         }
     }
 }
