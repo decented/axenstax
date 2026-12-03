@@ -171,7 +171,29 @@ pub fn power_hover_text(
         PowerDeviceKind::Sawmill => "Sawmill".to_string(),
         PowerDeviceKind::Bloomery => bloomery_hover_text(Some(fed)),
         PowerDeviceKind::StoneMill => "Stone Mill".to_string(),
+        PowerDeviceKind::GasWorks => gas_works_hover_text(Some(fed)),
     }
+}
+
+/// Tier 3 S8a — the Gas Works's fixed line: where its fuel goes and what it is for. No chest tier and
+/// no charge state is named (a joined seat holds no Works record to read one from).
+pub const GAS_WORKS_LINE: &str = "Fuel goes in the chest above. It keeps the place's air.";
+
+/// The Gas Works's hover text, as the Bloomery's: its name, with `powered` read for a local seat (`Some`)
+/// and left out for a joined seat (`None`), then [`GAS_WORKS_LINE`].
+pub fn gas_works_hover_text(powered: Option<bool>) -> String {
+    let name = match powered {
+        Some(true) => "Gas Works — powered",
+        Some(false) => "Gas Works — unpowered",
+        None => "Gas Works",
+    };
+    format!("{name}\n{GAS_WORKS_LINE}")
+}
+
+/// The hover text for the Gas Works at `cell` on this seat: a local seat reads the power at the cell from
+/// its world; a joined seat (no power sweep, no Works records) gets the fixed text only.
+pub fn gas_works_hover(world: &crate::world::World, cell: (i32, i32, i32), joined: bool) -> String {
+    gas_works_hover_text((!joined).then(|| crate::power::is_block_powered(world, cell)))
 }
 
 /// Tier 3 S5 (decision 7) — the Bloomery's fixed line: where its fuel goes, where its ingots come
@@ -528,6 +550,31 @@ mod tests {
         assert_eq!(texts[2].1, texts[3].1, "powered: the mill changes nothing");
         assert_ne!(texts[0].1, texts[2].1, "the powered part changes");
         assert!(texts.iter().all(|(_, t)| !t.contains("Mill —") && !t.contains("fed")), "it never says whether it is fed");
+    }
+
+    /// Tier 3 S8a: the Gas Works's label, through the world as the hover's call site reads it: a local
+    /// seat's name carries the power reading, a joined seat's is the fixed text whether powered or not.
+    #[test]
+    fn a_gas_works_hover_shows_power_only_for_a_local_seat() {
+        use crate::block::{GAS_WORKS, LEVER};
+        let at = (4, 70, 4);
+        for powered in [false, true] {
+            let mut w = crate::world::World::new();
+            w.set_block(at.0, at.1, at.2, GAS_WORKS);
+            w.insert_power_device(at, dev(PowerDeviceKind::GasWorks));
+            crate::places::works::follow_block(&mut w, at, crate::block::AIR, GAS_WORKS);
+            let lever = (at.0 + 1, at.1, at.2);
+            w.set_block(lever.0, lever.1, lever.2, LEVER);
+            let mut l = dev(PowerDeviceKind::Lever);
+            l.on = powered;
+            w.insert_power_device(lever, l);
+            assert_eq!(crate::power::is_block_powered(&w, at), powered, "the set-up");
+            let local = gas_works_hover(&w, at, false);
+            let want = if powered { "Gas Works — powered" } else { "Gas Works — unpowered" };
+            assert_eq!(local, format!("{want}\n{GAS_WORKS_LINE}"));
+            assert_eq!(power_hover_text(&w.power_device_at(at).unwrap().clone(), GAS_WORKS, powered, WindmillView::default()), local, "the device dispatch says the same");
+            assert_eq!(gas_works_hover(&w, at, true), format!("Gas Works\n{GAS_WORKS_LINE}"), "joined, powered {powered}");
+        }
     }
 
     #[test]

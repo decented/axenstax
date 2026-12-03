@@ -214,6 +214,8 @@ pub(super) static BLOCK_NAMES: &[(&[&str], BlockId)] = &[
     (&["stone_mill", "stonemill"], block::STONE_MILL),
     // Tier 3 S5.
     (&["bloomery"], block::BLOOMERY),
+    // Tier 3 S8a.
+    (&["gas_works", "gasworks"], block::GAS_WORKS),
     // Tier 3 S12a — the Gate Arch and the Signal Lamp.
     (&["gate_arch", "arch"], block::GATE_ARCH),
     (&["signal_lamp"], block::SIGNAL_LAMP),

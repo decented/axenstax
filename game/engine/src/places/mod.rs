@@ -14,6 +14,7 @@
 
 pub mod boons;
 pub mod capacity;
+pub mod crews;
 pub mod grove;
 pub mod hearth;
 pub mod hooks;

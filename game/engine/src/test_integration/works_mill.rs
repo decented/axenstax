@@ -955,7 +955,7 @@ fn a_same_kind_replace_keeps_the_record_and_a_kind_change_makes_a_fresh_one() {
 // ── The restore ───────────────────────────────────────────────────────
 
 fn restored(world: &mut World) {
-    works::restore(world);
+    works::restore(world, 0);
 }
 
 #[test]
@@ -1632,7 +1632,7 @@ fn a_same_kind_replace_keeps_a_bloomerys_burn_time_and_progress() {
     kept(&h, "the record's rule");
     works::ensure_device_and_record(&mut h.server.world, MILL);
     kept(&h, "a Plan settling the cell");
-    works::restore(&mut h.server.world);
+    works::restore(&mut h.server.world, 0);
     kept(&h, "the restore");
     h.tick(8);
     kept(&h, "two machine steps, unpowered");
@@ -1703,7 +1703,7 @@ fn the_restore_makes_a_fresh_record_for_a_bloomery_without_one_and_drops_one_wit
     let mut dev = PowerDeviceData::new(PowerDeviceKind::Bloomery, Facing::East);
     dev.fuel = Some(crate::furnace::FurnaceData { fuel_ticks_remaining: 37, ..Default::default() });
     w.insert_power_device(kept, dev);
-    let (dropped, made) = works::restore(&mut w);
+    let (dropped, made) = works::restore(&mut w, 0);
     assert_eq!((dropped, made), (1, 2));
     assert_eq!(w.places.machines.get(&bare), Some(&works::fresh(works::BLOOMERY_KIND)), "a fresh record");
     assert_eq!(device_kind(&w, bare), Some(PowerDeviceKind::Bloomery), "and a device where it had none");

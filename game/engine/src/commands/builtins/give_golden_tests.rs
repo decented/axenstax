@@ -268,6 +268,8 @@ const GOLDEN: &[(&str, Expect)] = &[
     ("stone_mill", Expect::Block(block::STONE_MILL)),
     ("stonemill", Expect::Block(block::STONE_MILL)),
     ("bloomery", Expect::Block(block::BLOOMERY)),
+    ("gas_works", Expect::Block(block::GAS_WORKS)),
+    ("gasworks", Expect::Block(block::GAS_WORKS)),
     ("gate_arch", Expect::Block(block::GATE_ARCH)),
     ("arch", Expect::Block(block::GATE_ARCH)),
     ("signal_lamp", Expect::Block(block::SIGNAL_LAMP)),

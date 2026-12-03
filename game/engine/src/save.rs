@@ -2408,11 +2408,13 @@ pub fn save_world(
     save_world_at(name, world, players, seed, carts, saved_mobs, AtCommit::KeepAutosave, quest_world, authority_clock, &mut |_| Ok(()))
 }
 
-/// The positional WorldSave of a live world and its local seats, exactly as
-/// `save_world` writes it. World handover builds its transfer copy from the
-/// same builder (then neutralises the copy), so the two cannot drift.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn build_world_save(
+/// The positional WorldSave of a live world and its local seats: the ONE constructor every writer uses (the
+/// manual save, the native autosave, the web save and so the browser store, and a world handover's transfer
+/// copy, which then neutralises it), so no writer can carry a field another drops, and all of them write the
+/// same layout revision and footer (S8a diff review, 4: the autosave and the web writer each had a copy).
+/// Refused (`Err`) for a quest scope that does not match, a world with no seat, or a local record that
+/// cannot be captured.
+pub fn try_build_world_save(
     world: &World,
     players: &[crate::player_slot::PlayerSlot],
     seed: u32,
@@ -2420,11 +2422,11 @@ pub fn build_world_save(
     saved_mobs: &[SavedTamedPet],
     quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
     authority_clock: Option<&crate::sim_clock::SavedClock>,
-) -> Option<WorldSave> {
-    crate::quest_npcs::check_capture(world.quest_scope, quest_world).ok()?;
+) -> Result<WorldSave, String> {
+    crate::quest_npcs::check_capture(world.quest_scope, quest_world)?;
     // No seat, no legacy single-player fields to fill: refused, not a panic.
     if players.is_empty() {
-        return None;
+        return Err("no players to save".to_string());
     }
     // Build per-player save data
     let player_saves: Vec<PlayerSaveData> = players.iter().map(|slot| {
@@ -2551,7 +2553,7 @@ pub fn build_world_save(
         rigs: world.rigs.clone(),
         // #19 — index-aligned clip side table (see `WorldSave.rig_clips`).
         rig_clips: world.rigs.iter().map(|r| r.clip).collect(),
-        local_personal: crate::joiner_save::capture_local(&players[0]).ok()?,
+        local_personal: crate::joiner_save::capture_local(&players[0])?,
         quest_world: quest_world.cloned(),
         worldgen_version: Some(world.generator.version()),
         authority_clock: authority_clock.cloned(),
@@ -2622,7 +2624,21 @@ pub fn build_world_save(
     // equivalent worlds save to the same bytes on every path: the manual save, the autosave, the web save and a
     // handover's capture.
     save.sort_unordered_rows();
-    Some(save)
+    Ok(save)
+}
+
+/// [`try_build_world_save`], `None` where it refuses.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build_world_save(
+    world: &World,
+    players: &[crate::player_slot::PlayerSlot],
+    seed: u32,
+    carts: &[SavedCart],
+    saved_mobs: &[SavedTamedPet],
+    quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
+    authority_clock: Option<&crate::sim_clock::SavedClock>,
+) -> Option<WorldSave> {
+    try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock).ok()
 }
 
 /// [`save_world`], doing `at_commit` to the autosave the moment `world.dat`
@@ -2710,185 +2726,8 @@ pub fn save_world(
     if players.is_empty() {
         return Err("save_world: no players to save".to_string());
     }
-    // WASM save: collect state → tar → gzip → fire-and-forget async IndexedDB write
-    let player_saves: Vec<PlayerSaveData> = players
-        .iter()
-        .map(|slot| PlayerSaveData {
-            x: slot.player.pos.x,
-            y: slot.player.pos.y,
-            z: slot.player.pos.z,
-            yaw: slot.camera.yaw,
-            pitch: slot.camera.pitch,
-            health: slot.combat.health,
-            hotbar_slot: slot.hotbar_slot,
-            inventory: serialize_inventory(&slot.inventory),
-            spawn_pos: Some([slot.spawn_pos.x, slot.spawn_pos.y, slot.spawn_pos.z]),
-            hunger: slot.combat.hunger,
-            reputation: slot.reputation.per_village.iter()
-                .map(|(&k, &v)| (k, v))
-                .collect(),
-            // BRIDGE: same as the native save path — pets aren't on
-            // PlayerSlot yet. Save empty; load path drops empties.
-            tamed_pets: Vec::new(),
-            armour_slots: serialize_armour_slots(&slot.armour_slots),
-            kill_counter: slot.kill_counter.iter().map(|(&k, &v)| (k, v)).collect(),
-            bounties_claimed: slot.bounties_claimed.iter().map(|(&k, &v)| (k, v)).collect(),
-        })
-        .collect();
-
-    let p0 = &player_saves[0];
-    let campfires: Vec<SavedCampfire> = world
-        .iter_campfires()
-        .map(|((x, y, z), data)| SavedCampfire { x, y, z, data: data.clone() })
-        .collect();
-    let furnaces: Vec<SavedFurnace> = world
-        .iter_furnaces()
-        .map(|((x, y, z), data)| SavedFurnace { x, y, z, data: data.clone() })
-        .collect();
-    let vendors: Vec<SavedVendor> = world
-        .iter_vendors()
-        .map(|((x, y, z), data)| SavedVendor { x, y, z, data: data.clone() })
-        .collect();
-    let drying_racks: Vec<SavedDryingRack> = world
-        .drying_racks
-        .iter()
-        .map(|(&(x, y, z), data)| SavedDryingRack { x, y, z, data: data.clone() })
-        .collect();
-    let hives: Vec<SavedHive> = world
-        .iter_hives()
-        .map(|((x, y, z), data)| SavedHive { x, y, z, data: *data })
-        .collect();
-    let dispensers: Vec<SavedDispenser> = world
-        .iter_dispensers()
-        .map(|((x, y, z), d)| SavedDispenser { x, y, z, data: d.clone() })
-        .collect();
-    let chests: Vec<SavedChest> = world
-        .iter_chests()
-        .map(|((x, y, z), data)| SavedChest { x, y, z, data: data.clone() })
-        .collect();
-    let signs: Vec<SavedSign> = world
-        .iter_signs()
-        .map(|((x, y, z), data)| SavedSign { x, y, z, data: data.clone() })
-        .collect();
-    let item_frames: Vec<SavedItemFrame> = world
-        .iter_item_frames()
-        .map(|((x, y, z), data)| SavedItemFrame { x, y, z, data: data.clone() })
-        .collect();
-    let tip_jars: Vec<SavedTipJar> = world
-        .iter_tip_jars()
-        .map(|((x, y, z), data)| SavedTipJar { x, y, z, data: data.clone() })
-        .collect();
-    let auctions: Vec<SavedAuction> = world
-        .iter_auctions()
-        .map(|((x, y, z), data)| SavedAuction { x, y, z, data: data.clone() })
-        .collect();
-    // Spec 38 (Blueprint / Cyanotype) — Latent Print block-entities.
-    // Each holds a PlanData with its current develop_state, so a save/
-    // load round-trip preserves how much sun a print has already caught.
-    let latent_prints: Vec<SavedLatentPrint> = world
-        .iter_latent_prints()
-        .map(|((x, y, z), data)| SavedLatentPrint { x, y, z, data: data.clone() })
-        .collect();
-    let construction_anchors: Vec<SavedConstructionAnchor> = world
-        .construction_anchors
-        .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
-        .collect();
-    let architect_plaques: Vec<SavedArchitectPlaque> = world
-        .architect_plaques
-        .iter()
-        .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
-        .collect();
-    let mut save_data = WorldSave {
-        seed,
-        player_x: p0.x,
-        player_y: p0.y,
-        player_z: p0.z,
-        player_health: p0.health,
-        hotbar_slot: p0.hotbar_slot,
-        inventory: p0.inventory.clone(),
-        players: player_saves,
-        campfires,
-        furnaces,
-        vendors,
-        drying_racks,
-        hives,
-        chests,
-        signs,
-        item_frames,
-        locked_slots: players[0].inventory.locked_indices(),
-        hostile_acts: world.hostile_acts.acts().to_vec(),
-        rigs: world.rigs.clone(),
-        // #19 — index-aligned clip side table (see `WorldSave.rig_clips`).
-        rig_clips: world.rigs.iter().map(|r| r.clip).collect(),
-        local_personal: crate::joiner_save::capture_local(&players[0])?,
-        quest_world: quest_world.cloned(),
-        worldgen_version: Some(world.generator.version()),
-        authority_clock: authority_clock.cloned(),
-        weather_clear_until: authority_clock.and_then(|c| c.clear_hold_for_save()),
-        player_offhands: serialize_offhands(players),
-        places: crate::places_save::capture(world),
-        plan_keep: crate::plan_keep_save::capture(world),
-        plan_makers: crate::plan_tables::capture_makers(world),
-        plan_marks: crate::plan_tables::capture_marks(world),
-        gates: crate::gates::capture(world),
-        block_authors: world.authors.to_saved(),
-        region_use: world.use_record.to_saved(),
-        plan_builds: world.plan_builds.to_saved(),
-        plot_succession: world.plot_succession.to_saved(),
-        site_boards: crate::site_board::to_saved(&world.site_boards),
-        exhibits: world.exhibits.clone(),
-        composters: world.iter_composters().map(|((x, y, z), data)| SavedComposter { x, y, z, data: data.clone() }).collect(),
-        tip_jars,
-        auctions,
-        latent_prints,
-        plots: world.plots.clone(),
-        market_hubs: world.market_hubs.clone(),
-        construction_anchors,
-        architect_plaques,
-        village_anchors: world.village_anchors.iter().map(|(&(gx, gz), &anchor)| SavedVillageAnchor { grid_x: gx, grid_z: gz, anchor }).collect(),
-        populated_villages: world.populated_villages.iter().copied().collect(),
-        village_bells: world.village_bells.clone(),
-        village_treasuries: world.village_treasuries.iter().map(|(&k, &v)| (k, v)).collect(),
-        active_raids: world.active_raids.clone(),
-        raid_scheduler: world.raid_scheduler.clone(),
-        raid_kills: world.raid_kills.iter().map(|(&(vid, pk), &c)| (vid, pk, c)).collect(),
-        brigand_hideouts: world.brigand_hideouts.iter()
-            .map(|(&(gx, gz), data)| SavedHideout { grid_x: gx, grid_z: gz, data: data.clone() })
-            .collect(),
-        bounties: world.bounties.iter().map(|b| SavedBounty {
-            id: b.id, template_idx: b.template_idx, issued_tick: b.issued_tick,
-        }).collect(),
-        bounty_next_id: world.bounty_next_id,
-        bounty_last_refresh_tick: world.bounty_last_refresh_tick,
-        face_overlays: face_overlays_to_saved(world),
-        face_blueprints: face_blueprints_to_saved(world),
-        face_blueprint_blanks: face_blueprint_blanks_to_saved(world),
-        workshop: world.workshop.clone(),
-        // Rail freight Phase 1 — carts snapshotted from the caller's ECS.
-        carts: carts.to_vec(),
-        saved_mobs: saved_mobs.to_vec(),
-        satoshi: world.satoshi.clone(),
-        dispensers,
-        graves: world
-            .iter_graves()
-            .map(|((x, y, z), data)| SavedGrave { x, y, z, data: data.clone() })
-            .collect(),
-        waypoints: world.waypoints.clone(),
-        // Spec 48 (Electricity) — per-block meta + power-device runtime state, so
-        // circuits survive save/reload. Collected inline like graves/waypoints.
-        block_meta: world
-            .block_meta
-            .iter()
-            .map(|(&(x, y, z), &m)| (x, y, z, m))
-            .collect(),
-        power_devices: world
-            .iter_power_devices()
-            .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
-            .collect(),
-    };
-    // [D] (S3, review of C3r, 2026-11-19) — the canonical row order (see `build_world_save`).
-    save_data.sort_unordered_rows();
+    // WASM save: the one record builder, then tar → gzip → fire-and-forget async IndexedDB write.
+    let save_data = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
 
     // Bump version in cached meta (native increments via save_world_meta; WASM
     // does the same via the thread_local so reloading the world comes up to date).
@@ -2973,6 +2812,13 @@ fn read_tail<T: serde::de::DeserializeOwned + Default>(
     decode_bounded(cur)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam (Tier 3 S7, T7b): each tail field that failed to decode on this thread, with its bincode
+    /// `ErrorKind` (Debug), so a test can tell the decode limit's refusal from a plain end of input.
+    pub(crate) static TAIL_FAILURES: std::cell::RefCell<Vec<(&'static str, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Decoder state for the swallow-on-error part of the `WorldSave` tail (from
 /// `carts` on). bincode is positional, so once one field fails part-way through,
 /// the cursor sits somewhere inside that field and every later read would decode
@@ -3023,6 +2869,8 @@ impl TailReader {
                     "world.dat: tail field `{name}` failed to decode ({e}); it and every \
                      later field load as empty"
                 );
+                #[cfg(test)]
+                TAIL_FAILURES.with(|f| f.borrow_mut().push((name, format!("{:?}", *e))));
                 self.failed_at = Some(name);
                 T::default()
             }
@@ -5282,187 +5130,8 @@ pub(crate) fn autosave_world_with(
     let chunks_dir = dir.join("chunks");
     fs::create_dir_all(&chunks_dir).map_err(|e| format!("mkdir autosave: {e}"))?;
 
-    // Build per-player save data
-    let player_saves: Vec<PlayerSaveData> = players.iter().map(|slot| {
-        PlayerSaveData {
-            x: slot.player.pos.x,
-            y: slot.player.pos.y,
-            z: slot.player.pos.z,
-            yaw: slot.camera.yaw,
-            pitch: slot.camera.pitch,
-            health: slot.combat.health,
-            hotbar_slot: slot.hotbar_slot,
-            inventory: serialize_inventory(&slot.inventory),
-            spawn_pos: Some([slot.spawn_pos.x, slot.spawn_pos.y, slot.spawn_pos.z]),
-            hunger: slot.combat.hunger,
-            reputation: slot.reputation.per_village.iter()
-                .map(|(&k, &v)| (k, v))
-                .collect(),
-            // BRIDGE: PlayerSlot has no `pets` field yet (wolves are
-            // transient mobs in alpha). Save empty for now; field is in
-            // place so when mob-save lands the format doesn't break.
-            tamed_pets: Vec::new(),
-            armour_slots: serialize_armour_slots(&slot.armour_slots),
-            kill_counter: slot.kill_counter.iter().map(|(&k, &v)| (k, v)).collect(),
-            bounties_claimed: slot.bounties_claimed.iter().map(|(&k, &v)| (k, v)).collect(),
-        }
-    }).collect();
-
-    // Backward compat: write old single-player fields from player 0
-    let p0 = &player_saves[0];
-    let campfires: Vec<SavedCampfire> = world
-        .iter_campfires()
-        .map(|((x, y, z), data)| SavedCampfire { x, y, z, data: data.clone() })
-        .collect();
-    let furnaces: Vec<SavedFurnace> = world
-        .iter_furnaces()
-        .map(|((x, y, z), data)| SavedFurnace { x, y, z, data: data.clone() })
-        .collect();
-    let vendors: Vec<SavedVendor> = world
-        .iter_vendors()
-        .map(|((x, y, z), data)| SavedVendor { x, y, z, data: data.clone() })
-        .collect();
-    let drying_racks: Vec<SavedDryingRack> = world
-        .drying_racks
-        .iter()
-        .map(|(&(x, y, z), data)| SavedDryingRack { x, y, z, data: data.clone() })
-        .collect();
-    let hives: Vec<SavedHive> = world
-        .iter_hives()
-        .map(|((x, y, z), data)| SavedHive { x, y, z, data: *data })
-        .collect();
-    let dispensers: Vec<SavedDispenser> = world
-        .iter_dispensers()
-        .map(|((x, y, z), d)| SavedDispenser { x, y, z, data: d.clone() })
-        .collect();
-    let chests: Vec<SavedChest> = world
-        .iter_chests()
-        .map(|((x, y, z), data)| SavedChest { x, y, z, data: data.clone() })
-        .collect();
-    let signs: Vec<SavedSign> = world
-        .iter_signs()
-        .map(|((x, y, z), data)| SavedSign { x, y, z, data: data.clone() })
-        .collect();
-    let item_frames: Vec<SavedItemFrame> = world
-        .iter_item_frames()
-        .map(|((x, y, z), data)| SavedItemFrame { x, y, z, data: data.clone() })
-        .collect();
-    let tip_jars: Vec<SavedTipJar> = world
-        .iter_tip_jars()
-        .map(|((x, y, z), data)| SavedTipJar { x, y, z, data: data.clone() })
-        .collect();
-    let auctions: Vec<SavedAuction> = world
-        .iter_auctions()
-        .map(|((x, y, z), data)| SavedAuction { x, y, z, data: data.clone() })
-        .collect();
-    // Spec 38 (Blueprint / Cyanotype) — Latent Print block-entities.
-    // Each holds a PlanData with its current develop_state, so a save/
-    // load round-trip preserves how much sun a print has already caught.
-    let latent_prints: Vec<SavedLatentPrint> = world
-        .iter_latent_prints()
-        .map(|((x, y, z), data)| SavedLatentPrint { x, y, z, data: data.clone() })
-        .collect();
-    let construction_anchors: Vec<SavedConstructionAnchor> = world
-        .construction_anchors
-        .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
-        .collect();
-    let architect_plaques: Vec<SavedArchitectPlaque> = world
-        .architect_plaques
-        .iter()
-        .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
-        .collect();
-    let mut save = WorldSave {
-        seed,
-        player_x: p0.x,
-        player_y: p0.y,
-        player_z: p0.z,
-        player_health: p0.health,
-        hotbar_slot: p0.hotbar_slot,
-        inventory: p0.inventory.clone(),
-        players: player_saves,
-        campfires,
-        furnaces,
-        vendors,
-        drying_racks,
-        hives,
-        chests,
-        signs,
-        item_frames,
-        locked_slots: players[0].inventory.locked_indices(),
-        hostile_acts: world.hostile_acts.acts().to_vec(),
-        rigs: world.rigs.clone(),
-        // #19 — index-aligned clip side table (see `WorldSave.rig_clips`).
-        rig_clips: world.rigs.iter().map(|r| r.clip).collect(),
-        local_personal: crate::joiner_save::capture_local(&players[0])?,
-        quest_world: quest_world.cloned(),
-        worldgen_version: Some(world.generator.version()),
-        authority_clock: authority_clock.cloned(),
-        weather_clear_until: authority_clock.and_then(|c| c.clear_hold_for_save()),
-        player_offhands: serialize_offhands(players),
-        places: crate::places_save::capture(world),
-        plan_keep: crate::plan_keep_save::capture(world),
-        plan_makers: crate::plan_tables::capture_makers(world),
-        plan_marks: crate::plan_tables::capture_marks(world),
-        gates: crate::gates::capture(world),
-        block_authors: world.authors.to_saved(),
-        region_use: world.use_record.to_saved(),
-        plan_builds: world.plan_builds.to_saved(),
-        plot_succession: world.plot_succession.to_saved(),
-        site_boards: crate::site_board::to_saved(&world.site_boards),
-        exhibits: world.exhibits.clone(),
-        composters: world.iter_composters().map(|((x, y, z), data)| SavedComposter { x, y, z, data: data.clone() }).collect(),
-        tip_jars,
-        auctions,
-        latent_prints,
-        plots: world.plots.clone(),
-        market_hubs: world.market_hubs.clone(),
-        construction_anchors,
-        architect_plaques,
-        village_anchors: world.village_anchors.iter().map(|(&(gx, gz), &anchor)| SavedVillageAnchor { grid_x: gx, grid_z: gz, anchor }).collect(),
-        populated_villages: world.populated_villages.iter().copied().collect(),
-        village_bells: world.village_bells.clone(),
-        village_treasuries: world.village_treasuries.iter().map(|(&k, &v)| (k, v)).collect(),
-        active_raids: world.active_raids.clone(),
-        raid_scheduler: world.raid_scheduler.clone(),
-        raid_kills: world.raid_kills.iter().map(|(&(vid, pk), &c)| (vid, pk, c)).collect(),
-        brigand_hideouts: world.brigand_hideouts.iter()
-            .map(|(&(gx, gz), data)| SavedHideout { grid_x: gx, grid_z: gz, data: data.clone() })
-            .collect(),
-        bounties: world.bounties.iter().map(|b| SavedBounty {
-            id: b.id, template_idx: b.template_idx, issued_tick: b.issued_tick,
-        }).collect(),
-        bounty_next_id: world.bounty_next_id,
-        bounty_last_refresh_tick: world.bounty_last_refresh_tick,
-        face_overlays: face_overlays_to_saved(world),
-        face_blueprints: face_blueprints_to_saved(world),
-        face_blueprint_blanks: face_blueprint_blanks_to_saved(world),
-        workshop: world.workshop.clone(),
-        // Rail freight Phase 1 — carts snapshotted from the caller's ECS.
-        carts: carts.to_vec(),
-        saved_mobs: saved_mobs.to_vec(),
-        satoshi: world.satoshi.clone(),
-        dispensers,
-        graves: world
-            .iter_graves()
-            .map(|((x, y, z), data)| SavedGrave { x, y, z, data: data.clone() })
-            .collect(),
-        waypoints: world.waypoints.clone(),
-        // Spec 48 (Electricity) — per-block meta + power-device runtime state, so
-        // circuits survive save/reload. Collected inline like graves/waypoints.
-        block_meta: world
-            .block_meta
-            .iter()
-            .map(|(&(x, y, z), &m)| (x, y, z, m))
-            .collect(),
-        power_devices: world
-            .iter_power_devices()
-            .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
-            .collect(),
-    };
-    // [D] (S3, review of C3r, 2026-11-19) — rows kept in a hash map's order are written in the canonical
-    // order, as the server's `world.dat` is, so two equivalent worlds save to the same bytes.
-    save.sort_unordered_rows();
+    // The one record builder, as the manual save and the web save use (S8a diff review, 4).
+    let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
 
     let encoded = crate::save_format::encode_world_save(&save)?;
     before_commit(&encoded)?;
@@ -8978,7 +8647,7 @@ mod tests {
     /// none carries the new block id, so the older footers lose nothing.
     #[test]
     fn footer_72_71_and_70_saves_from_before_cobbled_deepslate_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 83, "the build under test writes footer 83");
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 84, "the build under test writes footer 84");
         // Footer 73 twice: main 0.2.42's (63 fields + revision 10) and Tier 3 S1's dev save
         // (64 fields + revision 9); both decode through the table's two counts.
         for (version, fields) in [(73u32, 63u32), (73, 64), (72, 63), (71, 63), (70, 62)] {

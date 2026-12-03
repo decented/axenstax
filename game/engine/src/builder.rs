@@ -801,6 +801,9 @@ pub fn process_builder_commissions(
                         builder_credit: Some(credit),
                     };
                     world.construction_anchors.insert(anchor_key, anchor_data);
+                    // Tier 3 S7 (T §8) — a commission never has a crew: a row left here by an earlier
+                    // build is not this one's.
+                    crate::places::crews::scrub(world, anchor_key);
                     // Living world S2 — the commissioner is the build's author
                     // (`local-player-N` is a local seat; anything else an npub).
                     world.authors.set_starter(

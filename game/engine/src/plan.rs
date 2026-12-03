@@ -1671,6 +1671,8 @@ pub fn start_build(
     // replace anyway).
     // [D] (S3, review of C3c, 2026-11-19) — a new build at this anchor starts with nothing presettled.
     world.presettled.remove(&anchor);
+    // Tier 3 S7 (T §8) — and with no crew: a row left at this anchor by an earlier build is not this one's.
+    crate::places::crews::scrub(world, anchor);
     world.construction_anchors.insert(
         anchor,
         ConstructionAnchorData {
@@ -1688,7 +1690,7 @@ pub fn start_build(
     Ok(anchor)
 }
 
-/// Advance one ConstructionAnchor by BLOCKS_PER_BUILD_TICK cells.
+/// Advance one ConstructionAnchor by BLOCKS_PER_BUILD_TICK cells (a crew's build: `CREW_CELLS_PER_BEAT`).
 /// Returns world-space positions newly placed this tick so the caller
 /// can broadcast block-changes + rebuild affected chunks.
 ///
@@ -1714,6 +1716,8 @@ pub struct BuildStep {
     /// or a blank sheet as its block), once each, with the cell it came off. The caller spills them
     /// there ([`spill_recovered`]); nothing is discarded.
     pub recovered: Vec<((i32, i32, i32), crate::item::ItemStack)>,
+    /// Tier 3 S7 (T §8) — this beat ran at the crew's pace (`places::crews::boosted`).
+    pub crew: bool,
 }
 
 /// The recoverable attachments of the cell `at` as stacks (one each), taken off it: the one rule a
@@ -1756,7 +1760,11 @@ pub fn tick_build_reporting(
     let mut recovered = Vec::new();
     let mut next_index = data.placed_index;
     let mut new_locked = data.locked_materials.clone();
-    for _ in 0..BLOCKS_PER_BUILD_TICK {
+    // Tier 3 S7 (T §8) — a crew's build stamps `CREW_CELLS_PER_BEAT` cells a beat; every cell is still
+    // decided below exactly as at the ordinary pace (only the loop bound changes).
+    let crew = crate::places::crews::boosted(world, anchor_pos, &data);
+    let per_beat = if crew { crate::places::crews::CREW_CELLS_PER_BEAT } else { BLOCKS_PER_BUILD_TICK };
+    for _ in 0..per_beat {
         if next_index >= ordered.len() {
             break;
         }
@@ -1925,7 +1933,7 @@ pub fn tick_build_reporting(
         d.locked_materials = new_locked;
         d.pace_counter = next_counter;
     }
-    BuildStep { placed, skipped, recovered }
+    BuildStep { placed, skipped, recovered, crew }
 }
 
 /// Tier 3 S3 (T §5.6, review of C2) — the old block's power device goes BEFORE the new block is
@@ -2137,6 +2145,8 @@ pub fn cancel_build(
     inventory: &mut crate::inventory::Inventory,
 ) -> Vec<crate::item::ItemStack> {
     world.authors.clear_starter(anchor_pos);
+    // Tier 3 S7 (T §8) — the build is gone, and its crew with it.
+    crate::places::crews::scrub(world, anchor_pos);
     // [D] (S3, review of C3c, 2026-11-19) — the lock is refunded as it stands: a presettled cell's debit was
     // already taken at the restore, and its block stands.
     world.presettled.remove(&anchor_pos);
@@ -2243,6 +2253,8 @@ pub fn complete_build(
 ) -> Option<CompletedBuild> {
     let data = world.construction_anchors.remove(&anchor_pos)?;
     world.presettled.remove(&anchor_pos);
+    // Tier 3 S7 (T §8) — the build is done, and its crew with it.
+    crate::places::crews::scrub(world, anchor_pos);
     // Living world Tier 2 S4 — a finished build counts for its design and, once
     // each, for the designs it descends from. Every completion (a player's build,
     // a creative one, an NPC commission) passes here; a cancelled or refunded

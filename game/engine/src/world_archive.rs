@@ -937,7 +937,7 @@ pub(crate) mod tests {
     }
 
     /// A `.axeworld` holding `world_dat` verbatim (e.g. one from a newer build).
-    fn archive_with_world_dat(meta: &WorldMeta, world_dat: &[u8]) -> Vec<u8> {
+    pub(crate) fn archive_with_world_dat(meta: &WorldMeta, world_dat: &[u8]) -> Vec<u8> {
         let mut gz = GzEncoder::new(Vec::new(), Compression::default());
         {
             let mut ar = tar::Builder::new(&mut gz);

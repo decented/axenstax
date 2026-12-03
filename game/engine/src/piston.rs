@@ -254,7 +254,7 @@ mod tests {
     fn the_keyed_veto_refuses_a_block_the_list_would_otherwise_allow() {
         assert!(pushable_unless_keyed(block::STONE, |_| false), "stone is on the list");
         assert!(!pushable_unless_keyed(block::STONE, |b| b == block::STONE), "a keyed block is never pushed");
-        for keyed in [block::HEARTH, block::SAWMILL, block::STONE_MILL, block::BLOOMERY] {
+        for keyed in [block::HEARTH, block::SAWMILL, block::STONE_MILL, block::BLOOMERY, block::GAS_WORKS] {
             assert!(!is_pushable(keyed), "block {keyed} is never moved");
         }
     }

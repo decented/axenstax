@@ -199,6 +199,14 @@ fn the_place_table_survives_a_save_and_a_save_of_the_restore_is_the_same() {
     for (cx, cz) in [(5, 5), (-4, 9)] {
         s.world.place_player_block(cx * 16 + 8, 64, cz * 16 + 8, block::HEARTH);
     }
+    // Tier 3 S7: a restore keeps a crew row only beside its own Survival anchor, so the row has one.
+    s.world.construction_anchors.insert(
+        (1, 64, 1),
+        crate::plan::ConstructionAnchorData {
+            is_creative_build: false,
+            ..super::plan_keep::anchor_data(crate::plan::PlanData::debug_3x3_stone(), (1, 64, 1))
+        },
+    );
     s.world.places.crews.insert((1, 64, 1));
     s.try_save().unwrap();
     let first = saved_world_save("r");

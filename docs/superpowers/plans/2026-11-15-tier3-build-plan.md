@@ -195,14 +195,14 @@ safe by default for every player.
 
 | Thing | Allocation |
 |---|---|
-| Blocks | 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Cobbled Deepslate (main 0.2.42, not Tier 3's); 386 Gas Works, 387 Mast (S8); 388 Foundation Stone, 389 Keystone, 390 Work Plaque, 391 Ribbon (S9); 392 Gate Arch, 393 Signal Lamp (S12); the Library block (S18) takes the next free id after 393 at merge time. Each planned id moved up by one when main 0.2.42 merged in (2026-11-26) |
-| `WorldSave` fields | 64 `places` (S1, its whole layout: T §11.2); 65 `plan_keep` (S6a); 66 `blimps` (S8); 67 `works` (S9); 68 `plan_makers`, 69 `plan_marks` (S11); 70 `gates` (S12). **A field's number is its merge position:** a slice that lands before S6a takes 65 and S6a the next, and every later slice in this row moves with it |
+| Blocks | Taken: 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Cobbled Deepslate (main 0.2.42, not Tier 3's); 386 Gate Arch, 387 Signal Lamp (S12a, as built); 388 Gas Works (S8a). Planned: 389 to 392 Foundation Stone, Keystone, Work Plaque, Ribbon (S9); the Mast (S8b) and the Library block (S18) take the next free id at their merge. An id is final only at merge: a slice that lands first takes the next free one (corrected 2026-12-03: the table had given 392 to both S9 and the Gate Arch, which shipped as 386) |
+| `WorldSave` fields | Taken: 64 `places` (S1, its whole layout: T §11.2); 65 `plan_keep` (S6a); 66 `plan_makers`, 67 `plan_marks` (S11, as built); 68 `gates` (S12a, as built). Planned: `works` (S9) and `blimps` (S8b) take the next free field at their merge, 69 for whichever lands first. **A field's number is its merge position** (corrected 2026-12-03: 66 and 67 were planned for S8 and S9 but S11 took them) |
 | `WorldMeta` | `pace` (S1) |
 | Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6b); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it); 83 the Work Plaque view (S9), reserved |
 | Wire fields | `WorldRules.pace` (S1); `InputPacket.edit_free`, and an appended `free` on `ActionIntent::Edit` and on `ActionIntent::DoorPlace` (S3); `PlaceView.asks` and `PlaceView.closed_asks` appended (S5) |
 | `EntityKind` | 40 `Blimp` (S8) |
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
-| `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks`, `Winch` (S8) |
+| `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks` (S8a, tag 18), `Winch` (S8b) |
 | `ItemAction` | `Hearth` (S2), `PlanCopy` and `PlanBuild` (S6b), `Blimp` (S8), `Work` (S9), `Gate` (S12; set or clear an arch's destination, B §5.5) |
 | `EditRefusal` | `NotOfThisPlace` (S1); `NotFree`, `NeedsNaturalStone` (S3, appended) |
 | `PROTOCOL_VERSION`, save layout revision | one bump each per slice that adds a block, field or wire item; S3 takes protocol 103 to 104, layout revision 10 to 11 and save format 74 to 75; later slices take the next number at merge time |
@@ -221,17 +221,18 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S5 | Bloomery and the Village stage | T §5.4 | S3 | block 384, protocol 105 (`PlaceView` asks), layout revision 12 | **review** |
 | S6a | Open Plans, local seats: the world keeps a washed copy of the Plan behind every plaque; a local seat may take a copy; the licence is no longer shown | B §2 | S3 (the copy is free where Wood is free) | field 65 `plan_keep`, save footer at merge, no wire change | **review** |
 | S6b | Open Plans on the wire: the exchange carrier, a joined seat's copy, uploads, a joiner's auto-build | B §2 | S6a; its own evidence pass and plan review before any code | packet 81, `ItemAction::PlanCopy` and `PlanBuild`, protocol at merge | **review** |
-| S7 | Crews | T §8 | S5, S6b | the `crews` list S1 reserved in field 64 | check |
-| S8 | Gas Works and the blimp | W §1, §2 | S5, S2 | blocks 386, 387, entity 40, field 66 | **review** |
-| S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 388 to 391, field 67 | **review** |
+| S7 | Crews | T §8 | S5 (local seats); S6b (joiners) | the `crews` list S1 reserved in field 64 | check |
+| S8a | The Gas Works and Air | W §1 | S5, S2 | block 388, device tag 18, record kind 3, revision 16, protocol 110 | **built 2026-12-03 (branch `tier3-s8a`)** |
+| S8b | The blimp | W §2 | S8a | the Mast block (next free id), entity 40, the next free field (69 if it lands before S9) | **review** |
+| S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8a, S2 | blocks 389 to 392, the next free field (69 if it lands before S8b) | **review** |
 | S10 | Machine admin, grants, limits, approved contacts | B §7.3 to §7.5, §7.7, §7.8 | none | none (profile files, an optional system record) | **review** |
-| S11 | Maker's mark, world names, Plan files, folio, refused marks | B §3 | S6a, S10; S6b for the one operation B §3.3 gives a joined player (opening a Plan file uploads its body for the host to decide), which S11 waits for or leaves out of its first merge by its own decision | fields 68, 69 | **review** |
-| S12 | The railway Gate (one arch per world), then the Station Work (a junction) | B §4, §5.1 to §5.5; W §3.7 | S10, S11 for the arch; S9 for the Station (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 392, 393, field 70, join field | **review** |
+| S11 | Maker's mark, world names, Plan files, folio, refused marks | B §3 | S6a, S10; S6b for the one operation B §3.3 gives a joined player (opening a Plan file uploads its body for the host to decide), which S11 waits for or leaves out of its first merge by its own decision | fields 66, 67 (as built; planned 68, 69) | **review** |
+| S12 | The railway Gate (one arch per world), then the Station Work (a junction) | B §4, §5.1 to §5.5; W §3.7 | S10, S11 for the arch; S9 for the Station (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 386, 387 and field 68 (S12a as built; planned 392, 393, 70), join field | **review** |
 | S13 | Letters and visas | B §5.6 | S10, S12 | two local files, offer field | **review** |
 | S14 | Names that travel; public claiming | B §3.4 | S10, S11 | Plan file field | **review** |
 | S15 | Guests on a shared machine | B §7.6 | S10; carried profiles and grants need **the Keep finished** (local-game guests do not) | none | **review** |
 | S17 | No storage on servers the player does not own | B §1a | none to remove public storage; backup to a Keep needs **the Keep finished** | none | **review** |
-| S18 | The Library | W §3.7; B §2 | **the Keep finished**, S6b, S9 | one block id; Work id 3 in field 67 | **review** |
+| S18 | The Library | W §3.7; B §2 | **the Keep finished**, S6b, S9 | one block id; Work id 3 in S9's `works` field | **review** |
 | S16 | Voice | V | **PARKED** (owner): after the rest of this plan and the Keep | — | — |
 
 **Order (owner, 2026-11-15).** (1) The first tester build: S0, S1, S2, S3, S4, none of which needs a Keep.
@@ -2237,7 +2238,7 @@ Plan tables: S6 becomes S6a ("field 65 `plan_keep`, save footer at merge, no wir
 S12 each move up by one, **in the plan's table and in the specs that repeat them** (W §11's blimp and Works
 fields, T §11.2's Works reference, B §3's `plan_makers` and `plan_marks`, B §5's gates), and the allocation table
 says that a `WorldSave` field's number is its merge position: a slice that lands before S6a takes 65 and S6a the
-next; S7 depends on S5 and S6b; S11 depends on S6a for its marks and files and on S6b for the one operation B §3.3
+next; S7 depends on S5 for local seats and on S6b for joiners (local seats built 2026-12-03); S11 depends on S6a for its marks and files and on S6b for the one operation B §3.3
 gives a joined player (opening a Plan file uploads its body for the host to decide), which S11 either waits for
 or leaves out of its first merge by its own decision; S18 depends on S6b; the global "web taster" line names S6b.
 The joiner rule gains: a joined seat cannot take a copy until S6b. Owner calls to list in the plan's "Owner
@@ -2245,15 +2246,20 @@ calls": whether a copied Plan may be a Save As parent (default no); the washed t
 12 MiB share.
 
 ### S7. Crews
+- [x] Local seats (2026-12-03, T §8 as built): the grant at a seat's Auto start, the pace read, the scrubs, the restore
+      filter, the panel line and toast, dust and hammer motes. Joined Crews wait for S6b.
 - [ ] The crew flag as a row in field 64's `crews` list (reserved in S1; `ConstructionAnchorData` must not grow);
       pace 4, never scaled by head count; free-class cells per T §6.2's Plan-build rule; villager site animation
       where villagers exist; works with none on a dedicated server.
 
-### S8. Gas Works and the blimp
+### S8. Gas Works and the blimp (split: S8a the Gas Works, S8b the blimp)
+- [x] **S8a (2026-12-03, branch `tier3-s8a`):** block 388 and the Air rung, device tag 18, record kind 3, rest while
+      full, the restore clamps, ask 12 live; revision 16 / footer 84, protocol 110. W §1 "As built (S8a)".
 - [ ] **Verify first:** whether a body in a riding seat may place and break blocks. If not, add a seat kind that
       allows edits before anything else in this slice.
-- [ ] Block 386 and the Air rung (385 is main's Cobbled Deepslate). Block 387 Mast and the three winches.
-- [ ] `EntityKind::Blimp`, rigs, reach (convex hull), target and parking, `SimSystem::Blimps`, field 66.
+- [ ] (S8b) The Mast block (id at its merge) and the three winches.
+- [ ] `EntityKind::Blimp`, rigs, reach (convex hull), target and parking, `SimSystem::Blimps`, the next free
+      `WorldSave` field (66 is `plan_makers`).
 - [ ] The seat: clip on, line length and swing, line stops at solid cells, no fall damage while clipped; the
       authority pins the body; the joiner speed check is satisfied because the body is a seat.
 - [ ] Rigging (Platform, Hoist, Lantern). Storm behaviour for each winch; adrift, tangled, re-float.
@@ -2261,8 +2267,9 @@ calls": whether a copied Plan may be a Save As parent (default no); the washed t
 - [ ] Client: lines, hull map, entity mirror.
 
 ### S9. Great Works and the Lighthouse
-- [ ] `works/` engine: JSON definitions, `works_lint`, the four step kinds, `SimSystem::Works`, field 67.
-- [ ] Blocks 388 to 391; the Site Board row; the Foundation Stone window with the two-sizes statement.
+- [ ] `works/` engine: JSON definitions, `works_lint`, the four step kinds, `SimSystem::Works`, the next free
+      `WorldSave` field (69 if S9 lands before S8b; 67 is `plan_marks`).
+- [ ] Blocks 389 to 392 (388 is the Gas Works); the Site Board row; the Foundation Stone window with the two-sizes statement.
 - [ ] The two-size engine rule (W §3.5): the villager-hand allowance for `Keystones` and `Raise` (one hand a world day
       the place stays alive, never more than half of a step for a full Work), the lesser and full outcomes, and
       "Raise it again together".

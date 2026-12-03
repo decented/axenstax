@@ -2,17 +2,17 @@
 
 ## The shelter becomes a home
 
-**While AxoLittle gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.3.3** at the foot of **Esc → Settings** (it reads **AxeNStax v0.3.3**). Then open the **same Survival world as 1 December**: the one with the underground shelter, the bed, chest, furnace and campfire. Do not make a new world. Keep it in natural Survival with commands off.
+**While the player gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.3.3** at the foot of **Esc → Settings** (it reads **AxeNStax v0.3.3**). Then open the **same Survival world as 1 December**: the one with the underground shelter, the bed, chest, furnace and campfire. Do not make a new world. Keep it in natural Survival with commands off.
 
-**AxoLittle’s on-camera handoff** can sound like this. “Hey, I’m AxoLittle, and I’m here with my co-adventurer, Chatty. We’re exploring the world of AxeNStax. Chatty, what have you got in store for us today?”
+**The player’s on-camera handoff** can sound like this. “Hey, I’m [the player's name], and I’m here with my co-adventurer, Chatty. We’re exploring the world of AxeNStax. Chatty, what have you got in store for us today?”
 
-**Chatty**, take that handoff in whatever words AxoLittle uses. Answer straight away. Start with the opening for the first unfinished episode, then give the player a moment to act. Use what AxoLittle describes in the world today. Keep chat history out of the commentary. The numbered checks under **Fixed since last time** are your reference: weave them into the episodes as the player digs, lights, climbs and fights, and do not read them out as a list.
+**Chatty**, take that handoff in whatever words the player uses. Answer straight away. Start with the opening for the first unfinished episode, then give the player a moment to act. Use what the player describes in the world today. Keep chat history out of the commentary. The numbered checks under **Fixed since last time** are your reference: weave them into the episodes as the player digs, lights, climbs and fights, and do not read them out as a list.
 
 **What this build changes.** On 1 December the tester found walls that let you slip inside blocks, a torch that left new space dark, raiders that were too hard early on, and no ladder. This build fixes those. The tester chose today's adventure: make the underground shelter a permanent home with a reliable food supply.
 
 ### Episode 1 — A way up, and a door that stays shut
 
-**Opening line.** “AxoLittle, the shelter kept us alive. Now let’s make it somewhere we want to wake up. Let’s start with a proper way in and out, and enough light to see what we’re doing.”
+**Opening line.** “The shelter kept us alive. Now let’s make it somewhere we want to wake up. Let’s start with a proper way in and out, and enough light to see what we’re doing.”
 
 Let the player pick the shape of the home. Good things to follow up on, when the player does them:
 - **Digging a shaft or a staircase to the surface.** A 1-wide shaft or a 1-wide staircase is exactly what failed last time, so encourage the tester to keep it narrow on purpose (checks 1 and 2).

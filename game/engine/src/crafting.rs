@@ -351,6 +351,8 @@ pub fn block_hardness(block_id: BlockId) -> f32 {
         // Tier 3 S3 — the Sawmill is logs and planks; the Stone Mill is cobblestone and iron. S5's
         // Bloomery is cobblestone round a furnace.
         block::SAWMILL | block::STONE_MILL | block::BLOOMERY => 2.0,
+        // Tier 3 S8a — the Gas Works breaks like the Bloomery in its recipe.
+        block::GAS_WORKS => 2.0,
         // pt1124 — darker, rougher cobble, a little tougher (Minecraft: 3.5 vs 2).
         block::COBBLED_DEEPSLATE => 3.5,
         // Tier 3 S12a — the Gate Arch is cobblestone round an iron keystone: it breaks like cobblestone.
@@ -436,7 +438,7 @@ pub fn break_work(block_id: BlockId, harvestable: bool, was_player_placed: bool)
 pub fn best_tool_for(block_id: BlockId) -> Option<ToolType> {
     match block_id {
         block::STONE | block::COBBLESTONE | block::COBBLED_DEEPSLATE | block::SANDSTONE | block::COMMONS_STONE | block::HEARTH | block::STONE_MILL | block::BLOOMERY
-        | block::GATE_ARCH
+        | block::GATE_ARCH | block::GAS_WORKS
         | block::COAL_ORE | block::IRON_ORE | block::DIAMOND_ORE
         | block::COAL_BLOCK | block::IRON_BLOCK | block::DIAMOND_BLOCK
         | block::DEEPSLATE_COAL_ORE
@@ -589,6 +591,22 @@ impl CraftSlot {
         }
     }
 }
+
+/// Tier 3 S8a — the Gas Works recipe (W §1, owner 2026-12-03): 4 iron blocks, 2 glass, 2 copper ingots and
+/// 1 Bloomery, shaped, its own mirror:
+///   I G I
+///   K B K
+///   I G I
+/// The ONE data line the matcher ([`match_recipe`]) and the catalogue card both read: the owner's possible
+/// switch to 4 iron ingots in the corners is an edit of the `I` cells here (and the near-miss test's
+/// expectation), nothing else.
+pub const GAS_WORKS_PATTERN: [[CraftSlot; 3]; 3] = {
+    const I: CraftSlot = CraftSlot::Block(block::IRON_BLOCK);
+    const G: CraftSlot = CraftSlot::Block(block::GLASS);
+    const K: CraftSlot = CraftSlot::Material(MaterialId::CopperIngot);
+    const B: CraftSlot = CraftSlot::Block(block::BLOOMERY);
+    [[I, G, I], [K, B, K], [I, G, I]]
+};
 
 /// Try to match a 3x3 crafting grid against known recipes.
 /// Returns the output ItemStack if a recipe matches.
@@ -2377,6 +2395,11 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
             {
                 return Some(ItemStack::new_block(block::GATE_ARCH, 1));
             }
+        }
+
+        // Tier 3 S8a — Gas Works (W §1, T §5.5): the one data line, [`GAS_WORKS_PATTERN`].
+        if (0..3).all(|r| (0..3).all(|c| grid[min_r + r][min_c + c] == GAS_WORKS_PATTERN[r][c])) {
+            return Some(ItemStack::new_block(block::GAS_WORKS, 1));
         }
 
         // Tier 3 S5 — Bloomery (T §5.4): 6 cobblestone, 2 copper ingots and 1 furnace.

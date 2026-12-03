@@ -74,6 +74,10 @@ pub enum PowerDeviceKind {
     // (tag 17). Its `fuel` keeps only the burn time of the unit now burning (`fuel_ticks_remaining`;
     // its item slots stay empty): fuel comes from the chest above it, never from a hand.
     Bloomery,
+    // Living World Tier 3 S8a — the Gas Works (block 388), a consumer like the Bloomery, appended last
+    // (tag 18). Its `fuel` keeps only the burn time of the unit now burning, exactly as the Bloomery's
+    // does: fuel comes from the chest above it, never from a hand.
+    GasWorks,
 }
 
 /// Spec 49 (Explosives) — the Blasting Keg fuse length, in ticks (~4 s @ 20 TPS).
@@ -223,6 +227,7 @@ pub fn device_kind_for_block(block: crate::block::BlockId) -> Option<PowerDevice
         b::SAWMILL => K::Sawmill,
         b::STONE_MILL => K::StoneMill,
         b::BLOOMERY => K::Bloomery,
+        b::GAS_WORKS => K::GasWorks,
         _ => return None,
     })
 }
@@ -253,7 +258,8 @@ pub fn is_active_source(d: &PowerDeviceData) -> bool {
         | PowerDeviceKind::BlastingKeg
         | PowerDeviceKind::Sawmill
         | PowerDeviceKind::StoneMill
-        | PowerDeviceKind::Bloomery => false,
+        | PowerDeviceKind::Bloomery
+        | PowerDeviceKind::GasWorks => false,
     }
 }
 
@@ -1372,6 +1378,25 @@ pub fn reconcile_devices_with_blocks(world: &mut World) -> (Vec<Pos>, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tier 3 S8a: `PowerDeviceKind` is bincode-positional; the Gas Works is appended as tag 18, after the
+    /// Bloomery's 17, and both decode back to themselves from those bytes.
+    #[test]
+    fn power_device_gas_works_is_bincode_tag_18() {
+        for (kind, tag) in [(PowerDeviceKind::Bloomery, 17u32), (PowerDeviceKind::GasWorks, 18)] {
+            let bytes = bincode::serialize(&kind).unwrap();
+            assert_eq!(bytes, tag.to_le_bytes(), "{kind:?}");
+            let back: PowerDeviceKind = bincode::deserialize(&tag.to_le_bytes()).unwrap();
+            assert_eq!(back, kind);
+        }
+        assert!(bincode::deserialize::<PowerDeviceKind>(&19u32.to_le_bytes()).is_err(), "nothing past the Gas Works");
+        // A whole device row round-trips with its burn time.
+        let mut d = PowerDeviceData::new(PowerDeviceKind::GasWorks, crate::meta::Facing::East);
+        d.fuel.get_or_insert_with(Default::default).fuel_ticks_remaining = 160;
+        let back: PowerDeviceData = bincode::deserialize(&bincode::serialize(&d).unwrap()).unwrap();
+        assert_eq!(back.kind, PowerDeviceKind::GasWorks);
+        assert_eq!(back.fuel.map(|f| f.fuel_ticks_remaining), Some(160));
+    }
 
     #[test]
     fn and_gate_truth_table() {

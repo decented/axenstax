@@ -595,6 +595,7 @@ def machine(n):
         "electric_lamp": ("case", "#657477", "bulb"),
         "electric_lamp_lit": ("case", "#8b8769", "light"),
         "signal_lamp": ("tower", "#586f70", "signal"),
+        "gas_works": ("tower", "#8d989c", "pipes"),
         "bee_hive": ("case", "#bd9b59", "hive"),
         "hand_crank": ("case", "#87908a", "crank"),
         "lever": ("bench", "#74817b", "lever"),

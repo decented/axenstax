@@ -280,7 +280,8 @@ fn protocol_version_is_the_pinned_value() {
     // InputPacket.spyglass_raised, player_flags::SIGHTING 0x20) above Tier 3's 106.
     // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
     // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packet 83 (GateState).
-    assert_eq!(protocol::PROTOCOL_VERSION, 109);
+    // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
+    assert_eq!(protocol::PROTOCOL_VERSION, 110);
 }
 
 #[test]
