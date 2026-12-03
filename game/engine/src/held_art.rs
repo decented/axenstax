@@ -434,7 +434,7 @@ fn station(id: crate::block::BlockId) -> Option<Vec<Vertex>> {
                 for x in [-0.075, 0.075] {
                     part([x, 0.215, 0.], [0.022, 0.13, 0.23], 7);
                 }
-                part([0., 0.318, 0.], [0.05, 0.03, 0.05], 7);
+                part([0., 0.32, 0.], [0.05, 0.03, 0.05], 7);
             }
         }
         SAWMILL | STONE_MILL => {
