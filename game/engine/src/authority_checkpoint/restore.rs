@@ -63,7 +63,11 @@ impl GameServer {
     /// Restore an authority from `checkpoint` and the records in `world_dir`,
     /// which must be the ones written by the save just before it. The errors
     /// map onto the contract's codes (`RestoreError`). Not wired into
-    /// `--keep-world` yet: this is the API.
+    /// `--keep-world` yet: this is the API. BRIDGE (carrier narrow fix, note
+    /// 21) until the save-cut lane: `checkpoint` refuses a joined seat with an
+    /// open exchange (`open_joined_exchange`), so a stale raw bag is never
+    /// written; restored seats are still not parked (a body awaiting reattach
+    /// is still simulated).
     ///
     /// What comes back holds the restored state and every other digest section
     /// as a fresh load left it (Spec 01 §4.1.5 has the ledger). A joiner in it

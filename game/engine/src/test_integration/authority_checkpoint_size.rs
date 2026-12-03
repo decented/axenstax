@@ -95,7 +95,9 @@ fn the_image_is_one_size_whatever_the_world_holds() {
     let mut plan: crate::plan::PlanData = zeros();
     plan.cells = vec![zeros(); 32_768];
     let mut carrier = crate::server::ServerPlayer::new(glam::Vec3::new(0.5, 110.0, 0.5));
-    carrier.server_simulated = true;
+    // A host-local seat: a joined seat holding a Plan is refused (carrier
+    // narrow fix, note 21), and this measures the record, not custody.
+    carrier.server_simulated = false;
     for slot in 0..36 {
         carrier.inventory.set_slot(slot, Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan.clone()), count: 1 }));
     }

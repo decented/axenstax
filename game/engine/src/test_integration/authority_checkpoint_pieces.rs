@@ -300,7 +300,9 @@ fn world_of_long_records(name: &str) -> (TestHost, Vec<u8>) {
     let mut plan: crate::plan::PlanData = bincode::deserialize(&[0u8; 1 << 12]).expect("zeros decode as a plan");
     plan.cells = vec![bincode::deserialize(&[0u8; 1 << 12]).expect("zeros decode as a cell"); 32_768];
     let mut carrier = crate::server::ServerPlayer::new(glam::Vec3::new(0.5, 110.0, 0.5));
-    carrier.server_simulated = true;
+    // A host-local seat: a joined seat holding a Plan is refused (carrier
+    // narrow fix, note 21), and this measures the record, not custody.
+    carrier.server_simulated = false;
     carrier.inventory.set_slot(35, Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan), count: 1 }));
     h.server.players.push(carrier);
     h.server.persist_authority().expect("persists");

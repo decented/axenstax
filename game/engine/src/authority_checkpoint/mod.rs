@@ -430,6 +430,39 @@ pub(crate) fn section_offsets(server: &GameServer) -> Result<volatile::SectionOf
     volatile::section_offsets(server, HEADER_BYTES)
 }
 
+/// Carrier narrow fix (note 21) — BRIDGE until the save-cut lane, which owns
+/// the effective fold and Plan markers in the record. The checkpoint writes a
+/// joined seat's RAW server copy and leaves its waiting window events out
+/// (`players.rs`), and a Plan placeholder loses its marker there
+/// (`plan.rs`, `#[serde(skip)]`). So a seat whose exchange with its client is
+/// open would come back with a stale bag (an accepted, un-acknowledged pack
+/// Deposit: the cargo moved, the raw bag still holds it). Such a state is
+/// refused, never written: a pack or quest action in flight, a result not yet
+/// acknowledged, window events not yet applied (the correction debt is
+/// not one: the sidecar carries it), or a Plan in the window.
+fn open_joined_exchange(server: &GameServer) -> Option<String> {
+    for (slot, sp) in server.players.iter().enumerate().filter(|(_, sp)| sp.server_simulated) {
+        if sp.pack_flight.is_some() {
+            return Some(format!("joined seat {slot} has a pack or quest action in flight"));
+        }
+        if sp.action_results.as_ref().is_some_and(|results| !results.is_quiescent()) {
+            return Some(format!("joined seat {slot} has a pack or quest result not yet acknowledged"));
+        }
+        if sp.window_events.has_unapplied() {
+            return Some(format!("joined seat {slot} has window events its client has not applied"));
+        }
+        let holds_plan = sp.inventory.slots_iter().flatten()
+            .chain(sp.offhand.iter())
+            .chain(sp.cursor.iter())
+            .chain(sp.craft_grid.iter().flatten().flatten())
+            .any(|stack| matches!(stack.item, crate::item::Item::Plan(_)));
+        if holds_plan {
+            return Some(format!("joined seat {slot} holds a Plan, whose marker a checkpoint cannot carry"));
+        }
+    }
+    None
+}
+
 impl GameServer {
     /// The config this authority is running under, as a shell holds it.
     pub(crate) fn authority_config(&self) -> AuthorityConfig {
@@ -500,6 +533,9 @@ impl GameServer {
             return Err(CheckpointError::Lent);
         }
         if let Some(why) = self.stored_records.why_unbindable() {
+            return Err(CheckpointError::Unrestorable(why));
+        }
+        if let Some(why) = open_joined_exchange(self) {
             return Err(CheckpointError::Unrestorable(why));
         }
         self.bound_records().map_err(CheckpointError::Encode)

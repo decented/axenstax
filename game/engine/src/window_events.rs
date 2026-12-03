@@ -399,6 +399,18 @@ impl WindowEvents {
             && self.retired_overflow.is_empty()
     }
 
+    /// Carrier narrow fix (note 21) — is anything here its client hasn't
+    /// applied yet: events waiting, forced corrections not confirmed, a death
+    /// `Replace` pending or retired overflow still to deliver? Unlike
+    /// [`is_quiescent`](Self::is_quiescent) it ignores the correction debt,
+    /// which the joiner's sidecar carries.
+    pub fn has_unapplied(&self) -> bool {
+        !self.waiting.is_empty()
+            || !self.forced_corrections.is_empty()
+            || self.death_replace.is_some()
+            || !self.retired_overflow.is_empty()
+    }
+
     /// The number of the last event sent (0 before the first).
     #[cfg(test)]
     pub fn last_sent(&self) -> u32 {

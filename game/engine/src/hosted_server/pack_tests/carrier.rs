@@ -7,7 +7,6 @@
 //! exact counts per location: the client, the server's copy (shadow) and the
 //! floor.
 use super::*;
-use crate::transport::ClientTransport as _;
 use crate::{action_identity::ActionFate, window_events::EffectiveWindow};
 
 pub(in crate::hosted_server) struct ClientModel {
