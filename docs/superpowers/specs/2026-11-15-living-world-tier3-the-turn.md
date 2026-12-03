@@ -3074,12 +3074,27 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
 
 ## 15. Known limits at this tier
 - **Machine timing across a restore (S8a, inherited).** A reopen, a live-handover restore or an autosave may shift a
-  powered machine's next output (a Gas Works charge, a Bloomery ingot, a mill beat) by a beat or two, because the cable
-  map is rebuilt after the machine phase and an autosave can save the clock before a beat's machine phase. An output is
-  never lost or doubled (pinned by `a_reopen_shifts_a_charge_by_at_most_two_beats_and_never_loses_one`).
-- **The Gas Works on a `--no-lend` host (S8a, BRIDGE).** The host's copy runs the machine and the Places; a joiner's
-  fuel put into the server copy's chest, a Gas Works a joiner placed (record only on the server copy) and a joiner's
-  break all follow the `--no-lend` split the other Works blocks have (below). Deleted with `--no-lend`.
+  powered machine's next output (a Gas Works charge, a Bloomery ingot, a mill beat) later, never earlier, and an output
+  is never lost or doubled, its timer never reset and its working window never restarted. A machine powered by an
+  adjacent source is late by at most two beats: an autosave can save the clock before a beat's machine phase
+  (`a_reopen_shifts_a_charge_by_at_most_two_beats_and_never_loses_one`). A **cable-fed** machine is dark until the
+  power rebuild reaches its grid: the restore clears the energised map and queues every power device and its six
+  neighbours in cell order (`power::reseed_on_load`), and the power sweep drains `POWER_BUDGET` = 1,024 queued cells a
+  tick, after the machine phase. So its output can be late by the rebuild's ticks (at most `ceil(queued / 1,024)`
+  plus one), rounded up to a beat, plus two beats: unbounded in the number of power devices that sort before it, about
+  one tick per 146 of them (fix round of the S8a diff review;
+  `a_cable_fed_reopen_delays_a_charge_by_the_power_rebuild_and_never_loses_one`, 3,600 Levers ahead of the rig: an
+  ordinary save, an autosave on the tick before the charge and a resting save). The runner authority checkpoint
+  restores the energised map and is exact, tick for tick, for a cable-fed machine too
+  (`an_authority_checkpoint_restores_a_gas_works_to_the_same_charge_tick`).
+- **The Gas Works on a `--no-lend` host (S8a, BRIDGE).** The host's copy runs the machine and the Places; the server
+  copy runs neither. The outcomes, stated for the Gas Works itself (fix round of the S8a diff review): it is **Mirror
+  only** (Strict cannot be selected on an owning host with local players), and no Strict or conserving test counts as
+  covering it. (1) The host-to-server mirror can erase a joiner's paid deposit into the fuel chest, or put fuel a
+  joiner withdrew back into it. (2) A Gas Works a joiner places gets its record only in the server copy, where the
+  machine phase is off; the host's copy gets the block and the device but no record, so it never charges until the
+  world is reopened (the restore makes the missing record). (3) The host's Place can reach Town (or lose Air) while
+  the joiner's `PlaceView`, from the server copy, says otherwise. Deleted with `--no-lend`.
 - **A lent withdrawal can land after the same beat's draw (S8a).** On a lent host a joiner's take from the fuel chest is
   applied at its inbound slot; if the machine phase drew that slot first in the same tick, the joiner's take finds one
   unit fewer. No unit is made or lost (conservation tests in `shared_containers/gas_works_fuel.rs`).
