@@ -246,6 +246,11 @@ pub struct WindowEvents {
     /// later `GrantUnfit` for it returns only overflow it never landed
     /// ([`return_unfit`]).
     last_canonical: u32,
+    /// Carrier fix (Codex Major 3) — the highest boundary the client has
+    /// reported applying (`apply_through`, the personal fold). The valve can
+    /// apply events past it to the server's copy (`last_applied`); the client
+    /// still owes those ([`Self::has_unapplied`]). In memory only.
+    client_through: u32,
     /// Refuse requests until the client acknowledges its death replacement.
     pub death_replace: Option<u32>,
     /// Grave origins for waiting and recent grants, bounded by their combined limits.
@@ -352,6 +357,7 @@ impl WindowEvents {
         // event, correction, timeout or gameplay callback runs in this fold.
         self.waiting.pop_front();
         self.last_applied = ack.window_event;
+        self.client_through = self.client_through.max(ack.window_event);
         true
     }
 
@@ -400,12 +406,15 @@ impl WindowEvents {
     }
 
     /// Carrier narrow fix (note 21) — is anything here its client hasn't
-    /// applied yet: events waiting, forced corrections not confirmed, a death
-    /// `Replace` pending or retired overflow still to deliver? Unlike
+    /// applied yet: events waiting, events the valve applied to the server's
+    /// copy that the client has not reported applying, forced corrections not
+    /// confirmed, a death `Replace` pending or retired overflow still to
+    /// deliver? Unlike
     /// [`is_quiescent`](Self::is_quiescent) it ignores the correction debt,
     /// which the joiner's sidecar carries.
     pub fn has_unapplied(&self) -> bool {
         !self.waiting.is_empty()
+            || self.client_through < self.last_applied
             || !self.forced_corrections.is_empty()
             || self.death_replace.is_some()
             || !self.retired_overflow.is_empty()
@@ -569,6 +578,7 @@ pub fn queue(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
 /// a packet's `events_applied`), oldest first, before that packet is
 /// processed. A number past the last sent applies all of them.
 pub fn apply_through(sp: &mut ServerPlayer, acked: u32, now: u64) {
+    sp.window_events.client_through = sp.window_events.client_through.max(acked);
     while sp.window_events.waiting.front().is_some_and(|w| w.seq <= acked) {
         apply_front(sp, now, false);
     }
