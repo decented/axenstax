@@ -150,6 +150,8 @@ impl HostedServer {
                 return Err("players' actions or personal state are still settling; try again in a moment");
             }
         }
+        // Tier 3 S6b-1 (§4.5) — no Plan read, send or offer survives the freeze (each told NotNow once).
+        self.freeze_plan_bodies();
         let mut transfer = None;
         if let Some(l) = &mut self.handover {
             if !l.frozen {

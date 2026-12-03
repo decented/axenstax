@@ -76,6 +76,8 @@ mod feast; // Living world S3 — the authority's half of the Feast.
 mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
 #[cfg(not(target_arch = "wasm32"))]
+mod plan_body; // Tier 3 S6b-1 — packet 81: a joined seat's read of a plaque's Plan, the host's budgets and the one-use offer. Native only.
+#[cfg(not(target_arch = "wasm32"))]
 mod gate_join; // Tier 3 S12a (D6, D7) — the authority's half of a Gate join.
 mod site_board; // Living world Tier 2 S7 — the authority's half of the Site Board.
 mod strict_item;
@@ -755,6 +757,10 @@ pub struct HostedServer {
     /// highest `Open` incarnation taken. Reset wherever `place_sent` is, so a new connection
     /// starts again from incarnation 1, and dropped with the slot (T §11.2, "Lifetime").
     hearth_slots: Vec<crate::hearth_wire::HearthSlot>,
+    /// Tier 3 S6b-1 — joined seats' reads of plaques' Plans (packet 81): the host FIFO, sends, offers and budgets.
+    /// In memory only; per slot by connection generation, dropped at release and at a handover freeze.
+    #[cfg(not(target_arch = "wasm32"))]
+    plan_bodies: plan_body::PlanBodies,
     /// `--chunk-sync`: which chunks a joiner is pushed (`touched` by default,
     /// Phase B2b; `all` pushes everything, B2a).
     chunk_sync: crate::chunk_push::ChunkSync,
@@ -1362,6 +1368,8 @@ impl HostedServer {
             #[cfg(not(target_arch = "wasm32"))]
             line_reader: Box::new(crate::gates_host::read_line_contacts),
             hearth_slots: (0..num_local_players).map(|_| Default::default()).collect(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_bodies: Default::default(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
             // Tests count verdicts, never time them: the time cap would make
@@ -2813,6 +2821,8 @@ impl HostedServer {
             self.place_sent[i] = Default::default();
             self.gate_sent[i] = Default::default();
             self.hearth_slots[i] = Default::default();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.release_plan_body(i);
         }
         log::info!("Slot {i} released");
         was_joined.then(|| {
@@ -5001,6 +5011,10 @@ impl HostedServer {
         self.push_open_quests();
         self.server_tick += 1;
         self.broadcast_state();
+        // Tier 3 S6b-1 — joined seats' Plan reads: rechecks, preparation, heads and chunks under the host's
+        // budgets and each seat's queue headroom (`plan_body.rs`). One emptiness check when idle.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_plan_bodies();
         // Operator Console snapshot (Spec B task 7 / B-7a): stream to the
         // verified-operator player ~every 2s. No-op unless an operator is in-game.
         #[cfg(not(target_arch = "wasm32"))]
@@ -6330,6 +6344,17 @@ impl HostedServer {
                         }
                         if let Ok(req) = protocol::safe_deserialize::<crate::hearth_wire::HearthRequest>(payload) {
                             self.handle_hearth_request(i, &req);
+                        }
+                    }
+                    // Tier 3 S6b-1 — a joiner's read of a plaque's Plan: outside the typed order, served on
+                    // arrival in both inventory modes (`plan_body.rs`). Native only; on wasm the wildcard.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    protocol::PacketType::PlanBody => {
+                        if !self.handshake_done[i] || self.disconnected[i] {
+                            continue;
+                        }
+                        if let Ok(req) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyRequest>(payload) {
+                            self.handle_plan_body_request(i, &req);
                         }
                     }
                     protocol::PacketType::Disconnect => {
