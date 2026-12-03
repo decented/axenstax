@@ -814,7 +814,7 @@ withdrawn approval or Railway switched off ends the crossing as a failure. No co
 *Joining the far world.* The far host's server runs one check in the join handshake, after the doors verdict and the
 Keep hold and before any twin search, slot change or sidecar load: a `via_gate` join is seated only when the **verified rider
 is a current line contact of this host** and the **working arch names the rider** (`gates::line_for_rider`, the lamp's own
-predicate). Every cause (a guest, a non-contact, unreadable blocks, no arch, an arch naming somebody else, a server that
+predicate). "Current" means on both the list the game last pushed to the hosted world and the host's files read again at this join (`gates_host::read_line_contacts`: the book, the Signet blocks, the household's approvals; S11b S12a-04), so an approval revoked, a row dropped or a block added since the last push refuses the join at once. Every cause (a guest, a non-contact, unreadable blocks, no arch, an arch naming somebody else, a server that
 honours no lines) gets **one refusal string, "There's no line from them to you."**, so no relationship is disclosed. A plain
 join (`via_gate: false`) is untouched. A server that is not a lending home host (a dedicated server, a `--no-lend` host)
 refuses a Gate join by an explicit check at the same site (`honours_lines`), and tells nobody of a ride into its arch.

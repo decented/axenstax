@@ -1204,3 +1204,83 @@ fn game_harness_a_screen_seat_that_joins_after_the_lamp_keeps_the_rider_home() {
     assert!(s.online_prep.is_none() && s.online_join.is_none(), "no call");
     finish();
 }
+
+/// S11b (R19(1)) — the player at home leaves to the lobby and asks to host their world online: the lobby's
+/// preparation, its relay stood in for. Returns the preparation's result sender when `later` (it finishes
+/// when the test says so), else the preparation has already finished.
+fn host_from_the_lobby(h: &mut Home, hub: &crate::rendezvous::relay_client::FakeRelayHub, later: bool) -> Option<std::sync::mpsc::Sender<Result<crate::online_prep::OnlinePrep, String>>> {
+    assert!(h.hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby), "the leave saves");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !matches!(h.hg.state.mode, GameMode::Menu(_)) {
+        h.hg.state.harness_frame();
+        assert!(Instant::now() < deadline, "never reached the lobby");
+    }
+    let intent = crate::online_prep::OnlineIntent::Host { folder: h.home.clone() };
+    let (prep, tx) = if later {
+        let (prep, tx) = crate::online_prep::PendingPrep::finishing_later_for_test(intent);
+        (prep, Some(tx))
+    } else {
+        (crate::online_prep::PendingPrep::finished_for_test(intent, Ok(finished_prep())), None)
+    };
+    h.hg.state.online_prep = Some(prep.owned_by(Some(persona_of(RIDER)), crate::signet::native_signer::generation()));
+    h.hg.state.test_relay = Some(Box::new(hub.client()));
+    tx
+}
+
+/// Nothing is hosted in or for the world opened from the list: no online host or preparation, no hosted world
+/// staged, and the world being played is the one opened.
+fn nothing_hosted_in(h: &Home, name: &str) {
+    let s = &h.hg.state;
+    assert!(s.online_host.is_none(), "no online host started under the world opened");
+    assert!(s.online_prep.is_none(), "no preparation is left");
+    assert!(s.pending_online_world.is_none(), "no hosted world staged");
+    assert_eq!(s.world_name, name, "the world played is the one opened");
+}
+
+/// S11b (R19(1)) — a Host preparation the lobby started that finishes after the player opened another world
+/// from the list never reaches `start_online_host`: it belongs to the lobby it was started from, as a join
+/// does (S12a-08). Nothing is hosted, and the world opened is saved on its saving leave.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_host_prepared_after_another_world_opened_never_starts() {
+    let mut h = at_home("host-late");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let tx = host_from_the_lobby(&mut h, &hub, true).expect("a preparation still under way");
+    let other = "host-late-other";
+    open_from_the_list(&mut h, other);
+    let _ = tx.send(Ok(finished_prep()));
+    for _ in 0..30 {
+        step(&mut h, None);
+    }
+    nothing_hosted_in(&h, other);
+    let cell = build_above(&mut h);
+    the_world_opened_is_kept(&mut h, other, cell);
+    finish();
+}
+
+/// S11b (R19(1)) — the Host preparation finishes in the very frame the player opens another world from the
+/// list: the player's press wins, and the online host started for the lobby's world is let go before the
+/// world opened opens.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_host_ready_as_a_world_is_opened_is_let_go() {
+    let mut h = at_home("host-same-frame");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    assert!(host_from_the_lobby(&mut h, &hub, false).is_none());
+    let other = "host-same-frame-other";
+    h.hg.state.test_menu_action = Some(crate::menu::MenuAction::LoadWorld(other.to_string(), crate::spawn_pref::SpawnPref::Default));
+    h.hg.state.harness_frame();
+    assert!(h.hg.state.online_prep.is_none(), "the preparation was taken in that frame");
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !matches!(h.hg.state.mode, GameMode::Playing) {
+        h.hg.state.harness_frame();
+        assert!(Instant::now() < deadline, "{other} never opened");
+    }
+    for _ in 0..30 {
+        step(&mut h, None);
+    }
+    nothing_hosted_in(&h, other);
+    let cell = build_above(&mut h);
+    the_world_opened_is_kept(&mut h, other, cell);
+    finish();
+}

@@ -740,6 +740,13 @@ pub struct HostedServer {
     /// invite guest is never on it.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     line_contacts: crate::gates::LineContacts,
+    /// S11b (S12a-04): reads the host's current Kin/Kith list afresh from this machine's files (its book
+    /// from `book_source`, the Signet blocks and the household's approvals), as a book push makes it
+    /// (`gates_host::read_line_contacts`). D6 seats a Gate join only when this read and the last push
+    /// both name the rider, so an approval revoked or a row dropped since the last push refuses it at
+    /// once. A test sets it ([`Self::set_line_reader_for_test`]) so no other test's files count.
+    #[cfg(not(target_arch = "wasm32"))]
+    line_reader: LineReader,
     /// Per-slot Hearth window (Tier 3 S1, `hearth_wire`, packet 82): the one open view and the
     /// highest `Open` incarnation taken. Reset wherever `place_sent` is, so a new connection
     /// starts again from incarnation 1, and dropped with the slot (T §11.2, "Lifetime").
@@ -1348,6 +1355,8 @@ impl HostedServer {
             place_sent: (0..num_local_players).map(|_| Default::default()).collect(),
             gate_sent: (0..num_local_players).map(|_| Default::default()).collect(),
             line_contacts: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            line_reader: Box::new(crate::gates_host::read_line_contacts),
             hearth_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
@@ -5490,7 +5499,6 @@ impl HostedServer {
                             // spent): it goes on with that identity.
                             let admitted = self.take_keep_admission(i);
                             let gate_said_yes = admitted.is_some();
-                            let book_stores = self.book_source.stores();
                             let verdict = match admitted {
                                 Some(identity) => Ok(identity),
                                 None => resolve_join_identity(
@@ -5502,10 +5510,6 @@ impl HostedServer {
                                     &present_refs,
                                     &self.allow,
                                     &self.blocklist,
-                                    // T2-8: the host's own contacts book names a known
-                                    // joiner. Read per verified join (rare), never
-                                    // cached — a Signet sync can change it mid-session.
-                                    || crate::contacts::load_book(&book_stores),
                                 ),
                             };
                             // Tier 3 S10a (decision 16): a Fray host seats a
@@ -8459,6 +8463,12 @@ impl HostedServer {
         &self.line_contacts
     }
 
+    /// Test-only (S11b, S12a-04): what the host's files say its current Kin/Kith list is, for D6's read.
+    #[cfg(test)]
+    pub(crate) fn set_line_reader_for_test(&mut self, reader: LineReader) {
+        self.line_reader = reader;
+    }
+
     /// Test-only: what slot `slot` has been told of Places (Tier 3 S1).
     #[cfg(test)]
     pub(crate) fn place_sent_for_test(&self, slot: usize) -> &crate::places_wire::PlaceSent {
@@ -8923,8 +8933,8 @@ fn challenge_key_for_slot(slot: usize) -> String {
 ///
 /// This is the crypto layer; it does NOT invent a label. `resolve_join_identity`
 /// wraps it with the Phase 4 policy (verify-when-present, reject-when-absent) and
-/// the naming ladder (`verified_display_label`: contacts book → this handle →
-/// typed name → short npub, disambiguated). It runs entirely on owned data so it
+/// the naming ladder (`verified_display_label`: this handle →
+/// typed name → short npub, a claimed name tagged). It runs entirely on owned data so it
 /// can be tested in isolation against a handcrafted `JoinRequestPacket`.
 #[cfg(not(target_arch = "wasm32"))]
 fn verify_join_signet_auth(
@@ -9070,23 +9080,6 @@ fn guest_display_name(asserted: &str, taken: &[&str]) -> String {
         .expect("an unused guest number exists")
 }
 
-/// Disambiguate a contacts-book name against handles already in use by other
-/// present players. On collision (case-insensitive), append `-<npub_suffix>` so
-/// two people the host calls the same thing stay distinguishable. (Self-asserted
-/// names don't come through here: they always carry the suffix — see
-/// `verified_display_label`.) The suffix is a readable label only — NOT a
-/// security boundary. The full npub remains available via `verified_pubkey` for
-/// an inspect view.
-#[cfg(not(target_arch = "wasm32"))]
-fn disambiguate_handle(handle: &str, pubkey: &[u8; 32], taken: &[&str]) -> String {
-    // Case-insensitive, like `guest_display_name`: `sam` must not pass as `Sam`.
-    if taken.iter().any(|t| t.eq_ignore_ascii_case(handle)) {
-        format!("{handle}-{}", npub_suffix(pubkey, 4))
-    } else {
-        handle.to_string()
-    }
-}
-
 /// A compact, human-readable form of a verified key for when nothing better is
 /// known: `npub1` + the first four and last four characters of the bech32 body,
 /// joined by an ellipsis (`npub1abcd…wxyz`). Never hex — the project rule is
@@ -9140,43 +9133,32 @@ fn usable_name(raw: &str) -> Option<String> {
     (!name.is_empty() && !npub_shaped && !has_pubkey_shaped_run(&name)).then_some(name)
 }
 
-/// The label the host sees for a **verified** joiner (gap-audit T2-8). Pure.
+/// The label a **verified** joiner is known by in the world (gap-audit T2-8). Pure.
+///
+/// Every other player is told this label (the `Joined` event, chat, the roster,
+/// Place standing), so it is never the host's own name for the joiner.
+/// S11b (S12a-01, owner ruling R5): a name from the host's contacts book stays
+/// on the host's machine (its own panels label a joiner from that book by
+/// persona, `friends_ui::connected_label`); it never comes here.
 ///
 /// Resolution order, first usable wins:
-///   (a) `contact_name` — what the host's own contacts book (Signet contacts
-///       sync / Kenspeckle / mirror) calls this npub. The host chose it, so it
-///       is the **only** kind of name that renders bare.
-///   (b) `credential` — the `display-name` of the joiner's signed kind-31000
+///   (a) `credential` — the `display-name` of the joiner's signed kind-31000
 ///       handle credential, if one was presented at join.
-///   (c) `typed` — the `player_name` in the JoinRequest. A display fallback
+///   (b) `typed` — the `player_name` in the JoinRequest. A display fallback
 ///       only, never trusted; the generic `Player` the native client sends by
-///       default counts as "no name" so it falls through to (d).
-///   (d) a short npub (`npub1abcd…wxyz`) — never hex. It is the identity itself,
+///       default counts as "no name" so it falls through to (c).
+///   (c) a short npub (`npub1abcd…wxyz`) — never hex. It is the identity itself,
 ///       not a claimed name, so it carries no tag.
 ///
-/// **Anti-impersonation rule.** A self-asserted name — (b) or (c) — ALWAYS
-/// carries the `-<npub suffix>` tag, collision or not. A contact's name is
-/// bare, so no claimed name can ever render identically to one, whatever case,
-/// zero-width or lookalike trick it uses; no confusables table is needed. (The
-/// tag is a readable label, not a security boundary — it is only four bech32
-/// characters and grindable; the full npub is in the inspect view.) A guest
-/// always carries ` (guest)` (`guest_display_name`).
-///
-/// Every name is sanitised (`usable_name`) BEFORE any comparison. The only
-/// comparison left is for (a): a contact name equal (case-insensitively) to a
-/// present player's handle gets the suffix too, so two people the host calls
-/// "Sam" stay distinguishable.
+/// **Anti-impersonation rule.** A self-asserted name — (a) or (b) — ALWAYS
+/// carries the `-<npub suffix>` tag, collision or not, so two players never
+/// render identically, whatever case, zero-width or lookalike trick they use.
+/// (The tag is a readable label, not a security boundary — it is only four
+/// bech32 characters and grindable; the full npub is in the inspect view.) A
+/// guest always carries ` (guest)` (`guest_display_name`). Every name is
+/// sanitised (`usable_name`) first.
 #[cfg(not(target_arch = "wasm32"))]
-fn verified_display_label(
-    pubkey: &[u8; 32],
-    contact_name: Option<&str>,
-    credential: Option<&str>,
-    typed: &str,
-    present: &[&str],
-) -> String {
-    if let Some(name) = contact_name.and_then(usable_name) {
-        return disambiguate_handle(&name, pubkey, present);
-    }
+fn verified_display_label(pubkey: &[u8; 32], credential: Option<&str>, typed: &str) -> String {
     let typed = usable_name(typed).filter(|n| !n.eq_ignore_ascii_case("player"));
     match credential.and_then(usable_name).or(typed) {
         Some(name) => format!("{name}-{}", npub_suffix(pubkey, 4)),
@@ -9222,6 +9204,11 @@ fn host_seat_chat(
     sp.contacts = crate::chat_rules::chat_tiers(book, &approvals);
 }
 
+/// S11b (S12a-04): how a server reads its host's current Kin/Kith list from this machine's files
+/// (`HostedServer::line_reader`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type LineReader = Box<dyn Fn(&crate::persona_store::BookSource) -> crate::gates::LineContacts + Send + Sync>;
+
 /// The identity decision for a joining client.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
@@ -9248,9 +9235,9 @@ struct KeepHold {
 /// Phase 4 join-identity policy (the layer above the crypto in
 /// `verify_join_signet_auth`):
 ///   - `auth_event` present  → verify it (tamper/invalid → `Err(reason)`); on
-///     success name the joiner via `verified_display_label` (contacts book →
-///     credential handle → typed name → short npub; only a contacts-book name
-///     renders bare, every self-asserted name carries the `-<npub suffix>` tag)
+///     success name the joiner via `verified_display_label` (credential handle
+///     → typed name → short npub; every self-asserted name carries the
+///     `-<npub suffix>` tag; never the host's contacts-book name, S12a-01)
 ///     and surface the pubkey. A present-but-invalid event is ALWAYS rejected —
 ///     it never silently downgrades to a guest join.
 ///   - `auth_event` absent + `require_signin` → `Err` ("sign-in required").
@@ -9322,7 +9309,6 @@ fn resolve_join_identity(
     present_handles: &[&str],
     allow: &crate::access_policy::Allow,
     blocklist: &[[u8; 32]],
-    load_host_book: impl FnOnce() -> Vec<crate::contacts::Contact>,
 ) -> Result<JoinIdentity, String> {
     if req.auth_event.is_some() {
         let (credential_handle, pubkey) =
@@ -9330,20 +9316,10 @@ fn resolve_join_identity(
         // Access precedence (Spec B §5): block > allowlist > sign-in.
         crate::access_policy::decide_access(Some(pubkey), blocklist, allow, require_signin)
             .map_err(crate::access_policy::reject_reason)?;
-        // T2-8: name them from the host's contacts book first, then their
-        // signed credential, then the typed name, then a short npub. The book is
-        // a disk read, so it happens only now — for a verified, admitted join —
-        // and never for a rejected packet or a guest.
-        let host_book = load_host_book();
-        let contact_name = crate::contacts::find(&host_book, &pubkey)
-            .and_then(|c| c.display_name.as_deref());
-        let display_name = verified_display_label(
-            &pubkey,
-            contact_name,
-            credential_handle.as_deref(),
-            &req.player_name,
-            present_handles,
-        );
+        // T2-8, S11b (S12a-01, R5): name them by their signed credential, then
+        // the typed name, then a short npub. Never by the host's contacts book:
+        // that name is the host's alone, and this label reaches every player.
+        let display_name = verified_display_label(&pubkey, credential_handle.as_deref(), &req.player_name);
         Ok(JoinIdentity { display_name, pubkey: Some(pubkey) })
     } else {
         // No auth event: a guest. The same precedence applies (a guest is refused
@@ -9848,7 +9824,7 @@ pub(crate) mod tests {
     fn signet_join_without_credential_yields_no_handle() {
         // T2-8: the crypto layer no longer invents a `Player <hex>` label. A
         // missing credential is simply "no handle"; the naming ladder
-        // (`verified_display_label`) decides what the host sees.
+        // (`verified_display_label`) decides what the world is told.
         let mut chals = ChallengeTable::default();
         let nonce_hex = issue_nonce(&mut chals, 0);
         let now = current_unix_ts();
@@ -10031,20 +10007,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn disambiguate_handle_unique_when_no_collision() {
-        let pk = [0x11u8; 32];
-        assert_eq!(disambiguate_handle("Builder", &pk, &["Staxolottle"]), "Builder");
-    }
-
-    #[test]
-    fn disambiguate_handle_appends_suffix_on_collision() {
-        let pk = [0x11u8; 32];
-        let out = disambiguate_handle("Builder", &pk, &["Builder"]);
-        assert!(out.starts_with("Builder-"), "got {out}");
-        assert!(out.len() > "Builder-".len(), "suffix must be non-empty: {out}");
-    }
-
-    #[test]
     fn pubkey_to_npub_full_is_bech32() {
         let pk = [0x11u8; 32];
         let npub = pubkey_to_npub(&pk);
@@ -10070,7 +10032,7 @@ pub(crate) mod tests {
         let cred = signed_credential([0x42; 32], "Builder", None, now);
         let req = join_with_auth(ev, Some(cred));
 
-        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new)
+        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[])
             .expect("valid signed join must be accepted");
         // A credential name is self-asserted: always tagged with the npub suffix.
         let pk = id.pubkey.expect("verified join must surface the pubkey");
@@ -10086,7 +10048,7 @@ pub(crate) mod tests {
         let cred = signed_credential([0x42; 32], "Builder", None, now);
         let req = join_with_auth(ev, Some(cred));
 
-        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &["Builder"], &crate::access_policy::Allow::Open, &[], Vec::new)
+        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &["Builder"], &crate::access_policy::Allow::Open, &[])
             .expect("accepted");
         assert!(id.display_name.starts_with("Builder-"), "got {}", id.display_name);
     }
@@ -10107,7 +10069,7 @@ pub(crate) mod tests {
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
         };
-        let err = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new).unwrap_err();
+        let err = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[]).unwrap_err();
         assert!(err.to_lowercase().contains("sign"), "got {err}");
     }
 
@@ -10127,7 +10089,7 @@ pub(crate) mod tests {
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
         };
-        let id = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new)
+        let id = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[])
             .expect("open server allows guests");
         assert_eq!(id.display_name, "Wanderer (guest)");
         assert!(id.pubkey.is_none(), "guest has no verified pubkey");
@@ -10150,7 +10112,7 @@ pub(crate) mod tests {
         let cred = signed_credential([0x42; 32], "Builder", None, now);
         let req = join_with_auth(ev, Some(cred));
         let allow = crate::access_policy::Allow::only([xonly_of([0x42; 32])]);
-        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &allow, &[], Vec::new)
+        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &allow, &[])
             .expect("whitelisted npub must be accepted");
         assert!(id.pubkey.is_some());
     }
@@ -10164,7 +10126,7 @@ pub(crate) mod tests {
         let cred = signed_credential([0x42; 32], "Builder", None, now);
         let req = join_with_auth(ev, Some(cred));
         let allow = crate::access_policy::Allow::only([xonly_of([0x99; 32])]); // a different operator-approved key
-        let err = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &allow, &[], Vec::new)
+        let err = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &allow, &[])
             .unwrap_err();
         assert!(err.to_lowercase().contains("allowlist"), "got {err}");
     }
@@ -10187,7 +10149,7 @@ pub(crate) mod tests {
         };
         // require_signin=false, but an allowlist forces sign-in.
         let allow = crate::access_policy::Allow::only([xonly_of([0x42; 32])]);
-        let err = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &allow, &[], Vec::new)
+        let err = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &allow, &[])
             .unwrap_err();
         assert!(err.to_lowercase().contains("sign"), "got {err}");
     }
@@ -10202,30 +10164,17 @@ pub(crate) mod tests {
         let req = join_with_auth(ev, None);
         // Even on an open server, a PRESENT-but-invalid auth event is rejected —
         // tamper never silently downgrades to a guest join.
-        let err = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new).unwrap_err();
+        let err = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[]).unwrap_err();
         assert!(err.contains("signature invalid"), "got {err}");
     }
 
     // ── T2-8: real joiner names (gap-audit) ───────────────────────────────────
     //
-    // Ladder for a verified npub: (a) the host's contacts book, (b) the signed
-    // kind-31000 display-name, (c) the typed `player_name` (display fallback),
-    // (d) a short npub. Never hex. ONLY (a) renders bare: every self-asserted
-    // name, (b) and (c), always carries the `-<npub suffix>` tag, and a guest
-    // always carries ` (guest)`, so no claimed name can pass as a contact's.
-
-    fn book_entry(pubkey: [u8; 32], name: Option<&str>) -> crate::contacts::Contact {
-        crate::contacts::Contact {
-            pubkey,
-            display_name: name.map(str::to_string),
-            tier: crate::comms::Tier::Kin,
-            scope: crate::contacts::Scope::Own,
-            runtime_pubkey: None,
-            added_via: crate::contacts::AddedVia::Paste,
-            added_at: 0,
-            last_joined: None,
-        }
-    }
+    // Ladder for a verified npub: (a) the signed kind-31000 display-name, (b) the
+    // typed `player_name` (display fallback), (c) a short npub. Never hex, and
+    // never the host's contacts-book name (S11b, S12a-01, R5: that name stays on
+    // the host's machine). Every self-asserted name, (a) and (b), always carries
+    // the `-<npub suffix>` tag, and a guest always carries ` (guest)`.
 
     /// `Player 1a2b3c` — the old hex fallback this work removes.
     fn looks_like_old_hex_label(s: &str) -> bool {
@@ -10240,40 +10189,38 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn label_prefers_contact_over_credential_over_typed() {
+    fn label_prefers_credential_over_typed() {
         let pk = [0x11u8; 32];
-        let l = verified_display_label(&pk, Some("Mum"), Some("Sam"), "Typed", &[]);
-        assert_eq!(l, "Mum", "(a) the host's own contacts book wins, bare");
-        let l = verified_display_label(&pk, None, Some("Sam"), "Typed", &[]);
-        assert_eq!(l, format!("Sam{}", tag(&pk)), "(b) the signed credential beats the typed name");
-        let l = verified_display_label(&pk, None, None, "Typed", &[]);
-        assert_eq!(l, format!("Typed{}", tag(&pk)), "(c) the typed name is the fallback");
+        let l = verified_display_label(&pk, Some("Sam"), "Typed");
+        assert_eq!(l, format!("Sam{}", tag(&pk)), "(a) the signed credential beats the typed name");
+        let l = verified_display_label(&pk, None, "Typed");
+        assert_eq!(l, format!("Typed{}", tag(&pk)), "(b) the typed name is the fallback");
     }
 
     #[test]
-    fn only_contact_names_render_bare() {
+    fn a_claimed_name_always_carries_the_tag() {
         // The impersonation defence: a self-asserted name ALWAYS carries the
-        // npub tag, collision or not, so it can never equal a bare contact name
-        // — whatever case, zero-width or lookalike trick it uses.
+        // npub tag, collision or not, so it never renders bare — whatever case,
+        // zero-width or lookalike trick it uses.
         let pk = [0x11u8; 32];
         for claimed in ["Mum", "mum", "MUM", "Mum\u{200B}", "M\u{200D}um", " Mum ", "Mum\u{202E}"] {
             for l in [
-                verified_display_label(&pk, None, Some(claimed), "", &[]),
-                verified_display_label(&pk, None, None, claimed, &[]),
+                verified_display_label(&pk, Some(claimed), ""),
+                verified_display_label(&pk, None, claimed),
             ] {
-                assert_ne!(l, "Mum", "claimed {claimed:?} rendered as a bare contact name");
+                assert_ne!(l, "Mum", "claimed {claimed:?} rendered bare");
                 assert!(l.ends_with(&tag(&pk)), "claimed {claimed:?} -> {l} must carry the tag");
             }
         }
         // …and no collision with another player is needed for the tag.
-        let l = verified_display_label(&pk, None, Some("Zed"), "", &[]);
+        let l = verified_display_label(&pk, Some("Zed"), "");
         assert_eq!(l, format!("Zed{}", tag(&pk)));
     }
 
     #[test]
     fn label_falls_back_to_a_short_npub_never_hex() {
         let pk = [0x11u8; 32];
-        let l = verified_display_label(&pk, None, None, "", &[]);
+        let l = verified_display_label(&pk, None, "");
         assert!(l.starts_with("npub1"), "got {l}");
         assert!(l.contains('\u{2026}'), "short form is elided: {l}");
         // npub1 + 4 + ellipsis + 4
@@ -10291,13 +10238,13 @@ pub(crate) mod tests {
         let pk = [0x22u8; 32];
         // The native client hard-codes "Player" as its typed name.
         for typed in ["", "   ", "Player", "player", " PLAYER "] {
-            let l = verified_display_label(&pk, None, None, typed, &[]);
+            let l = verified_display_label(&pk, None, typed);
             assert!(l.starts_with("npub1"), "typed {typed:?} must fall through, got {l}");
         }
-        // A blank contact name or credential falls to the next rung.
-        let l = verified_display_label(&pk, Some("  "), Some("Sam"), "x", &[]);
-        assert_eq!(l, format!("Sam{}", tag(&pk)));
-        let l = verified_display_label(&pk, Some(""), Some("\u{200B}"), "Typed", &[]);
+        // A blank credential falls to the next rung.
+        let l = verified_display_label(&pk, Some("  "), "x");
+        assert_eq!(l, format!("x{}", tag(&pk)));
+        let l = verified_display_label(&pk, Some("\u{200B}"), "Typed");
         assert_eq!(l, format!("Typed{}", tag(&pk)), "a name that sanitises to nothing is absent");
     }
 
@@ -10316,9 +10263,8 @@ pub(crate) mod tests {
             elided.as_str(),
         ] {
             for l in [
-                verified_display_label(&pk, None, None, bad, &[]),
-                verified_display_label(&pk, None, Some(bad), "", &[]),
-                verified_display_label(&pk, Some(bad), None, "", &[]),
+                verified_display_label(&pk, None, bad),
+                verified_display_label(&pk, Some(bad), ""),
             ] {
                 assert!(l.starts_with("npub1") && l.contains('\u{2026}'), "{bad:?} must not be shown, got {l}");
             }
@@ -10332,30 +10278,11 @@ pub(crate) mod tests {
     #[test]
     fn label_is_sanitised_like_every_other_handle() {
         let pk = [0x44u8; 32];
-        let l = verified_display_label(&pk, Some("A\u{202E}xel"), None, "", &[]);
-        assert_eq!(l, "Axel", "bidi override stripped from a contact name");
+        let l = verified_display_label(&pk, Some("A\u{202E}xel"), "");
+        assert_eq!(l, format!("Axel{}", tag(&pk)), "bidi override stripped from a credential name");
         let long = "n".repeat(100);
-        let l = verified_display_label(&pk, None, None, &long, &[]);
+        let l = verified_display_label(&pk, None, &long);
         assert_eq!(l, format!("{}{}", "n".repeat(MAX_HANDLE_CHARS), tag(&pk)));
-    }
-
-    #[test]
-    fn a_contact_name_is_sanitised_before_it_is_compared_with_present_players() {
-        // The contact is stored with a hidden character; the present player's
-        // handle is already clean. They must still be seen as the same name.
-        let pk = [0x11u8; 32];
-        let l = verified_display_label(&pk, Some("S\u{200B}am"), None, "", &["Sam"]);
-        assert!(l.starts_with("Sam-"), "got {l}");
-        let l = verified_display_label(&pk, Some("Sam"), None, "", &["sam"]);
-        assert!(l.starts_with("Sam-"), "case-insensitive: got {l}");
-    }
-
-    #[test]
-    fn disambiguate_handle_is_case_insensitive() {
-        let pk = [0x11u8; 32];
-        let out = disambiguate_handle("builder", &pk, &["Builder"]);
-        assert!(out.starts_with("builder-"), "got {out}");
-        assert_eq!(disambiguate_handle("Sam", &pk, &["Other"]), "Sam");
     }
 
     #[test]
@@ -10379,29 +10306,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn resolve_join_names_a_known_contact_from_the_hosts_book() {
-        let mut chals = ChallengeTable::default();
-        let nonce_hex = issue_nonce(&mut chals, 0);
-        let now = current_unix_ts();
-        let ev = signed_auth_event([0x42; 32], &nonce_hex, TEST_ORIGIN, now);
-        let cred = signed_credential([0x42; 32], "Builder", None, now);
-        let req = join_with_auth(ev, Some(cred));
-        let book = vec![book_entry(xonly_of([0x42; 32]), Some("Little Builder"))];
-
-        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], || book)
-            .expect("accepted");
-        assert_eq!(id.display_name, "Little Builder");
-        assert!(id.pubkey.is_some());
-    }
-
-    #[test]
     fn resolve_join_without_credential_uses_the_typed_name_then_npub_never_hex() {
         // Typed name present -> that, tagged.
         let mut chals = ChallengeTable::default();
         let nonce_hex = issue_nonce(&mut chals, 0);
         let ev = signed_auth_event([0x55; 32], &nonce_hex, TEST_ORIGIN, current_unix_ts());
         let req = join_with_auth(ev, None); // typed: "client-asserted-name"
-        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new)
+        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[])
             .expect("accepted");
         let pk = id.pubkey.expect("verified");
         assert_eq!(id.display_name, format!("client-asserted-name{}", tag(&pk)));
@@ -10412,7 +10323,7 @@ pub(crate) mod tests {
         let ev = signed_auth_event([0x55; 32], &nonce_hex, TEST_ORIGIN, current_unix_ts());
         let mut req = join_with_auth(ev, None);
         req.player_name = "Player".into();
-        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new)
+        let id = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[])
             .expect("accepted");
         assert!(id.display_name.starts_with("npub1"), "got {}", id.display_name);
         assert!(!looks_like_old_hex_label(&id.display_name));
@@ -10435,69 +10346,11 @@ pub(crate) mod tests {
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
         };
-        let id = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], Vec::new)
+        let id = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[])
             .expect("open server allows guests");
         assert_eq!(id.display_name, "Player (guest)");
         assert!(!looks_like_old_hex_label(&id.display_name));
         assert!(id.pubkey.is_none());
-    }
-
-    #[test]
-    fn the_contacts_book_is_read_only_after_verification_succeeds() {
-        use std::cell::Cell;
-        let reads = Cell::new(0u32);
-        let loader = || {
-            reads.set(reads.get() + 1);
-            Vec::new()
-        };
-
-        // A tampered join is rejected before the book is touched.
-        let mut chals = ChallengeTable::default();
-        let nonce_hex = issue_nonce(&mut chals, 0);
-        let mut ev = signed_auth_event([0x42; 32], &nonce_hex, TEST_ORIGIN, current_unix_ts());
-        ev.sig[0] ^= 0xff;
-        let req = join_with_auth(ev, None);
-        resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], loader)
-            .expect_err("tampered");
-        assert_eq!(reads.get(), 0, "no disk read for a failed verification");
-
-        // A guest has no npub to look up.
-        let mut chals = ChallengeTable::default();
-        let guest = protocol::JoinRequestPacket {
-            protocol_version: protocol::PROTOCOL_VERSION,
-            player_name: "G".into(),
-            auth_event: None,
-            handle_credential: None,
-            skin_key: 0,
-            client_nonce_hex: String::new(),
-            worldgen_version: crate::world::worldgen_fingerprint(),
-            ws_host: String::new(),
-            render_distance: 0,
-            generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
-            via_gate: false,
-        };
-        resolve_join_identity(0, &guest, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], loader)
-            .expect("guest");
-        assert_eq!(reads.get(), 0, "no disk read for a guest");
-
-        // A blocked key is refused before the book is touched.
-        let mut chals = ChallengeTable::default();
-        let nonce_hex = issue_nonce(&mut chals, 0);
-        let ev = signed_auth_event([0x42; 32], &nonce_hex, TEST_ORIGIN, current_unix_ts());
-        let req = join_with_auth(ev, None);
-        let blocked = vec![xonly_of([0x42; 32])];
-        resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &blocked, loader)
-            .expect_err("blocked");
-        assert_eq!(reads.get(), 0, "no disk read for a refused key");
-
-        // A verified, admitted join reads it exactly once.
-        let mut chals = ChallengeTable::default();
-        let nonce_hex = issue_nonce(&mut chals, 0);
-        let ev = signed_auth_event([0x42; 32], &nonce_hex, TEST_ORIGIN, current_unix_ts());
-        let req = join_with_auth(ev, None);
-        resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[], loader)
-            .expect("accepted");
-        assert_eq!(reads.get(), 1);
     }
 
     // ── T2-10: a taken LAN port is an error, not a log line ───────────────────

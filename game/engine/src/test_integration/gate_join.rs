@@ -47,8 +47,12 @@ pub(crate) fn contact(secret: [u8; 32], tier: Tier) -> Contact {
 }
 
 /// The host's book reaches its server as the game loop pushes it.
+/// S11b (S12a-04): a push is made from the host's files, so they say the same; D6 reads them again at a Gate
+/// join (`HostedServer::set_line_reader_for_test`, never this process's own files).
 pub(crate) fn push(hs: &mut HostedServer, book: &[Contact], blocks: SignetBlocks) {
     crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &blocks, &NOT_NEEDED);
+    let files = hs.line_contacts_for_test().clone();
+    hs.set_line_reader_for_test(Box::new(move |_| files.clone()));
 }
 
 pub(crate) fn known() -> SignetBlocks {
@@ -769,4 +773,126 @@ fn a_server_that_honours_no_lines_shows_every_lamp_dark() {
             assert_eq!(told.at(keystone), (Lamp::Dark, false), "{name}: slot {} reads the arch dark, no line", w.slot);
         }
     }
+}
+
+// ── What other players are told of an arrival (S11b, S12a-01, R5) ───
+
+/// The rider's row in the host's own book, under a pet name only the host chose.
+const PET_MARKER: &str = "pet-name-marker-Hollyhock";
+
+/// S11b (S12a-01, R5) — a lending host whose own book (the files its server reads: an install store on a
+/// temporary root) calls the rider [`PET_MARKER`], and OTHER, a non-contact, already seated. The book is
+/// pushed too, so a Gate join is honoured. Returns OTHER's client.
+fn host_with_a_pet_name(tag: &str) -> (HostedServer, OwnedSimParts, ChannelClientTransport, Vec<Contact>, std::path::PathBuf) {
+    let (mut hs, mut host) = start_lent(tag);
+    let root = std::env::temp_dir().join(format!("axenstax-pet-name-{tag}-{:?}", std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let stores = crate::persona_store::Stores::install_at(root.clone());
+    let mirror = stores.contacts_mirror().expect("the install store has a mirror");
+    std::fs::create_dir_all(mirror.parent().unwrap()).unwrap();
+    let book = vec![Contact { display_name: Some(PET_MARKER.into()), ..contact(RIDER, Tier::Kin) }];
+    crate::contacts::save_mirror(&mirror, &book).expect("write the host's book");
+    assert_eq!(
+        crate::contacts::load_book(&stores).iter().find(|c| c.pubkey == persona_of(RIDER)).and_then(|c| c.display_name.clone()).as_deref(),
+        Some(PET_MARKER),
+        "control: the server's book names the rider by the pet name"
+    );
+    hs.book_source = crate::persona_store::BookSource::Install(root.clone());
+    push(&mut hs, &book, known());
+    let (watcher, out) = join(&mut hs, &mut host, OTHER, 0x91, false);
+    let _ = out.seated();
+    for _ in 0..3 {
+        host.lend_tick(&mut hs);
+    }
+    while watcher.try_recv_from_server().is_some() {}
+    (hs, host, watcher, book, root)
+}
+
+/// What OTHER was told after the rider's join: every packet's bytes, and the names its `Joined` events carry.
+fn told_after_join(hs: &mut HostedServer, host: &mut OwnedSimParts, watcher: &ChannelClientTransport) -> (Vec<Vec<u8>>, Vec<String>) {
+    for _ in 0..5 {
+        host.lend_tick(hs);
+    }
+    let mut packets = Vec::new();
+    let mut joined = Vec::new();
+    while let Some(pkt) = watcher.try_recv_from_server() {
+        if let Some((PacketType::PlayerEvent, body)) = protocol::deserialize_header(&pkt)
+            && let Ok(ev) = protocol::safe_deserialize::<protocol::PlayerEventPacket>(body)
+            && let protocol::PlayerEventType::Joined { name, .. } = ev.event
+        {
+            joined.push(name);
+        }
+        packets.push(pkt.to_vec());
+    }
+    (packets, joined)
+}
+
+/// What a signed test join types for itself (`join_with_auth`), which the world tags with the npub suffix.
+const TYPED_TAGGED: &str = "client-asserted-name-";
+
+fn holds_marker(packets: &[Vec<u8>]) -> bool {
+    packets.iter().any(|p| p.windows(PET_MARKER.len()).any(|w| w == PET_MARKER.as_bytes()))
+}
+
+/// S11b (S12a-01, R5) — a Gate arrival tells the other players no pet name: the host's book name for the
+/// rider stays on the host's machine, and OTHER's `Joined` event names the rider by the name its client
+/// typed, tagged (no signed handle was presented). No packet OTHER receives holds the pet name's bytes.
+#[test]
+fn a_gate_arrival_tells_others_no_pet_name() {
+    let _g = WorldsRootGuard::new("gate-join-pet-name");
+    let (mut hs, mut host, watcher, book, root) = host_with_a_pet_name("gate-pet-name");
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let (_rider, out) = join(&mut hs, &mut host, RIDER, 0x92, true);
+    let seated = out.seated();
+    assert!(seated.spawn().distance(under_arch(BUFFER)) < 1e-4, "control: a Gate arrival, under the arch");
+    let (packets, joined) = told_after_join(&mut hs, &mut host, &watcher);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(joined.len(), 1, "OTHER is told of the arrival once: {joined:?}");
+    assert!(!holds_marker(&packets), "no packet to another player holds the host's pet name: {joined:?}");
+    assert!(joined[0].starts_with(TYPED_TAGGED), "the name the rider's client typed, tagged: {joined:?}");
+}
+
+/// S11b (S12a-01, R5) — the same for a plain contact join: the rider is in the host's book under a pet
+/// name, and another player is told only the rider's own typed name, tagged.
+#[test]
+fn a_contact_join_tells_others_no_pet_name() {
+    let _g = WorldsRootGuard::new("gate-join-pet-name-plain");
+    let (mut hs, mut host, watcher, _book, root) = host_with_a_pet_name("plain-pet-name");
+    let (_rider, out) = join(&mut hs, &mut host, RIDER, 0x93, false);
+    let _ = out.seated();
+    let (packets, joined) = told_after_join(&mut hs, &mut host, &watcher);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(joined.len(), 1, "OTHER is told of the join once: {joined:?}");
+    assert!(!holds_marker(&packets), "no packet to another player holds the host's pet name: {joined:?}");
+    assert!(joined[0].starts_with(TYPED_TAGGED), "the name the rider's client typed, tagged: {joined:?}");
+}
+
+// ── Admission on the host's current book (S11b, S12a-04) ────────────
+
+/// S11b (S12a-04) — D6 asks the host's files again at the Gate join, not only the last push: the household
+/// revokes the approval for the rider after the push (approvals switched on, nobody approved), with no push
+/// since, and the Gate join is refused with the one sentence. The control: with the files as pushed, the
+/// same rider is seated.
+#[test]
+fn a_gate_join_after_a_revoke_not_yet_pushed_is_refused() {
+    let _g = WorldsRootGuard::new("gate-join-revoked");
+    let (mut hs, mut host) = start_lent("gate-revoked");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+
+    let revoked = crate::online_admission::Approvals::Needed { switch_on: true, approved: Vec::new() };
+    let files = crate::gates_host::line_contacts(&book, &[], &revoked);
+    assert!(!files.holds(&persona_of(RIDER)), "control: the household's files no longer count the rider");
+    hs.set_line_reader_for_test(Box::new(move |_| files.clone()));
+    assert!(hs.line_contacts_for_test().holds(&persona_of(RIDER)), "the last push still does");
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 0x94, true);
+    assert_eq!(out.refused().0, gates::NO_LINE, "refused on the files as they are now");
+    assert!(holds_persona(&hs, RIDER).is_empty(), "and not seated");
+
+    push(&mut hs, &book, known());
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 0x95, true);
+    let _ = out.seated();
 }
