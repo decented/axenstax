@@ -492,42 +492,37 @@ impl JoinerSave {
     /// empty debt and `Incomplete(LegacyV1)` — and validate the window and
     /// the owed list. Any failure invalidates the whole save.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        use bincode::Options;
         if bytes.len() as u64 > MAX_JOINER_SAVE_BYTES {
             return Err("joiner save exceeds 64 KiB".into());
         }
-        let options = || {
-            bincode::DefaultOptions::new()
-                .with_fixint_encoding()
-                .with_limit(MAX_JOINER_SAVE_BYTES)
-                .reject_trailing_bytes()
-        };
+        // S11b G3b (H3) — the limit really kept (`bounded::decode`), the layout unchanged.
+        fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+            crate::bounded::decode(bytes, MAX_JOINER_SAVE_BYTES, crate::bounded::Trailing::Reject).map_err(|e| e.to_string())
+        }
         let saved = match bytes.first() {
-            Some(&VERSION) => options()
-                .deserialize::<JoinerSave>(bytes)
-                .map_err(|e| e.to_string())?,
+            Some(&VERSION) => decode::<JoinerSave>(bytes)?,
             Some(&VERSION_V5) => {
-                let old: JoinerSaveV5 = options().deserialize(bytes).map_err(|e| e.to_string())?;
+                let old: JoinerSaveV5 = decode(bytes)?;
                 Self::from_v5(old)?
             }
             Some(&VERSION_V4) => {
-                let old: JoinerSaveV4 = options().deserialize(bytes).map_err(|e| e.to_string())?;
+                let old: JoinerSaveV4 = decode(bytes)?;
                 Self::from_v4(old)?
             }
             Some(&VERSION_V3) => {
-                let old: JoinerSaveV3 = options().deserialize(bytes).map_err(|e| e.to_string())?;
+                let old: JoinerSaveV3 = decode(bytes)?;
                 Self::from_v3(old)?
             }
             Some(&VERSION_V2) => {
-                let v2: JoinerSaveV2 = options().deserialize(bytes).map_err(|e| e.to_string())?;
+                let v2: JoinerSaveV2 = decode(bytes)?;
                 Self::from_v2(v2)
             }
             Some(&SEED_OFFHAND) => {
-                let seed: JoinerSeedOffhand = options().deserialize(bytes).map_err(|e| e.to_string())?;
+                let seed: JoinerSeedOffhand = decode(bytes)?;
                 Self::from_seed_offhand(seed)?
             }
             Some(&VERSION_V1) => {
-                let v1: JoinerSaveV1 = options().deserialize(bytes).map_err(|e| e.to_string())?;
+                let v1: JoinerSaveV1 = decode(bytes)?;
                 Self::from_v1(v1)?
             }
             Some(v) => return Err(format!("unsupported joiner save version {v}")),

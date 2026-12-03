@@ -28,13 +28,8 @@ fn builtin(marker: [u8; 32]) -> Option<PlanData> {
     builtin_plans().into_iter().find(|p| crate::plan::marker(p) == marker)
 }
 fn decode(bytes: &[u8], marker: [u8; 32]) -> Option<PlanData> {
-    use bincode::Options;
-    let body: PlanData = bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(16 * 1024 * 1024)
-        .reject_trailing_bytes()
-        .deserialize(bytes)
-        .ok()?;
+    // S11b G3b (H3) — the 16 MiB limit really kept (`bounded::decode`).
+    let body: PlanData = crate::bounded::decode(bytes, 16 * 1024 * 1024, crate::bounded::Trailing::Reject).ok()?;
     (body.marker.is_none() && crate::plan::marker(&body) == marker).then_some(body)
 }
 pub(crate) fn remember_item(item: &crate::item::Item) {
@@ -314,6 +309,18 @@ mod tests {
         remember(&body);
         assert_eq!(resolve(marker).unwrap().cells, body.cells);
     }
+    /// S11b G3b (H3) — a stored body past the store's 16 MiB limit is refused at decode, even well formed (the
+    /// slice decode with the same limit decoded it); within the limit the same Plan decodes.
+    #[test]
+    fn a_stored_body_past_the_store_limit_is_refused_at_decode() {
+        let mut body = PlanData::small_hut();
+        let fits = bincode::serialize(&body).unwrap();
+        assert_eq!(decode(&fits, crate::plan::marker(&body)), Some(body.clone()), "within the limit");
+        body.name = "x".repeat(16 * 1024 * 1024);
+        let past = bincode::serialize(&body).unwrap();
+        assert!(decode(&past, crate::plan::marker(&body)).is_none(), "past the limit");
+    }
+
     #[test]
     fn sidecar_plan_store_keeps_spent_body_and_rejects_stub_or_wrong_hash() {
         let _g = crate::save::WorldsRootGuard::new("sidecar-plans");

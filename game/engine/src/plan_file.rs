@@ -258,7 +258,6 @@ pub fn read_file(path: &std::path::Path) -> Result<Vec<u8>, FileRefusal> {
 /// Decision 6 — a file's contents, with the bounded decoder, and blanked again (a hand-edited file cannot
 /// smuggle text in). Checks the format only: [`admit`] judges the body.
 pub fn decode(bytes: &[u8]) -> Result<Incoming, FileRefusal> {
-    use bincode::Options;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(FileRefusal::TooLarge);
     }
@@ -267,11 +266,8 @@ pub fn decode(bytes: &[u8]) -> Result<Incoming, FileRefusal> {
     if version != FILE_VERSION {
         return Err(FileRefusal::Malformed);
     }
-    let mut incoming: Incoming = bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(MAX_FILE_BYTES)
-        .reject_trailing_bytes()
-        .deserialize(payload)
+    // S11b G3b (H3) — the limit really kept (`bounded::decode`).
+    let mut incoming: Incoming = crate::bounded::decode(payload, MAX_FILE_BYTES, crate::bounded::Trailing::Reject)
         .map_err(|_| FileRefusal::Malformed)?;
     blank(&mut incoming.plan);
     Ok(incoming)

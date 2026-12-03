@@ -17,7 +17,6 @@
 //!
 //! Native only (decision 13, T8): the web keeps no folio.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -218,21 +217,8 @@ impl Folio {
 /// The file's bytes if it is there (`None`: missing); past [`MAX_FOLIO_BYTES`] by its size, or by the read,
 /// which stops one byte past the bound, is an error.
 fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    let f = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let too_large = || std::io::Error::other("a folio past its read bound");
-    if f.metadata()?.len() > MAX_FOLIO_BYTES {
-        return Err(too_large());
-    }
-    let mut bytes = Vec::new();
-    f.take(MAX_FOLIO_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_FOLIO_BYTES {
-        return Err(too_large());
-    }
-    Ok(Some(bytes))
+    // S11b G3b (H3) — the one bounded read.
+    crate::bounded::read_file(path, MAX_FOLIO_BYTES)
 }
 
 #[derive(Serialize, Deserialize)]

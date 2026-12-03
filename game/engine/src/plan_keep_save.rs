@@ -262,15 +262,10 @@ fn migrate(world: &mut World) {
 /// still read. `None`: the blob does not inflate within the bound or does not decode; it is not a Plan and
 /// names no one ([`rewrite_for_export`] removes it).
 pub(crate) fn export_reading(blob: &[u8]) -> Option<crate::plan::PlanData> {
-    use bincode::Options;
     let max = crate::action_capacity::MAX_PRIVATE_BODY_BYTES as u64;
     let payload = crate::plan_keep::inflate_bounded(blob, max)?;
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(max)
-        .reject_trailing_bytes()
-        .deserialize(&payload)
-        .ok()
+    // S11b G3b (H3) — the limit really kept (`bounded::decode`).
+    crate::bounded::decode(&payload, max, crate::bounded::Trailing::Reject).ok()
 }
 
 /// The preflight over field 65: whether any kept body, read by [`export_reading`], is a Plan `names` says

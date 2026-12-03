@@ -3,7 +3,6 @@
 //! All packets are serialized with bincode and prefixed with a 1-byte packet type tag.
 //! Chunks are additionally compressed with LZ4.
 
-use bincode::Options;
 use serde::{Deserialize, Serialize};
 
 /// Packet type tag (first byte of every packet).
@@ -3408,11 +3407,10 @@ pub const MAX_WIRE_PACKET_LEN: usize = 1 + MAX_PACKET_SIZE as usize;
 
 /// Safely deserialize a network packet payload with a size limit.
 /// Prevents OOM attacks from malicious bincode length prefixes.
-pub fn safe_deserialize<'a, T: Deserialize<'a>>(payload: &'a [u8]) -> Result<T, bincode::Error> {
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(MAX_PACKET_SIZE)
-        .deserialize(payload)
+/// S11b G3b (H3) — through `bounded::decode`, so the limit is really kept (bincode 1.3's slice decode drops
+/// it); the layout is `bincode::serialize`'s, and bytes after the packet are refused, as before.
+pub fn safe_deserialize<T: serde::de::DeserializeOwned>(payload: &[u8]) -> Result<T, bincode::Error> {
+    crate::bounded::decode(payload, MAX_PACKET_SIZE, crate::bounded::Trailing::Reject)
 }
 
 /// Compress block data with LZ4 for chunk transmission (the server's chunk
@@ -4124,6 +4122,21 @@ mod tests {
         // And it round-trips back to Cart (identity, the real guarantee).
         let back: EntityKind = bincode::deserialize(&cart).unwrap();
         assert_eq!(back, EntityKind::Cart);
+    }
+
+    /// S11b G3b (H3) — a payload past `MAX_PACKET_SIZE` is refused, even when it is a well-formed value (the
+    /// slice decode with the same limit decoded it); at the limit it decodes, and trailing bytes are refused.
+    #[test]
+    fn safe_deserialize_refuses_a_payload_past_the_packet_limit() {
+        let at = vec![7u8; MAX_PACKET_SIZE as usize - 8];
+        let bytes = bincode::serialize(&at).unwrap();
+        assert_eq!(bytes.len() as u64, MAX_PACKET_SIZE);
+        assert_eq!(safe_deserialize::<Vec<u8>>(&bytes).unwrap(), at, "at the limit");
+        let past = vec![7u8; MAX_PACKET_SIZE as usize];
+        assert!(safe_deserialize::<Vec<u8>>(&bincode::serialize(&past).unwrap()).is_err(), "past the limit");
+        let mut trailing = bincode::serialize(&vec![1u8, 2]).unwrap();
+        trailing.push(0);
+        assert!(safe_deserialize::<Vec<u8>>(&trailing).is_err(), "trailing bytes refused, as before");
     }
 
     #[test]

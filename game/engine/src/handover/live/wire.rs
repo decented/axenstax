@@ -3,7 +3,6 @@
 //! connection (never a relay). Bounded: every frame is at most the ordinary
 //! packet payload and decodes with a hard limit and no trailing bytes.
 use crate::handover::{Error, Id, Result};
-use bincode::Options;
 use serde::{Deserialize, Serialize};
 
 pub const FRAME_LIMIT: u64 = crate::protocol::MAX_PACKET_SIZE;
@@ -93,12 +92,6 @@ pub enum DeclineReason {
     Invalid,
 }
 
-fn options() -> impl Options {
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(FRAME_LIMIT)
-        .reject_trailing_bytes()
-}
 
 impl Frame {
     pub fn transfer(&self) -> Id {
@@ -143,13 +136,20 @@ impl Frame {
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
-        options().serialize(self).map_err(|_| Error::Limit("handover frame"))
+        // S11b G3b (H3) — `bincode::serialize`'s layout (fixint), at most `FRAME_LIMIT` bytes, as before.
+        let bytes = bincode::serialize(self).map_err(|_| Error::Limit("handover frame"))?;
+        if bytes.len() as u64 > FRAME_LIMIT {
+            return Err(Error::Limit("handover frame"));
+        }
+        Ok(bytes)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         if Self::is_fixed_park_control(bytes) && bytes.len() + 1 > super::park::WIRE_CAP {
             return Err(Error::Limit("handover park control"));
         }
-        let f: Frame = options().deserialize(bytes).map_err(|_| Error::Invalid("handover frame"))?;
+        // S11b G3b (H3) — the limit really kept (`bounded::decode`).
+        let f: Frame = crate::bounded::decode(bytes, FRAME_LIMIT, crate::bounded::Trailing::Reject)
+            .map_err(|_| Error::Invalid("handover frame"))?;
         f.validate()?;
         Ok(f)
     }
@@ -249,5 +249,44 @@ mod bearer_field {
         let b = super::super::bearer::Bearer::new(bytes);
         zeroize::Zeroize::zeroize(&mut bytes);
         Ok(b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn propose(relay_len: usize) -> Frame {
+        Frame::Propose {
+            transfer: [1; 16],
+            world_name: "w".into(),
+            source_npub: "n".into(),
+            challenge: [2; 16],
+            root_runtime: [3; 32],
+            root_persona: "p".into(),
+            root_expiry: 9,
+            root_relays: vec!["r".repeat(relay_len); 8],
+            lineage: [4; 16],
+        }
+    }
+
+    /// S11b G3b (H3) — a frame past `FRAME_LIMIT` whose every field is within its own bound (eight relays of
+    /// 8 KiB) is refused at decode, before validation: the limit is kept (bincode 1.3's slice decode dropped
+    /// it). Within the limit it round-trips, and `encode` writes `bincode::serialize`'s bytes.
+    #[test]
+    fn a_frame_past_the_frame_limit_is_refused_at_decode() {
+        let past = propose(TEXT_LIMIT);
+        let bytes = bincode::serialize(&past).unwrap();
+        assert!(bytes.len() as u64 > FRAME_LIMIT, "the frame is past the limit");
+        assert!(past.validate().is_ok(), "every field within its own bound");
+        assert!(Frame::decode(&bytes).is_err(), "refused at decode");
+        assert!(past.encode().is_err(), "and never sent");
+        let within = propose(16);
+        let encoded = within.encode().unwrap();
+        assert_eq!(encoded, bincode::serialize(&within).unwrap(), "the layout is bincode's");
+        assert_eq!(Frame::decode(&encoded).unwrap(), within, "round trip");
+        let mut trailing = encoded;
+        trailing.push(0);
+        assert!(Frame::decode(&trailing).is_err(), "trailing bytes refused, as before");
     }
 }

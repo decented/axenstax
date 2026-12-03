@@ -121,7 +121,6 @@ mod native {
     use crate::plan::PlanData;
     use secp256k1::{Keypair, Message, Secp256k1};
     use serde::{Deserialize, Serialize};
-    use std::io::Read;
     use std::path::{Path, PathBuf};
 
     /// The secrets file's name in a persona's folder.
@@ -401,24 +400,14 @@ mod native {
     /// checked before the read, and the read itself stops one byte past the bound (a file that grows in
     /// between is refused). Any other I/O error is an error.
     fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-        let f = match std::fs::File::open(path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let too_large = || {
+        // S11b G3b (H3) — the one bounded read.
+        crate::bounded::read_file(path, MAX_SECRETS_BYTES).map_err(|e| {
+            if e.kind() != std::io::ErrorKind::FileTooLarge {
+                return e;
+            }
             log::warn!("plan marks: {} is larger than its bound; it is left as it is", path.display());
             std::io::Error::new(std::io::ErrorKind::InvalidData, "plan marks: larger than its bound")
-        };
-        if f.metadata()?.len() > MAX_SECRETS_BYTES {
-            return Err(too_large());
-        }
-        let mut bytes = Vec::new();
-        f.take(MAX_SECRETS_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_SECRETS_BYTES {
-            return Err(too_large());
-        }
-        Ok(Some(bytes))
+        })
     }
 
     /// Write `bytes` to `path` privately (0600) and durably: a temporary file beside it, synced, renamed over

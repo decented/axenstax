@@ -1,6 +1,5 @@
 //! Counts are checked before allocation; reward fields cannot decode private bodies.
 use super::*;
-use bincode::Options;
 
 const DOMAIN: &[u8] = b"AxeNStax/gameplay/progression/v1";
 pub(crate) struct Reader<'a> {
@@ -58,12 +57,8 @@ impl<'a> Reader<'a> {
         &mut self,
         cap: usize,
     ) -> Result<T, String> {
-        bincode::DefaultOptions::new()
-            .with_fixint_encoding()
-            .with_limit(cap as u64)
-            .reject_trailing_bytes()
-            .deserialize(self.frame(cap)?)
-            .map_err(|e| e.to_string())
+        // S11b G3b (H3) — the limit really kept (`bounded::decode`).
+        crate::bounded::decode(self.frame(cap)?, cap as u64, crate::bounded::Trailing::Reject).map_err(|e| e.to_string())
     }
     pub(crate) fn end(self) -> Result<(), String> {
         if self.at == self.bytes.len() {
@@ -157,12 +152,7 @@ fn read_quests(reader: &mut Reader<'_>) -> Result<QuestProgress, String> {
                 return Err("invalid or private quest reward".into());
             }
             rewards.push(
-                bincode::DefaultOptions::new()
-                    .with_fixint_encoding()
-                    .with_limit(32)
-                    .reject_trailing_bytes()
-                    .deserialize(bytes)
-                    .map_err(|e| e.to_string())?,
+                crate::bounded::decode(bytes, 32, crate::bounded::Trailing::Reject).map_err(|e| e.to_string())?,
             );
         }
         accepted.push(AcceptedQuest {

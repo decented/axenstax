@@ -360,15 +360,10 @@ pub fn body_for(world: &mut World, cell: (i32, i32, i32)) -> Result<PlanData, Co
 /// A stored blob as the Plan it must be, or `None`. The one check of a kept body: at use here, and at the
 /// export funnel (`plan_keep_save::rewrite_for_export`).
 pub(crate) fn checked(blob: &[u8], marker: [u8; 32]) -> Option<PlanData> {
-    use bincode::Options;
     let max = crate::plan_wash::MAX_KEEPABLE_BYTES;
     let payload = crate::plan_keep::inflate_bounded(blob, max)?;
-    let body: PlanData = bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(max)
-        .reject_trailing_bytes()
-        .deserialize(&payload)
-        .ok()?;
+    // S11b G3b (H3) — the limit really kept (`bounded::decode`).
+    let body: PlanData = crate::bounded::decode(&payload, max, crate::bounded::Trailing::Reject).ok()?;
     (body.marker.is_none()
         && crate::plan::marker(&body) == marker
         && crate::plan_wash::is_keepable(&body, crate::plan_wash::blocks()))

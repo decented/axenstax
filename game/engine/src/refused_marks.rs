@@ -17,7 +17,6 @@
 //! Native only (decision 13): the web build reads no marks.
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::plan_mark::MarkKey;
@@ -171,19 +170,13 @@ pub fn read(path: &Path) -> Result<Refused, Problem> {
 
 /// The file's text, bounded as [`read`] (missing: empty).
 fn read_text(path: &Path) -> Result<String, Problem> {
-    let f = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+    // S11b G3b (H3) — the one bounded read.
+    let bytes = match crate::bounded::read_file(path, MAX_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(String::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => return Err(Problem::TooLarge),
         Err(_) => return Err(Problem::Unreadable),
     };
-    if f.metadata().map_err(|_| Problem::Unreadable)?.len() > MAX_BYTES {
-        return Err(Problem::TooLarge);
-    }
-    let mut bytes = Vec::new();
-    f.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|_| Problem::Unreadable)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(Problem::TooLarge);
-    }
     String::from_utf8(bytes).map_err(|_| Problem::Unreadable)
 }
 
