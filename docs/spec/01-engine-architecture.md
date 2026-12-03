@@ -1360,8 +1360,10 @@ and the test variants, `Capture::Fresh`) returns
 pack or quest action in flight, an unacknowledged action result, window events
 its client hasn't applied (`WindowEvents::has_unapplied`: waiting events, and
 events the safety valve applied to the server's copy past the highest boundary
-the client has reported, kept in memory as `client_through`; the correction
-debt is not one, the sidecar carries it), or a Plan anywhere in its window.
+the client has reported, kept in memory as `client_through`, which never
+records a number past the last event sent on that attachment, so a report from
+the future cannot cover a grant issued later; the correction debt is not one,
+the sidecar carries it), or a Plan anywhere in its window.
 Restore's canonical-bytes comparison re-encodes through `canonical_form`
 (`Capture::Existing`), which is not gated: an image an older build wrote with a
 Plan in a joined seat still restores and re-encodes byte for byte (the first

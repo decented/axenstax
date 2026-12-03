@@ -576,8 +576,12 @@ pub fn queue(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
 
 /// Apply every event joiner `sp`'s client says it has applied (`acked`:
 /// a packet's `events_applied`), oldest first, before that packet is
-/// processed. A number past the last sent applies all of them.
+/// processed. A number past the last sent applies all of them, and counts as
+/// the last sent: no event after it has been issued, so the client cannot
+/// have applied one (Codex carrier recheck: an unbounded report let
+/// `client_through` cover a grant issued and valve-forced later).
 pub fn apply_through(sp: &mut ServerPlayer, acked: u32, now: u64) {
+    let acked = acked.min(sp.window_events.last_sent);
     sp.window_events.client_through = sp.window_events.client_through.max(acked);
     while sp.window_events.waiting.front().is_some_and(|w| w.seq <= acked) {
         apply_front(sp, now, false);
