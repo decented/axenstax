@@ -5111,6 +5111,97 @@ mod tests {
         }
     }
 
+    /// Codex diff review (Major 1, 2): a joined Mirror client with an empty
+    /// kept pack open on both sides, auto-refill OFF on both copies, one stone
+    /// in hotbar slot 0 and five in bag slot 10. Returns the steed's target.
+    fn refill_retirement_fixture(tag: &str) -> (HeadlessGame, crate::hosted_server::HostedServer, usize, crate::container_window::ContainerTarget) {
+        use crate::{action_identity::InventoryMode, container_window::ContainerTarget, pack_wire::PackOperation};
+        isolate_saves();
+        let (mut hg, mut server, slot) = joined_window_client_mode(tag, InventoryMode::Mirror);
+        clear_pad(&mut hg, Some(&mut server));
+        hg.state.graphics.auto_refill = false;
+        hg.state.sync_graphics_to_engine();
+        pack_wait(&mut server, &mut hg, |server, _| !server.server.players[slot].inventory.auto_refill);
+        let at = server.server.players[slot].player.pos + glam::Vec3::new(0.0, 0.0, -2.0);
+        let steed = crate::entity::spawn_mob(&mut server.server.ecs, crate::mob::MobType::Donkey, at);
+        {
+            let mut data = server.server.ecs.get::<&mut crate::horse_ai::HorseData>(steed).unwrap();
+            data.keeper = Some(crate::horse_ai::SteedKeeper::LegacyLocal(0));
+            data.pack = Some(crate::chest::ChestData::new());
+        }
+        pack_wait(&mut server, &mut hg, |server, hg| server.server.ecs.get::<&crate::entity::ProtocolId>(steed).is_ok_and(|key| hg.state.remote_mobs.position_of(key.0).is_some()));
+        for inv in [&mut hg.state.players[0].inventory, &mut server.server.players[slot].inventory] {
+            inv.set_slot(0, Some(crate::item::ItemStack::new_block(crate::block::STONE, 1)));
+            inv.set_slot(10, Some(crate::item::ItemStack::new_block(crate::block::STONE, 5)));
+        }
+        hg.state.players[0].hotbar_slot = 0;
+        aim_at(&mut hg, at + glam::Vec3::Y * 0.7);
+        pack_wait(&mut server, &mut hg, |server, hg| (server.server.players[slot].yaw - hg.state.players[0].camera.yaw).abs() < 0.01);
+        let target = ContainerTarget::Entity(server.server.ecs.get::<&crate::entity::ProtocolId>(steed).unwrap().0);
+        assert!(hg.state.request_pack_action(0, target, PackOperation::Open), "the fixture's Open is sent");
+        pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+        assert!(hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).is_some(), "the fixture's pack is open");
+        assert!(!hg.state.players[0].inventory.auto_refill && !server.server.players[slot].inventory.auto_refill);
+        (hg, server, slot, target)
+    }
+
+    /// Press Close, turn refill ON in Settings while it flies (held), then let
+    /// the server serve it and the client retire it through network intake
+    /// ALONE: no input send, no window-op flush, no tick.
+    fn close_with_refill_flip_retired_by_intake_only(hg: &mut HeadlessGame, server: &mut crate::hosted_server::HostedServer, target: crate::container_window::ContainerTarget) {
+        let session = hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).expect("opened");
+        assert!(hg.state.request_pack_action(0, target, crate::pack_wire::PackOperation::Close { incarnation: session.incarnation }));
+        hg.state.graphics.auto_refill = true;
+        hg.state.sync_graphics_to_engine();
+        assert!(!hg.state.players[0].inventory.auto_refill, "held while the Close flies");
+        for _ in 0..60 {
+            if !hg.state.remote_client.as_ref().unwrap().pack_request_pending() { break; }
+            server.tick();
+            hg.state.handover_test_network_receive();
+            assert!(hg.state.remote_client.as_ref().unwrap().is_connected());
+        }
+        assert!(!hg.state.remote_client.as_ref().unwrap().pack_request_pending(), "network intake alone retired the Close");
+    }
+
+    /// Codex diff review Major 1 + 2a: the held refill change is in effect
+    /// the moment the flight retires, before the first simulation tick, so
+    /// the next placement of the last stone in the selected slot refills it.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+    fn game_harness_carrier_retired_refill_change_is_in_effect_for_the_next_placement() {
+        let (mut hg, mut server, _slot, target) = refill_retirement_fixture("carrier-refill-place");
+        close_with_refill_flip_retired_by_intake_only(&mut hg, &mut server, target);
+        assert!(hg.state.players[0].inventory.auto_refill, "in effect at retirement, before any tick or flush");
+        // The next tick's placement spends the last stone of slot 0.
+        let feet = { let p = hg.state.players[0].player.pos; [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32] };
+        let cell = [feet[0] + 2, feet[1], feet[2]];
+        aim_at(&mut hg, glam::Vec3::new(cell[0] as f32 + 0.5, cell[1] as f32 - 0.02, cell[2] as f32 + 0.5));
+        hg.state.players[0].hotbar_slot = 0;
+        right_click(&mut hg);
+        assert_eq!(hg.state.world.get_block(cell[0], cell[1], cell[2]), crate::block::STONE, "the last stone was placed");
+        assert_eq!(hg.state.players[0].inventory.slot(0), Some(&crate::item::ItemStack::new_block(crate::block::STONE, 5)), "slot 0 refilled from the bag");
+        assert_eq!(hg.state.players[0].inventory.slot(10), None);
+    }
+
+    /// Codex diff review Major 2b/2c: retired by intake alone, then a
+    /// digest-checked press (Open checks the digest; Close does not) through
+    /// the real client entry point at once. The setting goes on the wire
+    /// before the press, so the host judges equal windows: Accepted.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+    fn game_harness_carrier_retired_refill_change_goes_before_a_digest_checked_press() {
+        use crate::pack_wire::PackOperation;
+        let (mut hg, mut server, slot, target) = refill_retirement_fixture("carrier-refill-order");
+        close_with_refill_flip_retired_by_intake_only(&mut hg, &mut server, target);
+        hg.state.toast = None;
+        assert!(hg.state.request_pack_action(0, target, PackOperation::Open), "the press is sent in the retirement frame");
+        pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+        assert!(hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).is_some(), "Accepted: the pack opened");
+        assert!(server.server.players[slot].pack_session.is_some(), "the host opened it too");
+        assert!(hg.state.toast.as_ref().is_none_or(|(text, _)| !text.contains("try again") && !text.contains("match")), "judged on equal windows: {:?}", hg.state.toast);
+        assert!(server.server.players[slot].inventory.auto_refill, "the host copy took the setting");
+    }
+
     #[test]
     #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
     fn game_harness_d2c2_local_pack_click_uses_live_cargo_without_snapshot_writeback() {
