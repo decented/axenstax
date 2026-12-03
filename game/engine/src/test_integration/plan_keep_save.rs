@@ -1517,12 +1517,13 @@ fn the_keeps_payloads_cannot_pass_the_share_in_a_keeping_session() {
     assert_eq!(field, payloads + overhead, "the field is its payloads and its stated overhead");
 }
 
-/// Every `WorldSave` capture writes the keep, the wasm-only `save_world` included (no native test drives
-/// that builder): each `places: crate::places_save::capture(..)` line in the writers is followed at once by
-/// its `plan_keep: crate::plan_keep_save::capture(..)` line.
+/// Every `WorldSave` capture writes the keep: each `places: crate::places_save::capture(..)` line in the
+/// writers is followed at once by its `plan_keep: crate::plan_keep_save::capture(..)` line. Since the S8a fix
+/// round `save.rs` has one builder (`try_build_world_save`) for the folder save, the autosave and the web
+/// save, which the web save and reload in `gas_works_save` drives natively; the server has its own.
 #[test]
 fn every_capture_builder_writes_the_keep() {
-    for (file, src, want) in [("save.rs", include_str!("../save.rs"), 3), ("server.rs", include_str!("../server.rs"), 1)] {
+    for (file, src, want) in [("save.rs", include_str!("../save.rs"), 1), ("server.rs", include_str!("../server.rs"), 1)] {
         let lines: Vec<&str> = src.lines().collect();
         let sites: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].trim_start().starts_with("places: crate::places_save::capture(")).collect();
         assert_eq!(sites.len(), want, "{file}: the capture builders");
