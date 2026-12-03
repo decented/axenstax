@@ -178,6 +178,30 @@ fn a_second_bed_onto_a_bed_half_is_refused_and_refunded() {
     }
 }
 
+/// S11b G3a (item 3, plot boundary) — a bed whose foot stands in a Plot another player owns and whose head
+/// stands outside it: a joiner who may not build in that Plot breaks the head, outside, and is refused in
+/// both modes (breaking the head would clear the protected foot). Both halves stand, on the server and the
+/// client.
+#[test]
+fn breaking_a_bed_half_outside_a_plot_is_refused_when_the_other_half_is_inside() {
+    for mode in modes() {
+        let mut j = joined_in(&format!("bed-plot-{mode:?}"), &[(0, beds(1))], false, mode);
+        let head = stand_bed(&mut j, FOOT, Facing::East);
+        assert_eq!(head, HEAD);
+        // The Plot's east edge is the foot's column (x 41); the head (x 42) is outside it.
+        crate::plot::register_claim(&mut j.hs.server.world.plots, crate::plot::PlotOwner::Npub("npub1owner".into()), FOOT[0] - crate::plot::PLOT_HALF_EXTENT, 80, FOOT[2]);
+        let plots = &j.hs.server.world.plots;
+        assert!(crate::plot::is_in_foreign_plot_for_npub(plots, FOOT[0], FOOT[2], None), "the foot is in the Plot");
+        assert!(!crate::plot::is_in_foreign_plot_for_npub(plots, HEAD[0], HEAD[2], None), "the head is not");
+        j.break_bed(HEAD, 1);
+        j.settle();
+        assert_eq!(j.server_cell(FOOT), (BED, foot_meta(Facing::East)), "{mode:?}: the protected foot stands");
+        assert_eq!(j.server_cell(HEAD), (BED, head_meta(Facing::East)), "{mode:?}: and the head");
+        assert_eq!(j.client_cell(FOOT).0, BED, "{mode:?}: both come back to the client");
+        assert_eq!(j.client_cell(HEAD).0, BED, "{mode:?}: both come back to the client");
+        assert_eq!(j.server_beds(), (1, 0), "{mode:?}: no bed yielded");
+    }
+}
 
 /// Breaking either half clears both on the server and yields ONE bed.
 #[test]

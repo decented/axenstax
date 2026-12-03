@@ -7638,10 +7638,13 @@ impl HostedServer {
                 // half goes: a refused companion refuses the whole break (Mirror and Strict both
                 // pass here).
                 // Playtest 12-01 (P3) — a bed's two halves too (`two_cell`).
+                // S11b G3a (item 3) — every permission of the companion's cell, as Strict asks
+                // (`cell_permitted`: the plot, the economy block, Commons and the guest rule): a bed
+                // whose other half stands in a Plot the joiner may not build in is not its to break.
                 if crate::two_cell::replaces_pair(current, bc.new_block)
                     && let Some(pair) = self.live_pair([bc.x, bc.y, bc.z])
                 {
-                    self.remote_authored_allows(i, pair[0], pair[1], pair[2], false)?;
+                    self.cell_permitted(i, pair)?;
                 }
             }
             self.judge_bed_edit(i, bc, current)?;
