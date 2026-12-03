@@ -103,14 +103,16 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // from the authority and attachment digests above), which reproduced all three 107 values exactly
     // (ca9131e5.., ece93ce8.., 9fb8c011..), give the 108 fence and both messages. Protocol 109 (Tier 3 S12a,
     // the Gate: blocks 386 and 387 and packet 83): the same Python, which reproduced all three 108 values
-    // exactly (35076e02.., 398825b6.., ae4d2747..), gives the 109 fence and both messages below.
+    // exactly (35076e02.., 398825b6.., ae4d2747..), gives the 109 fence and both messages. Protocol 110 (Tier 3
+    // S8a, the Gas Works): the same Python, which reproduced all three 109 values exactly (66becf71..,
+    // ca3b75c7.., 7da68ef3..) and the 108 values again, gives the 110 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "66becf7178661d4cfce8250ecda60a6053148c3a221a9a51980c7c17e8310db3"
+        "99ce110868d245a6dc7e8e283e7ddf8137aaae4ff6d7ddaae1c890641e88fd9a"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -118,7 +120,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "ca3b75c79d596fd80f6d7e5872b949304519cc779c915752e982623fa6419b8b"
+        "b41e9068f4215407dcbf64679fee850dce61a204464522dc0ee8589955661abd"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -135,7 +137,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "7da68ef3e622ab4ea5c7b72c7288fe445ab26f55629bff388dd119457b2962fd"
+        "f4acd898e0d02fe077487145f0cc1a63f1ac45f546a5d8a03b0c0013941de49e"
     );
 }
 
