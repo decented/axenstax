@@ -330,6 +330,8 @@ fn rope_cap_0_9_with_under_cap_control() {
     let foot = rope.anchor() - Vec3::new(0.0, 5.0, 0.0) - HAND;
     let (v, _) = constrain(foot, Vec3::new(2.0, 0.0, 0.0), &rope, false);
     assert!((v.length() - ROPE_CAP).abs() < 1e-6 && v.y == 0.0 && v.z == 0.0, "{v}");
+    let (v, _) = constrain(foot, Vec3::new(1.5, 0.0, 0.0), &rope, false);
+    assert!((v.length() - ROPE_CAP).abs() < 1e-6, "1.5 is capped to 0.9 too: {v}");
     let (v, _) = constrain(foot, Vec3::new(0.5, 0.0, 0.0), &rope, false);
     assert_eq!(v, Vec3::new(0.5, 0.0, 0.0), "under the cap: unchanged");
     let (v, _) = constrain(foot, Vec3::new(2.0, 0.0, 0.0), &rope, true);
@@ -399,8 +401,6 @@ fn grounded_leash_no_pull_and_ledge_guard_kept() {
             step(&mut p, &sneak_east, &c, &w, &r);
             step(&mut free, &sneak_east, &c, &w, &r);
             if !free.on_ground {
-                // The sneak guard's own sub-millimetre overhang (pre-existing, rope or no rope):
-                // the control slips off here; from now on both are airborne and the rope pulls.
                 break;
             }
             grounded_steps += 1;
@@ -416,7 +416,7 @@ fn grounded_leash_no_pull_and_ledge_guard_kept() {
             }
             assert!(p.rope.is_some());
         }
-        assert!(grounded_steps >= 15, "{anchor_cell}: the walk reached the edge on the floor ({grounded_steps})");
+        assert_eq!(grounded_steps, 60, "{anchor_cell}: the control stays on the floor (the guard holds)");
         assert_eq!(removed, outward, "{anchor_cell}: the radial removal works only walking outward");
         // No pull on the ground: standing still, the stretched rope never moves the body.
         let mut p = Player::new(Vec3::new(52.5, 64.0, 0.5));
@@ -431,6 +431,30 @@ fn grounded_leash_no_pull_and_ledge_guard_kept() {
         assert_eq!(p.pos, at, "{anchor_cell}: the leash does not drag");
         w.set_block(anchor_cell.x, anchor_cell.y, anchor_cell.z, block::AIR);
     }
+}
+
+#[test]
+fn grounded_leash_sideways_push_keeps_ledge_guard() {
+    // Sneaking north along the floor's east edge with a stretched rope to a block south-east,
+    // past the edge: removing the outward part across the floor pushes the body east, over
+    // the edge. The ledge guard runs again after the rope, so the body stays on the floor.
+    let (mut w, r) = floored();
+    w.set_block(62, 63, 12, block::STONE);
+    let mut p = Player::new(Vec3::new(56.69, 64.0, 0.5));
+    p.on_ground = true;
+    let mut rope = Rope { cell: IVec3::new(62, 63, 12), face: 2, length: 0.0, taut: false };
+    rope.length = (p.pos + HAND - rope.anchor()).length() - 1.0;
+    p.rope = Some(rope);
+    let north = PlayerIntent { move_forward: 1.0, sneak: true, ..Default::default() };
+    let c = cam(0.0, 0.0);
+    let mut pushed = false;
+    for i in 0..60 {
+        step(&mut p, &north, &c, &w, &r);
+        pushed |= p.rope.is_some_and(|r| r.taut);
+        assert!(p.on_ground && p.pos.y == 64.0, "step {i}: pushed off the edge at x {}", p.pos.x);
+        assert!(p.pos.x < 57.3, "step {i}: x {}", p.pos.x);
+    }
+    assert!(pushed, "the rope worked on the body (the case is live)");
 }
 
 #[test]

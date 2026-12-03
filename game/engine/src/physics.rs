@@ -585,7 +585,10 @@ impl Player {
     /// #2 — the sneak ledge guard: zero each horizontal velocity component that would carry the
     /// whole hitbox off every supporting block (per axis, so you can still slide along an edge).
     fn ledge_guard(&mut self, world: &World, registry: &BlockRegistry) {
-        let half_w = PLAYER_WIDTH / 2.0;
+        // The same footprint the ground test uses (`FOOT_INSET`): with the full half-width the
+        // guard let the body stand on less than the millimetre of overlap a landing needs, so
+        // a player sneaking into an edge crept 0.0005 over it and dropped off (Tier 3 S8g-1).
+        let half_w = PLAYER_WIDTH / 2.0 - FOOT_INSET;
         let support_y = self.pos.y.floor() as i32 - 1;
         let has_support = |x: f32, z: f32| {
             let min_x = (x - half_w).floor() as i32;
@@ -2098,6 +2101,31 @@ mod mode_tests {
             p.pos.y,
             p.on_ground,
         );
+    }
+
+    /// Tier 3 S8g-1 — sneaking into an edge from just short of it (the start the grapple's
+    /// leash test found): the guard and the ground test agree on the footprint, so the body
+    /// never creeps a hair over the edge and drops (it fell at step 23 before).
+    #[test]
+    fn sneaking_into_an_edge_never_creeps_off_it() {
+        let mut world = World::new();
+        let registry = BlockRegistry::new();
+        for x in 40..=56 {
+            for z in -2..=2 {
+                world.set_block(x, 63, z, block::STONE);
+            }
+        }
+        let mut cam = Camera::new(Vec3::ZERO, 1.0);
+        cam.yaw = -std::f32::consts::FRAC_PI_2;
+        let east = PlayerIntent { move_forward: 1.0, sneak: true, ..Default::default() };
+        for start in [56.65_f32, 56.5, 55.9, 56.69] {
+            let mut p = Player::new(Vec3::new(start, 64.0, 0.5));
+            p.on_ground = true;
+            for i in 0..200 {
+                p.tick(&east, &cam, &world, &registry, PlayMode::Survival);
+                assert!(p.on_ground && p.pos.y == 64.0, "from {start}, step {i}: slipped off at x {}", p.pos.x);
+            }
+        }
     }
 
     #[test]
