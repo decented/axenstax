@@ -286,3 +286,87 @@ fn a_fuller_lineage_arriving_after_a_stripped_one_extends_the_row() {
     b.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(&child));
     assert!(Refused::parse(&hex_of(&pkey)).refuses_plaque(&b, cell), "a later plaque copy is refused for the parent's mark");
 }
+
+/// The child's file from world `a` opened at a Drafting Table in `b` by `s`, its lineage replaced by `lineage`
+/// when given (a file whose ancestry was stripped or rewritten): the Plan as held, or the refusal.
+fn open_child(
+    b: &mut World,
+    s: &mut PlayerSlot,
+    bytes: &[u8],
+    lineage: Option<Vec<crate::plan_wash::Ancestor>>,
+    dir: &std::path::Path,
+    me: Owner,
+) -> Result<PlanData, DrawRefusal> {
+    let mut incoming = crate::plan_file::decode(bytes).expect("decodes");
+    if let Some(lineage) = lineage {
+        incoming.ancestors = lineage;
+    }
+    let admitted = crate::plan_file::admit(incoming).expect("admitted");
+    let seat = Seat { slot: s, index: 0, mode: PlayMode::Survival, web: false };
+    drafting::hold_admitted(b, seat, admitted, &outside(PlansFromOutside::Anyone, ""), dir, me)
+}
+
+/// S11b G3b, R17 (occupied place) — a world that holds a mark's row naming one verified parent, then admits the
+/// same mark's file naming another verified parent at that same place, keeps both: a later plaque copy is
+/// refused for either mark.
+#[test]
+fn a_lineage_naming_another_parent_at_the_same_place_keeps_both() {
+    let _worlds = WorldsRootGuard::new("refused-conflict");
+    let dir = root("refused-conflict");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let mut a = World::new();
+    let (parent, child, _) = parent_and_child(&mut a, &dir, me);
+    let other = named_capture(&mut a, 20, 4, "Other Barn", &dir, me);
+    let (pkey, ckey, okey) = (parent.mark.expect("marked"), child.mark.expect("marked"), other.mark.expect("marked"));
+    let other_ancestor = Some((design_hash(&other), a.plan_tables.marks[&okey].mark(okey)));
+    let bytes = crate::plan_file::encode(&child, &a.plan_tables).expect("a file");
+
+    let mut b = World::new();
+    let mut s = seat();
+    s.inventory.set_slot(0, Some(paper(2)));
+    assert!(open_child(&mut b, &mut s, &bytes, Some(vec![other_ancestor]), &dir, me).is_ok(), "the file naming the other parent first");
+    let keys = |b: &World| b.plan_tables.marks[&ckey].ancestors.iter().flatten().map(|(_, m)| m.key).collect::<Vec<_>>();
+    assert_eq!(keys(&b), vec![okey], "a row naming the other parent");
+    assert!(open_child(&mut b, &mut s, &bytes, None, &dir, me).is_ok(), "then the whole file");
+    let got = keys(&b);
+    assert!(got.contains(&pkey) && got.contains(&okey) && got.len() == 2, "the row keeps both parents' marks: {got:?}");
+
+    let cell = (4, 70, 4);
+    b.architect_plaques.insert(cell, crate::plan::ArchitectPlaqueData::from_plan(&child));
+    assert!(Refused::parse(&hex_of(&pkey)).refuses_plaque(&b, cell), "refused for the whole file's parent");
+    assert!(Refused::parse(&hex_of(&okey)).refuses_plaque(&b, cell), "and for the first file's parent");
+}
+
+/// S11b G3b, R17 (merge at the cap) — a fuller lineage for a row already here, arriving when the tables have no
+/// room for the longer row, is not bound to the shorter row: the Plan is held unmarked (as any mark the tables
+/// cannot hold, T9) and the row stays as it was, so the check (`held_plan`) is the commit (`record`).
+#[test]
+fn a_fuller_lineage_past_the_table_cap_is_held_unmarked() {
+    use crate::plan_tables::{MarkRow, MAX_TABLE_BYTES};
+    let _worlds = WorldsRootGuard::new("refused-cap");
+    let dir = root("refused-cap");
+    let pk = persona();
+    let me = Owner::Persona(pk);
+    let mut a = World::new();
+    let (_parent, child, _) = parent_and_child(&mut a, &dir, me);
+    let ckey = child.mark.expect("marked");
+    let bytes = crate::plan_file::encode(&child, &a.plan_tables).expect("a file");
+
+    let mut b = World::new();
+    let mut s = seat();
+    s.inventory.set_slot(0, Some(paper(3)));
+    let stripped = open_child(&mut b, &mut s, &bytes, Some(Vec::new()), &dir, me).expect("the stripped file first");
+    assert_eq!(stripped.mark, Some(ckey), "held marked");
+    // Both tables filled to 50 bytes short of the cap: a longer row (one more ancestor) cannot fit.
+    let pad = MarkKey([0xEE; 32]);
+    b.plan_tables.marks.insert(pad, MarkRow { design_hash: [0xEE; 32], sig: [0; 64], ancestors: Vec::new() });
+    let room = MAX_TABLE_BYTES - b.plan_tables.encoded_bytes();
+    b.plan_tables.marks.get_mut(&pad).unwrap().ancestors = vec![None; (room - 50) as usize];
+    assert_eq!(MAX_TABLE_BYTES - b.plan_tables.encoded_bytes(), 50);
+    let row_before = b.plan_tables.marks[&ckey].clone();
+    let whole = open_child(&mut b, &mut s, &bytes, None, &dir, me).expect("the whole file is still taken");
+    assert_eq!(whole.mark, None, "held unmarked: the row cannot name its parent within the cap");
+    assert_eq!(b.plan_tables.marks[&ckey], row_before, "the row is as it was");
+    assert!(b.plan_tables.encoded_bytes() <= MAX_TABLE_BYTES, "within the cap");
+}

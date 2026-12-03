@@ -326,15 +326,11 @@ pub fn record(world: &mut World, admitted: Admitted) -> PlanData {
             }
             // S11b G1 (R17, S11-08 in reverse order) — a row first recorded from a shorter lineage (a file whose
             // ancestry was stripped) is extended by a fuller one, so a later plaque copy is refused for every
-            // ancestor this world has seen; within the table cap, else it stays as it is.
+            // ancestor this world has seen. G3b: [`held_plan`] held the Plan unmarked when the fuller row is past
+            // the table cap, so here it always fits.
             Some(row) if row.design_hash == design_hash => {
-                let merged = merged_ancestors(&row.ancestors, &ancestors);
-                if merged != row.ancestors {
-                    let fuller = MarkRow { ancestors: merged, ..row.clone() };
-                    let grows = bincode::serialized_size(&fuller).unwrap_or(u64::MAX).saturating_sub(bincode::serialized_size(row).unwrap_or(0));
-                    if world.plan_tables.encoded_bytes().saturating_add(grows) <= crate::plan_tables::MAX_TABLE_BYTES {
-                        world.plan_tables.marks.insert(m.key, fuller);
-                    }
+                if let Ok(Some(fuller)) = extended_row(&world.plan_tables, row, &ancestors) {
+                    world.plan_tables.marks.insert(m.key, fuller);
                 }
             }
             Some(_) => {}
@@ -348,14 +344,43 @@ pub fn record(world: &mut World, admitted: Admitted) -> PlanData {
 
 /// S11b G1 (R17) — two lineages of one mark (each oldest first, ending at the parent) laid over each other from
 /// their newest ends: the longer one's length, each place the known ancestor where either names one (where both
-/// do and they differ, the row's own, `kept`, stays), the newest [`MAX_ANCESTORS`] kept.
+/// do and they differ, the row's own, `kept`, stays there). S11b G3b (R17) — and every verified ancestor the
+/// arrival names that the row does not yet (one it names at a place the row already fills with another) goes
+/// before the oldest, so the row keeps both rows' marks. The newest [`MAX_ANCESTORS`] kept.
 fn merged_ancestors(kept: &[Ancestor], arrived: &[Ancestor]) -> Vec<Ancestor> {
     let len = kept.len().max(arrived.len());
     let at = |v: &[Ancestor], i: usize| (i + v.len()).checked_sub(len).and_then(|j| v.get(j).copied().flatten());
     let mut out: Vec<Ancestor> = (0..len).map(|i| at(kept, i).or_else(|| at(arrived, i))).collect();
+    let mut displaced: Vec<Ancestor> = Vec::new();
+    for a in arrived.iter().flatten() {
+        let named = |v: &[Ancestor]| v.iter().flatten().any(|(_, m)| m.key == a.1.key);
+        if !named(&out) && !named(&displaced) {
+            displaced.push(Some(*a));
+        }
+    }
+    out.splice(0..0, displaced);
     let extra = out.len().saturating_sub(MAX_ANCESTORS);
     out.drain(..extra);
     out
+}
+
+/// S11b G3b (R17 at the cap) — `row` (this world's row for an arriving mark, same design) extended by the
+/// arrival's verified `arrived` lineage ([`merged_ancestors`]): `Ok(None)` adds nothing, `Ok(Some(fuller))` is
+/// the row to write, `Err(())` would take both tables past [`crate::plan_tables::MAX_TABLE_BYTES`]. Asked by
+/// [`held_plan`] (past the cap the Plan is held unmarked, as any mark the tables cannot hold) and by [`record`],
+/// so the check is the commit.
+fn extended_row(tables: &PlanTables, row: &MarkRow, arrived: &[Ancestor]) -> Result<Option<MarkRow>, ()> {
+    let merged = merged_ancestors(&row.ancestors, arrived);
+    if merged == row.ancestors {
+        return Ok(None);
+    }
+    let fuller = MarkRow { ancestors: merged, ..row.clone() };
+    let grows = bincode::serialized_size(&fuller).unwrap_or(u64::MAX).saturating_sub(bincode::serialized_size(row).unwrap_or(0));
+    if tables.encoded_bytes().saturating_add(grows) <= crate::plan_tables::MAX_TABLE_BYTES {
+        Ok(Some(fuller))
+    } else {
+        Err(())
+    }
 }
 
 /// S11b, S11-08 — the ancestors of this world's row for `admitted`'s mark when [`held_plan`] binds the held Plan
@@ -382,7 +407,7 @@ pub fn held_plan(world: &World, admitted: &Admitted) -> PlanData {
         let tables = &world.plan_tables;
         let kept = world.plan_keep.role() == KeepRole::Keeps
             && match tables.marks.get(&m.key) {
-                Some(row) => row.design_hash == design_hash,
+                Some(row) => row.design_hash == design_hash && extended_row(tables, row, &admitted.ancestors).is_ok(),
                 None => tables.fits_mark_row(&MarkRow { design_hash, sig: m.sig, ancestors: admitted.ancestors.clone() }),
             };
         if !kept {
