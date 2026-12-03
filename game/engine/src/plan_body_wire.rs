@@ -12,6 +12,10 @@
 //! before it allocates ([`head_in_bounds`], [`chunk_len`]); the inflate and the decode are bounded
 //! by [`MAX_BODY`] as well (`plan_keep::inflate_bounded`, `bounded::decode`).
 
+// BRIDGE: the server (B3) reads the request and writes the replies, the client (B5) checks a head and its
+// chunks; until both are built some of this is read by its tests alone — remove this allowance in B5.
+#![cfg_attr(not(test), allow(dead_code))]
+
 use serde::{Deserialize, Serialize};
 
 /// The length of every chunk but the last (bytes).
