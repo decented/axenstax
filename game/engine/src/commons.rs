@@ -50,6 +50,7 @@ pub fn placement_refused(world: &crate::world::World, block: crate::block::Block
         crate::block::PLOT_MARKER => plot_overlaps_a_commons(&world.commons_areas(), x, z),
         crate::block::FEAST_MARKER => true,
         // Tier 3 S9-1 — a Work Plaque or a Ribbon is never stamped (`works::never_an_item`).
+        b if crate::works::never_an_item(b) => true,
         _ => false,
     }
 }

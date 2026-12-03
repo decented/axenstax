@@ -7620,6 +7620,12 @@ impl HostedServer {
         // (`works::never_an_item`): its id is known to the registry, so the `is_known` check above would let a
         // modified client's placement through without this authority-only guard.
         if sp.server_simulated {
+            if matches!(bc.new_block, crate::block::WORK_STONE | crate::block::WORK_KEYSTONE) {
+                return Err(EditRefusal::WorkLater);
+            }
+            if crate::works::never_an_item(bc.new_block) {
+                return Err(EditRefusal::Protected);
+            }
         }
         // Living world S6 (review SF2) — a Commons Shelf's meta byte (fill and
         // looted) is the authority's: `shelf::tick` is its only writer. A joiner's

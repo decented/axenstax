@@ -36,7 +36,7 @@ pub const fn is_place_block(id: BlockId) -> bool {
 /// (`hosted_server`'s FIRE-edit refusal and its Strict twin) read this and nothing else; the Works
 /// blocks are also not `block::flammable`, so spread never takes them.
 pub const fn is_cell_keyed(id: BlockId) -> bool {
-    id == block::HEARTH || super::works::is_works_block(id)
+    id == block::HEARTH || super::works::is_works_block(id) || crate::works::is_work_keyed(id)
 }
 
 /// The standing (not Removed) Place whose Hearth is this cell: a founded place's own Hearth, or

@@ -247,6 +247,8 @@ pub(crate) const NOT_GIVEABLE_BLOCKS: &[BlockId] = &[
     block::WORN_PATH,
     block::BLIGHTED_CROP,
     // Tier 3 S9-1 — the Work Plaque and the Ribbon, which only the authority writes (`works::NEVER_AN_ITEM`).
+    block::WORK_PLAQUE,
+    block::RIBBON,
 ];
 
 /// A name as the registry fallback's key: lower case, the namespace (`genesis:`) dropped, every run

@@ -896,6 +896,7 @@ pub fn capture(
             rz: (z - min_z) as u8,
             block_id: world.get_block(x, y, z),
         })
+        .filter(|c| !crate::works::never_an_item(c.block_id))
         .collect();
     let data = PlanData {
         mark: None,
@@ -1045,6 +1046,7 @@ pub fn capture_art(
             }
         })
         // Tier 3 S9-1 — never a Work Plaque or a Ribbon (`works::never_an_item`).
+        .filter(|c| !crate::works::never_an_item(c.block_id))
         .collect();
     let data = PlanData {
         mark: None,

@@ -66,6 +66,9 @@ pub fn paid_cells(
     for c in crate::plan::rotate_cells(&plan.cells, rotations, plan.width, plan.depth) {
         // Tier 3 S9-1 — a Work Plaque or a Ribbon cell is never stamped (`commons::placement_refused`), so it
         // costs nothing.
+        if crate::works::never_an_item(c.block_id) {
+            continue;
+        }
         let dest = crate::plan::stamp_destination(anchor, &c);
         if !super::free_here(world, dest, c.block_id) {
             *counts.entry(c.block_id).or_insert(0u32) += 1;

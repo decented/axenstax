@@ -18510,6 +18510,9 @@ impl super::GameState {
                                     // Tier 3 S9-1 (owner call 10) — a joined seat sets no Foundation Stone or
                                     // Keystone in S9: refused here, before anything is taken or predicted (the
                                     // authority refuses a modified client's the same way, `EditRefusal::WorkLater`).
+                                    placeable if crate::works::joined_placement_refusal(placeable, self.joined()).is_some() => {
+                                        crate::works::joined_placement_refusal(placeable, self.joined()).map(|why| (why, 3))
+                                    }
                                     Some(block::HEARTH) if matches!(hearth_judged, Some(Err(_))) => {
                                         hearth_judged.and_then(|j| j.err()).map(|why| (why.toast(), 3))
                                     }

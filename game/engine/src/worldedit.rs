@@ -213,7 +213,7 @@ pub fn region_walls(
 /// Tier 3 S9-1 — what a `/we` copy holds and a paste writes for `b`: a Work Plaque or a Ribbon is never an item
 /// (`works::never_an_item`), so it is copied and pasted as AIR, and a copy never makes a second one.
 fn copyable(b: BlockId) -> BlockId {
-    b
+    if crate::works::never_an_item(b) { crate::block::AIR } else { b }
 }
 
 /// Capture the cuboid into a clipboard (relative to its min corner).

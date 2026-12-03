@@ -395,7 +395,7 @@ pub fn enumerate_all_items(registry: &BlockRegistry) -> Vec<ExplorerEntry> {
         // Living world S3 (review L7) — a Feast Marker is a record of a feast
         // held, never an item: breaking one gives back a table.
         // Tier 3 S9-1 — nor a Work Plaque or a Ribbon (`works::never_an_item`).
-        if id == AIR || id == crate::block::FEAST_MARKER || id == crate::block::WORN_PATH || id == crate::block::BLIGHTED_CROP || variants.is_new(id) {
+        if id == AIR || id == crate::block::FEAST_MARKER || id == crate::block::WORN_PATH || id == crate::block::BLIGHTED_CROP || crate::works::never_an_item(id) || variants.is_new(id) {
             continue;
         }
         for id in std::iter::once(id).chain(variants.after(id)) {
