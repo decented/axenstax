@@ -5680,6 +5680,9 @@ impl super::GameState {
             && !p.combat.dead
             && !p.seated()
             && !self.seat_modal_open(pidx)
+            // Every per-seat window (Codex S8g-1 recheck N3: a second seat's dispenser was
+            // missing): containers, trades, boards, the bell, Plans, dialogue, the explorer.
+            && !p.hud_dialog_open()
             && !(pidx == 0 && self.p0_ui_modal_open())
             && !self.world.is_workshop
             && self.skin_paint.is_none()
@@ -5690,11 +5693,26 @@ impl super::GameState {
     /// an open or a close of a screen or a container): a rope whose hook is no longer in the
     /// off-hand lets go here, at the commit (Codex S8g-1 diff review, major 4: a swap out and
     /// back between two samples kept the rope).
+    /// A pending press goes too (Codex S8g-1 recheck N3: a fire latched before a swap out and
+    /// back fired after it).
     pub(crate) fn grapple_hands_committed(&mut self, pidx: usize) {
-        if self.players[pidx].player.rope.is_some()
-            && !crate::grapple::is_hook(self.players[pidx].hands_items().1)
-        {
+        if !crate::grapple::is_hook(self.players[pidx].hands_items().1) {
             self.players[pidx].let_go_grapple();
+        }
+    }
+
+    /// Tier 3 S8g (Codex S8g-1 recheck N3) — at the end of every frame, after its input and its
+    /// UI: a seat no longer in play (outside play mode, or a screen, chat, dialog or the
+    /// Director over it) drops its pending grapple press here. A screen opened in the latching
+    /// frame and shut again by a key before the next frame (G and E, then Esc) never lets the
+    /// press through. The cursor is not read here (touch has none); freeing it drops the
+    /// keyboard seat's press itself (`release_cursor`).
+    pub(crate) fn grapple_frame_end(&mut self) {
+        let playing = matches!(self.mode, GameMode::Playing);
+        for pidx in 0..self.players.len() {
+            if !playing || !self.grapple_in_play(pidx, true) {
+                self.players[pidx].grapple_edge = None;
+            }
         }
     }
 
@@ -9785,6 +9803,12 @@ impl super::GameState {
     }
 
     pub(crate) fn update_and_render(&mut self) {
+        self.update_and_render_frame();
+        // Tier 3 S8g (Codex S8g-1 recheck N3) — after the whole frame, its UI included.
+        self.grapple_frame_end();
+    }
+
+    fn update_and_render_frame(&mut self) {
         // Touch: hide the buttons and drop held fingers while dead / in a menu.
         self.sync_touch_gate();
         // Settings → Controls: a capture or Reset all changed the stored
@@ -10362,9 +10386,7 @@ impl super::GameState {
         // Gamepad disconnect → pause for all
         if self.gamepad.any_disconnected_this_frame()
             && matches!(self.mode, GameMode::Playing) {
-                self.release_cursor();
-                self.skin_panel.open = false;
-                self.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
+                self.pause_game();
                 log::info!("Controller disconnected — pausing");
             }
         // Check ALL gamepads for Start press (any player can pause)
@@ -10429,9 +10451,7 @@ impl super::GameState {
                                 let _ = self.close_crafting(pidx);
                             }
                         }
-                        self.release_cursor();
-                        self.skin_panel.open = false;
-                        self.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
+                        self.pause_game();
                     }
                     GameMode::Paused { .. } => {
                         self.mode = GameMode::Playing;

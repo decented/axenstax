@@ -427,6 +427,12 @@ fn game_harness_grapple_inventory_opened_and_closed_before_a_step_never_fires() 
     due_step_frame(&mut hg);
     assert_eq!(hg.state.players[0].player.rope, None, "the hook fired after an inventory opened and closed");
     assert!(!latched(&hg));
+    // Freeing the cursor (any screen that does, between two frames) drops the keyboard seat's
+    // press at once.
+    latch_fire(&mut hg);
+    hg.state.release_cursor();
+    assert!(!latched(&hg), "freeing the cursor dropped the press");
+    hg.state.capture_cursor();
 }
 
 /// Recheck N3: a press latched on a zero-step frame, then Esc pauses and Esc resumes before
@@ -440,13 +446,19 @@ fn game_harness_grapple_pause_and_resume_within_a_frame_drop_the_press() {
     zero_step_frame(&mut hg);
     hg.state.input.key_released(KeyCode::KeyG);
     assert!(latched(&hg), "the press is latched");
-    // Esc: the Pause arm (release the cursor, hide the look panel, pause).
-    hg.state.release_cursor();
-    hg.state.skin_panel.open = false;
-    hg.state.mode = crate::GameMode::Paused { confirm_quit: false, confirm_creative: false };
+    // A second seat (a controller) with a press latched too: the pause is for every seat.
+    let p0 = hg.state.players[0].player.pos;
+    assert_eq!(hg.state.add_local_seat(p0 + glam::Vec3::new(2.0, 0.0, 0.0)), 1);
+    hg.state.players[1].offhand = hook();
+    hg.state.players[1].grapple_edge = Some(crate::grapple::Edge::Fire);
+    // Esc: the Pause arm (`pause_game`; red before the fix with its old body inline: release
+    // the cursor, hide the look panel, pause).
+    hg.state.pause_game();
     // Esc again: the Resume arm.
     hg.state.mode = crate::GameMode::Playing;
     hg.state.capture_cursor();
+    assert!(!latched(&hg), "the pause dropped seat 0's press");
+    assert_eq!(hg.state.players[1].grapple_edge, None, "the pause dropped seat 1's press");
     due_step_frame(&mut hg);
     due_step_frame(&mut hg);
     assert_eq!(hg.state.players[0].player.rope, None, "a press from before the pause fired after it");
@@ -480,6 +492,8 @@ fn game_harness_grapple_a_second_seats_windows_hold_its_press() {
     let (mut hg, feet) = rigged("harness-grapple-seat1-window", PlayMode::Survival);
     let p0 = hg.state.players[0].player.pos;
     assert_eq!(hg.state.add_local_seat(p0 + glam::Vec3::new(2.0, 0.0, 0.0)), 1);
+    // Seat 1 is a controller (pad slot 0): its cursor always reads as captured.
+    let _ = hg.state.gamepad.pad_for_test(0);
     let s1 = hg.state.players[1].player.pos;
     let (x, z) = (s1.x.floor() as i32, s1.z.floor() as i32);
     hg.state.world.set_block(x, feet[1] + 9, z, block::STONE);

@@ -71,6 +71,32 @@ pub(crate) const FOOT_INSET: f32 = 1e-3;
 // The deepest step down a sneaking body may take onto a lower box (blocks): a half block (a
 // slab's end onto the floor) is allowed, a whole block is not (Spec 05 §1, "Edge sneaking").
 const SNEAK_STEP_DOWN: f32 = 0.6;
+// How far above or below the feet a rail ramp's tilted surface may be and still be ridden
+// (`apply_ramp_ride`), and so still count as sneak support (Codex S8g-1 recheck, N2).
+const RAMP_REACH: f32 = 1.1;
+
+/// Tier 3 S8g — the fall a downward speed is worth: how far a body falling from rest under
+/// this step's gravity ([`GRAVITY`] a step, no drag) has fallen when it moves that fast,
+/// `v (v + g) / 2g` (exact at whole steps: after n steps v = n g and the fall is g n (n + 1) / 2).
+/// Fall damage is counted by distance (`survival::fall_damage`), so this is how a speed is
+/// weighed in it.
+pub(crate) fn fall_worth(speed: f32) -> f32 {
+    let v = speed.max(0.0);
+    v * (v + GRAVITY) / (2.0 * GRAVITY)
+}
+
+/// Tier 3 S8g step 8 (Spec 05 §1.10) — what a rope that held the body up leaves of the fall:
+/// `vy` is the vertical velocity after the rope. When the downward speed left is worth no more
+/// than a safe fall ([`fall_worth`] at most `survival::SAFE_FALL_BLOCKS`, so about 0.65 b/step
+/// or less), the rope arrested it: the fall becomes the smaller of the fall so far and what
+/// that speed is worth, so a hang or a slow lowering lands unhurt and a body still moving
+/// keeps what its speed carries. Otherwise (`None`) it is no catch and the whole fall stands:
+/// a glancing pull that trims a terminal fall (0.78 to 0.68 b/step, worth 3.2 blocks) and
+/// leaves the floor to do the stopping saves nothing (Codex S8g-1 recheck, N1).
+pub(crate) fn rope_catch(fall: f32, vy: f32) -> Option<f32> {
+    let worth = fall_worth(-vy);
+    (worth <= crate::survival::SAFE_FALL_BLOCKS).then(|| fall.min(worth))
+}
 
 /// Number of collision sub-steps needed for a per-tick displacement of `speed`
 /// blocks: `ceil(speed / MAX_STEP)`, at least 1. Pure, so the rule is
@@ -262,12 +288,12 @@ impl Player {
 
         // S8g step 5, the constraint: a rope, not a rod. On the ground the sneak ledge guard
         // runs again after it, so the rope never undoes it.
-        let mut held_up = false;
+        let mut held_at = None;
         if let Some(rope) = self.rope.as_mut() {
             let c = crate::grapple::constrain_step(self.pos, self.velocity, rope, self.on_ground);
             self.velocity = c.velocity;
             rope.taut = c.taut;
-            held_up = c.held_up;
+            held_at = c.held_up.then_some(c.velocity.y);
             if input.sneak && self.on_ground && !self.flying && !self.in_water {
                 self.ledge_guard(world, registry);
             }
@@ -288,10 +314,12 @@ impl Player {
             self.rope = None;
         }
 
-        // S8g step 8: a rope still out that held the body UP this step arrests the fall (owner
-        // call 3). A taut rope pulling it down (a reel into the floor) is no catch (Codex S8g-1
-        // diff review, blocker 1).
-        let caught = held_up && self.rope.is_some();
+        // S8g step 8: a rope still out that held the body UP this step may arrest the fall
+        // (owner call 3), judged on the downward speed the rope left it with ([`rope_catch`]). A
+        // taut rope pulling it down (a reel into the floor) is no catch (Codex S8g-1 diff review,
+        // blocker 1), and nor is a glancing pull that leaves it falling faster than a safe
+        // landing (recheck N1).
+        let caught = held_at.filter(|_| self.rope.is_some());
         self.track_fall(pre_y, world, mode, caught);
     }
 
@@ -301,9 +329,11 @@ impl Player {
     /// [`Landing`] and resets. The damage itself is `survival::fall_damage`.
     ///
     /// Tier 3 S8g — `caught`: a taut rope held the body up this step (it took downward speed
-    /// away), so the fall so far is forgotten before the landing check (a catch arrests a fall at
-    /// any speed). A slack rope, or a taut one pulling the body down, is no catch.
-    fn track_fall(&mut self, pre_y: f32, world: &World, mode: crate::play_mode::PlayMode, caught: bool) {
+    /// away), with the vertical velocity it left. [`rope_catch`] then replaces the fall so far
+    /// with the fall that speed is worth, before the landing check, when that is a safe fall.
+    /// A slack rope, a taut one pulling the body down, or a glancing pull that leaves an
+    /// unsafe speed is no catch.
+    fn track_fall(&mut self, pre_y: f32, world: &World, mode: crate::play_mode::PlayMode, caught: Option<f32>) {
         if self.flying || mode.noclip() || self.in_water {
             self.fall_distance = 0.0;
             return;
@@ -329,8 +359,8 @@ impl Player {
         if dy > 0.0 {
             self.fall_distance += dy;
         }
-        if caught {
-            self.fall_distance = 0.0;
+        if let Some(fall) = caught.and_then(|vy| rope_catch(self.fall_distance, vy)) {
+            self.fall_distance = fall;
         }
         if world.is_water(fx, fy, fz) {
             self.emit_landing(crate::block::WATER);
@@ -579,7 +609,9 @@ impl Player {
         // sneak-jump off a ledge is still allowed. support_y is the block directly
         // below the feet — reliable because Y-collision snaps pos.y to the block
         // top each tick.
-        if input.sneak && self.on_ground {
+        // Tier 3 S8g-1 (Codex recheck N2): and through the short descent of an allowed step
+        // down, so the walk cannot carry the feet past a narrow lower foothold before they land.
+        if input.sneak && (self.on_ground || self.in_sneak_descent(world, registry)) {
             self.ledge_guard(world, registry);
         }
 
@@ -597,24 +629,8 @@ impl Player {
     /// stair's lower tread counts (the old `floor(y) - 1` cell missed it, and froze a body on a
     /// slab bridge), and a half-block step down is still allowed while a whole block is not.
     fn ledge_guard(&mut self, world: &World, registry: &BlockRegistry) {
-        // The same footprint the ground test uses (`FOOT_INSET`): with the full half-width the
-        // guard let the body stand on less than the millimetre of overlap a landing needs, so
-        // a player sneaking into an edge crept 0.0005 over it and dropped off (Tier 3 S8g-1).
-        let half_w = PLAYER_WIDTH / 2.0 - FOOT_INSET;
         let foot = self.pos.y;
-        let low = foot - SNEAK_STEP_DOWN;
-        let has_support = |x: f32, z: f32| {
-            let (x0, x1, z0, z1) = (x - half_w, x + half_w, z - half_w, z + half_w);
-            (low.floor() as i32..=(foot - 1e-4).floor() as i32).any(|by| {
-                (x0.floor() as i32..=x1.floor() as i32).any(|bx| {
-                    (z0.floor() as i32..=z1.floor() as i32).any(|bz| {
-                        world.collision_boxes_at(bx, by, bz, registry).iter().any(|b| {
-                            overlap_xz(x0, x1, z0, z1, b) && b.max[1] >= low && b.max[1] <= foot + LAND_EPS
-                        })
-                    })
-                })
-            })
-        };
+        let has_support = |x: f32, z: f32| Self::sneak_support(foot, x, z, world, registry);
         let new_x = self.pos.x + self.velocity.x;
         let new_z = self.pos.z + self.velocity.z;
         if !has_support(new_x, self.pos.z) {
@@ -633,6 +649,43 @@ impl Player {
                 self.velocity.z = 0.0;
             }
         }
+    }
+
+    /// The sneak guard's support test for a footprint centred at `(x, z)`, the feet at `foot`:
+    /// a collision box under the footprint whose top lies within
+    /// [`SNEAK_STEP_DOWN`] below the feet, or a rail ramp under it whose tilted surface is within
+    /// the ramp ride's reach ([`ramp_under`]; the track has no collision box, and the ride holds
+    /// the feet up to a block above the step: Codex S8g-1 recheck, N2).
+    fn sneak_support(foot: f32, x: f32, z: f32, world: &World, registry: &BlockRegistry) -> bool {
+        // The same footprint the ground test uses (`FOOT_INSET`): with the full half-width the
+        // guard let the body stand on less than the millimetre of overlap a landing needs, so
+        // a player sneaking into an edge crept 0.0005 over it and dropped off (Tier 3 S8g-1).
+        let half_w = PLAYER_WIDTH / 2.0 - FOOT_INSET;
+        let low = foot - SNEAK_STEP_DOWN;
+        let (x0, x1, z0, z1) = (x - half_w, x + half_w, z - half_w, z + half_w);
+        let on_box = (low.floor() as i32..=(foot - 1e-4).floor() as i32).any(|by| {
+            (x0.floor() as i32..=x1.floor() as i32).any(|bx| {
+                (z0.floor() as i32..=z1.floor() as i32).any(|bz| {
+                    world.collision_boxes_at(bx, by, bz, registry).iter().any(|b| {
+                        overlap_xz(x0, x1, z0, z1, b) && b.max[1] >= low && b.max[1] <= foot + LAND_EPS
+                    })
+                })
+            })
+        });
+        on_box || ramp_under(world, [x0, x1, z0, z1], foot - RAMP_REACH, foot + RAMP_REACH)
+    }
+
+    /// Codex S8g-1 recheck N2 — is this sneaking body in the short descent of an allowed step
+    /// down? Airborne, not rising, no rope out, not in water, fallen no more than
+    /// [`SNEAK_STEP_DOWN`] since it last stood, and support already under the feet within that
+    /// step. Then the guard keeps checking until it lands. A jump never qualifies: its descent
+    /// is more than a step from any support until it has fallen more than a step.
+    fn in_sneak_descent(&self, world: &World, registry: &BlockRegistry) -> bool {
+        self.rope.is_none()
+            && !self.in_water
+            && self.velocity.y <= 0.0
+            && self.fall_distance <= SNEAK_STEP_DOWN
+            && Self::sneak_support(self.pos.y, self.pos.x, self.pos.z, world, registry)
     }
 
     fn tick_flying(&mut self, input: &PlayerIntent, camera: &Camera) {
@@ -1079,7 +1132,7 @@ impl Player {
                 let surface = ry as f32 + frac.clamp(0.0, 1.0);
                 // Only ride a ramp whose surface is within a step of the feet —
                 // never one we merely pass under or over.
-                if (self.pos.y - surface).abs() > 1.1 {
+                if (self.pos.y - surface).abs() > RAMP_REACH {
                     continue;
                 }
                 self.pos.y = surface;
@@ -1089,6 +1142,37 @@ impl Player {
             }
         }
     }
+}
+
+/// Codex S8g-1 recheck N2 — is there a rail ramp (a TRACK with an ascend direction,
+/// `rail::rail_ascend_dir`) in a cell under the footprint `[x0, x1, z0, z1]` whose tilted
+/// surface over the footprint (`ry + frac`, as `apply_ramp_ride` and `emit_ramp_rail` take it)
+/// comes within `lo..=hi`? A flat rail is not a ramp and gives nothing.
+fn ramp_under(world: &World, foot: [f32; 4], lo: f32, hi: f32) -> bool {
+    let [x0, x1, z0, z1] = foot;
+    let is_track = |c: crate::rail::Cell| world.get_block(c.0, c.1, c.2) == crate::rail::TRACK;
+    (lo.floor() as i32..=hi.floor() as i32).any(|ry| {
+        (x0.floor() as i32..=x1.floor() as i32).any(|cx| {
+            (z0.floor() as i32..=z1.floor() as i32).any(|cz| {
+                if !is_track((cx, ry, cz)) {
+                    return false;
+                }
+                let Some(dir) = crate::rail::rail_ascend_dir(is_track, (cx, ry, cz)) else {
+                    return false;
+                };
+                // The footprint's span over this cell, measured up the slope (0 at the low edge).
+                let (cxf, czf) = (cx as f32, cz as f32);
+                let (a, b) = match dir {
+                    (1, 0) => (x0 - cxf, x1 - cxf),
+                    (-1, 0) => (cxf + 1.0 - x1, cxf + 1.0 - x0),
+                    (0, 1) => (z0 - czf, z1 - czf),
+                    _ => (czf + 1.0 - z1, czf + 1.0 - z0),
+                };
+                let (s0, s1) = (ry as f32 + a.clamp(0.0, 1.0), ry as f32 + b.clamp(0.0, 1.0));
+                s1 >= lo && s0 <= hi
+            })
+        })
+    })
 }
 
 /// F1 collision overlap helpers — whether the player AABB overlaps a block box

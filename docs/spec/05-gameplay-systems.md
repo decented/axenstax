@@ -191,7 +191,7 @@ Collision uses **AABB (Axis-Aligned Bounding Box) vs voxel grid** intersection.
 - **Signs** are pass-through. Right-click (or placement) opens a text editor (`sign_ui`, gated like the chest UI); looking at a placed sign surfaces its text in the HUD (`hud_ui::draw_sign_text`). Text persists in `BlockEntityData::Sign`. Recipe: `OAK_SIGN` = 6 planks + 1 stick (→ 3).
 - **Item frames** are pass-through. Right-click an empty frame to mount the held hotbar item (one unit), right-click a filled frame to rotate it (8 steps), break to drop the framed item. Block items render on the frame; any item's name shows on look. Recipe: `ITEM_FRAME` = 8 sticks + 1 leather (→ 1).
 
-**Edge sneaking**: When sneaking, the player's bounding box is tested against the block grid at the next movement position. If the next position would place the player's centre beyond the edge of a solid block (i.e., they would walk off a ledge), horizontal movement is clamped. The player can peer over edges without falling. This is essential — experienced Minecraft players rely on sneak-edge mechanics for bridging (placing blocks while walking backward off an edge). **Bug fix (Tier 3 S8g-1, 2026-12-03):** the guard (`Player::ledge_guard`) tested support with the full half-width (0.3), but a landing needs `FOOT_INSET` (1 mm) of overlap, so a player sneaking into an edge crept until 0.0005 of the box was over the block and then dropped off (from x 56.65 toward an edge at 57.0, at step 23). The guard now uses the ground test's footprint (`PLAYER_WIDTH / 2 - FOOT_INSET`); pinned by `physics::tests::sneaking_into_an_edge_never_creeps_off_it`. **Support is a box, and the corner counts (Codex S8g-1 diff review, 2026-12-03).** Support is a collision box under the footprint whose top lies within `SNEAK_STEP_DOWN` (0.6) below the feet, so the box the feet actually stand on counts: a bottom slab or a stair's lower tread (the old `floor(y) - 1` cell lookup read the cell under the slab, found air on a slab bridge and froze a sneaking body), a half-block step down is allowed and a whole block is not, as before. After the two per-axis checks the combined endpoint is checked too (an inner corner, supports at (x, z) = (0, 1) and (1, 0), keeps a support under each axis alone and none under both; the smaller part goes). Pinned by `sneaking_on_slabs_and_stair_treads_walks_them_and_stops_at_their_edge`, `sneaking_diagonally_into_an_inner_corner_never_drops_off` and, with a rope steering the body, `grapple_tests::the_rope_never_steers_a_sneaking_player_off_a_corner`.
+**Edge sneaking**: When sneaking, the player's bounding box is tested against the block grid at the next movement position. If the next position would place the player's centre beyond the edge of a solid block (i.e., they would walk off a ledge), horizontal movement is clamped. The player can peer over edges without falling. This is essential — experienced Minecraft players rely on sneak-edge mechanics for bridging (placing blocks while walking backward off an edge). **Bug fix (Tier 3 S8g-1, 2026-12-03):** the guard (`Player::ledge_guard`) tested support with the full half-width (0.3), but a landing needs `FOOT_INSET` (1 mm) of overlap, so a player sneaking into an edge crept until 0.0005 of the box was over the block and then dropped off (from x 56.65 toward an edge at 57.0, at step 23). The guard now uses the ground test's footprint (`PLAYER_WIDTH / 2 - FOOT_INSET`); pinned by `physics::tests::sneaking_into_an_edge_never_creeps_off_it`. **Support is a box, and the corner counts (Codex S8g-1 diff review, 2026-12-03).** Support is a collision box under the footprint whose top lies within `SNEAK_STEP_DOWN` (0.6) below the feet, so the box the feet actually stand on counts: a bottom slab or a stair's lower tread (the old `floor(y) - 1` cell lookup read the cell under the slab, found air on a slab bridge and froze a sneaking body), a half-block step down is allowed and a whole block is not, as before. After the two per-axis checks the combined endpoint is checked too (an inner corner, supports at (x, z) = (0, 1) and (1, 0), keeps a support under each axis alone and none under both; the smaller part goes). Pinned by `sneaking_on_slabs_and_stair_treads_walks_them_and_stops_at_their_edge`, `sneaking_diagonally_into_an_inner_corner_never_drops_off` and, with a rope steering the body, `grapple_tests::the_rope_never_steers_a_sneaking_player_off_a_corner`. **Ramps and the short descent (Codex S8g-1 recheck N2, 2026-12-03).** A rail ramp's track has no collision box and the ramp ride holds the feet up to a block above the step, so support from boxes alone found none on a ramp and the guard zeroed the walk: a sneaking player could not go up or down a rail ramp. Support now also counts a rail ramp (a track with an ascend direction) under the footprint whose tilted surface over it comes within the ride's reach (`RAMP_REACH`, 1.1) of the feet (`physics::ramp_under`). And the guard keeps checking through the short descent of an allowed step down (`Player::in_sneak_descent`: sneaking, airborne, not rising, no rope, not in water, fallen no more than `SNEAK_STEP_DOWN` and support already under the feet within it); before, it ran only on the ground, so sneaking diagonally off a slab onto the corner of a lower trapdoor passed the leaving step and the walk carried the feet past the trapdoor before they landed (from (1.1, 64.5, 0.024) off a slab at (0, 64, 0) toward a trapdoor at (1, 64, -1), the body fell to the floor 9 below). A jump never qualifies: its descent is more than a step above support until it has fallen more than a step. Pinned by `sneaking_up_and_down_a_rail_ramp_travels` and `sneaking_off_a_slab_onto_a_narrow_lower_foothold_never_misses_it` (144 starts).
 
 **Head bonking**: When jumping and hitting a solid block above, vertical velocity is immediately zeroed. No bounce, no upward carry. This matches Minecraft.
 
@@ -366,13 +366,30 @@ energy, no step ends past the length) and `taut_holds_the_endpoint_on_the_rope_a
 `a_slack_overhead_rope_never_brakes_a_ground_walk` (review major 2: the leash counted gravity's step and braked a slack
 walk). 6. Integrate. 7. The rope breaks when the hand ends more than `CUT_SLACK` 2.0 past the length (exactly 2.0
 holds). 8. Fall: a step whose rope **held the body up** (the constraint took downward speed away,
-`Constrained::held_up`) zeroes `fall_distance` before the landing check, so a taut catch saves you (owner call 3); a slack
+`Constrained::held_up`) and left it falling no faster than a safe landing replaces `fall_distance` with what that
+speed is worth before the landing check (`physics::rope_catch`, below), so a taut catch saves you (owner call 3); a slack
 rope saves nothing, a taut rope pulling the body DOWN saves nothing, and a fall after a release counts from the release.
 **Fix (Codex S8g-1 diff review, blocker 1):** the first build forgave the fall on any taut step, so at terminal speed a
 hook fired at the floor with Space held on the last airborne step (the reel shortened the rope below the hand distance,
 and the stretch pull dragged the body down into the floor) erased a lethal fall. Pinned by
 `reeling_into_the_floor_never_erases_a_lethal_fall` (fire and reel on the last step, and fire one step earlier) and
 `only_a_rope_holding_the_body_up_is_a_catch`; `catch_arrests_without_damage` still holds.
+**Fix (Codex S8g-1 recheck, N1, 2026-12-03): a catch is judged on the speed the rope leaves.** Holding the body up was
+not enough: at terminal speed with the feet at (0.5, 64.2, 0.5) over a stone top at Y 64, a hook fired and reeled at the
+west face of (3, 65, 0) (anchor (3, 65.5, 0.5)) is a mostly sideways pull that trimmed the downward speed from 0.78 to
+about 0.68 b/step; the floor still did the stopping, and the whole lethal fall was cleared. The rule now rests on the fall
+damage model, which counts DISTANCE (§1.5, `survival::fall_damage`, 3 blocks safe). `physics::fall_worth(v)` is the
+distance a body falling from rest under this step's gravity (0.08 b/step², no drag) has fallen when it moves at `v`:
+`v (v + g) / 2g`, exact at whole steps (pinned against the engine's own free fall by
+`grapple_tests::fall_worth_is_the_engines_own_free_fall`). `physics::rope_catch(fall, vy)`, with `vy` the vertical
+velocity after the rope on a held-up step: when the downward speed left is worth no more than a safe fall
+(`fall_worth <= SAFE_FALL_BLOCKS`, so about 0.654 b/step or less) the rope arrested the fall and the fall becomes
+`min(fall, fall_worth(speed))`; otherwise it is no catch and the whole fall stands. So a hang (speed 0) clears the fall,
+a lowering by Shift (about 0.2 b/step, worth 0.35) lands unhurt with the rope on, a body caught at a safe speed keeps
+what that speed carries if it falls on, and a glancing pull that leaves 0.68 (worth 3.2) saves nothing. A landing
+already queued is never touched (only the fall in progress is). Pinned by `a_side_wall_pull_never_erases_a_lethal_fall`
+(the recheck's exact case, and one step earlier), `a_genuine_overhead_arrest_takes_no_damage_with_the_rope_on`,
+`a_catch_keeps_an_already_queued_landing` and `a_rope_catch_leaves_the_fall_the_speed_is_worth`.
 
 **Thin panels at rope speed (Codex S8g-1 diff review, blocker 2).** The collision passes now sweep the cells a sub-move
 crossed, not only the cell its leading face ends in (§1.4 "Swept crossing"), so a slack-attached body at the 0.9 cap
@@ -392,6 +409,21 @@ seat may (hook in the off-hand, not seated, not dead, not Spectator, not joined)
 the same frame, and a night in bed taken in the same frame (whose release press then came back as a fire). Pinned by
 `game_harness_grapple_pending_press_does_not_survive_the_pause`, `..._press_with_the_inventory_opening_never_fires`,
 `..._release_press_and_a_night_in_bed_never_refire` and `grapple_tests::a_let_go_press_never_comes_back_as_a_fire`.
+**Fix (Codex S8g-1 recheck, N3, 2026-12-03): a press goes when play is left, not when it is next looked at.** The step's
+and the frame's checks only see the state at that moment, so a screen opened and shut again between them let a press
+through: G and E on a zero-step frame, then Esc before the next frame; Esc to pause and Esc to resume both before the
+next frame. Now a pending press is dropped (1) at the end of every frame, after its input and UI
+(`GameState::grapple_frame_end`: every seat outside play mode or not `grapple_in_play`, the cursor not read, so touch
+keeps its presses); (2) when the cursor is freed (`release_cursor`, the keyboard seat: any screen, the pause, a lost
+focus); (3) at the pause for every seat (`pause_game`, the one way in for Esc, Start, a lost controller and a frozen
+crafting window); (4) when chat opens from a key; (5) when the hook leaves the off-hand at a window commit
+(`grapple_hands_committed`, rope out or not). `grapple_in_play` now also takes every per-seat window
+(`PlayerSlot::hud_dialog_open`), so a second seat's dispenser (missing before: a controller seat's cursor always reads as
+captured, so D-pad up could fire behind it), shared container, tip jar, bounty board, repair bench, market hub, auction,
+bazaar, bell, Plan and commission windows all hold its press. Pinned by
+`game_harness_grapple_inventory_opened_and_closed_before_a_step_never_fires`,
+`..._pause_and_resume_within_a_frame_drop_the_press` (two seats), `..._pending_fire_goes_when_the_hook_leaves_the_off_hand`
+and `..._a_second_seats_windows_hold_its_press`.
 
 **Cuts, committed at the transition (`PlayerSlot::let_go_grapple`: rope, pending press and drawn flight).** A rope on a
 seat that may not hold one is also let go at the step and at every frame. Let go at the commit itself: the hook leaving

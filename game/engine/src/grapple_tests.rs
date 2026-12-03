@@ -1331,3 +1331,36 @@ fn a_catch_keeps_an_already_queued_landing() {
     assert!(p.fall_distance < 0.01, "the catch cleared the fall in progress: {}", p.fall_distance);
     assert_eq!(p.pending_landing, Some(queued), "the queued landing survives the catch");
 }
+
+/// Recheck N1, the rule's ground: `fall_worth` is the engine's own free fall. A body dropped
+/// from rest in open air has banked exactly what its downward speed is worth at every step
+/// up to terminal speed.
+#[test]
+fn fall_worth_is_the_engines_own_free_fall() {
+    let (w, r) = floored();
+    let mut p = Player::new(Vec3::new(0.5, 150.0, 0.5));
+    let mut checked = 0;
+    while -p.velocity.y < TERMINAL - 0.08 {
+        step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+        let worth = crate::physics::fall_worth(-p.velocity.y);
+        assert!((worth - p.fall_distance).abs() < 1e-3, "step {checked}: worth {worth} vs fallen {}", p.fall_distance);
+        checked += 1;
+    }
+    assert!(checked >= 8, "{checked}");
+}
+
+/// Recheck N1, the rule: a rope that held the body up arrests the fall only when the speed it
+/// leaves is worth a safe fall (3 blocks), and then the fall is what that speed is worth (or
+/// less); a faster speed is no catch.
+#[test]
+fn a_rope_catch_leaves_the_fall_the_speed_is_worth() {
+    use crate::physics::{fall_worth, rope_catch};
+    assert_eq!(rope_catch(40.0, -0.68), None, "the recheck's glancing pull: worth {}", fall_worth(0.68));
+    assert_eq!(rope_catch(40.0, -TERMINAL), None);
+    let safe = rope_catch(40.0, -0.64).expect("0.64 b/step is a safe landing");
+    assert!((safe - 2.88).abs() < 1e-4, "{safe}");
+    assert_eq!(rope_catch(40.0, 0.0), Some(0.0), "held still: the fall is gone");
+    assert_eq!(rope_catch(40.0, 0.3), Some(0.0), "moving up: the fall is gone");
+    assert_eq!(rope_catch(0.2, -0.6), Some(0.2), "never more than the fall so far");
+    assert!(fall_worth(0.653) < crate::survival::SAFE_FALL_BLOCKS && fall_worth(0.655) > crate::survival::SAFE_FALL_BLOCKS);
+}

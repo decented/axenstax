@@ -98,9 +98,7 @@ impl GameState {
         match self.close_crafting(0) {
             CraftClose::Closed | CraftClose::Refused => self.capture_cursor(),
             CraftClose::Frozen => {
-                self.release_cursor();
-                self.skin_panel.open = false;
-                self.mode = crate::GameMode::Paused { confirm_quit: false, confirm_creative: false };
+                self.pause_game();
             }
         }
     }
