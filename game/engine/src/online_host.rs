@@ -319,6 +319,11 @@ impl OnlineHost {
         &self.persona
     }
 
+    /// The folder of the world this host is hosting (S11b G3b, R19(1): a lobby press for another world lets it go).
+    pub(crate) fn world_name(&self) -> &str {
+        &self.world_name
+    }
+
     pub fn invite_link(&self, now: u64) -> Result<String, &'static str> {
         if self.continuation.is_some() && self.live_bearer(now).is_none() {
             return Err("The original invite is unavailable. Contacts can still join directly.");

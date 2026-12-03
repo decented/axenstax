@@ -1949,6 +1949,11 @@ impl super::GameState {
     /// world in this same frame is let go too (its server, relay and router port), before that world opens.
     /// A world being hosted is never touched: the lobby's own hosted world opens under its own folder name.
     /// Returns whether anything was let go.
+    ///
+    /// S11b G3b (R19(1), Host Game path) — the online host is compared with the world IT hosts, not with
+    /// `world_name` (Host Game names the pressed world before the world opens), and both lobby presses ask
+    /// before anything of the pressed world is started. An online host let go takes its invitation with it:
+    /// a link it staged for the clipboard is dropped, never copied.
     pub(crate) fn let_go_of_lobby_host(&mut self, opened: Option<&str>) -> bool {
         use crate::online_prep::OnlineIntent;
         let mut let_go = false;
@@ -1959,11 +1964,11 @@ impl super::GameState {
             let_go = true;
         }
         if let Some(opened) = opened
-            && self.online_host.is_some()
-            && self.world_name != opened
+            && self.online_host.as_ref().is_some_and(|host| host.world_name() != opened)
         {
             self.hosted_server = None;
             self.stop_online();
+            self.pending_clipboard = None;
             let_go = true;
         }
         if let_go {
@@ -2084,6 +2089,8 @@ impl super::GameState {
     /// the egui context, which the dispatch sites do not have.
     pub(crate) fn drain_pending_clipboard(&mut self) {
         if let Some(text) = self.pending_clipboard.take() {
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            self.test_copied.push(text.clone());
             self.renderer.egui.ctx.copy_text(text);
         }
     }
@@ -11060,6 +11067,9 @@ impl super::GameState {
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::menu::MenuAction::HostWorld(folder_name) => {
                     log::info!("Hosting world: {folder_name}");
+                    // S11b G3b (R19(1)) — an online host a preparation started for another world in this frame is
+                    // let go before this press names its world or starts its room (the press wins).
+                    self.let_go_of_lobby_host(Some(&folder_name));
                     self.world_name = folder_name.clone();
                     // Host with the world's persisted seed so the server
                     // generates the same terrain the client will (#8).
@@ -11075,10 +11085,26 @@ impl super::GameState {
                     // Tier 3 S10a: the limit "host for others" stops the room (the
                     // world still opens, solo, as any failure here leaves it).
                     let (_, blocked) = crate::contacts::load_local_book_with_blocks();
+                    #[cfg(test)]
+                    let loopback = self.test_fray_loopback;
                     let started = crate::join_rules::gate(crate::join_rules::Arm::HostGame)
                         .map_err(str::to_string)
                         .and_then(|()| blocked.for_new_host())
                         .and_then(|blocked| {
+                        #[cfg(test)]
+                        if loopback {
+                            let cfg = crate::fray_play::loopback_config();
+                            return crate::hosted_server::HostedServer::start_fray_host_with(
+                                1,
+                                folder_name.clone(),
+                                host_seed,
+                                4,
+                                crate::hosted_server::host_world_mode(),
+                                blocked,
+                                crate::join_rules::HostDoors::for_this_machine(),
+                                |room| decented_net::host(&cfg, &crate::fray_play::session_identity(), room),
+                            );
+                        }
                         crate::hosted_server::HostedServer::start_fray_host(
                             1,  // 1 local player
                             folder_name.clone(),
@@ -11763,6 +11789,14 @@ impl super::GameState {
                 self.entry_toast.discard();
             }
 
+            // S11b (R19(1)) — a Host preparation still under way, and an online host one started in this same
+            // frame for another world, are let go when the lobby opens a world (the player's press wins). G3b:
+            // before the clipboard is filled, so an abandoned invitation is never copied.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(folder_name) = load_world.as_deref() {
+                self.let_go_of_lobby_host(Some(folder_name));
+            }
+
             // Online play by contact — the invite link a press staged.
             #[cfg(not(target_arch = "wasm32"))]
             self.drain_pending_clipboard();
@@ -11792,10 +11826,6 @@ impl super::GameState {
                 if !entering_a_join {
                     self.let_go_of_lobby_join(true);
                 }
-                // S11b (R19(1)) — likewise a Host preparation still under way, and an online host one started in
-                // this same frame for another world (the player's press wins).
-                #[cfg(not(target_arch = "wasm32"))]
-                self.let_go_of_lobby_host(Some(&folder_name));
                 // World-bleed fix (2026-05-19): clear the previous session's
                 // per-world state BEFORE the new world's data is read in.
                 // Without this, `chunk_stream::stream_chunks` would see a

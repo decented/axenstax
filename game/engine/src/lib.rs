@@ -1742,6 +1742,12 @@ pub(crate) struct GameState {
     pub(crate) test_relay: Option<Box<dyn crate::rendezvous::relay_client::RendezvousRelay>>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) test_join_keys: Option<nostr::Keys>,
+    /// Tests (S11b G3b, R19(1)): Host Game opens its Fray room on loopback, LAN only (no relays, no STUN).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_fray_loopback: bool,
+    /// Tests (S11b G3b, R19(1)): every text put on the clipboard, in order.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_copied: Vec<String>,
     /// Tests: one HUD dialog click, in place of the egui pointer.
     #[cfg(test)]
     pub(crate) test_hud_click: Option<crate::handover_game::TestHudClick>,
@@ -2601,6 +2607,10 @@ impl GameState {
             test_relay: None,
             #[cfg(all(test, not(target_arch = "wasm32")))]
             test_join_keys: None,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            test_fray_loopback: false,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            test_copied: Vec::new(),
             #[cfg(test)]
             test_hud_click: None,
             #[cfg(all(test, not(target_arch = "wasm32")))]

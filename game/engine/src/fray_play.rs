@@ -31,6 +31,16 @@ pub const PUBLISH_GRACE: Duration = Duration::from_secs(15);
 /// joiner after the challenge, in the game's own handshake.
 pub const ROOM_NAME: &str = "AxeNStax world";
 
+/// Tests: Fray settings on loopback, LAN only (no relays, no STUN), on a private beacon port.
+#[cfg(test)]
+pub(crate) fn loopback_config() -> NetConfig {
+    let mut r = [0u8; 2];
+    getrandom::fill(&mut r).expect("OS RNG");
+    let mut cfg = net_config(std::env::temp_dir()).lan_only();
+    cfg.lan_port = 30_000 + (u16::from_le_bytes(r) % 20_000);
+    cfg
+}
+
 /// AxeNStax's Fray settings with the player's relays: the code is published on
 /// (and looked up on) `relays` only, never on Fray's defaults. STUN is
 /// AxeNStax's own list, the one online play by contact uses.

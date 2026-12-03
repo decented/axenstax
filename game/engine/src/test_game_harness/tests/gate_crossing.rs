@@ -1349,6 +1349,38 @@ fn game_harness_a_host_ready_as_a_world_is_opened_is_let_go() {
     finish();
 }
 
+/// S11b G3b (R19(1), Host Game path) — the Host preparation for the lobby's world finishes in the very frame the
+/// player presses Host Game for another world. The press wins: the online host started for the lobby's world is let
+/// go (compared against the world it hosts, before Host Game names the world opened), the hosted world is the
+/// pressed world's Fray room, and the abandoned invitation never reaches the clipboard.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_host_ready_as_host_game_is_pressed_for_another_world_is_let_go() {
+    let mut h = at_home("host-game-same-frame");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    assert!(host_from_the_lobby(&mut h, &hub, false).is_none());
+    let other = "host-game-same-frame-other";
+    h.hg.state.test_fray_loopback = true;
+    h.hg.state.test_menu_action = Some(crate::menu::MenuAction::HostWorld(other.to_string()));
+    h.hg.state.harness_frame();
+    assert!(h.hg.state.online_prep.is_none(), "the preparation was taken in that frame");
+    assert!(h.hg.state.online_host.is_none(), "the online host started for the lobby's world was let go");
+    assert!(h.hg.state.test_copied.is_empty(), "the abandoned invitation never reached the clipboard: {:?}", h.hg.state.test_copied);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !matches!(h.hg.state.mode, GameMode::Playing) {
+        h.hg.state.harness_frame();
+        assert!(Instant::now() < deadline, "{other} never opened");
+    }
+    for _ in 0..30 {
+        step(&mut h, None);
+    }
+    nothing_hosted_in(&h, other);
+    let s = &h.hg.state;
+    assert!(s.hosted_server.as_ref().is_some_and(|server| server.fray_room().is_some()), "the world opened is hosted in its own Fray room");
+    assert!(s.test_copied.is_empty(), "nothing was copied: {:?}", s.test_copied);
+    finish();
+}
+
 /// The ride out's first half: the cart rolled over the run-up until the line's trigger is queued (the tick's cart
 /// event), and NOT yet acted on: the frame that acts on it (`act_on_gate_trigger`) has not run.
 fn queue_the_ride_out(h: &mut Home, hub: &crate::rendezvous::relay_client::FakeRelayHub) {
