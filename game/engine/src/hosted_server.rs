@@ -6757,7 +6757,8 @@ impl HostedServer {
         }
         // Playtest 12-01 (P3) — read before the foot lands: is this a joiner's bed foot whose
         // head the server derives?
-        let bed_head = if remote { self.derived_bed_head(bc, old_block) } else { None };
+        // S11b G3a (item 5) — and a `--no-lend` host's own seat's: its bed is one edit here too.
+        let bed_head = if remote || self.mirrors_host_plots() { self.derived_bed_head(bc, old_block) } else { None };
         self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
         // pt1124 review 12 — a lent world is the host's drawn world: a joiner's
         // torch (placed or broken) relights it, and the host redraws the
@@ -6993,7 +6994,11 @@ impl HostedServer {
         // Joined break packets name the selected half only. Derive the
         // matching half once; another mined tag then finds AIR and yields nothing.
         // Playtest 12-01 (P3) — a bed's two halves too (`two_cell`).
-        if remote && crate::two_cell::replaces_pair(old_block, bc.new_block) {
+        // S11b G3a (item 5) — a `--no-lend` host's own bed break too (its client sends both cells; the
+        // second then finds AIR), so this server never keeps one half of a bed the host broke. Its doors
+        // keep their two edits (BRIDGE: `--no-lend`).
+        let host_bed_break = !remote && self.mirrors_host_plots() && crate::bed::is_bed(old_block);
+        if (remote || host_bed_break) && crate::two_cell::replaces_pair(old_block, bc.new_block) {
             self.clear_pair(i, cell, old_block, old_meta);
         }
         // FU3 (FU1 verify N3) — a joiner's campfire edit: the server runs the
@@ -7069,11 +7074,16 @@ impl HostedServer {
         // Tier 3 S2 (T §7.2) — the derived removal of the other half is the accepted actor's clearing
         // too: noted before the half goes, so a member tearing down a guest's door keeps both halves
         // counting (Mirror, Strict). The primary's was noted in `apply_edit_world`.
-        if let Some(key) = self.joiner_standing_key(i) {
+        // A `--no-lend` host's own seat (S11b G3a, item 5) keeps its own bookkeeping on its client, as for
+        // every edit it makes; a joiner's is the server's.
+        let joiner = self.server.players.get(i).is_some_and(|sp| sp.server_simulated);
+        if joiner && let Some(key) = self.joiner_standing_key(i) {
             crate::places::standing::note_cleared(&mut self.server.world, pair, &key);
         }
         // The paired half has the same attachment recovery as the primary.
-        self.settle_edit_attachments(pair, pair_block, crate::block::AIR, false);
+        if joiner {
+            self.settle_edit_attachments(pair, pair_block, crate::block::AIR, false);
+        }
         let world = &mut self.server.world;
         world.set_block(pair.0, pair.1, pair.2, crate::block::AIR);
         world.set_meta(pair, 0);
@@ -7654,6 +7664,9 @@ impl HostedServer {
                 return Err(EditRefusal::EconomyOwner);
             }
             self.judge_hearth_edit(i, bc, current)?;
+        } else if self.mirrors_host_plots() {
+            // S11b G3a (item 5) — a `--no-lend` host's own seat: its bed is one edit here too.
+            self.judge_bed_edit(i, bc, current)?;
         }
         Ok(())
     }
