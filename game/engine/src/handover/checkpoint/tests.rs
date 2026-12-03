@@ -2244,6 +2244,37 @@ fn a_handover_never_carries_a_kept_body_that_names_an_author() {
     }
 }
 
+/// Tier 3 S9-1 fix round (Codex major) — a received `world.dat` whose containers hold a Work Plaque or a Ribbon
+/// (a sender from before the fix) lands without them: the receiver's one transform drops them before it writes
+/// the `received` and `working` copies (read here by the bounded decoder, which does not scrub), the stones beside
+/// them stay, and the receipt binds the scrubbed `world.dat` on resume.
+#[test]
+fn a_received_never_item_stack_lands_scrubbed() {
+    use crate::works::fixtures::{plant_containers, planted_left};
+    let mut save = neutral_save(42);
+    plant_containers(&mut save);
+    assert_eq!(planted_left(&save), (8, 7), "planted");
+    let dat = world_dat_bytes(&save);
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        let back = bounded_decode::world(&fs::read(dir.join("world.dat")).unwrap()).expect("world.dat decodes");
+        assert_eq!(planted_left(&back), (0, 7), "{dir:?}: no never item, every stone");
+    }
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the scrubbed world.dat");
+}
+
 /// Tier 3 S6a, review 2 (the receiver MAJOR) — a checkpoint from a sender that did not wash its keep (a
 /// round-one sender: its `world.dat` hand-packed here, signed with correct member hashes, not packed by this
 /// sender) carries an author's npub in a kept body's derivation link while the body's title is canonical. The

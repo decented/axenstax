@@ -154,6 +154,32 @@ fn admission_refuses_an_unsound_body() {
     assert_eq!(unsound(&|p| p.kind = PlanKind::Art).map(|a| a.plan.kind), Ok(PlanKind::Art), "the kind stays");
 }
 
+/// S9-1 fix round (Codex major) — a Work Plaque or a Ribbon is never an item, so no Plan carries one: admission
+/// strips both from a file's body (as capture leaves them out), and a body of nothing else is refused as unsound;
+/// an export writes the body without them.
+#[test]
+fn admission_and_export_strip_never_item_cells() {
+    let with = |ids: &[crate::block::BlockId]| {
+        let mut p = body(2, "");
+        p.height = 2;
+        for (n, id) in ids.iter().enumerate() {
+            p.cells.push(CapturedCell { rx: n as u8, ry: 1, rz: 0, block_id: *id });
+        }
+        p
+    };
+    let never = [crate::block::WORK_PLAQUE, crate::block::RIBBON];
+    let admitted = admit(Incoming { plan: with(&never), mark: None, ancestors: Vec::new() }).expect("admitted");
+    assert_eq!(admitted.plan.cells.len(), 2, "the two stones, and neither never-item cell");
+    assert!(admitted.plan.cells.iter().all(|c| !crate::works::never_an_item(c.block_id)));
+    let mut only = with(&never);
+    only.cells.retain(|c| crate::works::never_an_item(c.block_id));
+    assert_eq!(admit(Incoming { plan: only, mark: None, ancestors: Vec::new() }).map(|_| ()), Err(FileRefusal::Unsound), "nothing else: unsound");
+    let bytes = encode(&with(&never), &PlanTables::default()).expect("exported");
+    let back = decode(&bytes).expect("decoded");
+    assert_eq!(back.plan.cells.len(), 2, "the file holds the stones only");
+    assert!(back.plan.cells.iter().all(|c| !crate::works::never_an_item(c.block_id)), "and no never-item cell");
+}
+
 /// No money or earning word in what a file refusal says.
 #[test]
 fn the_file_words_carry_no_money_word() {

@@ -654,6 +654,41 @@ pub(crate) mod tests {
         assert!(imported.block_authors.is_none(), "an import never adopts a file's author table");
     }
 
+    /// Tier 3 S9-1 fix round (Codex major) — a Work Plaque or a Ribbon is never an item: an export writes none
+    /// that a save's containers hold (its `world.dat` is byte for byte the export of the save without them), and
+    /// an import of a file that still carries them restores none; the stones beside them travel.
+    #[test]
+    fn export_and_import_carry_no_never_item_stack() {
+        use crate::works::fixtures::{plant_containers, planted_left};
+        let world = World::new();
+        let meta = WorldMeta::new("never-items-x");
+        let planted = || {
+            let mut s = minimal_world_save(1);
+            plant_containers(&mut s);
+            s
+        };
+        let mut clean = planted();
+        for c in &mut clean.chests {
+            c.data.slots.iter_mut().for_each(|s| if s.as_ref().is_some_and(|s| matches!(s.item, crate::item::Item::Block(b) if crate::works::never_an_item(b))) { *s = None });
+        }
+        for d in &mut clean.dispensers {
+            d.data.chest.slots.iter_mut().for_each(|s| if s.as_ref().is_some_and(|s| matches!(s.item, crate::item::Item::Block(b) if crate::works::never_an_item(b))) { *s = None });
+        }
+        for f in &mut clean.item_frames {
+            f.data.item = None;
+        }
+        for g in &mut clean.graves {
+            g.data.slots.iter_mut().for_each(|s| if s.as_ref().is_some_and(|s| matches!(s.item, crate::item::Item::Block(b) if crate::works::never_an_item(b))) { *s = None });
+        }
+        assert_eq!(planted_left(&clean), (0, 7));
+        let exported = pack_world_for_export(&meta, planted(), &world, &[]).expect("pack");
+        let expected = pack_world_for_export(&meta, clean, &world, &[]).expect("pack");
+        assert_eq!(archive_member(&exported, "world.dat"), archive_member(&expected, "world.dat"), "the export carries none");
+        let owner = pack_world(&meta, &planted(), &world, &[]).expect("pack");
+        let (_, imported, _) = unpack_world_for_import(&owner, &mut World::new()).expect("import");
+        assert_eq!(planted_left(&imported), (0, 7), "an import restores none, and every stone");
+    }
+
     /// Living world Tier 2 S4 — the Plan build counts hold no identities, so
     /// an export and an import keep them (unlike the author table).
     #[test]

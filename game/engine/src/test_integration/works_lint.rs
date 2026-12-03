@@ -281,6 +281,20 @@ fn works_lint_fails_sockets_above_eight() {
     assert!(check_def(&w, &bundled_plans).unwrap_err().contains("at most"));
 }
 
+/// S9-1 fix round (Codex minor) — four Keystones asked at one repeated AIR cell would leave four placements at one
+/// physical socket: the lint asks for distinct sockets.
+#[test]
+fn works_lint_fails_duplicate_socket() {
+    let mut w = lighthouse();
+    for step in &mut w.stages[1].steps {
+        if let StepDef::Keystones { sockets, .. } = step {
+            let first = sockets[0];
+            sockets[1] = first;
+        }
+    }
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("more than once"));
+}
+
 #[test]
 fn works_lint_fails_a_missing_gift_size() {
     let mut w = lighthouse();

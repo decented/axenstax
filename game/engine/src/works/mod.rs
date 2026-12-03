@@ -68,6 +68,57 @@ pub fn joined_use_refusal(target: BlockId, joined: bool) -> Option<&'static str>
     }
 }
 
+/// Saves holding a Work Plaque or a Ribbon among stones, for the scrub's tests (the S9-1 fix round).
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use crate::block::{RIBBON, STONE, WORK_PLAQUE};
+    use crate::item::{Item, ItemStack};
+    use crate::save::{SavedChest, SavedDispenser, SavedGrave, SavedItemFrame, WorldSave};
+
+    /// A chest, a dispenser, an item frame and a grave, each holding a never-item stack beside a stone.
+    pub(crate) fn plant_containers(save: &mut WorldSave) {
+        let mut chest = crate::chest::ChestData::new();
+        chest.slots[0] = Some(ItemStack::new_block(RIBBON, 3));
+        chest.slots[1] = Some(ItemStack::new_block(STONE, 5));
+        chest.slots[2] = Some(ItemStack::new_block(WORK_PLAQUE, 1));
+        save.chests.push(SavedChest { x: 1, y: 64, z: 1, data: chest });
+        let mut d = crate::dispenser::DispenserData::new();
+        d.chest.slots[0] = Some(ItemStack::new_block(RIBBON, 1));
+        d.chest.slots[1] = Some(ItemStack::new_block(STONE, 1));
+        save.dispensers.push(SavedDispenser { x: 2, y: 64, z: 1, data: d });
+        let frame = crate::item_frame::ItemFrameData { item: Some(ItemStack::new_block(WORK_PLAQUE, 1)), rotation: 0 };
+        save.item_frames.push(SavedItemFrame { x: 3, y: 64, z: 1, data: frame });
+        let grave = crate::grave::GraveData::from_snapshot(
+            vec![Some(ItemStack::new_block(RIBBON, 2)), Some(ItemStack::new_block(STONE, 1))],
+            0,
+        );
+        save.graves.push(SavedGrave { x: 4, y: 64, z: 1, data: grave });
+    }
+
+    fn units(slots: &[Option<ItemStack>], never: bool) -> u32 {
+        slots
+            .iter()
+            .flatten()
+            .filter(|s| matches!(s.item, Item::Block(b) if super::never_an_item(b) == never && (never || b == STONE)))
+            .map(|s| u32::from(s.count))
+            .sum()
+    }
+
+    /// (never-item units, stone units) in the planted containers of `save`.
+    pub(crate) fn planted_left(save: &WorldSave) -> (u32, u32) {
+        let mut n = (0, 0);
+        let mut add = |slots: &[Option<ItemStack>]| {
+            n.0 += units(slots, true);
+            n.1 += units(slots, false);
+        };
+        save.chests.iter().for_each(|c| add(&c.data.slots));
+        save.dispensers.iter().for_each(|d| add(&d.data.chest.slots));
+        save.item_frames.iter().for_each(|f| add(std::slice::from_ref(&f.data.item)));
+        save.graves.iter().for_each(|g| add(&g.data.slots));
+        n
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

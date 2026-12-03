@@ -136,3 +136,22 @@ fn a_forced_mirror_or_strict_plaque_or_ribbon_placement_is_refused() {
     }
 }
 
+
+/// S9-1 fix round (Codex blocker) — a Strict seat in a Creative world asks for a Work Plaque or a Ribbon: the
+/// stack does not decode (`inventory::item_from_ref`, the one chokepoint), so the give is refused as an
+/// unreadable stack, and neither copy of the window holds one.
+#[test]
+fn a_strict_creative_give_of_a_never_item_is_refused() {
+    use crate::action_identity::ActionFate;
+    for b in crate::works::NEVER_AN_ITEM {
+        let mut j = super::c3d_item_tests::rig(&format!("works-strict-give-{b}"), &[]);
+        j.hs.server.play_mode = crate::play_mode::PlayMode::Creative;
+        let action = super::c3d_item_tests::give(&mut j, &stack(b, 4));
+        j.pump();
+        assert_eq!(super::c3d_client_attack_tests::fate(&j, action), Some(ActionFate::Refused), "{b}: refused");
+        j.settle_works();
+        let server = crate::window_events::effective_inventory(j.sp());
+        let on_server: u32 = server.slots_iter().flatten().filter(|s| s.item == Item::Block(b)).map(|s| u32::from(s.count)).sum();
+        assert_eq!((j.held(&Item::Block(b)), on_server), (0, 0), "{b}: neither copy holds one");
+    }
+}
