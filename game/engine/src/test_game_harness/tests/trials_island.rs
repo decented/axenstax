@@ -211,3 +211,48 @@ fn game_harness_trials_island_doorway_launches_a_trial_and_comes_back_to_it() {
     hg.frames(5);
     assert!(matches!(hg.state.mode, GameMode::Menu(_)), "and stays in the lobby");
 }
+
+/// Tier 3 S8g-1, Codex diff review major 4: Play from a doorway stands the player at the
+/// doorway before the save. When that save fails, play stays on the island, and the grapple
+/// rope the player had out is let go at that relocation (not carried to the doorway).
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_trials_island_failed_leave_lets_go_of_a_grapple_rope() {
+    use std::os::unix::fs::PermissionsExt;
+    isolate_saves();
+    let mut hg = HeadlessGame::boot_into_world("harness-island-rope");
+    hg.state.graphics.controls_card_seen = true;
+    hg.state.trial_bests = crate::trials::TrialBests::default();
+    hg.state.trial_bests.cards_opened.insert("sprint".to_string());
+    assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
+    play_from_lobby(&mut hg, crate::scenario::trials_island_def());
+    settle_island(&mut hg);
+    let sprint = hg.state.island.as_ref().unwrap().layout.doorway("sprint").expect("the sprint doorway").clone();
+    let into = [sprint.open_min[0] as f32 + 0.5, sprint.return_pos[1], sprint.open_min[1] as f32 + 0.5];
+    hg.state.set_play_mode(crate::play_mode::PlayMode::Survival);
+    pose(&mut hg, sprint.return_pos, sprint.return_yaw, 0.0);
+    hg.state.players[0].player.flying = false;
+    hg.ticks(1);
+    pose(&mut hg, into, sprint.return_yaw, 0.0);
+    hg.state.players[0].player.flying = false;
+    hg.ticks(1);
+    assert!(hg.state.island_card_open(), "the sprint card opens");
+    // A rope out, hooked to the floor under the feet.
+    let feet = hg.state.players[0].player.pos;
+    let cell = glam::IVec3::new(feet.x.floor() as i32, (feet.y - 0.5).floor() as i32, feet.z.floor() as i32);
+    assert!(hg.state.registry.is_solid(hg.state.world.get_block(cell.x, cell.y, cell.z)), "a floor to hook");
+    let mut rope = crate::grapple::Rope { cell, face: 2, length: 0.0, taut: false };
+    rope.length = (feet + crate::grapple::HAND - rope.anchor()).length() + 1.0;
+    hg.state.players[0].player.rope = Some(rope);
+    // The island's save fails: its folder is read-only.
+    let dir = crate::save::world_dir(&hg.state.world_name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let was = std::fs::metadata(&dir).unwrap().permissions();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    hg.state.island_play("sprint");
+    std::fs::set_permissions(&dir, was).unwrap();
+    assert!(hg.state.island.is_some(), "the failed save keeps play on the island (the case is live)");
+    let at = hg.state.players[0].player.pos;
+    assert!(at.distance(glam::Vec3::from(sprint.return_pos)) < 0.01, "stood at the doorway: {at}");
+    assert_eq!(hg.state.players[0].player.rope, None, "the relocation let go of the rope");
+}

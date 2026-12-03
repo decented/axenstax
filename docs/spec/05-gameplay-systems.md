@@ -160,7 +160,7 @@ Collision uses **AABB (Axis-Aligned Bounding Box) vs voxel grid** intersection.
 
 **One axis at a time (playtest 2026-12-01 — "walking against walls in a one-block-wide shaft put the player inside solid blocks").** A sub-move adds all three axes to the position at once, but each pass must resolve as if its axis alone had moved after the axes before it: the Y pass takes its horizontal footprint from the pre-move position (below), the **X pass takes its z extent from the pre-move z**, and the Z pass takes its x extent from the resolved x. Both horizontal passes inset that cross extent by `FOOT_INSET` (1e-3), so a body flush on a face (where `face + 0.3 - 0.3` can land a float ulp inside it) never overlaps it. **What was wrong:** the X pass read the post-move z. A body leaning on a side wall of a shaft running along X (a walk a degree or more off the shaft's axis) is a few millimetres inside that wall after the move, until the Z pass takes it back out; the X pass saw the side wall's next block as a wall ahead and snapped the body back to the start of that cell, up to 0.9 of a block. It pinned the player in a 1-wide shaft, and on a 1-wide staircase it put the body's back half inside the step or ceiling behind, where nothing pushed it out. Shafts along Z were not affected (X is resolved first there). **And a horizontal pass never resolves behind where the sub-move started** (`pos.x = max(box_face - 0.3, prev.x)` going +x, and so on): a box the body already overlaps holds it, it does not throw it backwards into whatever is behind. Test-pinned, both shaft directions, both ways, leaning on either wall: `walking_along_a_shaft_wall_while_leaning_on_it_slides_and_never_snaps_back`, `a_one_wide_staircase_never_puts_the_body_inside_a_step`, `a_diagonal_knockback_into_a_shaft_wall_never_snaps_the_body_back`. The server runs the same `Player::tick` for every joiner, so local and server-simulated bodies keep one rule.
 
-**Sub-stepped collision (2026-09-06 — fixes "you still go through blocks").** Each axis pass inspects only the single cell column the leading edge lands in *after* the move, so applying a whole tick's displacement in one shot let a fast mover land past a 1-block wall/floor, which was then never examined. Creative sprint flight (21.78 b/s = **1.089 blocks/tick**) tunnelled reliably. **Rule:** movement code computes velocity only; `Player::tick` then integrates in `n = ceil(|v| / MAX_STEP)` equal sub-moves with **`MAX_STEP = 0.4`** blocks (well under `min(PLAYER_WIDTH, 1.0)`), resolving collisions after each. An axis stopped by a sub-step is dropped from the remaining delta; `on_ground` is OR-ed across sub-steps. `n == 1` at walking/sprinting speed, so normal movement is unchanged. `MAX_FALL_SPEED` (0.78 b/tick) is consequently **no longer a tunnelling guard** — it is now purely a feel constant (terminal velocity + fall-damage tuning) and may be re-tuned freely.
+**Sub-stepped collision (2026-09-06 — fixes "you still go through blocks").** Each axis pass inspects only the single cell column the leading edge lands in *after* the move, so applying a whole tick's displacement in one shot let a fast mover land past a 1-block wall/floor, which was then never examined. Creative sprint flight (21.78 b/s = **1.089 blocks/tick**) tunnelled reliably. **Rule:** movement code computes velocity only; `Player::tick` then integrates in `n = ceil(|v| / MAX_STEP)` equal sub-moves with **`MAX_STEP = 0.4`** blocks (well under `min(PLAYER_WIDTH, 1.0)`), resolving collisions after each. An axis stopped by a sub-step is dropped from the remaining delta; `on_ground` is OR-ed across sub-steps. `n == 1` at walking/sprinting speed, so normal movement is unchanged. `MAX_FALL_SPEED` (0.78 b/tick) is consequently **no longer a tunnelling guard** — it is now purely a feel constant (terminal velocity + fall-damage tuning) and may be re-tuned freely. **Swept crossing (Codex S8g-1 diff review, blocker 2, 2026-12-03).** A sub-move of up to 0.4 still crossed a thin box at the FAR side of a cell unseen: an east-facing door's panel (x 0.8125..1.0) was skipped by a leading face moving 0.81 → 1.083, because only the cell it ended in (x 1) was read. Each pass now also reads the cells the leading face (or the foot, or the head) crossed during the sub-move, with only the swept rule there: a box counts if the face started short of it (within `LAND_EPS`) and ends past it. Where no such box exists the result is bit-identical to before. This fixes the class for every speed (rope, sprint, creative flight, a fall onto a closed trapdoor or a snow layer), not only the rope's.
 
 **Swept landing (2026-09-06 — fixes the sprint-jump wall vault).** The Y pass runs first, so with a sub-move that applies all three axes at once it could see a horizontal penetration of a few millimetres that the X/Z passes were about to undo — and it accepted *any* box in the foot's cell with `pos.y < box.top` as ground, however far above the foot that top was. Sprint-jumping into a wall ≥2 blocks tall therefore snapped the player onto the wall top and walked them over it. **Two rules now gate the Y pass, both keyed on the pre-sub-move position `prev_pos` that `integrate_substepped` hands to `resolve_collisions`:** (1) *swept* — a falling player lands on a box only if the foot was at or above its top before the sub-move (`prev_foot_y >= box.top - LAND_EPS`, `LAND_EPS = 1e-3`), and symmetrically a rising player bonks a ceiling only if the head was at or below its underside; (2) *pre-move footprint* — the Y pass takes its horizontal extent from `prev_pos.x/z` (inset by `FOOT_INSET = 1e-3` so contact needs real overlap, not a float tie on a block face), i.e. it behaves as if Y were integrated before X/Z, which is what "resolve Y first" means. Only the foot HEIGHT comes from the post-move position. **Stuck-case exception:** if the hitbox was *already* intersecting that box at the start of the sub-move (spawned inside terrain, a block placed on the player, a teleport), the old unconditional push-out to the box top is kept, so "get out of a block you are inside" still works. **Only a buried body is lifted (playtest 2026-12-01 — "holding Space climbed up through the wall"):** the push-out to the top (and the stuck ceiling bonk) applies only when the body is buried: when no shallow sideways way out exists (`physics::wall_exit`: per overlapped box the shortest x or z step that clears it, each under half the body's width, 0.3, and under the lift onto that box's top, combined per axis so a corner takes both, into free space; a box the foot stands on within `LAND_EPS` does not count, and two boxes pushing opposite ways is squeezed, so buried). A body that leans into a wall instead takes that step out once per tick, before the sub-moves (`integrate_substepped`), so the passes never start inside a wall (they would hold it there, never resolving behind the sub-move's start). Before, any penetration of a wall column read as "stuck", so the body was put on top of the wall block at its foot, grounded, and each jump lifted it one more block: it climbed the wall. Test-pinned: `holding_jump_against_a_shaft_wall_never_climbs_it`, `a_body_standing_a_little_inside_a_shaft_wall_steps_out_and_walks_on`; `a_player_already_inside_a_block_is_still_pushed_out` is unchanged. Consequence, and the intended behaviour: arriving at a block's side with your feet below its top is a wall bump, not a free step up — a 1-block obstacle must be jumped (rail ramps excepted).
 
@@ -191,7 +191,7 @@ Collision uses **AABB (Axis-Aligned Bounding Box) vs voxel grid** intersection.
 - **Signs** are pass-through. Right-click (or placement) opens a text editor (`sign_ui`, gated like the chest UI); looking at a placed sign surfaces its text in the HUD (`hud_ui::draw_sign_text`). Text persists in `BlockEntityData::Sign`. Recipe: `OAK_SIGN` = 6 planks + 1 stick (→ 3).
 - **Item frames** are pass-through. Right-click an empty frame to mount the held hotbar item (one unit), right-click a filled frame to rotate it (8 steps), break to drop the framed item. Block items render on the frame; any item's name shows on look. Recipe: `ITEM_FRAME` = 8 sticks + 1 leather (→ 1).
 
-**Edge sneaking**: When sneaking, the player's bounding box is tested against the block grid at the next movement position. If the next position would place the player's centre beyond the edge of a solid block (i.e., they would walk off a ledge), horizontal movement is clamped. The player can peer over edges without falling. This is essential — experienced Minecraft players rely on sneak-edge mechanics for bridging (placing blocks while walking backward off an edge). **Bug fix (Tier 3 S8g-1, 2026-12-03):** the guard (`Player::ledge_guard`) tested support with the full half-width (0.3), but a landing needs `FOOT_INSET` (1 mm) of overlap, so a player sneaking into an edge crept until 0.0005 of the box was over the block and then dropped off (from x 56.65 toward an edge at 57.0, at step 23). The guard now uses the ground test's footprint (`PLAYER_WIDTH / 2 - FOOT_INSET`); pinned by `physics::tests::sneaking_into_an_edge_never_creeps_off_it`.
+**Edge sneaking**: When sneaking, the player's bounding box is tested against the block grid at the next movement position. If the next position would place the player's centre beyond the edge of a solid block (i.e., they would walk off a ledge), horizontal movement is clamped. The player can peer over edges without falling. This is essential — experienced Minecraft players rely on sneak-edge mechanics for bridging (placing blocks while walking backward off an edge). **Bug fix (Tier 3 S8g-1, 2026-12-03):** the guard (`Player::ledge_guard`) tested support with the full half-width (0.3), but a landing needs `FOOT_INSET` (1 mm) of overlap, so a player sneaking into an edge crept until 0.0005 of the box was over the block and then dropped off (from x 56.65 toward an edge at 57.0, at step 23). The guard now uses the ground test's footprint (`PLAYER_WIDTH / 2 - FOOT_INSET`); pinned by `physics::tests::sneaking_into_an_edge_never_creeps_off_it`. **Support is a box, and the corner counts (Codex S8g-1 diff review, 2026-12-03).** Support is a collision box under the footprint whose top lies within `SNEAK_STEP_DOWN` (0.6) below the feet, so the box the feet actually stand on counts: a bottom slab or a stair's lower tread (the old `floor(y) - 1` cell lookup read the cell under the slab, found air on a slab bridge and froze a sneaking body), a half-block step down is allowed and a whole block is not, as before. After the two per-axis checks the combined endpoint is checked too (an inner corner, supports at (x, z) = (0, 1) and (1, 0), keeps a support under each axis alone and none under both; the smaller part goes). Pinned by `sneaking_on_slabs_and_stair_treads_walks_them_and_stops_at_their_edge`, `sneaking_diagonally_into_an_inner_corner_never_drops_off` and, with a rope steering the body, `grapple_tests::the_rope_never_steers_a_sneaking_player_off_a_corner`.
 
 **Head bonking**: When jumping and hitting a solid block above, vertical velocity is immediately zeroed. No bounce, no upward carry. This matches Minecraft.
 
@@ -349,24 +349,68 @@ out lets go and refires). Noclip (Spectator) holds no rope. 2. The anchor holds 
 solid (sampled each step: a break and a re-place in one tick keeps the rope). 3. Reel, on the air path only (not on the
 ground, not flying, not in water, not on a ladder): Space alone `REEL_IN` 0.15/step (3 b/s), Shift alone `REEL_OUT`
 0.2/step, both or neither nothing; clamped 1..=26. The jump step from the ground does not reel. 4. The movement path,
-unchanged (its caps for guard, sighting and sprint stand). 5. The constraint (`grapple::constrain`): if moving would take
-the hand beyond the length, only the outward radial part of the velocity is removed (the tangent is kept exactly); in
-the air a stretched rope pulls back `min(stretch, PULL_MAX 0.25)` per step; on the ground it is a leash only (no pull, so
-it never drags a sneaking player over an edge), and the outward part is taken across the floor only (the horizontal
-direction from the anchor), so gravity along a slanted rope never slides a standing body toward the anchor; an attached airborne body moves at most `ROPE_CAP` 0.9 b/step (18 b/s,
-scaled uniformly). The sneak ledge guard runs again after the constraint (a deviation from the plan, which had the
-radial removal able to undo it). 6. Integrate. 7. The rope breaks when the hand ends more than `CUT_SLACK` 2.0 past the
-length (exactly 2.0 holds). 8. Fall: a step whose rope was taut zeroes `fall_distance` before the landing check, so a
-taut catch saves you (owner call 3); a slack rope saves nothing, and a fall after a release counts from the release.
+unchanged (its caps for guard, sighting and sprint stand). 5. The constraint (`grapple::constrain_step`). In the air the
+step may end the hand no further from the anchor than `max(length, r - PULL_MAX)` (`r` where the hand starts,
+`PULL_MAX` 0.25): an endpoint beyond that is moved back onto that sphere along its own radius (nothing sideways). So a
+swing never ends a step past its length and never gains energy on a neutral step, a stretched rope pulls the hand in at
+most 0.25 a step, and not at all when the body already moves in that fast. On the ground it is a leash across the floor
+only, with no pull: the horizontal step is held on the circle the rope allows at the hand's height (never closer to the
+anchor than the hand stands, so it never drags a sneaking player over an edge), and gravity's downward step, which the
+floor takes away, does not count. An attached airborne body moves at most `ROPE_CAP` 0.9 b/step (18 b/s, scaled
+uniformly). The sneak ledge guard runs again after the constraint (a deviation from the plan). **Fix (Codex S8g-1 diff
+review, major 1, 2026-12-03):** the first build removed only the outward radial part at the START of the step; a tangent
+step then lengthened the radius by its chord, and the next step's stretch pull added inward speed on top of any the body
+had, so a neutral swing could gain energy (`½|v|² + g·y` rose 0.017 on step three of the review's case) and end 0.31 past
+its length. Pinned by `grapple_tests::a_neutral_swing_never_gains_energy` (49 starts, 300 steps each, no step gains
+energy, no step ends past the length) and `taut_holds_the_endpoint_on_the_rope_along_its_radius`; on the ground by
+`a_slack_overhead_rope_never_brakes_a_ground_walk` (review major 2: the leash counted gravity's step and braked a slack
+walk). 6. Integrate. 7. The rope breaks when the hand ends more than `CUT_SLACK` 2.0 past the length (exactly 2.0
+holds). 8. Fall: a step whose rope **held the body up** (the constraint took downward speed away,
+`Constrained::held_up`) zeroes `fall_distance` before the landing check, so a taut catch saves you (owner call 3); a slack
+rope saves nothing, a taut rope pulling the body DOWN saves nothing, and a fall after a release counts from the release.
+**Fix (Codex S8g-1 diff review, blocker 1):** the first build forgave the fall on any taut step, so at terminal speed a
+hook fired at the floor with Space held on the last airborne step (the reel shortened the rope below the hand distance,
+and the stretch pull dragged the body down into the floor) erased a lethal fall. Pinned by
+`reeling_into_the_floor_never_erases_a_lethal_fall` (fire and reel on the last step, and fire one step earlier) and
+`only_a_rope_holding_the_body_up_is_a_catch`; `catch_arrests_without_damage` still holds.
 
-**Local authorisation.** A press is latched per seat by the frame path (`PlayerSlot::grapple_edge`) only in play, and
-taken by the first fixed step after it (kept over a zero-step frame, once in a catch-up frame). The step resolves it
-(`grapple::resolve_edge`): with a rope out it lets go; with none it fires if the seat may (hook in the off-hand, not
-seated, not dead, not Spectator, not joined). A rope on a seat that may not hold one is let go at the step and at every
-frame, so the hook leaving the off-hand and coming back between two steps stays cut. Also let go: death, respawn, mount,
-a night in bed, `/tp`, waypoints (command and map), trial and island moves, the Place-trial rewind, Spectator, world
-load / entry / start and handover adopt (`Player::cut_rope` beside each `reset_fall`). Q (the main item), damage and
-opening a screen keep it (owner call 5).
+**Thin panels at rope speed (Codex S8g-1 diff review, blocker 2).** The collision passes now sweep the cells a sub-move
+crossed, not only the cell its leading face ends in (§1.4 "Swept crossing"), so a slack-attached body at the 0.9 cap
+stops at a door panel at the far side of its cell instead of passing it. Pinned by
+`rope_speed_never_tunnels_an_east_facing_door` (the review's case: from x 0.51, leading face 0.81, panel 0.8125) and
+`rope_speed_never_tunnels_any_shaped_block` (every shaped solid, every meta, six directions, 64 start offsets).
+
+**Local authorisation.** A press is latched per seat by the frame path (`PlayerSlot::grapple_edge`) only in play, typed
+by what it meant (`grapple::Edge::Fire` with no rope out, `Edge::Release` with one), and taken by the first fixed step
+after it (kept over a zero-step frame, once in a catch-up frame). A frame's steps run BEFORE its input, so a press is
+taken by the next frame's first step (pinned by `game_harness_grapple_press_order_over_zero_and_due_step_frames`). The
+step takes it only if the seat is still in play then (`GameState::grapple_in_play`, the frame path's predicate: a screen
+opened later in the latching frame drops it), and resolves it (`grapple::resolve_edge`): a let-go lets go of a rope out
+and does nothing when the rope is already gone (it never comes back as a fire); a fire fires if no rope is out and the
+seat may (hook in the off-hand, not seated, not dead, not Spectator, not joined). The pause drops every pending press
+(`end_all_use_presses`). **Fix (Codex S8g-1 diff review, major 3):** a press survived the pause, an inventory opened in
+the same frame, and a night in bed taken in the same frame (whose release press then came back as a fire). Pinned by
+`game_harness_grapple_pending_press_does_not_survive_the_pause`, `..._press_with_the_inventory_opening_never_fires`,
+`..._release_press_and_a_night_in_bed_never_refire` and `grapple_tests::a_let_go_press_never_comes_back_as_a_fire`.
+
+**Cuts, committed at the transition (`PlayerSlot::let_go_grapple`: rope, pending press and drawn flight).** A rope on a
+seat that may not hold one is also let go at the step and at every frame. Let go at the commit itself: the hook leaving
+the off-hand through any local window commit (`GameState::grapple_hands_committed` after a click, a swap, a screen's open
+or close and the furnace, dispenser and chest clicks), a horse or cart mount at its acceptance, a death in the tick that
+kills (the `just_died` pass, so a landing after the step's physics never draws a dead body on a rope; dead seats draw no
+rope), the world exit (`leave_world`, for the retained seat), the island doorway's relocation before its save (a failed
+save keeps play on the island), respawn, a night in bed, `/tp`, waypoints (command and map), trial and island moves, the
+Place-trial rewind, Spectator, world load / entry / start and handover adopt. **Fix (Codex S8g-1 diff review, major 4):**
+these were sampled by the next frame or step, so a swap out and back between two samples kept the rope, and a mount, a
+death or a failed island leave drew or carried a rope for a frame. Pinned by
+`game_harness_grapple_offhand_swap_out_and_back_lets_go_at_the_swap`, `..._mounting_lets_go_at_the_acceptance`,
+`..._a_death_after_physics_lets_go_in_that_tick`, `..._world_exit_lets_go` and
+`game_harness_trials_island_failed_leave_lets_go_of_a_grapple_rope`. Q (the main item), damage and opening a screen
+keep it (owner call 5).
+
+**The live column (Codex S8g-1 diff review, major 5).** `grapple::column_loaded` is the LIVE column only: a column
+streamed out into the evicted store (its blocks still read through for the sims) holds no anchor and takes no shot.
+Pinned by `an_evicted_edited_column_holds_no_anchor_and_takes_no_shot`.
 
 **Disabled when joined (S8g-1).** A joined client never latches: a press shows "The grappling hook works in your own
 worlds for now." Nothing is on the wire: `PlayerIntent::from_input_packet` sets both edges false, so a joiner's server

@@ -2460,7 +2460,7 @@ impl super::GameState {
                         slot.player.pos = t;
                         slot.player.velocity = glam::Vec3::ZERO;
                         slot.player.reset_fall();
-                        slot.player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
+                        slot.let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
                     }
                 }
                 self.map_screen.open = false;
@@ -3936,7 +3936,7 @@ impl super::GameState {
         self.players[0].player.velocity = glam::Vec3::ZERO;
         // W2 — a trial start is a teleport, not a fall.
         self.players[0].player.reset_fall();
-        self.players[0].player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
+        self.players[0].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
         // Plant the finish beacon ONLY if its column has actually generated. For
         // a far course (cross-country / marathon) the finish is well outside the
         // loaded area at launch: surface_y would return the sea-level fallback
@@ -5669,6 +5669,35 @@ impl super::GameState {
         }
     }
 
+    /// Tier 3 S8g — is seat `pidx` in play for the grapple: its cursor captured, alive, not
+    /// seated, and no screen, chat, the Workshop, the skin painter or the Director over it.
+    /// Read by the frame path when a press is latched AND by the step that takes it (Codex
+    /// S8g-1 diff review, major 3: a screen opened later in the latching frame, after the
+    /// frame check, must still drop the press before the next frame's step).
+    pub(crate) fn grapple_in_play(&self, pidx: usize, cursor_captured: bool) -> bool {
+        let p = &self.players[pidx];
+        cursor_captured
+            && !p.combat.dead
+            && !p.seated()
+            && !self.seat_modal_open(pidx)
+            && !(pidx == 0 && self.p0_ui_modal_open())
+            && !self.world.is_workshop
+            && self.skin_paint.is_none()
+            && !self.director_active()
+    }
+
+    /// Tier 3 S8g — after a local window commit that can move the off-hand (a click, a swap,
+    /// an open or a close of a screen or a container): a rope whose hook is no longer in the
+    /// off-hand lets go here, at the commit (Codex S8g-1 diff review, major 4: a swap out and
+    /// back between two samples kept the rope).
+    pub(crate) fn grapple_hands_committed(&mut self, pidx: usize) {
+        if self.players[pidx].player.rope.is_some()
+            && !crate::grapple::is_hook(self.players[pidx].hands_items().1)
+        {
+            self.players[pidx].let_go_grapple();
+        }
+    }
+
     /// Tier 3 S8g — one frame of seat `pidx`'s grapple (plan §6, local half). A rope out on a
     /// seat that may no longer hold one is let go at once (so the hook leaving the off-hand and
     /// coming back between two steps stays cut). A press in play is latched for the next fixed
@@ -5681,18 +5710,11 @@ impl super::GameState {
             self.touch.grapple_shown = gate.off_hook;
         }
         if self.players[pidx].player.rope.is_some() && !gate.may_hold() {
-            self.players[pidx].player.cut_rope();
+            self.players[pidx].let_go_grapple();
         }
-        let in_play = intent.cursor_captured
-            && !gate.dead
-            && !gate.seated
-            && !self.seat_modal_open(pidx)
-            && !(pidx == 0 && self.p0_ui_modal_open())
-            && !self.world.is_workshop
-            && self.skin_paint.is_none()
-            && !self.director_active();
+        let in_play = self.grapple_in_play(pidx, intent.cursor_captured);
         if !in_play {
-            self.players[pidx].grapple_edge = false;
+            self.players[pidx].grapple_edge = None;
         }
         if !intent.grapple {
             return;
@@ -5701,7 +5723,7 @@ impl super::GameState {
         let main_hook = crate::grapple::is_hook(p.hands_items().0);
         let rope_out = p.player.rope.is_some();
         match crate::grapple::press_answer(in_play, gate.joined, rope_out, gate.off_hook, main_hook) {
-            crate::grapple::PressAnswer::Latch => self.players[pidx].grapple_edge = true,
+            crate::grapple::PressAnswer::Latch(edge) => self.players[pidx].grapple_edge = Some(edge),
             crate::grapple::PressAnswer::RefuseJoined => self.refuse_joined(crate::grapple::JOINED_TOAST),
             crate::grapple::PressAnswer::OffHandHint => {
                 self.toast = Some((crate::grapple::OFF_HAND_HINT.to_string(), Instant::now() + Duration::from_secs(2)));
@@ -5720,6 +5742,9 @@ impl super::GameState {
         // pt1124 (0.2.43) — pausing ends every spyglass look too.
         for pidx in 0..self.players.len() {
             self.end_spyglass_look(pidx);
+            // Tier 3 S8g (Codex S8g-1 diff review, major 3) — and drops a pending grapple
+            // press: one from before the menu never fires after Resume.
+            self.players[pidx].grapple_edge = None;
         }
     }
 
@@ -8436,6 +8461,9 @@ impl super::GameState {
         for (i, intent) in intents.iter().enumerate() {
             if i >= self.players.len() { break; }
             let grapple_gate = self.grapple_gate(i);
+            // Tier 3 S8g (Codex S8g-1 diff review, major 3) — a press is taken only by a seat
+            // still in play at its step (a screen opened after the latching frame's check).
+            let grapple_in_play = self.grapple_in_play(i, intent.cursor_captured);
             let slot = &mut self.players[i];
             // Off-hand release (slice 5) — count the raise: consecutive ticks the
             // shield has been held up (it blocks from `shield::RAISE_TICKS`).
@@ -8446,12 +8474,12 @@ impl super::GameState {
             // may. A rope on a seat that may not hold one (dead, seated, Spectator, joined, the
             // hook gone from the off-hand) is let go here, before the dead and seated steps.
             let (grapple_fire, grapple_release) = crate::grapple::resolve_edge(
-                std::mem::take(&mut slot.grapple_edge),
+                slot.grapple_edge.take().filter(|_| grapple_in_play),
                 slot.player.rope.is_some(),
                 grapple_gate,
             );
             if grapple_release {
-                slot.player.cut_rope();
+                slot.let_go_grapple();
             }
             slot.grapple_flight = slot.grapple_flight.saturating_sub(1);
             if slot.combat.dead {
@@ -9104,6 +9132,10 @@ impl super::GameState {
             // we only ever MOVE items (to a grave, to keep-inventory, or, as a
             // last resort, scatter); never destroy or charge.
             if self.players[i].combat.just_died {
+                // Tier 3 S8g (Codex S8g-1 diff review, major 4) — a death lets go of a grapple
+                // rope in the tick that kills, however late in it (a landing after the step's
+                // physics), before any frame draws the body.
+                self.players[i].let_go_grapple();
                 // W2 — no auto-respawn, so P1's death screen must be clickable:
                 // free the pointer. Native's `reconcile_native_cursor` would do
                 // it next frame anyway; on web this is the only release (it
@@ -9217,7 +9249,7 @@ impl super::GameState {
                 self.players[i].player.velocity = glam::Vec3::ZERO;
                 // W2 — a death mid-fall must not land at the spawn point.
                 self.players[i].player.reset_fall();
-                self.players[i].player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
+                self.players[i].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
                 // MP-A3 — a joiner's body is server-held: the server keeps it
                 // dead until it hears this choice, then respawns it at the
                 // spawn point it holds and says where (`Respawned`, applied in
@@ -10680,7 +10712,7 @@ impl super::GameState {
                                         slot.player.pos = glam::Vec3::new(ps.x, ps.y, ps.z);
                                         slot.player.velocity = glam::Vec3::ZERO;
                                         slot.player.reset_fall();
-                                        slot.player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
+                                        slot.let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
                                         slot.player.flying = false; // resume grounded (parity with native SAVE branch)
                                         slot.camera.yaw = ps.yaw;
                                         slot.camera.pitch = ps.pitch;
@@ -16038,6 +16070,9 @@ impl super::GameState {
                     .filter(|(t, _)| crate::riding::may_mount(&self.ecs, *t).is_ok())
                 {
                     self.players[pidx].riding = Some(target);
+                    // Tier 3 S8g — a seat lets go of a grapple rope at the acceptance (Codex
+                    // S8g-1 diff review, major 4), not at the next step's check.
+                    self.players[pidx].let_go_grapple();
                     // `Ridden`, and a fresh ride (the Nostrich winds up from a stop).
                     crate::riding::mount(&mut self.ecs, target, &mut self.players[pidx].ride);
                     self.fire_challenge(crate::scenario::ChallengeEvent::RideEntity);
@@ -17279,6 +17314,8 @@ impl super::GameState {
                                 // player's position + camera and gates physics /
                                 // input until the cart parks or the player jumps.
                                 self.players[pidx].riding = Some(cart_entity);
+                                // Tier 3 S8g — the seat lets go of a grapple rope here.
+                                self.players[pidx].let_go_grapple();
                                 crate::riding::mount(&mut self.ecs, cart_entity, &mut self.players[pidx].ride);
                                 self.fire_challenge(crate::scenario::ChallengeEvent::RideEntity);
                             }
@@ -18214,8 +18251,9 @@ impl super::GameState {
                             self.world.use_record.note_slept_at(self.night_calendar.tonight(), pos[0], pos[2]);
                             self.write_clock(7000, self.world_time_step);
                             self.players[pidx].spawn_pos = crate::item_actions::bed_spawn(pos);
-                            // Tier 3 S8g — a night in bed lets go of a grapple rope.
-                            self.players[pidx].player.cut_rope();
+                            // Tier 3 S8g — a night in bed lets go of a grapple rope, and drops a
+                            // press made in the same frame (Codex S8g-1 diff review, major 3).
+                            self.players[pidx].let_go_grapple();
                             let max = self.players[pidx].combat.max_health;
                             self.players[pidx].combat.heal(max);
                             self.players[pidx].place_cooldown = 16;
@@ -20162,7 +20200,7 @@ impl super::GameState {
             }
             // Tier 3 S8g — every local seat's grapple rope, from its off-hand to the
             // anchor, in every local viewport (peers' ropes are S8g-2).
-            for slot in &self.players {
+            for slot in self.players.iter().filter(|s| !s.combat.dead) {
                 let Some(rope) = slot.player.rope else { continue };
                 let hand = slot.player.eye_pos() - slot.camera.right() * 0.32 + slot.camera.forward() * 0.43
                     - glam::Vec3::Y * 0.42;
@@ -21878,6 +21916,8 @@ impl super::GameState {
                                 ).result == crate::window::ClickResult::Done,
                                 None => false,
                             };
+                            // Tier 3 S8g — a hook moved out of the off-hand lets go here.
+                            self.grapple_hands_committed(pidx);
                             // Trials coverage — taking a finished smelt from the
                             // output slot is "you smelted something", once
                             // something really moved (a full bag takes nothing).
@@ -21926,6 +21966,7 @@ impl super::GameState {
                                 &ctx,
                             );
                         }
+                        self.grapple_hands_committed(pidx); // Tier 3 S8g
                     }
                     if result.close_requested {
                         self.players[pidx].open_dispenser = None;
@@ -22032,6 +22073,7 @@ impl super::GameState {
                                 &ctx,
                             );
                         }
+                        self.grapple_hands_committed(pidx); // Tier 3 S8g
                         if let Some(before) = shelf_items {
                             shelf_items = self.local_shelf_items(chest_pos);
                             if let Some(after) = shelf_items {

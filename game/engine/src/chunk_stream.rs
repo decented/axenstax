@@ -477,7 +477,7 @@ impl super::GameState {
                     slot.player.pos = glam::Vec3::new(p_save.x, p_save.y, p_save.z);
                     slot.player.velocity = glam::Vec3::ZERO;
                     slot.player.reset_fall();
-                    slot.player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
+                    slot.let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
                     slot.camera.yaw = p_save.yaw;
                     slot.camera.pitch = p_save.pitch;
                     slot.combat.health = p_save.health;
@@ -765,7 +765,7 @@ impl super::GameState {
         self.players[0].player.pos = pos;
         self.players[0].player.velocity = glam::Vec3::ZERO;
         self.players[0].player.reset_fall();
-        self.players[0].player.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
+        self.players[0].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
         if self.joined_push_only {
             return;
         }

@@ -86,7 +86,7 @@ impl Command for GamemodeCommand {
         // Tier 3 S8g — Spectator holds no grapple rope (the noclip step lets go too).
         if mode == PlayMode::Spectator {
             for slot in ctx.players.iter_mut() {
-                slot.player.cut_rope();
+                slot.let_go_grapple();
             }
         }
         // Ledger: entering Creative is a one-way "ever creative" / breaks

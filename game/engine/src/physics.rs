@@ -68,6 +68,9 @@ pub(crate) const LAND_EPS: f32 = 1e-3;
 // contact needs a real millimetre of overlap rather than an exact hit on a block
 // face. Mirrors the 0.01 vertical inset the X/Z passes already use.
 pub(crate) const FOOT_INSET: f32 = 1e-3;
+// The deepest step down a sneaking body may take onto a lower box (blocks): a half block (a
+// slab's end onto the floor) is allowed, a whole block is not (Spec 05 §1, "Edge sneaking").
+const SNEAK_STEP_DOWN: f32 = 0.6;
 
 /// Number of collision sub-steps needed for a per-tick displacement of `speed`
 /// blocks: `ceil(speed / MAX_STEP)`, at least 1. Pure, so the rule is
@@ -259,12 +262,12 @@ impl Player {
 
         // S8g step 5, the constraint: a rope, not a rod. On the ground the sneak ledge guard
         // runs again after it, so the rope never undoes it.
-        let mut taut = false;
+        let mut held_up = false;
         if let Some(rope) = self.rope.as_mut() {
-            let (v, t) = crate::grapple::constrain(self.pos, self.velocity, rope, self.on_ground);
-            self.velocity = v;
-            rope.taut = t;
-            taut = t;
+            let c = crate::grapple::constrain_step(self.pos, self.velocity, rope, self.on_ground);
+            self.velocity = c.velocity;
+            rope.taut = c.taut;
+            held_up = c.held_up;
             if input.sneak && self.on_ground && !self.flying && !self.in_water {
                 self.ledge_guard(world, registry);
             }
@@ -285,8 +288,10 @@ impl Player {
             self.rope = None;
         }
 
-        // S8g step 8: a rope still out that pulled this step arrests the fall (owner call 3).
-        let caught = taut && self.rope.is_some();
+        // S8g step 8: a rope still out that held the body UP this step arrests the fall (owner
+        // call 3). A taut rope pulling it down (a reel into the floor) is no catch (Codex S8g-1
+        // diff review, blocker 1).
+        let caught = held_up && self.rope.is_some();
         self.track_fall(pre_y, world, mode, caught);
     }
 
@@ -295,9 +300,9 @@ impl Player {
     /// accumulates; touching ground (or splashing into water) emits a
     /// [`Landing`] and resets. The damage itself is `survival::fall_damage`.
     ///
-    /// Tier 3 S8g — `caught`: a taut rope held the body this step, so the fall so far is
-    /// forgotten before the landing check (a catch arrests a fall at any speed). A slack rope
-    /// is no catch.
+    /// Tier 3 S8g — `caught`: a taut rope held the body up this step (it took downward speed
+    /// away), so the fall so far is forgotten before the landing check (a catch arrests a fall at
+    /// any speed). A slack rope, or a taut one pulling the body down, is no catch.
     fn track_fall(&mut self, pre_y: f32, world: &World, mode: crate::play_mode::PlayMode, caught: bool) {
         if self.flying || mode.noclip() || self.in_water {
             self.fall_distance = 0.0;
@@ -583,20 +588,32 @@ impl Player {
     }
 
     /// #2 — the sneak ledge guard: zero each horizontal velocity component that would carry the
-    /// whole hitbox off every supporting block (per axis, so you can still slide along an edge).
+    /// whole hitbox off every supporting box (per axis, so you can still slide along an edge),
+    /// then check the two together (an inner corner can keep a support under each axis alone and
+    /// none under both: Codex S8g-1 diff review, major 2; the smaller part goes).
+    ///
+    /// Support is a collision box under the footprint whose top lies within
+    /// [`SNEAK_STEP_DOWN`] below the feet: the box the feet stand on, so a bottom slab or a
+    /// stair's lower tread counts (the old `floor(y) - 1` cell missed it, and froze a body on a
+    /// slab bridge), and a half-block step down is still allowed while a whole block is not.
     fn ledge_guard(&mut self, world: &World, registry: &BlockRegistry) {
         // The same footprint the ground test uses (`FOOT_INSET`): with the full half-width the
         // guard let the body stand on less than the millimetre of overlap a landing needs, so
         // a player sneaking into an edge crept 0.0005 over it and dropped off (Tier 3 S8g-1).
         let half_w = PLAYER_WIDTH / 2.0 - FOOT_INSET;
-        let support_y = self.pos.y.floor() as i32 - 1;
+        let foot = self.pos.y;
+        let low = foot - SNEAK_STEP_DOWN;
         let has_support = |x: f32, z: f32| {
-            let min_x = (x - half_w).floor() as i32;
-            let max_x = (x + half_w).floor() as i32;
-            let min_z = (z - half_w).floor() as i32;
-            let max_z = (z + half_w).floor() as i32;
-            (min_x..=max_x)
-                .any(|bx| (min_z..=max_z).any(|bz| world.is_solid(bx, support_y, bz, registry)))
+            let (x0, x1, z0, z1) = (x - half_w, x + half_w, z - half_w, z + half_w);
+            (low.floor() as i32..=(foot - 1e-4).floor() as i32).any(|by| {
+                (x0.floor() as i32..=x1.floor() as i32).any(|bx| {
+                    (z0.floor() as i32..=z1.floor() as i32).any(|bz| {
+                        world.collision_boxes_at(bx, by, bz, registry).iter().any(|b| {
+                            overlap_xz(x0, x1, z0, z1, b) && b.max[1] >= low && b.max[1] <= foot + LAND_EPS
+                        })
+                    })
+                })
+            })
         };
         let new_x = self.pos.x + self.velocity.x;
         let new_z = self.pos.z + self.velocity.z;
@@ -605,6 +622,16 @@ impl Player {
         }
         if !has_support(self.pos.x, new_z) {
             self.velocity.z = 0.0;
+        }
+        if self.velocity.x != 0.0
+            && self.velocity.z != 0.0
+            && !has_support(self.pos.x + self.velocity.x, self.pos.z + self.velocity.z)
+        {
+            if self.velocity.x.abs() < self.velocity.z.abs() {
+                self.velocity.x = 0.0;
+            } else {
+                self.velocity.z = 0.0;
+            }
         }
     }
 
@@ -694,11 +721,25 @@ impl Player {
             let pz1 = prev_pos.z + half_w - FOOT_INSET;
 
             if self.velocity.y < 0.0 {
-                // Falling — land on the highest box top beneath the feet.
+                // Falling — land on the highest box top beneath the feet. Codex S8g-1 diff
+                // review (blocker 2): the cells the foot CROSSED this sub-move are swept too
+                // (only the swept rule there), so a thin box at the bottom of a cell the foot
+                // passed (a trapdoor, a snow layer) is not skipped at speed.
                 let foot_y = self.pos.y.floor() as i32;
                 let mut best_top = f32::NEG_INFINITY;
                 for bx in min_x..=max_x {
                     for bz in min_z..=max_z {
+                        for by in (foot_y + 1)..=(prev_pos.y.floor() as i32) {
+                            for b in world.collision_boxes_at(bx, by, bz, registry) {
+                                if overlap_xz(px0, px1, pz0, pz1, &b)
+                                    && self.pos.y < b.max[1]
+                                    && prev_pos.y >= b.max[1] - LAND_EPS
+                                    && b.max[1] > best_top
+                                {
+                                    best_top = b.max[1];
+                                }
+                            }
+                        }
                         for b in world.collision_boxes_at(bx, foot_y, bz, registry) {
                             // SWEPT LANDING (2026-09-06): a falling player may
                             // only land on a box whose top the foot was at or
@@ -736,6 +777,18 @@ impl Player {
                 let mut best_bottom = f32::INFINITY;
                 for bx in min_x..=max_x {
                     for bz in min_z..=max_z {
+                        // The cells the head crossed this sub-move (swept rule only; blocker 2).
+                        for by in ((prev_pos.y + PLAYER_HEIGHT).floor() as i32)..head_y {
+                            for b in world.collision_boxes_at(bx, by, bz, registry) {
+                                if overlap_xz(px0, px1, pz0, pz1, &b)
+                                    && self.pos.y + PLAYER_HEIGHT > b.min[1]
+                                    && prev_pos.y + PLAYER_HEIGHT <= b.min[1] + LAND_EPS
+                                    && b.min[1] < best_bottom
+                                {
+                                    best_bottom = b.min[1];
+                                }
+                            }
+                        }
                         for b in world.collision_boxes_at(bx, head_y, bz, registry) {
                             // Symmetric swept rule: a rising player only bonks
                             // a box whose underside the head was at or below
@@ -782,9 +835,24 @@ impl Player {
 
             if self.velocity.x > 0.0 {
                 let edge_x = (self.pos.x + half_w).floor() as i32;
+                let prev_edge = prev.x + half_w;
                 let mut best_left = f32::INFINITY;
                 for by in min_y..=max_y {
                     for bz in min_z..=max_z {
+                        // Codex S8g-1 diff review (blocker 2): the cells the leading face
+                        // CROSSED this sub-move too, for a box face it started short of (a door
+                        // panel at the far side of a cell was skipped at rope speed).
+                        for cx in (prev_edge.floor() as i32)..edge_x {
+                            for b in world.collision_boxes_at(cx, by, bz, registry) {
+                                if overlap_yz(py0, py1, pz0, pz1, &b)
+                                    && self.pos.x + half_w > b.min[0]
+                                    && b.min[0] >= prev_edge - LAND_EPS
+                                    && b.min[0] < best_left
+                                {
+                                    best_left = b.min[0];
+                                }
+                            }
+                        }
                         for b in world.collision_boxes_at(edge_x, by, bz, registry) {
                             if overlap_yz(py0, py1, pz0, pz1, &b)
                                 && self.pos.x + half_w > b.min[0]
@@ -804,9 +872,22 @@ impl Player {
                 }
             } else if self.velocity.x < 0.0 {
                 let edge_x = (self.pos.x - half_w).floor() as i32;
+                let prev_edge = prev.x - half_w;
                 let mut best_right = f32::NEG_INFINITY;
                 for by in min_y..=max_y {
                     for bz in min_z..=max_z {
+                        // The crossed cells (blocker 2).
+                        for cx in (edge_x + 1)..=(prev_edge.floor() as i32) {
+                            for b in world.collision_boxes_at(cx, by, bz, registry) {
+                                if overlap_yz(py0, py1, pz0, pz1, &b)
+                                    && self.pos.x - half_w < b.max[0]
+                                    && b.max[0] <= prev_edge + LAND_EPS
+                                    && b.max[0] > best_right
+                                {
+                                    best_right = b.max[0];
+                                }
+                            }
+                        }
                         for b in world.collision_boxes_at(edge_x, by, bz, registry) {
                             if overlap_yz(py0, py1, pz0, pz1, &b)
                                 && self.pos.x - half_w < b.max[0]
@@ -838,9 +919,22 @@ impl Player {
 
             if self.velocity.z > 0.0 {
                 let edge_z = (self.pos.z + half_w).floor() as i32;
+                let prev_edge = prev.z + half_w;
                 let mut best_front = f32::INFINITY;
                 for by in min_y..=max_y {
                     for bx in min_x..=max_x {
+                        // The crossed cells (blocker 2).
+                        for cz in (prev_edge.floor() as i32)..edge_z {
+                            for b in world.collision_boxes_at(bx, by, cz, registry) {
+                                if overlap_xy(px0, px1, py0, py1, &b)
+                                    && self.pos.z + half_w > b.min[2]
+                                    && b.min[2] >= prev_edge - LAND_EPS
+                                    && b.min[2] < best_front
+                                {
+                                    best_front = b.min[2];
+                                }
+                            }
+                        }
                         for b in world.collision_boxes_at(bx, by, edge_z, registry) {
                             if overlap_xy(px0, px1, py0, py1, &b)
                                 && self.pos.z + half_w > b.min[2]
@@ -857,9 +951,22 @@ impl Player {
                 }
             } else if self.velocity.z < 0.0 {
                 let edge_z = (self.pos.z - half_w).floor() as i32;
+                let prev_edge = prev.z - half_w;
                 let mut best_back = f32::NEG_INFINITY;
                 for by in min_y..=max_y {
                     for bx in min_x..=max_x {
+                        // The crossed cells (blocker 2).
+                        for cz in (edge_z + 1)..=(prev_edge.floor() as i32) {
+                            for b in world.collision_boxes_at(bx, by, cz, registry) {
+                                if overlap_xy(px0, px1, py0, py1, &b)
+                                    && self.pos.z - half_w < b.max[2]
+                                    && b.max[2] <= prev_edge + LAND_EPS
+                                    && b.max[2] > best_back
+                                {
+                                    best_back = b.max[2];
+                                }
+                            }
+                        }
                         for b in world.collision_boxes_at(bx, by, edge_z, registry) {
                             if overlap_xy(px0, px1, py0, py1, &b)
                                 && self.pos.z - half_w < b.max[2]
@@ -2125,6 +2232,88 @@ mod mode_tests {
                 p.tick(&east, &cam, &world, &registry, PlayMode::Survival);
                 assert!(p.on_ground && p.pos.y == 64.0, "from {start}, step {i}: slipped off at x {}", p.pos.x);
             }
+        }
+    }
+
+    /// Codex S8g-1 diff review (minor): the sneak guard finds the box the feet stand on, so a
+    /// bridge of bottom slabs (or the lower tread of stairs) over a drop can be walked while
+    /// sneaking, and it still stops the body at the bridge's end and side. Before, the guard
+    /// read the cell under the slab (`floor(y) - 1`), found air everywhere and froze the body.
+    #[test]
+    fn sneaking_on_slabs_and_stair_treads_walks_them_and_stops_at_their_edge() {
+        use crate::block_shape::{self, BlockShape};
+        use crate::meta::{self, Facing};
+        let registry = BlockRegistry::new();
+        let mut cam = Camera::new(Vec3::ZERO, 1.0);
+        cam.yaw = -std::f32::consts::FRAC_PI_2; // forward = +X
+        let east = PlayerIntent { move_forward: 1.0, sneak: true, ..Default::default() };
+        let stair_m = meta::with_facing(0, Facing::North);
+        let step_box = block_shape::collision_aabbs(BlockShape::Stairs, stair_m)
+            .into_iter()
+            .find(|b| b.min[1] >= 0.5)
+            .expect("a stair has a step");
+        // On the tread, the body hangs over the side away from the step.
+        let stair_z = if step_box.min[2] <= 0.0 { 1.0 } else { 0.0 };
+        for (name, id, m, z) in [("slab", block::STONE_SLAB, meta::with_facing(0, Facing::Down), 0.5), ("stair tread", block::STONE_STAIRS, stair_m, stair_z)] {
+            let mut world = World::new();
+            for x in 0..=10 {
+                world.set_block(x, 63, 0, id);
+                world.set_meta((x, 63, 0), m);
+            }
+            let mut p = Player::new(Vec3::new(1.5, 63.6, z));
+            for _ in 0..3 {
+                p.tick(&PlayerIntent::default(), &cam, &world, &registry, PlayMode::Survival);
+            }
+            assert!(p.on_ground && p.pos.y == 63.5, "{name}: standing on the tread at {}", p.pos);
+            for i in 0..200 {
+                p.tick(&east, &cam, &world, &registry, PlayMode::Survival);
+                assert!(p.on_ground && p.pos.y == 63.5, "{name} step {i}: fell off at {}", p.pos);
+            }
+            assert!(p.pos.x > 10.5, "{name}: sneaking walked the bridge (to x {})", p.pos.x);
+            assert!(p.pos.x < 11.3, "{name}: and stopped at its end (x {})", p.pos.x);
+        }
+        // A half-block step down (a slab's end onto the floor) is still allowed while sneaking,
+        // as before; a whole block down is not (the edge tests above).
+        let mut world = World::new();
+        for x in -2..=8 {
+            for z in -2..=2 {
+                world.set_block(x, 63, z, block::STONE);
+            }
+        }
+        for x in -2..=2 {
+            world.set_block(x, 64, 0, block::STONE_SLAB);
+            world.set_meta((x, 64, 0), meta::with_facing(0, Facing::Down));
+        }
+        let mut p = Player::new(Vec3::new(0.5, 64.6, 0.5));
+        for _ in 0..3 {
+            p.tick(&PlayerIntent::default(), &cam, &world, &registry, PlayMode::Survival);
+        }
+        assert_eq!(p.pos.y, 64.5, "on the slab");
+        for _ in 0..120 {
+            p.tick(&east, &cam, &world, &registry, PlayMode::Survival);
+        }
+        assert!(p.pos.x > 4.0 && p.pos.y == 64.0, "stepped down half a block onto the floor: {}", p.pos);
+    }
+
+    /// Codex S8g-1 diff review, major 2: an inner corner (supports at (x, z) = (0, 1) and
+    /// (1, 0)) walked diagonally while sneaking. Each axis alone keeps a support under the feet;
+    /// the two together lose both, so the guard must check the combined endpoint too.
+    #[test]
+    fn sneaking_diagonally_into_an_inner_corner_never_drops_off() {
+        let registry = BlockRegistry::new();
+        let mut world = World::new();
+        world.set_block(0, 63, 1, block::STONE);
+        world.set_block(1, 63, 0, block::STONE);
+        let mut cam = Camera::new(Vec3::ZERO, 1.0);
+        // forward = (+X, +Z) diagonal: yaw so that forward is (1, 0, 1)/sqrt 2.
+        let d = Vec3::new(1.0, 0.0, 1.0).normalize();
+        cam.yaw = (-d.x).atan2(-d.z);
+        let diag = PlayerIntent { move_forward: 1.0, sneak: true, ..Default::default() };
+        let mut p = Player::new(Vec3::new(1.28, 64.0, 1.285));
+        p.on_ground = true;
+        for i in 0..80 {
+            p.tick(&diag, &cam, &world, &registry, PlayMode::Survival);
+            assert!(p.on_ground && p.pos.y == 64.0, "step {i}: dropped off the corner at {}", p.pos);
         }
     }
 

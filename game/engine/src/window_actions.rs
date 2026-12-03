@@ -54,6 +54,12 @@ impl GameState {
     }
 
     pub(crate) fn apply_window_click(&mut self, pidx: usize, click: &WindowClick) -> ClickResult {
+        let result = self.apply_window_click_inner(pidx, click);
+        // Tier 3 S8g — a hook moved out of the off-hand lets go at this commit.
+        self.grapple_hands_committed(pidx);
+        result
+    }
+    fn apply_window_click_inner(&mut self, pidx: usize, click: &WindowClick) -> ClickResult {
         if self.pack_window_frozen(pidx) { return ClickResult::Refused; }
         if pidx == 0 && self.remote_client.as_ref().is_some_and(|r| !r.personal_ready()) { return ClickResult::Refused; }
         if !self.strict_window_connection() {
@@ -69,6 +75,11 @@ impl GameState {
     /// cursor go back to the bag. In Strict a reserved action, and nothing
     /// at all while the window is frozen (the one gate).
     pub(crate) fn close_crafting(&mut self, pidx: usize) -> CraftClose {
+        let closed = self.close_crafting_inner(pidx);
+        self.grapple_hands_committed(pidx); // Tier 3 S8g
+        closed
+    }
+    fn close_crafting_inner(&mut self, pidx: usize) -> CraftClose {
         if self.strict_window_frozen(pidx) { return CraftClose::Frozen; }
         let closed = if !self.strict_window_connection() {
             let p = &mut self.players[pidx];
@@ -94,6 +105,11 @@ impl GameState {
         }
     }
     pub(crate) fn force_close_crafting(&mut self, pidx: usize, new_tick: bool) -> bool {
+        let closed = self.force_close_crafting_inner(pidx, new_tick);
+        self.grapple_hands_committed(pidx); // Tier 3 S8g
+        closed
+    }
+    fn force_close_crafting_inner(&mut self, pidx: usize, new_tick: bool) -> bool {
         // The one gate, before the pacing: a frozen window's tries are not refusals.
         if self.strict_window_frozen(pidx) { return false; }
         if !self.strict_window_connection() {
@@ -119,6 +135,7 @@ impl GameState {
         let p = &mut self.players[pidx];
         if !self.remote_client.as_ref().is_some_and(|r| r.inventory_mode == InventoryMode::Strict) {
             p.crafting_ui.open_crafting(table, &mut p.inventory, &mut p.armour_slots, &mut p.offhand);
+            self.grapple_hands_committed(pidx); // Tier 3 S8g
             return;
         }
         let result = p.crafting_ui.open_joined(self.remote_client.as_mut().expect("strict connection"), table, &mut p.inventory, &mut p.armour_slots, &mut p.offhand, &self.registry);
@@ -141,6 +158,11 @@ impl GameState {
     /// action is reserved before the mirror or the window changes; a failed
     /// reservation changes nothing (`Refused`).
     pub(crate) fn apply_shared_container_click(&mut self, pidx: usize, mirror: &mut crate::container_window::SharedContainer, click: &crate::container_window::ContainerClick, ctx: &ClickCtx) -> crate::container_window::ContainerApplied {
+        let applied = self.apply_shared_container_click_inner(pidx, mirror, click, ctx);
+        self.grapple_hands_committed(pidx); // Tier 3 S8g
+        applied
+    }
+    fn apply_shared_container_click_inner(&mut self, pidx: usize, mirror: &mut crate::container_window::SharedContainer, click: &crate::container_window::ContainerClick, ctx: &ClickCtx) -> crate::container_window::ContainerApplied {
         let refused = || crate::container_window::ContainerApplied { result: ClickResult::Refused, touched: Vec::new() };
         if self.pack_window_frozen(pidx) { return refused(); }
         if let Some(session) = mirror.pack_session {
@@ -161,6 +183,10 @@ impl GameState {
     /// Player `pidx`'s shared container screen closed: a `Close` click (a
     /// reserved action in Strict).
     pub(crate) fn close_shared_container(&mut self, pidx: usize) {
+        self.close_shared_container_inner(pidx);
+        self.grapple_hands_committed(pidx); // Tier 3 S8g
+    }
+    fn close_shared_container_inner(&mut self, pidx: usize) {
         if self.players[pidx].shared_container.as_ref().is_some_and(|mirror| mirror.pack_session.is_some()) { self.request_pack_close(pidx); return; }
         if self.pack_window_frozen(pidx) { return; }
         let p = &mut self.players[pidx];

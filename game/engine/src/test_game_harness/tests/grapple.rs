@@ -107,18 +107,18 @@ fn game_harness_grapple_standalone_hang_place_and_break_while_suspended() {
 fn game_harness_grapple_edges() {
     let (mut hg, _) = rigged("harness-grapple-edges", PlayMode::Survival);
     aim_up(&mut hg);
-    hg.state.players[0].grapple_edge = true;
+    latch_fire(&mut hg);
     hg.ticks(3);
     assert!(hg.state.players[0].player.rope.is_some(), "edge_consumed_once_in_catchup_frame");
-    assert!(!hg.state.players[0].grapple_edge);
+    assert!(!latched(&hg));
     // A screen drops a latched edge: E opens the inventory.
-    hg.state.players[0].grapple_edge = true;
+    latch_fire(&mut hg);
     hg.state.input.key_pressed(KeyCode::KeyE);
     hg.frames(1);
     hg.state.input.key_released(KeyCode::KeyE);
     hg.frames(1);
     assert!(hg.state.players[0].crafting_ui.open);
-    assert!(!hg.state.players[0].grapple_edge, "a screen drops the edge");
+    assert!(!latched(&hg), "a screen drops the edge");
     assert!(hg.state.players[0].player.rope.is_some(), "a screen keeps the rope");
     hg.state.input.key_pressed(KeyCode::KeyE);
     hg.frames(1);
@@ -126,11 +126,11 @@ fn game_harness_grapple_edges() {
     hg.state.capture_cursor();
     hg.frames(1);
     // Death drops the edge and the rope.
-    hg.state.players[0].grapple_edge = true;
+    latch_fire(&mut hg);
     hg.state.players[0].combat.take_damage(1000.0);
     hg.ticks(2);
     assert!(hg.state.players[0].combat.dead);
-    assert!(!hg.state.players[0].grapple_edge, "edge_discarded_on_death");
+    assert!(!latched(&hg), "edge_discarded_on_death");
     assert_eq!(hg.state.players[0].player.rope, None, "death lets go");
     assert!(hg.state.players[0].combat.request_respawn());
     hg.ticks(2);
@@ -141,7 +141,7 @@ fn game_harness_grapple_edges() {
     hg.state.capture_cursor();
     aim_up(&mut hg);
     press_g(&mut hg);
-    assert!(!hg.state.players[0].grapple_edge);
+    assert!(!latched(&hg));
     let toast = hg.state.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
     assert_eq!(toast, crate::grapple::OFF_HAND_HINT);
 }
@@ -154,7 +154,7 @@ fn game_harness_grapple_cuts() {
     let (mut hg, feet) = rigged("harness-grapple-cuts", PlayMode::Survival);
     let fire = |hg: &mut HeadlessGame| {
         aim_up(hg);
-        hg.state.players[0].grapple_edge = true;
+        latch_fire(hg);
         hg.ticks(1);
         assert!(hg.state.players[0].player.rope.is_some(), "hooked");
     };
@@ -184,4 +184,218 @@ fn game_harness_grapple_cuts() {
     hg.state.players[0].start_at(at);
     assert_eq!(hg.state.players[0].player.rope, None, "a teleport lets go");
     let _ = feet;
+}
+
+// ── Codex S8g-1 diff review (2026-12-03): pending presses and committed cuts ───────────────
+
+/// Latch a fire on seat 0, as a press in play does (`frame_grapple`).
+fn latch_fire(hg: &mut HeadlessGame) {
+    hg.state.players[0].grapple_edge = Some(crate::grapple::Edge::Fire);
+}
+
+/// Is a press latched on seat 0?
+fn latched(hg: &HeadlessGame) -> bool {
+    hg.state.players[0].grapple_edge.is_some()
+}
+
+/// One real frame that runs no fixed step (the accumulator just emptied).
+fn zero_step_frame(hg: &mut HeadlessGame) {
+    hg.state.tick_accumulator = std::time::Duration::ZERO;
+    hg.state.last_tick = web_time::Instant::now();
+    hg.frames(1);
+}
+
+/// One real frame with exactly one fixed step due: its step runs BEFORE the frame's input.
+fn due_step_frame(hg: &mut HeadlessGame) {
+    hg.state.tick_accumulator = crate::TICK_DURATION;
+    hg.state.last_tick = web_time::Instant::now();
+    hg.frames(1);
+}
+
+/// Hook the ceiling cell above the feet (a latched fire and one step).
+fn hooked(hg: &mut HeadlessGame) {
+    aim_up(hg);
+    latch_fire(hg);
+    hg.ticks(1);
+    assert!(hg.state.players[0].player.rope.is_some(), "hooked");
+}
+
+/// The order a press meets the steps in, pinned with zero-step and due-step frames: a press
+/// is latched by the frame path AFTER that frame's steps, kept over a zero-step frame, and
+/// taken by the first step of the next frame that has one.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_press_order_over_zero_and_due_step_frames() {
+    let (mut hg, _) = rigged("harness-grapple-order", PlayMode::Survival);
+    aim_up(&mut hg);
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    due_step_frame(&mut hg);
+    hg.state.input.key_released(KeyCode::KeyG);
+    assert!(hg.state.players[0].player.rope.is_none(), "the frame's own step ran before the press");
+    assert!(latched(&hg), "the press is latched after the step");
+    zero_step_frame(&mut hg);
+    assert!(hg.state.players[0].player.rope.is_none() && latched(&hg), "kept over a zero-step frame");
+    due_step_frame(&mut hg);
+    assert!(hg.state.players[0].player.rope.is_some(), "the next step fires");
+    assert!(!latched(&hg), "taken once");
+}
+
+/// Review major 3: a press latched on a zero-step frame, then the pause, then Resume. The
+/// press must not survive the pause and fire after it.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_pending_press_does_not_survive_the_pause() {
+    let (mut hg, _) = rigged("harness-grapple-pause", PlayMode::Survival);
+    aim_up(&mut hg);
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    zero_step_frame(&mut hg);
+    hg.state.input.key_released(KeyCode::KeyG);
+    assert!(latched(&hg), "the press is latched");
+    hg.state.mode = crate::GameMode::Paused { confirm_quit: false, confirm_creative: false };
+    hg.frames(2);
+    hg.state.mode = crate::GameMode::Playing;
+    hg.state.capture_cursor();
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert_eq!(hg.state.players[0].player.rope, None, "a press from before the pause fired after it");
+    assert!(!latched(&hg));
+}
+
+/// Review major 3: G and E in the same zero-step frame. The press is latched before the
+/// inventory opens; the next frame's step must not fire behind the open inventory.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_press_with_the_inventory_opening_never_fires() {
+    let (mut hg, _) = rigged("harness-grapple-inventory", PlayMode::Survival);
+    aim_up(&mut hg);
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.input.key_pressed(KeyCode::KeyE);
+    zero_step_frame(&mut hg);
+    hg.state.input.key_released(KeyCode::KeyG);
+    hg.state.input.key_released(KeyCode::KeyE);
+    assert!(hg.state.players[0].crafting_ui.open, "the inventory opened");
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert_eq!(hg.state.players[0].player.rope, None, "the hook fired behind the inventory");
+    assert!(!latched(&hg));
+}
+
+/// Review major 3: at night, G (to let go) and a right-click on a bed in the same frame. The
+/// night in bed lets go; the surviving release press must not come back as a fire.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_release_press_and_a_night_in_bed_never_refire() {
+    let (mut hg, feet) = rigged("harness-grapple-bed", PlayMode::Survival);
+    hooked(&mut hg);
+    hg.ticks(5);
+    let bed = [feet[0] + 1, feet[1], feet[2]];
+    hg.state.world.set_block(bed[0], bed[1], bed[2], block::BED);
+    let step = hg.state.world_time_step;
+    hg.state.write_clock(0, step);
+    assert!(crate::item_actions::is_night(&hg.state.world, hg.state.world_time), "night");
+    aim_at(&mut hg, glam::Vec3::new(bed[0] as f32 + 0.5, bed[1] as f32 + 0.3, bed[2] as f32 + 0.5));
+    hg.state.players[0].place_cooldown = 0;
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.input.mouse_button_pressed(MouseButton::Right);
+    zero_step_frame(&mut hg);
+    hg.state.input.key_released(KeyCode::KeyG);
+    hg.state.input.mouse_button_released(MouseButton::Right);
+    let toast = hg.state.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.contains("Good morning"), "slept (the case is live): {toast:?}");
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert_eq!(hg.state.players[0].player.rope, None, "the release press came back as a fire");
+    assert!(!latched(&hg));
+    // With no rope out: G (a fire) and the bed in the same frame. The night in bed drops the
+    // press; it never fires after waking.
+    hg.state.write_clock(0, step);
+    hg.state.players[0].place_cooldown = 0;
+    hg.state.toast = None;
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.input.mouse_button_pressed(MouseButton::Right);
+    zero_step_frame(&mut hg);
+    hg.state.input.key_released(KeyCode::KeyG);
+    hg.state.input.mouse_button_released(MouseButton::Right);
+    let toast = hg.state.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.contains("Good morning"), "slept again (the case is live): {toast:?}");
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert_eq!(hg.state.players[0].player.rope, None, "a fire pressed with the bed fired after waking");
+    assert!(!latched(&hg));
+}
+
+/// Review major 4: the hook swapped out of the off-hand and back through the window path,
+/// with no frame or step between: the rope is let go at the swap itself.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_offhand_swap_out_and_back_lets_go_at_the_swap() {
+    let (mut hg, _) = rigged("harness-grapple-swap", PlayMode::Survival);
+    hooked(&mut hg);
+    let swap = crate::window::WindowClick::SwapHands { slot: 0 };
+    assert_eq!(hg.state.apply_window_click(0, &swap), crate::window::ClickResult::Done);
+    assert_eq!(hg.state.apply_window_click(0, &swap), crate::window::ClickResult::Done);
+    assert!(crate::grapple::is_hook(hg.state.players[0].hands_items().1), "the hook is back in the off-hand");
+    assert_eq!(hg.state.players[0].player.rope, None, "a hook that left the off-hand let go");
+}
+
+/// Review major 4: mounting a horse lets go at the acceptance, in the frame it happens (not
+/// at the next step's check, after a frame drawn with a rope from a seated body).
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_mounting_lets_go_at_the_acceptance() {
+    let (mut hg, feet) = rigged("harness-grapple-mount", PlayMode::Survival);
+    hooked(&mut hg);
+    hg.state.players[0].inventory.set_slot(0, None);
+    let at = glam::Vec3::new(feet[0] as f32 + 1.8, feet[1] as f32, feet[2] as f32 + 0.5);
+    crate::entity::spawn_mob(&mut hg.state.ecs, crate::mob::MobType::Horse, at);
+    aim_at(&mut hg, at + glam::Vec3::Y * 0.9);
+    hg.state.players[0].place_cooldown = 0;
+    hg.state.input.mouse_button_pressed(MouseButton::Right);
+    zero_step_frame(&mut hg);
+    hg.state.input.mouse_button_released(MouseButton::Right);
+    assert!(hg.state.players[0].riding.is_some(), "mounted (the case is live)");
+    assert_eq!(hg.state.players[0].player.rope, None, "the mount let go");
+}
+
+/// Review major 4: a death after the step's physics (a lethal landing on a slack rope) lets
+/// go in the tick that kills, before any frame draws the body.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_a_death_after_physics_lets_go_in_that_tick() {
+    let (mut hg, feet) = rigged("harness-grapple-death", PlayMode::Survival);
+    let (x, z) = (feet[0] + 1, feet[2]);
+    for y in feet[1]..feet[1] + 44 {
+        hg.state.world.set_block(x, y, z, block::AIR);
+    }
+    let p = &mut hg.state.players[0];
+    p.player.pos = glam::Vec3::new(x as f32 + 0.5, feet[1] as f32 + 40.0, z as f32 + 0.5);
+    p.player.velocity = glam::Vec3::ZERO;
+    p.player.rope = Some(crate::grapple::Rope {
+        cell: glam::IVec3::new(feet[0] + 3, feet[1] + 11, feet[2]),
+        face: 1,
+        length: crate::grapple::MAX_LEN,
+        taut: false,
+    });
+    for _ in 0..80 {
+        hg.ticks(1);
+        if hg.state.players[0].combat.dead {
+            break;
+        }
+        assert!(hg.state.players[0].player.rope.is_some_and(|r| !r.taut), "slack all the way down");
+    }
+    assert!(hg.state.players[0].combat.dead, "the landing kills");
+    assert_eq!(hg.state.players[0].player.rope, None, "the dying tick let go");
+}
+
+/// Review major 4: leaving the world lets go of the rope and drops a pending press in the
+/// retained seat.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_world_exit_lets_go() {
+    let (mut hg, _) = rigged("harness-grapple-exit", PlayMode::Survival);
+    hooked(&mut hg);
+    latch_fire(&mut hg);
+    assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
+    assert_eq!(hg.state.players[0].player.rope, None, "the exit let go");
+    assert!(!latched(&hg), "the exit dropped the press");
 }

@@ -2245,7 +2245,7 @@ impl GameState {
             }
             // Tier 3 S8g — Spectator holds no grapple rope.
             if mode == crate::play_mode::PlayMode::Spectator {
-                p.player.cut_rope();
+                p.let_go_grapple();
             }
         }
     }

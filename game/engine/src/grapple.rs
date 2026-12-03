@@ -74,12 +74,13 @@ impl Rope {
     }
 }
 
-/// Does the world hold the chunk column of `(x, z)` (live, or read through from the evicted
-/// store)? An unloaded cell reads as air, which is no evidence, so it stops the ray as a miss and
-/// lets an anchor go.
+/// Does the world hold the chunk column of `(x, z)` LIVE? An unloaded cell reads as air, which is
+/// no evidence, so it stops the ray as a miss and lets an anchor go. A column streamed out into
+/// the evicted store is not live either, though its blocks still read through for the sims
+/// (Codex S8g-1 diff review, major 5: an anchor in it was held on an invisible block).
 pub fn column_loaded(world: &World, x: i32, z: i32) -> bool {
     let (cx, cz) = (x.div_euclid(crate::chunk::CHUNK_SIZE as i32), z.div_euclid(crate::chunk::CHUNK_SIZE as i32));
-    world.column_holds_blocks(cx, cz) || world.is_column_evicted(cx, cz)
+    world.column_holds_blocks(cx, cz) && !world.is_column_evicted(cx, cz)
 }
 
 /// Fire the hook from the eye along `look` (plan §2). The ray passes air, water, smoke, torches,
@@ -117,55 +118,78 @@ pub fn reel(length: f32, jump_held: bool, sneak: bool) -> f32 {
     }
 }
 
-/// Step 5: the rope on this step's velocity, after the movement path. Returns the new velocity and
-/// whether the rope was taut (an outward part removed, or a pull added).
+/// What the rope did to one step's velocity ([`constrain_step`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Constrained {
+    /// The velocity after the rope (and, in the air, the [`ROPE_CAP`]).
+    pub velocity: Vec3,
+    /// The rope changed the step: it held the hand at its length, or pulled it in.
+    pub taut: bool,
+    /// A genuine catch: the rope took downward speed away (it held the body UP). Only this
+    /// arrests a fall (owner call 3). A rope pulling the body down (an anchor below the hand, a
+    /// reel into the floor) is taut but no catch (Codex S8g-1 diff review, blocker 1).
+    pub held_up: bool,
+}
+
+/// Step 5: the rope on this step's velocity, after the movement path (a rope, not a rod).
 ///
-/// - Moving the hand beyond the rope's length removes only the outward radial part, so the
-///   tangential part is kept exactly and nothing sideways is added. On the ground only the
-///   outward part across the floor is removed (gravity along a slanted rope never slides the
-///   body toward the anchor).
-/// - A stretched rope in the air pulls the body back, at most [`PULL_MAX`] a step. On the ground
-///   it is a leash only, with no pull, so it never drags a sneaking player over an edge.
+/// - In the air the step may end the hand no further from the anchor than the rope allows:
+///   `max(length, r - PULL_MAX)`, where `r` is where the hand starts. An endpoint beyond that is
+///   moved back onto that sphere along its own radius (the change is along the rope only,
+///   nothing sideways). So a swing never ends a step past its length and never gains energy on
+///   a neutral step (Codex review, major 1: removing only the outward part at the START let a
+///   tangent step lengthen the radius, which the next step's pull then paid back as energy);
+///   a stretched rope pulls the hand in at most [`PULL_MAX`] a step, and not at all when the
+///   body is already moving in fast enough.
+/// - On the ground it is a leash across the floor only, with no pull: the horizontal step is
+///   held on the circle the rope allows at the hand's height (never closer to the anchor than
+///   it stands), so it never drags a sneaking player over an edge. Gravity's downward step,
+///   which the floor takes away, does not count (review major 2: an overhead slack rope braked
+///   a ground walk).
 /// - An attached body in the air moves at most [`ROPE_CAP`] a step (scaled uniformly). The cap
 ///   never raises the movement path's own caps.
-pub fn constrain(foot: Vec3, velocity: Vec3, rope: &Rope, on_ground: bool) -> (Vec3, bool) {
+pub fn constrain_step(foot: Vec3, velocity: Vec3, rope: &Rope, on_ground: bool) -> Constrained {
     let anchor = rope.anchor();
     let h = foot + HAND;
-    let d = h - anchor;
-    let r = d.length();
+    let r = (h - anchor).length();
     let mut v = velocity;
     let mut taut = false;
-    if r >= 1e-4 {
-        let n = d / r;
-        // On the ground the leash works across the floor only: removing the outward part of
-        // gravity along a slanted rope would slide the body toward the anchor.
-        let flat = Vec3::new(d.x, 0.0, d.z);
-        let leash = if !on_ground {
-            Some(n)
-        } else if flat.length() >= 1e-4 {
-            Some(flat / flat.length())
-        } else {
-            None
-        };
-        if let Some(n) = leash {
-            let out = v.dot(n);
-            if (h + v - anchor).length() > rope.length && out > 0.0 {
-                v -= n * out;
-                taut = true;
-            }
+    if on_ground {
+        // The leash never pulls in and never lets the hand further out than it stands.
+        let limit = rope.length.max(r);
+        let e = h + Vec3::new(v.x, 0.0, v.z) - anchor;
+        let flat = glam::Vec2::new(e.x, e.z);
+        if e.length() > limit && flat.length() > 1e-6 {
+            let room = (limit * limit - e.y * e.y).max(0.0).sqrt();
+            let held = flat * (room / flat.length());
+            v.x = anchor.x + held.x - h.x;
+            v.z = anchor.z + held.y - h.z;
+            taut = true;
         }
-        if r > rope.length && !on_ground {
-            v -= n * (r - rope.length).min(PULL_MAX);
+    } else {
+        let limit = rope.length.max(r - PULL_MAX);
+        let e = h + v - anchor;
+        let le = e.length();
+        if le > limit && le > 1e-6 {
+            v = anchor + e * (limit / le) - h;
             taut = true;
         }
     }
+    let held_up = taut && v.y > velocity.y;
     if !on_ground {
         let s = v.length();
         if s > ROPE_CAP {
             v *= ROPE_CAP / s;
         }
     }
-    (v, taut)
+    Constrained { velocity: v, taut, held_up }
+}
+
+/// [`constrain_step`]'s velocity and taut flag (the tests' shorthand).
+#[cfg(test)]
+pub fn constrain(foot: Vec3, velocity: Vec3, rope: &Rope, on_ground: bool) -> (Vec3, bool) {
+    let c = constrain_step(foot, velocity, rope, on_ground);
+    (c.velocity, c.taut)
 }
 
 /// Step 7: how far the hand stands past the rope's length after the move (negative when slack).
@@ -183,11 +207,20 @@ pub fn is_hook(item: Option<&crate::item::Item>) -> bool {
     matches!(item, Some(crate::item::Item::Tool(t)) if t.tool_type == crate::crafting::ToolType::GrapplingHook)
 }
 
+/// A latched press, typed by what it meant when it was pressed: a fire (no rope out) or a
+/// let-go (a rope out). A let-go whose rope something else took first (a night in bed, a
+/// death, a seat) does nothing; it never comes back as a fire (Codex S8g-1 diff review, major 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Fire,
+    Release,
+}
+
 /// What a grapple press (G, the touch button, D-pad up) does in the frame path (plan §6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressAnswer {
     /// Kept for the next step, which fires or lets go.
-    Latch,
+    Latch(Edge),
     /// S8g-1: a joined client never fires; it says why and does nothing else.
     RefuseJoined,
     /// The hook is only in the main hand: it says where it goes.
@@ -209,8 +242,10 @@ pub fn press_answer(gameplay: bool, joined: bool, rope_out: bool, off_hook: bool
         PressAnswer::Ignore
     } else if joined {
         PressAnswer::RefuseJoined
-    } else if rope_out || off_hook {
-        PressAnswer::Latch
+    } else if rope_out {
+        PressAnswer::Latch(Edge::Release)
+    } else if off_hook {
+        PressAnswer::Latch(Edge::Fire)
     } else if main_hook {
         PressAnswer::OffHandHint
     } else {
@@ -235,15 +270,16 @@ impl SeatGate {
     }
 }
 
-/// Resolve a seat's latched edge at the step it is consumed: `(fire, release)`. With a rope out
-/// the edge lets go; with none it fires if the seat may. A rope out on a seat that may no longer
-/// hold one (the hook left the off-hand, a seat, death, Spectator, a join) is let go whether or
-/// not an edge waits.
-pub fn resolve_edge(latched: bool, rope_out: bool, gate: SeatGate) -> (bool, bool) {
+/// Resolve a seat's latched edge at the step it is consumed: `(fire, release)`. A let-go edge
+/// lets go of a rope out, and does nothing when the rope is already gone; a fire edge fires
+/// when no rope is out and the seat may. A rope out on a seat that may no longer hold one (the
+/// hook left the off-hand, a seat, death, Spectator, a join) is let go whether or not an edge
+/// waits. The caller drops the edge first when the seat is not in play at the step.
+pub fn resolve_edge(latched: Option<Edge>, rope_out: bool, gate: SeatGate) -> (bool, bool) {
     if rope_out {
-        (false, latched || !gate.may_hold())
+        (false, latched == Some(Edge::Release) || !gate.may_hold())
     } else {
-        (latched && gate.may_hold(), false)
+        (latched == Some(Edge::Fire) && gate.may_hold(), false)
     }
 }
 
