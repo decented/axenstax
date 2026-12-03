@@ -1015,6 +1015,8 @@ mod tests {
         // window's worth (~1.25 MB) before it blocks, and that part never
         // counts as queued.
         let big = vec![0u8; MAX_FRAME_LEN];
+        // Tier 3 S6b-1 — the transport tells what it holds queued (the Plan body's pacing reads it).
+        assert_eq!(server_side.queued_bytes(), Some(0), "nothing queued yet");
         for _ in 0..(2 * MAX_OUTBOUND_QUEUE_BYTES / big.len()) {
             server_side.send_to_client(&big);
         }
@@ -1022,6 +1024,7 @@ mod tests {
             wait_for(|| server_side.is_closed().then_some(())).is_some(),
             "a client past the outbound bound is disconnected"
         );
+        assert!(server_side.queued_bytes().is_some_and(|q| q > MAX_OUTBOUND_QUEUE_BYTES), "the count held what was queued");
         rt.block_on(async move {
             drop(server_side);
             drop(client_conn);

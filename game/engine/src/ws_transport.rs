@@ -377,6 +377,88 @@ mod tests {
         );
     }
 
+    /// Tier 3 S6b-1 (B2, W rig) — a server-side WebSocket transport on loopback and the address it serves.
+    fn accepted(rt: &tokio::runtime::Runtime, listener: tokio::net::TcpListener) -> super::WebSocketServerTransport {
+        rt.block_on(async move {
+            let (stream, _) = listener.accept().await.expect("a connection");
+            let ws = tokio_tungstenite::accept_async_with_config(stream, Some(super::server_ws_config())).await.expect("the upgrade");
+            super::bridge_ws_server(ws)
+        })
+    }
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    }
+
+    fn wait_until(mut f: impl FnMut() -> bool) -> bool {
+        for _ in 0..500 {
+            if f() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// Tier 3 S6b-1 (B2) — the WebSocket transport counts what it holds queued, as QUIC does: the count rises at
+    /// enqueue and falls as the writer takes each frame, back to nothing once a reading client has had them all.
+    #[test]
+    fn the_websocket_queue_count_falls_as_frames_leave() {
+        use crate::transport::{ClientTransport, ServerTransport};
+        let rt = rt();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = super::connect_ws(&format!("ws://{addr}")).expect("a client");
+        let server = accepted(&rt, listener);
+        assert_eq!(server.queued_bytes(), Some(0), "nothing queued yet");
+        let frame = vec![7u8; 10_000];
+        for _ in 0..200 {
+            server.send_to_client(&frame);
+        }
+        let mut got = 0;
+        assert!(
+            wait_until(|| {
+                while client.try_recv_from_server().is_some() {
+                    got += 1;
+                }
+                got == 200
+            }),
+            "the client had them all ({got})"
+        );
+        assert!(wait_until(|| server.queued_bytes() == Some(0)), "the count is back to nothing: {:?}", server.queued_bytes());
+        drop(server);
+        drop(rt);
+    }
+
+    /// Tier 3 S6b-1 (B2, round 2 fix 1) — a client that stops reading builds up a count the Plan body's pacing
+    /// reads, and the transport does NOT disconnect it on that count (no all-traffic bound on WebSocket).
+    #[test]
+    fn a_websocket_client_that_stops_reading_builds_a_count_and_is_not_disconnected() {
+        use crate::transport::ServerTransport;
+        let rt = rt();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connect = rt.spawn(async move {
+            let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            tokio_tungstenite::client_async(format!("ws://{addr}"), tcp).await.unwrap().0
+        });
+        let server = accepted(&rt, listener);
+        // Held, never read.
+        let _silent = rt.block_on(connect).unwrap();
+        let frame = vec![9u8; 10_000];
+        let total = 4 * crate::network::MAX_OUTBOUND_QUEUE_BYTES;
+        for _ in 0..total / frame.len() {
+            server.send_to_client(&frame);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let queued = server.queued_bytes().expect("a WebSocket counts");
+        assert!(queued > crate::network::MAX_OUTBOUND_QUEUE_BYTES, "most of it waits: {queued}");
+        assert!(queued <= total, "never more than was sent: {queued}");
+        assert!(!server.is_closed(), "the count closes nothing");
+        drop(server);
+        drop(rt);
+    }
+
     /// Audit 2026-09-27: `accept_async` ran inline in the single accept loop
     /// with no timeout, so one TCP connection that never sent its upgrade
     /// blocked every later join until restart. With the idle socket still
