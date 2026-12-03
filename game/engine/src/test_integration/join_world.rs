@@ -292,11 +292,12 @@ fn a_protocol_101_client_is_refused_cleanly() {
 /// no `InputPacket.spyglass_raised`), so each is refused at join with the readable reason.
 #[test]
 fn main_0_2_43_and_tier3_0_3_0_clients_are_refused_cleanly() {
-    assert_eq!(protocol::PROTOCOL_VERSION, 110);
+    assert_eq!(protocol::PROTOCOL_VERSION, 111);
     // 107 (0.3.1) too: it cannot decode a marked Plan (Tier 3 S11's v108); and 108, which reads blocks 386
     // and 387 as unknown and has no packet 83 (Tier 3 S12a's v109); and 109, which reads block 388 and power
-    // device tag 18 as unknown (Tier 3 S8a's v110).
-    for old in [102, 103, 104, 105, 106, 107, 108, 109] {
+    // device tag 18 as unknown (Tier 3 S8a's v110); and 110, which has no packet 81, PlanCopy or LookAgain
+    // (Tier 3 S6b-1's v111).
+    for old in [102, 103, 104, 105, 106, 107, 108, 109, 110] {
         assert_refused_at_join(old);
     }
 }

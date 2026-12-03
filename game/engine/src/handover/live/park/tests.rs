@@ -105,14 +105,16 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // the Gate: blocks 386 and 387 and packet 83): the same Python, which reproduced all three 108 values
     // exactly (35076e02.., 398825b6.., ae4d2747..), gives the 109 fence and both messages. Protocol 110 (Tier 3
     // S8a, the Gas Works): the same Python, which reproduced all three 109 values exactly (66becf71..,
-    // ca3b75c7.., 7da68ef3..) and the 108 values again, gives the 110 fence and both messages below.
+    // ca3b75c7.., 7da68ef3..) and the 108 values again, gives the 110 fence and both messages. Protocol 111
+    // (Tier 3 S6b-1, packet 81 PlanBody): the same layouts in Python, which reproduced all three 110 values
+    // exactly (99ce1108.., b41e9068.., f4acd898..), give the 111 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "99ce110868d245a6dc7e8e283e7ddf8137aaae4ff6d7ddaae1c890641e88fd9a"
+        "08752bda1abd3704b55c8b843f4850257983c15745abe5f3bfb3e1ccbab36447"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -120,7 +122,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "b41e9068f4215407dcbf64679fee850dce61a204464522dc0ee8589955661abd"
+        "1d4dfae4d3d1759dcc1a0ecb623b1892783f2cd3477f217dc2f7dda220da99f1"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -137,7 +139,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "f4acd898e0d02fe077487145f0cc1a63f1ac45f546a5d8a03b0c0013941de49e"
+        "e9f5347a15ab34ea8c025163ca86cd3c056c78237b9a0589e90d7820c0443502"
     );
 }
 
