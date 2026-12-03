@@ -7045,12 +7045,16 @@ impl HostedServer {
     fn send_back_refused_edit(&mut self, bc: &protocol::BlockChange, budget: &mut EditTickBudget) {
         self.send_back_authoritative_block(bc, budget);
         let current = self.server.world.get_block(bc.x, bc.y, bc.z);
-        let other = if crate::two_cell::replaces_pair(current, bc.new_block) {
-            self.live_pair([bc.x, bc.y, bc.z])
-        } else {
-            self.derived_bed_head(bc, current)
-        };
-        if let Some(c) = other {
+        let mut others = Vec::with_capacity(2);
+        // S11b G3a (item 2) — over a bed half the edit's own predicted head (the client drew it from its
+        // stale world) and the standing bed's other half both come back.
+        if crate::two_cell::replaces_pair(current, bc.new_block) || (crate::bed::is_bed(current) && crate::bed::is_bed(bc.new_block)) {
+            others.extend(self.live_pair([bc.x, bc.y, bc.z]));
+        }
+        if crate::bed::is_bed(bc.new_block) {
+            others.extend(crate::bed::placed_head([bc.x, bc.y, bc.z], bc.meta).filter(|h| !others.contains(h)));
+        }
+        for c in others {
             let pair = protocol::BlockChange { x: c[0], y: c[1], z: c[2], new_block: crate::block::AIR, meta: 0 };
             self.send_back_authoritative_block(&pair, budget);
         }
@@ -7639,25 +7643,47 @@ impl HostedServer {
                 {
                     self.remote_authored_allows(i, pair[0], pair[1], pair[2], false)?;
                 }
-                // Playtest 12-01 (P3) — a joiner sends only a bed's FOOT; the server derives the
-                // head (`apply_edit_world`), so the head is judged here with the foot, before either
-                // lands: room for it (AIR, both cells on solid ground) and every permission of its
-                // cell (plot, Commons, guest rule, economy block, loaded, in the world). Either
-                // refused refuses the whole bed.
-                if let Some(head) = self.derived_bed_head(bc, current) {
-                    let f = crate::meta::facing(bc.meta);
-                    if crate::bed::placement_refusal(&self.server.world, &self.server.registry, [bc.x, bc.y, bc.z], f).is_some() {
-                        return Err(EditRefusal::NoRoom);
-                    }
-                    self.cell_permitted(i, head)?;
-                }
             }
+            self.judge_bed_edit(i, bc, current)?;
             let npub = verified_npub(sp.verified_pubkey);
             let cell = (bc.x, bc.y, bc.z);
             if !economy_owner_allows(&self.server.world, cell, current, npub.as_deref()) {
                 return Err(EditRefusal::EconomyOwner);
             }
             self.judge_hearth_edit(i, bc, current)?;
+        }
+        Ok(())
+    }
+
+    /// Playtest 12-01 (P3), S11b G3a (items 2 and 5) — the bed rules of an edit `bc` over `current`, for a
+    /// joiner and for a `--no-lend` host's own seat (whose edits this server applies to its own copy):
+    /// - a bed over a bed half is refused (`NoRoom`): a second placement onto a cell another bed already
+    ///   holds, or any change of a bed cell's meta, would re-face one half and split a paid bed into two
+    ///   lone halves that each break for a bed. The one exception is a `--no-lend` host's own head edit
+    ///   that matches the cell exactly: the head its foot edit just derived here (no change at all);
+    /// - a bed HEAD placed on its own is refused: a head is only ever derived from its foot;
+    /// - a bed FOOT is judged with the head the server derives for it (`apply_edit_world`), before either
+    ///   lands: room for it (AIR, both cells on solid ground) and every permission of its cell
+    ///   (`cell_permitted`: in the world, loaded, and for a joiner the plot, Commons, guest rule and
+    ///   economy block). Either refused refuses the whole bed.
+    fn judge_bed_edit(&self, i: usize, bc: &protocol::BlockChange, current: crate::block::BlockId) -> Result<(), EditRefusal> {
+        if !crate::bed::is_bed(bc.new_block) {
+            return Ok(());
+        }
+        let simulated = self.server.players.get(i).is_some_and(|sp| sp.server_simulated);
+        if crate::bed::is_bed(current) {
+            let unchanged = self.server.world.meta_at(bc.x, bc.y, bc.z) == bc.meta;
+            return if !simulated && unchanged { Ok(()) } else { Err(EditRefusal::NoRoom) };
+        }
+        if matches!(crate::bed::part(bc.meta), crate::bed::BedPart::Head(_)) {
+            return Err(EditRefusal::NoRoom);
+        }
+        if let Some(head) = self.derived_bed_head(bc, current) {
+            let f = crate::meta::facing(bc.meta);
+            if crate::bed::placement_refusal(&self.server.world, &self.server.registry, [bc.x, bc.y, bc.z], f).is_some() {
+                return Err(EditRefusal::NoRoom);
+            }
+            self.cell_permitted(i, head)?;
         }
         Ok(())
     }

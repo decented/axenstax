@@ -52,6 +52,13 @@ impl HostedServer {
             if let Some(pair) = self.live_pair([bc.x, bc.y, bc.z]) {
                 cells.push(pair);
             }
+            // S11b G3a (item 2) — a bed placed over a bed half: its own predicted head too.
+            if crate::bed::is_bed(current)
+                && crate::bed::is_bed(bc.new_block)
+                && let Some(head) = crate::bed::placed_head([bc.x, bc.y, bc.z], bc.meta).filter(|h| !cells.contains(h))
+            {
+                cells.push(head);
+            }
         } else if is_door(bc.new_block) && let Some(y) = bc.y.checked_add(1) {
             cells.push([bc.x, y, bc.z]);
         } else if let Some(head) = self.derived_bed_head(bc, current) {

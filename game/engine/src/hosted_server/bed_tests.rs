@@ -24,8 +24,13 @@ impl Joined {
     /// movement packet in Mirror), and both halves predicted in the client's
     /// world. The head is never sent.
     fn place_bed(&mut self, foot: [i32; 3], slot: usize) {
-        let meta = crate::placement_meta::placement_meta(BED, [0, 1, 0], glam::Vec3::X).expect("a bed stamps its meta");
-        assert_eq!(meta, foot_meta(Facing::East));
+        self.place_bed_looking(foot, slot, glam::Vec3::X);
+    }
+
+    /// [`Self::place_bed`] looking `look` (the bed points that way).
+    fn place_bed_looking(&mut self, foot: [i32; 3], slot: usize, look: glam::Vec3) {
+        let meta = crate::placement_meta::placement_meta(BED, [0, 1, 0], look).expect("a bed stamps its meta");
+        assert!(matches!(crate::bed::part(meta), crate::bed::BedPart::Foot(_)), "a foot");
         let change = protocol::BlockChange { x: foot[0], y: foot[1], z: foot[2], new_block: BED, meta };
         let old = (self.world.get_block(foot[0], foot[1], foot[2]), self.world.meta_at(foot[0], foot[1], foot[2]));
         let held = self.inv.slot(slot).map(|s| s.item.clone());
@@ -38,7 +43,7 @@ impl Joined {
             }
         }
         let head = crate::bed::placed_head(foot, meta).expect("a foot has a head");
-        for (c, m) in [(foot, meta), (head, head_meta(Facing::East))] {
+        for (c, m) in [(foot, meta), (head, head_meta(crate::meta::facing(meta)))] {
             self.world.place_player_block(c[0], c[1], c[2], BED);
             self.world.set_meta((c[0], c[1], c[2]), m);
         }
@@ -122,6 +127,57 @@ fn a_joiners_bed_with_no_room_on_the_server_is_refused_whole() {
         assert_eq!(j.held(&Item::Block(BED)), 2, "{mode:?}: the client's bed comes back");
     }
 }
+
+/// A whole bed standing on the server and in the client's world (another player placed it), its foot at
+/// `foot` pointing `f`, placed by nobody in particular.
+fn stand_bed(j: &mut Joined, foot: [i32; 3], f: Facing) -> [i32; 3] {
+    let head = crate::bed::placed_head(foot, foot_meta(f)).expect("a foot has a head");
+    for (c, m) in [(foot, foot_meta(f)), (head, head_meta(f))] {
+        j.hs.server.world.place_player_block(c[0], c[1], c[2], BED);
+        j.hs.server.world.set_meta((c[0], c[1], c[2]), m);
+        j.world.place_player_block(c[0], c[1], c[2], BED);
+        j.world.set_meta((c[0], c[1], c[2]), m);
+    }
+    head
+}
+
+/// S11b G3a (item 2, Mirror split) — two players choose the same foot cell from different directions: the
+/// first bed stands whole; the second placement reaches the server after it (its client had not heard) and is
+/// refused, never re-facing the first bed's foot. The second bed comes back to its client, both its cells are
+/// sent back, and breaking the bed that stands yields exactly one bed.
+#[test]
+fn a_second_bed_onto_a_bed_half_is_refused_and_refunded() {
+    for mode in modes() {
+        let mut j = joined_in(&format!("bed-second-{mode:?}"), &[(0, beds(1))], false, mode);
+        // The first player's bed: foot at FOOT, pointing North; this client has not heard of it.
+        let north = stand_bed(&mut j, FOOT, Facing::North);
+        for c in [FOOT, north] {
+            j.world.set_block(c[0], c[1], c[2], AIR);
+            j.world.set_meta((c[0], c[1], c[2]), 0);
+        }
+        j.place_bed_looking(FOOT, 0, glam::Vec3::X);
+        assert_eq!(j.held(&Item::Block(BED)), 0, "{mode:?}: the client took its bed");
+        j.settle();
+        assert_eq!(j.server_cell(FOOT), (BED, foot_meta(Facing::North)), "{mode:?}: the first bed's foot is untouched");
+        assert_eq!(j.server_cell(north), (BED, head_meta(Facing::North)), "{mode:?}: and its head");
+        assert_eq!(j.server_cell(HEAD).0, AIR, "{mode:?}: no head for the second bed");
+        assert_eq!(j.client_cell(FOOT), (BED, foot_meta(Facing::North)), "{mode:?}: the client is told the first bed's foot");
+        assert_eq!(j.client_cell(HEAD).0, AIR, "{mode:?}: and its predicted head is sent back");
+        assert_eq!(j.server_beds(), (1, 0), "{mode:?}: nothing taken from the server's copy");
+        assert_eq!(j.held(&Item::Block(BED)), 1, "{mode:?}: the second bed comes back to its client");
+        // Breaking the bed that stands yields exactly one bed.
+        j.world.set_block(north[0], north[1], north[2], BED);
+        j.world.set_meta((north[0], north[1], north[2]), head_meta(Facing::North));
+        j.break_bed(FOOT, 1);
+        j.settle();
+        for c in [FOOT, north] {
+            assert_eq!(j.server_cell(c).0, AIR, "{mode:?}: both halves gone ({c:?})");
+        }
+        let (held, ground) = j.server_beds();
+        assert_eq!(held + ground, 2, "{mode:?}: the refunded bed and one bed from the break");
+    }
+}
+
 
 /// Breaking either half clears both on the server and yields ONE bed.
 #[test]
