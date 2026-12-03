@@ -1354,12 +1354,19 @@ the wire nor the save format.
 **Open joined exchanges are refused (carrier narrow fix, note 21, 2026-12;
 BRIDGE until the save-cut lane).** The checkpoint writes a joined seat's raw
 server copy and leaves its waiting window events out, and a Plan placeholder
-loses its marker in the record. So `checkpoint` (and `state_hash` and the test
-variants, through `bound_records_for_checkpoint`) returns
+loses its marker in the record. So a fresh capture (`checkpoint`, `state_hash`
+and the test variants, `Capture::Fresh`) returns
 `CheckpointError::Unrestorable` while any joined (server-simulated) seat has a
 pack or quest action in flight, an unacknowledged action result, window events
-its client hasn't applied (`WindowEvents::has_unapplied`; the correction debt is not one, the sidecar carries it), or a Plan anywhere in
-its window. An accepted, un-acknowledged pack Deposit would otherwise be
+its client hasn't applied (`WindowEvents::has_unapplied`: waiting events, and
+events the safety valve applied to the server's copy past the highest boundary
+the client has reported, kept in memory as `client_through`; the correction
+debt is not one, the sidecar carries it), or a Plan anywhere in its window.
+Restore's canonical-bytes comparison re-encodes through `canonical_form`
+(`Capture::Existing`), which is not gated: an image an older build wrote with a
+Plan in a joined seat still restores and re-encodes byte for byte (the first
+version gated that too and turned such images into a restore fault; Codex diff
+review, 2026-12-03). An accepted, un-acknowledged pack Deposit would otherwise be
 captured twice (cargo plus the raw bag). No schema change. `restore_from_checkpoint`
 still has no production caller, and restored seats are still not parked (a body
 awaiting reattach is simulated); both belong to the save-cut lane.

@@ -3822,7 +3822,9 @@ write back whole cargo.
 protocol unchanged).** It fixes four reported symptoms and claims no provable
 custody (see the CLAUDE.md known-debt entry for what stays open).
 - **Install rule** (`pack_client::installs_canonical(mode, fate)`, the one
-  decision both sides use). Strict installs every current-life pack or quest
+  decision both sides use; the client applies it in one step,
+  `pack_client::install_result_window`, which both result paths and the
+  two-sided test rigs call). Strict installs every current-life pack or quest
   result. Mirror installs only an `Accepted` one: a Mirror refusal
   (`Refused`, `Superseded`, a drifted Close) changes nothing in the client's
   bag, so client-only items stay and host-only items never appear (note 20a).
@@ -3853,11 +3855,15 @@ custody (see the CLAUDE.md known-debt entry for what stays open).
 - **Refill held in flight** (note 22). The action in flight is judged with the
   preferences it was pressed with. A Settings change made while a pack or quest
   action flies is held locally and on the wire (`window_ops::refill_now`,
-  `GameState::settle_held_auto_refill`); at retirement the value is written and
-  a joined Mirror client sends its `SetAutoRefill` at once, before any later
-  carrier request built in the same frame (each press calls the settle before
-  reading its digest). Before, the flush sent `SetAutoRefill` mid-flight and
-  the server released the seat. Strict's own press-before-config race stays
+  `GameState::settle_held_auto_refill`). The settle runs right after each
+  boundary a flight can retire at (world-delta intake, the window inbox, the
+  personal inbox), so the value is in effect before the next simulation tick
+  spends from the window, and a joined Mirror client logs and sends its
+  `SetAutoRefill` there, before any later carrier request (each press settles
+  again before reading its digest). Before, the flush sent `SetAutoRefill`
+  mid-flight and the server released the seat; the first fix settled at the
+  outgoing flush, which runs after the tick, so a placement in the retirement
+  tick still used the old value (Codex diff review, 2026-12-03). Strict's own press-before-config race stays
   with C3d.
 - **Known gap (owner call O1, accepted):** the reverse overflow. If the client
   fits a grant that the server's copy overflows, the client keeps it and the
