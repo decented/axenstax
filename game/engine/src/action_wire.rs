@@ -321,7 +321,7 @@ mod tests {
         assert_eq!(deserialize_header(&[78]).map(|(t, _)| t), Some(PacketType::KeepPass), "the Keep's return pass keeps tag 78");
         assert_eq!(deserialize_header(&[79]).map(|(t, _)| t), Some(PacketType::RegionPeople), "the people terms (v100) keep tag 79");
         assert_eq!(deserialize_header(&[80]).map(|(t, _)| t), Some(PacketType::PlaceState), "the Places (v102) keep tag 80");
-        assert!(deserialize_header(&[81]).is_none(), "tag 81 is held for the Plan upload");
+        assert_eq!(deserialize_header(&[81]).map(|(t, _)| t), Some(PacketType::PlanBody), "the Plan body (v111) takes tag 81");
         assert_eq!(deserialize_header(&[82]).map(|(t, _)| t), Some(PacketType::HearthView), "the Hearth window (v102) keeps tag 82");
         assert_eq!(deserialize_header(&[83]).map(|(t, _)| t), Some(PacketType::GateState), "the Gate's lamps (v109) keep tag 83");
         assert_eq!(deserialize_header(&[84]).map(|(t, _)| t), Some(PacketType::GateEntered), "the Gate's ride (v109) is the last tag");

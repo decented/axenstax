@@ -3303,6 +3303,12 @@ impl HostedServer {
             protocol::ItemAction::Hearth { cell, op } => {
                 return self.serve_hearth_item(i, req.seq, *cell, *op);
             }
+            // Tier 3 S6b-1 (v111) — a joined seat's take of a Plan copy. BRIDGE: refused with
+            // `LookAgain` (nothing paid) until step B4 serves it against the read's one-use offer
+            // (`hosted_server/plan_body.rs`) — replace in B4.
+            protocol::ItemAction::PlanCopy { .. } => {
+                return self.refuse_item_action(i, req.seq, ItemNote::LookAgain);
+            }
         };
         let (accepted, consume_held, note) = match served {
             Ok(n) => (true, n, ItemNote::None.to_wire()),

@@ -356,6 +356,8 @@ mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been buil
 mod plan_maker_game; // Tier 3 S11 H2 — the plaque and inspect windows' maker lines, "Show this is mine" and "Name your copy" for a local seat.
 mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_body_wire; // Tier 3 S6b-1 — packet 81 PlanBody: a joined seat's read of a plaque's Plan, exact chunks, bounded before allocation. Native only.
 pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).
 mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-J3b2-3): Dark, Lit, LitForYou; no block light.
 mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).

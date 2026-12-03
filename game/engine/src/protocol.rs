@@ -182,11 +182,16 @@ pub enum PacketType {
     /// delivery `seq`. Bits and a coarse step only, never a name, a key or a progress value. A
     /// server never acts on one a client sends.
     PlaceState = 80,
+    /// Both ways (protocol v111, Tier 3 S6b-1): a joined seat reads the Plan behind an Architect
+    /// Plaque. Client to server a `plan_body_wire::PlanBodyRequest` (a read number and the cell);
+    /// server to client `plan_body_wire::PlanBodyReply` packets (a head, the body in exact chunks,
+    /// or why not), to the reader only. The discriminant is on both targets; the payload types are
+    /// native only (the web build has no joined play). Uploads (client to server bodies) are S6b-2.
+    PlanBody = 81,
     /// Both ways (protocol v102, Tier 3 S1): the private Hearth window. Client to server a
     /// `hearth_wire::HearthRequest` (open, refresh or close the view of a Hearth, under the
     /// client's own incarnation of that view); server to client a `hearth_wire::HearthReply`
     /// (a body, or `None` for closed), sent to the player who opened it and to nobody else.
-    /// Tag 81 is held for the Plan upload (Tier 3 S6).
     HearthView = 82,
     /// Server → Client only (protocol v109, Tier 3 S12a): the lines in this joiner's pushed columns
     /// (`gates_wire::GateStatePacket`), the lamp per viewer and a `has_line` bit only: never a persona,
@@ -1376,7 +1381,7 @@ pub struct EntityInteractPacket {
 /// v100 `SiteBoard`). Wire-stable, APPEND ONLY: Eat = 0,
 /// Sleep = 1, Craft = 2, Drop = 3, GrantUnfit = 4, UseBlock = 5, Shoot = 6,
 /// PlaceCart = 7, Cast = 8, Reel = 9, PlanMinted = 10, Attach = 11, Detach = 12,
-/// OpenGrave = 13, CreativeGive = 14, SiteBoard = 15, Hearth = 16 (v103)
+/// OpenGrave = 13, CreativeGive = 14, SiteBoard = 15, Hearth = 16 (v103), PlanCopy = 17 (v111)
 /// (pinned on the wire bytes by `item_action_packets_round_trip`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ItemAction {
@@ -1512,6 +1517,13 @@ pub enum ItemAction {
     /// else is refused with the one note `ItemNote::NoSuchGuest`. Claims nothing from the
     /// hand, predicts nothing: the new membership shows with the next `HearthReply`.
     Hearth { cell: [i32; 3], op: crate::hearth_wire::HearthOp },
+    /// v111 (Tier 3 S6b-1) — take a copy of the Plan behind the Architect Plaque at `cell`, spending
+    /// the one-use offer the read numbered `read_seq` opened (packet 81, `plan_body_wire`). `marker`
+    /// is the canonical unmarked copy's marker the head named, `free` the price the head quoted, and
+    /// `hotbar_slot` the selected slot (the hand is always the main hand). The authority judges it
+    /// against its own offer and world; a take with no live offer that matches is refused with
+    /// `ItemNote::LookAgain` and pays nothing.
+    PlanCopy { read_seq: u32, cell: [i32; 3], marker: [u8; 32], free: bool, hotbar_slot: u8 },
 }
 
 /// C3c-2 (v81) — the weapon an [`ItemAction::Shoot`] fires. Wire-stable,
@@ -1530,7 +1542,7 @@ pub enum ShotWeapon {
 /// Drop = 3, GrantUnfit = 4 (v76), UseBlock = 5 (v79), Shoot = 6,
 /// PlaceCart = 7, Cast = 8, Reel = 9 (v81), PlanMinted = 10 (v83), Attach = 11,
 /// Detach = 12 (v84), OpenGrave = 13, CreativeGive = 14, SiteBoard = 15 (v100),
-/// Hearth = 16 (v103), pinned by `item_action_packets_round_trip`.
+/// Hearth = 16 (v103), PlanCopy = 17 (v111), pinned by `item_action_packets_round_trip`.
 pub mod item_action_variant {
     /// `ItemAction::Drop`, paced by the joiner's drop bucket.
     pub const DROP: u32 = 3;
@@ -3301,6 +3313,13 @@ pub struct ServerAnnouncePacket {
 ///   (bincode tag 18), which a v109 peer would read as unknown. No packet, field or `ItemAction` changes:
 ///   a joiner's Gas Works device is rebuilt from the block id (`chunk_intake`), and ask 12 and the Town
 ///   ride the existing `PlaceView` (packet 80, `asks`, `closed_asks` bit 12). A v109 peer is refused at join.
+/// - v111 (2026-12-03, Tier 3 S6b-1, a joined seat takes a copy of a Plan): packet 81, `PlanBody`,
+///   both ways (`plan_body_wire`: up `PlanBodyRequest { seq, cell }`; down `PlanBodyReply::Head {
+///   seq, cell, marker, free, len, chunks }`, `Chunk { seq, index, bytes }` of exactly 16 384 bytes but
+///   the last, or `None { seq, why }`); `ItemAction::PlanCopy { read_seq, cell, marker, free,
+///   hotbar_slot }` (= 17, appended); `ItemNote::LookAgain` (34). A joined copy is the canonical
+///   unmarked copy (`plan_copy::canonical_copy`). A v110 peer cannot decode the new variant, so the
+///   bump refuses it at join.
 pub const PROTOCOL_VERSION: u32 = 110;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
@@ -3524,7 +3543,8 @@ mod tests {
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
         // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
-        assert_eq!(super::PROTOCOL_VERSION, 110);
+        // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
+        assert_eq!(super::PROTOCOL_VERSION, 111);
     }
 
     #[test]
@@ -4334,7 +4354,8 @@ mod tests {
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
         // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
-        assert_eq!(PROTOCOL_VERSION, 110);
+        // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
+        assert_eq!(PROTOCOL_VERSION, 111);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -4834,6 +4855,26 @@ mod tests {
             assert_eq!(&payload[end..end + 4], &9u32.to_le_bytes(), "events_applied");
             assert_eq!(&payload[end + 4..], &0u32.to_le_bytes(), "and the hand closes it");
         }
+        // v111 (Tier 3 S6b-1) — PlanCopy = 17: the read it spends, the cell, the marker the head
+        // named, the quoted price, the selected slot.
+        let copy = ItemActionPacket {
+            seq: 26,
+            action: ItemAction::PlanCopy { read_seq: 0x0A0B_0C0D, cell: [-5, 70, 12], marker: [0x5a; 32], free: true, hotbar_slot: 4 },
+            events_applied: 9,
+            hand: crate::hands::Hand::Main,
+        };
+        let bytes = serialize_packet(PacketType::ItemAction, &copy);
+        let (_, payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(payload).unwrap(), copy);
+        assert_eq!(&payload[4..8], &17u32.to_le_bytes(), "PlanCopy = 17");
+        assert_eq!(&payload[8..12], &0x0A0B_0C0Du32.to_le_bytes(), "the read it spends");
+        assert_eq!(&payload[12..16], &(-5i32).to_le_bytes(), "the cell");
+        assert_eq!(&payload[20..24], &12i32.to_le_bytes());
+        assert_eq!(&payload[24..56], &[0x5a; 32], "the marker");
+        assert_eq!(payload[56], 1, "free");
+        assert_eq!(payload[57], 4, "the selected slot");
+        assert_eq!(&payload[58..62], &9u32.to_le_bytes(), "events_applied");
+        assert_eq!(&payload[62..], &0u32.to_le_bytes(), "and the hand closes it");
 
         let outcome = ItemActionOutcomePacket {
             seq: 12,
@@ -5105,7 +5146,7 @@ mod tests {
         assert_eq!(deserialize_header(&[78, 0]).map(|(p, _)| p), Some(PacketType::KeepPass), "the Keep's return pass");
         assert_eq!(deserialize_header(&[79, 0]).map(|(p, _)| p), Some(PacketType::RegionPeople), "the people terms (v100)");
         assert_eq!(deserialize_header(&[80, 0]).map(|(p, _)| p), Some(PacketType::PlaceState), "the Places (v102)");
-        assert_eq!(deserialize_header(&[81, 0]), None, "tag 81 is held for the Plan upload");
+        assert_eq!(deserialize_header(&[81, 0]).map(|(p, _)| p), Some(PacketType::PlanBody), "the Plan body (v111)");
         assert_eq!(deserialize_header(&[82, 0]).map(|(p, _)| p), Some(PacketType::HearthView), "the Hearth window (v102)");
         assert_eq!(deserialize_header(&[83, 0]).map(|(p, _)| p), Some(PacketType::GateState), "the lines (v109)");
         assert_eq!(deserialize_header(&[84, 0]).map(|(p, _)| p), Some(PacketType::GateEntered), "a ride through the Gate (v109)");

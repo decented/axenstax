@@ -331,6 +331,27 @@ pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanD
     out
 }
 
+/// Tier 3 S6b-1 (O8) — the canonical UNMARKED copy of a kept body: what a joined seat is handed. A washed body's
+/// chain is rebuilt with no ancestor paired (`plan_wash::rebuild_chain(.., &[])`), then washed again; an awarded
+/// shipped body (a village plaque's) is handed as it is kept, as [`with_plaque_mark`] hands a body that is not
+/// washed. Never marked and never a Master. Every link hash is a function of the body's own design hash and its
+/// index (`plan_wash::link_hash`, `unpaired_link_hash`): nothing from a plaque row, a mark table, a file or the
+/// joiner enters it, so the joiner can recompute it ([`is_canonical_copy`]). Idempotent.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn canonical_copy(kept: &PlanData) -> PlanData {
+    kept.clone() // RED stub
+}
+
+/// Tier 3 S6b-1 — is `body` a canonical unmarked copy, exactly as a host hands one ([`canonical_copy`])? No
+/// marker, no mark, not a Master, a version this build reads (at most `plan::MARKED_PLAN_VERSION`; soundness does
+/// not check it), sound, and either its own canonical copy (washed, with the chain rebuilt from its own design
+/// hash) or one of the awarded shipped forms. A joined client refuses any body that is not.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn is_canonical_copy(body: &PlanData) -> bool {
+    let _ = body;
+    false // RED stub
+}
+
 /// Test only — what an unmarked plaque whose kept award is `award` (a player's washed body) hands a seat (S11b,
 /// S11-03): the award's chain rebuilt from design hashes with no ancestor paired, then washed again. Built
 /// from the chain rule and the wash, not from [`with_plaque_mark`].
@@ -369,3 +390,6 @@ pub(crate) fn checked(blob: &[u8], marker: [u8; 32]) -> Option<PlanData> {
         && crate::plan_wash::is_keepable(&body, crate::plan_wash::blocks()))
     .then_some(body)
 }
+
+#[cfg(test)]
+mod tests;
