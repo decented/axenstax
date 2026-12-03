@@ -33,6 +33,21 @@ pub(crate) fn refusal_message(mode: crate::action_identity::InventoryMode, insta
     }
 }
 
+/// The one client step for a current-life pack or quest result's window:
+/// install it when [`installs_canonical`] says so, else only check that it
+/// decodes (a malformed carrier fails the same either way). Returns whether
+/// it installed. The game's result paths and the two-sided test rigs all go
+/// through here, so the rule is tested where it runs.
+pub(crate) fn install_result_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, fate: crate::action_identity::ActionFate, registry: &crate::block::BlockRegistry, uses: &crate::use_edits::SentUses, debt: &mut crate::container_window::CorrectionDebt, mode: crate::action_identity::InventoryMode) -> Result<bool, String> {
+    if installs_canonical(mode, fate) {
+        apply_canonical_window(view, packet, registry, uses, debt, mode)?;
+        Ok(true)
+    } else {
+        packet.decode_window(registry)?;
+        Ok(false)
+    }
+}
+
 /// Validate and retain every private body before replacing one physical place.
 /// Real bodies already held are moved, not cloned. SentUses/history is untouched.
 pub(crate) fn apply_canonical_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, registry: &crate::block::BlockRegistry, uses: &crate::use_edits::SentUses, debt: &mut crate::container_window::CorrectionDebt, mode: crate::action_identity::InventoryMode) -> Result<(), String> {
@@ -164,15 +179,9 @@ impl crate::GameState {
         if packet.actor_respawns != remote.applied_actor_respawns() { return Ok(()); }
         if let Some(view) = &packet.view { view.decode_contents(&self.registry)?; }
         let mode = remote.inventory_mode;
-        let installs = installs_canonical(mode, packet.fate);
-        if installs {
-            let p = &mut self.players[0];
-            apply_canonical_window(&mut WindowMut { inv: &mut p.inventory, armour: &mut p.armour_slots, offhand: &mut p.offhand, cursor: &mut p.crafting_ui.cursor_item, grid: &mut p.crafting_ui.grid, container: None }, &packet.window, &self.registry, &self.sent_uses, &mut self.window_inbox.debt, mode)?;
-            p.crafting_ui.update_result();
-        } else {
-            // Not installed, still checked: a malformed carrier fails the same.
-            packet.window.decode_window(&self.registry)?;
-        }
+        let p = &mut self.players[0];
+        let installs = install_result_window(&mut WindowMut { inv: &mut p.inventory, armour: &mut p.armour_slots, offhand: &mut p.offhand, cursor: &mut p.crafting_ui.cursor_item, grid: &mut p.crafting_ui.grid, container: None }, &packet.window, packet.fate, &self.registry, &self.sent_uses, &mut self.window_inbox.debt, mode)?;
+        if installs { p.crafting_ui.update_result(); }
         self.install_pack_view(packet.view.clone(), packet.actor_respawns)?;
         let message = refusal_message(mode, installs, packet.note == PackNote::Updated, packet.note.message());
         if !message.is_empty() { self.toast = Some((message.into(), web_time::Instant::now() + web_time::Duration::from_secs(2))); }

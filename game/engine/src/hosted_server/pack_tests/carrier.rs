@@ -27,14 +27,14 @@ impl ClientModel {
             .expect("representable client window")
             .digest_with(crate::window::Station::Player, None)
     }
-    /// The production install decision, then the production install.
+    /// The production client step (`pack_client::install_result_window`):
+    /// the install decision and the install, as the game runs them.
     pub fn result(&mut self, fate: ActionFate, window: &crate::pack_wire::PackWindow, registry: &crate::block::BlockRegistry) {
-        if !crate::pack_client::installs_canonical(self.mode, fate) { return; }
         let w = &mut self.w;
-        crate::pack_client::apply_canonical_window(
+        crate::pack_client::install_result_window(
             &mut crate::window::WindowMut { inv: &mut w.inv, armour: &mut w.armour, offhand: &mut w.offhand, cursor: &mut w.cursor, grid: &mut w.grid, container: None },
-            window, registry, &Default::default(), &mut self.debt, self.mode,
-        ).expect("canonical window installs");
+            window, fate, registry, &Default::default(), &mut self.debt, self.mode,
+        ).expect("canonical window checks");
     }
     pub fn count(&self, item: &Item) -> u32 {
         let w = &self.w;
@@ -350,4 +350,26 @@ fn refill_change_ordered_before_a_press_in_one_frame_is_done() {
     let opened = rig.deliver(&mut model, heard);
     assert_eq!((opened.fate, opened.note), (ActionFate::Accepted, PackNote::Done));
     assert_eq!(rig.hs.server.players[rig.joiner.i].inventory.auto_refill, on);
+}
+
+/// Codex diff review minor: `Superseded` on a live path, not only in the
+/// matrix. A press built on a base before the join `Replace` is superseded
+/// on the current life; Mirror installs nothing and the server's queued
+/// canonical event is marked not installed, so neither copy moves.
+#[test]
+fn mirror_superseded_pack_keeps_client_only_items() {
+    let (mut rig, mut model) = Rig::opened("carrier-20a-superseded", Some(ItemStack::new_block(block::STONE, 1)));
+    drift_20a(&mut rig, &mut model);
+    let session = rig.session();
+    let mut press = rig.press(&model, PackOperation::Remove { incarnation: session.incarnation, revision: session.revision });
+    press.action.events_applied = 0;
+    let heard = rig.dispatch(&press);
+    let superseded = rig.absorb(&mut model, heard).expect("the result");
+    assert_eq!(superseded.fate, ActionFate::Superseded);
+    assert_eq!(superseded.actor_respawns, rig.hs.server.players[rig.joiner.i].respawns, "the current life");
+    assert!(rig.hs.server.players[rig.joiner.i].window_events.waiting_events()
+        .any(|e| matches!(e, crate::window_events::WindowEvent::PackCanonical { installs: false, .. })), "the server marks it not installed");
+    rig.apply(&superseded);
+    assert_20a_kept(&rig, &model);
+    assert!(!rig.hs.disconnected[rig.joiner.i]);
 }

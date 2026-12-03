@@ -246,8 +246,7 @@ impl Rig {
         }
         let mode = self.host.server.players[self.i].inventory_mode;
         let p = &mut self.actor;
-        if crate::pack_client::installs_canonical(mode, reply.result.fate) {
-        crate::pack_client::apply_canonical_window(
+        crate::pack_client::install_result_window(
             &mut crate::window::WindowMut {
                 inv: &mut p.inventory,
                 armour: &mut p.armour_slots, offhand: &mut p.offhand,
@@ -256,13 +255,13 @@ impl Rig {
                 container: None,
             },
             &reply.result.window,
+            reply.result.fate,
             &self.host.server.registry,
             &Default::default(),
             &mut Default::default(),
             mode,
         )
         .unwrap();
-        }
         for grant in &reply.grants {
             let unfit = crate::remote_entities::apply_inventory_grant(
                 &mut p.inventory,
