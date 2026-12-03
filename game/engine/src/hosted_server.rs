@@ -2111,6 +2111,22 @@ impl HostedServer {
         self.line_contacts = contacts;
     }
 
+    /// S11b (S12a-04), G3a — the host's Kin/Kith list a line is judged on NOW: the list the game loop last
+    /// pushed, narrowed to who the host's files still count (`line_reader`: the book, the Signet blocks and
+    /// the household's approvals). D6 seats a Gate join on it, and the lamp a joiner is told (packet 83) and
+    /// a rider's ride notice (packet 84) are judged on it, so a revoke not yet pushed takes effect at once.
+    /// Reads the files: callers ask only when a line is to be judged.
+    fn current_line_contacts(&self) -> crate::gates::LineContacts {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.line_contacts.both(&(self.line_reader)(&self.book_source))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.line_contacts.clone()
+        }
+    }
+
     /// Replace who is blocked, leaving the rest of the policy as it is. For a
     /// host with no contacts gate ("Host Game"), whose blocks are all that a
     /// contacts sync can change. Native-only.
@@ -6515,6 +6531,11 @@ impl HostedServer {
             // really there.
             if remote { self.send_back_refused_edit(bc, budget); }
             else { self.send_back_authoritative_block(bc, budget); }
+            // S11b G3a (items 2 and 4) — a Mirror bed placement refused for its room (no room for the head,
+            // or another bed already there): the client paid for it when it predicted it, so it gets it back.
+            if remote && why == EditRefusal::NoRoom && !claim {
+                self.refund_refused_bed(i, bc, tag.as_ref(), edit_hand, slot);
+            }
             // C3c-1-fix (M-4) — and a use's: tell the joiner, which undoes it
             // (its cost back, its product taken back) from its own record.
             if let Some(use_tag) = use_tag {
@@ -6646,6 +6667,23 @@ impl HostedServer {
         }
     }
 
+    /// S11b G3a (items 2 and 4) — the bed of joiner `i`'s refused Mirror placement `bc` back to its client: a
+    /// plain paid placement (its placement hand, no tag, not Creative, a bed in that hand) is charged to the
+    /// server's copy as the placement would have been (`settle_joiner_placement`) and handed back by an
+    /// `InventoryGrant`, so the copy ends where it was and the client's predicted take is undone. A copy that
+    /// does not hold the bed (a modified client, drift) gets nothing back.
+    fn refund_refused_bed(&mut self, i: usize, bc: &protocol::BlockChange, tag: Option<&protocol::EditTag>, edit_hand: crate::edit_queue::Hand, slot: usize) {
+        let hand = edit_hand.held();
+        let paid = edit_hand.is_placement()
+            && tag.is_none()
+            && crate::bed::is_bed(bc.new_block)
+            && !self.server.play_mode.is_creative()
+            && crate::joiner_inventory::Hand::from_wire(hand.0, hand.1, &self.server.registry) == crate::joiner_inventory::Hand::Places(bc.new_block);
+        if paid && self.settle_joiner_placement(i, bc, slot, edit_hand.hand(), false) {
+            self.grant_to_joiner(i, [crate::item::ItemStack { item: crate::item::Item::Block(bc.new_block), count: 1 }]);
+        }
+    }
+
     /// Tier 3 S3 (C5, T §11.3) — the free claim of one Mirror edit, judged before anything else about
     /// it: `Ok(true)` when the edit is a placement claimed free and the server finds the cell free
     /// (`places::free_here` on the server's own world, the one decision every seat makes), `Ok(false)`
@@ -6735,7 +6773,8 @@ impl HostedServer {
         }
         // Playtest 12-01 (P3) — read before the foot lands: is this a joiner's bed foot whose
         // head the server derives?
-        let bed_head = if remote { self.derived_bed_head(bc, old_block) } else { None };
+        // S11b G3a (item 5) — and a `--no-lend` host's own seat's: its bed is one edit here too.
+        let bed_head = if remote || self.mirrors_host_plots() { self.derived_bed_head(bc, old_block) } else { None };
         self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
         // pt1124 review 12 — a lent world is the host's drawn world: a joiner's
         // torch (placed or broken) relights it, and the host redraws the
@@ -6971,7 +7010,11 @@ impl HostedServer {
         // Joined break packets name the selected half only. Derive the
         // matching half once; another mined tag then finds AIR and yields nothing.
         // Playtest 12-01 (P3) — a bed's two halves too (`two_cell`).
-        if remote && crate::two_cell::replaces_pair(old_block, bc.new_block) {
+        // S11b G3a (item 5) — a `--no-lend` host's own bed break too (its client sends both cells; the
+        // second then finds AIR), so this server never keeps one half of a bed the host broke. Its doors
+        // keep their two edits (BRIDGE: `--no-lend`).
+        let host_bed_break = !remote && self.mirrors_host_plots() && crate::bed::is_bed(old_block);
+        if (remote || host_bed_break) && crate::two_cell::replaces_pair(old_block, bc.new_block) {
             self.clear_pair(i, cell, old_block, old_meta);
         }
         // FU3 (FU1 verify N3) — a joiner's campfire edit: the server runs the
@@ -7023,12 +7066,16 @@ impl HostedServer {
     fn send_back_refused_edit(&mut self, bc: &protocol::BlockChange, budget: &mut EditTickBudget) {
         self.send_back_authoritative_block(bc, budget);
         let current = self.server.world.get_block(bc.x, bc.y, bc.z);
-        let other = if crate::two_cell::replaces_pair(current, bc.new_block) {
-            self.live_pair([bc.x, bc.y, bc.z])
-        } else {
-            self.derived_bed_head(bc, current)
-        };
-        if let Some(c) = other {
+        let mut others = Vec::with_capacity(2);
+        // S11b G3a (item 2) — over a bed half the edit's own predicted head (the client drew it from its
+        // stale world) and the standing bed's other half both come back.
+        if crate::two_cell::replaces_pair(current, bc.new_block) || (crate::bed::is_bed(current) && crate::bed::is_bed(bc.new_block)) {
+            others.extend(self.live_pair([bc.x, bc.y, bc.z]));
+        }
+        if crate::bed::is_bed(bc.new_block) {
+            others.extend(crate::bed::placed_head([bc.x, bc.y, bc.z], bc.meta).filter(|h| !others.contains(h)));
+        }
+        for c in others {
             let pair = protocol::BlockChange { x: c[0], y: c[1], z: c[2], new_block: crate::block::AIR, meta: 0 };
             self.send_back_authoritative_block(&pair, budget);
         }
@@ -7043,11 +7090,16 @@ impl HostedServer {
         // Tier 3 S2 (T §7.2) — the derived removal of the other half is the accepted actor's clearing
         // too: noted before the half goes, so a member tearing down a guest's door keeps both halves
         // counting (Mirror, Strict). The primary's was noted in `apply_edit_world`.
-        if let Some(key) = self.joiner_standing_key(i) {
+        // A `--no-lend` host's own seat (S11b G3a, item 5) keeps its own bookkeeping on its client, as for
+        // every edit it makes; a joiner's is the server's.
+        let joiner = self.server.players.get(i).is_some_and(|sp| sp.server_simulated);
+        if joiner && let Some(key) = self.joiner_standing_key(i) {
             crate::places::standing::note_cleared(&mut self.server.world, pair, &key);
         }
         // The paired half has the same attachment recovery as the primary.
-        self.settle_edit_attachments(pair, pair_block, crate::block::AIR, false);
+        if joiner {
+            self.settle_edit_attachments(pair, pair_block, crate::block::AIR, false);
+        }
         let world = &mut self.server.world;
         world.set_block(pair.0, pair.1, pair.2, crate::block::AIR);
         world.set_meta(pair, 0);
@@ -7612,30 +7664,58 @@ impl HostedServer {
                 // half goes: a refused companion refuses the whole break (Mirror and Strict both
                 // pass here).
                 // Playtest 12-01 (P3) — a bed's two halves too (`two_cell`).
+                // S11b G3a (item 3) — every permission of the companion's cell, as Strict asks
+                // (`cell_permitted`: the plot, the economy block, Commons and the guest rule): a bed
+                // whose other half stands in a Plot the joiner may not build in is not its to break.
                 if crate::two_cell::replaces_pair(current, bc.new_block)
                     && let Some(pair) = self.live_pair([bc.x, bc.y, bc.z])
                 {
-                    self.remote_authored_allows(i, pair[0], pair[1], pair[2], false)?;
-                }
-                // Playtest 12-01 (P3) — a joiner sends only a bed's FOOT; the server derives the
-                // head (`apply_edit_world`), so the head is judged here with the foot, before either
-                // lands: room for it (AIR, both cells on solid ground) and every permission of its
-                // cell (plot, Commons, guest rule, economy block, loaded, in the world). Either
-                // refused refuses the whole bed.
-                if let Some(head) = self.derived_bed_head(bc, current) {
-                    let f = crate::meta::facing(bc.meta);
-                    if crate::bed::placement_refusal(&self.server.world, &self.server.registry, [bc.x, bc.y, bc.z], f).is_some() {
-                        return Err(EditRefusal::NoRoom);
-                    }
-                    self.cell_permitted(i, head)?;
+                    self.cell_permitted(i, pair)?;
                 }
             }
+            self.judge_bed_edit(i, bc, current)?;
             let npub = verified_npub(sp.verified_pubkey);
             let cell = (bc.x, bc.y, bc.z);
             if !economy_owner_allows(&self.server.world, cell, current, npub.as_deref()) {
                 return Err(EditRefusal::EconomyOwner);
             }
             self.judge_hearth_edit(i, bc, current)?;
+        } else if self.mirrors_host_plots() {
+            // S11b G3a (item 5) — a `--no-lend` host's own seat: its bed is one edit here too.
+            self.judge_bed_edit(i, bc, current)?;
+        }
+        Ok(())
+    }
+
+    /// Playtest 12-01 (P3), S11b G3a (items 2 and 5) — the bed rules of an edit `bc` over `current`, for a
+    /// joiner and for a `--no-lend` host's own seat (whose edits this server applies to its own copy):
+    /// - a bed over a bed half is refused (`NoRoom`): a second placement onto a cell another bed already
+    ///   holds, or any change of a bed cell's meta, would re-face one half and split a paid bed into two
+    ///   lone halves that each break for a bed. The one exception is a `--no-lend` host's own head edit
+    ///   that matches the cell exactly: the head its foot edit just derived here (no change at all);
+    /// - a bed HEAD placed on its own is refused: a head is only ever derived from its foot;
+    /// - a bed FOOT is judged with the head the server derives for it (`apply_edit_world`), before either
+    ///   lands: room for it (AIR, both cells on solid ground) and every permission of its cell
+    ///   (`cell_permitted`: in the world, loaded, and for a joiner the plot, Commons, guest rule and
+    ///   economy block). Either refused refuses the whole bed.
+    fn judge_bed_edit(&self, i: usize, bc: &protocol::BlockChange, current: crate::block::BlockId) -> Result<(), EditRefusal> {
+        if !crate::bed::is_bed(bc.new_block) {
+            return Ok(());
+        }
+        let simulated = self.server.players.get(i).is_some_and(|sp| sp.server_simulated);
+        if crate::bed::is_bed(current) {
+            let unchanged = self.server.world.meta_at(bc.x, bc.y, bc.z) == bc.meta;
+            return if !simulated && unchanged { Ok(()) } else { Err(EditRefusal::NoRoom) };
+        }
+        if matches!(crate::bed::part(bc.meta), crate::bed::BedPart::Head(_)) {
+            return Err(EditRefusal::NoRoom);
+        }
+        if let Some(head) = self.derived_bed_head(bc, current) {
+            let f = crate::meta::facing(bc.meta);
+            if crate::bed::placement_refusal(&self.server.world, &self.server.registry, [bc.x, bc.y, bc.z], f).is_some() {
+                return Err(EditRefusal::NoRoom);
+            }
+            self.cell_permitted(i, head)?;
         }
         Ok(())
     }
@@ -8068,6 +8148,9 @@ impl HostedServer {
         // rider alone, or to nobody.
         #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
         let gate_rides = std::mem::take(&mut self.server.gate_rides);
+        // S11b G3a (S12a-04) — the host's list now (`current_line_contacts`, a read of its files), read at
+        // most once a tick and only when a lamp or a ride is to be judged.
+        let mut lines_now: Option<crate::gates::LineContacts> = None;
         for i in 0..self.transports.len() {
             if !self.handshake_done[i] || self.disconnected[i] {
                 continue;
@@ -8232,12 +8315,18 @@ impl HostedServer {
                 // Local seats read the world's lines themselves and are sent none.
                 let viewer = self.server.players[i].verified_pubkey;
                 let honours = self.honours_lines();
+                let judged = honours && !self.server.world.gates.is_empty() && self.gate_sent[i].due(self.server_tick);
+                let contacts = if judged {
+                    lines_now.get_or_insert_with(|| self.current_line_contacts()).clone()
+                } else {
+                    crate::gates::LineContacts::default()
+                };
                 let planned = self.gate_sent[i].plan(
                     self.server_tick,
                     &self.server.world,
                     self.chunk_pushes[i].sent_columns().map(|(cx, cz, _)| (cx, cz)),
                     viewer.as_ref(),
-                    &self.line_contacts,
+                    &contacts,
                     honours,
                 );
                 for packet in planned {
@@ -8251,7 +8340,7 @@ impl HostedServer {
             // Tier 3 S12a (D3, D5, D11) — and its own rides into the working arch's buffer after a full
             // run-up (packet 84), only while the line there names it (`gate_join`). Native only (J4).
             #[cfg(not(target_arch = "wasm32"))]
-            self.send_gate_rides(i, &gate_rides);
+            self.send_gate_rides(i, &gate_rides, &mut lines_now);
         }
     }
 

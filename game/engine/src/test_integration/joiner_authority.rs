@@ -688,3 +688,62 @@ fn a_joiner_cannot_flip_a_lever_in_a_foreign_plot() {
     hs.tick();
     assert!(hs.server.world.power_device_at(cell).expect("lever").on, "lever flipped");
 }
+
+/// S11b G3a (item 5) — a `--no-lend` host's bed is ONE edit on its server: the host's client sends both cells
+/// (foot then head; a break, the cell and its pair), and the server derives the head from the foot and clears
+/// the pair from the broken cell, as a lending host's does, so it can never accept one half and refuse the
+/// other. Here the head's column is not loaded on the server (the edge of what it accepts): the placement is
+/// refused whole, and with the bed standing whole a break of the foot clears both. The server never holds a
+/// lone half. The control: with both columns loaded the bed stands whole.
+#[test]
+fn a_no_lend_hosts_bed_never_leaves_one_half_on_the_server() {
+    use crate::bed::{foot_meta, head_meta};
+    use crate::meta::Facing;
+    let mut hs = start_open_server("no-lend-bed");
+    assert!(!hs.lends_host_world(), "an owning (`--no-lend`) host");
+    hs.server.column_streamer = None;
+    hs.server.column_refill_per_tick = 0;
+    hs.tick();
+    let (foot, head) = ((47, 80, 40), (48, 80, 40));
+    for x in 40..=56 {
+        for z in 32..=48 {
+            hs.server.world.set_block(x, 79, z, block::STONE);
+            for y in 80..=84 {
+                hs.server.world.set_block(x, y, z, block::AIR);
+            }
+        }
+    }
+    hs.server.players[0].player.pos = glam::Vec3::new(45.5, 80.0, 40.5);
+    let (here, there) = ((2, 2), (3, 2));
+    hs.server.loaded_columns.insert(here);
+    let send = |hs: &HostedServer, tick: u64, edits: &[((i32, i32, i32), block::BlockId, u8)]| {
+        let at = hs.server.players[0].player.pos;
+        let mut input = protocol::InputPacket { tick, x: at.x, y: at.y, z: at.z, health: 20.0, ..Default::default() };
+        for &((x, y, z), b, meta) in edits {
+            input.block_changes.push(protocol::BlockChange { x, y, z, new_block: b, meta });
+            input.edit_free.push(false);
+        }
+        hs.local_transports[0].send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
+    };
+    let cell = |hs: &HostedServer, c: (i32, i32, i32)| (hs.server.world.get_block(c.0, c.1, c.2), hs.server.world.meta_at(c.0, c.1, c.2));
+    let whole = (foot_meta(Facing::East), head_meta(Facing::East));
+    let placed = [(foot, block::BED, whole.0), (head, block::BED, whole.1)];
+
+    // The head's column is not loaded: the bed is refused whole, never a lone foot.
+    hs.server.loaded_columns.remove(&there);
+    send(&hs, 1, &placed);
+    hs.tick();
+    assert_eq!((cell(&hs, foot).0, cell(&hs, head).0), (block::AIR, block::AIR), "no half of a refused bed stands");
+
+    // Control: both columns loaded, the bed stands whole (the head derived once, the host's own head a no-op).
+    hs.server.loaded_columns.insert(there);
+    send(&hs, 2, &placed);
+    hs.tick();
+    assert_eq!((cell(&hs, foot), cell(&hs, head)), ((block::BED, whole.0), (block::BED, whole.1)), "the bed stands whole");
+
+    // The head's column goes again; the host breaks the foot (and sends its pair): both go.
+    hs.server.loaded_columns.remove(&there);
+    send(&hs, 3, &[(foot, block::AIR, 0), (head, block::AIR, 0)]);
+    hs.tick();
+    assert_eq!((cell(&hs, foot).0, cell(&hs, head).0), (block::AIR, block::AIR), "no lone half is left to break for a second bed");
+}
