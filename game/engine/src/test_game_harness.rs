@@ -5202,6 +5202,34 @@ mod tests {
         assert!(server.server.players[slot].inventory.auto_refill, "the host copy took the setting");
     }
 
+    /// Codex diff review minor: the client guard on the production path
+    /// (`GameState::apply_pack_result`), not a rig. A Mirror client holds 21
+    /// bread the host's copy never saw. A drifted Close (no digest,
+    /// `NormalisedAcceptedNoop`) and then a refused Open (`Updated`) each keep
+    /// the client's own bag; the refusal says the bags differ.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+    fn game_harness_carrier_mirror_refusals_keep_the_clients_own_bag() {
+        use crate::pack_wire::PackOperation;
+        let (mut hg, mut server, slot, target) = refill_retirement_fixture("carrier-guard");
+        let bread = crate::item::ItemStack { item: crate::item::Item::Material(crate::item::MaterialId::Bread), count: 21 };
+        hg.state.players[0].inventory.set_slot(21, Some(bread.clone()));
+        let session = hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).expect("opened");
+        assert!(hg.state.request_pack_action(0, target, PackOperation::Close { incarnation: session.incarnation }));
+        pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+        assert!(server.server.players[slot].pack_session.is_none(), "the drifted Close closed the host's session");
+        assert_eq!(hg.state.players[0].inventory.slot(21), Some(&bread), "the drifted Close kept the client's bread");
+        hg.state.toast = None;
+        assert!(hg.state.request_pack_action(0, target, PackOperation::Open));
+        pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+        assert!(hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).is_none(), "the drifted Open was refused");
+        assert_eq!(hg.state.players[0].inventory.slot(21), Some(&bread), "the refusal kept the client's bread");
+        assert_eq!(server.server.players[slot].inventory.slot(21), None, "the host's copy never had it");
+        assert_eq!(hg.state.players[0].inventory.slot(10), Some(&crate::item::ItemStack::new_block(crate::block::STONE, 5)), "the rest of the bag is unchanged");
+        assert!(hg.state.toast.as_ref().is_some_and(|(text, _)| text.contains("don't match")), "{:?}", hg.state.toast);
+        assert!(hg.state.remote_client.as_ref().unwrap().is_connected());
+    }
+
     #[test]
     #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
     fn game_harness_d2c2_local_pack_click_uses_live_cargo_without_snapshot_writeback() {

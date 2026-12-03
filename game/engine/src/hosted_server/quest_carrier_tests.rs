@@ -76,3 +76,27 @@ fn quest_mirror_drifted_unfit_grant_then_refused_is_one_stone() {
     assert_eq!((count(&rig.actor.inventory, &stone), shadow, floor(&rig, &stone)), (0, 0, 1), "(client, host copy, floor)");
     assert_eq!(count(&rig.actor.inventory, &Item::Block(block::DIRT)), 35 * 64, "the client's own dirt is untouched");
 }
+
+/// Codex diff review minor: the quest twin of the accepted prefix with
+/// deferred feedback. Windows agree when the Talk is built; then the client
+/// fills slot 0 (a change only it knows) and one stone is granted before the
+/// Talk is served. The client cannot fit the grant and reports it unfit after
+/// the result; the accepted install already brought the stone, so the report
+/// returns nothing landed: one stone, in the bag on both copies.
+#[test]
+fn quest_mirror_drifted_unfit_grant_then_accepted_is_one_stone() {
+    let mut rig = Rig::new("carrier-19-accepted", InventoryMode::Mirror, true);
+    for at in 0..36 { set_both(&mut rig, at, Some(ItemStack::new_block(block::DIRT, 64))); }
+    set_both(&mut rig, 0, None);
+    let packet = rig.packet(0, QuestOperation::Talk);
+    rig.actor.inventory.set_slot(0, Some(ItemStack::new_block(block::DIRT, 1)));
+    rig.actor.inventory.set_slot(1, Some(ItemStack::new_block(block::DIRT, 63)));
+    rig.grant_unheard(vec![ItemStack::new_block(block::STONE, 1)]);
+    let reply = rig.send(&packet);
+    assert_eq!(reply.before.len(), 1, "the grant is heard before the result");
+    rig.apply(&reply);
+    assert_eq!(reply.result.fate, ActionFate::Accepted);
+    let stone = Item::Block(block::STONE);
+    let shadow = count(&rig.host.server.players[rig.i].inventory, &stone);
+    assert_eq!((count(&rig.actor.inventory, &stone), shadow, floor(&rig, &stone)), (1, 1, 0), "(client, host copy, floor)");
+}

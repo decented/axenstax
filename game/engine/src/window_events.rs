@@ -1724,6 +1724,39 @@ mod tests {
         ItemStack::new_material(MaterialId::Bread, n)
     }
 
+    /// Codex diff review minor: the canonical fence's boundary. A grant
+    /// numbered before an installed canonical window gives back nothing
+    /// landed; one numbered after it (the next number) gives back what landed
+    /// as before; a canonical window that was not installed is no fence.
+    #[test]
+    fn the_canonical_fence_covers_only_grants_numbered_before_an_installed_window() {
+        let canonical = |installs| WindowEvent::PackCanonical {
+            actor_respawns: 0,
+            window: Box::new(EffectiveWindow { inv: Inventory::new(), armour: [None; 4], offhand: None, cursor: None, grid: Default::default() }),
+            debt: Default::default(),
+            installs,
+        };
+        // Before an installed window (canonical - 1): fenced.
+        let mut sp = joiner();
+        let before = queue(&mut sp, WindowEvent::Grant(bread(4)), 0);
+        let fence = queue(&mut sp, canonical(true), 0);
+        let after = queue(&mut sp, WindowEvent::Grant(bread(3)), 0);
+        assert_eq!((before + 1, fence + 1), (fence, after), "consecutive numbers");
+        apply_through(&mut sp, after, 0);
+        assert_eq!(sp.inventory.slot(0), Some(&bread(3)), "the empty window replaced the first grant, the later one landed");
+        assert_eq!(return_unfit(&mut sp, before, 4, 0), None, "fenced: the installed window carried it");
+        // After it (canonical + 1): not fenced, the landed units come back.
+        assert_eq!(return_unfit(&mut sp, after, 3, 0), Some(bread(3)), "numbered after the fence");
+        assert!(sp.inventory.slot(0).is_none());
+        // A canonical window that was not installed is no fence.
+        let mut sp = joiner();
+        let grant = queue(&mut sp, WindowEvent::Grant(bread(4)), 0);
+        let skipped = queue(&mut sp, canonical(false), 0);
+        apply_through(&mut sp, skipped, 0);
+        assert_eq!(sp.inventory.slot(0), Some(&bread(4)), "not installed: the copy keeps the grant");
+        assert_eq!(return_unfit(&mut sp, grant, 4, 0), Some(bread(4)), "no fence");
+    }
+
     /// Codex diff review Major 3: the safety valve applies an overdue grant to
     /// the server's copy without the client's word. The client still owes its
     /// application, so `has_unapplied` stays true until the client reports a
