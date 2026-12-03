@@ -41,20 +41,21 @@ impl HostedServer {
     /// carries (Decision 12's server-known footprint): its own cell, and a
     /// door's pair — the live matching half when the server's cell is a door
     /// (`send_back_refused_edit`'s rule), the cell above for a door placement.
+    /// Playtest 12-01 (P3) — a bed's too: the live other half (`two_cell`), the head a foot
+    /// placement derives.
     pub(super) fn edit_cells(&self, bc: &protocol::BlockChange) -> Vec<[i32; 3]> {
         use crate::block_shape::is_door;
         let world = &self.server.world;
         let mut cells = vec![[bc.x, bc.y, bc.z]];
-        if is_door(world.get_block(bc.x, bc.y, bc.z)) {
-            let top = crate::block_shape::door_is_top(world.meta_at(bc.x, bc.y, bc.z));
-            if let Some(y) = bc.y.checked_add(if top { -1 } else { 1 })
-                && is_door(world.get_block(bc.x, y, bc.z))
-                && crate::block_shape::door_is_top(world.meta_at(bc.x, y, bc.z)) != top
-            {
-                cells.push([bc.x, y, bc.z]);
+        let current = world.get_block(bc.x, bc.y, bc.z);
+        if crate::two_cell::is_two_cell(current) {
+            if let Some(pair) = self.live_pair([bc.x, bc.y, bc.z]) {
+                cells.push(pair);
             }
         } else if is_door(bc.new_block) && let Some(y) = bc.y.checked_add(1) {
             cells.push([bc.x, y, bc.z]);
+        } else if let Some(head) = self.derived_bed_head(bc, current) {
+            cells.push(head);
         }
         cells
     }
@@ -79,6 +80,8 @@ impl HostedServer {
                 // T §5.3: the client preflights a Stone Mill from the placed bits it holds, so a refusal
                 // here is the server's world differing from the client's.
                 EditRefusal::NeedsNaturalStone => RefusalKind::StaleWorld,
+                // Playtest 12-01 (P3): the client checked the bed's head cell in its own world.
+                EditRefusal::NoRoom => RefusalKind::StaleWorld,
                 EditRefusal::Claimed if change.new_block == crate::block::HEARTH => RefusalKind::StaleWorld,
                 // T §7.5: fire over a Hearth, or over a player-built block in a place (B2), which the
                 // client's preflight cannot know is protected (it holds no author table).
@@ -106,7 +109,7 @@ impl HostedServer {
                         };
                         // The cell itself, or the other half of a door that breaks with it.
                         guest([change.x, change.y, change.z])
-                            || self.live_door_pair([change.x, change.y, change.z]).is_some_and(guest)
+                            || self.live_pair([change.x, change.y, change.z]).is_some_and(guest)
                     } =>
                 {
                     RefusalKind::StaleWorld
@@ -144,10 +147,10 @@ impl HostedServer {
                 (Box::new(move |v: &mut crate::window::WindowMut| { place_window(v.inv, slot, free); }), Vec::new(), false)
             }
             StrictEdit::Break { slot, tool } => {
-                // C3d run 18 (Decision 20) — a door's break derives its pair
-                // once (`finish_edit_world` → `clear_door_pair`): the pair's
+                // C3d run 18 (Decision 20) — a door's (P3: a bed's) break derives its pair
+                // once (`finish_edit_world` → `clear_pair`): the pair's
                 // existing permission is preflighted before any effect.
-                if let Some(pair) = self.live_door_pair([change.x, change.y, change.z])
+                if let Some(pair) = self.live_pair([change.x, change.y, change.z])
                     && let Err(why) = self.cell_permitted(i, pair)
                 {
                     return self.refuse_strict_edit_as(i, action, change, budget, &format!("door pair: {why:?}"), RefusalKind::Rule, why.is_protection());

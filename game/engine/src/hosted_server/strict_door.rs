@@ -79,15 +79,10 @@ impl HostedServer {
         Ok(())
     }
 
-    /// The server's live matching half of the door at `cell`, if any (the
-    /// pair a break derives, `clear_door_pair`'s rule).
-    pub(super) fn live_door_pair(&self, cell: [i32; 3]) -> Option<[i32; 3]> {
-        let world = &self.server.world;
-        if !is_door(world.get_block(cell[0], cell[1], cell[2])) { return None; }
-        let top = crate::block_shape::door_is_top(world.meta_at(cell[0], cell[1], cell[2]));
-        let y = cell[1].checked_add(if top { -1 } else { 1 })?;
-        (is_door(world.get_block(cell[0], y, cell[2])) && crate::block_shape::door_is_top(world.meta_at(cell[0], y, cell[2])) != top)
-            .then_some([cell[0], y, cell[2]])
+    /// The server's live matching half of the two-cell block (a door, or since playtest 12-01 P3
+    /// a bed) at `cell`, if any (the pair a break derives, `clear_pair`'s rule, `two_cell`).
+    pub(super) fn live_pair(&self, cell: [i32; 3]) -> Option<[i32; 3]> {
+        crate::two_cell::companion(&self.server.world, cell)
     }
 
     /// Put each of `cells` back as the server holds it (block and meta).

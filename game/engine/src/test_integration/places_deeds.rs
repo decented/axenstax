@@ -955,7 +955,7 @@ mod joined {
     }
 
     /// A member joiner tears down a guest's door: both halves are kept, the break's own and the derived
-    /// one `clear_door_pair` removes (so the pair counts as two blocks).
+    /// one `clear_pair` removes (so the pair counts as two blocks).
     #[test]
     fn a_member_tearing_down_a_guests_door_keeps_both_halves_counting_mirror() {
         let (_g, mut hs, mut j, slot) = rig("deed-door", true);

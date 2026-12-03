@@ -2010,10 +2010,13 @@ impl BlockRegistry {
 
         // 15: Bed — red mattress + pillow on top, wood sides. Right-click at
         // night to sleep (skip to morning + restore health + set spawn).
+        // Playtest 12-01 (P3) — two cells, head and foot, a 9/16 mattress each
+        // (`BlockShape::Bed`); `transparent` like every shaped solid, so its
+        // neighbours keep their faces. A part-less bed (meta 0) stays a cube.
         BlockDef {
             name: "genesis:bed",
             solid: true,
-            transparent: false,
+            transparent: true,
             gravity: false,
             color: [0.85, 0.20, 0.20],
             tex_top: TEX_BED_TOP, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_BED_SIDE,

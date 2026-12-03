@@ -2724,6 +2724,43 @@ removes `Scattered`, so ordinary column unload cannot discard kept cargo.
 - **Crop growth**: Requires light level >= 9.
 - **Player visibility**: Affects render brightness (gamma). The client renders the day/night transition smoothly.
 
+**The bed is two blocks (playtest 2026-12-01, P3, owner "Two-block bed").** Before this the bed was one full cube whose
+pillow always lay on the cell's north edge (nothing ever stamped a facing for it). As built now:
+
+- **Placing.** The clicked cell becomes the FOOT and the HEAD goes one cell further the way the player looks
+  (`block_shape::facing_from_forward`), so the pillow points away from the player. The foot's meta is stamped by
+  `placement_meta` (`bed::foot_meta`); the head's is `bed::head_meta` (Spec 02 §1.3, two-cell blocks). The bed is
+  refused before it is taken ("No room for the bed: it needs two free blocks side by side on solid ground.") unless
+  the head cell is AIR, both cells stand on a solid block (`bed::placement_refusal`) and, outside Creative, the head
+  is not in another player's plot (`GameState::bed_placement_refusal`). A local seat (single player, a host) writes
+  the foot by the generic placement (paid once, the Place free decision once) and the head right after with the
+  foot's author, placed and free bits, as a door's top half; a host broadcasts both cells.
+- **A joiner (Mirror and Strict, hosted and dedicated).** The client predicts both halves but sends only the foot
+  (Mirror: the plain placement; Strict: its typed `Edit`). The server derives the head: `validate_block_edit_as`
+  refuses the foot (`EditRefusal::NoRoom`; Strict counts it stale-world) unless the head cell is AIR, both cells are
+  supported and the head passes `cell_permitted` (loaded, in the world, plot, Commons, guest rule, economy block);
+  a refusal sends BOTH cells back, so the predicted head is undone. Accepted, `apply_edit_world` writes the head
+  (`HostedServer::derived_bed_head`) with the foot's author, placed bit, free bit and deed, and finishes and broadcasts
+  it at once (`finish_edit_world`). The server's copy of the inventory pays one bed (the foot is the plain placement; the head takes
+  nothing). A Strict bed placement takes two edit credits, as a door's does. No wire or save change.
+- **Breaking.** Breaking either half removes both and yields ONE bed (the broken half's own `break_yield`; the
+  other half is cleared with its meta and placed bit and drops nothing), in Survival and Creative, as a door. A
+  joined client sends only the half it broke; the server derives the other (`clear_pair`), asks the Commons, guest
+  and plot rules of it before either goes, and a Strict break takes two credits. A lone half (a blast took the
+  other: explosions drop nothing) is a whole bed on its own: it sleeps and drops one bed.
+- **Sleeping, spawn, the night skip** read `block == BED`, so either half works, unchanged.
+- **Looks.** A half is a 9/16-tall mattress (`BlockShape::Bed`, the same box for collision). The bed top tile
+  spans the whole bed: the head shows its upper half (the pillow), the foot its lower half (the quilt and the foot
+  board), each turned by the facing (`mesh`'s top-face quarter turn); the sides show the whole side tile, squashed.
+  No texture layer was added (the atlas is at the 512 floor). The item looks as before.
+- **Old beds** (meta 0, every bed placed before this) and every bed written without meta (worldedit, Plans, village
+  houses, structures) are **single** beds: one full-cube cell with the old look, which sleeps and drops one bed.
+  Nothing is migrated. A Plan carries no meta (as for a door's facing), so a captured bed is rebuilt as two single
+  beds, one bed item per cell (no dupe: the build took two).
+- **Mixed builds.** No protocol bump: an older server running beside this client keeps a joiner's bed as one cell
+  (its predicted head is corrected by the next resend of that column), and an older client draws this server's
+  halves as two cubes.
+
 **Sleeping**: If all players in a world (or a configurable percentage, e.g., 50%) sleep in beds, the night is skipped and time advances to dawn. Beds also set the player's spawn point. *(As built: a single player's night-time bed click skips to morning, sets their spawn and heals them to full. A joiner in someone else's world asks the server (C2a, Spec 04 §4.2f): at night, once a night, a bed in reach sets its server spawn point and heals it to full, but never skips the night — the clock is the host's until D4.)* Sleeping in a dimension without a day/night cycle (any future AxeNStax-native dimension where day/night is suspended) causes the bed to explode — a classic loot-pinata gag carried forward for the amusement of veteran block-game players.
 
 ### 7.6 Rail & Carts (Phase 1 — delivered 2026-06-10)

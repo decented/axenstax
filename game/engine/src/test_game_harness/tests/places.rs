@@ -1161,7 +1161,7 @@ fn guest_seat_door_neighbour(routing: LocalRouting, tag: &str, creative: bool) {
         hg.state.world.place_player_block_as(cell[0], cell[1], cell[2], block::OAK_DOOR, Some(&who));
         hg.state.world.set_meta((cell[0], cell[1], cell[2]), bottom_meta);
     }
-    assert_eq!(hg.state.door_companion_of(lo), None, "equal half bits: the upper door is no companion");
+    assert_eq!(hg.state.pair_companion_of(lo), None, "equal half bits: the upper door is no companion");
     if creative {
         hg.state.set_play_mode(PlayMode::Creative);
     }

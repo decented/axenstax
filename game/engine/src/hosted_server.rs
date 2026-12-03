@@ -131,6 +131,8 @@ mod c3d_wear_target_tests;
 #[cfg(test)]
 mod c3d_door_tests;
 #[cfg(test)]
+mod bed_tests; // Playtest 12-01 (P3): a joiner's two-cell bed, both modes.
+#[cfg(test)]
 mod c3d_mirror_toggle_tests;
 #[cfg(test)]
 mod c3d_door_review_tests;
@@ -6731,6 +6733,9 @@ impl HostedServer {
         {
             crate::places::standing::note_cleared(&mut self.server.world, (bc.x, bc.y, bc.z), &key);
         }
+        // Playtest 12-01 (P3) — read before the foot lands: is this a joiner's bed foot whose
+        // head the server derives?
+        let bed_head = if remote { self.derived_bed_head(bc, old_block) } else { None };
         self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
         // pt1124 review 12 — a lent world is the host's drawn world: a joiner's
         // torch (placed or broken) relights it, and the host redraws the
@@ -6827,6 +6832,30 @@ impl HostedServer {
                 );
             }
         }
+        // Playtest 12-01 (P3) — a joiner's bed foot landed: the server writes its head (judged with
+        // the foot in `validate_block_edit_as`) as the same joiner's placement, with the foot's
+        // free bit and deed, as a door's top half takes its bottom's, and finishes it (its meta,
+        // neighbours, broadcast) at once. A head never derives another (its meta is no foot's).
+        if let Some(head) = bed_head.filter(|h| self.server.world.get_block(h[0], h[1], h[2]) == crate::block::AIR) {
+            let head_bc = Self::bed_head_change(bc, head);
+            self.apply_edit_world(i, &head_bc, crate::block::AIR, remote, false, None, deed, free);
+            self.finish_edit_world(i, &head_bc, crate::block::AIR, 0, remote, false);
+        }
+    }
+
+    /// Playtest 12-01 (P3) — the head a joiner's bed edit `bc` over `current` makes the server
+    /// derive: a BED placed (over anything but a bed) with a two-cell FOOT meta (`bed::placed_head`).
+    /// `None` for every other edit, a single (part-less) bed, and a head half sent on its own.
+    pub(super) fn derived_bed_head(&self, bc: &protocol::BlockChange, current: crate::block::BlockId) -> Option<[i32; 3]> {
+        (crate::bed::is_bed(bc.new_block) && !crate::bed::is_bed(current))
+            .then(|| crate::bed::placed_head([bc.x, bc.y, bc.z], bc.meta))
+            .flatten()
+    }
+
+    /// The head half's change for the bed foot `foot`.
+    fn bed_head_change(foot: &protocol::BlockChange, head: [i32; 3]) -> protocol::BlockChange {
+        let f = crate::meta::facing(foot.meta);
+        protocol::BlockChange { x: head[0], y: head[1], z: head[2], new_block: foot.new_block, meta: crate::bed::head_meta(f) }
     }
 
     /// C3d run 6 — the rest of an accepted edit's world half, after its
@@ -6941,11 +6970,9 @@ impl HostedServer {
         }
         // Joined break packets name the selected half only. Derive the
         // matching half once; another mined tag then finds AIR and yields nothing.
-        if remote
-            && crate::block_shape::is_door(old_block)
-            && !crate::block_shape::is_door(bc.new_block)
-        {
-            self.clear_door_pair(i, cell, old_meta);
+        // Playtest 12-01 (P3) — a bed's two halves too (`two_cell`).
+        if remote && crate::two_cell::replaces_pair(old_block, bc.new_block) {
+            self.clear_pair(i, cell, old_block, old_meta);
         }
         // FU3 (FU1 verify N3) — a joiner's campfire edit: the server runs the
         // campfire rule itself, so the joiner sends the one edit, not the
@@ -6991,32 +7018,28 @@ impl HostedServer {
 
     /// Restore a refused primary and its live authoritative door pair,
     /// spending the existing send-back credits for each cell separately.
+    /// Playtest 12-01 (P3) — and a bed's: the live pair of a refused break, and the head cell a
+    /// refused bed FOOT would have derived (the joiner predicted it from its own world).
     fn send_back_refused_edit(&mut self, bc: &protocol::BlockChange, budget: &mut EditTickBudget) {
         self.send_back_authoritative_block(bc, budget);
-        if crate::block_shape::is_door(bc.new_block)
-            || !crate::block_shape::is_door(self.server.world.get_block(bc.x, bc.y, bc.z)) {
-            return;
-        }
-        let top = crate::block_shape::door_is_top(self.server.world.meta_at(bc.x, bc.y, bc.z));
-        let Some(y) = bc.y.checked_add(if top { -1 } else { 1 }) else { return };
-        if crate::block_shape::is_door(self.server.world.get_block(bc.x, y, bc.z))
-            && crate::block_shape::door_is_top(self.server.world.meta_at(bc.x, y, bc.z)) != top {
-            let pair = protocol::BlockChange { x: bc.x, y, z: bc.z, new_block: crate::block::AIR, meta: 0 };
+        let current = self.server.world.get_block(bc.x, bc.y, bc.z);
+        let other = if crate::two_cell::replaces_pair(current, bc.new_block) {
+            self.live_pair([bc.x, bc.y, bc.z])
+        } else {
+            self.derived_bed_head(bc, current)
+        };
+        if let Some(c) = other {
+            let pair = protocol::BlockChange { x: c[0], y: c[1], z: c[2], new_block: crate::block::AIR, meta: 0 };
             self.send_back_authoritative_block(&pair, budget);
         }
     }
 
-    /// Remove the live matching half and recover its attachments once.
-    fn clear_door_pair(&mut self, i: usize, (x, y, z): (i32, i32, i32), old_meta: u8) {
-        let top = crate::block_shape::door_is_top(old_meta);
-        let pair = (x, if top { y - 1 } else { y + 1 }, z);
-        let world = &mut self.server.world;
-        let pair_block = world.get_block(pair.0, pair.1, pair.2);
-        if !crate::block_shape::is_door(pair_block)
-            || crate::block_shape::door_is_top(world.meta_at(pair.0, pair.1, pair.2)) == top
-        {
-            return;
-        }
+    /// Remove the live matching half of the two-cell block (a door, a bed) that stood at the cell
+    /// as `old_block` / `old_meta`, and recover its attachments once (`two_cell::companion_of`).
+    fn clear_pair(&mut self, i: usize, (x, y, z): (i32, i32, i32), old_block: crate::block::BlockId, old_meta: u8) {
+        let Some(p) = crate::two_cell::companion_of(&self.server.world, [x, y, z], old_block, old_meta) else { return };
+        let pair = (p[0], p[1], p[2]);
+        let pair_block = self.server.world.get_block(pair.0, pair.1, pair.2);
         // Tier 3 S2 (T §7.2) — the derived removal of the other half is the accepted actor's clearing
         // too: noted before the half goes, so a member tearing down a guest's door keeps both halves
         // counting (Mirror, Strict). The primary's was noted in `apply_edit_world`.
@@ -7585,14 +7608,26 @@ impl HostedServer {
             if current != bc.new_block {
                 self.remote_authored_allows(i, bc.x, bc.y, bc.z, transform)?;
                 // Tier 3 S2 (review of B3) — breaking a door half clears the other
-                // (`clear_door_pair`), so the companion is asked the same questions before either
+                // (`clear_pair`), so the companion is asked the same questions before either
                 // half goes: a refused companion refuses the whole break (Mirror and Strict both
                 // pass here).
-                if crate::block_shape::is_door(current)
-                    && !crate::block_shape::is_door(bc.new_block)
-                    && let Some(pair) = self.live_door_pair([bc.x, bc.y, bc.z])
+                // Playtest 12-01 (P3) — a bed's two halves too (`two_cell`).
+                if crate::two_cell::replaces_pair(current, bc.new_block)
+                    && let Some(pair) = self.live_pair([bc.x, bc.y, bc.z])
                 {
                     self.remote_authored_allows(i, pair[0], pair[1], pair[2], false)?;
+                }
+                // Playtest 12-01 (P3) — a joiner sends only a bed's FOOT; the server derives the
+                // head (`apply_edit_world`), so the head is judged here with the foot, before either
+                // lands: room for it (AIR, both cells on solid ground) and every permission of its
+                // cell (plot, Commons, guest rule, economy block, loaded, in the world). Either
+                // refused refuses the whole bed.
+                if let Some(head) = self.derived_bed_head(bc, current) {
+                    let f = crate::meta::facing(bc.meta);
+                    if crate::bed::placement_refusal(&self.server.world, &self.server.registry, [bc.x, bc.y, bc.z], f).is_some() {
+                        return Err(EditRefusal::NoRoom);
+                    }
+                    self.cell_permitted(i, head)?;
                 }
             }
             let npub = verified_npub(sp.verified_pubkey);
@@ -8749,6 +8784,11 @@ pub(crate) enum EditRefusal {
     /// never converted to paid. Host-internal like the rest: the joiner only sees the authoritative
     /// block come back, and predicts again from its newer `PlaceState`.
     NotFree,
+    /// Playtest 12-01 (P3) — a bed's foot whose head has no room on the server: the head cell
+    /// (one step the way the bed points) is not AIR, or either cell has no solid block below
+    /// (`bed::placement_refusal`). Host-internal like the rest: both cells come back to the
+    /// joiner, which predicted them from its own world.
+    NoRoom,
 }
 
 impl EditRefusal {
@@ -8780,7 +8820,7 @@ impl EditRefusal {
             | EditRefusal::SomeoneElsesBuild => {
                 ItemNote::NotHere
             }
-            EditRefusal::Malformed | EditRefusal::OutOfWorld | EditRefusal::Unloaded | EditRefusal::NotFree => ItemNote::None,
+            EditRefusal::Malformed | EditRefusal::OutOfWorld | EditRefusal::Unloaded | EditRefusal::NotFree | EditRefusal::NoRoom => ItemNote::None,
         }
     }
 }

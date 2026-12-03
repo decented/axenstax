@@ -138,9 +138,12 @@ impl HostedServer {
             // C3d run 18 (Decision 20) — a door placement, and a mined break
             // of a door on the server's world, take two credits (two
             // cells), required in full before they run.
+            // Playtest 12-01 (P3) — a bed's break and a bed placement (its derived head) too.
             let door_break = matches!(&packet.intent, ActionIntent::Edit { change, mined: Some(_), .. }
-                if crate::block_shape::is_door(self.server.world.get_block(change.x, change.y, change.z)));
-            let credits = if door_break || matches!(packet.intent, ActionIntent::DoorPlace { .. }) { super::strict_door::DOOR_EDIT_CREDITS } else { 1 };
+                if crate::two_cell::is_two_cell(self.server.world.get_block(change.x, change.y, change.z)));
+            let bed_place = matches!(&packet.intent, ActionIntent::Edit { change, mined: None, .. }
+                if self.derived_bed_head(change, self.server.world.get_block(change.x, change.y, change.z)).is_some());
+            let credits = if door_break || bed_place || matches!(packet.intent, ActionIntent::DoorPlace { .. }) { super::strict_door::DOOR_EDIT_CREDITS } else { 1 };
             if matches!(packet.intent, ActionIntent::Edit { .. } | ActionIntent::DoorPlace { .. }) {
                 if budget.edits + credits > MAX_BLOCK_CHANGES_PER_TICK { return; }
                 budget.edits += credits;

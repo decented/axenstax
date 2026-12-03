@@ -697,7 +697,7 @@ fn a_strict_guest_cannot_break_its_door_half_to_clear_a_members() {
 }
 
 /// Tier 3 S2 (T §7.2) — a Strict member tearing down a guest's door: a typed mined break of one half,
-/// the other half derived by `clear_door_pair`; both halves are kept for the guest, so the pair counts as
+/// the other half derived by `clear_pair`; both halves are kept for the guest, so the pair counts as
 /// two blocks. (The Mirror and local halves: `test_integration/places_deeds.rs` and the GPU harness.)
 #[test]
 fn a_member_tearing_down_a_guests_door_keeps_both_halves_counting_strict() {

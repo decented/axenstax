@@ -124,6 +124,11 @@ pub fn placement_meta(placed: BlockId, face: [i32; 3], fwd: glam::Vec3) -> Optio
                 );
                 crate::meta::with_facing(0, f)
             }
+            // Playtest 12-01 (P3) — the clicked cell is a bed's FOOT, pointing the
+            // way the player looks; the head goes one cell that way (`bed`).
+            crate::block_shape::BlockShape::Bed => {
+                crate::bed::foot_meta(crate::block_shape::facing_from_forward(fwd.x, fwd.z))
+            }
             crate::block_shape::BlockShape::FullCube => 0,
         };
         stamped = Some(m);
@@ -190,6 +195,18 @@ pub fn device_facing(fwd: glam::Vec3) -> crate::meta::Facing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Playtest 12-01 (P3) — a bed's clicked cell is its FOOT, pointing the way
+    /// the player looks (the head goes one cell further that way), whatever face
+    /// was clicked; the triage's failing test.
+    #[test]
+    fn a_bed_faces_the_way_the_player_looks() {
+        use crate::meta::Facing;
+        assert_eq!(placement_meta(block::BED, [0, 1, 0], glam::Vec3::X), Some(crate::bed::foot_meta(Facing::East)));
+        assert_eq!(placement_meta(block::BED, [0, 1, 0], glam::Vec3::NEG_Z), Some(crate::bed::foot_meta(Facing::North)));
+        assert_eq!(placement_meta(block::BED, [1, 0, 0], glam::Vec3::new(-0.2, -0.6, 0.9)), Some(crate::bed::foot_meta(Facing::South)));
+        assert_eq!(placement_meta(block::BED, [0, 1, 0], glam::Vec3::NEG_X), Some(crate::bed::foot_meta(Facing::West)));
+    }
 
     #[test]
     fn plain_blocks_stamp_nothing_and_directional_blocks_face_the_look() {

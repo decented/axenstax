@@ -76,7 +76,7 @@ pub fn judge(old: BlockId, change: &protocol::BlockChange, mined: Option<&protoc
     if old == new { return StrictEdit::Unsupported("A same-block edit awaits the typed Noop class"); }
     // Decision 20: a door placement is ONE compound `DoorPlace` (never a
     // plain edit). C3d run 18: a mined door half is a Break below, whose
-    // server derives the pair once (`clear_door_pair`); any other edit of
+    // server derives the pair once (`clear_pair`); any other edit of
     // a door is untagged (refused).
     if crate::block_shape::is_door(new) { return StrictEdit::Unsupported("A door placement is one compound DoorPlace"); }
     if let Some(m) = mined {
@@ -106,7 +106,7 @@ pub fn judge(old: BlockId, change: &protocol::BlockChange, mined: Option<&protoc
 /// meta (`break_drops.rs`). Meta the server changes without a broadcast must
 /// never make an honest edit Drift. Doors (typed in C3d run 18) are NOT on
 /// it: a door break's pair is derived from the SERVER's own meta
-/// (`clear_door_pair`), so the client's half bit decides nothing, and an
+/// (`clear_pair`), so the client's half bit decides nothing, and an
 /// open/closed bit must never be on it; any later class whose outcome reads
 /// meta adds its own entry when it is typed.
 pub const DRIFT_META_BLOCKS: &[BlockId] = &[];

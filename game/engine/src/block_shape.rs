@@ -117,6 +117,21 @@ pub enum BlockShape {
     /// clicked face's outward normal). Pass-through; the displayed item lives in
     /// a `BlockEntityData::ItemFrame` and renders as a small cube on the plate.
     ItemFrame,
+    /// Playtest 12-01 (P3) — a bed half: a 9/16-tall mattress ([`BED_HEIGHT`]) for
+    /// a two-cell bed's head or foot; a single (part-less, legacy) bed keeps its
+    /// full cube (`bed::part`). Meta: Spec 02 §1.3, two-cell blocks.
+    Bed,
+}
+
+/// The height of a bed half (Minecraft's 9/16).
+pub const BED_HEIGHT: f32 = 9.0 / 16.0;
+
+/// The box a bed cell with meta `m` occupies, for collision and render alike.
+fn bed_box(m: u8) -> Aabb {
+    match crate::bed::part(m) {
+        crate::bed::BedPart::Single => Aabb::FULL,
+        _ => Aabb::new([0.0, 0.0, 0.0], [1.0, BED_HEIGHT, 1.0]),
+    }
 }
 
 /// Connection-mask bits for the *connecting* shapes (`Wall`, `Pane`). The
@@ -163,6 +178,7 @@ pub fn shape_of(id: BlockId) -> BlockShape {
         block::PRESSURE_PLATE => BlockShape::PressurePlate,
         block::OAK_SIGN => BlockShape::Sign,
         block::ITEM_FRAME => BlockShape::ItemFrame,
+        block::BED => BlockShape::Bed,
         // Building variants (320..): one shape per (material, shape) pair, from
         // the `building_variants` table. O(1); the six pre-table variants keep
         // their arms above.
@@ -629,6 +645,7 @@ pub fn collision_aabbs(shape: BlockShape, m: u8) -> Vec<Aabb> {
         BlockShape::Button | BlockShape::Lever | BlockShape::PressurePlate => Vec::new(),
         // Signs + item frames are pass-through; you read/look, not bump.
         BlockShape::Sign | BlockShape::ItemFrame => Vec::new(),
+        BlockShape::Bed => vec![bed_box(m)],
     }
 }
 
@@ -665,6 +682,7 @@ pub fn render_cuboids(shape: BlockShape, m: u8) -> Vec<Aabb> {
         BlockShape::PressurePlate => vec![pressure_plate_box()],
         BlockShape::Sign => sign_boxes(meta::facing(m)).to_vec(),
         BlockShape::ItemFrame => vec![item_frame_plate(meta::facing(m))],
+        BlockShape::Bed => vec![bed_box(m)],
     }
 }
 
