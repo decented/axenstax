@@ -679,6 +679,25 @@ fn card(
     RecipeCard { name: name.to_string(), output, ingredients, example_grid, category, station, usage: None }
 }
 
+/// The shapeless bill of an exact grid: each distinct cell, counted, in the order it first appears (rows top to
+/// bottom, each left to right). Only for a recipe with no fuzzy cell (a set the matcher accepts, such as any log):
+/// the bill of a grid is then exactly what the grid takes.
+pub(crate) fn bill_of_grid(grid: &[[CraftSlot; 3]; 3]) -> Vec<RecipeIngredient> {
+    let mut bill: Vec<RecipeIngredient> = Vec::new();
+    for slot in grid.iter().flatten() {
+        let item = match *slot {
+            CraftSlot::Empty => continue,
+            CraftSlot::Block(b) => Item::Block(b),
+            CraftSlot::Material(m) => Item::Material(m),
+        };
+        match bill.iter_mut().find(|ing| ing.item == item) {
+            Some(ing) => ing.count += 1,
+            None => bill.push(RecipeIngredient::fixed(item, 1)),
+        }
+    }
+    bill
+}
+
 fn mat(id: MaterialId, n: u8) -> RecipeIngredient {
     RecipeIngredient::fixed(Item::Material(id), n)
 }
@@ -1440,11 +1459,12 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
     ));
 
     // Tier 3 S8a — Gas Works: 4 iron blocks, 2 glass, 2 copper ingots and 1 Bloomery, shaped → 1. The grid
-    // is the matcher's own data line (`crafting::GAS_WORKS_PATTERN`), so the card cannot drift from it.
+    // is the matcher's own data line (`crafting::GAS_WORKS_PATTERN`), and the bill is counted from that same
+    // line (`bill_of_grid`), so neither the card, its bill nor the reverse-uses index can drift from it.
     out.push(card(
         "Gas Works",
         ItemStack::new_block(block::GAS_WORKS, 1),
-        vec![blk(block::IRON_BLOCK, 4), blk(block::GLASS, 2), mat(M::CopperIngot, 2), blk(block::BLOOMERY, 1)],
+        bill_of_grid(&crate::crafting::GAS_WORKS_PATTERN),
         crate::crafting::GAS_WORKS_PATTERN,
         RecipeCategory::Stations,
     ));

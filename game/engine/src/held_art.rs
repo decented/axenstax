@@ -22,6 +22,10 @@ const SURFACES: u32 = 15;
 const BLOCK_START: u32 = inventory_art::SURFACE_START + SURFACES;
 const SURFACE: u32 = FLAG | inventory_art::SURFACE_START;
 pub(crate) const LINE_SURFACE: u32 = SURFACE + 6;
+/// Surface indices by name, in the order of `SURFACES` in `game/textures/icons-src/handheld.py` (the baked
+/// held atlas): pinned by `the_named_surfaces_match_the_baked_palette`.
+const IRON: u32 = 2;
+const GLASS: u32 = 11;
 pub(crate) const SHIELD_PLANK: u32 = FLAG | (BLOCK_START + crate::block::TEX_OAK_PLANKS);
 
 fn artwork() -> &'static RgbaImage {
@@ -425,16 +429,17 @@ fn station(id: crate::block::BlockId) -> Option<Vec<Vertex>> {
                 part([0., 0.235, 0.045], [0.20, 0.035, 0.18], 8);
             }
             // Tier 3 S8a — the Gas Works: the Bloomery's station under a stepped glass dome held by iron
-            // bands, so the silhouette reads "a furnace that keeps something in".
+            // bands, so the silhouette reads "a furnace that keeps something in". The dome is the glass surface
+            // and the bands the iron one (the S8a diff review found wax and brass here).
             if id == GAS_WORKS {
-                part([0., 0.17, 0.], [0.30, 0.10, 0.27], 9);
-                part([0., 0.245, 0.], [0.22, 0.06, 0.20], 9);
-                part([0., 0.29, 0.], [0.12, 0.035, 0.11], 9);
-                part([0., 0.17, 0.], [0.32, 0.025, 0.29], 7);
+                part([0., 0.17, 0.], [0.30, 0.10, 0.27], GLASS);
+                part([0., 0.245, 0.], [0.22, 0.06, 0.20], GLASS);
+                part([0., 0.29, 0.], [0.12, 0.035, 0.11], GLASS);
+                part([0., 0.17, 0.], [0.32, 0.025, 0.29], IRON);
                 for x in [-0.075, 0.075] {
-                    part([x, 0.215, 0.], [0.022, 0.13, 0.23], 7);
+                    part([x, 0.215, 0.], [0.022, 0.13, 0.23], IRON);
                 }
-                part([0., 0.32, 0.], [0.05, 0.03, 0.05], 7);
+                part([0., 0.32, 0.], [0.05, 0.03, 0.05], IRON);
             }
         }
         SAWMILL | STONE_MILL => {
@@ -766,6 +771,34 @@ mod tests {
             );
             assert!(depth(&first, SURFACE + 5) > depth(&first, SHIELD_PLANK) + 0.08);
         }
+    }
+
+    /// The named surfaces are the baked palette's: the index of each name in `handheld.py`'s `SURFACES`.
+    #[test]
+    fn the_named_surfaces_match_the_baked_palette() {
+        let src = include_str!("../../textures/icons-src/handheld.py");
+        let list = src.split("SURFACES = [").nth(1).and_then(|r| r.split(']').next()).expect("the palette list");
+        let names: Vec<&str> = list.lines().filter_map(|l| l.trim().strip_prefix("(\"")?.split('"').next()).collect();
+        assert_eq!(names.len() as u32, SURFACES, "{names:?}");
+        assert_eq!(names[IRON as usize], "iron");
+        assert_eq!(names[GLASS as usize], "glass");
+    }
+
+    /// The held Gas Works (S8a diff review, minor): above its Bloomery station the dome reads as glass held by
+    /// iron bands: only those two surfaces above it (no wax and no brass), and both present.
+    #[test]
+    fn the_held_gas_works_dome_is_glass_in_iron_bands() {
+        let model = station(crate::block::GAS_WORKS).expect("a station model");
+        // The station's top slab ends at y = 0.137; everything above it is the dome and its bands.
+        let dome: Vec<_> = model.iter().filter(|v| v.position[1] > 0.14).collect();
+        assert!(!dome.is_empty());
+        assert!(dome.iter().all(|v| v.tex_layer == SURFACE + GLASS || v.tex_layer == SURFACE + IRON), "only glass and iron above the station");
+        let glass = dome.iter().filter(|v| v.tex_layer == SURFACE + GLASS).count();
+        let iron = dome.iter().filter(|v| v.tex_layer == SURFACE + IRON).count();
+        assert!(glass > 0 && iron > 0, "a glass dome ({glass} vertices) in iron bands ({iron})");
+        // The Bloomery under the same station keeps its own top (not glass).
+        let bloomery = station(crate::block::BLOOMERY).expect("a station model");
+        assert!(bloomery.iter().all(|v| v.tex_layer != SURFACE + GLASS));
     }
 
     #[test]

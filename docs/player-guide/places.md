@@ -88,6 +88,10 @@ Hover over it to see: "Fuel goes in the chest above. It keeps the place's air." 
 
 **What it gives the place.** A Gas Works counts as working for one world day after its last charge, so a powered, fuelled one never stops counting. Each working Gas Works adds three to the place's Air, and **two count at most**, so six: **two working Gas Works meet the base Air need**. With Food, Wood, Stone, Iron and Air all Plentiful, the place becomes a **Town**. Breaking a Gas Works loses its charge, even if you put it straight back.
 
+Two are not always enough. How much Air a place needs depends on its pace and on how long the world has been lived in. At the Sprint pace one Gas Works can be enough. Early in a **Saga** world the need is **12**, more than the six that two give, so Air cannot turn until the need has eased with time. The Hearth's ask for a Gas Works closes once two are working, even while Air is still short there.
+
+**Hosting with `--no-lend`** (an old option that runs a second copy of the world): the Gas Works only works with joiners in Mirror mode, and the two copies can disagree. Fuel a joiner puts in the chest can vanish after it has left the joiner's bag, and fuel a joiner took out can come back into the chest. A Gas Works a joiner builds can sit idle until the world is reopened. Your place can become a Town while a joiner's Hearth window still shows it as a Village. Host without `--no-lend` to avoid all of this.
+
 ## Life: a place has to be alive
 
 A place only gives while it is **alive**. A place that has gone grey and still, stripped bare or walled in, goes **quiet**: it cannot turn anything, and what it already gave is held back until it comes alive again. The Hearth says "This place has gone quiet." only after the place has been alive and then fell.

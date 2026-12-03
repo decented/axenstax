@@ -2673,6 +2673,25 @@ mod tests {
         let full = [[i, g, i], [k, b, k], [i, g, i]];
         assert_eq!(card.example_grid, full, "the card shows the recipe");
         assert_eq!(card.example_grid, crate::crafting::GAS_WORKS_PATTERN, "one data line");
+        // The bill is counted from the same line (S8a diff review, minor): the four iron blocks, two glass, two
+        // copper ingots and the Bloomery, and a switch of the corners to iron ingots would move the bill with it.
+        let bill = |ings: &[crate::crafting_catalogue::RecipeIngredient]| ings.iter().map(|i| (i.item.clone(), i.count, i.fuzzy)).collect::<Vec<_>>();
+        assert_eq!(bill(&card.ingredients), bill(&crate::crafting_catalogue::bill_of_grid(&crate::crafting::GAS_WORKS_PATTERN)), "the bill is the pattern's");
+        assert_eq!(
+            bill(&card.ingredients),
+            vec![
+                (crate::item::Item::Block(crate::block::IRON_BLOCK), 4, None),
+                (crate::item::Item::Block(crate::block::GLASS), 2, None),
+                (crate::item::Item::Material(MaterialId::CopperIngot), 2, None),
+                (crate::item::Item::Block(crate::block::BLOOMERY), 1, None),
+            ]
+        );
+        let ingot = CraftSlot::Material(MaterialId::IronIngot);
+        assert_eq!(
+            bill(&crate::crafting_catalogue::bill_of_grid(&[[ingot, g, ingot], [k, b, k], [ingot, g, ingot]]))[0],
+            (crate::item::Item::Material(MaterialId::IronIngot), 4, None),
+            "the corners' item is what the bill counts"
+        );
         assert_eq!(card.station, CraftStation::Workbench);
         assert_eq!(card.category, RecipeCategory::Stations);
         // The real fill, from a bag holding exactly the bill.
