@@ -3320,7 +3320,7 @@ pub struct ServerAnnouncePacket {
 ///   hotbar_slot }` (= 17, appended); `ItemNote::LookAgain` (34). A joined copy is the canonical
 ///   unmarked copy (`plan_copy::canonical_copy`). A v110 peer cannot decode the new variant, so the
 ///   bump refuses it at join.
-pub const PROTOCOL_VERSION: u32 = 110;
+pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3405,6 +3405,7 @@ pub fn deserialize_header(data: &[u8]) -> Option<(PacketType, &[u8])> {
         78 => PacketType::KeepPass,
         79 => PacketType::RegionPeople,
         80 => PacketType::PlaceState,
+        81 => PacketType::PlanBody,
         82 => PacketType::HearthView,
         83 => PacketType::GateState,
         84 => PacketType::GateEntered,

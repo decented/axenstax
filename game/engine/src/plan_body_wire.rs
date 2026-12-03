@@ -106,15 +106,16 @@ pub fn chunk_count(len: usize) -> usize {
 /// The client's check of a head, before any allocation: `1 <= len <= MAX_BODY`, `chunks ==
 /// ceil(len / CHUNK)` and `chunks <= MAX_CHUNKS`.
 pub fn head_in_bounds(len: u32, chunks: u16) -> bool {
-    let _ = (len, chunks);
-    false // RED stub
+    let len = len as u64;
+    (1..=MAX_BODY).contains(&len) && chunks <= MAX_CHUNKS && chunk_count(len as usize) == usize::from(chunks)
 }
 
 /// The exact length chunk `index` of a body of deflated length `len` must have, or `None` past the
 /// last chunk: `CHUNK` for every chunk but the last, and the rest (1 to `CHUNK`) for the last.
 pub fn chunk_len(len: u32, index: u16) -> Option<usize> {
-    let _ = (len, index);
-    None // RED stub
+    let len = len as usize;
+    let start = usize::from(index).checked_mul(CHUNK)?;
+    (start < len).then(|| (len - start).min(CHUNK))
 }
 
 /// The server's split of a deflated body into its chunks, in order.

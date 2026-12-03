@@ -232,6 +232,7 @@ impl ItemNote {
             31 => NeedsFood,
             32 => FeastedToday,
             33 => NoSuchGuest,
+            34 => LookAgain,
             _ => None,
         }
     }

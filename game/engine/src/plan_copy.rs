@@ -339,7 +339,14 @@ pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanD
 /// joiner enters it, so the joiner can recompute it ([`is_canonical_copy`]). Idempotent.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn canonical_copy(kept: &PlanData) -> PlanData {
-    kept.clone() // RED stub
+    let mut copy = kept.clone();
+    copy.mark = None;
+    copy.marker = None;
+    if crate::plan_wash::is_washed(&copy) {
+        crate::plan_wash::rebuild_chain(&mut copy, &[]);
+        copy = crate::plan_wash::washed(&copy);
+    }
+    copy
 }
 
 /// Tier 3 S6b-1 — is `body` a canonical unmarked copy, exactly as a host hands one ([`canonical_copy`])? No
@@ -348,8 +355,13 @@ pub fn canonical_copy(kept: &PlanData) -> PlanData {
 /// hash) or one of the awarded shipped forms. A joined client refuses any body that is not.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn is_canonical_copy(body: &PlanData) -> bool {
-    let _ = body;
-    false // RED stub
+    body.marker.is_none()
+        && body.mark.is_none()
+        && !body.is_master
+        && body.version <= crate::plan::MARKED_PLAN_VERSION
+        && crate::plan_wash::is_sound(body, crate::plan_wash::blocks())
+        && ((crate::plan_wash::is_washed(body) && *body == canonical_copy(body))
+            || crate::plan_wash::shipped_awards().contains_key(&crate::plan::marker(body)))
 }
 
 /// Test only — what an unmarked plaque whose kept award is `award` (a player's washed body) hands a seat (S11b,
