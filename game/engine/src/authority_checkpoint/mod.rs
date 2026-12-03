@@ -83,7 +83,6 @@ pub(crate) use manifest::StoredRecords;
 pub(crate) use record_set::RecordSet;
 #[cfg(test)]
 pub(crate) use records::file_piece_batch;
-pub(crate) use records::RECORDS_DIR;
 #[cfg(test)]
 pub(crate) use records::{FILE_PIECE_BYTES, MAX_RECORD_BYTES, Tree};
 

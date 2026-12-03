@@ -5732,45 +5732,24 @@ fn dir_size(path: &std::path::Path) -> u64 {
     total
 }
 
-/// Recursively copy a directory (test fixtures; a fork copies through [`copy_dir_filtered`]).
+/// Recursively copy a directory, leaving out the top-level entries named in `skip_top` (test fixtures; a
+/// fork copies only what it recognises, `copy_recognised_for_fork`).
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path, skip_top: &[&str]) -> std::io::Result<()> {
-    copy_dir_filtered(src, dst, skip_top, &|_| false)
-}
-
-/// Recursively copy a directory, leaving out the top-level entries named in `skip_top` and every file whose
-/// path relative to `src` `leave_out` picks.
-#[cfg(not(target_arch = "wasm32"))]
-fn copy_dir_filtered(
-    src: &std::path::Path,
-    dst: &std::path::Path,
-    skip_top: &[&str],
-    leave_out: &dyn Fn(&std::path::Path) -> bool,
-) -> std::io::Result<()> {
-    fn walk(
-        src: &std::path::Path,
-        dst: &std::path::Path,
-        rel: &std::path::Path,
-        skip_top: &[&str],
-        leave_out: &dyn Fn(&std::path::Path) -> bool,
-    ) -> std::io::Result<()> {
-        fs::create_dir_all(dst)?;
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            if skip_top.iter().any(|n| entry.file_name() == *n) {
-                continue;
-            }
-            let rel = rel.join(entry.file_name());
-            let dest_path = dst.join(entry.file_name());
-            if entry.file_type()?.is_dir() {
-                walk(&entry.path(), &dest_path, &rel, &[], leave_out)?;
-            } else if !leave_out(&rel) {
-                fs::copy(entry.path(), &dest_path)?;
-            }
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        if skip_top.iter().any(|n| entry.file_name() == *n) {
+            continue;
         }
-        Ok(())
+        let dest_path = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_recursive(&entry.path(), &dest_path, &[])?;
+        } else {
+            fs::copy(entry.path(), &dest_path)?;
+        }
     }
-    walk(src, dst, std::path::Path::new(""), skip_top, leave_out)
+    Ok(())
 }
 
 /// Format current time as ISO 8601.
