@@ -430,6 +430,16 @@ pub(crate) fn section_offsets(server: &GameServer) -> Result<volatile::SectionOf
     volatile::section_offsets(server, HEADER_BYTES)
 }
 
+/// Which image is being encoded: a fresh capture of the running state, which
+/// the carrier gate may refuse, or the canonical form of a state a restore
+/// rebuilt from an image it already holds, which it never refuses
+/// (`restore.rs`'s byte comparison).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    Fresh,
+    Existing,
+}
+
 /// Carrier narrow fix (note 21) — BRIDGE until the save-cut lane, which owns
 /// the effective fold and Plan markers in the record. The checkpoint writes a
 /// joined seat's RAW server copy and leaves its waiting window events out
@@ -521,21 +531,36 @@ impl GameServer {
     /// `TooLarge` is the state not fitting here and now; `Unrestorable` is a state
     /// no restore would take. Neither ever leaves an image behind.
     pub(crate) fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
-        let bound = self.bound_records_for_checkpoint()?;
-        let mut bytes = self.image(std::slice::from_ref(&bound.tree.top))?;
+        self.sealed_image(Capture::Fresh, false)
+    }
+
+    /// This state's canonical bytes, for a restore's comparison of an image it
+    /// already holds: [`Self::checkpoint`] without the carrier gate
+    /// (`open_joined_exchange`), which refuses only a fresh capture. An image
+    /// an older build wrote with a Plan in a joined seat restores, and
+    /// re-encodes, byte for byte.
+    pub(crate) fn canonical_form(&self) -> Result<Vec<u8>, CheckpointError> {
+        self.sealed_image(Capture::Existing, false)
+    }
+
+    fn sealed_image(&self, capture: Capture, inline: bool) -> Result<Vec<u8>, CheckpointError> {
+        let bound = self.bound_records_for(capture)?;
+        let mut bytes = if inline { self.image(&bound.flat)? } else { self.image(std::slice::from_ref(&bound.tree.top))? };
         refuse_unrestorable(&bytes, &bound.state)?;
         seal(&mut bytes);
         Ok(bytes)
     }
 
-    fn bound_records_for_checkpoint(&self) -> Result<Bound, CheckpointError> {
+    fn bound_records_for(&self, capture: Capture) -> Result<Bound, CheckpointError> {
         if self.lent {
             return Err(CheckpointError::Lent);
         }
         if let Some(why) = self.stored_records.why_unbindable() {
             return Err(CheckpointError::Unrestorable(why));
         }
-        if let Some(why) = open_joined_exchange(self) {
+        if capture == Capture::Fresh
+            && let Some(why) = open_joined_exchange(self)
+        {
             return Err(CheckpointError::Unrestorable(why));
         }
         self.bound_records().map_err(CheckpointError::Encode)
@@ -545,11 +570,14 @@ impl GameServer {
     /// writes the tree, and a restore outside the tests refuses this as not canonical.
     #[cfg(test)]
     pub(crate) fn checkpoint_inline(&self) -> Result<Vec<u8>, CheckpointError> {
-        let bound = self.bound_records_for_checkpoint()?;
-        let mut bytes = self.image(&bound.flat)?;
-        refuse_unrestorable(&bytes, &bound.state)?;
-        seal(&mut bytes);
-        Ok(bytes)
+        self.sealed_image(Capture::Fresh, true)
+    }
+
+    /// [`Self::canonical_form`] with the manifest listed (a restore's
+    /// comparison of an inline fixture).
+    #[cfg(test)]
+    pub(crate) fn canonical_form_inline(&self) -> Result<Vec<u8>, CheckpointError> {
+        self.sealed_image(Capture::Existing, true)
     }
 
     /// The bytes, its seal still to set. Past the gate only in `checkpoint`.
@@ -579,7 +607,7 @@ impl GameServer {
     /// it whoever wrote it.
     #[cfg(test)]
     pub(crate) fn checkpoint_ungated(&self) -> Result<Vec<u8>, CheckpointError> {
-        let bound = self.bound_records_for_checkpoint()?;
+        let bound = self.bound_records_for(Capture::Fresh)?;
         let mut bytes = self.image(std::slice::from_ref(&bound.tree.top))?;
         seal(&mut bytes);
         Ok(bytes)

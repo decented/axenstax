@@ -48,3 +48,24 @@ fn checkpoint_of_a_quiet_joined_seat_still_succeeds() {
     h.server.persist_authority().expect("the fixture persists");
     h.server.checkpoint().expect("a quiet joined seat checkpoints");
 }
+
+/// Codex diff review blocker (N5): the gate refuses a fresh capture only. An
+/// image an older build wrote with a Plan in a joined seat must still restore
+/// (restore re-encodes the rebuilt state for its canonical-bytes check) and
+/// re-encode byte for byte, the seat and its Plan back as they were.
+#[test]
+fn an_older_image_with_a_plan_in_a_joined_seat_restores_byte_for_byte() {
+    let _root = WorldsRootGuard::new("carrier-ckpt-old-plan");
+    let mut h = fixture("carrier-ckpt-old-plan", 1);
+    let plan = ItemStack { item: Item::Plan(crate::plan::PlanData::debug_3x3_stone()), count: 1 };
+    h.server.players[1].inventory.set_slot(4, Some(plan));
+    settle(&mut h);
+    h.server.persist_authority().expect("the fixture persists");
+    assert!(matches!(h.server.checkpoint(), Err(CheckpointError::Unrestorable(_))), "a fresh capture is refused");
+    let bytes = h.server.canonical_form().expect("the image a build before the gate wrote");
+    let back = super::authority_checkpoint::restore(&h, &bytes).unwrap_or_else(|e| panic!("an older image still restores: {e:?}"));
+    assert_eq!(back.canonical_form().expect("again"), bytes, "and re-encodes byte for byte");
+    let seat = &back.players[1];
+    assert!(seat.server_simulated, "the joined seat comes back joined");
+    assert!(matches!(seat.inventory.slot(4).map(|s| &s.item), Some(Item::Plan(_))), "with its Plan");
+}
