@@ -2129,23 +2129,40 @@ More hands also get the building done sooner, in the ordinary way, with no rule 
 
 ## 8. Crews
 
-In a place at Village stage, a member's Plan build is raised by the place's crew:
-- **Pace**: the construction anchor places 4 cells per machine beat (built: 2) [D] (delegated to this spec by the
-  owner, 2026-11-16). The pace does not rise with the
-  number of players (J7).
+As built (S7, local seats, 2026-12-03). In a place at Village stage, a member's own Plan build is raised by the
+place's crew [D] (delegated to this spec by the owner, 2026-11-16; the S7 session's rulings, 2026-12-03):
+- **Pace**: the construction anchor stamps `places::crews::CREW_CELLS_PER_BEAT` = 4 cells per machine beat
+  (built: `plan::BLOCKS_PER_BUILD_TICK` = 2). The loop bound is the only change: each cell's §6.2 decision, the lock,
+  the presettle and the settle are untouched. The pace never reads a player, seat or villager count (J7, J20).
+- **The grant** (`places::crews::grant_after_start`): made once, when a local seat's Auto start succeeds
+  (`GameState::choose_auto_build`, in the same call and world, after the starter key is written), if the anchor's own
+  column has `boons_at(..).crews` (a standing, alive Place at Village or above, the world out of Creative, the pace not
+  0), the seat has a member row there (`standing::is_member` of `AuthorKey::Local(seat)`: the founder has one, a guest
+  none), and the build is the seat's own Survival build. The anchor's column decides, whichever side of a footprint
+  edge the player stands on. A refused start writes and removes nothing.
+- **Fixed at the start.** A running build keeps its crew when its Place drops below Village (slip). Each beat still asks
+  (`places::crews::boosted`): the row, the build's own Survival anchor (no `builder_credit`, not
+  `is_creative_build`), the world out of Creative, the pace not 0. While Creative is on or the pace is 0 the row stays
+  saved and the build stamps 2; it stamps 4 again in Survival.
 - **Materials**: per §6.2's Plan-build rule; cells outside the free classes are still locked from the builder's
   inventory.
-- **No fee.** The sats-fee Builder commission (`builder.rs`) is untouched and stays client-only; crews are a rule on
-  the ordinary construction anchor, recorded in field 64's `crews` list (reserved in S1, §11.2), set at
-  `plan::start_build` from `boons_at(anchor).crews` and the builder's standing. `ConstructionAnchorData` does not
-  grow (§6.2).
-- Where villagers exist, up to four walk to the site and swing while it rises (presentation, reusing the Builder's
-  site animation). On a dedicated server the build rises with no villagers shown (J20).
+- **No fee.** The sats-fee Builder commission (`builder.rs`) is untouched and never has a crew (its anchor insert
+  clears any row there). Crews are a rule on the ordinary construction anchor, recorded as the anchor's cell in field
+  64's `crews` list (§11.2). `ConstructionAnchorData` does not grow, and nothing new is saved or sent.
+- **What it shows** (local seats): the Plan Build panel says "The place's crew will raise it." to a member at an
+  eligible anchor and "People of this place get a crew here." to a guest there (computed when it is drawn; nothing
+  elsewhere); the start toast (seat 0, as today) reads "Building «name» with the place's crew…" when the start was
+  granted. Each crew beat that stamped a new cell puts a `CrewVisual { anchor, cell }` in the machine outbox (at most
+  8 a phase, local delivery only, charged to its byte cap; dropped when full, never holding up a stamp). The client
+  shows dust and chips at the cell, and a hammer mote over each of the four nearest villagers within 24 blocks of the
+  anchor (`crew_visuals.rs`); no villager is moved and no villager AI changes. With no villagers there (a dedicated
+  server's world, J20) it is dust only, and a dedicated server's outbox is empty.
 
-**Prerequisite (debt to pay first, not to build on).** Today only a local seat can auto-build a Plan; a joiner is
-refused (`JOINED_AUTO_BUILD_TOAST`) because the authority never holds a joiner's Plan body. Crews for joiners need
-the Plan-bodies-on-the-authority slice of the companion spec (between worlds, §2). Until it lands, crews work for
-local seats and the refusal stays for joiners.
+**Joined Crews wait for S6b.** Today only a local seat can auto-build a Plan; a joiner is refused
+(`JOINED_AUTO_BUILD_TOAST`) because the authority never holds a joiner's Plan body. Crews for joiners need the
+Plan-bodies-on-the-authority slice of the companion spec (between worlds, §2). Until it lands, crews work for local
+seats, the refusal stays for joiners, a joined panel shows no crew line, and a dedicated server grants no row (a row
+arriving with a moved world raises its build at 4 with no villagers shown).
 
 ## 9. Upkeep (J12)
 
@@ -2381,6 +2398,14 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   rule (`handover/live/eligibility.rs`, `neutralise`).
 - **Lifetime.** All of this is world state held on `World` (`World::places`: the Place table, `lived_ticks`,
   `next_incarnation`, `scan_after`, the machine records, `crews`, the keg lighters) and `World::free_cells`.
+- **Crews (S7, §8).** A `crews` row is an anchor's cell. It is written by a granted Auto start, and removed by every
+  new build at that anchor (`plan::start_build`, the commission insert), by `plan::cancel_build` and by
+  `plan::complete_build`. A restore filters the list while field 64 is copied, before the table is built
+  (`places::crews::filter_restored`, after the anchors are restored): a row is kept only where its anchor exists, has
+  no `builder_credit` and is not `is_creative_build`, each anchor once, so the kept list is never longer than the anchor
+  table. What it drops is one warning line naming the count and at most four cells. The intakes are bounded before
+  that: field 64's remaining-input decode limit, the file length (12 bytes a row) at the native and autosave reads, the
+  archive's size cap and the handover's bounded decode.
   `World::clear` empties every one of them beside the authorship table, so a world reset or a world change starts
   with none; a generation twin (`World::generation_twin`) starts from `World::new` and inherits configuration only,
   never Place, machine or provenance state. Per-body state that is not saved is cleared when its owner leaves: each
@@ -3104,7 +3129,13 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   those bodies recently struck a hostile (§6.3).
 - Dedicated servers show no villagers, so greetings and crew figures are absent there until villager population
   reaches dedicated servers. They schedule no raids either.
-- Crews and "Lent a hand" wait on companion slices.
+- Joined Crews wait for S6b (§8); "Lent a hand" waits on its companion slice.
+- A crew row survives a round trip through a build from before S7 [D] (S7 session, 2026-12-03, accepted). An older
+  build neither clears nor removes `crews` rows, so a world opened in one keeps a completed build's row, and the next
+  build at that anchor, whoever starts it, runs at 4 cells a beat once the world is back in this build. No item appears,
+  nothing is disclosed and nothing about safety changes. Binding the grant to the build needs an instance id on
+  `ConstructionAnchorData` (a layout change), so it is left. Pinned by
+  `a_row_left_by_a_pre_s7_build_raises_a_guests_build_at_that_anchor`.
 - In a split-screen seat too short for them, the Grown-up panel shows only the rows that fit.
 - A player with no verified key (only on the local network, J26) can never hold standing, found a place or restore a
   removed one.

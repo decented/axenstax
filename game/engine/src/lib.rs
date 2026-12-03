@@ -593,6 +593,7 @@ mod block_machines;
 mod sim_machines;
 mod server_machines;
 mod machine_client;
+mod crew_visuals; // Tier 3 S7 — a crew's beat on a local client: dust at the cell, hammer motes over villagers.
 mod block_use; // C3b-2 — composters, drying racks, campfires, item frames and hives: one rule per block.
 mod shot; // C3c-2 — a bow's or slingshot's shot: one rule for every seat, the server's for a joiner.
 mod block_views; // C3b-2 — what joiners are shown of those blocks (`BlockEntityView`).

@@ -52,7 +52,11 @@ pub fn capture(world: &World) -> Option<SavedPlaces> {
 pub fn restore(world: &mut World, save: &WorldSave) {
     world.places = Places::default();
     world.bloomery_feed.clear();
-    if let Some(saved) = save.places.clone() {
+    if let Some(mut saved) = save.places.clone() {
+        // Tier 3 S7 (T §8, §11.2) — a crew row stays only beside its own Survival, non-commission anchor
+        // (restored before this), once; the table never sees a dropped row. One bounded warning.
+        let dropped = crate::places::crews::filter_restored(&mut saved.crews, &world.construction_anchors);
+        crate::places::crews::warn(&dropped);
         let (mut places, _pace) = Places::from_saved(saved);
         for (cell, day) in std::mem::take(&mut places.shelf_days) {
             if day.start_fill > FILL_MAX || world.get_block(cell.0, cell.1, cell.2) != block::COMMONS_SHELF {

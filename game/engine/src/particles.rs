@@ -402,6 +402,25 @@ impl ParticleSystem {
         });
     }
 
+    /// Hammer mote (Tier 3 S7, a crew at work): a small bright spark that pops up over a villager's head
+    /// and falls back, as if from a hammer swing. Presentation only.
+    pub fn hammer_mote(&mut self, pos: Vec3, seed: u64) {
+        self.spawn(Particle {
+            pos: pos + Vec3::new(jitter(seed, 1) * 0.15, 0.0, jitter(seed, 2) * 0.15),
+            vel: Vec3::new(jitter(seed, 3) * 0.6, 1.8 + unit(seed, 4) * 0.6, jitter(seed, 5) * 0.6),
+            life: 0.45 + unit(seed, 6) * 0.2,
+            max_life: 0.65,
+            size: 0.04,
+            color: [1.0, 0.88, 0.55, 1.0],
+            tex_layer: block::TEX_PARTICLE_SOFT,
+            gravity: 1.0,
+            drag: 0.3,
+            kill_y: f32::MIN,
+            grow: 0.0,
+            blink: 0.0,
+        });
+    }
+
     /// Pollen mote (living world, daytime): a pale speck that drifts slowly
     /// on the air and fades out. Gentle and sparse; it says "this place is
     /// alive" and nothing more.

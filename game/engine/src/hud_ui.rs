@@ -373,6 +373,7 @@ pub fn draw_build_choice(
     player_index: usize,
     plan_name: &str,
     quote_line: Option<&str>,
+    crew_line: Option<&str>,
 ) -> BuildChoice {
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     let overlay_rect = egui::Rect::from_min_size(
@@ -425,6 +426,15 @@ pub fn draw_build_choice(
                         egui::RichText::new(line)
                             .size(13.0)
                             .color(egui::Color32::from_rgb(230, 220, 150)),
+                    );
+                }
+                // Tier 3 S7 (T §8) — the place's crew: the member line, the guest line, or none.
+                if let Some(line) = crew_line {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(line)
+                            .size(13.0)
+                            .color(egui::Color32::from_rgb(190, 220, 170)),
                     );
                 }
                 ui.add_space(12.0);
@@ -3514,7 +3524,7 @@ mod phone_placement_tests {
     #[test]
     fn the_build_choice_panel_is_inside_a_phone_screen_and_centred() {
         let rect = placed(phone_viewport(), egui::Id::new(("build_choice", 0usize)), |ctx, vp| {
-            draw_build_choice(ctx, vp, 0, "Cottage", Some("Locks at the start: 3\u{00D7} Stone."));
+            draw_build_choice(ctx, vp, 0, "Cottage", Some("Locks at the start: 3\u{00D7} Stone."), Some(crate::places::crews::MEMBER_LINE));
         });
         assert_centred_across(rect, egui::Rangef::new(0.0, SCREEN.x), 460.0, "the build-choice panel");
         assert!(rect.top() >= 0.0, "the build-choice panel {rect:?} starts above the screen");

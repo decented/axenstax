@@ -85,6 +85,7 @@ const TICK_PATH_FILES: &[&str] = &[
     // (the lint does not recurse; the `tests*.rs` files are `#[cfg(test)]` modules).
     "places/boons.rs",
     "places/capacity.rs",
+    "places/crews.rs",
     "places/grove.rs",
     "places/hearth.rs",
     "places/hooks.rs",
