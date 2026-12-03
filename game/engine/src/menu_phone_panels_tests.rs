@@ -530,14 +530,12 @@ fn a_desktop_window_just_over_the_compact_height_scrolls_the_pause_menu() {
 fn a_tall_window_keeps_the_pause_menu_as_it_was() {
     let rig = PauseRig::with(DESKTOP, false, false);
     let y = |label: &str| placed(&rig.output, label).unwrap_or_else(|| panic!("no {label:?}")).0.center().y;
-    // The title sits 100 points down, then Difficulty, Stash, the leave buttons, Controls...
+    // The title sits 100 points down, then Difficulty, the leave buttons, Controls...
     assert!(y("Paused") > 100.0);
     let order = ["Paused", "Difficulty", "Resume", "Save", "Save and Quit", "Controls", "Settings", "Your look", "Switch to Creative"];
     for pair in order.windows(2) {
         assert!(y(pair[0]) < y(pair[1]), "{} is not above {}", pair[0], pair[1]);
     }
-    let stash_y = texts(&rig.output).iter().find(|(t, _)| t.contains("Stash")).expect("no Stash button").1.y;
-    assert!(y("Difficulty") < stash_y && stash_y < y("Resume"));
 }
 
 // ---- Touch: the phone's own input path ---------------------------------------------------------
@@ -606,11 +604,57 @@ fn the_pause_menu_does_not_call_a_phone_a_computer() {
     for size in TOUCH_PHONES {
         let rig = PauseRig::phone(size, false);
         let seen = texts(&rig.output);
-        assert!(seen.iter().any(|(t, _)| t.contains("Stash: OFF") && t.contains("this device")), "no Stash line at {size:?}: {seen:?}");
         assert!(seen.iter().all(|(t, _)| !t.contains("computer")), "a pause line says computer at {size:?}: {seen:?}");
     }
     assert!(!crate::worlds_ui::words::KEEP_OFF_HINT.contains("computer"));
     assert!(!crate::worlds_ui::words::KEEP_ON_HINT.contains("computer"));
+}
+
+/// Words that would claim a world is kept anywhere but this device (red line 4: no claim ahead of the code).
+fn claims_online_saving(text: &str) -> bool {
+    let t = text.to_lowercase();
+    t.contains("stash") || t.contains("online") || t.contains("any device") || t.contains("cloud") || t.contains("upload")
+}
+
+/// S11b G2 (red line 4) — nothing on native uploads a world, so the pause menu claims no online saving: no Stash
+/// toggle, and the Save buttons read "Save" and "Save and Quit" even for a world whose saved Stash flag is on.
+#[test]
+fn the_pause_menu_claims_no_online_saving() {
+    for cloud_save in [false, true] {
+        for size in [DESKTOP, PIXEL_PORTRAIT] {
+            let mut rig = PauseRig::with(size, false, size != DESKTOP);
+            rig.cloud_save = cloud_save;
+            for _ in 0..4 {
+                rig.frame(vec![]);
+            }
+            let seen = texts(&rig.output);
+            assert!(seen.iter().all(|(t, _)| !claims_online_saving(t)), "the pause menu claims online saving ({cloud_save}, {size:?}): {seen:?}");
+            for label in ["Save", "Save and Quit"] {
+                assert!(placed(&rig.output, label).is_some(), "no {label:?} ({cloud_save}, {size:?}): {seen:?}");
+            }
+        }
+    }
+}
+
+/// S11b G2 (red line 4) — the create dialog offers no "Save to your Stash" choice on native.
+#[test]
+fn the_create_dialog_claims_no_online_saving() {
+    for cloud in [false, true] {
+        let ctx = egui::Context::default();
+        let (mut creative, mut commands, mut cloud_save) = (false, true, cloud);
+        let (mut world_type, mut ground, mut time_lock) = ("normal".to_string(), "grass".to_string(), "none".to_string());
+        let (mut water, mut mobs, mut pace) = (0u8, true, 0u8);
+        let mut output = Default::default();
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(screen_of(egui::vec2(1280.0, 2400.0))), ..Default::default() };
+            output = ctx.run(input, |ctx| {
+                let _ = draw_create_dialog(ctx, "", "", &mut creative, &mut commands, &mut cloud_save, &mut world_type, &mut ground, &mut water, &mut time_lock, &mut mobs, &mut pace);
+            });
+        }
+        let seen = texts(&output);
+        assert!(seen.iter().any(|(t, _)| t.starts_with("Create & Play")), "the dialog was drawn: {seen:?}");
+        assert!(seen.iter().all(|(t, _)| !claims_online_saving(t)), "the create dialog claims online saving ({cloud}): {seen:?}");
+    }
 }
 
 fn preset_line(rig: &SettingsRig) -> String {

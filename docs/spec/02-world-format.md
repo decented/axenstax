@@ -2116,6 +2116,17 @@ On `QuotaExceededError`, the promise rejects with `"quota"` and the caller surfa
 
 **What's explicitly out of scope**: cloud save (Blossom), cross-device sync, native ↔ WASM save migration, import/export.
 
+**No Stash choice is shown on native (2026-12-03, Tier 3 S11b G2, red line 4).** Nothing on native uploads a world
+(the native save path writes local files only; the pause menu's toggle only persisted `WorldMeta.cloud_save`). So the
+native build shows no Stash choice and no Stash wording on its Save buttons: the pause menu's "Stash: ON — also saved
+online" toggle, "Save & Stash" / "Save, Stash & Quit", the world page's "Keep in your Stash" entry in More, and the
+create dialog's "Save to your Stash" are all hidden behind one switch, `save::STASH_UPLOADS` (`false`). The Save
+buttons always read "Save" / "Save and Quit". `WorldMeta.cloud_save` itself is untouched (no format change: an
+existing `true` is kept and read, it just claims nothing). Flip the switch only in the commit that ships a real
+upload. Tests: `menu::phone_panels_tests::the_pause_menu_claims_no_online_saving`,
+`menu::phone_panels_tests::the_create_dialog_claims_no_online_saving`,
+`world_detail_ui::tests::the_world_page_claims_no_online_saving`.
+
 **Build spec of record**: `docs/superpowers/specs/2026-04-18-pwa-alpha-phase-2.md` §Task 4.
 
 ---

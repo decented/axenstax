@@ -4214,6 +4214,14 @@ pub fn seed_from_text(text: &str) -> u32 {
     h
 }
 
+/// Whether this build uploads a world to the player's Stash. It does not: no native path uploads a world (the
+/// save writes local files only), so no Stash choice and no Stash wording on a Save button is shown anywhere
+/// (red line 4: no claim ahead of the code). `WorldMeta::cloud_save` is kept and read as before; it just claims
+/// nothing. Spec 02 §8.
+// BRIDGE: hides the native Stash choices (pause toggle, Save labels, More menu entry, create dialog) — flip to
+// `true` in the commit that ships a real native upload, and not before.
+pub(crate) const STASH_UPLOADS: bool = false;
+
 impl WorldMeta {
     /// Create default metadata for a new world.
     pub fn new(display_name: &str) -> Self {

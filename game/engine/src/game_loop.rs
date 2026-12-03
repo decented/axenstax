@@ -12251,7 +12251,9 @@ impl super::GameState {
                 return;
             }
 
-            let mut cloud_save = crate::save::load_world_meta(&self.world_name).cloud_save;
+            // S11b G2: no Stash choice is shown while nothing uploads, so its flag is not read (a file read per
+            // paused frame) either.
+            let mut cloud_save = crate::save::STASH_UPLOADS && crate::save::load_world_meta(&self.world_name).cloud_save;
             // A scenario can lock creative (competition anti-cheat) — hides the
             // pause menu's "Switch to Creative" while such a run is active. So
             // does being in someone else's world: the host owns the mode.

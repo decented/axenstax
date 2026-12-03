@@ -3586,8 +3586,9 @@ fn draw_create_dialog(
         // Native-only: web is a login-free local sandbox with no Stash — the
         // lobby nudges to the desktop app instead. On web `cloud_buf` stays at
         // its default (OFF), so web worlds are always local.
+        // S11b G2 (red line 4): hidden on native too until a real upload exists (`save::STASH_UPLOADS`).
         #[cfg(not(target_arch = "wasm32"))]
-        {
+        if crate::save::STASH_UPLOADS {
             ui.add_space(14.0);
             ui.label(egui::RichText::new("SAVE TO YOUR STASH").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
             ui.horizontal(|ui| {
@@ -4238,8 +4239,9 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     // Native-only: web is a local sandbox with no Stash (the lobby
                     // nudges to the desktop app). On web the Save buttons below just
                     // save locally and *cloud_save stays false.
+                    // S11b G2 (red line 4): hidden until a real upload exists (`save::STASH_UPLOADS`).
                     #[cfg(not(target_arch = "wasm32"))]
-                    if rest {
+                    if rest && crate::save::STASH_UPLOADS {
                         let stash_label = if *cloud_save {
                             "📦 Stash: ON — also saved online (tap for off)"
                         } else {
@@ -4264,11 +4266,13 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     // Normal pause menu buttons. Save / Save and Quit reflect the
                     // Stash state so the player sees exactly what will happen.
                     if leave {
+                    // S11b G2 (red line 4): a Save button names the Stash only when a save really stashes.
+                    let stashes = *cloud_save && crate::save::STASH_UPLOADS;
                     for (i, (&base_label, &color)) in PAUSE_LABELS.iter().zip(PAUSE_COLORS.iter()).enumerate() {
                         let label: String = if i as i32 == PAUSE_SAVE {
-                            if *cloud_save { "Save & Stash" } else { "Save" }.to_string()
+                            if stashes { "Save & Stash" } else { "Save" }.to_string()
                         } else if i as i32 == PAUSE_SAVE_QUIT {
-                            if *cloud_save { "Save, Stash & Quit" } else { "Save and Quit" }.to_string()
+                            if stashes { "Save, Stash & Quit" } else { "Save and Quit" }.to_string()
                         } else if i as i32 == PAUSE_QUIT_NO_SAVE {
                             crate::world_exit::quit_no_save_label(kept_autosave)
                         } else {

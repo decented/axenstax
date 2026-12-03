@@ -196,9 +196,10 @@ fn more_menu(
         if ui.add(menu_entry(m, "Download a backup", brand::STONE)).clicked() {
             pick(ui, CardAction::Backup);
         }
-        // The per-world Stash toggle (native; a cloud-only world is already stashed).
+        // The per-world Stash toggle (native; a cloud-only world is already stashed). S11b G2 (red line 4):
+        // hidden until a real upload exists (`save::STASH_UPLOADS`).
         #[cfg(not(target_arch = "wasm32"))]
-        if !cloud_only {
+        if !cloud_only && crate::save::STASH_UPLOADS {
             let (dot, label, colour, hint) = keep_style(meta.cloud_save, in_cloud);
             if ui
                 .add(menu_entry(m, format!("{dot}  {label}"), colour))
@@ -235,6 +236,58 @@ pub(crate) fn keep_style(cloud_save: bool, in_cloud: bool) -> (&'static str, &'s
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    fn texts(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+        fn walk(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        output.shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+        out
+    }
+
+    /// S11b G2 (red line 4) — nothing on native uploads a world, so a world's More menu, opened, offers no
+    /// "Keep in your Stash" entry and claims no online saving, whatever the world's saved Stash flag says.
+    #[test]
+    fn the_world_page_claims_no_online_saving() {
+        for (cloud_save, in_cloud) in [(false, false), (true, false), (true, true)] {
+            let ctx = egui::Context::default();
+            let meta = crate::save::WorldMeta { cloud_save, ..crate::save::WorldMeta::new("a world") };
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0));
+            let mut frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+                ctx.run(input, |ctx| {
+                    #[allow(deprecated)]
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let m = Metrics::of(ui.ctx());
+                        let _ = more_menu(ui, &m, &meta, false, in_cloud, false);
+                    });
+                })
+            };
+            let first = frame(vec![]);
+            let at = texts(&first).into_iter().find(|(t, _)| t.starts_with("More")).expect("the More button").1.center();
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(vec![egui::Event::PointerMoved(at)]);
+            frame(vec![button(true)]);
+            frame(vec![button(false)]);
+            let mut seen = Vec::new();
+            for _ in 0..3 {
+                seen = texts(&frame(vec![]));
+            }
+            assert!(seen.iter().any(|(t, _)| t.contains("Make a copy")), "the menu opened: {seen:?}");
+            for (t, _) in &seen {
+                let l = t.to_lowercase();
+                assert!(
+                    !(l.contains("stash") || l.contains("any device") || l.contains("online") || l.contains("upload")),
+                    "the More menu claims online saving ({cloud_save}, {in_cloud}): {t:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_stash_entry_keeps_its_three_states() {

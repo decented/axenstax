@@ -5771,8 +5771,8 @@ gate in the per-screen HUD loop then holds every dialog still open while
 `handover_holds_play` (a frozen source, a paused or parked joiner): it draws a
 disabled pause notice in the dialog's place and runs none of its actions — no
 container move, craft, sign edit, trade, bounty claim or payout, Plan mint or
-creative give. The pause menu's world settings (Stash toggle, difficulty,
-creative switch, Try again, a split-screen player's leave) pass through
+creative give. The pause menu's world settings (difficulty,
+creative switch, Try again, a split-screen player's leave; no Stash toggle is shown on native, Spec 02 §8) pass through
 `handover_gate_pause_click` and are dropped with a notice while play is held.
 A parked connection is not a connection for requests (`send_request` settles
 them as unsent, never writing into the parked transport). A pre-Retired cancel

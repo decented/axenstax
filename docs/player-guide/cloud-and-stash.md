@@ -2,7 +2,7 @@
 
 Your worlds live on the computer you made them on. In the desktop app they are saved in the app's own folder. In the browser they are saved inside that browser. To move a world to another computer, hand it to a friend, or keep a spare copy, you save it to a **file** and open the file somewhere else.
 
-> **There is no cloud save.** Nothing in the game uploads your worlds anywhere. On the desktop app you may see a **"Keep in your Stash"** choice in a world's **More** menu, and a **"Save to your Stash"** choice when you create a world. Today those only remember your choice on that computer. Nothing is uploaded and nothing is stored anywhere else.
+> **There is no cloud save.** Nothing in the game uploads your worlds anywhere, and the desktop app shows no Stash choice: the pause menu's buttons are plain **Save** and **Save and Quit**, and they save on that computer only.
 
 ## The two kinds of file
 
