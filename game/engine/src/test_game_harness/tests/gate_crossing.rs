@@ -312,9 +312,14 @@ fn click(state: &mut crate::GameState, label: &str) {
     state.harness_frame();
 }
 
-/// Frames (and, once in a world, ticks and input) until `done`, or 90 s.
+/// S11b G3b (session call on G2's question) — how long a Gate crossing's harness loop waits: bounded, and past
+/// the test build's personal-state deadline (`personal_inbox::TEST_PERSONAL_DEADLINE`, 150 s), so under load the
+/// crossing's own deadlines, not the harness's, decide. Was 90 s.
+const CROSSING_DEADLINE: Duration = Duration::from_secs(240);
+
+/// Frames (and, once in a world, ticks and input) until `done`, or [`CROSSING_DEADLINE`].
 fn until(h: &mut Home, mut far: Option<(&mut crate::hosted_server::HostedServer, &mut crate::sim_lend::OwnedSimParts)>, why: &str, done: impl Fn(&crate::GameState) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(90);
+    let deadline = Instant::now() + CROSSING_DEADLINE;
     while !done(&h.hg.state) {
         step(h, far.as_mut().map(|(hs, host)| (&mut **hs, &mut **host)));
         if Instant::now() >= deadline {
@@ -586,14 +591,14 @@ fn host_home_online(h: &mut Home, hub: &crate::rendezvous::relay_client::FakeRel
     assert!(s.host_lamp(h.keystone).is_ok(), "the lamp is green on the lending host: {:?}", s.host_lamp(h.keystone).err());
 }
 
-/// Steps of both machines until the cart `id` on the far host stops (parked), or 90 s.
+/// Steps of both machines until the cart `id` on the far host stops (parked), or [`CROSSING_DEADLINE`].
 fn until_far_cart_stops(
     h: &mut Home,
     hs: &mut crate::hosted_server::HostedServer,
     host: &mut crate::sim_lend::OwnedSimParts,
     id: hecs::Entity,
 ) -> crate::cart::CartData {
-    let deadline = Instant::now() + Duration::from_secs(90);
+    let deadline = Instant::now() + CROSSING_DEADLINE;
     let mut moved = false;
     loop {
         step(h, Some((&mut *hs, &mut *host)));
@@ -987,7 +992,7 @@ fn game_harness_a_line_closed_at_the_far_end_says_so_on_the_travelling_screen() 
     assert!(join.via_gate(), "the call is a Gate crossing");
     join.answered_for_test("Far world", persona_of(OTHER), Box::new(transport));
     let mut said = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(90);
+    let deadline = Instant::now() + CROSSING_DEADLINE;
     while !matches!(h.hg.state.crossing, Some(Crossing::Closed { .. })) {
         step(&mut h, Some((&mut hs, &mut host)));
         if let Some(Crossing::Underway { said: Some(why), .. }) = &h.hg.state.crossing {
