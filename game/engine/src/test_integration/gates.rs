@@ -942,9 +942,6 @@ fn a_fork_leaves_out_a_renamed_backup_of_a_save() {
     assert!(fd.join("joiners").join(&joiner).exists(), "and its joiners' records");
 }
 
-/// S11b G1, S12a-13 — a fork's copy of a save takes its modification time from the same open file its bytes
-/// were read from: an autosave that replaces the source's `world.dat` between the read and the time lookup
-/// does not lend the older copied bytes its newer time.
 /// A real chunk record, a real joiner record and a refused-marks list beside the world's save in `dir` (the
 /// files a fork recognises and carries); returns the joiner record's file name.
 fn recognised_world_files(dir: &std::path::Path) -> String {
@@ -1004,6 +1001,9 @@ fn a_fork_leaves_out_a_damaged_renamed_backup_with_no_footer() {
     assert_eq!(refused.trim(), hex::encode([0x5A; 32]), "as the marks alone");
 }
 
+/// S11b G1, S12a-13 — a fork's copy of a save takes its modification time from the same open file its bytes
+/// were read from: an autosave that replaces the source's `world.dat` between the read and the time lookup
+/// does not lend the older copied bytes its newer time.
 #[test]
 fn a_fork_copy_keeps_the_time_of_the_bytes_it_copied() {
     let _g = WorldsRootGuard::new("gates-fork-same-open");
