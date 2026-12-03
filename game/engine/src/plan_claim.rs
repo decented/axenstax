@@ -205,7 +205,7 @@ pub struct SeatCache {
     /// S11b, ruling R12; G1 (S11-03) — the keys the plaque window reads build counts under
     /// (`plan_keep::plaque_count_keys`), for a (cell, row key, bound body).
     #[allow(clippy::type_complexity)]
-    pub count_keys: Option<(((i32, i32, i32), [u8; 32], Option<[u8; 32]>), Vec<[u8; 32]>)>,
+    pub count_keys: Option<(crate::plan_keep::CountKeysStamp, Vec<[u8; 32]>)>,
 }
 
 // ── "Show this is mine" ─────────────────────────────────────────────

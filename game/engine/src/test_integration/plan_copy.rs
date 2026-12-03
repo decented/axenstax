@@ -1006,3 +1006,41 @@ fn a_copys_plaque_keeps_the_designs_count_after_the_original_plaque_is_broken() 
     assert_eq!(built(&h, second), Some(2), "the copy's plaque still reads the design's two builds");
     assert_eq!(h.server.world.plan_builds.ideas_total(), (1, 2), "one design, built twice");
 }
+
+/// S11b G3b, S11-03 — an open copy window follows a change of original: a copy's plaque window opened while one
+/// titled original of the design stands, that original broken and another original of the same design (another
+/// title) built from: the window's cached keys (`plan_keep::cached_count_keys`, as the window keeps them) read
+/// what the plaque reads afresh, not the first original's key until the window is reopened.
+#[test]
+fn an_open_copy_window_follows_a_change_of_original() {
+    let _root = WorldsRootGuard::new("s11b-g3b-window-follows");
+    let mut h = host();
+    let titled = design("Mia's secret den", 3);
+    let at = (8, Y, 8);
+    clear(&mut h, (at.0 - 2, at.1, at.2 - 2), (at.0 + 6, at.1 + 6, at.2 + 6));
+    let original = build(&mut h, &titled, at);
+    let copy = copy_taken(&mut h.server.world, original, "the original's copy");
+    let there = (60, Y, 40);
+    clear(&mut h, (there.0 - 2, there.1, there.2 - 2), (there.0 + 12, there.1 + 12, there.2 + 12));
+    started_and_built(&mut h, &copy, there, "the copy");
+    let second = super::plan_keep::plaque_of(&h.server.world, &copy, there).expect("the copy's plaque");
+    let other = design("Tom's other den", 3);
+    assert_eq!(crate::plan_wash::design_hash(&other), crate::plan_wash::design_hash(&titled), "one design, two titles");
+    let third = (100, Y, 8);
+    clear(&mut h, (third.0 - 2, third.1, third.2 - 2), (third.0 + 6, third.1 + 6, third.2 + 6));
+    build(&mut h, &other, third);
+    let mut window = None;
+    let shown = |h: &TestHost, window: &mut _| {
+        crate::plan_keep::counts_under(&h.server.world, &crate::plan_keep::cached_count_keys(window, &h.server.world, second)).map(|c| c.built)
+    };
+    let afresh = |h: &TestHost| crate::plan_keep::plaque_counts(&h.server.world, second).map(|c| c.built);
+    assert_eq!(shown(&h, &mut window), afresh(&h), "the window opens reading what the plaque reads");
+    h.set_block(original.0, original.1, original.2, block::AIR);
+    assert_eq!(h.server.world.plan_keep.binding(original), None, "the first original's plaque is gone");
+    let more = (140, Y, 8);
+    clear(&mut h, (more.0 - 2, more.1, more.2 - 2), (more.0 + 6, more.1 + 6, more.2 + 6));
+    build(&mut h, &other, more);
+    let now = afresh(&h);
+    assert!(now > Some(2), "the other original's builds count for the copy's plaque: {now:?}");
+    assert_eq!(shown(&h, &mut window), now, "the open window follows the change of original");
+}

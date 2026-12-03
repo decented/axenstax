@@ -101,18 +101,7 @@ impl crate::GameState {
     /// (`plan_keep::plaque_count_keys`), worked out once per (cell, row key, bound body) for seat `pidx`: it
     /// reads every kept body.
     fn plaque_count_keys(&mut self, pidx: usize, cell: (i32, i32, i32)) -> Vec<crate::plan_builds::PlanHash> {
-        let Some(own) = self.world.architect_plaques.get(&cell).and_then(|p| p.chain.last()).map(|l| l.plan_hash) else {
-            return Vec::new();
-        };
-        let stamp = (cell, own, self.world.plan_keep.binding(cell).map(|b| b.marker));
-        if let Some((at, keys)) = &self.players[pidx].maker_cache.count_keys
-            && *at == stamp
-        {
-            return keys.clone();
-        }
-        let keys = crate::plan_keep::plaque_count_keys(&self.world, cell);
-        self.players[pidx].maker_cache.count_keys = Some((stamp, keys.clone()));
-        keys
+        crate::plan_keep::cached_count_keys(&mut self.players[pidx].maker_cache.count_keys, &self.world, cell)
     }
 
     /// Draw seat `pidx`'s plaque window at `cell` and act on it: a copy (pointer or A), Close. A tip is

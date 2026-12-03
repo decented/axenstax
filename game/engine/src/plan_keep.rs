@@ -68,6 +68,9 @@ pub struct PlanKeep {
     /// Admission's cost of each design examined in this session, by its washed marker ([`cost_of`]); emptied
     /// with the keep when the world is left (decision 5's session cache; review of S6a, finding 9).
     costs: CostCache,
+    /// S11b G3b (S11-03) — moves on whenever a body or a binding is written or removed, so a cache of what the
+    /// bindings say (the plaque window's count keys) knows when to look again. Runtime only: never saved.
+    revision: u64,
 }
 
 /// [`PlanKeep::costs`]: interior, because admission reads the world.
@@ -106,8 +109,18 @@ impl PlanKeep {
         self.role == KeepRole::Keeps
     }
 
+    /// S11b G3b (S11-03) — the bodies and bindings as they are now: a new value after every change.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Forget every body and binding (a world reset or change); the role stays (it is the session's).
     pub fn clear(&mut self) {
+        self.changed();
         self.bodies.clear();
         self.plaques.clear();
         self.carried = None;
@@ -172,17 +185,20 @@ impl PlanKeep {
     /// Write `bytes` under `marker`, whatever was stored there, without binding anything. For the restore
     /// (`plan_keep_save`) and for tests that spoil a stored body.
     pub(crate) fn store_raw(&mut self, marker: [u8; 32], bytes: Box<[u8]>) {
+        self.changed();
         self.verified.remove(&marker);
         self.bodies.insert(marker, bytes);
     }
 
     /// Point `cell` at `marker` without touching the bodies. For the restore (`plan_keep_save`) and for tests.
     pub(crate) fn bind_raw(&mut self, cell: Cell, binding: PlaquePlan) {
+        self.changed();
         self.plaques.insert(cell, binding);
     }
 
     /// Drop the binding at `cell`, and its body when no other binding names it.
     fn unbind(&mut self, cell: Cell) {
+        self.changed();
         if let Some(old) = self.plaques.remove(&cell)
             && !self.plaques.values().any(|p| p.marker == old.marker)
         {
@@ -193,6 +209,7 @@ impl PlanKeep {
 
     /// Bind `cell` to `marker`, storing `bytes` under it (always written: the stored bytes may be damaged).
     fn bind(&mut self, cell: Cell, marker: [u8; 32], bytes: Box<[u8]>, generated: bool) {
+        self.changed();
         self.unbind(cell);
         self.verified.remove(&marker);
         self.bodies.insert(marker, bytes);
@@ -202,6 +219,7 @@ impl PlanKeep {
     /// Drop the body under `marker` and every binding that names it (a stored body that failed its checks
     /// when used, decision 2).
     pub(crate) fn drop_body(&mut self, marker: &[u8; 32]) {
+        self.changed();
         self.bodies.remove(marker);
         self.verified.remove(marker);
         self.plaques.retain(|_, p| p.marker != *marker);
@@ -278,6 +296,29 @@ pub fn plaque_count_keys(world: &World, cell: Cell) -> Vec<PlanHash> {
 #[cfg(test)]
 pub fn plaque_counts(world: &World, cell: Cell) -> Option<crate::plan_builds::PlanCounts> {
     counts_under(world, &plaque_count_keys(world, cell))
+}
+
+/// S11b G3b (S11-03) — what [`cached_count_keys`] keeps: the cell, its row's own key, the body bound there and
+/// the keep's [`PlanKeep::revision`] when the keys were worked out.
+pub type CountKeysStamp = (Cell, PlanHash, Option<[u8; 32]>, u64);
+
+/// S11b, ruling R12; G1 (S11-03) — [`plaque_count_keys`] for the plaque at `cell`, worked out again only when
+/// the stamp in `cache` no longer matches (it reads every kept body). S11b G3b (S11-03) — the stamp carries the
+/// keep's revision, so an open window follows a change of original (the first original's plaque broken while
+/// another stands) instead of reading the first original's key until it is reopened.
+pub fn cached_count_keys(cache: &mut Option<(CountKeysStamp, Vec<PlanHash>)>, world: &World, cell: Cell) -> Vec<PlanHash> {
+    let Some(own) = world.architect_plaques.get(&cell).and_then(|p| p.chain.last()).map(|l| l.plan_hash) else {
+        return Vec::new();
+    };
+    let stamp = (cell, own, world.plan_keep.binding(cell).map(|b| b.marker), world.plan_keep.revision());
+    if let Some((at, keys)) = cache.as_ref()
+        && *at == stamp
+    {
+        return keys.clone();
+    }
+    let keys = plaque_count_keys(world, cell);
+    *cache = Some((stamp, keys.clone()));
+    keys
 }
 
 /// The counts under `keys`, added (`None` for no key).
