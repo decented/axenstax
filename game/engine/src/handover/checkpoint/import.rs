@@ -515,7 +515,11 @@ fn read_world_member(entry: &mut impl Read, expected: &Member) -> Result<Vec<u8>
 /// decoding again under the same bound.
 fn washed_world_dat(bytes: Vec<u8>, expected: &Member) -> Result<Vec<u8>> {
     let mut save = super::bounded_decode::world(&bytes)?;
-    if !crate::plan_keep_save::wash_at_rest(&mut save.plan_keep) {
+    let washed_keep = crate::plan_keep_save::wash_at_rest(&mut save.plan_keep);
+    // S11b G1 (S11-11, T9) — Plan tables past the cap together are dropped here, as an archive import drops them,
+    // so none is ever written to `received` or `working`.
+    let dropped_tables = crate::plan_tables::drop_over_cap(&mut save.plan_makers, &mut save.plan_marks);
+    if !washed_keep && !dropped_tables {
         return Ok(bytes);
     }
     let washed = crate::save_format::encode_world_save(&save).map_err(|_| Error::Invalid("save encode"))?;

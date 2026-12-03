@@ -1579,22 +1579,13 @@ pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), S
 /// S11b, S11-09 — an exclusive advisory lock (the standard library's `File::lock`: `flock` on Unix) on the hidden
 /// file `.<name>.lock` beside `path`, held until the returned file is dropped. A store that two processes read,
 /// change and replace (a persona's mark secrets and folio, a world's refused marks) is held by it across the
-/// whole of that, so neither loses the other's change.
+/// whole of that, so neither loses the other's change. Through the one lock helper (`file_lock`, S11b G1).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn lock_beside(path: &std::path::Path) -> std::io::Result<fs::File> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).ok_or_else(|| std::io::Error::other("no folder"))?;
     let name = path.file_name().ok_or_else(|| std::io::Error::other("no file name"))?.to_string_lossy();
     fs::create_dir_all(dir)?;
-    let mut options = fs::OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let file = options.open(dir.join(format!(".{name}.lock")))?;
-    file.lock()?;
-    Ok(file)
+    crate::file_lock::lock_exclusive(&dir.join(format!(".{name}.lock")), 0o600, false)
 }
 
 /// [`write_atomic`] through a temp name no other writer uses: `<path>.<pid>.<n>.tmp`.
@@ -1610,11 +1601,7 @@ pub(crate) fn write_atomic_unique_tmp(path: &std::path::Path, bytes: &[u8]) -> R
         t.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         PathBuf::from(t)
     };
-    let written = write_atomic_via(path, bytes, &tmp, true);
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    written
+    write_atomic_via(path, bytes, &tmp, true)
 }
 
 /// Write `bytes` to `tmp`, fsync, give it the mode of the file it is about to
@@ -1630,16 +1617,24 @@ fn write_atomic_via(
     use std::io::Write as _;
     // Handover late-save fence: nothing is written into a frozen world.
     crate::save_fence::check(path)?;
-    {
-        let mut f = crate::fsync::open_written(fs::OpenOptions::new().create(true).truncate(true), tmp)
-            .map_err(|e| format!("create {}: {e}", tmp.display()))?;
-        f.write_all(bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        crate::fsync::sync_written(&f).map_err(|e| format!("fsync {}: {e}", tmp.display()))?;
+    let written = (|| {
+        {
+            let mut f = crate::fsync::open_written(fs::OpenOptions::new().create(true).truncate(true), tmp)
+                .map_err(|e| format!("create {}: {e}", tmp.display()))?;
+            f.write_all(bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+            crate::fsync::sync_written(&f).map_err(|e| format!("fsync {}: {e}", tmp.display()))?;
+        }
+        if let Ok(replaced) = fs::metadata(path) {
+            keep_mode(tmp, &replaced.permissions(), strict_mode)?;
+        }
+        commit_rename(tmp, path)
+    })();
+    // S11b G1 (hazard H2) — a write that fails after the fence leaves no temp file behind, for every caller
+    // (S11-13 added this for the Plan bodies' unique temp names only).
+    if written.is_err() {
+        let _ = fs::remove_file(tmp);
     }
-    if let Ok(replaced) = fs::metadata(path) {
-        keep_mode(tmp, &replaced.permissions(), strict_mode)?;
-    }
-    commit_rename(tmp, path)
+    written
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
@@ -4977,7 +4972,7 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // and so is every other copy of one (a quarantined `*.corrupt-*` copy, a stray
     // `world.dat*.tmp`). A copy that cannot be scrubbed is removed, never left playable with the lines in it.
     copy_dir_filtered(&source_dir, &dest_dir, &["handover", crate::authority_checkpoint::RECORDS_DIR], &|rel| {
-        fork_leaves_out(rel)
+        fork_leaves_out(&source_dir, rel)
     })
     .map_err(|e| format!("fork copy: {e}"))?;
     if let Err(e) = scrub_for_fork(&source_dir, &dest_dir) {
@@ -5054,14 +5049,20 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
 #[cfg(not(target_arch = "wasm32"))]
 const FORKED_SAVES: [&str; 2] = ["world.dat", "autosave/world.dat"];
 
-/// Tier 3 S12a (D14) — what a fork's raw copy leaves out (`rel` relative to the world folder): the two save
-/// files (they reach the fork only through [`scrub_for_fork`]), every quarantined copy (`*.corrupt-*`) and
+/// Tier 3 S12a (D14) — what a fork's raw copy leaves out (`rel` relative to the world folder `src`): the two
+/// save files (they reach the fork only through [`scrub_for_fork`]), every quarantined copy (`*.corrupt-*`) and
 /// any other save file beside them (`world.dat*`, a stray `.tmp` of one), none of which is decoded and
-/// scrubbed.
+/// scrubbed. S11b G1 (S12a-02): nor any other `.dat` but a joiner's record (`joiners/npub1….dat`), and no file
+/// whatever its name that ends in a world save's footer: a renamed backup of a save (`previous-save.dat`) could
+/// hold a line's destination.
 #[cfg(not(target_arch = "wasm32"))]
-fn fork_leaves_out(rel: &std::path::Path) -> bool {
+fn fork_leaves_out(src: &std::path::Path, rel: &std::path::Path) -> bool {
     let name = rel.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-    name.contains(".corrupt-") || name.starts_with("world.dat")
+    let joiner_record = rel.parent() == Some(std::path::Path::new("joiners")) && name.starts_with("npub1") && name.ends_with(".dat");
+    name.contains(".corrupt-")
+        || name.starts_with("world.dat")
+        || (name.ends_with(".dat") && !joiner_record)
+        || !matches!(crate::save_format::file_footer_version(&src.join(rel)), Ok(None))
 }
 
 /// Tier 3 S12a (D14), S11b (S11-01, S12a-02, S12a-13; ruling R4) — the one fork scrub: write `src`'s
@@ -5079,7 +5080,11 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
     let (mut carried, mut left_out) = (0, 0);
     for rel in FORKED_SAVES {
         let from = src.join(rel);
-        let Ok(bytes) = fs::read(&from) else { continue };
+        // S11b G1 (S12a-13) — the bytes and their modification time from one open file: an autosave replacing
+        // the source between two opens cannot lend the older bytes its newer time.
+        let Ok((bytes, modified)) = read_with_time(&from) else { continue };
+        #[cfg(test)]
+        fork_read_hook(&from);
         let mut save = match read_world_save_reporting(&bytes) {
             Ok((save, false)) => save,
             Ok((_, true)) => {
@@ -5106,7 +5111,7 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
             let out = crate::save_format::encode_world_save(&save)?;
             write_atomic(&path, &out)?;
         }
-        let modified = fs::metadata(&from).and_then(|m| m.modified()).map_err(|e| format!("{}: {e}", from.display()))?;
+        let modified = modified.map_err(|e| format!("{}: {e}", from.display()))?;
         fs::File::options()
             .write(true)
             .open(&path)
@@ -5117,6 +5122,42 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
         return Err("the world's save is damaged, so it was not copied".to_string());
     }
     Ok(())
+}
+
+/// S11b G1 (S12a-13) — a file's bytes and its modification time, both from the one open handle.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_with_time(path: &std::path::Path) -> std::io::Result<(Vec<u8>, std::io::Result<std::time::SystemTime>)> {
+    use std::io::Read as _;
+    let mut f = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes)?;
+    let modified = f.metadata().and_then(|m| m.modified());
+    Ok((bytes, modified))
+}
+
+// S11b G1 (S12a-13) — a test's stand-in for another writer acting on a fork's source between the read of a save
+// and the rest of its copy (an autosave replacing it).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    static FORK_READ_HOOK: std::cell::RefCell<Option<Box<dyn FnMut(&std::path::Path)>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn fork_read_hook(path: &std::path::Path) {
+    FORK_READ_HOOK.with(|h| {
+        if let Some(f) = h.borrow_mut().as_mut() {
+            f(path);
+        }
+    });
+}
+
+/// Run `body` with `hook` called after each save a fork reads (tests).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn with_fork_read_hook<T>(hook: Box<dyn FnMut(&std::path::Path)>, body: impl FnOnce() -> T) -> T {
+    FORK_READ_HOOK.with(|h| *h.borrow_mut() = Some(hook));
+    let out = body();
+    FORK_READ_HOOK.with(|h| *h.borrow_mut() = None);
+    out
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -5892,6 +5933,20 @@ mod tests {
     use super::*;
     use crate::crafting::{Tool, ToolMaterial, ToolType};
     use crate::item::{ItemStack, MaterialId};
+
+    /// S11b G1 (hazard H2) — an atomic write that fails after its temp file was made (here the rename: the
+    /// target is a folder) leaves no `.tmp` behind, for every caller of `write_atomic`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_failed_atomic_write_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("axenstax-atomic-cleanup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("world.dat");
+        fs::create_dir_all(target.join("in-the-way")).unwrap();
+        assert!(write_atomic(&target, b"bytes").is_err(), "a folder stands where the file goes");
+        assert!(!dir.join("world.dat.tmp").exists(), "the temp file is removed");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     /// Local-world storage namespace: a guest (no / empty pubkey) maps to the
     /// constant `"local"` bucket, so the WASM save/load/list/delete path is never

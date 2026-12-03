@@ -149,6 +149,11 @@ mod tests {
 
     /// A gzipped Sponge v2 `.schem`: `w` x `h` x `l`, a stone-only palette, and `blocks` indices of 0.
     fn schem(w: i16, h: i16, l: i16, blocks: usize) -> Vec<u8> {
+        schem_with(w, h, l, &vec![0u8; blocks])
+    }
+
+    /// As [`schem`], with `data` as the `BlockData` bytes.
+    fn schem_with(w: i16, h: i16, l: i16, data: &[u8]) -> Vec<u8> {
         let mut nbt = Vec::new();
         named(&mut nbt, 10, "Schematic");
         for (k, v) in [("Width", w), ("Height", h), ("Length", l)] {
@@ -160,8 +165,8 @@ mod tests {
         nbt.extend_from_slice(&0i32.to_be_bytes());
         nbt.push(0);
         named(&mut nbt, 7, "BlockData");
-        nbt.extend_from_slice(&(blocks as i32).to_be_bytes());
-        nbt.extend(std::iter::repeat_n(0u8, blocks));
+        nbt.extend_from_slice(&(data.len() as i32).to_be_bytes());
+        nbt.extend_from_slice(data);
         nbt.push(0);
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         gz.write_all(&nbt).unwrap();
@@ -208,6 +213,28 @@ mod tests {
         let plan = &world.plan_registry.find_by_plan_name("cube").expect("imported").plan;
         assert!(crate::plan_wash::is_sound(plan, crate::plan_wash::blocks()));
         assert_eq!(plan.cells.len(), 32 * 32 * 32);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// S11b G1, S11-12 (T10) — block data holding the declared count of indices and then one index that never
+    /// ends (every byte after them has its continue bit set) is refused on the stream, before the body is
+    /// allocated: the unterminated index counts as one more than the volume.
+    #[test]
+    fn the_import_command_refuses_block_data_ending_inside_an_index_before_allocating() {
+        let dir = std::env::temp_dir().join(format!("axenstax-import-t10-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut world = World::new();
+        let allocations = || crate::schematic::BODY_ALLOCATIONS.with(|c| c.get());
+        let mut data = vec![0u8; 8];
+        data.extend(std::iter::repeat_n(0x80u8, 200_000));
+        let before = allocations();
+        let (r, log) = run(&mut world, &file(&dir, "tail.schem", &schem_with(2, 2, 2, &data)));
+        assert!(matches!(r, CommandResult::Error(ref m) if m.contains("holds 9 blocks")), "{r:?} {log:?}");
+        assert_eq!(allocations(), before, "refused on the stream, before the body was allocated");
+        assert!(world.plan_registry.find_by_plan_name("tail").is_none(), "nothing added");
+        // The same count, every index ended: imported.
+        let (r, log) = run(&mut world, &file(&dir, "ended.schem", &schem_with(2, 2, 2, &[0u8; 8])));
+        assert!(matches!(r, CommandResult::Success), "{r:?} {log:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

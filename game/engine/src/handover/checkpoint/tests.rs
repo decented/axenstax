@@ -2320,3 +2320,53 @@ fn the_unwashed_signed_world_with_a_consistent_local_receipt_is_refused() {
     assert!(Import::resume(f.admitted(&manifest), &t.0).is_err(), "resume refuses the unwashed signed world");
     assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
 }
+
+/// S11b G1, S11-11 (T9) — the checkpoint receiver holds the Plan tables to the same 2 MiB cap as an archive
+/// import and a load: a signed `world.dat` member whose tables are past it together is admitted with both
+/// tables dropped (never written to `received`), and a maker table past the cap is not decoded for the seat
+/// check (it is dropped, so a seat named inside it refuses nothing). A member within the cap keeps its tables.
+#[test]
+fn a_checkpoint_member_with_plan_tables_past_the_cap_arrives_without_them() {
+    use crate::plan_tables::{Drew, MakerRow, SavedTable, MAX_TABLE_BYTES};
+    let over = SavedTable { rows: vec![0u8; MAX_TABLE_BYTES as usize + 1] };
+    let mut seat_rows = std::collections::BTreeMap::new();
+    let mut i = 0u32;
+    while bincode::serialized_size(&seat_rows).unwrap() <= MAX_TABLE_BYTES {
+        let mut design = [0u8; 32];
+        design[..4].copy_from_slice(&i.to_le_bytes());
+        seat_rows.insert(design, MakerRow { drew: Some(Drew::Key(crate::authorship::AuthorKey::Local(0))), holds: Default::default() });
+        i += 1;
+    }
+    let seat_table = SavedTable { rows: bincode::serialize(&seat_rows).unwrap() };
+    let small = SavedTable { rows: bincode::serialize(&std::collections::BTreeMap::<[u8; 32], MakerRow>::new()).unwrap() };
+    let cases: [(&str, Option<SavedTable>, Option<SavedTable>, bool); 3] = [
+        ("marks past the cap", None, Some(over), false),
+        ("a seat-naming maker table past the cap", Some(seat_table), None, false),
+        ("within the cap", Some(small.clone()), Some(small), true),
+    ];
+    for (what, makers, marks, kept) in cases {
+        let (t, f) = (Temp::new(), Fixture::new());
+        let packed = simple_pack(&f, &t.0);
+        let (makers2, marks2) = (makers.clone(), marks.clone());
+        let (file, manifest) = altered_archive(
+            &packed,
+            |rows| {
+                let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+                let mut save = neutral_save(42);
+                save.plan_makers = makers2.clone();
+                save.plan_marks = marks2.clone();
+                rows[at].bytes = crate::save_format::encode_world_save(&save).unwrap();
+            },
+            true,
+        );
+        let mut importer = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+        feed(&mut importer, &file);
+        let receipt = importer.complete(0, &mut import::NoFault).unwrap_or_else(|e| panic!("{what}: admitted: {e:?}"));
+        let got = crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads");
+        if kept {
+            assert_eq!((got.plan_makers, got.plan_marks), (makers, marks), "{what}: kept as it came");
+        } else {
+            assert_eq!((got.plan_makers, got.plan_marks), (None, None), "{what}: both tables dropped");
+        }
+    }
+}

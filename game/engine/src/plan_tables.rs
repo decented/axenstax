@@ -193,14 +193,23 @@ fn to_saved<T: Serialize>(map: &T, empty: bool) -> Option<SavedTable> {
     (!empty).then(|| SavedTable { rows: bincode::serialize(map).expect("a plan table encodes") })
 }
 
-/// T9 — a saved table decoded with the cap as its limit (the plain `bincode::deserialize` layout).
-fn decode_table<T: for<'de> Deserialize<'de>>(rows: &[u8]) -> bincode::Result<T> {
-    use bincode::Options;
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .allow_trailing_bytes()
-        .with_limit(MAX_TABLE_BYTES)
-        .deserialize(rows)
+/// T9 — a saved table decoded with the cap as its limit (the plain `bincode::deserialize` layout: fixed-width
+/// integers, little endian, trailing bytes allowed, as `bincode::serialize` writes it). S11b G1 (S11-11):
+/// through `bounded::decode`, because bincode 1.3's slice `deserialize` replaces a configured limit with none.
+pub(crate) fn decode_table<T: serde::de::DeserializeOwned>(rows: &[u8]) -> bincode::Result<T> {
+    crate::bounded::decode(rows, MAX_TABLE_BYTES, crate::bounded::Trailing::Allow)
+}
+
+/// S11b G1 (S11-11, T9) — a save's two tables past the cap together, dropped (both), as an archive import and
+/// a load leave them; `true` when they were. The checkpoint receiver runs it before anything is written.
+pub fn drop_over_cap(makers: &mut Option<SavedTable>, marks: &mut Option<SavedTable>) -> bool {
+    if saved_bytes(makers, marks) <= MAX_TABLE_BYTES {
+        return false;
+    }
+    log::warn!("plan tables: tables past the {MAX_TABLE_BYTES}-byte cap were dropped");
+    *makers = None;
+    *marks = None;
+    true
 }
 
 /// S11b, S11-11 (T9) — both tables' encoded size as a save holds them, measured as
@@ -323,8 +332,15 @@ pub fn scrub_for_import(makers: &mut Option<SavedTable>, marks: &mut Option<Save
     scrub_for_export(makers, marks);
 }
 
+/// The saved maker table, decoded under the cap (S11b G1, S11-11: a table past it is never decoded, and reads
+/// as empty: every path that keeps a save drops it, [`drop_over_cap`], [`restore`]).
 fn makers_of(saved: &Option<SavedTable>) -> Option<BTreeMap<DesignHash, MakerRow>> {
-    saved.as_ref().map(|t| bincode::deserialize(&t.rows).unwrap_or_default())
+    saved.as_ref().map(|t| {
+        if t.rows.len() as u64 > MAX_TABLE_BYTES {
+            return BTreeMap::new();
+        }
+        decode_table(&t.rows).unwrap_or_default()
+    })
 }
 
 /// T7 — a handover's copy: persona keys stay as they are; a seat key is never mapped to the source's npub (a

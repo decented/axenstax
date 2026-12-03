@@ -542,3 +542,26 @@ fn an_opened_file_is_kept_for_the_persona_it_was_checked_for() {
     assert_eq!(plans(&s), vec![held]);
     assert_eq!(folio_bytes(&dir, &pk), before, "the child's folio gains nothing");
 }
+
+/// S11b G1, S11-16 (ruling R2) — one "After a design by" line per verified ancestor mark, not per wording: two
+/// distinct marks that happen to show the same two words are two lines.
+#[test]
+fn two_ancestor_marks_with_the_same_two_words_show_two_lines() {
+    use crate::plan_mark::{fresh_secret, sign_mark, two_words};
+    let first = fresh_secret().expect("a secret");
+    let first_key = first.key().expect("a key");
+    let twin = (0..10_000)
+        .map(|_| fresh_secret().expect("a secret"))
+        .find(|s| s.key().is_some_and(|k| k != first_key && two_words(&k) == two_words(&first_key)))
+        .expect("another mark with the same two words");
+    let (d_a, d_b, d_child) = ([1u8; 32], [2u8; 32], [3u8; 32]);
+    let (a, b) = (sign_mark(&first, &d_a).unwrap(), sign_mark(&twin, &d_b).unwrap());
+    let own = sign_mark(&fresh_secret().unwrap(), &d_child).unwrap();
+    let mut tables = crate::plan_tables::PlanTables::default();
+    tables.marks.insert(own.key, crate::plan_tables::MarkRow { design_hash: d_child, sig: own.sig, ancestors: vec![Some((d_a, a)), Some((d_b, b))] });
+    let lines = crate::plan_claim::after_design_lines(&tables, Some(&d_child), Some(own.key));
+    assert_eq!(lines, vec![format!("After a design by {}", two_words(&first_key)); 2], "one line per verified mark");
+    // The same mark carried twice is still one line.
+    tables.marks.get_mut(&own.key).unwrap().ancestors = vec![Some((d_a, a)), Some((d_a, a))];
+    assert_eq!(crate::plan_claim::after_design_lines(&tables, Some(&d_child), Some(own.key)).len(), 1, "each mark once");
+}

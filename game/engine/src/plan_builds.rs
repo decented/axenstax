@@ -132,6 +132,18 @@ impl PlanBuilds {
         }
     }
 
+    /// S11b G1 (S11-03 / R12) — move `from`'s counts onto `into` (added); `from`'s row goes. The number of rows
+    /// never grows, so no room is made.
+    pub fn fold(&mut self, from: PlanHash, into: PlanHash) {
+        if from == into {
+            return;
+        }
+        let Some(moved) = self.rows.remove(&from) else { return };
+        let row = self.rows.entry(into).or_default();
+        row.built = row.built.saturating_add(moved.built);
+        row.built_from = row.built_from.saturating_add(moved.built_from);
+    }
+
     /// World totals for bloom's "ideas" term and the grown-up panel: how many
     /// distinct designs have been built here, and how many builds in all.
     pub fn ideas_total(&self) -> (u32, u32) {

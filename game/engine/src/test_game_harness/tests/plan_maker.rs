@@ -181,6 +181,35 @@ fn game_harness_a_name_draft_is_not_shown_after_the_window_closes() {
     });
 }
 
+/// S11b G1, S11-05 — Escape closing the inspect window and Use opening it again on the same slot in one frame
+/// (before the frame sees the window shut) still starts a fresh draft: the closing itself drops it.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_name_draft_is_gone_after_a_same_frame_close_and_reopen() {
+    let a = nostr::Keys::generate().public_key().to_bytes();
+    let name = "Amber Heron";
+    let drafted = |hg: &HeadlessGame, typed: &str| painted(hg).iter().any(|(t, _, _)| t.contains(typed));
+    crate::save::with_signed_in_persona(Some(&hex::encode(a)), || {
+        let mut hg = boot("name-draft-same-frame", LocalRouting::Standalone);
+        let slot = capture_at_seat_0(&mut hg, 400);
+        assert!(hg.state.name_held_copy(0, slot, name));
+        hg.state.players[0].pending_inspect = Some(slot);
+        hg.frames(4);
+        let field = shown_at(&hg, name).unwrap_or_else(|| panic!("the field: {:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>()));
+        click_point(&mut hg, field.center());
+        hg.state.renderer.egui.headless_events = vec![egui::Event::Text("Secret Den".to_string())];
+        hg.frames(2);
+        assert!(drafted(&hg, "Secret Den"), "typed");
+        // Escape, then Use on the same slot, between two frames.
+        assert!(hg.state.close_topmost_ui_panel(), "Escape closes the inspect window");
+        assert_eq!(hg.state.players[0].pending_inspect, None);
+        hg.state.players[0].pending_inspect = Some(slot);
+        hg.frames(3);
+        assert!(!drafted(&hg, "Secret Den"), "the unsent draft did not survive the close");
+        assert!(shown_at(&hg, name).is_some(), "the field shows the Plan's own name");
+    });
+}
+
 /// S11b, S11-16 (ruling R2) — a derivative's plaque window shows "After a design by <two words>" for the verified
 /// parent mark its row carries, through the seat's real maker view and the drawn window; never the key's hex.
 #[test]

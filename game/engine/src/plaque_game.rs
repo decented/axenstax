@@ -97,20 +97,22 @@ impl crate::GameState {
         taken
     }
 
-    /// S11b, ruling R12 — the key the plaque at `cell` reads its build counts under
-    /// (`plan_keep::plaque_count_key`), worked out once per (cell, row key, bound body) for seat `pidx`: it
+    /// S11b, ruling R12; G1 (S11-03) — the keys the plaque at `cell` reads its build counts under
+    /// (`plan_keep::plaque_count_keys`), worked out once per (cell, row key, bound body) for seat `pidx`: it
     /// reads every kept body.
-    fn plaque_count_key(&mut self, pidx: usize, cell: (i32, i32, i32)) -> Option<crate::plan_builds::PlanHash> {
-        let own = self.world.architect_plaques.get(&cell)?.chain.last()?.plan_hash;
+    fn plaque_count_keys(&mut self, pidx: usize, cell: (i32, i32, i32)) -> Vec<crate::plan_builds::PlanHash> {
+        let Some(own) = self.world.architect_plaques.get(&cell).and_then(|p| p.chain.last()).map(|l| l.plan_hash) else {
+            return Vec::new();
+        };
         let stamp = (cell, own, self.world.plan_keep.binding(cell).map(|b| b.marker));
-        if let Some((at, key)) = self.players[pidx].maker_cache.count_key
-            && at == stamp
+        if let Some((at, keys)) = &self.players[pidx].maker_cache.count_keys
+            && *at == stamp
         {
-            return Some(key);
+            return keys.clone();
         }
-        let key = crate::plan_keep::plaque_count_key(&self.world, cell)?;
-        self.players[pidx].maker_cache.count_key = Some((stamp, key));
-        Some(key)
+        let keys = crate::plan_keep::plaque_count_keys(&self.world, cell);
+        self.players[pidx].maker_cache.count_keys = Some((stamp, keys.clone()));
+        keys
     }
 
     /// Draw seat `pidx`'s plaque window at `cell` and act on it: a copy (pointer or A), Close. A tip is
@@ -136,7 +138,8 @@ impl crate::GameState {
             && self.sats_policy.bitcoin_enabled
             && !crate::nostrich_vow::is_vow_active(self.players[pidx].nostrich_vow.as_ref());
         // Living world Tier 2 S4 — the build counts live on the machine that owns the world.
-        let counts = self.plaque_count_key(pidx, cell).map(|key| self.world.plan_builds.counts(&key));
+        let keys = self.plaque_count_keys(pidx, cell);
+        let counts = crate::plan_keep::counts_under(&self.world, &keys);
         // Tier 3 S11 H2 — who drew this design here, who holds its mark, and the seat's claim.
         let maker = self.plaque_maker(pidx, cell);
         let view = PlaqueView {

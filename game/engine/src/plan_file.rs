@@ -324,12 +324,42 @@ pub fn record(world: &mut World, admitted: Admitted) -> PlanData {
     let Admitted { plan: arrived, mark, ancestors } = admitted;
     if let (Some(m), Some(_)) = (mark, plan.mark) {
         let design_hash = crate::plan_wash::design_hash(&arrived);
-        world.plan_tables.marks.entry(m.key).or_insert(MarkRow { design_hash, sig: m.sig, ancestors });
+        match world.plan_tables.marks.get(&m.key) {
+            None => {
+                world.plan_tables.marks.insert(m.key, MarkRow { design_hash, sig: m.sig, ancestors });
+            }
+            // S11b G1 (R17, S11-08 in reverse order) — a row first recorded from a shorter lineage (a file whose
+            // ancestry was stripped) is extended by a fuller one, so a later plaque copy is refused for every
+            // ancestor this world has seen; within the table cap, else it stays as it is.
+            Some(row) if row.design_hash == design_hash => {
+                let merged = merged_ancestors(&row.ancestors, &ancestors);
+                if merged != row.ancestors {
+                    let fuller = MarkRow { ancestors: merged, ..row.clone() };
+                    let grows = bincode::serialized_size(&fuller).unwrap_or(u64::MAX).saturating_sub(bincode::serialized_size(row).unwrap_or(0));
+                    if world.plan_tables.encoded_bytes().saturating_add(grows) <= crate::plan_tables::MAX_TABLE_BYTES {
+                        world.plan_tables.marks.insert(m.key, fuller);
+                    }
+                }
+            }
+            Some(_) => {}
+        }
     } else if mark.is_some() {
         log::warn!("plan tables: full, or not kept here; an arriving Plan is held unmarked");
     }
     crate::plan_store::remember(&plan);
     plan
+}
+
+/// S11b G1 (R17) — two lineages of one mark (each oldest first, ending at the parent) laid over each other from
+/// their newest ends: the longer one's length, each place the known ancestor where either names one (where both
+/// do and they differ, the row's own, `kept`, stays), the newest [`MAX_ANCESTORS`] kept.
+fn merged_ancestors(kept: &[Ancestor], arrived: &[Ancestor]) -> Vec<Ancestor> {
+    let len = kept.len().max(arrived.len());
+    let at = |v: &[Ancestor], i: usize| (i + v.len()).checked_sub(len).and_then(|j| v.get(j).copied().flatten());
+    let mut out: Vec<Ancestor> = (0..len).map(|i| at(kept, i).or_else(|| at(arrived, i))).collect();
+    let extra = out.len().saturating_sub(MAX_ANCESTORS);
+    out.drain(..extra);
+    out
 }
 
 /// S11b, S11-08 — the ancestors of this world's row for `admitted`'s mark when [`held_plan`] binds the held Plan

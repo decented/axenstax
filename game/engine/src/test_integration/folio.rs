@@ -333,7 +333,7 @@ pub(super) fn race_another_process<S>(
     let dir = file.parent().expect("a folder");
     std::fs::create_dir_all(dir).unwrap();
     let name = file.file_name().expect("a name").to_string_lossy().into_owned();
-    let held = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(format!(".{name}.lock"))).unwrap();
+    let held = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dir.join(format!(".{name}.lock"))).unwrap();
     held.lock().unwrap();
     let theirs = read(file);
     let (done, landed) = std::sync::mpsc::channel();
@@ -410,6 +410,55 @@ fn two_writers_of_one_secrets_file_both_land() {
     assert!(kept.secret_for(&their_key).is_some(), "theirs is kept");
     assert!(kept.secret_for(&ours_key).is_some(), "ours is kept");
     assert!(kept.secret_for(&seed.mark.unwrap()).is_some() && kept.len() == 3, "and the first");
+}
+
+/// S11b G1, S11-09 — the lock file is opened for reading and writing (created, never truncated), not append
+/// only: on Windows `File::lock` needs write access, which an append-only handle lacks, so every locked store
+/// (mark secrets, the folio, refused marks) would fail to write there. A read through the returned handle is
+/// what an append-only handle refuses on every platform.
+#[test]
+fn the_lock_beside_a_store_is_opened_for_reading_and_writing() {
+    use std::io::{Read as _, Seek as _, Write as _};
+    let dir = root("lock-read-write");
+    let store = dir.join("store.txt");
+    let lock = dir.join(".store.txt.lock");
+    std::fs::write(&lock, b"kept").unwrap();
+    {
+        let mut held = crate::save::lock_beside(&store).expect("the lock is taken");
+        let mut text = String::new();
+        held.read_to_string(&mut text).expect("the lock file reads through the held handle");
+        assert_eq!(text, "kept", "not truncated");
+        held.seek(std::io::SeekFrom::Start(0)).unwrap();
+        held.write_all(b"k").expect("and writes");
+    }
+    assert!(crate::save::lock_beside(&store).is_ok(), "let go when dropped");
+}
+
+/// S11b G1, S11-09 — two processes adding a line to one world's refused-marks file from the same starting
+/// file both land.
+#[test]
+fn two_writers_of_one_refused_marks_file_both_land() {
+    use crate::refused_marks::{self, Kept, Refused, Refusal};
+    let dir = root("two-refused-writers");
+    let path = refused_marks::path(&dir);
+    let key = |b: u8| crate::plan_mark::MarkKey([b; 32]);
+    std::fs::write(&path, "# the host's own note\n").unwrap();
+    let p = path.clone();
+    race_another_process(
+        &path,
+        move || assert!(refused_marks::add(&mut Kept::default(), &p, Refusal::Key(key(1))).is_ok(), "ours is added"),
+        |p| std::fs::read_to_string(p).expect("the file reads"),
+        |p, mut text| {
+            text.push_str(&hex::encode(key(2).0));
+            text.push('\n');
+            std::fs::write(p, text).expect("theirs is written");
+        },
+    );
+    let text = std::fs::read_to_string(&path).unwrap();
+    let list = Refused::parse(&text);
+    assert!(list.refuses_key(&key(1)), "ours is kept: {text}");
+    assert!(list.refuses_key(&key(2)), "theirs is kept: {text}");
+    assert!(text.starts_with("# the host's own note\n"), "and the host's note: {text}");
 }
 
 /// S11b, S11-14 (ruling R15) — a capture whose body could not be stored adds no folio entry (the draw would
