@@ -145,11 +145,13 @@ impl LoggedOp {
     }
 }
 
-/// Carrier note 22 — the auto-refill value the joiner's window uses now,
-/// given whether a pack or quest action is in flight, the window's current
-/// value and the settings panel's. Today: the setting applies at once.
-pub fn refill_now(_carrier_in_flight: bool, _window: bool, setting: bool) -> bool {
-    setting
+/// Carrier narrow fix (note 22) — the auto-refill value the joiner's window
+/// uses now. The action in flight is judged with the preferences it was
+/// pressed with, so a Settings change made during the flight is held (locally
+/// and on the wire) and takes effect at retirement
+/// (`GameState::settle_held_auto_refill`).
+pub fn refill_now(carrier_in_flight: bool, window: bool, setting: bool) -> bool {
+    if carrier_in_flight { window } else { setting }
 }
 
 /// A client's window ops waiting to be sent, oldest first, each with the

@@ -24,6 +24,8 @@ impl crate::GameState {
         {
             return;
         }
+        // A refill change held through an earlier flight goes first (note 22).
+        self.settle_held_auto_refill();
         let Some(remote) = self
             .remote_client
             .as_ref()

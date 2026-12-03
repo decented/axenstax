@@ -112,6 +112,8 @@ impl crate::GameState {
 
     pub(crate) fn request_pack_action(&mut self, pidx: usize, target: ContainerTarget, operation: PackOperation) -> bool {
         if pidx != 0 || self.players.is_empty() || self.players[pidx].is_dead() || self.pack_window_frozen(pidx) { return false; }
+        // A refill change held through an earlier flight goes first (note 22).
+        self.settle_held_auto_refill();
         let Some(remote) = self.remote_client.as_ref().filter(|remote| remote.is_connected()) else { return false };
         let actor_respawns = remote.applied_actor_respawns();
         let external = remote.pack_retained_usage();
