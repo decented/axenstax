@@ -528,3 +528,32 @@ fn game_harness_grapple_a_second_seats_windows_hold_its_press() {
     hg.ticks(1);
     assert!(hg.state.players[1].player.rope.is_some(), "the control press fires");
 }
+
+// ── Codex S8g-1 recheck 2 (2026-12-03): a raw press before its first frame ─────────────────
+
+/// Recheck 2: G pressed, then Esc pauses and Esc resumes, all before the next redraw. The press
+/// never reached a frame, so it was never latched: the raw key flag goes at the pause too, and
+/// no later step fires.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_a_raw_press_before_its_first_frame_does_not_survive_the_pause() {
+    let (mut hg, _) = rigged("harness-grapple-raw-pause", PlayMode::Survival);
+    aim_up(&mut hg);
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.input.key_released(KeyCode::KeyG);
+    assert!(!latched(&hg), "not latched yet: no frame has run");
+    hg.state.pause_game();
+    hg.state.mode = crate::GameMode::Playing;
+    hg.state.capture_cursor();
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert_eq!(hg.state.players[0].player.rope, None, "a G pressed before the pause fired after it");
+    assert!(!latched(&hg));
+    // Control: the same press with no pause fires.
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.input.key_released(KeyCode::KeyG);
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert!(hg.state.players[0].player.rope.is_some(), "the control press fires");
+}

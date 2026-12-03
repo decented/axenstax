@@ -2471,6 +2471,71 @@ mod mode_tests {
         assert_eq!(tried, 144);
     }
 
+    /// Codex S8g-1 recheck 2: a rail ramp approached side-on is no sneak support, as the ramp
+    /// ride itself refuses it (one direction test for both). On stone at (0, 65, 0), sneaking
+    /// towards +Z, with a ramp ascending +X at (0, 64, 1): before, the probe counted its tilted
+    /// surface (about Y 64.95), the ride refused the perpendicular approach, and the body walked
+    /// off and dropped to the rail bed at Y 64.
+    #[test]
+    fn a_side_on_rail_ramp_is_no_sneak_support() {
+        let registry = BlockRegistry::new();
+        let mut world = World::new();
+        world.set_block(0, 65, 0, block::STONE);
+        world.set_block(0, 63, 1, block::STONE);
+        world.set_block(0, 64, 1, crate::rail::TRACK);
+        world.set_block(1, 64, 1, block::STONE);
+        world.set_block(1, 65, 1, crate::rail::TRACK);
+        let is_track = |c: crate::rail::Cell| world.get_block(c.0, c.1, c.2) == crate::rail::TRACK;
+        assert_eq!(crate::rail::rail_ascend_dir(is_track, (0, 64, 1)), Some((1, 0)), "a ramp ascending +X");
+        let mut cam = Camera::new(Vec3::ZERO, 1.0);
+        cam.yaw = std::f32::consts::PI; // forward = +Z
+        let south = PlayerIntent { move_forward: 1.0, sneak: true, ..Default::default() };
+        let mut p = Player::new(Vec3::new(0.65, 66.0, 0.5));
+        p.on_ground = true;
+        for i in 0..120 {
+            p.tick(&south, &cam, &world, &registry, PlayMode::Survival);
+            assert!(p.pos.y > 65.9, "step {i}: walked off onto the side of the ramp, at {}", p.pos);
+        }
+        assert!(p.pos.z > 0.9, "and walked to the edge (z {})", p.pos.z);
+    }
+
+    /// Codex S8g-1 recheck 2 (N2 leftover): a slack rope attached is like no rope for the
+    /// short step down. The slab and lower trapdoor of
+    /// `sneaking_off_a_slab_onto_a_narrow_lower_foothold_never_misses_it`, with a slack hook
+    /// to a block high overhead (about 16 away on a 26 rope).
+    #[test]
+    fn a_slack_rope_never_lets_a_sneak_miss_a_lower_foothold() {
+        use crate::meta::{self, Facing};
+        let registry = BlockRegistry::new();
+        let mut world = World::new();
+        for x in -4..=5 {
+            for z in -5..=4 {
+                world.set_block(x, 55, z, block::STONE);
+            }
+        }
+        world.set_block(0, 64, 0, block::STONE_SLAB);
+        world.set_meta((0, 64, 0), meta::with_facing(0, Facing::Down));
+        world.set_block(1, 64, -1, block::OAK_TRAPDOOR);
+        world.set_block(1, 80, 0, block::STONE);
+        let mut cam = Camera::new(Vec3::ZERO, 1.0);
+        let d = Vec3::new(1.0, 0.0, 1.0).normalize();
+        cam.yaw = (-d.x).atan2(-d.z);
+        let diag = PlayerIntent { move_forward: 1.0, sneak: true, ..Default::default() };
+        for i in 0..12 {
+            for j in 0..12 {
+                let start = Vec3::new(1.10 + 0.015 * i as f32, 64.5, 0.024 * j as f32);
+                let mut p = Player::new(start);
+                p.on_ground = true;
+                p.rope = Some(crate::grapple::Rope { cell: glam::IVec3::new(1, 80, 0), face: 3, length: crate::grapple::MAX_LEN, taut: false });
+                for k in 0..120 {
+                    p.tick(&diag, &cam, &world, &registry, PlayMode::Survival);
+                    assert!(p.rope.is_some_and(|r| !r.taut), "from {start}, step {k}: the rope stays slack");
+                    assert!(p.pos.y > 64.1, "from {start}, step {k}: missed the foothold, at {}", p.pos);
+                }
+            }
+        }
+    }
+
     #[test]
     fn walking_off_ledge_falls_without_sneak() {
         // Contrast: the SAME approach without sneak must walk off and fall, so

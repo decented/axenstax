@@ -1364,3 +1364,85 @@ fn a_rope_catch_leaves_the_fall_the_speed_is_worth() {
     assert_eq!(rope_catch(0.2, -0.6), Some(0.2), "never more than the fall so far");
     assert!(fall_worth(0.653) < crate::survival::SAFE_FALL_BLOCKS && fall_worth(0.655) > crate::survival::SAFE_FALL_BLOCKS);
 }
+
+// ── Fix round 3 (Codex S8g-1 recheck 2) ─────────────────────────────────────
+
+/// A west-face rope from feet at `x`, `above` the stone top at Y 64, at terminal speed with 40
+/// banked: fire and reel at the west face of (3, `wall_y`, 0), then `then` each step until it
+/// lands (at most 8 steps). Returns the landing damage, and the untethered control's.
+fn wall_shot(x: f32, above: f32, wall_y: i32, then: &PlayerIntent) -> (u32, u32) {
+    let (mut w, r) = floored();
+    w.set_block(3, wall_y, 0, block::STONE);
+    let anchor = Vec3::new(3.0, wall_y as f32 + 0.5, 0.5);
+    let mk = || {
+        let mut p = Player::new(Vec3::new(x, 64.0 + above, 0.5));
+        p.velocity = Vec3::new(0.0, -TERMINAL, 0.0);
+        p.fall_distance = 40.0;
+        p
+    };
+    let (mut p, mut free) = (mk(), mk());
+    let mut input = PlayerIntent { grapple_fire: true, jump_held: true, ..Default::default() };
+    for i in 0..8 {
+        let c = cam_along(anchor - p.eye_pos());
+        if !p.on_ground {
+            step(&mut p, &input, &c, &w, &r);
+        }
+        if !free.on_ground {
+            step(&mut free, &idle(), &c, &w, &r);
+        }
+        if i == 0 {
+            let rope = p.rope.expect("the hook takes the wall");
+            assert_eq!((rope.cell, rope.face), (IVec3::new(3, wall_y, 0), 1), "the west face");
+        }
+        input = then.clone();
+        if p.on_ground && free.on_ground {
+            break;
+        }
+    }
+    assert!(p.on_ground && free.on_ground, "both landed: {} {}", p.pos, free.pos);
+    (landing_damage(&mut p), landing_damage(&mut free))
+}
+
+/// Recheck 2 (high): the closer wall shot, feet at (1.0, 64.2, 0.5). The rope leaves 0.646
+/// b/step down (under the old safe-landing threshold), and the floor stops the body on that
+/// very step: a step that lands is never a catch, so the lethal fall lands in full. Also one
+/// step earlier: a pull that leaves the body still falling fast is no arrest.
+#[test]
+fn a_closer_side_wall_pull_never_erases_a_lethal_fall() {
+    let reel = PlayerIntent { jump_held: true, ..Default::default() };
+    for above in [0.2_f32, 0.2 + TERMINAL] {
+        let (a, b) = wall_shot(1.0, above, 65, &reel);
+        assert!(b >= 20, "from {above}: the control fall is lethal ({b})");
+        assert_eq!(a, b, "from {above}: a glancing pull the floor still stops saves nothing");
+    }
+}
+
+/// Recheck 2 (medium): Codex's case, feet at (0.5, 65.0, 0.5), the wall at (3, 66, 0). After
+/// the pull, holding Shift (paying out) never makes the landing hurt more than holding no key.
+#[test]
+fn shift_after_a_wall_pull_never_adds_damage() {
+    let shift = PlayerIntent { sneak: true, ..Default::default() };
+    let (with_shift, control) = wall_shot(0.5, 1.0, 66, &shift);
+    let (no_key, _) = wall_shot(0.5, 1.0, 66, &idle());
+    assert!(with_shift <= no_key, "Shift added damage: {with_shift} vs {no_key} (control {control})");
+}
+
+/// Recheck 2 (high), the rule itself: a rope that holds the body up on the step its feet meet
+/// the floor is no catch, however slow it leaves it. Falling with 40 banked, 0.1 above the
+/// floor, under an overhead rope that lets it down 0.15 more: the floor does the stopping.
+#[test]
+fn a_catch_never_applies_on_the_step_that_lands() {
+    let (mut w, r) = floored();
+    w.set_block(0, 80, 0, block::STONE);
+    let mut p = falling_onto_the_floor(0.1, 40.0);
+    let mut free = falling_onto_the_floor(0.1, 40.0);
+    p.velocity.y = -0.25;
+    free.velocity.y = -0.25;
+    p.rope = Some(rope_down(&p, IVec3::new(0, 80, 0), 0.15));
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    step(&mut free, &idle(), &cam(0.0, 0.0), &w, &r);
+    assert!(p.rope.is_some_and(|r| r.taut), "the rope held the body up");
+    assert!(p.on_ground && free.on_ground, "both landed on this step");
+    let (a, b) = (landing_damage(&mut p), landing_damage(&mut free));
+    assert!(b >= 20 && a == b, "the landing step keeps the whole fall: {a} vs {b}");
+}
