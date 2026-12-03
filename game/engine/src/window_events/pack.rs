@@ -292,6 +292,35 @@ mod tests {
         assert_eq!(sp.window_events.last_replace, 0, "a pack result is not a lifecycle replacement");
     }
 
+    /// Carrier narrow fix (note 20a): the server's copy follows the same
+    /// install decision as the client. A non-installing canonical (a Mirror
+    /// refusal) changes no holding and sets no fence; an installing one
+    /// installs and fences.
+    #[test]
+    fn carrier_non_installing_canonical_changes_no_holding_on_the_servers_copy() {
+        let registry = crate::block::BlockRegistry::new();
+        for installs in [false, true] {
+            let mut sp = player(InventoryMode::Mirror);
+            sp.inventory.set_slot(0, Some(ItemStack::new_block(crate::block::DIRT, 5)));
+            let snapshot = pack_canonical_window(&sp, &registry).unwrap();
+            sp.inventory.set_slot(0, None);
+            sp.inventory.set_slot(1, Some(ItemStack::new_block(crate::block::STONE, 3)));
+            let event = WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt, installs };
+            let prepared = prepare_pack_events(&mut sp, Box::new([event])).unwrap();
+            let number = prepared.last_number();
+            prepared.commit(&mut sp, 0);
+            apply_front(&mut sp, 0, true);
+            let held = |slot| sp.inventory.slot(slot).map(|s| s.count).unwrap_or(0);
+            if installs {
+                assert_eq!((held(0), held(1)), (5, 0), "an installing canonical installs");
+                assert_eq!(sp.window_events.last_canonical, number, "and fences");
+            } else {
+                assert_eq!((held(0), held(1)), (0, 3), "a non-installing canonical keeps the copy");
+                assert_eq!(sp.window_events.last_canonical, 0, "and sets no fence");
+            }
+        }
+    }
+
     #[test]
     fn d2c2_pack_reservation_counts_pending_correction_allocations_without_global_strict_admission() {
         let registry = crate::block::BlockRegistry::new();
