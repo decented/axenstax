@@ -69,3 +69,23 @@ fn an_older_image_with_a_plan_in_a_joined_seat_restores_byte_for_byte() {
     assert!(seat.server_simulated, "the joined seat comes back joined");
     assert!(matches!(seat.inventory.slot(4).map(|s| &s.item), Some(Item::Plan(_))), "with its Plan");
 }
+
+/// Codex diff review Major 3: a grant the safety valve forced onto the
+/// server's copy is still owed by the client, so the checkpoint is refused
+/// until the client reports it applied.
+#[test]
+fn checkpoint_refuses_a_seat_whose_valve_forced_grant_is_unacknowledged() {
+    let _root = WorldsRootGuard::new("carrier-ckpt-forced");
+    let mut h = fixture("carrier-ckpt-forced", 1);
+    let now = h.server.tick_counter;
+    let seq = crate::window_events::queue(&mut h.server.players[1], crate::window_events::WindowEvent::Grant(ItemStack::new_block(crate::block::STONE, 1)), now);
+    crate::window_events::apply_overdue(&mut h.server.players[1], now + crate::window_events::EVENT_ACK_TIMEOUT_TICKS);
+    assert_eq!(h.server.players[1].window_events.waiting(), 0, "the valve applied it to the server's copy");
+    let why = refused(&mut h);
+    assert!(why.contains("window events"), "{why}");
+    let later = h.server.tick_counter;
+    crate::window_events::apply_through(&mut h.server.players[1], seq, later);
+    settle(&mut h);
+    h.server.persist_authority().expect("the fixture persists");
+    h.server.checkpoint().expect("once the client reports it, the seat checkpoints");
+}

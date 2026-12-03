@@ -1714,6 +1714,25 @@ mod tests {
         ItemStack::new_material(MaterialId::Bread, n)
     }
 
+    /// Codex diff review Major 3: the safety valve applies an overdue grant to
+    /// the server's copy without the client's word. The client still owes its
+    /// application, so `has_unapplied` stays true until the client reports a
+    /// boundary at or past it.
+    #[test]
+    fn a_valve_forced_grant_stays_unapplied_until_its_client_reports_it() {
+        let mut sp = joiner();
+        let seq = queue(&mut sp, WindowEvent::Grant(bread(4)), 0);
+        assert!(sp.window_events.has_unapplied(), "sent and waiting");
+        apply_overdue(&mut sp, EVENT_ACK_TIMEOUT_TICKS);
+        assert_eq!((sp.window_events.waiting(), sp.window_events.tally.forced), (0, 1), "the valve applied it");
+        assert_eq!(sp.inventory.slot(0), Some(&bread(4)), "the grant landed on the server's copy");
+        assert!(sp.window_events.has_unapplied(), "the client has not applied it yet");
+        apply_through(&mut sp, seq - 1, EVENT_ACK_TIMEOUT_TICKS + 1);
+        assert!(sp.window_events.has_unapplied(), "a boundary before it is not its application");
+        apply_through(&mut sp, seq, EVENT_ACK_TIMEOUT_TICKS + 2);
+        assert!(!sp.window_events.has_unapplied(), "the client reported it applied");
+    }
+
     #[test]
     fn an_event_waits_until_the_client_says_it_applied_it() {
         let mut sp = joiner();
