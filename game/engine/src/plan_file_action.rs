@@ -78,6 +78,8 @@ pub struct Ask {
     pub seat: usize,
     pub visit: u64,
     pub persona: Option<PublicKey>,
+    /// S11b G3b (F1) — the sign-in generation the request was made under (seat 0's; see `persona_bound`).
+    pub sign_in: u64,
     pub way: Way,
 }
 
@@ -88,6 +90,8 @@ pub struct Here {
     pub visit: u64,
     pub live: bool,
     pub signed_in: Option<PublicKey>,
+    /// S11b G3b (F1) — the sign-in generation now (`persona_bound::sign_in_now`, read before `signed_in`).
+    pub sign_in: u64,
 }
 
 impl Here {
@@ -98,7 +102,19 @@ impl Here {
 
     /// The request seat `seat` makes now.
     pub fn ask(&self, seat: usize, way: Way) -> Ask {
-        Ask { seat, visit: self.visit, persona: self.persona(seat), way }
+        Ask { seat, visit: self.visit, persona: self.persona(seat), sign_in: self.sign_in, way }
+    }
+
+    /// S11b G3b (F1) — seat `seat` as it is now: its persona and (seat 0) the sign-in.
+    pub fn stamp(&self, seat: usize) -> crate::persona_bound::Stamp {
+        crate::persona_bound::Stamp::of(seat, self.persona(seat).map(|pk| pk.to_bytes()), self.sign_in)
+    }
+}
+
+impl Ask {
+    /// S11b G3b (F1) — who asked: the seat's persona and (seat 0) the sign-in, as one value.
+    pub fn stamp(&self) -> crate::persona_bound::Stamp {
+        crate::persona_bound::Stamp::of(self.seat, self.persona.map(|pk| pk.to_bytes()), self.sign_in)
     }
 }
 
@@ -111,7 +127,9 @@ pub fn still_holds(ask: &Ask, here: &Here, household: &Household) -> Result<(), 
     if !here.live || here.visit != ask.visit {
         return Err(LEFT_THAT_WORLD);
     }
-    if here.persona(ask.seat) != ask.persona {
+    // S11b G3b (F1) — the persona AND the sign-in (`persona_bound::Stamp`): A, signed out, A again is someone
+    // else now, even when no frame in between published the sign-out.
+    if here.stamp(ask.seat) != ask.stamp() {
         return Err(SOMEONE_ELSE_NOW);
     }
     let me = ask.persona.map_or(PlayerRef::NoPersona, PlayerRef::Persona);
@@ -149,7 +167,9 @@ pub fn gate(ask: Ask, watch: Watch, paths: AdminPaths) -> PlanGate {
                 still_holds(&ask, &here, store.household())?;
                 // S11b (S11-06) — and the persona signed in now, not only as the game last published it: a
                 // sign-out or a sign-in since that frame stops the I/O.
-                still_holds(&ask, &Here { signed_in: signed_in_now(), ..here }, store.household()).map(|()| io())
+                // G3b (F1): and the sign-in generation now, read before the persona.
+                let sign_in = crate::persona_bound::sign_in_now();
+                still_holds(&ask, &Here { signed_in: signed_in_now(), sign_in, ..here }, store.household()).map(|()| io())
             })
             .unwrap_or(Err(NOT_CHECKED))
     })

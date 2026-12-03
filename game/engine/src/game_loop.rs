@@ -22810,10 +22810,11 @@ impl super::GameState {
                 if let Some(plan) = plan_data {
                     // Tier 3 S11 H2 — the maker lines, the claim and "Name your copy" (`plan_maker_game`).
                     let (maker, claim) = self.inspect_maker(pidx, &plan);
-                    // S11b (S11-05) — the field's draft is this persona's, for this slot, this opening only.
-                    let persona = if pidx == 0 { crate::save::current_owner_pubkey() } else { None };
+                    // S11b (S11-05) — the field's draft is this persona's, for this slot, this opening only. G3b (F1):
+                    // under this sign-in (`persona_bound::Stamp`).
+                    let whom = crate::persona_bound::Stamp::now(pidx);
                     let seat = &mut self.players[pidx];
-                    let draft = crate::plan_ui::NameDraft::for_window(&mut seat.name_draft, persona, inspect_slot);
+                    let draft = crate::plan_ui::NameDraft::for_window(&mut seat.name_draft, whom, inspect_slot);
                     let outcome = crate::plan_ui::show_inspect_dialog(
                         &self.renderer.egui.ctx,
                         &screen.viewport,

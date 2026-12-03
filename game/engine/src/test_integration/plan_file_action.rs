@@ -36,14 +36,20 @@ struct Rigged {
     admin: Keys,
     child: nostr::PublicKey,
     sibling: nostr::PublicKey,
+    /// S11b G3b (F1) — this thread sees sign-in generation [`SIGN_IN`] (the real one is every thread's).
+    _sign_in: crate::persona_bound::SignInGuard,
 }
+
+/// The sign-in generation the child is signed in under in these tests.
+const SIGN_IN: u64 = 41;
 
 impl Rigged {
     fn new(tag: &str) -> Rigged {
         let mut rig = Rig::new(tag);
         let admin = Keys::generate();
         rig.claim(&admin).unwrap();
-        Rigged { rig, admin, child: Keys::generate().public_key(), sibling: Keys::generate().public_key() }
+        let _sign_in = crate::persona_bound::sign_in_as(SIGN_IN);
+        Rigged { rig, admin, child: Keys::generate().public_key(), sibling: Keys::generate().public_key(), _sign_in }
     }
 
     /// The child's own limits now `off` (replacing the last such record).
@@ -57,7 +63,7 @@ impl Rigged {
     }
 
     fn here(&self) -> Here {
-        Here { visit: 7, live: true, signed_in: Some(self.child) }
+        Here { visit: 7, live: true, signed_in: Some(self.child), sign_in: SIGN_IN }
     }
 }
 
@@ -125,7 +131,7 @@ fn a_denied_file_action_and_a_stale_picker_result_change_nothing() {
     let here = h.here();
     let seen = watch(here);
     let ask = here.ask(0, Way::In);
-    assert_eq!(ask, Ask { seat: 0, visit: 7, persona: Some(h.child), way: Way::In }, "the request carries seat, world and persona");
+    assert_eq!(ask, Ask { seat: 0, visit: 7, persona: Some(h.child), sign_in: SIGN_IN, way: Way::In }, "the request carries seat, world and persona");
 
     // The picker opens while allowed; the limit goes off while the dialog is open.
     let opened = open_request(ask, &here, h.rig.store.household(), seen.clone(), h.rig.paths.clone()).expect("allowed at the press");
@@ -149,6 +155,8 @@ fn a_denied_file_action_and_a_stale_picker_result_change_nothing() {
         (Here { live: false, ..here }, LEFT_THAT_WORLD),
         (Here { signed_in: Some(h.sibling), ..here }, SOMEONE_ELSE_NOW),
         (Here { signed_in: None, ..here }, SOMEONE_ELSE_NOW),
+        // S11b G3b (F1): the same persona signed out and in again (no frame published the sign-out).
+        (Here { sign_in: SIGN_IN + 2, ..here }, SOMEONE_ELSE_NOW),
     ] {
         open_refused(&mut b, &mut s, table, &bytes, &ask, &now, &mut h, &dir, want);
         *seen.lock().unwrap() = now;
@@ -192,6 +200,8 @@ fn a_stale_export_writes_no_file() {
     for (stale, want) in [
         (Some(Here { visit: 8, ..here }), LEFT_THAT_WORLD),
         (Some(Here { signed_in: Some(h.sibling), ..here }), SOMEONE_ELSE_NOW),
+        // S11b G3b (F1): A, signed out, A again before the worker's write.
+        (Some(Here { sign_in: SIGN_IN + 2, ..here }), SOMEONE_ELSE_NOW),
         (None, NO_PLANS_OUT),
     ] {
         let seen = watch(here);

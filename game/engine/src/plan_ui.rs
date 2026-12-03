@@ -323,19 +323,20 @@ pub enum InspectDialogOutcome {
 /// Tier 3 S11b (S11-05) — the "Name your copy" field's unsent text. The seat keeps it
 /// (`PlayerSlot::name_draft`) for one opening of its inspect window, by one persona, on one bag slot: the game
 /// drops it every frame the window is shut, and [`NameDraft::for_window`] starts afresh for another persona or
-/// slot. Never in egui's memory, which outlives worlds and sign-ins.
+/// slot. Never in egui's memory, which outlives worlds and sign-ins. S11b G3b (F1) — and for another sign-in of
+/// the same persona (A, signed out, A again): the owner is a `persona_bound::Stamp`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameDraft {
-    for_whom: (Option<String>, usize),
+    for_whom: (crate::persona_bound::Stamp, usize),
     seeded: Option<String>,
     buffer: String,
 }
 
 impl NameDraft {
-    /// The draft of `persona` (hex; `None` signed out) inspecting bag slot `slot`, kept in `held`: the one held
-    /// when it is theirs for that slot, else a fresh one.
-    pub fn for_window(held: &mut Option<NameDraft>, persona: Option<String>, slot: usize) -> &mut NameDraft {
-        let for_whom = (persona, slot);
+    /// The draft of `whom` (the seat's persona and sign-in) inspecting bag slot `slot`, kept in `held`: the one
+    /// held when it is theirs for that slot, else a fresh one.
+    pub fn for_window(held: &mut Option<NameDraft>, whom: crate::persona_bound::Stamp, slot: usize) -> &mut NameDraft {
+        let for_whom = (whom, slot);
         if !matches!(held, Some(d) if d.for_whom == for_whom) {
             *held = Some(NameDraft { for_whom, seeded: None, buffer: String::new() });
         }
@@ -1094,6 +1095,19 @@ mod tests {
         let mut p = PlanData::debug_3x3_stone();
         p.cells = cells;
         p
+    }
+
+    /// S11b G3b (F1) — the "Name your copy" draft belongs to one sign-in: the same persona signed out and in
+    /// again (A, out, A, with no frame between seeing the sign-out) finds a fresh draft; the same sign-in and slot
+    /// keeps it.
+    #[test]
+    fn a_name_draft_does_not_survive_a_sign_out_and_back_in() {
+        use crate::persona_bound::Stamp;
+        let a = Some([7u8; 32]);
+        let mut held = None;
+        NameDraft::for_window(&mut held, Stamp::of(0, a, 5), 3).buffer = "Secret den".into();
+        assert_eq!(NameDraft::for_window(&mut held, Stamp::of(0, a, 5), 3).buffer, "Secret den", "the same sign-in keeps it");
+        assert_eq!(NameDraft::for_window(&mut held, Stamp::of(0, a, 7), 3).buffer, "", "A, signed out, A again: a fresh draft");
     }
 
     #[test]

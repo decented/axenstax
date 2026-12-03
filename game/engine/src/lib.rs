@@ -577,6 +577,8 @@ mod fsync;
 mod file_lock;
 // S11b G1 (hazard H3): a bincode decode that keeps its limit.
 mod bounded;
+// S11b G3b (hazard F1, helper H4): who a window, draft or request belongs to (persona + sign-in).
+mod persona_bound;
 mod save_format;
 mod world_open;
 mod data_dir;

@@ -39,7 +39,9 @@ impl PlanFiles {
 impl GameState {
     /// What the game is now, for the Plan file actions.
     pub(crate) fn plan_file_here(&self) -> Here {
-        Here { visit: self.plan_files.visit, live: self.live_world.is_some() && !self.joined(), signed_in: action::signed_in_now() }
+        // S11b G3b (F1) — the sign-in generation read before the persona: a change after it is seen at the next check.
+        let sign_in = crate::persona_bound::sign_in_now();
+        Here { visit: self.plan_files.visit, live: self.live_world.is_some() && !self.joined(), signed_in: action::signed_in_now(), sign_in }
     }
 
     /// Publish [`Self::plan_file_here`] to a picker's worker (each frame), and act on a finished picker.
