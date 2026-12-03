@@ -386,7 +386,8 @@ velocity after the rope on a held-up step: when the downward speed left is worth
 (`fall_worth <= SAFE_FALL_BLOCKS`, so about 0.654 b/step or less) the rope arrested the fall and the fall becomes
 `min(fall, fall_worth(speed))`; otherwise it is no catch and the whole fall stands. So a hang (speed 0) clears the fall,
 a lowering by Shift (about 0.2 b/step, worth 0.35) lands unhurt with the rope on, a body caught at a safe speed keeps
-what that speed carries if it falls on, and a glancing pull that leaves 0.68 (worth 3.2) saves nothing. A landing
+what that speed carries if it falls on, and a glancing pull that leaves 0.68 (worth 3.2) saves nothing. It is a threshold
+(accepted): a pull leaving 0.66 b/step saves nothing, one leaving 0.65 leaves only what 0.65 is worth. A landing
 already queued is never touched (only the fall in progress is). Pinned by `a_side_wall_pull_never_erases_a_lethal_fall`
 (the recheck's exact case, and one step earlier), `a_genuine_overhead_arrest_takes_no_damage_with_the_rope_on`,
 `a_catch_keeps_an_already_queued_landing` and `a_rope_catch_leaves_the_fall_the_speed_is_worth`.
