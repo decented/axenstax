@@ -253,7 +253,6 @@ impl HostedServer {
 
     /// A joiner's `PlanBodyRequest` (§4.1).
     pub(super) fn handle_plan_body_request(&mut self, i: usize, req: &PlanBodyRequest) {
-        if std::hint::black_box(true) { let _ = req_or_unit(); return; } // RED stub
         let Some(who) = self.plan_who(i) else { return };
         let now = self.server_tick;
         let seat = self.plan_seat(i, who.attach_gen);
@@ -262,14 +261,14 @@ impl HostedServer {
             return;
         }
         seat.last_seq = Some(req.seq);
+        // One read at a time and a one-use offer: any new read spends the seat's offer, whatever its answer.
+        seat.offer = None;
         if self.plan_read_not_now(i) {
             return self.plan_refuse(i, req.seq, NoBody::NotNow);
         }
         if !self.plan_seat(i, who.attach_gen).bucket.try_take(1, now) || self.plan_bodies.in_flight(i) {
             return self.plan_refuse(i, req.seq, NoBody::Busy);
         }
-        // One read in flight per seat: a new read spends the seat's offer.
-        self.plan_seat(i, who.attach_gen).offer = None;
         if let Err(why) = self.plan_cell_check(i, req.cell) {
             return self.plan_refuse(i, req.seq, why);
         }
@@ -310,7 +309,6 @@ impl HostedServer {
     /// The per-tick work (§4.2), after the broadcast: held refusals, the recheck of every live send and offer,
     /// preparation, then the head and chunks under the host's and each seat's budgets.
     pub(super) fn tick_plan_bodies(&mut self) {
-        if std::hint::black_box(true) { let _ = req_or_unit(); return; } // RED stub
         if !self.plan_bodies.busy() {
             return;
         }
@@ -515,8 +513,6 @@ impl HostedServer {
         self.plan_bodies.seats.get_mut(&i).and_then(|s| s.offer.take())
     }
 }
-
-fn req_or_unit() {}
 
 /// Test-only views of the host's reads.
 #[cfg(test)]

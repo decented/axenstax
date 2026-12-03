@@ -478,7 +478,7 @@ fn a_send_past_its_deadline_times_out_and_frees_its_bytes() {
 }
 
 #[test]
-fn an_offer_goes_at_release_rejoin_death_new_read_freeze_and_after_its_life() {
+fn an_offer_goes_after_its_life_at_a_new_read_and_at_a_new_life() {
     let (_g, mut hs, mut a, cell, _) = setup("offer-life", &typed_plan(1));
     let slot = a.j.slot;
     let open = |hs: &mut HostedServer, a: &mut Reader| {
@@ -488,28 +488,54 @@ fn an_offer_goes_at_release_rejoin_death_new_read_freeze_and_after_its_life() {
         assert_eq!(hs.plan_offer(a.j.slot).map(|o| o.read_seq), Some(seq), "opened");
         seq
     };
-    // Its life: kept at 600 ticks, gone after.
+    // Its life: kept while 600 ticks old, gone the tick after.
     open(&mut hs, &mut a);
-    run(&mut hs, &mut [&mut a], OFFER_LIFE_TICKS as u32 - 3);
+    let issued = hs.plan_offer(slot).unwrap().issued_at;
+    while hs.server_tick < issued + OFFER_LIFE_TICKS {
+        run(&mut hs, &mut [&mut a], 1);
+    }
     assert!(hs.plan_offer(slot).is_some(), "within its life");
-    run(&mut hs, &mut [&mut a], 3);
-    assert!(hs.plan_offer(slot).is_none(), "past its life");
-    // Death: told NotNow, the offer goes; a respawn does not bring it back.
-    let seq = open(&mut hs, &mut a);
-    hs.server.players[slot].combat.dead = true;
     run(&mut hs, &mut [&mut a], 1);
-    assert!(hs.plan_offer(slot).is_none());
-    assert_eq!(nones(&a.take()), vec![(seq, NoBody::NotNow)]);
-    hs.server.players[slot].combat.dead = false;
-    // A respawn (a new life) alone ends an offer too.
+    assert!(hs.plan_offer(slot).is_none(), "past its life");
+    // A new read spends it, whatever that read's answer.
+    open(&mut hs, &mut a);
+    let stone = (cell.0, cell.1 - 1, cell.2);
+    hs.server.world.set_block(stone.0, stone.1, stone.2, crate::block::STONE);
+    let seq = a.read(stone);
+    run(&mut hs, &mut [&mut a], 1);
+    assert!(hs.plan_offer(slot).is_none(), "spent by the next read");
+    assert_eq!(nones(&a.take()), vec![(seq, NoBody::NotThatBlock)]);
+    // A new life alone ends an offer (defence in depth: a real respawn follows a death, which ends it first).
+    // Last: the rig's client is not told of the new life, so it is not driven again.
     run(&mut hs, &mut [&mut a], READ_REFILL_TICKS);
     open(&mut hs, &mut a);
     hs.server.players[slot].respawns += 1;
-    run(&mut hs, &mut [&mut a], 1);
+    hs.tick();
+    assert!(hs.server.players[slot].is_in_world(), "the seat is still here: the life, not a release, ended it");
     assert!(hs.plan_offer(slot).is_none(), "another life");
-    // Release.
-    run(&mut hs, &mut [&mut a], READ_REFILL_TICKS);
-    open(&mut hs, &mut a);
+}
+
+#[test]
+fn an_offer_goes_at_death_told_not_now() {
+    let (_g, mut hs, mut a, cell, _) = setup("offer-death", &typed_plan(1));
+    let slot = a.j.slot;
+    let seq = a.read(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    assert!(hs.plan_offer(slot).is_some(), "opened");
+    let _ = a.take();
+    hs.server.players[slot].combat.dead = true;
+    run(&mut hs, &mut [&mut a], 1);
+    assert!(hs.plan_offer(slot).is_none(), "death");
+    assert_eq!(nones(&a.take()), vec![(seq, NoBody::NotNow)]);
+}
+
+#[test]
+fn an_offer_goes_when_its_slot_is_released() {
+    let (_g, mut hs, mut a, cell, _) = setup("offer-release", &typed_plan(1));
+    let slot = a.j.slot;
+    a.read(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    assert!(hs.plan_offer(slot).is_some(), "opened");
     hs.release_slot(slot, None);
     assert!(hs.plan_offer(slot).is_none() && hs.plan_idle(), "released");
 }
