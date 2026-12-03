@@ -1348,3 +1348,69 @@ fn game_harness_a_host_ready_as_a_world_is_opened_is_let_go() {
     the_world_opened_is_kept(&mut h, other, cell);
     finish();
 }
+
+/// The ride out's first half: the cart rolled over the run-up until the line's trigger is queued (the tick's cart
+/// event), and NOT yet acted on: the frame that acts on it (`act_on_gate_trigger`) has not run.
+fn queue_the_ride_out(h: &mut Home, hub: &crate::rendezvous::relay_client::FakeRelayHub) {
+    let s = &mut h.hg.state;
+    let id = send_cart(&mut s.ecs, &mut s.world, &mut s.players[0].ride, h.keystone);
+    s.players[0].riding = Some(id);
+    s.test_prep = Some(Ok(finished_prep()));
+    s.test_relay = Some(Box::new(hub.client()));
+    for _ in 0..400 {
+        let _ = h.hg.logical_ticks(1);
+        if h.hg.state.gate_trigger.is_some() {
+            break;
+        }
+    }
+    assert!(h.hg.state.gate_trigger.is_some(), "the ride over the run-up queues the line's trigger");
+}
+
+/// The rider stayed home with `why` said: no leave, no Transit, no crossing, no call.
+fn kept_home(h: &Home, why: &str) {
+    let s = &h.hg.state;
+    assert_eq!(s.toast.as_ref().map(|t| t.0.as_str()), Some(why), "the ride says why");
+    assert!(matches!(s.mode, GameMode::Playing) && s.world_name == h.home, "the rider stays home");
+    assert!(s.transit.is_none() && s.crossing.is_none(), "no Transit and no crossing");
+    assert!(s.online_prep.is_none() && s.online_join.is_none(), "no call");
+}
+
+/// S11b G2, S12a-14 — a guest who joins the hosted home between the queued cart event and the frame that acts
+/// on it (the lamp green at the event) keeps the host home: departure asks the live hosted world again.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_guest_who_joins_between_the_cart_event_and_departure_keeps_the_host_home() {
+    let mut h = at_home("gate-guest-between");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    host_home_online(&mut h, &hub);
+    assert_eq!(h.hg.state.hosted_server.as_ref().unwrap().remote_connections(), 0, "nobody here yet");
+    queue_the_ride_out(&mut h, &hub);
+    assert!(h.hg.state.host_lamp(h.keystone).is_ok(), "the lamp is green at the cart event");
+    let guest = h.hg.state.hosted_server.as_mut().unwrap().attach_test_remote_with_binding(Some([0x65; 32]));
+    crate::hosted_server::tests::send_signed_join_via(&guest, OTHER, Some([0x65; 32]), false);
+    h.hg.hosted_ticks(1);
+    let _seated = crate::test_integration::gate_join::outcome(&guest).seated();
+    assert_eq!(h.hg.state.hosted_server.as_ref().unwrap().remote_connections(), 1, "a guest is here");
+    assert!(h.hg.state.gate_trigger.is_some(), "the trigger is still queued: departure has not run");
+    h.hg.frames(1);
+    kept_home(&h, gate_travel::HOSTING_OTHERS);
+    drop(guest);
+    finish();
+}
+
+/// S11b G2, S12a-14 (R19) — a second screen seat seated between the queued cart event and the frame that acts on
+/// it keeps the rider home: departure asks the live seat count again.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_screen_seat_that_joins_between_the_cart_event_and_departure_keeps_the_rider_home() {
+    let mut h = at_home("gate-seat-between");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    queue_the_ride_out(&mut h, &hub);
+    assert!(h.hg.state.host_lamp(h.keystone).is_ok(), "the lamp is green at the cart event");
+    let p0 = h.hg.state.players[0].player.pos;
+    assert_eq!(h.hg.state.add_local_seat(p0 + glam::Vec3::new(2.0, 0.0, 0.0)), 1, "a second seat joins");
+    assert!(h.hg.state.gate_trigger.is_some(), "the trigger is still queued: departure has not run");
+    h.hg.frames(1);
+    kept_home(&h, gate_travel::SCREEN_GUESTS);
+    finish();
+}
