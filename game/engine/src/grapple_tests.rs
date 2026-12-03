@@ -1451,3 +1451,114 @@ fn a_catch_never_applies_on_the_step_that_lands() {
     let (a, b) = (landing_damage(&mut p), landing_damage(&mut free));
     assert!(b >= 20 && a == b, "the landing step keeps the whole fall: {a} vs {b}");
 }
+
+// ── Fix round 4 (Codex S8g-1 recheck 3): one smooth rule ───────────────────────────────────
+
+/// Codex recheck 3's swing: from (23.4, 84, 0.5) on a ledge whose west edge is X 23, walk west
+/// to the first airborne step, fire at the underside of (0, 86, 0) and hold no key. The swing
+/// comes down to the floor (top `floor_top`) taut and slow. Returns the landing damage, the
+/// most the rope was taut, and the untethered control's damage.
+fn ledge_swing(floor_top: i32) -> (u32, bool, u32) {
+    let mut w = World::new();
+    for x in -4..=30 {
+        for z in -4..=4 {
+            w.set_block(x, floor_top - 1, z, block::STONE);
+        }
+    }
+    for x in 23..=27 {
+        for z in -2..=2 {
+            w.set_block(x, 83, z, block::STONE);
+        }
+    }
+    w.set_block(0, 86, 0, block::STONE);
+    let r = BlockRegistry::new();
+    let mut p = Player::new(Vec3::new(23.4, 84.0, 0.5));
+    p.on_ground = true;
+    let west = cam_along(Vec3::NEG_X);
+    let walk = PlayerIntent { move_forward: 1.0, ..Default::default() };
+    for _ in 0..80 {
+        step(&mut p, &walk, &west, &w, &r);
+        if !p.on_ground {
+            break;
+        }
+    }
+    assert!(!p.on_ground && p.pos.x < 23.3, "walked off the ledge: {}", p.pos);
+    let mut free = Player::new(p.pos);
+    free.velocity = p.velocity;
+    let anchor = Vec3::new(0.5, 86.0, 0.5);
+    let fire = PlayerIntent { grapple_fire: true, ..Default::default() };
+    let aim = cam_along(anchor - p.eye_pos());
+    step(&mut p, &fire, &aim, &w, &r);
+    let rope = p.rope.expect("the hook takes the underside of (0, 86, 0)");
+    assert_eq!((rope.cell, rope.face), (IVec3::new(0, 86, 0), 3), "the bottom face");
+    let mut taut = false;
+    for _ in 0..400 {
+        if p.on_ground {
+            break;
+        }
+        step(&mut p, &idle(), &west, &w, &r);
+        taut |= p.rope.is_some_and(|r| r.taut);
+    }
+    for _ in 0..400 {
+        if free.on_ground {
+            break;
+        }
+        step(&mut free, &idle(), &west, &w, &r);
+    }
+    assert!(p.on_ground && free.on_ground, "both came down: {} {}", p.pos, free.pos);
+    (landing_damage(&mut p), taut, landing_damage(&mut free))
+}
+
+/// Recheck 3 (high): a taut swing that touches down slowly takes nothing, whether the floor
+/// meets it on a step the rope still pulls (Y 64) or after (one block lower).
+#[test]
+fn a_taut_swing_that_touches_down_slowly_takes_no_damage() {
+    for floor_top in [64, 63] {
+        let (hurt, taut, control) = ledge_swing(floor_top);
+        assert!(taut, "floor {floor_top}: the rope swung taut");
+        assert!(control >= 10, "floor {floor_top}: the control fall hurts ({control})");
+        assert_eq!(hurt, 0, "floor {floor_top}: the slow touchdown hurt");
+    }
+}
+
+/// Recheck 3, a property over pull strengths: at terminal speed with 40 banked, 0.2 above the
+/// floor, an overhead rope with slack `s` from 0 to 0.78 (so the one pull leaves about `s`
+/// b/step). The damage is never below what the bank scaled by the share of downward energy
+/// left implies (`fall * (after / before)^2`), and it never falls as the pull weakens.
+#[test]
+fn damage_never_drops_below_the_scaled_bank_and_grows_as_the_pull_weakens() {
+    let (mut w, r) = floored();
+    w.set_block(0, 80, 0, block::STONE);
+    let mut open = World::new();
+    open.set_block(0, 80, 0, block::STONE);
+    open.set_block(0, 40, 0, block::STONE);
+    let mut last = 0;
+    for i in 0..=26 {
+        let s = 0.03 * i as f32;
+        let setup = || {
+            let mut p = falling_onto_the_floor(0.2, 40.0);
+            p.rope = Some(rope_down(&p, IVec3::new(0, 80, 0), s));
+            p
+        };
+        // The speeds before and after the one pull, read with no floor in the way.
+        let mut probe = setup();
+        let mut bare = falling_onto_the_floor(0.2, 40.0);
+        step(&mut probe, &idle(), &cam(0.0, 0.0), &open, &r);
+        step(&mut bare, &idle(), &cam(0.0, 0.0), &open, &r);
+        let (before, after) = (-bare.velocity.y, (-probe.velocity.y).max(0.0));
+        let scaled = 40.0 * (after / before).powi(2);
+        let floor = crate::survival::fall_damage(scaled, block::STONE, crate::survival::FallFlags::default());
+        let mut p = setup();
+        for _ in 0..40 {
+            step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+            if p.on_ground {
+                break;
+            }
+        }
+        let hurt = landing_damage(&mut p);
+        assert!(hurt >= floor, "slack {s}: {hurt} under the scaled bank's {floor} ({before} -> {after})");
+        assert!(hurt >= last, "slack {s}: a weaker pull hurt less ({hurt} < {last})");
+        last = hurt;
+    }
+    assert!(last >= 20, "the weakest pull still lands a lethal fall ({last})");
+}

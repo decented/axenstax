@@ -557,3 +557,28 @@ fn game_harness_grapple_a_raw_press_before_its_first_frame_does_not_survive_the_
     due_step_frame(&mut hg);
     assert!(hg.state.players[0].player.rope.is_some(), "the control press fires");
 }
+
+/// Codex S8g-1 recheck 3 (minor): G tapped WHILE paused, then a resume before the next redraw.
+/// The tap came while the seat was out of play, so capturing the cursor again drops it.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_a_tap_while_paused_does_not_leak_through_the_resume() {
+    let (mut hg, _) = rigged("harness-grapple-paused-tap", PlayMode::Survival);
+    aim_up(&mut hg);
+    hg.state.pause_game();
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.input.key_released(KeyCode::KeyG);
+    hg.state.mode = crate::GameMode::Playing;
+    hg.state.capture_cursor();
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert_eq!(hg.state.players[0].player.rope, None, "a G tapped while paused fired after the resume");
+    assert!(!latched(&hg));
+    // Control: a tap in play fires.
+    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.input.key_released(KeyCode::KeyG);
+    due_step_frame(&mut hg);
+    due_step_frame(&mut hg);
+    assert!(hg.state.players[0].player.rope.is_some(), "the control tap fires");
+}
