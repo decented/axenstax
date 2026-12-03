@@ -90,9 +90,7 @@ struct Sending {
     started_at: u64,
 }
 
-/// A one-use offer: what a take of this read must match (B4 spends it, whatever the outcome).
-// BRIDGE: `marker` and `free` are read by step B4's take — remove this allowance there.
-#[cfg_attr(not(test), allow(dead_code))]
+/// A one-use offer: what a take of this read must match (`plan_take.rs` spends it, whatever the outcome).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Offer {
     pub who: Who,
@@ -507,9 +505,8 @@ impl HostedServer {
         }
     }
 
-    /// Step B4 — take slot `i`'s offer out (a take spends it, whatever the outcome).
-    #[cfg_attr(not(test), expect(dead_code, reason = "step B4's PlanCopy spends the offer"))]
-    pub(super) fn take_plan_offer(&mut self, i: usize) -> Option<Offer> {
+    /// Take slot `i`'s offer out (a take spends it, whatever the outcome).
+    fn take_plan_offer(&mut self, i: usize) -> Option<Offer> {
         self.plan_bodies.seats.get_mut(&i).and_then(|s| s.offer.take())
     }
 }
@@ -536,6 +533,9 @@ impl HostedServer {
         !self.plan_bodies.busy()
     }
 }
+
+#[path = "plan_take.rs"]
+mod take; // B4 — the take (`ItemAction::PlanCopy`) against the one-use offer.
 
 #[cfg(test)]
 #[path = "plan_body_tests.rs"]

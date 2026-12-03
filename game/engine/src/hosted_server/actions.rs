@@ -279,6 +279,11 @@ impl HostedServer {
                         protocol::ItemAction::Hearth { cell, op } => {
                             if !self.serve_strict_hearth(i, packet.action, &req, cell, op) { return; }
                         }
+                        // Tier 3 S6b-1 (O1) — a Strict seat takes no Plan copy: refused as a world fact, the
+                        // seat stays (`strict_item.rs`).
+                        protocol::ItemAction::PlanCopy { .. } => {
+                            if !self.serve_strict_plan_copy(i, packet.action, &req) { return; }
+                        }
                         _ => return self.pause_typed_action(i, StrictTeardown::Untyped, "Typed item handler is awaiting authoritative integration"),
                     }
                 }

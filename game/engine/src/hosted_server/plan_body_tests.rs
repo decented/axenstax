@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 type Seen = Arc<Mutex<Vec<PlanBodyReply>>>;
+type Grants = Arc<Mutex<Vec<protocol::InventoryGrantPacket>>>;
 
 /// Links in a large body: its canonical copy deflates to several hundred KiB (tens of chunks).
 const BIG: usize = 13_000;
@@ -23,6 +24,7 @@ const BIG: usize = 13_000;
 struct Tap {
     inner: Box<dyn ClientTransport>,
     seen: Seen,
+    grants: Grants,
 }
 
 impl ClientTransport for Tap {
@@ -31,8 +33,14 @@ impl ClientTransport for Tap {
     }
     fn try_recv_from_server(&self) -> Option<Packet> {
         let p = self.inner.try_recv_from_server()?;
-        if let Some((PacketType::PlanBody, payload)) = protocol::deserialize_header(&p) {
-            self.seen.lock().unwrap().push(protocol::safe_deserialize(payload).expect("a tag-81 reply decodes"));
+        match protocol::deserialize_header(&p) {
+            Some((PacketType::PlanBody, payload)) => {
+                self.seen.lock().unwrap().push(protocol::safe_deserialize(payload).expect("a tag-81 reply decodes"));
+            }
+            Some((PacketType::InventoryGrant, payload)) => {
+                self.grants.lock().unwrap().push(protocol::safe_deserialize(payload).expect("a grant decodes"));
+            }
+            _ => {}
         }
         Some(p)
     }
@@ -65,15 +73,17 @@ impl ServerTransport for Slow {
 struct Reader {
     j: Joiner,
     seen: Seen,
+    grants: Grants,
     seq: u32,
 }
 
 impl Reader {
     fn tap(mut j: Joiner) -> Self {
         let seen: Seen = Default::default();
-        let s = seen.clone();
-        j.rc.wrap_transport_for_test(move |inner| Box::new(Tap { inner, seen: s }));
-        Reader { j, seen, seq: 0 }
+        let grants: Grants = Default::default();
+        let (s, g) = (seen.clone(), grants.clone());
+        j.rc.wrap_transport_for_test(move |inner| Box::new(Tap { inner, seen: s, grants: g }));
+        Reader { j, seen, grants, seq: 0 }
     }
     fn read(&mut self, cell: (i32, i32, i32)) -> u32 {
         self.seq += 1;
@@ -638,3 +648,6 @@ fn an_idle_host_does_nothing_for_plan_bodies() {
     assert!(hs.plan_idle());
     assert!(a.take().is_empty());
 }
+
+#[path = "plan_take_tests.rs"]
+mod take;

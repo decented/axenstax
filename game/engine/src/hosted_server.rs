@@ -3313,11 +3313,15 @@ impl HostedServer {
             protocol::ItemAction::Hearth { cell, op } => {
                 return self.serve_hearth_item(i, req.seq, *cell, *op);
             }
-            // Tier 3 S6b-1 (v111) — a joined seat's take of a Plan copy. BRIDGE: refused with
-            // `LookAgain` (nothing paid) until step B4 serves it against the read's one-use offer
-            // (`hosted_server/plan_body.rs`) — replace in B4.
+            // Tier 3 S6b-1 (v111) — a joined seat's take of a Plan copy, against its read's one-use offer
+            // (`hosted_server/plan_take.rs`). Native only: the web build has no joined play.
+            #[cfg(not(target_arch = "wasm32"))]
+            protocol::ItemAction::PlanCopy { read_seq, cell, marker, free, hotbar_slot } => {
+                return self.serve_plan_copy(i, req.seq, *read_seq, *cell, *marker, *free, *hotbar_slot);
+            }
+            #[cfg(target_arch = "wasm32")]
             protocol::ItemAction::PlanCopy { .. } => {
-                return self.refuse_item_action(i, req.seq, ItemNote::LookAgain);
+                return self.refuse_item_action(i, req.seq, ItemNote::NotNow);
             }
         };
         let (accepted, consume_held, note) = match served {
