@@ -66,7 +66,8 @@ impl GameServer {
     /// `--keep-world` yet: this is the API. BRIDGE (carrier narrow fix, note
     /// 21) until the save-cut lane: `checkpoint` refuses a joined seat with an
     /// open exchange (`open_joined_exchange`), so a stale raw bag is never
-    /// written; restored seats are still not parked (a body awaiting reattach
+    /// written; restore itself compares against `canonical_form`, which is
+    /// not gated, so an image written before that gate still restores; restored seats are still not parked (a body awaiting reattach
     /// is still simulated).
     ///
     /// What comes back holds the restored state and every other digest section
@@ -149,14 +150,17 @@ impl GameServer {
         // in canonical form: a `-0.0`, say, which decodes and passes the seal, or
         // a play mode the binding doesn't name.
         // That includes the manifest's form: the only one a module writes is the tree.
+        // The canonical form, not a fresh capture: the carrier gate refuses
+        // only a new image (`open_joined_exchange`), never one already held
+        // (an older build's, with a Plan in a joined seat, still restores).
         #[cfg(test)]
         let again = if top.iter().any(|(key, _)| key.first() != Some(&super::records::MANIFEST)) {
-            server.checkpoint_inline()
+            server.canonical_form_inline()
         } else {
-            server.checkpoint()
+            server.canonical_form()
         };
         #[cfg(not(test))]
-        let again = server.checkpoint();
+        let again = server.canonical_form();
         let again = again.map_err(|e| RestoreError::Fault(format!("{e:?}")))?;
         let bound_part = |bytes: &[u8]| bytes[AFTER_VERSIONS..bytes.len() - SEAL_BYTES].to_vec();
         if bound_part(&again) != bound_part(checkpoint) {

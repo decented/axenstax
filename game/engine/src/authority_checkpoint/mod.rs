@@ -449,7 +449,9 @@ enum Capture {
 /// Deposit: the cargo moved, the raw bag still holds it). Such a state is
 /// refused, never written: a pack or quest action in flight, a result not yet
 /// acknowledged, window events not yet applied (the correction debt is
-/// not one: the sidecar carries it), or a Plan in the window.
+/// not one: the sidecar carries it), or a Plan in the window. A fresh
+/// capture only (`Capture::Fresh`): restore's canonical-bytes check of an
+/// image it already holds is never refused here.
 fn open_joined_exchange(server: &GameServer) -> Option<String> {
     for (slot, sp) in server.players.iter().enumerate().filter(|(_, sp)| sp.server_simulated) {
         if sp.pack_flight.is_some() {
