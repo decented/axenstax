@@ -2743,10 +2743,27 @@ pillow always lay on the cell's north edge (nothing ever stamped a facing for it
   (`HostedServer::derived_bed_head`) with the foot's author, placed bit, free bit and deed, and finishes and broadcasts
   it at once (`finish_edit_world`). The server's copy of the inventory pays one bed (the foot is the plain placement; the head takes
   nothing). A Strict bed placement takes two edit credits, as a door's does. No wire or save change.
+  **S11b G3a (2026-12-03, Codex re-check):** the server refuses (`NoRoom`, `HostedServer::judge_bed_edit`) any bed
+  edit over a bed half (a second player's bed onto a cell a bed already holds, or any change of a bed cell's meta):
+  before, a stale Mirror placement re-faced one half, leaving two lone halves that each broke for a bed (one paid bed,
+  two items). A bed HEAD sent on its own is refused too (a head is only ever derived from its foot). On any refusal
+  the edit's own predicted head and the standing bed's other half are sent back. A Mirror client's paid bed
+  placement refused for its room (`NoRoom`: no room for the head, or a bed already there) gets its bed back: the
+  server's copy is charged as the placement would have been and the bed handed back by an `InventoryGrant`
+  (`refund_refused_bed`; nothing back when the copy does not hold it). Strict undoes its reservation from the refusal.
 - **Breaking.** Breaking either half removes both and yields ONE bed (the broken half's own `break_yield`; the
   other half is cleared with its meta and placed bit and drops nothing), in Survival and Creative, as a door. A
-  joined client sends only the half it broke; the server derives the other (`clear_pair`), asks the Commons, guest
-  and plot rules of it before either goes, and a Strict break takes two credits. A lone half (a blast took the
+  joined client sends only the half it broke; the server derives the other (`clear_pair`), asks every permission of
+  its cell before either goes (`cell_permitted`: the plot, the economy block, Commons and the guest rule, in Mirror
+  and Strict alike; before S11b G3a Mirror skipped the plot, so a bed with its foot in another player's Plot and its
+  head outside could be cleared from the head), and a Strict break takes two credits.
+- **A `--no-lend` host (BRIDGE).** Its client writes both halves in its own copy and sends both cells to its owning
+  server; since S11b G3a the server treats the bed as ONE edit there too: the foot derives the head (judged with it,
+  so a head the server would refuse, e.g. in a column it has not loaded, refuses the whole bed), the host's own head
+  edit that follows is the same cell and passes as no change, a head sent alone is refused, and a break of either
+  half clears the pair (`finish_edit_world`), so the server never keeps one collectible half. Known gap: the server
+  copy's bed, like every edit a `--no-lend` host makes there, has no placed bit and no author (CLAUDE.md `--no-lend`
+  entry). A lone half (a blast took the
   other: explosions drop nothing) is a whole bed on its own: it sleeps and drops one bed.
 - **Sleeping, spawn, the night skip** read `block == BED`, so either half works, unchanged.
 - **Looks.** A half is a 9/16-tall mattress (`BlockShape::Bed`, the same box for collision). The bed top tile

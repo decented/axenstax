@@ -213,7 +213,9 @@ of the other half and a refused edit's send-back:
 The other half must be the matching one (a door: any door with the other top bit; a bed: a bed with the same
 facing and the other part); a half with no matching companion (a lone bed half a blast left, a stamped door) breaks
 alone and drops its own item. Breaking either half of a pair removes both and yields what the broken half yields
-(one door, one bed); the companion is cleared with its meta and placed bit and drops nothing. Plans
+(one door, one bed); the companion is cleared with its meta and placed bit and drops nothing. A bed cell's meta is
+written only by its placement: the authority refuses any edit of a bed cell to a bed (a second bed onto a half, a
+re-facing), since re-facing one half would leave two lone halves that each drop a bed (S11b G3a, Spec 05 §6.4). Plans
 (`CapturedCell` carries no meta), worldedit and schematics copy no meta, so a bed (like a door's facing) comes
 out of them as single beds, one bed item per cell. A bed half is a 9/16-tall mattress box for collision and
 render (`BlockShape::Bed`), a single bed a full cube; BED is `transparent: true` like every shaped solid, so its
