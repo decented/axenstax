@@ -177,20 +177,41 @@ named exists). Shape:
   "site": { "kind": "HighGround", "min_height_above_sea": 12, "clear_radius": 6 },
   "footprint": [13, 13], "height": 40,
   "stages": [
-    { "name": "Footing",  "plan": "lighthouse_footing",  "steps": [ {"kind":"Build"} ] },
-    { "name": "Tower",    "plan": "lighthouse_tower",    "steps": [ {"kind":"Build"}, {"kind":"Keystones","count":4} ] },
-    { "name": "Garden",   "steps": [ {"kind":"Grown","kinds":3,"cells":24} ] },
-    { "name": "Lamp room","plan": "lighthouse_lamp",     "steps": [ {"kind":"Build"}, {"kind":"Raise","hands":4} ] }
+    { "name": "Footing",   "plan": "lighthouse_footing", "offset": [-6, 0, -6],  "steps": [ {"kind":"Build"} ] },
+    { "name": "Tower",     "plan": "lighthouse_tower",   "offset": [-6, 8, -6],
+      "steps": [ {"kind":"Build"},
+                 {"kind":"Keystones","count":4,"sockets":[[0,19,-4],[4,19,0],[0,19,4],[-4,19,0]]} ] },
+    { "name": "Garden",    "steps": [ {"kind":"Grown","kinds":3,"cells":24} ] },
+    { "name": "Lamp room", "plan": "lighthouse_lamp",    "offset": [-6, 32, -6],
+      "steps": [ {"kind":"Build"}, {"kind":"Raise","hands":4} ] }
   ],
-  "gift": { "kind": "SafeNights", "extra_columns": 6 } }
+  "lamp": [0, 34, 0], "plaque": [0, 1, 4],
+  "gift_lesser": { "kind": "QuietNights", "extra_chunks": 3, "beam_blocks": 128 },
+  "gift_full":   { "kind": "QuietNights", "extra_chunks": 6, "beam_blocks": 256 } }
 ```
 
-`id` is append-only (u8). Stage plans are bundled Plans (`plan_registry`), each within the built 32 x 32 x 32 limit,
-stacked by the stage's offset.
+`id` is append-only (u8). Stage plans are bundled Plans in the `plan_registry::BundledPlan` form, in a list of their
+own (`works::def::STAGE_PLAN_SOURCES`, never in the village registry), each within the built 32 x 32 x 32 limit, and
+stacked at the stage's `offset`. Every cell in a definition (`offset`, `sockets`, `lamp`, `plaque`) is relative to
+the Foundation Stone: x and z across the footprint, y up from the stone's own layer.
+
+**As built (S9-1, 2026-12-03).** `works/def.rs` parses the definitions (`WorkDef`; the gift is `gift_lesser` and
+`gift_full`, the kind `QuietNights`, as the plan's correction to "SafeNights" and "extra_columns"). The Lighthouse's
+three stage Plans (13 x 13 x 8, 13 x 13 x 24, 13 x 13 x 8) are made by a committed generator test
+(`works::lighthouse_gen`, `#[ignore] regenerate_lighthouse_plans`) and pinned by
+`the_lighthouse_plans_match_their_generator`; cobblestone walls, glass windows, a south door, and a 3 x 3 x 3 hall
+round the stone left AIR. The four sockets, the lamp and the plaque are AIR in every stage Plan and are not Build
+cells. `works_lint` (`test_integration/works_lint.rs`) fails: an unknown field (a round trip through `WorkDef` must
+keep every key), an unknown step kind, a block that is unknown or never an item, hands above 8 (`MAX_HANDS`),
+sockets above 8 (`MAX_SOCKETS`) or fewer sockets than Keystones, a missing gift size, a stage Plan over 32
+(`MAX_STAGE_SIDE`) or not bundled, a socket outside its stage's volume or not AIR in its Plan, a lamp or plaque cell
+filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `current_owner_pubkey` in code under
+`works/`. Each check has a test that hands it a bad fixture.
 
 ### 3.3 Starting one
-- A member of a Town-stage place uses a **Foundation Stone** (block 388: 4 stone bricks, 1 Blueprint Paper) on the
-  ground. The window lists the Works; picking one checks the `site` rule against the spot and shows why if it fails
+- A member of a Town-stage place uses a **Foundation Stone** (block 389, shown to players as the **Cornerstone**,
+  because "Foundation Stone" is the Construction Anchor's name; as built: 4 cobblestone round 1 Blueprint Paper,
+  shaped, cobblestone standing for the stone bricks the game does not have) on the ground. The window lists the Works; picking one checks the `site` rule against the spot and shows why if it fails
   ("It needs high ground." / "It needs clear ground round it.").
 - The Work also appears as a row on every Site Board in the place ("Raise the Lighthouse", job id appended to
   `Job`), ticked by the authority when the Work completes, not by hand.
@@ -201,7 +222,7 @@ stacked by the stage's offset.
 | Step | What it asks | How the authority knows |
 |---|---|---|
 | `Build` | the stage's Plan stands, cell for cell | the construction anchor completing (crews raise it at §8 pace of the first spec; hand placement also counts: the stage is done when every cell matches) |
-| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 389) is crafted by hand at a crafting table: 4 stone bricks, 1 of any dye, 1 gem or copper ingot |
+| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 390) is crafted by hand at a crafting table: as built, 4 cobblestone (for the stone bricks the game does not have) in two rows round any dye above and a diamond, an amethyst or a copper ingot below (never a Satori) |
 | `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
 | `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
 
@@ -354,3 +375,10 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   are where "Devised by" and "Reworked the design" start to carry names.
 - The solo allowance needs the place to stay alive over days; a Sprint world still needs real days of play.
 - Deed thresholds (32 blocks, 4 plantings, 10 winch moves) are first guesses to be tuned in play.
+- **Joiners never set Keystones or Foundation Stones in S9** (owner call 10). A joined seat's placement of either is
+  refused before anything is taken ("Cornerstones and Keystones are set on the host's own screen for now."), and the
+  authority refuses a modified client's the same way (`EditRefusal::WorkLater`, before Mirror settles or Strict
+  stages it: no grant, no refund, no block). A Work Plaque or a Ribbon is placed by the authority alone: a joined
+  edit that places one is refused (`EditRefusal::Protected`), and neither is ever an item (no drop, `/give`, Creative
+  palette, pick-block, Plan capture or stamp, or `/we` copy). Until S9-9 a joined seat's Use on a Foundation Stone,
+  a Work Plaque or a Ribbon shows "Great Works are raised on the host's own screen for now."

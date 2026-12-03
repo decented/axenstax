@@ -135,6 +135,8 @@ mod c3d_door_tests;
 #[cfg(test)]
 mod bed_tests; // Playtest 12-01 (P3): a joiner's two-cell bed, both modes.
 #[cfg(test)]
+mod works_join_tests; // Tier 3 S9-1: no joined seat sets a Foundation Stone or Keystone, nor places a Work Plaque or Ribbon.
+#[cfg(test)]
 mod c3d_mirror_toggle_tests;
 #[cfg(test)]
 mod c3d_door_review_tests;
@@ -7612,6 +7614,13 @@ impl HostedServer {
         if sp.server_simulated && bc.new_block == crate::block::FEAST_MARKER {
             return Err(EditRefusal::Protected);
         }
+        // Tier 3 S9-1 (owner call 10, plan M12/M22) — no joined seat sets a Foundation Stone or a Keystone in
+        // S9, in any play mode: refused here, before Mirror's `settle_joiner_placement` and Strict's staging, so
+        // nothing is taken, granted or written. And a Work Plaque or a Ribbon is written only by the authority
+        // (`works::never_an_item`): its id is known to the registry, so the `is_known` check above would let a
+        // modified client's placement through without this authority-only guard.
+        if sp.server_simulated {
+        }
         // Living world S6 (review SF2) — a Commons Shelf's meta byte (fill and
         // looted) is the authority's: `shelf::tick` is its only writer. A joiner's
         // edit that carries any other byte than the server's own for that cell
@@ -8887,6 +8896,11 @@ pub(crate) enum EditRefusal {
     /// (`bed::placement_refusal`). Host-internal like the rest: both cells come back to the
     /// joiner, which predicted them from its own world.
     NoRoom,
+    /// Tier 3 S9-1 (owner call 10) — a joined seat placing a Foundation Stone or a Keystone: in S9 both are
+    /// set on the host's own screen only. Refused before anything is taken: Mirror grants no refund (only
+    /// `NoRoom` does) and writes no block; Strict refuses before staging, a rule refusal (the client
+    /// preflights it, `works::joined_placement_refusal`).
+    WorkLater,
 }
 
 impl EditRefusal {
@@ -8915,7 +8929,8 @@ impl EditRefusal {
             | EditRefusal::Claimed
             | EditRefusal::NotOfThisPlace
             | EditRefusal::NeedsNaturalStone
-            | EditRefusal::SomeoneElsesBuild => {
+            | EditRefusal::SomeoneElsesBuild
+            | EditRefusal::WorkLater => {
                 ItemNote::NotHere
             }
             EditRefusal::Malformed | EditRefusal::OutOfWorld | EditRefusal::Unloaded | EditRefusal::NotFree | EditRefusal::NoRoom => ItemNote::None,

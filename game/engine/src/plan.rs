@@ -886,7 +886,8 @@ pub fn capture(
     if height > MAX_HEIGHT {
         return Err(CaptureRefusal::TooLarge);
     }
-    // Build relative-coord cells.
+    // Build relative-coord cells. Tier 3 S9-1 — a Work Plaque or a Ribbon is captured as AIR (left out): it is
+    // never an item, so no Plan carries one (`works::never_an_item`).
     let cells: Vec<CapturedCell> = captured
         .iter()
         .map(|&(x, y, z)| CapturedCell {
@@ -1043,6 +1044,7 @@ pub fn capture_art(
                 block_id: world.get_block(x, y, z),
             }
         })
+        // Tier 3 S9-1 — never a Work Plaque or a Ribbon (`works::never_an_item`).
         .collect();
     let data = PlanData {
         mark: None,

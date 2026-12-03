@@ -153,7 +153,10 @@ pub fn left_out(id: BlockId) -> Option<&'static str> {
         | CONSTRUCTION_ANCHOR | ARCHITECT_PLAQUE | SITE_BOARD | FEAST_TABLE | FEAST_MARKER
         // Tier 3 S12a: the Gate Arch (its line is a world table keyed by its cell, `World::gates`) and the
         // Signal Lamp beside its run-up.
-        | GATE_ARCH | SIGNAL_LAMP => "civic",
+        | GATE_ARCH | SIGNAL_LAMP
+        // Tier 3 S9-1: a Ribbon is a thanks hung by the authority, never an item (the Foundation Stone, a
+        // Keystone and the Work Plaque are keyed by their cell and answer "works" above).
+        | RIBBON => "civic",
         PISTON | PISTON_HEAD | STICKY_PISTON => "machine",
         HOPPER => "conduit",
         _ => return None,

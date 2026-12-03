@@ -216,6 +216,9 @@ pub(super) static BLOCK_NAMES: &[(&[&str], BlockId)] = &[
     (&["bloomery"], block::BLOOMERY),
     // Tier 3 S8a.
     (&["gas_works", "gasworks"], block::GAS_WORKS),
+    // Tier 3 S9-1 — the Foundation Stone of a Great Work ("foundation_stone" is the Construction Anchor's).
+    (&["cornerstone", "work_stone"], block::WORK_STONE),
+    (&["keystone", "work_keystone"], block::WORK_KEYSTONE),
     // Tier 3 S12a — the Gate Arch and the Signal Lamp.
     (&["gate_arch", "arch"], block::GATE_ARCH),
     (&["signal_lamp"], block::SIGNAL_LAMP),
@@ -243,6 +246,7 @@ pub(crate) const NOT_GIVEABLE_BLOCKS: &[BlockId] = &[
     block::FEAST_MARKER,
     block::WORN_PATH,
     block::BLIGHTED_CROP,
+    // Tier 3 S9-1 — the Work Plaque and the Ribbon, which only the authority writes (`works::NEVER_AN_ITEM`).
 ];
 
 /// A name as the registry fallback's key: lower case, the namespace (`genesis:`) dropped, every run

@@ -17052,6 +17052,12 @@ impl super::GameState {
                         self.players[pidx].place_cooldown = 8;
                         if pidx == 0 { self.release_cursor(); }
                         continue;
+                    } else if let Some(why) = crate::works::joined_use_refusal(target_blk, self.joined()) {
+                        // Tier 3 S9-1 — until S9-9 a joined seat's Use on a Foundation Stone, a Work Plaque or a
+                        // Ribbon opens nothing: it is told so, and nothing is placed against the block.
+                        self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(3)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
                     } else if target_blk == block::GATE_ARCH && self.arch_window_opens(pidx) {
                         // Tier 3 S12a (D13) — the host's seat in its own world: the arch window (set or
                         // clear the line). Anyone else's Use falls through, as on any plain block.
@@ -18501,6 +18507,9 @@ impl super::GameState {
                                 let hearth_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::HEARTH) && !self.joined())
                                     .then(|| self.judge_hearth_edit(pidx, [place_x, place_y, place_z], existing, block::HEARTH));
                                 let refusal = match self.players[pidx].placeable_id_for(hand) {
+                                    // Tier 3 S9-1 (owner call 10) — a joined seat sets no Foundation Stone or
+                                    // Keystone in S9: refused here, before anything is taken or predicted (the
+                                    // authority refuses a modified client's the same way, `EditRefusal::WorkLater`).
                                     Some(block::HEARTH) if matches!(hearth_judged, Some(Err(_))) => {
                                         hearth_judged.and_then(|j| j.err()).map(|why| (why.toast(), 3))
                                     }

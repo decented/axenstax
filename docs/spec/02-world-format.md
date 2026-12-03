@@ -79,6 +79,10 @@ is never renumbered or reused, because a saved chunk stores the bare `u16`. Toda
 | `385` | `COBBLED_DEEPSLATE` (pt1124): what mining pure deepslate drops. Drawn with the cobblestone layer darkened by the shader (`mesh::DARK_FLAG`, Spec 03), because the 512-layer atlas is full |
 | `386`, `387` | `GATE_ARCH` and `SIGNAL_LAMP` (Tier 3 S12a, layout revision 15) |
 | `388` | `GAS_WORKS` (Tier 3 S8a, layout revision 16): the Works block of the Air rung, existing atlas layers (iron-block sides, furnace top, cobblestone bottom) |
+| `389` | `WORK_STONE` (Tier 3 S9-1, `genesis:cornerstone`, shown as the Cornerstone): a Great Work's Foundation Stone; solid, pickaxe, hardness 2.0, drops itself; keyed by its cell (`works::is_work_keyed`); 4 cobblestone round a Blueprint Paper (`crafting::WORK_STONE_PATTERN`); existing layers (Architect Plaque top, stone sides, cobblestone bottom) |
+| `390` | `WORK_KEYSTONE` (Tier 3 S9-1, `genesis:keystone`): set in a Work's sockets; solid, pickaxe, hardness 2.0, drops itself; keyed by its cell; 4 cobblestone, any dye and a diamond, amethyst or copper ingot (`crafting::WORK_KEYSTONE_PATTERN`, `KEYSTONE_CORES`); sandstone layers |
+| `391` | `WORK_PLAQUE` (Tier 3 S9-1, `genesis:work_plaque`): written by the authority when a Work is raised; solid, keyed by its cell, drops nothing and is never an item (`works::never_an_item`); the Architect Plaque's layers |
+| `392` | `RIBBON` (Tier 3 S9-1, `genesis:ribbon`): a thanks hung by the authority; not solid, transparent (drawn as a cross like bunting), drops nothing, never an item, not keyed (a keg takes it); the red banner layer |
 
 The variants table is **append-only**: a variant's id is its position, so a new material
 is a new row at the END of the table (new ids after 372), and a new shape for a family is
@@ -2811,6 +2815,12 @@ against the slice before allocating.
       Main 0.2.43 (the Spyglass) merged in for 0.3.1 at protocol 107 and changes no layout: the Spyglass is
       `ToolType`'s appended variant 13 inside the nested item save, so a 0.2.43 save (footer 73, 63 fields) holding one
       loads with it intact (`a_main_0_2_43_save_holding_a_spyglass_loads_on_the_merged_build`).
+    - **Blocks 389 to 392, the Great Works blocks (Tier 3 S9-1, 2026-12-03; no revision yet).** The Foundation Stone
+      (shown as the Cornerstone), the Keystone, the Work Plaque and the Ribbon (rows above). S9-1 adds the ids and the
+      wire (protocol 111) and nothing saved; the layout revision moves to 17 with field 69 (`works`) in S9-2, in the same
+      branch, before any build that places them is released, because an older build would read the ids as AIR and save
+      a hole. The Work Plaque and the Ribbon are never items: no drop, `/give`, Creative palette, pick-block, Plan
+      capture (left AIR), Plan stamp (skipped, at no cost) or `/we` copy and paste (written AIR) makes or carries one.
     - **Layout revision 16 and the Gas Works (format 84, Tier 3 S8a, 2026-12-03).** Block id 388, `GAS_WORKS`
       (`genesis:gas_works`; solid, not transparent, existing atlas layers because the atlas is full; not flammable, not
       falling; hardness 2.0, mined with a pickaxe; drops itself; one block id and no lit look; crafted from 4 iron blocks,

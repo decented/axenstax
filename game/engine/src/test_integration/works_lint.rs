@@ -1,0 +1,342 @@
+//! Tier 3 S9-1 — Great Work authoring guardrails, modelled on `trials_lint`.
+//!
+//! The bundled Work definitions (`assets/works/*.json`) and their stage Plans are data a later session (or a
+//! weaker model) will add to. Every check below turns a silent authoring mistake into a loud failure: a field
+//! this build does not know (it would be dropped at run time), a step that can never complete (more hands or
+//! sockets than the rules allow), a socket the Plan fills, a Work with no gift, a money word or "safe" in player
+//! text (T §12), and a persona read under `works/` (a Work belongs to a place, never a person: the plan's §3).
+//!
+//! Each check is a pure function returning `Result<(), String>`, with a `works_lint_fails_*` test that hands it a
+//! known-bad fixture: a lint never seen to fail is not a guardrail.
+
+use crate::copy_lint::{banned_in, BANNED_MONEY_WORDS, PLACE_COPY_BANNED};
+use crate::plan::PlanData;
+use crate::works::def::{self, StepDef, WorkCell, WorkDef, MAX_HANDS, MAX_SOCKETS, MAX_STAGE_SIDE};
+
+/// The identifiers no file under `works/` may name outside a comment.
+const PERSONA_READS: &[&str] = &["Stamp::now", "current_owner_pubkey"];
+
+// ── Fixtures ──────────────────────────────────────────────────────────────
+
+fn lighthouse_json() -> &'static str {
+    def::WORK_SOURCES.iter().find(|(n, _)| *n == "lighthouse").expect("bundled").1
+}
+
+fn lighthouse() -> WorkDef {
+    serde_json::from_str(lighthouse_json()).expect("the Lighthouse parses")
+}
+
+fn bundled_plans(name: &str) -> Option<PlanData> {
+    def::stage_plan(name)
+}
+
+// ── The checks ────────────────────────────────────────────────────────────
+
+/// Every key in the source JSON survives a round trip through `WorkDef` (serde drops a field it does not know,
+/// so a typo'd field would silently do nothing). Objects are compared key by key, recursively.
+fn check_no_unknown_fields(name: &str, json: &str) -> Result<(), String> {
+    let raw: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("{name}: not JSON: {e}"))?;
+    let parsed: WorkDef = serde_json::from_value(raw.clone()).map_err(|e| format!("{name}: does not parse ({e}): an unknown step kind or a wrong type"))?;
+    let back = serde_json::to_value(&parsed).expect("a WorkDef serialises");
+    fn walk(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
+        match (a, b) {
+            (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                for (k, v) in a {
+                    match b.get(k) {
+                        Some(w) => walk(&format!("{path}.{k}"), v, w, out),
+                        None => out.push(format!("{path}.{k}")),
+                    }
+                }
+            }
+            (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
+                for (i, (v, w)) in a.iter().zip(b).enumerate() {
+                    walk(&format!("{path}[{i}]"), v, w, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut unknown = Vec::new();
+    walk(name, &raw, &back, &mut unknown);
+    if unknown.is_empty() { Ok(()) } else { Err(format!("unknown field(s), dropped at run time: {}", unknown.join(", "))) }
+}
+
+/// A cell relative to the stone, in a stage Plan placed at `offset`: the Plan's cell, if inside its volume.
+fn in_stage(cell: WorkCell, offset: WorkCell, plan: &PlanData) -> Option<(u8, u8, u8)> {
+    let r = [cell[0] - offset[0], cell[1] - offset[1], cell[2] - offset[2]];
+    let dims = [i16::from(plan.width), i16::from(plan.height), i16::from(plan.depth)];
+    (0..3).all(|i| (0..dims[i]).contains(&r[i])).then(|| (r[0] as u8, r[1] as u8, r[2] as u8))
+}
+
+fn filled(plan: &PlanData, (x, y, z): (u8, u8, u8)) -> Option<crate::block::BlockId> {
+    plan.cells.iter().find(|c| (c.rx, c.ry, c.rz) == (x, y, z)).map(|c| c.block_id)
+}
+
+/// The rules of one definition, against its stage Plans (`plans` looks one up by name).
+fn check_def(w: &WorkDef, plans: &dyn Fn(&str) -> Option<PlanData>) -> Result<(), String> {
+    let mut problems = Vec::new();
+    let reg = crate::block::BlockRegistry::new();
+    if w.gift_lesser.is_none() || w.gift_full.is_none() {
+        problems.push(format!("{}: both gift sizes (gift_lesser and gift_full) are required", w.name));
+    }
+    let mut staged: Vec<(WorkCell, PlanData, String)> = Vec::new();
+    for stage in &w.stages {
+        let plan = match &stage.plan {
+            Some(p) => match plans(p) {
+                Some(plan) => Some(plan),
+                None => {
+                    problems.push(format!("{}: stage '{}' names Plan '{p}', which is not bundled", w.name, stage.name));
+                    None
+                }
+            },
+            None => None,
+        };
+        if let Some(plan) = &plan {
+            if plan.width > MAX_STAGE_SIDE || plan.depth > MAX_STAGE_SIDE || plan.height > MAX_STAGE_SIDE {
+                problems.push(format!(
+                    "{}: stage '{}' is {} x {} x {}, over the Plan limit of {MAX_STAGE_SIDE}",
+                    w.name, stage.name, plan.width, plan.depth, plan.height
+                ));
+            }
+            for c in &plan.cells {
+                if !reg.is_known(c.block_id) || c.block_id == crate::block::AIR {
+                    problems.push(format!("{}: stage '{}' places unknown block {}", w.name, stage.name, c.block_id));
+                } else if crate::works::never_an_item(c.block_id) {
+                    problems.push(format!("{}: stage '{}' places block {}, which is never an item", w.name, stage.name, c.block_id));
+                }
+            }
+            staged.push((stage.offset, plan.clone(), stage.name.clone()));
+        }
+        let has_build = stage.steps.iter().any(|s| matches!(s, StepDef::Build));
+        if has_build != plan.is_some() {
+            problems.push(format!("{}: stage '{}' has a Build step exactly when it has a Plan", w.name, stage.name));
+        }
+        for step in &stage.steps {
+            match step {
+                StepDef::Raise { hands } if *hands == 0 || *hands > MAX_HANDS => {
+                    problems.push(format!("{}: stage '{}' asks {hands} hands; 1 to {MAX_HANDS}", w.name, stage.name));
+                }
+                StepDef::Keystones { count, sockets } => {
+                    if sockets.len() > MAX_SOCKETS {
+                        problems.push(format!("{}: stage '{}' marks {} sockets; at most {MAX_SOCKETS}", w.name, stage.name, sockets.len()));
+                    }
+                    if *count == 0 || usize::from(*count) > sockets.len() {
+                        problems.push(format!("{}: stage '{}' asks {count} Keystones of {} sockets", w.name, stage.name, sockets.len()));
+                    }
+                    for s in sockets {
+                        match plan.as_ref().and_then(|p| in_stage(*s, stage.offset, p).map(|c| (p, c))) {
+                            None => problems.push(format!("{}: socket {s:?} is outside stage '{}'s volume", w.name, stage.name)),
+                            Some((p, c)) => {
+                                if let Some(b) = filled(p, c) {
+                                    problems.push(format!("{}: socket {s:?} is block {b} in stage '{}'s Plan, not AIR", w.name, stage.name));
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // The lamp and the plaque are set by the raising: AIR in every stage Plan that covers them.
+    for (what, cell) in [("lamp", w.lamp), ("plaque", w.plaque)] {
+        for (offset, plan, name) in &staged {
+            if let Some(b) = in_stage(cell, *offset, plan).and_then(|c| filled(plan, c)) {
+                problems.push(format!("{}: the {what} cell {cell:?} is block {b} in stage '{name}'s Plan, not AIR", w.name));
+            }
+        }
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+}
+
+/// The player text of a definition: no money word, no "safe" (T §12).
+fn check_words(w: &WorkDef) -> Result<(), String> {
+    let mut texts = vec![w.name.clone()];
+    texts.extend(w.stages.iter().map(|s| s.name.clone()));
+    let mut problems = Vec::new();
+    for t in &texts {
+        for word in banned_in(t, BANNED_MONEY_WORDS).into_iter().chain(banned_in(t, PLACE_COPY_BANNED)) {
+            problems.push(format!("{}: '{t}' uses the banned word '{word}'", w.name));
+        }
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+}
+
+/// No source under `works/` names a persona read outside a comment.
+fn check_no_persona_reads(files: &[(String, String)]) -> Result<(), String> {
+    let mut problems = Vec::new();
+    for (name, text) in files {
+        for (n, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            let code = code.split("//").next().unwrap_or(code);
+            for bad in PERSONA_READS {
+                if code.contains(bad) {
+                    problems.push(format!("works/{name}:{}: names {bad}; a Work never reads a persona (use Stamp::at)", n + 1));
+                }
+            }
+        }
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+}
+
+fn works_sources() -> Vec<(String, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/works");
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&dir).expect("src/works lists").flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.ends_with(".rs") {
+            out.push((name, std::fs::read_to_string(e.path()).expect("reads")));
+        }
+    }
+    out.sort();
+    out
+}
+
+// ── The bundled corpus passes ─────────────────────────────────────────────
+
+#[test]
+fn the_lighthouse_definition_passes_the_lint() {
+    assert!(!def::WORK_SOURCES.is_empty());
+    for (name, json) in def::WORK_SOURCES {
+        check_no_unknown_fields(name, json).unwrap_or_else(|e| panic!("{e}"));
+        let w: WorkDef = serde_json::from_str(json).unwrap();
+        check_def(&w, &bundled_plans).unwrap_or_else(|e| panic!("{e}"));
+        check_words(&w).unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert_eq!(def::bundled().len(), def::WORK_SOURCES.len(), "every bundled definition parses at run time");
+    let mut ids: Vec<u8> = def::bundled().iter().map(|w| w.id).collect();
+    ids.dedup();
+    assert_eq!(ids.len(), def::bundled().len(), "Work ids are unique");
+    check_no_persona_reads(&works_sources()).unwrap_or_else(|e| panic!("{e}"));
+    // The Lighthouse's numbers (Spec W §3.2): three Plan stages within the limit, four sockets, four hands.
+    let w = lighthouse();
+    assert_eq!((w.footprint, w.height), ([13, 13], 40));
+    // The 3 x 3 x 3 hall round the stone stays AIR in the footing.
+    let footing = bundled_plans("lighthouse_footing").unwrap();
+    for dx in -1i16..=1 {
+        for dy in 0i16..=2 {
+            for dz in -1i16..=1 {
+                let c = in_stage([dx, dy, dz], w.stages[0].offset, &footing).unwrap();
+                assert_eq!(filled(&footing, c), None, "the hall at {dx},{dy},{dz}");
+            }
+        }
+    }
+}
+
+// ── Each check bites ──────────────────────────────────────────────────────
+
+#[test]
+fn works_lint_fails_an_unknown_field() {
+    let json = lighthouse_json().replacen("\"height\": 40,", "\"height\": 40, \"heigth\": 3,", 1);
+    assert!(json.contains("heigth"), "the fixture edit took");
+    assert!(check_no_unknown_fields("typo", &json).unwrap_err().contains("heigth"));
+    let json = lighthouse_json().replacen("\"kind\": \"Build\"", "\"kind\": \"Build\", \"speed\": 2", 1);
+    assert!(check_no_unknown_fields("typo", &json).unwrap_err().contains("speed"), "inside a step");
+    let json = lighthouse_json().replacen("\"kind\": \"Build\"", "\"kind\": \"Bild\"", 1);
+    assert!(check_no_unknown_fields("kind", &json).is_err(), "an unknown step kind");
+}
+
+#[test]
+fn works_lint_fails_a_money_word() {
+    let mut w = lighthouse();
+    w.stages[2].name = "Earn the garden".into();
+    assert!(check_words(&w).unwrap_err().contains("earn"));
+    let mut w = lighthouse();
+    w.name = "The Bitcoin Lighthouse".into();
+    assert!(check_words(&w).is_err());
+}
+
+#[test]
+fn works_lint_fails_the_word_safe() {
+    let mut w = lighthouse();
+    w.stages[0].name = "A safe footing".into();
+    assert!(check_words(&w).unwrap_err().contains("safe"));
+}
+
+#[test]
+fn works_lint_fails_hands_above_eight() {
+    let mut w = lighthouse();
+    for s in &mut w.stages {
+        for step in &mut s.steps {
+            if let StepDef::Raise { hands } = step {
+                *hands = MAX_HANDS + 1;
+            }
+        }
+    }
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("hands"));
+}
+
+#[test]
+fn works_lint_fails_sockets_above_eight() {
+    let mut w = lighthouse();
+    for step in &mut w.stages[1].steps {
+        if let StepDef::Keystones { sockets, .. } = step {
+            let first = sockets[0];
+            sockets.resize(MAX_SOCKETS + 1, first);
+        }
+    }
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("at most"));
+}
+
+#[test]
+fn works_lint_fails_a_missing_gift_size() {
+    let mut w = lighthouse();
+    w.gift_full = None;
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("gift"));
+    let json = lighthouse_json().replacen("\"gift_lesser\"", "\"gift_lesser_x\"", 1);
+    let w: WorkDef = serde_json::from_str(&json).unwrap();
+    assert!(check_def(&w, &bundled_plans).is_err(), "a misspelt gift reads as missing");
+}
+
+#[test]
+fn works_lint_fails_a_stage_over_32() {
+    let mut w = lighthouse();
+    let big = |name: &str| {
+        let mut p = bundled_plans(name)?;
+        if name == "lighthouse_tower" {
+            p.height = MAX_STAGE_SIDE + 1;
+        }
+        Some(p)
+    };
+    assert!(check_def(&w, &big).unwrap_err().contains("over the Plan limit"));
+    w.stages[1].plan = Some("no_such_plan".into());
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("not bundled"));
+}
+
+#[test]
+fn works_lint_fails_a_socket_outside_its_stage() {
+    let mut w = lighthouse();
+    for step in &mut w.stages[1].steps {
+        if let StepDef::Keystones { sockets, .. } = step {
+            sockets[0] = [0, 2, -4]; // the footing's layer, below the tower
+        }
+    }
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("outside"));
+}
+
+#[test]
+fn works_lint_fails_a_socket_that_is_not_air() {
+    let mut w = lighthouse();
+    for step in &mut w.stages[1].steps {
+        if let StepDef::Keystones { sockets, .. } = step {
+            sockets[0] = [0, 10, -4]; // in the tower's wall, a layer that is cobblestone
+        }
+    }
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("not AIR"));
+    let mut w = lighthouse();
+    w.lamp = [0, 32, 0]; // the lamp room's floor
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("lamp"));
+}
+
+#[test]
+fn works_lint_fails_stamp_now_in_works() {
+    let files = vec![("site.rs".to_string(), "fn f() { let s = Stamp::now(&b); }\n".to_string())];
+    assert!(check_no_persona_reads(&files).unwrap_err().contains("Stamp::now"));
+    let files = vec![("x.rs".to_string(), "let k = crate::profile::current_owner_pubkey();\n".to_string())];
+    assert!(check_no_persona_reads(&files).is_err());
+    let files = vec![("x.rs".to_string(), "/// never `Stamp::now` here\n// current_owner_pubkey\n".to_string())];
+    assert!(check_no_persona_reads(&files).is_ok(), "a comment names it freely");
+}

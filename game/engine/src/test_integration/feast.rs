@@ -358,7 +358,7 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // Gas Works (388, device tag 18) took it to revision 16, format 84, protocol 110.
     assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 16);
     assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 84, "68 fields + layout revision 16");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 110, "Tier 3 S8a's Gas Works (110) above S12a's Gate (109)");
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 111, "Tier 3 S9-1's Great Works blocks (111) above S8a's Gas Works (110)");
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

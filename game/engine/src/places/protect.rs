@@ -30,7 +30,8 @@ pub const fn is_place_block(id: BlockId) -> bool {
 /// Is this a block whose state is keyed by its cell, so that it holds against every blast, is never
 /// moved by a piston and is never lit (T §5, §7.5)? The Hearth and every Works block
 /// (`works::is_works_block`: from S3 the Sawmill and the Stone Mill, from S5 the Bloomery; the Gas
-/// Works joins by the same table). Blast resistance
+/// Works joins by the same table), and from S9-1 the Great Works blocks keyed by id (the Foundation Stone,
+/// a Keystone and the Work Plaque, `crate::works::is_work_keyed`). Blast resistance
 /// (`explosion::blast_resistance`), the piston's pushable check (`piston::is_pushable`) and fire
 /// (`hosted_server`'s FIRE-edit refusal and its Strict twin) read this and nothing else; the Works
 /// blocks are also not `block::flammable`, so spread never takes them.
@@ -153,7 +154,9 @@ fn guest_rule(world: &World, cell: Cell, by: Option<&AuthorKey>, creative: bool,
     // The Hearth is exempt on every path (a guest's Hearth break keeps its own refusal); a Works block only
     // where its own judge is asked next.
     let here = world.get_block(cell.0, cell.1, cell.2);
-    let exempt = here == block::HEARTH || (works_judged && is_cell_keyed(here));
+    // Tier 3 S9-1: the Great Works blocks are keyed by their cell but have no judge of their own yet, so the
+    // exemption is the Works machines' (`places::works::is_works_block`), not every keyed block.
+    let exempt = here == block::HEARTH || (works_judged && super::works::is_works_block(here));
     if exempt || Some(author) == by {
         return false;
     }

@@ -41,8 +41,8 @@ fn the_bloomery_is_block_384_and_power_kind_17() {
     let reg = BlockRegistry::new();
     assert_eq!(block::BLOOMERY, 384);
     // Main 0.2.42's Cobbled Deepslate (385) follows it since the merge, then Tier 3 S12a's Gate Arch (386)
-    // and Signal Lamp (387), then Tier 3 S8a's Gas Works (388).
-    assert_eq!(reg.len(), 389, "the Bloomery is followed by Cobbled Deepslate, S12a's two blocks and the Gas Works");
+    // and Signal Lamp (387), then Tier 3 S8a's Gas Works (388), then Tier 3 S9-1's four Great Works blocks (389 to 392).
+    assert_eq!(reg.len(), 393, "the Bloomery is followed by Cobbled Deepslate, S12a's two blocks, the Gas Works and S9-1's four");
     assert_eq!(reg.get(block::BLOOMERY + 1).name, "genesis:cobbled_deepslate");
     let def = reg.get(block::BLOOMERY);
     assert_eq!(def.name, "genesis:bloomery");

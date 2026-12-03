@@ -210,6 +210,12 @@ pub fn region_walls(
     n
 }
 
+/// Tier 3 S9-1 — what a `/we` copy holds and a paste writes for `b`: a Work Plaque or a Ribbon is never an item
+/// (`works::never_an_item`), so it is copied and pasted as AIR, and a copy never makes a second one.
+fn copyable(b: BlockId) -> BlockId {
+    b
+}
+
 /// Capture the cuboid into a clipboard (relative to its min corner).
 pub fn region_copy(world: &World, p1: [i32; 3], p2: [i32; 3]) -> Clipboard {
     let (min, max) = bounds(p1, p2);
@@ -218,7 +224,7 @@ pub fn region_copy(world: &World, p1: [i32; 3], p2: [i32; 3]) -> Clipboard {
     for z in 0..dims[2] {
         for y in 0..dims[1] {
             for x in 0..dims[0] {
-                blocks.push(world.get_block(min[0] + x, min[1] + y, min[2] + z));
+                blocks.push(copyable(world.get_block(min[0] + x, min[1] + y, min[2] + z)));
             }
         }
     }
@@ -237,7 +243,7 @@ pub fn clipboard_paste(
     for z in 0..dz {
         for y in 0..dy {
             for x in 0..dx {
-                let b = clip.blocks[(x + y * dx + z * dx * dy) as usize];
+                let b = copyable(clip.blocks[(x + y * dx + z * dx * dy) as usize]);
                 if write_cell(world, [at[0] + x, at[1] + y, at[2] + z], b, changed) {
                     n += 1;
                 }

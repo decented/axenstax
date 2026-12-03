@@ -317,6 +317,8 @@ fn ingredient_hint(card: &crafting_catalogue::RecipeCard, registry: &BlockRegist
                 Some(crafting_catalogue::FuzzyKind::Plank) => "Any Plank".to_string(),
                 Some(crafting_catalogue::FuzzyKind::Paper) => "Any Paper".to_string(),
                 Some(crafting_catalogue::FuzzyKind::Sapling) => "Any Sapling".to_string(),
+                Some(crafting_catalogue::FuzzyKind::Dye) => "Any Dye".to_string(),
+                Some(crafting_catalogue::FuzzyKind::KeystoneCore) => "A Gem or Copper Ingot".to_string(),
                 None => ing.item.name(registry),
             };
             format!("{}× {}", ing.count, label)

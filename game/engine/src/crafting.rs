@@ -339,6 +339,10 @@ pub fn block_hardness(block_id: BlockId) -> f32 {
         block::SAWMILL | block::STONE_MILL | block::BLOOMERY => 2.0,
         // Tier 3 S8a — the Gas Works breaks like the Bloomery in its recipe.
         block::GAS_WORKS => 2.0,
+        // Tier 3 S9-1 — the Foundation Stone and a Keystone are cobblestone: they break like it. A Work Plaque
+        // breaks like the Architect Plaque's board; a Ribbon comes away at once.
+        block::WORK_STONE | block::WORK_KEYSTONE | block::WORK_PLAQUE => 2.0,
+        block::RIBBON => 0.0,
         // pt1124 — darker, rougher cobble, a little tougher (Minecraft: 3.5 vs 2).
         block::COBBLED_DEEPSLATE => 3.5,
         // Tier 3 S12a — the Gate Arch is cobblestone round an iron keystone: it breaks like cobblestone.
@@ -424,7 +428,7 @@ pub fn break_work(block_id: BlockId, harvestable: bool, was_player_placed: bool)
 pub fn best_tool_for(block_id: BlockId) -> Option<ToolType> {
     match block_id {
         block::STONE | block::COBBLESTONE | block::COBBLED_DEEPSLATE | block::SANDSTONE | block::COMMONS_STONE | block::HEARTH | block::STONE_MILL | block::BLOOMERY
-        | block::GATE_ARCH | block::GAS_WORKS
+        | block::GATE_ARCH | block::GAS_WORKS | block::WORK_STONE | block::WORK_KEYSTONE
         | block::COAL_ORE | block::IRON_ORE | block::DIAMOND_ORE
         | block::COAL_BLOCK | block::IRON_BLOCK | block::DIAMOND_BLOCK
         | block::DEEPSLATE_COAL_ORE
@@ -593,6 +597,52 @@ pub const GAS_WORKS_PATTERN: [[CraftSlot; 3]; 3] = {
     const B: CraftSlot = CraftSlot::Block(block::BLOOMERY);
     [[I, G, I], [K, B, K], [I, G, I]]
 };
+
+/// Tier 3 S9-1 — the Foundation Stone of a Great Work (Spec W §3.3; owner call 9 named "4 stone bricks", and
+/// the game has no stone brick, so cobblestone, the stone-tier material, stands for them): 4 cobblestone
+/// round a Blueprint Paper, shaped, its own mirror:
+///   . C .
+///   C P C
+///   . C .
+/// The ONE data line the matcher ([`match_recipe`]) and the catalogue card both read.
+pub const WORK_STONE_PATTERN: [[CraftSlot; 3]; 3] = {
+    const C: CraftSlot = CraftSlot::Block(block::COBBLESTONE);
+    const P: CraftSlot = CraftSlot::Block(block::BLUEPRINT_PAPER);
+    const E: CraftSlot = CraftSlot::Empty;
+    [[E, C, E], [C, P, C], [E, C, E]]
+};
+
+/// Tier 3 S9-1 — a Keystone (Spec W §3.4): 4 cobblestone (for the spec's stone bricks), any dye and a gem or
+/// a copper ingot, shaped, two rows:
+///   C D C
+///   C K C
+/// This line holds the card's example (a blue dye, a copper ingot); the matcher reads its cobblestone
+/// cells from it and accepts any dye at `D` ([`crate::item::DYES`]) and any of [`KEYSTONE_CORES`] at `K`.
+pub const WORK_KEYSTONE_PATTERN: [[CraftSlot; 3]; 3] = {
+    const C: CraftSlot = CraftSlot::Block(block::COBBLESTONE);
+    const D: CraftSlot = CraftSlot::Material(MaterialId::BlueDye);
+    const K: CraftSlot = CraftSlot::Material(MaterialId::CopperIngot);
+    const E: CraftSlot = CraftSlot::Empty;
+    [[C, D, C], [C, K, C], [E, E, E]]
+};
+
+/// Tier 3 S9-1 — what may sit at a Keystone's core: a gem (a diamond or an amethyst) or a copper ingot. The
+/// Satori is left out: a Proof of Play find buys no part of a Great Work.
+pub const KEYSTONE_CORES: [MaterialId; 3] = [MaterialId::Diamond, MaterialId::Amethyst, MaterialId::CopperIngot];
+
+/// Tier 3 S9-1 — does the 2 x 3 trimmed grid at (`min_r`, `min_c`) lay a Keystone ([`WORK_KEYSTONE_PATTERN`])?
+fn lays_a_keystone(grid: &[[CraftSlot; 3]; 3], min_r: usize, min_c: usize) -> bool {
+    (0..2).all(|r| {
+        (0..3).all(|c| {
+            let got = grid[min_r + r][min_c + c];
+            match (r, c) {
+                (0, 1) => matches!(got, CraftSlot::Material(m) if crate::item::DYES.contains(&m)),
+                (1, 1) => matches!(got, CraftSlot::Material(m) if KEYSTONE_CORES.contains(&m)),
+                _ => got == WORK_KEYSTONE_PATTERN[r][c],
+            }
+        })
+    })
+}
 
 /// Try to match a 3x3 crafting grid against known recipes.
 /// Returns the output ItemStack if a recipe matches.
@@ -1277,6 +1327,10 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
 
     // --- 2x3 recipes (Bed + Spec 28e Helmet) ---
     if h == 2 && w == 3 {
+        // Tier 3 S9-1 — a Keystone: [`WORK_KEYSTONE_PATTERN`], any dye, a gem or a copper ingot.
+        if lays_a_keystone(grid, min_r, min_c) {
+            return Some(ItemStack::new_block(block::WORK_KEYSTONE, 1));
+        }
         let r0 = [grid[min_r][min_c], grid[min_r][min_c+1], grid[min_r][min_c+2]];
         let r1 = [grid[min_r+1][min_c], grid[min_r+1][min_c+1], grid[min_r+1][min_c+2]];
         // Bed: WWW / PPP — 3 wool on top + 3 planks below.
@@ -2381,6 +2435,11 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
             {
                 return Some(ItemStack::new_block(block::GATE_ARCH, 1));
             }
+        }
+
+        // Tier 3 S9-1 — the Foundation Stone (W §3.3): the one data line, [`WORK_STONE_PATTERN`].
+        if (0..3).all(|r| (0..3).all(|c| grid[min_r + r][min_c + c] == WORK_STONE_PATTERN[r][c])) {
+            return Some(ItemStack::new_block(block::WORK_STONE, 1));
         }
 
         // Tier 3 S8a — Gas Works (W §1, T §5.5): the one data line, [`GAS_WORKS_PATTERN`].

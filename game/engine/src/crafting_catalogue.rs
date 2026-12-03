@@ -84,6 +84,10 @@ pub enum FuzzyKind {
     Paper,
     /// Any sapling species (the Commons Stone's centre).
     Sapling,
+    /// Tier 3 S9-1 — any dye colour (a Keystone's dye, `item::DYES`).
+    Dye,
+    /// Tier 3 S9-1 — a Keystone's core: a gem or a copper ingot (`crafting::KEYSTONE_CORES`).
+    KeystoneCore,
 }
 
 /// One line of a recipe's shapeless bill of materials (display + search +
@@ -1469,6 +1473,30 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Stations,
     ));
 
+    // Tier 3 S9-1 — the Foundation Stone of a Great Work (shown as "Cornerstone"): 4 cobblestone round a
+    // Blueprint Paper → 1. Grid and bill from the matcher's own data line (`crafting::WORK_STONE_PATTERN`).
+    out.push(card(
+        "Cornerstone",
+        ItemStack::new_block(block::WORK_STONE, 1),
+        bill_of_grid(&crate::crafting::WORK_STONE_PATTERN),
+        crate::crafting::WORK_STONE_PATTERN,
+        RecipeCategory::Building,
+    ));
+    // Tier 3 S9-1 — a Keystone: 4 cobblestone, any dye and a gem or a copper ingot → 1. The grid is the matcher's
+    // data line (`crafting::WORK_KEYSTONE_PATTERN`, a blue dye and a copper ingot shown); the dye and the core
+    // are fuzzy, so any colour and any of `crafting::KEYSTONE_CORES` count as held.
+    out.push(card(
+        "Keystone",
+        ItemStack::new_block(block::WORK_KEYSTONE, 1),
+        vec![
+            blk(block::COBBLESTONE, 4),
+            RecipeIngredient { item: Item::Material(M::BlueDye), count: 1, fuzzy: Some(FuzzyKind::Dye) },
+            RecipeIngredient { item: Item::Material(M::CopperIngot), count: 1, fuzzy: Some(FuzzyKind::KeystoneCore) },
+        ],
+        crate::crafting::WORK_KEYSTONE_PATTERN,
+        RecipeCategory::Building,
+    ));
+
     // Tier 3 S12a — Gate Arch: 6 cobblestone, 1 iron ingot and 1 Track, shaped → 1 (a workbench recipe).
     out.push(card(
         "Gate Arch",
@@ -1665,6 +1693,10 @@ fn item_satisfies(inv_item: &Item, ing: &RecipeIngredient) -> bool {
         Some(FuzzyKind::Sapling) => {
             matches!(inv_item, Item::Block(b) if block::is_sapling_block(*b))
         }
+        Some(FuzzyKind::Dye) => matches!(inv_item, Item::Material(m) if crate::item::DYES.contains(m)),
+        Some(FuzzyKind::KeystoneCore) => {
+            matches!(inv_item, Item::Material(m) if crate::crafting::KEYSTONE_CORES.contains(m))
+        }
         None => match (inv_item, &ing.item) {
             (Item::Block(a), Item::Block(b)) => a == b,
             (Item::Material(a), Item::Material(b)) => a == b,
@@ -1854,7 +1886,8 @@ mod tests {
         // 361 as of Tier 3 S12a: + the Gate Arch and the Signal Lamp.
         // 362 as of playtest 12-01 (P2): + the Ladder.
         // 363 as of Tier 3 S8a: + the Gas Works.
-        assert_eq!(all_cards().len(), 363, "catalogue size changed to {}", all_cards().len());
+        // 365 as of Tier 3 S9-1: + the Cornerstone (the Foundation Stone of a Great Work) and the Keystone.
+        assert_eq!(all_cards().len(), 365, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't

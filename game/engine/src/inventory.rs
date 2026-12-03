@@ -1086,7 +1086,7 @@ mod tests {
     #[test]
     fn tier3_blocks_and_cobbled_deepslate_decode_as_items() {
         let reg = crate::block::BlockRegistry::new();
-        for id in [crate::block::HEARTH, crate::block::SAWMILL, crate::block::STONE_MILL, crate::block::BLOOMERY, crate::block::GAS_WORKS] {
+        for id in [crate::block::HEARTH, crate::block::SAWMILL, crate::block::STONE_MILL, crate::block::BLOOMERY, crate::block::GAS_WORKS, crate::block::WORK_STONE, crate::block::WORK_KEYSTONE] {
             assert_eq!(item_from_ref(crate::protocol::item_kind::BLOCK, id, &reg), Some(Item::Block(id)), "{id}");
             let wire = stack_to_wire(&ItemStack { item: Item::Block(id), count: 5 });
             for plan in [PlanDecode::Refuse, PlanDecode::Placeholder, PlanDecode::Marker] {

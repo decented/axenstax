@@ -3301,7 +3301,11 @@ pub struct ServerAnnouncePacket {
 ///   (bincode tag 18), which a v109 peer would read as unknown. No packet, field or `ItemAction` changes:
 ///   a joiner's Gas Works device is rebuilt from the block id (`chunk_intake`), and ask 12 and the Town
 ///   ride the existing `PlaceView` (packet 80, `asks`, `closed_asks` bit 12). A v109 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 110;
+/// - v111 (2026-12-03, Tier 3 S9-1, the Great Works blocks): blocks 389 to 392 (the Foundation Stone, shown as
+///   the Cornerstone; the Keystone; the Work Plaque; the Ribbon), which a v110 peer would read as unknown. No
+///   packet, field or `ItemAction` changes: the joined Work window and its packet are S9-9's, with their own
+///   number. A v110 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3524,7 +3528,8 @@ mod tests {
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
         // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
-        assert_eq!(super::PROTOCOL_VERSION, 110);
+        // v111 — Tier 3 S9-1: blocks 389 to 392 (the Great Works blocks), no packet change.
+        assert_eq!(super::PROTOCOL_VERSION, 111);
     }
 
     #[test]
@@ -4334,7 +4339,8 @@ mod tests {
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
         // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
-        assert_eq!(PROTOCOL_VERSION, 110);
+        // v111 — Tier 3 S9-1: blocks 389 to 392 (the Great Works blocks), no packet change.
+        assert_eq!(PROTOCOL_VERSION, 111);
     }
 
     fn sample_accept() -> JoinAcceptPacket {

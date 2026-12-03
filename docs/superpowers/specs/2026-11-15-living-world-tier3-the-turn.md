@@ -637,7 +637,9 @@ cell (E5: [O] for blasts and fire, owner, 2026-11-16; [D] for pistons); inside a
 member of 3 lived days may break it (§7.5). Rates below are per Works block.
 
 **One predicate for "keyed by its cell".** `places::protect::is_cell_keyed(id)` is true for the Hearth, `SAWMILL` and
-`STONE_MILL`, `BLOOMERY` and `GAS_WORKS` (S8a). Blast resistance (`explosion::blast_resistance`), the piston's
+`STONE_MILL`, `BLOOMERY` and `GAS_WORKS` (S8a), and since S9-1 for the Great Works blocks keyed by id
+(`works::is_work_keyed`: the Foundation Stone 389, a Keystone 390 and the Work Plaque 391; the Ribbon 392 is a hanging
+and is not keyed). Blast resistance (`explosion::blast_resistance`), the piston's
 pushable check (`piston::is_pushable`) and fire (never ignited, never fuel) read it, and the Works blocks are not
 `block::flammable`, which a test pins. `places::protect::is_place_block` stays "the Hearth only", because the Plan skip
 (a Hearth cell is never stamped, §7.5) reads it [D] (S3 spec check, 2026-11-18).
@@ -979,8 +981,9 @@ other than the one the Plan stamps; a cell holding exactly that block is settled
 record made if missing, locked material consumed, no deed); the stamp and the plaque release the old power device
 before the write (`plan::release_power_device`) and install the new one after it; the plaque runs both. *Restore.*
 `places::works::restore` runs `power::reconcile_devices_with_blocks` first (loaded columns only), then the records.
-*Refusals.* `protect::guest_may_not_break` exempts every `is_cell_keyed` block, so a Works block's own judge answers a
-guest; a Strict seat's refused Stone Mill placement reaches its client as the journaled edit of the `Refused` receipt
+*Refusals.* `protect::guest_may_not_break` exempts every Works machine (`places::works::is_works_block`; as built
+S9-1 it no longer reads `is_cell_keyed`, so the Great Works blocks, which have no judge of their own yet, stay under
+the guest rule), so a Works block's own judge answers a guest; a Strict seat's refused Stone Mill placement reaches its client as the journaled edit of the `Refused` receipt
 (`RemoteClient::refused_stone_mills`) and the game loop shows "This needs natural stone under it.". A Plan's skip stays
 silent. *Operator and harness.* `worldedit::write_cell` returns before any side effect for a cell outside the world's
 height, and a same-block write returns early keeping device and record; the `TestHost` placement keeps both on a
@@ -3439,3 +3442,9 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   byte. The keep is new in S6a, so no released build holds one. The handover receiver's `archive.tar.gz` holds the sender's
   raw checkpoint until promotion, and is kept on purpose: the import receipt (v2) is checked by deriving the washed world
   from its signed member. An import in flight across the upgrade restarts.
+- **Joiners never set Keystones or Foundation Stones in S9 (Tier 3 S9-1, owner call 10).** A joined seat, in either
+  inventory mode, is refused placing block 389 or 390 before anything is taken, and the authority refuses a modified
+  client's edit (`EditRefusal::WorkLater`) before Mirror settles it or Strict stages it: no grant, no refund, no block.
+  The Work Plaque (391) and the Ribbon (392) are written by the authority alone (a joined placement is refused
+  `Protected`) and are never items. A joined seat sets them in no later S9 step either; joined Work play (S9-9) is the
+  window and the hands, not Keystones.
