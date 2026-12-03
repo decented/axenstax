@@ -1351,6 +1351,19 @@ authority back from them and the world's stored records;
 is an API with tests: `--keep-world` doesn't call it yet, and it changes neither
 the wire nor the save format.
 
+**Open joined exchanges are refused (carrier narrow fix, note 21, 2026-12;
+BRIDGE until the save-cut lane).** The checkpoint writes a joined seat's raw
+server copy and leaves its waiting window events out, and a Plan placeholder
+loses its marker in the record. So `checkpoint` (and `state_hash` and the test
+variants, through `bound_records_for_checkpoint`) returns
+`CheckpointError::Unrestorable` while any joined (server-simulated) seat has a
+pack or quest action in flight, an unacknowledged action result, window events
+its client hasn't applied (`WindowEvents::has_unapplied`; the correction debt is not one, the sidecar carries it), or a Plan anywhere in
+its window. An accepted, un-acknowledged pack Deposit would otherwise be
+captured twice (cargo plus the raw bag). No schema change. `restore_from_checkpoint`
+still has no production caller, and restored seats are still not parked (a body
+awaiting reattach is simulated); both belong to the save-cut lane.
+
 **Shape.** A hybrid (Keep handoff §6, choice 1): volatile state in the bytes, and
 the digest of a tree of stored records naming every record the checkpoint binds. A
 world doesn't fit the 1 MiB cap as an image, and one digest does, at any size. The
