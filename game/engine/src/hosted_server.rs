@@ -6515,6 +6515,11 @@ impl HostedServer {
             // really there.
             if remote { self.send_back_refused_edit(bc, budget); }
             else { self.send_back_authoritative_block(bc, budget); }
+            // S11b G3a (items 2 and 4) — a Mirror bed placement refused for its room (no room for the head,
+            // or another bed already there): the client paid for it when it predicted it, so it gets it back.
+            if remote && why == EditRefusal::NoRoom && !claim {
+                self.refund_refused_bed(i, bc, tag.as_ref(), edit_hand, slot);
+            }
             // C3c-1-fix (M-4) — and a use's: tell the joiner, which undoes it
             // (its cost back, its product taken back) from its own record.
             if let Some(use_tag) = use_tag {
@@ -6643,6 +6648,23 @@ impl HostedServer {
         self.finish_edit_world(i, bc, old_block, old_meta, remote, as_use);
         if placement_free == Ok(true) && old_block != bc.new_block {
             self.send_free_placement_note(i, bc.new_block);
+        }
+    }
+
+    /// S11b G3a (items 2 and 4) — the bed of joiner `i`'s refused Mirror placement `bc` back to its client: a
+    /// plain paid placement (its placement hand, no tag, not Creative, a bed in that hand) is charged to the
+    /// server's copy as the placement would have been (`settle_joiner_placement`) and handed back by an
+    /// `InventoryGrant`, so the copy ends where it was and the client's predicted take is undone. A copy that
+    /// does not hold the bed (a modified client, drift) gets nothing back.
+    fn refund_refused_bed(&mut self, i: usize, bc: &protocol::BlockChange, tag: Option<&protocol::EditTag>, edit_hand: crate::edit_queue::Hand, slot: usize) {
+        let hand = edit_hand.held();
+        let paid = edit_hand.is_placement()
+            && tag.is_none()
+            && crate::bed::is_bed(bc.new_block)
+            && !self.server.play_mode.is_creative()
+            && crate::joiner_inventory::Hand::from_wire(hand.0, hand.1, &self.server.registry) == crate::joiner_inventory::Hand::Places(bc.new_block);
+        if paid && self.settle_joiner_placement(i, bc, slot, edit_hand.hand(), false) {
+            self.grant_to_joiner(i, [crate::item::ItemStack { item: crate::item::Item::Block(bc.new_block), count: 1 }]);
         }
     }
 

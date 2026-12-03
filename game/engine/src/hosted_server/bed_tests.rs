@@ -118,6 +118,8 @@ fn a_joiners_bed_with_no_room_on_the_server_is_refused_whole() {
         assert_eq!(j.client_cell(FOOT).0, AIR, "{mode:?}: the client's foot sent back");
         assert_eq!(j.client_cell(HEAD).0, STONE, "{mode:?}: the client's predicted head sent back");
         assert_eq!(j.server_beds(), (2, 0), "{mode:?}: nothing taken from the server's copy");
+        // S11b G3a (item 4) — and the client has its bed back: a paid Mirror placement is refunded.
+        assert_eq!(j.held(&Item::Block(BED)), 2, "{mode:?}: the client's bed comes back");
     }
 }
 
