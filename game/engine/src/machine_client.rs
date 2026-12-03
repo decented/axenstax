@@ -211,6 +211,11 @@ impl GameState {
                 self.tick_counter ^ ((x as u64) << 20) ^ y as u64,
             );
         }
+        // Tier 3 S7 (T §8) — a crew's beats: nothing at all (no ECS query) when there are none.
+        if !batch.crew_visuals.is_empty() {
+            let villagers = crate::feast::villagers_in(&self.ecs);
+            crate::crew_visuals::present(&mut self.particles, &batch.crew_visuals, &villagers, self.tick_counter);
+        }
         if batch.rack_ready {
             self.toast = Some((
                 "A seasoned log is ready on your drying rack.".to_string(),

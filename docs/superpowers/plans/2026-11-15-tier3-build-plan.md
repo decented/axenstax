@@ -221,7 +221,7 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S5 | Bloomery and the Village stage | T §5.4 | S3 | block 384, protocol 105 (`PlaceView` asks), layout revision 12 | **review** |
 | S6a | Open Plans, local seats: the world keeps a washed copy of the Plan behind every plaque; a local seat may take a copy; the licence is no longer shown | B §2 | S3 (the copy is free where Wood is free) | field 65 `plan_keep`, save footer at merge, no wire change | **review** |
 | S6b | Open Plans on the wire: the exchange carrier, a joined seat's copy, uploads, a joiner's auto-build | B §2 | S6a; its own evidence pass and plan review before any code | packet 81, `ItemAction::PlanCopy` and `PlanBuild`, protocol at merge | **review** |
-| S7 | Crews | T §8 | S5, S6b | the `crews` list S1 reserved in field 64 | check |
+| S7 | Crews | T §8 | S5 (local seats); S6b (joiners) | the `crews` list S1 reserved in field 64 | check |
 | S8 | Gas Works and the blimp | W §1, §2 | S5, S2 | blocks 386, 387, entity 40, field 66 | **review** |
 | S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8, S2 | blocks 388 to 391, field 67 | **review** |
 | S10 | Machine admin, grants, limits, approved contacts | B §7.3 to §7.5, §7.7, §7.8 | none | none (profile files, an optional system record) | **review** |
@@ -2237,7 +2237,7 @@ Plan tables: S6 becomes S6a ("field 65 `plan_keep`, save footer at merge, no wir
 S12 each move up by one, **in the plan's table and in the specs that repeat them** (W §11's blimp and Works
 fields, T §11.2's Works reference, B §3's `plan_makers` and `plan_marks`, B §5's gates), and the allocation table
 says that a `WorldSave` field's number is its merge position: a slice that lands before S6a takes 65 and S6a the
-next; S7 depends on S5 and S6b; S11 depends on S6a for its marks and files and on S6b for the one operation B §3.3
+next; S7 depends on S5 for local seats and on S6b for joiners (local seats built 2026-12-03); S11 depends on S6a for its marks and files and on S6b for the one operation B §3.3
 gives a joined player (opening a Plan file uploads its body for the host to decide), which S11 either waits for
 or leaves out of its first merge by its own decision; S18 depends on S6b; the global "web taster" line names S6b.
 The joiner rule gains: a joined seat cannot take a copy until S6b. Owner calls to list in the plan's "Owner
@@ -2245,6 +2245,8 @@ calls": whether a copied Plan may be a Save As parent (default no); the washed t
 12 MiB share.
 
 ### S7. Crews
+- [x] Local seats (2026-12-03, T §8 as built): the grant at a seat's Auto start, the pace read, the scrubs, the restore
+      filter, the panel line and toast, dust and hammer motes. Joined Crews wait for S6b.
 - [ ] The crew flag as a row in field 64's `crews` list (reserved in S1; `ConstructionAnchorData` must not grow);
       pace 4, never scaled by head count; free-class cells per T §6.2's Plan-build rule; villager site animation
       where villagers exist; works with none on a dedicated server.

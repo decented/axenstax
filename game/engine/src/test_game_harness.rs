@@ -266,6 +266,9 @@ mod tests {
     #[path = "sim_machines.rs"]
     mod sim_machines;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "crews.rs"]
+    mod crews;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "growth_reload.rs"]
     mod growth_reload;
     #[cfg(not(target_arch = "wasm32"))]
@@ -4237,6 +4240,9 @@ mod tests {
         hg.state.choose_auto_build(0, &plan, anchor, 0);
         assert_eq!(toast_text(&hg).as_deref(), Some(crate::remote_mobs::JOINED_AUTO_BUILD_TOAST));
         assert!(hg.state.world.construction_anchors.is_empty(), "no build started");
+        // Tier 3 S7 — and no crew row, and no crew line on the panel (joined Crews wait for S6b).
+        assert!(hg.state.world.places.crews.is_empty(), "no crew row");
+        assert_eq!(hg.state.build_choice_crew_line(0, anchor), None);
         assert_eq!(hg.state.world.get_block(anchor[0], anchor[1], anchor[2]), blocks_before);
         assert!(hg.state.players[0].pending_build_choice.is_some(), "the panel stays for Guided");
         assert_eq!(hg.state.joiner_actions.len(), 0);

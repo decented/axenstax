@@ -406,3 +406,104 @@ fn a_full_batch_holds_the_last_keg_back_with_its_lighter_row() {
     assert!(next.facts().iter().any(|f| matches!(f, MachineFact::Keg { pos, .. } if *pos == kegs[2])), "it goes next pass");
     assert!(world.places.lighters.is_empty(), "and its row is taken with it");
 }
+
+// ── Tier 3 S7 (T §8, test T10): a crew's beat in the outbox ──────────
+
+/// A Survival build of the 3 x 3 stone Plan at `pos` with its nine stone locked, a crew row, at pace 2, and its
+/// floor and columns in.
+fn crew_site(world: &mut World, pos: Cell) {
+    world.pace = 2;
+    for dx in 0..3 {
+        for dz in 0..3 {
+            world.set_block(pos.0 + dx, pos.1, pos.2 + dz, block::STONE);
+        }
+    }
+    let mut data = anchor(pos);
+    data.is_creative_build = false;
+    data.locked_materials = vec![crate::item::ItemStack::new_block(block::STONE, 9)];
+    world.construction_anchors.insert(pos, data);
+    world.places.crews.insert(pos);
+}
+
+#[test]
+fn a_crews_stamp_is_one_record_naming_its_last_cell_and_the_final_beat_shows() {
+    let mut world = World::new();
+    let pos = (0, 64, 0);
+    crew_site(&mut world, pos);
+    let mut batch = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut batch);
+    assert_eq!(world.construction_anchors[&pos].placed_index, 4, "the crew's pace");
+    assert_eq!(batch.crew_visuals, vec![CrewVisual { anchor: pos, cell: (1, 65, 0) }], "one record, the beat's last stamp");
+    // The beat that finishes the build (cells 8 and 9 of 9) shows too, recorded before the completion.
+    step_world(&mut world, &mut MachineBatch::reserve(true).unwrap());
+    let mut last = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut last);
+    assert!(!world.construction_anchors.contains_key(&pos), "completed");
+    assert!(last.building_completed);
+    assert_eq!(last.crew_visuals, vec![CrewVisual { anchor: pos, cell: (2, 65, 2) }], "the final beat's record");
+}
+
+#[test]
+fn a_crews_beat_that_settles_or_skips_records_nothing() {
+    // Settled: every cell of the first beat already stands as designed and the lock is empty (presettled), so
+    // nothing new is stamped.
+    let mut world = World::new();
+    let pos = (0, 64, 0);
+    crew_site(&mut world, pos);
+    for (dx, dz) in [(0, 0), (0, 1), (0, 2), (1, 0)] {
+        world.place_player_block(dx, 65, dz, block::STONE);
+    }
+    let mut batch = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut batch);
+    assert_eq!(world.construction_anchors[&pos].placed_index, 4, "four settled");
+    assert!(batch.crew_visuals.is_empty(), "a settlement is no stamp");
+    // Skipped: nothing locked and nothing free (no Place), so every cell is skipped.
+    let mut world = World::new();
+    crew_site(&mut world, pos);
+    world.construction_anchors.get_mut(&pos).unwrap().locked_materials.clear();
+    let mut batch = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut batch);
+    assert_eq!(world.construction_anchors[&pos].placed_index, 4, "four skipped");
+    assert!(batch.crew_visuals.is_empty(), "a skip is no stamp");
+    // And an ordinary build's stamps are no crew's.
+    let mut world = World::new();
+    crew_site(&mut world, pos);
+    world.places.crews.clear();
+    let mut batch = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut batch);
+    assert_eq!(world.construction_anchors[&pos].placed_index, 2);
+    assert!(batch.crew_visuals.is_empty());
+}
+
+#[test]
+fn the_dedicated_route_carries_no_crew_record_and_a_full_outbox_never_holds_a_stamp() {
+    let pos = (0, 64, 0);
+    let mut world = World::new();
+    crew_site(&mut world, pos);
+    let mut dedicated = MachineBatch::reserve(false).unwrap();
+    step_world(&mut world, &mut dedicated);
+    assert_eq!(world.construction_anchors[&pos].placed_index, 4, "real stamps at the crew's pace");
+    assert!(dedicated.crew_visuals.is_empty() && dedicated.crew_visuals.capacity() == 0, "no local delivery, no record");
+    // More crews than the outbox holds: the first MAX_VISUALS in cell order are shown, every build advances.
+    let mut world = World::new();
+    let sites: Vec<Cell> = (0..MAX_VISUALS as i32 + 3).map(|i| (20 * i, 64, 0)).collect();
+    for &s in &sites {
+        crew_site(&mut world, s);
+    }
+    let mut batch = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut batch);
+    assert_eq!(batch.crew_visuals.len(), MAX_VISUALS, "full");
+    assert_eq!(batch.crew_visuals.iter().map(|v| v.anchor).collect::<Vec<_>>(), sites[..MAX_VISUALS].to_vec());
+    assert!(sites.iter().all(|s| world.construction_anchors[s].placed_index == 4), "the world still advances");
+    assert!(batch.owned_bytes() <= MAX_MACHINE_BYTES);
+}
+
+#[test]
+fn the_crew_records_capacity_is_charged_to_the_outbox() {
+    let mut batch = MachineBatch::reserve(true).unwrap();
+    assert!(batch.crew_visuals.capacity() >= MAX_VISUALS, "reserved up front");
+    let before = batch.owned_bytes();
+    batch.crew_visuals = Vec::with_capacity(MAX_MACHINE_BYTES / std::mem::size_of::<CrewVisual>() + 1);
+    assert!(batch.owned_bytes() > MAX_MACHINE_BYTES, "capacity is charged even with length zero");
+    assert!(batch.owned_bytes() > before);
+}
