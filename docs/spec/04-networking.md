@@ -5194,6 +5194,17 @@ and the recipient both resume.
 
 The `RemoteClient` struct (holding the QUIC connection) was initially created as a local variable inside the Join menu handler's `match` arm. When the match arm ended, the variable was dropped, and QUIC's Drop impl closed the connection instantly. Connection handles must be stored in `GameState` (e.g., `remote_client: Option<RemoteClient>`) so they live as long as the game session.
 
+**5. A joined client's personal-state deadline is wall-clock; tests get a longer one (2026-12-03, Tier 3 S11b G2).**
+
+A joined client that has not received and applied its first personal snapshot within
+`personal_inbox::PERSONAL_DEADLINE` fails the join ("Personal state wasn't received and applied in time.",
+`RemoteClient` connection state `Failed`). In release builds that is **30 s** (`RELEASE_PERSONAL_DEADLINE`,
+pinned by `personal_inbox::tests::the_release_personal_deadline_is_thirty_seconds`). Under `cfg(test)` only it is
+**150 s** (`TEST_PERSONAL_DEADLINE`): the GPU harness's Gate crossing tests (`test_game_harness/tests/gate_crossing.rs`)
+run a far host and a joined client in one process, and on a loaded machine the first snapshot can take longer than
+30 s of wall clock, which failed the join and flaked the test at its own 90 s `until`. Release behaviour is unchanged;
+a test that wants the deadline itself must not assume 30 s.
+
 ---
 
 ## Appendix A: Packet Header Quick Reference

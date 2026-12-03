@@ -68,6 +68,16 @@ pub(crate) fn acknowledgement_parts(
     }
 }
 
+/// How long a joined client waits, by the wall clock, to receive and apply its first personal state before the
+/// join fails ("Personal state wasn't received and applied in time."). Spec 04, Implementation Pitfalls 5.
+pub(crate) const RELEASE_PERSONAL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+/// The same in test builds only (S11b G2): the GPU harness runs a far host and a joined client in one process,
+/// and a loaded machine can take longer than 30 s of wall clock to get there. Never used by a release build.
+pub(crate) const TEST_PERSONAL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(150);
+/// The deadline [`Inbox::timed_out`] applies: the release one, except under `cfg(test)`.
+pub(crate) const PERSONAL_DEADLINE: std::time::Duration =
+    if cfg!(test) { TEST_PERSONAL_DEADLINE } else { RELEASE_PERSONAL_DEADLINE };
+
 pub(crate) struct Inbox {
     #[cfg(any(test, not(target_arch = "wasm32")))]
     origin: std::sync::Arc<()>,
@@ -127,7 +137,7 @@ impl Inbox {
         Ok(())
     }
     pub fn timed_out(&self) -> bool {
-        !self.initialised() && self.started.elapsed() >= std::time::Duration::from_secs(30)
+        !self.initialised() && self.started.elapsed() >= PERSONAL_DEADLINE
     }
     pub fn initialised(&self) -> bool {
         self.last.is_some()
@@ -225,6 +235,24 @@ impl crate::GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// S11b G2 — a test build (one process running a far host and a joined client, on a loaded machine) waits
+    /// longer than release's 30 s of wall clock for a joined client's first personal state, so the Gate GPU tests
+    /// do not flake on it; it still gives up in the end.
+    #[test]
+    fn the_release_personal_deadline_is_thirty_seconds() {
+        assert_eq!(RELEASE_PERSONAL_DEADLINE, std::time::Duration::from_secs(30));
+        assert_eq!(PERSONAL_DEADLINE, TEST_PERSONAL_DEADLINE, "a test build waits the test deadline");
+    }
+
+    #[test]
+    fn a_test_build_waits_longer_than_thirty_seconds_for_personal_state() {
+        let mut inbox = Inbox::new([7; 16], 0);
+        inbox.started = web_time::Instant::now() - std::time::Duration::from_secs(31);
+        assert!(!inbox.timed_out(), "a test build gave up on personal state after 31 s");
+        inbox.started = web_time::Instant::now() - std::time::Duration::from_secs(151);
+        assert!(inbox.timed_out(), "a test build never gives up");
+    }
     #[test]
     fn d2c3_portable_personal_ack_preserves_exact_snapshot_bytes_and_sha256() {
         // Pin the established wire layout independently of the native proof
