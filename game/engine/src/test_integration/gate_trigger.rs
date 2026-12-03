@@ -647,3 +647,83 @@ fn a_second_screen_seat_rides_out_nowhere() {
         host.ecs.despawn(cart).unwrap();
     }
 }
+
+/// What a rider's client has been sent since the last read: its rides (packet 84) and its GateState
+/// packets (83), each kept in `states` so the client's own map can read the lamp.
+fn read_rider(client: &ChannelClientTransport, states: &mut Vec<crate::gates_wire::GateStatePacket>) -> Vec<Cell> {
+    let mut entered = Vec::new();
+    while let Some(pkt) = client.try_recv_from_server() {
+        match protocol::deserialize_header(&pkt) {
+            Some((PacketType::GateEntered, body)) => {
+                entered.push(protocol::safe_deserialize::<crate::gates_wire::GateEnteredPacket>(body).unwrap().keystone())
+            }
+            Some((PacketType::GateState, body)) => states.push(protocol::safe_deserialize(body).expect("a GateState decodes")),
+            _ => {}
+        }
+    }
+    entered
+}
+
+/// The lamp at `cell` as the client's own map reads the GateState packets it was sent.
+fn lamp_told(states: &[crate::gates_wire::GateStatePacket], cell: Cell) -> (gates::Lamp, bool) {
+    let mut m = crate::gates_wire::RemoteGates::default();
+    for p in states {
+        m.receive(p.clone());
+    }
+    m.at(cell)
+}
+
+/// S11b G3a (S12a-04, packets 83 and 84) — the lamp a seated rider is told and the notice of its ride are
+/// judged on the host's book as its files hold it NOW, as D6 judges a join: the host's book on disk (an install
+/// store on a temporary root) demotes the rider (Kin to Ken) after the last push and before the next, and the
+/// rider is told the lamp `Lit` (not for them) on the next beat and nothing of its next ride. The control:
+/// with the files as pushed, `LitForYou`, and its ride told once.
+#[test]
+fn a_revoke_on_disk_not_yet_pushed_darkens_the_lamp_and_silences_the_ride() {
+    use crate::gates::Lamp;
+    let _g = WorldsRootGuard::new("gate-trigger-revoked-on-disk");
+    let (mut hs, mut host) = start_lent("gate-trigger-revoked-on-disk");
+    let buffer = (30, 120, -13);
+    let keystone = build_arch(&mut host.world, buffer);
+    let root = std::env::temp_dir().join(format!("axenstax-revoked-on-disk-{:?}", std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let stores = crate::persona_store::Stores::install_at(root.clone());
+    let mirror = stores.contacts_mirror().expect("the install store has a mirror");
+    std::fs::create_dir_all(mirror.parent().unwrap()).unwrap();
+    let book = [contact(RIDER, Tier::Kin)];
+    crate::contacts::save_mirror(&mirror, &book).expect("write the host's book");
+    hs.book_source = crate::persona_store::BookSource::Install(root.clone());
+    push(&mut hs, &book, known());
+    // The host's files are read for real (the household given, so no other test's counts).
+    hs.set_line_reader_for_test(Box::new(|source| {
+        crate::gates_host::read_line_contacts_with(source, &crate::online_admission::Approvals::NotNeeded)
+    }));
+    let (rider, out) = join(&mut hs, &mut host, RIDER, 1, false);
+    let slot = out.seated().slot();
+    hs.hold_column_for_test(slot, (keystone.0.div_euclid(16), keystone.2.div_euclid(16)));
+    // The line is set once the rider is seated, so the lamp reaches it as a change on the beat (the join's own
+    // snapshot is read by the join).
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let mut states = Vec::new();
+    for _ in 0..25 {
+        host.lend_tick(&mut hs);
+    }
+    let _ = read_rider(&rider, &mut states);
+    assert_eq!(lamp_told(&states, keystone), (Lamp::LitForYou, true), "control: the line names a current contact");
+    let cart = joiner_rides(&mut hs, &mut host, slot, buffer);
+    host.ecs.despawn(cart).unwrap();
+    assert_eq!(read_rider(&rider, &mut states), vec![keystone], "control: its ride is told once");
+
+    // Demoted on disk, not pushed.
+    crate::contacts::save_mirror(&mirror, &[contact(RIDER, Tier::Ken)]).expect("the host's book changes on disk");
+    assert!(hs.line_contacts_for_test().holds(&super::gate_join::persona_of(RIDER)), "the last push still counts them");
+    for _ in 0..25 {
+        host.lend_tick(&mut hs);
+    }
+    let _ = read_rider(&rider, &mut states);
+    assert_eq!(lamp_told(&states, keystone), (Lamp::Lit, true), "the lamp is no longer lit for them");
+    joiner_rides(&mut hs, &mut host, slot, buffer);
+    let told = read_rider(&rider, &mut states);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(told.is_empty(), "a ride after the revoke is told nothing: {told:?}");
+}

@@ -27,8 +27,14 @@ pub fn line_contacts(book: &[Contact], blocked: &[[u8; 32]], approvals: &Approva
 /// the household's approvals for the persona signed in. Signet blocks that cannot be read count nobody
 /// (R-J1b-2), as a push does. D6 reads it at a Gate join (`HostedServer::gate_line_for`).
 pub fn read_line_contacts(source: &crate::persona_store::BookSource) -> LineContacts {
+    read_line_contacts_with(source, &crate::persona_gate::approvals_now())
+}
+
+/// [`read_line_contacts`] with the household's approvals given (a test gives them, so no other test's
+/// household counts; the book and its blocks are still read from `source`'s files).
+pub fn read_line_contacts_with(source: &crate::persona_store::BookSource, approvals: &Approvals) -> LineContacts {
     match crate::contacts::load_book_with_blocks(&source.stores()) {
-        (book, SignetBlocks::Known(blocked)) => line_contacts(&book, &blocked, &crate::persona_gate::approvals_now()),
+        (book, SignetBlocks::Known(blocked)) => line_contacts(&book, &blocked, approvals),
         (_, SignetBlocks::Unreadable) => LineContacts::default(),
     }
 }

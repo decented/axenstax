@@ -2111,6 +2111,22 @@ impl HostedServer {
         self.line_contacts = contacts;
     }
 
+    /// S11b (S12a-04), G3a — the host's Kin/Kith list a line is judged on NOW: the list the game loop last
+    /// pushed, narrowed to who the host's files still count (`line_reader`: the book, the Signet blocks and
+    /// the household's approvals). D6 seats a Gate join on it, and the lamp a joiner is told (packet 83) and
+    /// a rider's ride notice (packet 84) are judged on it, so a revoke not yet pushed takes effect at once.
+    /// Reads the files: callers ask only when a line is to be judged.
+    fn current_line_contacts(&self) -> crate::gates::LineContacts {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.line_contacts.both(&(self.line_reader)(&self.book_source))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.line_contacts.clone()
+        }
+    }
+
     /// Replace who is blocked, leaving the rest of the policy as it is. For a
     /// host with no contacts gate ("Host Game"), whose blocks are all that a
     /// contacts sync can change. Native-only.
@@ -8132,6 +8148,9 @@ impl HostedServer {
         // rider alone, or to nobody.
         #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
         let gate_rides = std::mem::take(&mut self.server.gate_rides);
+        // S11b G3a (S12a-04) — the host's list now (`current_line_contacts`, a read of its files), read at
+        // most once a tick and only when a lamp or a ride is to be judged.
+        let mut lines_now: Option<crate::gates::LineContacts> = None;
         for i in 0..self.transports.len() {
             if !self.handshake_done[i] || self.disconnected[i] {
                 continue;
@@ -8296,12 +8315,18 @@ impl HostedServer {
                 // Local seats read the world's lines themselves and are sent none.
                 let viewer = self.server.players[i].verified_pubkey;
                 let honours = self.honours_lines();
+                let judged = honours && !self.server.world.gates.is_empty() && self.gate_sent[i].due(self.server_tick);
+                let contacts = if judged {
+                    lines_now.get_or_insert_with(|| self.current_line_contacts()).clone()
+                } else {
+                    crate::gates::LineContacts::default()
+                };
                 let planned = self.gate_sent[i].plan(
                     self.server_tick,
                     &self.server.world,
                     self.chunk_pushes[i].sent_columns().map(|(cx, cz, _)| (cx, cz)),
                     viewer.as_ref(),
-                    &self.line_contacts,
+                    &contacts,
                     honours,
                 );
                 for packet in planned {
@@ -8315,7 +8340,7 @@ impl HostedServer {
             // Tier 3 S12a (D3, D5, D11) — and its own rides into the working arch's buffer after a full
             // run-up (packet 84), only while the line there names it (`gate_join`). Native only (J4).
             #[cfg(not(target_arch = "wasm32"))]
-            self.send_gate_rides(i, &gate_rides);
+            self.send_gate_rides(i, &gate_rides, &mut lines_now);
         }
     }
 

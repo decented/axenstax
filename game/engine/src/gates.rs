@@ -128,6 +128,12 @@ impl LineContacts {
     pub fn holds(&self, persona: &Persona) -> bool {
         self.0.binary_search(persona).is_ok()
     }
+
+    /// S11b G3a (S12a-04) — who is on both lists (the last push and the host's files read now).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn both(&self, other: &LineContacts) -> LineContacts {
+        LineContacts(self.0.iter().filter(|p| other.holds(p)).copied().collect())
+    }
 }
 
 /// D13 — the authority's setter: `seat` sets the line at `cell` to `destination`. Only the host's own seat

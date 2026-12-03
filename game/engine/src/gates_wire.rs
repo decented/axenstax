@@ -121,6 +121,13 @@ pub struct GateSent {
 }
 
 impl GateSent {
+    /// S11b G3a (S12a-04) — whether [`Self::plan`] at `tick` would look at the lines at all (the
+    /// connection's snapshot is not sent yet, or it is the beat), so the caller reads the host's current
+    /// list only then.
+    pub fn due(&self, tick: u64) -> bool {
+        !self.snapshot_sent || tick.is_multiple_of(BEAT_TICKS)
+    }
+
     /// This tick's packets for the joiner, in `seq` order (none when nothing is due or changed).
     ///
     /// `held`: every column the joiner has been pushed; interest is the lines in them. The first packet of

@@ -659,7 +659,10 @@ fn no_viewer_receives_a_persona_key_or_pet_name() {
     let full_book = vec![book_row(ALICE, 1), book_row(BRAN, 2), book_row(p1, 3), book_row(p2, 4), book_row(p3, 5)];
     let push = |hs: &mut HostedServer, book: &[crate::contacts::Contact]| {
         let nobody_blocked = crate::contacts::SignetBlocks::Known(Vec::new());
-        crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &nobody_blocked, &NOT_NEEDED)
+        crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &nobody_blocked, &NOT_NEEDED);
+        // The host's files say what it pushed (S11b G3a: the lamps are judged on them too).
+        let files = hs.line_contacts_for_test().clone();
+        hs.set_line_reader_for_test(Box::new(move |_| files.clone()));
     };
     push(&mut hs, &full_book);
     assert!(hs.line_contacts_for_test().holds(&p1) && hs.line_contacts_for_test().holds(&ALICE));
