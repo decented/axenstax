@@ -519,7 +519,7 @@ fn read_input(r: &mut Reader<'_>) -> Result<QueuedInput, Malformed> {
     let pitch = r.f32()?;
     // Tier 3 S8g-2 (fix round, A17) — network intake drops an input whose look is not a number, so
     // no queued input holds one; a checkpoint that says otherwise is not one this server wrote.
-    if false /* RED STUB */ {
+    if !yaw.is_finite() || !pitch.is_finite() {
         return Err(Malformed("a queued look that is not a number"));
     }
     let health_delta = r.f32()?;

@@ -3989,7 +3989,7 @@ impl HostedServer {
                 // Tier 3 S8g-2 (fix round, B3) — Creative pays nothing, but a never-believed item
                 // (a Grappling Hook) is still checked against the copy: no claimed hook goes into a
                 // frame (and out again as a real pickup) without one in hand.
-                let Some(item) = held.as_ref().filter(|it| u.pay > 0 && !creative /* RED STUB */) else {
+                let Some(item) = held.as_ref().filter(|it| u.pay > 0 && (!creative || crate::window_ops::never_believed(it))) else {
                     return Ok(());
                 };
                 let checked = if creative { crate::window_ops::pay_short(sp, item, u32::from(u.pay)) } else { 0 };
@@ -4562,7 +4562,9 @@ impl HostedServer {
         sp.possession.drop_believed = sp.possession.drop_believed.saturating_add(short);
         // Tier 3 S8g-2 (fix round, B2) — a Q-drop is a commit of the raw window: it can change
         // which hook a waiting payment takes, and so the effective off-hand.
-        let served = crate::item_actions::serve_drop(sp, slot, held); // RED STUB: not watched
+        let watch = sp.hook_watch();
+        let served = crate::item_actions::serve_drop(sp, slot, held);
+        sp.hands_committed(watch);
         let Some(drop) = served else { return };
         sp.possession.drops = sp.possession.drops.saturating_add(1);
         let (pos, velocity) = crate::entity::q_drop_launch(drop.eye, drop.forward);

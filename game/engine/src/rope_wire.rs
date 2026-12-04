@@ -180,7 +180,7 @@ pub fn decode_state(payload: &[u8], log: &mut IntakeLog) -> Result<StateUpdatePa
             log.undecodable = true;
             log::warn!("a state update failed to decode; no peer rope is drawn until the next valid list");
         }
-        PeerIntake::Unchanged // RED STUB
+        PeerIntake::Invalid
     })
 }
 

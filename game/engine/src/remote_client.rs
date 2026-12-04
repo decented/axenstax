@@ -1346,7 +1346,7 @@ impl RemoteClient {
                         // the peer ropes, as an invalid list does.
                         let decoded = crate::rope_wire::decode_state(payload, &mut self.rope_log);
                         if let Err(clear) = &decoded {
-                            let _ = clear; // RED STUB
+                            self.pending_peer_ropes.merge(clear.clone());
                         }
                         if let Ok(mut state) = decoded {
                             // Deltas accumulate — see the pending_* field docs.

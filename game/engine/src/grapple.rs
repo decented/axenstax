@@ -222,8 +222,7 @@ pub fn breaks(stretch: f32) -> bool {
 /// fresh input; it never attaches. A client that names a later epoch than the server's has no
 /// such body either. A lie gains nothing: the same client could simply fire again.
 pub fn shot_for_body(authored: u32, current: u32) -> bool {
-    let _ = (authored, current);
-    true // RED STUB
+    authored == current
 }
 
 /// Is `item` a grappling hook?
