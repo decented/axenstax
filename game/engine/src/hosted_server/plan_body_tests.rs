@@ -674,3 +674,6 @@ mod take;
 
 #[path = "plan_body_fix_tests.rs"]
 mod fixes;
+
+#[path = "plan_read_client_tests.rs"]
+mod client;

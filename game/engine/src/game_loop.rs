@@ -24364,6 +24364,9 @@ impl super::GameState {
         let mut pending_chat: Vec<crate::protocol::ChatDeliverPacket> = Vec::new();
         if let Some(ref mut client) = self.remote_client {
             client.poll();
+            // Tier 3 S6b-1 (B5) — a Plan read lives only while seat 0's window is open at its plaque.
+            #[cfg(not(target_arch = "wasm32"))]
+            client.plan_read_frame(self.players.first().and_then(|p| p.pending_plaque).map(|c| [c.0, c.1, c.2]));
             my_idx = client.player_index().unwrap_or(0);
             // Take queued data out of client (moves ownership, no borrow held)
             client_chunks = std::mem::take(&mut client.chunk_queue);

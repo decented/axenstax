@@ -648,6 +648,9 @@ mod lan_ui;
 // Tier 3 S10a (G4b-1): the hosting panel's page (Spec B §7.7). Native only.
 mod hosting_panel;
 mod remote_client;
+// Tier 3 S6b-1 (B5) — a joined seat's read of a plaque's Plan (packet 81). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_copy_client;
 mod remote_entities;
 mod entity_broadcast;
 mod remote_mobs;
