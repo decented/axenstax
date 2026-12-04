@@ -331,15 +331,16 @@ impl HostedServer {
         self.plan_bodies.fifo.push_back(Read { slot: i, who, seq: req.seq, cell: req.cell, queued_at: now });
     }
 
-    /// Codex review of B1 to B3, fix 1, with the fix round of the B4-B9 review — slot `i` acks a chunk (the
-    /// client acks on receipt). Only the oldest chunk this connection still owes an ack for gives back its
-    /// credit, whatever read it was and whether that read has ended: a repeat, an ack out of order, for another
-    /// read or for a chunk not sent adds nothing, so the owed bytes never fall below what is really in flight.
+    /// Codex review of B1 to B3, fix 1, with both fix rounds — slot `i` acks a chunk (the client acks on receipt).
+    /// Acks are cumulative over the chunks this connection still owes, oldest first, whatever read they were and
+    /// whether it has ended: an ack naming an owed chunk gives back the credit of it and of every chunk owed before
+    /// it (a lost ack is covered by a later one, fix round 2); an ack naming no owed chunk (a repeat, another
+    /// read's, a chunk not sent) gives back nothing. An ack checks order only: it does not prove receipt.
     pub(super) fn handle_plan_body_ack(&mut self, i: usize, ack: &PlanBodyAck) {
         let Some(who) = self.plan_who(i) else { return };
         let Some(seat) = self.plan_bodies.seats.get_mut(&i).filter(|s| s.attach_gen == who.attach_gen) else { return };
-        if seat.owed.front().is_some_and(|&(seq, index, _)| seq == ack.seq && index == ack.index) {
-            seat.owed.pop_front();
+        if let Some(at) = seat.owed.iter().position(|&(seq, index, _)| seq == ack.seq && index == ack.index) {
+            seat.owed.drain(..=at);
         }
     }
 
