@@ -225,6 +225,35 @@ fn an_aborted_handover_keeps_read_numbers_and_the_read_bucket() {
     assert_eq!(nones(&a.take()), vec![(next, NoBody::Busy)], "the bucket did not fill again");
 }
 
+// ── Fix 3: a held refusal is the current read's ───────────────────────────────────────────────
+
+/// Read 1 streams; read 2 is refused Busy while the queue is full (held); the plaque breaks, which stops read 1
+/// while the queue is still full. Read 1's refusal must not replace read 2's: once the queue drains the client
+/// hears of read 2, the one it waits on.
+#[test]
+fn an_older_reads_refusal_never_replaces_the_current_reads_held_one() {
+    let (_g, mut hs, mut a, cell, _) = setup("held-current", &typed_plan(BIG));
+    let slot = a.j.slot;
+    let queued = Arc::new(AtomicUsize::new(0));
+    let inner = std::mem::replace(&mut hs.transports[slot], Box::new(crate::transport::ClosedTransport));
+    hs.transports[slot] = Box::new(Slow { inner, queued: queued.clone() });
+    let first = a.read(cell);
+    run(&mut hs, &mut [&mut a], 2);
+    assert!(hs.plan_sending(slot));
+    queued.store(QUEUE_HEADROOM, Ordering::Relaxed);
+    let second = a.read(cell);
+    run(&mut hs, &mut [&mut a], 1);
+    hs.server.world.set_block(cell.0, cell.1, cell.2, crate::block::AIR);
+    run(&mut hs, &mut [&mut a], 1);
+    assert!(!hs.plan_sending(slot), "read 1 stopped");
+    let _ = a.take();
+    queued.store(0, Ordering::Relaxed);
+    run(&mut hs, &mut [&mut a], 2);
+    let told = nones(&a.take());
+    assert!(told.contains(&(second, NoBody::Busy)), "the current read is answered: {told:?}");
+    assert!(!told.iter().any(|&(s, _)| s == first), "read 1 is superseded, its answer not held: {told:?}");
+}
+
 // Fix 1's wire: an ack is six bytes and is never taken for a read, nor a read for an ack.
 #[test]
 fn an_ack_and_a_read_are_told_apart_by_their_length() {
