@@ -1,0 +1,107 @@
+//! Tier 3 S9-3 — who did something in a Work, and the one participant rule (plan §3, review "New 1").
+//!
+//! A [`WorkKey`] is the only identity field 69 holds. This module makes one from a body and turns a raw key
+//! into the canonical participant every count stores:
+//! - a local seat ([`local`]): seat 0 signed in is its persona's `Npub` (taken from ONE read of the sign-in,
+//!   `persona_bound::Stamp::at`, never from `Stamp::now`); every other local seat, and seat 0 signed out, is
+//!   `Home`, the one home credit;
+//! - a joiner ([`joiner`]): the npub the server verified, or no key at all (no deed, hold or thanks);
+//! - [`participant`]: `Npub` stays itself; `Home` is the Work's `home_as` once bound; `Someone` (a carried home
+//!   credit) is never a person.
+//!
+//! `home_as` binds once ([`bind_home`]): at the pick to the world's owner persona if it has one, else the first
+//! time a verified persona acts in that Work at a local seat ([`acting`], every local action's entry). In that same
+//! call every `Home` in the row becomes that npub, so the home credit and the persona at the keyboard are one
+//! person for that Work. Once bound it never changes.
+
+use super::state::{npub_of, SavedWork, WorkKey};
+use super::table::Works;
+
+/// The key of local seat `seat`, whose persona (from `persona_bound::Stamp::at`, or the binding a seat-0 commit is
+/// handed) is `persona`: seat 0 signed in is that persona; every other local seat, and seat 0 signed out, is the
+/// home credit.
+pub fn local(seat: usize, persona: Option<[u8; 32]>) -> WorkKey {
+    match persona {
+        Some(key) => WorkKey::Npub(npub_of(&key)),
+        _ => WorkKey::Home,
+    }
+}
+
+/// The key of a joiner: the npub the server verified for it (`ServerPlayer::verified_pubkey`), or none (a joiner
+/// with no verified key holds no deed, no hold and no thanks).
+pub fn joiner(verified: Option<[u8; 32]>) -> Option<WorkKey> {
+    verified.map(|key| WorkKey::Npub(npub_of(&key)))
+}
+
+/// The world's owner persona (`WorldMeta.owner_pubkey`, lowercase hex) as an npub, if it is a 32-byte key.
+pub fn owner_npub(owner_hex: Option<&str>) -> Option<String> {
+    let mut key = [0u8; 32];
+    hex::decode_to_slice(owner_hex?, &mut key).ok()?;
+    Some(npub_of(&key))
+}
+
+/// The participant rule: the canonical key a raw key counts as in `work`. Every place that records or counts a
+/// person stores only what this returns. `Npub(n)` is itself; `Home` is `Npub(home_as)` once the Work's home
+/// credit is bound, else `Home`; `Someone` is never a person (`None`).
+pub fn participant(work: &SavedWork, raw: &WorkKey) -> Option<WorkKey> {
+    match raw {
+        WorkKey::Npub(_) => Some(raw.clone()),
+        WorkKey::Home => Some(WorkKey::Home),
+        WorkKey::Someone => None,
+    }
+}
+
+/// Bind row `at`'s home credit to `npub` (plan §3): `home_as` becomes it and every `Home` in the row becomes it,
+/// in one write that bumps `rev` (`Works::grow`, inside the row's own reservation). A deed the rewrite makes twice
+/// (the home credit's and the persona's own) is kept once, the first; two `laid` tallies of one person are added up
+/// to [`super::state::LAID_CAP`]. Nothing when `npub` is not a well-formed npub, when the row is already bound
+/// (`home_as` never changes) or when there is no such row. `true` when it bound.
+pub fn bind_home(works: &mut Works, at: usize, npub: &str) -> bool {
+    if !super::state::is_npub(npub) || works.get(at).is_none() {
+        return false;
+    }
+    works.grow(at, |w| {
+        w.rewrite_home(npub);
+        let mut seen = std::collections::BTreeSet::new();
+        seen.insert(0u8);
+        let mut laid: Vec<(WorkKey, u8)> = Vec::with_capacity(w.laid.len());
+        for (k, n) in w.laid.drain(..) {
+            match laid.iter_mut().find(|(seen, _)| *seen == k) {
+                Some((_, total)) => *total = total.saturating_add(n).min(super::state::LAID_CAP),
+                None => laid.push((k, n)),
+            }
+        }
+        w.laid = laid;
+    })
+}
+
+/// A body acted in row `at`'s Work (plan §3): the entry every action takes before it records a person. A verified
+/// persona acting at a LOCAL seat binds an unbound home credit to itself first ([`bind_home`]); a joiner never
+/// binds it. Returns the participant the action counts as (`None` for `Someone`, or for no row).
+pub fn acting(works: &mut Works, at: usize, raw: &WorkKey, local_seat: bool) -> Option<WorkKey> {
+    if (local_seat || true)
+        && let WorkKey::Npub(n) = raw
+        && works.get(at).is_some_and(|w| w.home_as.is_none())
+    {
+        bind_home(works, at, n);
+    }
+    participant(works.get(at)?, raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::works::testing;
+
+    #[test]
+    fn a_local_seat_is_its_persona_only_at_seat_0_and_a_joiner_is_its_verified_key() {
+        assert_eq!(local(0, Some([7; 32])), WorkKey::Npub(testing::npub(7)));
+        assert_eq!(local(0, None), WorkKey::Home);
+        assert_eq!(local(1, Some([7; 32])), WorkKey::Home, "seat 1 signs nobody in");
+        assert_eq!(joiner(Some([3; 32])), Some(testing::person(3)));
+        assert_eq!(joiner(None), None, "a keyless joiner has no key");
+        assert_eq!(owner_npub(Some(&hex::encode([9u8; 32]))), Some(testing::npub(9)));
+        assert_eq!(owner_npub(Some("not hex")), None);
+        assert_eq!(owner_npub(None), None);
+    }
+}

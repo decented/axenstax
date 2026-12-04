@@ -28,7 +28,7 @@ pub(crate) fn drawn(asks: [u8; 3], closed: u16, board: &SiteBoard, read_only: bo
     let mut out = None;
     for _ in 0..2 {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            out = Some(crate::site_board_ui::draw_site_board_ui_measured(ctx, &seat, 0, board, asks, closed, read_only));
+            out = Some(crate::site_board_ui::draw_site_board_ui_measured(ctx, &seat, 0, board, asks, closed, &[], read_only));
         });
     }
     out.expect("drawn")

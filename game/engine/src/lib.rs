@@ -356,6 +356,8 @@ mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been buil
 mod plan_maker_game; // Tier 3 S11 H2 — the plaque and inspect windows' maker lines, "Show this is mine" and "Name your copy" for a local seat.
 mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
+mod works_game; // Tier 3 S9-3 — the Foundation Stone window's game half: open, hold, pick, close.
+mod works_ui; // Tier 3 S9-3 — the Foundation Stone window (egui).
 pub mod works; // Tier 3 S9 — Great Works: the blocks' rules (keyed, never an item, joined refusals), the definitions and stage Plans (S9-1).
 pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).
 mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-J3b2-3): Dark, Lit, LitForYou; no block light.
@@ -1827,6 +1829,8 @@ pub(crate) struct GameState {
     /// Tier 3 S11 H3b-2 — the Plan file actions: the world visit, what a picker's worker sees, the picker in flight.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plan_files: crate::plan_file_game::PlanFiles,
+    /// Tier 3 S9-3 — the Great Works windows' world visit and opening counter (`works_game`).
+    pub(crate) works_windows: crate::works_game::WorksWindows,
     /// Tier 3 S11 H4 (decision 11) — the host's `plans_from_outside`: who may open a Plan file or draw from
     /// their folio here. A runtime choice set on the hosting panel (default `anyone` on a home host), never
     /// world state; handed to the world's authority each tick as `standing_deeds` is.
@@ -2649,6 +2653,7 @@ impl GameState {
             pending_skin_save_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             plan_files: Default::default(),
+            works_windows: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plans_from_outside: crate::plans_from_outside::PlansFromOutside::HOME,
             #[cfg(not(target_arch = "wasm32"))]

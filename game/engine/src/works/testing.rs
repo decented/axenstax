@@ -4,29 +4,7 @@
 use super::state::{SavedWork, SavedWorks, Setter, Thanks, WorkKey};
 use crate::places::state::{Cell, PlaceKey};
 
-/// A well-formed npub of `key` (bech32 of the 32 bytes, as NIP-19 writes it; whether the key is a curve point
-/// does not matter to field 69, which checks the form only).
-pub(crate) fn npub_of(key: &[u8; 32]) -> String {
-    use super::state::{polymod, BECH32};
-    let mut data = Vec::new();
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for b in key {
-        acc = (acc << 8) | u32::from(*b);
-        bits += 8;
-        while bits >= 5 {
-            bits -= 5;
-            data.push(((acc >> bits) & 31) as u8);
-        }
-    }
-    data.push(((acc << (5 - bits)) & 31) as u8);
-    let hrp = b"npub";
-    let expanded: Vec<u8> = hrp.iter().map(|c| c >> 5).chain([0]).chain(hrp.iter().map(|c| c & 31)).chain(data.iter().copied()).chain([0; 6]).collect();
-    let m = polymod(expanded.into_iter()) ^ 1;
-    data.extend((0..6).map(|i| ((m >> (5 * (5 - i))) & 31) as u8));
-    let mut s = String::from("npub1");
-    s.extend(data.iter().map(|d| BECH32[usize::from(*d)] as char));
-    s
-}
+pub(crate) use super::state::npub_of;
 
 /// A valid npub, distinct per `n`.
 pub(crate) fn npub(n: u8) -> String {

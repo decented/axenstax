@@ -4027,6 +4027,9 @@ impl super::GameState {
             self.plan_files.new_visit();
             for seat in &mut self.players { seat.open_drafting = None; }
         }
+        // Tier 3 S9-3 — a new world visit: a Great Works window opened in the last one belongs to nobody now.
+        self.works_windows.new_visit();
+        for seat in &mut self.players { seat.open_work_stone = None; }
         for slot in &mut self.players { slot.reset_gameplay_holder(); }
         self.world.clear();
         // …and the per-world fields `World::clear` keeps (meta bytes, hidden
@@ -8417,6 +8420,8 @@ impl super::GameState {
                 slot.player.sprint_boots_mult = 1.0;
             }
             slot.player.tick(intent, &slot.camera, &self.world, &self.registry, self.play_mode);
+            #[cfg(test)]
+            crate::sim_lend::order::mark(crate::sim_lend::order::Mark::Physics);
             // A joiner's small corrections glide (the body is already
             // corrected; only the camera eases over) — zero otherwise.
             let glide = if i == 0 { self.own_prediction.visual_offset() } else { glam::Vec3::ZERO };
@@ -8612,6 +8617,18 @@ impl super::GameState {
                 let meshes = build_chunk_meshes(cx, cy, cz, &self.world, &self.registry);
                 self.renderer.upload_chunk((cx, cy, cz), &meshes);
             }
+        }
+
+        // Tier 3 S9-3 — the works phase (plan §S9-3), every 20 ticks for a world with a pace: after this tick's
+        // falling blocks, fluids and machines (the block above, every 4th tick: 20 is a multiple of 4), player
+        // physics and the Places phase; before bloom, the mobs and the death sweep. A joined client keeps no Works
+        // (its server does); a lent world's is its server's, inside the authority window (`SimSystem::Works`).
+        if !self.joined()
+            && crate::works::phase::is_step_tick(self.tick_counter)
+            && crate::works::phase::runs_here(&self.world)
+            && self.sim_runs(SimSystem::Works)
+        {
+            crate::works::phase::run(&mut self.world, self.tick_counter);
         }
 
         // Living-world bloom (presentation; the rule is `places/`; reads the world, never writes).
@@ -9458,6 +9475,7 @@ impl super::GameState {
                 || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
                 || p.open_sign.is_some()
                 || p.open_site_board.is_some()
+                || p.open_work_stone.is_some()
                 || p.open_arch.is_some()
                 || p.open_hearth.is_some()
                 || p.explorer_state.is_some()
@@ -9596,6 +9614,11 @@ impl super::GameState {
         }
         if p.open_site_board.is_some() {
             p.open_site_board = None;
+            return true;
+        }
+        if p.open_work_stone.is_some() {
+            p.open_work_stone = None;
+            // The cursor is captured again when the draw finds the window gone (`close_work_stone`).
             return true;
         }
         if p.open_arch.is_some() {
@@ -13166,6 +13189,7 @@ impl super::GameState {
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_site_board.is_some()
+                    || self.players[pidx].open_work_stone.is_some()
                     || self.players[pidx].open_arch.is_some()
                 {
                     // No-op; the workstation UI's own 'E' handler
@@ -14076,6 +14100,20 @@ impl super::GameState {
                                     true
                                 }
                             };
+                        // Tier 3 S9-3 (W §3.3) — a Foundation Stone whose Work is past its first stage holds
+                        // ("The work is too far along to abandon."); before that a break drops the Work with it
+                        // (`World::set_block`). A joined seat's is the server's to judge.
+                        let work_stone_break_blocked = blk == block::WORK_STONE
+                            && !self.joined()
+                            && match crate::works::pick::break_refusal(&self.world, (pos[0], pos[1], pos[2])) {
+                                None => false,
+                                Some(why) => {
+                                    self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(2)));
+                                    self.players[pidx].breaking_pos = None;
+                                    self.players[pidx].break_progress = 0;
+                                    true
+                                }
+                            };
                         // A joined seat's break is the server's to judge (`NotOfThisPlace`): the
                         // attempt is noted, so a Hearth sent back there says why (`hearth_ui`).
                         if blk == block::HEARTH && self.joined() {
@@ -14112,6 +14150,7 @@ impl super::GameState {
                             && !commons_break_blocked
                             && !guest_break_blocked
                             && !hearth_break_blocked
+                            && !work_stone_break_blocked
                             && !plot_marker_break_blocked
                             // pt1124 — bedrock the world made holds; placed
                             // bedrock breaks in Creative (`block::unbreakable`).
@@ -17056,6 +17095,14 @@ impl super::GameState {
                         // Tier 3 S9-1 — until S9-9 a joined seat's Use on a Foundation Stone, a Work Plaque or a
                         // Ribbon opens nothing: it is told so, and nothing is placed against the block.
                         self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(3)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::WORK_STONE
+                        && crate::hearth_ui::use_opens_hearth(intent.place_block, intent.cursor_captured, self.hearth_open_blocked(pidx), true)
+                    {
+                        // Tier 3 S9-3 — a local seat's Use on a Foundation Stone opens its window (W §3.3): the
+                        // Works to choose, or the one chosen here. A joined seat was answered just above.
+                        self.open_work_stone(pidx, [pos[0], pos[1], pos[2]]);
                         self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::GATE_ARCH && self.arch_window_opens(pidx) {
@@ -22009,7 +22056,9 @@ impl super::GameState {
                         board_pos,
                     );
                     let read_only = self.strict_window_connection();
-                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, read_only) {
+                    // Tier 3 S9-3 — the Place's Great Work rows (derived; a local seat's only before S9-9).
+                    let works = crate::site_board_client::work_rows(&self.world, self.joined(), board_pos);
+                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, &works, read_only) {
                         crate::site_board_ui::SiteBoardUiOutcome::InProgress => {}
                         crate::site_board_ui::SiteBoardUiOutcome::Closed => {
                             self.players[pidx].open_site_board = None;
@@ -22020,6 +22069,9 @@ impl super::GameState {
                         }
                     }
                 }
+            } else if self.players[pidx].open_work_stone.is_some() {
+                // Tier 3 S9-3 — the Foundation Stone window (`works_game`, `works_ui`), a local seat's only.
+                self.draw_work_stone_window(pidx, &screen.viewport);
             } else if let Some(keystone) = self.players[pidx].open_arch {
                 // Tier 3 S12a (D13) — the arch window (`gate_travel_ui`).
                 self.draw_arch_window(pidx, keystone, &screen.viewport);

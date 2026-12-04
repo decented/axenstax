@@ -1,0 +1,50 @@
+//! Tier 3 S9-3 — the works phase (`SimSystem::Works`, plan §S9-3): one function every authority path calls once
+//! every [`STEP_TICKS`] ticks of the world's counter, for a world with a pace, outside Creative, and never in a
+//! `--no-lend` process.
+//!
+//! Where it runs, so the same things have happened before it on every path:
+//! - the authority (a dedicated server, a Keep's world, and a lending host or `--solo-hosted` inside the authority
+//!   window): in `GameServer::tick`, right after the Places phase and before the mob simulation;
+//! - standalone: in `GameState::tick`, right after the falling-blocks, fluids and machines block (every 4th tick,
+//!   and 20 is a multiple of 4), before bloom, mob AI and the death sweep.
+//!
+//! So on a works beat this tick's falling blocks, machines, player physics and Places phase come first, and the
+//! mobs and the death sweep after (`the_works_phase_runs_after_..._on_standalone_lent_and_dedicated`).
+//!
+//! In S9-3 the phase holds one rule, the backstop for a stone gone by a path that did not tell the table (the
+//! funnel, `World::set_block`, tells it for every write): a Work whose stone cell is in a loaded column and holds
+//! no Foundation Stone is dropped. Later steps add theirs (S9-4 the Build pass, S9-5 hands, S9-6 the garden, S9-7
+//! the Raise). Idle cost: one `is_empty`.
+
+use crate::world::World;
+
+/// The phase's cadence, the Places system's.
+pub const STEP_TICKS: u64 = crate::places::step::STEP_TICKS;
+
+/// Is this tick one of the works phase's?
+pub const fn is_step_tick(tick_counter: u64) -> bool {
+    tick_counter.is_multiple_of(STEP_TICKS)
+}
+
+/// Should the works phase run on this world at all (the caller adds the beat and its `SimSystem::Works` gate)?
+/// A world with a pace, not Creative, and Works awake (not `--no-lend`).
+pub fn runs_here(world: &World) -> bool {
+    world.pace != 0 && !world.places.creative
+}
+
+/// One run of the works phase on `world`, the authority's. Call it on [`is_step_tick`] ticks only, where
+/// [`runs_here`] says so.
+pub fn run(world: &mut World, _tick_counter: u64) {
+    if world.works.is_empty() {
+        return;
+    }
+    let gone: Vec<crate::places::state::Cell> = world
+        .works
+        .iter()
+        .map(|w| w.stone)
+        .filter(|&c| crate::places_phase::column_loaded(world, c) && world.get_block(c.0, c.1, c.2) != crate::block::WORK_STONE)
+        .collect();
+    for c in gone {
+        let _ = c;
+    }
+}

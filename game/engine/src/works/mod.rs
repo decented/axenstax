@@ -9,14 +9,22 @@
 //!   server's own guard in `HostedServer::validate_block_edit_as`;
 //! - the Work definitions and their stage Plans ([`def`]), linted by `test_integration::works_lint`.
 //!
-//! Nothing here holds state yet: field 69 is S9-2. This module never reads a persona (no `Stamp::now`,
-//! no `current_owner_pubkey`; `works_lint` pins that for every file under `works/`).
+//! S9-2 adds field 69 ([`state`], [`table`], [`save`]). S9-3 adds the keys and the one participant rule
+//! ([`keys`]), the site rule ([`site`]), the pick and the stone's abandonment ([`pick`]), the window holder
+//! ([`holder`]) and the works phase ([`phase`], `SimSystem::Works`). This module never reads a persona by two
+//! reads (no `Stamp::now`, no `current_owner_pubkey`; `works_lint` pins that for every file under `works/`): a
+//! persona comes from `persona_bound::Stamp::at` or a seat-0 commit's binding.
 //!
 //! Not to be confused with `places::works`, the Works MACHINES (Sawmill, Stone Mill, Bloomery, Gas Works).
 
 pub mod def;
+pub mod holder;
+pub mod keys;
+pub mod phase;
+pub mod pick;
 pub mod save;
 pub mod scrub;
+pub mod site;
 pub mod state;
 pub mod table;
 #[cfg(test)]

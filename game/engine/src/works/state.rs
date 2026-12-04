@@ -428,6 +428,30 @@ pub fn is_npub(s: &str) -> bool {
     polymod(expanded) == 1 && data[51] & 0x0f == 0
 }
 
+/// The npub of `key` (bech32 of the 32 bytes, as NIP-19 writes it). Pure, so the web build and a key that is not a
+/// curve point (a test's) encode alike; field 69 checks the form only ([`is_npub`]). S9-3: the one encoder a
+/// `WorkKey::Npub` is made with (`works::keys`).
+pub fn npub_of(key: &[u8; 32]) -> String {
+    let mut data = Vec::new();
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for b in key {
+        acc = (acc << 8) | u32::from(*b);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            data.push(((acc >> bits) & 31) as u8);
+        }
+    }
+    data.push(((acc << (5 - bits)) & 31) as u8);
+    let hrp = b"npub";
+    let expanded: Vec<u8> = hrp.iter().map(|c| c >> 5).chain([0]).chain(hrp.iter().map(|c| c & 31)).chain(data.iter().copied()).chain([0; 6]).collect();
+    let m = polymod(expanded.into_iter()) ^ 1;
+    data.extend((0..6).map(|i| ((m >> (5 * (5 - i))) & 31) as u8));
+    let mut s = String::from("npub1");
+    s.extend(data.iter().map(|d| BECH32[usize::from(*d)] as char));
+    s
+}
+
 /// Is `y` inside the world (`0..WORLD_HEIGHT`)?
 fn in_height(y: i32) -> bool {
     (0..crate::world::WORLD_HEIGHT).contains(&y)

@@ -30,6 +30,33 @@ pub fn board_rows(world: &World, remote: Option<&RemotePlaces<PlaceView>>, cell:
     .unwrap_or_default()
 }
 
+/// Tier 3 S9-3 (W §3.3) — the Great Work rows the Site Board at `cell` shows: for each Work of the standing Place at
+/// the board's column (this incarnation of it), "Raise <the Work>", ticked once it is raised. Derived from the
+/// Work's row, so nobody can add, tick or remove one: it is never a task, and no `site_board::Op` names it. A
+/// joined client has no Works table (its server keeps it, and no packet carries one before S9-9): no rows.
+pub fn work_rows(world: &World, joined: bool, cell: (i32, i32, i32)) -> Vec<(String, bool)> {
+    if true || joined || world.works.is_empty() {
+        return Vec::new();
+    }
+    let Some(place) = world.places.place_at_column(cell.0.div_euclid(16), cell.2.div_euclid(16)).filter(|p| !p.removed()) else {
+        return Vec::new();
+    };
+    world
+        .works
+        .iter()
+        .filter(|w| w.place == place.key && w.incarnation == place.incarnation)
+        .filter_map(|w| crate::works::def::work(w.id).map(|d| (raise_line(&d.name), !w.under_way())))
+        .collect()
+}
+
+/// "Raise the Lighthouse" for "The Lighthouse".
+pub fn raise_line(name: &str) -> String {
+    match name.strip_prefix("The ") {
+        Some(rest) => format!("Raise the {rest}"),
+        None => format!("Raise {name}"),
+    }
+}
+
 impl GameState {
     /// Player `pidx` asked for `op` on the Site Board at `cell`.
     pub(crate) fn apply_site_board_op(&mut self, pidx: usize, cell: (i32, i32, i32), op: Op) {

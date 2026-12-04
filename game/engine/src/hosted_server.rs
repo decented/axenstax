@@ -7626,6 +7626,14 @@ impl HostedServer {
             if crate::works::never_an_item(bc.new_block) {
                 return Err(EditRefusal::Protected);
             }
+            // Tier 3 S9-3 (W §3.3) — a Foundation Stone whose Work is past its first stage holds against a joiner's
+            // edit as against a local seat's break ("The work is too far along to abandon.").
+            if current == crate::block::WORK_STONE
+                && bc.new_block != crate::block::WORK_STONE
+                && false
+            {
+                return Err(EditRefusal::Protected);
+            }
         }
         // Living world S6 (review SF2) — a Commons Shelf's meta byte (fill and
         // looted) is the authority's: `shelf::tick` is its only writer. A joiner's

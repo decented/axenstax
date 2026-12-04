@@ -168,3 +168,21 @@ fn a_strict_creative_give_of_a_never_item_is_refused() {
         assert_eq!((j.held(&Item::Block(b)), on_server), (0, 0), "{b}: neither copy holds one");
     }
 }
+
+/// Tier 3 S9-3 (W §3.3) — a joiner's edit of a Foundation Stone whose Work is past its first stage is refused as
+/// protected, in both modes, as a local seat's break is ("The work is too far along to abandon."); in the first
+/// stage the rule lets it through (the Work goes with the stone).
+#[test]
+fn a_joiner_break_of_a_stone_past_its_first_stage_is_refused() {
+    for mode in modes() {
+        let mut j = joined_in(&format!("works-break-{mode:?}"), &[], false, mode);
+        let [x, y, z] = CELLS[0];
+        j.hs.server.world.set_block(x, y, z, WORK_STONE);
+        let at = j.hs.server.world.works.pick(crate::works::testing::chosen(crate::places::state::PlaceKey::new(0, 0), (x, y, z))).unwrap();
+        let change = protocol::BlockChange { x, y, z, new_block: AIR, meta: 0 };
+        let edit = |j: &Joined| j.hs.validate_block_edit(j.i, &change, (protocol::item_kind::EMPTY, 0), 0);
+        assert_ne!(edit(&j), Err(EditRefusal::Protected), "{mode:?}: the first stage");
+        j.hs.server.world.works.grow(at, |w| w.stage = 1);
+        assert_eq!(edit(&j), Err(EditRefusal::Protected), "{mode:?}: too far along");
+    }
+}

@@ -1,0 +1,138 @@
+//! Tier 3 S9-3 — the Foundation Stone through the REAL local game: a member of a Town places the stone with a
+//! right-click, opens its window with Use, sees the Lighthouse's site pass and chooses it; the Work is recorded with
+//! "Chose it", the window goes on showing it, and on a works beat the standalone phase runs after the falling
+//! blocks, machines, physics and the Places phase, and before the mobs.
+//!
+//! Setup shortcuts: the site is carved and the Town's numbers are set by hand (a Town takes hours of play to earn);
+//! the sign-in is a thread binding (`persona_bound::bound_as`), so a sign-in elsewhere in the process cannot race
+//! the window. Everything else is the real path: the click arms, the window, its holder and the pick.
+use super::*;
+use crate::authorship::AuthorKey;
+use crate::block;
+use crate::item::ItemStack;
+use crate::places::state::{PlaceKey, RungState, Stage, FULL};
+use crate::play_mode::PlayMode;
+use crate::sim_lend::order::{self, Mark};
+use crate::sim_lend::SimSystem;
+use crate::works::state::WorkKey;
+use glam::Vec3;
+
+fn aim(hg: &mut HeadlessGame, at: Vec3) {
+    let d = (at - hg.state.players[0].player.eye_pos()).normalize();
+    let cam = &mut hg.state.players[0].camera;
+    cam.yaw = (-d.x).atan2(-d.z);
+    cam.pitch = d.y.asin();
+}
+
+/// Keep the Town a Town (the Places step recounts it as play goes on).
+fn pin_town(hg: &mut HeadlessGame, key: PlaceKey) {
+    let p = hg.state.world.places.places.get_mut(&key).expect("the Town stands");
+    for r in &mut p.rungs {
+        *r = RungState { progress: FULL, plentiful: true };
+    }
+    p.life = 800;
+    p.life_known = true;
+    p.was_alive = true;
+    assert_eq!(p.stage(), Stage::Town);
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_member_picks_the_lighthouse_at_the_foundation_stone() {
+    isolate_saves();
+    let name = format!("works-pick-{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let _ = std::fs::remove_dir_all(crate::save::world_dir(&name));
+    let mut hg = HeadlessGame::boot_into_world(&name);
+    hg.state.difficulty = "peaceful".into();
+    hg.state.ecs.clear();
+    hg.state.set_play_mode(PlayMode::Survival);
+    hg.state.world.village_anchors.clear();
+    hg.state.world.pace = 2;
+    let _signed_out = crate::persona_bound::bound_as(1, None);
+
+    // The site: high ground 20 above sea level round the player, flat and clear for the footprint and the ring.
+    let p = hg.state.players[0].player.pos;
+    let base = crate::biome::SEA_LEVEL + 20;
+    let stone = (p.x.floor() as i32, base, p.z.floor() as i32);
+    for x in stone.0 - 12..=stone.0 + 12 {
+        for z in stone.2 - 12..=stone.2 + 12 {
+            hg.state.world.set_block(x, base - 1, z, block::STONE);
+            for y in base..crate::world::WORLD_HEIGHT {
+                hg.state.world.set_block(x, y, z, block::AIR);
+            }
+        }
+    }
+    // A Town round it, seat 0 its founder (so one of its people).
+    let key = PlaceKey::new(stone.0.div_euclid(16), stone.2.div_euclid(16));
+    let hearth = (stone.0 + 4, base, stone.2 + 4);
+    hg.state.world.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
+    hg.state.world.places.found_hearth(key, Some(AuthorKey::Local(0)), hearth, 0).expect("founded");
+    pin_town(&mut hg, key);
+    // Seat 0 stands three blocks south of the stone's cell.
+    hg.state.players[0].player.pos = Vec3::new(stone.0 as f32 + 0.5, base as f32, stone.2 as f32 + 3.5);
+    hg.state.players[0].player.velocity = Vec3::ZERO;
+    hg.frames(2);
+
+    // Place the stone with a right-click on the floor under its cell: the real placement arm.
+    let p0 = &mut hg.state.players[0];
+    p0.inventory.set_slot(0, Some(ItemStack::new_block(block::WORK_STONE, 1)));
+    p0.hotbar_slot = 0;
+    aim(&mut hg, Vec3::new(stone.0 as f32 + 0.5, base as f32 - 0.05, stone.2 as f32 + 0.5));
+    right_click(&mut hg);
+    hg.frames(1);
+    assert_eq!(hg.state.world.get_block(stone.0, stone.1, stone.2), block::WORK_STONE, "the Cornerstone stands");
+    assert!(hg.state.world.works.is_empty(), "placing it chooses nothing");
+
+    // Use on it opens the window, drawn in seat 0's viewport, with the Lighthouse's site passing.
+    pin_town(&mut hg, key);
+    aim(&mut hg, Vec3::new(stone.0 as f32 + 0.5, base as f32 + 0.5, stone.2 as f32 + 0.5));
+    right_click(&mut hg);
+    hg.frames(2);
+    assert!(hg.state.players[0].open_work_stone.is_some(), "the window is open");
+    let drawn = hg.state.renderer.egui.ctx.memory(|m| m.area_rect(egui::Id::new(("work_stone_window", 0usize))));
+    assert!(drawn.is_some(), "and drawn");
+    match hg.state.work_stone_view(0) {
+        Some(crate::works_ui::StoneView::Choose { choices, .. }) => {
+            assert_eq!(choices.len(), 1);
+            assert_eq!((choices[0].id, choices[0].refusal), (crate::works::def::LIGHTHOUSE, None), "the site passes");
+        }
+        other => panic!("the list of Works: {other:?}"),
+    }
+
+    // The window's "Choose" (what its `StoneOutcome::Pick` calls): recorded, Chose it for the home credit.
+    pin_town(&mut hg, key);
+    let at = hg.state.choose_work(0, crate::works::def::LIGHTHOUSE).expect("the Lighthouse is chosen");
+    let row = hg.state.world.works.get(at).expect("the row").clone();
+    assert_eq!((row.place, row.stone, row.stage), (key, stone, 0));
+    assert_eq!(row.deeds, vec![(crate::works::pick::DEED_CHOSE, 0, WorkKey::Home)], "Chose it, once");
+    hg.frames(2);
+    assert!(matches!(hg.state.work_stone_view(0), Some(crate::works_ui::StoneView::Chosen { stage: 0, raised: false, .. })), "the window shows it");
+    assert!(hg.state.players[0].open_work_stone.is_some(), "and stays open");
+
+    // A sign-in at seat 0 takes the window away.
+    crate::persona_bound::rebind(2, Some([7; 32]));
+    hg.frames(2);
+    assert!(hg.state.players[0].open_work_stone.is_none(), "another sign-in: the window closed");
+    crate::persona_bound::rebind(1, None);
+
+    // The standalone works phase, on a beat: after falling blocks, machines, physics and the Places phase, before
+    // the mobs.
+    let rec = order::record();
+    let mut beats = 0;
+    for _ in 0..40 {
+        let _ = rec.take();
+        hg.ticks(1);
+        let marks = rec.take();
+        if let Some(w) = marks.iter().position(|m| *m == Mark::System(SimSystem::Works)) {
+            beats += 1;
+            for before in [Mark::System(SimSystem::FallingBlocks), Mark::System(SimSystem::Machines), Mark::System(SimSystem::Places), Mark::Physics] {
+                let i = marks.iter().rposition(|m| *m == before).unwrap_or_else(|| panic!("{before:?} ran on the beat: {marks:?}"));
+                assert!(i < w, "{before:?} before Works: {marks:?}");
+            }
+            let mobs = marks.iter().rposition(|m| *m == Mark::System(SimSystem::MobAi)).expect("the mobs ran");
+            assert!(mobs > w, "the mobs after Works: {marks:?}");
+        }
+    }
+    assert_eq!(beats, 2, "every 20 ticks");
+    assert_eq!(hg.state.world.works.len(), 1, "the Work stands");
+}

@@ -136,10 +136,14 @@ pub enum SimSystem {
     /// 20 ticks and only in a world with a pace: every body is in the server's
     /// `players` (a lending host's own seats too), so a lent world's is the server's.
     Places,
+    /// Tier 3 S9-3 — the Great Works phase (`works::phase::run`), once every 20 ticks in a world
+    /// with a pace, right after the Places phase on the authority and after the falling-blocks
+    /// and machines block standalone. A lent world's is the server's.
+    Works,
 }
 
 impl SimSystem {
-    pub const COUNT: usize = 30;
+    pub const COUNT: usize = 31;
 
     pub const ALL: [SimSystem; Self::COUNT] = [
         SimSystem::ActiveTicks,
@@ -172,6 +176,7 @@ impl SimSystem {
         SimSystem::Projectiles,
         SimSystem::UseRecord,
         SimSystem::Places,
+        SimSystem::Works,
     ];
 
     /// The side that runs this system while the world is lent (module docs).
@@ -206,7 +211,8 @@ impl SimSystem {
             | SimSystem::Hoppers
             | SimSystem::Projectiles
             | SimSystem::UseRecord
-            | SimSystem::Places => SimSide::Server,
+            | SimSystem::Places
+            | SimSystem::Works => SimSide::Server,
         }
     }
 
@@ -225,6 +231,7 @@ impl SimSystem {
                 | SimSystem::Machines
                 | SimSystem::Hoppers
                 | SimSystem::Places
+                | SimSystem::Works
         )
     }
 
@@ -241,6 +248,56 @@ impl SimSystem {
     }
 }
 
+/// Tier 3 S9-3 — tests: the order the shared systems ran in on this thread (the phase-order seam beside
+/// [`SimTally`]): every [`SimTally::bump`] and each player-physics pass, while a [`order::record`] guard lives.
+#[cfg(test)]
+pub(crate) mod order {
+    use super::SimSystem;
+
+    /// One entry of the log.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Mark {
+        System(SimSystem),
+        /// A player-physics pass (`GameServer::tick_player_physics`, the standalone seats' physics).
+        Physics,
+    }
+
+    thread_local! {
+        static LOG: std::cell::RefCell<Option<Vec<Mark>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Add `m` to this thread's log, if one is being kept.
+    pub(crate) fn mark(m: Mark) {
+        LOG.with(|l| {
+            if let Some(log) = l.borrow_mut().as_mut() {
+                log.push(m);
+            }
+        });
+    }
+
+    /// Keep this thread's log from now until the guard is dropped.
+    pub(crate) fn record() -> Recording {
+        LOG.with(|l| *l.borrow_mut() = Some(Vec::new()));
+        Recording
+    }
+
+    /// [`record`]'s guard.
+    pub(crate) struct Recording;
+
+    impl Recording {
+        /// Take what was logged so far, and start again.
+        pub(crate) fn take(&self) -> Vec<Mark> {
+            LOG.with(|l| l.borrow_mut().as_mut().map(std::mem::take).unwrap_or_default())
+        }
+    }
+
+    impl Drop for Recording {
+        fn drop(&mut self) {
+            LOG.with(|l| *l.borrow_mut() = None);
+        }
+    }
+}
+
 /// How many times each [`SimSystem`] has run on one `World`. Lives on the
 /// world, so it travels with it through a lend: whichever side runs a system,
 /// the count lands on the world it ran on. Never persisted.
@@ -251,6 +308,8 @@ impl SimTally {
     pub fn bump(&mut self, system: SimSystem) {
         let n = &mut self.0[system.index()];
         *n = n.wrapping_add(1);
+        #[cfg(test)]
+        order::mark(order::Mark::System(system));
     }
 
     pub fn get(&self, system: SimSystem) -> u64 {
@@ -624,6 +683,8 @@ mod tests {
             (SimSystem::UseRecord, Server),
             // Living world Tier 3 S1 — the Places system, a cadence system of the server's.
             (SimSystem::Places, Server),
+            // Tier 3 S9-3 — the works phase, a cadence system of the server's.
+            (SimSystem::Works, Server),
             (SimSystem::Breeding, Server),
             (SimSystem::Species, Server),
             (SimSystem::Tethers, Server),
