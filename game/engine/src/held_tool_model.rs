@@ -385,6 +385,24 @@ fn parts(tool: ToolType, material: ToolMaterial, line_out: bool) -> Vec<Part> {
                 part(0.0, 0.313, 0.11, 0.014, 0.11, 0.0, glass),
             ]
         }
+        // Tier 3 S8g — a grappling hook standing along +Y: a copper reel at the grip, a coil
+        // of rope above it, an iron shank, and three iron prongs curling out at the top (one
+        // forward, two to the sides). The brass of the reel is the spyglass's (no new layer).
+        ToolType::GrapplingHook => {
+            let [brass, trim, _, _] = spyglass_paints();
+            let rope = centre_paint(crate::entity_model::TEX_ITEM_ROPE);
+            vec![
+                part(0.0, -0.24, 0.16, 0.10, 0.16, 0.0, brass),
+                part(0.0, -0.18, 0.18, 0.02, 0.18, 0.0, trim),
+                part(0.0, -0.10, 0.12, 0.14, 0.12, 0.0, rope),
+                part(0.0, 0.10, 0.05, 0.30, 0.05, 0.0, steel),
+                part(0.07, 0.25, 0.12, 0.04, 0.04, 35.0, steel),
+                part(-0.07, 0.25, 0.12, 0.04, 0.04, -35.0, steel),
+                part(0.0, 0.25, 0.04, 0.04, 0.14, 0.0, steel),
+                part(0.12, 0.31, 0.03, 0.07, 0.03, 0.0, steel),
+                part(-0.12, 0.31, 0.03, 0.07, 0.03, 0.0, steel),
+            ]
+        }
         // A knob and a stem on a wide flat base.
         ToolType::DraftingStamp => vec![
             part(0.0, 0.30, 0.13, 0.08, 0.13, 0.0, grip()),
@@ -473,9 +491,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_wire_table_lists_fourteen_tool_types() {
+    fn the_wire_table_lists_fifteen_tool_types() {
         // 14 as of pt1124 (0.2.43): + the Spyglass.
-        assert_eq!(all_tool_types().len(), 14, "a new tool type needs a shape in held_tool_model::parts");
+        // 15 as of Tier 3 S8g: + the Grappling Hook.
+        assert_eq!(all_tool_types().len(), 15, "a new tool type needs a shape in held_tool_model::parts");
     }
 
     #[test]

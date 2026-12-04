@@ -363,7 +363,7 @@ pub fn camera_collision_fraction(
 /// DDA core shared by [`cast_ray`] and [`cast_ray_solid`]. Steps voxels from
 /// `origin` along `direction`, returning the first block for which `stop` is
 /// true within `max_dist`.
-fn cast_ray_with(
+pub(crate) fn cast_ray_with(
     origin: Vec3,
     direction: Vec3,
     max_dist: f32,

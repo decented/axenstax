@@ -401,6 +401,9 @@ fn non_mob_use(item: &Item, target: &UseTarget) -> bool {
             // A shield's use is the raise, which [`pick`] asks last; so is a
             // spyglass's (it is put to the eye).
             ToolType::Shield | ToolType::Spyglass => false,
+            // Tier 3 S8g — the grappling hook has no click use in either hand: it fires on
+            // G from the off-hand only (`grapple.rs`), and in the main hand it is a bare hand.
+            ToolType::GrapplingHook => false,
         },
         Item::Material(m) => {
             if item.is_food() {

@@ -213,9 +213,9 @@ mod tests {
         let mut st = armed(Action::Drop);
         let mut gfx = GraphicsSettings::default();
         assert!(st.capture_active(11), "the list was drawn in the latest pass");
-        let out = st.take_press(&mut gfx, CapturePress::Key(KeyCode::KeyG));
+        let out = st.take_press(&mut gfx, CapturePress::Key(KeyCode::KeyK));
         assert_eq!(out, CaptureOutcome { swallowed: true, changed: true });
-        assert_eq!(gfx.key_bindings.get("drop").map(String::as_str), Some("KeyG"));
+        assert_eq!(gfx.key_bindings.get("drop").map(String::as_str), Some("KeyK"));
         assert_eq!(st.capturing, None, "one press, one capture");
         assert!(!st.capture_active(11));
         // Not armed: a press is not taken (it goes on to egui and the game).
@@ -295,7 +295,7 @@ mod tests {
     impl Rig {
         fn new() -> Rig {
             let mut gfx = GraphicsSettings::default();
-            gfx.key_bindings.insert("drop".to_string(), "KeyG".to_string());
+            gfx.key_bindings.insert("drop".to_string(), "KeyK".to_string());
             let mut rig = Rig { ctx: egui::Context::default(), st: KeyBindingsUi::default(), gfx, out: Default::default(), changed: false };
             for _ in 0..3 {
                 rig.frame(vec![]);
@@ -365,7 +365,7 @@ mod tests {
         // closes it; nothing ever resets.
         for _ in 0..3 {
             rig.enter();
-            assert_eq!(rig.gfx.key_bindings.get("drop").map(String::as_str), Some("KeyG"), "Enter reset the controls");
+            assert_eq!(rig.gfx.key_bindings.get("drop").map(String::as_str), Some("KeyK"), "Enter reset the controls");
             assert!(!rig.changed);
         }
         assert!(placed(&rig.out, "Put every control back to its default?").is_none(), "Enter took Cancel");

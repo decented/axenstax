@@ -114,7 +114,9 @@ pub const WORLD_SAVE_FIELD_COUNT: u32 = 68;
 /// 16 (Tier 3 S8a, block id 388: the Gas Works): the same reason as 12. No `WorldSave` field was added
 /// (its burn time rides the power device's existing `fuel`, field 41, and its timer and stamp the machine
 /// record in field 64, kind 3, which the saved table admitted from S1), and `PowerDeviceKind` only gained
-/// an appended variant (`GasWorks`, tag 18), so the footer is 84 = 68 fields + revision 16.
+/// an appended variant (`GasWorks`, tag 18), so the footer is 84 = 68 fields + revision 16. The same
+/// revision carries Tier 3 S8g-1's Grappling Hook (`ToolType::GrapplingHook`, an appended variant inside
+/// the nested item save, which a footer-83 reader cannot decode); the rope is body state and never saved.
 pub const SAVE_LAYOUT_REVISION: u32 = 16;
 
 /// The `world.dat` format version this build writes, and the newest it opens.
@@ -168,7 +170,7 @@ pub const SAVE_FORMAT_VERSION: u32 = WORLD_SAVE_FIELD_COUNT + SAVE_LAYOUT_REVISI
 /// | 79     | 65     | 14       | Tier 3 S11 H1a only, the mark key on a Plan and a plaque | `plan_keep` |
 /// | 81     | 67     | 14       | Tier 3 S11, the mark key on a Plan and a plaque, the two Plan tables | `plan_marks` |
 /// | 83     | 68     | 15       | Tier 3 S12a, the Gate Arch and Signal Lamp (blocks 386, 387), the lines | `gates` |
-/// | 84     | 68     | 16       | Tier 3 S8a, the Gas Works (block 388) (this build) | `gates`          |
+/// | 84     | 68     | 16       | Tier 3 S8a, the Gas Works (block 388), and S8g-1's Grappling Hook (tool variant) (this build) | `gates` |
 ///
 /// (No commit wrote footer 63: S3 moved the field count and the layout revision together. Footer 79, 65
 /// fields and revision 14, was written only by S11's own unreleased first step (H1a, 11c12531); it is kept,

@@ -71,6 +71,7 @@ mod block_update;
 mod power;
 mod beam;
 mod graphics_settings;
+mod grapple;
 mod quality_governor;
 mod draw_order;
 mod input;
@@ -2242,6 +2243,10 @@ impl GameState {
             } else {
                 p.combat.leave_creative();
             }
+            // Tier 3 S8g — Spectator holds no grapple rope.
+            if mode == crate::play_mode::PlayMode::Spectator {
+                p.let_go_grapple();
+            }
         }
     }
 
@@ -2757,10 +2762,45 @@ impl GameState {
         self.input.cursor_captured = true;
     }
 
+    /// A key goes down. Tier 3 S8g (Codex S8g-1 rechecks 3 and 4): a grapple press made while
+    /// the seat is out of play (paused, a screen open, dead: `touch_suspended`, the same gate the
+    /// touch buttons use) is refused here, where it is made, so no resume can let it through.
+    /// Taking the cursor back clears nothing, so the native focus reconciliation never drops a
+    /// press made in play.
+    pub(crate) fn press_key(&mut self, key: KeyCode) {
+        self.input.key_pressed(key);
+        if self.touch_suspended() {
+            self.input.grapple = false;
+        }
+    }
+
     fn release_cursor(&mut self) {
         let _ = self.window.set_cursor_grab(CursorGrabMode::None);
         self.window.set_cursor_visible(true);
         self.input.cursor_captured = false;
+        // Tier 3 S8g (Codex S8g-1 recheck N3) — freeing the cursor (a screen, the pause, a lost
+        // focus) drops the keyboard seat's pending grapple press at once, so a screen opened
+        // and shut again between two frames never lets it through.
+        if let Some(p) = self.players.first_mut() {
+            p.grapple_edge = None;
+        }
+        // And a press not yet latched (Codex S8g-1 recheck 2): G or the touch button pressed
+        // since the last frame, before a pause and resume that both come before the next frame.
+        self.input.grapple = false;
+        self.touch.grapple_pressed = false;
+    }
+
+    /// Pause play: free the cursor, show the pause buttons (never a stale "Your look" panel)
+    /// and drop every seat's pending grapple press (Tier 3 S8g, Codex S8g-1 recheck N3: an Esc
+    /// pause and an Esc resume both before the next frame let a press through). The one way in
+    /// for Esc, Start, a lost controller and a frozen crafting window.
+    pub(crate) fn pause_game(&mut self) {
+        self.release_cursor();
+        self.skin_panel.open = false;
+        self.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
+        for p in &mut self.players {
+            p.grapple_edge = None;
+        }
     }
 
     // Call sites (e.g. the resize handler) currently inline
@@ -3333,6 +3373,11 @@ impl ApplicationHandler for App {
                         crate::keybindings::Binding::Key(key),
                     )
                 {
+                    // Tier 3 S8g (Codex S8g-1 recheck N3) — chat takes the keyboard seat's
+                    // input without freeing the cursor: its pending grapple press goes now.
+                    if let Some(p) = state.players.first_mut() {
+                        p.grapple_edge = None;
+                    }
                     state.chat.open_with_prefix(prefix);
                     return;
                 }
@@ -3492,13 +3537,7 @@ impl ApplicationHandler for App {
                                         state.capture_cursor();
                                     }
                                 }
-                                EscAction::Pause => {
-                                    state.release_cursor();
-                                    // Fresh pause always shows the pause buttons,
-                                    // never a stale "Your look" panel.
-                                    state.skin_panel.open = false;
-                                    state.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
-                                }
+                                EscAction::Pause => state.pause_game(),
                                 EscAction::CloseDialog => {} // Already handled above
                             }
                         }
@@ -3535,7 +3574,7 @@ impl ApplicationHandler for App {
                         // Arrow/Enter keys are passed to egui via on_window_event above
                         _ => {}
                     }
-                    state.input.key_pressed(key);
+                    state.press_key(key);
                 }
                 ElementState::Pressed => {} // key repeat — ignore
                 ElementState::Released => {

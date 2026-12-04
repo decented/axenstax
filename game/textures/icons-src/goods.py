@@ -96,6 +96,19 @@ def utility(k, c):
             + line("M32 46L51 46", CREAM, 2),
             "rotate(-34 50 50)",
         )
+    if k == "grappling_hook":
+        # Tier 3 S8g: a steel three-prong hook on a shank, a coil of rope and a brass reel.
+        return (
+            line("M30 72Q14 60 22 44Q30 30 46 38Q58 46 50 58Q42 68 30 62", "#b59a6a", 5)
+            + line("M30 72Q14 60 22 44Q30 30 46 38", "#8c7148", 1.6)
+            + oval(62, 70, 15, 15, trim)
+            + oval(62, 70, 7, 7, BRASS)
+            + path("M60 56L70 20L76 21L66 57Z", steel)
+            + line("M73 22Q86 20 86 34", "#c0ced0", 5)
+            + line("M73 22Q60 13 54 24", "#c0ced0", 5)
+            + line("M73 22L74 6", "#c0ced0", 5)
+            + oval(73, 22, 4, 4, INK)
+        )
     if k == "hoe":
         return (
             path("M15 92L9 86L62 25L69 29Z", wood)

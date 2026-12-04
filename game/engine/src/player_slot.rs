@@ -388,6 +388,16 @@ pub struct PlayerSlot {
     /// lens, the first-person hand hides, the avatar raises it and the tick walks
     /// the body at sneak speed. Runtime only.
     pub sighting: bool,
+    /// Tier 3 S8g — a grapple press (G, the touch button, D-pad up) latched by the
+    /// frame path in play, typed by what it meant (a fire, or a let-go with a rope out),
+    /// waiting for the next fixed step (`grapple::resolve_edge`). Dropped by the step when
+    /// the seat is not in play, by the pause, and by every let-go
+    /// ([`Self::let_go_grapple`]: death, a seat, a night in bed, a world exit).
+    /// Runtime only.
+    pub grapple_edge: Option<crate::grapple::Edge>,
+    /// Tier 3 S8g — steps left in the drawn hook's flight out
+    /// (`grapple::FLIGHT_TICKS` on a fire, presentation only). Runtime only.
+    pub grapple_flight: u32,
     /// Spec 26 — Builder villager entity whose Commission dialog is
     /// currently open for this player. `Some` while the dialog is
     /// visible (including during the Pick-build-site sub-flow, in which
@@ -435,6 +445,7 @@ impl PlayerSlot {
         self.player.pos = pos;
         self.player.velocity = Vec3::ZERO;
         self.player.reset_fall();
+        self.let_go_grapple();
         self.spawn_pos = pos;
     }
 
@@ -537,6 +548,15 @@ impl PlayerSlot {
 
     /// On a mount or cart: one in this client's own sim ([`Self::riding`])
     /// or, joined, the server's ([`Self::mirror_mount`]).
+    /// Tier 3 S8g — let go of the grapple rope and drop a pending press, at the commit of a
+    /// transition that ends the hang (Codex S8g-1 diff review, major 4: cuts are committed at
+    /// the transition, not found by a later sample). Also hides the drawn hook's flight.
+    pub fn let_go_grapple(&mut self) {
+        self.player.cut_rope();
+        self.grapple_edge = None;
+        self.grapple_flight = 0;
+    }
+
     pub fn seated(&self) -> bool {
         self.riding.is_some() || self.mirror_mount.is_some()
     }
@@ -643,6 +663,8 @@ impl PlayerSlot {
             shield_ticks: 0,
             shield_clacks: 0,
             sighting: false,
+            grapple_edge: None,
+            grapple_flight: 0,
             open_commission_villager: None,
             pending_commission: None,
             riding: None,

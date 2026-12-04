@@ -131,6 +131,9 @@ pub enum ButtonKind {
     Chat,
     Perspective,
     Zoom,
+    /// Tier 3 S8g — fire the grappling hook, or let go. Shown and hit-tested only while a hook
+    /// is in the off-hand ([`TouchInput::grapple_shown`]).
+    Grapple,
 }
 
 /// Compute every button's rectangle for a `w`×`h` screen. Pure + proportional,
@@ -142,7 +145,7 @@ pub enum ButtonKind {
 /// (hit-testing). Every button but one is proportional to the screen and ignores
 /// it; the Inventory button sits beside the drawn hotbar, whose size is fixed in
 /// points (`hud_ui::hotbar_geom`), so it needs the scale to stay clear of it.
-pub fn layout_buttons(w: f32, h: f32, ppp: f32) -> [(ButtonKind, BtnRect); 9] {
+pub fn layout_buttons(w: f32, h: f32, ppp: f32) -> [(ButtonKind, BtnRect); 10] {
     let u = h * 0.13; // primary action-button side
     let r = u * 0.5;
     let m = h * 0.035; // margin from screen edges
@@ -164,6 +167,8 @@ pub fn layout_buttons(w: f32, h: f32, ppp: f32) -> [(ButtonKind, BtnRect); 9] {
     let chat_c = (ms + rs + us + gap * 0.7, ms + rs);
     let persp_c = (w - ms - rs, ms + rs);
     let zoom_c = (w - m - rs, h * 0.40);
+    // Tier 3 S8g — the Grapple button sits just above Zoom, on the same right-hand edge.
+    let grapple_c = (zoom_c.0, zoom_c.1 - us - gap);
 
     // Inventory sits just right of the DRAWN hotbar (its exact right edge, from
     // the one shared geometry), hugging the bottom. If that spot would run into
@@ -191,6 +196,7 @@ pub fn layout_buttons(w: f32, h: f32, ppp: f32) -> [(ButtonKind, BtnRect); 9] {
         (ButtonKind::Chat, BtnRect::from_center(chat_c.0, chat_c.1, rs)),
         (ButtonKind::Perspective, BtnRect::from_center(persp_c.0, persp_c.1, rs)),
         (ButtonKind::Zoom, BtnRect::from_center(zoom_c.0, zoom_c.1, rs)),
+        (ButtonKind::Grapple, BtnRect::from_center(grapple_c.0, grapple_c.1, rs)),
     ]
 }
 
@@ -246,6 +252,11 @@ pub struct TouchInput {
     pub camera_cycle: bool,
     /// A tap on the off-hand box this frame (swap hands). Edge, cleared by `end_frame`.
     pub swap_hands: bool,
+    /// Tier 3 S8g — a tap on the Grapple button this frame. Edge, cleared by `end_frame`.
+    pub grapple_pressed: bool,
+    /// Tier 3 S8g — a grappling hook is in the off-hand, so the Grapple button is drawn and
+    /// takes taps. Set by the game loop every frame.
+    pub grapple_shown: bool,
     pub hotbar_select: Option<usize>,
 
     // Screen size in PHYSICAL px (winit reports touch + size in physical px).
@@ -304,6 +315,8 @@ impl TouchInput {
             inventory_pressed: false,
             camera_cycle: false,
             swap_hands: false,
+            grapple_pressed: false,
+            grapple_shown: false,
             hotbar_select: None,
             screen_w: 1280.0,
             screen_h: 720.0,
@@ -403,6 +416,9 @@ impl TouchInput {
 
         // 1. Explicit button rects win (checked first, in priority order).
         for (kind, rect) in layout_buttons(w, h, ppp) {
+            if kind == ButtonKind::Grapple && !self.grapple_shown {
+                continue;
+            }
             if rect.contains(x, y) {
                 return TouchZone::Button(kind);
             }
@@ -491,6 +507,7 @@ impl TouchInput {
                     self.zoom_held = true;
                     self.zoom_id = Some(id);
                 }
+                ButtonKind::Grapple => self.grapple_pressed = true,
             },
         }
     }
@@ -594,6 +611,9 @@ impl TouchInput {
             camera_cycle: self.camera_cycle,
             swap_hands: self.swap_hands,
             pick_block: false, // BRIDGE: no touch binding — keyboard + mouse only
+            grapple: self.grapple_pressed,
+            grapple_fire: false,
+            grapple_release: false,
         }
     }
 
@@ -630,6 +650,7 @@ impl TouchInput {
         self.inventory_pressed = false;
         self.camera_cycle = false;
         self.swap_hands = false;
+        self.grapple_pressed = false;
     }
 }
 
@@ -745,6 +766,13 @@ fn draw_icon(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind) {
             p.circle_stroke(c, i * 0.62, st);
             p.circle_filled(c, i * 0.26, col);
         }
+        ButtonKind::Grapple => {
+            // A hook: a shank with a curled point, and a rope trailing off.
+            let st = egui::Stroke::new((i * 0.24).max(1.5), col);
+            p.line_segment([egui::pos2(c.x + i * 0.2, c.y - i * 0.9), egui::pos2(c.x + i * 0.2, c.y + i * 0.35)], st);
+            p.circle_stroke(egui::pos2(c.x - i * 0.15, c.y + i * 0.35), i * 0.35, st);
+            p.line_segment([egui::pos2(c.x + i * 0.2, c.y - i * 0.9), egui::pos2(c.x - i * 0.8, c.y - i * 0.55)], st);
+        }
         ButtonKind::Zoom => {
             let st = egui::Stroke::new((i * 0.24).max(1.5), col);
             let cc = egui::pos2(c.x - i * 0.2, c.y - i * 0.2);
@@ -813,6 +841,9 @@ pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
             }
 
             for (kind, rect) in layout_buttons(sw, sh, 1.0) {
+                if kind == ButtonKind::Grapple && !touch.grapple_shown {
+                    continue;
+                }
                 let r = egui::Rect::from_min_max(egui::pos2(rect.x0, rect.y0), egui::pos2(rect.x1, rect.y1));
                 let active = match kind {
                     ButtonKind::Break => touch.break_held,
@@ -853,6 +884,8 @@ mod tests {
         ] {
             let mut t = TouchInput::new();
             t.set_screen_size(w, h);
+            // Tier 3 S8g — the Grapple button takes taps only while a hook is in the off-hand.
+            t.grapple_shown = true;
             for (kind, rect) in layout_buttons(w, h, 1.0) {
                 let cx = (rect.x0 + rect.x1) * 0.5;
                 let cy = (rect.y0 + rect.y1) * 0.5;
@@ -862,6 +895,33 @@ mod tests {
                 t.on_touch_end(1);
             }
         }
+    }
+
+    /// Tier 3 S8g — the Grapple button: hidden (no hook in the off-hand) its spot is an
+    /// ordinary look drag; shown, a tap is a one-frame edge that works while another finger
+    /// drags the look and a third holds Jump (Jump reels in).
+    #[test]
+    fn touch_button_hit_test_with_look_and_jump() {
+        let (w, h) = (1280.0, 720.0);
+        let g = layout_buttons(w, h, 1.0).into_iter().find(|(k, _)| *k == ButtonKind::Grapple).unwrap().1;
+        let (gx, gy) = ((g.x0 + g.x1) * 0.5, (g.y0 + g.y1) * 0.5);
+        let jump = layout_buttons(w, h, 1.0).into_iter().find(|(k, _)| *k == ButtonKind::Jump).unwrap().1;
+        let mut t = TouchInput::new();
+        t.set_screen_size(w, h);
+        t.on_touch_start(1, gx, gy);
+        assert!(!t.grapple_pressed && t.look_id == Some(1), "hidden: the spot looks");
+        t.on_touch_end(1);
+        t.grapple_shown = true;
+        t.on_touch_start(2, 640.0, 360.0);
+        t.on_touch_start(3, (jump.x0 + jump.x1) * 0.5, (jump.y0 + jump.y1) * 0.5);
+        t.on_touch_start(4, gx, gy);
+        t.on_touch_move(2, 700.0, 360.0);
+        let i = t.to_intent();
+        assert!(i.grapple && i.jump_held && i.look_dx > 0.0, "grapple, jump and look together");
+        assert_eq!(t.look_id, Some(2), "the grapple tap took no look");
+        t.end_frame();
+        assert!(!t.to_intent().grapple, "one frame only");
+        assert!(t.to_intent().jump_held, "the jump finger still holds");
     }
 
     /// No two button rectangles overlap (so a tap is never ambiguous).
@@ -1165,6 +1225,7 @@ mod tests {
     fn every_button_centre_hits_its_own_zone_at_phone_scale() {
         for (w, h, ppp) in PHONES {
             let mut t = phone_touch(w, h, ppp);
+            t.grapple_shown = true; // Tier 3 S8g — drawn only with a hook in the off-hand.
             for (kind, rect) in drawn_hud(w, h, ppp).buttons {
                 let (cx, cy) = centre_of(&rect);
                 let got = matches!(t.classify_zone(cx * ppp, cy * ppp), TouchZone::Button(k) if k == kind);

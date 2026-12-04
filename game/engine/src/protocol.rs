@@ -3300,7 +3300,10 @@ pub struct ServerAnnouncePacket {
 /// - v110 (2026-12-03, Tier 3 S8a, the Gas Works): block 388 (`GAS_WORKS`) and `PowerDeviceKind::GasWorks`
 ///   (bincode tag 18), which a v109 peer would read as unknown. No packet, field or `ItemAction` changes:
 ///   a joiner's Gas Works device is rebuilt from the block id (`chunk_intake`), and ask 12 and the Town
-///   ride the existing `PlaceView` (packet 80, `asks`, `closed_asks` bit 12). A v109 peer is refused at join.
+///   ride the existing `PlaceView` (packet 80, `asks`, `closed_asks` bit 12). The same build carries Tier 3
+///   S8g-1's Grappling Hook (`ToolType::GrapplingHook`, appended variant, tool wire byte 14
+///   `inventory::GRAPPLING_HOOK_WIRE`), which a v109 peer could not rebuild as an item; the rope itself is
+///   not on the wire. A v109 peer is refused at join.
 pub const PROTOCOL_VERSION: u32 = 110;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
@@ -5801,13 +5804,15 @@ mod oc_wire_tests {
                 T::DraftingStamp => 11,
                 T::Shield => 12,
                 T::Spyglass => 13,
+                T::GrapplingHook => 14,
             }
         }
         let all = [
             T::Pickaxe, T::Axe, T::Sword, T::Shovel, T::Bow, T::Hoe, T::FlintAndSteel,
             T::Shears, T::FishingRod, T::Slingshot, T::Eraser, T::DraftingStamp, T::Shield, T::Spyglass,
+            T::GrapplingHook,
         ];
-        let mut seen = [false; 14];
+        let mut seen = [false; 15];
         let mut bytes = std::collections::HashSet::new();
         for t in all {
             seen[place(t)] = true;
@@ -5830,7 +5835,7 @@ mod oc_wire_tests {
             }
         }
         assert!(seen.iter().all(|s| *s), "every tool type is listed");
-        assert_eq!(bytes.len(), 14, "one byte per type, whatever the material");
+        assert_eq!(bytes.len(), 15, "one byte per type, whatever the material");
         // Not a tool: no tool byte. An empty hand: the empty pair.
         for item in [crate::item::Item::Block(crate::block::TORCH), crate::item::Item::Material(crate::item::MaterialId::Stick)] {
             let wire = HeldWire::of(Some(&item));

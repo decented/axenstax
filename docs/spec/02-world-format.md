@@ -2825,7 +2825,9 @@ against the slice before allocating.
       stamp that is AHEAD of the restored `tick_counter` (the save's valid clock, or 0 when it has none): a damaged save
       whose clock fell back cannot bring Air back later with no new charge. A past stamp is kept. (The mills' and the
       Bloomery's stamps are not cleared this way; a known follow-up, Tier 3 spec §15.) Footer arithmetic: field count 68 +
-      revision 16 = 84; `FOOTER_FIELD_COUNTS` gains `(84, [68])` and keeps `(83, [68])`. A footer-83 save still loads; a
+      revision 16 = 84; `FOOTER_FIELD_COUNTS` gains `(84, [68])` and keeps `(83, [68])`. The same revision carries Tier 3
+      S8g-1's Grappling Hook: `ToolType::GrapplingHook` is an appended variant (index 14) inside the nested item save,
+      which a footer-83 reader cannot decode; the rope is body state and never saved. A footer-83 save still loads; a
       footer-85 save is refused as one from a newer build. A live handover's checkpoint takes the exact current footer only
       (`handover::checkpoint::bounded_decode::world`), so a footer-83 live archive is refused after the bump, as every bump
       before it. Protocol 110 (Spec 04). See the Tier 3 spec §5.5.

@@ -301,7 +301,8 @@ mod tests {
         };
         let types: Vec<ToolType> = all_tool_types().into_iter().filter(|t| *t != ToolType::Shield).collect();
         // 13 as of pt1124 (0.2.43): + the Spyglass.
-        assert_eq!(types.len(), 13, "the thirteen non-shield tools");
+        // 14 as of Tier 3 S8g: + the Grappling Hook.
+        assert_eq!(types.len(), 14, "the fourteen non-shield tools");
         for (i, a) in types.iter().enumerate() {
             assert!(shape(*a).len() >= 3, "{a:?} is more than a bar");
             for b in &types[i + 1..] {

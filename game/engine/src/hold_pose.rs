@@ -75,7 +75,7 @@ pub fn hold_pose(held: HeldItem, registry: &crate::block::BlockRegistry) -> Hold
             Eraser => HoldPose::WorkingTool { grip_y: -0.10 },
             Slingshot | FlintAndSteel => HoldPose::WorkingTool { grip_y: -0.14 },
             Shears => HoldPose::WorkingTool { grip_y: -0.25 },
-            Axe | Pickaxe | Hoe | Shovel | Sword | FishingRod | Spyglass =>
+            Axe | Pickaxe | Hoe | Shovel | Sword | FishingRod | Spyglass | GrapplingHook =>
                 HoldPose::WorkingTool { grip_y: -0.20 },
         };
     }

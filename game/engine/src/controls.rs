@@ -159,6 +159,7 @@ pub const KEYBOARD_SECTIONS: &[ControlSection] = &[
             bound("Double-tap W, or hold Ctrl", "Sprint", "input.rs press_action Forward double-tap; InputState::sprint", &[Action::Forward, Action::Sprint], sprint_keys),
             bound("Double-tap Space", "Fly on / off (Creative worlds)", "input.rs press_action Jump double-tap; physics.rs toggle_flight", &[Action::Jump], double_tap),
             bound("Hold C", "Look through a spyglass (one in either hand)", "game_loop.rs spyglass look (Action::Zoom, spyglass::look_frame)", &[Action::Zoom], hold),
+            bound("G", "Grappling hook (in your off-hand): fire it, press again to let go. Space reels in, Shift reels out", "input.rs press_action Grapple -> grapple; grapple.rs; physics.rs Player::tick", &[Action::Grapple], first),
             row("F5", "Third-person camera", "input.rs press_action CameraView (F5, fixed) -> camera_cycle"),
         ],
     },
@@ -211,6 +212,7 @@ pub const TOUCH_SECTIONS: &[ControlSection] = &[
             row("Sneak button (hold)", "Sneak: creep to a ledge without falling", "touch_input.rs ButtonKind::Sneak"),
             row("View button", "Third-person camera", "touch_input.rs ButtonKind::Perspective -> camera_cycle"),
             row("Zoom button (hold)", "Look through a spyglass (one in either hand)", "touch_input.rs ButtonKind::Zoom"),
+            row("Grapple button (shown with a hook in your off-hand)", "Fire the grappling hook, tap again to let go. Jump reels in, Sneak reels out", "touch_input.rs ButtonKind::Grapple"),
         ],
     },
     ControlSection {
@@ -503,24 +505,24 @@ mod tests {
             }
         }
         let mut b = Bindings::defaults();
-        b.rebind(Action::Drop, Binding::Key(KeyCode::KeyG));
+        b.rebind(Action::Drop, Binding::Key(KeyCode::KeyK));
         b.rebind(Action::Hotbar1, Binding::Key(KeyCode::KeyZ));
         b.rebind(Action::Forward, Binding::Key(KeyCode::ArrowUp));
         b.rebind(Action::Attack, Binding::Mouse(winit::event::MouseButton::Back));
         let rows: Vec<String> = all_rows(ControlsLayout::Keyboard).map(|r| r.keys_text(&b)).collect();
-        assert!(rows.iter().any(|t| t == "G"), "the Drop row shows G: {rows:?}");
+        assert!(rows.iter().any(|t| t == "K"), "the Drop row shows K: {rows:?}");
         assert!(!rows.iter().any(|t| t == "Q"), "and no longer Q: {rows:?}");
         assert!(rows.iter().any(|t| t == "Up A S D"), "{rows:?}");
         assert!(rows.iter().any(|t| t == "Double-tap Up, or hold Ctrl"), "{rows:?}");
         assert!(rows.iter().any(|t| t == "Z 2 3 4 5 6 7 8 9, or scroll wheel"), "{rows:?}");
         assert!(rows.iter().any(|t| t == "Mouse 4 (hold)"), "{rows:?}");
         let sheet = help_sheet_text(ControlsLayout::Keyboard, &b);
-        assert!(sheet.contains("\u{2022} G \u{2014} Drop"), "{sheet}");
+        assert!(sheet.contains("\u{2022} K \u{2014} Drop"), "{sheet}");
         // And the row's binding really does what it says on a real InputState.
         let mut i = InputState::new();
         i.set_bindings(std::sync::Arc::new(b));
-        i.key_pressed(KeyCode::KeyG);
-        assert!(i.drop_item, "G drops, as the card says");
+        i.key_pressed(KeyCode::KeyK);
+        assert!(i.drop_item, "K drops, as the card says");
     }
 
     /// Every row that names an action shows that action's binding while it is

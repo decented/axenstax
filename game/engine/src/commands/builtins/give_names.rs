@@ -542,6 +542,8 @@ pub(super) static BOW_NAMES: &[(&[&str], (ToolType, ToolMaterial))] = &[
     (&["shield"], (ToolType::Shield, ToolMaterial::Wood)),
     // pt1124 (0.2.43) — the Spyglass.
     (&["spyglass", "telescope"], (ToolType::Spyglass, ToolMaterial::Wood)),
+    // Tier 3 S8g — the Grappling Hook.
+    (&["grappling_hook", "grapple"], (ToolType::GrapplingHook, ToolMaterial::Wood)),
     (&["eraser", "rubber_eraser"], (ToolType::Eraser, ToolMaterial::Wood)),
     // Blueprint feature — Drafting Stamp.
     (&["drafting_stamp", "stamp"], (ToolType::DraftingStamp, ToolMaterial::Wood)),

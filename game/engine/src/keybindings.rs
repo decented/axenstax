@@ -126,6 +126,7 @@ pub enum Action {
     Hotbar8,
     Hotbar9,
     Zoom,
+    Grapple,
     FreeLook,
     Explorer,
     Help,
@@ -188,7 +189,7 @@ const fn mouse(b: MouseButton) -> Binding {
 /// The table. Its order is the Settings list's order (and `Action::ALL`'s).
 /// Each default is the key the code read before remapping existed; the parity
 /// test pins them against those literals.
-const ACTION_TABLE: [ActionRow; 61] = {
+const ACTION_TABLE: [ActionRow; 62] = {
     use Action::*;
     use Context::*;
     [
@@ -217,6 +218,9 @@ const ACTION_TABLE: [ActionRow; 61] = {
         // pt1124 (0.2.43) — zooms only with a spyglass in a hand (`spyglass.rs`); the
         // id "zoom" stays so saved bindings still load.
         (Zoom, "zoom", "Zoom (hold, needs a spyglass)", Gameplay, key(KeyCode::KeyC), false),
+        // Tier 3 S8g — fires the grappling hook held in the off-hand, or lets go. G stays
+        // the Workshop painter's Pick colour in the Workshop context.
+        (Grapple, "grapple", "Grapple: fire / let go (off-hand hook)", Gameplay, key(KeyCode::KeyG), false),
         (FreeLook, "free_look", "Free-look (hold)", Gameplay, key(KeyCode::AltLeft), false),
         (Explorer, "explorer", "Search items", Gameplay, key(KeyCode::KeyB), false),
         (Help, "help", "Help", Gameplay, key(KeyCode::KeyH), false),
@@ -259,14 +263,14 @@ const ACTION_TABLE: [ActionRow; 61] = {
 };
 
 /// The table at a fixed address, for `&'static` row lookups at run time.
-static ACTION_ROWS: [ActionRow; 61] = ACTION_TABLE;
+static ACTION_ROWS: [ActionRow; 62] = ACTION_TABLE;
 
 impl Action {
     /// Every action, in the Settings list's order.
-    pub const ALL: [Action; 61] = {
-        let mut all = [Action::Forward; 61];
+    pub const ALL: [Action; 62] = {
+        let mut all = [Action::Forward; 62];
         let mut i = 0;
-        while i < 61 {
+        while i < 62 {
             all[i] = ACTION_TABLE[i].0;
             i += 1;
         }
@@ -876,7 +880,7 @@ mod tests {
         use Action::*;
         let k = Binding::Key;
         let m = Binding::Mouse;
-        let today: [(Action, Binding); 61] = [
+        let today: [(Action, Binding); 62] = [
             (Forward, k(KeyCode::KeyW)),
             (Back, k(KeyCode::KeyS)),
             (Left, k(KeyCode::KeyA)),
@@ -900,6 +904,8 @@ mod tests {
             (Hotbar8, k(KeyCode::Digit8)),
             (Hotbar9, k(KeyCode::Digit9)),
             (Zoom, k(KeyCode::KeyC)),
+            // Tier 3 S8g — new, not a pre-remapping key: G, free in play until then.
+            (Grapple, k(KeyCode::KeyG)),
             (FreeLook, k(KeyCode::AltLeft)),
             (Explorer, k(KeyCode::KeyB)),
             (Help, k(KeyCode::KeyH)),
@@ -986,11 +992,11 @@ mod tests {
     #[test]
     fn overrides_round_trip_through_json() {
         let mut b = Bindings::defaults();
-        assert_eq!(b.rebind(Action::Drop, Binding::Key(KeyCode::KeyG)), Rebind::Bound);
+        assert_eq!(b.rebind(Action::Drop, Binding::Key(KeyCode::KeyK)), Rebind::Bound);
         assert_eq!(b.rebind(Action::Hotbar1, Binding::Mouse(MouseButton::Back)), Rebind::Bound);
         let map = b.overrides();
         assert_eq!(map.len(), 2, "only the changes are stored: {map:?}");
-        assert_eq!(map.get("drop").map(String::as_str), Some("KeyG"));
+        assert_eq!(map.get("drop").map(String::as_str), Some("KeyK"));
         assert_eq!(map.get("hotbar_1").map(String::as_str), Some("MouseBack"));
 
         let gfx = crate::graphics_settings::GraphicsSettings { key_bindings: map, ..Default::default() };
@@ -1042,15 +1048,16 @@ mod tests {
         assert_eq!(b.binding_for(Action::Drop), Binding::Key(KeyCode::KeyE));
         assert_eq!(b.binding_for(Action::Inventory), Binding::Key(KeyCode::KeyQ));
         assert_eq!(r.message().as_deref(), Some("Inventory moved to Q"));
-        // A key used only in ANOTHER context is no clash: Drop on G (the
-        // Workshop's pick-colour key) leaves pick-colour alone.
+        // A key used only in ANOTHER context is no clash: Drop on K (the
+        // Workshop's Wardrobe key) leaves the Wardrobe alone. (Since Tier 3 S8g G is
+        // the Grapple key in play, so it is no longer free there.)
         let mut b = Bindings::defaults();
-        assert_eq!(b.rebind(Action::Drop, Binding::Key(KeyCode::KeyG)), Rebind::Bound);
-        assert_eq!(b.binding_for(Action::WorkshopPickColour), Binding::Key(KeyCode::KeyG));
+        assert_eq!(b.rebind(Action::Drop, Binding::Key(KeyCode::KeyK)), Rebind::Bound);
+        assert_eq!(b.binding_for(Action::WorkshopWardrobe), Binding::Key(KeyCode::KeyK));
         // The brief's own example line.
         let mut b = Bindings::defaults();
-        b.rebind(Action::Drop, Binding::Key(KeyCode::KeyG));
-        let r = b.rebind(Action::Satoshi, Binding::Key(KeyCode::KeyG));
+        b.rebind(Action::Drop, Binding::Key(KeyCode::KeyK));
+        let r = b.rebind(Action::Satoshi, Binding::Key(KeyCode::KeyK));
         assert_eq!(r.message().as_deref(), Some("Drop moved to N"));
     }
 
