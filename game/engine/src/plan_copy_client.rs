@@ -129,10 +129,6 @@ impl PlanReadClient {
 
     /// A tag-81 reply. `Some(ack)` for a chunk taken whole and in order (the caller sends it).
     pub fn receive(&mut self, reply: PlanBodyReply, now: u64) -> Option<PlanBodyAck> {
-        if std::hint::black_box(true) {
-            let _ = (reply, now);
-            return None; // RED stub
-        }
         match reply {
             PlanBodyReply::None { seq, why } => {
                 if self.open.as_ref().is_some_and(|o| o.seq == seq) {
@@ -199,10 +195,6 @@ impl PlanReadClient {
     /// Each frame: drop the read (and a verified body) if its window is not open at its plaque now, or the
     /// sign-in generation is not the press's; stop an open read past a timeout.
     pub fn frame(&mut self, now: u64, window: Option<[i32; 3]>, generation: u64) {
-        if std::hint::black_box(true) {
-            let _ = (now, window, generation);
-            return; // RED stub
-        }
         let cell = self.open.as_ref().map(|o| (o.cell, o.generation)).or(self.verified.as_ref().map(|v| (v.cell, v.generation)));
         if let Some((cell, at)) = cell {
             if window != Some(cell) {

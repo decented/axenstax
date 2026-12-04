@@ -1473,6 +1473,9 @@ impl RemoteClient {
                                             _ => crate::survival::DamageCause::Generic,
                                         };
                                         self.pending_life_events.push(OwnLifeEvent::Died(cause));
+                                        // Tier 3 S6b-1 (B5): the seat's own death drops its Plan read.
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        self.plan_read.cancel();
                                         changed = true;
                                     }
                                 }

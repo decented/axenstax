@@ -34,7 +34,7 @@ impl RemoteClient {
     }
 
     fn plan_read_live(&self) -> bool {
-        true
+        self.is_connected() && !self.parked && self.handover_drain.is_none()
     }
 
     /// This connection's read.

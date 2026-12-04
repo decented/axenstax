@@ -40,6 +40,9 @@ impl RemoteClient {
         {
             return Err("This joined game is not ready for handover.");
         }
+        // Tier 3 S6b-1 (B5): a Plan read does not cross a handover.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_read.cancel();
         self.handover_drain = Some(Drain {
             transfer,
             authority,
