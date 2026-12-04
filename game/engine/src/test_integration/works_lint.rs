@@ -298,6 +298,28 @@ fn works_lint_fails_duplicate_socket() {
     assert!(check_def(&w, &bundled_plans).unwrap_err().contains("more than once"));
 }
 
+/// S9-1 recheck (Codex, Minor) — a socket is one physical cell for the whole Work (offsets are from the stone):
+/// a second Keystones step, in the same stage or another, may not mark a cell an earlier step marked.
+#[test]
+fn works_lint_fails_a_socket_marked_by_two_steps() {
+    for other_stage in [1usize, 2] {
+        let mut w = lighthouse();
+        let first = w.stages[1]
+            .steps
+            .iter()
+            .find_map(|s| match s {
+                StepDef::Keystones { sockets, .. } => Some(sockets[0]),
+                _ => None,
+            })
+            .expect("the tower has a Keystones step");
+        w.stages[other_stage].steps.push(StepDef::Keystones { count: 1, sockets: vec![first] });
+        assert!(
+            check_def(&w, &bundled_plans).unwrap_err().contains("more than once"),
+            "stage {other_stage}: a socket two steps mark"
+        );
+    }
+}
+
 #[test]
 fn works_lint_fails_a_missing_gift_size() {
     let mut w = lighthouse();

@@ -1862,6 +1862,36 @@ mod oc_tests {
         assert_eq!((back.health, back.hunger, back.spawn), (12.0, 5, [1.0, 70.0, 2.0]));
     }
 
+    /// Tier 3 S9-1 recheck (Codex, Major) — a record from the dev build before the never-item fix: a Work Plaque
+    /// in an off-hand seed's off-hand (stone in its bag), and a Ribbon among a save's owed entries. The saved
+    /// formats drop the never item and keep the record: the off-hand comes back empty (valid), the bag keeps its
+    /// stone, and the debt keeps its other entries. (The wire's decoder still refuses either id outright.)
+    #[test]
+    fn oc_a_never_item_in_an_off_hand_seed_or_an_owed_entry_is_dropped_not_the_record() {
+        let mut w = EffectiveWindow {
+            inv: crate::inventory::Inventory::new(),
+            armour: [None; 4],
+            cursor: None,
+            grid: Default::default(),
+            offhand: Some(ItemStack::new_block(STONE, 1)),
+        };
+        w.inv.set_slot(0, Some(ItemStack::new_block(STONE, 3)));
+        let mut save = JoinerSave::from_parts(&w, 20.0, 20, [0.0; 3], [0; 16], None);
+        let mut seed: JoinerSeedOffhand = bincode::deserialize(&save.encode_seed().unwrap()).unwrap();
+        seed.offhand = Slot::Saved(SavedSlot::Block { block_id: crate::block::WORK_PLAQUE, count: 1 });
+        let back = JoinerSave::decode(&bincode::serialize(&seed).unwrap()).expect("the seed still reads");
+        let window = back.window().unwrap();
+        assert!(window.offhand.is_none(), "the Plaque is gone and the off-hand is empty");
+        assert_eq!(window.inv.slot(0).map(|s| s.count), Some(3), "the bag keeps its stone");
+        save.owed = vec![
+            OwedEntry::capture(&Item::Block(STONE), 2),
+            OwedEntry { item: SavedSlot::Block { block_id: crate::block::RIBBON, count: 1 }, units: 5 },
+        ];
+        let bytes = bincode::serialize(&save).unwrap();
+        let back = JoinerSave::decode(&bytes).expect("the record still reads");
+        assert_eq!(back.debt().unwrap().entries(), &[(Item::Block(STONE), 2)], "the Ribbon's entry is dropped");
+    }
+
     /// A9 — what the reader would refuse is never written; the older save
     /// stays.
     #[test]

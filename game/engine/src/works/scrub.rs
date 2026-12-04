@@ -157,3 +157,58 @@ pub fn strip_cells(cells: &mut Vec<crate::plan::CapturedCell>) -> bool {
     cells.retain(|c| !super::never_an_item(c.block_id));
     cells.len() != before
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::block::{OAK_PLANKS, RIBBON, WORK_PLAQUE};
+    use crate::save::SavedVendor;
+    use crate::vendor::{VendorData, VendorMode};
+
+    fn vendor(slot: ItemStack, request: Option<ItemStack>) -> SavedVendor {
+        let data = VendorData {
+            mode: Some(VendorMode::Barter),
+            slot: Some(slot),
+            barter_request: request,
+            stock: 5,
+            lot_size: 1,
+            ..Default::default()
+        };
+        SavedVendor { x: 1, y: 64, z: 1, data }
+    }
+
+    /// S9-1 recheck (Codex, Major) — a vendor offering planks for a Ribbon (only the dev build before the fix
+    /// could save one): clearing the request alone would leave the planks free for the taking. Either side of
+    /// an offer being a never item drops the whole offer, so after a load nothing is handed out.
+    #[test]
+    fn a_barter_offer_with_a_never_item_on_either_side_is_dropped_whole() {
+        let mut save = crate::save::minimal_world_save_for_tests(7);
+        save.vendors.push(vendor(ItemStack::new_block(OAK_PLANKS, 1), Some(ItemStack::new_block(RIBBON, 1))));
+        save.vendors.push(vendor(ItemStack::new_block(WORK_PLAQUE, 1), Some(ItemStack::new_block(OAK_PLANKS, 1))));
+        save.vendors.push(vendor(ItemStack::new_block(OAK_PLANKS, 1), Some(ItemStack::new_block(crate::block::STONE, 1))));
+        let bytes = crate::save_format::encode_world_save(&save).unwrap();
+        let back = crate::save::read_world_save(&bytes).expect("reads");
+        let policy = crate::economy::ServerSatsPolicy::default();
+        let mut buyer = crate::inventory::Inventory::new();
+        buyer.set_slot(0, Some(ItemStack::new_block(crate::block::STONE, 4)));
+        for v in &back.vendors[..2] {
+            assert_eq!((&v.data.slot, &v.data.barter_request, v.data.stock), (&None, &None, 0), "the offer is gone");
+            assert!(crate::vendor::try_buy(&v.data, VendorMode::Barter, &policy, false, &buyer).is_err(), "nothing is handed out");
+        }
+        let kept = &back.vendors[2].data;
+        assert_eq!((kept.slot.as_ref().map(|s| s.count), kept.stock), (Some(1), 5), "an ordinary offer stays");
+        assert!(crate::vendor::try_buy(kept, VendorMode::Barter, &policy, false, &buyer).is_ok(), "and still trades");
+    }
+
+    /// S9-1 recheck (Codex, Minor) — a zero-count never-item stack is a removal too: the scrub counts what it
+    /// cleared by slot, so a receiver that writes the scrubbed save when anything was removed writes it here.
+    #[test]
+    fn a_zero_count_never_item_stack_counts_as_a_removal() {
+        let mut save = crate::save::minimal_world_save_for_tests(7);
+        let mut chest = ChestData::new();
+        chest.slots[0] = Some(ItemStack { item: Item::Block(RIBBON), count: 0 });
+        save.chests.push(crate::save::SavedChest { x: 1, y: 64, z: 1, data: chest });
+        assert_eq!(scrub_save(&mut save), 1, "one slot cleared");
+        assert!(save.chests[0].data.slots[0].is_none());
+    }
+}

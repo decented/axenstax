@@ -135,6 +135,16 @@ fn a_forced_mirror_or_strict_plaque_or_ribbon_placement_is_refused() {
             assert_eq!(j.server_cell(CELLS[0]).0, AIR, "{mode:?} {b}: the authority alone writes it");
             assert_eq!(j.client_cell(CELLS[0]).0, AIR, "{mode:?} {b}: the prediction is sent back");
             assert_eq!(j.ground(b), 0, "{mode:?} {b}: and no item of it appears");
+            // S9-1 recheck (Codex) — the refusal is the authority-only guard's (`Protected`), not an ordinary
+            // empty-hand one: the server's rule, asked with the block in the hand (as a copy that held it would),
+            // still refuses it as protected, in both modes.
+            let [x, y, z] = CELLS[0];
+            let change = protocol::BlockChange { x, y, z, new_block: b, meta: 0 };
+            assert_eq!(
+                j.hs.validate_block_edit(j.i, &change, (protocol::item_kind::BLOCK, b), 0),
+                Err(EditRefusal::Protected),
+                "{mode:?} {b}: the authority-only guard"
+            );
         }
     }
 }
