@@ -1569,3 +1569,169 @@ fn damage_never_drops_below_the_scaled_bank_and_grows_as_the_pull_weakens() {
     assert!(last >= 20, "the weakest pull still lands a lethal fall ({last})");
     assert!(exact >= 10, "the pull's own landing step was checked exactly ({exact} times)");
 }
+
+// ── Fix round 5 (Codex S8g-1 recheck 4): a steep, taut rope supports the body ──────────────
+
+/// The angle in degrees between the line from the body's centre to the anchor and the vertical,
+/// and whether the anchor is above the centre. Worked out here, apart from the engine's rule.
+fn rope_angle(p: &Player, rope: &Rope) -> (f32, bool) {
+    let d = rope.anchor() - (p.pos + Vec3::Y * 0.9);
+    ((d.y.abs() / d.length()).acos().to_degrees(), d.y > 0.0)
+}
+
+/// One step, and the fall it banked: was it a reset (the fall went down at all)? A step may only
+/// ever add its own drop to the fall, or clear it on a step whose rope was taut, above the centre
+/// and within 60 degrees of vertical at the step's start. Returns the fall after the step (the
+/// landing's, on the step that lands) and whether it was cleared.
+fn checked_step(p: &mut Player, input: &PlayerIntent, c: &Camera, w: &World, r: &BlockRegistry, what: &str) -> (f32, bool) {
+    let (prev, pre_y) = (p.fall_distance, p.pos.y);
+    let geometry = p.rope.map(|rope| rope_angle(p, &rope));
+    step(p, input, c, w, r);
+    let fell = if p.on_ground { p.pending_landing.as_ref().map_or(p.fall_distance, |l| l.fall_distance) } else { p.fall_distance };
+    let drop = (pre_y - p.pos.y).max(0.0);
+    if fell >= prev + drop - 1e-3 {
+        return (fell, false);
+    }
+    let taut = p.rope.is_some_and(|r| r.taut);
+    assert!(fell == 0.0, "{what}: the fall went down without a reset: {prev} + {drop} -> {fell}");
+    let (angle, above) = geometry.unwrap_or_else(|| panic!("{what}: a reset with no rope"));
+    assert!(taut && above && angle <= 60.0 + 0.5, "{what}: a reset on an unsupported step (taut {taut}, above {above}, {angle} deg)");
+    (fell, true)
+}
+
+/// Codex recheck 4's traces: drop from rest at (0.5, 110, 0.5) towards the floor at Y 64; on the
+/// first step below Y 71, fire at the west face of (18, 77, 0); then `keys(step, body)` each step
+/// until the body lands. Every step is checked ([`checked_step`]). Returns the landing damage,
+/// the untethered control's, and how many steps were supported.
+fn recheck4_trace(keys: impl Fn(usize, &Player) -> PlayerIntent) -> (u32, u32, usize) {
+    let (mut w, r) = floored();
+    w.set_block(18, 77, 0, block::STONE);
+    let anchor = Vec3::new(18.0, 77.5, 0.5);
+    let mut p = Player::new(Vec3::new(0.5, 110.0, 0.5));
+    let mut free = Player::new(Vec3::new(0.5, 110.0, 0.5));
+    let c = cam(0.0, 0.0);
+    while p.pos.y >= 71.0 {
+        step(&mut p, &idle(), &c, &w, &r);
+        step(&mut free, &idle(), &c, &w, &r);
+    }
+    while !free.on_ground {
+        step(&mut free, &idle(), &c, &w, &r);
+    }
+    let mut supported = 0;
+    let mut input = PlayerIntent { grapple_fire: true, ..keys(0, &p) };
+    for i in 0..200 {
+        let aim = cam_along(anchor - p.eye_pos());
+        let (_, reset) = checked_step(&mut p, &input, &aim, &w, &r, &format!("step {i}"));
+        supported += usize::from(reset);
+        if i == 0 {
+            let rope = p.rope.expect("the hook takes the wall");
+            assert_eq!((rope.cell, rope.face), (IVec3::new(18, 77, 0), 1), "the west face");
+        }
+        if p.on_ground {
+            break;
+        }
+        input = keys(i + 1, &p);
+    }
+    assert!(p.on_ground && free.on_ground, "both landed");
+    (landing_damage(&mut p), landing_damage(&mut free), supported)
+}
+
+/// Recheck 4 (high): repeated shallow pulls from a far, low anchor never shrink the fall. With
+/// no key, alternating Space and Shift, and holding Space then letting go just before the
+/// floor: every step adds its drop or is a supported reset, and with no supported step the
+/// landing is the untethered one.
+#[test]
+fn repeated_shallow_pulls_never_shrink_a_lethal_fall() {
+    let space = PlayerIntent { jump_held: true, ..Default::default() };
+    let shift = PlayerIntent { sneak: true, ..Default::default() };
+    let cases: [(&str, Box<dyn Fn(usize, &Player) -> PlayerIntent>); 3] = [
+        ("no key", Box::new(|_, _| idle())),
+        ("Space and Shift in turn", Box::new(move |i, _| if i % 2 == 0 { space.clone() } else { shift.clone() })),
+        (
+            "Space, then G before the floor",
+            Box::new(|_, p: &Player| {
+                if p.pos.y < 66.5 && p.rope.is_some() {
+                    PlayerIntent { grapple_release: true, ..Default::default() }
+                } else {
+                    PlayerIntent { jump_held: true, ..Default::default() }
+                }
+            }),
+        ),
+    ];
+    for (name, keys) in cases {
+        let (hurt, control, supported) = recheck4_trace(keys);
+        assert!(control >= 40, "{name}: the control fall is lethal ({control})");
+        if supported == 0 {
+            assert_eq!(hurt, control, "{name}: no step was supported, so the fall lands whole");
+        }
+    }
+}
+
+/// A body falling at 0.4 b/step with 40 banked, its centre 6 from the bottom face of (0, 80, 0)
+/// at `deg` from the vertical, on a taut rope: one step. Returns the fall after it and the drop.
+fn one_step_at(deg: f32) -> (f32, f32) {
+    let (mut w, r) = floored();
+    w.set_block(0, 80, 0, block::STONE);
+    let anchor = Vec3::new(0.5, 80.0, 0.5);
+    let t = deg.to_radians();
+    let centre = anchor - 6.0 * Vec3::new(t.sin(), t.cos(), 0.0);
+    let mut p = Player::new(centre - Vec3::Y * 0.9);
+    p.velocity = Vec3::new(0.0, -0.4, 0.0);
+    p.fall_distance = 40.0;
+    p.rope = Some(rope_down(&p, IVec3::new(0, 80, 0), 0.0));
+    let (angle, above) = rope_angle(&p, &p.rope.unwrap());
+    assert!(above && (angle - deg).abs() < 0.01, "set up at {deg}: {angle}");
+    let pre = p.pos.y;
+    step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+    assert!(p.rope.is_some_and(|r| r.taut) && !p.on_ground, "{deg}: taut, in the air");
+    (p.fall_distance, (pre - p.pos.y).max(0.0))
+}
+
+/// Recheck 4, the one knob: a taut rope 59 degrees from the vertical holds the body (the fall
+/// is reset, like a ladder); at 61 it does nothing to the fall at all.
+#[test]
+fn a_rope_within_sixty_degrees_resets_the_fall_and_beyond_it_does_nothing() {
+    let (held, _) = one_step_at(59.0);
+    assert_eq!(held, 0.0, "59 degrees supports: the fall is reset");
+    let (fell, drop) = one_step_at(61.0);
+    assert!((fell - (40.0 + drop)).abs() < 1e-4, "61 degrees does nothing: {fell} vs 40 + {drop}");
+    let (straight, _) = one_step_at(0.0);
+    assert_eq!(straight, 0.0, "straight up supports");
+}
+
+/// Recheck 4: a rope to an anchor level with the body's centre, or below it, gives nothing.
+#[test]
+fn a_level_or_lower_anchor_gives_nothing() {
+    let (mut w, r) = floored();
+    // Level: the west face of (3, 71, 0), anchor (3, 71.5, 0.5), the centre at Y 71.5.
+    w.set_block(3, 71, 0, block::STONE);
+    // Below: the top face of (0, 66, 0), anchor (0.5, 67, 0.5), the body above it, rising.
+    w.set_block(0, 66, 0, block::STONE);
+    let mut level = Player::new(Vec3::new(0.5, 70.6, 0.5));
+    level.velocity = Vec3::new(0.0, -0.4, 0.0);
+    level.fall_distance = 40.0;
+    let a = Rope { cell: IVec3::new(3, 71, 0), face: 1, length: 0.0, taut: false };
+    level.rope = Some(Rope { length: (level.pos + HAND - a.anchor()).length() - 0.05, ..a });
+    let mut below = Player::new(Vec3::new(2.5, 70.0, 0.5));
+    below.velocity = Vec3::new(0.3, -0.3, 0.0);
+    below.fall_distance = 40.0;
+    let b = Rope { cell: IVec3::new(0, 66, 0), face: 2, length: 0.0, taut: false };
+    below.rope = Some(Rope { length: (below.pos + HAND - b.anchor()).length() - 0.05, ..b });
+    for (name, mut p) in [("level", level), ("below", below)] {
+        for i in 0..4 {
+            let (fell, reset) = checked_step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r, &format!("{name} {i}"));
+            assert!(!reset && fell >= 40.0, "{name} {i}: the fall was reduced to {fell}");
+        }
+    }
+}
+
+/// Recheck 4: a slack rope overhead gives nothing.
+#[test]
+fn a_slack_rope_gives_nothing() {
+    let (mut w, r) = floored();
+    w.set_block(0, 80, 0, block::STONE);
+    let mut p = falling_onto_the_floor(10.0, 40.0);
+    p.rope = Some(rope_down(&p, IVec3::new(0, 80, 0), 3.0));
+    let (fell, reset) = checked_step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r, "slack");
+    assert!(!reset && fell > 40.0 && p.rope.is_some_and(|r| !r.taut), "slack: {fell}");
+}

@@ -582,3 +582,18 @@ fn game_harness_grapple_a_tap_while_paused_does_not_leak_through_the_resume() {
     due_step_frame(&mut hg);
     assert!(hg.state.players[0].player.rope.is_some(), "the control tap fires");
 }
+
+/// Codex S8g-1 recheck 4 (minor): taking the cursor back on its own (the native focus
+/// reconciliation) never drops a press made in play, keyboard or touch. A press made out of
+/// play never gets that far: the key handler refuses it then.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_a_recapture_alone_keeps_a_press_made_in_play() {
+    let (mut hg, _) = rigged("harness-grapple-recapture", PlayMode::Survival);
+    hg.state.release_cursor();
+    hg.state.touch.grapple_pressed = true;
+    hg.state.input.grapple = true;
+    hg.state.capture_cursor();
+    assert!(hg.state.touch.grapple_pressed, "the recapture dropped a touch press made in play");
+    assert!(hg.state.input.grapple, "the recapture dropped a key press made in play");
+}
