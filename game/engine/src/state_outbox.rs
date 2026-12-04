@@ -661,7 +661,21 @@ impl ClientOutbox {
                 && template.attachment_changes.is_empty(),
             "the template carries snapshot fields only"
         );
-        let base = 1 + wire_size(template);
+        // Tier 3 S8g-2 (plan §8.3, §10) — the peer rope list rides the tick's FIRST packet only
+        // (absent from a later one means unchanged), so every later packet keeps the base size
+        // it had before the list existed. The list's bytes are not charged to the tick budget:
+        // the first packet's deltas get the room they had without it, so the backlog drains as
+        // much as before (the packet itself stays under `STATE_UPDATE_MAX_BYTES`).
+        let later_template;
+        let later: &StateUpdatePacket = if template.player_ropes.is_some() {
+            later_template = StateUpdatePacket { player_ropes: None, ..template.clone() };
+            &later_template
+        } else {
+            template
+        };
+        let base = 1 + wire_size(later);
+        let first_base = 1 + wire_size(template);
+        let list_bytes = first_base - base;
         let budget = self.tick_budget.unwrap_or(usize::MAX);
         let mut spent = 0usize;
         let mut out: Vec<Vec<u8>> = Vec::new();
@@ -732,15 +746,17 @@ impl ClientOutbox {
                 out.push(packet);
                 continue;
             }
-            let room = STATE_UPDATE_MAX_BYTES.min(budget.saturating_sub(spent));
-            if !out.is_empty() && room <= base {
+            let first = out.is_empty();
+            let (tpl, base_now, list_now) = if first { (template, first_base, list_bytes) } else { (later, base, 0) };
+            let room = STATE_UPDATE_MAX_BYTES.min(budget.saturating_sub(spent).saturating_add(list_now));
+            if !first && room <= base {
                 break;
             }
-            let room = room.max(base);
-            let mut pkt = template.clone();
-            let mut size = base;
+            let room = room.max(base_now);
+            let mut pkt = tpl.clone();
+            let mut size = base_now;
             if self.tick_budget.is_some() {
-                let reserve = room.min(base + ENTITY_UPDATE_RESERVE_BYTES);
+                let reserve = room.min(base_now + ENTITY_UPDATE_RESERVE_BYTES);
                 self.fill_updates(&mut pkt, &mut size, reserve);
             }
             let queue_drained = self.fill_reliable(&mut pkt, &mut size, room);
@@ -755,7 +771,7 @@ impl ClientOutbox {
             // would crowd it, and everything behind it, out tick after tick).
             let update_limit = match self.queue.front() {
                 Some(Entry { size: chunk, delta: Delta::Chunk { .. }, .. }) => {
-                    room.min(budget.saturating_sub(spent.saturating_add(*chunk))).max(size)
+                    room.min(budget.saturating_sub(spent.saturating_add(*chunk)).saturating_add(list_now)).max(size)
                 }
                 _ => room,
             };
@@ -772,7 +788,7 @@ impl ClientOutbox {
             }
             let bytes = protocol::serialize_packet(protocol::PacketType::StateUpdate, &pkt);
             debug_assert_eq!(bytes.len(), size, "measured size is the real size");
-            spent += bytes.len();
+            spent += bytes.len() - list_now;
             out.push(bytes);
             if matches!(self.queue.front(), Some(Entry { delta: Delta::Chunk { .. } | Delta::Recovery(_) | Delta::Receipt(_) | Delta::PackResult { .. }, .. })) {
                 continue;
@@ -1668,5 +1684,72 @@ mod tests {
         let out = drain_mixed(&mut ob);
         assert!(out.contains(&Out::Chunk((2, 0, 2))), "the chunk was not crowded out: {out:?}");
         assert!(out.contains(&Out::State(vec![5])) || drain_mixed(&mut ob).contains(&Out::State(vec![5])));
+    }
+
+    /// Tier 3 S8g-2 (plan §10) — 256 roster rows and 256 peer ropes beside a full reliable queue
+    /// of block changes and entity updates: the list rides the first packet only, which stays
+    /// under `STATE_UPDATE_MAX_BYTES`; every later packet is byte for byte what it was without
+    /// the list (the old base size), and the first carries the same deltas, so the backlog
+    /// drains exactly as much as it did before the list.
+    #[test]
+    fn max_population_snapshot_with_busy_outbox() {
+        let roster: Vec<protocol::PlayerState> = (0..256u32)
+            .map(|i| protocol::PlayerState {
+                player_index: i,
+                x: i as f32, y: 80.0, z: 0.0,
+                yaw: 0.0, pitch: 0.0,
+                health: 20.0,
+                held_kind: 0,
+                held_id: 0,
+                anim_state: 0,
+                flags: 0,
+                skin_key: 0, held_tool: protocol::HeldWire::NO_TOOL, off_id: 0, off_kind: 0, off_tool: protocol::HeldWire::NO_TOOL,
+            })
+            .collect();
+        let ropes: Vec<protocol::PeerRope> = (0..256u32).map(|i| protocol::PeerRope { index: i, cell: [i as i32, 90, 0], face: 3 }).collect();
+        // A remote client (the tick budget) and the host's loopback (unbudgeted, so a busy tick
+        // takes several packets).
+        for remote in [true, false] {
+            let busy = || {
+                let mut ob = ClientOutbox::new(remote);
+                let spawns: Vec<EntitySpawn> = (0..2000).map(spawn).collect();
+                ob.push_tick(0, &spawns, &[], &[], &[]);
+                for _ in 0..8 {
+                    let _ = ob.drain_packets(&template());
+                }
+                let filler: Vec<BlockChange> = (0..if remote { 3_000 } else { 20_000 }).map(|i| bc(i, 1)).collect();
+                let ups: Vec<EntityUpdate> = (0..2000).map(|id| update(id, 3.0)).collect();
+                ob.push_tick(1, &[], &[], &filler, &ups);
+                ob
+            };
+            let mut before = template();
+            before.players = roster.clone();
+            let mut with = before.clone();
+            with.player_ropes = Some(crate::action_wire::BoundedList::new(ropes.clone()).unwrap());
+            let (mut a, mut b) = (busy(), busy());
+            for tick in 0..3 {
+                let old = b.drain_packets(&before);
+                let new = a.drain_packets(&with);
+                assert!(remote || tick > 0 || old.len() > 1, "a busy loopback tick: several packets");
+                if remote {
+                    let blocks = |pkts: &[Vec<u8>]| -> usize {
+                        pkts.iter()
+                            .filter_map(|p| protocol::deserialize_header(p))
+                            .filter(|(k, _)| *k == protocol::PacketType::StateUpdate)
+                            .map(|(_, b)| protocol::safe_deserialize::<StateUpdatePacket>(b).unwrap().block_changes.len())
+                            .sum()
+                    };
+                    assert!(tick > 0 || blocks(&old) > 0, "the backlog drains");
+                }
+                assert_eq!(new.len(), old.len(), "tick {tick}: as many packets");
+                assert!(new[0].len() <= STATE_UPDATE_MAX_BYTES, "tick {tick}: the first fits: {}", new[0].len());
+                assert_eq!(new[0].len(), old[0].len() + 8 + 256 * 17, "tick {tick}: the list's 4,360 bytes, in the first only");
+                let (_, body) = protocol::deserialize_header(&new[0]).unwrap();
+                let mut first: StateUpdatePacket = protocol::safe_deserialize(body).unwrap();
+                assert_eq!(first.player_ropes.take().map(|l| l.into_vec()), Some(ropes.clone()));
+                assert_eq!(protocol::serialize_packet(protocol::PacketType::StateUpdate, &first), old[0], "tick {tick}: the same deltas");
+                assert_eq!(new[1..], old[1..], "tick {tick}: later packets unchanged, byte for byte");
+            }
+        }
     }
 }

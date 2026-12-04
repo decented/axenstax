@@ -22,9 +22,12 @@
 //! position part-way between two), so a correction can't leave it embedded in
 //! a wall; only the camera is smoothed.
 //!
-//! The server sends position only. The replay takes velocity, ground contact,
-//! flight and swimming from this client's own record of that input's step —
-//! they agree whenever the positions do.
+//! Without an `own_body` echo the server's word is position only, and the replay takes
+//! velocity, ground contact, flight and swimming from this client's own record of that input's
+//! step. Tier 3 S8g-2 (plan §3, §6) adds the echo: the whole body (velocity, flags, rope) is
+//! compared and rebased on, the body epoch fences replay at every life and seat transition, a
+//! local let-go is never undone by a rebase (the release fence), a missing base is replaced by
+//! the echo once (a synthetic record), and a gap after the acknowledgement adopts without replay.
 
 use std::collections::VecDeque;
 
@@ -56,6 +59,11 @@ pub const SMOOTH_DECAY: f32 = 0.6;
 /// Offsets shorter than this (blocks) are dropped to zero.
 const OFFSET_EPSILON: f32 = 1e-3;
 
+/// Velocities within this (blocks per step, each axis) agree (S8g-2 plan §6.1).
+pub const VELOCITY_EPSILON: f32 = 1e-4;
+/// Rope lengths within this (blocks) agree.
+pub const LENGTH_EPSILON: f32 = 1e-4;
+
 /// The parts of the body one physics step produces and the next one reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct BodyState {
@@ -64,6 +72,8 @@ struct BodyState {
     on_ground: bool,
     flying: bool,
     in_water: bool,
+    /// Tier 3 S8g-2 (plan §6.1) — the rope is body state: the next step reads it.
+    rope: Option<crate::grapple::Rope>,
 }
 
 impl BodyState {
@@ -74,7 +84,28 @@ impl BodyState {
             on_ground: p.on_ground,
             flying: p.flying,
             in_water: p.in_water,
+            rope: p.rope,
         }
+    }
+
+    /// The server's body: its position from the roster, the rest from its `own_body`.
+    fn echoed(pos: Vec3, echo: &crate::protocol::OwnBody) -> Self {
+        Self {
+            pos,
+            velocity: Vec3::from_array(echo.velocity),
+            on_ground: echo.on_ground,
+            flying: echo.flying,
+            in_water: echo.in_water,
+            rope: echo.rope.as_ref().map(crate::rope_wire::from_wire),
+        }
+    }
+
+    /// Does the server's body agree with this record (plan §6.1)?
+    fn agrees(&self, server: &Self) -> bool {
+        (self.pos - server.pos).length() <= AGREE_EPSILON
+            && (self.velocity - server.velocity).abs().max_element() <= VELOCITY_EPSILON
+            && (self.on_ground, self.flying, self.in_water) == (server.on_ground, server.flying, server.in_water)
+            && ropes_agree(self.rope.as_ref(), server.rope.as_ref())
     }
 
     fn apply_to(&self, p: &mut Player) {
@@ -83,8 +114,39 @@ impl BodyState {
         p.on_ground = self.on_ground;
         p.flying = self.flying;
         p.in_water = self.in_water;
+        p.rope = self.rope;
     }
 }
+
+/// Two ropes agree: both none, or the same cell, face and pull, lengths within
+/// [`LENGTH_EPSILON`].
+fn ropes_agree(a: Option<&crate::grapple::Rope>, b: Option<&crate::grapple::Rope>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.cell == b.cell && a.face == b.face && a.taut == b.taut && (a.length - b.length).abs() <= LENGTH_EPSILON
+        }
+        _ => false,
+    }
+}
+
+/// Tier 3 S8g-2 (plan §3.1) — the release fence: a let-go this client made with a rope out,
+/// until the server has it. While it stands, a rebase that brings the server's (older) rope back
+/// is cut after its replay, so a local let-go never re-hangs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReleaseFence {
+    /// No let-go waiting.
+    #[default]
+    Clear,
+    /// Let go here; not yet sent. The next input that goes out carries `grapple_release`.
+    Unsent,
+    /// Sent with input `seq`; clears when an echo acknowledges it.
+    Sent(u64),
+}
+
+/// Most steps a fire press waits for the new body after a local transition (plan, recheck
+/// major): half a second. Past it the press goes out anyway, for the epoch heard by then.
+pub const FIRE_HOLD_STEPS: u32 = 10;
 
 /// One input sent to the server, and the body this client predicted from it.
 struct Sent {
@@ -122,6 +184,13 @@ pub struct OwnPrediction {
     /// MP-D2c-1 — the server said we ride ([`Self::seated`]); cleared by the
     /// first [`Self::reconcile`] after.
     seated: bool,
+    /// Tier 3 S8g-2 (plan §3.2) — the last body epoch an echo named, and the first input of it.
+    epoch: Option<u32>,
+    /// Tier 3 S8g-2 (plan §3.1) — a local let-go the server has not acknowledged.
+    release: ReleaseFence,
+    /// Tier 3 S8g-2 (recheck major) — a fire press waits while the body epoch is still the one
+    /// heard before a local transition: `(that epoch, steps left)`.
+    fire_hold: Option<(u32, u32)>,
 }
 
 impl OwnPrediction {
@@ -138,6 +207,69 @@ impl OwnPrediction {
     fn clear_history(&mut self) {
         self.sent.clear();
         self.visual_offset = Vec3::ZERO;
+    }
+
+    /// Tier 3 S8g-2 — the body epoch this client's inputs are authored for
+    /// (`InputPacket.body_epoch`): the last one an echo named, 0 before any.
+    pub fn epoch(&self) -> u32 {
+        self.epoch.unwrap_or(0)
+    }
+
+    /// Tier 3 S8g-2 (plan §3.2) — the body epoch an echo names. A new one (a death, respawn,
+    /// seat, dismount or night in bed on the server) fences every held input before its first:
+    /// its fire was authored for the old body and is never replayed. The input itself stays held
+    /// and replays without it, exactly as the server still steps it with its queued fires
+    /// cleared (`ServerPlayer::fence_body`): dropping it would mispredict the movement the server
+    /// makes. It ends the release fence too (the server's transition let go of its rope).
+    /// Returns whether the epoch changed; the caller then adopts the echo. Seated, the caller
+    /// hears it without a reconcile.
+    pub fn hear_epoch(&mut self, echo: &crate::protocol::OwnBody) -> bool {
+        let changed = self.epoch.is_some_and(|old| old != echo.epoch);
+        if changed {
+            for s in self.sent.iter_mut().filter(|s| s.seq < echo.epoch_from) {
+                s.intent.grapple_fire = false;
+            }
+            self.release = ReleaseFence::Clear;
+        }
+        self.epoch = Some(echo.epoch);
+        changed
+    }
+
+    /// Tier 3 S8g-2 (plan §3.1) — this client let go of a rope out (any cause). The next input
+    /// carries the release; until the server has it, no rebase brings the rope back.
+    pub fn let_go(&mut self) {
+        self.release = ReleaseFence::Unsent;
+    }
+
+    /// The release fence (tests and the send path).
+    pub fn release(&self) -> ReleaseFence {
+        self.release
+    }
+
+    /// Does the next input carry `grapple_release` for a let-go not yet sent?
+    pub fn release_unsent(&self) -> bool {
+        self.release == ReleaseFence::Unsent
+    }
+
+    /// Tier 3 S8g-2 (recheck major) — a local transition (a death, a respawn, a night in bed, a
+    /// seat) that moves the server's body epoch on: a fire press made before the new epoch is
+    /// heard waits for it (at most [`FIRE_HOLD_STEPS`]), since the server drops a fire authored
+    /// for the old body. `heard` is the epoch heard BEFORE the transition's own word arrived.
+    pub fn await_new_body(&mut self, heard: u32) {
+        self.fire_hold = Some((heard, FIRE_HOLD_STEPS));
+    }
+
+    /// Must a fire press wait this step? While the epoch heard is still the one before the
+    /// transition, and the wait has not run out.
+    pub fn hold_fire(&self) -> bool {
+        self.fire_hold.is_some_and(|(heard, left)| left > 0 && self.epoch() == heard)
+    }
+
+    /// One step of the wait: counted down, and ended once a new epoch is heard or it runs out.
+    pub fn tick_fire_hold(&mut self) {
+        if let Some((heard, left)) = self.fire_hold {
+            self.fire_hold = (left > 1 && self.epoch() == heard).then_some((heard, left - 1));
+        }
     }
 
     /// MP-D2c-1 — the server's word while we ride (`own_riding`): the server
@@ -186,6 +318,22 @@ impl OwnPrediction {
         seq
     }
 
+    /// Tier 3 S8g-2 (plan §7, client half) — after a send: an input that went out with the
+    /// pending release moves the fence to `Sent`. Returns whether `body` must undo a fire its
+    /// step made (the input did not go out, so the server never sees that fire). A release
+    /// that did not go out stays pending for the next send.
+    pub fn sent_edges(&mut self, seq: Option<u64>, fired: bool, released: bool) -> bool {
+        match seq {
+            Some(seq) => {
+                if released && self.release == ReleaseFence::Unsent {
+                    self.release = ReleaseFence::Sent(seq);
+                }
+                false
+            }
+            None => fired,
+        }
+    }
+
     /// Record input `seq` just sent, with the body its step produced. A
     /// sequence number not after the newest held one starts a new history:
     /// it belongs to a new connection (each counts from 1), and the old
@@ -202,20 +350,21 @@ impl OwnPrediction {
             after.velocity = Vec3::ZERO;
             after.on_ground = true;
         }
-        self.sent.push_back(Sent {
-            seq,
-            intent: PlayerIntent::from_input_packet(input),
-            yaw: input.yaw,
-            pitch: input.pitch,
-            after,
-        });
+        if self.seated {
+            after.rope = None;
+        }
+        // S8g-2 (plan §6.2) — the replay of this input holds an anchor this client cannot see,
+        // as its live step did.
+        let mut intent = PlayerIntent::from_input_packet(input);
+        intent.terrain_unknown_holds = true;
+        self.sent.push_back(Sent { seq, intent, yaw: input.yaw, pitch: input.pitch, after });
     }
 
     /// Fold in the server's word: its body for us is at `server_pos` after
     /// our input `acked`. Corrects `body` when it disagrees (see the module
     /// doc). Fall bookkeeping (`fall_distance`, `pending_landing`) is left
     /// alone: health is still this client's, and a replayed landing must not
-    /// hurt twice.
+    /// hurt twice. Position only (no `own_body` echo): [`Self::reconcile_with`].
     pub fn reconcile(
         &mut self,
         acked: u64,
@@ -225,29 +374,89 @@ impl OwnPrediction {
         registry: &BlockRegistry,
         mode: PlayMode,
     ) -> Reconciled {
+        self.reconcile_with(acked, server_pos, None, body, world, registry, mode)
+    }
+
+    /// [`Self::reconcile`] with the server's `own_body` echo (Tier 3 S8g-2 plan §3.2, §6):
+    /// - a new body epoch strips the fire from every held input before its first
+    ///   ([`Self::hear_epoch`]), adopts the echo (a snap) and ends the release fence (the
+    ///   server's own transition cut the rope);
+    /// - agreement compares the whole body (position, velocity, flags, rope); a rebase takes
+    ///   the whole echo;
+    /// - an acknowledgement with no held base (ack 0, or aged out) adopts the echo once and
+    ///   holds it as a synthetic record, so the same acknowledgement again agrees;
+    /// - replay runs only the contiguous run after the acknowledgement: a gap adopts the echo
+    ///   without replay;
+    /// - while the release fence stands, the rebased result's rope is cut after the replay.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reconcile_with(
+        &mut self,
+        acked: u64,
+        server_pos: Vec3,
+        echo: Option<&crate::protocol::OwnBody>,
+        body: &mut Player,
+        world: &World,
+        registry: &BlockRegistry,
+        mode: PlayMode,
+    ) -> Reconciled {
         if !server_pos.is_finite() {
             return Reconciled::Skipped;
         }
+        let server = echo.map(|e| BodyState::echoed(server_pos, e));
+        // The body epoch fence: inputs authored for an older body are never replayed.
+        let mut adopt = echo.is_some_and(|e| self.hear_epoch(e));
+        if let ReleaseFence::Sent(seq) = self.release
+            && acked >= seq
+        {
+            self.release = ReleaseFence::Clear;
+        }
         let dismounted = std::mem::replace(&mut self.seated, false);
-        if acked == 0 && !dismounted {
+        if acked == 0 && !dismounted && server.is_none() {
             return Reconciled::Skipped;
         }
         while self.sent.front().is_some_and(|s| s.seq < acked) {
             self.sent.pop_front();
         }
-        let base = self.sent.front_mut().filter(|s| s.seq == acked);
+        let has_base = self.sent.front().is_some_and(|s| s.seq == acked);
         let mut sim = Player::new(server_pos);
         sim.sprint_boots_mult = body.sprint_boots_mult;
-        if let Some(base) = base {
-            if !dismounted && (server_pos - base.after.pos).length() <= AGREE_EPSILON {
+        if dismounted {
+            if has_base {
+                let base = self.sent.front_mut().unwrap();
+                base.after.pos = server_pos;
+                base.after.apply_to(&mut sim);
+            } else {
+                sim.flying = body.flying;
+            }
+        } else if let Some(server) = server {
+            if !has_base {
+                // No base: adopt the echo once, and hold it as the base (plan §6.3).
+                adopt = true;
+                self.sent.push_front(Sent {
+                    seq: acked,
+                    intent: PlayerIntent::default(),
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    after: server,
+                });
+            } else {
+                let base = self.sent.front_mut().unwrap();
+                if !adopt && base.after.agrees(&server) {
+                    return Reconciled::Agreed;
+                }
+                base.after = server;
+            }
+            server.apply_to(&mut sim);
+        } else {
+            if !has_base {
+                return Reconciled::Skipped;
+            }
+            let base = self.sent.front_mut().unwrap();
+            if (server_pos - base.after.pos).length() <= AGREE_EPSILON {
                 return Reconciled::Agreed;
             }
             base.after.pos = server_pos;
             base.after.apply_to(&mut sim);
-        } else if !dismounted {
-            return Reconciled::Skipped;
-        } else {
-            sim.flying = body.flying;
         }
 
         // The mirrored seat can have moved since the acknowledged record,
@@ -258,6 +467,7 @@ impl OwnPrediction {
         if dismounted {
             sim.velocity = Vec3::ZERO;
             sim.on_ground = false;
+            sim.rope = None;
             let mut footing = Player::new(server_pos);
             crate::riding::settle(&mut footing, world, registry);
             sim.on_ground = footing.on_ground && footing.pos.distance(server_pos) <= AGREE_EPSILON;
@@ -266,14 +476,26 @@ impl OwnPrediction {
                 base.after = BodyState::of(&sim);
             }
         }
-        // Replay only inputs the server has not applied. This also handles
-        // ack zero and a missing acknowledged base on the dismount edge.
-        for sent in self.sent.iter_mut().filter(|sent| sent.seq > acked) {
-            let mut cam = crate::camera::Camera::new(sim.pos, 1.0);
-            cam.yaw = sent.yaw;
-            cam.pitch = sent.pitch;
-            sim.tick(&sent.intent, &cam, world, registry, mode);
-            sent.after = BodyState::of(&sim);
+        // Replay only inputs the server has not applied, and only the contiguous run after the
+        // acknowledgement (plan §6.4): a gap (an aged-out or fenced input) adopts without replay.
+        // A dismount replays what it holds, as before.
+        let contiguous = dismounted
+            || self.sent.iter().filter(|s| s.seq > acked).enumerate().all(|(i, s)| s.seq == acked + 1 + i as u64);
+        if contiguous {
+            for sent in self.sent.iter_mut().filter(|sent| sent.seq > acked) {
+                let mut cam = crate::camera::Camera::new(sim.pos, 1.0);
+                cam.yaw = sent.yaw;
+                cam.pitch = sent.pitch;
+                sim.tick(&sent.intent, &cam, world, registry, mode);
+                sent.after = BodyState::of(&sim);
+            }
+        } else {
+            adopt = true;
+        }
+        // The release fence: a let-go the server has not acknowledged happened after every
+        // input replayed here, so its rope goes after the replay (plan §3.1).
+        if self.release != ReleaseFence::Clear {
+            sim.rope = None;
         }
 
         let error = sim.pos - body.pos;
@@ -282,7 +504,7 @@ impl OwnPrediction {
         if dismounted {
             body.reset_fall();
         }
-        if dismounted || error.length() > SNAP_DISTANCE {
+        if dismounted || adopt || error.length() > SNAP_DISTANCE {
             self.visual_offset = Vec3::ZERO;
             Reconciled::Snapped { error }
         } else {
@@ -305,6 +527,10 @@ impl OwnPrediction {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "prediction_rope_tests.rs"]
+mod rope_tests;
 
 #[cfg(test)]
 mod tests {

@@ -51,6 +51,14 @@ impl OwnBodyIntake {
     pub fn reconciles(&self) -> bool {
         !matches!(self, Self::Invalid)
     }
+
+    /// The valid body, if any (the reconcile's echo).
+    pub fn body(&self) -> Option<&OwnBody> {
+        match self {
+            Self::Valid(body) => Some(body),
+            _ => None,
+        }
+    }
 }
 
 /// What a `StateUpdate`'s `player_ropes` said.
@@ -90,10 +98,25 @@ impl PeerRopeView {
         }
     }
 
-    /// The ropes to draw (read by the peer rope draw, S8g-2 step 4).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The ropes the last valid list named.
     pub fn entries(&self) -> &[PeerRope] {
         &self.entries
+    }
+
+    /// Tier 3 S8g-2 (plan §8.5, owner call 3) — the peer ropes to draw, each straight from its
+    /// player's hand (`feet + HAND`) to its anchor: only an entry whose player this client draws
+    /// as another player (`drawn`, the roster less this client's own seats, whose ropes it draws
+    /// from its own bodies), and with a finite position. Only the cell and face travel; the
+    /// anchor needs no terrain here. Drawing is all a peer rope does: nothing here moves a body.
+    pub fn lines(&self, drawn: &[crate::protocol::PlayerState]) -> Vec<(glam::Vec3, glam::Vec3)> {
+        self.entries
+            .iter()
+            .filter_map(|peer| {
+                let p = drawn.iter().find(|p| p.player_index == peer.index)?;
+                let feet = glam::Vec3::new(p.x, p.y, p.z);
+                feet.is_finite().then(|| (feet + HAND, peer_anchor(peer)))
+            })
+            .collect()
     }
 }
 

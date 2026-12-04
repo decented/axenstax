@@ -186,34 +186,32 @@ fn initial_length_bounds_1_and_26_including_straight_up_24() {
 fn edge_not_latched_in_modal_chat_workshop() {
     // A press while a screen, chat, the pause, the Workshop or the Director owns the seat is
     // not a gameplay press, with a hook or a rope or not.
-    for (joined, rope, off, main) in [(false, false, true, false), (false, true, true, false), (true, false, true, false), (false, false, false, true)] {
-        assert_eq!(press_answer(false, joined, rope, off, main), PressAnswer::Ignore);
+    for (rope, off, main) in [(false, true, false), (true, true, false), (false, false, true)] {
+        assert_eq!(press_answer(false, rope, off, main), PressAnswer::Ignore);
     }
-    assert_eq!(press_answer(true, false, false, true, false), PressAnswer::Latch(Edge::Fire), "control: in play it latches a fire");
-    assert_eq!(press_answer(true, false, true, true, false), PressAnswer::Latch(Edge::Release), "with a rope out it latches a let-go");
+    assert_eq!(press_answer(true, false, true, false), PressAnswer::Latch(Edge::Fire), "control: in play it latches a fire");
+    assert_eq!(press_answer(true, true, true, false), PressAnswer::Latch(Edge::Release), "with a rope out it latches a let-go");
 }
 
+/// S8g-2 — a joined seat is a seat like any other: a press latches, and the step fires (its
+/// server authorises the edge again from its own copy). The S8g-1 refusal is gone.
 #[test]
-fn joined_client_refuses_fire_with_message() {
-    for (rope, off, main) in [(false, true, false), (true, true, false), (false, true, true), (false, false, true)] {
-        assert_eq!(press_answer(true, true, rope, off, main), PressAnswer::RefuseJoined);
-    }
-    assert!(JOINED_TOAST.contains("own worlds"));
-    // And a joined seat may hold no rope: the step lets go of one and fires none.
-    let gate = SeatGate { off_hook: true, joined: true, ..Default::default() };
-    assert_eq!(resolve_edge(Some(Edge::Fire), false, gate), (false, false));
-    assert_eq!(resolve_edge(None, true, gate), (false, true));
+fn a_joined_seat_latches_and_fires_like_any_seat() {
+    assert_eq!(press_answer(true, false, true, false), PressAnswer::Latch(Edge::Fire));
+    let gate = SeatGate { off_hook: true, ..Default::default() };
+    assert_eq!(resolve_edge(Some(Edge::Fire), false, gate), (true, false));
+    assert_eq!(resolve_edge(None, true, gate), (false, false), "a held rope stays held");
 }
 
 #[test]
 fn main_hand_hook_never_fires_and_hits_as_bare_hand() {
     // Only in the main hand: the press says where it goes and nothing is latched.
-    assert_eq!(press_answer(true, false, false, false, true), PressAnswer::OffHandHint);
+    assert_eq!(press_answer(true, false, false, true), PressAnswer::OffHandHint);
     assert!(OFF_HAND_HINT.contains("off-hand"));
     // Even a latched edge never fires without the hook in the off-hand.
     assert_eq!(resolve_edge(Some(Edge::Fire), false, SeatGate::default()), (false, false));
     // No hook at all: nothing.
-    assert_eq!(press_answer(true, false, false, false, false), PressAnswer::Ignore);
+    assert_eq!(press_answer(true, false, false, false), PressAnswer::Ignore);
     // (Its bare-hand digging and hitting: `crafting::tests::never_wears_from_melee_mining_firing`.)
 }
 

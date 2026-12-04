@@ -272,6 +272,7 @@ pub fn state_to_intent(gp: &GamepadState, dt: f32) -> Option<PlayerIntent> {
         grapple: gp.dpad_up,
         grapple_fire: false,
         grapple_release: false,
+        terrain_unknown_holds: false,
     })
 }
 

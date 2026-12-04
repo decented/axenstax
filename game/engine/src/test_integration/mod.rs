@@ -193,3 +193,5 @@ mod authority_checkpoint_builder; // Keep slice 3, ruling 1: the record set buil
 mod authority_checkpoint_lava; // Keep slice 3, ruling 1: lava records that don't shift as the queue drains.
 mod authority_checkpoint_carrier; // Carrier narrow fix (note 21): a joined seat mid-exchange is refused, never captured stale.
 mod grapple_authority; // Tier 3 S8g-2 step 2: the server's authority over a joiner's rope.
+mod grapple_joined; // Tier 3 S8g-2 step 3: a joined seat's rope, client and server together.
+mod grapple_peers; // Tier 3 S8g-2 step 4: other players' ropes and the host's seats' ropes.

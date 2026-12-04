@@ -1911,6 +1911,58 @@ impl HostedServer {
         }
     }
 
+    /// Tier 3 S8g-2 (plan §8.6) — each of the host's own seats' rope, slot 0 first, as its client
+    /// holds it: `(pos, alive, rope)` sampled together in the same loop as `sync_local_slots`'s
+    /// positions, on a lending and an owning host alike. Stored as the seat's `trusted_rope` for
+    /// the peer list, and dropped if the peer gate (`rope_wire::peer_within_gate`) fails against
+    /// that sample's position, or the seat is dead, gone or has no rope. A server-simulated
+    /// slot's rope is its body's own.
+    pub fn sync_local_ropes(&mut self, seats: &[(glam::Vec3, bool, Option<crate::grapple::Rope>)]) {
+        for i in 0..self.num_local_players.min(self.server.players.len()) {
+            let sp = &mut self.server.players[i];
+            if sp.server_simulated {
+                sp.trusted_rope = None;
+                continue;
+            }
+            sp.trusted_rope = seats.get(i).and_then(|&(pos, alive, rope)| {
+                let rope = rope.filter(|_| alive && pos.is_finite())?;
+                let peer = protocol::PeerRope { index: i as u32, cell: rope.cell.to_array(), face: rope.face };
+                (crate::rope_wire::rope_valid(&crate::rope_wire::to_wire(&rope))
+                    && crate::rope_wire::peer_within_gate(&peer, pos))
+                .then_some(rope)
+            });
+        }
+    }
+
+    /// Tier 3 S8g-2 (plan §8.3, §8.4, §10) — every player's rope as a peer draws it, built once a
+    /// tick, roster-wide (the positions it sits beside go to every client already): each present,
+    /// living player with a rope (a joiner's server body's, a host seat's `trusted_rope`), as an
+    /// index, a cell and a face. An entry is kept only if the receiver's gate keeps it, against
+    /// the very position this tick's roster broadcasts, so a valid sender never sends a list a
+    /// receiver rejects. Empty when nobody holds a rope ("none").
+    pub(crate) fn peer_rope_list(&self) -> Vec<protocol::PeerRope> {
+        self.server
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| !self.disconnected.get(*idx).copied().unwrap_or(true))
+            .filter_map(|(idx, sp)| {
+                if sp.combat.dead {
+                    return None;
+                }
+                let rope = if sp.server_simulated { sp.player.rope } else { sp.trusted_rope }?;
+                let peer = protocol::PeerRope { index: idx as u32, cell: rope.cell.to_array(), face: rope.face };
+                let feet = sp.player.pos;
+                (peer.face < 6
+                    && crate::rope_wire::cell_in_domain(peer.cell)
+                    && feet.is_finite()
+                    && crate::rope_wire::peer_within_gate(&peer, feet))
+                .then_some(peer)
+            })
+            .take(protocol::MAX_ROPE_ENTRIES)
+            .collect()
+    }
+
     /// MP-D2c-1 — which of the host's own seats ride (its client's
     /// `PlayerSlot::seated`, slot 0 first): broadcast as
     /// `player_flags::SEATED`. Slots past the list are on foot.
@@ -3986,9 +4038,10 @@ impl HostedServer {
                         }
                     };
                 }
-                // Tier 3 S8g-2 (fix round, B3) — Creative pays nothing, but a never-believed item
-                // (a Grappling Hook) is still checked against the copy: no claimed hook goes into a
-                // frame (and out again as a real pickup) without one in hand.
+                // Tier 3 S8g-2 (fix round, B3) — Creative's admission is unbounded (no shortfall
+                // judged or charged; the accepted use still settles its owed take), but a
+                // never-believed item (a Grappling Hook) is checked against the copy: no claimed
+                // hook goes into a frame (and out again as a real pickup) without one in hand.
                 let Some(item) = held.as_ref().filter(|it| u.pay > 0 && (!creative || crate::window_ops::never_believed(it))) else {
                     return Ok(());
                 };
@@ -8147,7 +8200,12 @@ impl HostedServer {
             // Per client — stamped in the loop below (D2c-1).
             own_riding: None,
             own_body: None,
-            player_ropes: None,
+            // Tier 3 S8g-2 (plan §8.3) — built once, roster-wide; the outbox puts it in the
+            // first packet of the tick only (`ClientOutbox::drain_packets`).
+            player_ropes: Some(
+                crate::action_wire::BoundedList::new(self.peer_rope_list())
+                    .expect("one rope per slot, at most MAX_ROPE_ENTRIES"),
+            ),
         };
         let block_changes = std::mem::take(&mut self.pending_block_changes);
         // C3c-3b — the face attachments that changed this tick, whoever

@@ -212,6 +212,8 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         epoch_from: _,
         death_fenced: _,
         grapple_flag_logged: _,
+        // left out: a host seat's rope sample for the peer list, sent again by the host each tick
+        trusted_rope: _,
     } = sp;
 }
 

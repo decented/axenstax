@@ -9,9 +9,9 @@
 //! Everything here is pure: the step calls these functions in the order of plan §3 and the
 //! caller authorises the edges (§6). Each number is one constant, tuned after play.
 //!
-//! S8g-1 (this slice) is local only: a joined client refuses to fire ([`press_answer`]) and
-//! nothing about the rope is on the wire. The online half (input bits, the own-body echo, peer
-//! ropes, the reach contract, the checkpoint record) is S8g-2.
+//! S8g-1 was local only. S8g-2 takes it online: a joined seat fires and lets go by its movement
+//! input's two edges, the server authorises them from its own copy and echoes the body
+//! (`rope_wire`, `prediction`), and every seat's rope is drawn for the others.
 
 use glam::{IVec3, Vec3};
 
@@ -118,8 +118,40 @@ pub fn fire(eye: Vec3, look: Vec3, foot: Vec3, world: &World, registry: &BlockRe
 /// Step 2: does the anchor still hold? Its column must be loaded and its cell solid. This samples
 /// the world each step (it is not an episode), so a break and a re-place in one tick keeps the rope.
 pub fn anchor_holds(rope: &Rope, world: &World, registry: &BlockRegistry) -> bool {
+    anchor_state(rope, world, registry) == AnchorState::Holds
+}
+
+/// S8g-2 (plan §6.2) — what this copy can say about an anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnchorState {
+    /// Its column is live here and its cell solid.
+    Holds,
+    /// Its column is live here and its cell is not solid.
+    Broken,
+    /// Its column is not live here: no evidence either way. An authority lets such a rope go;
+    /// a joined client holds it (`PlayerIntent::terrain_unknown_holds`) and the server judges.
+    Unknown,
+}
+
+/// [`AnchorState`] of `rope` in `world`.
+pub fn anchor_state(rope: &Rope, world: &World, registry: &BlockRegistry) -> AnchorState {
     let c = rope.cell;
-    column_loaded(world, c.x, c.z) && registry.is_solid(world.get_block(c.x, c.y, c.z))
+    if !column_loaded(world, c.x, c.z) {
+        AnchorState::Unknown
+    } else if registry.is_solid(world.get_block(c.x, c.y, c.z)) {
+        AnchorState::Holds
+    } else {
+        AnchorState::Broken
+    }
+}
+
+/// Does a step keep `rope` at step 2? `unknown_holds` is the joined client's switch.
+pub fn anchor_kept(rope: &Rope, world: &World, registry: &BlockRegistry, unknown_holds: bool) -> bool {
+    match anchor_state(rope, world, registry) {
+        AnchorState::Holds => true,
+        AnchorState::Broken => false,
+        AnchorState::Unknown => unknown_holds,
+    }
 }
 
 /// Step 3: the reel, on the air path only (the caller checks that). Space alone reels in, Shift
@@ -244,27 +276,21 @@ pub enum Edge {
 pub enum PressAnswer {
     /// Kept for the next step, which fires or lets go.
     Latch(Edge),
-    /// S8g-1: a joined client never fires; it says why and does nothing else.
-    RefuseJoined,
     /// The hook is only in the main hand: it says where it goes.
     OffHandHint,
     /// Nothing to do (no hook, or not a gameplay press).
     Ignore,
 }
 
-/// The toast a joined press shows (S8g-1).
-pub const JOINED_TOAST: &str = "The grappling hook works in your own worlds for now.";
 /// The toast a press with the hook only in the main hand shows.
 pub const OFF_HAND_HINT: &str = "Hold it in your off-hand (F)";
 
 /// Decide a press. `gameplay` is false while a screen, chat, the pause, the Workshop or the
 /// Director owns the seat: such a press is never latched. A release needs no hook check here:
 /// the step lets go of a rope whatever the hands hold.
-pub fn press_answer(gameplay: bool, joined: bool, rope_out: bool, off_hook: bool, main_hook: bool) -> PressAnswer {
+pub fn press_answer(gameplay: bool, rope_out: bool, off_hook: bool, main_hook: bool) -> PressAnswer {
     if !gameplay {
         PressAnswer::Ignore
-    } else if joined {
-        PressAnswer::RefuseJoined
     } else if rope_out {
         PressAnswer::Latch(Edge::Release)
     } else if off_hook {
@@ -283,13 +309,12 @@ pub struct SeatGate {
     pub seated: bool,
     pub dead: bool,
     pub spectator: bool,
-    pub joined: bool,
 }
 
 impl SeatGate {
     /// May this seat hold a rope at all? A rope out on a seat that may not is let go.
     pub fn may_hold(self) -> bool {
-        self.off_hook && !self.seated && !self.dead && !self.spectator && !self.joined
+        self.off_hook && !self.seated && !self.dead && !self.spectator
     }
 }
 

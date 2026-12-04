@@ -1121,7 +1121,7 @@ fn a_plan_claimed_on_an_item_frame_frames_nothing() {
 }
 
 /// Tier 3 S8g-2 (fix round, B3) — a Grappling Hook the server's copy lacks is never framed, in
-/// Survival or in Creative (which pays nothing but still checks a never-believed item): nothing
+/// Survival or in Creative (whose admission is unbounded but still checks a never-believed item): nothing
 /// goes into the frame, and breaking it spills no hook to pick up. A hook the copy holds frames
 /// in Creative, the control.
 #[test]

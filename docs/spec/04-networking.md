@@ -2551,7 +2551,15 @@ of the joiner's window as it will be once its waiting events land
 already off it; exact identity, as believed container deposits count). What
 that copy can't cover is BELIEVED, charged to the same per-joiner bound as a
 believed container deposit (`window_ops::believe_pay` → `BelievedBucket`: 64
-units deep, refilled at 4 a second; a creative joiner is unbounded): tallied
+units deep, refilled at 4 a second). A creative joiner's admission is
+unbounded: its shortfall is not judged or charged at all, though the accepted
+use still settles as everyone's does (the owed take of one, `consume_held` = 1,
+from what its copy holds). **The one exception is a never-believed item**
+(Tier 3 S8g-2, B3: a Grappling Hook, `window_ops::never_believed`): in Survival
+and Creative alike it is never believed, so the copy must hold it
+(`window_ops::pay_short`) or the use is refused with `NothingToTake` and
+nothing changes: no claimed hook goes into a frame, and out again as a real
+pickup, without one in hand. Otherwise a believed unit is tallied
 `use_believed`, logged rate-limited, and not owed (no `Take` for that unit:
 the copy never held it). Past the bound the use is refused with
 `NothingToTake` (the existing code: the server takes nothing it can't

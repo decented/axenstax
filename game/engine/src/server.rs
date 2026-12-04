@@ -398,6 +398,11 @@ pub struct ServerPlayer {
     /// Tier 3 S8g-2 — this death has fenced the body already (cleared at respawn), so the dead
     /// branch of the step and the end-of-tick pass fence it once, whichever sees it first.
     pub death_fenced: bool,
+    /// Tier 3 S8g-2 (plan §8.6) — a host's own seat's rope as its client last sampled it
+    /// (`HostedServer::sync_local_ropes`, with the seat's position, alive, rope inside the peer
+    /// gate), for the peer list (`HostedServer::peer_rope_list`). A server-simulated body's rope
+    /// is its own [`crate::physics::Player::rope`]; this is `None` for it.
+    pub trusted_rope: Option<crate::grapple::Rope>,
     /// Tier 3 S8g-2 — a grapple fire this joiner's server copy could not back (no hook in its
     /// effective off-hand) was logged; once per attach.
     pub grapple_flag_logged: bool,
@@ -757,6 +762,7 @@ impl ServerPlayer {
             body_epoch: 0,
             epoch_from: 0,
             death_fenced: false,
+            trusted_rope: None,
             grapple_flag_logged: false,
         }
     }

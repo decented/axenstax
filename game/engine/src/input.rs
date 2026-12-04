@@ -624,6 +624,7 @@ impl InputState {
             grapple: self.grapple,
             grapple_fire: false,
             grapple_release: false,
+            terrain_unknown_holds: false,
         }
     }
 }

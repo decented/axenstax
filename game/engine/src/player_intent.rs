@@ -171,6 +171,11 @@ pub struct PlayerIntent {
     pub grapple_fire: bool,
     /// Tier 3 S8g — let go of the rope on this step (S8g-2: `InputPacket.grapple_release`).
     pub grapple_release: bool,
+    /// Tier 3 S8g-2 (plan §6.2) — an anchor in a column this copy does not hold live is held,
+    /// not let go: set by a joined client's own step and its replay only, where the server is
+    /// the judge of the anchor and its echo corrects a real break. Never on the wire (false from
+    /// [`Self::from_input_packet`]); every authority leaves it false and lets such a rope go.
+    pub terrain_unknown_holds: bool,
 }
 
 impl PlayerIntent {
@@ -242,6 +247,7 @@ impl PlayerIntent {
             grapple: false,
             grapple_fire: pkt.grapple_fire,
             grapple_release: pkt.grapple_release,
+            terrain_unknown_holds: false,
         }
     }
 

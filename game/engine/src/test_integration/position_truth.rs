@@ -308,7 +308,10 @@ impl Joiner {
             }
             Link::Client(rc) => {
                 rc.poll();
-                if let Some(state) = rc.latest_state.take() {
+                if let Some(mut state) = rc.latest_state.take() {
+                    // Tier 3 S8g-2 — the intake took the own body out; it goes with its update.
+                    state.own_body = rc.latest_own_body.body().cloned();
+                    rc.latest_own_body = Default::default();
                     self.in_flight.push_back((self.ticks, state));
                 }
             }
@@ -333,6 +336,9 @@ impl Joiner {
         // body rides the mount (here: where the server pins it).
         self.riding = state.own_riding.is_some();
         if self.riding {
+            if let Some(body) = state.own_body.as_ref() {
+                self.prediction.hear_epoch(body);
+            }
             self.prediction.seated(state.last_acked_input);
             self.body.pos = server;
             self.body.velocity = Vec3::ZERO;
@@ -343,9 +349,12 @@ impl Joiner {
             self.max_error = self.max_error.max((server - *predicted).length());
             self.compared += 1;
         }
-        let r = self.prediction.reconcile(
+        // Tier 3 S8g-2 — with the server's whole body (`own_body`), as `network_receive` does:
+        // agreement now also compares velocity, flags and the rope.
+        let r = self.prediction.reconcile_with(
             state.last_acked_input,
             server,
+            state.own_body.as_ref(),
             &mut self.body,
             &self.world,
             &self.registry,

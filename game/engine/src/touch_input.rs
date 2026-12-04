@@ -614,6 +614,7 @@ impl TouchInput {
             grapple: self.grapple_pressed,
             grapple_fire: false,
             grapple_release: false,
+            terrain_unknown_holds: false,
         }
     }
 

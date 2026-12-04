@@ -338,7 +338,9 @@ impl Player {
             self.rope = crate::grapple::fire(self.eye_pos(), camera.forward(), self.pos, world, registry);
         }
         // Step 2, the anchor: an unloaded or no longer solid anchor lets go.
-        if self.rope.is_some_and(|r| !crate::grapple::anchor_holds(&r, world, registry)) {
+        // S8g-2 (plan §6.2) — on a joined client an anchor whose column it does not hold is held:
+        // the server judges it.
+        if self.rope.is_some_and(|r| !crate::grapple::anchor_kept(&r, world, registry, input.terrain_unknown_holds)) {
             self.rope = None;
         }
         // Step 3, the reel: only on the air path (not standing, swimming, climbing or flying).
