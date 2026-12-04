@@ -23,7 +23,7 @@
 //! In memory only: nothing here is saved, and a handover freeze drops it all (`freeze_plan_bodies`).
 
 use super::*;
-use crate::plan_body_wire::{NoBody, PlanBodyReply, PlanBodyRequest, MAX_BODY};
+use crate::plan_body_wire::{NoBody, PlanBodyAck, PlanBodyReply, PlanBodyRequest, MAX_BODY};
 use crate::protocol::PacketType;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -91,6 +91,10 @@ struct Sending {
     blob: Box<[u8]>,
     head_sent: bool,
     next: u16,
+    /// The next chunk an ack may name (acks come in order, one per chunk sent).
+    acked: u16,
+    /// Chunk bytes sent and not yet acked: at most [`PLAN_WINDOW_BYTES`].
+    unacked: usize,
     started_at: u64,
 }
 
@@ -225,7 +229,8 @@ impl HostedServer {
     }
 
     /// Would a `len`-byte frame to slot `i` keep its queue within the headroom? A transport that cannot tell
-    /// (an in-process channel, Fray, a Keep's pipe) is paced by the per-tick caps alone.
+    /// (an in-process channel, Fray) is paced by the credit window and the per-tick caps alone; one that can
+    /// must pass both.
     fn plan_frame_fits(&self, i: usize, len: usize) -> bool {
         self.transports.get(i).is_none_or(|t| t.queued_bytes().is_none_or(|q| q.saturating_add(len) <= QUEUE_HEADROOM))
     }
@@ -275,6 +280,20 @@ impl HostedServer {
             return self.plan_refuse(i, req.seq, why);
         }
         self.plan_bodies.fifo.push_back(Read { slot: i, who, seq: req.seq, cell: req.cell, queued_at: now });
+    }
+
+    /// Codex review of B1 to B3, fix 1 — slot `i` acks a chunk. Only the open send's next chunk to ack, already
+    /// sent, on this connection and life, gives back its credit: a repeat, an ack out of order, for another read
+    /// or for a chunk not sent yet adds nothing, so the unacked bytes never fall below what is really in flight.
+    pub(super) fn handle_plan_body_ack(&mut self, i: usize, ack: &PlanBodyAck) {
+        let Some(who) = self.plan_who(i) else { return };
+        let Some(s) = self.plan_bodies.seats.get_mut(&i).and_then(|seat| seat.send.as_mut()) else { return };
+        if s.who != who || s.seq != ack.seq || ack.index != s.acked || ack.index >= s.next {
+            return;
+        }
+        let len = crate::plan_body_wire::chunk_len(s.blob.len() as u32, ack.index).unwrap_or(0);
+        s.acked += 1;
+        s.unacked = s.unacked.saturating_sub(len);
     }
 
     /// §4.1 preparation of the front read: `Ok` the prepared read, `Err(None)` dropped without a word (its
@@ -415,6 +434,8 @@ impl HostedServer {
                 blob,
                 head_sent: false,
                 next: 0,
+                acked: 0,
+                unacked: 0,
                 started_at: now,
             });
         }
@@ -432,9 +453,15 @@ impl HostedServer {
             while seat_chunks < SEAT_CHUNKS_PER_TICK && host_chunks < HOST_CHUNKS_PER_TICK {
                 let Some(s) = self.plan_bodies.seats.get(&i).and_then(|s| s.send.as_ref()) else { break };
                 let chunks = crate::plan_body_wire::chunk_count(s.blob.len());
+                let mut sent = 0;
                 let reply = if s.head_sent {
                     let start = usize::from(s.next) * crate::plan_body_wire::CHUNK;
                     let end = (start + crate::plan_body_wire::CHUNK).min(s.blob.len());
+                    // The credit window: this chunk goes only while the seat's unacked chunks stay within it.
+                    sent = end - start;
+                    if s.unacked + sent > PLAN_WINDOW_BYTES {
+                        break;
+                    }
                     PlanBodyReply::Chunk { seq: s.seq, index: s.next, bytes: s.blob[start..end].to_vec() }
                 } else {
                     PlanBodyReply::Head {
@@ -458,6 +485,7 @@ impl HostedServer {
                     continue;
                 }
                 s.next += 1;
+                s.unacked += sent;
                 seat_chunks += 1;
                 host_chunks += 1;
                 if usize::from(s.next) == chunks {

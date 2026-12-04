@@ -6357,8 +6357,11 @@ impl HostedServer {
                         if !self.handshake_done[i] || self.disconnected[i] {
                             continue;
                         }
+                        // A read (16 bytes) or a chunk's ack (6 bytes): told apart by length (trailing bytes refused).
                         if let Ok(req) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyRequest>(payload) {
                             self.handle_plan_body_request(i, &req);
+                        } else if let Ok(ack) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyAck>(payload) {
+                            self.handle_plan_body_ack(i, &ack);
                         }
                     }
                     protocol::PacketType::Disconnect => {

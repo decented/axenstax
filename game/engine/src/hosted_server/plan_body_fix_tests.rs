@@ -111,13 +111,13 @@ fn the_window_is_released_when_its_read_ends() {
     hs.freeze_plan_bodies();
     run(&mut hs, &mut [&mut a], 1);
     let _ = a.take();
-    full(&mut hs, &mut a, "after a freeze");
-    // A new life last (the rig's client does not follow a faked respawn further).
+    let seq = full(&mut hs, &mut a, "after a freeze");
+    // A new life last, on that read with its window owed: the host alone (the rig's client does not follow a
+    // faked respawn).
     hs.server.players[slot].respawns += 1;
-    run(&mut hs, &mut [&mut a], 1);
-    let _ = a.take();
-    assert!(!hs.plan_sending(slot), "the read ended with its life");
-    full(&mut hs, &mut a, "after a new life");
+    hs.tick();
+    assert!(!hs.plan_sending(slot), "read {seq} and its window ended with its life");
+    assert_eq!(hs.plan_live_bytes(), 0);
 }
 
 /// A server transport that forwards what it is sent to the joiner and copies it into a Keep pipe whose stdout

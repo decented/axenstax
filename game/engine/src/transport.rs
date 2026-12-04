@@ -232,8 +232,9 @@ pub trait ServerTransport: MaybeSend {
         false
     }
     /// Tier 3 S6b-1 — the bytes queued for this client and not yet taken by the transport's writer, for a
-    /// transport that counts them (QUIC, WebSocket); `None` for one that cannot tell (an in-process channel,
-    /// Fray, a Keep's pipe). Read only to pace Plan bodies (packet 81, `hosted_server::plan_body`): a frame
+    /// transport that counts them (QUIC, WebSocket, a Keep's pipe: its one shared queue); `None` for one
+    /// that cannot tell (an in-process channel, Fray). Every seat's Plan stream is also held to its credit window
+    /// (`plan_body::PLAN_WINDOW_BYTES`), whatever its transport says. Read only to pace Plan bodies (packet 81, `hosted_server::plan_body`): a frame
     /// of one goes only while the count with it stays within the headroom. No transport disconnects on it.
     fn queued_bytes(&self) -> Option<usize> {
         None
