@@ -472,7 +472,10 @@ impl HostedServer {
             if j == bound || over || self.disconnected[j] {
                 continue;
             }
-            if self.inbound[j].fill_from(&*self.transports[j]).is_err() {
+            if self.inbound[j].fill_from(&*self.transports[j]).is_ok() {
+                // Fix round 3: a guest's late Plan ack is no gameplay either (as the recipient's).
+                self.absorb_plan_acks(j);
+            } else {
                 if let Some(l) = &mut self.handover {
                     l.overflowed.push(j);
                 }
