@@ -68,6 +68,17 @@ impl GameState {
         }
     }
 
+    /// Seat `pidx`'s back/inventory press (a controller's B, or E): its open Cornerstone window closes (fix round,
+    /// review major 4: a split-screen seat's B was spent on the workstation no-op and left the window open). True
+    /// when a window was open, so the press opens nothing else.
+    pub(crate) fn work_stone_back_press(&mut self, pidx: usize) -> bool {
+        if self.players[pidx].open_work_stone.is_none() {
+            return false;
+        }
+        self.close_work_stone(pidx);
+        true
+    }
+
     /// Does seat `pidx`'s window still belong to it this frame (`Holder::holds`), and is its stone still in reach?
     pub(crate) fn work_stone_holds(&self, pidx: usize) -> bool {
         let Some(w) = self.players[pidx].open_work_stone.as_ref() else { return false };

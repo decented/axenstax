@@ -13177,6 +13177,8 @@ impl super::GameState {
                 // Tier 3 S6a — and the plaque window: the press is spent on it, closing it only
                 // when the press is the seat's own (`plaque_back_press`).
                 let closed_hearth = closed_hearth || self.plaque_back_press(pidx);
+                // Tier 3 S9-3 fix round — and the Cornerstone window, which has no controller navigation either.
+                let closed_hearth = closed_hearth || self.work_stone_back_press(pidx);
                 // Spec 29 — 'E' inside a dedicated workstation UI (furnace
                 // / vendor) is consumed by that UI to close it; do NOT
                 // also open the crafting/inventory panel on the same press.
