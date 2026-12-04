@@ -5,11 +5,14 @@
 //! |---|---|---|---|---|---|---|
 //! | Fork (both saves), export, archive import | [`wash`] | a `Person` setter becomes `Washed`; deeds, thanks and `home_as` go | goes | go | go | ids, place, incarnation, stone, stage, step, ticks, days, size, anchor, hands, filled sockets, raisings |
 //! | Handover (source) | [`neutralise`] | an `Npub` stays; `Home` becomes `Someone`; `home_as` goes | stays | stay, by key | go | all else |
-//! | Checkpoint intake (receiver) | [`drop_over_cap`], then [`check_neutral`] | refuses a `Home` or a `home_as` | — | — | refuses any | — |
+//! | Checkpoint intake (receiver) | [`check_neutral`] (a field past the cap: the member's decode refuses it) | refuses a `Home` or a `home_as` | — | — | refuses any | — |
 //!
-//! Every intake measures the blob first ([`over_cap`]) and decodes it only under the cap
-//! ([`crate::bounded::decode`], no trailing bytes), then checks it ([`super::state::validate`]). A field that
-//! fails any of it starts empty with one warning at a load, and is dropped whole by a wash (fail closed).
+//! Every intake measures the blob's declared length before a byte is copied (S9-2 fix round: the native reader
+//! skips a field past the cap unread, `save::TailReader::works`; the blob's decoder refuses one,
+//! `super::state::blob`), and a keeping world decodes it only under the cap ([`crate::bounded::decode`], no
+//! trailing bytes), then checks it ([`super::state::validate`]). A field that fails any of it starts empty with
+//! one warning at a load, and is dropped whole by a wash (fail closed). A sleeping world checks only the cap and
+//! carries the rest back byte for byte ([`restore_rows`]).
 
 use super::state::{SavedWorks, SavedWorksBlob, Setter, WorkKey, MAX_WORKS_BYTES};
 use crate::plan_keep::KeepRole;
@@ -26,16 +29,6 @@ pub enum Boundary {
 /// Is the field past [`MAX_WORKS_BYTES`] as a save holds it? Measured without decoding.
 pub fn over_cap(blob: &Option<SavedWorksBlob>) -> bool {
     blob.as_ref().is_some_and(|b| b.rows.len() as u64 > MAX_WORKS_BYTES)
-}
-
-/// Drop a field past the cap (a hand-made save, a checkpoint member); `true` when it was.
-pub fn drop_over_cap(blob: &mut Option<SavedWorksBlob>) -> bool {
-    if !over_cap(blob) {
-        return false;
-    }
-    log::warn!("works: a field past the {MAX_WORKS_BYTES}-byte cap was dropped");
-    *blob = None;
-    true
 }
 
 /// The field decoded and checked: under the cap, no trailing bytes, and [`super::state::validate`].
@@ -157,9 +150,9 @@ pub fn neutralise(blob: &mut Option<SavedWorksBlob>) {
     *blob = encode(&saved);
 }
 
-/// The receiver's check (`handover::checkpoint::validate_neutral`, after [`drop_over_cap`]): a copy that
+/// The receiver's check (`handover::checkpoint::validate_neutral`): a copy that
 /// still holds the home credit, a `home_as` or a working figure was never neutralised, and is refused. A field
-/// that does not decode is refused too.
+/// that does not decode (one past the cap included) is refused too.
 pub fn check_neutral(blob: &Option<SavedWorksBlob>) -> Result<(), &'static str> {
     let Some(b) = blob else { return Ok(()) };
     let saved = decode(b).map_err(|_| "a Works field that does not read")?;

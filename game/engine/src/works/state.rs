@@ -231,17 +231,30 @@ pub struct SavedWorksBlob {
     pub rows: Vec<u8>,
 }
 
-/// Field 69's byte string: written as `plan_keep_save::blob` writes one (a `u64` length and the bytes).
+/// Field 69's byte string: written as `plan_keep_save::blob` writes one (a `u64` length and the bytes), and read
+/// with its declared length measured before a byte is copied (S9-2 fix round, review M3): past
+/// [`MAX_WORKS_BYTES`] it is refused, uncopied. The native reader never asks for one past the cap (it skips the
+/// field unread, `save::TailReader::works`); the handover's exact checkpoint reader refuses the member.
 pub(crate) mod blob {
-    use serde::de::{Deserializer, SeqAccess, Visitor};
+    use super::MAX_WORKS_BYTES;
+    use serde::de::{Deserializer, Error, SeqAccess, Visitor};
     use serde::ser::Serializer;
 
     pub fn serialize<S: Serializer>(bytes: &impl AsRef<[u8]>, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_bytes(bytes.as_ref())
     }
 
+    /// `deserialize_bytes`, not `deserialize_byte_buf`: a slice reader (bincode's `from_slice`, the handover's
+    /// reader) then lends the bytes, and nothing is copied before [`fits`] has measured them.
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
-        d.deserialize_byte_buf(Blob)
+        d.deserialize_bytes(Blob)
+    }
+
+    fn fits<E: Error>(n: usize) -> Result<(), E> {
+        if n as u64 > MAX_WORKS_BYTES {
+            return Err(E::custom("a Works field past its cap"));
+        }
+        Ok(())
     }
 
     struct Blob;
@@ -253,20 +266,23 @@ pub(crate) mod blob {
             f.write_str("the Works blob")
         }
 
-        fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<Vec<u8>, E> {
+        fn visit_bytes<E: Error>(self, v: &[u8]) -> Result<Vec<u8>, E> {
+            fits(v.len())?;
             copied(v.len());
             Ok(v.to_vec())
         }
 
-        fn visit_byte_buf<E: serde::de::Error>(self, v: Vec<u8>) -> Result<Vec<u8>, E> {
+        fn visit_byte_buf<E: Error>(self, v: Vec<u8>) -> Result<Vec<u8>, E> {
+            fits(v.len())?;
             copied(v.len());
             Ok(v)
         }
 
-        /// A self-describing format (JSON) writes bytes as a list of numbers.
+        /// A self-describing format (JSON) writes bytes as a list of numbers: counted as they come.
         fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<u8>, A::Error> {
             let mut out = Vec::new();
             while let Some(b) = seq.next_element::<u8>()? {
+                fits(out.len() + 1)?;
                 out.push(b);
             }
             copied(out.len());

@@ -176,9 +176,8 @@ fn over_cap_blob() -> Option<SavedWorksBlob> {
 }
 
 /// F7 — a field past the cap is dropped, measured before it is decoded, at every intake: the server's
-/// opener, the folder and autosave openers, an archive member (owner's own and an import), the handover's
-/// intake (its neutral check passes over it, and the receiver's one transform drops it) and a Keep restore's
-/// load (`restore_rows`, the same function).
+/// opener, the folder and autosave openers, an archive member (owner's own and an import) and a Keep restore's
+/// load (`restore_rows`, the same function); the handover's intake refuses it (S9-2 fix round).
 #[test]
 fn an_over_cap_field_is_dropped_before_decode_at_every_intake() {
     let _g = WorldsRootGuard::new("works-save-over-cap");
@@ -206,14 +205,12 @@ fn an_over_cap_field_is_dropped_before_decode_at_every_intake() {
     assert!(w.works.is_empty(), "archive member");
     let (_, imported, _) = crate::world_archive::unpack_world_for_import(&packed, &mut World::new()).unwrap();
     assert_eq!(imported.works, None, "an import drops it");
-    // The handover: the neutral check passes over a field past the cap (it is dropped at intake, never
-    // decoded), and the intake drops it.
+    // The handover (S9-2 fix round): a member's decode refuses a field past the cap
+    // (`an_over_cap_works_length_is_measured_before_the_blob_is_copied`), and the neutral check refuses one too.
     let mut neutral = save::minimal_world_save_for_tests(1);
     neutral.player_y = 0.0;
     neutral.works = over_cap_blob();
-    assert_eq!(crate::handover::checkpoint::validate_neutral_for_tests(&neutral), Ok(()), "never decoded at the check");
-    assert!(wsave::drop_over_cap(&mut neutral.works));
-    assert_eq!(neutral.works, None, "handover intake");
+    assert!(crate::handover::checkpoint::validate_neutral_for_tests(&neutral).is_err(), "handover intake refuses it");
 }
 
 /// A field cut short, or with a byte after it, or holding a malformed npub, starts empty; the world opens.

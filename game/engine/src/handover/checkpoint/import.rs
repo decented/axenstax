@@ -518,9 +518,8 @@ fn washed_world_dat(bytes: Vec<u8>, expected: &Member) -> Result<Vec<u8>> {
     let washed_keep = crate::plan_keep_save::wash_at_rest(&mut save.plan_keep);
     // S11b G1 (S11-11, T9) — Plan tables past the cap together are dropped here, as an archive import drops them,
     // so none is ever written to `received` or `working`.
-    let dropped_tables = crate::plan_tables::drop_over_cap(&mut save.plan_makers, &mut save.plan_marks)
-        // Tier 3 S9-2 — and the Works field past its cap.
-        | crate::works::save::drop_over_cap(&mut save.works);
+    // (A Works field past its cap never gets this far: the member's decode refused it, S9-2 fix round.)
+    let dropped_tables = crate::plan_tables::drop_over_cap(&mut save.plan_makers, &mut save.plan_marks);
     // Tier 3 S9-1 fix round — and a Work Plaque or a Ribbon stack a sender's containers hold is dropped
     // (`works::scrub`), so neither copy written holds one.
     let scrubbed = crate::works::scrub::scrub_save(&mut save) > 0;

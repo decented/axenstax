@@ -2890,6 +2890,37 @@ impl TailReader {
     }
 }
 
+impl TailReader {
+    /// Field 69 (`works`), its declared length measured before anything is read (Tier 3 S9-2 fix round, review
+    /// M3): a field past `MAX_WORKS_BYTES` whose bytes are all there is skipped unread, counted as read, and loads
+    /// as `None` (the rest of the world opens; [`verify_current_body_is_exact`] allows for the skipped bytes).
+    /// Anything else is an ordinary tail field (one whose length runs past the file fails, unallocated, as
+    /// [`decode_bounded`] fails it).
+    fn works(&mut self, cur: &mut std::io::Cursor<&[u8]>) -> Option<crate::works::state::SavedWorksBlob> {
+        if self.failed_at.is_none() {
+            if let Some(end) = works_skip_end(cur.get_ref(), cur.position() as usize) {
+                log::warn!("world.dat: the Works field is past its cap; it was skipped unread and starts empty");
+                cur.set_position(end as u64);
+                self.read += 1;
+                return None;
+            }
+        }
+        self.field(cur, "works")
+    }
+}
+
+/// Where a Works field past its cap that starts at `at` ends, when it does start there (an `Option` tag 1 and a
+/// declared length past `MAX_WORKS_BYTES`) and all its bytes are in `data`.
+fn works_skip_end(data: &[u8], at: usize) -> Option<usize> {
+    let head = data.get(at..at.checked_add(9)?)?;
+    let declared = u64::from_le_bytes(head[1..9].try_into().ok()?);
+    if head[0] != 1 || declared <= crate::works::state::MAX_WORKS_BYTES {
+        return None;
+    }
+    let end = (at as u64 + 9).checked_add(declared)?;
+    (end <= data.len() as u64).then_some(end as usize)
+}
+
 /// Tolerant `WorldSave` decode (Goal 3 / Task 1 — `docs/foundations/2026-06-03-old-save-data-integrity.md`).
 /// bincode 1 is positional + non-self-describing, so a save written by an OLDER
 /// engine — which only ever APPENDS fields — is a byte-prefix of the current struct
@@ -3024,7 +3055,7 @@ fn deserialize_world_save_tolerant_reporting(
         plan_makers: tail.field(&mut cur, "plan_makers"),
         plan_marks: tail.field(&mut cur, "plan_marks"),
         gates: tail.field(&mut cur, "gates"),
-        works: tail.field(&mut cur, "works"),
+        works: tail.works(&mut cur),
     };
     // The clock's `/weather clear` hold lives in the appended field; fold it
     // into the clock every reader looks at (one place on read, `save` builds
@@ -3101,8 +3132,26 @@ fn verify_current_body_is_exact(
     let absent = absent_tail_encoded_len(s, fields_read).ok_or_else(refuse)?;
     match exact.len().checked_sub(absent) {
         Some(len) if exact[..len] == *payload => Ok(()),
+        Some(len) if works_skipped_exactly(s, fields_read, &exact[..len], payload) => Ok(()),
         _ => Err(refuse()),
     }
+}
+
+/// Is `payload` exactly `exact` (the encoding of what was read) but for a Works field past its cap that the
+/// reader skipped unread (`TailReader::works`)? `exact` holds `None` (one byte) where `payload` holds the field;
+/// every byte before it and every present field after it must match.
+fn works_skipped_exactly(s: &WorldSave, fields_read: u32, exact: &[u8], payload: &[u8]) -> bool {
+    if s.works.is_some() || fields_read < 69 {
+        return false;
+    }
+    let (Some(after_all), Some(after_absent)) = (absent_tail_encoded_len(s, 69), absent_tail_encoded_len(s, fields_read)) else {
+        return false;
+    };
+    let Some(at) = after_all.checked_sub(after_absent).and_then(|after| exact.len().checked_sub(after + 1)) else {
+        return false;
+    };
+    let Some(end) = works_skip_end(payload, at) else { return false };
+    exact[at] == 0 && exact[..at] == payload[..at] && exact[at + 1..] == payload[end..]
 }
 
 /// Decode a `world.dat` byte stream into a `WorldSave`. Single source of truth for

@@ -83,8 +83,9 @@ fn validate_neutral(save: &WorldSave) -> Result<()> {
         return Err(Error::Invalid("a line names a person"));
     }
     // Tier 3 S9-2: the Works (field 69) of a neutral copy hold no home credit, no `home_as` and no working
-    // figure. A field past the cap is never decoded here: the intake drops it (`works::save::drop_over_cap`).
-    if !crate::works::save::over_cap(&save.works) && crate::works::save::check_neutral(&save.works).is_err() {
+    // figure. A field past the cap never reaches here from a member (its decoder refuses the length before it
+    // copies a byte, `works::state::blob`, S9-2 fix round); one that does is refused too, never decoded.
+    if crate::works::save::check_neutral(&save.works).is_err() {
         return Err(Error::Invalid("a Work names the home credit or carries a working figure"));
     }
     if save.authority_clock.as_ref().is_some_and(|clock| !clock.is_valid()) {
