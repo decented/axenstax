@@ -1342,7 +1342,13 @@ impl RemoteClient {
                         }
                     }
                     PacketType::StateUpdate => {
-                        if let Ok(mut state) = protocol::safe_deserialize::<protocol::StateUpdatePacket>(payload) {
+                        // Tier 3 S8g-2 (fix round, M3/M4) — an update that fails to decode clears
+                        // the peer ropes, as an invalid list does.
+                        let decoded = crate::rope_wire::decode_state(payload, &mut self.rope_log);
+                        if let Err(clear) = &decoded {
+                            let _ = clear; // RED STUB
+                        }
+                        if let Ok(mut state) = decoded {
                             // Deltas accumulate — see the pending_* field docs.
                             // Snapshot fields stay latest-wins via latest_state.
                             let deltas = crate::remote_entities::EntityDeltas::take_from(&mut state);
@@ -3223,9 +3229,22 @@ mod tests {
         bytes[prefix_at..prefix_at + 8].copy_from_slice(&(protocol::MAX_ROPE_ENTRIES as u64 + 1).to_le_bytes());
         rc.latest_state = None;
         rc.pending_block_changes.clear();
+        let shown = PeerIntake::List(vec![protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 }]);
+        assert_eq!(rc.pending_peer_ropes, shown, "before it, a peer's rope is shown");
         srv.send_to_client(&bytes);
+        // A following update with no list must not bring the old rope back.
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &crate::rope_wire::tests::update()));
         rc.poll();
-        assert!(rc.latest_state.is_none() && rc.pending_block_changes.is_empty(), "an oversized list refuses the update");
+        assert_eq!(rc.pending_block_changes.iter().map(|b| b.x).collect::<Vec<_>>(), Vec::<i32>::new(), "an oversized list refuses the update");
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::Invalid, "and clears the peer ropes, as an invalid list does (M3/M4)");
+        // A truncated update the same way, after a valid list shows the rope again.
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &good));
+        rc.poll();
+        assert_eq!(rc.pending_peer_ropes, shown);
+        let whole = protocol::serialize_packet(PacketType::StateUpdate, &good);
+        srv.send_to_client(&whole[..whole.len() - 3]);
+        rc.poll();
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::Invalid, "a truncated update clears them too");
     }
 
     #[test]

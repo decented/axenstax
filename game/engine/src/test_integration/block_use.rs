@@ -1119,3 +1119,36 @@ fn a_plan_claimed_on_an_item_frame_frames_nothing() {
     let w = crate::inventory::item_to_wire_full(&plan);
     assert!(matches!(w, protocol::WireItem::Plan { .. }), "the claim is a Plan on the wire");
 }
+
+/// Tier 3 S8g-2 (fix round, B3) — a Grappling Hook the server's copy lacks is never framed, in
+/// Survival or in Creative (which pays nothing but still checks a never-believed item): nothing
+/// goes into the frame, and breaking it spills no hook to pick up. A hook the copy holds frames
+/// in Creative, the control.
+#[test]
+fn a_believed_hook_frame_use_is_refused() {
+    let hook = Item::Tool(Tool::new(ToolType::GrapplingHook, ToolMaterial::Wood));
+    for creative in [false, true] {
+        let mut rig = Rig::dedicated(if creative { "hook-frame-creative" } else { "hook-frame-survival" }, 1);
+        if creative {
+            rig.hs.server.set_play_mode(crate::play_mode::PlayMode::Creative);
+        }
+        let cell = rig.place(2, block::ITEM_FRAME);
+        let pos = (cell[0], cell[1], cell[2]);
+        rig.cs[0].use_raw(77, cell, 0, &hook);
+        rig.ticks(3);
+        let out = rig.cs[0].outcomes.iter().find(|o| o.seq == 77).expect("answered").clone();
+        assert!(!out.accepted, "creative {creative}: refused");
+        assert_eq!(ItemNote::from_wire(out.note), ItemNote::NothingToTake, "creative {creative}");
+        assert!(rig.world().item_frame_at(pos).is_none_or(|f| f.is_empty()), "creative {creative}: nothing framed");
+        rig.edit(0, pos, block::AIR);
+        rig.ticks(2);
+        assert_eq!(rig.ground(&hook), 0, "creative {creative}: no hook to pick up");
+        if creative {
+            let cell = rig.place(3, block::ITEM_FRAME);
+            rig.give(0, 0, hook.clone(), 1);
+            rig.cs[0].use_raw(78, cell, 0, &hook);
+            rig.ticks(3);
+            assert!(rig.cs[0].outcomes.iter().any(|o| o.seq == 78 && o.accepted), "a hook the copy holds frames");
+        }
+    }
+}

@@ -102,6 +102,7 @@ impl PeerRopeView {
 pub struct IntakeLog {
     own: bool,
     peers: bool,
+    undecodable: bool,
 }
 
 /// Is a rope cell inside the wire domain? Every coordinate within `MAX_COORD + 1` of the origin
@@ -167,6 +168,20 @@ fn peers_valid(peers: &[PeerRope], roster: &[crate::protocol::PlayerState]) -> b
 /// asks the same.
 pub fn peer_within_gate(peer: &PeerRope, feet: glam::Vec3) -> bool {
     (peer_anchor(peer) - feet).length() <= PEER_GATE
+}
+
+/// Decode a `StateUpdate` payload on either receive path. A payload that fails to decode (a peer
+/// list past its bound, a body cut short, anything else) says nothing valid about peer ropes, so
+/// it clears them as an invalid list does (`Err(PeerIntake::Invalid)`, logged once): an old rope
+/// never stays drawn behind an undecodable update (S8g-2 fix round, M3/M4).
+pub fn decode_state(payload: &[u8], log: &mut IntakeLog) -> Result<StateUpdatePacket, PeerIntake> {
+    crate::protocol::safe_deserialize::<StateUpdatePacket>(payload).map_err(|_| {
+        if !log.undecodable {
+            log.undecodable = true;
+            log::warn!("a state update failed to decode; no peer rope is drawn until the next valid list");
+        }
+        PeerIntake::Unchanged // RED STUB
+    })
 }
 
 /// Take the rope fields out of `state` and judge them (the module docs).

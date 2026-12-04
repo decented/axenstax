@@ -210,3 +210,27 @@ fn truncated_own_body_refused() {
         assert!(protocol::safe_deserialize::<StateUpdatePacket>(&bytes[..bytes.len() - cut]).is_err(), "cut {cut}");
     }
 }
+
+/// Fix round (M3/M4) — the decode both receive paths share: an update that fails to decode
+/// (truncated, or a list past its bound) clears the drawn peer ropes, as an invalid list does; the
+/// next update with no list leaves them cleared. The host loopback composes exactly this:
+/// `decode_state`, then `PeerRopeView::apply`.
+#[test]
+fn an_undecodable_update_clears_the_drawn_peer_ropes() {
+    let mut log = IntakeLog::default();
+    let mut view = PeerRopeView::default();
+    let mut shown = update();
+    shown.player_ropes =
+        Some(crate::action_wire::BoundedList::new(vec![protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 }]).unwrap());
+    let bytes = bincode::serialize(&shown).unwrap();
+    let mut state = decode_state(&bytes, &mut log).expect("decodes");
+    view.apply(intake(&mut state, &mut log).1);
+    assert_eq!(view.entries().len(), 1, "shown");
+    let cut = decode_state(&bytes[..bytes.len() - 3], &mut log);
+    assert_eq!(cut.as_ref().err(), Some(&PeerIntake::Invalid));
+    view.apply(cut.unwrap_err());
+    assert!(view.entries().is_empty(), "a truncated update clears them");
+    let mut none = decode_state(&bincode::serialize(&update()).unwrap(), &mut log).unwrap();
+    view.apply(intake(&mut none, &mut log).1);
+    assert!(view.entries().is_empty(), "and a later update with no list does not bring them back");
+}

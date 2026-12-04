@@ -3986,7 +3986,20 @@ impl HostedServer {
                         }
                     };
                 }
-                let Some(item) = held.as_ref().filter(|_| u.pay > 0 && !creative) else { return Ok(()) };
+                // Tier 3 S8g-2 (fix round, B3) — Creative pays nothing, but a never-believed item
+                // (a Grappling Hook) is still checked against the copy: no claimed hook goes into a
+                // frame (and out again as a real pickup) without one in hand.
+                let Some(item) = held.as_ref().filter(|it| u.pay > 0 && !creative /* RED STUB */) else {
+                    return Ok(());
+                };
+                let checked = if creative { crate::window_ops::pay_short(sp, item, u32::from(u.pay)) } else { 0 };
+                if checked > 0 {
+                    over_bound = checked;
+                    return Err(ItemNote::NothingToTake);
+                }
+                if creative {
+                    return Ok(());
+                }
                 match crate::window_ops::believe_pay(sp, item, u32::from(u.pay), now) {
                     Ok(n) => {
                         believed = n;
@@ -4547,7 +4560,10 @@ impl HostedServer {
             return;
         }
         sp.possession.drop_believed = sp.possession.drop_believed.saturating_add(short);
-        let Some(drop) = crate::item_actions::serve_drop(sp, slot, held) else { return };
+        // Tier 3 S8g-2 (fix round, B2) — a Q-drop is a commit of the raw window: it can change
+        // which hook a waiting payment takes, and so the effective off-hand.
+        let served = crate::item_actions::serve_drop(sp, slot, held); // RED STUB: not watched
+        let Some(drop) = served else { return };
         sp.possession.drops = sp.possession.drops.saturating_add(1);
         let (pos, velocity) = crate::entity::q_drop_launch(drop.eye, drop.forward);
         crate::entity::spawn_thrown_item(&mut self.server.ecs, pos, velocity, drop.stack.clone(), i as u8);
@@ -6168,7 +6184,11 @@ impl HostedServer {
                             // Queued, not overwritten: two inputs bunched into
                             // one tick by jitter are both simulated (one per
                             // tick), instead of one step silently vanishing.
-                            sp.queue_input(crate::server::QueuedInput::from_packet(&input));
+                            let mut queued = crate::server::QueuedInput::from_packet(&input);
+                            // Tier 3 S8g-2 (fix round, B1) — a shot fires only on the body it was
+                            // authored for (`grapple::shot_for_body`).
+                            queued.intent.grapple_fire &= crate::grapple::shot_for_body(input.body_epoch, sp.body_epoch);
+                            sp.queue_input(queued);
                         } else {
                             // Local / position-trusted path — by design, not
                             // debt: a local slot is the host's own player on

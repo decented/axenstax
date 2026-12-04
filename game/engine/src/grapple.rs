@@ -216,6 +216,16 @@ pub fn breaks(stretch: f32) -> bool {
     stretch > CUT_SLACK
 }
 
+/// S8g-2 (fix round, B1) — may a fire authored for body epoch `authored` run on a body now at
+/// `current`? Only the same body: a shot authored before a death, respawn, seat, dismount or
+/// night in bed (each moves the epoch on, `ServerPlayer::fence_body`) can arrive after it as a
+/// fresh input; it never attaches. A client that names a later epoch than the server's has no
+/// such body either. A lie gains nothing: the same client could simply fire again.
+pub fn shot_for_body(authored: u32, current: u32) -> bool {
+    let _ = (authored, current);
+    true // RED STUB
+}
+
 /// Is `item` a grappling hook?
 pub fn is_hook(item: Option<&crate::item::Item>) -> bool {
     matches!(item, Some(crate::item::Item::Tool(t)) if t.tool_type == crate::crafting::ToolType::GrapplingHook)

@@ -1868,6 +1868,9 @@ pub(crate) struct GameState {
     pub(crate) peer_ropes: crate::rope_wire::PeerRopeView,
     /// Each invalid rope kind on the host loopback is logged once.
     pub(crate) host_rope_log: crate::rope_wire::IntakeLog,
+    /// Tier 3 S8g-2 (fix round B1) — the body epoch a joined seat's inputs are authored for:
+    /// the last valid `own_body.epoch` heard (`InputPacket.body_epoch`).
+    pub(crate) own_body_epoch: u32,
     /// Swing-window ticks remaining per remote player (player_index ->
     /// remaining). Drives the right-arm mine/place swing on remote avatars;
     /// set to SWING_TICKS on a rising SWINGING-flag edge, decremented toward 0.
@@ -2672,6 +2675,7 @@ impl GameState {
             remote_players: Vec::new(),
             peer_ropes: Default::default(),
             host_rope_log: Default::default(),
+            own_body_epoch: 0,
             bloom: crate::bloom::BloomField::new(),
             tally: crate::tally::Tally::default(),
             tally_stock: crate::tally::StockMeter::default(),

@@ -83,8 +83,20 @@ impl Rig {
         }
     }
 
-    /// Send one input, looking along +z, with the rope edges given.
+    /// The body epoch its client last heard (what a real client echoes, `InputPacket.body_epoch`).
+    fn heard_epoch(&self) -> u32 {
+        self.bodies.last().map_or(0, |b| b.epoch)
+    }
+
+    /// Send one input, looking along +z, with the rope edges given, authored for the body last
+    /// heard.
     fn send(&mut self, fire: bool, release: bool) {
+        let epoch = self.heard_epoch();
+        self.send_for(fire, release, epoch);
+    }
+
+    /// As [`Self::send`], authored for body epoch `body_epoch`.
+    fn send_for(&mut self, fire: bool, release: bool, body_epoch: u32) {
         self.tick += 1;
         let at = self.hs.server.players[self.slot].player.pos;
         let input = protocol::InputPacket {
@@ -97,6 +109,7 @@ impl Rig {
             health: 20.0,
             grapple_fire: fire,
             grapple_release: release,
+            body_epoch,
             ..Default::default()
         };
         self.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
@@ -118,6 +131,7 @@ impl Rig {
             off_kind,
             off_id,
             grapple_fire: true,
+            body_epoch: self.heard_epoch(),
             ..Default::default()
         };
         self.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
@@ -394,24 +408,33 @@ fn own_body_carries_the_epoch_and_the_rope() {
 // ─── §7 a dropped input ──────────────────────────────────────────────────────────────
 
 /// M2 — when the queue overflows, a dropped fire is cancelled and a dropped let-go rides the next.
+/// The dropped input looks away from the wall and every input after it looks at the wall, so a
+/// carried fire would hook it with the next input's aim; the body steps through the whole queue.
 #[test]
 fn overflow_with_two_looks_never_fires_the_dropped_aim_and_carries_a_dropped_release() {
-    let mut sp = ServerPlayer::new(Vec3::new(0.5, 80.0, 0.5));
-    let input = |fire, release| {
+    let mut rig = Rig::hooked("overflow");
+    let input = |yaw: f32, fire, release| {
         let mut intent = crate::player_intent::PlayerIntent::default();
         intent.grapple_fire = fire;
         intent.grapple_release = release;
-        QueuedInput { seq: 0, yaw: 0.0, pitch: 0.0, intent, health_delta: 0.0 }
+        QueuedInput { seq: 0, yaw, pitch: 0.0, intent, health_delta: 0.0 }
     };
-    sp.queue_input(input(false, false)); // pending
-    sp.queue_input(input(true, true)); // the first queued: it is the one dropped
+    let (away, at_wall) = (0.0, std::f32::consts::PI);
+    rig.sp().queue_input(input(at_wall, false, false)); // pending
+    rig.sp().queue_input(input(away, true, true)); // the first queued: it is the one dropped
     for _ in 1..crate::server::MAX_QUEUED_INTENTS {
-        sp.queue_input(input(false, false));
+        rig.sp().queue_input(input(at_wall, false, false));
     }
-    sp.queue_input(input(false, false)); // overflow
-    let next = sp.intent_queue.front().unwrap();
+    rig.sp().queue_input(input(at_wall, false, false)); // overflow
+    let next = rig.sp().intent_queue.front().unwrap();
     assert!(!next.intent.grapple_fire, "a dropped fire is not carried");
     assert!(next.intent.grapple_release, "a dropped let-go is");
+    assert_eq!(next.yaw, at_wall, "the next input keeps its own look");
+    for n in 0..crate::server::MAX_QUEUED_INTENTS + 3 {
+        rig.step(1);
+        assert!(rig.rope().is_none(), "step {n}: let go, and never hooked again with the next aim");
+    }
+    assert!(rig.sp().intent_queue.is_empty(), "the body stepped through every queued input");
 }
 
 // ─── §5 never believed ───────────────────────────────────────────────────────────────
@@ -473,6 +496,24 @@ fn the_final_rope_check_cuts_past_the_slack() {
     rig.sp().player.pos = hand_at(crate::grapple::CUT_SLACK + 0.05);
     rig.hs.server.hold_bodies_in_range();
     assert!(rig.rope().is_none(), "past it, it goes");
+}
+
+/// M4 — in the real tick the final rope check runs after the body clamp: a body whose position
+/// is not a number is set back, on that axis, to its spawn (here far from the anchor) and the rope it would drag
+/// is let go in the same tick, before that tick's broadcast. (A check run before the clamp sees
+/// no stretch in a NaN and keeps the rope.)
+#[test]
+fn the_final_rope_check_runs_after_the_clamp_in_the_real_tick() {
+    let mut rig = Rig::hooked("tick-order");
+    let far = rig.sp().player.pos + Vec3::new(30.0, 0.0, 0.0);
+    rig.sp().spawn_pos = far;
+    rig.sp().player.pos.x = f32::NAN;
+    rig.bodies.clear();
+    rig.hs.tick();
+    rig.drain();
+    assert_eq!(rig.sp().player.pos.x, far.x, "clamped back to its spawn's x");
+    assert!(rig.rope().is_none(), "and let go in the same tick");
+    assert_eq!(rig.bodies.last().map(|b| b.rope.is_none()), Some(true), "the tick's broadcast carries no rope");
 }
 
 /// M4 — the hook never takes a cell outside the wire domain.
@@ -592,4 +633,128 @@ fn a_rope_past_a_wall_post_through_its_empty_side_supports_on_the_server() {
     let (control, _) = fall(false);
     assert!(control < 10.0, "the control fall is damaging: health {control}");
     assert_eq!(fall(true), (20.0, 0.0), "a clear, steep rope beside a wall post caught the fall on the server body");
+}
+
+// ─── fix round B1: a shot belongs to the body it was authored for ────────────────────
+
+/// Transition `go` is accepted, THEN a shot authored before it arrives as the next input: it never
+/// hooks. A shot authored for the new body (its epoch heard) hooks the same wall.
+fn an_old_shot_after(tag: &str, go: impl FnOnce(&mut Rig)) {
+    let mut rig = Rig::new(tag);
+    rig.sp().offhand = Some(hook());
+    rig.send(false, false);
+    rig.step(1);
+    let old = rig.heard_epoch();
+    assert_eq!(old, rig.sp().body_epoch, "the client has heard its body");
+    go(&mut rig);
+    assert_ne!(rig.sp().body_epoch, old, "{tag}: the transition was accepted");
+    rig.send_for(true, false, old);
+    rig.step(1);
+    assert!(rig.rope().is_none(), "{tag}: a shot authored for the old body never attaches");
+    assert_eq!(rig.heard_epoch(), rig.sp().body_epoch, "{tag}: the new body is heard");
+    rig.send(true, false);
+    rig.step(1);
+    assert_eq!(rig.rope().map(|r| r.cell.z), Some(WALL_Z), "{tag}: a shot for the new body hooks");
+}
+
+#[test]
+fn an_old_shot_after_an_accepted_sleep_never_hooks() {
+    an_old_shot_after("old-shot-sleep", |rig| {
+        let at = rig.sp().player.pos;
+        let bed = [at.x.floor() as i32 + 1, at.y as i32, at.z.floor() as i32];
+        rig.hs.server.world.set_block(bed[0], bed[1], bed[2], block::BED);
+        let server = &mut rig.hs.server;
+        crate::item_actions::serve_sleep(&mut server.players[rig.slot], &mut server.world, 0, 1, bed).expect("accepted");
+    });
+}
+
+#[test]
+fn an_old_shot_after_a_seat_and_dismount_never_hooks() {
+    an_old_shot_after("old-shot-seat", |rig| {
+        let at = rig.sp().player.pos;
+        let horse = crate::entity::spawn_mob(&mut rig.hs.server.ecs, crate::mob::MobType::Horse, at + Vec3::X);
+        rig.hs.server.seat(rig.slot, horse);
+        let server = &mut rig.hs.server;
+        server.players[rig.slot].dismount(&mut server.ecs, &server.world, &server.registry);
+        server.ecs.despawn(horse).unwrap();
+        server.players[rig.slot].player.pos = at;
+    });
+}
+
+#[test]
+fn an_old_shot_after_a_death_and_respawn_never_hooks() {
+    an_old_shot_after("old-shot-respawn", |rig| {
+        let at = rig.sp().player.pos;
+        rig.sp().spawn_pos = at;
+        rig.sp().combat.die(crate::survival::DamageCause::Generic);
+        rig.step(crate::server::MIN_DEAD_TICKS_BEFORE_RESPAWN + 1);
+        rig.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::Respawn, &()));
+        rig.hs.tick();
+        assert!(!rig.sp().combat.dead, "respawned");
+        rig.sp().player.pos = at;
+        // The death dropped the old hook; its client acknowledges the emptied window, and is given
+        // a new one.
+        crate::window_events::apply_overdue(rig.sp(), u64::MAX / 2);
+        rig.sp().offhand = Some(hook());
+    });
+}
+
+/// B1 — the rule itself: the same epoch only.
+#[test]
+fn a_shot_runs_only_on_the_body_it_was_authored_for() {
+    assert!(crate::grapple::shot_for_body(3, 3));
+    assert!(!crate::grapple::shot_for_body(2, 3), "an older body");
+    assert!(!crate::grapple::shot_for_body(4, 3), "a body the server has not made");
+}
+
+/// A17 (fix round) — a queued fire with a look that is not a number, starting WITH a rope: the
+/// rope stays (the guard drops the fire before it could let go of the old rope), and the
+/// checkpoint reader refuses such a look outright.
+#[test]
+fn non_finite_look_never_fires_and_keeps_an_existing_rope() {
+    let mut rig = Rig::hooked("nan-look-rope");
+    let rope = rig.rope().unwrap();
+    let at = rig.sp().player.pos;
+    rig.sp().spawn_pos = at; // a body the bad look throws is set back here, by the rope
+    let mut intent = crate::player_intent::PlayerIntent::default();
+    intent.grapple_fire = true;
+    for (yaw, pitch) in [(f32::NAN, 0.0), (0.0, f32::INFINITY)] {
+        rig.sp().queue_input(QueuedInput { seq: 0, yaw, pitch, intent: intent.clone(), health_delta: 0.0 });
+        rig.step(1);
+        assert_eq!(rig.rope().map(|r| r.cell), Some(rope.cell), "{yaw} {pitch}: the old rope holds");
+    }
+}
+
+/// B2 (fix round) — a Mirror Q-drop is a commit of the window: with one hook in the hotbar and one
+/// in the off-hand and a waiting payment that takes a hook, dropping the hotbar hook makes the
+/// waiting payment take the off-hand's, and the rope is let go AT the drop, before any step.
+#[test]
+fn a_q_drop_that_moves_a_waiting_payment_onto_the_off_hand_hook_lets_go_at_the_drop() {
+    let mut rig = Rig::hooked("q-drop-commit");
+    rig.sp().inventory.set_slot(0, Some(hook()));
+    let now = rig.hs.server.tick_counter;
+    let take = crate::window_events::WindowEvent::Take {
+        slot: 0,
+        hand: crate::hands::Hand::Main,
+        item: hook().item,
+        n: 1,
+        how: "test",
+    };
+    crate::window_events::queue(rig.sp(), take, now);
+    assert!(rig.rope().is_some(), "the waiting payment takes the hotbar hook: the off-hand keeps its own");
+    let item = hook().item;
+    let (held_kind, held_id) = crate::inventory::item_to_ref(&item).to_wire();
+    rig.client.send_to_server(&protocol::serialize_packet(
+        protocol::PacketType::ItemAction,
+        &protocol::ItemActionPacket {
+            seq: 1,
+            events_applied: 0,
+            action: protocol::ItemAction::Drop { hotbar_slot: 0, held_kind, held_id, held_full: crate::inventory::item_to_wire_full(&item) },
+            hand: crate::hands::Hand::Main,
+        },
+    ));
+    rig.hs.tick();
+    assert_eq!(rig.sp().possession.drops, 1, "the hotbar hook was dropped");
+    assert!(rig.sp().inventory.slot(0).is_none());
+    assert!(rig.rope().is_none(), "the waiting payment now takes the off-hand hook: let go at the drop");
 }

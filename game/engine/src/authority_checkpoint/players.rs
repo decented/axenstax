@@ -517,6 +517,11 @@ fn read_input(r: &mut Reader<'_>) -> Result<QueuedInput, Malformed> {
     let seq = r.u64()?;
     let yaw = r.f32()?;
     let pitch = r.f32()?;
+    // Tier 3 S8g-2 (fix round, A17) — network intake drops an input whose look is not a number, so
+    // no queued input holds one; a checkpoint that says otherwise is not one this server wrote.
+    if false /* RED STUB */ {
+        return Err(Malformed("a queued look that is not a number"));
+    }
     let health_delta = r.f32()?;
     let move_forward = r.f32()?;
     let move_right = r.f32()?;
@@ -707,6 +712,20 @@ mod tests {
         let flags_at = 8 + 4 + 4 + 4 + 4 + 4 + 8 + 8;
         bytes[flags_at + 1] |= 0x80;
         assert!(read_input(&mut Reader::new(&bytes)).is_err(), "bit 15 is refused");
+    }
+
+    /// Tier 3 S8g-2 (fix round, A17) — a queued input whose look is not a number is refused by the
+    /// checkpoint reader (network intake never queues one).
+    #[test]
+    fn a_queued_non_finite_look_is_refused() {
+        for (yaw, pitch) in [(f32::NAN, 0.0), (0.0, f32::INFINITY), (f32::NEG_INFINITY, 0.0)] {
+            let mut w = Writer::uncapped();
+            write_input(&mut w, &QueuedInput { yaw, pitch, ..Default::default() });
+            assert!(read_input(&mut Reader::new(&w.into_bytes())).is_err(), "{yaw} {pitch}");
+        }
+        let mut w = Writer::uncapped();
+        write_input(&mut w, &QueuedInput { yaw: 1.0, pitch: -0.5, ..Default::default() });
+        assert!(read_input(&mut Reader::new(&w.into_bytes())).is_ok(), "a finite look reads");
     }
 
     /// pt1124 review 4 item 7 — a queued input's spyglass look survives the

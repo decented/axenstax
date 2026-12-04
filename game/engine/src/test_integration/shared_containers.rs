@@ -2109,7 +2109,7 @@ mod gas_works_fuel; // Tier 3 S8a — the Gas Works's fuel chest for Mirror join
 /// chest, with the believed bound full: the deposit is refused and corrected, the chest gains
 /// nothing. (A fish the copy lacks is believed: `a_locally_caught_fish_deposited_...`.)
 #[test]
-fn a_hook_the_copy_lacks_is_never_believed_into_a_chest() {
+fn a_believed_hook_container_deposit_is_refused_so_nothing_to_withdraw() {
     let mut rig = Rig::dedicated("hook-never-believed", 1);
     let hook = ItemStack::new_tool(crate::crafting::Tool::new(
         crate::crafting::ToolType::GrapplingHook,
@@ -2128,4 +2128,11 @@ fn a_hook_the_copy_lacks_is_never_believed_into_a_chest() {
     assert_eq!((t.container_believed, t.container_refused), (0, 1), "refused, never believed");
     rig.tick();
     assert_eq!(rig.cs[0].count(&hook.item), 1, "corrected: the hook came back to the client");
+    // Nothing to withdraw: a take from the chest's first slot gains no hook anywhere.
+    rig.cs[0].click(ContainerClick::Withdraw { slot: 0, all: true }, eye);
+    rig.cs[0].flush();
+    rig.tick();
+    rig.tick();
+    assert_eq!(rig.server_container(0).and_then(|c| c.get(0).cloned()), None, "the chest is still empty");
+    assert_eq!(rig.cs[0].count(&hook.item), 1, "the client holds its one hook, no second");
 }

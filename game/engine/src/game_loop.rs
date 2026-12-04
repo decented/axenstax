@@ -24614,7 +24614,9 @@ impl super::GameState {
         for packet in &host_packets {
             if let Some((ptype, payload)) = crate::protocol::deserialize_header(packet)
                 && ptype == crate::protocol::PacketType::StateUpdate
-                    && let Ok(mut state) = crate::protocol::safe_deserialize::<crate::protocol::StateUpdatePacket>(payload) {
+                    && let Some(mut state) = crate::rope_wire::decode_state(payload, &mut self.host_rope_log)
+                        .map_err(|clear| self.peer_ropes.apply(clear))
+                        .ok() {
                         // Tier 3 S8g-2 — the one rope intake, as a joiner's (plan §8.2): a host's
                         // own seats get no own body; the peer list draws its joiners' ropes.
                         let (_, peers) = crate::rope_wire::intake(&mut state, &mut self.host_rope_log);
@@ -24704,6 +24706,10 @@ impl super::GameState {
 
         // Tier 3 S8g-2 — the peer ropes the joined updates named, newest word last.
         self.peer_ropes.apply(client_peer_ropes);
+        // Fix round B1 — the body epoch inputs are authored for from here on.
+        if let crate::rope_wire::OwnBodyIntake::Valid(body) = &client_own_body {
+            self.own_body_epoch = body.epoch;
+        }
         // Client: apply state update
         if let Some(state) = client_state {
             // Reserve state (Spec 16) — same source field as the host path,
@@ -26747,6 +26753,8 @@ impl super::GameState {
             // seat's are its own and the server does not step it.
             grapple_fire: self.net_local_intent.grapple_fire,
             grapple_release: self.net_local_intent.grapple_release,
+            // v111 (fix round B1) — the body this input was authored for: the last epoch heard.
+            body_epoch: self.own_body_epoch,
         };
 
         // Serialize once, send to whichever transport is active

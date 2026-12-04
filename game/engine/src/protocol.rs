@@ -853,6 +853,12 @@ pub struct InputPacket {
     /// v111 (Tier 3 S8g-2) — let go of the rope on this input's step. Harmless on a body with no
     /// rope. Appended after `grapple_fire`.
     pub grapple_release: bool,
+    /// v111 (Tier 3 S8g-2, fix round B1) — the body epoch this input was authored for: the
+    /// `own_body.epoch` its client last heard (0 before any). The server never fires a hook for
+    /// an input of another epoch (`hosted_server`, at intake): a shot authored before a death,
+    /// respawn, seat, dismount or night in bed and arriving after it never attaches. Appended
+    /// after `grapple_release`.
+    pub body_epoch: u32,
 }
 
 impl InputPacket {
@@ -3365,7 +3371,9 @@ pub struct ServerAnnouncePacket {
 ///   not on the wire. A v109 peer is refused at join.
 /// - v111 (2026-12-04, Tier 3 S8g-2, the grappling hook for joined seats): `InputPacket` appends
 ///   `grapple_fire` and `grapple_release` (after `edit_free`), the step's two rope edges, which the
-///   server authorises at the step from its copy's effective off-hand; `StateUpdatePacket` appends
+///   server authorises at the step from its copy's effective off-hand, then `body_epoch` (u32, the
+///   `own_body.epoch` the input was authored for: a fire of another epoch is dropped at intake);
+///   `StateUpdatePacket` appends
 ///   `own_body: Option<OwnBody>` (the addressed joiner's body epoch, the first input of that epoch,
 ///   velocity, ground, flight and water flags and rope, `RopeWire`) and
 ///   `player_ropes: Option<BoundedList<PeerRope, 256>>` (each rope as an index, a cell and a face,
@@ -3834,13 +3842,14 @@ mod tests {
             edit_free: vec![true],
             grapple_fire: true,
             grapple_release: false,
+            body_epoch: 3,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: InputPacket = safe_deserialize(&bytes).unwrap();
         // v104 (Tier 3 S3, C5) — the free claim of each edit survives the round trip.
         assert_eq!(back.edit_free, vec![true]);
         // v111 (Tier 3 S8g-2) — and so do the rope edges.
-        assert_eq!((back.grapple_fire, back.grapple_release), (true, false));
+        assert_eq!((back.grapple_fire, back.grapple_release, back.body_epoch), (true, false, 3));
         // C3c-1 (v80) — the use tags survive the round-trip.
         assert_eq!(back.use_tags, pkt.use_tags);
         assert_eq!(back.column_mismatch, pkt.column_mismatch);
@@ -3902,6 +3911,7 @@ mod tests {
             edit_free: vec![true],
             grapple_fire: true,
             grapple_release: false,
+            body_epoch: 0x0708_090A,
             ..head.clone()
         };
         let base = bincode::serialize(&head).unwrap();
@@ -3965,14 +3975,16 @@ mod tests {
         // v104 (Tier 3 S3, C5): edit_free (u64 length + one byte a claim).
         tail.extend_from_slice(&1u64.to_le_bytes());
         tail.push(1);
-        // v111 (Tier 3 S8g-2): grapple_fire, then grapple_release (a bool each) close the packet.
+        // v111 (Tier 3 S8g-2): grapple_fire, then grapple_release (a bool each), then the body
+        // epoch (u32) close the packet.
         tail.extend_from_slice(&[1, 0]);
+        tail.extend_from_slice(&0x0708_090Au32.to_le_bytes());
         // Everything before the appended fields is unchanged, and the
         // appended fields close the packet in append order (`None` is one
         // `0` byte).
         let prefix = bytes.len() - tail.len();
         assert_eq!(&bytes[prefix..], &tail[..]);
-        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 7 + 8 + 2)]);
+        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 7 + 8 + 2 + 4)]);
     }
 
     #[test]
@@ -6002,10 +6014,10 @@ mod oc_wire_tests {
             let back: InputPacket = safe_deserialize(&bytes[1..]).unwrap();
             assert_eq!(back.shield_raised, raised);
             // v103 appends `spyglass_raised` after it, then v104's `edit_free` (an empty list, its u64
-            // length) and v111's two grapple edges close the packet, so the flag is the byte before
-            // those eleven.
-            assert_eq!(bytes[bytes.len() - 12], raised as u8, "the flag follows off_tool");
-            assert_eq!(&bytes[bytes.len() - 10..], &[0u8; 10], "an empty `edit_free` and two grapple edges close the packet");
+            // length), v111's two grapple edges and its body epoch (u32) close the packet, so the
+            // flag is the byte before those fifteen.
+            assert_eq!(bytes[bytes.len() - 16], raised as u8, "the flag follows off_tool");
+            assert_eq!(&bytes[bytes.len() - 14..], &[0u8; 14], "an empty `edit_free`, two grapple edges and the epoch close the packet");
         }
         // The default (an input built with `..Default::default()`) is lowered.
         assert!(!InputPacket::default().shield_raised);
@@ -6034,9 +6046,9 @@ mod oc_wire_tests {
             let back: InputPacket = safe_deserialize(&bytes[1..]).unwrap();
             assert_eq!((back.spyglass_raised, back.shield_raised), (raised, !raised));
             // v107: Tier 3's `edit_free` (an empty list, its u64 length) follows it, then v111's two
-            // grapple edges close the packet.
-            assert_eq!(bytes[bytes.len() - 11], raised as u8, "the flag is appended after shield_raised, before `edit_free`");
-            assert_eq!(&bytes[bytes.len() - 10..], &[0u8; 10], "an empty `edit_free` and two grapple edges close the packet");
+            // grapple edges and its body epoch close the packet.
+            assert_eq!(bytes[bytes.len() - 15], raised as u8, "the flag is appended after shield_raised, before `edit_free`");
+            assert_eq!(&bytes[bytes.len() - 14..], &[0u8; 14], "an empty `edit_free`, two grapple edges and the epoch close the packet");
         }
         assert!(!InputPacket::default().spyglass_raised);
         use player_flags as pf;
