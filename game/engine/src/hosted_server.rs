@@ -6365,6 +6365,8 @@ impl HostedServer {
                             self.handle_plan_body_request(i, &req);
                         } else if let Ok(ack) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyAck>(payload) {
                             self.handle_plan_body_ack(i, &ack);
+                        } else if let Ok(cancel) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyCancel>(payload) {
+                            self.handle_plan_body_cancel(i, cancel.seq);
                         }
                     }
                     protocol::PacketType::Disconnect => {

@@ -39,6 +39,13 @@ pub struct PlanBodyAck {
     pub index: u16,
 }
 
+/// Client to server (fix round 2): the client stopped the read numbered `seq` itself (its window closed, a paid
+/// head and no paper, a timeout): the host stops sending it. Fixed size (4 bytes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanBodyCancel {
+    pub seq: u32,
+}
+
 /// Server to client: the answer to the read numbered `seq`. Wire-stable, APPEND ONLY: Head = 0,
 /// Chunk = 1, None = 2.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

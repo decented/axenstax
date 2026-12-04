@@ -343,6 +343,11 @@ impl HostedServer {
         }
     }
 
+    /// Fix round 2 — slot `i` stopped its read `seq` itself (stub).
+    pub(super) fn handle_plan_body_cancel(&mut self, i: usize, seq: u32) {
+        let _ = (i, seq);
+    }
+
     /// §4.1 preparation of the front read: `Ok` the prepared read, `Err(None)` dropped without a word (its
     /// connection or life is gone), `Err(Some(why))` refused.
     fn plan_prepare(&mut self, read: Read, refused: &crate::refused_marks::Refused) -> Result<Prepared, (Read, Option<NoBody>)> {

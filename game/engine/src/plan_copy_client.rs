@@ -254,6 +254,17 @@ impl PlanReadClient {
         }
     }
 
+    /// Each frame, before the poll (fix round 2): what the window holds, so a head is judged the moment it arrives
+    /// (stub).
+    pub fn set_window(&mut self, has_paper: bool, has_room: bool) {
+        let _ = (has_paper, has_room);
+    }
+
+    /// The reads this client stopped itself since the last call: the caller tells the host (stub).
+    pub fn take_cancels(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
+
     /// The plaque an open read is reading.
     pub fn reading(&self) -> Option<[i32; 3]> {
         self.open.as_ref().map(|o| o.cell)

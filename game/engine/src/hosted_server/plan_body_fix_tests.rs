@@ -365,3 +365,24 @@ fn a_lost_oldest_ack_is_covered_by_a_later_one() {
     run(&mut hs, &mut [&mut a], 2);
     assert_eq!(chunk_ids(&a.take()), vec![2, 3], "the later ack covered the lost one: a whole window again");
 }
+
+/// Fix round 2 (recheck) — a cancel from the client stops the host's send of that read at once (no refusal is
+/// sent back for it); its chunks already sent stay owed until acked. A cancel of another read does nothing.
+#[test]
+fn a_cancel_stops_the_send() {
+    let (_g, mut hs, mut a, cell, _) = setup("cancel", &typed_plan(BIG));
+    let slot = a.j.slot;
+    a.acks(false);
+    let seq = a.read(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    assert!(hs.plan_sending(slot));
+    let cancel = crate::plan_body_wire::PlanBodyCancel { seq: seq + 5 };
+    a.j.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &cancel));
+    run(&mut hs, &mut [&mut a], 1);
+    assert!(hs.plan_sending(slot), "another read's cancel does nothing");
+    let cancel = crate::plan_body_wire::PlanBodyCancel { seq };
+    a.j.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &cancel));
+    run(&mut hs, &mut [&mut a], 1);
+    assert!(!hs.plan_sending(slot), "the send stopped");
+    assert!(nones(&a.take()).is_empty(), "and nothing is said back");
+}

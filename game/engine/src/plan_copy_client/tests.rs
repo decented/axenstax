@@ -341,3 +341,32 @@ fn a_read_the_window_cannot_take_stops_at_its_head() {
     c.check_head(true, false);
     assert_eq!(c.stopped_at(CELL), Some(ReadStop::NoRoom), "no room: stopped");
 }
+
+/// Fix round 2 (recheck) — the head is judged the moment it arrives, before any chunk in the same poll: a paid
+/// one-chunk Plan whose head and chunk come together is never inflated or verified for a window with no paper,
+/// and a read the client stops itself is told to the host (a cancel), once; a refusal from the host is not.
+#[test]
+fn a_head_is_judged_before_its_chunks_and_a_local_stop_is_cancelled() {
+    let body = canonical(3);
+    let blob = blob_of(&body);
+    assert_eq!(chunk_count(blob.len()), 1);
+    let m = crate::plan::marker(&body);
+    let mut c = PlanReadClient::default();
+    c.set_window(false, true);
+    let seq = c.open(CELL, 0, GEN).seq;
+    let acks = serve(&mut c, seq, m, &blob, 1);
+    assert_eq!(acks, vec![Some(PlanBodyAck { seq, index: 0 })], "the chunk is still acked");
+    assert!(c.verified().is_none(), "never verified without paper");
+    assert_eq!(c.stopped_at(CELL), Some(ReadStop::NeedPaper));
+    assert_eq!(c.take_cancels(), vec![seq], "the host is told to stop");
+    assert!(c.take_cancels().is_empty(), "once");
+    // A refusal from the host needs no cancel.
+    c.set_window(true, true);
+    let seq = c.open(CELL, 2, GEN).seq;
+    c.receive(PlanBodyReply::None { seq, why: NoBody::Changed.to_wire() }, 3);
+    assert!(c.take_cancels().is_empty());
+    // A window closed mid-read: cancelled.
+    let seq = c.open(CELL, 4, GEN).seq;
+    c.frame(5, None, GEN);
+    assert_eq!(c.take_cancels(), vec![seq]);
+}
