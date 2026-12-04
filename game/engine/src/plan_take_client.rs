@@ -142,7 +142,7 @@ impl PlanTakes {
     }
 
     /// Look at the verified body waiting in `read` (plan §5.3). `ready` is the personal window ready and no pack
-    /// action held; `checked` the sign-in as it is published now, with its persona.
+    /// action held; `checked` the sign-in as it is published now.
     #[allow(clippy::too_many_arguments)]
     pub fn try_take(
         &mut self,
@@ -151,7 +151,6 @@ impl PlanTakes {
         ledger: &JoinerActions,
         ready: bool,
         checked: Checked,
-        persona: Option<[u8; 32]>,
         now: u64,
         offer_life: u64,
     ) -> Gate {
@@ -214,7 +213,6 @@ impl PlanTakes {
             let _ = crate::plan_store::unpin(&pin, wrote);
             return Gate::Wait;
         };
-        let _ = persona;
         let hotbar_slot = slot.hotbar_slot;
         self.staged = Some(Record {
             seq: 0,

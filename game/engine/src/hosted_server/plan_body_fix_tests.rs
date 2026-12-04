@@ -60,7 +60,9 @@ fn acks_advance_a_read_to_its_offer() {
     assert_eq!(body_of(&all), crate::plan_copy::canonical_copy(&kept));
 }
 
-/// An ack out of order, for another read, for a chunk not sent, or repeated, adds no credit.
+/// An ack for another read, an older read, a chunk not sent or past the end adds no credit, nor does a repeat; an
+/// ack for a later chunk already sent is cumulative (fix round 2: it covers every chunk owed before it too), so it
+/// can free at most what was sent.
 #[test]
 fn forged_and_repeated_acks_add_no_credit() {
     let (_g, mut hs, mut a, cell, _) = setup("win-forged", &typed_plan(BIG));
@@ -70,7 +72,6 @@ fn forged_and_repeated_acks_add_no_credit() {
     let window = PLAN_WINDOW_BYTES / CHUNK;
     assert_eq!(chunk_ids(&a.take()), (0..window as u16).collect::<Vec<_>>());
     for (s, index, what) in [
-        (seq, 1, "out of order"),
         (seq + 1, 0, "another read"),
         (seq.wrapping_sub(1), 0, "an older read"),
         (seq, window as u16, "a chunk not sent yet"),
@@ -84,14 +85,17 @@ fn forged_and_repeated_acks_add_no_credit() {
     a.ack_as(seq, 0);
     run(&mut hs, &mut [&mut a], 2);
     assert_eq!(chunk_ids(&a.take()), vec![window as u16], "one ack, one chunk: the repeat adds nothing");
+    // Chunks 1 and `window` are owed: an ack for `window` covers 1 too (cumulative), and frees exactly two.
+    a.ack_as(seq, window as u16);
+    run(&mut hs, &mut [&mut a], 2);
+    assert_eq!(chunk_ids(&a.take()), vec![window as u16 + 1, window as u16 + 2], "cumulative, never past what was sent");
     a.ack_as(seq, 1);
     run(&mut hs, &mut [&mut a], 2);
-    assert_eq!(chunk_ids(&a.take()), vec![window as u16 + 1]);
+    assert!(chunk_ids(&a.take()).is_empty(), "an ack for a chunk already covered adds nothing");
 }
 
-/// An ack that runs ahead of the stream (for the chunk about to be sent, once every sent chunk is acked) adds no
-/// credit: otherwise the chunk it named is never acked and each later ack frees a chunk still in flight
-/// (mutation check of fix 1: the "not sent yet" bound is the only thing that refuses this one).
+/// An ack that runs ahead of the stream (for the chunk about to be sent) adds no credit; once that chunk is sent, a
+/// later ack covers it (cumulative, fix round 2), so the window never runs past what was sent.
 #[test]
 fn an_ack_ahead_of_the_stream_adds_no_credit() {
     let (_g, mut hs, mut a, cell, _) = setup("win-ahead", &typed_plan(BIG));
@@ -105,10 +109,12 @@ fn an_ack_ahead_of_the_stream_adds_no_credit() {
         a.ack_as(seq, index);
     }
     run(&mut hs, &mut [&mut a], 2);
-    assert_eq!(chunk_ids(&a.take()), (window..2 * window).collect::<Vec<_>>(), "the real acks free one window");
-    a.ack_as(seq, window + 1);
+    assert_eq!(chunk_ids(&a.take()), (window..2 * window).collect::<Vec<_>>(), "the real acks free one window, the early one nothing");
+    run(&mut hs, &mut [&mut a], 4);
+    assert!(chunk_ids(&a.take()).is_empty(), "the early ack left no credit behind");
+    a.ack_as(seq, 2 * window - 1);
     run(&mut hs, &mut [&mut a], 2);
-    assert!(chunk_ids(&a.take()).is_empty(), "chunk {window} is still unacked, so no credit");
+    assert_eq!(chunk_ids(&a.take()), (2 * window..3 * window).collect::<Vec<_>>(), "one later ack covers the window");
 }
 
 /// A read that ends (a change, a freeze, a new life) frees its bytes in flight at once; its chunks' credit stays

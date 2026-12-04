@@ -19,10 +19,9 @@ impl crate::GameState {
         self.plan_takes.frame(now, rc.connection_serial());
         let edits_unsent = !self.pending_block_changes.is_empty() || rc.has_carry_over() || rc.has_queued_requests();
         let ready = rc.is_connected() && !rc.is_parked() && rc.personal_ready() && !rc.pack_request_pending() && !edits_unsent;
-        let (generation, binding) = crate::signet::native_signer::binding_at();
-        let persona = binding.and_then(|b| b.owner_bytes());
+        let (generation, _) = crate::signet::native_signer::binding_at();
         let checked = crate::signet::native_signer::Checked::at(generation);
-        let gate = self.plan_takes.try_take(rc.plan_read_mut(), &self.players[0], &self.joiner_actions, ready, checked, persona, now, TAKE_WAIT_TICKS);
+        let gate = self.plan_takes.try_take(rc.plan_read_mut(), &self.players[0], &self.joiner_actions, ready, checked, now, TAKE_WAIT_TICKS);
         match gate {
             Gate::Wait => {}
             Gate::Stop(words) => self.plan_take_says(words),

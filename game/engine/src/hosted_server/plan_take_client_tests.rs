@@ -103,9 +103,9 @@ fn ready(tag: &str, publication: &'static Publication, papers: u8) -> Take {
 }
 
 impl Take {
-    fn gate(&mut self, publication: &'static Publication, persona: Option<[u8; 32]>, ready: bool) -> Gate {
+    fn gate(&mut self, publication: &'static Publication, _persona: Option<[u8; 32]>, ready: bool) -> Gate {
         let now = self.a.j.rc.next_input_seq();
-        self.takes.try_take(self.a.j.rc.plan_read_mut(), &self.slot, &self.ledger, ready, now_checked(publication), persona, now, OFFER_LIFE)
+        self.takes.try_take(self.a.j.rc.plan_read_mut(), &self.slot, &self.ledger, ready, now_checked(publication), now, OFFER_LIFE)
     }
     fn marker(&self) -> [u8; 32] {
         self.a.j.rc.plan_read().verified().map(|v| v.quote.marker).expect("verified")
@@ -148,7 +148,7 @@ fn a_take_waits_for_the_window_then_stops_at_the_offers_life() {
     assert!(t.a.j.rc.plan_read().verified().is_some(), "the body still waits");
     let at = t.a.j.rc.plan_read().verified().unwrap().at;
     let now = at + OFFER_LIFE + 1;
-    let gate = t.takes.try_take(t.a.j.rc.plan_read_mut(), &t.slot, &t.ledger, false, now_checked(&P), None, now, OFFER_LIFE);
+    let gate = t.takes.try_take(t.a.j.rc.plan_read_mut(), &t.slot, &t.ledger, false, now_checked(&P), now, OFFER_LIFE);
     assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::LookAgain.words()), "{gate:?}");
     assert!(t.a.j.rc.plan_read().verified().is_none());
 }

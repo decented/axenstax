@@ -190,7 +190,8 @@ fn pins_of(marker: Option<[u8; 32]>) -> Vec<([u8; 32], String)> {
                     let name = e.file_name().into_string().ok()?;
                     let (hex_marker, stamp) = name.split_once(".sent.")?;
                     let m: [u8; 32] = hex::decode(hex_marker).ok()?.try_into().ok()?;
-                    marker.is_none_or(|want| want == m).then(|| (stamp.to_owned(), m, name))
+                    let stamp = stamp.to_owned();
+                    marker.is_none_or(|want| want == m).then_some((stamp, m, name))
                 })
                 .collect()
         })
@@ -262,13 +263,13 @@ pub(crate) fn settle_present(marker: [u8; 32]) {
 }
 
 /// Is `marker`'s body marked held?
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn is_held(marker: [u8; 32]) -> bool {
     held_path(marker).is_file()
 }
 
 /// How many "sent" pins name `marker` (all markers when `None`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn sent_pins(marker: Option<[u8; 32]>) -> usize {
     let prefix = marker.map(|m| format!("{}.sent.", hex::encode(m)));
     std::fs::read_dir(root())
