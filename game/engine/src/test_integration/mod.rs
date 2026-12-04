@@ -85,6 +85,9 @@ pub mod joiner_authority;
 mod access_revocation; // A policy change reaches players already in the world.
 // D1 — a host lends its world to its server: one world, one sim.
 pub mod lent_world;
+// Tier 3 S6b-1 (B7) — a joined seat's Plan read and take on a lent world.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_copy_lent;
 #[cfg(not(target_arch = "wasm32"))]
 mod handover_live;
 #[cfg(not(target_arch = "wasm32"))]

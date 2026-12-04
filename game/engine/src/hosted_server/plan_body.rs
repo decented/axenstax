@@ -622,6 +622,14 @@ impl HostedServer {
     pub(crate) fn plan_idle(&self) -> bool {
         !self.plan_bodies.busy()
     }
+    /// The handover freeze, from outside the server (B7's lent rows).
+    pub(crate) fn freeze_plan_bodies_for_test(&mut self) {
+        self.freeze_plan_bodies();
+    }
+    /// Release slot `i` as a disconnect does (B7's lent rejoin).
+    pub(crate) fn release_slot_for_test(&mut self, i: usize) {
+        let _ = self.release_slot(i, None);
+    }
 }
 
 #[path = "plan_take.rs"]

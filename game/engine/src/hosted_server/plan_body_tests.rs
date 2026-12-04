@@ -680,3 +680,6 @@ mod client;
 
 #[path = "plan_take_client_tests.rs"]
 mod client_take;
+
+#[path = "plan_body_o6_tests.rs"]
+mod o6;
