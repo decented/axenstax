@@ -1,7 +1,7 @@
 //! Tier 3 S9-3 — the Foundation Stone through the REAL local game: a member of a Town places the stone with a
 //! right-click, opens its window with Use, sees the Lighthouse's site pass and chooses it; the Work is recorded with
 //! "Chose it", the window goes on showing it, and on a works beat the standalone phase runs after the falling
-//! blocks, machines, physics and the Places phase, and before the mobs.
+//! blocks, machines, physics and the Places phase (the mobs after it: the source-order pin in `works_site`).
 //!
 //! Setup shortcuts: the site is carved and the Town's numbers are set by hand (a Town takes hours of play to earn);
 //! the sign-in is a thread binding (`persona_bound::bound_as`), so a sign-in elsewhere in the process cannot race
@@ -62,9 +62,11 @@ fn game_harness_a_member_picks_the_lighthouse_at_the_foundation_stone() {
             }
         }
     }
-    // A Town round it, seat 0 its founder (so one of its people).
-    let key = PlaceKey::new(stone.0.div_euclid(16), stone.2.div_euclid(16));
-    let hearth = (stone.0 + 4, base, stone.2 + 4);
+    // A Town round it, seat 0 its founder (so one of its people). Its Hearth stands in the ring (8 columns east of
+    // the stone, at the stone's layer: a ring column may stand up to b + 1), outside the footprint the Work needs
+    // clear, and the Place is the Hearth's column's (it holds the whole site: 4 chunk columns each way).
+    let hearth = (stone.0 + 8, base, stone.2);
+    let key = PlaceKey::new(hearth.0.div_euclid(16), hearth.2.div_euclid(16));
     hg.state.world.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
     hg.state.world.places.found_hearth(key, Some(AuthorKey::Local(0)), hearth, 0).expect("founded");
     pin_town(&mut hg, key);
@@ -115,8 +117,7 @@ fn game_harness_a_member_picks_the_lighthouse_at_the_foundation_stone() {
     assert!(hg.state.players[0].open_work_stone.is_none(), "another sign-in: the window closed");
     crate::persona_bound::rebind(1, None);
 
-    // The standalone works phase, on a beat: after falling blocks, machines, physics and the Places phase, before
-    // the mobs.
+    // The standalone works phase, on a beat: after falling blocks, machines, physics and the Places phase.
     let rec = order::record();
     let mut beats = 0;
     for _ in 0..40 {
@@ -129,8 +130,9 @@ fn game_harness_a_member_picks_the_lighthouse_at_the_foundation_stone() {
                 let i = marks.iter().rposition(|m| *m == before).unwrap_or_else(|| panic!("{before:?} ran on the beat: {marks:?}"));
                 assert!(i < w, "{before:?} before Works: {marks:?}");
             }
-            let mobs = marks.iter().rposition(|m| *m == Mark::System(SimSystem::MobAi)).expect("the mobs ran");
-            assert!(mobs > w, "the mobs after Works: {marks:?}");
+            // The mobs: a standalone tick asks `sim_runs(MobAi)` near its start (game_loop.rs, `runs_mob_ai`) and
+            // runs them after the works phase, so their mark is not where they run; the source-order pin in
+            // `test_integration::works_site` checks that `mob_ai` follows the works call.
         }
     }
     assert_eq!(beats, 2, "every 20 ticks");
