@@ -172,21 +172,24 @@ fn a_chunk_of_the_wrong_length_or_order_stops_the_read() {
         let mut c = PlanReadClient::default();
         let seq = c.open(CELL, 0, GEN).seq;
         c.receive(head(seq, m, &blob), 1);
-        assert_eq!(c.receive(PlanBodyReply::Chunk { seq, index, bytes }, 1), None, "{what}: not acked");
+        // Fix round (B4-B9 review): acked on receipt all the same (it has left the host's queue).
+        assert_eq!(c.receive(PlanBodyReply::Chunk { seq, index, bytes }, 1), Some(PlanBodyAck { seq, index }), "{what}: acked on receipt");
         assert_eq!(c.stopped_at(CELL), Some(ReadStop::LookAgain), "{what}");
     }
     let mut c = PlanReadClient::default();
     let seq = c.open(CELL, 0, GEN).seq;
-    assert_eq!(c.receive(PlanBodyReply::Chunk { seq, index: 0, bytes: blob[..CHUNK].to_vec() }, 1), None);
+    assert_eq!(c.receive(PlanBodyReply::Chunk { seq, index: 0, bytes: blob[..CHUNK].to_vec() }, 1), Some(PlanBodyAck { seq, index: 0 }));
     assert_eq!(c.stopped_at(CELL), Some(ReadStop::LookAgain), "a chunk before the head");
     let mut c = PlanReadClient::default();
     let seq = c.open(CELL, 0, GEN).seq;
     c.receive(head(seq, m, &blob), 1);
-    assert_eq!(c.receive(PlanBodyReply::Chunk { seq: seq + 1, index: 0, bytes: blob[..CHUNK].to_vec() }, 1), None);
-    assert_eq!(c.reading(), Some(CELL), "another read's chunk is dropped unread");
-    // The last chunk may be short (exactly what is left).
-    let acks = serve(&mut PlanReadClient::default(), 1, m, &blob, 1);
-    assert!(acks.iter().all(Option::is_none), "no read open: nothing taken");
+    assert_eq!(c.receive(PlanBodyReply::Chunk { seq: seq + 1, index: 0, bytes: blob[..CHUNK].to_vec() }, 1), Some(PlanBodyAck { seq: seq + 1, index: 0 }));
+    assert_eq!(c.reading(), Some(CELL), "another read's chunk is acked and dropped unread");
+    // No read open: its chunks are acked on receipt (fix round, B4-B9 review) and nothing is taken.
+    let mut idle = PlanReadClient::default();
+    let acks = serve(&mut idle, 1, m, &blob, 1);
+    assert!(acks.iter().all(Option::is_some), "acked on receipt");
+    assert!(idle.verified().is_none() && idle.reading().is_none(), "no read open: nothing taken");
 }
 
 #[test]
@@ -281,7 +284,8 @@ fn a_new_read_drops_the_last_and_its_late_replies() {
     let first = c.open(CELL, 0, GEN).seq;
     let second = c.open(CELL, 1, GEN).seq;
     assert!(second > first, "read numbers rise");
-    assert!(serve(&mut c, first, m, &blob, 2).iter().all(Option::is_none), "the first read's replies are dropped");
+    let _acked_on_receipt = serve(&mut c, first, m, &blob, 2);
+    assert!(c.verified().is_none(), "the first read's replies are dropped (its chunks acked on receipt only)");
     assert_eq!(c.reading(), Some(CELL));
     serve(&mut c, second, m, &blob, 3);
     assert_eq!(c.verified().map(|v| v.seq), Some(second));
@@ -292,7 +296,7 @@ fn a_new_read_drops_the_last_and_its_late_replies() {
 /// no read at all is still acked, and the host's credit for it comes back.
 #[test]
 fn every_chunk_is_acked_on_receipt_even_after_its_read_ended() {
-    let body = canonical(600);
+    let body = canonical(2_000);
     let blob = blob_of(&body);
     assert!(chunk_count(blob.len()) >= 3);
     let mut c = PlanReadClient::default();
