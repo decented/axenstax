@@ -474,7 +474,10 @@ impl OwnPrediction {
         let has_base = self.sent.front().is_some_and(|s| s.seq == acked);
         let mut sim = Player::new(server_pos);
         sim.sprint_boots_mult = body.sprint_boots_mult;
-        if dismounted {
+        // S8g-2 (s3-4 review minor) — with an echo a dismount is an epoch change like any other:
+        // the server's set-down body (its velocity and footing) is the base, and the gap rule
+        // holds. The local settle below is for the position-only word.
+        if dismounted && server.is_none() {
             if has_base {
                 let base = self.sent.front_mut().unwrap();
                 base.after.pos = server_pos;
@@ -496,7 +499,8 @@ impl OwnPrediction {
                 });
             } else {
                 let base = self.sent.front_mut().unwrap();
-                if !adopt && base.after.agrees(&server) {
+                // A dismount always rebases: the body followed the mirrored seat, not the record.
+                if !adopt && !dismounted && base.after.agrees(&server) {
                     return Reconciled::Agreed;
                 }
                 base.after = server;
@@ -519,7 +523,7 @@ impl OwnPrediction {
         // server's body at rest, including when its base is no longer held.
         // Infer footing through the shared rule without moving server_pos:
         // a true void (or a lower nearby floor) must leave this body to fall.
-        if dismounted {
+        if dismounted && server.is_none() {
             sim.velocity = Vec3::ZERO;
             sim.on_ground = false;
             sim.rope = None;
@@ -533,8 +537,8 @@ impl OwnPrediction {
         }
         // Replay only inputs the server has not applied, and only the contiguous run after the
         // acknowledgement (plan §6.4): a gap (an aged-out or fenced input) adopts without replay.
-        // A dismount replays what it holds, as before.
-        let contiguous = dismounted
+        // A position-only dismount replays what it holds, as before.
+        let contiguous = (dismounted && server.is_none())
             || self.sent.iter().filter(|s| s.seq > acked).enumerate().all(|(i, s)| s.seq == acked + 1 + i as u64);
         // The release fence (plan §3.1, s3-4 review M4): a let-go not yet sent came after every
         // input replayed here, so its cut goes after the replay. One sent with input `s` goes
