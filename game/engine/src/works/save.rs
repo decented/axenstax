@@ -52,7 +52,11 @@ pub fn encode(saved: &SavedWorks) -> Option<SavedWorksBlob> {
 /// a standalone session whose Plan keep keeps included: no row is in play, nothing removes one, and a save writes
 /// field 69 back as it loaded.
 pub fn role(world: &World) -> KeepRole {
-    world.plan_keep.role()
+    match world.plan_keep.role() {
+        KeepRole::Off => KeepRole::Off,
+        _ if super::pick::asleep() => KeepRole::Asleep,
+        keeps => keeps,
+    }
 }
 
 /// Field 69 of a save of `world`: a keeping world writes its Works (`None` when it has none); a sleeping
