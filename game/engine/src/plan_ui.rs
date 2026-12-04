@@ -639,6 +639,19 @@ pub const PRESS_A: &str = "Press A";
 /// The joined seat's small plaque window (decision 10), its two lines.
 pub const JOINED_KEPT_ON_HOST: &str = "This plaque's history is kept on its host.";
 pub const JOINED_COPIES_ON_HOST: &str = "Copies are taken on the host's own screen for now.";
+/// Tier 3 S6b-1 (B8) — a joined Mirror seat's button while its read or take is open.
+pub const TAKING_A_COPY: &str = "Taking a copy...";
+
+/// Tier 3 S6b-1 (B8) — what a joined seat's plaque window offers: the host-only lines (a Strict seat, a seat
+/// other than seat 0), or seat 0's button with its price line (the host's quote once a head has arrived, the
+/// seat's own guess before), why it cannot be pressed now, and the last read's or take's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinedCopy {
+    HostOnly,
+    Button { free: bool, blocked: Option<&'static str>, said: Option<&'static str> },
+    /// Nothing until the personal window is ready and no pack action is held.
+    Waiting,
+}
 /// The plaque window's title.
 pub const PLAQUE_TITLE: &str = "Architect's Plaque";
 
@@ -1051,6 +1064,7 @@ pub fn show_joined_plaque_window(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
+    offer: JoinedCopy,
 ) -> (PlaqueDialogOutcome, PlaqueRects) {
     let pointer = player_index == 0;
     let (centre, seat) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
@@ -1072,7 +1086,29 @@ pub fn show_joined_plaque_window(
             ui.set_max_width(content_w);
             ui.vertical_centered(|ui| {
                 ui.label(JOINED_KEPT_ON_HOST);
-                ui.label(JOINED_COPIES_ON_HOST);
+                match offer {
+                    JoinedCopy::HostOnly => {
+                        ui.label(JOINED_COPIES_ON_HOST);
+                    }
+                    JoinedCopy::Waiting => {}
+                    JoinedCopy::Button { free, blocked, said } => {
+                        ui.add_space(6.0);
+                        let text = if blocked == Some(TAKING_A_COPY) { TAKING_A_COPY } else { TAKE_A_COPY };
+                        let button = egui::Button::new(egui::RichText::new(text).size(15.0)).sense(sense);
+                        let resp = ui.add_enabled(blocked.is_none(), button);
+                        let price = if free { crate::plan_copy::FREE_HERE } else { crate::plan_copy::COSTS_ONE_PAPER };
+                        let line = blocked.filter(|b| *b != TAKING_A_COPY).or(said).unwrap_or(price);
+                        let price = ui.label(egui::RichText::new(line).size(12.0).color(egui::Color32::from_rgb(200, 200, 220))).rect;
+                        (rects.copy, rects.price) = (Some(resp.rect), Some(price));
+                        rects.painted = !ui.is_sizing_pass() && ui.is_visible();
+                        if pointer && blocked.is_none() && rects.painted && resp.clicked() {
+                            outcome = PlaqueDialogOutcome::TakeCopy(crate::plan_copy::Shown { marker: [0; 32], mark: None, free });
+                        }
+                        if !pointer {
+                            ui.label(egui::RichText::new(PRESS_A).size(12.0).italics().weak());
+                        }
+                    }
+                }
                 ui.add_space(8.0);
                 let close = ui.add(egui::Button::new("Close").sense(sense));
                 rects.close = Some(close.rect);
@@ -1661,7 +1697,7 @@ mod tests {
         let mut out = PlaqueDialogOutcome::InProgress;
         let mut texts = Vec::new();
         for _ in 0..3 {
-            let o = ctx.run(egui::RawInput::default(), |ctx| (out, rects) = show_joined_plaque_window(ctx, &full, 0));
+            let o = ctx.run(egui::RawInput::default(), |ctx| (out, rects) = show_joined_plaque_window(ctx, &full, 0, JoinedCopy::HostOnly));
             texts = o.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::Text(t) => Some(t.galley.text().to_string()), _ => None }).collect::<Vec<_>>();
         }
         assert_eq!(out, PlaqueDialogOutcome::InProgress);
@@ -1672,7 +1708,7 @@ mod tests {
         let mut closed = false;
         for pressed in [true, false] {
             let ev = vec![egui::Event::PointerMoved(c), egui::Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }];
-            let _ = ctx.run(egui::RawInput { events: ev, ..Default::default() }, |ctx| closed |= show_joined_plaque_window(ctx, &full, 0).0 == PlaqueDialogOutcome::Closed);
+            let _ = ctx.run(egui::RawInput { events: ev, ..Default::default() }, |ctx| closed |= show_joined_plaque_window(ctx, &full, 0, JoinedCopy::HostOnly).0 == PlaqueDialogOutcome::Closed);
         }
         assert!(closed, "Close closes it");
     }

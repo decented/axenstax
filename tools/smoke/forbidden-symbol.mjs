@@ -136,6 +136,10 @@ const FORBIDDEN = [
   ["Set a line", "the arch window's setter (D13, gates_host) is native only — the web sets no line"],
   ["Clear the line", "the arch window (D13) is native only — the web sets no line"],
   ["GateEnteredPacket", "the per-client gate message (packet 84) is native only — the web joins nobody"],
+  // Tier 3 S6b-1 (B6): a joined seat's take of a plaque's Plan (plan_take_client, plan_copy_client) compiles out
+  // of wasm: the web joins nobody. These are the take's two sign-in commit labels.
+  ["plan copy take", "a joined seat's Plan take (S6b-1) is native only — the web joins nobody"],
+  ["plan copy folio", "a joined copy's folio entry (S6b-1) is native only — the web keeps no folio"],
   // The public skin-publish path (S0): the only code that would write a player's
   // key into a public post. Bundle only: the site's static cloud.js keeps a
   // throwing stub of this name on purpose (test_offline_taster.py), and the
