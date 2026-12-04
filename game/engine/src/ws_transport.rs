@@ -120,6 +120,13 @@ where
         queued.fetch_sub(data.len(), Ordering::Relaxed);
         // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
         if sink.send(Message::Binary(data.into())).await.is_err() {
+            // The socket is gone (Codex review of B1 to B3, fix 4): nothing queued will be written, so every
+            // frame still queued gives its charge back; once closed, a later send is refused and
+            // `send_to_client` gives its charge back.
+            out_rx.close();
+            while let Ok(rest) = out_rx.try_recv() {
+                queued.fetch_sub(rest.len(), Ordering::Relaxed);
+            }
             return None;
         }
     }
