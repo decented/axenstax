@@ -181,6 +181,50 @@ fn a_stalled_keep_pipe_holds_plan_frames_at_the_headroom() {
     assert_eq!(hs.plan_offer(slot).map(|o| o.read_seq), Some(seq), "it finishes once the Keep reads");
 }
 
+// ── Fix 2: the freeze keeps read numbers and the bucket ─────────────────────────────────────────
+
+/// Through the real `handover_freeze` (its quiescence check passed) with an offer live: the offer goes (told
+/// NotNow), and after the handover is aborted the same connection's old read number is still refused and its
+/// read bucket has not filled again.
+#[test]
+fn an_aborted_handover_keeps_read_numbers_and_the_read_bucket() {
+    let (_g, mut hs, mut a, cell, _) = setup("freeze-keeps", &typed_plan(1));
+    let slot = a.j.slot;
+    if hs.server.players[slot].verified_pubkey.is_none() {
+        hs.server.players[slot].verified_pubkey = Some([0x42; 32]);
+    }
+    // Spend all but one read on a block that is not a plaque, then open an offer with the last.
+    let stone = (cell.0, cell.1 - 1, cell.2);
+    hs.server.world.set_block(stone.0, stone.1, stone.2, crate::block::STONE);
+    for _ in 1..READS_DEEP {
+        a.read(stone);
+    }
+    run(&mut hs, &mut [&mut a], 1);
+    let seq = a.read(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    let _ = a.take();
+    assert_eq!(hs.plan_offer(slot).map(|o| o.read_seq), Some(seq), "an offer is live before the freeze");
+    let (generation, key) = hs.handover_seat(slot).expect("a live seat");
+    let lease = hs.handover_bind(slot, generation, key, [8; 16]).expect("bound");
+    hs.handover_freeze(None).expect("the quiescence check passes");
+    assert!(hs.handover_frozen());
+    assert!(hs.plan_offer(slot).is_none(), "the offer went with the freeze");
+    run(&mut hs, &mut [&mut a], 1);
+    assert_eq!(nones(&a.take()), vec![(seq, NoBody::NotNow)], "told once");
+    drop(lease);
+    hs.handover_release();
+    assert!(!hs.handover_frozen(), "aborted: play resumes");
+    let dropped = hs.plan_dropped_seqs(slot);
+    a.read_as(seq, cell);
+    run(&mut hs, &mut [&mut a], 2);
+    assert!(a.take().is_empty(), "an old read number opens nothing");
+    assert_eq!(hs.plan_dropped_seqs(slot), dropped + 1);
+    assert!(hs.plan_offer(slot).is_none());
+    let next = a.read(cell);
+    run(&mut hs, &mut [&mut a], 2);
+    assert_eq!(nones(&a.take()), vec![(next, NoBody::Busy)], "the bucket did not fill again");
+}
+
 // Fix 1's wire: an ack is six bytes and is never taken for a read, nor a read for an ack.
 #[test]
 fn an_ack_and_a_read_are_told_apart_by_their_length() {
