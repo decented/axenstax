@@ -2454,6 +2454,37 @@ fn the_unwashed_signed_world_with_a_consistent_local_receipt_is_refused() {
     assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
 }
 
+/// Tier 3 S9-2 (B3) — the checkpoint receiver measures field 69 before anything decodes it: a signed
+/// `world.dat` member whose Works field is past the cap is admitted with the field dropped (never written to
+/// `received`); a neutral field within the cap arrives as it came.
+#[test]
+fn a_checkpoint_member_with_a_works_field_past_the_cap_arrives_without_it() {
+    use crate::places::state::PlaceKey;
+    use crate::works::state::{SavedWorksBlob, MAX_WORKS_BYTES};
+    let over = Some(SavedWorksBlob { rows: vec![0u8; MAX_WORKS_BYTES as usize + 1] });
+    let small = crate::works::save::encode(&crate::works::testing::field(vec![crate::works::testing::chosen(PlaceKey::new(0, 0), (8, 64, 8))]));
+    for (what, works, kept) in [("past the cap", over, false), ("within the cap", small, true)] {
+        let (t, f) = (Temp::new(), Fixture::new());
+        let packed = simple_pack(&f, &t.0);
+        let works2 = works.clone();
+        let (file, manifest) = altered_archive(
+            &packed,
+            |rows| {
+                let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+                let mut save = neutral_save(42);
+                save.works = works2.clone();
+                rows[at].bytes = crate::save_format::encode_world_save(&save).unwrap();
+            },
+            true,
+        );
+        let mut importer = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+        feed(&mut importer, &file);
+        let receipt = importer.complete(0, &mut import::NoFault).unwrap_or_else(|e| panic!("{what}: admitted: {e:?}"));
+        let got = crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads");
+        assert_eq!(got.works, if kept { works } else { None }, "{what}");
+    }
+}
+
 /// S11b G1, S11-11 (T9) — the checkpoint receiver holds the Plan tables to the same 2 MiB cap as an archive
 /// import and a load: a signed `world.dat` member whose tables are past it together is admitted with both
 /// tables dropped (never written to `received`), and a maker table past the cap is not decoded for the seat

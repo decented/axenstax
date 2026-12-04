@@ -823,8 +823,11 @@ fn a_sleeping_world_writes_field_69_back_and_a_joined_one_writes_none() {
     assert!(asleep.server.world.works.is_empty(), "nothing in play");
     asleep.server.try_save().unwrap();
     assert_eq!(saved("w").works, field, "carried back byte for byte");
-    let joined = open_as("w", KeepRole::Off);
+    let mut joined = open_as("w", KeepRole::Off);
     assert_eq!(wsave::capture(&joined.server.world), None);
+    // Even a row in its table (none is ever put there) is not a joined world's to write.
+    joined.server.world.works.pick(testing::chosen(PLACE, STONE_AT)).unwrap();
+    assert_eq!(wsave::capture(&joined.server.world), None, "a joined world writes no Works");
 }
 
 /// The live digest covers field 69.
