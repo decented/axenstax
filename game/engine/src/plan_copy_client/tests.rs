@@ -286,3 +286,29 @@ fn a_new_read_drops_the_last_and_its_late_replies() {
     serve(&mut c, second, m, &blob, 3);
     assert_eq!(c.verified().map(|v| v.seq), Some(second));
 }
+
+/// Fix round (B4-B9 review) — a chunk is acked on RECEIPT, whatever becomes of it: the ack is the host's proof
+/// that the chunk has left its queue, so a chunk of a read that was dropped (the window closed, a death) or of
+/// no read at all is still acked, and the host's credit for it comes back.
+#[test]
+fn every_chunk_is_acked_on_receipt_even_after_its_read_ended() {
+    let body = canonical(600);
+    let blob = blob_of(&body);
+    assert!(chunk_count(blob.len()) >= 3);
+    let mut c = PlanReadClient::default();
+    let seq = c.open(CELL, 0, GEN).seq;
+    c.receive(head(seq, crate::plan::marker(&body), &blob), 1);
+    assert_eq!(c.receive(PlanBodyReply::Chunk { seq, index: 0, bytes: blob[..CHUNK].to_vec() }, 1), Some(PlanBodyAck { seq, index: 0 }));
+    c.cancel();
+    assert_eq!(
+        c.receive(PlanBodyReply::Chunk { seq, index: 1, bytes: blob[CHUNK..2 * CHUNK].to_vec() }, 2),
+        Some(PlanBodyAck { seq, index: 1 }),
+        "a dropped read's chunk is still acked"
+    );
+    assert_eq!(
+        c.receive(PlanBodyReply::Chunk { seq: seq + 9, index: 0, bytes: vec![1; 10] }, 2),
+        Some(PlanBodyAck { seq: seq + 9, index: 0 }),
+        "and a chunk of no read here (the host credits only what it sent)"
+    );
+    assert!(c.verified().is_none() && c.reading().is_none(), "nothing of them is taken");
+}

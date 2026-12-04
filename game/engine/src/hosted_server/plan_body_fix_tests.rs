@@ -142,6 +142,31 @@ fn the_window_is_released_when_its_read_ends() {
     assert_eq!(hs.plan_live_bytes(), 0);
 }
 
+/// Fix round (B4-B9 review) — the credit is the seat's, not the read's: chunks of a read that ended unacked may
+/// still sit in the transport's queue (Fray's cannot be seen), so a new read gets no chunk until the old ones are
+/// acked (the client acks on receipt), and so a seat never has more than one window of Plan chunks unacked.
+#[test]
+fn an_ended_reads_unacked_chunks_hold_the_window_until_they_are_acked() {
+    let (_g, mut hs, mut a, cell, _) = setup("win-carried", &typed_plan(BIG));
+    a.acks(false);
+    let first = a.read(cell);
+    run(&mut hs, &mut [&mut a], 5);
+    assert_eq!(chunk_bytes(&a.take()), PLAN_WINDOW_BYTES);
+    hs.server.world.set_block(cell.0, cell.1, cell.2, crate::block::AIR);
+    run(&mut hs, &mut [&mut a], 1);
+    assert_eq!(nones(&a.take()), vec![(first, NoBody::Changed)]);
+    plaque(&mut hs, cell, &typed_plan(BIG));
+    let second = a.read(cell);
+    run(&mut hs, &mut [&mut a], 5);
+    assert_eq!(chunk_bytes(&a.take()), 0, "the ended read's chunks are still owed");
+    a.ack_as(first, 0);
+    a.ack_as(first, 1);
+    run(&mut hs, &mut [&mut a], 2);
+    let r = a.take();
+    assert!(r.iter().all(|r| !matches!(r, PlanBodyReply::Chunk { seq, .. } if *seq != second)));
+    assert_eq!(chunk_ids(&r), vec![0, 1], "acked: the new read gets one window");
+}
+
 /// A server transport that forwards what it is sent to the joiner and copies it into a Keep pipe whose stdout
 /// does not read: its queue is the pipe's, shared by the whole world process.
 struct Piped {
