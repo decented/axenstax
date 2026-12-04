@@ -24351,9 +24351,6 @@ impl super::GameState {
         let mut pending_grants = Vec::new();
         let mut pending_life_events = Vec::new();
         let mut pending_outcomes = Vec::new();
-        // Tier 3 S6b-1 (B6) — a verified Plan copy's take, when it is ready (sent through the ordered path).
-        #[cfg(not(target_arch = "wasm32"))]
-        self.plan_take_frame();
         let mut pending_kills = Vec::new();
         let mut pending_refused_uses = Vec::new();
         let mut pending_entity_batches = Vec::new();
@@ -24367,8 +24364,18 @@ impl super::GameState {
         if let Some(ref mut client) = self.remote_client {
             client.poll();
             // Tier 3 S6b-1 (B5) — a Plan read lives only while seat 0's window is open at its plaque.
+            // Fix round (B4-B9 review): and only in the window opening it was made in.
             #[cfg(not(target_arch = "wasm32"))]
-            client.plan_read_frame(self.players.first().and_then(|p| p.pending_plaque).map(|c| [c.0, c.1, c.2]));
+            {
+                let opening = client.plan_read().opening();
+                let window = self
+                    .players
+                    .first()
+                    .filter(|p| opening.is_none_or(|o| o == p.plaque_opening))
+                    .and_then(|p| p.pending_plaque)
+                    .map(|c| [c.0, c.1, c.2]);
+                client.plan_read_frame(window);
+            }
             my_idx = client.player_index().unwrap_or(0);
             // Take queued data out of client (moves ownership, no borrow held)
             client_chunks = std::mem::take(&mut client.chunk_queue);
@@ -24395,6 +24402,11 @@ impl super::GameState {
                 pending_chat = std::mem::take(&mut client.pending_chat);
             }
         }
+        // Tier 3 S6b-1 (B6) — a verified Plan copy's take, when it is ready. Fix round (B4-B9 review): after the
+        // poll and the read's frame, so a death, a refusal or a window shut since the last chunk (Escape between
+        // two frames) is seen before anything is taken.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_take_frame();
         // Creator Gallery (Spec 2026-06-19 §9): adopt the authored exhibits the
         // server sent in JoinAccept so the painting pipeline renders them on a
         // remote/web joiner (they're authored data, not regenerable like the

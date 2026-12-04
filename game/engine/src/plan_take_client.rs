@@ -151,6 +151,15 @@ impl PlanTakes {
             read.take_verified();
             Gate::Stop(words)
         };
+        // Fix round (B4-B9 review): only in the window opening the read was made in. A window shut since (an
+        // Escape between the last chunk and this frame) says nothing; one shut and opened again at the same
+        // plaque is another opening, and looks again.
+        if slot.pending_plaque.map(|c| [c.0, c.1, c.2]) != Some(v.cell) {
+            return stop(read, "");
+        }
+        if slot.plaque_opening != v.opening {
+            return stop(read, CopyRefusal::LookAgain.words());
+        }
         if checked.generation() != v.generation {
             return stop(read, CopyRefusal::LookAgain.words());
         }

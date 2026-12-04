@@ -235,8 +235,9 @@ impl crate::GameState {
     /// goes). The take follows when the copy is verified (`plan_take_frame`).
     #[cfg(not(target_arch = "wasm32"))]
     fn press_joined_copy(&mut self, cell: (i32, i32, i32)) {
+        let opening = self.players[0].plaque_opening;
         if let Some(rc) = self.remote_client.as_mut() {
-            rc.open_plan_read([cell.0, cell.1, cell.2]);
+            rc.open_plan_read_in([cell.0, cell.1, cell.2], crate::signet::native_signer::generation(), opening);
         }
     }
 
