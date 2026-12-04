@@ -12,10 +12,15 @@ impl RemoteClient {
 
     /// [`Self::open_plan_read`] under the sign-in generation `generation` (read by the caller).
     pub(crate) fn open_plan_read_at(&mut self, cell: [i32; 3], generation: u64) -> bool {
+        self.open_plan_read_in(cell, generation, 0)
+    }
+
+    /// [`Self::open_plan_read_at`] in the plaque window's opening `opening` (`PlayerSlot::plaque_opening`).
+    pub(crate) fn open_plan_read_in(&mut self, cell: [i32; 3], generation: u64, opening: u64) -> bool {
         if !self.plan_read_live() {
             return false;
         }
-        let req = self.plan_read.open(cell, self.tick, generation);
+        let req = self.plan_read.open_in(cell, self.tick, generation, opening);
         self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanBody, &req));
         true
     }

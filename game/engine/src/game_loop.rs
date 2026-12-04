@@ -17702,8 +17702,7 @@ impl super::GameState {
                         // the attribution dialog. Position is the
                         // world cell so the dialog can look up
                         // World::architect_plaques.
-                        self.players[pidx].pending_plaque =
-                            Some((pos[0], pos[1], pos[2]));
+                        self.players[pidx].open_plaque((pos[0], pos[1], pos[2]));
                         if pidx == 0 { self.release_cursor(); }
                         self.players[pidx].place_cooldown = 8;
                     } else if target_blk == block::VILLAGE_BELL {

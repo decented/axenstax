@@ -66,6 +66,9 @@ pub struct Verified {
     pub generation: u64,
     /// When the last chunk arrived (the take waits at most the host's offer life from here).
     pub at: u64,
+    /// The plaque window's opening the press was made in (`PlayerSlot::plaque_opening`): the take is made only
+    /// in that same opening (fix round, B4-B9 review).
+    pub opening: u64,
 }
 
 #[derive(Debug)]
@@ -79,6 +82,7 @@ struct OpenRead {
     seq: u32,
     cell: [i32; 3],
     generation: u64,
+    opening: u64,
     started: u64,
     heard: u64,
     quote: Option<Quote>,
@@ -105,11 +109,16 @@ pub struct PlanReadClient {
 impl PlanReadClient {
     /// Open a read of the plaque at `cell` (any read or verified body before it goes). The request to send.
     pub fn open(&mut self, cell: [i32; 3], now: u64, generation: u64) -> PlanBodyRequest {
+        self.open_in(cell, now, generation, 0)
+    }
+
+    /// [`Self::open`] in the plaque window's opening `opening` (`PlayerSlot::plaque_opening`).
+    pub fn open_in(&mut self, cell: [i32; 3], now: u64, generation: u64, opening: u64) -> PlanBodyRequest {
         self.next_seq = self.next_seq.wrapping_add(1).max(1);
         let seq = self.next_seq;
         self.verified = None;
         self.stopped = None;
-        self.open = Some(OpenRead { seq, cell, generation, started: now, heard: now, quote: None, phase: Phase::AwaitHead });
+        self.open = Some(OpenRead { seq, cell, generation, opening, started: now, heard: now, quote: None, phase: Phase::AwaitHead });
         PlanBodyRequest { seq, cell }
     }
 
@@ -186,7 +195,7 @@ impl PlanReadClient {
             .filter(|body| crate::plan::marker(body) == quote.marker && crate::plan_copy::is_canonical_copy(body));
         match body {
             Some(body) => {
-                self.verified = Some(Verified { seq: open.seq, cell: open.cell, quote, body, generation: open.generation, at: now })
+                self.verified = Some(Verified { seq: open.seq, cell: open.cell, quote, body, generation: open.generation, at: now, opening: open.opening })
             }
             None => self.stopped = Some((open.cell, ReadStop::NotKept)),
         }
@@ -216,6 +225,11 @@ impl PlanReadClient {
         {
             self.stop(ReadStop::TryAgain);
         }
+    }
+
+    /// The window opening the open read or its verified body belongs to.
+    pub fn opening(&self) -> Option<u64> {
+        self.open.as_ref().map(|o| o.opening).or(self.verified.as_ref().map(|v| v.opening))
     }
 
     /// The plaque an open read is reading.

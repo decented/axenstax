@@ -247,6 +247,10 @@ pub struct PlayerSlot {
     /// was drawn: what a controller A press buys (never a fresh offer made at the press).
     pub plaque_drawn: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
     pub plaque_press: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
+    /// Tier 3 S6b-1 fix round (B4-B9 review) — moves on at every opening and closing of the plaque window, so
+    /// a joined read (and the take of its body) belongs to one opening: a window closed and opened again at the
+    /// same plaque is another opening. Transient — not persisted.
+    pub plaque_opening: u64,
     /// Spec 27 Phase 9 — world-space position of a Village Bell the
     /// player is reading. Set when the player right-clicks the bell;
     /// dialog enumerates the village's houses + tip-all pool.
@@ -494,10 +498,18 @@ impl PlayerSlot {
     /// close used by Close and back (`GameState::close_plaque_window`), Escape and the handover freeze.
     pub fn close_plaque(&mut self) {
         self.pending_plaque = None;
+        self.plaque_opening = self.plaque_opening.wrapping_add(1);
         self.plaque_press = None;
         self.plaque_drawn = None;
         // S11b, ruling R12 — worked out again at the next opening (an original plaque built or broken since).
         self.maker_cache.count_keys = None;
+    }
+
+    /// Open the plaque window at `cell`: a new opening (Tier 3 S6b-1 fix round), so nothing read under an
+    /// earlier one is taken under this one.
+    pub fn open_plaque(&mut self, cell: (i32, i32, i32)) {
+        self.pending_plaque = Some(cell);
+        self.plaque_opening = self.plaque_opening.wrapping_add(1);
     }
 
     /// World handover (M-A): close every HUD dialog that holds only a
@@ -613,6 +625,7 @@ impl PlayerSlot {
             maker_cache: crate::plan_claim::SeatCache::default(),
             plaque_press: None,
             plaque_drawn: None,
+            plaque_opening: 0,
             pending_bell: None,
             ghost_state: None,
             pending_build_choice: None,

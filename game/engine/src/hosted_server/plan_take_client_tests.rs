@@ -42,9 +42,9 @@ fn now_checked(publication: &'static Publication) -> Checked {
 
 /// Read the plaque at `cell` with the client's own read (its own acks) until its body is verified, under
 /// `generation`.
-fn verify(hs: &mut HostedServer, a: &mut Reader, cell: (i32, i32, i32), generation: u64) {
+fn verify(hs: &mut HostedServer, a: &mut Reader, cell: (i32, i32, i32), generation: u64, opening: u64) {
     a.acks(false);
-    assert!(a.j.rc.open_plan_read_at([cell.0, cell.1, cell.2], generation));
+    assert!(a.j.rc.open_plan_read_in([cell.0, cell.1, cell.2], generation, opening));
     for _ in 0..300 {
         run(hs, &mut [&mut *a], 1);
         if a.j.rc.plan_read().verified().is_some() {
@@ -91,8 +91,11 @@ fn ready(tag: &str, publication: &'static Publication, papers: u8) -> Take {
     if papers > 0 {
         hs.server.players[a.j.slot].inventory.set_slot(3, Some(ItemStack { item: paper(), count: papers }));
     }
-    verify(&mut hs, &mut a, cell, publication.generation());
-    Take { _g: g, hs, a, cell, takes: PlanTakes::default(), ledger: JoinerActions::default(), slot: window(papers) }
+    // The seat's plaque window is open at the plaque, and the read is made in that opening.
+    let mut slot = window(papers);
+    slot.open_plaque(cell);
+    verify(&mut hs, &mut a, cell, publication.generation(), slot.plaque_opening);
+    Take { _g: g, hs, a, cell, takes: PlanTakes::default(), ledger: JoinerActions::default(), slot }
 }
 
 impl Take {
@@ -348,6 +351,29 @@ fn a_take_accepted_after_the_records_time_still_pays_and_is_granted_from_its_bod
         other => panic!("{other:?}"),
     }
     assert!(crate::plan_store::on_disk(marker), "and its body is on this computer for a rejoin");
+}
+
+/// Fix round (B4-B9 review) — the take is made only in the window opening the read was made in: a window
+/// closed after the last chunk was checked (Escape between two frames) takes nothing, and neither does one closed
+/// and opened again at the same plaque. Nothing is stored and no paper is spent.
+#[test]
+fn a_window_closed_or_reopened_after_the_body_is_checked_takes_nothing() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-closed", &P, 1);
+    let marker = t.marker();
+    t.slot.close_plaque();
+    let gate = t.gate(&P, None, true);
+    assert!(!matches!(gate, Gate::Send { .. }), "closed: {gate:?}");
+    assert!(!crate::plan_store::on_disk(marker), "nothing stored");
+    assert!(!t.takes.busy());
+    let mut u = ready("take-reopened", &P, 1);
+    let cell = u.cell;
+    u.slot.close_plaque();
+    u.slot.open_plaque(cell);
+    let gate = u.gate(&P, None, true);
+    assert!(!matches!(gate, Gate::Send { .. }), "closed and opened again at the same plaque: {gate:?}");
+    assert!(!u.takes.busy());
+    assert_eq!(papers(&u.slot), 1);
 }
 
 #[test]
