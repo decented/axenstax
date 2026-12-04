@@ -566,7 +566,7 @@ fn game_harness_grapple_a_tap_while_paused_does_not_leak_through_the_resume() {
     let (mut hg, _) = rigged("harness-grapple-paused-tap", PlayMode::Survival);
     aim_up(&mut hg);
     hg.state.pause_game();
-    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.press_key(KeyCode::KeyG);
     hg.state.input.key_released(KeyCode::KeyG);
     hg.state.mode = crate::GameMode::Playing;
     hg.state.capture_cursor();
@@ -576,7 +576,7 @@ fn game_harness_grapple_a_tap_while_paused_does_not_leak_through_the_resume() {
     assert_eq!(hg.state.players[0].player.rope, None, "a G tapped while paused fired after the resume");
     assert!(!latched(&hg));
     // Control: a tap in play fires.
-    hg.state.input.key_pressed(KeyCode::KeyG);
+    hg.state.press_key(KeyCode::KeyG);
     hg.state.input.key_released(KeyCode::KeyG);
     due_step_frame(&mut hg);
     due_step_frame(&mut hg);

@@ -1279,8 +1279,8 @@ fn a_side_wall_pull_never_erases_a_lethal_fall() {
         assert!(free.on_ground && p.on_ground, "{name}: both landed");
         let (a, b) = (landing_damage(&mut p), landing_damage(&mut free));
         assert!(b >= 20, "{name}: the control fall is lethal ({b})");
-        // Recheck 3: the pull takes its share (about 30%) and no more; still lethal.
-        assert!(a >= 20 && a <= b, "{name}: a glancing pull keeps a lethal fall ({a} vs {b})");
+        // Recheck 4: a near-level wall anchor never supports the body; the fall lands whole.
+        assert_eq!(a, b, "{name}: a glancing pull saves nothing");
     }
 }
 
@@ -1333,31 +1333,6 @@ fn a_catch_keeps_an_already_queued_landing() {
     assert_eq!(p.pending_landing, Some(queued), "the queued landing survives the catch");
 }
 
-/// Recheck 3, the rule: a pull scales the banked fall by the share of downward energy it
-/// leaves, `(after / before)^2`, with no threshold.
-#[test]
-fn a_rope_pull_scales_the_fall_by_the_energy_it_leaves() {
-    use crate::physics::rope_scale;
-    let glancing = rope_scale(TERMINAL, 0.646).unwrap();
-    assert!((glancing - (0.646_f32 / TERMINAL).powi(2)).abs() < 1e-6 && (0.68..0.70).contains(&glancing), "{glancing}");
-    assert!(40.0 * rope_scale(TERMINAL, 0.68).unwrap() > 23.0, "round 1's pull keeps a lethal fall");
-    assert_eq!(rope_scale(0.33, 0.0), Some(0.0), "held still: the fall is gone");
-    assert_eq!(rope_scale(0.33, -0.2), Some(0.0), "lifted: the fall is gone");
-    assert_eq!(rope_scale(0.0, 0.0), None, "not coming down: nothing to take");
-    assert_eq!(rope_scale(-0.3, -0.5), None, "rising: nothing to take");
-    assert_eq!(rope_scale(0.3, 0.3), Some(1.0), "no speed taken, no fall taken");
-    let shift = rope_scale(crate::grapple::REEL_OUT + 0.08, crate::grapple::REEL_OUT).unwrap();
-    let steady = crate::grapple::REEL_OUT / (1.0 - shift);
-    assert!(steady < 0.5, "a steady Shift lowering settles far under a damaging fall ({steady})");
-    // Smooth: no cliff anywhere along the pull.
-    let mut prev = 0.0;
-    for k in 0..=78 {
-        let v = 0.01 * k as f32;
-        let share = rope_scale(TERMINAL, v).unwrap();
-        assert!(share >= prev && share - prev < 0.03, "a jump at {v}: {prev} -> {share}");
-        prev = share;
-    }
-}
 
 // ── Fix round 3 (Codex S8g-1 recheck 2) ─────────────────────────────────────
 
@@ -1407,8 +1382,8 @@ fn a_closer_side_wall_pull_never_erases_a_lethal_fall() {
     for above in [0.2_f32, 0.2 + TERMINAL] {
         let (a, b) = wall_shot(1.0, above, 65, &reel);
         assert!(b >= 20, "from {above}: the control fall is lethal ({b})");
-        // Recheck 3: the pull takes its share and no more; still lethal.
-        assert!(a >= 20 && a <= b, "from {above}: a glancing pull keeps a lethal fall ({a} vs {b})");
+        // Recheck 4: a near-level wall anchor never supports the body; the fall lands whole.
+        assert_eq!(a, b, "from {above}: a glancing pull saves nothing");
     }
 }
 
@@ -1425,16 +1400,17 @@ fn shift_after_a_wall_pull_never_adds_damage() {
     let shift = PlayerIntent { sneak: true, ..Default::default() };
     let (with_shift, control) = wall_shot(0.5, 1.0, 66, &shift);
     let (no_key, _) = wall_shot(0.5, 1.0, 66, &idle());
-    assert!(with_shift < control, "Shift threw away the pull's share: {with_shift} vs no rope {control}");
-    assert!(no_key <= with_shift, "a taut rope braked less than a paid-out one: {no_key} vs {with_shift}");
+    // Recheck 4: the wall anchor is near level, so neither key's rope ever supports the body:
+    // all three land the same whole fall.
+    assert_eq!((with_shift, no_key), (control, control), "a near-level rope saved something");
 }
 
-/// Recheck 2 and 3, the landing step: falling with 40 banked, 0.1 above the floor, under an
-/// overhead rope that lets it down 0.15 more. The pull comes before contact, so it counts on
-/// the step that lands, scaled ([`crate::physics::rope_scale`]): neither cleared (recheck 2's
-/// worry) nor ignored (recheck 3's swing).
+/// Recheck 2 to 4, the landing step: falling with 40 banked, 0.1 above the floor, under an
+/// overhead rope that lets it down 0.15 more. The rope hangs straight up, taut and pulling: it
+/// supports the body on that step, landing included (recheck 3's swing), so the fall resets.
+/// Grabbing a steep rope just before the floor saves you, as a vine or water would.
 #[test]
-fn a_pull_on_the_step_that_lands_counts_scaled() {
+fn a_supported_landing_step_is_reset() {
     let (mut w, r) = floored();
     w.set_block(0, 80, 0, block::STONE);
     let mut p = falling_onto_the_floor(0.1, 40.0);
@@ -1447,7 +1423,7 @@ fn a_pull_on_the_step_that_lands_counts_scaled() {
     assert!(p.rope.is_some_and(|r| r.taut), "the rope held the body up");
     assert!(p.on_ground && free.on_ground, "both landed on this step");
     let (a, b) = (landing_damage(&mut p), landing_damage(&mut free));
-    assert!(b >= 20 && a > 0 && a < b, "the pull takes its share and no more: {a} vs {b}");
+    assert!(b >= 20 && a == 0, "a steep, taut rope on the landing step: {a} vs {b}");
 }
 
 // ── Fix round 4 (Codex S8g-1 recheck 3): one smooth rule ───────────────────────────────────
@@ -1519,56 +1495,6 @@ fn a_taut_swing_that_touches_down_slowly_takes_no_damage() {
     }
 }
 
-/// Recheck 3, a property over pull strengths: at terminal speed with 40 banked, 0.2 above the
-/// floor, an overhead rope with slack `s` from 0 to 0.78 (so the one pull leaves about `s`
-/// b/step). The damage is never below what the bank scaled by the share of downward energy
-/// left implies (`fall * (after / before)^2`), and it never falls as the pull weakens.
-#[test]
-fn damage_never_drops_below_the_scaled_bank_and_grows_as_the_pull_weakens() {
-    let (mut w, r) = floored();
-    w.set_block(0, 80, 0, block::STONE);
-    let mut open = World::new();
-    open.set_block(0, 80, 0, block::STONE);
-    open.set_block(0, 40, 0, block::STONE);
-    let mut last = 0;
-    let mut exact = 0;
-    for i in 0..=26 {
-        let s = 0.03 * i as f32;
-        let setup = || {
-            let mut p = falling_onto_the_floor(0.2, 40.0);
-            p.rope = Some(rope_down(&p, IVec3::new(0, 80, 0), s));
-            p
-        };
-        // The speeds before and after the one pull, read with no floor in the way.
-        let mut probe = setup();
-        let mut bare = falling_onto_the_floor(0.2, 40.0);
-        step(&mut probe, &idle(), &cam(0.0, 0.0), &open, &r);
-        step(&mut bare, &idle(), &cam(0.0, 0.0), &open, &r);
-        let (before, after) = (-bare.velocity.y, (-probe.velocity.y).max(0.0));
-        let scaled = 40.0 * (after / before).powi(2);
-        let floor = crate::survival::fall_damage(scaled, block::STONE, crate::survival::FallFlags::default());
-        let mut p = setup();
-        for _ in 0..40 {
-            step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
-            if p.on_ground {
-                break;
-            }
-        }
-        // Landing on the pull's own step (it moves 0.2 or more): the pull scaled the bank first
-        // and the step's 0.2 drop came after, so the landing carries exactly 40 * share + 0.2.
-        if after >= 0.2 + 1e-3 {
-            let fell = p.pending_landing.as_ref().map_or(0.0, |l| l.fall_distance);
-            assert!((fell - (scaled + 0.2)).abs() < 2e-3, "slack {s}: landed with {fell}, not {scaled} + 0.2");
-            exact += 1;
-        }
-        let hurt = landing_damage(&mut p);
-        assert!(hurt >= floor, "slack {s}: {hurt} under the scaled bank's {floor} ({before} -> {after})");
-        assert!(hurt >= last, "slack {s}: a weaker pull hurt less ({hurt} < {last})");
-        last = hurt;
-    }
-    assert!(last >= 20, "the weakest pull still lands a lethal fall ({last})");
-    assert!(exact >= 10, "the pull's own landing step was checked exactly ({exact} times)");
-}
 
 // ── Fix round 5 (Codex S8g-1 recheck 4): a steep, taut rope supports the body ──────────────
 
@@ -1660,6 +1586,7 @@ fn repeated_shallow_pulls_never_shrink_a_lethal_fall() {
     ];
     for (name, keys) in cases {
         let (hurt, control, supported) = recheck4_trace(keys);
+        eprintln!("recheck 4 trace, {name}: {hurt} HP (no rope {control}), {supported} supported steps");
         assert!(control >= 40, "{name}: the control fall is lethal ({control})");
         if supported == 0 {
             assert_eq!(hurt, control, "{name}: no step was supported, so the fall lands whole");
@@ -1717,8 +1644,10 @@ fn a_level_or_lower_anchor_gives_nothing() {
     below.fall_distance = 40.0;
     let b = Rope { cell: IVec3::new(0, 66, 0), face: 2, length: 0.0, taut: false };
     below.rope = Some(Rope { length: (below.pos + HAND - b.anchor()).length() - 0.05, ..b });
-    for (name, mut p) in [("level", level), ("below", below)] {
-        for i in 0..4 {
+    // The level case gets one step: falling on, it soon hangs BELOW its wall anchor, swinging
+    // in under it, and from there a steep rope is a real support.
+    for (name, mut p, steps) in [("level", level, 1), ("below", below, 4)] {
+        for i in 0..steps {
             let (fell, reset) = checked_step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r, &format!("{name} {i}"));
             assert!(!reset && fell >= 40.0, "{name} {i}: the fall was reduced to {fell}");
         }
@@ -1734,4 +1663,18 @@ fn a_slack_rope_gives_nothing() {
     p.rope = Some(rope_down(&p, IVec3::new(0, 80, 0), 3.0));
     let (fell, reset) = checked_step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r, "slack");
     assert!(!reset && fell > 40.0 && p.rope.is_some_and(|r| !r.taut), "slack: {fell}");
+}
+
+/// Recheck 4, the rule's geometry: above the centre and within 60 degrees of the vertical line.
+#[test]
+fn rope_supports_is_above_and_within_sixty_degrees() {
+    use crate::physics::rope_supports;
+    let at = |deg: f32, up: f32| {
+        let t = deg.to_radians();
+        rope_supports(Vec3::ZERO, Vec3::new(t.sin(), up * t.cos(), 0.0) * 6.0)
+    };
+    assert!(at(0.0, 1.0) && at(59.0, 1.0), "straight up and 59 degrees hold");
+    assert!(!at(61.0, 1.0) && !at(90.0, 1.0), "61 degrees and level do not");
+    assert!(!at(0.0, -1.0) && !at(30.0, -1.0), "below the centre never holds, however steep");
+    assert!(!rope_supports(Vec3::ZERO, Vec3::ZERO), "no rope length, no support");
 }

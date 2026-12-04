@@ -366,9 +366,9 @@ energy, no step ends past the length) and `taut_holds_the_endpoint_on_the_rope_a
 `a_slack_overhead_rope_never_brakes_a_ground_walk` (review major 2: the leash counted gravity's step and braked a slack
 walk). 6. Integrate. 7. The rope breaks when the hand ends more than `CUT_SLACK` 2.0 past the length (exactly 2.0
 holds). 8. Fall: a step whose rope **held the body up** (the constraint took downward speed away,
-`Constrained::held_up`) scales `fall_distance` by the share of downward energy the pull left,
-`(v_after / v_before)^2`, before the step's drop is added (`physics::rope_scale`, recheck 3 below), so a taut
-catch saves you (owner call 3); a slack
+`Constrained::held_up`) while hanging steeply above the body (anchor above its centre, within
+`ROPE_SUPPORT_MAX_ANGLE` 60 degrees of the vertical: `physics::rope_supports`) SUPPORTS it that step, like a
+ladder: `fall_distance` resets to 0 (recheck 4 below), so a taut catch saves you (owner call 3); a slack
 rope saves nothing, a taut rope pulling the body DOWN saves nothing, and a fall after a release counts from the release.
 **Fix (Codex S8g-1 diff review, blocker 1):** the first build forgave the fall on any taut step, so at terminal speed a
 hook fired at the floor with Space held on the last airborne step (the reel shortened the rope below the hand distance,
@@ -435,10 +435,38 @@ under the new rule: round 1's and round 2's glancing wall pulls stay lethal (`a_
 real drop ever adds to the bank, so Shift after the pull lands lighter than no rope; holding no key keeps the rope taut for
 a second pull and may land lighter still, since paying out is braking less; round 2's "Shift never worse than no key"
 held only under the cliff rule's erased bank), the overhead
-arrest, the Shift lowering to the floor and `a_catch_keeps_an_already_queued_landing`. A landing
+arrest, the Shift lowering to the floor and `a_catch_keeps_an_already_queued_landing`. **Superseded by recheck 4,
+below.**
+**Fix (Codex S8g-1 recheck 4, 2026-12-04): a steep, taut rope supports the body, like a ladder.** The energy rule
+failed too: repeated shallow pulls from a far, low anchor (drop from (0.5, 110, 0.5), fire below Y 71 at the west
+face of (18, 77, 0), no key) each multiplied the bank down while gravity restored the speed between them (0.656 to
+0.747 b/step all the way down), so a 43 HP fall landed for 7 (and 46 to 11 alternating Space and Shift, 43 to 10
+holding Space then letting go). Diagnosis: the engine's fall damage counts the distance since the last SUPPORT, not
+energy, and every speed or energy rule fights that model. The rope now uses the model itself, the one ladders, vines
+and water use, and the owner's binding rule ("a taut catch means no fall damage"). A rope SUPPORTS the body on a step
+when all of these hold: (1) it is taut and pulls the body up that step (`Constrained::held_up`, which implies taut);
+(2) the anchor is above the body's centre (feet + 0.9); (3) the line from the centre to the anchor is within
+`ROPE_SUPPORT_MAX_ANGLE` = 60 degrees of the vertical, measured at the start of the step. On a supported step the
+fall distance resets to 0, the step's own drop included, landing step too. On any other step the rope does nothing
+to the fall: no scaling, no reduction. Slack, sideways, level and below-anchor ropes give nothing. `rope_scale` is
+removed. **The angle is the only tuning knob**: how steeply a rope must hang to hold you. At 60 degrees the rope's
+pull still has at least half of its tension acting upward (cos 60 = 0.5), so it is carrying the body rather than
+dragging it sideways; shallower ropes are mostly sideways and are treated as no support. Results: an overhead arrest
+resets (0 HP); a pendulum is supported through most of its arc; recheck 3's slow swing is supported near the bottom
+(0 HP); a Shift lowering from a hang is supported every taut step (0 HP); a side-wall or glancing pull from a level,
+low or far-sideways anchor counts for nothing (the fall stays whole). **Intended:** a fall that swings under a steep
+rope just before the floor is saved, like grabbing a vine or a water bucket just before the ground: the rope is a
+support, and the last support is where a fall is counted from. Pinned by `repeated_shallow_pulls_never_shrink_a_lethal_fall`
+(recheck 4's three traces; every step adds its drop or is a reset on a taut, above, steep step; with no supported step
+the landing is the untethered one; the third trace lets go by G before the floor but does not reproduce the wall
+clip), `a_rope_within_sixty_degrees_resets_the_fall_and_beyond_it_does_nothing` (59 resets, 61 does nothing),
+`rope_supports_is_above_and_within_sixty_degrees`, `a_level_or_lower_anchor_gives_nothing`,
+`a_slack_rope_gives_nothing` and `a_supported_landing_step_is_reset`. Restated under this rule: the round 1 and round 2
+glancing wall pulls are back to "damage equals the control" (the near-level wall anchor never supports), and
+`shift_after_a_wall_pull_never_adds_damage` asserts Shift, no key and no rope all land the same whole fall. A landing
 already queued is never touched (only the fall in progress is). Pinned by `a_side_wall_pull_never_erases_a_lethal_fall`
 (the recheck's exact case, and one step earlier), `a_genuine_overhead_arrest_takes_no_damage_with_the_rope_on`,
-`a_catch_keeps_an_already_queued_landing` and (since recheck 3) `a_rope_pull_scales_the_fall_by_the_energy_it_leaves`.
+`a_catch_keeps_an_already_queued_landing` and (since recheck 4) `rope_supports_is_above_and_within_sixty_degrees`.
 
 **Thin panels at rope speed (Codex S8g-1 diff review, blocker 2).** The collision passes now sweep the cells a sub-move
 crossed, not only the cell its leading face ends in (§1.4 "Swept crossing"), so a slack-attached body at the 0.9 cap
@@ -461,10 +489,12 @@ the same frame, and a night in bed taken in the same frame (whose release press 
 **Fix (Codex S8g-1 recheck 2):** freeing the cursor also clears the raw press not yet latched (`InputState::grapple`,
 the touch button's `grapple_pressed`), so G pressed, then Esc to pause and Esc to resume, all before the next redraw,
 never fires (`game_harness_grapple_a_raw_press_before_its_first_frame_does_not_survive_the_pause`). **Recheck 3:** a G
-tapped WHILE paused (the key handler still sets the raw flag then) is dropped when the cursor is taken back
-(`capture_cursor` clears the raw press when the cursor was free; a capture while already captured keeps a press made in
-play), so it never fires on the first frame after a resume
-(`game_harness_grapple_a_tap_while_paused_does_not_leak_through_the_resume`).
+tapped WHILE paused is refused where it is made: `GameState::press_key` drops the raw grapple press when the seat is
+out of play (`touch_suspended`: paused, a screen open, dead, the same gate the touch buttons use), so it never fires on
+the first frame after a resume (`game_harness_grapple_a_tap_while_paused_does_not_leak_through_the_resume`). **Recheck 4:**
+taking the cursor back clears nothing (recheck 3 had it clear the raw press, which also dropped the first touch
+grapple on Android when the native focus reconciliation recaptured the cursor before the frame read it), so a press
+made in play survives a recapture (`game_harness_grapple_a_recapture_alone_keeps_a_press_made_in_play`).
 **Fix (Codex S8g-1 recheck, N3, 2026-12-03): a press goes when play is left, not when it is next looked at.** The step's
 and the frame's checks only see the state at that moment, so a screen opened and shut again between them let a press
 through: G and E on a zero-step frame, then Esc before the next frame; Esc to pause and Esc to resume both before the

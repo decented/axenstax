@@ -2754,20 +2754,24 @@ impl GameState {
     }
 
     fn capture_cursor(&mut self) {
-        // Tier 3 S8g (Codex S8g-1 recheck 3) — a grapple press made while the cursor was free
-        // (a G tapped on the pause screen) was made out of play: taking the cursor back drops it,
-        // so it never fires on the first frame after a resume. A capture while already captured
-        // keeps a press made in play.
-        if !self.input.cursor_captured {
-            self.input.grapple = false;
-            self.touch.grapple_pressed = false;
-        }
         let window = &self.window;
         let _ = window
             .set_cursor_grab(CursorGrabMode::Confined)
             .or_else(|_| window.set_cursor_grab(CursorGrabMode::Locked));
         window.set_cursor_visible(false);
         self.input.cursor_captured = true;
+    }
+
+    /// A key goes down. Tier 3 S8g (Codex S8g-1 rechecks 3 and 4): a grapple press made while
+    /// the seat is out of play (paused, a screen open, dead: `touch_suspended`, the same gate the
+    /// touch buttons use) is refused here, where it is made, so no resume can let it through.
+    /// Taking the cursor back clears nothing, so the native focus reconciliation never drops a
+    /// press made in play.
+    pub(crate) fn press_key(&mut self, key: KeyCode) {
+        self.input.key_pressed(key);
+        if self.touch_suspended() {
+            self.input.grapple = false;
+        }
     }
 
     fn release_cursor(&mut self) {
@@ -3570,7 +3574,7 @@ impl ApplicationHandler for App {
                         // Arrow/Enter keys are passed to egui via on_window_event above
                         _ => {}
                     }
-                    state.input.key_pressed(key);
+                    state.press_key(key);
                 }
                 ElementState::Pressed => {} // key repeat — ignore
                 ElementState::Released => {

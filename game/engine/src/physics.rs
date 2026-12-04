@@ -75,27 +75,24 @@ const SNEAK_STEP_DOWN: f32 = 0.6;
 // (`apply_ramp_ride`), and so still count as sneak support (Codex S8g-1 recheck, N2).
 const RAMP_REACH: f32 = 1.1;
 
-/// Tier 3 S8g step 8 (Spec 05 §1.10) — the share of the banked fall a rope's pull leaves:
-/// `before` and `after` are the downward speeds (blocks per step) just before the pull (after
-/// gravity) and just after it. Fall damage counts distance, and terminal speed is low (0.78
-/// b/step is worth only about 3.6 blocks of free fall), so a rule on the speed left always has
-/// a cliff: an exploit on one side, a regression on the other (Codex S8g-1 rechecks 1 to 3). The
-/// rope instead takes away its share of the downward kinetic energy, and the bank goes with it:
-/// `(after / before)^2`. `None` when the body was not coming down (nothing to take); `0` when
-/// the pull stops or lifts it. No threshold and no landing-step exception: the pull comes
-/// before contact within the step, so it counts on the step that lands too. A full arrest
-/// clears the fall; a glancing pull from 0.78 to 0.646 keeps 69% of it (a 40-block fall stays
-/// lethal); a swing shrinks the bank every step it pulls, so a slow touchdown is unhurt; a steady
-/// Shift lowering (0.28 to 0.2 each step) settles at about 0.4 blocks banked.
-pub(crate) fn rope_scale(before: f32, after: f32) -> Option<f32> {
-    if before <= 0.0 {
-        return None;
-    }
-    if after <= 0.0 {
-        return Some(0.0);
-    }
-    Some((after / before).min(1.0).powi(2))
+/// Tier 3 S8g step 8 (Spec 05 §1.10) — the one tuning knob: how steeply a rope must hang to
+/// hold you, in degrees from the vertical. Fall damage counts the distance since the last
+/// support (§1.5), as ladders, vines and water reset it; a rope that hangs this steeply above
+/// you is such a support (owner call 3: a taut catch means no fall damage). A shallower rope
+/// mostly drags you sideways and does nothing to the fall (Codex S8g-1 recheck 4).
+pub(crate) const ROPE_SUPPORT_MAX_ANGLE: f32 = 60.0;
+
+/// Does a rope to `anchor` hang steeply enough over a body centred at `centre` to hold it: the
+/// anchor above the centre, and the line between them within [`ROPE_SUPPORT_MAX_ANGLE`] of the
+/// vertical? (The caller adds the rest: the rope is taut and pulls the body up that step.)
+pub(crate) fn rope_supports(centre: Vec3, anchor: Vec3) -> bool {
+    let d = anchor - centre;
+    let len = d.length();
+    let above = d.y > 0.0;
+    let steep = len > 1e-6 && d.y.abs() >= len * ROPE_SUPPORT_MAX_ANGLE.to_radians().cos();
+    above && steep
 }
+
 
 /// The ramp ride's direction gate, shared with the sneak guard's ramp support (Codex S8g-1
 /// recheck 2: the guard counted a ramp the ride refuses). A body moving at `(vx, vz)` takes a
@@ -301,13 +298,13 @@ impl Player {
 
         // S8g step 5, the constraint: a rope, not a rod. On the ground the sneak ledge guard
         // runs again after it, so the rope never undoes it.
-        let mut pulled = None;
+        let mut supported = false;
         if let Some(rope) = self.rope.as_mut() {
-            let before = -self.velocity.y;
             let c = crate::grapple::constrain_step(self.pos, self.velocity, rope, self.on_ground);
             self.velocity = c.velocity;
             rope.taut = c.taut;
-            pulled = if c.held_up { rope_scale(before, -c.velocity.y) } else { None };
+            let centre = self.pos + Vec3::Y * (PLAYER_HEIGHT / 2.0);
+            supported = c.taut && c.held_up && rope_supports(centre, rope.anchor());
             if input.sneak && self.on_ground && !self.flying && !self.in_water {
                 self.ledge_guard(world, registry);
             }
@@ -328,12 +325,11 @@ impl Player {
             self.rope = None;
         }
 
-        // S8g step 8: a rope still out that held the body UP this step scales the banked fall
-        // by the share of downward energy it left ([`rope_scale`], owner call 3; Codex S8g-1
-        // recheck 3). A taut rope pulling it down (a reel into the floor) takes nothing (diff
-        // review, blocker 1).
-        let caught = pulled.filter(|_| self.rope.is_some());
-        self.track_fall(pre_y, world, mode, caught);
+        // S8g step 8: a rope still out that was taut, pulled the body UP and hung steeply above
+        // it ([`rope_supports`]) supported it this step, like a ladder: the fall resets (owner
+        // call 3). Any other step it does nothing to the fall (Codex S8g-1 recheck 4).
+        let supported = supported && self.rope.is_some();
+        self.track_fall(pre_y, world, mode, supported);
     }
 
     /// W2 — fall-distance bookkeeping (Spec 05 §1.5). Flight, noclip,
@@ -341,10 +337,10 @@ impl Player {
     /// accumulates; touching ground (or splashing into water) emits a
     /// [`Landing`] and resets. The damage itself is `survival::fall_damage`.
     ///
-    /// Tier 3 S8g — `caught`: a taut rope held the body up this step, with the share of the
-    /// banked fall its pull left ([`rope_scale`]). The pull comes before the step's move, so the
-    /// bank is scaled first and the step's drop added after, landing step included.
-    fn track_fall(&mut self, pre_y: f32, world: &World, mode: crate::play_mode::PlayMode, caught: Option<f32>) {
+    /// Tier 3 S8g — `supported`: a steep, taut rope held the body up this step. Like a ladder it
+    /// resets the fall (the step's own drop included), landing step too; any other step the rope
+    /// changes nothing here.
+    fn track_fall(&mut self, pre_y: f32, world: &World, mode: crate::play_mode::PlayMode, supported: bool) {
         if self.flying || mode.noclip() || self.in_water {
             self.fall_distance = 0.0;
             return;
@@ -366,12 +362,12 @@ impl Player {
             self.fall_distance = 0.0;
             return;
         }
-        if let Some(share) = caught {
-            self.fall_distance *= share;
-        }
         let dy = pre_y - self.pos.y;
         if dy > 0.0 {
             self.fall_distance += dy;
+        }
+        if supported {
+            self.fall_distance = 0.0;
         }
         if world.is_water(fx, fy, fz) {
             self.emit_landing(crate::block::WATER);
