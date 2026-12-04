@@ -338,6 +338,12 @@ fn a_pick_or_a_refusable_append_without_room_is_refused_and_growth_is_never_aske
                 size: 0,
                 ..state::worst_non_refusable_row()
             };
+            // The worst row's stand-in key is only a size; a write holds real npubs (S9-2 fix round, M2).
+            for k in w.keys_mut() {
+                if matches!(k, WorkKey::Npub(_)) {
+                    *k = testing::person(9);
+                }
+            }
         }), "row {at}: grows without asking");
         assert!(t.grow(at, |w| w.rewrite_home(&testing::npub(4))), "row {at}: and binds");
     }
