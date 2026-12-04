@@ -12,8 +12,9 @@
 //! mobs and the death sweep after (`the_works_phase_runs_after_..._on_standalone_lent_and_dedicated`).
 //!
 //! In S9-3 the phase holds one rule, the backstop for a stone gone by a path that did not tell the table (the
-//! funnel, `World::set_block`, tells it for every write): a Work whose stone cell is in a loaded column and holds
-//! no Foundation Stone is dropped. Later steps add theirs (S9-4 the Build pass, S9-5 hands, S9-6 the garden, S9-7
+//! funnel, `World::set_block`, tells it for every write): a Work is dropped only on evidence, its stone's own
+//! section resident (live, or in the evicted store, which block reads see through) and holding no Foundation Stone
+//! ([`stone_gone`]). An absent section is no evidence, whatever else of the column is resident. Later steps add theirs (S9-4 the Build pass, S9-5 hands, S9-6 the garden, S9-7
 //! the Raise). Idle cost: one `is_empty`.
 
 use crate::world::World;
@@ -42,9 +43,18 @@ pub fn run(world: &mut World, _tick_counter: u64) {
         .works
         .iter()
         .map(|w| w.stone)
-        .filter(|&c| crate::places_phase::column_loaded(world, c) && world.get_block(c.0, c.1, c.2) != crate::block::WORK_STONE)
+        .filter(|&c| stone_gone(world, c))
         .collect();
     for c in gone {
         super::pick::stone_cleared(world, c);
     }
+}
+
+/// Is the stone at `c` gone, on evidence (fix round, review minor)? Its own section must be resident, live or evicted
+/// (`World::chunk_for_block_read`), and hold something other than a Foundation Stone at the cell. A wholly absent
+/// column, or a column where only another section is resident, says nothing: the row stays (a load's `reconcile`
+/// judges it against the final layout).
+fn stone_gone(world: &World, c: crate::places::state::Cell) -> bool {
+    let (cx, cy, cz) = World::block_to_chunk(c.0, c.1, c.2);
+    world.chunk_for_block_read(cx, cy, cz).is_some() && world.get_block(c.0, c.1, c.2) != crate::block::WORK_STONE
 }
