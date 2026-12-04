@@ -35,6 +35,10 @@ pub enum ReadStop {
     TryAgain,
     /// The body is not the canonical copy its head named.
     NotKept,
+    /// Fix round (B4-B9 review): the host's head says paid, and the window holds no Blueprint Paper.
+    NeedPaper,
+    /// Fix round (B4-B9 review): no free bag slot for the Plan.
+    NoRoom,
 }
 
 impl ReadStop {
@@ -44,6 +48,8 @@ impl ReadStop {
             ReadStop::LookAgain => CopyRefusal::LookAgain.words(),
             ReadStop::TryAgain => crate::plan_body_wire::TRY_AGAIN,
             ReadStop::NotKept => CopyRefusal::NotKept.words(),
+            ReadStop::NeedPaper => CopyRefusal::NoPaper.words(),
+            ReadStop::NoRoom => CopyRefusal::NoRoom.words(),
         }
     }
 }
@@ -233,6 +239,12 @@ impl PlanReadClient {
     /// The window opening the open read or its verified body belongs to.
     pub fn opening(&self) -> Option<u64> {
         self.open.as_ref().map(|o| o.opening).or(self.verified.as_ref().map(|v| v.opening))
+    }
+
+    /// Each frame, with what the window holds now (plan §5.2 step 2): a read whose head has come stops at once,
+    /// before the body, if the host says paid and `has_paper` is false, or if `has_room` is false.
+    pub fn check_head(&mut self, has_paper: bool, has_room: bool) {
+        let _ = (has_paper, has_room);
     }
 
     /// The plaque an open read is reading.

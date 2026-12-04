@@ -1689,6 +1689,27 @@ mod tests {
         }
     }
 
+    /// Fix round (B4-B9 review; plan §5.1) — the joined button acts on the pointer's DOWN edge (a read is asked
+    /// the frame the press lands on the button), once: the release that follows asks nothing more.
+    #[test]
+    fn the_joined_button_reads_on_the_down_edge_once() {
+        let ctx = egui::Context::default();
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let offer = JoinedCopy::Button { free: false, blocked: None, said: None };
+        let mut rects = PlaqueRects::default();
+        for _ in 0..4 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| rects = show_joined_plaque_window(ctx, &full, 0, offer).1);
+        }
+        let p = rects.copy.expect("the button").center();
+        let button = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let mut outcomes = Vec::new();
+        for ev in [vec![egui::Event::PointerMoved(p)], vec![egui::Event::PointerMoved(p), button(true)], vec![egui::Event::PointerMoved(p), button(false)], vec![]] {
+            let _ = ctx.run(egui::RawInput { events: ev, ..Default::default() }, |ctx| outcomes.push(show_joined_plaque_window(ctx, &full, 0, offer).0));
+        }
+        let takes: Vec<usize> = outcomes.iter().enumerate().filter(|(_, o)| matches!(o, PlaqueDialogOutcome::TakeCopy(_))).map(|(i, _)| i).collect();
+        assert_eq!(takes, vec![1], "one read, on the down frame: {outcomes:?}");
+    }
+
     /// Decision 10 — the joined seat's small window: its two lines and Close, no copy button; a pointer
     /// press where the button would be acts on nothing, and Close closes it.
     #[test]

@@ -312,3 +312,28 @@ fn every_chunk_is_acked_on_receipt_even_after_its_read_ended() {
     );
     assert!(c.verified().is_none() && c.reading().is_none(), "nothing of them is taken");
 }
+
+/// Fix round (B4-B9 review; plan §5.2 step 2) — once the head has come, a read the window cannot take stops at
+/// once, before the paid body streams: paid and no paper says "You need Blueprint Paper"; no free bag slot says
+/// "Make room for the Plan first". A free copy needs no paper.
+#[test]
+fn a_read_the_window_cannot_take_stops_at_its_head() {
+    let body = canonical(600);
+    let blob = blob_of(&body);
+    let m = crate::plan::marker(&body);
+    let mut c = PlanReadClient::default();
+    let seq = c.open(CELL, 0, GEN).seq;
+    c.check_head(false, true);
+    assert_eq!(c.reading(), Some(CELL), "no head yet: nothing to judge");
+    c.receive(head(seq, m, &blob), 1);
+    c.check_head(false, true);
+    assert_eq!(c.reading(), None, "paid, no paper: stopped before the body");
+    assert_eq!(c.stopped_at(CELL), Some(ReadStop::NeedPaper));
+    assert_eq!(ReadStop::NeedPaper.words(), crate::plan_copy::CopyRefusal::NoPaper.words());
+    let seq = c.open(CELL, 2, GEN).seq;
+    c.receive(PlanBodyReply::Head { seq, cell: CELL, marker: m, free: true, len: blob.len() as u32, chunks: chunk_count(blob.len()) as u16 }, 3);
+    c.check_head(false, true);
+    assert_eq!(c.reading(), Some(CELL), "a free copy needs no paper");
+    c.check_head(true, false);
+    assert_eq!(c.stopped_at(CELL), Some(ReadStop::NoRoom), "no room: stopped");
+}
