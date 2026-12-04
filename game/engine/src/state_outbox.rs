@@ -666,7 +666,10 @@ impl ClientOutbox {
         // it had before the list existed. The list's bytes are charged like any other: a remote
         // client's tick stays inside `CLIENT_TICK_BUDGET_BYTES` (`state_budget`), so on a busy
         // tick the list displaces up to its own size of deltas, which go next tick; the tick
-        // still spends its whole budget. The unbudgeted loopback fills each packet to
+        // still spends its whole budget. A trade-off (plan §10, s3-4 review): at 256 ropes a busy
+        // remote tick drains up to 4,360 bytes fewer deltas than before, so a backlog fed between
+        // the old and the new service rate grows; every delta still progresses. Beside a packet
+        // at the head that goes past the budget (a chunk push) the list yields instead. The unbudgeted loopback fills each packet to
         // `STATE_UPDATE_MAX_BYTES`, so there the list moves deltas into a later packet of the
         // same tick.
         let later_template;
@@ -760,6 +763,17 @@ impl ClientOutbox {
             if self.tick_budget.is_some() {
                 let reserve = room.min(base_now + ENTITY_UPDATE_RESERVE_BYTES);
                 self.fill_updates(&mut pkt, &mut size, reserve);
+                // Tier 3 S8g-2 (s3-4 review minor, plan §10) — the peer list yields to a packet at
+                // the head that goes this tick whatever the budget (a chunk push): when the two
+                // would run past the tick budget, the list waits for a tick without one (absent
+                // reads as "unchanged"), so a tick that fitted without the list still fits.
+                if first
+                    && pkt.player_ropes.is_some()
+                    && self.head_goes_alone().is_some_and(|head| size + head > budget)
+                {
+                    pkt.player_ropes = None;
+                    size -= first_base - base;
+                }
             }
             let queue_drained = self.fill_reliable(&mut pkt, &mut size, room);
             moved |= !(pkt.block_changes.is_empty()
@@ -800,6 +814,16 @@ impl ClientOutbox {
             }
         }
         out
+    }
+
+    /// The size of the packet at the head of the queue that leaves as its own packet (a chunk
+    /// push, a recovery carrier, a receipt, a pack result), if one is there.
+    fn head_goes_alone(&self) -> Option<usize> {
+        match self.queue.front()? {
+            Entry { delta: Delta::Recovery(bundle), .. } => bundle.front().map(|p| p.len()),
+            Entry { size, delta: Delta::Chunk { .. } | Delta::Receipt(_) | Delta::PackResult { .. }, .. } => Some(*size),
+            _ => None,
+        }
     }
 
     /// Move reliable deltas, oldest first, into `pkt` while they fit under
