@@ -39,7 +39,7 @@ pub const DEFAULT_WS_PORT: u16 = 6767;
 /// tasks live on the accept thread's runtime; this struct holds only the
 /// channel ends the (synchronous) game loop polls.
 pub struct WebSocketServerTransport {
-    outbound: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    outbound: tokio::sync::mpsc::UnboundedSender<Charged>,
     inbound: mpsc::Receiver<Packet>,
     /// Set by the reader task once the socket is gone.
     closed: Arc<AtomicBool>,
@@ -48,13 +48,38 @@ pub struct WebSocketServerTransport {
     queued: Arc<AtomicUsize>,
 }
 
+/// Tier 3 S6b-1 fix round (B4-B9 review) — a frame on its way to the writer, holding its charge on the queue
+/// count: the charge comes off when the frame is dropped, wherever that is (taken by the writer, refused by a
+/// closed queue, or still in the queue when the writer's end goes), so no race between a send and the writer
+/// failing can leave a charge for a frame nobody will write.
+struct Charged {
+    data: Vec<u8>,
+    charge: usize,
+    queued: Arc<AtomicUsize>,
+}
+
+impl Charged {
+    fn new(data: Vec<u8>, queued: &Arc<AtomicUsize>) -> Charged {
+        queued.fetch_add(data.len(), Ordering::Relaxed);
+        Charged { charge: data.len(), data, queued: queued.clone() }
+    }
+
+    /// The bytes, the charge given back as the writer takes them.
+    fn take(mut self) -> Vec<u8> {
+        std::mem::take(&mut self.data)
+    }
+}
+
+impl Drop for Charged {
+    fn drop(&mut self) {
+        self.queued.fetch_sub(self.charge, Ordering::Relaxed);
+    }
+}
+
 impl ServerTransport for WebSocketServerTransport {
     fn send_to_client(&self, data: &[u8]) {
-        self.queued.fetch_add(data.len(), Ordering::Relaxed);
-        if self.outbound.send(data.to_vec()).is_err() {
-            // The writer is gone: nothing was queued.
-            self.queued.fetch_sub(data.len(), Ordering::Relaxed);
-        }
+        // A refused send hands the frame back, and dropping it gives its charge back.
+        let _ = self.outbound.send(Charged::new(data.to_vec(), &self.queued));
     }
     fn queued_bytes(&self) -> Option<usize> {
         Some(self.queued.load(Ordering::Relaxed))
@@ -108,25 +133,19 @@ impl ClientTransport for WebSocketClientTransport {
 
 /// The server-side writer: each queued frame onto `sink`, its charge taken off `queued` as it is taken from the
 /// queue. `Some(sink)` once the game side let go (the caller closes it); `None` when the socket failed.
-async fn write_out<S>(
-    mut sink: S,
-    mut out_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
-    queued: Arc<AtomicUsize>,
-) -> Option<S>
+async fn write_out<S>(mut sink: S, mut out_rx: tokio::sync::mpsc::UnboundedReceiver<Charged>) -> Option<S>
 where
     S: futures_util::Sink<Message> + Unpin,
 {
-    while let Some(data) = out_rx.recv().await {
-        queued.fetch_sub(data.len(), Ordering::Relaxed);
+    while let Some(frame) = out_rx.recv().await {
+        let data = frame.take();
         // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
         if sink.send(Message::Binary(data.into())).await.is_err() {
-            // The socket is gone (Codex review of B1 to B3, fix 4): nothing queued will be written, so every
-            // frame still queued gives its charge back; once closed, a later send is refused and
-            // `send_to_client` gives its charge back.
+            // The socket is gone (Codex review of B1 to B3, fix 4): nothing queued will be written. Closing and
+            // dropping the queue drops every frame in it, each giving its charge back; a send that lands after
+            // the close is refused and its frame dropped the same way (fix round, B4-B9 review).
             out_rx.close();
-            while let Ok(rest) = out_rx.try_recv() {
-                queued.fetch_sub(rest.len(), Ordering::Relaxed);
-            }
+            while out_rx.try_recv().is_ok() {}
             return None;
         }
     }
@@ -141,18 +160,17 @@ fn bridge_ws_server<S>(ws: tokio_tungstenite::WebSocketStream<S>) -> WebSocketSe
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<Charged>();
     let (in_tx, in_rx) = mpsc::channel::<Packet>();
     let (sink, mut stream) = ws.split();
     let closed = Arc::new(AtomicBool::new(false));
     let closed_reader = closed.clone();
     let queued = Arc::new(AtomicUsize::new(0));
-    let queued_writer = queued.clone();
 
     // Writer: drain the outbound queue onto the socket. When the game side
     // drops the transport (slot freed), flush and send a Close frame.
     tokio::spawn(async move {
-        if let Some(mut sink) = write_out(sink, out_rx, queued_writer).await {
+        if let Some(mut sink) = write_out(sink, out_rx).await {
             let _ = sink.close().await;
         }
     });
@@ -359,17 +377,18 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<super::Charged>();
         let queued = Arc::new(AtomicUsize::new(0));
         for n in [10, 200, 3_000] {
-            queued.fetch_add(n, Ordering::Relaxed);
-            tx.send(vec![0; n]).unwrap();
+            assert!(tx.send(super::Charged::new(vec![0; n], &queued)).is_ok());
         }
+        assert_eq!(queued.load(Ordering::Relaxed), 3_210);
         let gone = futures_util::sink::unfold((), |(), _m: super::Message| async { Err::<(), &str>("the socket is gone") });
-        let out = rt.block_on(super::write_out(Box::pin(gone), rx, queued.clone()));
+        let out = rt.block_on(super::write_out(Box::pin(gone), rx));
         assert!(out.is_none(), "the writer ended on the failure");
         assert_eq!(queued.load(Ordering::Relaxed), 0, "no charge is left for a frame that will never be written");
-        assert!(tx.send(vec![1]).is_err(), "nothing more is taken");
+        assert!(tx.send(super::Charged::new(vec![1], &queued)).is_err(), "nothing more is taken");
+        assert_eq!(queued.load(Ordering::Relaxed), 0, "and the refused frame's charge came back");
     }
     use crate::remote_client::{ConnectionState, RemoteClient};
     use std::time::Duration;
