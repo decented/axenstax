@@ -75,7 +75,7 @@ impl HostedServer {
         if inv.add_item(placeholder).is_some() {
             return Err(ItemNote::InventoryFull);
         }
-        let free_now = crate::places::copy_is_free(&self.server.world, c.0, c.2) || self.hearth_creative();
+        let free_now = self.plan_free_here(cell);
         if free != offer.free || (offer.free && !free_now) {
             return Err(ItemNote::LookAgain);
         }

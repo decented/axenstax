@@ -171,6 +171,9 @@ enum Still {
     /// Another connection holds the slot (or none): dropped without a word.
     Gone,
     Stop(NoBody),
+    /// The plaque is bound to another kept body now (this source marker): the same Plan to a reader only if its
+    /// canonical copy is the one quoted ([`HostedServer::plan_recheck`]).
+    Rebound([u8; 32]),
 }
 
 impl HostedServer {
@@ -219,13 +222,38 @@ impl HostedServer {
         }
         let world = &self.server.world;
         let c = (cell[0], cell[1], cell[2]);
-        if world.plan_keep.role() != crate::plan_keep::KeepRole::Keeps || world.plan_keep.binding(c).map(|b| b.marker) != Some(*source) {
+        let Some(bound) = world.plan_keep.binding(c).map(|b| b.marker) else { return Still::Stop(NoBody::Changed) };
+        if world.plan_keep.role() != crate::plan_keep::KeepRole::Keeps {
             return Still::Stop(NoBody::Changed);
         }
         if refused.refuses_plaque(world, c) {
             return Still::Stop(NoBody::RefusedMark);
         }
+        if bound != *source {
+            return Still::Rebound(bound);
+        }
         Still::Good
+    }
+
+    /// [`Self::plan_still`], with a rebound plaque judged by its canonical copy (Codex review of B1 to B3, fix 5):
+    /// a body of another lineage whose canonical copy has the quoted `marker` is the same Plan, so the read, send
+    /// or offer goes on under the new source (returned); any other is `Changed`. The take judges the same way, so
+    /// what a reader gets never depends on whether the host ticked between the rebuild and the take.
+    fn plan_recheck(&mut self, i: usize, who: Who, cell: [i32; 3], source: [u8; 32], marker: &[u8; 32], refused: &crate::refused_marks::Refused) -> (Still, [u8; 32]) {
+        match self.plan_still(i, who, cell, &source, refused) {
+            Still::Rebound(now) => {
+                let c = (cell[0], cell[1], cell[2]);
+                let same = crate::plan_copy::body_for(&mut self.server.world, c)
+                    .is_ok_and(|body| crate::plan::marker(&crate::plan_copy::canonical_copy(&body)) == *marker);
+                if same { (Still::Good, now) } else { (Still::Stop(NoBody::Changed), source) }
+            }
+            v => (v, source),
+        }
+    }
+
+    /// Is a copy of the plaque at `cell` free here now (a Place's free Wood, or a Creative host)?
+    pub(super) fn plan_free_here(&self, cell: [i32; 3]) -> bool {
+        crate::places::copy_is_free(&self.server.world, cell[0], cell[2]) || self.hearth_creative()
     }
 
     /// Would a `len`-byte frame to slot `i` keep its queue within the headroom? A transport that cannot tell
@@ -325,7 +353,7 @@ impl HostedServer {
         let Some(blob) = wire_blob(&canonical, MAX_BODY, MAX_BODY) else {
             return Err((read, Some(NoBody::TooLarge)));
         };
-        let free = crate::places::copy_is_free(&self.server.world, c.0, c.2) || self.hearth_creative();
+        let free = self.plan_free_here(read.cell);
         Ok(Prepared { read, source, marker: crate::plan::marker(&canonical), free, blob })
     }
 
@@ -352,14 +380,18 @@ impl HostedServer {
         for i in slots {
             let Some(seat) = self.plan_bodies.seats.get(&i) else { continue };
             if let Some(s) = &seat.send {
-                let (who, seq, cell, source, started_at) = (s.who, s.seq, s.cell, s.source, s.started_at);
-                let verdict = match self.plan_still(i, who, cell, &source, &refused) {
-                    Still::Good if now.saturating_sub(started_at) > SEND_DEADLINE_TICKS => Still::Stop(NoBody::TimedOut),
+                let (who, seq, cell, source, marker, started_at) = (s.who, s.seq, s.cell, s.source, s.marker, s.started_at);
+                let (verdict, source) = match self.plan_recheck(i, who, cell, source, &marker, &refused) {
+                    (Still::Good, _) if now.saturating_sub(started_at) > SEND_DEADLINE_TICKS => (Still::Stop(NoBody::TimedOut), source),
                     v => v,
                 };
                 match verdict {
-                    Still::Good => {}
-                    Still::Gone => self.plan_bodies.seats.get_mut(&i).into_iter().for_each(|s| s.send = None),
+                    Still::Good => {
+                        if let Some(s) = self.plan_bodies.seats.get_mut(&i).and_then(|s| s.send.as_mut()) {
+                            s.source = source;
+                        }
+                    }
+                    Still::Gone | Still::Rebound(_) => self.plan_bodies.seats.get_mut(&i).into_iter().for_each(|s| s.send = None),
                     Still::Stop(why) => {
                         self.plan_bodies.seats.get_mut(&i).into_iter().for_each(|s| s.send = None);
                         self.plan_refuse(i, seq, why);
@@ -371,9 +403,18 @@ impl HostedServer {
                 self.plan_bodies.seats.get_mut(&i).into_iter().for_each(|s| s.offer = None);
                 continue;
             }
-            match self.plan_still(i, offer.who, offer.cell, &offer.source, &refused) {
-                Still::Good => {}
-                Still::Gone => self.plan_bodies.seats.get_mut(&i).into_iter().for_each(|s| s.offer = None),
+            let (verdict, source) = match self.plan_recheck(i, offer.who, offer.cell, offer.source, &offer.marker, &refused) {
+                // The price as the take judges it: quoted free and paid now is no longer this offer.
+                (Still::Good, _) if offer.free && !self.plan_free_here(offer.cell) => (Still::Stop(NoBody::Changed), offer.source),
+                v => v,
+            };
+            match verdict {
+                Still::Good => {
+                    if let Some(o) = self.plan_bodies.seats.get_mut(&i).and_then(|s| s.offer.as_mut()) {
+                        o.source = source;
+                    }
+                }
+                Still::Gone | Still::Rebound(_) => self.plan_bodies.seats.get_mut(&i).into_iter().for_each(|s| s.offer = None),
                 Still::Stop(why) => {
                     self.plan_bodies.seats.get_mut(&i).into_iter().for_each(|s| s.offer = None);
                     self.plan_refuse(i, offer.read_seq, why);
@@ -405,14 +446,15 @@ impl HostedServer {
                     }
                 }
             }
-            let Some(p) = self.plan_bodies.staged.take() else { break };
+            let Some(mut p) = self.plan_bodies.staged.take() else { break };
             // The staged read is rechecked as a send would be (the world moved while it waited).
-            let verdict = match self.plan_still(p.read.slot, p.read.who, p.read.cell, &p.source, &refused) {
-                Still::Good if now.saturating_sub(p.read.queued_at) > SEND_DEADLINE_TICKS => Still::Stop(NoBody::TimedOut),
+            let (verdict, source) = match self.plan_recheck(p.read.slot, p.read.who, p.read.cell, p.source, &p.marker, &refused) {
+                (Still::Good, _) if now.saturating_sub(p.read.queued_at) > SEND_DEADLINE_TICKS => (Still::Stop(NoBody::TimedOut), p.source),
                 v => v,
             };
+            p.source = source;
             match verdict {
-                Still::Gone => continue,
+                Still::Gone | Still::Rebound(_) => continue,
                 Still::Stop(why) => {
                     self.plan_refuse(p.read.slot, p.read.seq, why);
                     continue;
