@@ -27,10 +27,23 @@ struct Tap {
     seen: Seen,
     grants: Grants,
     acks: Arc<AtomicBool>,
+    /// The next tag-81 ack goes through though acks are off (a test's own forged or late ack).
+    pass: Arc<AtomicBool>,
+    /// The client's own acks go through though the tap's are off (the client-read tests).
+    client: Arc<AtomicBool>,
 }
 
 impl ClientTransport for Tap {
     fn send_to_server(&self, data: &[u8]) {
+        // With acks off, the client's own receipt acks (fix round: it acks every chunk) are held back too, so
+        // a seat that never acks can be played; a test's `ack_as` passes.
+        if !self.acks.load(Ordering::Relaxed)
+            && !self.client.load(Ordering::Relaxed)
+            && matches!(protocol::deserialize_header(data), Some((PacketType::PlanBody, payload)) if payload.len() == 6)
+            && !self.pass.swap(false, Ordering::Relaxed)
+        {
+            return;
+        }
         self.inner.send_to_server(data);
     }
     fn try_recv_from_server(&self) -> Option<Packet> {
@@ -84,6 +97,8 @@ struct Reader {
     seen: Seen,
     grants: Grants,
     acks: Arc<AtomicBool>,
+    pass: Arc<AtomicBool>,
+    client: Arc<AtomicBool>,
     seq: u32,
 }
 
@@ -92,17 +107,25 @@ impl Reader {
         let seen: Seen = Default::default();
         let grants: Grants = Default::default();
         let acks = Arc::new(AtomicBool::new(true));
-        let (s, g, k) = (seen.clone(), grants.clone(), acks.clone());
-        j.rc.wrap_transport_for_test(move |inner| Box::new(Tap { inner, seen: s, grants: g, acks: k }));
-        Reader { j, seen, grants, acks, seq: 0 }
+        let pass = Arc::new(AtomicBool::new(false));
+        let client = Arc::new(AtomicBool::new(false));
+        let (s, g, k, p, c) = (seen.clone(), grants.clone(), acks.clone(), pass.clone(), client.clone());
+        j.rc.wrap_transport_for_test(move |inner| Box::new(Tap { inner, seen: s, grants: g, acks: k, pass: p, client: c }));
+        Reader { j, seen, grants, acks, pass, client, seq: 0 }
     }
     /// Ack each chunk as it arrives (the client's way), or not (a seat that stops acking).
     fn acks(&self, on: bool) {
         self.acks.store(on, Ordering::Relaxed);
     }
+    /// The tap's acks off, the client's own on: the client's read carries itself.
+    fn client_acks_only(&self) {
+        self.acks.store(false, Ordering::Relaxed);
+        self.client.store(true, Ordering::Relaxed);
+    }
     /// Send an ack as a modified client could.
     fn ack_as(&mut self, seq: u32, index: u16) {
         let ack = crate::plan_body_wire::PlanBodyAck { seq, index };
+        self.pass.store(true, Ordering::Relaxed);
         self.j.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &ack));
     }
     fn read(&mut self, cell: (i32, i32, i32)) -> u32 {

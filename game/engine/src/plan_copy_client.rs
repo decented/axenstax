@@ -3,8 +3,8 @@
 //!
 //! One read at a time. A press opens it (a rising read number, the plaque's cell, and ONE snapshot of the
 //! sign-in generation); the head must name that read and cell and pass `plan_body_wire::head_in_bounds` before
-//! anything is allocated; each chunk must be the next one at exactly `plan_body_wire::chunk_len`, and is acked
-//! (`PlanBodyAck`, the host's credit window) once it is; after the last chunk the body is inflated and decoded
+//! anything is allocated; each chunk must be the next one at exactly `plan_body_wire::chunk_len`; every chunk
+//! received is acked on receipt (`PlanBodyAck`, the host's credit window), taken or not; after the last chunk the body is inflated and decoded
 //! under `MAX_BODY` and must be the canonical unmarked copy the head named (`plan::marker` equal and
 //! `plan_copy::is_canonical_copy`). Nothing is written: the body stays in memory until the take (B6).
 //!
@@ -136,7 +136,7 @@ impl PlanReadClient {
         }
     }
 
-    /// A tag-81 reply. `Some(ack)` for a chunk taken whole and in order (the caller sends it).
+    /// A tag-81 reply. `Some(ack)` for every chunk received (the caller sends it), taken or not.
     pub fn receive(&mut self, reply: PlanBodyReply, now: u64) -> Option<PlanBodyAck> {
         match reply {
             PlanBodyReply::None { seq, why } => {
@@ -166,14 +166,17 @@ impl PlanReadClient {
                 None
             }
             PlanBodyReply::Chunk { seq, index, bytes } => {
-                let open = self.open.as_mut().filter(|o| o.seq == seq)?;
+                // Fix round (B4-B9 review): acked on RECEIPT, whatever becomes of it (the host's proof the chunk
+                // has left its queue; it credits only a chunk it sent, in order).
+                let ack = Some(PlanBodyAck { seq, index });
+                let Some(open) = self.open.as_mut().filter(|o| o.seq == seq) else { return ack };
                 let Phase::Chunks { len, chunks, blob, next } = &mut open.phase else {
                     self.stop(ReadStop::LookAgain);
-                    return None;
+                    return ack;
                 };
                 if index != *next || chunk_len(*len, index) != Some(bytes.len()) {
                     self.stop(ReadStop::LookAgain);
-                    return None;
+                    return ack;
                 }
                 blob.extend_from_slice(&bytes);
                 *next += 1;
@@ -181,7 +184,7 @@ impl PlanReadClient {
                 if *next == *chunks {
                     self.finish(now);
                 }
-                Some(PlanBodyAck { seq, index })
+                ack
             }
         }
     }

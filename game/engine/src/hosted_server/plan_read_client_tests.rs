@@ -23,7 +23,7 @@ fn read_through(hs: &mut HostedServer, a: &mut Reader, cell: (i32, i32, i32), ti
 #[test]
 fn a_joined_client_reads_acks_and_verifies_the_copy_and_writes_nothing() {
     let (_g, mut hs, mut a, cell, kept) = setup("client-read", &typed_plan(BIG));
-    a.acks(false);
+    a.client_acks_only();
     let canonical = crate::plan_copy::canonical_copy(&kept);
     let store = crate::plan_store::root_for_test();
     let files = |dir: &std::path::Path| std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0);
@@ -40,7 +40,7 @@ fn a_joined_client_reads_acks_and_verifies_the_copy_and_writes_nothing() {
 #[test]
 fn the_seats_own_death_drops_its_read() {
     let (_g, mut hs, mut a, cell, _) = setup("client-death", &typed_plan(BIG));
-    a.acks(false);
+    a.client_acks_only();
     assert!(a.j.rc.open_plan_read_at([cell.0, cell.1, cell.2], GEN));
     run(&mut hs, &mut [&mut a], 1);
     assert!(a.j.rc.plan_read().reading().is_some());
@@ -61,7 +61,7 @@ fn the_seats_own_death_drops_its_read() {
 fn a_link_parked_for_a_handover_drops_the_read() {
     let (_g, mut hs, mut a, cell, _) = setup("client-park", &typed_plan(BIG));
     let at = [cell.0, cell.1, cell.2];
-    a.acks(false);
+    a.client_acks_only();
     assert!(a.j.rc.open_plan_read_at(at, GEN));
     a.j.rc.plan_read_frame_at(Some(at), GEN);
     assert!(a.j.rc.plan_read().reading().is_some(), "its window is open at its plaque");

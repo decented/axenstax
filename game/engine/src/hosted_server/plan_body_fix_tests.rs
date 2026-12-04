@@ -111,34 +111,28 @@ fn an_ack_ahead_of_the_stream_adds_no_credit() {
     assert!(chunk_ids(&a.take()).is_empty(), "chunk {window} is still unacked, so no credit");
 }
 
-/// The window goes with its read: a read stopped by a change, a freeze, or a new life leaves nothing owed, and
-/// the next read starts with a whole window though nothing was ever acked.
+/// A read that ends (a change, a freeze, a new life) frees its bytes in flight at once; its chunks' credit stays
+/// owed until acked (fix round, B4-B9 review: `an_ended_reads_unacked_chunks_hold_the_window_until_they_are_acked`),
+/// and every read of the connection, before and after, shares one window.
 #[test]
-fn the_window_is_released_when_its_read_ends() {
+fn a_reads_end_frees_its_bytes_but_not_its_chunks_credit() {
     let (_g, mut hs, mut a, cell, _) = setup("win-release", &typed_plan(BIG));
     let slot = a.j.slot;
     a.acks(false);
-    let full = |hs: &mut HostedServer, a: &mut Reader, what: &str| {
-        let seq = a.read(cell);
-        run(hs, &mut [&mut *a], 5);
-        assert_eq!(chunk_bytes(&a.take()), PLAN_WINDOW_BYTES, "{what}: a whole window");
-        seq
-    };
-    let seq = full(&mut hs, &mut a, "first");
-    hs.server.world.set_block(cell.0, cell.1, cell.2, crate::block::AIR);
-    run(&mut hs, &mut [&mut a], 1);
-    assert_eq!(nones(&a.take()), vec![(seq, NoBody::Changed)]);
-    plaque(&mut hs, cell, &typed_plan(BIG));
-    full(&mut hs, &mut a, "after a cancel");
+    let seq = a.read(cell);
+    run(&mut hs, &mut [&mut a], 5);
+    assert_eq!(chunk_bytes(&a.take()), PLAN_WINDOW_BYTES, "a whole window");
     hs.freeze_plan_bodies();
     run(&mut hs, &mut [&mut a], 1);
-    let _ = a.take();
-    let seq = full(&mut hs, &mut a, "after a freeze");
-    // A new life last, on that read with its window owed: the host alone (the rig's client does not follow a
-    // faked respawn).
+    assert_eq!(nones(&a.take()), vec![(seq, NoBody::NotNow)]);
+    assert_eq!(hs.plan_live_bytes(), 0, "its bytes in flight are free");
+    let next = a.read(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    assert_eq!(chunk_bytes(&a.take()), 0, "the frozen read's chunks are still owed");
+    // A new life last: the host alone (the rig's client does not follow a faked respawn).
     hs.server.players[slot].respawns += 1;
     hs.tick();
-    assert!(!hs.plan_sending(slot), "read {seq} and its window ended with its life");
+    assert!(!hs.plan_sending(slot), "read {next} ended with its life");
     assert_eq!(hs.plan_live_bytes(), 0);
 }
 

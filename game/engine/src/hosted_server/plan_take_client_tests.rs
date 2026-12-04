@@ -43,7 +43,7 @@ fn now_checked(publication: &'static Publication) -> Checked {
 /// Read the plaque at `cell` with the client's own read (its own acks) until its body is verified, under
 /// `generation`.
 fn verify(hs: &mut HostedServer, a: &mut Reader, cell: (i32, i32, i32), generation: u64, opening: u64) {
-    a.acks(false);
+    a.client_acks_only();
     assert!(a.j.rc.open_plan_read_in([cell.0, cell.1, cell.2], generation, opening));
     for _ in 0..300 {
         run(hs, &mut [&mut *a], 1);

@@ -97,10 +97,6 @@ struct Sending {
     blob: Box<[u8]>,
     head_sent: bool,
     next: u16,
-    /// The next chunk an ack may name (acks come in order, one per chunk sent).
-    acked: u16,
-    /// Chunk bytes sent and not yet acked: at most [`PLAN_WINDOW_BYTES`].
-    unacked: usize,
     started_at: u64,
 }
 
@@ -127,6 +123,16 @@ struct Seat {
     held: Option<(u32, NoBody)>,
     /// Reads whose number did not rise, dropped unanswered.
     dropped_seqs: u32,
+    /// Fix round (B4-B9 review) — the seat's chunks sent and not yet acked, oldest first `(read, index, bytes)`,
+    /// across reads and lives of this connection: a read that ends leaves its chunks owed (they may still be in
+    /// the transport's queue), so their credit comes back only by their acks. At most [`PLAN_WINDOW_BYTES`].
+    owed: VecDeque<(u32, u16, usize)>,
+}
+
+impl Seat {
+    fn owed_bytes(&self) -> usize {
+        self.owed.iter().map(|(_, _, n)| n).sum()
+    }
 }
 
 /// The host's reads, sends and offers (one per `HostedServer`).
@@ -325,18 +331,16 @@ impl HostedServer {
         self.plan_bodies.fifo.push_back(Read { slot: i, who, seq: req.seq, cell: req.cell, queued_at: now });
     }
 
-    /// Codex review of B1 to B3, fix 1 — slot `i` acks a chunk. Only the open send's next chunk to ack, already
-    /// sent, on this connection and life, gives back its credit: a repeat, an ack out of order, for another read
-    /// or for a chunk not sent yet adds nothing, so the unacked bytes never fall below what is really in flight.
+    /// Codex review of B1 to B3, fix 1, with the fix round of the B4-B9 review — slot `i` acks a chunk (the
+    /// client acks on receipt). Only the oldest chunk this connection still owes an ack for gives back its
+    /// credit, whatever read it was and whether that read has ended: a repeat, an ack out of order, for another
+    /// read or for a chunk not sent adds nothing, so the owed bytes never fall below what is really in flight.
     pub(super) fn handle_plan_body_ack(&mut self, i: usize, ack: &PlanBodyAck) {
         let Some(who) = self.plan_who(i) else { return };
-        let Some(s) = self.plan_bodies.seats.get_mut(&i).and_then(|seat| seat.send.as_mut()) else { return };
-        if s.who != who || s.seq != ack.seq || ack.index != s.acked || ack.index >= s.next {
-            return;
+        let Some(seat) = self.plan_bodies.seats.get_mut(&i).filter(|s| s.attach_gen == who.attach_gen) else { return };
+        if seat.owed.front().is_some_and(|&(seq, index, _)| seq == ack.seq && index == ack.index) {
+            seat.owed.pop_front();
         }
-        let len = crate::plan_body_wire::chunk_len(s.blob.len() as u32, ack.index).unwrap_or(0);
-        s.acked += 1;
-        s.unacked = s.unacked.saturating_sub(len);
     }
 
     /// §4.1 preparation of the front read: `Ok` the prepared read, `Err(None)` dropped without a word (its
@@ -491,8 +495,6 @@ impl HostedServer {
                 blob,
                 head_sent: false,
                 next: 0,
-                acked: 0,
-                unacked: 0,
                 started_at: now,
             });
         }
@@ -508,15 +510,18 @@ impl HostedServer {
             }
             let mut seat_chunks = 0;
             while seat_chunks < SEAT_CHUNKS_PER_TICK && host_chunks < HOST_CHUNKS_PER_TICK {
-                let Some(s) = self.plan_bodies.seats.get(&i).and_then(|s| s.send.as_ref()) else { break };
+                let Some(seat) = self.plan_bodies.seats.get(&i) else { break };
+                let owed = seat.owed_bytes();
+                let Some(s) = seat.send.as_ref() else { break };
                 let chunks = crate::plan_body_wire::chunk_count(s.blob.len());
                 let mut sent = 0;
                 let reply = if s.head_sent {
                     let start = usize::from(s.next) * crate::plan_body_wire::CHUNK;
                     let end = (start + crate::plan_body_wire::CHUNK).min(s.blob.len());
-                    // The credit window: this chunk goes only while the seat's unacked chunks stay within it.
+                    // The credit window: this chunk goes only while the seat's owed chunks (of any read of this
+                    // connection) stay within it.
                     sent = end - start;
-                    if s.unacked + sent > PLAN_WINDOW_BYTES {
+                    if owed + sent > PLAN_WINDOW_BYTES {
                         break;
                     }
                     PlanBodyReply::Chunk { seq: s.seq, index: s.next, bytes: s.blob[start..end].to_vec() }
@@ -541,8 +546,11 @@ impl HostedServer {
                     s.head_sent = true;
                     continue;
                 }
+                let index = s.next;
                 s.next += 1;
-                s.unacked += sent;
+                let seq = s.seq;
+                seat.owed.push_back((seq, index, sent));
+                let Some(s) = seat.send.as_mut() else { break };
                 seat_chunks += 1;
                 host_chunks += 1;
                 if usize::from(s.next) == chunks {
