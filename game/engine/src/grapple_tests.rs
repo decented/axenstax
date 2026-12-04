@@ -1738,3 +1738,45 @@ fn an_anchor_inside_the_body_never_supports() {
     assert!(control >= 20, "the control fall is lethal ({control})");
     assert_eq!(hurt, control, "an anchor inside the body saved the fall");
 }
+
+// ── Fix round 7 (Codex S8g-1 recheck 6): the clearance walk sees shapes, not cells ──────────
+
+/// Recheck 6 (high): a rope through the EMPTY side of a lone cobblestone wall's cell is clear.
+/// Round 6's stone fixture with the wall at (1, 66, 0) in place of the stone, feet at
+/// (0.48, 64.06, 0.03): the rope crosses the cell below Z 0.21, the post starts at Z 0.25.
+#[test]
+fn a_rope_past_a_wall_post_through_its_empty_side_supports() {
+    let wall = [(IVec3::new(2, 71, 0), block::STONE), (IVec3::new(1, 66, 0), block::COBBLESTONE_WALL)];
+    let (hurt, control) = recheck5_shot(Vec3::new(0.48, 64.06, 0.03), &wall, IVec3::new(2, 71, 0), 3);
+    assert!(control >= 20, "the control fall is lethal ({control})");
+    assert_eq!(hurt, 0, "a clear, steep rope beside a wall post saved nothing");
+}
+
+/// Recheck 6, the control: a rope straight up through the wall's post supports nothing, and
+/// the same rope with no wall does. Feet at (1.5, 64.06, 0.5) under the bottom face of
+/// (1, 71, 0), terminal speed, 40 banked, a rope with 0.1 of slack.
+#[test]
+fn a_rope_through_a_wall_post_never_supports() {
+    let fall = |with_wall: bool| {
+        let (mut w, r) = floored();
+        w.set_block(1, 71, 0, block::STONE);
+        if with_wall {
+            w.set_block(1, 66, 0, block::COBBLESTONE_WALL);
+        }
+        let mut p = Player::new(Vec3::new(1.5, 64.06, 0.5));
+        p.velocity = Vec3::new(0.0, -TERMINAL, 0.0);
+        p.fall_distance = 40.0;
+        // 0.1 of slack: it reaches the floor (0.06 below) on the step the rope pulls.
+        p.rope = Some(rope_down(&p, IVec3::new(1, 71, 0), 0.1));
+        for _ in 0..4 {
+            if p.on_ground {
+                break;
+            }
+            step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+        }
+        assert!(p.on_ground, "landed");
+        landing_damage(&mut p)
+    };
+    assert_eq!(fall(false), 0, "the open rope supports");
+    assert!(fall(true) >= 20, "a rope through the wall's post saved the fall");
+}
