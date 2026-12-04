@@ -185,6 +185,23 @@ fn handover_frozen_guest_flood_is_bounded_and_kicked_at_release() {
     assert_eq!(hs.handover_test_deferred_overflow(), 0);
 }
 
+/// Tier 3 S6b-1 fix round 3 (recheck minor) — a guest's late Plan ack during the freeze is absorbed by the guest
+/// fill as the recipient's is: no gameplay, so it never waits in the guest's bounded queue, and its credit comes
+/// back.
+#[test]
+fn handover_frozen_guest_plan_ack_is_absorbed() {
+    let (mut hs, mut host) = start_prepared_lent("handover-guest-plan-ack");
+    let (_client, slot, generation, key) = signed_join_lent(&mut hs, &mut host, [0x5a; 32]);
+    let (guest, guest_slot, _, _) = signed_join_lent(&mut hs, &mut host, [0x5b; 32]);
+    let _lease = hs.handover_bind(slot, generation, key, T).unwrap();
+    hs.handover_freeze(None).unwrap();
+    let ack = crate::plan_body_wire::PlanBodyAck { seq: 1, index: 0 };
+    guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanBody, &ack));
+    hs.handover_take_frames().unwrap();
+    assert_eq!(hs.handover_test_inbound_packets(guest_slot).count(), 0, "the guest's late ack was absorbed");
+    hs.handover_release();
+}
+
 /// A world frozen for a handover releases nobody; a policy change made
 /// meanwhile lands on the first tick after the freeze ends.
 #[test]
@@ -2513,6 +2530,61 @@ mod session {
             assert!(std::time::Instant::now() < deadline, "the import never activated after the Cancel");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+    }
+
+    /// Tier 3 S6b-1 fix round (B4-B9 review, finding 9; O6) — a real handover and promotion: the source world's
+    /// `refused-marks.txt` is the source operator's own policy and is not carried. The import is promoted into a
+    /// worlds folder by the real promotion, and the promoted world has no list (so it refuses nothing until its
+    /// new operator writes one), while the source's file stays where it was.
+    #[test]
+    fn handover_a_promoted_world_carries_no_refused_marks_list() {
+        use crate::handover::live::resumer::Resumer;
+        let refused = crate::plan_mark::MarkKey([0x52; 32]);
+        let line = format!("{}\n", hex::encode(refused.0));
+        let mut p = pair_planted("o6-promote", 1, |w| std::fs::write(crate::refused_marks::path(w), &line).unwrap()).expect("eligible");
+        consent(&mut p);
+        offer(&mut p, &seat0());
+        stream(&mut p, 10_000);
+        assert_eq!(p.src.stage(), SourceStage::ReadyVerified);
+        let t = p.src.transfer();
+        drive(&mut p, SourceStage::Retired);
+        assert_eq!(p.src.stage(), SourceStage::Retired);
+        let working = p.dst.as_ref().unwrap().checkpoint().unwrap().working_world();
+        assert!(!crate::refused_marks::path(&working).exists(), "the import holds no refused list");
+        // Activation as the rig reaches it: the session is let go after the ack and the resumer finishes it.
+        p.dst.as_mut().unwrap().abort("cancel");
+        assert!(p.src.hand_publication(&Resumer::new(FAST)), "the publication wasn't taken");
+        let recipient = Resumer::new(FAST);
+        assert_eq!(recipient.resume_imports(&p.dir.0.join("imports"), dst_install()), 1);
+        let store = crate::handover::live::authority::store(&working).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while store.read(MarkerKind::Activated, t).unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the import never activated");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while recipient.holds_import(t) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // The session lets go of the import's lock as the lobby's does when it closes.
+        drop(p.dst.take());
+        let worlds = p.dir.0.join("promoted-worlds");
+        std::fs::create_dir_all(&worlds).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let promoted = loop {
+            let promoted = crate::handover::live::promote::promote_activated_imports(&p.dir.0.join("imports"), &worlds);
+            if !promoted.held || std::time::Instant::now() > deadline {
+                break promoted;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(promoted.moved.len(), 1, "the real promotion moved the import: {promoted:?}");
+        let world = worlds.join(&promoted.moved[0]);
+        assert!(world.join("world.dat").is_file(), "a promoted world");
+        assert!(!crate::refused_marks::path(&world).exists(), "the source's refused list did not follow the world");
+        let list = crate::refused_marks::read(&crate::refused_marks::path(&world)).expect("a missing list reads as empty");
+        assert!(!list.refuses_key(&refused), "the promoted world refuses nothing of its own");
+        assert!(crate::refused_marks::path(&p.dir.0.join("world")).is_file(), "the source keeps its own list");
     }
 
     /// CP13b (D2) (C)/(D): the source aborts after disclosing the bearer

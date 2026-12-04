@@ -108,6 +108,10 @@ pub fn apply(
                     {
                         s.item = Item::Plan(body.clone());
                     } else if let Some(body) = crate::plan_store::resolve(marker) {
+                        // Tier 3 S6b-1 fix round 2: a Plan in the bag settles a take of it left pinned as sent
+                        // (it was paid for): its body is held for good.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        crate::plan_store::settle_present(marker);
                         s.item = Item::Plan(body);
                     } else {
                         log::warn!("Inventory sync received a Plan marker without a local body");

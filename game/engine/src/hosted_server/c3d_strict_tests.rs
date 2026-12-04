@@ -296,7 +296,7 @@ pub(super) fn arm(sp: &mut crate::server::ServerPlayer) -> crate::crafting::Tool
     tool
 }
 
-fn outcomes(client: &ChannelClientTransport) -> (Vec<protocol::ItemActionOutcomePacket>, super::c3d_tests::Heard) {
+pub(super) fn outcomes(client: &ChannelClientTransport) -> (Vec<protocol::ItemActionOutcomePacket>, super::c3d_tests::Heard) {
     let mut out = Vec::new();
     let mut heard = super::c3d_tests::Heard::default();
     while let Some(pkt) = client.try_recv_from_server() {

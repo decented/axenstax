@@ -636,9 +636,27 @@ pub enum PlaqueDialogOutcome {
 pub const TAKE_A_COPY: &str = "Take a copy";
 /// Drawn under the copy button in a window the mouse does not reach (any seat but 0): its own controller's A.
 pub const PRESS_A: &str = "Press A";
-/// The joined seat's small plaque window (decision 10), its two lines.
+/// The joined seat's small plaque window (decision 10), its two lines. Native only (fix round, B4-B9 review: the
+/// web joins nobody, so none of the joined window is in its bundle).
+#[cfg(not(target_arch = "wasm32"))]
 pub const JOINED_KEPT_ON_HOST: &str = "This plaque's history is kept on its host.";
+#[cfg(not(target_arch = "wasm32"))]
 pub const JOINED_COPIES_ON_HOST: &str = "Copies are taken on the host's own screen for now.";
+/// Tier 3 S6b-1 (B8) — a joined Mirror seat's button while its read or take is open.
+#[cfg(not(target_arch = "wasm32"))]
+pub const TAKING_A_COPY: &str = "Taking a copy...";
+
+/// Tier 3 S6b-1 (B8) — what a joined seat's plaque window offers: the host-only lines (a Strict seat, a seat
+/// other than seat 0), or seat 0's button with its price line (the host's quote once a head has arrived, the
+/// seat's own guess before), why it cannot be pressed now, and the last read's or take's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(not(target_arch = "wasm32"))]
+pub enum JoinedCopy {
+    HostOnly,
+    Button { free: bool, blocked: Option<&'static str>, said: Option<&'static str> },
+    /// Nothing until the personal window is ready and no pack action is held.
+    Waiting,
+}
 /// The plaque window's title.
 pub const PLAQUE_TITLE: &str = "Architect's Plaque";
 
@@ -1047,10 +1065,12 @@ fn draw_lineage(
 /// The joined seat's small plaque window (decision 10): never the lineage dialog, since a joiner's own
 /// plaque rows are generated guesses the host does not correct. The title, two lines and Close; no
 /// button, and nothing in it reaches a copy. Laid out as the plaque window is; the pointer is seat 0's.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn show_joined_plaque_window(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
+    offer: JoinedCopy,
 ) -> (PlaqueDialogOutcome, PlaqueRects) {
     let pointer = player_index == 0;
     let (centre, seat) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
@@ -1072,7 +1092,32 @@ pub fn show_joined_plaque_window(
             ui.set_max_width(content_w);
             ui.vertical_centered(|ui| {
                 ui.label(JOINED_KEPT_ON_HOST);
-                ui.label(JOINED_COPIES_ON_HOST);
+                match offer {
+                    JoinedCopy::HostOnly => {
+                        ui.label(JOINED_COPIES_ON_HOST);
+                    }
+                    JoinedCopy::Waiting => {}
+                    JoinedCopy::Button { free, blocked, said } => {
+                        ui.add_space(6.0);
+                        let text = if blocked == Some(TAKING_A_COPY) { TAKING_A_COPY } else { TAKE_A_COPY };
+                        let button = egui::Button::new(egui::RichText::new(text).size(15.0)).sense(sense);
+                        let resp = ui.add_enabled(blocked.is_none(), button);
+                        let price = if free { crate::plan_copy::FREE_HERE } else { crate::plan_copy::COSTS_ONE_PAPER };
+                        let line = blocked.filter(|b| *b != TAKING_A_COPY).or(said).unwrap_or(price);
+                        let price = ui.label(egui::RichText::new(line).size(12.0).color(egui::Color32::from_rgb(200, 200, 220))).rect;
+                        (rects.copy, rects.price) = (Some(resp.rect), Some(price));
+                        rects.painted = !ui.is_sizing_pass() && ui.is_visible();
+                        // Fix round (B4-B9 review; plan §5.1): the read is asked on the pointer's DOWN edge, once (a
+                        // press asks for the host's quote, it buys nothing); the release that follows asks nothing.
+                        let down_now = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+                        if pointer && blocked.is_none() && rects.painted && down_now && (resp.is_pointer_button_down_on() || resp.clicked()) {
+                            outcome = PlaqueDialogOutcome::TakeCopy(crate::plan_copy::Shown { marker: [0; 32], mark: None, free });
+                        }
+                        if !pointer {
+                            ui.label(egui::RichText::new(PRESS_A).size(12.0).italics().weak());
+                        }
+                    }
+                }
                 ui.add_space(8.0);
                 let close = ui.add(egui::Button::new("Close").sense(sense));
                 rects.close = Some(close.rect);
@@ -1651,6 +1696,27 @@ mod tests {
         }
     }
 
+    /// Fix round (B4-B9 review; plan §5.1) — the joined button acts on the pointer's DOWN edge (a read is asked
+    /// the frame the press lands on the button), once: the release that follows asks nothing more.
+    #[test]
+    fn the_joined_button_reads_on_the_down_edge_once() {
+        let ctx = egui::Context::default();
+        let full = crate::screen::ViewportRect::full(1280, 720);
+        let offer = JoinedCopy::Button { free: false, blocked: None, said: None };
+        let mut rects = PlaqueRects::default();
+        for _ in 0..4 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| rects = show_joined_plaque_window(ctx, &full, 0, offer).1);
+        }
+        let p = rects.copy.expect("the button").center();
+        let button = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let mut outcomes = Vec::new();
+        for ev in [vec![egui::Event::PointerMoved(p)], vec![egui::Event::PointerMoved(p), button(true)], vec![egui::Event::PointerMoved(p), button(false)], vec![]] {
+            let _ = ctx.run(egui::RawInput { events: ev, ..Default::default() }, |ctx| outcomes.push(show_joined_plaque_window(ctx, &full, 0, offer).0));
+        }
+        let takes: Vec<usize> = outcomes.iter().enumerate().filter(|(_, o)| matches!(o, PlaqueDialogOutcome::TakeCopy(_))).map(|(i, _)| i).collect();
+        assert_eq!(takes, vec![1], "one read, on the down frame: {outcomes:?}");
+    }
+
     /// Decision 10 — the joined seat's small window: its two lines and Close, no copy button; a pointer
     /// press where the button would be acts on nothing, and Close closes it.
     #[test]
@@ -1661,7 +1727,7 @@ mod tests {
         let mut out = PlaqueDialogOutcome::InProgress;
         let mut texts = Vec::new();
         for _ in 0..3 {
-            let o = ctx.run(egui::RawInput::default(), |ctx| (out, rects) = show_joined_plaque_window(ctx, &full, 0));
+            let o = ctx.run(egui::RawInput::default(), |ctx| (out, rects) = show_joined_plaque_window(ctx, &full, 0, JoinedCopy::HostOnly));
             texts = o.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::Text(t) => Some(t.galley.text().to_string()), _ => None }).collect::<Vec<_>>();
         }
         assert_eq!(out, PlaqueDialogOutcome::InProgress);
@@ -1672,7 +1738,7 @@ mod tests {
         let mut closed = false;
         for pressed in [true, false] {
             let ev = vec![egui::Event::PointerMoved(c), egui::Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }];
-            let _ = ctx.run(egui::RawInput { events: ev, ..Default::default() }, |ctx| closed |= show_joined_plaque_window(ctx, &full, 0).0 == PlaqueDialogOutcome::Closed);
+            let _ = ctx.run(egui::RawInput { events: ev, ..Default::default() }, |ctx| closed |= show_joined_plaque_window(ctx, &full, 0, JoinedCopy::HostOnly).0 == PlaqueDialogOutcome::Closed);
         }
         assert!(closed, "Close closes it");
     }

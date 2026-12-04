@@ -670,6 +670,9 @@ impl crate::GameState {
         self.remote_mobs_clock = None;
         self.own_health.reset();
         self.joiner_actions.clear();
+        // Tier 3 S6b-1 fix round (B4-B9 review): a joined Plan copy's records end with the connection.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_takes.end_connection();
         self.sent_uses.clear();
         self.remote_players.clear();
         self.remote_swing.clear();

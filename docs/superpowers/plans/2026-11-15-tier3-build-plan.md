@@ -1239,7 +1239,7 @@ test kills, logged.
 The evidence files and review files this section names (`s6-evidence.md`, `s6-evidence-2.md`, `s6-evidence-3.md`,
 `reviews/…`) are the build's working notes and are not in the repository.
 
-**Status (2026-11-25): S6a is BUILT on branch `tier3-s6`; S6b is not built.** What S6a did, and where the code differs
+**Status (2026-12-04): S6a is BUILT (`tier3-s6`); S6b-1, a joined seat's copy, is BUILT on branch `tier3-s6b1` (see "S6b-1 as built" before the S6b sketch); S6b-2 is not built.** What S6a did, and where the code differs
 from the text below, is in "As built (S6a)" after the S6a tests. The text below is the plan as reviewed
 (2026-11-23, revision 33, REVIEWED); where the two differ, "As built (S6a)" wins.
 
@@ -2184,6 +2184,42 @@ The global "web taster" line (Global constraints) already names S6b, not S6, and
 **Checks the steps ran** (filters, clippy `-D warnings`, the wasm `cargo check --lib`, local GPU tests by name, and one
 mutation per new rule, each killed): in the step notes, which are working notes and not in the repository. The merge's
 `./check.sh` and the owner's session are separate from them.
+
+#### S6b-1 as built (2026-12-04, branch `tier3-s6b1`, protocol 111)
+
+S6b is split. **S6b-1** is a joined Mirror seat 0's unmarked copy; **S6b-2** is uploads, a joiner's auto-build and
+marked joined copies. The sketch's "carrier first" order is superseded (owner, 2026-12-03): the take is one numbered
+window event plus the grant at the next one, so no new carrier was needed. Plan: `s6b1-plan-final.md` (working notes,
+not in the repository). Wire: Spec 04 §4.2j; window: Spec 05 §16.13; limits: B §10.
+
+| Allocation | Value |
+|---|---|
+| Protocol | 111 |
+| Packet | 81 `PlanBody` (request 16 bytes, ack 6 bytes, told apart by length; head, chunk, none) |
+| `ItemAction` | 17 `PlanCopy` |
+| `ItemNote` | 34 `LookAgain` |
+| Save | none (nothing of a read, offer or record is saved) |
+
+Constants: `CHUNK` 16 384, `MAX_BODY` 1 MiB, `MAX_CHUNKS` 64, `PLAN_WINDOW_BYTES` two chunks, `QUEUE_HEADROOM` 256 KiB,
+`HOST_BYTES_IN_FLIGHT` 2 MiB, `SEAT_CHUNKS_PER_TICK` 4, `HOST_CHUNKS_PER_TICK` 8, `PREPARE_PER_TICK` 1, `READS_DEEP`
+6, `READ_REFILL_TICKS` 200, `SEND_DEADLINE_TICKS` and `OFFER_LIFE_TICKS` 600, `CHUNK_GAP_TICKS` 200,
+`READ_TIMEOUT_TICKS` 600, `MAX_LAPSED_RECORDS` 4, `MAX_SENT_PINS` 8, `COPY_RECORD_TICKS` 1 200 (fix round 2: `MAX_UNCONFIRMED_BODIES` is gone).
+
+Where the build differs from its plan:
+1. Transports that cannot tell their queue (the in-process channel, Fray) are paced by the credit window and the
+   per-tick caps; a Keep's pipe reports its one shared queue. QUIC and WebSocket report theirs.
+2. The host budget test uses six readers (six bodies already pass 2 MiB), not 64.
+3. `TooLarge` is tested at unit level with injected limits and with a fixture whose canonical copy outgrows a kept
+   body under 1 MiB.
+4. The handover freeze is tested directly and through a lent world.
+5. Any new read spends the seat's offer, including one answered `Busy` or `NotNow`.
+6. A new life ends a send or offer with `None { NotNow }`; a new connection drops it without a word.
+7. Protocol pins outside the slice's own tests (and the park goldens) moved to 111.
+8. The Codex review of B1 to B3 added: the two-chunk credit window with a 6-byte ack (owner, 2026-12-04, instead of
+   a Fray queue accessor, which stays later hardening and an owner call); the freeze keeping read numbers and
+   buckets; a held refusal for the current read only; the WebSocket writer giving back a dropped frame's charge; a
+   rebound plaque judged by canonical marker and a free quote rechecked each tick and at the take; and the encoded
+   size bounded before encoding.
 
 #### S6b sketch: the exchange carrier, a joined seat's copy, uploads, a joiner's auto-build (needs its own evidence pass and review)
 

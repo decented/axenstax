@@ -183,6 +183,11 @@ pub enum ItemNote {
     /// names no present guest now. The one note: "That traveller isn't here now.". It is shown in
     /// the Hearth window, not as a toast.
     NoSuchGuest = 33,
+    /// Tier 3 S6b-1 (v111) — a `PlanCopy` refused because it no longer matches what the read showed:
+    /// no live offer for it (none, spent, too old, another attachment or life), the plaque or its Plan
+    /// changed, or the price rose. Nothing is paid. Shown in the plaque window ("This changed while
+    /// you were looking. Look again."), not as a toast.
+    LookAgain = 34,
 }
 
 impl ItemNote {
@@ -227,6 +232,7 @@ impl ItemNote {
             31 => NeedsFood,
             32 => FeastedToday,
             33 => NoSuchGuest,
+            34 => LookAgain,
             _ => None,
         }
     }
@@ -235,7 +241,7 @@ impl ItemNote {
     pub fn toast(self) -> Option<&'static str> {
         use ItemNote::*;
         match self {
-            None | NotNow | TooSoon | NothingToTake | NoAmmo | NoLine | NoSuchGuest => Option::None,
+            None | NotNow | TooSoon | NothingToTake | NoAmmo | NoLine | NoSuchGuest | LookAgain => Option::None,
             NotHungry => Some("You're not hungry."),
             NotFood => Some("You can't eat that."),
             NotNight => Some("You can only sleep at night."),
@@ -821,6 +827,7 @@ mod tests {
             ItemNote::NeedsFood,
             ItemNote::FeastedToday,
             ItemNote::NoSuchGuest,
+            ItemNote::LookAgain,
         ] {
             assert_eq!(ItemNote::from_wire(n.to_wire()), n);
         }
@@ -830,7 +837,10 @@ mod tests {
         // Tier 3 S2 (v103) — the Welcome's one refusal follows FeastedToday; it has no toast (the Hearth window shows it).
         assert_eq!(ItemNote::NoSuchGuest.to_wire(), 33);
         assert_eq!(ItemNote::NoSuchGuest.toast(), None);
-        assert_eq!(ItemNote::from_wire(34), ItemNote::None);
+        // Tier 3 S6b-1 (v111) — a Plan copy's "Look again" follows it; shown in the plaque window.
+        assert_eq!(ItemNote::LookAgain.to_wire(), 34);
+        assert_eq!(ItemNote::LookAgain.toast(), None);
+        assert_eq!(ItemNote::from_wire(35), ItemNote::None);
         // C3c-2 (v81) — the use-request codes follow InventoryFull, in order.
         assert_eq!(ItemNote::NoAmmo.to_wire(), 19);
         assert_eq!(ItemNote::NotDryEnough.to_wire(), 26);

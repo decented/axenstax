@@ -19,6 +19,9 @@ mod quest;
 #[path = "remote_client_personal_control.rs"]
 pub(crate) mod personal_control;
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "remote_client_plan.rs"]
+mod plan_read;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "remote_client_park.rs"]
 mod park_control;
 #[cfg(not(target_arch = "wasm32"))]
@@ -545,6 +548,14 @@ pub struct RemoteClient {
     /// Test-only: the `HearthReply` packets this client has taken in, whatever they said.
     #[cfg(test)]
     hearth_replies_seen: u32,
+    /// Tier 3 S6b-1 (B5) — this connection's read of a plaque's Plan (`plan_copy_client`). Part of the
+    /// connection: a new one starts with no read. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    plan_read: crate::plan_copy_client::PlanReadClient,
+    /// Tier 3 S6b-1 fix round (B4-B9 review) — this connection's number in this process: a joined Plan copy's
+    /// record belongs to the connection it was sent on (`plan_take_client`). Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    connection_serial: u64,
     pub state: ConnectionState,
     /// The sequence number (`InputPacket.tick`) the NEXT input goes out with:
     /// 1, 2, 3… per connection. The ONE input counter of a joined session —
@@ -1054,6 +1065,10 @@ impl RemoteClient {
             hearth: Default::default(),
             #[cfg(test)]
             hearth_replies_seen: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_read: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            connection_serial: plan_read::next_connection_serial(),
             pending_joined_world: None,
             join: JoinFlow::Sent,
             roster: HashMap::new(),
@@ -1155,6 +1170,10 @@ impl RemoteClient {
             hearth: Default::default(),
             #[cfg(test)]
             hearth_replies_seen: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_read: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            connection_serial: plan_read::next_connection_serial(),
             pending_joined_world: None,
             join: JoinFlow::AwaitingChallenge { base, driver: Some(driver) },
             roster: HashMap::new(),
@@ -1462,6 +1481,9 @@ impl RemoteClient {
                                             _ => crate::survival::DamageCause::Generic,
                                         };
                                         self.pending_life_events.push(OwnLifeEvent::Died(cause));
+                                        // Tier 3 S6b-1 (B5): the seat's own death drops its Plan read.
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        self.plan_read.cancel();
                                         changed = true;
                                     }
                                 }
@@ -1862,6 +1884,17 @@ impl RemoteClient {
                                 self.hearth.receive(reply, self.tick, place) != crate::hearth_wire::Received::Ignored
                             }
                         {
+                            changed = true;
+                        }
+                    }
+                    // Tier 3 S6b-1 (B5): a reply to this connection's Plan read; each chunk taken whole and in
+                    // order is acked at once (the host's credit window). Native only.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    PacketType::PlanBody => {
+                        if let Ok(reply) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyReply>(payload) {
+                            if let Some(ack) = self.plan_read.receive(reply, self.tick) {
+                                self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanBody, &ack));
+                            }
                             changed = true;
                         }
                     }

@@ -261,6 +261,12 @@ impl HostedServer {
         true
     }
 
+    /// Tier 3 S6b-1 (O1) — a Strict seat's typed `PlanCopy`: copies are taken by Mirror seats only, so it is
+    /// refused as a world fact (`NotHere`) and the seat stays.
+    pub(super) fn serve_strict_plan_copy(&mut self, i: usize, action: ActionHeader, req: &protocol::ItemActionPacket) -> bool {
+        self.refuse_item_world_fact(i, action, req, ItemNote::NotHere)
+    }
+
     /// A world fact refuses joiner `i`'s eat or give: Mirror's
     /// `ItemActionOutcome { accepted: false, note }`, then the `Refused` row
     /// alone, uncorrected (the client predicted nothing).

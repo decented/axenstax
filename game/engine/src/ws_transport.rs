@@ -39,15 +39,50 @@ pub const DEFAULT_WS_PORT: u16 = 6767;
 /// tasks live on the accept thread's runtime; this struct holds only the
 /// channel ends the (synchronous) game loop polls.
 pub struct WebSocketServerTransport {
-    outbound: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    outbound: tokio::sync::mpsc::UnboundedSender<Charged>,
     inbound: mpsc::Receiver<Packet>,
     /// Set by the reader task once the socket is gone.
     closed: Arc<AtomicBool>,
+    /// Tier 3 S6b-1 — bytes queued for the writer and not yet taken by it (as QUIC's `queued`): added at
+    /// enqueue, taken off when the writer dequeues the frame. Paces Plan bodies only; closes nothing.
+    queued: Arc<AtomicUsize>,
+}
+
+/// Tier 3 S6b-1 fix round (B4-B9 review) — a frame on its way to the writer, holding its charge on the queue
+/// count: the charge comes off when the frame is dropped, wherever that is (taken by the writer, refused by a
+/// closed queue, or still in the queue when the writer's end goes), so no race between a send and the writer
+/// failing can leave a charge for a frame nobody will write.
+struct Charged {
+    data: Vec<u8>,
+    charge: usize,
+    queued: Arc<AtomicUsize>,
+}
+
+impl Charged {
+    fn new(data: Vec<u8>, queued: &Arc<AtomicUsize>) -> Charged {
+        queued.fetch_add(data.len(), Ordering::Relaxed);
+        Charged { charge: data.len(), data, queued: queued.clone() }
+    }
+
+    /// The bytes, the charge given back as the writer takes them.
+    fn take(mut self) -> Vec<u8> {
+        std::mem::take(&mut self.data)
+    }
+}
+
+impl Drop for Charged {
+    fn drop(&mut self) {
+        self.queued.fetch_sub(self.charge, Ordering::Relaxed);
+    }
 }
 
 impl ServerTransport for WebSocketServerTransport {
     fn send_to_client(&self, data: &[u8]) {
-        let _ = self.outbound.send(data.to_vec());
+        // A refused send hands the frame back, and dropping it gives its charge back.
+        let _ = self.outbound.send(Charged::new(data.to_vec(), &self.queued));
+    }
+    fn queued_bytes(&self) -> Option<usize> {
+        Some(self.queued.load(Ordering::Relaxed))
     }
     fn try_recv_from_client(&self) -> Option<Packet> {
         self.inbound.try_recv().ok()
@@ -96,6 +131,27 @@ impl ClientTransport for WebSocketClientTransport {
 
 // ─────────────────────────────── bridges ────────────────────────────────────
 
+/// The server-side writer: each queued frame onto `sink`, its charge taken off `queued` as it is taken from the
+/// queue. `Some(sink)` once the game side let go (the caller closes it); `None` when the socket failed.
+async fn write_out<S>(mut sink: S, mut out_rx: tokio::sync::mpsc::UnboundedReceiver<Charged>) -> Option<S>
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    while let Some(frame) = out_rx.recv().await {
+        let data = frame.take();
+        // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
+        if sink.send(Message::Binary(data.into())).await.is_err() {
+            // The socket is gone (Codex review of B1 to B3, fix 4): nothing queued will be written. Closing and
+            // dropping the queue drops every frame in it, each giving its charge back; a send that lands after
+            // the close is refused and its frame dropped the same way (fix round, B4-B9 review).
+            out_rx.close();
+            while out_rx.try_recv().is_ok() {}
+            return None;
+        }
+    }
+    Some(sink)
+}
+
 /// Bridge an accepted server-side WebSocket into a `ServerTransport`. Spawns a
 /// reader task (socket → inbound mpsc) and a writer task (outbound mpsc →
 /// socket) on the CURRENT tokio runtime. On close/error the reader injects a
@@ -104,22 +160,19 @@ fn bridge_ws_server<S>(ws: tokio_tungstenite::WebSocketStream<S>) -> WebSocketSe
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<Charged>();
     let (in_tx, in_rx) = mpsc::channel::<Packet>();
-    let (mut sink, mut stream) = ws.split();
+    let (sink, mut stream) = ws.split();
     let closed = Arc::new(AtomicBool::new(false));
     let closed_reader = closed.clone();
+    let queued = Arc::new(AtomicUsize::new(0));
 
     // Writer: drain the outbound queue onto the socket. When the game side
     // drops the transport (slot freed), flush and send a Close frame.
     tokio::spawn(async move {
-        while let Some(data) = out_rx.recv().await {
-            // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
-            if sink.send(Message::Binary(data.into())).await.is_err() {
-                return;
-            }
+        if let Some(mut sink) = write_out(sink, out_rx).await {
+            let _ = sink.close().await;
         }
-        let _ = sink.close().await;
     });
 
     // Reader: socket → inbound queue; synthesize a Disconnect on close.
@@ -143,7 +196,7 @@ where
         let _ = in_tx.send(dc);
     });
 
-    WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed }
+    WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed, queued }
 }
 
 /// The accept-side WebSocket limits: one message (and one frame) is at most
@@ -315,6 +368,28 @@ pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
 #[cfg(test)]
 mod tests {
     use crate::hosted_server::{HostedServer, RemoteTransport};
+
+    /// Codex review of B1 to B3, fix 4: a socket that fails gives back the charge of the frame it failed on
+    /// and of every frame still queued behind it, and a frame queued after it is refused (its charge given
+    /// back by `send_to_client`), so the count is the bytes that can still be written: none.
+    #[test]
+    fn a_writer_that_fails_gives_back_the_charge_of_every_frame_it_drops() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<super::Charged>();
+        let queued = Arc::new(AtomicUsize::new(0));
+        for n in [10, 200, 3_000] {
+            assert!(tx.send(super::Charged::new(vec![0; n], &queued)).is_ok());
+        }
+        assert_eq!(queued.load(Ordering::Relaxed), 3_210);
+        let gone = futures_util::sink::unfold((), |(), _m: super::Message| async { Err::<(), &str>("the socket is gone") });
+        let out = rt.block_on(super::write_out(Box::pin(gone), rx));
+        assert!(out.is_none(), "the writer ended on the failure");
+        assert_eq!(queued.load(Ordering::Relaxed), 0, "no charge is left for a frame that will never be written");
+        assert!(tx.send(super::Charged::new(vec![1], &queued)).is_err(), "nothing more is taken");
+        assert_eq!(queued.load(Ordering::Relaxed), 0, "and the refused frame's charge came back");
+    }
     use crate::remote_client::{ConnectionState, RemoteClient};
     use std::time::Duration;
 
@@ -375,6 +450,110 @@ mod tests {
             Some(seed),
             "WebSocket client must reach Connected with the server's REAL seed (G3)"
         );
+    }
+
+    /// Tier 3 S6b-1 (B2, W rig) — a server-side WebSocket transport on loopback and the address it serves.
+    fn accepted(rt: &tokio::runtime::Runtime, listener: tokio::net::TcpListener) -> super::WebSocketServerTransport {
+        rt.block_on(async move {
+            let (stream, _) = listener.accept().await.expect("a connection");
+            let ws = tokio_tungstenite::accept_async_with_config(stream, Some(super::server_ws_config())).await.expect("the upgrade");
+            super::bridge_ws_server(ws)
+        })
+    }
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    }
+
+    fn wait_until(mut f: impl FnMut() -> bool) -> bool {
+        for _ in 0..500 {
+            if f() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// Tier 3 S6b-1 (B2) — the WebSocket transport counts what it holds queued, as QUIC does: the count rises at
+    /// enqueue and falls as the writer takes each frame, back to nothing once a reading client has had them all.
+    #[test]
+    fn the_websocket_queue_count_falls_as_frames_leave() {
+        use crate::transport::{ClientTransport, ServerTransport};
+        let rt = rt();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = super::connect_ws(&format!("ws://{addr}")).expect("a client");
+        let server = accepted(&rt, listener);
+        assert_eq!(server.queued_bytes(), Some(0), "nothing queued yet");
+        let frame = vec![7u8; 10_000];
+        for _ in 0..200 {
+            server.send_to_client(&frame);
+        }
+        let mut got = 0;
+        assert!(
+            wait_until(|| {
+                while client.try_recv_from_server().is_some() {
+                    got += 1;
+                }
+                got == 200
+            }),
+            "the client had them all ({got})"
+        );
+        assert!(wait_until(|| server.queued_bytes() == Some(0)), "the count is back to nothing: {:?}", server.queued_bytes());
+        drop(server);
+        drop(rt);
+    }
+
+    /// Tier 3 S6b-1 (B2, round 2 fix 1) — a client that stops reading builds up a count the Plan body's pacing
+    /// reads, and the transport does NOT disconnect it on that count (no all-traffic bound on WebSocket).
+    #[test]
+    fn a_websocket_client_that_stops_reading_builds_a_count_and_is_not_disconnected() {
+        use crate::transport::ServerTransport;
+        let rt = rt();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connect = rt.spawn(async move {
+            let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            tokio_tungstenite::client_async(format!("ws://{addr}"), tcp).await.unwrap().0
+        });
+        let server = accepted(&rt, listener);
+        // Held, never read.
+        let _silent = rt.block_on(connect).unwrap();
+        let frame = vec![9u8; 10_000];
+        let total = 4 * crate::network::MAX_OUTBOUND_QUEUE_BYTES;
+        for _ in 0..total / frame.len() {
+            server.send_to_client(&frame);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let queued = server.queued_bytes().expect("a WebSocket counts");
+        assert!(queued > crate::network::MAX_OUTBOUND_QUEUE_BYTES, "most of it waits: {queued}");
+        assert!(queued <= total, "never more than was sent: {queued}");
+        assert!(!server.is_closed(), "the count closes nothing");
+        drop(server);
+        drop(rt);
+    }
+
+    /// Fix round (B4-B9 review) — a frame the writer never takes gives its charge back whenever it is dropped:
+    /// frames left in the queue when the writer's end goes (the race where a send lands after the writer's last
+    /// look), and a send after that. The count never keeps a frame nobody will write.
+    #[test]
+    fn frames_the_writer_never_takes_give_their_charge_back() {
+        use crate::transport::ServerTransport;
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        use std::sync::Arc;
+        let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_in_tx, in_rx) = std::sync::mpsc::channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let t = super::WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed: Arc::new(AtomicBool::new(false)), queued };
+        for _ in 0..3 {
+            t.send_to_client(&[1; 100]);
+        }
+        assert_eq!(t.queued_bytes(), Some(300));
+        drop(out_rx);
+        assert_eq!(t.queued_bytes(), Some(0), "the frames left in the dropped queue gave their charge back");
+        t.send_to_client(&[1; 50]);
+        assert_eq!(t.queued_bytes(), Some(0), "a send after the writer went is charged nothing");
     }
 
     /// Audit 2026-09-27: `accept_async` ran inline in the single accept loop

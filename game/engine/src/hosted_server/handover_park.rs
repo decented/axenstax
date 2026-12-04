@@ -38,6 +38,8 @@ impl HostedServer {
                     Some("the recipient's connection overflowed");
                 return Err("the recipient's connection overflowed");
             }
+            // Tier 3 S6b-1 fix round 2: a late Plan ack is no gameplay.
+            self.absorb_plan_acks(slot);
             self.handover_fill_guests(slot);
         }
         let mut out = Vec::new();

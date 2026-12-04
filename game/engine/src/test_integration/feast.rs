@@ -355,10 +355,11 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // plaque row (no block id) took it to revision 14, and its two Plan tables (fields 66, 67) to format 81,
     // protocol 108. S12a's Gate Arch and Signal Lamp (386, 387) took it to revision 15, and its lines (field
     // 68) to format 83, and S12a's one wire bump (J1b: the two blocks and packet 83) to protocol 109. S8a's
-    // Gas Works (388, device tag 18) took it to revision 16, format 84, protocol 110.
+    // Gas Works (388, device tag 18) took it to revision 16, format 84, protocol 110. S6b-1's packet 81
+    // (a joined seat's read of a plaque's Plan, no block id) took the wire to 111.
     assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 16);
     assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 84, "68 fields + layout revision 16");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 110, "Tier 3 S8a's Gas Works (110) above S12a's Gate (109)");
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 111, "Tier 3 S6b-1's PlanBody (111) above S8a's Gas Works (110)");
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

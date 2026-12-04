@@ -708,3 +708,22 @@ fn a_server_of_pipe_protocol_1_says_ready_as_it_always_did_and_refuses_a_pass() 
     assert!(frames_of(&capture, &out).is_empty());
     drop(joined);
 }
+
+/// Codex review of B1 to B3, fix 1: a peer's transport reports the pipe's shared queue (what every peer and the
+/// Keep's own frames have queued and the Keep has not read), so Plan bodies are held at its headroom.
+#[test]
+fn a_peer_transport_reports_the_pipes_shared_queue() {
+    let (open, gate) = mpsc::channel::<()>();
+    let out = spawn_writer_bounded(Blocked { gate, into: Capture::default() }, OUT_QUEUE_CAP).unwrap();
+    let (_a, one) = peer_pair(7, [4; 32], out.clone());
+    let (_b, two) = peer_pair(8, [4; 32], out.clone());
+    two.send_to_client(&[1; 400]);
+    two.send_to_client(&[1; 400]);
+    let queued = out.queued_bytes();
+    assert!(queued > 0);
+    assert_eq!(one.queued_bytes(), Some(queued), "the whole pipe's queue, whoever queued it");
+    assert_eq!(two.queued_bytes(), Some(queued));
+    drop(open);
+    assert!(out.flush(Duration::from_secs(10)));
+    assert_eq!(one.queued_bytes(), Some(0));
+}

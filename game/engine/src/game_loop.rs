@@ -17844,8 +17844,7 @@ impl super::GameState {
                         // the attribution dialog. Position is the
                         // world cell so the dialog can look up
                         // World::architect_plaques.
-                        self.players[pidx].pending_plaque =
-                            Some((pos[0], pos[1], pos[2]));
+                        self.players[pidx].open_plaque((pos[0], pos[1], pos[2]));
                         if pidx == 0 { self.release_cursor(); }
                         self.players[pidx].place_cooldown = 8;
                     } else if target_blk == block::VILLAGE_BELL {
@@ -24441,6 +24440,12 @@ impl super::GameState {
             self.handover_click = click.or(self.handover_click);
         }
 
+        // Tier 3 S6b-1 (B6) — a verified Plan copy's take, when it is ready. Fix round 2 (recheck): at the end of
+        // the frame, after the poll, the read's frame AND the frame's input (B, Escape, the pointer's Close in the
+        // drawn window), so a window closed in the very frame the last chunk arrived takes nothing.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_take_frame();
+
         // ── Toast notification ────────────────────────────────────────────────
         self.draw_toast();
 
@@ -24526,7 +24531,30 @@ impl super::GameState {
         #[cfg(not(target_arch = "wasm32"))]
         let mut pending_chat: Vec<crate::protocol::ChatDeliverPacket> = Vec::new();
         if let Some(ref mut client) = self.remote_client {
+            // Tier 3 S6b-1 fix round 2: what seat 0's window holds, so a Plan read's head is judged as it arrives.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = self.players.first() {
+                client.plan_read_mut().set_window(crate::plan_copy::paper_at(p).is_some(), p.inventory.free_slot_count() > 0);
+            }
             client.poll();
+            // Tier 3 S6b-1 (B5) — a Plan read lives only while seat 0's window is open at its plaque.
+            // Fix round (B4-B9 review): and only in the window opening it was made in.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let opening = client.plan_read().opening();
+                let window = self
+                    .players
+                    .first()
+                    .filter(|p| opening.is_none_or(|o| o == p.plaque_opening))
+                    .and_then(|p| p.pending_plaque)
+                    .map(|c| [c.0, c.1, c.2]);
+                client.plan_read_frame(window);
+                // Fix round (B4-B9 review; plan §5.2 step 2): once the head has come, a read the window cannot
+                // take (paid and no paper, no free bag slot) stops before the body streams.
+                if let Some(p) = self.players.first() {
+                    client.plan_read_mut().check_head(crate::plan_copy::paper_at(p).is_some(), p.inventory.free_slot_count() > 0);
+                }
+            }
             my_idx = client.player_index().unwrap_or(0);
             // Take queued data out of client (moves ownership, no borrow held)
             client_chunks = std::mem::take(&mut client.chunk_queue);
@@ -25106,7 +25134,7 @@ impl super::GameState {
     /// ([`crate::joiner_actions::UNTIL_SENT`]), when [`Self::flush_window_ops`]
     /// rebases it to the input after it, or until it is discarded unsent,
     /// which releases it.
-    fn request_input_seq(&self) -> u64 {
+    pub(crate) fn request_input_seq(&self) -> u64 {
         if self.edits_unsent() { crate::joiner_actions::UNTIL_SENT } else { self.next_input_seq() }
     }
 
@@ -26017,6 +26045,11 @@ impl super::GameState {
     /// health. An accepted sleep sets our spawn point at the bed. A refusal
     /// changes nothing and says why.
     fn apply_item_action_outcome(&mut self, out: &crate::protocol::ItemActionOutcomePacket) {
+        // Tier 3 S6b-1 (B6) — a Plan copy's answer is its record's, whether or not the ledger still holds it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.plan_take_outcome(out) {
+            return;
+        }
         let Some(request) = self.joiner_actions.take(out.seq) else {
             return;
         };
@@ -26551,14 +26584,20 @@ impl super::GameState {
                     {
                         continue;
                     }
-                    unfit.push(
-                        crate::remote_entities::apply_inventory_grant(
+                    // Tier 3 S6b-1 (B6) — the copy record's grant: its Plan from the record's body.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let taken = self.plan_take_grant(&grant);
+                    #[cfg(target_arch = "wasm32")]
+                    let taken: Option<u8> = None;
+                    unfit.push(match taken {
+                        Some(rest) => rest,
+                        None => crate::remote_entities::apply_inventory_grant(
                             &mut self.players[0].inventory,
                             &grant,
                             &self.registry,
                         )
                         .unwrap_or(0),
-                    );
+                    });
                     // C1 — a joiner's Satori is the server's roll, granted
                     // like any break drop: the routine pickup celebration
                     // plays here. (The Genesis Block is the host's world's
