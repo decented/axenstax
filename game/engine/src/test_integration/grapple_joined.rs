@@ -371,6 +371,9 @@ fn a_g_pressed_before_the_respawned_reply_waits_for_the_new_body() {
     let mut j = Joiner::join(&mut hs, ARENA, 0);
     let spawn = hs.server.players[j.slot].player.pos;
     hs.server.players[j.slot].spawn_pos = spawn;
+    // Keep inventory: the hook stays in the off-hand through the death (no Hearth here), so the
+    // only thing that can lose the shot is its epoch.
+    hs.server.world.keep_inventory = true;
     let epoch = hs.server.players[j.slot].body_epoch;
     hs.server.players[j.slot].combat.die(crate::survival::DamageCause::Generic);
     // A long death screen: every step ticks the death's fire wait out.
@@ -390,7 +393,15 @@ fn a_g_pressed_before_the_respawned_reply_waits_for_the_new_body() {
     assert_eq!(sp.body_epoch, epoch + 2, "death and respawn each fenced");
     assert_eq!(j.fires_sent.len(), 1, "once: {:?}", j.fires_sent);
     assert!(j.fires_sent.iter().all(|&(_, e)| e == sp.body_epoch), "the shot went out for the new body: {:?}", j.fires_sent);
-    assert_eq!(j.server_rope(&hs).map(|r| r.cell.z), Some(WALL_Z), "and hooked on the server");
+    assert_eq!(
+        j.server_rope(&hs).map(|r| r.cell.z),
+        Some(WALL_Z),
+        "and hooked on the server (at {}, yaw {}, off {:?}, eff {:?})",
+        sp.player.pos,
+        sp.yaw,
+        sp.offhand.as_ref().map(|s| s.item.clone()),
+        crate::window_events::effective_window(sp).offhand.map(|s| s.item)
+    );
 }
 
 /// A local let-go with the server's echo (built before it heard the release) in flight never

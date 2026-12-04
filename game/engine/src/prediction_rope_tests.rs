@@ -277,9 +277,16 @@ fn an_epoch_heard_seated_fences_the_old_inputs() {
         step_and_record(&mut pred, &mut body, &world, &pkt);
     }
     assert!(pred.hear_epoch(&echo_of(&body, 4, 3)));
+    // Inputs 1 and 2 were received before the fence; 3 and 4 after it, still authored for epoch 3,
+    // so the server's intake stripped theirs (review M3): no fire is held.
     let fires: Vec<_> = pred.sent.iter().map(|s| (s.seq, s.intent.grapple_fire)).collect();
-    assert_eq!(fires, vec![(1, false), (2, false), (3, true), (4, true)]);
+    assert_eq!(fires, vec![(1, false), (2, false), (3, false), (4, false)]);
+    // One authored for the new body keeps its fire.
+    let mut pkt = input(5, true, false);
+    pkt.body_epoch = 4;
+    step_and_record(&mut pred, &mut body, &world, &pkt);
     assert!(!pred.hear_epoch(&echo_of(&body, 4, 3)), "the same epoch again is no change");
+    assert!(pred.sent.back().is_some_and(|s| s.seq == 5 && s.intent.grapple_fire));
 }
 
 // ── §6 base, gaps, missing terrain ────────────────────────────────────────────────────
