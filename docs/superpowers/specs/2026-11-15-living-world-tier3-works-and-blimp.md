@@ -321,7 +321,19 @@ against the hard lines.
 - Villagers do not give keepsakes.
 
 ### 4.4 State
-`WorldSave` field 67, `works: Option<SavedWorks>`:
+**As built (S9-2, 2026-12-04).** The field is **69**, `works: Option<SavedWorksBlob>` (fields 67 and 68 went to Plan
+marks and Gates first), layout revision 17, footer 86 (Spec 02). It is one blob, the bincode of
+`SavedWorks { works: Vec<SavedWork> }` (`works::state`), capped at 1 MiB with a per-Work reservation, so no write
+sequence makes a field the next load drops. A row holds `id`, `place`, the Place's `incarnation`, `stone`, `stage`,
+`step`, `step_started_tick`, `started_day`, `finished_day`, `size`, `home_as`, `stage_anchor`, `stage_starter`, the
+hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), the working figures `laid`, `planted`, `grown` (never
+shown, never sent, not a score), `deeds`, `thanks` (no `from_name`), `ribbons` and `raisings`. Persons are `WorkKey`s
+(`Npub`, `Home`, `Someone`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field
+(setters become `Washed`; deeds, thanks, Ribbons, `home_as`, the starter and the figures go; an export writes Ribbon
+blocks as AIR), after which the plaque reads "Raised by the people of this place."; a handover's copy keeps npubs and
+makes `Home` into `Someone`. Garlands are Ribbons. The design text below is kept as written.
+
+`WorldSave` field 67 (as designed), `works: Option<SavedWorks>`:
 
 ```
 SavedWork { id: u8, place: PlaceKey, stone: (i32,i32,i32), stage: u8, step: u8, started_day: u32, finished_day: Option<u32>,

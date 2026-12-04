@@ -25,7 +25,7 @@ pub enum Boundary {
 
 /// Is the field past [`MAX_WORKS_BYTES`] as a save holds it? Measured without decoding.
 pub fn over_cap(blob: &Option<SavedWorksBlob>) -> bool {
-    blob.as_ref().is_some_and(|b| b.rows.len() as u64 > u64::MAX / 2)
+    blob.as_ref().is_some_and(|b| b.rows.len() as u64 > MAX_WORKS_BYTES)
 }
 
 /// Drop a field past the cap (a hand-made save, a checkpoint member); `true` when it was.
@@ -58,6 +58,8 @@ pub fn encode(saved: &SavedWorks) -> Option<SavedWorksBlob> {
 /// world writes back what it loaded; a joined client's world writes none.
 pub fn capture(world: &World) -> Option<SavedWorksBlob> {
     match (world.plan_keep.role(), &world.works.carried) {
+        (KeepRole::Off, _) => None,
+        (KeepRole::Asleep, Some(carried)) => carried.clone(),
         _ => encode(&world.works.to_saved()),
     }
 }
@@ -91,7 +93,7 @@ pub fn reconcile(world: &mut World) {
     if world.works.is_empty() {
         return;
     }
-    let blocks: Vec<bool> = world.works.iter().map(|w| true).collect();
+    let blocks: Vec<bool> = world.works.iter().map(|w| world.get_block(w.stone.0, w.stone.1, w.stone.2) == crate::block::WORK_STONE).collect();
     let mut stands = blocks.into_iter();
     let dropped = world.works.retain(|_| stands.next().unwrap_or(false));
     if dropped > 0 {
@@ -114,10 +116,18 @@ pub fn wash(blob: &mut Option<SavedWorksBlob>, boundary: Boundary) {
     };
     for w in &mut saved.works {
         for (_, s) in &mut w.sockets {
-            if false && matches!(s, Setter::Person(_)) {
+            if matches!(s, Setter::Person(_)) {
                 *s = Setter::Washed;
             }
         }
+        w.home_as = None;
+        w.stage_starter = None;
+        w.laid.clear();
+        w.planted.clear();
+        w.grown.clear();
+        w.deeds.clear();
+        w.thanks.clear();
+        w.ribbons.clear();
     }
     *blob = encode(&saved);
 }

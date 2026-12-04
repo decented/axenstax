@@ -105,7 +105,8 @@ pub fn pack_world_for_export(
 ) -> Result<Vec<u8>, String> {
     let shared = crate::world_export::scrub_for_export(meta, &mut save)?;
     // Tier 3 S9-2 (owner call 4) — a Ribbon is a person's thanks: an export carries none, its block nor its meta.
-    pack_world_within(&shared, &save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::AsTheyAre)
+    save.block_meta.retain(|&(x, y, z, _)| world.get_block(x, y, z) != crate::block::RIBBON);
+    pack_world_within(&shared, &save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::WithoutRibbons)
 }
 
 /// Unpack a world arriving from OUTSIDE (a `.axeworld` import, a web file
@@ -203,6 +204,10 @@ pub fn strip_secret_from_archive(compressed: &[u8]) -> Result<Vec<u8>, String> {
 /// would pack past it is refused here with an `Err`, so the blob that the reader would refuse never
 /// replaces the last playable copy: every caller (the web save, the web import re-pack, the export
 /// funnel) returns this error before it writes to its store.
+///
+/// Tier 3 S9-2: the owner's own copy (the web save, the web import re-pack); the native export goes through
+/// [`pack_world_for_export`], which removes Ribbon blocks, so a native build calls this only from tests.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn pack_world(
     meta: &WorldMeta,
     save: &WorldSave,
@@ -216,6 +221,7 @@ pub fn pack_world(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Blocks {
     /// Every block (the owner's own archive).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     AsTheyAre,
     /// Every block but a Ribbon, which is written as AIR (an export, Tier 3 S9-2).
     WithoutRibbons,

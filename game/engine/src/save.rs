@@ -3704,6 +3704,9 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     // Tier 3 S9-2 (M9, M1's stone line) — the Works are reconciled once, against the final layout, before any
     // presettle. The Keep authority restore defers it (`World::defer_works_reconcile`) until it has pruned the
     // sections its checkpoint does not bind, and calls it there (`authority_checkpoint::restore`).
+    if !world.defer_works_reconcile {
+        crate::works::save::reconcile(world);
+    }
     crate::plan::presettle_on_restore(world);
 }
 
@@ -5059,6 +5062,7 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
         // path, so no field (field 69 alone included) can ride across unwashed.
         crate::gates::scrub(&mut save.gates);
         save.plan_makers = None;
+        crate::works::save::wash(&mut save.works, crate::works::save::Boundary::Fork);
         let out = crate::save_format::encode_world_save(&save)?;
         write_atomic(&path, &out)?;
         let modified = modified.map_err(|e| format!("{}: {e}", from.display()))?;

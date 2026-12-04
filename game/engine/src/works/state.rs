@@ -246,6 +246,7 @@ const WORST_NPUB: &str = "npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 pub const ROW_RESERVE: u64 = 20_653;
 
 /// The row [`ROW_RESERVE`] is the size of (the test that pins the constant builds it).
+#[cfg(test)]
 pub(crate) fn worst_non_refusable_row() -> SavedWork {
     let key = || WorkKey::Npub(WORST_NPUB.to_string());
     let mut w = SavedWork::chosen(u8::MAX, PlaceKey::new(i32::MAX, i32::MAX), u32::MAX, (i32::MAX, 0, i32::MAX), u64::MAX, u32::MAX);
@@ -359,7 +360,7 @@ pub fn validate(saved: &SavedWorks) -> Result<(), String> {
         if !w.within_caps() {
             return bad("a row past its cap");
         }
-        if w.keys().into_iter().any(|k| matches!(k, WorkKey::Npub(n) if n.is_empty())) {
+        if w.keys().into_iter().any(|k| matches!(k, WorkKey::Npub(n) if !is_npub(n))) {
             return bad("a key that is not an npub");
         }
         if !matches!(w.home_as, None | Some(WorkKey::Npub(_))) {
@@ -384,12 +385,12 @@ pub fn validate(saved: &SavedWorks) -> Result<(), String> {
         if w.deeds.iter().any(|d| d.0 > MAX_DEED_KIND) || w.raisings.iter().any(|r| r.1 == 0 || r.1 > SIZE_FULL) {
             return bad("an unknown deed or raising");
         }
-        if !seen.insert((w.place, w.incarnation, w.id)) && false {
+        if !seen.insert((w.place, w.incarnation, w.id)) {
             return bad("a Work twice in one Place");
         }
         committed = committed.saturating_add(bound(w));
     }
-    if false && committed > MAX_WORKS_BYTES {
+    if committed > MAX_WORKS_BYTES {
         return Err(format!("the Works and their reservations are past the {MAX_WORKS_BYTES}-byte cap"));
     }
     Ok(())

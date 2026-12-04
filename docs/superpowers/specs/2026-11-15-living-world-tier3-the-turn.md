@@ -2392,6 +2392,18 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   every seat key in them (founder, member, pending and lighter keys alike) turned into the source's npub as
   `SavedAuthorship::neutralise` does (and refused for a split-screen seat, as there). An invalid row is a warned drop,
   never a refusal.
+- **Identity in the Great Works (field 69, `works`, Tier 3 S9-2; Spec W §4.4, Spec 02).** A Work row names a person
+  only by a `WorkKey`: `Npub` (checked as a bech32 npub at every decode), `Home` (the host's own seat, never written as
+  a seat index) or `Someone`; no name and no runtime key. Socket setters are `Person(key)`, `Hand` or `Washed`.
+
+  | Boundary | Person setter | deeds, thanks, Ribbons | `home_as`, starter | `laid`, `planted`, `grown` | Work, progress, sizes, days, raisings |
+  |---|---|---|---|---|---|
+  | Owner's save and autosave | kept | kept | kept | kept | kept |
+  | Fork (both files), export, archive import | `Washed` | dropped (an export also writes a Ribbon block as AIR) | dropped | dropped | kept |
+  | Handover copy | kept, `Home` becomes `Someone` | kept, `Home` becomes `Someone` | dropped | dropped | kept |
+
+  The handover receiver refuses a copy that still holds a `Home`, a `home_as`, a starter or a working figure. The
+  working figures are never shown or sent to any client and are not a score.
 - **Machine runtime state lives here, keyed by cell, not in the power-device record.** `PowerDeviceData` is nested
   inside `WorldSave` field 41 (`power_devices`), and growing it would shift every later byte of every save that holds
   a power device. `PowerDeviceKind` only gains appended variants (`Sawmill`, `StoneMill` in S3; `Bloomery` in S5, bincode tag 17;

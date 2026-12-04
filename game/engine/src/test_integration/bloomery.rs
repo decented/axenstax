@@ -230,15 +230,15 @@ fn a_footer_75_save_written_back_since_footer_76_still_loads() {
 fn a_footer_one_past_this_builds_is_refused_as_newer() {
     // Written when this build was footer 76; S6a's keep made 77 this build's own footer and main 0.2.42's
     // merge made 78 and S11's mark key and two Plan tables 81, S12a's blocks and lines 83, and S8a's Gas
-    // Works 84, so the newer footer is now 85.
-    assert_eq!(check_version(Some(85)), Err(WorldSaveError::NewerVersion { found: 85, supported: 84 }));
-    assert!(check_version(Some(84)).is_ok() && check_version(Some(83)).is_ok() && check_version(Some(81)).is_ok() && check_version(Some(79)).is_ok() && check_version(Some(78)).is_ok() && check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
+    // Works 84, and S9-2's Works 86 (85 was written by none), so the newer footer is now 87.
+    assert_eq!(check_version(Some(87)), Err(WorldSaveError::NewerVersion { found: 87, supported: 86 }));
+    assert!(check_version(Some(86)).is_ok() && check_version(Some(84)).is_ok() && check_version(Some(83)).is_ok() && check_version(Some(81)).is_ok() && check_version(Some(79)).is_ok() && check_version(Some(78)).is_ok() && check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
     let _root = WorldsRootGuard::new("bloomery-footer-77");
     let name = "footer77";
     let mut s = new_world(name);
     works_at(&mut s.world, AT, block::BLOOMERY, works::fresh(works::BLOOMERY_KIND));
     s.try_save().expect("the world saves");
-    rewrite_footer(name, 85);
+    rewrite_footer(name, 87);
     assert!(save::read_world_save(&world_dat(name)).err().expect("a newer footer is refused").is_newer_version());
     assert!(save::world_open_refusal(name).is_some(), "the open is refused");
     assert!(GameServer::new(0, name.into(), 42).initial_load().is_err(), "and the authority does not open it");

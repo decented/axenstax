@@ -68,7 +68,7 @@ fn field_69_round_trips_through_the_dedicated_server() {
     h.server.try_save().unwrap();
     assert_eq!(field_rows(&saved("w")), vec![row.clone()], "written");
     assert_eq!(rows(&reopen("w").server.world), vec![row], "and read back");
-    let mut blank = fresh("blank");
+    let blank = fresh("blank");
     blank.server.try_save().unwrap();
     assert_eq!(saved("blank").works, None, "a world with no Work writes None");
 }
@@ -259,6 +259,35 @@ fn row_reserve_covers_the_worst_non_refusable_row() {
         assert!(state::encoded(&bound_home) <= state::bound(&w), "a late bind stays inside the bound");
         assert_eq!(state::bound(&bound_home), state::bound(&w), "and does not move it");
     }
+}
+
+/// F7, F11 — `validate`'s own lines, each on both sides: one row per Work of a Place's incarnation; a cell inside
+/// the world's height; and the whole field's reservations within the cap, even where its bytes are small (a field
+/// no legal sequence of writes can make, so a hand-made one is refused rather than grown past the cap).
+#[test]
+fn validate_refuses_a_twice_recorded_work_a_cell_outside_the_world_and_reservations_past_the_cap() {
+    let one = testing::chosen(PLACE, STONE_AT);
+    assert!(state::validate(&testing::field(vec![one.clone()])).is_ok());
+    let mut later = one.clone();
+    later.incarnation = 2;
+    assert!(state::validate(&testing::field(vec![one.clone(), later])).is_ok(), "a later Place at the same key");
+    let err = state::validate(&testing::field(vec![one.clone(), one.clone()])).unwrap_err();
+    assert!(err.contains("twice"), "{err}");
+
+    let top = crate::world::WORLD_HEIGHT;
+    for (y, ok) in [(top - 1, true), (top, false), (0, true), (-1, false)] {
+        let w = testing::chosen(PLACE, (8, y, 8));
+        assert_eq!(state::validate(&testing::field(vec![w])).is_ok(), ok, "a stone at y {y}");
+    }
+
+    // Reservations: the most Works under way the cap holds, and one more.
+    let fits = ((MAX_WORKS_BYTES - state::TABLE_OVERHEAD) / ROW_RESERVE) as i32;
+    let rows = |n: i32| testing::field((0..n).map(|i| testing::chosen(PlaceKey::new(i, 0), (i * 16, Y, 0))).collect());
+    assert!(state::validate(&rows(fits)).is_ok(), "{fits} Works under way fit");
+    let over = rows(fits + 1);
+    assert!(wsave::encode(&over).unwrap().rows.len() as u64 <= MAX_WORKS_BYTES / 64, "small in bytes");
+    let err = state::validate(&over).unwrap_err();
+    assert!(err.contains("cap"), "{err}");
 }
 
 /// A table picked full: Works chosen until a pick is refused.

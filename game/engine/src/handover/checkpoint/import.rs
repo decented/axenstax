@@ -520,7 +520,7 @@ fn washed_world_dat(bytes: Vec<u8>, expected: &Member) -> Result<Vec<u8>> {
     // so none is ever written to `received` or `working`.
     let dropped_tables = crate::plan_tables::drop_over_cap(&mut save.plan_makers, &mut save.plan_marks)
         // Tier 3 S9-2 — and the Works field past its cap.
-        | false;
+        | crate::works::save::drop_over_cap(&mut save.works);
     // Tier 3 S9-1 fix round — and a Work Plaque or a Ribbon stack a sender's containers hold is dropped
     // (`works::scrub`), so neither copy written holds one.
     let scrubbed = crate::works::scrub::scrub_save(&mut save) > 0;

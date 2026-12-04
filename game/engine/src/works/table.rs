@@ -116,7 +116,7 @@ impl Works {
     /// Record a Work just chosen, with its whole reservation; refused when the field has no room for both.
     pub fn pick(&mut self, work: SavedWork) -> Result<usize, NoRoom> {
         let row = self.row(work);
-        if !row.work.within_caps() || self.encoded.saturating_add(row.bytes) > MAX_WORKS_BYTES {
+        if !row.work.within_caps() || self.committed.saturating_add(row.bound) > MAX_WORKS_BYTES {
             return Err(NoRoom);
         }
         self.encoded += row.bytes;
@@ -147,7 +147,7 @@ impl Works {
 
     /// A refusable append (or any write that may grow what the row holds): made only when it fits.
     pub fn append(&mut self, at: usize, edit: impl FnOnce(&mut SavedWork)) -> Result<(), NoRoom> {
-        if self.write(at, edit, |_, _, _| true) {
+        if self.write(at, edit, |_, _, committed| committed <= MAX_WORKS_BYTES) {
             Ok(())
         } else {
             Err(NoRoom)

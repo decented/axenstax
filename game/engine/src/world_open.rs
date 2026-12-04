@@ -302,6 +302,7 @@ pub(crate) fn open_bound_world(name: &str, world: &mut World) -> Result<OpenedWo
     }
     // Tier 3 S9-2 (M9) — the Keep restore reconciles the Works once its layout is pruned
     // (`authority_checkpoint::restore`), never against the folder's every chunk file.
+    world.defer_works_reconcile = true;
     let (save, chunks) = crate::save::load_world_writing_nothing(name, world)?;
     Ok(OpenedWorld::Loaded { save: Box::new(save), chunks, from: OpenedFrom::LastSave })
 }

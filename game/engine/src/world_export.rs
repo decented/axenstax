@@ -197,4 +197,5 @@ fn scrub_save(save: &mut WorldSave) {
     crate::plan_keep_save::rewrite_for_export(plan_keep);
     crate::plan_tables::scrub_for_export(plan_makers, plan_marks);
     crate::gates::scrub(gates);
+    crate::works::save::wash(works, crate::works::save::Boundary::Export);
 }
