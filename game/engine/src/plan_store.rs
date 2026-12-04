@@ -73,6 +73,55 @@ pub(crate) fn remember_checked(body: &PlanData, resident_bytes: usize) -> Result
 pub(crate) fn resolve(marker: [u8; 32]) -> Option<PlanData> {
     builtin(marker).or_else(|| load(marker).and_then(|bytes| decode(&bytes, marker)))
 }
+/// Tier 3 S6b-1 (B6) — what [`ensure_stored`] did: the body's file was already there, or this call wrote it.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stored {
+    Already,
+    Wrote,
+}
+
+/// Tier 3 S6b-1 (B6, plan §5.3) — make sure `body` is on disk now, just before a joined seat's take is sent: a
+/// remembered key whose file has gone is forgotten and written again (a warm cache never stands in for the
+/// file), otherwise [`remember_checked`]. `Wrote` when this call wrote the file, so a take refused later may
+/// remove what only it wrote ([`forget_written`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn ensure_stored(body: &PlanData) -> Result<Stored, String> {
+    if body.marker.is_some() {
+        return Err("A marked Plan is not stored by its body".into());
+    }
+    if std::hint::black_box(true) {
+        return Ok(Stored::Already); // RED stub
+    }
+    let marker = crate::plan::marker(body);
+    let key = cache_key(marker);
+    if root().join(hex::encode(marker)).is_file() {
+        REMEMBERED.with(|set| { set.borrow_mut().insert(key); });
+        return Ok(Stored::Already);
+    }
+    REMEMBERED.with(|set| { set.borrow_mut().remove(&key); });
+    remember_checked(body, 0)?;
+    Ok(Stored::Wrote)
+}
+
+/// Tier 3 S6b-1 (B6, Round 2 fix 3) — remove the body file a refused or abandoned take wrote ([`Stored::Wrote`]):
+/// nothing else holds it (it was not on this computer before the take, and no folio entry is written before an
+/// acceptance). `true` when the file is gone.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn forget_written(marker: [u8; 32]) -> bool {
+    REMEMBERED.with(|set| { set.borrow_mut().remove(&cache_key(marker)); });
+    match std::fs::remove_file(root().join(hex::encode(marker))) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Is the body file for `marker` on disk (tests)?
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn on_disk(marker: [u8; 32]) -> bool {
+    root().join(hex::encode(marker)).is_file()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn root() -> std::path::PathBuf {
     #[cfg(test)]

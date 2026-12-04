@@ -651,6 +651,11 @@ mod remote_client;
 // Tier 3 S6b-1 (B5) — a joined seat's read of a plaque's Plan (packet 81). Native only.
 #[cfg(not(target_arch = "wasm32"))]
 mod plan_copy_client;
+// Tier 3 S6b-1 (B6) — a joined seat's take of the copy it read, its outcome and grant. Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_take_client;
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_take_game;
 mod remote_entities;
 mod entity_broadcast;
 mod remote_mobs;
@@ -1892,6 +1897,10 @@ pub(crate) struct GameState {
     /// await the server's `InteractOutcome` (`joiner_actions`). Empty unless
     /// joined.
     pub(crate) joiner_actions: crate::joiner_actions::JoinerActions,
+    /// Tier 3 S6b-1 (B6) — seat 0's take of a plaque's Plan when joined (`plan_take_client`): the copy record
+    /// and the bodies its takes wrote that wait for an answer. Outlives a connection. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plan_takes: crate::plan_take_client::PlanTakes,
     /// C3c-1-fix (M-4) — a joiner's records of its recent block-edit uses
     /// (what each spent and what of its product landed), so a use the server
     /// refuses is undone from them (`use_edits::SentUses`). Empty unless
@@ -2676,6 +2685,8 @@ impl GameState {
             remote_mobs_clock: None,
             own_health: crate::health_sync::OwnHealth::new(),
             joiner_actions: crate::joiner_actions::JoinerActions::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_takes: Default::default(),
             sent_uses: Default::default(),
             pending_block_changes: Default::default(),
             window_inbox: Default::default(),

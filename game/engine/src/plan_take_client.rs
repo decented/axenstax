@@ -1,0 +1,331 @@
+//! Tier 3 S6b-1 (B6) — a joined seat's take of the copy it has read and verified (`plan_copy_client`), its
+//! outcome and its grant, on the client (plan §5.3, §5.4, Round 2 fixes 3 to 5). Native only.
+//!
+//! **The take** ([`PlanTakes::try_take`], each frame while a verified body waits). It is sent only when, in this
+//! frame, the press's sign-in generation is still current, the personal window is ready and no pack action is
+//! held, the ledger can afford it, a paid copy finds an unclaimed Blueprint Paper (`plan_copy::paper_at`), the
+//! bag has a free slot, fewer than [`MAX_UNCONFIRMED_BODIES`] bodies this persona's takes wrote wait for an
+//! answer, and the body is on disk (`plan_store::ensure_stored`, the only durable write, made here and only
+//! here). The generation is read again after that write, and the take goes only if it has not moved. A take not
+//! ready yet waits, at most the host's offer life from the last chunk; then "Look again". The take itself is
+//! sent by the game's ordered request path (`GameState::send_request`), behind any edits and window ops.
+//!
+//! **The copy record.** A sent take becomes the record: the verified body, in memory, under the request's
+//! number. Its outcome is applied by the record whether or not the ledger still holds the request (an eviction
+//! cannot lose the debit): accepted with `consume_held == 1`, one paper is taken from the window as it is at
+//! that event (`joiner_actions::take_owed_held`), and the folio gains an unmarked entry only under the press's
+//! sign-in (`Checked::commit`); refused, the note's words, and a body file this take wrote is removed. The
+//! record then expects the Plan grant at the outcome's event + 1: one naming its marker is resolved from the
+//! record's body (never a store lookup); one naming any other marker is dropped and counted applied.
+//!
+//! **Round 2 fix 4.** A refusal is unnumbered, so the receive cap can drop it: a record that has heard nothing
+//! [`COPY_RECORD_TICKS`] after its take clears by itself, removing a body file only it wrote. An accepted
+//! outcome is numbered and never dropped.
+
+use crate::joiner_actions::{Asked, JoinerActions, Pending};
+use crate::plan::PlanData;
+use crate::plan_copy::CopyRefusal;
+use crate::plan_copy_client::{PlanReadClient, Verified};
+use crate::player_slot::PlayerSlot;
+use crate::protocol::{InventoryGrantPacket, ItemAction, ItemActionOutcomePacket};
+use crate::signet::native_signer::Checked;
+
+/// Most body files this persona's takes have written that no answer has yet confirmed or removed (a removal
+/// that failed keeps its file counted). Round 2 fix 3.
+pub const MAX_UNCONFIRMED_BODIES: usize = 4;
+/// A record that has heard no outcome this many ticks after its take clears by itself (60 s). Round 2 fix 4.
+pub const COPY_RECORD_TICKS: u64 = 1_200;
+
+/// What the frame's look at a waiting take decided.
+#[derive(Debug)]
+pub enum Gate {
+    /// Nothing verified, or not ready yet.
+    Wait,
+    /// Stopped: the words for the plaque window (the verified body is dropped).
+    Stop(&'static str),
+    /// Send this, through the ordered request path, then [`PlanTakes::sent`] with its number.
+    Send { pending: Pending, action: ItemAction },
+}
+
+/// What a take's answer did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answered {
+    /// Not the record's request.
+    NotOurs,
+    /// Accepted: the paper taken (0 or 1), and whether the folio gained the entry.
+    Accepted { paper: u8, folio: bool },
+    /// Refused, with the note's words.
+    Refused(&'static str),
+}
+
+/// What to do with a grant.
+#[derive(Debug, PartialEq)]
+pub enum GrantFate {
+    /// Not the record's grant: the usual path.
+    NotOurs,
+    /// The record's Plan: apply it with this body.
+    Plan(PlanData),
+    /// At the record's event but not its Plan: dropped, counted applied.
+    Drop,
+}
+
+struct Record {
+    seq: u32,
+    cell: [i32; 3],
+    marker: [u8; 32],
+    body: PlanData,
+    paid: bool,
+    hotbar_slot: usize,
+    checked: Checked,
+    persona: Option<[u8; 32]>,
+    wrote: bool,
+    sent_at: u64,
+    /// The grant's event, once accepted.
+    grant_at: Option<u32>,
+}
+
+/// The seat's takes (a `GameState` holds one: it outlives a connection, so a reconnect keeps the count).
+#[derive(Default)]
+pub struct PlanTakes {
+    record: Option<Record>,
+    /// A take waiting for its number: built by [`Self::try_take`], numbered by [`Self::sent`].
+    staged: Option<Record>,
+    /// Body files written by takes and not yet confirmed or removed, by persona.
+    unconfirmed: Vec<(Option<[u8; 32]>, [u8; 32])>,
+}
+
+/// The words a refused take's note shows in the plaque window (a silent note says nothing).
+pub fn note_words(note: crate::item_actions::ItemNote) -> &'static str {
+    use crate::item_actions::ItemNote;
+    match note {
+        ItemNote::LookAgain => CopyRefusal::LookAgain.words(),
+        ItemNote::OutOfReach => CopyRefusal::OutOfReach.words(),
+        ItemNote::InventoryFull => CopyRefusal::NoRoom.words(),
+        ItemNote::NothingToTake => CopyRefusal::NoPaper.words(),
+        _ => "",
+    }
+}
+
+impl PlanTakes {
+    /// Is a take staged or answered-for (the window says "Taking a copy...")?
+    pub fn busy(&self) -> bool {
+        self.record.is_some() || self.staged.is_some()
+    }
+
+    /// The record's cell, while one waits.
+    pub fn taking_at(&self) -> Option<[i32; 3]> {
+        self.record.as_ref().or(self.staged.as_ref()).map(|r| r.cell)
+    }
+
+    fn unconfirmed_for(&self, persona: Option<[u8; 32]>) -> usize {
+        self.unconfirmed.iter().filter(|(p, _)| *p == persona).count()
+    }
+
+    /// Look at the verified body waiting in `read` (plan §5.3). `ready` is the personal window ready and no pack
+    /// action held; `checked` the sign-in as it is published now, with its persona.
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_take(
+        &mut self,
+        read: &mut PlanReadClient,
+        slot: &PlayerSlot,
+        ledger: &JoinerActions,
+        ready: bool,
+        checked: Checked,
+        persona: Option<[u8; 32]>,
+        now: u64,
+        offer_life: u64,
+    ) -> Gate {
+        if std::hint::black_box(true) {
+            let _ = (read, slot, ledger, ready, checked, persona, now, offer_life);
+            return Gate::Wait; // RED stub
+        }
+        if self.busy() {
+            return Gate::Wait;
+        }
+        let Some(v) = read.verified() else { return Gate::Wait };
+        let stop = |read: &mut PlanReadClient, words: &'static str| {
+            read.take_verified();
+            Gate::Stop(words)
+        };
+        if checked.generation() != v.generation {
+            return stop(read, CopyRefusal::LookAgain.words());
+        }
+        let paid = !v.quote.free;
+        let paper = crate::item::Item::Block(crate::block::BLUEPRINT_PAPER);
+        let kind = Asked::PlanCopy { cell: v.cell, marker: v.quote.marker, paid };
+        let held = paid.then_some(&paper);
+        if !ready || !ledger.can_afford(&slot.inventory, &slot.crafting_ui, &slot.offhand, kind, held) {
+            if now.saturating_sub(v.at) > offer_life {
+                return stop(read, CopyRefusal::LookAgain.words());
+            }
+            return Gate::Wait;
+        }
+        if paid {
+            if crate::plan_copy::paper_at(slot).is_none() {
+                return stop(read, CopyRefusal::NoPaper.words());
+            }
+            if !ledger.can_spend(&slot.inventory, &slot.crafting_ui, &slot.offhand, &paper, 1) {
+                return Gate::Wait;
+            }
+        }
+        if slot.inventory.free_slot_count() == 0 {
+            return stop(read, CopyRefusal::NoRoom.words());
+        }
+        if self.unconfirmed_for(persona) >= MAX_UNCONFIRMED_BODIES {
+            return stop(read, crate::plan_body_wire::TRY_AGAIN);
+        }
+        let wrote = match crate::plan_store::ensure_stored(&v.body) {
+            Ok(stored) => stored == crate::plan_store::Stored::Wrote,
+            Err(e) => {
+                log::warn!("plan copy: the body could not be stored: {e}");
+                return stop(read, CopyRefusal::NotSaved.words());
+            }
+        };
+        // Round 2 fix 5: the sign-in read again after the write, before anything is sent.
+        if checked.commit("plan copy take", |_| ()).is_err() {
+            if wrote {
+                crate::plan_store::forget_written(v.quote.marker);
+            }
+            return stop(read, CopyRefusal::LookAgain.words());
+        }
+        let Some(Verified { seq, cell, quote, body, .. }) = read.take_verified() else { return Gate::Wait };
+        if wrote {
+            self.unconfirmed.push((persona, quote.marker));
+        }
+        let hotbar_slot = slot.hotbar_slot;
+        self.staged = Some(Record {
+            seq: 0,
+            cell,
+            marker: quote.marker,
+            body,
+            paid,
+            hotbar_slot,
+            checked,
+            persona,
+            wrote,
+            sent_at: now,
+            grant_at: None,
+        });
+        let pending = Pending { kind, mob: None, hotbar_slot, held: held.cloned(), hand: crate::hands::Hand::Main };
+        let action = ItemAction::PlanCopy {
+            read_seq: seq,
+            cell,
+            marker: quote.marker,
+            free: quote.free,
+            hotbar_slot: u8::try_from(hotbar_slot).unwrap_or(u8::MAX),
+        };
+        Gate::Send { pending, action }
+    }
+
+    /// The staged take went out as request `seq` at `now`: it is the record.
+    pub fn sent(&mut self, seq: u32, now: u64) {
+        if let Some(mut r) = self.staged.take() {
+            r.seq = seq;
+            r.sent_at = now;
+            self.record = Some(r);
+        }
+    }
+
+    /// The staged take could not be sent (no connection): as a refusal with no words.
+    pub fn not_sent(&mut self) {
+        if let Some(r) = self.staged.take() {
+            self.release(&r);
+        }
+    }
+
+    /// A take ended without an acceptance: a body file only it wrote goes; one that will not go stays counted.
+    fn release(&mut self, r: &Record) {
+        if !r.wrote {
+            return;
+        }
+        if crate::plan_store::forget_written(r.marker) {
+            if let Some(at) = self.unconfirmed.iter().position(|e| *e == (r.persona, r.marker)) {
+                self.unconfirmed.remove(at);
+            }
+        }
+    }
+
+    /// An outcome, at its turn in the window. Taken whether or not the ledger still holds the request.
+    pub fn on_outcome(&mut self, out: &ItemActionOutcomePacket, slot: &mut PlayerSlot, root: &std::path::Path) -> Answered {
+        if std::hint::black_box(true) {
+            let _ = (out, slot, root);
+            return Answered::NotOurs; // RED stub
+        }
+        let Some(r) = self.record.as_mut().filter(|r| r.seq == out.seq && r.grant_at.is_none()) else { return Answered::NotOurs };
+        if !out.accepted {
+            let r = self.record.take().expect("matched");
+            self.release(&r);
+            let words = note_words(crate::item_actions::ItemNote::from_wire(out.note));
+            return Answered::Refused(words);
+        }
+        let mut paper = 0;
+        if r.paid && out.consume_held == 1 {
+            let held = crate::item::Item::Block(crate::block::BLUEPRINT_PAPER);
+            paper = crate::joiner_actions::take_owed_held(
+                &mut slot.inventory,
+                &mut slot.crafting_ui,
+                &mut slot.offhand,
+                r.hotbar_slot,
+                crate::hands::Hand::Main,
+                &held,
+                1,
+            );
+        }
+        r.grant_at = Some(out.window_event.wrapping_add(1));
+        let (persona, marker) = (r.persona, r.marker);
+        // Confirmed: the grant will hold it.
+        if let Some(at) = self.unconfirmed.iter().position(|e| *e == (persona, marker)) {
+            self.unconfirmed.remove(at);
+        }
+        let r = self.record.as_ref().expect("matched");
+        let entry = crate::folio::entry_for(&r.body, None, &crate::plan_tables::PlanTables::default());
+        let folio = r
+            .checked
+            .commit("plan copy folio", |b| {
+                let owner = b.and_then(|b| b.owner_bytes()).map_or(crate::persona_store::Owner::SignedOut, crate::persona_store::Owner::Persona);
+                crate::folio::record(root, owner, entry)
+            })
+            .unwrap_or(false);
+        Answered::Accepted { paper, folio }
+    }
+
+    /// A grant, at its turn in the window.
+    pub fn on_grant(&mut self, grant: &InventoryGrantPacket) -> GrantFate {
+        if std::hint::black_box(true) {
+            let _ = grant;
+            return GrantFate::NotOurs; // RED stub
+        }
+        let Some(at) = self.record.as_ref().and_then(|r| r.grant_at) else { return GrantFate::NotOurs };
+        if grant.window_event != at {
+            return GrantFate::NotOurs;
+        }
+        let r = self.record.take().expect("checked");
+        let ours = grant.item_kind == crate::protocol::item_kind::PLAN
+            && crate::inventory::plan_from_wire(&grant.full_item)
+                .is_some_and(|item| matches!(&item, crate::item::Item::Plan(stub) if crate::plan::marker(stub) == r.marker));
+        if ours { GrantFate::Plan(r.body) } else { GrantFate::Drop }
+    }
+
+    /// Each frame: a record that has heard no outcome [`COPY_RECORD_TICKS`] after its take clears by itself.
+    pub fn frame(&mut self, now: u64) {
+        if std::hint::black_box(true) {
+            let _ = now;
+            return; // RED stub
+        }
+        if self.record.as_ref().is_some_and(|r| r.grant_at.is_none() && now.saturating_sub(r.sent_at) > COPY_RECORD_TICKS) {
+            let r = self.record.take().expect("checked");
+            self.release(&r);
+        }
+    }
+
+    /// Body files waiting for an answer, for `persona` (tests and the window).
+    pub fn unconfirmed(&self, persona: Option<[u8; 32]>) -> usize {
+        self.unconfirmed_for(persona)
+    }
+
+    /// Count a body file as written and unanswered for `persona` (tests).
+    #[cfg(test)]
+    pub fn note_unconfirmed_for_test(&mut self, persona: Option<[u8; 32]>, marker: [u8; 32]) {
+        self.unconfirmed.push((persona, marker));
+    }
+}

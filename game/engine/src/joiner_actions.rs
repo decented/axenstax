@@ -136,6 +136,10 @@ pub enum Asked {
     /// (`ItemAction::SiteBoard`): claims nothing. Several may be in flight; the
     /// board's new list arrives as a block view, not in the outcome.
     SiteBoard { cell: [i32; 3] },
+    /// Tier 3 S6b-1 (B6) — take a copy of the Plan behind the plaque at `cell` (`ItemAction::PlanCopy`), the
+    /// canonical copy `marker`: claims one Blueprint Paper when `paid`. Its outcome and grant are the copy
+    /// record's (`plan_take_client`), whatever this ledger still holds.
+    PlanCopy { cell: [i32; 3], marker: [u8; 32], paid: bool },
 }
 
 impl Asked {
@@ -522,6 +526,7 @@ pub fn uses(kind: Asked) -> u8 {
         | Asked::Welcome { .. }
         | Asked::Detach { .. } => 0,
         Asked::UseBlock { claim, .. } => claim,
+        Asked::PlanCopy { paid, .. } => u8::from(paid),
         Asked::Light { lighter, .. } => u8::from(lighter != crate::block_use::Lighter::Firestarter),
     }
 }
@@ -960,6 +965,7 @@ pub fn apply_outcome(
         | Asked::OpenGrave { .. }
         | Asked::SiteBoard { .. }
         | Asked::Welcome { .. }
+        | Asked::PlanCopy { .. }
         | Asked::Detach { .. } => {}
     }
     applied

@@ -677,3 +677,6 @@ mod fixes;
 
 #[path = "plan_read_client_tests.rs"]
 mod client;
+
+#[path = "plan_take_client_tests.rs"]
+mod client_take;

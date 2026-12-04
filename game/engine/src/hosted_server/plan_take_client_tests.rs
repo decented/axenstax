@@ -1,0 +1,348 @@
+//! Tier 3 S6b-1 (B6) — the joined client's take on rig D: a real `RemoteClient` reads and verifies a real host's
+//! plaque, `PlanTakes` decides the take each frame against a seat window (`PlayerSlot`), the request goes to the
+//! host, and its outcome and grant come back through the record. Sign-ins are a test publication of each test's
+//! own, so nothing here moves the game's.
+
+use super::*;
+use crate::item::{Item, ItemStack};
+use crate::joiner_actions::JoinerActions;
+use crate::plan_take_client::{Answered, Gate, GrantFate, PlanTakes, COPY_RECORD_TICKS, MAX_UNCONFIRMED_BODIES};
+use crate::player_slot::PlayerSlot;
+use crate::remote_client::RequestOutcome;
+use crate::signet::native_signer::{Binding, Checked, Provenance, Publication};
+
+const OFFER_LIFE: u64 = 600;
+
+fn paper() -> Item {
+    Item::Block(crate::block::BLUEPRINT_PAPER)
+}
+
+fn window(papers: u8) -> PlayerSlot {
+    let mut s = PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
+    if papers > 0 {
+        s.inventory.set_slot(3, Some(ItemStack { item: paper(), count: papers }));
+    }
+    s
+}
+
+fn papers(s: &PlayerSlot) -> u32 {
+    s.inventory.slots_iter().flatten().filter(|st| st.item == paper()).map(|st| u32::from(st.count)).sum()
+}
+
+/// A sign-in publication of the test's own, signed in as a fresh persona.
+fn signed_in(publication: &'static Publication) -> [u8; 32] {
+    let pk = nostr::Keys::generate().public_key();
+    publication.publish(Binding { owner: pk.to_hex(), session: None, provenance: Provenance::Challenged });
+    pk.to_bytes()
+}
+
+fn now_checked(publication: &'static Publication) -> Checked {
+    Checked::on(publication, publication.generation())
+}
+
+/// Read the plaque at `cell` with the client's own read (its own acks) until its body is verified, under
+/// `generation`.
+fn verify(hs: &mut HostedServer, a: &mut Reader, cell: (i32, i32, i32), generation: u64) {
+    a.acks(false);
+    assert!(a.j.rc.open_plan_read_at([cell.0, cell.1, cell.2], generation));
+    for _ in 0..300 {
+        run(hs, &mut [&mut *a], 1);
+        if a.j.rc.plan_read().verified().is_some() {
+            return;
+        }
+    }
+    panic!("the read was not verified");
+}
+
+/// The take a gate says to send, sent as the game sends it (recorded in `ledger`, then the request).
+fn send(a: &mut Reader, takes: &mut PlanTakes, ledger: &mut JoinerActions, gate: Gate) -> u32 {
+    let Gate::Send { pending, action } = gate else { panic!("expected a take to send, got {gate:?}") };
+    let hand = pending.hand;
+    let seq = ledger.record(pending, a.j.rc.next_input_seq());
+    takes.sent(seq, a.j.rc.next_input_seq());
+    a.j.rc.send_request(crate::remote_client::Request::Item(protocol::ItemActionPacket { seq, action, events_applied: 0, hand }));
+    seq
+}
+
+fn outcome(a: &Reader, seq: u32) -> protocol::ItemActionOutcomePacket {
+    a.j.rc
+        .pending_outcomes
+        .iter()
+        .find_map(|o| match o {
+            RequestOutcome::Item(out) if out.seq == seq => Some(out.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("take {seq} was answered"))
+}
+
+struct Take {
+    _g: WorldsRootGuard,
+    hs: HostedServer,
+    a: Reader,
+    cell: (i32, i32, i32),
+    takes: PlanTakes,
+    ledger: JoinerActions,
+    slot: PlayerSlot,
+}
+
+/// A paid plaque read and verified by a seat holding `papers` paper on both sides.
+fn ready(tag: &str, publication: &'static Publication, papers: u8) -> Take {
+    let (g, mut hs, mut a, cell, _) = setup(tag, &typed_plan(3));
+    if papers > 0 {
+        hs.server.players[a.j.slot].inventory.set_slot(3, Some(ItemStack { item: paper(), count: papers }));
+    }
+    verify(&mut hs, &mut a, cell, publication.generation());
+    Take { _g: g, hs, a, cell, takes: PlanTakes::default(), ledger: JoinerActions::default(), slot: window(papers) }
+}
+
+impl Take {
+    fn gate(&mut self, publication: &'static Publication, persona: Option<[u8; 32]>, ready: bool) -> Gate {
+        let now = self.a.j.rc.next_input_seq();
+        self.takes.try_take(self.a.j.rc.plan_read_mut(), &self.slot, &self.ledger, ready, now_checked(publication), persona, now, OFFER_LIFE)
+    }
+    fn marker(&self) -> [u8; 32] {
+        self.a.j.rc.plan_read().verified().map(|v| v.quote.marker).expect("verified")
+    }
+}
+
+#[test]
+fn a_paid_take_is_stored_sent_answered_paid_for_and_granted_from_the_record() {
+    static P: Publication = Publication::new();
+    let persona = signed_in(&P);
+    let mut t = ready("take-e2e", &P, 2);
+    let marker = t.marker();
+    assert!(!t.a.j.rc.plan_read().verified().unwrap().quote.free, "a paid plaque");
+    assert!(!crate::plan_store::on_disk(marker), "nothing stored by the read");
+    let gate = t.gate(&P, Some(persona), true);
+    assert!(crate::plan_store::on_disk(marker), "stored just before the take is sent");
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    assert!(t.takes.busy());
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    assert!(out.accepted, "{out:?}");
+    let root = crate::save::worlds_root();
+    assert_eq!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Accepted { paper: 1, folio: true });
+    assert_eq!(papers(&t.slot), 1, "one paper taken");
+    let folio = crate::folio::load(&root, crate::persona_store::Owner::Persona(persona));
+    assert!(folio.entries().iter().any(|e| e.marker == marker && e.mark.is_none()), "an unmarked folio entry");
+    let grant = t.a.grants.lock().unwrap().drain(..).find(|g| g.window_event == out.window_event + 1).expect("the grant");
+    match t.takes.on_grant(&grant) {
+        GrantFate::Plan(body) => assert_eq!(crate::plan::marker(&body), marker, "resolved from the record"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!t.takes.busy());
+}
+
+#[test]
+fn a_take_waits_for_the_window_then_stops_at_the_offers_life() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-wait", &P, 1);
+    assert!(matches!(t.gate(&P, None, false), Gate::Wait), "not ready: it waits");
+    assert!(t.a.j.rc.plan_read().verified().is_some(), "the body still waits");
+    let at = t.a.j.rc.plan_read().verified().unwrap().at;
+    let now = at + OFFER_LIFE + 1;
+    let gate = t.takes.try_take(t.a.j.rc.plan_read_mut(), &t.slot, &t.ledger, false, now_checked(&P), None, now, OFFER_LIFE);
+    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::LookAgain.words()), "{gate:?}");
+    assert!(t.a.j.rc.plan_read().verified().is_none());
+}
+
+#[test]
+fn a_paid_take_with_no_paper_stops_and_stores_nothing() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-paperless", &P, 0);
+    let marker = t.marker();
+    let gate = t.gate(&P, None, true);
+    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::NoPaper.words()), "{gate:?}");
+    assert!(!crate::plan_store::on_disk(marker));
+}
+
+#[test]
+fn a_sign_in_change_before_or_after_the_write_sends_nothing_and_leaves_nothing() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-gen", &P, 1);
+    let marker = t.marker();
+    // Moved before the take: stopped at once.
+    let mut u = ready("take-gen-2", &P, 1);
+    signed_in(&P);
+    let gate = u.gate(&P, None, true);
+    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::LookAgain.words()), "{gate:?}");
+    // Moved between the write and the send (Round 2 fix 5): the file it wrote goes, nothing is sent.
+    let mut t2 = ready("take-gen-3", &P, 1);
+    let marker2 = t2.marker();
+    P.before_commit_for_test("plan copy take", || {
+        P.clear();
+        signed_in(&P);
+    });
+    let gate = t2.gate(&P, None, true);
+    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::LookAgain.words()), "{gate:?}");
+    assert!(!crate::plan_store::on_disk(marker2), "the body it wrote is gone");
+    assert!(!t2.takes.busy());
+    let _ = (&mut t, marker);
+}
+
+#[test]
+fn a_sign_in_change_before_the_folio_writes_no_entry() {
+    static P: Publication = Publication::new();
+    let persona = signed_in(&P);
+    let mut t = ready("take-folio-gen", &P, 1);
+    let marker = t.marker();
+    let gate = t.gate(&P, Some(persona), true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    P.before_commit_for_test("plan copy folio", || {
+        signed_in(&P);
+    });
+    let root = crate::save::worlds_root();
+    assert_eq!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Accepted { paper: 1, folio: false });
+    let folio = crate::folio::load(&root, crate::persona_store::Owner::Persona(persona));
+    assert!(!folio.entries().iter().any(|e| e.marker == marker), "no entry under another sign-in");
+}
+
+#[test]
+fn a_failed_store_sends_nothing() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-store-fails", &P, 1);
+    let _fault = crate::fsync::tests::fail_directory_on_match(&crate::plan_store::root_for_test(), 1);
+    let gate = t.gate(&P, None, true);
+    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::NotSaved.words()), "{gate:?}");
+    assert!(!t.takes.busy());
+}
+
+#[test]
+fn a_remembered_body_whose_file_has_gone_is_written_again() {
+    let _g = crate::save::WorldsRootGuard::new("take-warm-cache");
+    let body = crate::plan_copy::canonical_copy(&crate::plan_wash::washed(&typed_plan(2)));
+    let marker = crate::plan::marker(&body);
+    assert_eq!(crate::plan_store::ensure_stored(&body), Ok(crate::plan_store::Stored::Wrote));
+    assert_eq!(crate::plan_store::ensure_stored(&body), Ok(crate::plan_store::Stored::Already));
+    std::fs::remove_file(crate::plan_store::root_for_test().join(hex::encode(marker))).unwrap();
+    assert_eq!(crate::plan_store::ensure_stored(&body), Ok(crate::plan_store::Stored::Wrote), "the warm cache is not the file");
+    assert!(crate::plan_store::on_disk(marker));
+}
+
+#[test]
+fn the_paper_taken_is_wherever_it_is_at_the_outcome() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-paper-moved", &P, 1);
+    let gate = t.gate(&P, None, true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    // The paper moves after the press, before the answer.
+    let st = t.slot.inventory.slot(3).cloned();
+    t.slot.inventory.set_slot(3, None);
+    t.slot.inventory.set_slot(20, st);
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    let root = crate::save::worlds_root();
+    assert!(matches!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Accepted { paper: 1, .. }));
+    assert_eq!(papers(&t.slot), 0, "taken from where it went");
+}
+
+#[test]
+fn the_record_survives_its_ledger_entry_being_evicted() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-evicted", &P, 1);
+    let gate = t.gate(&P, None, true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    for _ in 0..200 {
+        t.ledger.unanswered();
+        t.ledger.record(crate::joiner_actions::Pending { kind: crate::joiner_actions::Asked::Cast, mob: None, hotbar_slot: 0, held: None, hand: crate::hands::Hand::Main }, 0);
+    }
+    assert!(t.ledger.take(seq).is_none(), "the ledger forgot it");
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    let root = crate::save::worlds_root();
+    assert!(matches!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Accepted { paper: 1, .. }), "the record pays it");
+    assert_eq!(papers(&t.slot), 0);
+}
+
+#[test]
+fn a_grant_at_the_records_event_naming_another_marker_is_dropped() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-foreign", &P, 1);
+    let gate = t.gate(&P, None, true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    let root = crate::save::worlds_root();
+    let _ = t.takes.on_outcome(&out, &mut t.slot, &root);
+    let mut grant = t.a.grants.lock().unwrap().drain(..).find(|g| g.window_event == out.window_event + 1).expect("the grant");
+    let real = grant.clone();
+    grant.full_item = protocol::WireItem::Plan { marker: [0x77; 32], developed: true };
+    assert_eq!(t.takes.on_grant(&grant), GrantFate::Drop, "another marker at its event is dropped");
+    assert_eq!(t.takes.on_grant(&real), GrantFate::NotOurs, "and the record is done");
+}
+
+#[test]
+fn a_refusal_removes_the_body_only_its_take_wrote() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-refused", &P, 1);
+    let marker = t.marker();
+    let gate = t.gate(&P, None, true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    assert!(crate::plan_store::on_disk(marker));
+    // The plaque goes before the host reads the take: LookAgain.
+    t.hs.server.world.set_block(t.cell.0, t.cell.1, t.cell.2, crate::block::AIR);
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    assert!(!out.accepted);
+    let root = crate::save::worlds_root();
+    assert_eq!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Refused(crate::plan_copy::CopyRefusal::LookAgain.words()));
+    assert!(!crate::plan_store::on_disk(marker), "the body only this take wrote is removed");
+    assert_eq!(t.takes.unconfirmed(None), 0);
+    assert_eq!(papers(&t.slot), 1, "nothing paid");
+}
+
+#[test]
+fn a_refusal_dropped_at_the_receive_cap_is_cleared_by_the_records_own_time() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-dropped", &P, 1);
+    let marker = t.marker();
+    let gate = t.gate(&P, None, true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    t.hs.server.world.set_block(t.cell.0, t.cell.1, t.cell.2, crate::block::AIR);
+    // 300 unnumbered carriers ahead of the take's answer, in the same poll: the cap keeps 256.
+    let slot = t.a.j.slot;
+    for k in 0..300u32 {
+        let out = protocol::ItemActionOutcomePacket { seq: 50_000 + k, accepted: false, consume_held: 0, note: 0, window_event: 0, wear_held: false, bite_after: 0 };
+        t.hs.transports[slot].send_to_client(&protocol::serialize_packet(PacketType::ItemActionOutcome, &out));
+    }
+    t.a.j.ack();
+    t.hs.tick();
+    t.a.j.take_in();
+    assert!(!t.a.j.rc.pending_outcomes.iter().any(|o| matches!(o, RequestOutcome::Item(out) if out.seq == seq)), "the refusal was dropped at the cap");
+    let sent = t.a.j.rc.next_input_seq();
+    t.takes.frame(sent + COPY_RECORD_TICKS / 2);
+    assert!(t.takes.busy(), "the record waits a while");
+    t.takes.frame(sent + COPY_RECORD_TICKS + 2);
+    assert!(!t.takes.busy(), "then clears by itself");
+    assert!(!crate::plan_store::on_disk(marker), "and the body only it wrote goes");
+}
+
+#[test]
+fn unconfirmed_bodies_are_capped_per_persona() {
+    static P: Publication = Publication::new();
+    let persona = signed_in(&P);
+    let mut t = ready("take-cap", &P, 1);
+    for k in 0..MAX_UNCONFIRMED_BODIES {
+        t.takes.note_unconfirmed_for_test(Some(persona), [k as u8 + 1; 32]);
+    }
+    let gate = t.gate(&P, Some(persona), true);
+    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_body_wire::TRY_AGAIN), "{gate:?}");
+    // Another persona's count is its own.
+    let mut u = ready("take-cap-2", &P, 1);
+    for k in 0..MAX_UNCONFIRMED_BODIES {
+        u.takes.note_unconfirmed_for_test(Some(persona), [k as u8 + 1; 32]);
+    }
+    assert!(matches!(u.gate(&P, None, true), Gate::Send { .. }));
+}
+
+/// Round 2 fix 5 — the take goes through the game's ordered request path, never straight onto the link.
+#[test]
+fn the_take_is_sent_by_the_ordered_request_path() {
+    let src = include_str!("../plan_take_game.rs");
+    assert!(src.contains("self.send_request(crate::remote_client::Request::Item("), "through GameState::send_request");
+    for bypass in ["rc.send_request(", "send_item_action(", "send_raw("] {
+        assert!(!src.contains(bypass), "never {bypass}");
+    }
+}
