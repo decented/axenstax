@@ -320,6 +320,33 @@ fn a_refusal_dropped_at_the_receive_cap_is_cleared_by_the_records_own_time() {
     assert!(!crate::plan_store::on_disk(marker), "and the body only it wrote goes");
 }
 
+/// Fix round (B4-B9 review, blocker) — a take accepted after its record's own time ran out (the outcome is
+/// numbered and arrives late) still pays its paper at its event, and the grant that follows is the record's
+/// body: never a free Plan, never a stub. The window is free for another take meanwhile.
+#[test]
+fn a_take_accepted_after_the_records_time_still_pays_and_is_granted_from_its_body() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-late", &P, 1);
+    let marker = t.marker();
+    let gate = t.gate(&P, None, true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    let sent = t.a.j.rc.next_input_seq();
+    t.takes.frame(sent + COPY_RECORD_TICKS + 2);
+    assert!(!t.takes.busy(), "past its time the record no longer holds the window");
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    assert!(out.accepted && out.consume_held == 1, "{out:?}");
+    let root = crate::save::worlds_root();
+    assert!(matches!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Accepted { paper: 1, .. }), "the late outcome is the record's");
+    assert_eq!(papers(&t.slot), 0, "the paper the host took is taken here too");
+    let grant = t.a.grants.lock().unwrap().drain(..).find(|g| g.window_event == out.window_event + 1).expect("the grant");
+    match t.takes.on_grant(&grant) {
+        GrantFate::Plan(body) => assert_eq!(crate::plan::marker(&body), marker, "from the record's body"),
+        other => panic!("{other:?}"),
+    }
+    assert!(crate::plan_store::on_disk(marker), "and its body is on this computer for a rejoin");
+}
+
 #[test]
 fn unconfirmed_bodies_are_capped_per_persona() {
     static P: Publication = Publication::new();

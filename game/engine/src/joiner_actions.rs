@@ -1512,6 +1512,27 @@ mod tests {
         assert_eq!(inv.hotbar_slot(4).unwrap().count, 2);
     }
 
+    /// Fix round (B4-B9 review, blocker) — a joined Plan copy's take whose copy record is gone is still paid
+    /// by the ledger's own entry: an accepted paid take takes its one paper, a free one and a refusal nothing.
+    #[test]
+    fn a_plan_copy_answered_by_the_ledger_alone_pays_its_paper() {
+        let paper = Item::Block(crate::block::BLUEPRINT_PAPER);
+        let mut inv = inv_with(4, ItemStack { item: paper.clone(), count: 2 });
+        let take = |paid: bool| Pending {
+            kind: Asked::PlanCopy { cell: [1, 2, 3], marker: [7; 32], paid },
+            mob: None,
+            hotbar_slot: 4,
+            held: paid.then(|| paper.clone()),
+            hand: crate::hands::Hand::Main,
+        };
+        let out = |accepted, consume_held| ItemActionOutcomePacket { seq: 1, accepted, consume_held, note: 0, window_event: 9, wear_held: false, bite_after: 0 };
+        assert_eq!(apply_item_outcome(&mut inv, &mut CraftingUi::new(), &mut None, &take(true), &out(false, 0)), 0);
+        assert_eq!(apply_item_outcome(&mut inv, &mut CraftingUi::new(), &mut None, &take(false), &out(true, 0)), 0);
+        assert_eq!(inv.hotbar_slot(4).unwrap().count, 2);
+        assert_eq!(apply_item_outcome(&mut inv, &mut CraftingUi::new(), &mut None, &take(true), &out(true, 1)), 1, "the late accepted take is paid");
+        assert_eq!(inv.hotbar_slot(4).unwrap().count, 1);
+    }
+
     // ─── C2b: the claims gate and the wider owed payment ────────────────
 
     fn milk_pending(a: &mut JoinerActions) -> u32 {
