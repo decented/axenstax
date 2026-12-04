@@ -244,6 +244,21 @@ fn frozen_after(tag: &str, dir: &Tmp, prep: impl FnOnce(&mut HeadlessGame)) -> (
     (hg, far)
 }
 
+/// Wait for any pack worker the host game's source session is running, and any import worker of the
+/// recipient (the far end's, or the host game's own), so the next pump uses the result.
+fn join_workers(hg: &mut HeadlessGame, far: Option<&mut RecipientSession>) {
+    match &mut hg.state.handover {
+        Some(Handover::Source { session, .. }) if session.stage() == SourceStage::Packing => session.join_pack_worker(),
+        Some(Handover::Recipient(s)) if s.stage() == RecipientStage::Importing => s.join_import_worker(),
+        _ => {}
+    }
+    if let Some(dst) = far
+        && dst.stage() == RecipientStage::Importing
+    {
+        dst.join_import_worker();
+    }
+}
+
 fn source_stage(hg: &HeadlessGame) -> Option<SourceStage> {
     match &hg.state.handover {
         Some(Handover::Source { session, .. }) => Some(session.stage()),
@@ -258,8 +273,13 @@ fn game_harness_handover_frozen_host_runs_no_tick_captures_the_real_seat_and_can
     let (mut hg, mut far) = frozen("tick", &dir);
     let (time, tally, counter) = (hg.state.world_time, hg.state.world.sim_tally, hg.state.tick_counter);
     hg.state.autosave_counter = 5999;
+    // One fixed clock for both ends, and the pack and import workers joined:
+    // rounds, never the wall clock, decide how far this gets.
+    let t = now();
+    let _clock = crate::handover_game::HandoverClockForTest::set(t);
     for _ in 0..ROUNDS {
-        far.dst.as_mut().unwrap().pump(now()).unwrap();
+        join_workers(&mut hg, far.dst.as_mut());
+        far.dst.as_mut().unwrap().pump(t).unwrap();
         round(&mut hg);
         if source_stage(&hg) == Some(SourceStage::ReadyVerified) {
             break;
