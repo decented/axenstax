@@ -3924,9 +3924,9 @@ Native only (`plan_body_wire.rs`, `hosted_server/plan_body.rs`, `hosted_server/p
 `plan_take_client.rs`, `plan_take_game.rs`): the web build joins nothing. A Strict seat cannot (its read is answered
 `NotNow`; a typed `PlanCopy` is refused as a world fact, `NotHere`).
 
-**Packet 81 `PlanBody`, both ways.** Up: `PlanBodyRequest { seq: u32, cell: [i32; 3] }` (16 bytes), or
-`PlanBodyAck { seq: u32, index: u16 }` (6 bytes). The server tells them apart by length alone (`safe_deserialize`
-refuses trailing bytes, so neither decodes as the other). Down: `PlanBodyReply::Head { seq, cell, marker, free, len,
+**Packet 81 `PlanBody`, both ways.** Up: `PlanBodyRequest { seq: u32, cell: [i32; 3] }` (16 bytes),
+`PlanBodyAck { seq: u32, index: u16 }` (6 bytes), or `PlanBodyCancel { seq: u32 }` (4 bytes, fix round 2). The
+server tells them apart by length alone (`safe_deserialize` refuses trailing bytes, so none decodes as another). Down: `PlanBodyReply::Head { seq, cell, marker, free, len,
 chunks }`, then `Chunk { seq, index, bytes }`, or `None { seq, why }` (`NoBody`: `NotNow` 0, `Busy`, `OutOfReach`,
 `NotThatBlock`, `NotKept`, `RefusedMark` 5, `Asleep`, `Changed`, `TooLarge`, `TimedOut`). The body is the
 **canonical unmarked copy** (`plan_copy::canonical_copy`: the kept washed body, lineage rebuilt from its own design
@@ -3955,33 +3955,49 @@ new source); anything else stops it `Changed`. A new life ends a send or offer w
 it without a word. Chunks go at most `SEAT_CHUNKS_PER_TICK` (4) a seat and `HOST_CHUNKS_PER_TICK` (8) a host, and a
 send not finished within `SEND_DEADLINE_TICKS` (600, 30 s) stops `TimedOut`.
 
-**Backpressure: the credit window** (Codex review fix 1, owner decision 2026-12-04). Each seat counts the chunk
-bytes sent and not yet acked, and sends the next chunk only while that count plus the chunk stays within
-`PLAN_WINDOW_BYTES` (two chunks, 32 KiB). The client acks **every chunk on receipt** (fix round of the B4-B9 review),
-whatever becomes of it: a chunk of a read it has dropped, or of no read, is acked too, so the ack is the proof that
-the chunk has left the host's queue. The count is the **connection's**, not the read's (`Seat::owed`, oldest first):
-an ack is counted only if it names the oldest chunk still owed on this connection; any other (an unknown read, out
-of order, repeated, for a chunk not sent) adds no credit, so an ack can never raise the credit above what was sent.
-A read that ends (a cancel, a refusal, the freeze, a new life, its last chunk) frees its bytes in flight but not its
-chunks' credit: they may still sit in the transport's queue, so a new read waits until they are acked. Only a new
-attachment (a new connection) starts afresh. Plan chunks therefore never hold more than 32 KiB of a link's queue
-unacked, plus a head or refusal of under 100 bytes. A seat that stops acking stalls only its own reads until each
-send's deadline; Plan bodies add no disconnect rule to any transport. Where the transport reports its queue (`ServerTransport::queued_bytes`: QUIC,
-WebSocket, and a Keep's pipe, which reports its one shared queue), every tag-81 frame (head, chunk, refusal) must
-also keep that queue within `QUEUE_HEADROOM` (256 KiB): both checks must pass. The in-process channel and Fray
-report nothing and are paced by the window alone. Fray's link queue is private to the fray crate and Fray closes a
-link past its own 8 MiB cutoff: Plan adds at most the window to it, so it cannot by itself push an otherwise healthy
-link over, but a link already near the cutoff can be pushed over by a Plan frame as by any other frame. A
-`HostHandle::queued_bytes` accessor there is later hardening and an owner call, since it needs a commit to that
-repository. A refusal that does not fit is held, one per seat, and only for the seat's **current** read: an older
-read's refusal never replaces it (Codex review fix 3). Each WebSocket frame holds its own charge on the queue count
-and gives it back when it is dropped, wherever (taken by the writer, refused by a closed queue, or left in the queue
-when the writer fails), so a send racing a failing writer leaves no charge behind (fix 4 and the fix round). No
-transport's disconnect behaviour changed.
+**Backpressure: the credit window** (Codex review fix 1, owner decision 2026-12-04; cumulative acks, fix round 2).
+Each seat counts the chunk payload bytes sent and not yet acked, and sends the next chunk only while that count
+plus the chunk stays within `PLAN_WINDOW_BYTES` (two chunks, 32 KiB). The 32 KiB is **chunk payload credit**: heads
+and refusals are not counted in it; they are small extra frames (under 100 bytes each, one head per read and at most
+one held refusal per seat). The client acks **every chunk on receipt** (fix round of the B4-B9 review), whatever
+becomes of it: a chunk of a read it has dropped or stopped itself, or of no read, is acked too. The count is the
+**connection's**, not the read's (`Seat::owed`, oldest first), and acks are **cumulative**: an ack naming a chunk
+still owed on this connection frees that chunk and every chunk owed before it, so a lost or dropped ack is covered
+by the next one and never stalls copying for the life of the connection. An ack that names no owed chunk (an
+unknown read, repeated, for a chunk not sent) adds nothing, so the credit can never rise above what was sent. An ack
+checks **order, not receipt**: a client can ack a chunk it has not yet received, but only one the host has sent, so
+the bound still holds. A read that ends (a cancel, a refusal, the freeze, a new life, its last chunk) frees its bytes
+in flight but not its chunks' credit: they may still sit in the transport's queue, so a new read waits until they
+are acked. Only a new attachment (a new connection) starts afresh. Plan chunks therefore never hold more than
+32 KiB of chunk payload in a link's queue unacked, plus those small frames. A seat that stops acking stalls only its
+own reads until each send's deadline; Plan bodies add no disconnect rule to any transport. Where the transport
+reports its queue (`ServerTransport::queued_bytes`: QUIC, WebSocket, and a Keep's pipe, which reports its one shared
+queue), every tag-81 frame (head, chunk, refusal) must also keep that queue within `QUEUE_HEADROOM` (256 KiB): both
+checks must pass. The in-process channel and Fray report nothing and are paced by the window alone. Fray's link
+queue is private to the fray crate and Fray closes a link past its own 8 MiB cutoff: Plan adds at most one window of
+chunk payload plus the small frames to it, so it cannot by itself push an otherwise healthy link over, but a link
+already near the cutoff can be pushed over by a Plan frame as by any other frame. A `HostHandle::queued_bytes`
+accessor there is later hardening and an owner call, since it needs a commit to that repository. A refusal that does
+not fit is held, one per seat, and only for the seat's **current** read: an older read's refusal never replaces it
+(Codex review fix 3). Each WebSocket frame holds its own charge on the queue count and gives it back when it is
+dropped, wherever (taken by the writer, refused by a closed queue, or left in the queue when the writer fails), so a
+send racing a failing writer leaves no charge behind (fix 4 and the fix round). No transport's disconnect behaviour changed.
 
 Why two chunks: one round trip carries two chunks, so the largest body (64 chunks) takes 32 round trips, inside
-the 30 s deadline for a round trip under about 900 ms, while a seat that never acks holds at most 32 KiB of the
-host's memory in its queue.
+the 30 s deadline for a round trip under about 900 ms, while a seat that never acks holds at most 32 KiB of chunk
+payload (plus the small frames) of the host's memory in its queue.
+
+**A cancel** (fix round 2). A client that stops a read itself (the window closes or moves or is opened again, the
+head check stops it, the read is stopped for a timeout, a sign-in change, or a new read replaces it) sends
+`PlanBodyCancel { seq }`; a read the host refused needs none. The host (`handle_plan_body_cancel`) drops that read's
+queued, prepared and live send, its offer and its held refusal without a word. Chunks already sent stay owed until
+acked (the client acks them on arrival). A cancel naming any other read does nothing.
+
+**The handover freeze and Plan acks** (fix round 2). A Plan ack or cancel is never recipient work. Wherever the
+freeze reads or checks a seat's inbound queue (entering the freeze, every fill of the precommit, the frozen fill,
+the personal-applied pump and the park's fill), `absorb_plan_acks` first takes every Plan ack and cancel out of that
+queue and applies it, so a late ack (a recipient acking a chunk queued before the freeze) never sits in the gameplay
+FIFO, never blocks the precommit or the settlement, and its credit still comes back.
 
 **The offer.** At the last chunk the seat gets a one-use offer `{ connection, life, read_seq, cell, canonical
 marker, quoted price, issued tick }` that lives `OFFER_LIFE_TICKS` (600). It is rechecked each tick like a send,
@@ -4003,46 +4019,75 @@ believed or the copy is free, still numbered), the outcome (`consume_held` 1 whe
 
 **The client.** One read per connection (`PlanReadClient`, held by `RemoteClient`). A press (seat 0's window,
 pointer or A) opens it with one snapshot of the sign-in generation; a head must name the read and cell and be in
-bounds; once the head has come, the read stops at once, before the body, if the host says paid and the window holds
-no Blueprint Paper ("You need Blueprint Paper") or the bag has no free slot ("Make room for the Plan first")
-(`PlanReadClient::check_head`, each frame); every chunk is acked on receipt; each must be the next at its exact
-length; the last is inflated and decoded
-under `MAX_BODY` **in memory** and must be the canonical copy its head named (`plan::marker` equal and
-`is_canonical_copy`), else "This Plan was not kept here.". A read writes nothing. It is dropped by the window
-closing or moving (every close path ends in `PlayerSlot::close_plaque`) or being opened again (a read and its body
-belong to one opening of the window, `PlayerSlot::plaque_opening`, which every open and close moves on), the seat's own death (`DiedOf`), a
-handover drain or parked link, the connection ending and a sign-in change; it stops "Try again in a moment." with
-no word for `CHUNK_GAP_TICKS` (200) or no verified body after `READ_TIMEOUT_TICKS` (600). A verified body's take
-(`PlanTakes::try_take`, each frame, after the poll and the read's frame, so a death, a refusal or a window shut
-since the last chunk is seen first) is sent only when, in that frame: the window is open at the plaque in the
-opening the read was made in; the press's sign-in generation is current;
-the personal window is ready, no pack action is held, nothing is unsent ahead of it (no edit, carried edit or
-queued request), and the ledger can afford it (else it waits, at most the
-offer's life, then "Look again"); a paid copy finds a Blueprint Paper (else "You need Blueprint Paper" at once) no
-claim spends; there is a free bag slot; fewer than `MAX_UNCONFIRMED_BODIES` (4) body files this persona's takes
-wrote still wait for an answer; and the body is on disk (`plan_store::ensure_stored`, the only durable write: a
-remembered key whose file is gone, or a file that does not read back as this body, is written again). The take is
-then sent at once **inside the press's sign-in commit** (`PlanTakes::dispatch`, `Checked::commit("plan copy take")`,
-which holds the publication lock): readiness is checked again there, the window ops logged before it go first, then
-the take. It is never queued behind unsent edits, so no deferred path (`flush_window_ops`) carries it; a sign-in
-published at the send, or readiness lost, sends nothing.
+bounds. **The head is judged on arrival** (fix round 2), in the same poll and before any chunk that follows it:
+before each poll the game hands the read the window's state now (`set_window`: a Blueprint Paper in the window, a
+free bag slot), and if the host says paid and there is no paper ("You need Blueprint Paper") or the bag has no free
+slot ("Make room for the Plan first") the read stops there, so none of its chunks is taken in. The same check runs
+again each frame (`PlanReadClient::check_head`) until the body is checked. Every chunk is acked on receipt; each must
+be the next at its exact length; the last is inflated and decoded under `MAX_BODY` **in memory** and must be the
+canonical copy its head named (`plan::marker` equal and `is_canonical_copy`), else "This Plan was not kept here.". A
+read writes nothing. It is dropped by the window closing or moving (every close path ends in
+`PlayerSlot::close_plaque`) or being opened again (a read and its body belong to one opening of the window,
+`PlayerSlot::plaque_opening`, which every open and close moves on), the seat's own death (`DiedOf`), a handover drain
+or parked link, the connection ending and a sign-in change; it stops "Try again in a moment." with no word for
+`CHUNK_GAP_TICKS` (200) or no verified body after `READ_TIMEOUT_TICKS` (600). Every stop of a read the host did not
+refuse queues a cancel, sent with the next request or at the next frame's read work, whichever comes first
+(`RemoteClient::send_plan_cancels`; dropped unsent when the link is not live, since a new connection starts
+afresh).
+
+**The take is decided at the end of the frame** (fix round 2). `plan_take_frame` runs after the frame's UI has been
+drawn and its input handled (B, Escape and a pointer on Close all close the window first), just before the toast, so
+a window closed in the very frame the last chunk arrives takes nothing: the opening number is checked then. A
+verified body's take (`PlanTakes::try_take`) is sent only when, in that frame: the window is open at the plaque in
+the opening the read was made in; the press's sign-in generation is current; the personal window is ready, no pack
+action is held, nothing is unsent ahead of it (no edit, carried edit or queued request), and the ledger can afford
+it (else it waits, at most the offer's life, then "Look again"); a paid copy finds a Blueprint Paper (else "You need
+Blueprint Paper" at once) no claim spends; there is a free bag slot; and the body is on disk and **pinned as sent**
+(`plan_store::pin_sent`, below). The take is then sent at once **inside the press's sign-in commit**
+(`PlanTakes::dispatch`, `Checked::commit("plan copy take")`, which holds the publication lock): readiness is checked
+again there, the window ops logged before it go first, then the take. It is never queued behind unsent edits, so no
+deferred path (`flush_window_ops`) carries it; a sign-in published at the send, or readiness lost, sends nothing,
+and the pin it made goes.
+
+**The body on disk** (`plan_store`, fix round 2). The store folder holds `<marker>` body files, `<marker>.held`
+marks and `<marker>.sent.<stamp>` pins, all changed under the store's file lock. `pin_sent` is the only durable write
+of a take: under the lock the body is made sure of (`ensure_stored`: written if absent or if the file does not read
+back as this body, and the folder synced **every time, also when the file was already there**, so a sync that failed
+earlier is tried again before a paid take may go), then a pin is written and synced. Any failure answers "The Plan
+could not be saved on this computer." and nothing is sent; a file this call put in place is swept again at once
+unless something else keeps it. A pin marks an **uncertain commit**: the take may have been paid for, so nothing
+sweeps a pinned body, not a lapse, not the connection ending, not a world exit. A pin goes when:
+
+- the take is refused (the pin goes, and the body file goes too if this take wrote it and no held mark or other pin
+  keeps it, `sweep_unheld`);
+- the take is accepted (the body is marked held, then the pin goes; if writing the held mark fails, the pair is kept
+  and tried again each frame, the pin staying meanwhile, so the body is never treated as confirmed until the mark is
+  written and synced);
+- a Plan naming the marker is found in the bag (an inventory sync resolved it from the store,
+  `plan_store::settle_present`: the body is held for good and its pins go);
+- or the bound is reached: past `MAX_SENT_PINS` (8) pins, the oldest pin's body is marked held for good and that
+  pin goes, so the bound never unlinks a body that might be paid for.
+
+There is **no sweep on absence**: the client cannot tell which host's bag an inventory sync speaks for, so a Plan
+missing from one bag proves nothing. A body pinned and never settled is kept until one of the four ends above; at
+most eight such pins exist.
 
 **The copy record.** The sent take keeps the verified body in memory. Its outcome is the record's whether or not
 the ledger still holds the request: accepted, one paper is taken from the window as it is at event N
-(`take_owed_held`), and the folio gains an unmarked entry only under the press's sign-in
-(`Checked::commit("plan copy folio")`), and its body file is marked held (`plan_store::keep_held`, under the store's
-lock); refused, the note's words, and a body file this take wrote is removed under the same lock only if no accepted
-copy, in any copy of the game, marked it held (`sweep_unheld`). A file renamed into place whose folder sync then
-failed counts against the cap until swept.
-The Plan grant at N + 1 naming the record's marker is resolved from the record's body (never a store lookup); one
-naming another marker at that event is dropped and counted applied. A refusal is unnumbered and can be dropped at
-the receive cap (`MAX_UNNUMBERED_PER_POLL`), so a record that hears nothing for `COPY_RECORD_TICKS` (1 200)
-**lapses** (Round 2 fix 4): it frees the window and keeps its body and its count. An accepted outcome is numbered and
-never dropped, so a lapsed record still answers it when it comes late (fix round of the B4-B9 review): the paper is
-taken at its event and the grant at N + 1 is the record's body. At most `MAX_UNCONFIRMED_BODIES` (4) records lapse at
-once; past that the oldest goes, and should its acceptance still come, the ledger's own entry pays the paper
-(`apply_item_outcome` covers `PlanCopy`). Every record ends with its connection (world exit, or a new connection
-number seen at the frame), so a later connection's grant is never taken for it.
+(`take_owed_held`), the folio gains an unmarked entry only under the press's sign-in
+(`Checked::commit("plan copy folio")`), and the body is held as above; refused, the note's words, and the pin and
+(perhaps) the body go as above. The Plan grant at N + 1 naming the record's marker is resolved from the record's body
+(never a store lookup); one naming another marker at that event is dropped and counted applied. A refusal is
+unnumbered and can be dropped at the receive cap (`MAX_UNNUMBERED_PER_POLL`), so a record that hears nothing for
+`COPY_RECORD_TICKS` (1 200) **lapses** (Round 2 fix 4): it frees the window and keeps its body. Lapsed records never
+lock out another take. **The late debit**: an accepted outcome is numbered and never dropped, so a lapsed record
+still answers it when it comes late (fix round of the B4-B9 review): the paper is taken at its event and the grant at
+N + 1 is the record's body. At most `MAX_LAPSED_RECORDS` (4) lapsed records are kept; past that the oldest is let
+go, without unlinking anything (its pin stays). Should its acceptance still come, the ledger's own entry pays the
+paper if it survives (`apply_item_outcome` covers `PlanCopy`); if neither the record nor the ledger entry is left,
+only the host's copy of the window is right until the next inventory sync corrects the client's. Every record ends
+with its connection (world exit, or a new connection number seen at the frame), so a later connection's grant is
+never taken for it; a sent take's pin outlives its record.
 
 **Revocation.** A refusal or a refused mark stops new chunks being queued; chunks already in a transport's queue
 may still arrive and are dropped by the client (no open read names them).

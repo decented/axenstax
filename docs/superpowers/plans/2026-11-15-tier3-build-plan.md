@@ -2203,7 +2203,7 @@ not in the repository). Wire: Spec 04 §4.2j; window: Spec 05 §16.13; limits: B
 Constants: `CHUNK` 16 384, `MAX_BODY` 1 MiB, `MAX_CHUNKS` 64, `PLAN_WINDOW_BYTES` two chunks, `QUEUE_HEADROOM` 256 KiB,
 `HOST_BYTES_IN_FLIGHT` 2 MiB, `SEAT_CHUNKS_PER_TICK` 4, `HOST_CHUNKS_PER_TICK` 8, `PREPARE_PER_TICK` 1, `READS_DEEP`
 6, `READ_REFILL_TICKS` 200, `SEND_DEADLINE_TICKS` and `OFFER_LIFE_TICKS` 600, `CHUNK_GAP_TICKS` 200,
-`READ_TIMEOUT_TICKS` 600, `MAX_UNCONFIRMED_BODIES` 4, `COPY_RECORD_TICKS` 1 200.
+`READ_TIMEOUT_TICKS` 600, `MAX_LAPSED_RECORDS` 4, `MAX_SENT_PINS` 8, `COPY_RECORD_TICKS` 1 200 (fix round 2: `MAX_UNCONFIRMED_BODIES` is gone).
 
 Where the build differs from its plan:
 1. Transports that cannot tell their queue (the in-process channel, Fray) are paced by the credit window and the

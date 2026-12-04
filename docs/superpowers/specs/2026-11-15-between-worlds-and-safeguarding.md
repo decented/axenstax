@@ -1379,8 +1379,15 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
   lives 30 s after the last chunk, so a seat whose window is busy that long is asked to look again. A refused take is
   unnumbered and can be dropped when a joiner receives more than its cap in one poll; the copy record then lapses
   after 60 s (the window is free again) but still answers a late accepted outcome: the paper is taken at its event
-  and the Plan granted from the record's body. The Fray transport keeps its queue private, so a Fray joiner is paced
-  by the two-chunk window alone: Plan adds at most 32 KiB of unacked chunks to the link, and cannot by itself push an
+  and the Plan granted from the record's body. Up to four lapsed records are kept; past that the oldest goes, and a
+  late acceptance for it is paid from the ledger's entry if that survives, else the client's window is wrong until
+  the host's next inventory sync. A sent take's body file stays pinned on the joiner's computer, whatever happens to
+  its record or its connection, until a refusal, a held acceptance or the Plan turning up in the bag settles it;
+  past eight pins the oldest body is kept for good. Nothing sweeps a body because a bag lacks it, since the client
+  cannot tell which host's bag it is seeing. The take is decided at the end of the frame, after the frame's input,
+  so a window closed as the last chunk arrives takes nothing. The Fray transport keeps its queue private, so a Fray
+  joiner is paced by the two-chunk window alone: Plan adds at most 32 KiB of unacked chunk payload (plus heads and
+  refusals of under 100 bytes) to the link, and cannot by itself push an
   otherwise healthy link past Fray's own 8 MiB cutoff (an accessor in the fray crate is later hardening and an owner
   call). No transport gained a disconnect rule for Plan bodies: a slow WebSocket joiner is paced, not disconnected.
   No join proves who is hosting yet, so the joiner trusts the host it joined for the body, as for everything else it
