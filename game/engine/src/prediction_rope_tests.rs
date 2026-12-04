@@ -174,6 +174,59 @@ fn epoch_change_drops_pre_fence_inputs_and_snaps() {
     }
 }
 
+/// Review M3 (steps 3-4) — a late input: the server fenced the body when input 3 was the last
+/// it had received (`epoch_from` 4), and input 4, authored for the old body with a fire, arrived
+/// after. The server's intake strips that fire (`grapple::shot_for_body`) and still steps the
+/// input's movement. The replay does the same: no hook from the new body, the walk kept.
+#[test]
+fn a_late_input_above_epoch_from_authored_for_the_old_body_never_fires_in_replay() {
+    let world = hall();
+    let reg = BlockRegistry::new();
+    let mut pred = OwnPrediction::new();
+    let mut body = standing();
+    pred.hear_epoch(&echo_of(&body, 0, 0));
+    for seq in 1..=6 {
+        let mut pkt = walk_input(seq);
+        pkt.body_epoch = 0;
+        if seq == 4 {
+            pkt.grapple_fire = true;
+            pkt.pitch = UP;
+        }
+        step_and_record(&mut pred, &mut body, &world, &pkt);
+    }
+    // Inputs sent after the new epoch is heard are authored for it: a control fire at 7.
+    let mut respawned = Player::new(Vec3::new(-5.5, 64.0, -5.5));
+    respawned.on_ground = true;
+    let echo = echo_of(&respawned, 1, 4);
+    let r = reconcile(&mut pred, 3, respawned.pos, &echo, &mut body, &world);
+    assert!(matches!(r, Reconciled::Snapped { .. }), "{r:?}");
+    assert!(body.rope.is_none(), "the stripped late fire never hooks the new body");
+    let fires: Vec<_> = pred.sent.iter().filter(|s| s.seq > 3).map(|s| (s.seq, s.intent.grapple_fire)).collect();
+    assert_eq!(fires, vec![(4, false), (5, false), (6, false)], "input 4's fire is stripped, as the host's intake does");
+    // Its movement replays as the server steps it.
+    let mut expected = copy(&respawned);
+    for seq in 4..=6 {
+        let mut pkt = walk_input(seq);
+        if seq == 4 {
+            pkt.pitch = UP;
+        }
+        let mut cam = crate::camera::Camera::new(expected.pos, 1.0);
+        cam.pitch = pkt.pitch;
+        let mut intent = PlayerIntent::from_input_packet(&pkt);
+        intent.grapple_fire = false;
+        intent.terrain_unknown_holds = true;
+        expected.tick(&intent, &cam, &world, &reg, PlayMode::Survival);
+    }
+    assert!((body.pos - expected.pos).length() < 1e-5, "{} vs {}", body.pos, expected.pos);
+    // Control: a fire authored for the new epoch (input 7) is kept.
+    let mut pkt = input(7, true, false);
+    pkt.body_epoch = pred.epoch();
+    step_and_record(&mut pred, &mut body, &world, &pkt);
+    assert!(pred.sent.back().is_some_and(|s| s.seq == 7 && s.intent.grapple_fire));
+    pred.hear_epoch(&echo);
+    assert!(pred.sent.back().is_some_and(|s| s.intent.grapple_fire), "the same epoch heard again keeps it");
+}
+
 /// A transition seen while seated is heard without a reconcile (`hear_epoch`).
 #[test]
 fn an_epoch_heard_seated_fences_the_old_inputs() {
