@@ -75,38 +75,26 @@ const SNEAK_STEP_DOWN: f32 = 0.6;
 // (`apply_ramp_ride`), and so still count as sneak support (Codex S8g-1 recheck, N2).
 const RAMP_REACH: f32 = 1.1;
 
-/// Tier 3 S8g — the fall a downward speed is worth: how far a body falling from rest under
-/// this step's gravity ([`GRAVITY`] a step, no drag) has fallen when it moves that fast,
-/// `v (v + g) / 2g` (exact at whole steps: after n steps v = n g and the fall is g n (n + 1) / 2).
-/// Fall damage is counted by distance (`survival::fall_damage`), so this is how a speed is
-/// weighed in it.
-pub(crate) fn fall_worth(speed: f32) -> f32 {
-    let v = speed.max(0.0);
-    v * (v + GRAVITY) / (2.0 * GRAVITY)
-}
-
-/// Tier 3 S8g — the most downward speed (blocks per step) a rope may leave and still have
-/// ARRESTED the fall: its own pay-out (`grapple::REEL_OUT`, the steady speed of a Shift
-/// lowering) plus one step of gravity. Worth [`fall_worth`] 0.63 blocks, far under a damaging
-/// fall, so an arrest never leaves anything that hurts (Codex S8g-1 recheck 2).
-const ROPE_ARREST: f32 = crate::grapple::REEL_OUT + GRAVITY;
-
-/// Tier 3 S8g step 8 (Spec 05 §1.10) — what a rope that held the body up leaves of the fall.
-/// `vy` is the vertical velocity after the rope, `landed` whether the step ended on the ground.
-/// The rope ARRESTED the fall only on a step that ends airborne (on a step that meets the ground,
-/// the ground did the stopping, and the landing takes the fall as it stood) and leaves the body
-/// coming down no faster than [`ROPE_ARREST`]: the fall then becomes the smaller of the fall so
-/// far and what that speed is worth (at most 0.63 blocks). Otherwise (`None`) the whole fall
-/// stands. So a hang, a swing's low point and a Shift lowering (each step taut at about the
-/// pay-out speed) clear the fall; a glancing pull that only trims a terminal fall (to 0.68 or
-/// 0.646 b/step) saves nothing whether the floor comes on that step or the next (Codex S8g-1
-/// recheck N1, recheck 2).
-pub(crate) fn rope_catch(fall: f32, vy: f32, landed: bool) -> Option<f32> {
-    if landed {
+/// Tier 3 S8g step 8 (Spec 05 §1.10) — the share of the banked fall a rope's pull leaves:
+/// `before` and `after` are the downward speeds (blocks per step) just before the pull (after
+/// gravity) and just after it. Fall damage counts distance, and terminal speed is low (0.78
+/// b/step is worth only about 3.6 blocks of free fall), so a rule on the speed left always has
+/// a cliff: an exploit on one side, a regression on the other (Codex S8g-1 rechecks 1 to 3). The
+/// rope instead takes away its share of the downward kinetic energy, and the bank goes with it:
+/// `(after / before)^2`. `None` when the body was not coming down (nothing to take); `0` when
+/// the pull stops or lifts it. No threshold and no landing-step exception: the pull comes
+/// before contact within the step, so it counts on the step that lands too. A full arrest
+/// clears the fall; a glancing pull from 0.78 to 0.646 keeps 69% of it (a 40-block fall stays
+/// lethal); a swing shrinks the bank every step it pulls, so a slow touchdown is unhurt; a steady
+/// Shift lowering (0.28 to 0.2 each step) settles at about 0.4 blocks banked.
+pub(crate) fn rope_scale(before: f32, after: f32) -> Option<f32> {
+    if before <= 0.0 {
         return None;
     }
-    let worth = fall_worth(-vy);
-    (-vy <= ROPE_ARREST).then(|| fall.min(worth))
+    if after <= 0.0 {
+        return Some(0.0);
+    }
+    Some((after / before).min(1.0).powi(2))
 }
 
 /// The ramp ride's direction gate, shared with the sneak guard's ramp support (Codex S8g-1
@@ -313,12 +301,13 @@ impl Player {
 
         // S8g step 5, the constraint: a rope, not a rod. On the ground the sneak ledge guard
         // runs again after it, so the rope never undoes it.
-        let mut held_at = None;
+        let mut pulled = None;
         if let Some(rope) = self.rope.as_mut() {
+            let before = -self.velocity.y;
             let c = crate::grapple::constrain_step(self.pos, self.velocity, rope, self.on_ground);
             self.velocity = c.velocity;
             rope.taut = c.taut;
-            held_at = c.held_up.then_some(c.velocity.y);
+            pulled = if c.held_up { rope_scale(before, -c.velocity.y) } else { None };
             if input.sneak && self.on_ground && !self.flying && !self.in_water {
                 self.ledge_guard(world, registry);
             }
@@ -339,12 +328,11 @@ impl Player {
             self.rope = None;
         }
 
-        // S8g step 8: a rope still out that held the body UP this step may arrest the fall
-        // (owner call 3), judged on the downward speed the rope left it with ([`rope_catch`]). A
-        // taut rope pulling it down (a reel into the floor) is no catch (Codex S8g-1 diff review,
-        // blocker 1), and nor is a glancing pull that leaves it falling faster than a safe
-        // landing (recheck N1).
-        let caught = held_at.filter(|_| self.rope.is_some());
+        // S8g step 8: a rope still out that held the body UP this step scales the banked fall
+        // by the share of downward energy it left ([`rope_scale`], owner call 3; Codex S8g-1
+        // recheck 3). A taut rope pulling it down (a reel into the floor) takes nothing (diff
+        // review, blocker 1).
+        let caught = pulled.filter(|_| self.rope.is_some());
         self.track_fall(pre_y, world, mode, caught);
     }
 
@@ -353,11 +341,9 @@ impl Player {
     /// accumulates; touching ground (or splashing into water) emits a
     /// [`Landing`] and resets. The damage itself is `survival::fall_damage`.
     ///
-    /// Tier 3 S8g — `caught`: a taut rope held the body up this step (it took downward speed
-    /// away), with the vertical velocity it left. [`rope_catch`] then replaces the fall so far
-    /// with the fall that speed is worth, before the landing check, when that is a safe fall.
-    /// A slack rope, a taut one pulling the body down, or a glancing pull that leaves an
-    /// unsafe speed is no catch.
+    /// Tier 3 S8g — `caught`: a taut rope held the body up this step, with the share of the
+    /// banked fall its pull left ([`rope_scale`]). The pull comes before the step's move, so the
+    /// bank is scaled first and the step's drop added after, landing step included.
     fn track_fall(&mut self, pre_y: f32, world: &World, mode: crate::play_mode::PlayMode, caught: Option<f32>) {
         if self.flying || mode.noclip() || self.in_water {
             self.fall_distance = 0.0;
@@ -380,12 +366,12 @@ impl Player {
             self.fall_distance = 0.0;
             return;
         }
+        if let Some(share) = caught {
+            self.fall_distance *= share;
+        }
         let dy = pre_y - self.pos.y;
         if dy > 0.0 {
             self.fall_distance += dy;
-        }
-        if let Some(fall) = caught.and_then(|vy| rope_catch(self.fall_distance, vy, self.on_ground)) {
-            self.fall_distance = fall;
         }
         if world.is_water(fx, fy, fz) {
             self.emit_landing(crate::block::WATER);

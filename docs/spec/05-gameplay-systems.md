@@ -366,8 +366,8 @@ energy, no step ends past the length) and `taut_holds_the_endpoint_on_the_rope_a
 `a_slack_overhead_rope_never_brakes_a_ground_walk` (review major 2: the leash counted gravity's step and braked a slack
 walk). 6. Integrate. 7. The rope breaks when the hand ends more than `CUT_SLACK` 2.0 past the length (exactly 2.0
 holds). 8. Fall: a step whose rope **held the body up** (the constraint took downward speed away,
-`Constrained::held_up`), ended airborne and left it coming down no faster than `ROPE_ARREST` (0.28 b/step) is an
-arrest: it replaces `fall_distance` with what that speed is worth (`physics::rope_catch`, recheck 2 below), so a taut
+`Constrained::held_up`) scales `fall_distance` by the share of downward energy the pull left,
+`(v_after / v_before)^2`, before the step's drop is added (`physics::rope_scale`, recheck 3 below), so a taut
 catch saves you (owner call 3); a slack
 rope saves nothing, a taut rope pulling the body DOWN saves nothing, and a fall after a release counts from the release.
 **Fix (Codex S8g-1 diff review, blocker 1):** the first build forgave the fall on any taut step, so at terminal speed a
@@ -411,10 +411,34 @@ step earlier. Pinned by `a_closer_side_wall_pull_never_erases_a_lethal_fall` (th
 and one step earlier), `shift_after_a_wall_pull_never_adds_damage` (Codex's (0.5, 65.0, 0.5) case: Shift never hurts
 more than no key), `a_catch_never_applies_on_the_step_that_lands` (a slow, held-up step that meets the floor keeps the
 whole fall) and `a_rope_catch_leaves_the_fall_the_speed_is_worth`; the overhead arrest, Shift lowering and queued
-landing tests stay green. A landing
+landing tests stay green. **Superseded by recheck 3, below.**
+**Fix (Codex S8g-1 recheck 3, 2026-12-03): one smooth rule, no cliffs.** Recheck 2's rule had its own cliff: a taut swing
+off a ledge (start (23.4, 84, 0.5), ledge edge X 23, hook at the underside of (0, 86, 0), no key) came down slowly, the
+rope slowing it from 0.284 to 0.249 b/step on the step the feet met the floor at Y 64, and the landing-step exclusion
+charged all 20 blocks of descent for 17 HP. Every rule so far (a threshold, a landing-step exception, the pay-out speed) put
+a cliff on speed, and because fall damage counts DISTANCE while terminal speed is low (0.78 b/step is worth only about 3.6
+blocks of free fall), a cliff on speed always has an exploit on one side and a regression on the other. The rule now: on
+every step the rope pulls (`held_up`, the constraint took downward speed away), the banked fall is multiplied by
+`(v_after / v_before)^2`, the share of the downward kinetic energy the pull left (`physics::rope_scale`): `v_before` the
+downward speed just before the pull (after gravity), `v_after` just after it; `v_after <= 0` clears the fall;
+`v_before <= 0` changes nothing. The pull comes before contact within the step, so it applies on the landing step too, and
+the step's drop is added after the scaling. There is no threshold, no landing-step exception and no pay-out gate (all
+removed: no test needed them). Results: a full overhead arrest clears the fall; a glancing pull from 0.78 to 0.646 (or
+0.68) keeps about 69% (76%) of a 40-block fall, still lethal; a swing shrinks the bank every step it pulls, so a slow
+touchdown is unhurt; a steady Shift lowering (0.28 to 0.2 each step, share 0.51) settles at about 0.4 blocks banked.
+Pinned by `a_taut_swing_that_touches_down_slowly_takes_no_damage` (recheck 3's swing, floor at Y 64 and one lower),
+`damage_never_drops_below_the_scaled_bank_and_grows_as_the_pull_weakens` (a grid of pull strengths at terminal speed: the
+damage is never below `fall_damage(40 * share)` and never falls as the pull weakens), `a_rope_pull_scales_the_fall_by_the_energy_it_leaves`
+(the rule, and no jump anywhere along the pull), `a_pull_on_the_step_that_lands_counts_scaled`, and the earlier cases
+under the new rule: round 1's and round 2's glancing wall pulls stay lethal (`a_side_wall_pull_never_erases_a_lethal_fall`,
+`a_closer_side_wall_pull_never_erases_a_lethal_fall`), `shift_after_a_wall_pull_never_adds_damage` (restated: only a
+real drop ever adds to the bank, so Shift after the pull lands lighter than no rope; holding no key keeps the rope taut for
+a second pull and may land lighter still, since paying out is braking less; round 2's "Shift never worse than no key"
+held only under the cliff rule's erased bank), the overhead
+arrest, the Shift lowering to the floor and `a_catch_keeps_an_already_queued_landing`. A landing
 already queued is never touched (only the fall in progress is). Pinned by `a_side_wall_pull_never_erases_a_lethal_fall`
 (the recheck's exact case, and one step earlier), `a_genuine_overhead_arrest_takes_no_damage_with_the_rope_on`,
-`a_catch_keeps_an_already_queued_landing` and `a_rope_catch_leaves_the_fall_the_speed_is_worth`.
+`a_catch_keeps_an_already_queued_landing` and (since recheck 3) `a_rope_pull_scales_the_fall_by_the_energy_it_leaves`.
 
 **Thin panels at rope speed (Codex S8g-1 diff review, blocker 2).** The collision passes now sweep the cells a sub-move
 crossed, not only the cell its leading face ends in (§1.4 "Swept crossing"), so a slack-attached body at the 0.9 cap
@@ -436,7 +460,11 @@ the same frame, and a night in bed taken in the same frame (whose release press 
 `..._release_press_and_a_night_in_bed_never_refire` and `grapple_tests::a_let_go_press_never_comes_back_as_a_fire`.
 **Fix (Codex S8g-1 recheck 2):** freeing the cursor also clears the raw press not yet latched (`InputState::grapple`,
 the touch button's `grapple_pressed`), so G pressed, then Esc to pause and Esc to resume, all before the next redraw,
-never fires (`game_harness_grapple_a_raw_press_before_its_first_frame_does_not_survive_the_pause`).
+never fires (`game_harness_grapple_a_raw_press_before_its_first_frame_does_not_survive_the_pause`). **Recheck 3:** a G
+tapped WHILE paused (the key handler still sets the raw flag then) is dropped when the cursor is taken back
+(`capture_cursor` clears the raw press when the cursor was free; a capture while already captured keeps a press made in
+play), so it never fires on the first frame after a resume
+(`game_harness_grapple_a_tap_while_paused_does_not_leak_through_the_resume`).
 **Fix (Codex S8g-1 recheck, N3, 2026-12-03): a press goes when play is left, not when it is next looked at.** The step's
 and the frame's checks only see the state at that moment, so a screen opened and shut again between them let a press
 through: G and E on a zero-step frame, then Esc before the next frame; Esc to pause and Esc to resume both before the

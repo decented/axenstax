@@ -1279,7 +1279,8 @@ fn a_side_wall_pull_never_erases_a_lethal_fall() {
         assert!(free.on_ground && p.on_ground, "{name}: both landed");
         let (a, b) = (landing_damage(&mut p), landing_damage(&mut free));
         assert!(b >= 20, "{name}: the control fall is lethal ({b})");
-        assert_eq!(a, b, "{name}: a glancing pull the floor still stops saves nothing");
+        // Recheck 3: the pull takes its share (about 30%) and no more; still lethal.
+        assert!(a >= 20 && a <= b, "{name}: a glancing pull keeps a lethal fall ({a} vs {b})");
     }
 }
 
@@ -1332,42 +1333,30 @@ fn a_catch_keeps_an_already_queued_landing() {
     assert_eq!(p.pending_landing, Some(queued), "the queued landing survives the catch");
 }
 
-/// Recheck N1, the rule's ground: `fall_worth` is the engine's own free fall. A body dropped
-/// from rest in open air has banked exactly what its downward speed is worth at every step
-/// up to terminal speed.
+/// Recheck 3, the rule: a pull scales the banked fall by the share of downward energy it
+/// leaves, `(after / before)^2`, with no threshold.
 #[test]
-fn fall_worth_is_the_engines_own_free_fall() {
-    let (w, r) = floored();
-    let mut p = Player::new(Vec3::new(0.5, 150.0, 0.5));
-    let mut checked = 0;
-    while -p.velocity.y < TERMINAL - 0.08 {
-        step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
-        let worth = crate::physics::fall_worth(-p.velocity.y);
-        assert!((worth - p.fall_distance).abs() < 1e-3, "step {checked}: worth {worth} vs fallen {}", p.fall_distance);
-        checked += 1;
+fn a_rope_pull_scales_the_fall_by_the_energy_it_leaves() {
+    use crate::physics::rope_scale;
+    let glancing = rope_scale(TERMINAL, 0.646).unwrap();
+    assert!((glancing - (0.646_f32 / TERMINAL).powi(2)).abs() < 1e-6 && (0.68..0.70).contains(&glancing), "{glancing}");
+    assert!(40.0 * rope_scale(TERMINAL, 0.68).unwrap() > 23.0, "round 1's pull keeps a lethal fall");
+    assert_eq!(rope_scale(0.33, 0.0), Some(0.0), "held still: the fall is gone");
+    assert_eq!(rope_scale(0.33, -0.2), Some(0.0), "lifted: the fall is gone");
+    assert_eq!(rope_scale(0.0, 0.0), None, "not coming down: nothing to take");
+    assert_eq!(rope_scale(-0.3, -0.5), None, "rising: nothing to take");
+    assert_eq!(rope_scale(0.3, 0.3), Some(1.0), "no speed taken, no fall taken");
+    let shift = rope_scale(crate::grapple::REEL_OUT + 0.08, crate::grapple::REEL_OUT).unwrap();
+    let steady = crate::grapple::REEL_OUT / (1.0 - shift);
+    assert!(steady < 0.5, "a steady Shift lowering settles far under a damaging fall ({steady})");
+    // Smooth: no cliff anywhere along the pull.
+    let mut prev = 0.0;
+    for k in 0..=78 {
+        let v = 0.01 * k as f32;
+        let share = rope_scale(TERMINAL, v).unwrap();
+        assert!(share >= prev && share - prev < 0.03, "a jump at {v}: {prev} -> {share}");
+        prev = share;
     }
-    assert!(checked >= 8, "{checked}");
-}
-
-/// Recheck N1, the rule: a rope that held the body up arrests the fall only when the speed it
-/// leaves is worth a safe fall (3 blocks), and then the fall is what that speed is worth (or
-/// less); a faster speed is no catch.
-#[test]
-fn a_rope_catch_leaves_the_fall_the_speed_is_worth() {
-    use crate::physics::{fall_worth, rope_catch};
-    // Recheck 2: an arrest is near rest, at most the pay-out speed plus a step of gravity (0.28).
-    assert_eq!(rope_catch(40.0, -0.68, false), None, "the recheck's glancing pull");
-    assert_eq!(rope_catch(40.0, -0.646, false), None, "recheck 2's closer one");
-    assert_eq!(rope_catch(40.0, -TERMINAL, false), None);
-    assert_eq!(rope_catch(40.0, -0.3, false), None, "still falling faster than the rope pays out");
-    let lowered = rope_catch(40.0, -0.2, false).expect("a Shift lowering's speed is an arrest");
-    assert!((lowered - fall_worth(0.2)).abs() < 1e-6 && lowered < 0.4, "{lowered}");
-    assert!(fall_worth(0.28) < 0.7, "an arrest never leaves a damaging fall");
-    assert_eq!(rope_catch(40.0, -0.2, true), None, "never on a step that lands");
-    assert_eq!(rope_catch(40.0, 0.0, true), None, "never on a step that lands, however slow");
-    assert_eq!(rope_catch(40.0, 0.0, false), Some(0.0), "held still: the fall is gone");
-    assert_eq!(rope_catch(40.0, 0.3, false), Some(0.0), "moving up: the fall is gone");
-    assert_eq!(rope_catch(0.2, -0.2, false), Some(0.2), "never more than the fall so far");
 }
 
 // ── Fix round 3 (Codex S8g-1 recheck 2) ─────────────────────────────────────
@@ -1418,25 +1407,34 @@ fn a_closer_side_wall_pull_never_erases_a_lethal_fall() {
     for above in [0.2_f32, 0.2 + TERMINAL] {
         let (a, b) = wall_shot(1.0, above, 65, &reel);
         assert!(b >= 20, "from {above}: the control fall is lethal ({b})");
-        assert_eq!(a, b, "from {above}: a glancing pull the floor still stops saves nothing");
+        // Recheck 3: the pull takes its share and no more; still lethal.
+        assert!(a >= 20 && a <= b, "from {above}: a glancing pull keeps a lethal fall ({a} vs {b})");
     }
 }
 
-/// Recheck 2 (medium): Codex's case, feet at (0.5, 65.0, 0.5), the wall at (3, 66, 0). After
-/// the pull, holding Shift (paying out) never makes the landing hurt more than holding no key.
+/// Recheck 2 (medium): Codex's case, feet at (0.5, 65.0, 0.5), the wall at (3, 66, 0). Under
+/// recheck 3's smooth rule nothing but a real drop ever adds to the bank, so Shift after the
+/// pull never adds damage: it keeps the share the pull left and pays out rope (the rope goes
+/// slack, so it brakes no more), never worse than no rope at all. Holding no key keeps the rope
+/// taut, and its second pull takes a second share, so it may land lighter than Shift: paying out
+/// is braking less, as it should be (round 2's `with_shift <= no_key` held only under the cliff
+/// rule's erased bank). Shift from a real arrest lands unhurt
+/// (`a_genuine_overhead_arrest_takes_no_damage_with_the_rope_on`).
 #[test]
 fn shift_after_a_wall_pull_never_adds_damage() {
     let shift = PlayerIntent { sneak: true, ..Default::default() };
     let (with_shift, control) = wall_shot(0.5, 1.0, 66, &shift);
     let (no_key, _) = wall_shot(0.5, 1.0, 66, &idle());
-    assert!(with_shift <= no_key, "Shift added damage: {with_shift} vs {no_key} (control {control})");
+    assert!(with_shift < control, "Shift threw away the pull's share: {with_shift} vs no rope {control}");
+    assert!(no_key <= with_shift, "a taut rope braked less than a paid-out one: {no_key} vs {with_shift}");
 }
 
-/// Recheck 2 (high), the rule itself: a rope that holds the body up on the step its feet meet
-/// the floor is no catch, however slow it leaves it. Falling with 40 banked, 0.1 above the
-/// floor, under an overhead rope that lets it down 0.15 more: the floor does the stopping.
+/// Recheck 2 and 3, the landing step: falling with 40 banked, 0.1 above the floor, under an
+/// overhead rope that lets it down 0.15 more. The pull comes before contact, so it counts on
+/// the step that lands, scaled ([`crate::physics::rope_scale`]): neither cleared (recheck 2's
+/// worry) nor ignored (recheck 3's swing).
 #[test]
-fn a_catch_never_applies_on_the_step_that_lands() {
+fn a_pull_on_the_step_that_lands_counts_scaled() {
     let (mut w, r) = floored();
     w.set_block(0, 80, 0, block::STONE);
     let mut p = falling_onto_the_floor(0.1, 40.0);
@@ -1449,7 +1447,7 @@ fn a_catch_never_applies_on_the_step_that_lands() {
     assert!(p.rope.is_some_and(|r| r.taut), "the rope held the body up");
     assert!(p.on_ground && free.on_ground, "both landed on this step");
     let (a, b) = (landing_damage(&mut p), landing_damage(&mut free));
-    assert!(b >= 20 && a == b, "the landing step keeps the whole fall: {a} vs {b}");
+    assert!(b >= 20 && a > 0 && a < b, "the pull takes its share and no more: {a} vs {b}");
 }
 
 // ── Fix round 4 (Codex S8g-1 recheck 3): one smooth rule ───────────────────────────────────

@@ -2754,6 +2754,14 @@ impl GameState {
     }
 
     fn capture_cursor(&mut self) {
+        // Tier 3 S8g (Codex S8g-1 recheck 3) — a grapple press made while the cursor was free
+        // (a G tapped on the pause screen) was made out of play: taking the cursor back drops it,
+        // so it never fires on the first frame after a resume. A capture while already captured
+        // keeps a press made in play.
+        if !self.input.cursor_captured {
+            self.input.grapple = false;
+            self.touch.grapple_pressed = false;
+        }
         let window = &self.window;
         let _ = window
             .set_cursor_grab(CursorGrabMode::Confined)
