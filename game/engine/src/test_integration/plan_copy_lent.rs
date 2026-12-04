@@ -260,3 +260,42 @@ fn a_save_keeps_nothing_of_a_read_or_an_offer() {
     let after = bytes(&l.host.world);
     assert_eq!(before, after, "an open offer changes nothing a save writes");
 }
+
+/// Fix round (B4-B9 review, finding 9) — an accepted paid copy is the joiner's: it leaves with them in their
+/// leave save (the sidecar under their npub) and is in their bag when they come back, signed in with the same key.
+#[test]
+fn a_lent_accepted_paid_copy_survives_the_leave_save_and_the_rejoin() {
+    use super::handover_live::signed_join_lent;
+    let _g = crate::save::WorldsRootGuard::new("plan-lent-rejoin-keeps");
+    let (mut hs, mut host) = super::lent_world::start_prepared_lent("plan-rejoin-keeps");
+    let seckey = [0x5b; 32];
+    let (client, slot, _, _) = signed_join_lent(&mut hs, &mut host, seckey);
+    let cell = cell_beside(&hs, slot, 2, 1, 0);
+    plaque(&mut host, cell, &plan(3));
+    let mut l = Lent { hs, host, client, slot, cell, acks: true, replies: Vec::new(), outcomes: Vec::new(), grants: Vec::new() };
+    l.hs.server.players[l.slot].inventory.set_slot(0, Some(ItemStack { item: paper(), count: 2 }));
+    let (marker, free) = l.offered(1);
+    assert!(!free);
+    l.take(1, 1, marker, false);
+    l.tick(1);
+    let out = l.outcomes.iter().find(|o| o.seq == 1).cloned().expect("answered");
+    assert!(out.accepted && out.consume_held == 1, "{out:?}");
+    let plans = |hs: &HostedServer, slot: usize| -> usize {
+        crate::window_events::effective_inventory(&hs.server.players[slot])
+            .slots_iter()
+            .flatten()
+            .filter(|s| matches!(&s.item, Item::Plan(p) if crate::plan::marker(p) == marker))
+            .count()
+    };
+    assert_eq!(plans(&l.hs, l.slot), 1, "the copy is in the server's copy of the bag");
+    // Leave: the connection goes, and the leave writes the joiner's save.
+    let Lent { mut hs, mut host, client, .. } = l;
+    drop(client);
+    host.lend_tick(&mut hs);
+    host.lend_tick(&mut hs);
+    let (_client, slot, _, _) = signed_join_lent(&mut hs, &mut host, seckey);
+    assert_eq!(plans(&hs, slot), 1, "back with the same key: the copy is still theirs");
+    let inv = crate::window_events::effective_inventory(&hs.server.players[slot]);
+    let papers: u32 = inv.slots_iter().flatten().filter(|s| s.item == paper()).map(|s| u32::from(s.count)).sum();
+    assert_eq!(papers, 1, "and the paper it cost stays paid");
+}
