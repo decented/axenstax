@@ -536,8 +536,21 @@ impl OwnPrediction {
         // A dismount replays what it holds, as before.
         let contiguous = dismounted
             || self.sent.iter().filter(|s| s.seq > acked).enumerate().all(|(i, s)| s.seq == acked + 1 + i as u64);
+        // The release fence (plan §3.1, s3-4 review M4): a let-go not yet sent came after every
+        // input replayed here, so its cut goes after the replay. One sent with input `s` goes
+        // exactly before input `s` (that input carries the release itself): a fire authored after
+        // it hooks again, as on the server, and is never cut.
+        let fence_at = match self.release {
+            ReleaseFence::Sent(s) => Some(s),
+            _ => None,
+        };
+        let mut fence_cut = false;
         if contiguous {
             for sent in self.sent.iter_mut().filter(|sent| sent.seq > acked) {
+                if fence_at.is_some_and(|s| sent.seq >= s) && !fence_cut {
+                    sim.rope = None;
+                    fence_cut = true;
+                }
                 let mut cam = crate::camera::Camera::new(sim.pos, 1.0);
                 cam.yaw = sent.yaw;
                 cam.pitch = sent.pitch;
@@ -547,9 +560,7 @@ impl OwnPrediction {
         } else {
             adopt = true;
         }
-        // The release fence: a let-go the server has not acknowledged happened after every
-        // input replayed here, so its rope goes after the replay (plan §3.1).
-        if self.release != ReleaseFence::Clear {
+        if self.release == ReleaseFence::Unsent || (fence_at.is_some() && !fence_cut) {
             sim.rope = None;
         }
 
