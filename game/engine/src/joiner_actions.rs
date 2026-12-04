@@ -995,6 +995,9 @@ pub fn apply_item_outcome(
                 | Asked::Shoot { .. }
                 | Asked::PlaceCart { .. }
                 | Asked::Attach { .. }
+                // Fix round (B4-B9 review): a joined Plan copy answered by the ledger alone (its copy record
+                // gone) still pays its paper; `held` is the paper only when the take was paid.
+                | Asked::PlanCopy { .. }
         )
     {
         return 0;

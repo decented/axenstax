@@ -316,8 +316,11 @@ fn a_refusal_dropped_at_the_receive_cap_is_cleared_by_the_records_own_time() {
     t.takes.frame(sent + COPY_RECORD_TICKS / 2);
     assert!(t.takes.busy(), "the record waits a while");
     t.takes.frame(sent + COPY_RECORD_TICKS + 2);
-    assert!(!t.takes.busy(), "then clears by itself");
-    assert!(!crate::plan_store::on_disk(marker), "and the body only it wrote goes");
+    assert!(!t.takes.busy(), "then lets the window go by itself");
+    // Fix round (B4-B9 review): a lapsed record keeps its body file and its count, since an accepted answer
+    // may still come late and its Plan is found on a rejoin by that file.
+    assert!(crate::plan_store::on_disk(marker), "the body stays while the take may still be answered");
+    assert_eq!(t.takes.unconfirmed(None), 1, "and stays counted");
 }
 
 /// Fix round (B4-B9 review, blocker) — a take accepted after its record's own time ran out (the outcome is

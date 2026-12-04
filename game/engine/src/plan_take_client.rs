@@ -19,8 +19,9 @@
 //! record's body (never a store lookup); one naming any other marker is dropped and counted applied.
 //!
 //! **Round 2 fix 4.** A refusal is unnumbered, so the receive cap can drop it: a record that has heard nothing
-//! [`COPY_RECORD_TICKS`] after its take clears by itself, removing a body file only it wrote. An accepted
-//! outcome is numbered and never dropped.
+//! [`COPY_RECORD_TICKS`] after its take lapses and frees the window. An accepted outcome is numbered and never
+//! dropped, so a lapsed record still answers it when it comes late (Fix round, B4-B9 review blocker): the paper is
+//! taken at its event and the grant is the record's body.
 
 use crate::joiner_actions::{Asked, JoinerActions, Pending};
 use crate::plan::PlanData;
@@ -84,12 +85,17 @@ struct Record {
     sent_at: u64,
     /// The grant's event, once accepted.
     grant_at: Option<u32>,
+    /// Heard nothing for [`COPY_RECORD_TICKS`]: it no longer holds the window, but still answers its own late
+    /// outcome (an accepted one is numbered and arrives in the end; Fix round, B4-B9 review blocker).
+    lapsed: bool,
 }
 
 /// The seat's takes (a `GameState` holds one: it outlives a connection, so a reconnect keeps the count).
 #[derive(Default)]
 pub struct PlanTakes {
-    record: Option<Record>,
+    /// Sent takes: the one waiting (not lapsed), lapsed ones still waiting for a late answer (at most
+    /// [`MAX_UNCONFIRMED_BODIES`]), and an accepted one waiting for its grant.
+    records: Vec<Record>,
     /// A take waiting for its number: built by [`Self::try_take`], numbered by [`Self::sent`].
     staged: Option<Record>,
     /// Body files written by takes and not yet confirmed or removed, by persona.
@@ -111,12 +117,12 @@ pub fn note_words(note: crate::item_actions::ItemNote) -> &'static str {
 impl PlanTakes {
     /// Is a take staged or answered-for (the window says "Taking a copy...")?
     pub fn busy(&self) -> bool {
-        self.record.is_some() || self.staged.is_some()
+        self.staged.is_some() || self.records.iter().any(|r| !r.lapsed)
     }
 
     /// The record's cell, while one waits.
     pub fn taking_at(&self) -> Option<[i32; 3]> {
-        self.record.as_ref().or(self.staged.as_ref()).map(|r| r.cell)
+        self.records.iter().find(|r| !r.lapsed).or(self.staged.as_ref()).map(|r| r.cell)
     }
 
     fn unconfirmed_for(&self, persona: Option<[u8; 32]>) -> usize {
@@ -202,6 +208,7 @@ impl PlanTakes {
             wrote,
             sent_at: now,
             grant_at: None,
+            lapsed: false,
         });
         let pending = Pending { kind, mob: None, hotbar_slot, held: held.cloned(), hand: crate::hands::Hand::Main };
         let action = ItemAction::PlanCopy {
@@ -219,7 +226,7 @@ impl PlanTakes {
         if let Some(mut r) = self.staged.take() {
             r.seq = seq;
             r.sent_at = now;
-            self.record = Some(r);
+            self.records.push(r);
         }
     }
 
@@ -237,13 +244,14 @@ impl PlanTakes {
 
     /// An outcome, at its turn in the window. Taken whether or not the ledger still holds the request.
     pub fn on_outcome(&mut self, out: &ItemActionOutcomePacket, slot: &mut PlayerSlot, root: &std::path::Path) -> Answered {
-        let Some(r) = self.record.as_mut().filter(|r| r.seq == out.seq && r.grant_at.is_none()) else { return Answered::NotOurs };
+        let Some(at) = self.records.iter().position(|r| r.seq == out.seq && r.grant_at.is_none()) else { return Answered::NotOurs };
         if !out.accepted {
-            let r = self.record.take().expect("matched");
+            let r = self.records.remove(at);
             self.release(&r);
             let words = note_words(crate::item_actions::ItemNote::from_wire(out.note));
             return Answered::Refused(words);
         }
+        let r = &mut self.records[at];
         let mut paper = 0;
         if r.paid && out.consume_held == 1 {
             let held = crate::item::Item::Block(crate::block::BLUEPRINT_PAPER);
@@ -259,11 +267,15 @@ impl PlanTakes {
         }
         r.grant_at = Some(out.window_event.wrapping_add(1));
         let (persona, marker) = (r.persona, r.marker);
+        // A late acceptance's body file may have gone meanwhile: the copy's Plan is found on a rejoin by it.
+        if let Err(e) = crate::plan_store::ensure_stored(&r.body) {
+            log::warn!("plan copy: the accepted body could not be stored: {e}");
+        }
         // Confirmed: the grant will hold it.
         if let Some(at) = self.unconfirmed.iter().position(|e| *e == (persona, marker)) {
             self.unconfirmed.remove(at);
         }
-        let r = self.record.as_ref().expect("matched");
+        let r = &self.records[at];
         let entry = crate::folio::entry_for(&r.body, None, &crate::plan_tables::PlanTables::default());
         let folio = r
             .checked
@@ -277,21 +289,26 @@ impl PlanTakes {
 
     /// A grant, at its turn in the window.
     pub fn on_grant(&mut self, grant: &InventoryGrantPacket) -> GrantFate {
-        let Some(at) = self.record.as_ref().and_then(|r| r.grant_at) else { return GrantFate::NotOurs };
-        if grant.window_event != at {
-            return GrantFate::NotOurs;
-        }
-        let r = self.record.take().expect("checked");
+        let Some(at) = self.records.iter().position(|r| r.grant_at == Some(grant.window_event)) else { return GrantFate::NotOurs };
+        let r = self.records.remove(at);
         let ours = grant.item_kind == crate::protocol::item_kind::PLAN
             && crate::inventory::plan_from_wire(&grant.full_item)
                 .is_some_and(|item| matches!(&item, crate::item::Item::Plan(stub) if crate::plan::marker(stub) == r.marker));
         if ours { GrantFate::Plan(r.body) } else { GrantFate::Drop }
     }
 
-    /// Each frame: a record that has heard no outcome [`COPY_RECORD_TICKS`] after its take clears by itself.
+    /// Each frame: a record that has heard no outcome [`COPY_RECORD_TICKS`] after its take lapses: it no longer
+    /// holds the window, but keeps its body and its count and still answers a late outcome (an accepted one pays
+    /// its paper and is granted from the body). Past [`MAX_UNCONFIRMED_BODIES`] lapsed records the oldest goes.
     pub fn frame(&mut self, now: u64) {
-        if self.record.as_ref().is_some_and(|r| r.grant_at.is_none() && now.saturating_sub(r.sent_at) > COPY_RECORD_TICKS) {
-            let r = self.record.take().expect("checked");
+        for r in &mut self.records {
+            if r.grant_at.is_none() && now.saturating_sub(r.sent_at) > COPY_RECORD_TICKS {
+                r.lapsed = true;
+            }
+        }
+        while self.records.iter().filter(|r| r.lapsed && r.grant_at.is_none()).count() > MAX_UNCONFIRMED_BODIES {
+            let at = self.records.iter().position(|r| r.lapsed && r.grant_at.is_none()).expect("counted");
+            let r = self.records.remove(at);
             self.release(&r);
         }
     }
