@@ -232,7 +232,9 @@ pub fn cell_block_counts(plan: &PlanData) -> Vec<(BlockId, u32)> {
     let counts = crate::plan::cell_block_counts(&plan.cells);
     let mut out: Vec<(BlockId, u32)> = counts
         .into_iter()
-        .filter(|(id, _)| *id != block::AIR)
+        // Tier 3 S9-1 fix round — the stamp skips a Work Plaque or a Ribbon cell (`commons::placement_refused`,
+        // `works::never_an_item`), so a commission never asks for one, as the Plan quote does not.
+        .filter(|(id, _)| *id != block::AIR && !crate::works::never_an_item(*id))
         .collect();
     // Deterministic ordering for UI + tests.
     out.sort_by_key(|(id, _)| *id);

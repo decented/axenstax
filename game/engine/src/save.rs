@@ -3117,6 +3117,15 @@ pub fn read_world_save(data: &[u8]) -> Result<WorldSave, WorldSaveError> {
 /// [`read_world_save`], plus whether the tolerant tail stopped at a failed field
 /// (then part of the save was defaulted and the file must be kept aside).
 pub fn read_world_save_reporting(data: &[u8]) -> Result<(WorldSave, bool), WorldSaveError> {
+    // Tier 3 S9-1 fix round — every load and archive import reads `world.dat` here: a Work Plaque or a Ribbon
+    // stack the save holds (made before the fix) is dropped as it is read (`works::scrub`).
+    read_world_save_unscrubbed(data).map(|(mut save, partial)| {
+        crate::works::scrub::scrub_save(&mut save);
+        (save, partial)
+    })
+}
+
+fn read_world_save_unscrubbed(data: &[u8]) -> Result<(WorldSave, bool), WorldSaveError> {
     // The footer is stripped BEFORE the tolerant decode: left on, an older-version
     // save's 12 footer bytes would be decoded as the first field it lacks.
     let (payload, version) = crate::save_format::split_save_footer(data);
@@ -3694,6 +3703,9 @@ pub fn restore_inventory(inventory: &mut Inventory, slots: &[SavedSlot]) {
 fn stack_from_saved(slot: &SavedSlot) -> Option<ItemStack> {
     match slot {
         SavedSlot::Empty => None,
+        // Tier 3 S9-1 fix round — a Work Plaque or a Ribbon is never an item (`works::never_an_item`): a slot
+        // saved holding one (a sidecar, steed cargo) restores empty.
+        SavedSlot::Block { block_id, .. } if crate::works::never_an_item(*block_id) => None,
         SavedSlot::Block { block_id, count } => {
             let mut s = ItemStack::new_block(*block_id, *count);
             s.count = s.count.min(s.item.max_stack());

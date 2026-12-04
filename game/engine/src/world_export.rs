@@ -54,6 +54,8 @@ pub fn scrub_for_export(meta: &WorldMeta, save: &mut WorldSave) -> Result<WorldM
     let mut shared = meta.clone();
     scrub_meta(&mut shared);
     scrub_save(save);
+    // Tier 3 S9-1 fix round — an export writes no Work Plaque or Ribbon stack (`works::scrub`).
+    crate::works::scrub::scrub_save(save);
     Ok(shared)
 }
 

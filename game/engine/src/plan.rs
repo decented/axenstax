@@ -898,6 +898,10 @@ pub fn capture(
         })
         .filter(|c| !crate::works::never_an_item(c.block_id))
         .collect();
+    // Tier 3 S9-1 fix round — nothing left once they are left out: empty, refused before any paper is spent.
+    if cells.is_empty() {
+        return Err(CaptureRefusal::EmptyVolume);
+    }
     let data = PlanData {
         mark: None,
         // Tier 3 S11 (ruling R-H1a-1): every new capture is a version-2 Plan, marked or not, so its design
@@ -1048,6 +1052,10 @@ pub fn capture_art(
         // Tier 3 S9-1 — never a Work Plaque or a Ribbon (`works::never_an_item`).
         .filter(|c| !crate::works::never_an_item(c.block_id))
         .collect();
+    // Tier 3 S9-1 fix round — nothing left once they are left out: empty, refused before any paper is spent.
+    if cells.is_empty() {
+        return Err(CaptureRefusal::EmptyVolume);
+    }
     let data = PlanData {
         mark: None,
         // Tier 3 S11 (R-H1a-1): a version-2 Plan, as `capture`'s.

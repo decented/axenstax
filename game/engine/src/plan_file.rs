@@ -191,6 +191,10 @@ pub(crate) fn vouched_for(design: &DesignHash, key: Option<crate::plan_mark::Mar
 /// Decision 6 — the `.axeplan` bytes for the Plan item `plan` held in a world with `tables`. Refused for a
 /// body that is not sound (a joined client's stand-in among them) or a file past [`MAX_FILE_BYTES`].
 pub fn encode(plan: &PlanData, tables: &PlanTables) -> Result<Vec<u8>, FileRefusal> {
+    // Tier 3 S9-1 fix round — written without a Work Plaque or a Ribbon cell, as admission strips them.
+    let mut stripped = plan.clone();
+    crate::works::scrub::strip_cells(&mut stripped.cells);
+    let plan = &stripped;
     if !crate::plan_wash::is_sound(plan, crate::plan_wash::blocks()) {
         return Err(FileRefusal::Unsound);
     }
@@ -292,6 +296,10 @@ pub fn open(path: &std::path::Path) -> Result<Admitted, FileRefusal> {
 pub fn admit(incoming: Incoming) -> Result<Admitted, FileRefusal> {
     let Incoming { mut plan, mark, ancestors } = incoming;
     blank(&mut plan);
+    // Tier 3 S9-1 fix round — no Plan carries a Work Plaque or a Ribbon (capture leaves them out): a file's are
+    // stripped here, before the soundness check (nothing else left: unsound) and the design hash (so a mark
+    // signed over them no longer checks out).
+    crate::works::scrub::strip_cells(&mut plan.cells);
     plan.marker = None;
     if plan.version > MARKED_PLAN_VERSION {
         return Err(FileRefusal::Malformed);

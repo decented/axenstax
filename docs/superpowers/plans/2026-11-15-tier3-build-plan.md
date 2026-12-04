@@ -2503,7 +2503,7 @@ per named recheck.
   Socket, lamp and plaque cells are AIR in the Plans and are not Build cells. Made by a committed generator test
   (`#[ignore] regenerate_lighthouse_plans`); a normal test pins the files.
 - `works_lint` (modelled on `trials_lint`): unknown fields fail; step kinds known; blocks exist; hands ≤ 8; sockets ≤ 8;
-  both gift sizes; stage Plans within 32; sockets inside the stage volume and AIR in its Plan; no money word; no
+  both gift sizes; stage Plans within 32; sockets inside the stage volume, AIR in its Plan and distinct (S9-1 fix round); no money word; no
   "safe" in player text (T §12); no `Stamp::now` or `current_owner_pubkey` under `works/` (§3).
 - **Joined seats (all of S9).** Client: the joined arm refuses, in the `refusal` match before anything is taken or
   predicted (game_loop.rs:18501-18560, beside the Hearth arms), placing a Foundation Stone or a Keystone: toast

@@ -119,12 +119,15 @@ fn a_forced_strict_keystone_is_refused_before_staging_and_its_window_is_unchange
 }
 
 /// The authority-only guard: a Work Plaque or a Ribbon is known to the registry, so the `is_known` check lets a
-/// modified client's placement through; the guard refuses it in both modes.
+/// modified client's placement through; the guard refuses it in both modes. Since the S9-1 fix round no path puts
+/// either in the server's copy of a window (the wire decoder makes no item of them, a load drops a saved one), so
+/// only the modified client's own copy holds it.
 #[test]
 fn a_forced_mirror_or_strict_plaque_or_ribbon_placement_is_refused() {
     for mode in modes() {
         for b in [WORK_PLAQUE, RIBBON] {
             let mut m = super::c5_claim_tests::rig(&format!("works-never-{b}-{mode:?}"), &[(0, stack(b, 1))], false, mode);
+            m.j.hs.server.players[m.j.i].inventory.set_slot(0, None);
             m.place(CELLS[0], 0);
             m.send(0);
             let j = &mut m.j;

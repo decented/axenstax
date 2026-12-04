@@ -175,6 +175,9 @@ pub fn tick_dispensers(world: &mut World) -> Vec<EjectOrder> {
         if !rising {
             continue;
         }
+        // Tier 3 S9-1 fix round — a Work Plaque or a Ribbon is never an item: a stack of either (made before the
+        // fix) is dropped, never ejected (`works::scrub`).
+        crate::works::scrub::scrub_stacks(&mut d.chest.slots);
         let Some(idx) = d.first_occupied() else { continue };
         let Some(stack) = d.take_one(idx) else { continue };
         let kind = eject_decision(block_id, &stack.item);

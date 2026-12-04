@@ -123,7 +123,10 @@ fn check_def(w: &WorkDef, plans: &dyn Fn(&str) -> Option<PlanData>) -> Result<()
                     if *count == 0 || usize::from(*count) > sockets.len() {
                         problems.push(format!("{}: stage '{}' asks {count} Keystones of {} sockets", w.name, stage.name, sockets.len()));
                     }
-                    for s in sockets {
+                    for (n, s) in sockets.iter().enumerate() {
+                        if sockets[..n].contains(s) {
+                            problems.push(format!("{}: socket {s:?} is marked more than once in stage '{}'", w.name, stage.name));
+                        }
                         match plan.as_ref().and_then(|p| in_stage(*s, stage.offset, p).map(|c| (p, c))) {
                             None => problems.push(format!("{}: socket {s:?} is outside stage '{}'s volume", w.name, stage.name)),
                             Some((p, c)) => {

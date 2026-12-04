@@ -204,7 +204,7 @@ round the stone left AIR. The four sockets, the lamp and the plaque are AIR in e
 cells. `works_lint` (`test_integration/works_lint.rs`) fails: an unknown field (a round trip through `WorkDef` must
 keep every key), an unknown step kind, a block that is unknown or never an item, hands above 8 (`MAX_HANDS`),
 sockets above 8 (`MAX_SOCKETS`) or fewer sockets than Keystones, a missing gift size, a stage Plan over 32
-(`MAX_STAGE_SIDE`) or not bundled, a socket outside its stage's volume or not AIR in its Plan, a lamp or plaque cell
+(`MAX_STAGE_SIDE`) or not bundled, a socket outside its stage's volume, not AIR in its Plan or marked twice, a lamp or plaque cell
 filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `current_owner_pubkey` in code under
 `works/`. Each check has a test that hands it a bad fixture.
 
@@ -293,10 +293,10 @@ happens, deduplicated.
 No deed carries a number. A player appears once per line. The order within a line is the order the deeds happened.
 
 ### 4.2 The plaque
-A finished Work places a **Work Plaque** (block 390; reuses the Architect Plaque layer). Its window shows the
+A finished Work places a **Work Plaque** (block 391, allocated in S9-1; reuses the Architect Plaque layer). Its window shows the
 Work's name, the day it was finished, and the deed list as lines of names, like the credits of a film. It is sent
 only to a player who opens it, as a private, request-scoped view on the pattern of the Hearth view (T §11.3), never
-as one of the block views streamed to everyone holding a chunk; S9 takes packet tag 83. Names are by current
+as one of the block views streamed to everyone holding a chunk. Its packet tag is allocated in S9-9, when the view is built (tag 83 is taken: it is S12a's `GateState`). Names are by current
 roster name, sanitised as the Hearth's are, capped at 16 names a line and the line "and others" beyond. Players
 without a verified key appear as "a traveller".
 
@@ -311,11 +311,11 @@ against the hard lines.
   at the plaque. So nobody has to be there on the day.
 - A thanks **waits** at the plaque. When its receiver is within 8 blocks of the plaque, only they see a small light
   on it; using the plaque shows "Someone left you thanks" and the list: giver's name, the part, the day.
-- **The keepsake**: for each thanks received, the receiver may place one **Ribbon** (block 391; reuses a banner
+- **The keepsake**: for each thanks received, the receiver may place one **Ribbon** (block 392, allocated in S9-1; reuses a banner
   layer) anywhere they may build. The Ribbon's block entity holds the thanks (`work id`, `part`, `from` name as it
   was that day, `day`); its window shows "Thanks from <name>, for the <part> of <work>." A Ribbon drops nothing
   when broken and can be re-placed from the plaque. It is a thing of this world and is never an item, so it cannot
-  be carried anywhere (W8), and world export drops it (it names a person).
+  be carried anywhere (W8), and world export drops it (it names a person). As built (S9-1 fix round): the wire item decoder refuses both ids, as it refuses an unregistered id, so no joined request (a drop, a frame, a Creative give) makes either an item; a stack of either that a save, an archive import or a received handover holds anyway (made by an older build) is dropped as it is read, an export writes none, a dispenser ejects none, a Plan file is admitted and written without their cells, and a Builder commission never asks for one.
 - **Visitors' thanks**: anyone admitted who is not on the deed list may thank **the Work** once: the plaque gains a
   garland (up to 8 garlands drawn; no number shown, and nothing is recorded but a count capped at 255).
 - Villagers do not give keepsakes.

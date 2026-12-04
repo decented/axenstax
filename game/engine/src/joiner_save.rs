@@ -1463,7 +1463,8 @@ mod oc_tests {
 
     fn every_item() -> Vec<Item> {
         let reg = crate::block::BlockRegistry::new();
-        let mut out: Vec<Item> = (1..reg.len()).map(|id| Item::Block(id as u16)).collect();
+        // Every block that is an item: not a Work Plaque or a Ribbon (Tier 3 S9-1, `works::never_an_item`).
+        let mut out: Vec<Item> = (1..reg.len() as u16).filter(|id| !crate::works::never_an_item(*id)).map(Item::Block).collect();
         out.extend((0..=u16::MAX).filter_map(|v| crate::item::MaterialId::try_from(v).ok()).map(Item::Material));
         for kind in every_tool_and_armour() {
             let max = match &kind {
