@@ -678,6 +678,8 @@ pub fn serve_sleep(
     sp.combat.heal(max);
     sp.slept_night = Some(tonight);
     world.use_record.note_slept_at(tonight, bed[0], bed[2]);
+    // Tier 3 S8g-2 (plan §3.2) — a night in bed is a body transition (the rope goes).
+    sp.fence_body();
     Ok(())
 }
 

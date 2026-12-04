@@ -559,6 +559,15 @@ fn apply_to(parts: &mut Parts, debt: &mut crate::container_window::CorrectionDeb
 /// returns the number its carrier packet carries. At
 /// [`MAX_PENDING_EVENTS`] the oldest waiting event is applied first.
 pub fn queue(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
+    // Tier 3 S8g-2 (plan §4.1) — a queued event is a commit of the EFFECTIVE window (an event
+    // forced to apply to make room is not: raw plus waiting is the same before and after it).
+    let watch = sp.hook_watch();
+    let seq = queue_unwatched(sp, event, now);
+    sp.hands_committed(watch);
+    seq
+}
+
+fn queue_unwatched(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
     while sp.window_events.waiting.len() >= MAX_PENDING_EVENTS {
         apply_front(sp, now, true);
     }
@@ -663,6 +672,16 @@ pub fn apply_overdue(sp: &mut ServerPlayer, now: u64) {
 
 /// Apply the oldest waiting event to `sp`'s window and tally it.
 fn apply_front(sp: &mut ServerPlayer, now: u64, forced: bool) {
+    // Tier 3 S8g-2 (plan §4.1) — every application is one commit: `apply_through`, the terminal
+    // settle, the queue-overflow force and the overdue safety valve all come through here. (Raw
+    // plus waiting is the same fold before and after an application, so this one never flips
+    // the hook today; it stays so a later change to the fold cannot open the gap.)
+    let watch = sp.hook_watch();
+    apply_front_unwatched(sp, now, forced);
+    sp.hands_committed(watch);
+}
+
+fn apply_front_unwatched(sp: &mut ServerPlayer, now: u64, forced: bool) {
     let Some(w) = sp.window_events.waiting.pop_front() else { return };
     sp.window_events.last_applied = w.seq;
     if forced {

@@ -192,3 +192,4 @@ mod authority_checkpoint_pieces; // Keep slice 3: world.dat in fixed pieces, and
 mod authority_checkpoint_builder; // Keep slice 3, ruling 1: the record set built from memory, equal to the disk.
 mod authority_checkpoint_lava; // Keep slice 3, ruling 1: lava records that don't shift as the queue drains.
 mod authority_checkpoint_carrier; // Carrier narrow fix (note 21): a joined seat mid-exchange is refused, never captured stale.
+mod grapple_authority; // Tier 3 S8g-2 step 2: the server's authority over a joiner's rope.

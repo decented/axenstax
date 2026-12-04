@@ -116,6 +116,20 @@ pub fn to_wire(rope: &crate::grapple::Rope) -> RopeWire {
     RopeWire { cell: rope.cell.to_array(), face: rope.face, length: rope.length, taut: rope.taut }
 }
 
+/// The `own_body` a server sends joiner `sp` (stamped per recipient in every packet).
+pub fn own_body_of(sp: &crate::server::ServerPlayer) -> OwnBody {
+    let p = &sp.player;
+    OwnBody {
+        epoch: sp.body_epoch,
+        epoch_from: sp.epoch_from,
+        velocity: p.velocity.to_array(),
+        on_ground: p.on_ground,
+        flying: p.flying,
+        in_water: p.in_water,
+        rope: p.rope.as_ref().map(to_wire),
+    }
+}
+
 /// A wire rope as the step holds it (judged by [`rope_valid`] first).
 #[cfg_attr(not(test), allow(dead_code))] // read by the reconcile (S8g-2 step 3)
 pub fn from_wire(rope: &RopeWire) -> crate::grapple::Rope {

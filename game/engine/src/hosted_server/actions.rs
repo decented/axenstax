@@ -235,7 +235,11 @@ impl HostedServer {
                     if !self.complete_typed_noop(i, packet.action, ActionFate::CancelledNoop) { return; }
                 }
                 ActionIntent::Window(op) if self.strict_slot(i) => {
-                    if !self.serve_strict_window(i, packet.action, &op) { return; }
+                    // Tier 3 S8g-2 (plan §4.1) — a Strict window op is a commit of the off-hand.
+                    let watch = self.server.players.get(i).and_then(|sp| sp.hook_watch());
+                    let served = self.serve_strict_window(i, packet.action, &op);
+                    if let Some(sp) = self.server.players.get_mut(i) { sp.hands_committed(watch); }
+                    if !served { return; }
                 }
                 // C3d run 6 — a plain placement or a mined break
                 // (`strict_edit.rs`); a use-tagged edit still waits for its

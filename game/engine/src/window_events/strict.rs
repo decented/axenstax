@@ -432,6 +432,14 @@ impl PreparedEvents {
         waiting.waiting.shrink_to(self.capacity_before);
     }
     pub fn commit(self, sp: &mut ServerPlayer, now: u64) -> u32 {
+        // Tier 3 S8g-2 (plan §4.1) — each committed list is one commit of the effective window.
+        let watch = sp.hook_watch();
+        let last = self.commit_unwatched(sp, now);
+        sp.hands_committed(watch);
+        last
+    }
+
+    fn commit_unwatched(self, sp: &mut ServerPlayer, now: u64) -> u32 {
         let waiting = &mut sp.window_events;
         assert_eq!(waiting.last_sent, self.expected_last, "prepared events were invalidated before external commit");
         assert_eq!(waiting.waiting.len(), self.expected_waiting, "prepared event prefix was changed before external commit");

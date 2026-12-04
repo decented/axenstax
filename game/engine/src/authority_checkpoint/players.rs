@@ -206,6 +206,12 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         shield_owed: _,
         // left out: a log-once flag
         shield_flag_logged: _,
+        // left out until S8g-2 step 5 (plan §9), which puts the rope in the checkpoint: the body
+        // epoch and its first input, the death fence and a log-once flag
+        body_epoch: _,
+        epoch_from: _,
+        death_fenced: _,
+        grapple_flag_logged: _,
     } = sp;
 }
 

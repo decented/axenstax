@@ -4324,9 +4324,11 @@ impl HostedServer {
             sp.possession.window_refused = sp.possession.window_refused.saturating_add(1);
             return;
         }
-        let Some(served) =
-            crate::window_ops::serve_op(sp, &mut server.world, &server.registry, creative, pkt, now, &mut server.tables_gone)
-        else {
+        // Tier 3 S8g-2 (plan §4.1) — a window op is a commit of the off-hand.
+        let watch = sp.hook_watch();
+        let served = crate::window_ops::serve_op(sp, &mut server.world, &server.registry, creative, pkt, now, &mut server.tables_gone);
+        sp.hands_committed(watch);
+        let Some(served) = served else {
             return;
         };
         crate::window_ops::note_served(sp, pkt, &served, creative);
@@ -4539,7 +4541,8 @@ impl HostedServer {
         let mut preview = sp.inventory.clone();
         let raw_short = 1u32.saturating_sub(u32::from(crate::joiner_actions::take_owed(&mut preview, slot, item, 1)));
         let short = crate::window_ops::pay_short(sp, item, 1).max(raw_short);
-        if short > 0 && !sp.container_sent.believed.try_take(short, tick) {
+        // Tier 3 S8g-2 (B3) — a hook the copy lacks is never believed into the world.
+        if short > 0 && (crate::window_ops::never_believed(item) || !sp.container_sent.believed.try_take(short, tick)) {
             sp.possession.drop_refused = sp.possession.drop_refused.saturating_add(1);
             return;
         }
@@ -8283,6 +8286,9 @@ impl HostedServer {
                 .get(i)
                 .and_then(|sp| sp.riding)
                 .and_then(|m| self.server.ecs.get::<&crate::entity::ProtocolId>(m).ok().map(|p| p.0));
+            // Tier 3 S8g-2 (plan §3.2, §8.1) — and its own server body, in every packet: epoch,
+            // velocity, flags and rope (a host's own seat is its client's: `None`).
+            template.own_body = self.server.players.get(i).filter(|sp| sp.server_simulated && !std::hint::black_box(true)).map(crate::rope_wire::own_body_of);
             // A lost authoritative prefix cannot be repaired behind a terminal
             // receipt. Settle paid events/death before the sidecar save and close
             // the real transport; the client's old session keeps its journal.
