@@ -106,6 +106,26 @@ impl ClientTransport for WebSocketClientTransport {
 
 // ─────────────────────────────── bridges ────────────────────────────────────
 
+/// The server-side writer: each queued frame onto `sink`, its charge taken off `queued` as it is taken from the
+/// queue. `Some(sink)` once the game side let go (the caller closes it); `None` when the socket failed.
+async fn write_out<S>(
+    mut sink: S,
+    mut out_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+) -> Option<S>
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    while let Some(data) = out_rx.recv().await {
+        queued.fetch_sub(data.len(), Ordering::Relaxed);
+        // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
+        if sink.send(Message::Binary(data.into())).await.is_err() {
+            return None;
+        }
+    }
+    Some(sink)
+}
+
 /// Bridge an accepted server-side WebSocket into a `ServerTransport`. Spawns a
 /// reader task (socket → inbound mpsc) and a writer task (outbound mpsc →
 /// socket) on the CURRENT tokio runtime. On close/error the reader injects a
@@ -125,14 +145,9 @@ where
     // Writer: drain the outbound queue onto the socket. When the game side
     // drops the transport (slot freed), flush and send a Close frame.
     tokio::spawn(async move {
-        while let Some(data) = out_rx.recv().await {
-            queued_writer.fetch_sub(data.len(), Ordering::Relaxed);
-            // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
-            if sink.send(Message::Binary(data.into())).await.is_err() {
-                return;
-            }
+        if let Some(mut sink) = write_out(sink, out_rx, queued_writer).await {
+            let _ = sink.close().await;
         }
-        let _ = sink.close().await;
     });
 
     // Reader: socket → inbound queue; synthesize a Disconnect on close.
@@ -328,6 +343,27 @@ pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
 #[cfg(test)]
 mod tests {
     use crate::hosted_server::{HostedServer, RemoteTransport};
+
+    /// Codex review of B1 to B3, fix 4: a socket that fails gives back the charge of the frame it failed on
+    /// and of every frame still queued behind it, and a frame queued after it is refused (its charge given
+    /// back by `send_to_client`), so the count is the bytes that can still be written: none.
+    #[test]
+    fn a_writer_that_fails_gives_back_the_charge_of_every_frame_it_drops() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let queued = Arc::new(AtomicUsize::new(0));
+        for n in [10, 200, 3_000] {
+            queued.fetch_add(n, Ordering::Relaxed);
+            tx.send(vec![0; n]).unwrap();
+        }
+        let gone = futures_util::sink::unfold((), |(), _m: super::Message| async { Err::<(), &str>("the socket is gone") });
+        let out = rt.block_on(super::write_out(Box::pin(gone), rx, queued.clone()));
+        assert!(out.is_none(), "the writer ended on the failure");
+        assert_eq!(queued.load(Ordering::Relaxed), 0, "no charge is left for a frame that will never be written");
+        assert!(tx.send(vec![1]).is_err(), "nothing more is taken");
+    }
     use crate::remote_client::{ConnectionState, RemoteClient};
     use std::time::Duration;
 
