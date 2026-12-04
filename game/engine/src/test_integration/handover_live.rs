@@ -2546,10 +2546,19 @@ mod session {
         while recipient.holds_import(t) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        // The session lets go of the import's lock as the lobby's does when it closes.
+        drop(p.dst.take());
         let worlds = p.dir.0.join("promoted-worlds");
         std::fs::create_dir_all(&worlds).unwrap();
-        let promoted = crate::handover::live::promote::promote_activated_imports(&p.dir.0.join("imports"), &worlds);
-        assert_eq!(promoted.moved.len(), 1, "the real promotion moved the import: {:?}", promoted.lines);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let promoted = loop {
+            let promoted = crate::handover::live::promote::promote_activated_imports(&p.dir.0.join("imports"), &worlds);
+            if !promoted.held || std::time::Instant::now() > deadline {
+                break promoted;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(promoted.moved.len(), 1, "the real promotion moved the import: {promoted:?}");
         let world = worlds.join(&promoted.moved[0]);
         assert!(world.join("world.dat").is_file(), "a promoted world");
         assert!(!crate::refused_marks::path(&world).exists(), "the source's refused list did not follow the world");
