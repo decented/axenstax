@@ -1218,17 +1218,23 @@ as an installable npm dependency.
   **chunk payload credit** and the connection's, not the read's: the client acks every chunk on receipt (a read it
   closed or stopped included), acks are cumulative (an ack frees the chunk it names and every chunk owed before it,
   so a lost ack is covered by the next), and chunks of a read that ended unacked still count until they are acked.
-  So Plan chunks never hold more than `PLAN_WINDOW_BYTES` (32 KiB) of chunk payload in a link's queue unacked; heads
-  and refusals are small extra frames outside it (under 100 bytes each, one head per read, at most one held refusal
-  per seat). An ack checks order, not receipt: a client may ack a chunk it has not received, but never one the host
-  has not sent, so it cannot raise the credit past what was sent. A joiner that stops acking stalls only its own
-  reads. A read the client stops itself is cancelled (`PlanBodyCancel`), so the host stops streaming it. The client
+  So `PLAN_WINDOW_BYTES` (32 KiB) bounds the chunk payload the host has **recorded as outstanding** (sent, not yet
+  acked); heads and refusals carry no aggregate payload charge (under 100 bytes each, one head per read, at most one
+  held refusal per seat). An ack checks order, not receipt: a client may ack a chunk it has not received, but never
+  one the host has not sent, so it cannot raise the credit past what was sent; but by acking ahead it can free
+  credit while the bytes are still queued, so the counter is not the link's queue depth. Queue depth is a separate
+  check (the 256 KiB headroom), made only where the transport reports it. A joiner that stops acking stalls only its
+  own reads. A read the client stops itself, or a verified body it drops without its take, is cancelled
+  (`PlanBodyCancel`, best effort), so the host stops streaming it and its offer goes. The client
   bounds what it allocates by the head's checked length (1 MiB) before any chunk, and inflates under the same bound.
-- **The handover freeze.** A Plan ack or cancel is never recipient work: the freeze takes every one out of a seat's
-  inbound queue and applies it wherever it reads or checks that queue, so a late ack cannot block the precommit or
-  the settlement.
+- **The handover freeze.** A Plan ack is never recipient work: the freeze takes every one out of a seat's inbound
+  queue (the recipient's and each guest's) and applies it wherever it reads or checks that queue, so a late ack
+  cannot block the precommit or the settlement. A cancel is taken out the same way unless the read request it
+  cancels is still queued ahead of it; then it keeps its place behind that request, so an aborted handover never
+  serves a cancelled read.
 - **Durability of a paid copy.** A take is an uncertain commit once it is sent: its body file is pinned
-  (`<marker>.sent.<stamp>`, synced, after the body file and its folder are synced, the folder every time) and is
+  (`<marker>.sent.<stamp>`, synced, after the body file and its folder are synced, the folder every time, then the
+  store folder's parent synced every time; a pin whose sync failed is removed and nothing is sent) and is
   never swept by a lapse, a connection's end or a world exit. The pin goes on a refusal, on an acceptance once the
   body's held mark is written (a failed mark is retried each frame and never treated as written), when the Plan is
   found in the bag, or past eight pins, when the oldest pin's body is held for good. No body that might be paid for
@@ -1237,9 +1243,9 @@ as an installable npm dependency.
   Plan pacing only) and closes nothing on it; QUIC keeps its existing 8 MiB rule for all traffic. Its outbound
   count is held by each frame, so a frame dropped anywhere (a failed writer, a closed queue) gives its charge back.
 - **Not covered.** Fray (the in-process mesh transport) keeps its link queue private and closes a link past its own
-  8 MiB cutoff. Plan adds at most one window of chunk payload plus the small frames above to a Fray link's queue, so it cannot by itself push an
-  otherwise healthy link past that cutoff, but a link already near it can be pushed over by a Plan frame, as by
-  any other frame. A `HostHandle::queued_bytes` accessor in the fray crate (so the 256 KiB headroom could hold
+  8 MiB cutoff. Nothing on the host measures that queue: an honest client keeps Plan's share of it near one window
+  of chunk payload plus the small frames above, a client acking ahead can let more in, and a link near the cutoff
+  can be pushed over by a Plan frame, as by any other frame. A `HostHandle::queued_bytes` accessor in the fray crate (so the 256 KiB headroom could hold
   there too) is later hardening and an owner call.
 
 ### 9.1 Authentication Methods

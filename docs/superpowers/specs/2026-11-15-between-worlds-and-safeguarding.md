@@ -1386,10 +1386,10 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
   past eight pins the oldest body is kept for good. Nothing sweeps a body because a bag lacks it, since the client
   cannot tell which host's bag it is seeing. The take is decided at the end of the frame, after the frame's input,
   so a window closed as the last chunk arrives takes nothing. The Fray transport keeps its queue private, so a Fray
-  joiner is paced by the two-chunk window alone: Plan adds at most 32 KiB of unacked chunk payload (plus heads and
-  refusals of under 100 bytes) to the link, and cannot by itself push an
-  otherwise healthy link past Fray's own 8 MiB cutoff (an accessor in the fray crate is later hardening and an owner
-  call). No transport gained a disconnect rule for Plan bodies: a slow WebSocket joiner is paced, not disconnected.
+  joiner is paced by the two-chunk credit counter alone: it bounds the chunk payload recorded outstanding (32 KiB),
+  not the queue, so an honest client keeps Plan's share of the link near that (plus heads and refusals of under 100
+  bytes), a client acking ahead can let more in, and a link near Fray's own 8 MiB cutoff can be pushed over by a Plan
+  frame as by any other (an accessor in the fray crate is later hardening and an owner call). No transport gained a disconnect rule for Plan bodies: a slow WebSocket joiner is paced, not disconnected.
   No join proves who is hosting yet, so the joiner trusts the host it joined for the body, as for everything else it
   is sent.
 - **Open Plans (S6b-1): an anonymous copy passes another host's refusal (O8).** A joined copy is the canonical

@@ -61,10 +61,10 @@ When you have joined a game on another computer, the plaque's window is a small 
 - **Press Take a copy** (or **A**). The button says "Taking a copy..." while the Plan comes over from the host. Your game checks it, stores it on your computer, and asks the host for it; the host takes the paper and the Plan lands in your bag.
 - **A joined copy carries no maker's mark.** It has the same design, so it builds the same thing, but it does not name the Plans it came after.
 - If the host's side changed in a way that matters while you were looking (a different Plan behind the plaque, a copy that now costs paper, or the host deciding not to hand this Plan out), you are shown "This changed while you were looking. Look again." and nothing is taken. A change that leaves the same copy at the same or a lower cost (the same design built again, or a copy that became free) does not stop you.
-- As soon as the host names the cost, your game checks your bag: a paid copy with no Blueprint Paper is told "You need Blueprint Paper", and a full bag "Make room for the Plan first", before the Plan comes over.
+- As soon as the host names the cost, your game checks your bag: a paid copy with no Blueprint Paper is told "You need Blueprint Paper", and a full bag "Make room for the Plan first", and the copy stops there. Some of the Plan may already be on its way, but none of it is kept and nothing is taken.
 - If you close the window before the copy is asked for, even in the moment the Plan arrives, nothing is taken.
 - If the host is slow, you may see "Try again in a moment." Press again.
-- If you lose the host after pressing, before it answered, your computer keeps the Plan's file. If the host did take your paper, the Plan is in your bag when you next join that world.
+- If you lose the host after pressing, before it answered, this computer keeps the Plan's file (your game only sends the request once the file is safely saved). If the host did take your paper, the Plan is in your bag when you next join that world from this computer.
 
 **Who cannot, yet:** a player in the stricter inventory mode (the host's setting), the second and later players in split-screen on the joining computer, a game hosted with `--no-lend`, and the browser, which does not join games.
 
