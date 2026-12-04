@@ -154,11 +154,13 @@ pub const FIRE_HOLD_STEPS: u32 = 10;
 /// replay of the same input keeps it ([`OwnPrediction::record`]). Without it a rope the server
 /// caught on an unstreamed anchor survives the replay and is then dropped by the next live step.
 pub fn live_step_intent(intent: &PlayerIntent, fire: bool, joined_seat: bool) -> std::borrow::Cow<'_, PlayerIntent> {
-    if !fire {
+    if !fire && !joined_seat {
         return std::borrow::Cow::Borrowed(intent);
     }
-    let _ = joined_seat;
-    std::borrow::Cow::Owned(PlayerIntent { grapple_fire: true, ..intent.clone() })
+    let mut stepped = intent.clone();
+    stepped.grapple_fire |= fire;
+    stepped.terrain_unknown_holds |= joined_seat;
+    std::borrow::Cow::Owned(stepped)
 }
 
 /// One input sent to the server, and the body this client predicted from it.
