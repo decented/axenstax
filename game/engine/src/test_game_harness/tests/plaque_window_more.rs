@@ -488,3 +488,62 @@ fn game_harness_a_joined_mirror_seat_takes_a_copy_by_pointer_and_by_a() {
     assert!(shown_at(&hg, crate::plan_copy::CopyRefusal::NoPaper.words()).is_some(), "the window says why");
     assert!(connected(&hg));
 }
+
+/// Fix round 2 (recheck) — the same-frame Close race: the copy's last chunk arrives in the very frame the seat
+/// closes its window, by B and by the pointer's Close. The take is decided after the frame's input is handled,
+/// so nothing is taken and no paper is paid on either side.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_joined_window_closed_in_the_frame_its_copy_arrives_takes_nothing() {
+    for by_b in [true, false] {
+        let what = if by_b { "B" } else { "pointer Close" };
+        let (mut hg, mut server, slot, sent) = joined_tapped(&format!("joined-close-race-{by_b}"), InventoryMode::Mirror);
+        hg.state.gamepad.pad_for_test(0);
+        let plan = design(&format!("Race {by_b}"), 3);
+        let (cell, _) = plaque_ahead(&mut hg, 0, &plan);
+        for w in [&mut hg.state.world, &mut server.server.world] {
+            w.set_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
+            w.architect_plaques.insert(cell, ArchitectPlaqueData::from_plan(&plan));
+        }
+        crate::plan_keep::install_built(&mut server.server.world, cell, &plan);
+        hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+        server.server.players[slot].inventory.set_slot(5, Some(paper(2)));
+        open_seat_0(&mut hg, cell);
+        for _ in 0..3 {
+            harness_step(&mut server, &mut hg);
+        }
+        let close = shown_at(&hg, "Close").expect("the window's Close").center();
+        click_words(&mut hg, TAKE_A_COPY, 0);
+        if !by_b {
+            // The pointer moves to Close and goes down; it comes up (the click) in the frame the copy arrives.
+            super::plaque_window::pointer(&mut hg, close, None);
+            super::plaque_window::pointer(&mut hg, close, Some(true));
+        }
+        histogram(&sent);
+        for _ in 0..6 {
+            server.tick();
+        }
+        assert!(server.plan_offer(slot).is_some(), "{what}: the whole copy is on its way");
+        if by_b {
+            hg.state.gamepad.press_b_for_test(0);
+            hg.frames(1);
+        } else {
+            super::plaque_window::pointer(&mut hg, close, Some(false));
+        }
+        assert_eq!(hg.state.players[0].pending_plaque, None, "{what}: the window closed in that frame");
+        for _ in 0..10 {
+            harness_step(&mut server, &mut hg);
+        }
+        let h = histogram(&sent);
+        assert_eq!(h.get("ItemAction").copied().unwrap_or(0), 0, "{what}: no take was sent: {h:?}");
+        assert!(copies(&hg, 0).is_empty(), "{what}: nothing taken");
+        assert_eq!(paper_count(&hg, 0), 2, "{what}: no paper paid here");
+        let server_paper = crate::window_events::effective_inventory(&server.server.players[slot])
+            .slots_iter()
+            .flatten()
+            .filter(|st| st.item == Item::Block(block::BLUEPRINT_PAPER))
+            .map(|st| u32::from(st.count))
+            .sum::<u32>();
+        assert_eq!(server_paper, 2, "{what}: nor on the host's copy");
+    }
+}
