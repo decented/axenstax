@@ -1591,6 +1591,8 @@ fn repeated_shallow_pulls_never_shrink_a_lethal_fall() {
         if supported == 0 {
             assert_eq!(hurt, control, "{name}: no step was supported, so the fall lands whole");
         }
+        // Recheck 5: the rope to (18, 77, 0) runs clear, so these stay supported near the floor.
+        assert!(supported > 0 && hurt == 0, "{name}: the clear, steep rope still supports ({supported} steps, {hurt} HP)");
     }
 }
 
@@ -1668,7 +1670,7 @@ fn a_slack_rope_gives_nothing() {
 /// Recheck 4, the rule's geometry: above the centre and within 60 degrees of the vertical line.
 #[test]
 fn rope_supports_is_above_and_within_sixty_degrees() {
-    use crate::physics::rope_supports;
+    use crate::physics::rope_hangs_steep as rope_supports;
     let at = |deg: f32, up: f32| {
         let t = deg.to_radians();
         rope_supports(Vec3::ZERO, Vec3::new(t.sin(), up * t.cos(), 0.0) * 6.0)
@@ -1677,4 +1679,104 @@ fn rope_supports_is_above_and_within_sixty_degrees() {
     assert!(!at(61.0, 1.0) && !at(90.0, 1.0), "61 degrees and level do not");
     assert!(!at(0.0, -1.0) && !at(30.0, -1.0), "below the centre never holds, however steep");
     assert!(!rope_supports(Vec3::ZERO, Vec3::ZERO), "no rope length, no support");
+}
+
+// ── Fix round 6 (Codex S8g-1 recheck 5): a rope must run clear and hang outside the body ───
+
+/// Codex recheck 5: feet at `feet` (just above the stone top at Y 64), terminal speed, 40
+/// banked; fire at `face` of `cell` (after placing `blocks`), then fall on until both land.
+/// Returns the landing damage and the untethered control's.
+fn recheck5_shot(feet: Vec3, blocks: &[(IVec3, crate::block::BlockId)], cell: IVec3, face: u8) -> (u32, u32) {
+    let (mut w, r) = floored();
+    for &(c, b) in blocks {
+        w.set_block(c.x, c.y, c.z, b);
+    }
+    let anchor = Rope { cell, face, length: 0.0, taut: false }.anchor();
+    let mk = || {
+        let mut p = Player::new(feet);
+        p.velocity = Vec3::new(0.0, -TERMINAL, 0.0);
+        p.fall_distance = 40.0;
+        p
+    };
+    let (mut p, mut free) = (mk(), mk());
+    let aim = cam_along(anchor - p.eye_pos());
+    step(&mut p, &PlayerIntent { grapple_fire: true, ..Default::default() }, &aim, &w, &r);
+    let rope = p.rope.expect("the hook takes the block");
+    assert_eq!((rope.cell, rope.face), (cell, face), "the intended face");
+    for _ in 0..8 {
+        if p.on_ground {
+            break;
+        }
+        step(&mut p, &idle(), &aim, &w, &r);
+    }
+    for _ in 0..8 {
+        if free.on_ground {
+            break;
+        }
+        step(&mut free, &idle(), &aim, &w, &r);
+    }
+    assert!(p.on_ground && free.on_ground, "both landed");
+    (landing_damage(&mut p), landing_damage(&mut free))
+}
+
+/// Recheck 5 (high): a rope that passes through stone supports nothing. The eye ray to the
+/// underside of (2, 71, 0) clears the stone at (1, 66, 0); the rope from the hand runs through it.
+#[test]
+fn a_rope_through_a_wall_never_supports() {
+    let stone = [(IVec3::new(2, 71, 0), block::STONE), (IVec3::new(1, 66, 0), block::STONE)];
+    let (hurt, control) = recheck5_shot(Vec3::new(0.48, 64.06, 0.5), &stone, IVec3::new(2, 71, 0), 3);
+    assert!(control >= 20, "the control fall is lethal ({control})");
+    assert_eq!(hurt, control, "a rope through stone saved the fall");
+}
+
+/// Recheck 5 (high): an anchor inside the player's own hitbox supports nothing. The west face
+/// of a lone glass pane at (1, 65, 0), anchor (1, 65.5, 0.5), feet at (0.8, 64.05, 0.5).
+#[test]
+fn an_anchor_inside_the_body_never_supports() {
+    let pane = [(IVec3::new(1, 65, 0), block::GLASS_PANE)];
+    let (hurt, control) = recheck5_shot(Vec3::new(0.8, 64.05, 0.5), &pane, IVec3::new(1, 65, 0), 1);
+    assert!(control >= 20, "the control fall is lethal ({control})");
+    assert_eq!(hurt, control, "an anchor inside the body saved the fall");
+}
+
+// ── Fix round 7 (Codex S8g-1 recheck 6): the clearance walk sees shapes, not cells ──────────
+
+/// Recheck 6 (high): a rope through the EMPTY side of a lone cobblestone wall's cell is clear.
+/// Round 6's stone fixture with the wall at (1, 66, 0) in place of the stone, feet at
+/// (0.48, 64.06, 0.03): the rope crosses the cell below Z 0.21, the post starts at Z 0.25.
+#[test]
+fn a_rope_past_a_wall_post_through_its_empty_side_supports() {
+    let wall = [(IVec3::new(2, 71, 0), block::STONE), (IVec3::new(1, 66, 0), block::COBBLESTONE_WALL)];
+    let (hurt, control) = recheck5_shot(Vec3::new(0.48, 64.06, 0.03), &wall, IVec3::new(2, 71, 0), 3);
+    assert!(control >= 20, "the control fall is lethal ({control})");
+    assert_eq!(hurt, 0, "a clear, steep rope beside a wall post saved nothing");
+}
+
+/// Recheck 6, the control: a rope straight up through the wall's post supports nothing, and
+/// the same rope with no wall does. Feet at (1.5, 64.06, 0.5) under the bottom face of
+/// (1, 71, 0), terminal speed, 40 banked, a rope with 0.1 of slack.
+#[test]
+fn a_rope_through_a_wall_post_never_supports() {
+    let fall = |with_wall: bool| {
+        let (mut w, r) = floored();
+        w.set_block(1, 71, 0, block::STONE);
+        if with_wall {
+            w.set_block(1, 66, 0, block::COBBLESTONE_WALL);
+        }
+        let mut p = Player::new(Vec3::new(1.5, 64.06, 0.5));
+        p.velocity = Vec3::new(0.0, -TERMINAL, 0.0);
+        p.fall_distance = 40.0;
+        // 0.1 of slack: it reaches the floor (0.06 below) on the step the rope pulls.
+        p.rope = Some(rope_down(&p, IVec3::new(1, 71, 0), 0.1));
+        for _ in 0..4 {
+            if p.on_ground {
+                break;
+            }
+            step(&mut p, &idle(), &cam(0.0, 0.0), &w, &r);
+        }
+        assert!(p.on_ground, "landed");
+        landing_damage(&mut p)
+    };
+    assert_eq!(fall(false), 0, "the open rope supports");
+    assert!(fall(true) >= 20, "a rope through the wall's post saved the fall");
 }

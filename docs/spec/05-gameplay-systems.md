@@ -367,7 +367,8 @@ energy, no step ends past the length) and `taut_holds_the_endpoint_on_the_rope_a
 walk). 6. Integrate. 7. The rope breaks when the hand ends more than `CUT_SLACK` 2.0 past the length (exactly 2.0
 holds). 8. Fall: a step whose rope **held the body up** (the constraint took downward speed away,
 `Constrained::held_up`) while hanging steeply above the body (anchor above its centre, within
-`ROPE_SUPPORT_MAX_ANGLE` 60 degrees of the vertical: `physics::rope_supports`) SUPPORTS it that step, like a
+`ROPE_SUPPORT_MAX_ANGLE` 60 degrees of the vertical), with its anchor outside the hitbox by 0.1 and a clear line from
+the hand to the anchor (`physics::rope_supports`, recheck 5 below), SUPPORTS it that step, like a
 ladder: `fall_distance` resets to 0 (recheck 4 below), so a taut catch saves you (owner call 3); a slack
 rope saves nothing, a taut rope pulling the body DOWN saves nothing, and a fall after a release counts from the release.
 **Fix (Codex S8g-1 diff review, blocker 1):** the first build forgave the fall on any taut step, so at terminal speed a
@@ -463,7 +464,28 @@ clip), `a_rope_within_sixty_degrees_resets_the_fall_and_beyond_it_does_nothing` 
 `rope_supports_is_above_and_within_sixty_degrees`, `a_level_or_lower_anchor_gives_nothing`,
 `a_slack_rope_gives_nothing` and `a_supported_landing_step_is_reset`. Restated under this rule: the round 1 and round 2
 glancing wall pulls are back to "damage equals the control" (the near-level wall anchor never supports), and
-`shift_after_a_wall_pull_never_adds_damage` asserts Shift, no key and no rope all land the same whole fall. A landing
+`shift_after_a_wall_pull_never_adds_damage` asserts Shift, no key and no rope all land the same whole fall.
+**Fix (Codex S8g-1 recheck 5, 2026-12-04): a supporting rope runs clear and hangs outside the body.** Support never
+checked the rope's path: from feet (0.48, 64.06, 0.5) at terminal speed with 40 banked, a hook at the underside of
+(2, 71, 0) clears the stone at (1, 66, 0) on the eye's ray, but the rope from the hand runs through it, and the steep
+pull on the landing step cleared a 38 HP fall; and from feet (0.8, 64.05, 0.5) the west face of a lone glass pane at
+(1, 65, 0) gives an anchor (1, 65.5, 0.5) inside the player's own hitbox. Two more conditions for support: the anchor
+lies outside the hitbox expanded by `ROPE_ANCHOR_CLEARANCE` 0.1 (so a rope shorter than that cannot support), and the
+segment from the HAND (the rope's attachment, feet + `grapple::HAND`; not the eye, whose ray can clear a block the
+rope passes through) to the anchor crosses no solid block (or unloaded column), by the firing ray's own voxel walk
+(`raycast::cast_ray_with`), ignoring the anchor's own block and the cell the feet stand in. The walk is at most the
+rope's length in cells and runs last, only on a step whose rope is already taut, pulling up and steep. The firing
+ray is unchanged: a shot that lands can still hang a rope that does not support. Pinned by
+`a_rope_through_a_wall_never_supports` and `an_anchor_inside_the_body_never_supports` (each lands the whole lethal
+fall); the overhead arrest, pendulum, swing touchdown and recheck 4's three traces (now asserted still supported,
+0 HP) stay as they were. **Recheck 6 (2026-12-04): the clearance walk sees shapes, not cells.** It treated a whole
+partial-shape cell as solid, so a rope through the empty side of a lone cobblestone wall's cell (feet (0.48, 64.06,
+0.03), hooked under (2, 71, 0), wall at (1, 66, 0): the rope stays below Z 0.21, the post starts at Z 0.25) was refused
+and a clear catch landed for 38 HP. A visited cell now blocks only where the segment crosses one of its collision
+boxes (`World::collision_boxes_at`, the boxes the body collides with; a slab test per box), and the cell below each
+visited cell is asked too, for a post taller than its cell. Unloaded cells still block. Pinned by
+`a_rope_past_a_wall_post_through_its_empty_side_supports` (0 HP) and `a_rope_through_a_wall_post_never_supports` (the
+rope through the post supports nothing; with no wall the same rope does). A landing
 already queued is never touched (only the fall in progress is). Pinned by `a_side_wall_pull_never_erases_a_lethal_fall`
 (the recheck's exact case, and one step earlier), `a_genuine_overhead_arrest_takes_no_damage_with_the_rope_on`,
 `a_catch_keeps_an_already_queued_landing` and (since recheck 4) `rope_supports_is_above_and_within_sixty_degrees`.
