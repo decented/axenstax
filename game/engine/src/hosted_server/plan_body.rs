@@ -50,6 +50,12 @@ pub(crate) const READ_REFILL_TICKS: u32 = 200;
 /// (`PlanBodyAck`). Two chunks (32 KiB): see the notes for the number.
 pub(crate) const PLAN_WINDOW_BYTES: usize = 2 * crate::plan_body_wire::CHUNK;
 
+#[cfg(test)]
+thread_local! {
+    /// Test only: canonical encodings built by [`wire_blob`] on this thread.
+    pub(crate) static WIRE_ENCODES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 type ReadBucket = crate::window_ops::Bucket<READS_DEEP, READ_REFILL_TICKS>;
 
 /// The connection and life a read, a send and an offer belong to.
@@ -158,6 +164,8 @@ impl PlanBodies {
 /// `max_deflated`.
 pub(crate) fn wire_blob(canonical: &crate::plan::PlanData, max_encoded: u64, max_deflated: u64) -> Option<Box<[u8]>> {
     let bytes = crate::plan_keep::encode(canonical);
+    #[cfg(test)]
+    WIRE_ENCODES.with(|n| n.set(n.get() + 1));
     if bytes.len() as u64 > max_encoded {
         return None;
     }

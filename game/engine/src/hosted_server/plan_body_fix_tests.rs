@@ -254,6 +254,46 @@ fn an_older_reads_refusal_never_replaces_the_current_reads_held_one() {
     assert!(!told.iter().any(|&(s, _)| s == first), "read 1 is superseded, its answer not held: {told:?}");
 }
 
+// ── Fix 6: the canonical encoding's size is known before it is built ───────────────────────────
+
+/// A two-cell Plan with `links` typed ancestors, each hash picked (of 16 tries) for the shortest name the wash
+/// gives it, so a kept body's lineage names run short and its canonical copy's rebuilt ones do not.
+fn short_named_plan(links: usize) -> PlanData {
+    let mut p = typed_plan(0);
+    p.derivation_chain = (0..links)
+        .map(|i| {
+            let hash = (0..16u8)
+                .map(|salt| {
+                    let mut h = [0u8; 32];
+                    h[..8].copy_from_slice(&(i as u64).to_le_bytes());
+                    h[8] = salt;
+                    crate::plan_wash::link_hash(&h)
+                })
+                .min_by_key(|h| crate::plan_wash::name_of(h).len())
+                .unwrap();
+            link("Old Typed Name", "npub1someone", hash)
+        })
+        .collect();
+    p
+}
+
+/// A kept body within the keep's bound whose canonical copy encodes past it (rebuilding the lineage lengthens
+/// its generated names; the review's two-cell, 15,000-link fixture): `TooLarge`, and no encoding was built.
+#[test]
+fn a_canonical_copy_too_large_to_encode_is_refused_before_it_is_encoded() {
+    let plan = short_named_plan(15_000);
+    let kept = crate::plan_wash::washed(&plan);
+    let canonical = crate::plan_copy::canonical_copy(&kept);
+    let (kept_len, canonical_len) = (crate::plan_wash::encoded_len(&kept), crate::plan_wash::encoded_len(&canonical));
+    assert!(kept_len <= MAX_BODY && canonical_len > MAX_BODY, "the fixture: kept {kept_len}, canonical {canonical_len}");
+    let (_g, mut hs, mut a, cell, _) = setup("too-large-host", &plan);
+    let encodes = WIRE_ENCODES.with(|n| n.get());
+    let seq = a.read(cell);
+    run(&mut hs, &mut [&mut a], 3);
+    assert_eq!(nones(&a.take()), vec![(seq, NoBody::TooLarge)]);
+    assert_eq!(WIRE_ENCODES.with(|n| n.get()), encodes, "refused by its size, not after building it");
+}
+
 // Fix 1's wire: an ack is six bytes and is never taken for a read, nor a read for an ack.
 #[test]
 fn an_ack_and_a_read_are_told_apart_by_their_length() {
