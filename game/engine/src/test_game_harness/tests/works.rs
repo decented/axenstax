@@ -138,3 +138,97 @@ fn game_harness_a_member_picks_the_lighthouse_at_the_foundation_stone() {
     assert_eq!(beats, 2, "every 20 ticks");
     assert_eq!(hg.state.world.works.len(), 1, "the Work stands");
 }
+
+/// Aim seat `seat` at `at`.
+fn aim_seat(hg: &mut HeadlessGame, seat: usize, at: Vec3) {
+    let d = (at - hg.state.players[seat].player.eye_pos()).normalize();
+    let cam = &mut hg.state.players[seat].camera;
+    cam.yaw = (-d.x).atan2(-d.z);
+    cam.pitch = d.y.asin();
+}
+
+/// Seat 1's Use: its controller's left trigger (seat 0 is the keyboard, so seat 1 reads pad 0).
+fn seat_one_use(hg: &mut HeadlessGame) {
+    hg.state.players[1].place_cooldown = 0;
+    hg.state.gamepad.pad_for_test(0).left_trigger = 1.0;
+    hg.frames(1);
+    hg.state.gamepad.pad_for_test(0).left_trigger = 0.0;
+    hg.frames(2);
+}
+
+/// S9-3 fix round (review major 4) — split-screen: seat 1, one of the Town's people, opens the Cornerstone window
+/// with its controller's Use; its controller's Back (B) closes it (before the fix the press was spent on the
+/// workstation no-op and the window stayed); opened again, the REAL "Choose Lighthouse" button, pressed through the
+/// frame's egui input, chooses the Work for the home credit.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_seat_one_closes_the_cornerstone_with_its_controller_back_and_chooses_with_the_real_button() {
+    use super::plaque_window::{click_words, shown_at};
+    isolate_saves();
+    let name = format!("works-seat1-{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let _ = std::fs::remove_dir_all(crate::save::world_dir(&name));
+    let mut hg = HeadlessGame::boot_into_world(&name);
+    hg.state.difficulty = "peaceful".into();
+    hg.state.ecs.clear();
+    hg.state.set_play_mode(PlayMode::Survival);
+    hg.state.world.village_anchors.clear();
+    hg.state.world.pace = 2;
+    let _signed_out = crate::persona_bound::bound_as(1, None);
+
+    let p = hg.state.players[0].player.pos;
+    let base = crate::biome::SEA_LEVEL + 20;
+    let stone = (p.x.floor() as i32, base, p.z.floor() as i32);
+    for x in stone.0 - 12..=stone.0 + 12 {
+        for z in stone.2 - 12..=stone.2 + 12 {
+            hg.state.world.set_block(x, base - 1, z, block::STONE);
+            for y in base..crate::world::WORLD_HEIGHT {
+                hg.state.world.set_block(x, y, z, block::AIR);
+            }
+        }
+    }
+    let hearth = (stone.0 + 8, base, stone.2);
+    let key = PlaceKey::new(hearth.0.div_euclid(16), hearth.2.div_euclid(16));
+    hg.state.world.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
+    hg.state.world.places.found_hearth(key, Some(AuthorKey::Local(0)), hearth, 0).expect("founded");
+    hg.state.world.places.places.get_mut(&key).unwrap().members.insert(
+        AuthorKey::Local(1),
+        crate::places::state::Member { joined_seq: 1, joined_lived_day: 0, last_name: String::new() },
+    );
+    pin_town(&mut hg, key);
+    hg.state.world.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
+    // Seat 0 three blocks south of the stone, seat 1 three blocks north, both on the floor.
+    hg.state.players[0].player.pos = Vec3::new(stone.0 as f32 + 0.5, base as f32, stone.2 as f32 + 3.5);
+    hg.state.players[0].player.velocity = Vec3::ZERO;
+    assert_eq!(hg.state.add_local_seat(Vec3::new(stone.0 as f32 + 0.5, base as f32, stone.2 as f32 - 2.5)), 1);
+    hg.state.gamepad.pad_for_test(0);
+    hg.frames(2);
+    let centre = Vec3::new(stone.0 as f32 + 0.5, base as f32 + 0.5, stone.2 as f32 + 0.5);
+
+    // Use from seat 1's controller opens its window.
+    pin_town(&mut hg, key);
+    aim_seat(&mut hg, 1, centre);
+    seat_one_use(&mut hg);
+    assert!(hg.state.players[1].open_work_stone.is_some(), "seat 1's window is open");
+    assert!(hg.state.players[0].open_work_stone.is_none(), "seat 0's is not");
+
+    // Its controller's Back closes it.
+    hg.state.gamepad.press_b_for_test(0);
+    hg.frames(3);
+    assert!(hg.state.players[1].open_work_stone.is_none(), "B closed seat 1's Cornerstone window");
+    assert!(!hg.state.players[1].crafting_ui.open, "and opened nothing else");
+
+    // Opened again, the drawn "Choose Lighthouse" button, clicked through egui, chooses the Work.
+    pin_town(&mut hg, key);
+    aim_seat(&mut hg, 1, centre);
+    seat_one_use(&mut hg);
+    assert!(hg.state.players[1].open_work_stone.is_some(), "open again");
+    let words = format!("Choose {}", crate::works::def::work(crate::works::def::LIGHTHOUSE).unwrap().name);
+    assert!(shown_at(&hg, &words).is_some(), "the button is drawn");
+    pin_town(&mut hg, key);
+    click_words(&mut hg, &words, 0);
+    let at = hg.state.world.works.at_stone(stone).expect("the Lighthouse is chosen by the button");
+    let row = hg.state.world.works.get(at).unwrap().clone();
+    assert_eq!((row.place, row.stage), (key, 0));
+    assert_eq!(row.deeds, vec![(crate::works::pick::DEED_CHOSE, 0, WorkKey::Home)], "seat 1 chooses as the home credit");
+    assert!(matches!(hg.state.work_stone_view(1), Some(crate::works_ui::StoneView::Chosen { stage: 0, .. })), "the window shows it");
+}
