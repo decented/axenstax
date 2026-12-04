@@ -83,7 +83,8 @@ pub(crate) enum Stored {
 
 /// Tier 3 S6b-1 (B6, plan §5.3) — make sure `body` is on disk now, just before a joined seat's take is sent. A
 /// file already there is read back and checked (it decodes, unmarked, to this marker; fix round of the B4-B9
-/// review): only then is it `Already`. A missing or damaged one is written again (a warm cache never stands in
+/// review) and the folder is synced again (fix round 2: a rename whose folder sync failed earlier is never
+/// trusted); only then is it `Already`. A missing or damaged one is written again (a warm cache never stands in
 /// for the file), and `Wrote` says this call wrote it.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn ensure_stored(body: &PlanData) -> Result<Stored, String> {
@@ -93,6 +94,8 @@ pub(crate) fn ensure_stored(body: &PlanData) -> Result<Stored, String> {
     let marker = crate::plan::marker(body);
     let key = cache_key(marker);
     if load(marker).and_then(|bytes| decode(&bytes, marker)).is_some() {
+        #[cfg(not(windows))]
+        sync_checked_dir(&root())?;
         REMEMBERED.with(|set| { set.borrow_mut().insert(key); });
         return Ok(Stored::Already);
     }
@@ -122,23 +125,35 @@ fn held_path(marker: [u8; 32]) -> std::path::PathBuf {
 pub(crate) fn keep_held(body: &PlanData) -> Result<(), String> {
     let _lock = store_lock()?;
     ensure_stored(body)?;
-    let held = held_path(crate::plan::marker(body));
+    mark_held(crate::plan::marker(body))
+}
+
+/// Write `marker`'s held mark (the caller holds the store's lock and the body file is there).
+#[cfg(not(target_arch = "wasm32"))]
+fn mark_held(marker: [u8; 32]) -> Result<(), String> {
+    let held = held_path(marker);
     if !held.is_file() {
         crate::save::write_atomic_unique_tmp(&held, &[])?;
-        #[cfg(not(windows))]
-        sync_checked_dir(&root())?;
     }
+    // Synced every time: a mark whose folder sync failed earlier is never trusted.
+    #[cfg(not(windows))]
+    sync_checked_dir(&root())?;
     Ok(())
 }
 
-/// Tier 3 S6b-1 fix round (B4-B9 review) — a take that wrote `marker`'s body file ended without an acceptance
-/// (refused, abandoned, or its connection gone): under the store's lock the file is removed unless an accepted
-/// copy anywhere marked it held. `true` when nothing of it is left to count (removed, already gone, or held and
-/// so kept); `false` when it could not be removed (it stays counted, and is tried again).
+/// Tier 3 S6b-1 fix round (B4-B9 review), with fix round 2 — a body file a take wrote is no longer wanted (the take
+/// was refused, or never went, or the file's folder sync failed before it was sent): under the store's lock it is
+/// removed unless an accepted copy anywhere marked it held or a sent take anywhere still pins it. `true` when
+/// nothing of it is left to do (removed, already gone, or kept); `false` when it could not be removed.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn sweep_unheld(marker: [u8; 32]) -> bool {
     let Ok(_lock) = store_lock() else { return false };
-    if held_path(marker).is_file() {
+    sweep_locked(marker)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sweep_locked(marker: [u8; 32]) -> bool {
+    if held_path(marker).is_file() || !pins_of(Some(marker)).is_empty() {
         return true;
     }
     REMEMBERED.with(|set| { set.borrow_mut().remove(&cache_key(marker)); });
@@ -148,7 +163,11 @@ pub(crate) fn sweep_unheld(marker: [u8; 32]) -> bool {
     }
 }
 
-/// Tier 3 S6b-1 fix round 2 — a take's "sent" pin: the body file it names may be paid for (stub).
+/// Tier 3 S6b-1 fix round 2 — a take's "sent" pin, `<marker>.sent.<stamp>` beside the body: written durably before
+/// the take goes, so the body it names (which the host may have charged for) is never removed while the take's
+/// answer is unknown: not by a refusal of another take, not at the end of a connection or the game. It goes when
+/// the take is refused (then the body may go too, if the take wrote it), when an accepted take's held mark is
+/// written, or when the Plan is found in a bag ([`settle_present`]).
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SentPin {
@@ -156,21 +175,90 @@ pub(crate) struct SentPin {
     name: String,
 }
 
-/// At most this many "sent" pins at once (fix round 2): past it the oldest pin's body is held for good.
+/// At most this many "sent" pins at once (fix round 2): past it the oldest pin's body is held for good (kept,
+/// never removed), so the pins stay bounded and nothing possibly paid for is lost.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_SENT_PINS: usize = 8;
 
-/// Pin `body` as sent (stub: fix round 2 builds it).
+/// The pins on disk naming `marker` (all when `None`), oldest first, as `(marker, file name)`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn pin_sent(body: &PlanData) -> Result<SentPin, String> {
-    let _ = body;
-    Err("not built".into())
+fn pins_of(marker: Option<[u8; 32]>) -> Vec<([u8; 32], String)> {
+    let mut pins: Vec<(String, [u8; 32], String)> = std::fs::read_dir(root())
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    let (hex_marker, stamp) = name.split_once(".sent.")?;
+                    let m: [u8; 32] = hex::decode(hex_marker).ok()?.try_into().ok()?;
+                    marker.is_none_or(|want| want == m).then(|| (stamp.to_owned(), m, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    pins.sort();
+    pins.into_iter().map(|(_, m, name)| (m, name)).collect()
 }
 
-/// A Plan naming `marker` was found in a bag (stub).
+/// Pin `body` as sent, just before its take goes: under the store's lock the body is made sure of
+/// ([`ensure_stored`], folder synced) and the pin written and synced. Past [`MAX_SENT_PINS`] the oldest pin's body
+/// is held for good first. What `ensure_stored` did comes back with the pin.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pin_sent(body: &PlanData) -> Result<(SentPin, Stored), String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let _lock = store_lock()?;
+    let stored = ensure_stored(body)?;
+    let marker = crate::plan::marker(body);
+    let mut pins = pins_of(None);
+    while pins.len() >= MAX_SENT_PINS {
+        let (oldest, name) = pins.remove(0);
+        if root().join(hex::encode(oldest)).is_file() {
+            mark_held(oldest)?;
+        }
+        remove_pin(&name)?;
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("{}.sent.{nanos:032x}-{:08x}-{n:016x}", hex::encode(marker), std::process::id());
+    crate::save::write_atomic_unique_tmp(&root().join(&name), &[])?;
+    #[cfg(not(windows))]
+    sync_checked_dir(&root())?;
+    Ok((SentPin { marker, name }, stored))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn remove_pin(name: &str) -> Result<(), String> {
+    match std::fs::remove_file(root().join(name)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Plan-store pin: {e}")),
+    }
+}
+
+/// Take `pin` away (its take was refused or never went, or its body is held now); with `sweep`, the body goes
+/// too unless something else keeps it ([`sweep_unheld`]'s rule). `false` if the pin could not be removed.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn unpin(pin: &SentPin, sweep: bool) -> bool {
+    let Ok(_lock) = store_lock() else { return false };
+    if remove_pin(&pin.name).is_err() {
+        return false;
+    }
+    !sweep || sweep_locked(pin.marker)
+}
+
+/// A Plan naming `marker` was found in this seat's bag (an inventory sync resolved it from the store): any take
+/// of it left pinned as sent was paid for, so its body is held for good and its pins go.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn settle_present(marker: [u8; 32]) {
-    let _ = marker;
+    if pins_of(Some(marker)).is_empty() {
+        return;
+    }
+    let Ok(_lock) = store_lock() else { return };
+    if !root().join(hex::encode(marker)).is_file() || mark_held(marker).is_err() {
+        return;
+    }
+    for (_, name) in pins_of(Some(marker)) {
+        let _ = remove_pin(&name);
+    }
 }
 
 /// Is `marker`'s body marked held?

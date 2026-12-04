@@ -6,7 +6,7 @@
 use super::*;
 use crate::item::{Item, ItemStack};
 use crate::joiner_actions::JoinerActions;
-use crate::plan_take_client::{Answered, Gate, GrantFate, PlanTakes, COPY_RECORD_TICKS, MAX_UNCONFIRMED_BODIES};
+use crate::plan_take_client::{Answered, Gate, GrantFate, PlanTakes, COPY_RECORD_TICKS};
 use crate::player_slot::PlayerSlot;
 use crate::remote_client::RequestOutcome;
 use crate::signet::native_signer::{Binding, Checked, Provenance, Publication};
@@ -299,7 +299,7 @@ fn a_refusal_removes_the_body_only_its_take_wrote() {
     let root = crate::save::worlds_root();
     assert_eq!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Refused(crate::plan_copy::CopyRefusal::LookAgain.words()));
     assert!(!crate::plan_store::on_disk(marker), "the body only this take wrote is removed");
-    assert_eq!(t.takes.unconfirmed(None), 0);
+    assert_eq!(crate::plan_store::sent_pins(Some(marker)), 0, "and its pin");
     assert_eq!(papers(&t.slot), 1, "nothing paid");
 }
 
@@ -329,7 +329,7 @@ fn a_refusal_dropped_at_the_receive_cap_is_cleared_by_the_records_own_time() {
     // Fix round (B4-B9 review): a lapsed record keeps its body file and its count, since an accepted answer
     // may still come late and its Plan is found on a rejoin by that file.
     assert!(crate::plan_store::on_disk(marker), "the body stays while the take may still be answered");
-    assert_eq!(t.takes.unconfirmed(None), 1, "and stays counted");
+    assert_eq!(crate::plan_store::sent_pins(Some(marker)), 1, "and stays pinned");
 }
 
 /// Fix round (B4-B9 review, blocker) — a take accepted after its record's own time ran out (the outcome is
@@ -413,24 +413,6 @@ fn a_sign_in_or_readiness_change_at_the_send_itself_sends_nothing() {
     assert!(!u.takes.busy());
 }
 
-#[test]
-fn unconfirmed_bodies_are_capped_per_persona() {
-    static P: Publication = Publication::new();
-    let persona = signed_in(&P);
-    let mut t = ready("take-cap", &P, 1);
-    for k in 0..MAX_UNCONFIRMED_BODIES {
-        t.takes.note_unconfirmed_for_test(Some(persona), [k as u8 + 1; 32]);
-    }
-    let gate = t.gate(&P, Some(persona), true);
-    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_body_wire::TRY_AGAIN), "{gate:?}");
-    // Another persona's count is its own.
-    let mut u = ready("take-cap-2", &P, 1);
-    for k in 0..MAX_UNCONFIRMED_BODIES {
-        u.takes.note_unconfirmed_for_test(Some(persona), [k as u8 + 1; 32]);
-    }
-    assert!(matches!(u.gate(&P, None, true), Gate::Send { .. }));
-}
-
 /// Fix round (B4-B9 review) — a record ends with its connection: an accepted take still waiting for its grant
 /// when the link goes (world exit, or a new connection seen at the frame) is dropped, so a later connection's
 /// grant at the same event number is never taken for it, and the window is free for another take.
@@ -481,14 +463,14 @@ fn a_refused_take_leaves_a_body_another_copy_of_the_game_holds() {
     assert!(matches!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Refused(_)));
     assert!(crate::plan_store::on_disk(marker), "the file the other copy holds stays");
     assert_eq!(crate::plan_store::resolve(marker).map(|b| crate::plan::marker(&b)), Some(marker), "and still resolves");
-    assert_eq!(t.takes.unconfirmed(None), 0, "nothing of it is left counted here");
+    assert_eq!(crate::plan_store::sent_pins(Some(marker)), 0, "its pin went");
 }
 
-/// Fix round (B4-B9 review) — a body file whose folder sync failed after it was renamed into place is on disk but
-/// not confirmed: the take is not sent, and the file counts against the cap until it is swept.
+/// Fix round (B4-B9 review), with fix round 2 — a body file whose folder sync failed after it was renamed into
+/// place was never sent for: the take is not sent, and the file is cleared at once (it fills no cap).
 #[cfg(unix)]
 #[test]
-fn a_body_file_whose_folder_sync_failed_is_counted() {
+fn a_body_file_whose_folder_sync_failed_is_cleared() {
     static P: Publication = Publication::new();
     let mut t = ready("take-sync-fails", &P, 1);
     let marker = t.marker();
@@ -496,8 +478,8 @@ fn a_body_file_whose_folder_sync_failed_is_counted() {
     let _fault = crate::fsync::tests::fail_directory_on_match(&crate::plan_store::root_for_test(), 1);
     let gate = t.gate(&P, None, true);
     assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::NotSaved.words()), "{gate:?}");
-    assert!(crate::plan_store::on_disk(marker), "the rename happened before the failed sync");
-    assert_eq!(t.takes.unconfirmed(None), 1, "an unconfirmed file this take wrote");
+    assert!(!crate::plan_store::on_disk(marker), "cleared at once");
+    assert_eq!(crate::plan_store::sent_pins(Some(marker)), 0, "nothing pinned");
 }
 
 /// Fix round (B4-B9 review) — a retry checks the file already there rather than trusting that one exists: a

@@ -4,9 +4,9 @@
 //! **The take** ([`PlanTakes::try_take`], each frame while a verified body waits). It is sent only when, in this
 //! frame, the press's sign-in generation is still current, the personal window is ready and no pack action is
 //! held, the ledger can afford it, a paid copy finds an unclaimed Blueprint Paper (`plan_copy::paper_at`), the
-//! bag has a free slot, fewer than [`MAX_UNCONFIRMED_BODIES`] bodies this persona's takes wrote wait for an
-//! answer, and the body is on disk (`plan_store::ensure_stored`, the only durable write, made here and only
-//! here). A take not ready yet waits, at most the host's offer life from the last chunk; then "Look again".
+//! bag has a free slot, and the body is on disk and pinned as sent (`plan_store::pin_sent`: the body written or
+//! checked, its folder synced, and a durable pin written, made here and only here). A take not ready yet waits,
+//! at most the host's offer life from the last chunk; then "Look again".
 //!
 //! **The send** ([`PlanTakes::dispatch`], fix round of the B4-B9 review). The take goes out in the same frame,
 //! inside the press's sign-in commit (`Checked::commit("plan copy take")`, which holds the publication lock):
@@ -18,10 +18,17 @@
 //! **The copy record.** A sent take becomes the record: the verified body, in memory, under the request's
 //! number. Its outcome is applied by the record whether or not the ledger still holds the request (an eviction
 //! cannot lose the debit): accepted with `consume_held == 1`, one paper is taken from the window as it is at
-//! that event (`joiner_actions::take_owed_held`), and the folio gains an unmarked entry only under the press's
-//! sign-in (`Checked::commit`); refused, the note's words, and a body file this take wrote is removed. The
-//! record then expects the Plan grant at the outcome's event + 1: one naming its marker is resolved from the
-//! record's body (never a store lookup); one naming any other marker is dropped and counted applied.
+//! that event (`joiner_actions::take_owed_held`), the body is marked held and its pin goes (a held mark that
+//! fails is tried again each frame, the pin kept meanwhile), and the folio gains an unmarked entry only under the
+//! press's sign-in (`Checked::commit`); refused, the note's words, the pin goes and a body file this take wrote is
+//! removed unless something else keeps it. The record then expects the Plan grant at the outcome's event + 1: one
+//! naming its marker is resolved from the record's body (never a store lookup); one naming any other marker is
+//! dropped and counted applied.
+//!
+//! **Uncertain takes (fix round 2).** A take that went and was not answered may have been paid for. Nothing
+//! removes its body: when its record lapses, is let go past [`MAX_LAPSED_RECORDS`], or ends with its connection,
+//! the pin stays on disk, and the body is kept until the Plan is found in the bag (`plan_store::settle_present`,
+//! then held for good) or the pins' bound holds it for good. So no lapsed or uncertain take ever blocks another.
 //!
 //! **Round 2 fix 4.** A refusal is unnumbered, so the receive cap can drop it: a record that has heard nothing
 //! [`COPY_RECORD_TICKS`] after its take lapses and frees the window. An accepted outcome is numbered and never
@@ -36,9 +43,9 @@ use crate::player_slot::PlayerSlot;
 use crate::protocol::{InventoryGrantPacket, ItemAction, ItemActionOutcomePacket};
 use crate::signet::native_signer::Checked;
 
-/// Most body files this persona's takes have written that no answer has yet confirmed or removed (a removal
-/// that failed keeps its file counted). Round 2 fix 3.
-pub const MAX_UNCONFIRMED_BODIES: usize = 4;
+/// Most lapsed records kept to answer a late outcome (fix round 2); past it the oldest is let go (its body stays
+/// pinned on disk, and the ledger still pays its paper should its acceptance come).
+pub const MAX_LAPSED_RECORDS: usize = 4;
 /// A record that has heard no outcome this many ticks after its take clears by itself (60 s). Round 2 fix 4.
 pub const COPY_RECORD_TICKS: u64 = 1_200;
 
@@ -83,7 +90,8 @@ struct Record {
     paid: bool,
     hotbar_slot: usize,
     checked: Checked,
-    persona: Option<[u8; 32]>,
+    /// The body's "sent" pin while the take's answer is unknown (fix round 2).
+    pin: Option<crate::plan_store::SentPin>,
     wrote: bool,
     sent_at: u64,
     /// The grant's event, once accepted.
@@ -97,7 +105,7 @@ struct Record {
 #[derive(Default)]
 pub struct PlanTakes {
     /// Sent takes: the one waiting (not lapsed), lapsed ones still waiting for a late answer (at most
-    /// [`MAX_UNCONFIRMED_BODIES`]), and an accepted one waiting for its grant.
+    /// [`MAX_LAPSED_RECORDS`]), and an accepted one waiting for its grant.
     records: Vec<Record>,
     /// A take waiting for its number: built by [`Self::try_take`], sent and numbered by [`Self::dispatch`].
     staged: Option<Record>,
@@ -105,8 +113,9 @@ pub struct PlanTakes {
     staged_send: Option<(Pending, ItemAction)>,
     /// The connection (`RemoteClient::connection_serial`) the records were sent on (fix round, B4-B9 review).
     connection: Option<u64>,
-    /// Body files written by takes and not yet confirmed or removed, by persona.
-    unconfirmed: Vec<(Option<[u8; 32]>, [u8; 32])>,
+    /// Accepted takes whose held mark could not be written yet: tried again each frame, the pin kept meanwhile
+    /// (fix round 2). Kept across connections.
+    hold_due: Vec<(PlanData, crate::plan_store::SentPin)>,
 }
 
 /// The words a refused take's note shows in the plaque window (a silent note says nothing).
@@ -130,10 +139,6 @@ impl PlanTakes {
     /// The record's cell, while one waits.
     pub fn taking_at(&self) -> Option<[i32; 3]> {
         self.records.iter().find(|r| !r.lapsed).or(self.staged.as_ref()).map(|r| r.cell)
-    }
-
-    fn unconfirmed_for(&self, persona: Option<[u8; 32]>) -> usize {
-        self.unconfirmed.iter().filter(|(p, _)| *p == persona).count()
     }
 
     /// Look at the verified body waiting in `read` (plan §5.3). `ready` is the personal window ready and no pack
@@ -190,28 +195,26 @@ impl PlanTakes {
         if slot.inventory.free_slot_count() == 0 {
             return stop(read, CopyRefusal::NoRoom.words());
         }
-        if self.unconfirmed_for(persona) >= MAX_UNCONFIRMED_BODIES {
-            return stop(read, crate::plan_body_wire::TRY_AGAIN);
-        }
         let there = crate::plan_store::file_present(v.quote.marker);
-        let wrote = match crate::plan_store::ensure_stored(&v.body) {
-            Ok(stored) => stored == crate::plan_store::Stored::Wrote,
+        let (pin, wrote) = match crate::plan_store::pin_sent(&v.body) {
+            Ok((pin, stored)) => (pin, stored == crate::plan_store::Stored::Wrote),
             Err(e) => {
                 log::warn!("plan copy: the body could not be stored: {e}");
-                // Fix round (B4-B9 review): a file renamed into place whose folder sync then failed is on disk but
-                // unconfirmed: it counts until a sweep removes it (at the next end of a take or connection).
+                // Fix round 2: a file this call renamed into place whose folder sync then failed was never sent
+                // for: it is cleared at once (unless something else keeps it), so it fills nothing.
                 if !there && crate::plan_store::file_present(v.quote.marker) {
-                    self.unconfirmed.push((persona, v.quote.marker));
+                    let _ = crate::plan_store::sweep_unheld(v.quote.marker);
                 }
                 return stop(read, CopyRefusal::NotSaved.words());
             }
         };
         // Round 2 fix 5, with the fix round (B4-B9 review): the sign-in is read again AT the send, under its lock
         // ([`Self::dispatch`]), so no sign-in is published between that check and the take going out.
-        let Some(Verified { seq, cell, quote, body, .. }) = read.take_verified() else { return Gate::Wait };
-        if wrote {
-            self.unconfirmed.push((persona, quote.marker));
-        }
+        let Some(Verified { seq, cell, quote, body, .. }) = read.take_verified() else {
+            let _ = crate::plan_store::unpin(&pin, wrote);
+            return Gate::Wait;
+        };
+        let _ = persona;
         let hotbar_slot = slot.hotbar_slot;
         self.staged = Some(Record {
             seq: 0,
@@ -221,7 +224,7 @@ impl PlanTakes {
             paid,
             hotbar_slot,
             checked,
-            persona,
+            pin: Some(pin),
             wrote,
             sent_at: now,
             grant_at: None,
@@ -272,26 +275,11 @@ impl PlanTakes {
         }
     }
 
-    /// A take ended without an acceptance: a body file it wrote is swept (removed unless an accepted copy in any
-    /// copy of the game marked it held, `plan_store::sweep_unheld`); one that will not go stays counted. Every
-    /// other counted file of this computer's takes that failed its sync is swept too.
+    /// A take known not to have been taken (refused, or never sent): its pin goes, and a body file it wrote goes
+    /// too unless an accepted copy or another sent take anywhere keeps it (`plan_store::unpin`).
     fn release(&mut self, r: &Record) {
-        if r.wrote {
-            self.sweep(r.persona, r.marker);
-        }
-        let waiting: Vec<[u8; 32]> = self.records.iter().chain(self.staged.as_ref()).map(|r| r.marker).collect();
-        let stale: Vec<(Option<[u8; 32]>, [u8; 32])> =
-            self.unconfirmed.iter().copied().filter(|(_, m)| !waiting.contains(m) && *m != r.marker).collect();
-        for (persona, marker) in stale {
-            self.sweep(persona, marker);
-        }
-    }
-
-    fn sweep(&mut self, persona: Option<[u8; 32]>, marker: [u8; 32]) {
-        if crate::plan_store::sweep_unheld(marker)
-            && let Some(at) = self.unconfirmed.iter().position(|e| *e == (persona, marker))
-        {
-            self.unconfirmed.remove(at);
+        if let Some(pin) = &r.pin {
+            let _ = crate::plan_store::unpin(pin, r.wrote);
         }
     }
 
@@ -319,15 +307,20 @@ impl PlanTakes {
             );
         }
         r.grant_at = Some(out.window_event.wrapping_add(1));
-        let (persona, marker) = (r.persona, r.marker);
-        // Held: its file is made sure of (a late acceptance's may have gone) and marked held, so no refused take
-        // in any copy of the game removes it; the copy's Plan is found on a rejoin by it.
-        if let Err(e) = crate::plan_store::keep_held(&r.body) {
-            log::warn!("plan copy: the accepted body could not be kept: {e}");
-        }
-        // Confirmed: the grant will hold it.
-        if let Some(at) = self.unconfirmed.iter().position(|e| *e == (persona, marker)) {
-            self.unconfirmed.remove(at);
+        // Held: its file is made sure of and marked held, so no refused take in any copy of the game removes it;
+        // the copy's Plan is found on a rejoin by it. Only then does its pin go; a mark that fails keeps the pin
+        // and is tried again each frame (fix round 2).
+        if let Some(pin) = r.pin.take() {
+            match crate::plan_store::keep_held(&r.body) {
+                Ok(()) => {
+                    let _ = crate::plan_store::unpin(&pin, false);
+                }
+                Err(e) => {
+                    log::warn!("plan copy: the accepted body could not be marked held yet: {e}");
+                    let body = r.body.clone();
+                    self.hold_due.push((body, pin));
+                }
+            }
         }
         let r = &self.records[at];
         let entry = crate::folio::entry_for(&r.body, None, &crate::plan_tables::PlanTables::default());
@@ -351,10 +344,15 @@ impl PlanTakes {
         if ours { GrantFate::Plan(r.body) } else { GrantFate::Drop }
     }
 
-    /// Each frame: a record that has heard no outcome [`COPY_RECORD_TICKS`] after its take lapses: it no longer
-    /// holds the window, but keeps its body and its count and still answers a late outcome (an accepted one pays
-    /// its paper and is granted from the body). Past [`MAX_UNCONFIRMED_BODIES`] lapsed records the oldest goes.
+    /// Each frame: an accepted take's held mark not yet written is tried again; a record that has heard no outcome
+    /// [`COPY_RECORD_TICKS`] after its take lapses: it no longer holds the window, but keeps its body and still
+    /// answers a late outcome (an accepted one pays its paper and is granted from the body). Past
+    /// [`MAX_LAPSED_RECORDS`] lapsed records the oldest is let go; its body stays pinned on disk.
     pub fn frame(&mut self, now: u64, connection: u64) {
+        self.hold_due.retain(|(body, pin)| match crate::plan_store::keep_held(body) {
+            Ok(()) => !crate::plan_store::unpin(pin, false),
+            Err(_) => true,
+        });
         // A record belongs to the connection it was sent on: a new one ends them all.
         if self.connection.is_some_and(|c| c != connection) {
             self.end_connection();
@@ -365,36 +363,22 @@ impl PlanTakes {
                 r.lapsed = true;
             }
         }
-        while self.records.iter().filter(|r| r.lapsed && r.grant_at.is_none()).count() > MAX_UNCONFIRMED_BODIES {
+        while self.records.iter().filter(|r| r.lapsed && r.grant_at.is_none()).count() > MAX_LAPSED_RECORDS {
             let at = self.records.iter().position(|r| r.lapsed && r.grant_at.is_none()).expect("counted");
-            let r = self.records.remove(at);
-            self.release(&r);
+            // Uncertain: its pin stays, so its body is never removed.
+            self.records.remove(at);
         }
     }
 
     /// The connection the records were sent on ended (world exit, a dropped link, a new connection): every record
-    /// and staged take goes, since nothing on a later connection answers them.
+    /// and staged take goes, since nothing on a later connection answers them. A staged take never went, so its
+    /// pin goes; a sent one's answer is unknown (it may have been paid for), so its pin and body stay.
     pub fn end_connection(&mut self) {
         self.connection = None;
         self.staged_send = None;
-        let ended: Vec<Record> = self.staged.take().into_iter().chain(self.records.drain(..)).collect();
-        for r in &ended {
-            // An accepted record's file is confirmed (its count already gone); any other wrote one is released.
-            if r.grant_at.is_none() {
-                self.release(r);
-            }
+        if let Some(r) = self.staged.take() {
+            self.release(&r);
         }
-    }
-
-    /// Body files waiting for an answer, for `persona`.
-    #[cfg(test)]
-    pub fn unconfirmed(&self, persona: Option<[u8; 32]>) -> usize {
-        self.unconfirmed_for(persona)
-    }
-
-    /// Count a body file as written and unanswered for `persona` (tests).
-    #[cfg(test)]
-    pub fn note_unconfirmed_for_test(&mut self, persona: Option<[u8; 32]>, marker: [u8; 32]) {
-        self.unconfirmed.push((persona, marker));
+        self.records.clear();
     }
 }
