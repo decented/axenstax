@@ -344,16 +344,30 @@ impl HostedServer {
         }
     }
 
-    /// Fix round 2 (recheck) — a Plan ack or cancel waiting in slot `i`'s inbound queue is taken out and applied now.
+    /// Fix round 2 (recheck) — a Plan ack or cancel waiting in slot `i`'s inbound queue is taken out and applied now;
+    /// a cancel whose read request is still queued ahead of it keeps its place behind it (fix round 3).
     /// The handover freeze calls this wherever it reads or checks a seat's queue: a late ack (the recipient acks a
     /// chunk queued before the freeze, even after dropping its read) is no gameplay, so it never blocks the
     /// precommit or the settlement, and its credit still comes back.
     pub(super) fn absorb_plan_acks(&mut self, i: usize) {
         use crate::plan_body_wire::PlanBodyCancel;
         let Some(queue) = self.inbound.get_mut(i) else { return };
+        // Fix round 3: a cancel stays in its place behind a queued request for the read it cancels (applied now, it
+        // would find no read and do nothing, and that request would be served after an abort). Requests seen so far,
+        // oldest first, as the queue is walked in order.
+        let mut requested: Vec<u32> = Vec::new();
         let taken = queue.extract(|p| {
-            matches!(protocol::deserialize_header(p), Some((PacketType::PlanBody, payload))
-                if protocol::safe_deserialize::<PlanBodyAck>(payload).is_ok() || protocol::safe_deserialize::<PlanBodyCancel>(payload).is_ok())
+            let Some((PacketType::PlanBody, payload)) = protocol::deserialize_header(p) else { return false };
+            if protocol::safe_deserialize::<PlanBodyAck>(payload).is_ok() {
+                return true;
+            }
+            if let Ok(cancel) = protocol::safe_deserialize::<PlanBodyCancel>(payload) {
+                return !requested.contains(&cancel.seq);
+            }
+            if let Ok(req) = protocol::safe_deserialize::<PlanBodyRequest>(payload) {
+                requested.push(req.seq);
+            }
+            false
         });
         for p in taken {
             let Some((_, payload)) = protocol::deserialize_header(&p) else { continue };
