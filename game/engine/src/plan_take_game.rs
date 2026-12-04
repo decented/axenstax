@@ -1,6 +1,7 @@
 //! Tier 3 S6b-1 (B6) — the game's side of a joined seat's take (`plan_take_client`): each frame the waiting
-//! body is looked at and, when ready, sent through the ordered request path ([`crate::GameState::send_request`],
-//! behind any edits and window ops); its outcome and grant are applied through the copy record. Native only.
+//! body is looked at and, when ready (nothing unsent ahead of it), sent at once inside the sign-in commit
+//! (`PlanTakes::dispatch`), after the window ops logged before it; its outcome and grant are applied through the
+//! copy record. Native only.
 
 use crate::plan_take_client::{Answered, Gate, GrantFate};
 
@@ -16,7 +17,8 @@ impl crate::GameState {
         let Some(rc) = self.remote_client.as_mut() else { return };
         let now = rc.next_input_seq();
         self.plan_takes.frame(now);
-        let ready = rc.is_connected() && !rc.is_parked() && rc.personal_ready() && !rc.pack_request_pending();
+        let edits_unsent = !self.pending_block_changes.is_empty() || rc.has_carry_over() || rc.has_queued_requests();
+        let ready = rc.is_connected() && !rc.is_parked() && rc.personal_ready() && !rc.pack_request_pending() && !edits_unsent;
         let (generation, binding) = crate::signet::native_signer::binding_at();
         let persona = binding.and_then(|b| b.owner_bytes());
         let checked = crate::signet::native_signer::Checked::at(generation);
@@ -25,18 +27,26 @@ impl crate::GameState {
             Gate::Wait => {}
             Gate::Stop(words) => self.plan_take_says(words),
             Gate::Send => {
+                // Fix round (B4-B9 review): checked again and sent INSIDE the sign-in commit, never queued.
                 let next_input = self.request_input_seq();
-                let joiner_actions = &mut self.joiner_actions;
-                let mut out = None;
+                let (remote, players, joiner_actions, edits) =
+                    (&mut self.remote_client, &mut self.players, &mut self.joiner_actions, &self.pending_block_changes);
                 let sent = self.plan_takes.dispatch(now, |pending, action| {
+                    let rc = remote.as_mut()?;
+                    let unsent = !edits.is_empty() || rc.has_carry_over() || rc.has_queued_requests();
+                    if !rc.is_connected() || rc.is_parked() || !rc.personal_ready() || rc.pack_request_pending() || unsent {
+                        return None;
+                    }
+                    let p = players.first_mut()?;
                     let hand = pending.hand;
                     let seq = joiner_actions.record(pending, next_input);
-                    out = Some(crate::remote_client::Request::Item(crate::protocol::ItemActionPacket { seq, action, events_applied: 0, hand }));
+                    // The ops logged before it go first (nothing is unsent, so all of them), as `send_request` does.
+                    for logged in p.crafting_ui.ops.take_before(None) {
+                        rc.send_window_op(logged);
+                    }
+                    rc.send_request(crate::remote_client::Request::Item(crate::protocol::ItemActionPacket { seq, action, events_applied: 0, hand }));
                     Some(seq)
                 });
-                if let Some(request) = out {
-                    self.send_request(request);
-                }
                 if let Err(words) = sent {
                     self.plan_take_says(words);
                 }

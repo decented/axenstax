@@ -181,7 +181,9 @@ fn a_sign_in_change_before_or_after_the_write_sends_nothing_and_leaves_nothing()
         signed_in(&P);
     });
     let gate = t2.gate(&P, None, true);
-    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::LookAgain.words()), "{gate:?}");
+    assert!(matches!(gate, Gate::Send), "{gate:?}");
+    let sent = t2.takes.dispatch(1, |_, _| Some(1));
+    assert_eq!(sent, Err(crate::plan_copy::CopyRefusal::LookAgain.words()), "checked at the send");
     assert!(!crate::plan_store::on_disk(marker2), "the body it wrote is gone");
     assert!(!t2.takes.busy());
     let _ = (&mut t, marker);
@@ -427,14 +429,4 @@ fn unconfirmed_bodies_are_capped_per_persona() {
         u.takes.note_unconfirmed_for_test(Some(persona), [k as u8 + 1; 32]);
     }
     assert!(matches!(u.gate(&P, None, true), Gate::Send { .. }));
-}
-
-/// Round 2 fix 5 — the take goes through the game's ordered request path, never straight onto the link.
-#[test]
-fn the_take_is_sent_by_the_ordered_request_path() {
-    let src = include_str!("../plan_take_game.rs");
-    assert!(src.contains("self.send_request(crate::remote_client::Request::Item("), "through GameState::send_request");
-    for bypass in ["rc.send_request(", "send_item_action(", "send_raw("] {
-        assert!(!src.contains(bypass), "never {bypass}");
-    }
 }

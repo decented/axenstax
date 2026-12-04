@@ -6,9 +6,14 @@
 //! held, the ledger can afford it, a paid copy finds an unclaimed Blueprint Paper (`plan_copy::paper_at`), the
 //! bag has a free slot, fewer than [`MAX_UNCONFIRMED_BODIES`] bodies this persona's takes wrote wait for an
 //! answer, and the body is on disk (`plan_store::ensure_stored`, the only durable write, made here and only
-//! here). The generation is read again after that write, and the take goes only if it has not moved. A take not
-//! ready yet waits, at most the host's offer life from the last chunk; then "Look again". The take itself is
-//! sent by the game's ordered request path (`GameState::send_request`), behind any edits and window ops.
+//! here). A take not ready yet waits, at most the host's offer life from the last chunk; then "Look again".
+//!
+//! **The send** ([`PlanTakes::dispatch`], fix round of the B4-B9 review). The take goes out in the same frame,
+//! inside the press's sign-in commit (`Checked::commit("plan copy take")`, which holds the publication lock):
+//! the game's closure checks again that the link is connected and not parked, the personal window ready, no pack
+//! action held and nothing unsent ahead of it (no edit, carried edit or queued request), sends the window ops
+//! logged before it and then the take. It is never queued behind unsent edits: while anything is unsent the take
+//! waits, so no deferred path (`flush_window_ops`) ever carries it.
 //!
 //! **The copy record.** A sent take becomes the record: the verified body, in memory, under the request's
 //! number. Its outcome is applied by the record whether or not the ledger still holds the request (an eviction
@@ -193,13 +198,8 @@ impl PlanTakes {
                 return stop(read, CopyRefusal::NotSaved.words());
             }
         };
-        // Round 2 fix 5: the sign-in read again after the write, before anything is sent.
-        if checked.commit("plan copy take", |_| ()).is_err() {
-            if wrote {
-                crate::plan_store::forget_written(v.quote.marker);
-            }
-            return stop(read, CopyRefusal::LookAgain.words());
-        }
+        // Round 2 fix 5, with the fix round (B4-B9 review): the sign-in is read again AT the send, under its lock
+        // ([`Self::dispatch`]), so no sign-in is published between that check and the take going out.
         let Some(Verified { seq, cell, quote, body, .. }) = read.take_verified() else { return Gate::Wait };
         if wrote {
             self.unconfirmed.push((persona, quote.marker));
@@ -235,14 +235,21 @@ impl PlanTakes {
     /// returning its number, or `None` (nothing sent) if the take is not ready to go at this moment. `Ok` with
     /// the number when it went out; `Err` with the words for the window when it did not.
     pub fn dispatch(&mut self, now: u64, send: impl FnOnce(Pending, ItemAction) -> Option<u32>) -> Result<u32, &'static str> {
-        let (Some(_), Some((pending, action))) = (self.staged.as_ref(), self.staged_send.take()) else { return Err("") };
-        match send(pending, action) {
-            Some(seq) => {
+        let (Some(checked), Some((pending, action))) = (self.staged.as_ref().map(|r| r.checked), self.staged_send.take()) else {
+            self.staged = None;
+            return Err("");
+        };
+        // The sign-in lock is held from the comparison through the send: `send` checks the take is still ready
+        // (connected, the window ready, nothing held, nothing unsent ahead of it) and puts it on the link.
+        match checked.commit("plan copy take", |_| send(pending, action)) {
+            Ok(Some(seq)) => {
                 self.sent(seq, now);
                 Ok(seq)
             }
-            None => {
-                self.staged = None;
+            Ok(None) | Err(_) => {
+                if let Some(r) = self.staged.take() {
+                    self.release(&r);
+                }
                 Err(CopyRefusal::LookAgain.words())
             }
         }
