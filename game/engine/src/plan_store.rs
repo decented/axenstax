@@ -221,8 +221,14 @@ pub(crate) fn pin_sent(body: &PlanData) -> Result<(SentPin, Stored), String> {
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = format!("{}.sent.{nanos:032x}-{:08x}-{n:016x}", hex::encode(marker), std::process::id());
     crate::save::write_atomic_unique_tmp(&root().join(&name), &[])?;
+    // Fix round 3: the pin's sync, then the store folder's own entry in its parent, synced at every take (a store
+    // whose first parent sync failed, in this run or an earlier one, is never trusted). A failure takes the pin
+    // away again: its take never goes.
     #[cfg(not(windows))]
-    sync_checked_dir(&root())?;
+    if let Err(e) = sync_checked_dir(&root()).and_then(|()| sync_store_parent()) {
+        let _ = remove_pin(&name);
+        return Err(e);
+    }
     Ok((SentPin { marker, name }, stored))
 }
 
@@ -338,20 +344,49 @@ fn persist(marker: [u8; 32], bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+/// The store folder's parent, synced (fix round 3): the folder's own entry is durable.
+#[cfg(all(not(target_arch = "wasm32"), not(windows)))]
+fn sync_store_parent() -> Result<(), String> {
+    let dir = root();
+    let parent = dir.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Plan-store directory has no parent")?;
+    sync_checked_dir(parent)
+}
+
+/// Folders this process created whose parent sync has not yet succeeded (fix round 3): each is synced again at the
+/// next [`ensure_checked_dir`] that reaches it, never trusted because it exists.
+#[cfg(all(not(target_arch = "wasm32"), not(windows)))]
+static OWED_PARENT_SYNC: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 #[cfg(not(target_arch = "wasm32"))]
 fn ensure_checked_dir(dir: &std::path::Path) -> Result<(), String> {
-    if dir.is_dir() { return Ok(()); }
-    let parent = dir.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Plan-store directory has no parent")?;
-    ensure_checked_dir(parent)?;
-    match std::fs::create_dir(dir) {
-        Ok(()) => {},
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => {},
-        Err(error) => return Err(error.to_string()),
+    if !dir.is_dir() {
+        let parent = dir.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Plan-store directory has no parent")?;
+        ensure_checked_dir(parent)?;
+        match std::fs::create_dir(dir) {
+            Ok(()) => {
+                #[cfg(not(windows))]
+                OWED_PARENT_SYNC.lock().unwrap_or_else(|e| e.into_inner()).push(dir.to_path_buf());
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => {},
+            Err(error) => return Err(error.to_string()),
+        }
     }
-    #[cfg(windows)]
-    { let _ = parent; Ok(()) }
+    // Every owed folder at or above `dir` has its parent synced now; one that fails stays owed.
     #[cfg(not(windows))]
-    sync_checked_dir(parent)
+    {
+        let mut owed = OWED_PARENT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+        let mut i = 0;
+        while i < owed.len() {
+            if dir.starts_with(&owed[i]) {
+                let parent = owed[i].parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Plan-store directory has no parent")?;
+                sync_checked_dir(parent)?;
+                owed.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Checked directory durability is deliberately narrower than shared save's
