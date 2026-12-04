@@ -1201,6 +1201,27 @@ Forgesworn dependency exceptions and the package audit are recorded in
 replaced with JavaScript packages; an unpublished primitive must not be presented
 as an installable npm dependency.
 
+### 9.0.3 A joined seat's Plan copy (Tier 3 S6b-1, protocol v111)
+
+- **Possession.** `ItemAction::PlanCopy` joins the believed items of the possession debt (`CLAUDE.md`, "Possession
+  check is log-only"): in the Mirror mode the Blueprint Paper it pays with is taken from the server's copy where it
+  is there and otherwise believed through `window_ops::believe_pay`, within the believed bound (64, then 4 a second),
+  and refused past it. A Strict seat cannot take a joined copy.
+- **Replay.** A take must name a one-use offer the host made for that connection and life, at the read number,
+  cell and canonical marker it streamed, and the offer is spent by the take whatever the answer, by any new read, by
+  a new life or connection, by the handover freeze and after `OFFER_LIFE_TICKS` (600). A replayed or forged take is
+  answered "Look again" and changes nothing.
+- **What leaves the host.** Only the canonical unmarked copy of a body the host's keep has checked: no mark, no
+  marker, no typed text, lineage rebuilt from its own design hash. Nothing is saved for a read or an offer.
+- **Memory.** The host bounds a read by its read bucket, one read per seat, a 2 MiB host total by projection, a
+  two-chunk credit window per seat and, where the transport reports its queue, a 256 KiB headroom. A joiner that
+  stops acking stalls only its own read until the 30 s deadline; it is not disconnected. The client bounds what it
+  allocates by the head's checked length (1 MiB) before any chunk, and inflates under the same bound.
+- **WebSocket outbound bound.** A WebSocket connection whose queued outbound bytes pass 8 MiB is closed "connection
+  too slow", for all traffic, as QUIC has been since review S2 (owner call O7, default taken).
+- **Not covered.** Fray (the in-process mesh transport) does not report its queue, so its pacing is the window
+  alone; a `HostHandle::queued_bytes` accessor in the fray crate is later hardening and an owner call.
+
 ### 9.1 Authentication Methods
 
 | Method | Availability | Notes |

@@ -312,6 +312,24 @@ strikes, and a joiner's auto-build (`ItemAction::PlanBuild`), which removes the 
 `JOINED_AUTO_BUILD_TOAST`. The limits the first draft gave for uploads (chunk size, in-flight and daily counts,
 strikes) are S6b's to set afresh, per attempt and not only per completed body.
 
+**As built (S6b-1, 2026-12-04, branch `tier3-s6b1`, protocol 111).** S6b was split: S6b-1 is a joined seat's copy;
+uploads, a joiner's auto-build and marked joined copies are S6b-2. The "exchange carrier first" order is superseded
+(owner, 2026-12-03): a joined copy needs no new carrier, because the take is one numbered window event (a `Take` of
+the paper, a `Take` of 0 when free or believed) followed by the Plan's grant at the next event. Spec 04 §4.2j has
+the wire; Spec 05 §16.13 the window.
+- **Who.** A joined seat 0 in the Mirror inventory mode. A Strict seat cannot (owner call O1, default kept: a staged
+  take and grant is about a day more). Not the web build, which joins nothing.
+- **What.** The canonical unmarked copy (`plan_copy::canonical_copy`): the kept washed body with its lineage rebuilt
+  from its own design hash (decision O8, session 2026-12-03). It carries no maker's mark and no ancestor credit;
+  marked joined copies are a later slice. The price is the host's (`places::copy_is_free` at the plaque, on the host).
+- **The refused list** is the current host's own `refused-marks.txt`, read when a read is prepared, each tick while
+  it streams and at the take. It does not follow a handover: a promoted world reads its recipient's own list (O6,
+  default kept; carrying it is a new handover member kind).
+- **Nothing durable for a read** (O3). The body is held in memory and checked there; it is written to the player's
+  Plan store only just before the take is sent, and a body file a refused or unanswered take wrote is removed.
+- **The folio** gains an unmarked entry for an accepted joined copy, only under the press's sign-in (O2).
+- **Limits** are in §10.
+
 ## 3. The maker's mark and where names live (B4, B5, B6, B10)
 
 ### 3.1 In the world: names
@@ -1351,8 +1369,18 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 
 ## 10. Known limits
 
-- **Open Plans (S6a): a joined seat.** A joined player cannot take a copy until S6b. Its plaque window is a small one with
-  two lines, "This plaque's history is kept on its host." and "Copies are taken on the host's own screen for now.", and Close.
+- **Open Plans (S6b-1): a joined seat.** Only seat 0 of a joined game in the Mirror mode takes a copy. A Strict seat, and
+  a joined split-screen seat but the first, keeps the small window with "Copies are taken on the host's own screen for
+  now.". A joined copy is unmarked (no maker's mark, no ancestor credit). Its first price line is the client's own guess
+  until the host's quote arrives; the button is never disabled for want of paper, so a stale guess cannot stop a free
+  copy. A read stops "Try again in a moment." after 10 s with no chunk or 30 s with no checked body, and the host's offer
+  lives 30 s after the last chunk, so a seat whose window is busy that long is asked to look again. A refused take is
+  unnumbered and can be dropped when a joiner receives more than its cap in one poll; the copy record then clears
+  itself after 60 s. An accepted answer that arrives after that is applied, and its Plan is found only if its body file
+  is still on the computer. The Fray transport reports no queue, so a Fray joiner is paced by the window alone; an
+  accessor in the fray crate is later hardening and an owner call. A WebSocket joiner whose outbound queue passes 8 MiB
+  is disconnected "connection too slow", as a QUIC one is. No join proves who is hosting yet, so the joiner trusts the
+  host it joined for the body, as for everything else it is sent.
 - **Open Plans (S6a): old builds.** A build finished before this update has no Plan to copy, except a village building
   and a player's own build of an unchanged shipped Plan (not one a Builder was commissioned to make; and an old plaque
   whose record is exactly a shipped Plan's is given that Plan even if what was built there was empty).

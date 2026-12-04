@@ -51,7 +51,19 @@ If you were shown "Free here" and the cost became one paper before you pressed, 
 
 - **Every player at the computer that holds the world:** on your own game, as host, in split-screen. Each split-screen player uses their own controller: A takes a copy, B closes. The mouse belongs to the first player.
 - **In the browser,** only the **first player** takes copies. A second player there sees "The first player takes copies in the browser." and no button.
-- **A player who has joined someone else's game** cannot take a copy yet. Their plaque window is a small one: "This plaque's history is kept on its host." and "Copies are taken on the host's own screen for now."
+- **A player who has joined someone else's game** can take a copy too, with the first player at their computer. See "Joining someone's world" below.
+
+## Joining someone's world
+
+When you have joined a game on another computer, the plaque's window is a small one: "This plaque's history is kept on its host." Under it is **Take a copy**, with the cost line.
+
+- **The host decides the cost.** The line first shows the game's best guess, then the host's own answer. A copy costs 1 Blueprint Paper, or nothing where the host's world makes it free.
+- **Press Take a copy** (or **A**). The button says "Taking a copy..." while the Plan comes over from the host. Your game checks it, stores it on your computer, and asks the host for it; the host takes the paper and the Plan lands in your bag.
+- **A joined copy carries no maker's mark.** It has the same design, so it builds the same thing, but it does not name the Plans it came after.
+- If anything changed on the host while you were looking (another build over the plaque, the cost, or the host's list of Plans it will not hand out), you are shown "This changed while you were looking. Look again." and nothing is taken.
+- If the host is slow, you may see "Try again in a moment." Press again.
+
+**Who cannot, yet:** a player in the stricter inventory mode (the host's setting), the second and later players in split-screen on the joining computer, a game hosted with `--no-lend`, and the browser, which does not join games.
 
 ## Which plaques give a copy
 
@@ -69,7 +81,7 @@ Credit for a build reaches back 64 ancestors, as it does for the original.
 
 ## Limits in this build
 
-- A joined player cannot take a copy until a later update.
+- A joined player can take a copy only as the first player at their computer and in the host's usual inventory mode, and the copy carries no maker's mark.
 - A build finished before this update has no Plan to copy, except a village building and a player's own build of an unchanged Plan that came with the game.
 - A copy of a player's design shows a two-word name, not the name its maker typed, and a second design can draw the same two words (there are 256 names). A village building's copy keeps its own name.
 - A copy is never a Master, so it cannot be the parent of a Save As, and a Vendor Block's direct Master listing refuses it. A Vendor Block switched from Licence mode to Master mode with a Plan that is not a Master in its slot still lists it as a Master, as it does today.
