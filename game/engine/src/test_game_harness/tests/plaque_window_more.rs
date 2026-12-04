@@ -99,8 +99,9 @@ fn connected(hg: &HeadlessGame) -> bool {
     matches!(hg.state.remote_client.as_ref().map(|r| &r.state), Some(crate::remote_client::ConnectionState::Connected { .. }))
 }
 
-/// Decision 10 — a joined seat's plaque window is the small one, on a player-built plaque and on a
-/// village plaque the joiner generated itself, in Mirror and in Strict: both lines, no button, no lineage.
+/// Decision 10 — a joined Strict seat's plaque window is the small one, on a player-built plaque and on a
+/// village plaque the joiner generated itself: both lines, no button, no lineage. (Tier 3 S6b-1 B8: a Mirror
+/// seat gets the button now, `game_harness_a_joined_mirror_seat_takes_a_copy_by_pointer_and_by_a`.)
 /// Controller A and pointer presses where the button would stand change nothing on the client (the whole
 /// window compared) and send no packet the idle window does not (the client's packets are tapped); the
 /// server's copy of the joiner is untouched and the session stays. Close recaptures the cursor; so does
@@ -109,7 +110,7 @@ fn connected(hg: &HeadlessGame) -> bool {
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
 fn game_harness_a_joined_seats_plaque_window_is_the_small_one_and_sends_nothing() {
-    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+    for mode in [InventoryMode::Strict] {
         for village in [false, true] {
             let what = format!("{mode:?} village={village}");
             let (mut hg, mut server, slot, sent) = joined_tapped(&format!("joined-{mode:?}-{village}"), mode);
@@ -408,4 +409,82 @@ fn game_harness_a_spectators_plaque_window_has_no_button_and_an_adventure_seats_
     click_point(&mut hg, at);
     assert_eq!(copies(&hg, 0), vec![crate::plan_copy::handed_unmarked(&award)], "and its click buys one");
     assert_eq!(paper_count(&hg, 0), 1, "for one paper");
+}
+
+/// Tier 3 S6b-1 (B8, plan §5.1) — a joined Mirror seat 0's plaque window: the button and its price line (one
+/// paper here); a pointer press reads the plaque from the host (packet 81), the verified copy is taken, one
+/// paper is paid on both sides and the canonical copy lands in the bag; then the same by A on the seat's own
+/// controller. A second take with no paper left stops at "You need Blueprint Paper" and pays nothing.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_joined_mirror_seat_takes_a_copy_by_pointer_and_by_a() {
+    let (mut hg, mut server, slot, sent) = joined_tapped("joined-mirror-take", InventoryMode::Mirror);
+    hg.state.gamepad.pad_for_test(0);
+    let plan = design("Host Hall", 3);
+    let (cell, _) = plaque_ahead(&mut hg, 0, &plan);
+    for w in [&mut hg.state.world, &mut server.server.world] {
+        w.set_block(cell.0, cell.1, cell.2, block::ARCHITECT_PLAQUE);
+        w.architect_plaques.insert(cell, ArchitectPlaqueData::from_plan(&plan));
+    }
+    crate::plan_keep::install_built(&mut server.server.world, cell, &plan);
+    let canonical = crate::plan_copy::canonical_copy(&crate::plan_wash::washed(&plan));
+    hg.state.players[0].inventory.set_slot(5, Some(paper(2)));
+    server.server.players[slot].inventory.set_slot(5, Some(paper(2)));
+    open_seat_0(&mut hg, cell);
+    for _ in 0..3 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert!(shown_at(&hg, TAKE_A_COPY).is_some(), "the button");
+    assert!(shown_at(&hg, crate::plan_copy::COSTS_ONE_PAPER).is_some(), "its price line");
+    assert!(shown_at(&hg, JOINED_COPIES_ON_HOST).is_none(), "not the host-only line");
+    histogram(&sent);
+    click_words(&mut hg, TAKE_A_COPY, 0);
+    let mut took = false;
+    for _ in 0..80 {
+        harness_step(&mut server, &mut hg);
+        if !copies(&hg, 0).is_empty() {
+            took = true;
+            break;
+        }
+    }
+    let h = histogram(&sent);
+    assert!(h.get("PlanBody").copied().unwrap_or(0) >= 1, "the press read the plaque: {h:?}");
+    assert!(took, "the copy landed");
+    assert_eq!(copies(&hg, 0), vec![canonical.clone()], "the canonical copy");
+    for _ in 0..3 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert_eq!(paper_count(&hg, 0), 1, "one paper paid here");
+    let server_paper = |s: &crate::hosted_server::HostedServer| {
+        crate::window_events::effective_inventory(&s.server.players[slot]).slots_iter().flatten().filter(|st| st.item == Item::Block(block::BLUEPRINT_PAPER)).map(|st| u32::from(st.count)).sum::<u32>()
+    };
+    assert_eq!(server_paper(&server), 1, "and on the host's copy");
+
+    // By A, on the seat's own controller.
+    for _ in 0..3 {
+        harness_step(&mut server, &mut hg);
+    }
+    hg.state.gamepad.press_a_for_test(0);
+    harness_step(&mut server, &mut hg);
+    hg.state.gamepad.release_a_for_test(0);
+    for _ in 0..80 {
+        harness_step(&mut server, &mut hg);
+        if copies(&hg, 0).len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(copies(&hg, 0).len(), 2, "A took a second copy");
+    assert_eq!(paper_count(&hg, 0), 0);
+
+    // No paper left: the host says paid, so the flow stops at the head.
+    for _ in 0..3 {
+        harness_step(&mut server, &mut hg);
+    }
+    click_words(&mut hg, TAKE_A_COPY, 0);
+    for _ in 0..40 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert_eq!(copies(&hg, 0).len(), 2, "nothing taken without paper");
+    assert!(shown_at(&hg, crate::plan_copy::CopyRefusal::NoPaper.words()).is_some(), "the window says why");
+    assert!(connected(&hg));
 }
