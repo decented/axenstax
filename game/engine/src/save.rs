@@ -2897,13 +2897,13 @@ impl TailReader {
     /// Anything else is an ordinary tail field (one whose length runs past the file fails, unallocated, as
     /// [`decode_bounded`] fails it).
     fn works(&mut self, cur: &mut std::io::Cursor<&[u8]>) -> Option<crate::works::state::SavedWorksBlob> {
-        if self.failed_at.is_none() {
-            if let Some(end) = works_skip_end(cur.get_ref(), cur.position() as usize) {
-                log::warn!("world.dat: the Works field is past its cap; it was skipped unread and starts empty");
-                cur.set_position(end as u64);
-                self.read += 1;
-                return None;
-            }
+        if self.failed_at.is_none()
+            && let Some(end) = works_skip_end(cur.get_ref(), cur.position() as usize)
+        {
+            log::warn!("world.dat: the Works field is past its cap; it was skipped unread and starts empty");
+            cur.set_position(end as u64);
+            self.read += 1;
+            return None;
         }
         self.field(cur, "works")
     }
