@@ -173,6 +173,9 @@ struct Sent {
     pitch: f32,
     /// The body right after this input's step.
     after: BodyState,
+    /// Tier 3 S8g-2 (s3-4 review M3) — the body epoch the input was authored for
+    /// (`InputPacket.body_epoch`): its fire counts only on that body, as at the server's intake.
+    epoch: u32,
 }
 
 /// What [`OwnPrediction::reconcile`] did.
@@ -240,10 +243,15 @@ impl OwnPrediction {
     /// hears it without a reconcile.
     pub fn hear_epoch(&mut self, echo: &crate::protocol::OwnBody) -> bool {
         let changed = self.epoch.is_some_and(|old| old != echo.epoch);
-        if changed {
-            for s in self.sent.iter_mut().filter(|s| s.seq < echo.epoch_from) {
+        // S8g-2 (s3-4 review M3) — and a held input authored for another body than the echo's,
+        // whatever its seq (a late input the server received after the fence): the server's
+        // intake stripped its fire (`grapple::shot_for_body`) and steps its movement.
+        for s in self.sent.iter_mut() {
+            if (changed && s.seq < echo.epoch_from) || !crate::grapple::shot_for_body(s.epoch, echo.epoch) {
                 s.intent.grapple_fire = false;
             }
+        }
+        if changed {
             self.release = ReleaseFence::Clear;
         }
         self.epoch = Some(echo.epoch);
@@ -401,7 +409,7 @@ impl OwnPrediction {
         // as its live step did.
         let mut intent = PlayerIntent::from_input_packet(input);
         intent.terrain_unknown_holds = true;
-        self.sent.push_back(Sent { seq, intent, yaw: input.yaw, pitch: input.pitch, after });
+        self.sent.push_back(Sent { seq, intent, yaw: input.yaw, pitch: input.pitch, after, epoch: input.body_epoch });
     }
 
     /// Fold in the server's word: its body for us is at `server_pos` after
@@ -484,6 +492,7 @@ impl OwnPrediction {
                     yaw: 0.0,
                     pitch: 0.0,
                     after: server,
+                    epoch: self.epoch(),
                 });
             } else {
                 let base = self.sent.front_mut().unwrap();

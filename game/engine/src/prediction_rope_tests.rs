@@ -272,7 +272,9 @@ fn an_epoch_heard_seated_fences_the_old_inputs() {
     let mut body = standing();
     pred.hear_epoch(&echo_of(&body, 3, 0));
     for seq in 1..=4 {
-        step_and_record(&mut pred, &mut body, &world, &input(seq, true, false));
+        let mut pkt = input(seq, true, false);
+        pkt.body_epoch = 3;
+        step_and_record(&mut pred, &mut body, &world, &pkt);
     }
     assert!(pred.hear_epoch(&echo_of(&body, 4, 3)));
     let fires: Vec<_> = pred.sent.iter().map(|s| (s.seq, s.intent.grapple_fire)).collect();
