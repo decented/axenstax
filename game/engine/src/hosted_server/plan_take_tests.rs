@@ -437,3 +437,58 @@ fn a_strict_seats_typed_take_is_refused_and_the_seat_stays() {
     assert_eq!((out.accepted, ItemNote::from_wire(out.note)), (false, ItemNote::NotHere));
 }
 
+// ── Codex review of B1 to B3, fix 5: an equivalent replacement, whatever the tick order ──────────
+
+/// `typed_plan(1)` with another lineage hash: another kept body (another source marker), the same canonical copy.
+fn relineaged() -> crate::plan::PlanData {
+    let mut p = typed_plan(1);
+    p.derivation_chain[0].plan_hash = crate::plan_wash::link_hash(&[0x77; 32]);
+    p
+}
+
+/// A plaque rebuilt with a body of another lineage but the same canonical copy and price keeps the offer: a
+/// take after the host's next tick (the recheck has run) and a take in the same tick are both served.
+#[test]
+fn an_equivalent_replacement_keeps_the_offer_whatever_the_tick_order() {
+    let (_g, mut hs, mut a, cell, kept) = setup("take-equivalent", &typed_plan(1));
+    let slot = a.j.slot;
+    give_paper(&mut hs, slot, 2);
+    let other = crate::plan_wash::washed(&relineaged());
+    assert_ne!(marker(&other), marker(&kept), "another source");
+    assert_eq!(
+        marker(&crate::plan_copy::canonical_copy(&other)),
+        marker(&crate::plan_copy::canonical_copy(&kept)),
+        "the same canonical copy"
+    );
+    // Replaced, then a tick (the recheck sees the new source), then the take.
+    let q = offered(&mut hs, &mut a, cell);
+    hs.server.world.set_block(cell.0, cell.1, cell.2, crate::block::AIR);
+    plaque(&mut hs, cell, &relineaged());
+    run(&mut hs, &mut [&mut a], 1);
+    assert!(hs.plan_offer(slot).is_some(), "the recheck kept the offer");
+    let got = take(&mut hs, &mut a, 950, q, cell);
+    assert!(got.accepted, "after a tick: {got:?}");
+    let _ = grants(&a);
+    // Replaced, and the take in the same tick.
+    let q = offered(&mut hs, &mut a, cell);
+    hs.server.world.set_block(cell.0, cell.1, cell.2, crate::block::AIR);
+    plaque(&mut hs, cell, &typed_plan(1));
+    let got = take(&mut hs, &mut a, 951, q, cell);
+    assert!(got.accepted, "in the same tick: {got:?}");
+    assert_eq!(held(&hs, slot), (0, 2));
+}
+
+/// An offer quoted free whose copy costs paper now is dropped at the host's tick and the client told (as a take
+/// in that tick is `LookAgain`): the price is judged the same way whenever it is looked at.
+#[test]
+fn an_offer_quoted_free_is_dropped_at_the_tick_once_the_copy_costs_paper() {
+    let (_g, mut hs, mut a, cell, _) = setup("take-price-tick", &typed_plan(1));
+    let slot = a.j.slot;
+    hs.server.play_mode = crate::play_mode::PlayMode::Creative;
+    let q = offered(&mut hs, &mut a, cell);
+    assert!(q.free);
+    hs.server.play_mode = crate::play_mode::PlayMode::Survival;
+    run(&mut hs, &mut [&mut a], 1);
+    assert!(hs.plan_offer(slot).is_none(), "dropped at the tick");
+    assert_eq!(nones(&a.take()), vec![(q.seq, NoBody::Changed)]);
+}
